@@ -37,7 +37,7 @@ import { slashQuery, useAgentCommands, useSlashMenu, type SlashItem } from "../c
 import { ActivityPill, stopRuns } from "../components/ActivityPill.tsx";
 import { RightPane } from "../components/RightPane.tsx";
 import { workSummary } from "../components/agentActivity.ts";
-import { DeleteMessageDialog, EditMessageDialog, MessageMenu, ReactionBadges, SWIPE_ARM, useLongPress, useMessageActionList, useSwipeToThread } from "../components/MessageActions.tsx";
+import { DeleteMessageDialog, EditMessageDialog, MessageMenu, SWIPE_ARM, useLongPress, useMessageActionList, useSwipeToThread } from "../components/MessageActions.tsx";
 import { useChangedSinceMount, useFreshIds } from "../motion.ts";
 import { TeamInfo, type InfoTab } from "../components/TeamInfo.tsx";
 import { chatName, isGrouped, needsStamp, snippetOf, stampLabel, startsChat, toolLine } from "../chatFormat.ts";
@@ -922,7 +922,6 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
   // a reply into an earlier chat says which one, in the bar above the message box
   const latest = useContext(LatestChat);
   const earlier = !!m.conversationId && !!latest && m.conversationId !== latest;
-  const toggleReaction = useStore((s) => s.toggleReaction);
   const actions = useMessageActionList(m, {
     onReply: () => startReply(m, earlier ? `${mine ? "you" : name} · ${stampLabel(m.createdAt, (d) => clockTime(d, clock))}` : name, startsAt),
     // a message already in a thread opens a sub-thread; the thread's own first message has nowhere deeper to go
@@ -933,9 +932,6 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
   const press = useLongPress(() => setMenu({ at: null }), !m.deletedAt && actions.length > 0);
   const swipe = useSwipeToThread(!m.deletedAt ? onReplies : undefined);
   const touch = mergeTouch(press, swipe.handlers);
-  const canReact = !m.deletedAt && actions.some((a) => a.id === "reply");
-  const reacted = (m.reactions ?? []).filter((r) => r.actors.some((a) => a.kind === "user" && a.id === meId)).map((r) => r.emoji);
-  const react = (emoji: string) => void toggleReaction(m.id, emoji).catch((e) => alert((e as Error).message));
   const openMenu = (at: { x: number; y: number } | null) => !m.deletedAt && actions.length > 0 && setMenu({ at });
   const hasChange = m.parts.some((p) => p.type === "change");
   const quote = m.replyTo;
@@ -1021,7 +1017,6 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         ) : (
           showBubble && (
             <div ref={bubbleRef} className={cx("bubble relative text-[15px] md:text-[16px]", mine ? "me" : "them", last && !previews.length && "tail", arrived && (mine ? "m-bubble-me" : "m-bubble-them"))} title={time}>
-              {!!m.reactions?.length && <ReactionBadges reactions={m.reactions} meId={meId} mine={mine} onToggle={react} />}
               {quote && (
                 <button
                   type="button"
@@ -1088,8 +1083,6 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
       {menu && (
         <MessageMenu
           actions={actions}
-          reacted={reacted}
-          onReact={canReact ? react : undefined}
           at={menu.at}
           mine={mine}
           source={bubbleRef.current ?? colRef.current}

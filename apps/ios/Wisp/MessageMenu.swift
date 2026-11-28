@@ -1,15 +1,9 @@
 import SwiftUI
 import UIKit
 
-// Press and hold a message: the chat blurs behind it, the bubble lifts, six quick reactions pop in
-// above it and its actions show below ("Reply in thread" opens its thread). Reactions sit on
-// the bubble's top corner. The screen (a chat or a thread) draws the menu over everything, its
+// Press and hold a message: the chat blurs behind it, the bubble lifts and its actions show
+// below it ("Reply in thread" opens its thread). The screen (a chat or a thread) draws the menu over everything, its
 // composer and top bar too, so a row only says which message was held and where it is.
-
-/** The quick reactions on top of a message's menu, in order (TAPBACKS in packages/core). */
-enum Tapbacks {
-  static let all: [(emoji: String, label: String)] = [("❤️", "Love"), ("👍", "Like"), ("👎", "Dislike"), ("😂", "Laugh"), ("‼️", "Emphasize"), ("❓", "Question")]
-}
 
 /** What a chat or thread screen does with its messages: the held one's menu, editing, deleting, opening a thread. */
 @MainActor @Observable final class MessageActions {
@@ -31,12 +25,6 @@ enum Tapbacks {
   /** a thread to open (the menu's "Reply in thread") */
   var thread: ThreadRef?
   var failure: String?
-
-  func react(_ message: Message, _ emoji: String, store: Store) {
-    Task {
-      do { try await store.toggleReaction(message, emoji: emoji) } catch { failure = error.localizedDescription }
-    }
-  }
 
   func setPinned(_ message: Message, _ pinned: Bool, store: Store) {
     Task {
@@ -90,7 +78,7 @@ private struct MessageActionsHost: ViewModifier {
 
 // MARK: the menu
 
-/** A held message over the blurred chat: reactions above, the lifted bubble, its actions below. */
+/** A held message over the blurred chat: the lifted bubble, its actions below. */
 struct MessageMenuOverlay: View {
   @Environment(Store.self) private var store
   @Environment(\.messageActions) private var actions
@@ -124,11 +112,6 @@ struct MessageMenuOverlay: View {
   }
 
   private var canDelete: Bool { store.canDelete(message) }
-  private var canReact: Bool { store.canReact(message) }
-
-  private static let tapSize: CGFloat = 40
-  private static let tapsHeight: CGFloat = 50
-  private static let tapsWidth: CGFloat = CGFloat(Tapbacks.all.count) * tapSize + CGFloat(Tapbacks.all.count - 1) * 2 + 10
   private static let menuWidth: CGFloat = 220
   private static let rowHeight: CGFloat = 40
   private static let gap: CGFloat = 8
@@ -140,13 +123,12 @@ struct MessageMenuOverlay: View {
       let size = geo.size
       let f = held.frame.offsetBy(dx: -origin.x, dy: -origin.y)
       let menuHeight = CGFloat(items.count + (canDelete ? 1 : 0)) * Self.rowHeight + (canDelete && !items.isEmpty ? 9 : 0) + 10
-      let tapsHeight = canReact ? Self.tapsHeight : 0
       let top = insets.top + 8
       let bottom = size.height - insets.bottom - 8
-      let room = bottom - top - tapsHeight - menuHeight - Self.gap * 2
+      let room = bottom - top - menuHeight - Self.gap * 2
       let bubbleHeight = min(f.height, max(room, 60))
       let lowest = bottom - menuHeight - Self.gap - bubbleHeight
-      let highest = top + tapsHeight + (canReact ? Self.gap : 0)
+      let highest = top
       let y = min(max(f.minY, highest), max(lowest, highest))
       let lifted = shown || reduceMotion
       let bubbleY = lifted ? y : f.minY
@@ -172,11 +154,6 @@ struct MessageMenuOverlay: View {
           .offset(x: f.minX, y: bubbleY)
           .allowsHitTesting(false)
           .accessibilityHidden(true)
-
-        if canReact {
-          taps
-            .offset(x: x(Self.tapsWidth), y: bubbleY - Self.gap - Self.tapsHeight)
-        }
 
         menu(height: menuHeight)
           .offset(x: x(Self.menuWidth), y: bubbleY + bubbleHeight + Self.gap)
@@ -214,35 +191,6 @@ struct MessageMenuOverlay: View {
     .fixedSize(horizontal: false, vertical: true)
     .frame(height: height, alignment: .top)
     .clipShape(BubbleShape(mine: held.mine))
-  }
-
-  private var taps: some View {
-    let mine = Set((message.reactions ?? []).filter { $0.isMine(store.me?.id) }.map(\.emoji))
-    return HStack(spacing: 2) {
-      ForEach(Array(Tapbacks.all.enumerated()), id: \.offset) { i, t in
-        Button {
-          actions?.react(message, t.emoji, store: store)
-          close()
-        } label: {
-          Text(t.emoji).font(.system(size: 21))
-            .frame(width: Self.tapSize, height: Self.tapSize)
-            .background(Circle().fill(mine.contains(t.emoji) ? Palette.accent.opacity(0.28) : .clear))
-            .contentShape(Circle())
-        }
-        .buttonStyle(.press)
-        .scaleEffect(shown || reduceMotion ? 1 : 0.6)
-        .opacity(shown ? 1 : 0)
-        .accessibilityLabel(mine.contains(t.emoji) ? "\(t.label), your reaction" : t.label)
-        .accessibilityHint(mine.contains(t.emoji) ? "Takes it off" : "Reacts with \(t.emoji)")
-        .accessibilityIdentifier("tapback-\(i)")
-      }
-    }
-    .padding(5)
-    .popGlass(radius: 25)
-    .scaleEffect(shown || reduceMotion ? 1 : 0.6, anchor: held.mine ? .bottomTrailing : .bottomLeading)
-    .opacity(shown ? 1 : 0)
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel("React")
   }
 
   private func menu(height: CGFloat) -> some View {
@@ -299,45 +247,6 @@ private struct MenuRowStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(configuration.isPressed ? Palette.hairline : .clear))
-  }
-}
-
-// MARK: reactions on a bubble
-
-/** The reactions on a bubble's top corner: one round chip per emoji, with a count past one. A tap adds or takes back yours. */
-struct ReactionBadges: View {
-  @Environment(Store.self) private var store
-  @Environment(\.messageActions) private var actions
-  var message: Message
-  @ReduceMotion private var reduceMotion
-
-  var body: some View {
-    let reactions = (message.reactions ?? []).filter { !$0.actors.isEmpty }
-    HStack(spacing: 3) {
-      ForEach(reactions, id: \.emoji) { r in
-        let mine = r.isMine(store.me?.id)
-        Button {
-          if let actions { actions.react(message, r.emoji, store: store) } else { Task { try? await store.toggleReaction(message, emoji: r.emoji) } }
-        } label: {
-          HStack(spacing: 3) {
-            Text(r.emoji).font(.system(size: 14))
-            if r.actors.count > 1 { Text("\(r.actors.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text).monospacedDigit() }
-          }
-          .padding(.horizontal, 6)
-          .frame(minWidth: 28, minHeight: 28)
-          .background(Capsule().fill(mine ? Palette.accent.opacity(0.22) : Color.clear).background(Capsule().fill(Palette.control)))
-          .overlay(Capsule().strokeBorder(Palette.ground, lineWidth: 2))
-          .contentShape(Capsule())
-        }
-        .buttonStyle(.press)
-        .disabled(!store.canReact(message))
-        .transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity).combined(with: .offset(y: 10)))
-        .accessibilityLabel("\(r.emoji) \(r.actors.count)\(mine ? ", including you" : "")")
-        .accessibilityHint(mine ? "Takes your reaction off" : "Adds yours")
-        .accessibilityIdentifier("reaction-\(r.emoji)")
-      }
-    }
-    .animation(Motion.pick(Motion.badge, reduceMotion), value: reactions)
   }
 }
 

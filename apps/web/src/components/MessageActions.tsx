@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Copy, CornerUpLeft, MessageSquare, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
-import { TAPBACKS, type Message, type Reaction } from "@bubble-ai/core";
+import { type Message } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import { Modal, cx } from "./ui.tsx";
@@ -43,15 +43,12 @@ const touchFirst = () => window.matchMedia("(hover: none)").matches || window.in
 const KEYS: Partial<Record<MessageAction["id"], string>> = { reply: "R", thread: "T", copy: "C", pin: "P", edit: "E", delete: "⌫" };
 
 /**
- * Right-click (desktop) or press and hold (phone): quick reactions on top, then Reply, Reply in
+ * Right-click (desktop) or press and hold (phone): Reply, Reply in
  * thread, Copy, Pin, Edit and Delete. On a desktop it opens at the pointer; on a phone the message
- * lifts over a blurred chat with the reactions above it and the actions below.
+ * lifts over a blurred chat with the actions below it.
  */
-export function MessageMenu({ actions, reacted, onReact, at, source, preview, mine, onClose }: {
+export function MessageMenu({ actions, at, source, preview, mine, onClose }: {
   actions: MessageAction[];
-  /** the reactions that are already yours: picking one again takes it back */
-  reacted: string[];
-  onReact?: (emoji: string) => void;
   /** where the pointer was; null when it was opened from the keyboard */
   at: { x: number; y: number } | null;
   /** the message's bubble (or the message), to lift and to give focus back to */
@@ -85,9 +82,8 @@ export function MessageMenu({ actions, reacted, onReact, at, source, preview, mi
     const vw = window.innerWidth;
     const vh = window.innerHeight;
     if (lift && rect) {
-      // the group (reactions, message, actions) starts where the message is and rises to fit
-      const taps = (el.querySelector("[data-taps]") as HTMLElement | null)?.offsetHeight ?? 0;
-      const top = rect.top - taps - 8;
+      // the group (message, actions) starts where the message is and rises to fit
+      const top = rect.top - 8;
       const bottom = top + h;
       const shift = bottom > vh - 16 ? bottom - (vh - 16) : top < 16 ? top - 16 : 0;
       const left = mine ? Math.max(12, rect.right - w) : Math.min(rect.left, vw - w - 12);
@@ -123,7 +119,7 @@ export function MessageMenu({ actions, reacted, onReact, at, source, preview, mi
   // focus goes into the menu, so arrows, letters and Escape work right away
   useEffect(() => {
     if (!box) return;
-    ref.current?.querySelector<HTMLElement>(lift ? "[data-taps] button" : "[role=menuitem]")?.focus({ preventScroll: true });
+    ref.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
   }, [!!box]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -146,21 +142,13 @@ export function MessageMenu({ actions, reacted, onReact, at, source, preview, mi
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
     const items = Array.from(ref.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);
-    const taps = Array.from(ref.current?.querySelectorAll<HTMLElement>("[data-taps] button") ?? []);
     const i = items.indexOf(document.activeElement as HTMLElement);
-    const j = taps.indexOf(document.activeElement as HTMLElement);
     if (e.key === "Escape") return e.preventDefault(), close();
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       const down = e.key === "ArrowDown";
-      if (j >= 0) return void (down ? items[0] : null)?.focus();
       if (i < 0) return void items[0]?.focus();
-      if (!down && i === 0 && taps.length) return void taps[0].focus();
       return void items[(i + (down ? 1 : -1) + items.length) % items.length]?.focus();
-    }
-    if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && j >= 0) {
-      e.preventDefault();
-      return void taps[(j + (e.key === "ArrowRight" ? 1 : -1) + taps.length) % taps.length]?.focus();
     }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const key = e.key === "Backspace" || e.key === "Delete" ? "⌫" : e.key.toUpperCase();
@@ -181,26 +169,6 @@ export function MessageMenu({ actions, reacted, onReact, at, source, preview, mi
       className={cx("m-msgmenu fixed z-[61] flex flex-col gap-2", lift ? "m-lift items-start" : "w-[232px]", lift && mine && "items-end", !box && "invisible")}
       style={box ? { left: box.left, top: box.top, transformOrigin: box.origin, ["--shift" as string]: `${-box.shift}px` } : { left: 0, top: 0 }}
     >
-      {onReact && (
-        <div data-taps role="group" aria-label="React" className={cx("m-glass flex items-center gap-0.5 p-1", lift ? "self-start rounded-full" : "justify-between rounded-xl", lift && mine && "self-end")}>
-          {TAPBACKS.map((emoji, k) => (
-            <button
-              key={emoji}
-              type="button"
-              aria-label={`React ${emoji}`}
-              aria-pressed={reacted.includes(emoji)}
-              onClick={() => {
-                onReact(emoji);
-                close();
-              }}
-              style={{ animationDelay: `${40 + k * 30}ms` }}
-              className={cx("m-tap grid place-items-center leading-none outline-none focus-visible:bg-hover hover:bg-hover", lift ? "size-10 rounded-full text-[21px]" : "h-[34px] w-9 rounded-lg text-[18px]", reacted.includes(emoji) && "bg-accent-soft")}
-            >
-              {emoji}
-            </button>
-          ))}
-        </div>
-      )}
       {lift && preview && (
         <div className="pointer-events-none max-h-[40vh] overflow-hidden rounded-2xl shadow-[0_14px_40px_rgb(0_0_0/0.35)]" style={rect ? { width: rect.width, alignSelf: mine ? "flex-end" : "flex-start" } : undefined}>
           {preview}
@@ -247,32 +215,6 @@ export function MessageMenu({ actions, reacted, onReact, at, source, preview, mi
       {menu}
     </>,
     document.body,
-  );
-}
-
-/** The reactions on a message, as small badges on its top corner; tapping one adds or takes back yours. */
-export function ReactionBadges({ reactions, meId, mine, onToggle }: { reactions: Reaction[]; meId?: string; mine: boolean; onToggle: (emoji: string) => void }) {
-  const shown = reactions.filter((r) => r.actors.length);
-  if (!shown.length) return null;
-  return (
-    <div className={cx("absolute -top-3.5 z-[1] flex gap-0.5", mine ? "-left-2.5" : "-right-2.5")}>
-      {shown.map((r) => {
-        const yours = !!meId && r.actors.some((a) => a.kind === "user" && a.id === meId);
-        return (
-          <button
-            key={r.emoji}
-            type="button"
-            onClick={() => onToggle(r.emoji)}
-            aria-label={`${r.emoji} ${r.actors.length}${yours ? ", including you" : ""}`}
-            aria-pressed={yours}
-            className={cx("m-react h-[26px] min-w-[26px] px-1.5 rounded-[6px] border-2 border-panel inline-flex items-center justify-center gap-0.5 text-[13px] leading-none", yours ? "bg-accent-soft" : "bg-control")}
-          >
-            {r.emoji}
-            {r.actors.length > 1 && <span className="text-[11px] text-muted">{r.actors.length}</span>}
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
