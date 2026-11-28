@@ -1,0 +1,57 @@
+name: No Node.js smoke
+# Proves each desktop app gets its agents on a computer with no Node.js: builds the app, hides this
+# runner's Node.js and npm, starts the app's own hub and device the way the app runs them, and
+# installs Codex, Claude Code and Gemini CLI the way onboarding does (apps/desktop/scripts/no-node-smoke.mjs).
+# It never publishes: no tags, no releases.
+on:
+  push:
+    branches: [claude/bundled-node]
+  pull_request:
+    paths:
+      - apps/desktop/scripts/bundle-bubble-ai.mjs
+      - apps/desktop/scripts/no-node-smoke.mjs
+      - apps/desktop/scripts/after-pack.cjs
+      - bin/bundled-node.mjs
+      - apps/node/src/npm.ts
+      - .github/workflows/no-node-smoke.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            os: windows-latest
+            build: --win --x64 --dir "-c.extraMetadata.name=Bubble AI"
+            app: dist/win-unpacked
+          - name: Linux x64
+            os: ubuntu-latest
+            build: --linux --x64 --dir
+            app: dist/linux-unpacked
+          - name: Mac Apple silicon
+            os: macos-15
+            build: --mac --arm64 --dir
+            app: dist/mac-arm64/Bubble AI.app
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: git config --global user.email ci@example.com && git config --global user.name CI
+      - run: npm run bundle -w @bubble-ai/desktop
+      - run: npx electron-builder ${{ matrix.build }} --publish never
+        shell: bash
+        working-directory: apps/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: harnesses install and start with no Node.js on this computer
+        run: node apps/desktop/scripts/no-node-smoke.mjs "apps/desktop/${{ matrix.app }}"
+        shell: bash
