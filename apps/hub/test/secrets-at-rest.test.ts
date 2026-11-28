@@ -60,16 +60,16 @@ describe("SecretBox", () => {
 describe("password-manager token", () => {
   it("is saved sealed", async () => {
     hub.logins.open = async () => ({ vaultName: "Home", list: async () => [] }) as any;
-    await hub.logins.connect(ws, ownerId, "onepassword", TOKEN);
+    await hub.logins.connect(ws, ownerId, "1password", TOKEN);
     const stored = raw("SELECT value FROM workspace_settings WHERE workspace_id = ? AND key = 'logins.source'", ws).value!;
     expect(stored.startsWith("v1:")).toBe(true);
     expect(stored).not.toContain(TOKEN);
-    expect(hub.logins.status(ws)).toMatchObject({ kind: "onepassword", vaultName: "Home" });
+    expect(hub.logins.status(ws)).toMatchObject({ kind: "1password", vaultName: "Home" });
     expect(JSON.stringify(hub.logins.status(ws))).not.toContain(TOKEN);
   });
 
   it("an old plain-JSON row still reads, and startup seals it", () => {
-    const plain = JSON.stringify({ kind: "onepassword", token: TOKEN, vaultName: "Old", connectedBy: ownerId, connectedAt: "2026-01-01T00:00:00Z" });
+    const plain = JSON.stringify({ kind: "1password", token: TOKEN, vaultName: "Old", connectedBy: ownerId, connectedAt: "2026-01-01T00:00:00Z" });
     hub.store.setSetting(ws, "logins.source", plain);
     expect(hub.logins.status(ws)).toMatchObject({ vaultName: "Old" });
     expect(hub.logins.sealSaved()).toBe(1);
