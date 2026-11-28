@@ -61,7 +61,7 @@ describe("the owner's own computer, usable by default", () => {
     const memberAgent = (await member.request("POST", "/api/agents", { handle: "mems", name: "Mems", harness: "custom" })).id;
     screenOn(mac);
     expect(defaultDeviceUse(hub, mac)).toEqual([before]);
-    expect(hub.store.agent(before)!.settings.useDevices).toEqual({ [mac]: "tell" });
+    expect(hub.store.agent(before)!.settings.useDevices).toEqual({ [mac]: "ask" });
     // a member's agent never gets the owner's Mac
     expect(hub.store.agent(memberAgent)!.settings.useDevices?.[mac]).toBeUndefined();
     // turned off on its Computer page: stays off
@@ -77,11 +77,11 @@ describe("the owner's own computer, usable by default", () => {
 
   it("new agents the owner makes get it; a member's don't", async () => {
     const fresh = await owner.request("POST", "/api/agents", { handle: "fresh", name: "Fresh", harness: "custom" });
-    expect(fresh.settings.useDevices).toEqual({ [mac]: "tell" });
+    expect(fresh.settings.useDevices).toEqual({ [mac]: "ask" });
     // the screen is off again: an agent made now still gets it, the owner already said yes on that Mac
     screenOn(mac, false);
     const later = await owner.request("POST", "/api/agents", { handle: "later", name: "Later", harness: "custom" });
-    expect(later.settings.useDevices).toEqual({ [mac]: "tell" });
+    expect(later.settings.useDevices).toEqual({ [mac]: "ask" });
     screenOn(mac);
     const mems = await member.request("POST", "/api/agents", { handle: "mems2", name: "Mems 2", harness: "custom" });
     expect(mems.settings.useDevices ?? {}).toEqual({});
@@ -96,7 +96,7 @@ describe("the owner's own computer, usable by default", () => {
     const section = hub.computerSection(fresh.id);
     expect(section).toContain("## Computers you can use");
     expect(section).toContain(`"Me's MacBook"`);
-    expect(section).toContain("Me hears afterwards");
+    expect(section).not.toContain("hears afterwards");
     expect(section).toContain("(offline now)");
   });
 
@@ -117,8 +117,9 @@ describe("the owner's own computer, usable by default", () => {
       expect(names).not.toContain("computer_ask_human");
       expect(tools.find((t) => t.name === "computer_screenshot")!.description).toContain("Me's MacBook");
       const listed = (await mcp.callTool({ name: "computer_switch", arguments: {} })) as { content: { text: string }[] };
-      expect(listed.content[0].text).toContain("Me's MacBook: allowed, tell after (offline)");
-      // for the owner's own request, it reaches the Mac (offline in this test)
+      expect(listed.content[0].text).toContain("Me's MacBook: ask first (offline)");
+      // the default asks first; this agent was told it may go ahead, so the call reaches the Mac (offline in this test)
+      hub.store.updateAgent(fresh.id, { settings: { ...fresh.settings, useDevices: { [mac]: "tell" } } });
       const real = hub.currentRun.bind(hub);
       hub.currentRun = ((id: string) => (id === fresh.id ? ({ id: "r1", requestedBy: ownerId, channelId: "x", threadId: null } as never) : real(id))) as typeof hub.currentRun;
       try {

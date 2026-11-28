@@ -1355,7 +1355,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (body.settings?.anyoneCanAsk && (!body.nodeId || store.node(body.nodeId)?.ownerId !== c.actor.id)) delete body.settings.anyoneCanAsk;
     // only a device's owner lets an agent use it
     if (body.settings?.useDevices) body.settings.useDevices = Object.fromEntries(Object.entries(body.settings.useDevices).filter(([nodeId]) => store.node(nodeId)?.ownerId === c.actor.id && store.node(nodeId)?.workspaceId === c.workspaceId));
-    // an owner's new agent may use the owner's own computers, telling them after (Use my computers turns it off)
+    // an owner's new agent may use the owner's own computers, asking first (Use my computers turns it off)
     if (c.actor.kind === "user" && body.settings?.useDevices === undefined) {
       const mine = newAgentDeviceUse(hub, c.workspaceId, c.actor.id);
       if (Object.keys(mine).length) body.settings = { ...body.settings, useDevices: mine } as typeof body.settings;
