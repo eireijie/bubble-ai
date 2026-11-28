@@ -23,6 +23,7 @@ import { Loader, cx } from "./components/ui.tsx";
 import { enterDeskPane, enterPane, staggerRows, usePresence } from "./motion.ts";
 import { noteAppPage, setupProgress, useDismissed, useOnboarding } from "./onboarding.ts";
 import { useFeatures } from "./features.ts";
+import { useNoteTracker } from "./noteStatus.ts";
 import { usePageBackground } from "./chatBackground.ts";
 import { useDesktopAgents } from "./desktop.ts";
 import { LensFilters } from "./components/LensFilters.tsx";
@@ -31,7 +32,6 @@ import { lazyView, preloadViews, type LazyView } from "./lazy.tsx";
 
 // The shell, the Inbox and the open chat come with the app. Every other page is a file of its own,
 // fetched in the background once the app is up (lazy.tsx), so the first file stays small.
-const MorePage = lazyView(() => import("./views/MorePage.tsx").then((m) => m.MorePage));
 const VaultView = lazyView(() => import("./views/VaultView.tsx").then((m) => m.VaultView));
 const AgentsView = lazyView(() => import("./views/AgentsView.tsx").then((m) => m.AgentsView));
 const YouPage = lazyView(() => import("./views/YouPage.tsx").then((m) => m.YouPage));
@@ -53,7 +53,7 @@ const AuthorizeView = lazyView(() => import("./views/AuthorizeView.tsx").then((m
 export const preloadRoute = (route: Route): Promise<void> => viewFor(route)?.preload() ?? Promise.resolve();
 function viewFor(route: Route): Pick<LazyView<object>, "preload"> | null {
   const views: Partial<Record<Route["view"], Pick<LazyView<object>, "preload">>> = {
-    more: MorePage, vault: VaultView, agents: AgentsView, you: YouPage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
+    more: YouPage, vault: VaultView, agents: AgentsView, you: YouPage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
     computers: ComputersView, tasks: TasksView, code: CodeView, marketplace: MarketplaceView, connectors: MarketplaceView, skills: MarketplaceView, mods: MarketplaceView,
     help: HelpView, buddy: BuddyView, authorize: AuthorizeView,
   };
@@ -165,6 +165,9 @@ function Workspace() {
   // desktops open on the chat you were last in (#/), never on a list of places
   const home = useStore((s) => (phone ? null : homeChat(s.channels)));
   const route: Route = !phone && under.view === "chat" && !under.channelId && home ? { view: "chat", channelId: home, threadId: null } : under;
+  const features = useFeatures();
+  // the Profile's Memory tile: how many notes, and how many came in since Memory was last open
+  useNoteTracker(me?.role === "guest", asked.view === "vault");
   const popPresence = usePresence(popped, 140);
   const heldPop = useRef<{ route: Route; node: ReactNode } | null>(null);
   const sidePresence = usePresence(profiled, 200);
@@ -237,12 +240,14 @@ function Workspace() {
     // the bare root on desktops: the chat you were last in (replace, so Back doesn't bounce here
     // again). Not while a pop-up is open over it: that would close it
     if (!phone && loaded && !popped && asked.view === "chat" && !asked.channelId && home) location.replace(href({ view: "chat", channelId: home, threadId: null }));
-    if (!phone && asked.view === "you") go({ view: "settings" });
-    if (!phone && asked.view === "more") go({ view: "chat", channelId: null, threadId: null });
+    // the phone's Profile addresses (and the old More tab) land on the Profile
+    if (!phone && (asked.view === "you" || asked.view === "more")) location.replace(href({ view: "settings", page: null }));
+    // Tasks is a mod: while it's off, its address (the desktop's Go › Tasks, an old link) shows the mod's page
+    if (loaded && asked.view === "tasks" && !features.tasks) location.replace(href({ view: "marketplace", app: "m:tasks" }));
     // Mods live in Settings on desktops
     if (!phone && asked.view === "mods") location.replace(href({ view: "settings", page: "mods" }));
     if (phone && route.view === "chat" && !route.channelId) go({ view: "chats" });
-  }, [phone, route, asked, loaded, popped, home]);
+  }, [phone, route, asked, loaded, popped, home, features.tasks]);
   // a different pop-up starts at its own size
   const popKey = popped ? popupKey(asked) : null;
   useEffect(() => {
@@ -283,9 +288,8 @@ function Workspace() {
       case "chats":
         return <div className="type-chat contents">{phone ? <ChatsPage route={route} /> : <DesktopChats route={route} />}</div>;
       case "you":
-        return <YouPage />;
       case "more":
-        return <MorePage />;
+        return <YouPage />;
       case "dashboard":
         return <DashboardView onBack={phone ? toChats : undefined} />;
       case "marketplace":
@@ -358,7 +362,7 @@ function Workspace() {
     heldPop.current &&
     held &&
     (
-      <SettingsDialog label={popupLabel(held)} closing={!popped} onClose={closePopup} size={popFull && held.view === "vault" ? "full" : popSize === "medium" || popSize === "profile" || popSize === "apps" ? popSize : "large"} swapKey={popupKey(held)} setFull={setPopFull}>
+      <SettingsDialog label={popupLabel(held)} closing={!popped} onClose={closePopup} size={popFull && held.view === "vault" ? "full" : popSize} swapKey={popupKey(held)} setFull={setPopFull}>
         {heldPop.current.node}
       </SettingsDialog>
     );
@@ -430,11 +434,13 @@ function popupLabel(r: Route): string {
     case "connectors":
     case "skills":
     case "mods":
-      return "Connect apps";
+      return "Marketplace";
     case "help":
       return "Help";
     case "about":
       return "What agents know";
+    case "settings":
+      return r.page ? "Settings" : "Profile";
     default:
       return "Settings";
   }

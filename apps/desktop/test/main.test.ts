@@ -238,11 +238,11 @@ describe("desktop device status", () => {
     expect(await f.main.readDeviceStatus()).toBe(false);
   });
 
-  it("puts the sidebar strip on ⌘1-⌘5 (Computers first) and keeps Inbox pointed at its existing route", () => {
+  it("puts the places on ⌘1-⌘5 (Computers first) and keeps Needs you pointed at its existing route", () => {
     const f = fixture();
     const go = f.main.appMenu().find((i: any) => i.label === "Go").submenu;
     expect(go[0]).toMatchObject({ label: "Computers", accelerator: "CmdOrCtrl+1" });
-    const inbox = go.find((i: any) => i.label === "Inbox");
+    const inbox = go.find((i: any) => i.label === "Needs you");
     f.main.init();
     inbox.click();
     expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/dashboard"');

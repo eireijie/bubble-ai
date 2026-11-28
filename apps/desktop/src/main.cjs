@@ -878,14 +878,14 @@ function appMenu() {
     {
       label: "Go",
       submenu: [
-        // ⌘1 to ⌘5 are the sidebar's strip, in its order (the web app answers the same keys)
+        // ⌘1 to ⌘5: the places the Profile and the web app's keys open (Tasks shows its mod while it's off)
         { label: "Computers", accelerator: "CmdOrCtrl+1", click: go("computers") },
         { label: "Memory", accelerator: "CmdOrCtrl+2", click: go("vault") },
-        { label: "Apps and skills", accelerator: "CmdOrCtrl+3", click: go("marketplace") },
+        { label: "Marketplace", accelerator: "CmdOrCtrl+3", click: go("marketplace") },
         { label: "Tasks", accelerator: "CmdOrCtrl+4", click: go("tasks") },
         { label: "Code", accelerator: "CmdOrCtrl+5", click: go("code") },
         { type: "separator" },
-        { label: "Inbox", click: go("dashboard") },
+        { label: "Needs you", click: go("dashboard") },
         { label: "Chats", click: go("chats") },
         { label: "Agents", click: go("agents") },
         { type: "separator" },

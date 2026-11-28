@@ -42,7 +42,7 @@ interface Row {
 /** Things the palette opens after it closes: they outlive it. */
 type After = "org" | "orgs" | "section" | "signout" | null;
 
-/** The places the sidebar's strip has, with their shortcuts (Rail.tsx stripPlaces). */
+/** The places ⌘1 to ⌘5 open (Rail.tsx shortcutTarget, and the desktop's Go menu), with their keys. */
 const PLACE_KEYS: Record<string, number> = { computers: 1, memory: 2, add: 3, tasks: 4, code: 5 };
 
 /** How many of each kind show at most. */
@@ -143,7 +143,7 @@ export function CommandPalette() {
         setOpen(!useStore.getState().paletteOpen);
         return;
       }
-      // ⌘1 Computers, ⌘2 Memory, ⌘3 Connect apps (its pill at the bottom of the sidebar), ⌘4 Tasks, ⌘5 Code (the sidebar's strip, in order), ⌘, Settings
+      // ⌘1 Computers, ⌘2 Memory, ⌘3 Marketplace, ⌘4 Tasks, ⌘5 Code (the Go menu's order), ⌘, the Profile
       const state = useStore.getState();
       const on = resolveFeatures(state.me?.features ?? null);
       const flags = { guest: state.me?.role === "guest", tasks: !!on.tasks, code: !!on.code };

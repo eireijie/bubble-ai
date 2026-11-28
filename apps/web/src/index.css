@@ -1055,7 +1055,7 @@ body.side-resizing iframe { pointer-events: none; }
 @media (max-width: 767px) { .lg-round { width: 42px; height: 42px; } }
 .lg-press:active { transform: scale(0.94); }
 @media (prefers-reduced-transparency: reduce) {
-  .lg-glass, .side.side-glass, .chat-walled .composer-box, .chat-walled .bubble.them { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  .lg-glass, .side.side-glass, .side.side-glass::before, .chat-walled .composer-box, .chat-walled .bubble.them { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
   :root { --lg-bg: #f4f4f6; --lg-bg-strong: #ffffff; --lg-on: #ffffff; }
   :root[data-mode="dark"] { --lg-bg: #242426; --lg-bg-strong: #2c2c2e; --lg-on: #3a3a3c; }
   :root[data-chat-wall] .chat-walled { --bubble-them: #ffffff; }
@@ -1111,9 +1111,20 @@ body.side-resizing iframe { pointer-events: none; }
     border-radius: 0;
     border: 0;
     background: var(--side-tint);
+    box-shadow: inset -1px 0 0 var(--side-line);
+    isolation: isolate;
+  }
+  /* the blur sits on a layer of its own, not on the sidebar: an element with a backdrop-filter
+     becomes the backdrop of everything inside it, and the You strip's frosted glass would then
+     see nothing to blur. This way the chats under the strip blur too. */
+  .side.side-glass::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
     -webkit-backdrop-filter: blur(50px) saturate(1.8);
     backdrop-filter: blur(50px) saturate(1.8);
-    box-shadow: inset -1px 0 0 var(--side-line);
   }
 }
 @media (min-width: 768px) and (prefers-reduced-transparency: reduce) {

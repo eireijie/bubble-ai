@@ -1,59 +1,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
-const { stripPlaces, shortcutTarget, homeChat, rememberChat } = await import("./Rail.tsx");
+const { shortcutTarget, youStatus, modNav, homeChat, rememberChat } = await import("./Rail.tsx");
 
-const base = { guest: false, tasks: true, code: true, computersOn: 0, notes: null, newNotes: false, open: null, vaultTo: "#/vault" };
-
-describe("the sidebar's strip of places (canvas \"Calmer layout\", A1)", () => {
-  it("is Computers, Memory, Tasks and Code; Connect apps has its own pill at the bottom (round 8) and keeps ⌘3", () => {
-    const strip = stripPlaces(base);
-    expect(strip.map((p) => [p.label, p.shortcut])).toEqual([
-      ["Computers", 1],
-      ["Memory", 2],
-      ["Tasks", 4],
-      ["Code", 5],
-    ]);
-    expect(strip.map((p) => p.to)).toEqual(["#/computers", "#/vault", "#/tasks", "#/code"]);
-    expect(strip.some((p) => p.key === "apps")).toBe(false);
-    expect(shortcutTarget(3, { guest: false, tasks: true, code: true })).toBe("#/marketplace");
+describe("the sidebar's foot and keys (2026-11-28 \"Profile holds everything\")", () => {
+  it("says what's on and what waits under your name, leaving out what's zero", () => {
+    expect(youStatus(2, 1)).toBe("2 computers on · 1 needs you");
+    expect(youStatus(1, 3)).toBe("1 computer on · 3 need you");
+    expect(youStatus(0, 2)).toBe("2 need you");
+    expect(youStatus(4, 0)).toBe("4 computers on");
+    expect(youStatus(0, 0)).toBe("");
+    expect(youStatus(0, 120)).toBe("99+ need you");
   });
 
-  it("leaves out Code while its mod is off, and sends Tasks to its mod while that is off", () => {
-    const strip = stripPlaces({ ...base, tasks: false, code: false });
-    expect(strip.map((p) => p.label)).toEqual(["Computers", "Memory", "Tasks"]);
-    const tasks = strip.find((p) => p.key === "tasks")!;
-    expect(tasks.to).toBe("#/marketplace/app/m%3Atasks");
-    expect(tasks.count).toBe("Off");
-  });
-
-  it("gives guests Memory alone", () => {
-    expect(stripPlaces({ ...base, guest: true }).map((p) => p.label)).toEqual(["Memory"]);
-  });
-
-  it("says counts in the tooltip and shows a dot only for a computer that's on or notes that are new", () => {
-    const quiet = stripPlaces({ ...base, notes: 5 });
-    expect(quiet.find((p) => p.key === "memory")).toMatchObject({ count: "5 notes", dot: null });
-    expect(quiet.find((p) => p.key === "computers")).toMatchObject({ count: null, dot: null });
-    const busy = stripPlaces({ ...base, notes: 1, newNotes: true, computersOn: 2 });
-    expect(busy.find((p) => p.key === "memory")).toMatchObject({ count: "1 note", dot: "new" });
-    expect(busy.find((p) => p.key === "computers")).toMatchObject({ count: "2 on", dot: "on" });
-  });
-
-  it("marks the place whose pop-up is open", () => {
-    const on = (open: Parameters<typeof stripPlaces>[0]["open"]) => stripPlaces({ ...base, open }).filter((p) => p.on).map((p) => p.key);
-    expect(on({ view: "computers", computerId: null })).toEqual(["computers"]);
-    expect(on({ view: "vault", path: "shared/a.md" })).toEqual(["memory"]);
-    expect(on({ view: "marketplace", app: "b:gmail" })).toEqual([]);
-    expect(on({ view: "chat", channelId: "c1", threadId: null })).toEqual([]);
-  });
-
-  it("maps ⌘1 to ⌘5 to the same places, and to nothing that isn't there", () => {
+  it("maps ⌘1 to ⌘5 to Computers, Memory, Marketplace, Tasks and Code, and to nothing that isn't there", () => {
     const flags = { guest: false, tasks: true, code: true };
     expect([1, 2, 3, 4, 5].map((n) => shortcutTarget(n, flags))).toEqual(["#/computers", "#/vault", "#/marketplace", "#/tasks", "#/code"]);
     expect(shortcutTarget(5, { ...flags, code: false })).toBeNull();
-    expect(shortcutTarget(1, { ...flags, guest: true })).toBeNull();
-    expect(shortcutTarget(2, { ...flags, guest: true })).toBe("#/vault");
+    expect(shortcutTarget(6, flags)).toBeNull();
+  });
+
+  it("sends ⌘4 to the Tasks mod's page while it is off", () => {
+    expect(shortcutTarget(4, { guest: false, tasks: false, code: false })).toBe("#/marketplace/app/m%3Atasks");
+  });
+
+  it("gives guests Memory alone", () => {
+    const guest = { guest: true, tasks: true, code: true };
+    expect([1, 2, 3, 4, 5].map((n) => shortcutTarget(n, guest))).toEqual([null, "#/vault", null, null, null]);
+  });
+
+  it("lists only the mods that are on under From your mods", () => {
+    expect(modNav({}).map((m) => m.label)).toEqual([]);
+    expect(modNav({ code: true, apple: true }).map((m) => m.label)).toEqual(["Code", "Apple"]);
+    expect(modNav({ code: true, storage: true, apple: true }).map((m) => m.label)).toEqual(["Code", "Storage", "Apple"]);
   });
 });
 

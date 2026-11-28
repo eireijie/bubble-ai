@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { useStore, type Me } from "../src/store.ts";
 import { Rail } from "../src/components/Rail.tsx";
 import { ComputersView } from "../src/views/ComputersView.tsx";
+import { ProfileHome } from "../src/views/settings/home.tsx";
 
 vi.mock("../src/api.ts", () => ({ api: vi.fn(() => new Promise(() => {})), uploadFile: vi.fn() }));
 vi.mock("../src/App.tsx", () => ({ logout: vi.fn() }));
@@ -27,12 +28,17 @@ function role(role: Me["role"]) {
 describe("guest computer UI", () => {
   it.each(["guest", "member", "owner"] as const)("shows computer navigation only to members and owners (%s)", (viewer) => {
     role(viewer);
-    const html = renderToStaticMarkup(createElement(Rail, { route: { view: "dashboard" } }));
-    expect(html.includes('href="#/computers"')).toBe(viewer !== "guest");
-    // nor is Marketplace theirs; everyone gets the rest of the sidebar: your initials, the plus, and Chats, Memory and More
-    expect(html.includes('aria-label="Marketplace"')).toBe(viewer !== "guest");
-    expect(html.includes('aria-label="Computers"')).toBe(viewer !== "guest");
-    for (const control of ["You and settings", "New agent, team or chat", "Chats", "Memory", "More"]) expect(html).toMatch(new RegExp(`aria-label="${control}[",]`));
+    // the sidebar (2026-11-28) has no places row: the +, the chats and you, which opens the Profile
+    const side = renderToStaticMarkup(createElement(Rail, { route: { view: "dashboard" } }));
+    expect(side).not.toContain('href="#/computers"');
+    expect(side).not.toContain('href="#/marketplace"');
+    expect(side).toContain('aria-label="New agent, team or chat"');
+    expect(side).toMatch(/href="#\/settings"[^>]*data-tour="you"|data-tour="you"[^>]*href="#\/settings"/);
+    // the Profile holds the places: Computers and Marketplace are not a guest's
+    const profile = renderToStaticMarkup(createElement(ProfileHome, { search: "", wide: true }));
+    expect(profile.includes('href="#/computers"')).toBe(viewer !== "guest");
+    expect(profile.includes('href="#/marketplace"')).toBe(viewer !== "guest");
+    expect(profile).toContain('href="#/vault"');
   });
 
   it.each([null, "private-screen"])("hides the computers page from guests, including a cached detail (%s)", (computerId) => {
