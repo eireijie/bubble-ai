@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type ModelOption } from "@bubble-ai/core";
@@ -391,7 +392,13 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         return base;
       } finally {
         conn.close();
-        if (dir) fs.rmSync(dir, { recursive: true, force: true });
+        if (dir) {
+          // On Windows the agent's folder can't be removed while the agent is still exiting (it starts
+          // through a .cmd shim, so closing stops the shim first). A folder left behind must never
+          // cost the harness its place in the list.
+          await Promise.race([conn.exited, new Promise((r) => setTimeout(r, 2000).unref())]);
+          await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+        }
       }
     },
   };
