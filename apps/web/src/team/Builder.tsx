@@ -225,7 +225,7 @@ export function TeamBuilder({ team, onChange, name, channelId, saving = false, e
 
   return createPortal(
     <CreateAgentContext.Provider value={(done) => setNewAgent(() => done)}>
-    <div role="dialog" data-team-builder aria-label={`How ${name} works`} className="fixed inset-0 z-50 flex flex-col bg-panel text-ink safe-top">
+    <div role="dialog" data-team-builder aria-label={`How ${name} works`} className="fixed inset-0 win:top-(--wc-h) z-50 flex flex-col bg-panel text-ink safe-top">
       <header className="flex h-[60px] shrink-0 items-center gap-2 px-3 md:px-4">
         <button type="button" onClick={onBack} aria-label="Back" className="circle circle-sm shrink-0">
           <ChevronLeft size={19} />

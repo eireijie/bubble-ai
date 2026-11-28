@@ -28,7 +28,7 @@ export function OfflineBanner({ phone }: { phone: boolean }) {
   if (phone)
     return (
       <>
-        <div className="fixed inset-0 z-40 bg-black/35 pointer-events-none" aria-hidden />
+        <div className="fixed inset-0 win:top-(--wc-h) z-40 bg-black/35 pointer-events-none" aria-hidden />
         <div role="status" className={`m-toast-top glass fixed inset-x-[18px] top-[122px] ${LAYER.toast} h-12 rounded-[8px] flex items-center gap-3 px-[18px] text-body font-medium safe-top`}>
           <Loader2 size={18} strokeWidth={2.2} className="animate-spin text-muted" aria-hidden />
           Reconnecting…

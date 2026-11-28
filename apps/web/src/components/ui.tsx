@@ -102,8 +102,8 @@ export function Modal({ title, onClose, children, wide, drawer = false, headerle
   // on phones the app behind a sheet scales back; the sheet lives in <body> so that scale doesn't touch it
   useSheetBackdrop(!drawer && !still);
   const dialog = (
-    <div className={cx(drawer ? "fixed inset-0 flex justify-end" : cx(!still && "m-scrim", "fixed inset-0 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-12"), LAYER.modal)} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} role="dialog" aria-modal="true" aria-label={label ?? (typeof title === "string" ? title : undefined)} tabIndex={-1} className={cx(drawer ? "m-drawer w-full max-w-[480px] h-dvh bg-panel border-l border-line overflow-y-auto safe-bottom" : cx(!still && "m-dialog", "w-full bg-panel border border-line rounded-t-[16px] sm:rounded-[16px] shadow-panel max-h-[92vh] overflow-y-auto safe-bottom"), !drawer && (wide ? "sm:max-w-2xl" : "sm:max-w-md"), className)}>
+    <div className={cx(drawer ? "fixed inset-0 win:top-(--wc-h) flex justify-end" : cx(!still && "m-scrim", "fixed inset-0 win:top-(--wc-h) flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-12"), LAYER.modal)} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={label ?? (typeof title === "string" ? title : undefined)} tabIndex={-1} className={cx(drawer ? "m-drawer w-full max-w-[480px] h-full bg-panel border-l border-line overflow-y-auto safe-bottom" : cx(!still && "m-dialog", "w-full bg-panel border border-line rounded-t-[16px] sm:rounded-[16px] shadow-panel max-h-[calc(92vh-var(--wc-h))] overflow-y-auto safe-bottom"), !drawer && (wide ? "sm:max-w-2xl" : "sm:max-w-md"), className)}>
         {!headerless && <div className="flex items-center justify-between gap-4 px-5 pt-5 pb-3 sm:px-8 sm:pt-7">
           {typeof title === "string" ? <h2 className="text-base font-semibold">{title}</h2> : <div className="text-base font-semibold">{title}</div>}
           <button onClick={onClose} className="ibtn -mr-1.5" aria-label="Close" title="Close (Esc)">

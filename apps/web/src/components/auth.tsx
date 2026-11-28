@@ -22,7 +22,7 @@ export function AuthPage({ children, themeToggle = true, wide }: { children: Rea
 function ThemeToggle() {
   const { resolvedMode, toggleMode } = useAppearance();
   return (
-    <button onClick={toggleMode} className="circle circle-sm absolute top-4 right-4 text-muted" aria-label={resolvedMode === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
+    <button onClick={toggleMode} className="circle circle-sm absolute top-4 win:top-[calc(var(--wc-h)+16px)] right-4 text-muted" aria-label={resolvedMode === "dark" ? "Switch to light mode" : "Switch to dark mode"}>
       {resolvedMode === "dark" ? <Sun size={16} /> : <Moon size={16} />}
     </button>
   );

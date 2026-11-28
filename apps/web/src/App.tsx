@@ -339,7 +339,7 @@ function Workspace() {
   const view = viewFor(route);
   // a page whose file isn't in yet (only in the app's first moments) holds its place, empty, until it is
   // the first run covers the whole window from its first frame: the workspace never shows under it while it loads
-  const page = <Suspense fallback={route.view === "welcome" ? <div className="fixed inset-0 z-40 bg-panel" /> : <div className="flex-1 min-h-0" />}>{view}</Suspense>;
+  const page = <Suspense fallback={route.view === "welcome" ? <div className="fixed inset-0 win:top-(--wc-h) z-40 bg-panel" /> : <div className="flex-1 min-h-0" />}>{view}</Suspense>;
   if (chatOpen) heldChat.current = page;
   const chatLayer = chatOpen || chatPresence.mounted;
   // the pop-up keeps what it showed while it closes

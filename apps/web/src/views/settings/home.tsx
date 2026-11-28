@@ -257,7 +257,7 @@ export function SettingsHome({ onClose, search }: { onClose?: () => void; search
       <SignOutButton icon={false} className="r11s-grp min-h-[48px] w-full text-[15px] font-medium text-bad" />
 
       {orgs && (
-        <div className="fixed inset-0 z-[120] flex items-end justify-center bg-black/50 md:items-center" onMouseDown={(e) => e.target === e.currentTarget && setOrgs(false)}>
+        <div className="fixed inset-0 win:top-(--wc-h) z-[120] flex items-end justify-center bg-black/50 md:items-center" onMouseDown={(e) => e.target === e.currentTarget && setOrgs(false)}>
           <div role="dialog" aria-modal="true" aria-label="Workspaces" className="w-full max-w-[420px] rounded-t-[16px] border border-line bg-panel pb-6 md:rounded-[16px] safe-bottom">
             <div className="flex justify-end p-3.5 pb-0">
               <button type="button" onClick={() => setOrgs(false)} aria-label="Close" className="circle">

@@ -27,15 +27,20 @@ describe("the Settings pop-up", () => {
   it("comes in three sizes: large 960 and medium 640, both as tall as they need up to 680, and the whole window", () => {
     expect(render(false)).toContain('data-size="large"');
     expect(DIALOG_SIZE.large).toContain("w-[min(960px,calc(100vw-48px))]");
-    expect(DIALOG_SIZE.large).toContain("max-h-[min(680px,calc(100vh-96px))]");
+    expect(DIALOG_SIZE.large).toContain("max-h-[min(680px,calc(100vh-96px-var(--wc-h)))]");
     expect(DIALOG_SIZE.large).not.toMatch(/(^| )h-/);
     expect(DIALOG_SIZE.medium).toContain("w-[min(640px,calc(100vw-48px))]");
-    expect(DIALOG_SIZE.medium).toContain("max-h-[min(680px,calc(100vh-96px))]");
+    expect(DIALOG_SIZE.medium).toContain("max-h-[min(680px,calc(100vh-96px-var(--wc-h)))]");
     expect(DIALOG_SIZE.medium).not.toMatch(/(^| )h-/);
     const medium = render(false, { size: "medium" });
     expect(medium).toContain('data-size="medium"');
     expect(medium).toContain(DIALOG_SIZE.medium);
     expect(render(false, { size: "full" })).toContain(DIALOG_SIZE.full);
+  });
+
+  it("leaves the Windows window buttons their strip: the backdrop starts below it and sizes count it out", () => {
+    expect(render(false)).toContain("win:top-(--wc-h)");
+    for (const size of Object.values(DIALOG_SIZE)) expect(size).not.toMatch(/100vh-\d+px\)/);
   });
 
   it("crossfades what's inside when another place is picked, instead of closing and opening again", () => {
