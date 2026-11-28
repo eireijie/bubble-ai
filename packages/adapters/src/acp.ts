@@ -391,7 +391,9 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         return base;
       } finally {
         conn.close();
-        if (dir) fs.rmSync(dir, { recursive: true, force: true });
+        // tidying up never costs the harness its place in the list: on Windows the folder can't be
+        // removed while the agent that just ran in it is still going, so that's tried again later
+        if (dir) removeLater(dir);
       }
     },
   };
@@ -401,6 +403,15 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
  * Commands that make no sense in a chat run one message at a time: Bubble AI has its own (/new, /compact,
  * /stop, /model, /context), or they act on a running turn that Bubble AI's runs never leave open.
  */
+/** Remove a scratch folder; when it's still in use (Windows), try again a little later, and never throw. Exported for tests. */
+export function removeLater(dir: string, rm: (dir: string) => void = (d) => fs.rmSync(d, { recursive: true, force: true }), tries = 3, waitMs = 5000): void {
+  try {
+    rm(dir);
+  } catch {
+    if (tries > 1) setTimeout(() => removeLater(dir, rm, tries - 1, waitMs), waitMs).unref();
+  }
+}
+
 const ACP_CHAT_SKIP = new Set(["new", "reset", "clear", "compact", "compress", "model", "context", "steer", "queue", "stop"]);
 
 /** The commands from an available_commands_update; an agent runs them when a prompt starts with "/name". Exported for tests. */

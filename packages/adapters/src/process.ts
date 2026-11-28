@@ -38,8 +38,24 @@ export class RunFiles {
 /** How long a cancelled harness gets to stop on SIGTERM before SIGKILL. */
 const KILL_AFTER_MS = 5000;
 
-/** Ask a process to stop, and make it if it won't. On Windows the first signal already ends it. */
-export function stopProcess(child: ChildProcessWithoutNullStreams, killAfterMs = KILL_AFTER_MS): () => void {
+/**
+ * Ask a process to stop, and make it if it won't. On Windows there's no asking, and a harness
+ * installed with npm runs as the child of the cmd.exe that started its .cmd shim (spawnCommand):
+ * ending cmd.exe alone would leave the harness running, still holding its folder (so the folder
+ * can't be removed) and its sign-in. So the whole tree goes, with taskkill.
+ */
+export function stopProcess(child: ChildProcessWithoutNullStreams, killAfterMs = KILL_AFTER_MS, platform: NodeJS.Platform = process.platform, run: typeof execFile = execFile): () => void {
+  if (platform === "win32" && child.pid) {
+    try {
+      run("taskkill", ["/pid", String(child.pid), "/t", "/f"], { windowsHide: true }, (err) => {
+        // taskkill missing or refused: at least end the process itself
+        if (err && child.exitCode === null && child.signalCode === null) child.kill();
+      });
+    } catch {
+      child.kill();
+    }
+    return () => {};
+  }
   child.kill("SIGTERM");
   const timer = setTimeout(() => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");

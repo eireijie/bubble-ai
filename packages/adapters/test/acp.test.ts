@@ -2,7 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { removeLater } from "../src/acp.ts";
+import { stopProcess } from "../src/process.ts";
 import { acpAdapter, acpModels, deviceAdapters, parseAcpUpdate, permissionOutcome, type AdapterEvent } from "../src/index.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-acp-agent.mjs", import.meta.url));
@@ -85,6 +87,21 @@ describe("ACP adapter", () => {
     expect(res.finalText).toMatch(/^Hello world/);
   });
 
+  it("still lists a harness whose scratch folder can't be removed yet (Windows, while it's still stopping)", async () => {
+    const adapter = acpAdapter({ id: "fake", label: "Fake", binary: process.execPath, args: [FAKE] });
+    const real = fs.rmSync;
+    const rm = vi.spyOn(fs, "rmSync").mockImplementation((p, o) => {
+      if (String(p).includes("wisp-acp-")) throw Object.assign(new Error("EPERM, Permission denied"), { code: "EPERM" }); // what Windows said in the No Node.js smoke
+      return real(p, o);
+    });
+    try {
+      const c = await adapter.catalog!();
+      expect(c.version).toBe(process.version);
+    } finally {
+      rm.mockRestore();
+    }
+  });
+
   it("reports a missing binary as an error", async () => {
     const adapter = acpAdapter({ id: "nope", label: "Nope", binary: "wisp-no-such-binary", args: [] });
     await expect(adapter.run({ prompt: "x", cwd: os.tmpdir() }, () => {})).rejects.toThrow();
@@ -133,5 +150,44 @@ describe("ACP pieces", () => {
     // a device's own command for a known harness doesn't follow the agent into its VM
     const moved = deviceAdapters({ kimi: { command: "/opt/homebrew/bin/kimi", args: ["--acp-old"] } });
     expect(moved.kimi.binary).toBe("/opt/homebrew/bin/kimi");
+  });
+});
+
+describe("removing a scratch folder", () => {
+  it("tries again later when it's in use, and never throws", async () => {
+    vi.useFakeTimers();
+    try {
+      let calls = 0;
+      const rm = () => {
+        if (++calls < 3) throw new Error("EBUSY");
+      };
+      expect(() => removeLater("/x", rm, 3, 1000)).not.toThrow();
+      expect(calls).toBe(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(calls).toBe(3);
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(calls).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("stopping a harness on Windows", () => {
+  it("ends the whole tree (cmd.exe and the harness its .cmd shim started), not just cmd.exe", () => {
+    const calls: unknown[][] = [];
+    const child = { pid: 4242, exitCode: null, signalCode: null, kill: vi.fn() } as any;
+    const run = ((cmd: string, args: string[], _opts: unknown, cb: (err: Error | null) => void) => {
+      calls.push([cmd, args]);
+      cb(null);
+    }) as any;
+    stopProcess(child, 5000, "win32", run);
+    expect(calls).toEqual([["taskkill", ["/pid", "4242", "/t", "/f"]]]);
+    expect(child.kill).not.toHaveBeenCalled();
+  });
+  it("still ends the process itself when taskkill can't", () => {
+    const child = { pid: 7, exitCode: null, signalCode: null, kill: vi.fn() } as any;
+    stopProcess(child, 5000, "win32", ((_c: string, _a: string[], _o: unknown, cb: (err: Error | null) => void) => cb(new Error("not found"))) as any);
+    expect(child.kill).toHaveBeenCalled();
   });
 });
