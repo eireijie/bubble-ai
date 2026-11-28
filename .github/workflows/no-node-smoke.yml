@@ -13,6 +13,8 @@ on:
       - apps/desktop/scripts/after-pack.cjs
       - bin/bundled-node.mjs
       - apps/node/src/npm.ts
+      - packages/adapters/src/process.ts
+      - packages/adapters/src/acp.ts
       - .github/workflows/no-node-smoke.yml
   workflow_dispatch:
 permissions:
