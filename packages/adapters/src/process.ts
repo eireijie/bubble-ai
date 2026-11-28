@@ -159,14 +159,7 @@ export function versionLine(out: string): string | null {
   return out.trim().split("\n")[0].split(" · ")[0].trim() || null;
 }
 
-/**
- * How long a harness gets to print its version. Its first start right after an install can be slow,
- * above all on Windows, where the virus scanner first reads every file it loads (Gemini CLI took
- * over 10 s there), and a harness that doesn't answer in time isn't listed until the next look.
- */
-export const VERSION_TIMEOUT_MS = 60_000;
-
 /** First line of `<binary> --version`, or null when it isn't installed. */
 export function commandVersion(binary: string): Promise<string | null> {
-  return execCommand(binary, ["--version"], { timeout: VERSION_TIMEOUT_MS }).then(versionLine, () => null);
+  return execCommand(binary, ["--version"]).then(versionLine, () => null);
 }
