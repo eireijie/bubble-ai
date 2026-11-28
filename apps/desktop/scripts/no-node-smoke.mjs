@@ -133,15 +133,36 @@ try {
     console.log(`installed ${h} in ${Math.round((Date.now() - t) / 1000)}s`);
   }
   await api("POST", `/api/nodes/${node.id}/refresh`, undefined, token).catch(() => {});
+  let last = [];
   const seen = await until(
     "the device to list the harnesses",
     async () => {
       const n = (await api("GET", "/api/nodes", undefined, token)).find((x) => x.id === node.id);
-      const list = n?.harnesses ?? [];
-      return harnesses.every((h) => list.some((x) => x.id === h)) ? list : null;
+      last = n?.harnesses ?? [];
+      return harnesses.every((h) => last.some((x) => x.id === h)) ? last : null;
     },
     60_000,
-  );
+  ).catch((err) => {
+    // what the device does list, and how each one answers --version from where Bubble AI put it
+    console.error(`the device lists: ${JSON.stringify(last.map((x) => [x.id, x.version]))}`);
+    const prefix = path.join(dev, "harnesses");
+    const binDir = isWin ? prefix : path.join(prefix, "bin");
+    const runPath = [PATH, bundledBin, binDir].join(path.delimiter);
+    for (const h of harnesses) {
+      const bin = { "claude-code": "claude" }[h] ?? h;
+      const t = Date.now();
+      try {
+        const out = isWin
+          ? execFileSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `${bin} --version`], { cwd: work, env: { ...env, PATH: runPath }, encoding: "utf8", timeout: 120_000 })
+          : execFileSync(path.join(binDir, bin), ["--version"], { cwd: work, env: { ...env, PATH: runPath }, encoding: "utf8", timeout: 120_000 });
+        console.error(`${bin} --version took ${Date.now() - t}ms: ${out.trim().split("\n")[0]}`);
+      } catch (e) {
+        console.error(`${bin} --version failed after ${Date.now() - t}ms: ${e.message}`);
+      }
+    }
+    if (isWin) console.error(`in ${prefix}: ${fs.existsSync(prefix) ? fs.readdirSync(prefix).join(", ") : "(missing)"}`);
+    throw err;
+  });
   for (const h of harnesses) {
     const v = seen.find((x) => x.id === h)?.version;
     console.log(`${h}: ${v ?? "(no version)"}`);
