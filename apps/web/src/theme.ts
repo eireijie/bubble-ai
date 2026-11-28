@@ -15,7 +15,7 @@ export type ThemeId = (typeof THEMES)[number]["id"];
 /** The themes a person can pick. Swatches are [light-mode accent, dark-mode accent]. */
 export const THEMES = [
   { id: "mono", name: "Mono", blurb: "Black and white. Color only for status and agents.", swatch: ["#171717", "#f5f5f5"] },
-  { id: "mint", name: "Ghost mint", blurb: "Fresh mint with cool grays.", swatch: ["#1aa577", "#43d19c"] },
+  { id: "mint", name: "Mint", blurb: "Fresh mint with cool grays.", swatch: ["#1aa577", "#43d19c"] },
   { id: "iris", name: "Iris", blurb: "Calm periwinkle with cool grays.", swatch: ["#5b5fe0", "#8b8ef8"] },
   { id: "lilac", name: "Lilac", blurb: "Soft and a little playful.", swatch: ["#8455e0", "#b593ff"] },
   { id: "sky", name: "Sky", blurb: "Clear blue, bright and simple.", swatch: ["#1aa3e8", "#38bdf8"] },
