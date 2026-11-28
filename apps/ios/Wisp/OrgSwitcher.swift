@@ -17,10 +17,11 @@ struct WorkspacePage: View {
       CardGroup {
         ForEach(store.orgList) { org in
           Button {
+            guard !store.isCurrent(org) else { return }
             action.run { try await store.switchOrg(org); if store.isCurrent(org) { closeProfile() } }
           } label: { orgRow(org) }
             .buttonStyle(.plain)
-            .disabled(action.busy || store.isCurrent(org))
+            .disabled(action.busy)
             .accessibilityLabel("\(org.name), \(org.role?.capitalized ?? org.subtitle)\(store.isCurrent(org) ? ", current" : org.unread == true ? ", new messages" : "")")
         }
       }
