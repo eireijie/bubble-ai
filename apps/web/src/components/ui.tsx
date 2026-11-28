@@ -533,8 +533,8 @@ export function DeviceInstall({ token, name }: { token: string; name: string }) 
       </div>
       <CopyBlock text={commands[os]} />
       <p className="text-xs text-muted">
-        {os === "unix" && "In Terminal. It installs Bubble AI in ~/bubble-ai (it needs git and Node 22+, and offers Node with Homebrew on a Mac), checks for a VM engine, and keeps the device connected from then on."}
-        {os === "windows" && "In PowerShell. It installs Bubble AI in your home folder (offering git and Node with winget) and keeps the device connected whenever you're signed in."}
+        {os === "unix" && "In Terminal. It installs Bubble AI in ~/bubble-ai (bringing its own Node.js and Git when the computer has none), checks for a VM engine, and keeps the device connected from then on."}
+        {os === "windows" && "In PowerShell. It installs Bubble AI in your home folder (bringing its own Node.js and Git when the computer has none) and keeps the device connected whenever you're signed in."}
         {os === "manual" && "Inside the Bubble AI folder on that device. It stays connected until you close the terminal; `bubble-ai service install node` keeps it running."}
       </p>
     </div>
