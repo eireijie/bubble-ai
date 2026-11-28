@@ -229,7 +229,8 @@ process.exit(0);
   // an agent's scratch folder still there means the agent outlived Bubble AI closing it
   await new Promise((r) => setTimeout(r, 5000));
   const left = fs.readdirSync(work).filter((f) => f.startsWith("wisp-acp-"));
-  console.log(left.length ? `note: ${left.length} agent scratch folder(s) left behind (an agent still running?): ${left.join(", ")}` : "no agent scratch folders left behind");
+  if (left.length) throw new Error(`${left.length} agent scratch folder(s) left behind 5s after the device closed them, so an agent outlived being stopped: ${left.join(", ")}`);
+  console.log("no agent scratch folders left behind");
   console.log("PASS: harnesses installed and started with no Node.js on this computer");
 } catch (err) {
   failed = true;
