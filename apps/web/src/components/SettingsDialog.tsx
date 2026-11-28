@@ -39,14 +39,14 @@ export function escapeCloses(e: { key: string; defaultPrevented: boolean; target
  * whole window less a margin.
  */
 export const DIALOG_SIZE: Record<DialogSize, string> = {
-  large: "min-h-[min(180px,calc(100vh-96px))] max-h-[min(680px,calc(100vh-96px))] w-[min(960px,calc(100vw-48px))]",
-  medium: "min-h-[min(180px,calc(100vh-96px))] max-h-[min(680px,calc(100vh-96px))] w-[min(640px,calc(100vw-48px))]",
-  profile: "min-h-[min(180px,calc(100vh-96px))] max-h-[min(760px,calc(100vh-64px))] w-[min(760px,calc(100vw-48px))]",
-  full: "h-[calc(100vh-48px)] w-[calc(100vw-48px)]",
+  large: "min-h-[min(180px,calc(100vh-96px-var(--wc-h)))] max-h-[min(680px,calc(100vh-96px-var(--wc-h)))] w-[min(960px,calc(100vw-48px))]",
+  medium: "min-h-[min(180px,calc(100vh-96px-var(--wc-h)))] max-h-[min(680px,calc(100vh-96px-var(--wc-h)))] w-[min(640px,calc(100vw-48px))]",
+  profile: "min-h-[min(180px,calc(100vh-96px-var(--wc-h)))] max-h-[min(760px,calc(100vh-64px-var(--wc-h)))] w-[min(760px,calc(100vw-48px))]",
+  full: "h-[calc(100vh-48px-var(--wc-h))] w-[calc(100vw-48px)]",
   // Connect apps (round 8): a fixed 940 × 690 liquid-glass panel with its own header and close button
-  apps: "h-[min(690px,calc(100vh-48px))] w-[min(940px,calc(100vw-48px))]",
+  apps: "h-[min(690px,calc(100vh-48px-var(--wc-h)))] w-[min(940px,calc(100vw-48px))]",
   // the Profile (2026-11-28): 820 wide, two columns, as tall as what it holds up to 808; its own header has the close button
-  account: "min-h-[min(180px,calc(100vh-48px))] max-h-[min(808px,calc(100vh-48px))] w-[min(820px,calc(100vw-48px))]",
+  account: "min-h-[min(180px,calc(100vh-48px-var(--wc-h)))] max-h-[min(808px,calc(100vh-48px-var(--wc-h)))] w-[min(820px,calc(100vw-48px))]",
 };
 
 /**
@@ -88,7 +88,7 @@ export function SettingsDialog({ label, closing, onClose, size = "large", swapKe
       const h = el.offsetHeight;
       if (h <= tallest) return;
       tallest = h;
-      el.style.minHeight = `min(${h}px, calc(100vh - 96px))`;
+      el.style.minHeight = `min(${h}px, calc(100vh - 96px - var(--wc-h)))`;
     });
     ro.observe(el);
     return () => {
@@ -105,7 +105,7 @@ export function SettingsDialog({ label, closing, onClose, size = "large", swapKe
   }, [swapKey]);
   return (
     <div
-      className={cx("settings-pop fixed inset-0 grid place-items-center p-6", LAYER.settings)}
+      className={cx("settings-pop fixed inset-0 win:top-(--wc-h) grid place-items-center p-6", LAYER.settings)}
       data-state={closing ? "out" : "in"}
       data-size={size}
       onMouseDown={(e) => {

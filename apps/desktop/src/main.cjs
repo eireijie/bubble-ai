@@ -124,13 +124,14 @@ app.setAboutPanelOptions?.({ applicationName: "Bubble AI", copyright: "Apache-2.
 
 /**
  * No grey title bar: on a Mac the traffic lights sit inside the sidebar (the page leaves room for
- * them and makes its top strip draggable); on Windows the page runs to the top and the window
- * buttons float over its top-right corner, coloured to match it. Linux keeps its own frame, since
+ * them and makes its top strip draggable); on Windows the window buttons float over the page's
+ * top-right corner, coloured to match it, in a strip the page leaves free along its top (Windows'
+ * usual 32px title bar), so nothing in the page sits under them. Linux keeps its own frame, since
  * window managers there draw very different ones.
  */
 const TITLE_BAR =
   process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 20, y: 32 } }
-  : process.platform === "win32" ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#ffffff", symbolColor: "#1b1a22", height: 40 } }
+  : process.platform === "win32" ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#ffffff", symbolColor: "#1b1a22", height: 32 } }
   : {};
 
 // the page tells us its colours so the Windows buttons blend in, light or dark

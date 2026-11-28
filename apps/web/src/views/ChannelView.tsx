@@ -177,7 +177,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         <BannerSlot.Provider value={bannerSlot}>
         {/* like Messages (round 4): the agent's bubble over a small glass capsule in the middle, round glass
             buttons on either side. It floats over the chat, whose background runs up behind it */}
-        <header className="chat-top win-safe absolute inset-x-0 top-0 z-20 grid grid-cols-[1fr_auto_1fr] items-start gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
+        <header className="chat-top absolute inset-x-0 top-0 z-20 grid grid-cols-[1fr_auto_1fr] items-start gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
           <div className="flex items-center gap-2 pt-1.5">
             {onBack && (
               <span className="md:hidden">

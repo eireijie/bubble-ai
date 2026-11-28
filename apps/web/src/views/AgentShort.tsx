@@ -518,7 +518,7 @@ export function ComputerStage({ agent, computer: given, full = false, onClose }:
 /** The stage in a window of its own, over everything. */
 export function ComputerWindow({ agent, computer, onClose }: { agent: Agent; computer: ComputerInfo; onClose: () => void }) {
   return toBody(
-    <div className="r11-stage fixed inset-0 z-50 flex flex-col" role="dialog" aria-modal="true" aria-label={`${agent.name}'s computer`}>
+    <div className="r11-stage fixed inset-0 win:top-(--wc-h) z-50 flex flex-col" role="dialog" aria-modal="true" aria-label={`${agent.name}'s computer`}>
       <ComputerStage agent={agent} computer={computer} full onClose={onClose} />
     </div>,
   );
