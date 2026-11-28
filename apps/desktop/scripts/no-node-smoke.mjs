@@ -142,7 +142,18 @@ try {
       return harnesses.every((h) => last.some((x) => x.id === h)) ? last : null;
     },
     60_000,
-  ).catch((err) => {
+  ).catch(async (err) => {
+    // how long it does take, if it comes at all
+    const t0 = Date.now();
+    const late = await until(
+      "the device to list them later",
+      async () => {
+        const n = (await api("GET", "/api/nodes", undefined, token)).find((x) => x.id === node.id);
+        return harnesses.every((h) => (n?.harnesses ?? []).some((x) => x.id === h)) ? n.harnesses : null;
+      },
+      4 * 60_000,
+    ).catch(() => null);
+    console.error(late ? `all listed ${Math.round((Date.now() - t0) / 1000) + 60}s after the refresh` : "still not listed 5 minutes after the refresh");
     // what the device does list, and how each one answers --version from where Bubble AI put it
     console.error(`the device lists: ${JSON.stringify(last.map((x) => [x.id, x.version]))}`);
     const prefix = path.join(dev, "harnesses");
@@ -159,6 +170,27 @@ try {
       } catch (e) {
         console.error(`${bin} --version failed after ${Date.now() - t}ms: ${e.message}`);
       }
+    }
+    for (const h of harnesses.filter((x) => x === "gemini")) {
+      const t = Date.now();
+      const child = spawn(isWin ? process.env.ComSpec || "cmd.exe" : path.join(binDir, h), isWin ? ["/d", "/s", "/c", `${h} --acp`] : ["--acp"], { cwd: work, env: { ...env, PATH: runPath }, stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
+      let out = "";
+      let errOut = "";
+      child.stderr.on("data", (d) => (errOut = (errOut + d).slice(-3000)));
+      const answered = await new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(false), 120_000);
+        child.stdout.on("data", (d) => {
+          out += d;
+          if (out.includes('"id":1')) (clearTimeout(timer), resolve(true));
+        });
+        child.on("exit", (code) => (clearTimeout(timer), resolve(`exited ${code}`)));
+        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } } }) + "\n");
+      });
+      console.error(`${h} --acp initialize: ${answered === true ? `answered in ${Date.now() - t}ms` : `no answer (${answered || "120s"})`}; stdout: ${out.slice(0, 300)} stderr: ${errOut.slice(-800)}`);
+      try {
+        if (isWin && child.pid) execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
+        else child.kill();
+      } catch {}
     }
     if (isWin) console.error(`in ${prefix}: ${fs.existsSync(prefix) ? fs.readdirSync(prefix).join(", ") : "(missing)"}`);
     throw err;
