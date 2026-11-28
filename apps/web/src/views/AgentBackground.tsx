@@ -120,7 +120,7 @@ export function BackgroundPanel({ agent, active, onDirty }: { agent: Agent; acti
 
   const b = state?.background;
   const models = catalog?.models ?? [];
-  const chosen = models.find((m) => m.id === (b?.model ?? agent.model));
+  const chosen = models.find((m) => m.id === (b?.model && b.model !== "agent" ? b.model : agent.model));
   const efforts = chosen?.efforts ?? catalog?.efforts ?? [];
   const on = !!b?.enabled;
   const every = b?.everyMinutes ?? 60;
@@ -231,13 +231,13 @@ export function BackgroundPanel({ agent, active, onDirty }: { agent: Agent; acti
               {/* the agent's own model and effort, unless one was picked for checks: then it shows, to change or put back */}
               {b?.model && <Line label="Model for checks">
                 <select aria-label="Model for background checks" className={SELECT} value={b?.model ?? ""} onChange={(e) => void save({ model: e.target.value || null, effort: null })}>
-                  <option value="">{agent.model ? `${agent.name}'s own (${prettyModel(models.find((m) => m.id === agent.model)?.label ?? agent.model)})` : `${agent.name}'s own model`}</option>
+                  <option value="agent">{agent.model ? `${agent.name}'s own (${prettyModel(models.find((m) => m.id === agent.model)?.label ?? agent.model)})` : `${agent.name}'s own model`}</option>
                   {models.map((m) => (
                     <option key={m.id} value={m.id}>
                       {prettyModel(m.label)}
                     </option>
                   ))}
-                  {b?.model && !models.some((m) => m.id === b.model) && <option value={b.model}>{b.model}</option>}
+                  {b?.model && b.model !== "agent" && !models.some((m) => m.id === b.model) && <option value={b.model}>{b.model}</option>}
                 </select>
               </Line>}
               {b?.effort && <Line label="Effort for checks">

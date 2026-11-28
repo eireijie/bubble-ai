@@ -143,11 +143,32 @@ export function planState(plan: PlanUsage | null | undefined, now = new Date(), 
 const SMALL = [/\bnano\b/i, /\b(?:haiku|mini|luna|lite|flash|small|spark|instant)\b/i, /\b(?:cheap(?:est)?|affordable|quick(?:est)?|fast(?:est)?|simple|easier|lightweight)\b/i];
 
 /**
+ * The cheap model each harness offers, as patterns on the model's id or label, best first. Background
+ * checks, memory passes and sorting run on it unless the person picked another model for checks.
+ * A harness not listed (or whose list has none of these) falls back to the name and description guess below.
+ */
+export const CHEAP_MODEL_HINTS: Record<string, RegExp[]> = {
+  "claude-code": [/haiku/i],
+  codex: [/nano/i, /luna/i, /mini/i],
+  gemini: [/flash[-\s]?lite/i, /flash/i],
+  qwen: [/flash/i, /turbo/i, /mini/i],
+  cursor: [/haiku/i, /mini/i, /flash/i],
+};
+
+/** What a person's choice of "Model for checks" is when they want the agent's own model. */
+export const SAME_MODEL_AS_AGENT = "agent";
+
+/**
  * The smallest model a harness offers, for work that only sorts things (is this change worth a
  * full look?): by name first ("nano", then "haiku", "mini", "luna"…), then by what its description
  * says. Undefined when nothing looks small; then the caller keeps the model it had.
  */
-export function smallestModel(models: readonly Pick<ModelOption, "id" | "label" | "description">[]): string | undefined {
+export function smallestModel(models: readonly Pick<ModelOption, "id" | "label" | "description">[], harness?: string): string | undefined {
+  // a harness we know names its cheap model: use that before guessing from words
+  for (const hint of (harness && CHEAP_MODEL_HINTS[harness]) || []) {
+    const m = models.find((x) => hint.test(x.id) || hint.test(x.label));
+    if (m) return m.id;
+  }
   for (const hint of SMALL.slice(0, 2)) {
     const m = models.find((x) => hint.test(x.id.replace(/[-_.]/g, " ")) || hint.test(x.label.replace(/[-_.]/g, " ")));
     if (m) return m.id;
