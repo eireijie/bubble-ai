@@ -273,7 +273,7 @@ function AddRuntime({ device, onClose }: { device: DeviceInfo | undefined; onClo
         <p className="text-muted">
           Then restart <code>bubble-ai node</code> (or press Check again). It shows up here and in Add agent. It's added at the device on purpose: nobody can make a device run a new program from Bubble AI.
         </p>
-        <p className="text-muted">Running an agent somewhere else entirely? Add it as an agent and connect it with wisp-mcp from its Connect tab.</p>
+        <p className="text-muted">Running an agent somewhere else entirely? Add it as an agent and connect it with bubble-ai-mcp from its Connect tab.</p>
       </div>
       <div className="flex justify-end">
         <Prim onClick={onClose} className="max-sm:w-full">

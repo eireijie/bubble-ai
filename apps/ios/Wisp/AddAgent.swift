@@ -274,7 +274,7 @@ struct AddAgent: View {
           }
         }
         if external {
-          CardCaption("Set it up where it already runs. It connects to Bubble AI through the API or wisp-mcp.")
+          CardCaption("Set it up where it already runs. It connects to Bubble AI through the API or bubble-ai-mcp.")
         } else {
           // the AI it would run on isn't signed in on its device: say so, with Sign in, before it's made
           HarnessSignInNotice(harness: draft.harness, node: node)

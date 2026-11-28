@@ -133,7 +133,7 @@ export function harnessSupportsConnectors(harnessId: string, kind: ConnectorKind
 export function connectorUnsupportedReason(harnessId: string, kind: ConnectorKind = "mcp-http"): string | null {
   if (harnessSupportsConnectors(harnessId, kind)) return null;
   const label = harnessLabel(harnessId);
-  return harnessProtocol(harnessId) === "mcp" ? `${label} connects through wisp-mcp, so it can't use connected apps here` : `${label} can't use connected apps yet`;
+  return harnessProtocol(harnessId) === "mcp" ? `${label} connects through bubble-ai-mcp, so it can't use connected apps here` : `${label} can't use connected apps yet`;
 }
 
 export const CONNECTOR_HELP = "Pick an agent that can use connected apps, or make one with Claude Code or Codex.";

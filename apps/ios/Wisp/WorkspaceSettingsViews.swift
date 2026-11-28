@@ -222,7 +222,7 @@ struct ConnectionsSettingsView: View {
 
   var body: some View {
     SettingsPage("Outside agents", id: "connections") {
-      group("Connection tokens", kind: "connection", name: { _ in "wisp-mcp" }, none: "None.", hint: "Made on an agent's Connect tab, for a harness that runs elsewhere.")
+      group("Connection tokens", kind: "connection", name: { _ in "bubble-ai-mcp" }, none: "None.", hint: "Made on an agent's Connect tab, for a harness that runs elsewhere.")
       group("Harnesses on devices", kind: "harness", name: { $0.device ?? "Device" }, none: "None.", hint: "Disconnecting one makes the device get a fresh one next run.")
       StatusLine(error: action.error)
     }

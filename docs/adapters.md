@@ -7,11 +7,11 @@ There are three ways an agent harness can take part in Bubble AI. Most harnesses
 | Claude Code, Codex | Their own adapters (`claude -p`, `codex exec`) |
 | Hermes, Gemini CLI, OpenCode, Goose, Kimi CLI, Qwen Code, Cursor, OpenClaw | The ACP adapter (`hermes acp`, `gemini --acp`, `opencode acp`, …). Hermes and Kimi CLI also come with the VM image and run inside the agent's VM, like Claude Code and Codex (see [Computers](computers.md)) |
 | Anything else that speaks ACP | Declare it on the device (below) |
-| Anything that speaks MCP | `wisp-mcp` from wherever it runs |
+| Anything that speaks MCP | `bubble-ai-mcp` from wherever it runs |
 
 ## 1. MCP only (no code needed)
 
-Any harness that supports MCP servers can add `wisp-mcp` with an agent token (Agent page → **Create connection token**). It gets these tools:
+Any harness that supports MCP servers can add `bubble-ai-mcp` with an agent token (Agent page → **Create connection token**). It gets these tools:
 
 | Tool | Purpose |
 | --- | --- |
@@ -33,7 +33,7 @@ The limitation: MCP is pull-based, so the harness only acts when its own session
 
 ## 2. Any ACP agent (no code needed)
 
-The [Agent Client Protocol](https://agentclientprotocol.com) is how editors like Zed drive coding agents, and most agent CLIs speak it. Bubble AI is an ACP client: for each run it starts the agent, opens (or resumes) a session with `wisp-mcp` attached as an MCP server, sends the prompt, and streams what the agent does. It answers the agent's permission requests from the agent's access level (read-only agents may read and search but not edit or run commands), picks the model from the agent's settings when the agent offers models, and switches to a no-approvals mode for full access when the agent has one.
+The [Agent Client Protocol](https://agentclientprotocol.com) is how editors like Zed drive coding agents, and most agent CLIs speak it. Bubble AI is an ACP client: for each run it starts the agent, opens (or resumes) a session with `bubble-ai-mcp` attached as an MCP server, sends the prompt, and streams what the agent does. It answers the agent's permission requests from the agent's access level (read-only agents may read and search but not edit or run commands), picks the model from the agent's settings when the agent offers models, and switches to a no-approvals mode for full access when the agent has one.
 
 To run an ACP agent Bubble AI doesn't know yet, declare it in the device's `~/.bubble-ai/node.json` and restart `bubble-ai node`:
 
@@ -50,7 +50,7 @@ To run an ACP agent Bubble AI doesn't know yet, declare it in the device's `~/.b
 
 Inside a VM, the ACP adapter starts the copy of the agent that comes with the VM image (`hermes acp`, `kimi acp`) through the run's `launch` option, so a device's own `command` or `args` for a known harness only apply to runs on the device. To put another harness in the VM, install it in `docker/computer/Dockerfile`, add its id to `VM_HARNESSES` in `packages/core/src/harnesses.ts`, and give it a sign-in command and a signed-in check in `apps/node/src/computers/docker.ts`. The second entry changes how a known harness starts (for an older version). Commands come only from the device's own config, never from the hub.
 
-Some agents (OpenClaw) refuse MCP servers per session. Bubble AI still runs them, says so in the conversation, and you can add `wisp-mcp` to that agent's own MCP settings instead.
+Some agents (OpenClaw) refuse MCP servers per session. Bubble AI still runs them, says so in the conversation, and you can add `bubble-ai-mcp` to that agent's own MCP settings instead.
 
 ## 3. A native adapter
 
@@ -65,7 +65,7 @@ export const myHarness: HarnessAdapter = {
     // input.prompt     - the request, with recent conversation and the agent's instructions
     // input.cwd        - the agent's working directory on this device (a checkout of the task branch for team coding tasks)
     // input.sessionId  - resume this harness session if set (one per team/thread)
-    // input.mcp        - command/args/env to register wisp-mcp with the harness
+    // input.mcp        - command/args/env to register bubble-ai-mcp with the harness
     // input.model      - model id from the agent's settings (null = harness default)
     // input.effort     - reasoning effort (null = default)
     // input.access     - "read-only" | "edit" | "full"; map it to the harness's sandbox/permissions

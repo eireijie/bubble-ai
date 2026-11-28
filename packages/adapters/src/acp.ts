@@ -329,7 +329,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
           } catch (err) {
             // some agents (OpenClaw) refuse per-session MCP servers; run without Bubble AI's tools rather than not at all
             if (!mcpServers.length || !/mcp/i.test((err as Error).message)) throw err;
-            onEvent({ type: "status", text: `${info.label} doesn't accept Bubble AI's tools per session; add wisp-mcp to its own MCP settings to give it chat, memory and computer tools.` });
+            onEvent({ type: "status", text: `${info.label} doesn't accept Bubble AI's tools per session; add bubble-ai-mcp to its own MCP settings to give it chat, memory and computer tools.` });
             session = await conn.request("session/new", { cwd: input.cwd, mcpServers: [] }, 120_000);
           }
           sessionId = session?.sessionId;

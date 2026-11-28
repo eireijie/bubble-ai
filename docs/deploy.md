@@ -153,7 +153,7 @@ It writes and starts the service described below for your system, with that term
 
 ### macOS (LaunchAgent)
 
-Run this inside the wisp repo, from a terminal where your agent CLIs work. It saves that terminal's `PATH` into the LaunchAgent, because launchd otherwise starts programs with a minimal `PATH` and `bubble-ai node` wouldn't find `claude`, `codex` or the others.
+Run this inside the Bubble AI repo, from a terminal where your agent CLIs work. It saves that terminal's `PATH` into the LaunchAgent, because launchd otherwise starts programs with a minimal `PATH` and `bubble-ai node` wouldn't find `claude`, `codex` or the others.
 
 ```bash
 mkdir -p ~/.bubble-ai
