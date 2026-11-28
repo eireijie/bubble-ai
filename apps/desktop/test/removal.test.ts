@@ -365,14 +365,14 @@ describe("the same list as uninstall.sh", () => {
   it("names what the README and the service code say on Windows", () => {
     const readme = fs.readFileSync(path.join(repo, "README.md"), "utf8");
     const at = locations({ platform: "win32", home: "C:\\Users\\a", appData: "C:\\Users\\a\\AppData\\Roaming" });
-    for (const needle of ["%USERPROFILE%\\bubble-ai", "%USERPROFILE%\\.bubble-ai", "%APPDATA%\\Bubble AI", "%USERPROFILE%\\wisp", "%USERPROFILE%\\.wisp", "%APPDATA%\\Wisp", "**Wisp hub**", "**Wisp node**"]) expect(readme).toContain(needle);
+    for (const needle of ["%USERPROFILE%\\bubble-ai", "%USERPROFILE%\\.bubble-ai", "%APPDATA%\\Bubble AI", "%USERPROFILE%\\wisp", "%USERPROFILE%\\.wisp", "%APPDATA%\\Wisp", "**Bubble AI hub**", "**Wisp hub**", "**Wisp node**"]) expect(readme).toContain(needle);
     expect(at.installDirs[0]).toBe("C:\\Users\\a\\bubble-ai");
     expect(at.stateDirs[0]).toBe("C:\\Users\\a\\.bubble-ai");
     expect(at.appFiles[0]).toBe("C:\\Users\\a\\AppData\\Roaming\\Bubble AI");
     expect(at.commands).toContain("C:\\Users\\a\\.local\\bin\\bubble-ai.cmd");
     expect(at.commands).toContain("C:\\Users\\a\\.local\\bin\\wisp.cmd");
     expect(at.commands).toContain("C:\\Users\\a\\.local\\bin\\wisp-entry.ps1");
-    expect(LIST.scheduledTasks).toEqual(["Wisp hub", "Wisp node", "Warren hub", "Warren node"]);
+    expect(LIST.scheduledTasks).toEqual(["Bubble AI hub", "Bubble AI node", "Wisp hub", "Wisp node", "Warren hub", "Warren node"]);
     const install = fs.readFileSync(path.join(repo, "install.ps1"), "utf8");
     expect(install).toContain('@("bubble-ai", "bubble-ai-mcp", "bubble-ai-hub", "wisp", "wisp-mcp", "wisp-hub")');
     expect(install).toContain("$Alias-entry.ps1");
