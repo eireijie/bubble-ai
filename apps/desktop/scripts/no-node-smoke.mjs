@@ -151,9 +151,9 @@ try {
         const n = (await api("GET", "/api/nodes", undefined, token)).find((x) => x.id === node.id);
         return harnesses.every((h) => (n?.harnesses ?? []).some((x) => x.id === h)) ? n.harnesses : null;
       },
-      4 * 60_000,
+      30_000,
     ).catch(() => null);
-    console.error(late ? `all listed ${Math.round((Date.now() - t0) / 1000) + 60}s after the refresh` : "still not listed 5 minutes after the refresh");
+    console.error(late ? `all listed ${Math.round((Date.now() - t0) / 1000) + 60}s after the refresh` : "still not listed 90s after the refresh");
     // what the device does list, and how each one answers --version from where Bubble AI put it
     console.error(`the device lists: ${JSON.stringify(last.map((x) => [x.id, x.version]))}`);
     const prefix = path.join(dev, "harnesses");
@@ -191,6 +191,32 @@ try {
         if (isWin && child.pid) execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore" });
         else child.kill();
       } catch {}
+    }
+    // the device's own code for it, in the app's engine, exactly as the device runs it
+    const probe2 = path.join(work, "probe2.mjs");
+    fs.writeFileSync(
+      probe2,
+      `const { commandVersion, deviceAdapters } = await import(${url(path.join(wisp, "packages", "adapters", "src", "index.ts"))});
+const watchdog = setTimeout(() => (console.log("probe: still hanging after 150s"), process.exit(3)), 150_000);
+for (const h of ${JSON.stringify(harnesses)}) {
+  const bin = { "claude-code": "claude" }[h] ?? h;
+  let t = Date.now();
+  const tick = setInterval(() => console.log("probe: " + h + " still waiting after " + (Date.now() - t) + "ms"), 15_000);
+  console.log("probe: " + h + " commandVersion → " + JSON.stringify(await commandVersion(bin)) + " in " + (Date.now() - t) + "ms");
+  t = Date.now();
+  const c = await deviceAdapters({})[h].catalog();
+  console.log("probe: " + h + " catalog → version " + JSON.stringify(c?.version) + ", " + (c?.models?.length ?? 0) + " models in " + (Date.now() - t) + "ms");
+  clearInterval(tick);
+}
+clearTimeout(watchdog);
+process.exit(0);
+`,
+    );
+    try {
+      const out = execFileSync(exe, ["--import", JSON.parse(tsx), probe2], { cwd: work, env: { ...env, PATH: runPath }, encoding: "utf8", timeout: 200_000 });
+      console.error(out.trim());
+    } catch (e) {
+      console.error(`probe failed: ${e.message}\n${e.stdout ?? ""}`);
     }
     if (isWin) console.error(`in ${prefix}: ${fs.existsSync(prefix) ? fs.readdirSync(prefix).join(", ") : "(missing)"}`);
     throw err;
