@@ -449,7 +449,8 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
       return fail(err.name === "TimeoutError" || err.name === "AbortError" ? "The hub request timed out. Try connecting again." : `Couldn't reach the hub: ${err.message}`);
     }
   }
-  // allowed already (or not a Mac): agents can use its screen from the start
+  // allowed already on a Mac, or said yes to the question on Windows and Linux: agents can use its screen from the start
+  await askDeviceConsent();
   screenOnByDefault();
   config.device = true;
   save();
@@ -558,6 +559,28 @@ function screenOnByDefault() {
   engine.writeNodeConfig({ shareScreen: true });
   refresh();
   return true;
+}
+
+let consentAsking = null;
+
+/**
+ * Windows and Linux have no system prompt for agents using the screen, so ask once per device (a
+ * second device joining later asks too) before it turns on. Not now leaves it off until the tray's checkbox.
+ */
+function askDeviceConsent() {
+  if (!permissions.consentNeeded({ platform: process.platform, node: engine.readNodeConfig() })) return Promise.resolve();
+  consentAsking ??= (async () => {
+    try {
+      const { buttons, ...text } = permissions.consentPrompt();
+      const { response } = await dialog.showMessageBox(win, { type: "question", buttons, defaultId: 0, cancelId: 1, ...text });
+      engine.writeNodeConfig({ screenConsent: response === 0 });
+    } catch {
+      // no answer, no consent: asked again next time
+    } finally {
+      consentAsking = null;
+    }
+  })();
+  return consentAsking;
 }
 
 /** @type {BrowserWindow | null} */
@@ -1148,8 +1171,9 @@ ipcMain.handle("notifications:open-settings", async (e) => {
 // First run: "Let your agents use this Mac". Live statuses, an Allow per permission, and the screen
 // turns on for agents once they can use it.
 const permissionsAsked = new Set();
-ipcMain.handle("permissions:status", (e) => {
+ipcMain.handle("permissions:status", async (e) => {
   if (!fromHub(e)) return null;
+  await askDeviceConsent();
   screenOnByDefault();
   const n = engine.readNodeConfig();
   return { platform: process.platform, name: deviceName(), statuses: permissionStatus(), screenOn: !!n.shareScreen && !n.noScreen };
