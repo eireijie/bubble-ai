@@ -9,7 +9,7 @@ import { ConnectionInstructions } from "../components/ConnectionInstructions.tsx
 import { effortName, prettyModel } from "../components/EffortSlider.tsx";
 import { AppTile } from "../components/MarketParts.tsx";
 import { AGENT_TYPES, START_APPS, type AgentType, type AgentTypeId } from "./onboarding/agentTypes.ts";
-import { HARNESSES, accountsSignedIn, preferSignedIn, roleSentence, runsInVm, type Agent, type AgentSignIn, type Connector, type DiscoveredAgent, type Skill } from "@bubble-ai/core";
+import { HARNESSES, accountsSignedIn, offerToSetUp, preferSignedIn, roleSentence, runsInVm, type Agent, type AgentSignIn, type Connector, type DiscoveredAgent, type Skill } from "@bubble-ai/core";
 import { HarnessSignInButton } from "../components/HarnessSignInButton.tsx";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
@@ -579,7 +579,8 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
   ];
   // every AI it can run with, the ones installed on the device first; the rest say "Not installed" and offer Install
   const notInstalled = (id: string) => !!node?.harnesses && !installed.has(id);
-  const runnable = harnesses.filter((h) => h.protocol !== "mcp").sort((a, b) => Number(notInstalled(a.id)) - Number(notInstalled(b.id)));
+  // one that installs only by hand (Cursor) is left out until the device has it: Install would only fail
+  const runnable = harnesses.filter((h) => h.protocol !== "mcp" && (h.id.startsWith("acp:") || offerToSetUp(h.id, !notInstalled(h.id)))).sort((a, b) => Number(notInstalled(a.id)) - Number(notInstalled(b.id)));
   const [installing, setInstalling] = useState<string | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const installHere = async (id: string) => {

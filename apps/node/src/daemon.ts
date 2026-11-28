@@ -26,6 +26,10 @@ import { screenSlug } from "./computers/agent-screens.ts";
 import { mcpBundle } from "./vm-tools.ts";
 import { NO_NODE, findNpmDir, harnessPrefix, npmInstall, prefixBin, withDir, withHarnessBin } from "./npm.ts";
 import { HERMES_PIN, hermesBinDir, installHermes } from "./hermes-install.ts";
+import { GOOSE_RELEASE, installRelease, type PinnedRelease } from "./release-install.ts";
+
+/** Harnesses installed from a pinned GitHub release (HARNESSES[].install.installer "release"). */
+const RELEASES: Record<string, PinnedRelease> = { goose: GOOSE_RELEASE };
 import { discoverAgents, readDiscovered } from "./discover.ts";
 import { agentFolder } from "./agent-dir.ts";
 import { runFailed, withReason } from "./run-failure.ts";
@@ -1107,8 +1111,18 @@ export class NodeDaemon {
       this.log("installed Hermes");
       return output;
     }
+    const release = harnessInfo(id)?.install?.installer === "release" ? RELEASES[id] : undefined;
+    if (release) {
+      // into Bubble AI's harness folder, like npm's, found after whatever the person has
+      const bin = prefixBin(harnessPrefix(this.cfg.dir));
+      this.log(`installing ${release.label} ${release.version} into ${bin}`);
+      const output = await installRelease(release, { dest: bin, device: this.cfg.name });
+      process.env.PATH = withHarnessBin(bin, process.env.PATH);
+      this.log(`installed ${release.label}`);
+      return output;
+    }
     const pkg = harnessInfo(id)?.install?.npm;
-    if (!pkg) throw new Error(`${harnessLabel(id)} isn't installed with npm; install it on ${this.cfg.name} with its own installer`);
+    if (!pkg) throw new Error(`Bubble AI can't install ${harnessLabel(id)} by itself. Install it on ${this.cfg.name} with its own installer, then press Check.`);
     // look again each time: someone may have installed Node.js since the last try, and a GUI-launched app has a short PATH
     const npmDir = findNpmDir();
     if (!npmDir) throw new Error(`${NO_NODE}, and ${harnessLabel(id)} is installed with it. Install Node.js from https://nodejs.org, then try again.`);

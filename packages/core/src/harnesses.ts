@@ -27,10 +27,13 @@ export interface HarnessInfo {
   /**
    * How to install it on a device. `npm` packages Bubble AI can install itself when the device's owner
    * presses Install (the device installs <npm> into its own Bubble AI folder; the hub only names the harness).
-   * `installer` harnesses have their own official installer, which the device runs from a copy pinned
-   * to a release (apps/node/src/hermes-install.ts), never the live script. Others show `command` to copy, or `docs`.
+   * `installer` harnesses have their own official install, which the device runs pinned to a release,
+   * never the live script: Hermes's installer (apps/node/src/hermes-install.ts), or a program from a
+   * GitHub release checked against its published hash (apps/node/src/release-install.ts). Others show
+   * `command` to copy, or `docs`, and aren't offered where a person picks an app to set up unless the
+   * device already has them (Cursor publishes no hashes or fixed versions to pin).
    */
-  install?: { npm?: string; installer?: "hermes"; command?: string; docs?: string };
+  install?: { npm?: string; installer?: "hermes" | "release"; command?: string; docs?: string };
 }
 
 export const HARNESSES: HarnessInfo[] = [
@@ -39,7 +42,7 @@ export const HARNESSES: HarnessInfo[] = [
   { id: "hermes", label: "Hermes", binary: "hermes", protocol: "acp", acpArgs: ["acp"], note: "Nous Research's agent, with its own skills", blurb: "Made by Nous Research. An open-source agent with its own skills.", account: "Use an account from an AI provider you choose. Bubble AI connects it for you.", login: "hermes setup", install: { installer: "hermes", command: "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash", docs: "https://github.com/NousResearch/hermes-agent" } },
   { id: "gemini", label: "Gemini CLI", binary: "gemini", protocol: "acp", acpArgs: ["--acp"], note: "Google's agent", blurb: "Made by Google. Works with Gemini models.", account: "Sign in with a Google account. There is a free tier.", signup: "https://gemini.google.com", login: "gemini (then sign in)", install: { npm: "@google/gemini-cli" } },
   { id: "opencode", label: "OpenCode", binary: "opencode", protocol: "acp", acpArgs: ["acp"], note: "Open-source agent for any model", blurb: "An open-source agent that works with many AI models.", account: "Use an account from an AI provider you choose.", login: "opencode auth login", install: { npm: "opencode-ai" } },
-  { id: "goose", label: "Goose", binary: "goose", protocol: "acp", acpArgs: ["acp"], note: "Block's open-source agent", blurb: "Made by Block. An open-source agent that works with many AI models.", account: "Use an account from an AI provider you choose.", login: "goose configure", install: { command: "curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash", docs: "https://block.github.io/goose/docs/getting-started/installation" } },
+  { id: "goose", label: "Goose", binary: "goose", protocol: "acp", acpArgs: ["acp"], note: "Block's open-source agent", blurb: "Made by Block. An open-source agent that works with many AI models.", account: "Use an account from an AI provider you choose.", login: "goose configure", install: { installer: "release", command: "curl -fsSL https://github.com/block/goose/releases/download/stable/download_cli.sh | CONFIGURE=false bash", docs: "https://block.github.io/goose/docs/getting-started/installation" } },
   { id: "kimi", label: "Kimi CLI", binary: "kimi", protocol: "acp", acpArgs: ["acp"], note: "Moonshot's agent", blurb: "Made by Moonshot AI. Works with Kimi models.", account: "Needs a Moonshot (Kimi) account, signed in on the device.", login: "kimi login", install: { npm: "@moonshot-ai/kimi-code", docs: "https://github.com/MoonshotAI/kimi-code" } },
   { id: "qwen", label: "Qwen Code", binary: "qwen", protocol: "acp", acpArgs: ["--acp"], note: "Alibaba's agent", blurb: "Made by Alibaba. Works with Qwen models.", account: "Sign in with the account Qwen Code asks for on the device.", login: "qwen (then sign in)", install: { npm: "@qwen-code/qwen-code" } },
   { id: "cursor", label: "Cursor", binary: "cursor-agent", protocol: "acp", acpArgs: ["acp"], note: "Cursor's agent CLI", blurb: "Made by Cursor, the code editor company.", account: "Needs a Cursor account, signed in on the device.", login: "cursor-agent login", install: { command: "curl https://cursor.com/install -fsS | bash", docs: "https://cursor.com/cli" } },
@@ -68,6 +71,14 @@ export function harnessInfo(id: string): HarnessInfo | undefined {
 export function oneTapInstall(id: string): boolean {
   const i = harnessInfo(id)?.install;
   return !!(i?.npm || i?.installer);
+}
+
+/**
+ * Whether to offer it where a person picks an app to set up: Bubble AI installs it, or the device
+ * already has it. One that has to be installed by hand (Cursor) would only end in an error there.
+ */
+export function offerToSetUp(id: string, installed: boolean): boolean {
+  return installed || oneTapInstall(id);
 }
 
 export function harnessLabel(id: string): string {

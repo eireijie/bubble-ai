@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentType } from "react";
 import { Check, Loader2 } from "lucide-react";
-import { HARNESSES, MODEL_PROVIDER_INFO, harnessLabel, type HarnessSettings, type ModelConnection, type ModelProvider } from "@bubble-ai/core";
+import { HARNESSES, MODEL_PROVIDER_INFO, harnessLabel, offerToSetUp, type HarnessSettings, type ModelConnection, type ModelProvider } from "@bubble-ai/core";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { unavailable } from "../../join.ts";
@@ -282,10 +282,11 @@ export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; d
     if (alive.current) onDone(channelId);
   };
 
-  const rest = HARNESSES.filter((h) => h.protocol !== "mcp" && !FEATURED.some((f) => f.harness === h.id));
+  const installed = (id: string) => justInstalled.includes(id) || !!device?.harnesses?.some((x) => x.id === id);
+  // only apps Bubble AI can install here, or that this computer already has: no dead ends
+  const rest = HARNESSES.filter((h) => h.protocol !== "mcp" && !FEATURED.some((f) => f.harness === h.id) && offerToSetUp(h.id, installed(h.id)));
   const signedIn = (id: string) => !!foundOn(device, connections ?? [], id);
   const feat = FEATURED.find((f) => f.harness === sel);
-  const installed = (id: string) => justInstalled.includes(id) || !!device?.harnesses?.some((x) => x.id === id);
 
   return (
     <div className="flex w-full max-w-[640px] flex-col items-center">

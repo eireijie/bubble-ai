@@ -31,7 +31,7 @@ async function checkAgain(deviceId: string) {
  */
 export function installedNote(h: HarnessInfo, deviceName: string, result: unknown): string {
   const connected = (result as { connected?: unknown } | null)?.connected;
-  if (h.install?.installer) return typeof connected === "string" ? `${h.label} is installed on ${deviceName} and uses your ${connected}.` : `${h.label} is installed on ${deviceName}.`;
+  if (h.install?.installer === "hermes") return typeof connected === "string" ? `${h.label} is installed on ${deviceName} and uses your ${connected}.` : `${h.label} is installed on ${deviceName}.`;
   return `${h.label} is installed on ${deviceName}. Sign it in before agents use it.`;
 }
 

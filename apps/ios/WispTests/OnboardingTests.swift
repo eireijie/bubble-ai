@@ -167,6 +167,14 @@ final class OnboardingTests: XCTestCase {
     XCTAssertEqual(OnboardingAI.harness(for: "xai", kind: "key", providers: providers, support: []), "hermes")
   }
 
+  func testMoreAppsOffersOnlyWhatCanBeSetUp() {
+    // Goose installs with one tap now; Cursor only by hand, so it shows once the computer has it
+    let ids = OnboardingAI.offered { _ in false }.map(\.id)
+    XCTAssertTrue(ids.contains("goose"))
+    XCTAssertFalse(ids.contains("cursor"))
+    XCTAssertTrue(OnboardingAI.offered { $0 == "cursor" }.map(\.id).contains("cursor"))
+  }
+
   func testTheAIPageOneButton() {
     XCTAssertEqual(OnboardingAI.next(nil, signedIn: false, installed: false, hasDevice: true), .none)
     XCTAssertEqual(OnboardingAI.next("claude-code", signedIn: true, installed: true, hasDevice: true), .use)

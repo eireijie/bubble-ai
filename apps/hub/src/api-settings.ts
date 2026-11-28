@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { MAX_PINS, harnessInfo, oneTapInstall, splitDetails, type UserPrefs } from "@bubble-ai/core";
+import { MAX_PINS, harnessInfo, harnessLabel, oneTapInstall, splitDetails, type UserPrefs } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { bearer, hashPassword, issueToken, revokeSubjectTokens, verifyPassword } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
@@ -483,8 +483,9 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!n) return;
     const body = parse(z.object({ harness: z.string().max(60) }), req.body, reply);
     if (!body) return;
-    if (!oneTapInstall(body.harness)) return reply.code(400).send({ error: "Bubble AI can't install that one for you; use its installer on the device" });
-    const installer = !!harnessInfo(body.harness)?.install?.installer;
+    if (!oneTapInstall(body.harness)) return reply.code(400).send({ error: `Bubble AI can't install ${harnessLabel(body.harness)} by itself. Install it on the device with its own installer, then press Check.` });
+    // Hermes's installer sets up Python and its packages, and keeps the model in its own config
+    const installer = harnessInfo(body.harness)?.install?.installer === "hermes";
     const credential = installer ? await hub.installCredential(c.workspaceId, c.actor.id, n.id, body.harness).catch(() => null) : null;
     if (credential) hub.models.used(credential.connectionId);
     try {
