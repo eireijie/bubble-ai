@@ -1,5 +1,5 @@
 name: No Node.js smoke
-# Proves each desktop app gets its agents on a computer with no Node.js: builds the app, hides this
+# Proves each desktop app gets its agents on a computer with no Node.js (and that its own Git works): builds the app, hides this
 # runner's Node.js and npm, starts the app's own hub and device the way the app runs them, and
 # installs Codex, Claude Code and Gemini CLI the way onboarding does (apps/desktop/scripts/no-node-smoke.mjs).
 # It never publishes: no tags, no releases.
@@ -12,6 +12,10 @@ on:
       - apps/desktop/scripts/no-node-smoke.mjs
       - apps/desktop/scripts/after-pack.cjs
       - bin/bundled-node.mjs
+      - bin/bundled-git.mjs
+      - bin/portable-git.mjs
+      - packages/adapters/src/acp.ts
+      - packages/adapters/src/process.ts
       - apps/node/src/npm.ts
       - .github/workflows/no-node-smoke.yml
   workflow_dispatch:

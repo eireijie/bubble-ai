@@ -16,8 +16,10 @@ import { withDetails } from "@bubble-ai/core";
  * desktop app drives), skipping what needs a person at the keyboard (its setup wizard, the messaging
  * gateway) and the extras Bubble AI already brings (browser tools, Computer Use). Its prerequisites
  * stage is skipped on macOS and Linux too: it would reach for Homebrew, sudo or the Xcode tools
- * dialog for optional extras (ripgrep, ffmpeg). The stages that matter install uv, Python and git
- * themselves when they're missing.
+ * dialog for optional extras (ripgrep, ffmpeg). The stages that matter install uv and Python
+ * themselves when they're missing. Git they'd get from Homebrew, apt with sudo or Apple's developer
+ * tools dialog, none of which works here, so Bubble AI's own Git is on PATH before this runs
+ * (bin/bundled-git.mjs: the desktop app carries one, install.sh downloads one).
  */
 export const HERMES_PIN = {
   tag: "v2026.9.24",
@@ -62,7 +64,8 @@ export function hermesInstallSteps(script: string, home: string, platform = proc
 /** What went wrong, in plain words, from the installer's output. */
 export function hermesInstallProblem(output: string, device: string): string {
   if (/no space left|ENOSPC/i.test(output)) return `${device} is out of disk space.`;
-  if (/Git not found|Could not install Git/i.test(output)) return `Hermes needs Git, and ${device} doesn't have it. Install Git, then try again.`;
+  // only when Bubble AI has no Git of its own here (run from source, or an install from before it brought one)
+  if (/Git not found|Could not install Git/i.test(output)) return `Hermes needs Git, and ${device} has none Bubble AI can use. Update Bubble AI on ${device} (it brings its own Git), then try again.`;
   if (/Could not resolve host|Failed to connect|timed out|Network is unreachable|Temporary failure in name resolution|Unable to connect/i.test(output)) return `Couldn't reach Hermes's servers from ${device}. Check its internet and try again.`;
   if (/Permission denied|EACCES|Access is denied/i.test(output)) return `The Hermes installer couldn't write to ${device}'s home folder.`;
   return "Hermes didn't install.";

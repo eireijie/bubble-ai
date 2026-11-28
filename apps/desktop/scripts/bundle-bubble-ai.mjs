@@ -11,6 +11,7 @@ import fs from "node:fs";
 import env from "../src/env.cjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { PORTABLE_GIT, portableGitDownload, prunePortableGit } from "../../../bin/portable-git.mjs";
 
 const desktop = fileURLToPath(new URL("..", import.meta.url));
 const repo = path.resolve(desktop, "../..");
@@ -86,6 +87,21 @@ if (process.platform === "win32") {
   execFileSync(tar, ["-xjf", await gitDownload(FULL_GIT), "-C", git, HTTP_BACKEND], { stdio: "inherit" });
   for (const f of ["cmd/git.exe", HTTP_BACKEND]) if (!fs.existsSync(path.join(git, f))) throw new Error(`the bundled Git is missing ${f}`);
   console.log(`bundled ${execFileSync(path.join(git, "cmd", "git.exe"), ["--version"], { encoding: "utf8" }).trim()}`);
+} else {
+  // A Mac without Apple's developer tools (most of them) has only a stub git that opens an install
+  // dialog, and many Linux desktops have no git: the vault and the Hermes installer need one. So the
+  // Mac and Linux apps carry a portable Git too (bin/portable-git.mjs), which bin/bundled-git.mjs
+  // uses only when this computer has no working Git of its own.
+  const target = `${process.platform}-${arch ?? process.arch}`;
+  const download = portableGitDownload(target);
+  if (!download) throw new Error(`no portable Git pinned for ${target}`);
+  const archive = await pinnedDownload({ ...download, cache: "git-download", from: "dugite-native" });
+  const git = path.join(out, "git");
+  fs.mkdirSync(git, { recursive: true });
+  execFileSync("tar", ["-xzf", archive, "-C", git], { stdio: "inherit" });
+  prunePortableGit(git);
+  if (!arch || arch === process.arch) console.log(`bundled ${execFileSync(path.join(git, "cmd", "git"), ["--version"], { encoding: "utf8" }).trim()}`);
+  else console.log(`bundled portable Git ${PORTABLE_GIT.version} for ${target}`);
 }
 
 // The app runs Bubble AI with itself as Node, which has no npm, and most harnesses (Claude Code,

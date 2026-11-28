@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { splitDetails } from "@bubble-ai/core";
-import { HERMES_PIN, hermesBinDir, hermesInstallSteps, hermesScriptUrl, installHermes } from "../src/hermes-install.ts";
+import { HERMES_PIN, hermesBinDir, hermesInstallProblem, hermesInstallSteps, hermesScriptUrl, installHermes } from "../src/hermes-install.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const homes: string[] = [];
@@ -63,6 +63,8 @@ describe("Hermes's pinned installer", () => {
     const real = pinned.sha256;
     // the pinned hash, for this test's stand-in script
     (pinned as any).sha256 = crypto.createHash("sha256").update(fakeScript).digest("hex");
+    const before = process.env.PATH;
+    process.env.PATH = ["/bubble/git/cmd", "/usr/bin", "/bin"].join(path.delimiter);
     try {
       const calls: { args: string[]; env: NodeJS.ProcessEnv }[] = [];
       const out = await installHermes({
@@ -79,10 +81,14 @@ describe("Hermes's pinned installer", () => {
       expect(out).toBe(`Hermes ${HERMES_PIN.tag} is installed.`);
       expect(calls).toHaveLength(6);
       expect(calls[0].env).toMatchObject({ HOME: h, HERMES_HOME: path.join(h, ".hermes") });
+      // Bubble AI's own Git (put first by bin/bundled-git.mjs on a Mac with only Apple's stub) stays ahead of /usr/bin
+      const dirs = calls[0].env.PATH!.split(path.delimiter);
+      expect(dirs.indexOf("/bubble/git/cmd")).toBeLessThan(dirs.indexOf("/usr/bin"));
       // the downloaded copy doesn't stay behind
       expect(fs.existsSync(calls[0].args[0])).toBe(false);
     } finally {
       (pinned as any).sha256 = real;
+      process.env.PATH = before;
     }
   });
 
@@ -100,5 +106,11 @@ describe("Hermes's pinned installer", () => {
     } finally {
       (pinned as any).sha256 = real;
     }
+  });
+
+  it("says plainly when there's no Git, without sending anyone off to install it", () => {
+    const text = hermesInstallProblem("[ERROR] Git not found\n[WARN] Could not install Git automatically.", "mac");
+    expect(text).not.toMatch(/Install Git/);
+    expect(text).toMatch(/Update Bubble AI on mac/);
   });
 });
