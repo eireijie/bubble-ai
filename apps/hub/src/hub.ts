@@ -1825,7 +1825,25 @@ export class Hub {
         away ?? `This is ${owner}'s own computer, and you run on it. Use it only for things ${owner} asked for. Don't close their windows, change settings or read private things unless the task needs it.`,
       );
     }
+    lines.push(...this.otherComputersLines(agent, c.kind === "device" ? c.nodeId : null));
     return lines.join("\n");
+  }
+
+  /**
+   * An agent with a computer (the shared desktop, say) can still use the person's own computers it
+   * may use (Use my computers) without moving there: Messages on their Mac, an email app signed in
+   * only on their laptop, the shop's till. It stays where it runs; computer_switch borrows the screen.
+   */
+  private otherComputersLines(agent: Agent, except: string | null): string[] {
+    const devices = this.deviceUse.list(agent).filter((d) => d.id !== except);
+    if (!devices.length) return [];
+    const owners = [...new Set(devices.map((d) => this.store.node(d.id)?.ownerId).filter((id): id is string => !!id))].map((id) => this.store.user(id)?.name ?? "its owner");
+    const whose = owners.length === 1 ? owners[0] : "their owners";
+    const list = devices.map((d) => `"${d.name}"${d.how === "ask" ? " (asks first)" : ""}${d.online ? "" : " (offline now)"}${d.online && !d.screenOn ? " (screen off at the device)" : ""}`).join(", ");
+    return [
+      `\n## Other computers you can use`,
+      `${whose}'s own ${devices.length === 1 ? "computer" : "computers"} ${list} ${devices.length === 1 ? "is" : "are"} yours to use for things ${whose} asked for, when a task needs an app, file or sign-in that's only there (Messages on a Mac, an email app signed in on one laptop). You keep running where you are: computer_switch to it by name, use the computer tools on its screen, then computer_switch "own" to come back. If ${whose} says to use one of them, do it that way.${devices.some((d) => d.how === "tell") ? ` ${whose} hears afterwards that you used it.` : ""} Don't close their windows, change settings or read private things unless the task needs it.`,
+    ];
   }
 
   /**

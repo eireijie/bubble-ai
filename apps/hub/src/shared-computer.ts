@@ -1,4 +1,6 @@
-import { harnessInfo, type Computer } from "@bubble-ai/core";
+import { harnessInfo, type Agent, type Computer } from "@bubble-ai/core";
+import { saveAgentDefaults } from "./agent-defaults.ts";
+import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
 import type { Store } from "./store.ts";
 
@@ -190,4 +192,42 @@ export function mayShareOnDemand(hub: Hub, agentId: string): boolean {
   if (maker && store.role(a.workspaceId, maker) !== "owner") return false;
   const known = sharedComputer(hub, a.workspaceId, false);
   return (known ? known.nodeId : sharedHost(store, a.workspaceId)) === a.nodeId;
+}
+
+/** Where should it work? (first run): the shared desktop, the person's own computer, or no screen. */
+export type AgentWhere = "shared" | "device" | "none";
+
+/**
+ * The first run's "Where should it work?": puts the agent there and makes that the default for every
+ * agent made after it (Settings can change it). Shared desktop: its own screen on the one shared
+ * computer, which starts building now so its first task doesn't wait. My computer: the device it runs
+ * on, asking first each time. No screen: chat, shell and files only. An agent whose AI runs inside a
+ * computer of its own keeps it. Throws (409) for the shared desktop when no device can run it.
+ */
+export function placeAgent(hub: Hub, agentId: string, where: AgentWhere): Agent {
+  const { store } = hub;
+  const a = store.agent(agentId);
+  if (!a) throw new ComputerError("agent not found", 404);
+  const ws = a.workspaceId;
+  // settings are merged when saved: a key set to undefined is what removes it
+  const settings = { ...a.settings, headless: undefined, waitsForShared: undefined };
+  if (a.settings.runIn !== "computer") {
+    if (where === "shared") {
+      const shared = sharedComputer(hub, ws);
+      if (!shared) throw new ComputerError("None of your devices can run a shared desktop yet (it needs Docker, or Apple's container on a Mac).", 409);
+      store.updateAgent(a.id, { nodeId: a.nodeId ?? shared.nodeId, computerId: shared.id, settings });
+      if (shared.status === "stopped" || shared.status === "error") hub.computers.startInBackground(shared);
+    } else if (where === "device") {
+      const node = a.nodeId ? store.node(a.nodeId) : undefined;
+      // its own device's screen, asking each time; only a device of the person who owns the workspace
+      const mine = node?.ownerId && store.role(ws, node.ownerId) === "owner";
+      const useDevices = { ...(settings.useDevices ?? {}), ...(mine ? { [node!.id]: "ask" as const } : {}) };
+      store.updateAgent(a.id, { computerId: null, settings: { ...settings, useDevices } });
+    } else {
+      store.updateAgent(a.id, { computerId: null, settings: { ...settings, useDevices: undefined, headless: true } });
+    }
+  }
+  saveAgentDefaults(store, ws, { computer: where });
+  hub.broadcast(ws, { type: "agents_changed" });
+  return store.agent(a.id)!;
 }
