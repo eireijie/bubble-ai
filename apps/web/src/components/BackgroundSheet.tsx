@@ -107,7 +107,7 @@ function PreviewSheet({ agent, name, draft, dark, busy, error, onDraft, onAnothe
   const shown = draft.kind === "color" ? shadeColor(draft.pick, draft.shade) : null;
   const css = draft.kind === "color" ? backgroundCss({ kind: "color", color: shown! }, null, dark) : backgroundCss(draft.bg, photo, dark);
   return (
-    <Modal title={`${name}'s background`} label={`Preview ${name}'s background`} onClose={onCancel} headerless className="relative h-[min(640px,calc(100dvh-24px))] overflow-hidden! border-0! sm:max-w-[520px]! rounded-[24px]! shadow-[0_30px_80px_rgba(0,0,0,.3)]" contentClassName="h-full px-0! pb-0! sm:px-0! sm:pb-0!">
+    <Modal title={`${name}'s background`} label={`Preview ${name}'s background`} onClose={onCancel} headerless className="relative h-[min(640px,calc(100dvh-24px-var(--wc-h)))] overflow-hidden! border-0! sm:max-w-[520px]! rounded-[24px]! shadow-[0_30px_80px_rgba(0,0,0,.3)]" contentClassName="h-full px-0! pb-0! sm:px-0! sm:pb-0!">
       <div className="chat-walled relative flex h-full flex-col transition-[background] duration-200" style={{ background: css ?? "var(--panel)", ["--bubble-them" as string]: dark ? "rgb(255 255 255 / 0.13)" : "rgb(255 255 255 / 0.82)" }} data-testid="background-preview">
         {draft.kind === "photo" && !photo && <Loader2 size={22} className="absolute left-1/2 top-1/3 -translate-x-1/2 animate-spin text-muted" aria-label="Loading the photo" />}
         <div className="flex flex-col items-center gap-1 pt-4">

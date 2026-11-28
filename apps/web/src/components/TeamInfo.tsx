@@ -84,7 +84,7 @@ async function patchChannel(channel: ChannelInfo, body: Record<string, unknown>)
  */
 export function TeamInfo({ channel, tab, onClose }: { channel: ChannelInfo; tab: InfoTab; onTab: (t: InfoTab) => void; onClose: () => void; onSettings: (t: ChannelSettingsTab) => void }) {
   return (
-    <aside aria-label={`${channel.name} info`} className="m-details fixed inset-0 z-40 flex min-h-0 flex-col overflow-hidden bg-panel safe-top lg:relative lg:inset-auto lg:z-auto lg:w-[310px] lg:shrink-0 lg:border-l lg:border-line">
+    <aside aria-label={`${channel.name} info`} className="m-details fixed inset-0 win:max-lg:top-(--wc-h) z-40 flex min-h-0 flex-col overflow-hidden bg-panel safe-top lg:relative lg:inset-auto lg:z-auto lg:w-[310px] lg:shrink-0 lg:border-l lg:border-line">
       {/* its own 310 px, so nothing reflows while the pane opens */}
       <div className="flex min-h-0 flex-1 flex-col lg:w-[310px]">
         <TeamPanel channel={channel} sheet={SHEET_OF_TAB[tab] ?? "details"} onClose={onClose} />

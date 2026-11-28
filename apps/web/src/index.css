@@ -3,6 +3,8 @@
 
 /* `dark:` follows the chosen mode, not just the OS */
 @custom-variant dark (&:where([data-mode="dark"], [data-mode="dark"] *));
+/* the Windows app, whose window buttons float over the page's top-right corner (see .app-shell below) */
+@custom-variant win (&:where(:root[data-titlebar="overlay"] *));
 
 /*
  * Design tokens: Paperclip's calm organization with room for personality. Appearance is a mode
@@ -12,6 +14,10 @@
  * (--gc chroma, --gh hue). Mono, the default, is black and white. Agents always bring their own
  * colors. index.html sets data-mode and data-theme before first paint; theme.ts keeps them in sync.
  */
+:root {
+  /* the Windows window buttons' strip (see .app-shell), none elsewhere */
+  --wc-h: 0px;
+}
 :root {
   /* Bubble AI's calm look (2026-11-20 canvas, Foundations): ink on white, a gray sidebar, the only
      colour is each agent's own; Bubble AI violet marks app-level actions and your own bubbles. */
@@ -1001,7 +1007,14 @@ body {
 /* the setup card fills a narrow window: its top row (Back, steps) starts below the traffic lights */
 @media (max-width: 767px) { :root[data-titlebar="inset"] .setup-top { margin-top: 36px; } }
 :root[data-titlebar="inset"] .side:not([data-wide]) { padding-top: 60px; }
-:root[data-titlebar="overlay"] .win-safe { padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 16px); }
+/* Windows: the window buttons sit over the top-right corner, so the app leaves them a strip of their
+   own along the top, as Windows title bars do, and nothing can ever end up under them. The app starts
+   below the strip, and so does every layer that fills the window (`win:top-(--wc-h)`). --wc-h is
+   the strip's height (main.cjs sets it), 0 outside the Windows app and in full screen. */
+:root[data-titlebar="overlay"] { --wc-h: env(titlebar-area-height, 0px); }
+:root[data-titlebar="overlay"] .app-shell { padding-top: var(--wc-h); }
+:root[data-titlebar="overlay"] :is(.setup-frame, .ob-frame, .ob-stage .ob-progress) { top: var(--wc-h); }
+:root[data-titlebar="overlay"] .ob-stage .ob-back { top: calc(var(--wc-h) + 16px); }
 .side-list { scrollbar-width: none; }
 .side-list::-webkit-scrollbar { display: none; }
 /* the edge: a 9px grab strip over the 1px border; violet after a short hover, at once while dragging */

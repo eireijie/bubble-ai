@@ -184,7 +184,7 @@ export function ComputersHome({ nodes, open, children }: { nodes: NodeInfo[] | n
       </div>
       {/* the open computer's sheet: 310 px beside the grid on desktops (it pushes the grid as it opens), the whole screen on phones */}
       {children && (
-        <aside aria-label="Computer details" className={cx("m-details flex min-h-0 flex-col overflow-hidden bg-panel", pop ? "relative w-[310px] shrink-0 border-l border-line pt-10" : "fixed inset-0 z-40 safe-top lg:relative lg:inset-auto lg:z-auto lg:w-[310px] lg:shrink-0 lg:border-l lg:border-line")}>
+        <aside aria-label="Computer details" className={cx("m-details flex min-h-0 flex-col overflow-hidden bg-panel", pop ? "relative w-[310px] shrink-0 border-l border-line pt-10" : "fixed inset-0 win:max-lg:top-(--wc-h) z-40 safe-top lg:relative lg:inset-auto lg:z-auto lg:w-[310px] lg:shrink-0 lg:border-l lg:border-line")}>
           {/* its own 310 px, so nothing reflows while the sheet opens */}
           <div className={cx("flex min-h-0 flex-1 flex-col", pop ? "w-[310px]" : "lg:w-[310px]")}>{children}</div>
         </aside>

@@ -33,9 +33,9 @@ export function SetupShell({ at, onBack, onSubmit, foot, center, children }: { a
     </>
   );
   // 2026-11-25: the whole window, a few small bubbles drifting behind (no card); they pop when touched
-  const card = "relative flex flex-col w-full flex-1 min-h-0 md:flex-none md:w-[440px] md:h-[min(700px,calc(100dvh-48px))]";
+  const card = "relative flex flex-col w-full flex-1 min-h-0 md:flex-none md:w-[440px] md:h-[min(700px,calc(100dvh-48px-var(--wc-h)))]";
   return (
-    <div className="fixed inset-0 z-40 flex flex-col bg-panel md:items-center md:justify-center text-ink text-[14px] leading-[22px]" data-testid="setup">
+    <div className="fixed inset-0 win:top-(--wc-h) z-40 flex flex-col bg-panel md:items-center md:justify-center text-ink text-[14px] leading-[22px]" data-testid="setup">
       <BackgroundBubbles />
       {onSubmit ? (
         <form

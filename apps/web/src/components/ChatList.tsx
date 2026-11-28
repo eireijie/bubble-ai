@@ -584,7 +584,7 @@ export function NewChatPicker({ onClose }: { onClose: () => void }) {
   }, [onClose]);
   useSheetBackdrop();
   return createPortal(
-    <div className={`m-scrim fixed inset-0 ${LAYER.modal} flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`m-scrim fixed inset-0 win:top-(--wc-h) ${LAYER.modal} flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true" aria-label="New chat" className="m-dialog w-full sm:max-w-sm bg-panel border border-line rounded-t-[16px] sm:rounded-xl shadow-panel max-h-[80vh] overflow-y-auto safe-bottom p-2">
         <div className="flex items-center justify-between px-3.5 pt-3 pb-2">
           <h2 className="t-title">New chat</h2>
