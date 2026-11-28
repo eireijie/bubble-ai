@@ -116,8 +116,7 @@ fi
     execFileSync("tar", ["-czf", archive, "-C", pkg, "."]);
     const sha = createHash("sha256").update(fs.readFileSync(archive)).digest("hex");
     f.script("curl", `cp ${quote(archive)} "$4"`);
-    f.env.BUBBLE_GIT_DOWNLOAD = "https://mirror.example/git.tar.gz";
-    f.env.BUBBLE_GIT_SHA256 = sha;
+    Object.assign(f.env, { BUBBLE_GIT_DOWNLOAD: "https://mirror.example/git.tar.gz", BUBBLE_GIT_SHA256: sha });
     const output = run(f, ["--no-service"]);
     expect(output).toContain("✓ Downloaded Git");
     expect(output).toContain("✓ Downloaded Bubble AI");
