@@ -111,10 +111,24 @@ export class Logins {
     const source = await this.open(kind, token.trim());
     const logins = await source.list();
     const c: Connection = { kind, token: token.trim(), vaultName: source.vaultName, connectedBy: userId, connectedAt: new Date().toISOString() };
-    this.hub.store.setSetting(workspaceId, SOURCE_KEY, JSON.stringify(c));
+    this.hub.store.setSetting(workspaceId, SOURCE_KEY, this.hub.secrets.pack(c));
     this.sources.set(workspaceId, { token: c.token, source: Promise.resolve(source) });
     this.lists.set(workspaceId, { at: Date.now(), logins: Promise.resolve(logins) });
     return { ...this.status(workspaceId)!, count: logins.length };
+  }
+
+  /** Startup: seal a token an earlier version saved as plain JSON. Returns how many were sealed. */
+  sealSaved(): number {
+    let n = 0;
+    const rows = this.hub.store.db.prepare("SELECT workspace_id, value FROM workspace_settings WHERE key = ?").all(SOURCE_KEY) as { workspace_id: string; value: string }[];
+    for (const r of rows) {
+      const sealed = this.hub.secrets.sealPlain(r.value);
+      if (sealed) {
+        this.hub.store.setSetting(r.workspace_id, SOURCE_KEY, sealed);
+        n++;
+      }
+    }
+    return n;
   }
 
   disconnect(workspaceId: string) {
@@ -224,12 +238,8 @@ export class Logins {
   }
 
   private connection(workspaceId: string): Connection | null {
-    const raw = this.hub.store.setting(workspaceId, SOURCE_KEY);
-    try {
-      return raw ? (JSON.parse(raw) as Connection) : null;
-    } catch {
-      return null;
-    }
+    // sealed with the hub's key; a value saved before that was plain JSON and still reads
+    return this.hub.secrets.open<Connection>(this.hub.store.setting(workspaceId, SOURCE_KEY));
   }
 
   private always(workspaceId: string): Record<string, string[]> {

@@ -23,6 +23,7 @@ import { Marketplace } from "./marketplace.ts";
 import { Logos } from "./logos.ts";
 import { PublicSkills } from "./skill-store.ts";
 import { Updates } from "./updates.ts";
+import { SecretBox } from "./secret-box.ts";
 import { ConnectorStore, SkillStore } from "./connectors.ts";
 import { DeviceApps } from "./device-apps.ts";
 import { ModelConnections, modelsForHarness } from "./model-connections.ts";
@@ -142,6 +143,8 @@ export class Hub {
   /** when this hub started: runs older than this may have been handed a connection it no longer remembers */
   private handedOutSince = new Date().toISOString();
   readonly skills: SkillStore;
+  /** encryption at rest for tokens and passwords the hub keeps */
+  readonly secrets = new SecretBox();
   /** iOS push notifications (optional; needs an APNs key) */
   readonly apns: Apns;
   /** Android push notifications (optional; needs a Firebase service account) */
@@ -182,7 +185,7 @@ export class Hub {
     this.logos = new Logos(this);
     this.publicSkills = new PublicSkills(this);
     this.updates = new Updates(this);
-    this.connectors = new ConnectorStore(store.db);
+    this.connectors = new ConnectorStore(store.db, this.secrets);
     // a command living on a device starts for an agent whose harness runs on that device itself (not in a VM there)
     this.connectors.runsOn = (agentId, nodeId) => {
       const a = store.agent(agentId);

@@ -2,6 +2,7 @@ import { BUILTIN_SKILLS, BUILTIN_SKILL_SLUGS, catalogConnector, connectorDoes, c
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 import { ConnectorAuth } from "./connector-auth.ts";
+import { SecretBox } from "./secret-box.ts";
 
 /**
  * Connectors (MCP servers and secrets agents can use) and skills (SKILL.md instructions agents
@@ -69,8 +70,8 @@ export class ConnectorStore {
   runsOn: (agentId: string, nodeId: string) => boolean = (agentId, nodeId) =>
     (this.db.prepare("SELECT node_id FROM agents WHERE id = ?").get(agentId) as { node_id: string | null } | undefined)?.node_id === nodeId;
 
-  constructor(readonly db: Db) {
-    this.auth = new ConnectorAuth(db);
+  constructor(readonly db: Db, readonly secrets: SecretBox = new SecretBox()) {
+    this.auth = new ConnectorAuth(db, secrets);
   }
 
   /** A remote connector's address with its values filled in, as agents reach it. */

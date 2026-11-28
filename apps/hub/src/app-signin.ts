@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { envVar, SIGN_IN_PROVIDERS, type SignInProvider } from "@bubble-ai/core";
 import { now } from "./auth.ts";
 import type { Db } from "./db.ts";
+import type { SecretBox } from "./secret-box.ts";
 
 /**
  * Signing in to GitHub, Slack and Google through Bubble AI's own app with each company, for connectors
@@ -99,6 +100,7 @@ export class AppSignIn {
   constructor(
     private db: Db,
     private fetchFn: () => typeof fetch,
+    private box: SecretBox,
   ) {}
 
   private rows(where: string, ...args: unknown[]) {
@@ -187,11 +189,11 @@ export class AppSignIn {
 
   private save(connectorId: string, t: AppTokens) {
     const keep = this.rows("connector_id = ?", connectorId)[0]?.tokens_json;
-    const refresh = t.refresh_token ?? (keep ? (JSON.parse(keep) as AppTokens).refresh_token : undefined);
+    const refresh = t.refresh_token ?? this.box.open<AppTokens>(keep)?.refresh_token;
     const expires = t.expires_in ? new Date(Date.now() + t.expires_in * 1000).toISOString() : null;
     this.db
       .prepare("UPDATE connector_auth SET tokens_json = ?, expires_at = ?, error = NULL, required = 1, updated_at = ? WHERE connector_id = ?")
-      .run(JSON.stringify({ ...t, ...(refresh ? { refresh_token: refresh } : {}) }), expires, now(), connectorId);
+      .run(this.box.pack({ ...t, ...(refresh ? { refresh_token: refresh } : {}) }), expires, now(), connectorId);
   }
 
   /** The company (through the relay, or straight here) sent the browser back with a code. Returns the connectors signed in and where to go next. */
@@ -229,7 +231,7 @@ export class AppSignIn {
     const r = this.rows("connector_id = ? AND provider IS NOT NULL", connectorId)[0];
     if (!r?.tokens_json) return;
     if (!r.expires_at || new Date(r.expires_at).getTime() - Date.now() > 5 * 60_000) return;
-    const refresh = (JSON.parse(r.tokens_json) as AppTokens).refresh_token;
+    const refresh = this.box.open<AppTokens>(r.tokens_json)?.refresh_token;
     if (!refresh) return;
     try {
       this.save(connectorId, await this.token(r.provider as SignInProvider, { grant_type: "refresh_token", refresh_token: refresh }));

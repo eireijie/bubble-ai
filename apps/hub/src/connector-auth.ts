@@ -6,6 +6,7 @@ import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } fr
 import { AppSignIn } from "./app-signin.ts";
 import { now } from "./auth.ts";
 import type { Db } from "./db.ts";
+import { SecretBox } from "./secret-box.ts";
 
 /** The MCP SDK's sign-in, loaded the first time a connected app signs in or refreshes, not while the hub starts. */
 type McpAuth = typeof import("@modelcontextprotocol/sdk/client/auth.js").auth;
@@ -88,6 +89,7 @@ class Provider implements OAuthClientProvider {
     private db: Db,
     private connectorId: string,
     private redirect: string,
+    private box: SecretBox,
   ) {}
 
   private row() {
@@ -115,23 +117,23 @@ class Provider implements OAuthClientProvider {
   clientInformation() {
     const r = this.row();
     // a client registered for another address (the hub moved, or HTTPS was added) can't come back here
-    return r?.client_json && r.redirect_url === this.redirect ? (JSON.parse(r.client_json) as OAuthClientInformationMixed) : undefined;
+    return r?.client_json && r.redirect_url === this.redirect ? (this.box.open<OAuthClientInformationMixed>(r.client_json) ?? undefined) : undefined;
   }
 
   saveClientInformation(info: OAuthClientInformationMixed) {
-    this.set({ client_json: JSON.stringify(info), redirect_url: this.redirect });
+    this.set({ client_json: this.box.pack(info), redirect_url: this.redirect });
   }
 
   tokens() {
     const r = this.row();
-    return r?.tokens_json ? (JSON.parse(r.tokens_json) as OAuthTokens) : undefined;
+    return this.box.open<OAuthTokens>(r?.tokens_json) ?? undefined;
   }
 
   saveTokens(tokens: OAuthTokens) {
     const expires = tokens.expires_in ? new Date(Date.now() + tokens.expires_in * 1000).toISOString() : null;
     // a refresh may not send a new refresh token; keep the one we have
     const keep = this.tokens()?.refresh_token;
-    this.set({ tokens_json: JSON.stringify({ ...tokens, refresh_token: tokens.refresh_token ?? keep }), expires_at: expires, error: null, required: 1 });
+    this.set({ tokens_json: this.box.pack({ ...tokens, refresh_token: tokens.refresh_token ?? keep }), expires_at: expires, error: null, required: 1 });
   }
 
   redirectToAuthorization(url: URL) {
@@ -161,8 +163,11 @@ export class ConnectorAuth {
   /** sign-ins through Bubble AI's app with GitHub, Slack or Google */
   readonly apps: AppSignIn;
 
-  constructor(private db: Db) {
-    this.apps = new AppSignIn(db, () => this.fetchFn);
+  constructor(
+    private db: Db,
+    private box: SecretBox = new SecretBox(),
+  ) {
+    this.apps = new AppSignIn(db, () => this.fetchFn, box);
   }
 
   private row(connectorId: string) {
@@ -213,7 +218,7 @@ export class ConnectorAuth {
    */
   async start(connectorId: string, serverUrl: string, origin: string, userId: string, opts: { scope?: string; returnTo?: string | null } = {}): Promise<string | null> {
     const redirect = new URL(CALLBACK_PATH, origin).href;
-    const provider = new Provider(this.db, connectorId, redirect);
+    const provider = new Provider(this.db, connectorId, redirect, this.box);
     const state = crypto.randomBytes(24).toString("base64url");
     this.db.prepare("INSERT INTO connector_auth (connector_id, required, updated_at) VALUES (?, 1, ?) ON CONFLICT(connector_id) DO UPDATE SET required = 1").run(connectorId, now());
     // an MCP sign-in now: drop any app sign-in left from before
@@ -279,7 +284,7 @@ export class ConnectorAuth {
     if (!r?.redirect_url) throw new Error("This sign-in link has expired. Start it again from Connected apps.");
     const serverUrl = serverUrlFor(r.connector_id);
     if (!serverUrl) throw new Error("That connected app was removed.");
-    const provider = new Provider(this.db, r.connector_id, r.redirect_url);
+    const provider = new Provider(this.db, r.connector_id, r.redirect_url, this.box);
     try {
       await auth(provider, { serverUrl, authorizationCode: code, fetchFn: this.fetchFor(r.connector_id) });
     } catch (e) {
@@ -297,9 +302,9 @@ export class ConnectorAuth {
     const r = this.row(connectorId);
     if (!r?.tokens_json || !r.redirect_url) return;
     if (r.expires_at && new Date(r.expires_at).getTime() - Date.now() > 5 * 60_000) return;
-    const tokens = JSON.parse(r.tokens_json) as OAuthTokens;
-    if (!tokens.refresh_token) return;
-    const provider = new Provider(this.db, connectorId, r.redirect_url);
+    const tokens = this.box.open<OAuthTokens>(r.tokens_json);
+    if (!tokens?.refresh_token) return;
+    const provider = new Provider(this.db, connectorId, r.redirect_url, this.box);
     try {
       const result = await auth(provider, { serverUrl, fetchFn: this.fetchFor(connectorId) });
       if (result === "REDIRECT") throw new Error("the sign-in expired; sign in again");
@@ -311,7 +316,22 @@ export class ConnectorAuth {
   /** The bearer token to send, if signed in. */
   accessToken(connectorId: string): string | null {
     const r = this.row(connectorId);
-    return r?.tokens_json ? ((JSON.parse(r.tokens_json) as OAuthTokens).access_token ?? null) : null;
+    return this.box.open<OAuthTokens>(r?.tokens_json)?.access_token ?? null;
+  }
+
+  /** Startup: seal sign-ins an earlier version saved as plain JSON. Returns how many values were sealed. */
+  sealSaved(): number {
+    let n = 0;
+    const rows = this.db.prepare("SELECT connector_id, client_json, tokens_json FROM connector_auth WHERE client_json IS NOT NULL OR tokens_json IS NOT NULL").all() as Pick<Row, "connector_id" | "client_json" | "tokens_json">[];
+    for (const r of rows) {
+      for (const col of ["client_json", "tokens_json"] as const) {
+        const sealed = this.box.sealPlain(r[col]);
+        if (!sealed) continue;
+        this.db.prepare(`UPDATE connector_auth SET ${col} = ? WHERE connector_id = ?`).run(sealed, r.connector_id);
+        n++;
+      }
+    }
+    return n;
   }
 
   /** Drop everything about signing in: tokens, the client registered, and any sign-in under way. */
