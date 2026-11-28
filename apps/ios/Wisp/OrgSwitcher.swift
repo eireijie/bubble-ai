@@ -1,52 +1,46 @@
 import SwiftUI
 
 /**
- * The organizations sheet (core-OrgSwitcher): the ones you belong to with a check on the current one,
- * a way to make a new one, and a way to join one with an invite link or code.
+ * Profile › Workspace: one page. The workspaces you belong to with a check on the current one, a way to
+ * make a new one and to join one with an invite link; then this workspace's name and how to delete it.
  */
-struct OrgSwitcherSheet: View {
+struct WorkspacePage: View {
   @Environment(Store.self) private var store
-  @Environment(\.dismiss) private var dismiss
+  @Environment(\.closeProfile) private var closeProfile
   @State private var creating = false
   @State private var joining = false
   @State private var link = ""
   @State private var action = FormAction()
 
   var body: some View {
-    VStack(spacing: 0) {
-      SheetHeader(title: "Workspaces") { dismiss() }
-      ScrollView {
-        VStack(spacing: 14) {
-          CardGroup {
-            ForEach(store.orgList) { org in
-              Button {
-                action.run { try await store.switchOrg(org); if store.isCurrent(org) { dismiss() } }
-              } label: { orgRow(org) }
-                .buttonStyle(.plain)
-                .disabled(action.busy)
-                .accessibilityLabel("\(org.name), \(org.role?.capitalized ?? org.subtitle)\(store.isCurrent(org) ? ", current" : org.unread == true ? ", new messages" : "")")
-            }
-          }
-          CardGroup {
-            if store.hubOwner {
-              Button { creating = true } label: {
-                RowLabel(title: "New workspace", chevron: false) { Image(systemName: "plus").foregroundStyle(Palette.muted).frame(width: 26) }
-              }.buttonStyle(.plain).accessibilityIdentifier("org-new")
-            }
-            Button { withAnimation(.snappy) { joining.toggle() } } label: {
-              RowLabel(title: "Join with an invite link", chevron: false) { Image(systemName: "link").foregroundStyle(Palette.muted).frame(width: 26) }
-            }.buttonStyle(.plain).accessibilityIdentifier("org-join")
-          }
-          if joining { joinCard }
-          InlineError(error: action.error)
+    SettingsPage("Workspace", id: "workspace-page") {
+      CardGroup {
+        ForEach(store.orgList) { org in
+          Button {
+            action.run { try await store.switchOrg(org); if store.isCurrent(org) { closeProfile() } }
+          } label: { orgRow(org) }
+            .buttonStyle(.plain)
+            .disabled(action.busy || store.isCurrent(org))
+            .accessibilityLabel("\(org.name), \(org.role?.capitalized ?? org.subtitle)\(store.isCurrent(org) ? ", current" : org.unread == true ? ", new messages" : "")")
         }
-        .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 24)
+      }
+      CardGroup {
+        if store.hubOwner {
+          Button { creating = true } label: {
+            RowLabel(title: "New workspace", chevron: false) { rowIcon("plus") }
+          }.buttonStyle(.plain).accessibilityIdentifier("org-new")
+        }
+        Button { joining.toggle() } label: {
+          RowLabel(title: "Join with an invite link", chevron: false) { rowIcon("link") }
+        }.buttonStyle(.plain).accessibilityIdentifier("org-join")
+      }
+      if joining { joinCard }
+      InlineError(error: action.error)
+      if store.role != "guest" {
+        CardLabel("This workspace")
+        WorkspaceDetails()
       }
     }
-    .background(Palette.sheet.ignoresSafeArea())
-    .presentationBackground(Palette.sheet)
-    .presentationCornerRadius(Corner.sheet)
-    .presentationDragIndicator(.hidden)
     .task { await store.refreshOrgs() }
     .sheet(isPresented: $creating) { NewOrgSheet() }
     .managementAlert(action)
@@ -54,16 +48,15 @@ struct OrgSwitcherSheet: View {
 
   private func orgRow(_ org: OrgSummary) -> some View {
     HStack(spacing: 12) {
-      Image(systemName: "building.2").font(.system(size: 20)).foregroundStyle(Palette.muted).frame(width: 26)
       VStack(alignment: .leading, spacing: 2) {
         Text(org.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
         Text(org.role?.capitalized ?? org.subtitle).font(.system(size: 13)).foregroundStyle(Palette.faint)
       }
       Spacer()
-      if store.isCurrent(org) { Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.accent) }
+      if store.isCurrent(org) { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text) }
       else if org.unread == true { Circle().fill(Palette.accent).frame(width: 9, height: 9).accessibilityHidden(true) }
     }
-    .padding(.horizontal, 18).frame(minHeight: 64).contentShape(Rectangle())
+    .padding(.horizontal, 14).frame(minHeight: 56).contentShape(Rectangle())
   }
 
   private var joinCard: some View {
@@ -82,7 +75,7 @@ struct OrgSwitcherSheet: View {
         }
       }
       Button {
-        action.run { try await store.joinOrg(link); dismiss() }
+        action.run { try await store.joinOrg(link); closeProfile() }
       } label: {
         Text("Join").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.ground).frame(maxWidth: .infinity).frame(height: 50)
           .background(Capsule().fill(Palette.text))
@@ -94,7 +87,6 @@ struct OrgSwitcherSheet: View {
     .padding(.horizontal, 16).padding(.vertical, 14)
     .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.cardBorder))
-    .transition(.opacity)
   }
 }
 

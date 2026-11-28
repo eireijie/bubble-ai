@@ -1,9 +1,9 @@
 import SwiftUI
 
 /**
- * The bottom of the phone (round 11, board 8 option C): one floating glass bar with the five places,
- * Chats, Computers, Memory, Marketplace and More. Your initials and + sit at the top of Chats; a blue
- * count on Chats and a dot on More when something needs you.
+ * The bottom of the phone: one floating glass bar with the four places, Chats, Computers, Memory and
+ * Marketplace. Your initials (your profile, with a dot when something needs you) and + sit at the top
+ * of Chats; a blue count on Chats.
  *
  * The bar sits on each tab's first screen only (`.mainBar()`), so a chat or any page opened from a
  * tab has the whole screen.
@@ -20,7 +20,7 @@ struct MainBar: View {
   @Environment(Store.self) private var store
   @Environment(MainBarModel.self) private var bar
 
-  private var tabs: [MainTab] { MainTab.allCases.filter { $0 != .computers || store.canViewComputers } }
+  private var tabs: [MainTab] { MainTab.shown(guest: store.role == "guest") }
 
   var body: some View {
     HStack(spacing: 0) {
@@ -56,7 +56,7 @@ struct MainBar: View {
     .tourTarget("tab-\(t.id)")
   }
 
-  /** unread chats on Chats, and a dot on More while something in the Inbox needs you */
+  /** unread chats on Chats */
   @ViewBuilder private func badge(_ t: MainTab) -> some View {
     switch t {
     case .chats where store.unreadTotal > 0:
@@ -64,8 +64,6 @@ struct MainBar: View {
         .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
         .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
         .background(Capsule().fill(ChatDot.blue))
-    case .more where store.needsYouCount > 0:
-      Circle().fill(ChatDot.blue).frame(width: 9, height: 9)
     default:
       EmptyView()
     }
@@ -79,7 +77,6 @@ extension MainTab {
     case .computers: "computers"
     case .memory: "memory"
     case .marketplace: "marketplace"
-    case .more: "more"
     }
   }
   var title: String {
@@ -88,7 +85,6 @@ extension MainTab {
     case .computers: "Computers"
     case .memory: "Memory"
     case .marketplace: "Marketplace"
-    case .more: "More"
     }
   }
   var symbol: String {
@@ -97,7 +93,6 @@ extension MainTab {
     case .computers: "desktopcomputer"
     case .memory: "book"
     case .marketplace: "bag"
-    case .more: "ellipsis.circle"
     }
   }
 }

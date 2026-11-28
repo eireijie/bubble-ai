@@ -74,7 +74,7 @@ struct AgentAllSettings: View {
       caption("What it may do")
       CardGroup {
         link("Permissions", id: "all-permissions") { AgentPermissions(agent: current) }
-        if canAsk { link("Who can message it", id: "all-who") { AgentWhoPage(agent: current) } }
+        if canAsk { link("Who can message", id: "all-who") { AgentWhoPage(agent: current) } }
         if store.features.background { link("Background checks", id: "all-background-checks") { BackgroundView(agent: current) } }
         link("Connections", id: "all-connections") { AgentConnect(agent: current) }
         if device?.mine == true {

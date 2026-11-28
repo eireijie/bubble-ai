@@ -305,7 +305,7 @@ private struct ConnectServer: View {
           Text("Bubble AI reads it from \(source.label) each time it opens the server and never keeps it. Use a user that can only reach the shares agents need.")
             .font(.system(size: 13)).foregroundStyle(Palette.muted).padding(.horizontal, 4)
         } else {
-          Text("No password manager is connected. Connect one in Settings → Logins, or use an app password.").font(.system(size: 13)).foregroundStyle(Palette.muted).padding(.horizontal, 4)
+          Text("No password manager is connected. Connect one in Settings › Agents › Passwords, or use an app password.").font(.system(size: 13)).foregroundStyle(Palette.muted).padding(.horizontal, 4)
         }
       } else {
         MarketField(label: "User name", placeholder: "", text: $username, plain: true)

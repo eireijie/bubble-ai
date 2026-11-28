@@ -100,7 +100,7 @@ struct ProfileCircle: View {
       if glass { face.glassCircle() } else { face }
     }
     .contentShape(Circle())
-    .accessibilityLabel("You and settings")
+    .accessibilityLabel("Your profile")
   }
 }
 
