@@ -1,22 +1,14 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { STOPS, TOTAL, seenCount } from "../tour.ts";
-import { createPortal } from "react-dom";
-import { Apple, Bell, BookOpen, Building2, Check, ChevronLeft, ChevronRight, ExternalLink, FolderPlus, Sparkles, HardDrive, LayoutGrid, LifeBuoy, ListTodo, Compass, MessageSquarePlus, Search, SquareTerminal, Store, Users } from "lucide-react";
-import { PlaceIcon, PlusLine, type PlaceKey } from "./r11Icons.tsx";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Apple, ChevronsUpDown, FolderPlus, HardDrive, MessageSquarePlus, PanelLeftOpen, Search, SquareTerminal, Users } from "lucide-react";
+import { PlusLine } from "./r11Icons.tsx";
 import { BubbleIcon } from "./icons.tsx";
-import { GITHUB_URL } from "@bubble-ai/core";
-import { startTour } from "./tour/tourRun.ts";
-import { useReadyChecklist } from "../onboarding.ts";
 import type { FeatureKey, Section } from "@bubble-ai/core";
-import { api } from "../api.ts";
-import { useFeatures } from "../features.ts";
 import { useStore, useInboxCount, usePrefs } from "../store.ts";
 import { liveShape } from "../liveShape.ts";
 import { machinesOn, useDevices } from "../devices.ts";
-import { go, href, SETTINGS_PAGES, type Route } from "../router.ts";
+import { href, type Route } from "../router.ts";
 import { openDm } from "../openDm.ts";
-import { ComputersIcon } from "./icons.tsx";
-import { NewOrgDialog, OrgList, useOrgs } from "./OrgSwitcher.tsx";
+import { useOrgs } from "./OrgSwitcher.tsx";
 import { Menu, cx } from "./ui.tsx";
 import { ChatAvatar, chatPreviewLine, startNewAgent, type Chat, type PreviewLine } from "./ChatList.tsx";
 import { BLUE_DOT, RailChatMenu, SideList, newSideSection, useSideLayout } from "./SideList.tsx";
@@ -75,14 +67,13 @@ export function initialsOf(name: string): string {
   );
 }
 
-/** You: your initials on a glass circle. On desktops it opens Settings; on phones, the You page. */
-export function UserAvatarButton({ size, desktop }: { size?: number; desktop?: boolean }) {
-  size ??= desktop ? 38 : 44;
+/** Phones: your initials on a glass circle, at the top of the chats. They open the Profile. */
+export function UserAvatarButton({ size = 44 }: { size?: number }) {
   const me = useStore((s) => s.me)!;
   const { orgs } = useOrgs();
   const elsewhere = orgs.some((o) => o.unread && !o.current && o.id !== me.workspace.id);
   return (
-    <a href={desktop ? href({ view: "settings", page: null }) : href({ view: "you" })} aria-label="You and settings" title="You and settings" data-tour="you" className="lg grid shrink-0 place-items-center rounded-full font-semibold" style={{ width: size, height: size, fontSize: 13 }}>
+    <a href={href({ view: "you" })} aria-label="Your profile and settings" title="Your profile and settings" data-tour="you" className="lg grid shrink-0 place-items-center rounded-full font-semibold" style={{ width: size, height: size, fontSize: 13 }}>
       <span>{initialsOf(me.user.name)}</span>
       {elsewhere && <span className="absolute right-0 bottom-0 z-[2] size-3 rounded-full bg-badge border-2 border-app" aria-label="New messages in another workspace" />}
     </a>
@@ -90,35 +81,18 @@ export function UserAvatarButton({ size, desktop }: { size?: number; desktop?: b
 }
 
 /**
- * What mods add to the app's places while they're on. On desktops every entry sits in the menu
- * behind your picture; "more" items also go in More on phones. A mod adds its entry here instead
- * of its own check in the sidebar.
+ * What mods add while they're on: their own page, listed under "From your mods" on the Profile. A
+ * mod adds its entry here instead of a check of its own somewhere else.
  */
-const MOD_NAV: { feature: FeatureKey; place: "rail" | "more"; label: string; icon: (size: number) => ReactNode; to: Route; views: Route["view"][] }[] = [
-  { feature: "code", place: "rail", label: "Code", icon: (size) => <SquareTerminal size={size} strokeWidth={1.8} />, to: { view: "code" }, views: ["code"] },
-  { feature: "storage", place: "more", label: "Storage", icon: (size) => <HardDrive size={size} strokeWidth={1.8} />, to: { view: "settings", page: "storage" }, views: [] },
-  { feature: "apple", place: "more", label: "Apple", icon: (size) => <Apple size={size} strokeWidth={1.8} />, to: { view: "settings", page: "apple" }, views: [] },
+export const MOD_NAV: { feature: FeatureKey; label: string; icon: (size: number) => ReactNode; to: Route }[] = [
+  { feature: "code", label: "Code", icon: (size) => <SquareTerminal size={size} strokeWidth={1.8} />, to: { view: "code" } },
+  { feature: "storage", label: "Storage", icon: (size) => <HardDrive size={size} strokeWidth={1.8} />, to: { view: "settings", page: "storage" } },
+  { feature: "apple", label: "Apple", icon: (size) => <Apple size={size} strokeWidth={1.8} />, to: { view: "settings", page: "apple" } },
 ];
 
-function modNav(features: Record<FeatureKey, boolean>, place: "rail" | "more") {
-  return MOD_NAV.filter((m) => m.place === place && features[m.feature]);
-}
-
-/** The views More opens, so More shows active on them. */
-export const MORE_VIEWS: Route["view"][] = ["more", "vault", "tasks", "marketplace", "connectors", "skills", "mods", "help", "agents"];
-
-/** What More holds, the same on desktops and phones. */
-export function useMoreItems(guest: boolean, size = 16, withAgents = false, withRail = false): { label: string; icon: ReactNode; to: Route }[] {
-  const features = useFeatures();
-  const icon = { size, strokeWidth: 1.8 };
-  return [
-    ...(withAgents ? [{ label: "All agents", icon: <BubbleIcon {...icon} />, to: { view: "agents", agentId: null } as Route }] : []),
-    { label: "Memory", icon: <BookOpen {...icon} />, to: { view: "vault", path: null } },
-    ...(!guest && features.tasks ? [{ label: "Tasks", icon: <ListTodo {...icon} />, to: { view: "tasks" } as Route }] : []),
-    ...(!guest ? [...(withRail ? modNav(features, "rail") : []), ...modNav(features, "more")].map((m) => ({ label: m.label, icon: m.icon(size), to: m.to })) : []),
-    ...(!guest ? [{ label: "Connect apps", icon: <Store {...icon} />, to: { view: "marketplace" } as Route }] : []),
-    { label: "Help", icon: <LifeBuoy {...icon} />, to: { view: "help" } },
-  ];
+/** The mods' pages that are on, in MOD_NAV's order. */
+export function modNav(features: Partial<Record<FeatureKey, boolean>>) {
+  return MOD_NAV.filter((m) => features[m.feature]);
 }
 
 /** A row of the wide sidebar (60px, a big wisp, a rounded tile when it's the open one), and its square on the rail. Hover eases in; a press gives a little. */
@@ -126,53 +100,9 @@ const ITEM = "relative flex h-[60px] w-full items-center gap-3 rounded-[12px] px
 // the narrow rail (100px): a 56px agent in a 64px highlight leaves 18px either side, like the 20px around the window buttons
 const TILE = "relative grid size-[64px] place-items-center rounded-[16px] outline-none transition-[background-color,transform] duration-150 ease-out active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40";
 
-/** How many notes the Memory vault holds (the pill at the foot), fetched again when notes change. */
-function useNoteCount(guest: boolean): number | null {
-  const version = useStore((s) => s.memoryVersion);
-  const [n, setN] = useState<number | null>(null);
-  useEffect(() => {
-    if (guest) return;
-    let on = true;
-    api<unknown[]>("GET", "/api/vault/notes").then((all) => on && setN(all.length), () => {});
-    return () => {
-      on = false;
-    };
-  }, [guest, version]);
-  return n;
-}
-
 /** A small violet dot that breathes while an agent is working. */
 function WorkDot({ corner }: { corner?: boolean }) {
   return <span aria-hidden className={cx("side-pulse shrink-0 rounded-full bg-wisp", corner ? "absolute bottom-[4px] right-[4px] size-[7px] box-content border-2 border-sidebar" : "size-[6px]")} />;
-}
-
-/**
- * A floating panel drawn on the page itself, because the sidebar clips what's inside it.
- * An outside click, Escape or a window resize closes it. It appears at once.
- */
-function Float({ at, role, label, className, onClose, children }: { at: CSSProperties; role: "menu" | "dialog"; label: string; className?: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-  useEffect(() => {
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : e.type === "resize" || !ref.current?.contains(e.target as Node)) closeRef.current();
-    };
-    window.addEventListener("mousedown", close);
-    window.addEventListener("keydown", close);
-    window.addEventListener("resize", close);
-    return () => {
-      window.removeEventListener("mousedown", close);
-      window.removeEventListener("keydown", close);
-      window.removeEventListener("resize", close);
-    };
-  }, []);
-  return createPortal(
-    <div ref={ref} role={role} aria-label={label} style={{ position: "fixed", ...at }} className={cx("pop-glass z-[100]", className)}>
-      {children}
-    </div>,
-    document.body,
-  );
 }
 
 function useSideChats(): Chat[] {
@@ -266,76 +196,25 @@ const SideRow = memo(function SideRow({ chat, chats, wide, active, activeId, lin
   );
 });
 
-/** The notes Memory held when it was last opened: the strip's dot shows only when new ones arrived since. */
-const MEMORY_SEEN_KEY = "bubble.memory.seen-notes";
-function useNewNotes(notes: number | null, open: boolean): boolean {
-  const [seen, setSeen] = useState<number | null>(() => {
-    try {
-      const v = localStorage.getItem(MEMORY_SEEN_KEY);
-      return v == null ? null : Number(v);
-    } catch {
-      return null;
-    }
-  });
-  useEffect(() => {
-    if (notes == null) return;
-    // the first count this device sees is the baseline; opening Memory catches up
-    if (seen == null || open) {
-      if (seen !== notes) setSeen(notes);
-      try {
-        localStorage.setItem(MEMORY_SEEN_KEY, String(notes));
-      } catch {}
-    }
-  }, [notes, open, seen]);
-  return notes != null && seen != null && notes > seen;
-}
-
-/** One place in the strip under search: a line icon with a tooltip (name, count, shortcut) and a dot when there's news. */
-export interface StripPlace {
-  key: string;
-  label: string;
-  icon: ReactNode;
-  to: string;
-  on: boolean;
-  /** ⌘1 to ⌘5 */
-  shortcut: number;
-  /** said after the name in the tooltip: "1 on", "5 notes", "Off" */
-  count?: string | null;
-  /** a small dot at the corner: green while a computer is on, violet when new notes arrived */
-  dot?: "on" | "new" | null;
-  tour?: string;
+/** The line under your name at the foot of the sidebar: what's on and what waits, the parts that are zero left out. */
+export function youStatus(computersOn: number, needs: number): string {
+  return [computersOn > 0 && `${computersOn} ${computersOn === 1 ? "computer" : "computers"} on`, needs > 0 && `${needs > 99 ? "99+" : needs} ${needs === 1 ? "needs" : "need"} you`].filter(Boolean).join(" · ");
 }
 
 /**
- * The places that aren't chats (canvas "Calmer layout", board A1): Computers, Memory, Connect apps,
- * Tasks and Code (when its mod is on), in that order, ⌘1 to ⌘5. Guests get Memory alone.
+ * Where ⌘1 to ⌘5 go (the desktop's Go menu answers the same keys): Computers, Memory, Marketplace,
+ * Tasks (its mod's page while it's off) and Code (only while its mod is on). Null when that one
+ * isn't there; guests get Memory alone.
  */
-function places(o: { guest: boolean; tasks: boolean; code: boolean; computersOn: number; notes: number | null; newNotes: boolean; open: Route | null; vaultTo: string }): StripPlace[] {
-  const v = o.open?.view;
-  const icon = { size: 18, strokeWidth: 1.8 };
-  const all: (StripPlace | false)[] = [
-    !o.guest && { key: "computers", label: "Computers", icon: <ComputersIcon size={18} />, to: href({ view: "computers", computerId: null }), on: v === "computers", shortcut: 1, count: o.computersOn > 0 ? `${o.computersOn} on` : null, dot: o.computersOn > 0 ? "on" : null, tour: "computers" },
-    { key: "memory", label: "Memory", icon: <BookOpen {...icon} />, to: o.vaultTo, on: v === "vault", shortcut: 2, count: o.notes != null ? `${o.notes} ${o.notes === 1 ? "note" : "notes"}` : null, dot: o.newNotes ? "new" : null, tour: "vault" },
-    !o.guest && { key: "apps", label: "Connect apps", icon: <LayoutGrid {...icon} />, to: href({ view: "marketplace" }), on: v === "marketplace" || v === "skills" || v === "connectors" || v === "mods", shortcut: 3 },
-    // Tasks is a mod: while it's off the icon opens Mods, where it's switched on
-    !o.guest && { key: "tasks", label: "Tasks", icon: <ListTodo {...icon} />, to: href(o.tasks ? { view: "tasks" } : { view: "marketplace", app: "m:tasks" }), on: v === "tasks", shortcut: 4, count: o.tasks ? null : "Off" },
-    !o.guest && o.code && { key: "code", label: "Code", icon: <SquareTerminal {...icon} />, to: href({ view: "code" }), on: v === "code", shortcut: 5 },
-  ];
-  return all.filter((p): p is StripPlace => !!p);
-}
-
-/**
- * The sidebar's top row of icons: the places less Connect apps, which has its own pill at the
- * bottom of the sidebar (round 8). Exported for the tests.
- */
-export function stripPlaces(o: Parameters<typeof places>[0]): StripPlace[] {
-  return places(o).filter((p) => p.key !== "apps");
-}
-
-/** Where ⌘1 to ⌘5 go: the strip's places by number, or null when that one isn't there. */
 export function shortcutTarget(n: number, o: { guest: boolean; tasks: boolean; code: boolean }): string | null {
-  const p = places({ ...o, computersOn: 0, notes: null, newNotes: false, open: null, vaultTo: href({ view: "vault", path: null }) }).find((x) => x.shortcut === n);
-  return p?.to ?? null;
+  const targets: (string | false)[] = [
+    !o.guest && href({ view: "computers", computerId: null }),
+    href({ view: "vault", path: null }),
+    !o.guest && href({ view: "marketplace" }),
+    !o.guest && href(o.tasks ? { view: "tasks" } : { view: "marketplace", app: "m:tasks" }),
+    !o.guest && o.code && href({ view: "code" }),
+  ];
+  return targets[n - 1] || null;
 }
 
 function useMedia(query: string, fallback: boolean): boolean {
@@ -352,14 +231,15 @@ function useMedia(query: string, fallback: boolean): boolean {
 }
 
 /**
- * The desktop sidebar (2026-11-22 "Bubble AI, decluttered"): only your agents and teams, like a
- * contacts list, always docked beside the page. Search and the plus at the top right, "Needs you"
- * when something waits, then the rows; your picture (its menu holds everything else) and
- * Computers at the foot. Drag its edge to make it wider or narrower and it stays there; pulled
- * narrow it snaps to a rail of ghosts. ⌘\ collapses and expands it, a double-click on the edge
- * resets it, and the width is remembered on this device.
+ * The desktop sidebar (2026-11-28 "Profile holds everything", sidebar B): only your agents and
+ * teams, like a contacts list, always docked beside the page, with + at the top right and you at
+ * the foot. You is a strip of clear glass the chats scroll under; it opens the Profile, which holds
+ * every other place and setting. Drag its edge to make it wider or narrower and it stays there;
+ * pulled narrow it snaps to a rail of bubbles, whose foot has a button to open it again and your
+ * initials. ⌘\ collapses and expands it, a double-click on the edge resets it, and the width is
+ * remembered on this device.
  */
-export function Rail({ route, popup = null }: { route: Route; /** the pop-up open over the page, if any: its place shows as open */ popup?: Route | null }) {
+export function Rail({ route, popup = null }: { route: Route; /** the pop-up open over the page, if any: the Profile shows as open */ popup?: Route | null }) {
   const me = useStore((s) => s.me)!;
   const computers = useStore((s) => s.computers);
   const agents = useStore((s) => s.agents);
@@ -372,20 +252,10 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
   const prefs = usePrefs();
   const { orgs } = useOrgs();
   const isGuest = me.role === "guest";
-  const features = useFeatures();
   const chats = useSideChats();
-  const ready = useReadyChecklist();
-  // stops of Show me around not seen yet
-  const learnSeen = useStore((s) => seenCount(s.me?.prefs.learn, STOPS));
-  const toLearn = !isGuest && learnSeen < TOTAL;
-  const notes = useNoteCount(isGuest);
   const devices = useDevices(15_000);
-  const [orgAt, setOrgAt] = useState<CSSProperties | null>(null);
-  const [newOrg, setNewOrg] = useState(false);
-  const footRef = useRef<HTMLDivElement>(null);
   // what's open: the pop-up when there is one, else the page
   const open = popup ?? route;
-  const newNotes = useNewNotes(notes, open.view === "vault");
 
   const [side, setSide] = useState<SidebarState>(loadSidebar);
   const roomy = useMedia(`(min-width: ${SIDEBAR.roomy}px)`, true);
@@ -485,7 +355,6 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
 
   const transition = drag != null && !snapping ? "none" : `width ${wide ? SIDEBAR_OPEN_MS : SIDEBAR_CLOSE_MS}ms ${SIDEBAR_EASE}`;
 
-  const working = computers.some((c) => c.activity && Date.now() - new Date(c.activity.at).getTime() < 30_000);
   const active = route.view === "chat" ? route.channelId : null;
   // the rail: pins first, a hairline, then everyone else (no headers)
   const [layout] = useSideLayout(chats);
@@ -514,7 +383,6 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
   const elsewhere = orgs.some((o) => o.unread && !o.current && o.id !== me.workspace.id);
 
   const icon = { size: 18, strokeWidth: 1.8 };
-  const place = (label: string, node: ReactNode, to: Route) => ({ label, icon: node, onSelect: () => go(to) });
   const startFolder = () => (wide ? newSideSection() : (setWide(), setTimeout(newSideSection, SIDEBAR_OPEN_MS)));
   // + (round 11): a new agent, team or chat, a folder, and browsing teams
   const addItems = [
@@ -525,42 +393,8 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
     "divider" as const,
     { label: "Browse teams", icon: <Search {...icon} />, onSelect: () => useStore.setState({ channelBrowser: { sectionId: null } }) },
   ];
-  const switchWorkspace = () => {
-    const r = footRef.current?.getBoundingClientRect();
-    setOrgAt({ left: Math.max(8, r?.left ?? 8), bottom: window.innerHeight - (r?.top ?? window.innerHeight) + 6 });
-  };
-  // More (round 11): everything that isn't one of the five places — the agents list, what needs you,
-  // tasks and routines, mods' own pages, help, the tour and the rest of the old account menu
-  const moreItems = [
-    place("All agents", <BubbleIcon {...icon} />, { view: "agents", agentId: null }),
-    ...(!isGuest ? [place(inbox > 0 ? `Needs you · ${inbox > 99 ? "99+" : inbox}` : "Needs you", <Bell {...icon} />, { view: "dashboard" })] : []),
-    ...(!isGuest ? [place(features.tasks ? "Tasks and routines" : "Tasks and routines (off)", <ListTodo {...icon} />, features.tasks ? { view: "tasks" } : { view: "marketplace", app: "m:tasks" })] : []),
-    ...(!isGuest ? modNav(features, "rail").concat(modNav(features, "more")).map((m) => place(m.label, m.icon(18), m.to)) : []),
-    { label: "Browse teams", icon: <Users {...icon} />, onSelect: () => useStore.setState({ channelBrowser: { sectionId: null } }) },
-    "divider" as const,
-    ...(!isGuest && ready.started && ready.left > 0 ? [place(`Finish setup · ${ready.left} left`, <Compass {...icon} />, { view: "settings", page: "learn" })] : []),
-    ...(!isGuest ? [{ label: toLearn ? `Show me around · ${learnSeen} of ${TOTAL}` : "Show me around", icon: <Compass {...icon} />, onSelect: () => startTour(learnSeen >= TOTAL ? 0 : undefined) }] : []),
-    place("Help", <LifeBuoy {...icon} />, { view: "help" }),
-    place("What's new", <Sparkles {...icon} />, { view: "settings", page: "updates", item: "news" }),
-    { label: "Report a problem", icon: <ExternalLink {...icon} />, onSelect: () => window.open(`${GITHUB_URL}/issues`, "_blank", "noreferrer") },
-    ...(orgs.length > 1
-      ? [
-          {
-            label: "Switch workspace",
-            icon: (
-              <span className="relative grid">
-                <Building2 {...icon} />
-                {elsewhere && <span className="absolute -right-1 -top-1 size-2 rounded-full bg-badge" aria-label="New messages in another workspace" />}
-              </span>
-            ),
-            onSelect: switchWorkspace,
-          },
-        ]
-      : []),
-  ];
 
   const initials = initialsOf(me.user.name);
-  const settingsOn = open.view === "settings" && (open.page as string | null) !== "vault";
   const plus = (size: 32 | 40) => (
     <Menu
       up={false}
@@ -574,94 +408,37 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
     />
   );
 
-  // the five places (round 11): Chats, Computers, Memory, Marketplace, More
-  const computersTo = href({ view: "computers", computerId: null });
-  // the vault's own settings page (PR 113) when this build has it; the memory notes otherwise
-  const vaultPage = (SETTINGS_PAGES as readonly string[]).includes("vault");
-  const vaultTo = vaultPage ? "#/settings/vault" : href({ view: "vault", path: null });
-  const vaultOn = vaultPage ? open.view === "settings" && (open.page as string | null) === "vault" : open.view === "vault";
+  // you (the Profile): what's on and what waits, said under your name and on the rail's initials
+  const profile = href({ view: "settings", page: null });
+  const profileOn = open.view === "settings" && !open.page;
   const onCount = machinesOn(isGuest ? [] : devices, computers);
-  const marketOn = open.view === "marketplace" || open.view === "connectors" || open.view === "skills" || open.view === "mods";
-  const moreOn = MORE_VIEWS.includes(open.view) && !vaultOn && !marketOn && open.view !== "more";
-  const chatsOn = !popup && (route.view === "chat" || route.view === "chats");
-  const tabs: { key: PlaceKey; label: string; to?: string; on: boolean; dot?: string | null; count?: string | null }[] = [
-    { key: "chats", label: "Chats", to: chatsTarget(), on: chatsOn, dot: inbox > 0 ? BLUE_DOT : null, count: inbox > 0 ? `${inbox} need you` : null },
-    ...(!isGuest ? [{ key: "computers" as const, label: "Computers", to: computersTo, on: open.view === "computers", dot: onCount > 0 ? "#30d158" : null, count: onCount > 0 ? `${onCount} on${working ? ", one is working" : ""}` : null }] : []),
-    { key: "memory", label: "Memory", to: vaultTo, on: vaultOn, dot: newNotes ? "var(--wisp)" : null, count: notes != null ? `${notes} ${notes === 1 ? "note" : "notes"}` : null },
-    ...(!isGuest ? [{ key: "marketplace" as const, label: "Marketplace", to: href({ view: "marketplace" }), on: marketOn }] : []),
-    { key: "more", label: "More", on: moreOn },
-  ];
-  const tabButton = (t: (typeof tabs)[number], i: number) => {
-    const inner = (
-      <>
-        <PlaceIcon place={t.key} />
-        {t.dot && <span aria-hidden className="absolute right-[7px] top-[7px] box-content size-[7px] rounded-full border-2 border-[var(--r11-dot-ring)]" style={{ background: t.dot }} />}
-        <span aria-hidden className={cx("r11-tip", i === 0 ? "left-0" : i === tabs.length - 1 ? "right-0" : "left-1/2 -translate-x-1/2")}>
-          {t.label}
-          {t.count ? ` · ${t.count}` : ""}
-        </span>
-      </>
-    );
-    const cls = cx("r11-tab group/tip relative grid size-10 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/40", t.on ? "bg-side-active text-ink" : "text-muted hover:bg-side-hover hover:text-ink");
-    const aria = [t.label, t.count].filter(Boolean).join(", ");
-    if (t.key === "more")
-      return (
-        <Menu
-          key={t.key}
-          up
-          align="right"
-          items={moreItems}
-          trigger={(isOpen, toggleMenu) => (
-            <button type="button" onClick={toggleMenu} aria-expanded={isOpen} aria-haspopup="menu" aria-label={aria} className={cx(cls, isOpen && "bg-side-active text-ink")}>
-              {inner}
-            </button>
-          )}
-        />
-      );
-    return (
-      <a key={t.key} href={t.to} aria-label={aria} aria-current={t.on ? "page" : undefined} data-tour={t.key === "computers" ? "computers" : t.key === "memory" ? "vault" : t.key === "marketplace" ? "apps" : undefined} className={cls}>
-        {inner}
-      </a>
-    );
-  };
-
-  // the narrow rail: your initials open one menu — your profile and settings, the five places, and Open the sidebar
-  const [railMenu, setRailMenu] = useState<null | "main" | "more">(null);
-  const youRef = useRef<HTMLButtonElement>(null);
-  const railItems: ({ label: string; icon: ReactNode; on?: boolean; onSelect: () => void; muted?: boolean } | "divider")[] =
-    railMenu === "more"
-      ? moreItems.map((m) => (m === "divider" ? m : { label: m.label, icon: m.icon, onSelect: m.onSelect }))
-      : [
-          ...tabs.map((t) => ({
-            label: t.label,
-            icon: <PlaceIcon place={t.key} size={16} />,
-            on: t.on,
-            onSelect: () => (t.key === "more" ? setRailMenu("more") : t.to && (location.hash = t.to.slice(1))),
-          })),
-          "divider" as const,
-          { label: "Open the sidebar", icon: <ChevronRight size={16} strokeWidth={2} />, muted: true, onSelect: setWide },
-        ];
+  const status = youStatus(onCount, isGuest ? 0 : inbox);
+  const needs = !isGuest && inbox > 0;
+  const youLabel = [`${me.user.name}: your profile, places and settings`, status, elsewhere && "new messages in another workspace"].filter(Boolean).join(", ");
 
   return (
     <div className="relative z-30 flex shrink-0">
-      <nav ref={navRef} aria-label="Bubble AI" data-wide={wide || undefined} className={cx("side side-glass r11-side flex h-full flex-col overflow-hidden", wide ? "px-4 pb-[18px]" : "items-center pb-[18px]")} style={{ width, transition }}>
+      <nav ref={navRef} aria-label="Bubble AI" data-wide={wide || undefined} className={cx("side side-glass r11-side relative flex h-full flex-col overflow-hidden", wide ? "px-4" : "items-center pb-[18px]")} style={{ width, transition }}>
         {wide ? (
           <>
-            {/* the window-button row: your initials and + sit beside the traffic lights */}
-            <div className="r11-toprow flex shrink-0 items-center justify-end gap-2" ref={footRef}>
-              <button type="button" data-tour="you" onClick={() => go({ view: "settings", page: null })} aria-label="You and settings" title="You and settings" className={cx("lg s32 grid size-8 shrink-0 place-items-center rounded-full text-[11.5px] font-semibold", settingsOn && "is-on")}>
-                <span>{initials}</span>
-                {elsewhere && <span className="absolute -right-px -top-px z-[2] box-content size-2 rounded-full border-2 border-[var(--r11-dot-ring)] bg-badge" aria-label="New messages in another workspace" />}
-              </button>
-              {plus(32)}
-            </div>
-            <div className="side-list -mx-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4">
+            {/* the window-button row: + sits beside the traffic lights */}
+            <div className="r11-toprow flex shrink-0 items-center justify-end gap-2">{plus(32)}</div>
+            {/* the chats run to the bottom and scroll under the glass strip; the padding lets the last one clear it */}
+            <div className="side-list -mx-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-[78px]">
               <SideList chats={chats} lines={lines} active={active} />
             </div>
-            <div className="h-3 shrink-0" />
-            <nav aria-label="Places" className="flex shrink-0 justify-between px-1.5">
-              {tabs.map(tabButton)}
-            </nav>
+            <a href={profile} data-tour="you" aria-label={youLabel} title="Your profile and settings" aria-current={profileOn ? "page" : undefined} className="you-strip">
+              <span className="you-lens" aria-hidden>
+                <span>{initials}</span>
+                {needs && <span className="you-dot" style={{ background: BLUE_DOT }} />}
+                {elsewhere && <span className="you-dot is-low bg-badge" />}
+              </span>
+              <span className="min-w-0 flex-1" aria-hidden>
+                <span className="block truncate text-[14px] font-semibold leading-[18px]">{me.user.name}</span>
+                {status && <span className="block truncate text-[12px] leading-4 text-muted">{status}</span>}
+              </span>
+              <ChevronsUpDown size={15} strokeWidth={1.8} className="shrink-0 text-faint" aria-hidden />
+            </a>
           </>
         ) : (
           <>
@@ -675,57 +452,18 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
                 </div>
               ))}
             </div>
-            <div ref={footRef} className="shrink-0 pt-3">
-              <button
-                ref={youRef}
-                type="button"
-                data-tour="you"
-                onClick={() => setRailMenu((m) => (m ? null : "main"))}
-                aria-expanded={!!railMenu}
-                aria-haspopup="menu"
-                aria-label="Your profile, settings and places"
-                title="Everything else"
-                className={cx("lg grid size-10 shrink-0 place-items-center rounded-full text-[12.5px] font-semibold", railMenu && "is-ring")}
-              >
-                <span>{initials}</span>
-                {(elsewhere || inbox > 0) && <span aria-hidden className="absolute -right-px -top-px z-[2] box-content size-2 rounded-full border-2 border-[var(--r11-dot-ring)]" style={{ background: elsewhere ? "var(--badge)" : BLUE_DOT }} />}
+            <div className="flex shrink-0 flex-col items-center gap-2 pt-3">
+              <button type="button" onClick={setWide} aria-label="Open the sidebar" title="Open the sidebar (⌘\)" className="grid size-8 place-items-center rounded-full text-muted outline-none hover:bg-side-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40">
+                <PanelLeftOpen size={17} strokeWidth={1.8} aria-hidden />
               </button>
+              <a href={profile} data-tour="you" aria-label={youLabel} title="Your profile and settings" aria-current={profileOn ? "page" : undefined} className={cx("lg grid size-10 shrink-0 place-items-center rounded-full text-[12.5px] font-semibold", profileOn && "is-on")}>
+                <span>{initials}</span>
+                {(elsewhere || needs) && <span aria-hidden className="absolute! -right-px -top-px z-[2]! box-content size-2 rounded-full border-2 border-[var(--r11-dot-ring)]" style={{ background: elsewhere ? "var(--badge)" : BLUE_DOT }} />}
+              </a>
             </div>
           </>
         )}
       </nav>
-      {railMenu && !wide && (
-        <Float role="menu" label="Everything else" at={{ left: SIDEBAR.rail - 6, bottom: 16 }} className="side-menu w-[236px] p-[5px]" onClose={() => setRailMenu(null)}>
-          {railMenu === "main" && (
-            <>
-              <button type="button" role="menuitem" onClick={() => (setRailMenu(null), go({ view: "settings", page: null }))} className="flex w-full items-center gap-2.5 rounded-[10px] px-[11px] pb-2.5 pt-2 text-left outline-none hover:bg-hover focus-visible:bg-hover">
-                <span className="gl grid size-8 shrink-0 place-items-center rounded-full text-[11.5px] font-semibold">{initials}</span>
-                <span className="min-w-0">
-                  <span className="block truncate text-[14px] font-semibold">{me.user.name}</span>
-                  <span className="block text-[12px] text-muted">Profile and settings</span>
-                </span>
-              </button>
-              <div className="mx-1.5 mb-1 h-px bg-line2" />
-            </>
-          )}
-          {railMenu === "more" && (
-            <button type="button" role="menuitem" onClick={() => setRailMenu("main")} className="flex h-[34px] w-full items-center gap-2.5 rounded-[10px] px-[11px] text-left text-[14px] text-muted outline-none hover:bg-hover focus-visible:bg-hover">
-              <ChevronLeft size={16} strokeWidth={2} /> More
-            </button>
-          )}
-          {railItems.map((m, i) =>
-            m === "divider" ? (
-              <div key={`d${i}`} className="mx-1.5 my-1 h-px bg-line2" />
-            ) : (
-              <button key={m.label} type="button" role="menuitem" onClick={() => (m.label !== "More" && setRailMenu(null), m.onSelect())} className={cx("flex h-[34px] w-full items-center gap-2.5 rounded-[10px] px-[11px] text-left text-[14px] outline-none hover:bg-hover focus-visible:bg-hover", m.muted ? "text-muted" : "text-ink")}>
-                <span className="grid shrink-0">{m.icon}</span>
-                <span className="min-w-0 flex-1 truncate">{m.label}</span>
-                {m.on && <Check size={15} strokeWidth={2} className="shrink-0 text-muted" />}
-              </button>
-            ),
-          )}
-        </Float>
-      )}
       <div
         role="separator"
         aria-orientation="vertical"
@@ -745,12 +483,6 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
       >
         <span />
       </div>
-      {orgAt && (
-        <Float role="dialog" label="Workspaces" at={orgAt} className="max-h-[calc(100vh-5rem)] w-[22rem] max-w-[calc(100vw-1rem)] overflow-y-auto" onClose={() => setOrgAt(null)}>
-          <OrgList onDone={() => setOrgAt(null)} onNewOrg={() => (setOrgAt(null), setNewOrg(true))} />
-        </Float>
-      )}
-      {newOrg && <NewOrgDialog onClose={() => setNewOrg(false)} />}
     </div>
   );
 }

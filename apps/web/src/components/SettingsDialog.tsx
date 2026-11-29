@@ -4,7 +4,7 @@ import { X } from "lucide-react";
 import { cx } from "./ui.tsx";
 
 /** How big a pop-up is (router.popupSize), and "full" for the one page that needs the whole window inside it (Memory's graph). */
-export type DialogSize = "large" | "medium" | "profile" | "full" | "apps";
+export type DialogSize = "large" | "medium" | "profile" | "full" | "apps" | "account";
 
 /**
  * Inside a pop-up: how to close it, and how big it is. Views use it to drop their own page chrome
@@ -45,6 +45,8 @@ export const DIALOG_SIZE: Record<DialogSize, string> = {
   full: "h-[calc(100vh-48px-var(--wc-h))] w-[calc(100vw-48px)]",
   // Connect apps (round 8): a fixed 940 × 690 liquid-glass panel with its own header and close button
   apps: "h-[min(690px,calc(100vh-48px-var(--wc-h)))] w-[min(940px,calc(100vw-48px))]",
+  // the Profile (2026-11-28): 820 wide, two columns, as tall as what it holds up to 808; its own header has the close button
+  account: "min-h-[min(180px,calc(100vh-48px-var(--wc-h)))] max-h-[min(808px,calc(100vh-48px-var(--wc-h)))] w-[min(820px,calc(100vw-48px))]",
 };
 
 /**
@@ -119,7 +121,7 @@ export function SettingsDialog({ label, closing, onClose, size = "large", swapKe
         data-size={size}
         className={cx("settings-pop-panel relative flex flex-col overflow-hidden outline-none", size === "apps" ? "apps-glass rounded-[24px]" : "rounded-[16px] border border-line bg-panel shadow-float", DIALOG_SIZE[size], closing && "pointer-events-none")}
       >
-        {size !== "apps" && (
+        {size !== "apps" && size !== "account" && (
         <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="absolute right-4 top-4 z-20 grid size-[30px] place-items-center rounded-[8px] text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40">
           <X size={17} strokeWidth={1.8} />
         </button>

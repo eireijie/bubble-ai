@@ -82,7 +82,7 @@ fi
 export PATH="$(dirname "$NODE"):$PATH"
 # Git: a fresh Mac has only Apple's stub /usr/bin/git (it opens a developer-tools dialog and fails), and
 # many Linux computers have none. Then Bubble AI brings its own: dugite-native, the portable Git GitHub
-# Desktop ships, pinned like the desktop app's copy (bin/portable-git.mjs; a test keeps them in step).
+# Desktop ships, pinned like the desktop app's copy (apps/desktop/scripts/git-launcher.mjs, DUGITE_BUILDS).
 # bin/bundled-git.mjs finds it in $STATE/runtime/git for the hub and the device later.
 git_works() {
   g=$(command -v git 2>/dev/null) || return 1

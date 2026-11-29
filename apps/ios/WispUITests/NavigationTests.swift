@@ -20,7 +20,8 @@ final class NavigationTests: XCTestCase {
     app.launch()
 
     XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 30))
-    for id in ["tab-chats", "tab-computers", "tab-memory", "tab-marketplace", "tab-more", "home-initials"] { XCTAssertTrue(app.buttons[id].exists, id) }
+    for id in ["tab-chats", "tab-computers", "tab-memory", "tab-marketplace", "home-initials"] { XCTAssertTrue(app.buttons[id].exists, id) }
+    XCTAssertFalse(app.buttons["tab-more"].exists, "More moved into the profile")
     XCTAssertFalse(app.buttons["tab-profile"].exists, "Profile is a sheet from your initials")
     XCTAssertFalse(app.buttons["tab-you"].exists, "The You tab is gone")
     settle(); shot("home")
@@ -35,22 +36,22 @@ final class NavigationTests: XCTestCase {
     settle(); shot("new-chat")
     app.buttons["Close"].firstMatch.tap()
 
-    // Agents and Inbox
-    app.buttons["tab-more"].tap(); app.buttons["more-agents"].tap(); settle(); shot("agents")
+    // your profile from your initials: Agents, Needs you, the workspace
+    app.buttons["home-initials"].tap()
+    XCTAssertTrue(app.buttons["profile-agents"].waitForExistence(timeout: 5))
+    settle(); shot("settings")
+    app.buttons["profile-agents"].tap(); settle(); shot("agents")
     XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.exists)
-    app.buttons["tab-more"].tap(); app.buttons["more-inbox"].tap(); settle(); shot("inbox")
+    app.buttons["agents-back"].tap(); settle()
+    app.buttons["profile-needs-you"].tap(); settle(); shot("inbox")
+    app.navigationBars.buttons.element(boundBy: 0).firstMatch.tap(); settle()
+    app.buttons["profile-workspace"].tap()
+    XCTAssertTrue(app.buttons["org-join"].waitForExistence(timeout: 5))
+    settle(); shot("organizations")
+    app.buttons["settings-back"].firstMatch.tap(); settle()
+    app.buttons["profile-close"].tap(); settle()
     app.buttons["tab-computers"].tap(); settle()
     app.buttons["tab-chats"].tap(); settle()
-
-    // settings sheet from your initials
-    app.buttons["home-initials"].tap()
-    XCTAssertTrue(app.buttons["you-settings"].waitForExistence(timeout: 5))
-    settle(); shot("settings")
-    app.buttons["you-workspaces"].tap()
-    XCTAssertTrue(app.buttons["org-new"].waitForExistence(timeout: 5))
-    settle(); shot("organizations")
-    app.buttons["Close"].firstMatch.tap(); settle()
-    app.buttons["Close"].firstMatch.tap(); settle()
 
     // a chat
     let chat = app.buttons.containing(NSPredicate(format: "label CONTAINS 'general'")).firstMatch

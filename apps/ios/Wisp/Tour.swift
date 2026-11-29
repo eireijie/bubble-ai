@@ -20,23 +20,21 @@ enum Tour {
     case chat
     /** the Chats tab's list */
     case chats
-    /** the Inbox tab */
+    /** Profile › Needs you */
     case inbox
     /** the Computers tab */
     case computers
-    /** the More tab's list */
-    case more
-    /** More › Memory */
+    /** the Memory tab */
     case memory
-    /** More › Marketplace */
+    /** the Marketplace tab */
     case marketplace
-    /** More › Mods */
+    /** Profile › Settings › Mods */
     case mods
-    /** the Settings sheet */
+    /** your profile, the sheet from your initials */
     case settings
-    /** Settings › Usage */
+    /** Profile › Usage today */
     case usage
-    /** Settings › AI */
+    /** Profile › Settings › Agents › Harnesses */
     case ai
     /** the New team sheet, over Chats */
     case newTeam
@@ -47,14 +45,14 @@ enum Tour {
       switch self {
       case .chat, .chats, .newTeam, .team: .chats
       case .computers: .computers
-      // the Inbox is a page in More (round 10); Memory and Marketplace are tabs and Settings a sheet over Chats (round 11)
-      case .more, .inbox, .mods: .more
       case .memory: .memory
       case .marketplace: .marketplace
-      case .settings, .usage, .ai: .chats
+      // your profile is a sheet over Chats
+      case .settings, .usage, .ai, .inbox, .mods: .chats
       }
     }
-    var inSettings: Bool { self == .settings || self == .usage || self == .ai }
+    /** a place in your profile */
+    var inSettings: Bool { [.settings, .usage, .ai, .inbox, .mods].contains(self) }
   }
 
   /** What finishes a stop: sending a message, typing /, opening Your turn, or a tap on the control. */

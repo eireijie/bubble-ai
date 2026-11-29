@@ -1,26 +1,39 @@
 import XCTest
 @testable import Wisp
 
-/** Round 11 (boards 8–14): the five tabs, where the tour lands, Import memory's parsing, the twelve colours. */
+/** Round 11 (boards 8–14) and the profile (2026-11-28): the four tabs, where the tour lands, Import memory's parsing, the twelve colours. */
 @MainActor
 final class Round11Tests: XCTestCase {
   // MARK: tabs
 
-  func testFiveTabsInOrder() {
-    XCTAssertEqual(MainTab.allCases, [.chats, .computers, .memory, .marketplace, .more])
+  func testFourTabsInOrder() {
+    XCTAssertEqual(MainTab.allCases, [.chats, .computers, .memory, .marketplace])
+    XCTAssertEqual(MainTab.allCases.map(\.title), ["Chats", "Computers", "Memory", "Marketplace"])
+  }
+
+  func testGuestsSeeChatsAndMemoryOnly() {
+    XCTAssertEqual(MainTab.shown(guest: false), [.chats, .computers, .memory, .marketplace])
+    XCTAssertEqual(MainTab.shown(guest: true), [.chats, .memory])
   }
 
   func testTourPlacesLandOnTheRightTab() {
     XCTAssertEqual(Tour.Place.memory.tab, .memory)
     XCTAssertEqual(Tour.Place.marketplace.tab, .marketplace)
-    XCTAssertEqual(Tour.Place.inbox.tab, .more)
-    XCTAssertEqual(Tour.Place.mods.tab, .more)
-    // Settings is a sheet over Chats, opened from your initials
-    for p in [Tour.Place.settings, .usage, .ai] {
+    // your profile is a sheet over Chats, opened from your initials; the Inbox and Mods are in it
+    for p in [Tour.Place.settings, .usage, .ai, .inbox, .mods] {
       XCTAssertEqual(p.tab, .chats)
       XCTAssertTrue(p.inSettings)
     }
     XCTAssertFalse(Tour.Place.memory.inSettings)
+    XCTAssertFalse(Tour.Place.chats.inSettings)
+  }
+
+  func testNotificationsForTheInboxOpenTheProfile() {
+    XCTAssertTrue(Route.inbox.inProfile)
+    XCTAssertTrue(Route.approval(id: "a1").inProfile)
+    XCTAssertFalse(Route.chat(channelId: "c", threadId: nil).inProfile)
+    XCTAssertFalse(Route.device(id: nil).inProfile)
+    XCTAssertFalse(Route.computer(id: "c1").inProfile)
   }
 
   // MARK: Import memory

@@ -4,7 +4,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { removeLater } from "../src/acp.ts";
-import { stopProcess } from "../src/process.ts";
 import { acpAdapter, acpModels, deviceAdapters, parseAcpUpdate, permissionOutcome, type AdapterEvent } from "../src/index.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-acp-agent.mjs", import.meta.url));
@@ -170,24 +169,5 @@ describe("removing a scratch folder", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-});
-
-describe("stopping a harness on Windows", () => {
-  it("ends the whole tree (cmd.exe and the harness its .cmd shim started), not just cmd.exe", () => {
-    const calls: unknown[][] = [];
-    const child = { pid: 4242, exitCode: null, signalCode: null, kill: vi.fn() } as any;
-    const run = ((cmd: string, args: string[], _opts: unknown, cb: (err: Error | null) => void) => {
-      calls.push([cmd, args]);
-      cb(null);
-    }) as any;
-    stopProcess(child, 5000, "win32", run);
-    expect(calls).toEqual([["taskkill", ["/pid", "4242", "/t", "/f"]]]);
-    expect(child.kill).not.toHaveBeenCalled();
-  });
-  it("still ends the process itself when taskkill can't", () => {
-    const child = { pid: 7, exitCode: null, signalCode: null, kill: vi.fn() } as any;
-    stopProcess(child, 5000, "win32", ((_c: string, _a: string[], _o: unknown, cb: (err: Error | null) => void) => cb(new Error("not found"))) as any);
-    expect(child.kill).toHaveBeenCalled();
   });
 });

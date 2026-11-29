@@ -192,14 +192,21 @@ struct ChatsView: View {
 
   // MARK: the top
 
-  /** your initials (you and settings) on the left, + (new agent, team or chat) on the right, both clear Liquid Glass */
+  /** your initials (your profile, with a blue dot while something needs you) on the left, + (new agent, team or chat) on the right, both clear Liquid Glass */
   private var homeTop: some View {
     HStack {
       Button { openSettings() } label: {
         ProfileCircle(size: 40, glass: false).clearGlassCircle()
+          .overlay(alignment: .topTrailing) {
+            if store.needsYouCount > 0 {
+              Circle().fill(ChatDot.blue).frame(width: 9, height: 9)
+                .overlay(Circle().strokeBorder(Palette.ground, lineWidth: 2).padding(-2))
+                .offset(x: 1, y: -1)
+            }
+          }
       }
       .buttonStyle(.press)
-      .accessibilityLabel("You and settings")
+      .accessibilityLabel(store.needsYouCount > 0 ? "Your profile, \(store.needsYouCount) need you" : "Your profile")
       .accessibilityIdentifier("home-initials")
       .tourTarget("settings")
       Spacer(minLength: 0)

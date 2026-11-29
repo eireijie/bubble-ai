@@ -60,7 +60,7 @@ enum AgentLine {
     return agent.settings?.respondTo ?? "anyone"
   }
 
-  /** Who can ask it, in the row's words. */
+  /** Who can message it, in the row's words. */
   static func respond(_ agent: Agent, device: AgentNode? = nil) -> String {
     switch askMode(agent, device: device) {
     case "me": "Only me"
@@ -152,7 +152,7 @@ enum RunLine {
   }
 }
 
-/** Picked people on "Who can ask it", and what saves. */
+/** Picked people on "Who can message", and what saves. */
 enum AskWho {
   /** the settings to send for a choice; the people only matter for "people" */
   static func settings(_ mode: String, people: Set<String>) -> Fields {

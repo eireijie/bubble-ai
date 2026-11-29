@@ -34,7 +34,7 @@ export interface Place {
 /** A place in Settings: one of its five pages (by the route that opens it), or one row. */
 const settings = (to: { page: SettingsPage; item?: string }, label: string, words: string, more: Pick<Place, "noGuests" | "feature"> = {}): Place => ({ key: `settings:${to.page}${to.item ? `/${to.item}` : ""}`, label, words, icon: SlidersHorizontal, to: { view: "settings", ...to }, where: "Settings", ...more });
 
-const PAGE_WORDS: Record<Five, string> = { you: "profile account me", agents: "agent settings permissions defaults", mods: "features optional extras addons add-ons switches", computers: "devices settings", privacy: "security data", about: "version", learn: "tour show me around guide getting started finish setup" };
+const PAGE_WORDS: Record<Five, string> = { you: "profile account me preferences look notifications", agents: "agent settings permissions defaults passwords", mods: "features optional extras addons add-ons switches", computers: "devices settings phone", privacy: "security data memory backup", about: "version updates", learn: "tour show me around guide getting started finish setup" };
 
 /** Settings' five pages, then every row on them by its name (settings/map.ts), so search reaches a setting wherever it sits. */
 const SETTINGS_PLACES: Place[] = [
@@ -45,17 +45,17 @@ const SETTINGS_PLACES: Place[] = [
 /** In the order they show. Settings' pages and rows carry the names Settings gives them. */
 export const PLACES: Place[] = [
   { key: "computers", label: "Computers", words: "screens screen vm devices machines desktop watch take over", icon: Monitor, to: { view: "computers", computerId: null }, noGuests: true },
-  { key: "add", label: "Connect apps", words: "marketplace store shop connect connectors connected integrations install gmail slack mcp", icon: Store, to: { view: "marketplace" } },
+  { key: "add", label: "Marketplace", words: "connect apps and skills store shop connectors connected integrations install gmail slack mcp", icon: Store, to: { view: "marketplace" } },
   { key: "memory", label: "Memory", words: "notes vault knows remember knowledge", icon: BookOpen, to: { view: "vault", path: null } },
   { key: "tasks", label: "Tasks", words: "work board todo to do", icon: ListTodo, to: { view: "tasks" }, noGuests: true },
   { key: "code", label: "Code", words: "terminal terminals shell coding", icon: SquareTerminal, to: { view: "code" }, feature: "code", noGuests: true },
   { key: "mods", label: "Mods", words: "features optional extras addons add-ons", icon: Blocks, to: { view: "mods" } },
-  { key: "help", label: "Help", words: "support guide stuck not answering", icon: LifeBuoy, to: { view: "help" } },
+  { key: "help", label: "Help and fixes", words: "help support guide stuck not answering report a problem bug see the welcome again intro", icon: LifeBuoy, to: { view: "help" } },
   { key: "agents", label: "All agents", words: "manage list every agent", icon: BubbleIcon as unknown as LucideIcon, to: { view: "agents", agentId: null } },
   { key: "templates", label: "Agent templates", words: "new agent start from template assistant coding research business", icon: LayoutTemplate, to: { view: "marketplace", section: "agents" }, noGuests: true },
   { key: "about", label: "About you", words: "profile what agents remember me", icon: Brain, to: { view: "about" } },
   { key: "setup", label: "Setup", words: "finish checklist get started turned on undo welcome", icon: ListChecks, to: { view: "here" }, noGuests: true },
-  { key: "settings", label: "Settings", words: "preferences options", icon: Settings, to: { view: "settings" } },
+  { key: "settings", label: "Profile", words: "settings preferences options account you me places", icon: Settings, to: { view: "settings" } },
   ...SETTINGS_PLACES,
 ];
 

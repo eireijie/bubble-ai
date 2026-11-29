@@ -19,7 +19,8 @@ import { withDetails } from "@bubble-ai/core";
  * dialog for optional extras (ripgrep, ffmpeg). The stages that matter install uv and Python
  * themselves when they're missing. Git they'd get from Homebrew, apt with sudo or Apple's developer
  * tools dialog, none of which works here, so Bubble AI's own Git is on PATH before this runs
- * (bin/bundled-git.mjs: the desktop app carries one, install.sh downloads one).
+ * (bin/bundled-git.mjs: the desktop app carries one, install.sh and install.ps1 download one, and it
+ * goes ahead of Apple's stand-in, which would otherwise pop that same dialog in the repository stage).
  */
 export const HERMES_PIN = {
   tag: "v2026.9.24",

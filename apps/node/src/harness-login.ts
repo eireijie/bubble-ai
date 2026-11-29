@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import type { HarnessLogin } from "@bubble-ai/core";
+import { stopProcess } from "@bubble-ai/adapters";
 
 /**
  * Signing a harness account in from Bubble AI: the device runs the harness's own sign-in command
@@ -152,7 +153,8 @@ export class HarnessLogins {
     this.live.delete(id);
     clearTimeout(l.timer);
     clearTimeout(l.answerTimer);
-    if (l.child.exitCode === null) l.child.kill();
+    // on Windows the sign-in runs through cmd.exe; this ends the harness under it too
+    stopProcess(l.child);
     l.state.status = status;
     if (error && status === "failed") l.state.error = error.slice(0, 1000);
     else if (status === "done") delete l.state.error;

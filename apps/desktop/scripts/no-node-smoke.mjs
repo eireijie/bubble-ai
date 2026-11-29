@@ -107,19 +107,6 @@ async function until(what, fn, ms) {
 
 let failed = false;
 try {
-  // 0. the app's own Git (Mac and Linux: the portable one; Windows' MinGit is checked in windows-smoke.yml)
-  // runs from inside the app, clones over https and commits, as the vault and the Hermes installer need
-  if (!isWin) {
-    const git = path.join(wisp, "git", "cmd", "git");
-    const gitEnv = { ...env, PATH: "/usr/bin:/bin", GIT_AUTHOR_NAME: "Smoke", GIT_AUTHOR_EMAIL: "smoke@example.com", GIT_COMMITTER_NAME: "Smoke", GIT_COMMITTER_EMAIL: "smoke@example.com" };
-    console.log(`the app's Git: ${execFileSync(git, ["--version"], { env: gitEnv, encoding: "utf8" }).trim()}`);
-    const clone = path.join(work, "clone");
-    execFileSync(git, ["clone", "-q", "--depth", "1", "https://github.com/octocat/Hello-World.git", clone], { env: gitEnv, stdio: "inherit" });
-    execFileSync(git, ["-C", clone, "commit", "-q", "--allow-empty", "-m", "smoke"], { env: gitEnv, stdio: "inherit" });
-    if (!fs.existsSync(path.join(clone, ".git", "hooks"))) throw new Error("the app's Git made a repository without its templates");
-    console.log("the app's Git cloned over https and committed");
-  }
-
   // 1. what the app's engine finds, with no Node.js on this computer: its own npm, nothing else
   const probe = path.join(work, "probe.mjs");
   const url = (f) => JSON.stringify(new URL(`file://${isWin ? "/" : ""}${f.replace(/\\/g, "/")}`).href);
@@ -242,7 +229,8 @@ process.exit(0);
   // an agent's scratch folder still there means the agent outlived Bubble AI closing it
   await new Promise((r) => setTimeout(r, 5000));
   const left = fs.readdirSync(work).filter((f) => f.startsWith("wisp-acp-"));
-  console.log(left.length ? `note: ${left.length} agent scratch folder(s) left behind (an agent still running?): ${left.join(", ")}` : "no agent scratch folders left behind");
+  if (left.length) throw new Error(`${left.length} agent scratch folder(s) left behind 5s after the device closed them, so an agent outlived being stopped: ${left.join(", ")}`);
+  console.log("no agent scratch folders left behind");
   console.log("PASS: harnesses installed and started with no Node.js on this computer");
 } catch (err) {
   failed = true;

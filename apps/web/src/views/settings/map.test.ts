@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FEATURE_PRESETS } from "@bubble-ai/core";
 import { SETTINGS_PAGES, href, parseRoute, type SettingsPage } from "../../router.ts";
-import { FIVE, FIVE_ROUTE, ROUTE_ROW, ROWS, fivePages, pageRows, rowById, rowTarget, searchableRows, settingsLanding, type Five } from "./map.ts";
+import { FIVE, FIVE_LABEL, FIVE_ROUTE, MEMORY_GROUP, ROUTE_ROW, ROWS, fivePages, pageRows, rowById, rowTarget, searchableRows, settingsLanding, type Five } from "./map.ts";
 
 const everything = { ...FEATURE_PRESETS.everything, storage: true, apple: true };
 
@@ -13,7 +13,7 @@ describe("where the settings routes land", () => {
     ["notifications", "you", "notifications", true],
     ["appearance", "you", "appearance", false],
     ["voice", "you", "voice", true],
-    ["buddy", "you", "buddy", false],
+    ["buddy", "mods", "mod-buddy", false],
     ["agents", "agents", null, false],
     ["agent-defaults", "agents", "thinks", true],
     ["harnesses", "agents", "tools", true],
@@ -92,9 +92,9 @@ describe("settings rows", () => {
     for (const page of FIVE) expect(settingsLanding(FIVE_ROUTE[page])).toEqual({ page, row: null, sheet: false });
   });
 
-  it("gives guests only what they can use: You, their password and sign-ins, About, Learn Bubble AI", () => {
+  it("gives guests only what they can use: their profile, password and sign-ins, workspaces, About, Learn Bubble AI", () => {
     expect(fivePages(true, everything)).toEqual(["you", "privacy", "about", "learn"]);
-    expect(pageRows("privacy", true, everything).map((r) => r.id)).toEqual(["password", "sessions"]);
+    expect(pageRows("privacy", true, everything).map((r) => r.id)).toEqual(["password", "sessions", "workspace"]);
     expect(fivePages(false, everything)).toEqual([...FIVE]);
   });
 
@@ -108,5 +108,45 @@ describe("settings rows", () => {
   it("lets search reach every row", () => {
     const ids = searchableRows(false, everything).map((r) => r.id);
     for (const id of ["clock", "text-size", "hops", "cloud", "obsidian", "hub", "storage", "apple"]) expect(ids).toContain(id);
+  });
+});
+
+describe("one home each (2026-11-28 \"Profile holds everything\")", () => {
+  it("calls each page one name", () => {
+    expect(FIVE_LABEL.you).toBe("Profile and preferences");
+    expect(FIVE_LABEL.computers).toBe("Computers and devices");
+    expect(rowById("logins").label).toBe("Passwords");
+    expect(ROWS.some((r) => r.label === "Logins" || r.label === "Devices")).toBe(false);
+  });
+
+  it("keeps every rule for new agents on the Agents page, Passwords beside them", () => {
+    const ids = pageRows("agents", false, everything).map((r) => r.id);
+    expect(ids.slice(0, 4)).toEqual(["thinks", "access", "works-on", "works-device"]);
+    expect(ids).toContain("logins");
+    expect(pageRows("computers", false, everything).map((r) => r.id)).not.toContain("works-on");
+  });
+
+  it("has Desk buddy's switch on the Mods page only", () => {
+    expect(ROWS.filter((r) => /buddy/i.test(r.label + r.id)).map((r) => [r.page, r.id])).toEqual([["mods", "mod-buddy"]]);
+    expect(href({ view: "settings", ...rowTarget(rowById("mod-buddy")) })).toBe("#/settings/buddy");
+  });
+
+  it("sends the sheets opened from outside their page back there", () => {
+    expect(ROWS.filter((r) => r.away).map((r) => [r.id, r.away])).toEqual([
+      ["workspace", "profile"],
+      ["import", "memory"],
+      ["news", "profile"],
+    ]);
+    for (const r of ROWS.filter((x) => x.away)) expect(r.sheet, r.id).toBe(true);
+  });
+
+  it("opens Memory's settings at the Privacy page's Memory group, not a sheet", () => {
+    expect(settingsLanding("security", MEMORY_GROUP)).toEqual({ page: "privacy", row: "memory-access", sheet: false });
+    expect(pageRows("privacy", false, everything).map((r) => r.id).slice(3, 7)).toEqual(["memory-access", "memory-folder", "obsidian", "backup"]);
+  });
+
+  it("lands the agent's Approvals link on Ask me before, and Connections' Turn it on on Outside apps", () => {
+    expect(settingsLanding("agents", "asks")).toEqual({ page: "agents", row: "asks", sheet: true });
+    expect(settingsLanding("connections")).toEqual({ page: "agents", row: "outside", sheet: true });
   });
 });
