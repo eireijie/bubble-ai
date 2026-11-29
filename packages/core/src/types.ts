@@ -117,6 +117,8 @@ export interface AgentSettings {
   useDevices?: Record<string, "ask" | "tell">;
   /** made before any device could run the shared computer: it gets it once one can (set by the hub) */
   waitsForShared?: boolean;
+  /** set to work on its own device ("My computer"): never moved onto the shared computer on its own */
+  noShared?: boolean;
   /** made before any device was connected: it gets the first one its maker can use (set by the hub) */
   waitsForDevice?: boolean;
   /** its job title, e.g. "Engineer" or "Researcher"; the lead hands work out by it */

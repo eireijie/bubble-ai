@@ -12,7 +12,7 @@ import { setFeatures } from "../features.ts";
 import { FAMILY_COLORS } from "../ghostFamily.ts";
 import { AgentStep, nextLook } from "./onboarding/AgentStep.tsx";
 import { AIStep } from "./onboarding/AIStep.tsx";
-import { introMessage, SETUP_GOALS, StartStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type Talk } from "./onboarding/BubbleSetup.tsx";
+import { introMessage, SETUP_GOALS, StartStep, WhereStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type SetupWhere, type Talk } from "./onboarding/BubbleSetup.tsx";
 import { lookOf } from "./onboarding/firstAgent.ts";
 import { Stage } from "./onboarding/Stage.tsx";
 import { macStepWanted, ThisMacStep } from "./onboarding/ThisMacStep.tsx";
@@ -22,7 +22,7 @@ import { startSetupTour, type SetupTourState } from "../components/onboarding/Se
 export { askableOn, makeFirstAgent, NO_NODE } from "./onboarding/firstAgent.ts";
 
 /** The first run's screens after the account ("You", which AuthScreen shows before anyone is signed in). */
-export type WelcomeScreen = "mac" | "agent" | "start" | "ai" | "away" | "goals";
+export type WelcomeScreen = "mac" | "agent" | "start" | "where" | "ai" | "away" | "goals";
 
 /**
  * The agent this first run is about: the one it made (remembered in this browser), else, coming
@@ -54,7 +54,7 @@ export function finishedSteps(hasAgent: boolean): StepId[] {
 }
 
 /** The pages in order, for the progress line and which way a page slides. */
-const ORDER: WelcomeScreen[] = ["mac", "agent", "start", "ai", "away", "goals"];
+const ORDER: WelcomeScreen[] = ["mac", "agent", "start", "where", "ai", "away", "goals"];
 
 /**
  * The first run after the account, all on one stage (Stage.tsx) that never unmounts: Your agent →
@@ -119,6 +119,22 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   /** Simple or Advanced also sets the organization's features (an owner's choice; it changes nothing for a member). */
   const startNext = () => {
     if (me.role === "owner") void setFeatures(featuresForExperience(path)).catch(() => {});
+    goTo(owner ? "where" : "ai");
+  };
+  // where it works: an owner's choice; the shared desktop only once a device can run one
+  const owner = me.role === "owner";
+  const sharedOk = usable.some((d) => d.role !== "headless" && d.role !== "screen" && !!d.capabilities?.vm.ok);
+  const [whereState, setWhere] = useState<SetupWhere | null>(null);
+  const where: SetupWhere = whereState ?? (sharedOk ? "shared" : "device");
+  /** Puts the agent where it was picked (the default for every agent after it), then on to its AI; never blocks the first run. */
+  const whereNext = async () => {
+    if (agent) {
+      setBusy(true);
+      const place = (w: SetupWhere) => api("POST", `/api/agents/${agent.id}/where`, { where: w });
+      // the shared desktop can't be made after all (no device runs one): its own computer instead
+      await place(where).catch((e: { status?: number }) => (e?.status === 409 && where === "shared" ? place("device") : null)).catch(() => {});
+      setBusy(false);
+    }
     goTo("ai");
   };
   /** Introduce yourself: the agent's instructions, then the message the page showed goes to it as the person's first message; it answers in the chat with the apps to connect. */
@@ -142,9 +158,9 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
     }
   };
 
-  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (path === "advanced" || s !== "goals"));
+  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (path === "advanced" || s !== "goals") && (owner || s !== "where"));
   const at = Math.max(0, steps.indexOf(screen));
-  const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", ai: "start", away: "ai", goals: away ? "away" : "ai" };
+  const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", where: "start", ai: owner ? "where" : "start", away: "ai", goals: away ? "away" : "ai" };
   // the first screen goes back to the page it was opened from (the chats list, Settings), when it was opened from one
   const from = welcomeReturn();
   const leave = screen === "agent" && from ? () => void (location.hash = from) : null;
@@ -163,6 +179,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   else if (screen === "goals" && agent)
     page = <YoursStep name={called} person={person} goals={goals} onGoals={setGoals} about={about} onAbout={setAbout} talk={talk} onTalk={setTalk} when={when} onWhen={setWhen} onNext={() => void saveYours()} busy={busy} />;
   else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} />;
+  else if (screen === "where" && agent) page = <WhereStep name={called} where={where} onWhere={setWhere} sharedOk={sharedOk} onNext={() => void whereNext()} busy={busy} />;
   else if (screen === "ai" && agent)
     page = (
       <AIStep
