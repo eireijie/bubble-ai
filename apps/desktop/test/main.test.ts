@@ -383,13 +383,61 @@ describe("the window setup opens for a VM's sign-in", () => {
 describe("this computer's screen for agents", () => {
   const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
 
-  it("is on by default once nothing stops agents using it, with no code window", async () => {
+  it("asks once before agents can use this screen, and turns it on only after Allow", async () => {
     const f = fixture();
     f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 0 });
     const r = await f.handlers.get("permissions:status")!(hubEvent(f));
-    expect(r).toMatchObject({ platform: "linux", screenOn: true, statuses: { screen: "granted", accessibility: "granted" } });
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
+    expect(f.showMessageBox.mock.calls[0][1]).toMatchObject({ message: "Allow this device to be used in Bubble AI", buttons: ["Allow", "Not now"] });
+    expect(r).toMatchObject({ platform: "linux", screenOn: true });
+    expect(f.cfg.screenConsent).toBe(true);
     expect(f.cfg.shareScreen).toBe(true);
+    // answered: never asked again
+    await f.handlers.get("permissions:status")!(hubEvent(f));
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
     expect(f.windows).toHaveLength(1);
+  });
+
+  it("asks a device an older version turned on without asking, and turns it off on Turn off", async () => {
+    const f = fixture();
+    f.cfg.shareScreen = true; // screenOnByDefault wrote this before the question existed
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 1 });
+    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
+    expect(f.showMessageBox.mock.calls[0][1]).toMatchObject({ buttons: ["Keep on", "Turn off"] });
+    expect(f.cfg).toMatchObject({ screenConsent: false, shareScreen: false });
+    await f.handlers.get("permissions:status")!(hubEvent(f));
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an older device's screen on after Keep on", async () => {
+    const f = fixture();
+    f.cfg.shareScreen = true;
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 0 });
+    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: true });
+    expect(f.cfg).toMatchObject({ screenConsent: true, shareScreen: true });
+  });
+
+  it("stays off when the person says Not now, and doesn't ask again", async () => {
+    const f = fixture();
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 1 });
+    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
+    expect(f.cfg.screenConsent).toBe(false);
+    expect(f.cfg.shareScreen).toBeUndefined();
+    await f.handlers.get("permissions:status")!(hubEvent(f));
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
+  });
+
+  it("a device joining later asks too (connecting it asks before its screen turns on)", async () => {
+    const f = fixture();
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 1 });
+    await f.main.startDevice({ quiet: true, confirmed: true });
+    expect(f.showMessageBox.mock.calls.some((c: any[]) => c[1]?.message === "Allow this device to be used in Bubble AI")).toBe(true);
+    expect(f.cfg.shareScreen).toBeUndefined();
   });
 
   it("stays off when someone at the device turned it off", async () => {

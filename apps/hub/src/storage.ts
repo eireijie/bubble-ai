@@ -71,16 +71,14 @@ export class Storage {
   /** tests point these at stub servers */
   google: GoogleEndpoints = GOOGLE;
   dropbox: DropboxEndpoints = DROPBOX;
-  private dataDir = "";
   private filesDir = "";
-  private key: Buffer | null = null;
   /** sign-ins waiting on the person in the browser */
   private pending = new Map<string, { at: number } & ({ kind: "nextcloud"; workspaceId: string; userId: string; server: string; poll: string; token: string } | { kind: "oauth"; workspaceId: string; userId: string; service: "gdrive" | "dropbox"; verifier: string; redirect: string; app: OAuthApp })>();
 
   constructor(private hub: Hub) {}
 
   configure(opts: { dataDir: string; filesDir: string }) {
-    this.dataDir = opts.dataDir;
+    this.hub.secrets.configure(opts.dataDir);
     this.filesDir = opts.filesDir;
   }
 
@@ -94,29 +92,12 @@ export class Storage {
 
   // --- secrets ---------------------------------------------------------------------------------
 
-  /** The key secrets are sealed with: made once, kept beside the database, readable only by the hub. */
-  private secretKey(): Buffer {
-    if (this.key) return this.key;
-    if (!this.dataDir) throw new Error("storage isn't configured");
-    const file = path.join(this.dataDir, "storage.key");
-    if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" });
-    this.key = Buffer.from(fs.readFileSync(file, "utf8").trim(), "base64");
-    return this.key;
-  }
-
   seal(value: unknown): string {
-    const iv = crypto.randomBytes(12);
-    const c = crypto.createCipheriv("aes-256-gcm", this.secretKey(), iv);
-    const body = Buffer.concat([c.update(JSON.stringify(value), "utf8"), c.final()]);
-    return `v1:${Buffer.concat([iv, c.getAuthTag(), body]).toString("base64")}`;
+    return this.hub.secrets.seal(value);
   }
 
   unseal<T>(sealed: string | null): T | null {
-    if (!sealed?.startsWith("v1:")) return null;
-    const raw = Buffer.from(sealed.slice(3), "base64");
-    const d = crypto.createDecipheriv("aes-256-gcm", this.secretKey(), raw.subarray(0, 12));
-    d.setAuthTag(raw.subarray(12, 28));
-    return JSON.parse(Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8")) as T;
+    return this.hub.secrets.unseal<T>(sealed);
   }
 
   // --- connections -----------------------------------------------------------------------------
