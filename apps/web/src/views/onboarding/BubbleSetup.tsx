@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { cx } from "../../components/ui.tsx";
 import { agentInstructions } from "../../onboardingV3.ts";
@@ -56,6 +57,90 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
         </button>
       </div>
       <button type="button" onClick={onNext} className="ob-primary mt-9 w-full max-w-[280px]">
+        Continue
+      </button>
+    </div>
+  );
+}
+
+// --- Where it works -------------------------------------------------------------------------------
+
+/** The hub's names for the three picks (POST /api/agents/:id/where). */
+export type SetupWhere = "shared" | "device" | "none";
+
+/**
+ * Where should it work? (2026-11-28 canvas): the shared desktop (one computer, a screen for each
+ * agent), the person's own computer (asks first), or no screen. Each shown as a small loop. The
+ * shared desktop can't be picked while no device can run one.
+ */
+export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { name: string; where: SetupWhere; onWhere: (w: SetupWhere) => void; sharedOk: boolean; onNext: () => void; busy?: boolean }) {
+  const tile = (id: SetupWhere, title: string, sub: string, demo: ReactNode, disabled = false) => (
+    <button key={id} type="button" role="radio" aria-checked={where === id} disabled={disabled} onClick={() => onWhere(id)} data-testid={`ob-where-${id}`} className={cx("ob-tile flex flex-col gap-3 p-3", disabled && "opacity-45")}>
+      <div className="ob-demo" aria-hidden>
+        {demo}
+      </div>
+      <span className="px-1 pb-1">
+        <span className="block text-[15px] font-semibold">{title}</span>
+        <span className="block text-[13px] text-muted">{sub}</span>
+      </span>
+    </button>
+  );
+  return (
+    <div className="flex w-full max-w-[780px] flex-col items-center">
+      <BubbleSlot size={96} />
+      <h1 className="ob-title mt-5">Where should {name} work?</h1>
+      <div role="radiogroup" aria-label="Where it works" className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-3">
+        {tile(
+          "shared",
+          "Shared desktop",
+          sharedOk ? "A screen for each agent" : "Needs Docker on a computer",
+          <div className="ob-demo-shared">
+            <span className="box" />
+            {[1, 2, 3].map((i) => (
+              <span key={i} className={`scr s${i}`}>
+                <i className="l1" />
+                <i className="l2" />
+                <i className="l3" />
+              </span>
+            ))}
+            {[1, 2, 3].map((i) => (
+              <span key={i} className={`ag a${i}`} />
+            ))}
+          </div>,
+          !sharedOk,
+        )}
+        {tile(
+          "device",
+          "My computer",
+          "Asks before using it",
+          <div className="ob-demo-mine">
+            <span className="mon">
+              <span className="bar" />
+              <span className="win" />
+              <svg className="cur" viewBox="0 0 14 18">
+                <path d="M1 1l11 9H7l3 6-2 1-3-6-4 4z" fill="var(--ink)" stroke="var(--panel)" strokeWidth="1" />
+              </svg>
+              <span className="ask">Use your computer?</span>
+            </span>
+          </div>,
+        )}
+        {tile(
+          "none",
+          "No screen",
+          "Chat and files only",
+          <div className="ob-demo-none">
+            <span className="msg m1" />
+            <span className="msg me m2" />
+            <span className="sh">
+              $ ls notes/
+              <br />
+              today.md plans.md
+            </span>
+          </div>,
+        )}
+      </div>
+      <button type="button" onClick={onNext} disabled={busy} data-testid="ob-where-next" className="ob-primary mt-9 w-full max-w-[280px]">
+        {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
         Continue
       </button>
     </div>

@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 
-const { permissionStatus, screenShouldTurnOn, requestPermission, PANE } = createRequire(import.meta.url)("../src/permissions.cjs");
+const { permissionStatus, screenShouldTurnOn, consentNeeded, consentPrompt, requestPermission, PANE } = createRequire(import.meta.url)("../src/permissions.cjs");
 
 const mac = (media: Record<string, string> = {}, trusted = false) => ({
   getMediaAccessStatus: vi.fn((k: string) => media[k] ?? "not-determined"),
@@ -25,7 +25,29 @@ describe("first-run permissions", () => {
     expect(screenShouldTurnOn({ platform: "darwin", node: {}, perms: { ...yes, accessibility: "not-determined" } })).toBe(false);
     expect(screenShouldTurnOn({ platform: "darwin", node: { shareScreen: false }, perms: yes })).toBe(false);
     expect(screenShouldTurnOn({ platform: "darwin", node: { noScreen: true }, perms: yes })).toBe(false);
-    expect(screenShouldTurnOn({ platform: "linux", node: {}, perms: {} })).toBe(true);
+  });
+
+  it("Windows and Linux ask first: the screen stays off until the person said yes on that device", () => {
+    for (const platform of ["win32", "linux"]) {
+      expect(screenShouldTurnOn({ platform, node: {}, perms: {} })).toBe(false);
+      expect(screenShouldTurnOn({ platform, node: { screenConsent: false }, perms: {} })).toBe(false);
+      expect(screenShouldTurnOn({ platform, node: { screenConsent: true }, perms: {} })).toBe(true);
+      // someone at the device chose in the tray: that wins
+      expect(screenShouldTurnOn({ platform, node: { screenConsent: true, shareScreen: false }, perms: {} })).toBe(false);
+      expect(screenShouldTurnOn({ platform, node: { screenConsent: true, noScreen: true }, perms: {} })).toBe(false);
+      expect(consentNeeded({ platform, node: {} })).toBe("new");
+      expect(consentNeeded({ platform, node: { screenConsent: false } })).toBe(false);
+      expect(consentNeeded({ platform, node: { screenConsent: true } })).toBe(false);
+      expect(consentNeeded({ platform, node: { shareScreen: true } })).toBe("existing"); // an older version turned it on unasked
+      expect(consentNeeded({ platform, node: { shareScreen: false } })).toBe(false);
+      expect(consentNeeded({ platform, node: { shareScreen: true, screenConsent: true } })).toBe(false);
+      expect(consentNeeded({ platform, node: { noScreen: true } })).toBe(false);
+    }
+    // a Mac is asked by macOS itself
+    expect(consentNeeded({ platform: "darwin", node: {} })).toBe(false);
+    expect(consentPrompt()).toMatchObject({ message: "Allow this device to be used in Bubble AI", buttons: ["Allow", "Not now"] });
+    expect(consentPrompt().detail).not.toMatch(/Wisp/);
+    expect(consentPrompt("existing")).toMatchObject({ buttons: ["Keep on", "Turn off"] });
   });
 
   it("Allow asks macOS first, then opens the right System Settings pane", async () => {

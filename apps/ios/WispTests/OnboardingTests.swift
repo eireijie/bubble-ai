@@ -13,6 +13,19 @@ final class OnboardingTests: XCTestCase {
     return d
   }
 
+  // MARK: where it works
+
+  func testWherePageComesRightAfterHowItStarts() {
+    let all = OnboardingFlow.Step.allCases
+    XCTAssertEqual(all.firstIndex(of: .whereTo), all.firstIndex(of: .start)! + 1)
+    XCTAssertEqual(all.firstIndex(of: .ai), all.firstIndex(of: .whereTo)! + 1)
+  }
+
+  func testWherePicksGoToTheHubAsItsWords() {
+    XCTAssertEqual(WorkPlace.allCases.map(\.rawValue), ["shared", "device", "none"])
+    XCTAssertEqual(WorkPlace.shared.title, "Shared desktop")
+  }
+
   // MARK: pick your agent
 
   func testUsesTheOwnersNamesInOrder() {

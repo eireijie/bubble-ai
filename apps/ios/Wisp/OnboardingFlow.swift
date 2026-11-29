@@ -19,7 +19,7 @@ struct OnboardingFlow: View {
   var workspaceId: String
   /** the flow is over: open this chat (nil: there's no agent yet) */
   var onFinish: (_ channelId: String?) -> Void
-  enum Step: String, CaseIterable { case agent, start, ai, yours, away }
+  enum Step: String, CaseIterable { case agent, start, whereTo, ai, yours, away }
   @State private var step = Step.agent
   @State private var forward = true
   @State private var stage = HostStage()
@@ -28,6 +28,7 @@ struct OnboardingFlow: View {
   @State private var busy = false
   @State private var agentId: String?
   @State private var path = SetupPath.advanced
+  @State private var place = WorkPlace.shared
   @State private var goals = SetupGoals.start
   @State private var about = ""
   @State private var talk = SetupTalk.friendly
@@ -41,14 +42,21 @@ struct OnboardingFlow: View {
   private var agent: Agent? { agentId.flatMap { store.agent($0) } }
   private var name: String { agent?.name ?? "your agent" }
   private var person: String { store.me?.preferredName ?? store.me?.name ?? "" }
-  private var steps: [Step] { (path == .advanced ? [.agent, .start, .ai, .yours] : [.agent, .start, .ai]) + (needsAway ? [.away] : []) }
+  /** only the owner chooses where agents work; members skip that page */
+  private var steps: [Step] {
+    let pages: [Step] = path == .advanced ? [.agent, .start, .whereTo, .ai, .yours] : [.agent, .start, .whereTo, .ai]
+    return pages.filter { $0 != .whereTo || store.isOwner } + (needsAway ? [.away] : [])
+  }
+  /** no device in the workspace can run a shared desktop */
+  private var sharedAvailable: Bool { store.nodes.contains { $0.capabilities?.vm?.ok == true } }
   private var progress: Double { Double((steps.firstIndex(of: step) ?? 0) + 1) / Double(steps.count + 1) }
   private var backTo: Step? {
     guard !busy else { return nil }
     switch step {
     case .agent: return nil
     case .start: return .agent
-    case .ai: return .start
+    case .whereTo: return .start
+    case .ai: return store.isOwner ? .whereTo : .start
     // once its AI has answered, its chat is open: there's no going back to choose again
     case .yours: return answered ? nil : .ai
     // the first message has gone: nothing before this to change
@@ -98,7 +106,11 @@ struct OnboardingFlow: View {
         if store.role == "owner" { let f = path.features; Task { try? await store.setFeatures(f) } }
         let p = path.rawValue
         Task { try? await store.savePrefs(["experience": AnyEncodable(p)]) }
-        go(.ai)
+        go(store.isOwner ? .whereTo : .ai)
+      }
+    case .whereTo:
+      OnboardingWhereStep(name: name, sharedAvailable: sharedAvailable, place: $place, busy: busy) {
+        Task { await saveWhere() }
       }
     case .ai:
       if let agentId {
@@ -172,8 +184,18 @@ struct OnboardingFlow: View {
     needsAway = OnboardingAway.needed(info)
   }
 
+  /** Where it works: tell the hub, then on to its AI. Never blocks the first run. */
+  private func saveWhere() async {
+    guard let agentId else { go(.ai); return }
+    busy = true
+    await store.setWhere(agentId, place)
+    busy = false
+    go(.ai)
+  }
+
   private func load() {
     guard !loaded else { return }
+    if !sharedAvailable { place = .device }
     Task { await checkAway() }
     let saved = OnboardingAnswers.load(workspaceId)
     if let id = saved.agentId, store.agent(id) != nil { agentId = id }

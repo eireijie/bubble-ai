@@ -37,11 +37,15 @@ struct OnboardingStartStep: View {
 }
 
 /** A start to pick: its loop on the left, its name and a few words on the right. */
-private struct PathTile<Demo: View>: View {
+struct PathTile<Demo: View>: View {
   var on: Bool
   var title: String
   var sub: String
   var id: String
+  /** dimmed and not tappable (nothing here can run it) */
+  var disabled = false
+  /** the tile's identifier prefix */
+  var prefix = "ob-path"
   @ViewBuilder var demo: Demo
   var action: () -> Void
 
@@ -65,7 +69,9 @@ private struct PathTile<Demo: View>: View {
     .buttonStyle(.pressRow)
     .accessibilityLabel("\(title). \(sub)")
     .accessibilityAddTraits(on ? .isSelected : [])
-    .accessibilityIdentifier("ob-path-\(id)")
+    .disabled(disabled)
+    .opacity(disabled ? 0.45 : 1)
+    .accessibilityIdentifier("\(prefix)-\(id)")
   }
 }
 
@@ -143,6 +149,157 @@ private struct AdvancedLoop: View {
     return chip(text)
       .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Palette.hairline))
       .opacity(k).offset(x: (1 - k) * 8)
+  }
+}
+
+// MARK: - Where it works
+
+/** Where an agent's computer is (POST /api/agents/:id/where): the shared desktop, the person's own computer, or none. */
+enum WorkPlace: String, CaseIterable {
+  case shared, device, none
+  var title: String {
+    switch self {
+    case .shared: "Shared desktop"
+    case .device: "My computer"
+    case .none: "No screen"
+    }
+  }
+  var sub: String {
+    switch self {
+    case .shared: "A screen for each agent"
+    case .device: "Asks before using it"
+    case .none: "Chat and files only"
+    }
+  }
+}
+
+struct OnboardingWhereStep: View {
+  var name: String
+  /** no device here can run a shared desktop: that tile is dimmed and My computer is picked */
+  var sharedAvailable: Bool
+  @Binding var place: WorkPlace
+  var busy: Bool
+  var onNext: () -> Void
+  @ReduceMotion private var reduceMotion
+
+  var body: some View {
+    ObScreen(top: 64) {
+      VStack(spacing: 14) {
+        ObSlot(size: 64)
+        Text("Where should \(name) work?").obTitle()
+        VStack(spacing: 12) {
+          PathTile(on: place == .shared, title: WorkPlace.shared.title, sub: WorkPlace.shared.sub, id: "shared", disabled: !sharedAvailable, prefix: "ob-where") { SharedDesktopLoop() } action: { pick(.shared) }
+          PathTile(on: place == .device, title: WorkPlace.device.title, sub: WorkPlace.device.sub, id: "device", prefix: "ob-where") { MyComputerLoop() } action: { pick(.device) }
+          PathTile(on: place == .none, title: WorkPlace.none.title, sub: WorkPlace.none.sub, id: "none", prefix: "ob-where") { NoScreenLoop() } action: { pick(.none) }
+        }
+        .padding(.top, 8)
+        .accessibilityElement(children: .contain).accessibilityLabel("Where it works")
+      }
+    } bottom: {
+      Button(action: onNext) {
+        HStack(spacing: 8) {
+          if busy { ProgressView().controlSize(.small).tint(Palette.ground) }
+          Text("Continue")
+        }
+      }
+      .buttonStyle(ObWide()).disabled(busy).accessibilityIdentifier("ob-where-next")
+    }
+  }
+
+  private func pick(_ p: WorkPlace) {
+    withAnimation(Motion.pick(Motion.pop, reduceMotion)) { place = p }
+  }
+}
+
+/** Shared desktop: one computer, a screen for each agent, the highlight moving across. */
+private struct SharedDesktopLoop: View {
+  @ReduceMotion private var reduceMotion
+  private let dots: [Color] = [ObTint.wisp, Color(hex: 0x4FB286), Color(hex: 0xE8A04C)]
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
+      let t = reduceMotion ? 0 : ctx.date.timeIntervalSinceReferenceDate
+      let active = reduceMotion ? 0 : Int((t / 1.4).truncatingRemainder(dividingBy: 3))
+      HStack(spacing: 6) {
+        ForEach(0..<3, id: \.self) { i in
+          let on = i == active
+          VStack(spacing: 6) {
+            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(on ? ObTint.fill : Palette.card)
+              .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(on ? ObTint.wisp : Palette.hairline, lineWidth: on ? 1.5 : 1))
+              .frame(height: 38)
+            Circle().fill(dots[i]).frame(width: 8, height: 8)
+          }
+        }
+      }
+      .padding(8)
+      .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.muted.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+      .padding(8)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+}
+
+/** My computer: a monitor, a cursor moving, a small "Use your computer?" chip fading in and out. */
+private struct MyComputerLoop: View {
+  @ReduceMotion private var reduceMotion
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
+      let t = reduceMotion ? 2.5 : ctx.date.timeIntervalSinceReferenceDate
+      let k = reduceMotion ? 1 : obEnvelope(t, delay: 0, rise: (0.3, 0.4), fall: (0.75, 0.85))
+      let m = reduceMotion ? 0.5 : (sin(t * 1.1) + 1) / 2
+      VStack(spacing: 0) {
+        ZStack(alignment: .topLeading) {
+          RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Palette.card)
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1.5))
+          Image(systemName: "cursorarrow").font(.system(size: 13)).foregroundStyle(Palette.text)
+            .offset(x: 14 + 52 * m, y: 12 + 16 * m)
+          Text("Use your computer?").font(.system(size: 9, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+            .padding(.horizontal, 6).frame(height: 18)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(hex: 0x1F1F24)))
+            .opacity(k).offset(x: 10, y: 52)
+        }
+        .frame(width: 108, height: 72)
+        Rectangle().fill(Palette.hairline).frame(width: 3, height: 8)
+        Capsule().fill(Palette.hairline).frame(width: 32, height: 4)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+}
+
+/** No screen: a chat, and a small terminal strip. */
+private struct NoScreenLoop: View {
+  @ReduceMotion private var reduceMotion
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { ctx in
+      let t = reduceMotion ? 2.5 : ctx.date.timeIntervalSinceReferenceDate
+      VStack(alignment: .leading, spacing: 8) {
+        msg(t, delay: 0, me: false)
+        msg(t, delay: 0.9, me: true)
+        RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(hex: 0x1F1F24))
+          .overlay(alignment: .leading) {
+            Text("> _").font(.system(size: 10, design: .monospaced)).foregroundStyle(.white.opacity(0.85)).padding(.leading, 7)
+          }
+          .frame(height: 24)
+          .opacity(reduceMotion ? 1 : obEnvelope(t, delay: 1.8, rise: (0, 0.08), fall: (0.82, 0.92)))
+      }
+      .padding(12)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+  }
+
+  private func msg(_ t: Double, delay: Double, me: Bool) -> some View {
+    let k = reduceMotion ? 1 : obEnvelope(t, delay: delay, rise: (0, 0.08), fall: (0.82, 0.92))
+    return HStack {
+      if me { Spacer(minLength: 0) }
+      Capsule().fill(me ? Palette.text.opacity(0.85) : Palette.card)
+        .overlay(Capsule().strokeBorder(me ? .clear : Palette.hairline))
+        .frame(width: me ? 56 : 70, height: 22)
+      if !me { Spacer(minLength: 0) }
+    }
+    .opacity(k).offset(y: (1 - k) * 8)
   }
 }
 

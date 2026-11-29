@@ -80,3 +80,24 @@
   .ob-page, .ob-panel, .ob-conn, .ob-demo * { animation: none !important; }
   .ob-progress span, .ob-bubble-body { transition: none; }
 }
+
+/* Where it works (2026-11-28 canvas): one computer with a screen per agent; the person's own screen, asked first; chat and a shell */
+.ob-demo-shared .box { position: absolute; left: 8px; right: 8px; top: 12px; height: 88px; border-radius: 8px; border: 1.5px dashed var(--line2); }
+.ob-demo-shared .scr { position: absolute; top: 22px; width: 26%; height: 42px; border-radius: 5px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2); animation: ob-d-scr 6s infinite both; }
+.ob-demo-shared .scr i { position: absolute; left: 7px; right: 7px; height: 4px; border-radius: 2px; background: var(--line2); }
+.ob-demo-shared .scr .l1 { top: 9px; } .ob-demo-shared .scr .l2 { top: 17px; right: 20px; } .ob-demo-shared .scr .l3 { top: 25px; right: 14px; }
+.ob-demo-shared .s1 { left: 6%; } .ob-demo-shared .s2 { left: 37%; animation-delay: 2s; } .ob-demo-shared .s3 { left: 68%; animation-delay: 4s; }
+.ob-demo-shared .ag { position: absolute; top: 74px; width: 14px; height: 14px; margin-left: -7px; border-radius: 50%; background: var(--wisp); }
+.ob-demo-shared .a1 { left: 19%; } .ob-demo-shared .a2 { left: 50%; background: #7fc4a8; } .ob-demo-shared .a3 { left: 81%; background: #f2b880; }
+@keyframes ob-d-scr { 0%, 100% { box-shadow: inset 0 0 0 1px var(--line2); } 8%, 30% { box-shadow: inset 0 0 0 2px var(--wisp); } }
+.ob-demo-mine .mon { position: absolute; left: 14px; right: 14px; top: 12px; bottom: 12px; border-radius: 6px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2); overflow: hidden; }
+.ob-demo-mine .bar { position: absolute; left: 0; right: 0; top: 0; height: 10px; background: var(--hover); }
+.ob-demo-mine .win { position: absolute; left: 14%; top: 22px; width: 50%; height: 58px; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.ob-demo-mine .cur { position: absolute; left: 72%; top: 66px; width: 14px; height: 18px; animation: ob-d-cur 6s infinite both; }
+.ob-demo-mine .ask { position: absolute; right: 8px; top: 16px; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--ink); color: var(--panel); font-size: 11px; line-height: 22px; white-space: nowrap; animation: ob-d-ask 6s infinite both; }
+@keyframes ob-d-cur { 0%, 30% { transform: none; } 55%, 80% { transform: translate(-60px, -26px); } 100% { transform: none; } }
+@keyframes ob-d-ask { 0% { opacity: 0; transform: translateY(4px); } 6%, 28% { opacity: 1; transform: none; } 36%, 100% { opacity: 0; } }
+.ob-demo-none .msg { height: 20px; border-radius: 10px; }
+.ob-demo-none .m1 { top: 14px; width: 52%; animation: ob-d-msg 6s infinite both; }
+.ob-demo-none .m2 { top: 42px; width: 40%; animation: ob-d-msg 6s .9s infinite both; }
+.ob-demo-none .sh { position: absolute; left: 12px; right: 12px; top: 72px; height: 40px; border-radius: 6px; background: #1c1c1c; color: #d9d9d9; font: 11px/14px ui-monospace, Menlo, monospace; padding: 6px 8px; box-sizing: border-box; animation: ob-d-msg 6s 1.8s infinite both; }

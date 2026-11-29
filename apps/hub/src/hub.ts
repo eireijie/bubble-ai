@@ -23,6 +23,7 @@ import { Marketplace } from "./marketplace.ts";
 import { Logos } from "./logos.ts";
 import { PublicSkills } from "./skill-store.ts";
 import { Updates } from "./updates.ts";
+import { SecretBox } from "./secret-box.ts";
 import { ConnectorStore, SkillStore } from "./connectors.ts";
 import { DeviceApps } from "./device-apps.ts";
 import { ModelConnections, modelsForHarness } from "./model-connections.ts";
@@ -142,6 +143,8 @@ export class Hub {
   /** when this hub started: runs older than this may have been handed a connection it no longer remembers */
   private handedOutSince = new Date().toISOString();
   readonly skills: SkillStore;
+  /** encryption at rest for tokens and passwords the hub keeps */
+  readonly secrets = new SecretBox();
   /** iOS push notifications (optional; needs an APNs key) */
   readonly apns: Apns;
   /** Android push notifications (optional; needs a Firebase service account) */
@@ -182,7 +185,7 @@ export class Hub {
     this.logos = new Logos(this);
     this.publicSkills = new PublicSkills(this);
     this.updates = new Updates(this);
-    this.connectors = new ConnectorStore(store.db);
+    this.connectors = new ConnectorStore(store.db, this.secrets);
     // a command living on a device starts for an agent whose harness runs on that device itself (not in a VM there)
     this.connectors.runsOn = (agentId, nodeId) => {
       const a = store.agent(agentId);
@@ -1825,7 +1828,25 @@ export class Hub {
         away ?? `This is ${owner}'s own computer, and you run on it. Use it only for things ${owner} asked for. Don't close their windows, change settings or read private things unless the task needs it.`,
       );
     }
+    lines.push(...this.otherComputersLines(agent, c.kind === "device" ? c.nodeId : null));
     return lines.join("\n");
+  }
+
+  /**
+   * An agent with a computer (the shared desktop, say) can still use the person's own computers it
+   * may use (Use my computers) without moving there: Messages on their Mac, an email app signed in
+   * only on their laptop, the shop's till. It stays where it runs; computer_switch borrows the screen.
+   */
+  private otherComputersLines(agent: Agent, except: string | null): string[] {
+    const devices = this.deviceUse.list(agent).filter((d) => d.id !== except);
+    if (!devices.length) return [];
+    const owners = [...new Set(devices.map((d) => this.store.node(d.id)?.ownerId).filter((id): id is string => !!id))].map((id) => this.store.user(id)?.name ?? "its owner");
+    const whose = owners.length === 1 ? owners[0] : "their owners";
+    const list = devices.map((d) => `"${d.name}"${d.how === "ask" ? " (asks first)" : ""}${d.online ? "" : " (offline now)"}${d.online && !d.screenOn ? " (screen off at the device)" : ""}`).join(", ");
+    return [
+      `\n## Other computers you can use`,
+      `${whose}'s own ${devices.length === 1 ? "computer" : "computers"} ${list} ${devices.length === 1 ? "is" : "are"} yours to use for things ${whose} asked for, when a task needs an app, file or sign-in that's only there (Messages on a Mac, an email app signed in on one laptop). You keep running where you are: computer_switch to it by name, use the computer tools on its screen, then computer_switch "own" to come back. If ${whose} says to use one of them, do it that way.${devices.some((d) => d.how === "tell") ? ` ${whose} hears afterwards that you used it.` : ""} Don't close their windows, change settings or read private things unless the task needs it.`,
+    ];
   }
 
   /**
