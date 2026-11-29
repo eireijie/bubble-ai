@@ -10,7 +10,9 @@ function fakeChild(pid: number | undefined = 4242) {
 
 const HANG = ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"];
 /** Stands in for taskkill /T /F on this (non-Windows) computer. */
-const forceKill = (pid: number) => process.kill(pid, "SIGKILL");
+const forceKill = (pid: number): void => {
+  process.kill(pid, "SIGKILL");
+};
 
 describe("stopping a harness on Windows", () => {
   it("ends the whole process tree, not only the cmd.exe shim", () => {
@@ -57,6 +59,30 @@ describe("stopping a harness on Windows", () => {
     await conn.exited;
     expect(killTree).toHaveBeenCalledTimes(1);
     expect(killTree).toHaveBeenCalledWith(child.pid);
+  }, 10_000);
+
+  it("on Windows, ends the tree before closing the agent's input, so an agent that quits on end of input can't slip out first", async () => {
+    // quits as soon as its input ends, like an agent whose cmd.exe would then exit before taskkill /T runs
+    const child = spawn(process.execPath, ["-e", "process.stdin.on('end', () => process.exit(0)); process.stdin.resume()"], { stdio: ["pipe", "pipe", "pipe"] });
+    const order: string[] = [];
+    const end = child.stdin.end.bind(child.stdin);
+    child.stdin.end = ((...a: unknown[]) => {
+      order.push("stdin closed");
+      return end(...(a as []));
+    }) as typeof child.stdin.end;
+    let finish!: () => void;
+    const killTree = vi.fn((pid: number) => {
+      order.push(`tree ended while running: ${child.exitCode === null}`);
+      forceKill(pid);
+      return new Promise<void>((r) => (finish = r));
+    });
+    const conn = new AcpConnection(child, () => {}, async () => null, { platform: "win32", killTree });
+    conn.close();
+    expect(order).toEqual(["tree ended while running: true"]); // input still open while taskkill works
+    finish();
+    await conn.stopped;
+    await conn.exited;
+    expect(order).toEqual(["tree ended while running: true", "stdin closed"]);
   }, 10_000);
 
   it("a command that runs out of time is ended as a tree and fails as timed out", async () => {
