@@ -1630,7 +1630,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/nodes", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    return store.nodes(c.workspaceId).map((n) => ({
+    return Promise.all(store.nodes(c.workspaceId).map(async (n) => ({
       ...n,
       ownerName: n.ownerId ? (store.user(n.ownerId)?.name ?? null) : null,
       mine: n.ownerId === c.actor.id,
@@ -1647,7 +1647,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       vmSignIns: Object.fromEntries(store.computersOnNode(n.id).flatMap((vm) => { const list = vm.kind === "vm" ? store.computerCatalog(n.id, vm.id) : null; return list ? [[vm.id, Object.fromEntries(list.map((h) => [h.harness, h.accounts?.default ?? null]))]] : []; })),
       version: hub.updates.deviceVersion(n.id),
       update: hub.updates.deviceUpdate(n.id),
-    }));
+      updateAvailable: await hub.updates.deviceUpdateAvailable(n.id),
+    })));
   });
 
   app.post("/api/nodes", async (req, reply) => {

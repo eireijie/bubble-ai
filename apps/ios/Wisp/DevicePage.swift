@@ -60,7 +60,7 @@ struct DeviceDetail: View {
   }
 
   @ViewBuilder private func moreMenu(_ n: AgentNode) -> some View {
-    let canUpdate = store.isOwner && n.online && !n.isUpdating
+    let canUpdate = store.isOwner && n.online && !n.isUpdating && n.offersUpdate
     let canRemove = store.canManage && (mine(n) || store.isOwner)
     if canUpdate || canRemove {
       Menu {
@@ -199,7 +199,7 @@ struct DeviceDetail: View {
 
   /** Update Bubble AI, and Remove device. */
   @ViewBuilder private func manage(_ n: AgentNode) -> some View {
-    let canUpdate = store.isOwner && n.online
+    let canUpdate = store.isOwner && n.online && n.offersUpdate
     let canRemove = store.canManage && (mine(n) || store.isOwner)
     if canUpdate || canRemove || mine(n) {
       Section {

@@ -235,25 +235,9 @@ export function askLevel(agents: Agent[], nodeId: string): { level: Exclude<AskL
   return { level: allowed.some((a) => a.settings.useDevices![nodeId] === "ask") ? "ask" : "tell", agents: allowed };
 }
 
-/** What the hub says about Bubble AI's version: its own, and how far behind the newest it is. */
-export interface HubVersion {
-  version: { commit: string | null } | null;
-  check: { behind: number | null } | null;
-}
-
-/**
- * Is there a newer Bubble AI for this device? Yes when the hub knows of one, when the device runs
- * something other than the hub does, or when its last update failed. When nobody can tell (no
- * versions to compare), the answer is yes, so the way to update never disappears.
- */
-export function updateExists(device: { version?: { commit: string | null } | null; update?: { state: string } | null }, hub: HubVersion | null): boolean {
-  if (device.update?.state === "failed") return true;
-  if (!hub) return true;
-  if ((hub.check?.behind ?? 0) > 0) return true;
-  const mine = device.version?.commit;
-  const theirs = hub.version?.commit;
-  if (!mine || !theirs) return true;
-  return mine !== theirs;
+/** Would the Update button help this device? The hub decides: it's behind the hub and pulls from GitHub itself. */
+export function updateExists(device: { updateAvailable?: boolean }): boolean {
+  return !!device.updateAvailable;
 }
 
 /** "2 CPUs, 4 GB": the size a VM or cloud computer was made with; null when it has none. */
