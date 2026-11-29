@@ -166,6 +166,8 @@ export class NodeDaemon {
   private replaced: number[] = [];
   /** called once the hub turns this device's token down for good (the device was removed, say) */
   onRejected?: () => void;
+  /** called once this daemon gives up because another one with its token keeps taking its place */
+  onReplaced?: () => void;
   /** asked after a few failed connections: the new address of the Bubble AI, if it moved */
   relocate?: () => Promise<string | null>;
   private failures = 0;
@@ -497,6 +499,7 @@ export class NodeDaemon {
         if (this.replaced.length >= 2) {
           this.log("another `bubble-ai node start` is running with this device's token (the installed service, perhaps: `bubble-ai service status`). This one stops, so the two don't keep replacing each other.");
           this.stopped = true;
+          this.onReplaced?.();
           return;
         }
       }
