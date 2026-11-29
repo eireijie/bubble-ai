@@ -108,16 +108,7 @@ export const claudeCode: HarnessAdapter = {
   },
 
   async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
-    let finalText = "";
-    let sessionId: string | null = input.sessionId ?? null;
-    let error: string | null = null;
-    const toolNames = new Map<string, string>();
-    const streamed = new Set<string>();
-    let lastAssistant: any = null;
-    let result: any = null;
-    let plan: PlanUsage | undefined;
-    let init: any = null;
-
+    const turn = new ClaudeTurn(input, onEvent);
     const files = new RunFiles("wisp-claude-");
     let proc;
     try {
@@ -125,27 +116,64 @@ export const claudeCode: HarnessAdapter = {
       const mcpFile = mcp ? await files.add("mcp.json", JSON.stringify(mcp)) : undefined;
       const systemFile = input.system?.trim() ? await files.add("system.md", input.system) : undefined;
       const l = await launched(input, this.binary, claudeArgs(input, { mcpConfigFile: mcpFile?.path, systemFile: systemFile?.path }), claudeEnv(input), files.list);
-      proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: input.prompt, signal: input.signal }, (m) => {
-        for (const e of parseClaudeLine(m, toolNames, streamed)) {
-          if (e.type === "session") sessionId = e.id;
-          onEvent(e);
-        }
-        if (m.type === "system" && m.subtype === "init") init = m;
-        const compacted = claudeCompactNotice(m);
-        if (compacted) onEvent({ type: "notice", text: compacted });
-        if (m.type === "assistant" && m.message?.usage) lastAssistant = m;
-        if (m.type === "rate_limit_event") plan = claudePlan(m.rate_limit_info) ?? plan;
-        if (m.type === "result") {
-          result = m;
-          if (typeof m.result === "string") finalText = m.result;
-          if (m.is_error) error = typeof m.result === "string" ? m.result : (m.subtype ?? "error");
-        }
-      });
+      proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: input.prompt, signal: input.signal }, (m) => turn.line(m));
     } finally {
       await files.cleanup();
     }
 
     if (input.signal?.aborted) throw new Error("cancelled");
+    const { finalText, sessionId, error } = await turn.finish();
+    if (error) throw new Error(error);
+    if (proc.exitCode !== 0 && !finalText) throw new Error(lastLine(proc.stderr) || `claude exited with code ${proc.exitCode}`);
+    return { finalText, sessionId };
+  },
+};
+
+/**
+ * One turn of Claude Code's stream-json output turned into Bubble AI events: what a one-shot run
+ * reads until the process exits, and what a live session (claude-live.ts) reads until the turn's
+ * `result` line. `finish` reports what only the end of a turn knows (its "/" list, usage).
+ */
+export class ClaudeTurn {
+  finalText = "";
+  sessionId: string | null;
+  error: string | null = null;
+  /** the turn's `result` line has arrived */
+  done = false;
+  private toolNames = new Map<string, string>();
+  private streamed = new Set<string>();
+  private lastAssistant: any = null;
+  private result: any = null;
+  private plan: PlanUsage | undefined;
+  private init: any = null;
+
+  constructor(
+    private input: RunInput,
+    private onEvent: (e: AdapterEvent) => void,
+  ) {
+    this.sessionId = input.sessionId ?? null;
+  }
+
+  line(m: any) {
+    for (const e of parseClaudeLine(m, this.toolNames, this.streamed)) {
+      if (e.type === "session") this.sessionId = e.id;
+      this.onEvent(e);
+    }
+    if (m.type === "system" && m.subtype === "init") this.init = m;
+    const compacted = claudeCompactNotice(m);
+    if (compacted) this.onEvent({ type: "notice", text: compacted });
+    if (m.type === "assistant" && m.message?.usage) this.lastAssistant = m;
+    if (m.type === "rate_limit_event") this.plan = claudePlan(m.rate_limit_info) ?? this.plan;
+    if (m.type === "result") {
+      this.done = true;
+      this.result = m;
+      if (typeof m.result === "string") this.finalText = m.result;
+      if (m.is_error) this.error = typeof m.result === "string" ? m.result : (m.subtype ?? "error");
+    }
+  }
+
+  async finish(): Promise<{ finalText: string; sessionId: string | null; error: string | null }> {
+    const { input, init, plan } = this;
     // the session's own "/" list: what the device's catalog shows from now on
     if (init) {
       const known = input.place ? CLAUDE_BUILTINS : await claudeCommands().catch(() => []);
@@ -153,16 +181,14 @@ export const claudeCode: HarnessAdapter = {
       const project = await projectCommands(cwd, input.place);
       const mcpServers = Object.keys(claudeMcpConfig(input)?.mcpServers ?? {});
       const commands = claudeInitCommands(init, known, { project, mcpServers, vm: !!input.place });
-      if (commands) onEvent({ type: "commands", commands });
+      if (commands) this.onEvent({ type: "commands", commands });
     }
-    const usage = claudeUsage(lastAssistant, result);
-    if (usage) onEvent({ ...usage, effort: input.effort ?? null, ...(plan ? { plan } : {}) });
-    else if (plan) onEvent({ type: "usage", plan });
-    if (error) throw new Error(error);
-    if (proc.exitCode !== 0 && !finalText) throw new Error(lastLine(proc.stderr) || `claude exited with code ${proc.exitCode}`);
-    return { finalText, sessionId };
-  },
-};
+    const usage = claudeUsage(this.lastAssistant, this.result);
+    if (usage) this.onEvent({ ...usage, effort: input.effort ?? null, ...(plan ? { plan } : {}) });
+    else if (plan) this.onEvent({ type: "usage", plan });
+    return { finalText: this.finalText, sessionId: this.sessionId, error: this.error };
+  }
+}
 
 /**
  * Context in use = the last model call's full prompt (fresh + cached tokens) plus its output.
