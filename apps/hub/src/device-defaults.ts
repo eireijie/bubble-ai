@@ -4,7 +4,7 @@ import type { Hub } from "./hub.ts";
 /**
  * "Use my computers" on by default for the owner's own devices: once an owner's computer turns its
  * screen on (the desktop app does that after its first run), the agents that owner made may use it
- * and say so afterwards ("tell"), and so does every agent they make later. Only the owner's own
+ * and ask first ("ask": Allow for this task / Not now), and so does every agent they make later. Only the owner's own
  * agents, only the owner's own devices, and only once per device: turning it off for an agent on
  * its Computer page (Use my computers) stays off.
  */
@@ -39,12 +39,12 @@ function madeBy(hub: Hub, agent: Agent, ownerId: string): boolean {
 }
 
 /** For an agent being made by `personId`: the devices it may use from the start. */
-export function newAgentDeviceUse(hub: Hub, workspaceId: string, personId: string): Record<string, "tell"> {
-  return Object.fromEntries(ownerDevices(hub, workspaceId, personId).map((id) => [id, "tell" as const]));
+export function newAgentDeviceUse(hub: Hub, workspaceId: string, personId: string): Record<string, "ask"> {
+  return Object.fromEntries(ownerDevices(hub, workspaceId, personId).map((id) => [id, "ask" as const]));
 }
 
 /**
- * A device reported its screen on: the first time, the owner's agents get it ("tell"). Returns the
+ * A device reported its screen on: the first time, the owner's agents get it ("ask"). Returns the
  * agents it changed. Safe to call on every capabilities report.
  */
 export function defaultDeviceUse(hub: Hub, nodeId: string): string[] {
@@ -58,7 +58,7 @@ export function defaultDeviceUse(hub: Hub, nodeId: string): string[] {
   const changed: string[] = [];
   for (const a of store.agents(ws)) {
     if (!madeBy(hub, a, node.ownerId) || a.settings.useDevices?.[nodeId]) continue;
-    store.updateAgent(a.id, { settings: { ...a.settings, useDevices: { ...(a.settings.useDevices ?? {}), [nodeId]: "tell" } } });
+    store.updateAgent(a.id, { settings: { ...a.settings, useDevices: { ...(a.settings.useDevices ?? {}), [nodeId]: "ask" } } });
     changed.push(a.id);
   }
   if (changed.length) hub.broadcast(ws, { type: "agents_changed" });

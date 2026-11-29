@@ -7,7 +7,7 @@ import { api } from "../api.ts";
 import { askableOn, finishedSteps, firstRunAgent, makeFirstAgent, NO_NODE, welcomeScreen } from "./WelcomeView.tsx";
 import { AgentStep, JOBS, nextLook, saveNamedAgent, shapeOf, suggestedName } from "./onboarding/AgentStep.tsx";
 import { AIStep, checkAI, foundOn } from "./onboarding/AIStep.tsx";
-import { introMessage, picksMessage, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
+import { introMessage, picksMessage, WhereStep, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
 import { AwayStep, awayStepWanted, awayTicks } from "./onboarding/AwayStep.tsx";
 import { lookOf, pointAgentAt } from "./onboarding/firstAgent.ts";
 import { TRACK } from "../components/SetupShell.tsx";
@@ -72,6 +72,20 @@ describe("the first run is three screens", () => {
     expect((html.match(/class="ob-swatch"/g) ?? []).length).toBe(6);
     expect(html).toContain("Continue");
     expect(html).not.toMatch(/Advanced|Simple/);
+  });
+  it("Where it works: shared desktop (picked), my computer, no screen, one button", () => {
+    const html = renderToStaticMarkup(createElement(WhereStep, { name: "Juno", where: "shared", onWhere: () => {}, sharedOk: true, onNext: () => {} }));
+    expect(html).toContain("Where should Juno work?");
+    expect((html.match(/role="radio"/g) ?? []).length).toBe(3);
+    for (const t of ["Shared desktop", "A screen for each agent", "My computer", "Asks before using it", "No screen", "Chat and files only"]) expect(html).toContain(t);
+    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-shared"/);
+    expect(html).not.toMatch(/Mac\b/);
+  });
+  it("Where it works: no shared desktop until a device can run one", () => {
+    const html = renderToStaticMarkup(createElement(WhereStep, { name: "Juno", where: "device", onWhere: () => {}, sharedOk: false, onNext: () => {} }));
+    expect(html).toMatch(/disabled=""[^>]*data-testid="ob-where-shared"/);
+    expect(html).toContain("Needs Docker on a computer");
+    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-device"/);
   });
   it("Which AI app: every harness at once, each with its logo, and the three big ones first", () => {
     useStore.setState({ agents: [juno] });

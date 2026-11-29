@@ -449,8 +449,10 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
       return fail(err.name === "TimeoutError" || err.name === "AbortError" ? "The hub request timed out. Try connecting again." : `Couldn't reach the hub: ${err.message}`);
     }
   }
-  // allowed already (or not a Mac): agents can use its screen from the start
-  screenOnByDefault();
+  // allowed already on a Mac, or said yes to the question on Windows and Linux: agents can use its screen from the start.
+  // Not awaited: after a hidden launch at login nobody may see the question for a while, and the device
+  // must come online meanwhile (it picks up the answer from node.json).
+  void askDeviceConsent().then(screenOnByDefault);
   config.device = true;
   save();
   if (service) {
@@ -558,6 +560,32 @@ function screenOnByDefault() {
   engine.writeNodeConfig({ shareScreen: true });
   refresh();
   return true;
+}
+
+let consentAsking = null;
+
+/**
+ * Windows and Linux have no system prompt for agents using the screen, so ask once per device (a
+ * second device joining later asks too) before it turns on. Not now leaves it off until the tray's checkbox.
+ */
+function askDeviceConsent() {
+  const kind = permissions.consentNeeded({ platform: process.platform, node: engine.readNodeConfig() });
+  if (!kind) return Promise.resolve();
+  consentAsking ??= (async () => {
+    try {
+      const { buttons, ...text } = permissions.consentPrompt(kind);
+      const { response } = await dialog.showMessageBox(win, { type: "question", buttons, defaultId: 0, cancelId: 1, ...text });
+      const yes = response === 0;
+      // a screen an older version turned on without asking stays on only on a yes
+      engine.writeNodeConfig(kind === "existing" ? { screenConsent: yes, shareScreen: yes } : { screenConsent: yes });
+      if (kind === "existing") refresh();
+    } catch {
+      // no answer, no consent: asked again next time
+    } finally {
+      consentAsking = null;
+    }
+  })();
+  return consentAsking;
 }
 
 /** @type {BrowserWindow | null} */
@@ -1148,8 +1176,9 @@ ipcMain.handle("notifications:open-settings", async (e) => {
 // First run: "Let your agents use this Mac". Live statuses, an Allow per permission, and the screen
 // turns on for agents once they can use it.
 const permissionsAsked = new Set();
-ipcMain.handle("permissions:status", (e) => {
+ipcMain.handle("permissions:status", async (e) => {
   if (!fromHub(e)) return null;
+  await askDeviceConsent();
   screenOnByDefault();
   const n = engine.readNodeConfig();
   return { platform: process.platform, name: deviceName(), statuses: permissionStatus(), screenOn: !!n.shareScreen && !n.noScreen };

@@ -11,7 +11,7 @@ import { sessionName } from "./terminals.ts";
 import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
 import { greetNewAgent } from "./greeting.ts";
-import { ADVANCED_KEY, adoptShared, advancedOn, mayShareOnDemand, shareOnDemand, sharedComputer } from "./shared-computer.ts";
+import { ADVANCED_KEY, adoptShared, advancedOn, mayShareOnDemand, placeAgent, shareOnDemand, sharedComputer } from "./shared-computer.ts";
 
 export const HARNESS = z.union([z.enum(HARNESS_IDS as [string, ...string[]]), z.string().regex(DEVICE_HARNESS, 'a known harness, or "acp:<name>" declared on a device')]);
 
@@ -834,6 +834,23 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const shared = sharedComputer(hub, c.workspaceId);
     if (!shared) return reply.code(409).send({ error: "None of your devices can run a computer yet. Bubble AI sets one up once a device can (it needs Docker, or Apple's container on a Mac)." });
     return computers.view(shared);
+  });
+
+  /** First run, "Where should it work?": the shared desktop, the device it runs on, or no screen; also the default from then on. */
+  app.post("/api/agents/:id/where", async (req, reply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    const body = parse(z.object({ where: z.enum(["shared", "device", "none"]) }), req.body, reply);
+    if (!body) return;
+    const agent = store.agent((req.params as { id: string }).id);
+    if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
+    try {
+      const placed = placeAgent(hub, agent.id, body.where, c.actor.id);
+      const comp = placed.computerId ? store.computer(placed.computerId) : undefined;
+      return { agent: placed, computer: comp ? computers.view(comp) : null };
+    } catch (err) {
+      return fail(reply, err);
+    }
   });
 
   app.get("/api/settings/computers", async (req, reply) => {

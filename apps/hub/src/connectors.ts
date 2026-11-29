@@ -2,6 +2,7 @@ import { BUILTIN_SKILLS, BUILTIN_SKILL_SLUGS, catalogConnector, connectorDoes, c
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 import { ConnectorAuth } from "./connector-auth.ts";
+import { SecretBox } from "./secret-box.ts";
 
 /**
  * Connectors (MCP servers and secrets agents can use) and skills (SKILL.md instructions agents
@@ -69,8 +70,8 @@ export class ConnectorStore {
   runsOn: (agentId: string, nodeId: string) => boolean = (agentId, nodeId) =>
     (this.db.prepare("SELECT node_id FROM agents WHERE id = ?").get(agentId) as { node_id: string | null } | undefined)?.node_id === nodeId;
 
-  constructor(readonly db: Db) {
-    this.auth = new ConnectorAuth(db);
+  constructor(readonly db: Db, readonly secrets: SecretBox = new SecretBox()) {
+    this.auth = new ConnectorAuth(db, secrets);
   }
 
   /** A remote connector's address with its values filled in, as agents reach it. */
@@ -96,7 +97,7 @@ export class ConnectorStore {
   /** Before a run: refresh sign-ins to the agent's remote connectors that are about to expire. */
   async prepare(agentId: string) {
     const ids = this.forAgentRows(agentId)
-      .filter((r) => r.enabled && r.kind === "mcp-http" && this.db.prepare("SELECT 1 FROM connector_auth WHERE connector_id = ? AND tokens_json IS NOT NULL").get(r.id))
+      .filter((r) => r.enabled && r.kind === "mcp-http" && this.auth.signedIn(r.id))
       .map((r) => r.id);
     await Promise.all(ids.map((cid) => this.auth.fresh(cid, this.serverUrl(cid)!).catch(() => {})));
   }
@@ -291,6 +292,8 @@ export class ConnectorStore {
   private rowHoldsSecrets(r: ConnectorRow): boolean {
     if (Object.keys(JSON.parse(r.env_json)).length) return true;
     if (Object.values(JSON.parse(r.headers_json) as Record<string, string>).some(literalHeader)) return true;
+    // any saved sign-in counts, even one this hub can't open (storage.key replaced): erring towards
+    // "holds secrets" keeps the connector on its creator's devices until it's signed in again
     return !!this.db.prepare("SELECT 1 FROM connector_auth WHERE connector_id = ? AND tokens_json IS NOT NULL").get(r.id);
   }
 
