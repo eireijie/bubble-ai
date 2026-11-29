@@ -16,8 +16,9 @@ import { withDetails } from "@bubble-ai/core";
  * desktop app drives), skipping what needs a person at the keyboard (its setup wizard, the messaging
  * gateway) and the extras Bubble AI already brings (browser tools, Computer Use). Its prerequisites
  * stage is skipped on macOS and Linux too: it would reach for Homebrew, sudo or the Xcode tools
- * dialog for optional extras (ripgrep, ffmpeg). The stages that matter install uv, Python and git
- * themselves when they're missing.
+ * dialog for optional extras (ripgrep, ffmpeg). The stages that matter install uv and Python
+ * themselves when they're missing, and the desktop app brings its own git (bin/bundled-git.mjs puts
+ * it ahead of Apple's stand-in, which would otherwise pop that same dialog in the repository stage).
  */
 export const HERMES_PIN = {
   tag: "v2026.9.24",

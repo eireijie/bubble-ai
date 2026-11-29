@@ -779,6 +779,8 @@ export class Vault {
     }).catch((err) => {
       // the vault keeps its notes in git: without it, say so instead of a stack trace
       if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Bubble AI needs Git to keep its notes. Install it from git-scm.com, then start Bubble AI again.");
+      // Apple's stand-in /usr/bin/git on a Mac without the command line tools (the desktop app brings its own Git instead)
+      if (/xcrun: error|active developer (path|directory)/i.test(String((err as { stderr?: unknown }).stderr ?? ""))) throw new Error("Bubble AI needs Git to keep its notes. Install Apple's command line tools (run xcode-select --install) or Git from git-scm.com, then start Bubble AI again.");
       throw err;
     });
   }

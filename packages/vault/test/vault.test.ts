@@ -349,3 +349,28 @@ describe("edits made outside Bubble AI", () => {
     expect((await vault.blame("shared/p.md"))[0].author).toBe("Sam");
   });
 });
+
+describe.skipIf(process.platform === "win32")("without a working Git", () => {
+  let fakeBin: string;
+  let oldPath: string | undefined;
+  beforeEach(async () => {
+    fakeBin = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-vault-nogit-"));
+    oldPath = process.env.PATH;
+  });
+  afterEach(async () => {
+    process.env.PATH = oldPath;
+    await fs.rm(fakeBin, { recursive: true, force: true });
+  });
+
+  it("says Git is missing when there is none", async () => {
+    process.env.PATH = fakeBin;
+    await expect(new Vault(await fs.mkdtemp(path.join(fakeBin, "v-")), new Database(":memory:")).init()).rejects.toThrow("Bubble AI needs Git to keep its notes. Install it from git-scm.com");
+  });
+
+  it("says how to get Git when the only one is Apple's stand-in (no command line tools)", async () => {
+    // what /usr/bin/git prints on a Mac without Xcode's command line tools
+    await fs.writeFile(path.join(fakeBin, "git"), '#!/bin/sh\necho "xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun" >&2\nexit 1\n', { mode: 0o755 });
+    process.env.PATH = fakeBin;
+    await expect(new Vault(await fs.mkdtemp(path.join(fakeBin, "v-")), new Database(":memory:")).init()).rejects.toThrow("Install Apple's command line tools (run xcode-select --install) or Git from git-scm.com");
+  });
+});
