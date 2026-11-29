@@ -58,6 +58,21 @@ extension Store {
     await refreshChannels()
   }
 
+  /**
+   * Where an agent works (POST /api/agents/:id/where): the shared desktop, the person's own computer
+   * or none. No device can run the shared desktop (409): the person's own computer instead. Any
+   * other failure is left alone: the first run never stops on it.
+   */
+  func setWhere(_ agentId: String, _ place: WorkPlace) async {
+    func send(_ p: WorkPlace) async throws {
+      _ = try await fetch { try await $0.raw("POST", "/api/agents/\(agentId)/where", body: ["where": p.rawValue]) }
+    }
+    do { try await send(place) } catch let e as API.Failure where e.status == 409 && place == .shared {
+      try? await send(.device)
+    } catch {}
+    await refreshChannels()
+  }
+
   func connectApps(_ catalogIds: [String]) async throws -> ConnectStart {
     guard let origin = hubOrigin else { throw API.Failure(status: 0, message: "Bubble AI isn't connected.") }
     let body: Fields = ["catalogIds": AnyEncodable(catalogIds), "origin": AnyEncodable(origin), "returnTo": AnyEncodable("close"), "allAgents": AnyEncodable(true)]

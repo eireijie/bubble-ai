@@ -83,7 +83,7 @@ import { DRAFT_TITLE, registerTeamDraftApi } from "./team-drafts.ts";
 import { registerRemoteMcp } from "./remote-mcp.ts";
 import { agentPolicy } from "./policy.ts";
 import { FEATURE_PRESET, createOrganization, registerOrgApi } from "./api-orgs.ts";
-import { agentDefaults, newAgentComputer } from "./agent-defaults.ts";
+import { agentDefaults, newAgentComputer, savedAgentDefaults } from "./agent-defaults.ts";
 import { simplePlacement } from "./shared-computer.ts";
 import { newAgentDeviceUse } from "./device-defaults.ts";
 import { spawnRight } from "./spawn.ts";
@@ -1243,6 +1243,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       computerId = comp.id;
       settings = { runIn: "computer", ...settings };
     } else if (choice === "none") settings = { headless: true, ...settings };
+    else if (choice === "device" && savedAgentDefaults(store, c.workspaceId).computer === "device") settings = { noShared: true, ...settings };
     const created = store.createAgent({ workspaceId: c.workspaceId, handle, name: body.name, harness, model: harness === defaults.harness ? defaults.model : maker.model, nodeId: nodeId ?? null, computerId, instructions: body.instructions });
     const agent = store.updateAgent(created.id, { settings: settings as never })!;
     const general = store.channelByName(c.workspaceId, "general");
@@ -1341,6 +1342,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       // no computer anywhere yet (or no device at all): it gets the shared one once a device can run it
       if (placed.waits && (fields.nodeId ?? null) === placed.nodeId) body.settings = { ...body.settings, waitsForShared: true } as typeof body.settings;
     }
+    // "My computer" picked as the default (first run or Settings): it stays off the shared computer
+    if (computerChoice === "device" && savedAgentDefaults(store, c.workspaceId).computer === "device" && fields.computerId === undefined) body.settings = { ...body.settings, noShared: true } as typeof body.settings;
     const harness = fields.harness;
     if (!harness) return reply.code(400).send({ error: "harness: pick a harness (no device offers one yet to use as a default)" });
     if (store.agentByHandle(c.workspaceId, body.handle)) return reply.code(409).send({ error: "handle taken" });
