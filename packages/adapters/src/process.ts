@@ -43,18 +43,25 @@ type Stoppable = Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "kill">;
 /** Which platform's rules to stop a process by, and how a Windows process tree is ended. Tests swap these. */
 export interface KillOptions {
   platform?: NodeJS.Platform;
-  /** Force-end a process and everything it started (taskkill /T /F). */
-  killTree?: (pid: number) => void;
+  /** Force-end a process and everything it started (taskkill /T /F); may resolve once that's done. */
+  killTree?: (pid: number) => void | Promise<void>;
 }
 
 function exited(child: Stoppable) {
   return child.exitCode !== null || child.signalCode !== null;
 }
 
-function taskkill(pid: number, fallback: () => void) {
+/** taskkill /T /F, resolving once taskkill itself is done (or couldn't start, after the fallback). */
+function taskkill(pid: number, fallback: () => void): Promise<void> {
   const root = process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows";
-  const tk = spawn(path.join(root, "System32", "taskkill.exe"), ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-  tk.on("error", fallback);
+  return new Promise((resolve) => {
+    const tk = spawn(path.join(root, "System32", "taskkill.exe"), ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    tk.on("error", () => {
+      fallback();
+      resolve();
+    });
+    tk.on("exit", () => resolve());
+  });
 }
 
 /**
@@ -62,12 +69,14 @@ function taskkill(pid: number, fallback: () => void) {
  * through cmd.exe (see spawnCommand), and `child.kill()` there ends only cmd.exe: the agent itself
  * would keep running, and keep using the person's plan.
  */
-export function killProcessTree(child: Stoppable, opts: KillOptions = {}): void {
-  if (exited(child)) return;
+export function killProcessTree(child: Stoppable, opts: KillOptions = {}): Promise<void> {
+  if (exited(child)) return Promise.resolve();
   if ((opts.platform ?? process.platform) === "win32" && child.pid) {
-    if (opts.killTree) opts.killTree(child.pid);
-    else taskkill(child.pid, () => child.kill());
-  } else child.kill("SIGKILL");
+    if (opts.killTree) return Promise.resolve(opts.killTree(child.pid));
+    return taskkill(child.pid, () => child.kill());
+  }
+  child.kill("SIGKILL");
+  return Promise.resolve();
 }
 
 /**
