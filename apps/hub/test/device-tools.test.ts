@@ -233,7 +233,8 @@ describe("Move this chat?", () => {
 
     await owner.request("POST", `/api/approvals/${card.id}/decide`, { approve: true });
     const first = await waitFor(() => runsOn.mac[0]);
-    expect(first.prompt).toMatch(/^This chat just moved to Mac mini from linux-server \(the person said yes\), so this is a fresh session here\. What happened in it so far:\nWe're building the invoice report/);
+    // the handoff comes after the agent's standing instructions (this fake harness takes them at the top)
+    expect(first.prompt).toMatch(/\nThis chat just moved to Mac mini from linux-server \(the person said yes\), so this is a fresh session here\. What happened in it so far:\nWe're building the invoice report/);
     expect(first.sessionId ?? null).toBeNull();
     const msgs = (await owner.messages(dmId, { limit: 50 })).messages as Message[];
     expect(msgs.some((m) => m.body.includes("@scout Moved this chat to Mac mini"))).toBe(true);
