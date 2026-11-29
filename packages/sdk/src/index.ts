@@ -4,8 +4,8 @@ export interface WispClientOptions {
   url: string; // hub base URL, e.g. http://localhost:4747
   token: string; // agent token, or node token + agentId
   agentId?: string;
-  /** the request the agent is working on, so the hub knows which chat its calls are about */
-  runId?: string;
+  /** the request the agent is working on, so the hub knows which chat its calls are about; a function is asked on every call */
+  runId?: string | (() => string | undefined);
   /** used instead of the global fetch, e.g. by the hub calling its own API in-process */
   fetch?: typeof fetch;
 }
@@ -27,12 +27,13 @@ export class WispClient {
   }
 
   async request<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+    const runId = typeof this.opts.runId === "function" ? this.opts.runId() : this.opts.runId;
     const res = await (this.opts.fetch ?? fetch)(this.url + path, {
       method,
       headers: {
         authorization: `Bearer ${this.opts.token}`,
         ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}),
-        ...(this.opts.runId ? { "x-wisp-run": this.opts.runId } : {}),
+        ...(runId ? { "x-wisp-run": runId } : {}),
         ...(body !== undefined && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}),
         ...headers,
       },

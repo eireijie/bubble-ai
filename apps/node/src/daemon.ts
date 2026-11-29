@@ -7,7 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { CONNECTOR_CATALOG, HARNESSES, HubToNode, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
-import { HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace } from "@bubble-ai/adapters";
+import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent } from "@bubble-ai/adapters";
+import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
 import { MEMORY_ANSWER_MAX, memoryPrompt } from "@bubble-ai/core/src/memory-import.ts";
 import { branchDiff, branchFiles, runChecks } from "./review.ts";
@@ -86,6 +87,11 @@ export interface NodeConfig {
   noPrepare?: boolean;
   /** the home folder whose harness configs Settings → Harnesses reads and changes (default: this user's); for tests */
   harnessHome?: string;
+  /**
+   * Keep one Claude Code process per chat between messages (live-sessions.ts) instead of starting
+   * one per message. On unless false here or BUBBLE_LIVE_SESSIONS=0; an object tunes it.
+   */
+  liveSessions?: boolean | { idleMinutes?: number; max?: number };
 }
 
 type Log = (msg: string) => void;
@@ -100,6 +106,8 @@ export class NodeDaemon {
   private backoff = 1000;
   private queues = new Map<string, Promise<void>>();
   private aborts = new Map<string, AbortController>();
+  /** Claude Code processes kept per chat between messages, when that's on */
+  private live: LiveSessions | null;
   /** agents whose harness is running right here (not in a VM), with how many runs each: they may use this screen */
   private runningHere = new Map<string, number>();
   private sessions: Record<string, string>;
@@ -200,6 +208,8 @@ export class NodeDaemon {
     this.accounts = new HarnessAccounts(cfg.dir, { home: cfg.harnessHome });
     this.registry = registry ?? deviceAdapters(cfg.harnesses);
     this.fixedRegistry = !!registry;
+    const tune = typeof cfg.liveSessions === "object" ? cfg.liveSessions : {};
+    this.live = liveSessionsOn(cfg) ? new LiveSessions({ start: (input) => ClaudeLiveSession.start(input), idleMs: tune.idleMinutes ? tune.idleMinutes * 60_000 : undefined, max: tune.max, log }) : null;
     this.computers =
       computers ??
       new ComputerHost({ dir: cfg.dir, vmEngine: cfg.vmEngine, allowDeviceShell: cfg.allowFullAccess, log, remoteDesktop: () => this.local.remote, onVmStatus: (computerId, status, text) => this.send({ type: "computer_status", computerId, status, text }), onAgentScreens: (computerId, supported, agents) => this.send({ type: "agent_screens", computerId, supported, agents }) });
@@ -300,6 +310,8 @@ export class NodeDaemon {
     const sessionId = found && this.sessions[found.sessionKey];
     if (!found || !sessionId) throw new Error("Nothing to pick up yet: let the agent run once on this device, then take the keyboard.");
     if ((this.runningHere.get(t.agentId) ?? 0) > 0) throw new Error("the agent is still working; stop its run first");
+    // the owner's terminal continues the session now: a live process holding it would answer the next message from before
+    void this.live?.drop(found.sessionKey);
     return takeoverShell({ harness: found.harness, sessionId, cwd: found.cwd, env: found.env });
   }
 
@@ -380,6 +392,7 @@ export class NodeDaemon {
     if (this.local.paused && !before.paused) {
       this.log("paused: stopping agents and computers until `bubble-ai node resume`");
       for (const a of this.aborts.values()) a.abort("paused");
+      void this.live?.closeAll();
     }
     if (this.local.paused) this.terminals.killAll();
     if (this.local.paused || !this.local.shareScreen) {
@@ -438,6 +451,7 @@ export class NodeDaemon {
     if (this.appleTimer) clearInterval(this.appleTimer);
     fs.unwatchFile(this.configFile, this.onLocalChange);
     for (const a of this.aborts.values()) a.abort();
+    void this.live?.closeAll();
     this.computers.stopAll();
     this.logins.stopAll();
     this.modelLogins.stopAll();
@@ -905,8 +919,13 @@ export class NodeDaemon {
     const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
     if (!inside && !run.fresh && TAKEOVER_HARNESSES.has(agent.harness)) this.takeovers.set(`${agent.id}:${run.channelId}:${run.threadId ?? "main"}`, { sessionKey, harness: agent.harness, cwd, env: runEnv });
+    // a chat with Claude Code on this device keeps its process between messages (live-sessions.ts);
+    // background checks, sorting, memory and greetings (fresh or bare), VM runs and other harnesses run one-shot
+    const live = this.live && adapter === claudeCode && !run.fresh && !run.bare && !inside ? this.live : null;
+    const runOnce = (input: RunInput, onEvent: (e: AdapterEvent) => void) =>
+      live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
     const attempt = async (sessionId: string | null) =>
-      adapter.run(
+      runOnce(
         {
           ...runPrompt(run, sessionId, adapter.systemPrompt === true),
           cwd,
