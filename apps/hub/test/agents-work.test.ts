@@ -10,6 +10,7 @@ import { buildHub } from "../src/app.ts";
 import { DEFAULT_AGENT_DAILY_TOKENS, MAX_ATTEMPTS, NOTHING_TO_WATCH, PLAN_LIMIT, SAVING_PLAN, TRYING_AGAIN } from "../src/background.ts";
 import type { Hub } from "../src/hub.ts";
 import { Triage } from "../src/triage.ts";
+import { runClockFrom, todayAt } from "./clock.ts";
 
 /**
  * Agents working unattended without running up the person's usage: changes are sorted by the smallest
@@ -17,6 +18,7 @@ import { Triage } from "../src/triage.ts";
  */
 
 let dir: string;
+let restoreClock: () => void;
 let close: () => Promise<void>;
 let daemon: NodeDaemon;
 let owner: WispClient;
@@ -140,6 +142,8 @@ function reset() {
 }
 
 beforeAll(async () => {
+  // the tests move time on by handing the hub later times: from midday they never cross into tomorrow by accident
+  restoreClock = runClockFrom(todayAt("12:00"));
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-agents-work-"));
   const built = await buildHub({ dataDir: path.join(dir, "hub"), setupCode: false });
   hub = built.hub;
@@ -177,6 +181,7 @@ afterAll(async () => {
   daemon?.stop();
   await close();
   await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  restoreClock?.();
 }, 60_000);
 
 describe("sorting changes before a full check", () => {
@@ -922,4 +927,35 @@ describe("the plan's pause covers everything nobody asked for", () => {
       hub.store.db.prepare("UPDATE users SET timezone = 'UTC' WHERE id = ?").run(me);
     }
   });
+});
+
+// Last in the file: the clock moves on to just before midnight, and stays past it.
+describe("the day's limits end at midnight", () => {
+  it("counts what an agent used before midnight until midnight on the person's clock, and starts afresh after it", async () => {
+    const start = todayAt("23:54");
+    const day = (t: Date) => t.toISOString().slice(0, 10);
+    runClockFrom(start);
+    reset();
+    uses = { inputTokens: 4000, outputTokens: 1000 };
+    await owner.request("PUT", `/api/agents/${agentId}/background`, { dailyTokens: 6000 });
+    hub.watches.deliver(await change("m1", "Launch plan v6"));
+    await waitFor(() => checks().length || undefined);
+    await idle();
+    // 23:57: the 10,000 tokens the sort and the check used count against its 6,000, so the next change waits
+    const at = await change("m2", "Launch plan v7");
+    expect(day(at)).toBe(day(start));
+    const n = calls.length;
+    hub.watches.deliver(at);
+    await idle();
+    expect(calls).toHaveLength(n);
+    expect(bg().nextReason).toBe("daily limit reached");
+    // the clock itself passes midnight (handing the hub a later time would leave the runs it starts on
+    // yesterday's clock): 00:01, a new day under the same limit, and what waited goes out
+    runClockFrom(new Date(start.getTime() + 7 * 60_000));
+    expect(day(new Date())).toBe(day(new Date(start.getTime() + 86_400_000)));
+    hub.watches.deliver();
+    await waitFor(() => calls.length > n || undefined);
+    await idle();
+    expect(waiting()).toBe(0);
+  }, 60_000);
 });
