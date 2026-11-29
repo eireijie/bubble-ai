@@ -54,7 +54,7 @@ export const preloadRoute = (route: Route): Promise<void> => viewFor(route)?.pre
 function viewFor(route: Route): Pick<LazyView<object>, "preload"> | null {
   const views: Partial<Record<Route["view"], Pick<LazyView<object>, "preload">>> = {
     more: YouPage, vault: VaultView, agents: AgentsView, you: YouPage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
-    computers: ComputersView, tasks: TasksView, code: CodeView, marketplace: MarketplaceView, connectors: MarketplaceView, skills: MarketplaceView, mods: MarketplaceView,
+    computers: ComputersView, tasks: TasksView, code: CodeView, marketplace: MarketplaceView, connectors: MarketplaceView, skills: MarketplaceView,
     help: HelpView, buddy: BuddyView, authorize: AuthorizeView,
   };
   return views[route.view] ?? null;
@@ -242,10 +242,8 @@ function Workspace() {
     if (!phone && loaded && !popped && asked.view === "chat" && !asked.channelId && home) location.replace(href({ view: "chat", channelId: home, threadId: null }));
     // the phone's Profile addresses (and the old More tab) land on the Profile
     if (!phone && (asked.view === "you" || asked.view === "more")) location.replace(href({ view: "settings", page: null }));
-    // Tasks is a mod: while it's off, its address (the desktop's Go › Tasks, an old link) shows the mod's page
+    // Tasks board is a Marketplace item: until it's added, its address (the desktop's Go › Tasks, an old link) shows its page there
     if (loaded && asked.view === "tasks" && !features.tasks) location.replace(href({ view: "marketplace", app: "m:tasks" }));
-    // Mods live in Settings on desktops
-    if (!phone && asked.view === "mods") location.replace(href({ view: "settings", page: "mods" }));
     if (phone && route.view === "chat" && !route.channelId) go({ view: "chats" });
   }, [phone, route, asked, loaded, popped, home, features.tasks]);
   // a different pop-up starts at its own size
@@ -332,9 +330,6 @@ function Workspace() {
         return backBar(<HereView agentId={route.agentId} />, false, { view: "chats" });
       case "help":
         return <HelpView onBack={phone ? toYou : undefined} />;
-      // mods are rows on the Add page now: this address opens it at Mods
-      case "mods":
-        return <MarketplaceView section="mods" onBack={phone ? toYou : undefined} />;
       case "buddy":
       case "authorize":
         return null;
@@ -433,7 +428,6 @@ function popupLabel(r: Route): string {
     case "marketplace":
     case "connectors":
     case "skills":
-    case "mods":
       return "Marketplace";
     case "help":
       return "Help";

@@ -80,21 +80,6 @@ export function UserAvatarButton({ size = 44 }: { size?: number }) {
   );
 }
 
-/**
- * What mods add while they're on: their own page, listed under "From your mods" on the Profile. A
- * mod adds its entry here instead of a check of its own somewhere else.
- */
-export const MOD_NAV: { feature: FeatureKey; label: string; icon: (size: number) => ReactNode; to: Route }[] = [
-  { feature: "code", label: "Code", icon: (size) => <SquareTerminal size={size} strokeWidth={1.8} />, to: { view: "code" } },
-  { feature: "storage", label: "Storage", icon: (size) => <HardDrive size={size} strokeWidth={1.8} />, to: { view: "settings", page: "storage" } },
-  { feature: "apple", label: "Apple", icon: (size) => <Apple size={size} strokeWidth={1.8} />, to: { view: "settings", page: "apple" } },
-];
-
-/** The mods' pages that are on, in MOD_NAV's order. */
-export function modNav(features: Partial<Record<FeatureKey, boolean>>) {
-  return MOD_NAV.filter((m) => features[m.feature]);
-}
-
 /** A row of the wide sidebar (60px, a big wisp, a rounded tile when it's the open one), and its square on the rail. Hover eases in; a press gives a little. */
 const ITEM = "relative flex h-[60px] w-full items-center gap-3 rounded-[12px] px-2 text-left text-[16px] outline-none transition-[background-color,transform] duration-150 ease-out active:scale-[0.985] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40";
 // the narrow rail (100px): a 56px agent in a 64px highlight leaves 18px either side, like the 20px around the window buttons
@@ -203,7 +188,7 @@ export function youStatus(computersOn: number, needs: number): string {
 
 /**
  * Where ⌘1 to ⌘5 go (the desktop's Go menu answers the same keys): Computers, Memory, Marketplace,
- * Tasks (its mod's page while it's off) and Code (only while its mod is on). Null when that one
+ * Tasks (its Marketplace page until it's added) and Code (only once it's added). Null when that one
  * isn't there; guests get Memory alone.
  */
 export function shortcutTarget(n: number, o: { guest: boolean; tasks: boolean; code: boolean }): string | null {

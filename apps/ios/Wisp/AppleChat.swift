@@ -1,6 +1,6 @@
 import SwiftUI
 
-/** The quiet line under an agent's reply saying what it read through the Apple mod ("Read your last 5 texts with Sam"). */
+/** The quiet line under an agent's reply saying what it read through Apple ("Read your last 5 texts with Sam"). */
 struct AppleReadLine: View {
   var app: AppleApp
   var text: String

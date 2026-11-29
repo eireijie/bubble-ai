@@ -22,30 +22,26 @@ import { SkillsPage } from "./settings/skills.tsx";
 import { OutsideApps } from "./settings/devices.tsx";
 import { PhonePairing } from "./settings/mobile.tsx";
 import { LoginsPage } from "./settings/logins.tsx";
-import { StoragePage } from "./settings/storage.tsx";
-import { ApplePage } from "./settings/apple.tsx";
 import { UsagePage } from "./settings/usage.tsx";
 import { AskAndChanges } from "./settings/changes.tsx";
 import { AgentDefaultsPage } from "./settings/defaults.tsx";
 import { AboutPage, WhatsNewPage } from "./settings/about.tsx";
-import { AgentsFive, ComputersFive, ModsFive, PrivacyFive, YouFive } from "./settings/five.tsx";
+import { AgentsFive, ComputersFive, PrivacyFive, YouFive } from "./settings/five.tsx";
 import { MarketplaceView } from "./MarketplaceView.tsx";
 import { MergedPageContext } from "./settings/parts.tsx";
 import { FiveContext, rowDomId } from "./settings/rows.tsx";
-import { setFeatures } from "../features.ts";
-import { FEATURE_INFO, type FeatureKey } from "@bubble-ai/core";
+import { FEATURE_INFO } from "@bubble-ai/core";
 import { FIVE_LABEL, FIVE_ROUTE, fivePages, rowAvailable, rowById, rowTarget, searchableRows, settingsLanding, type Five, type SettingRow } from "./settings/map.ts";
 
 /**
- * Settings: the Profile (#/settings, settings/home.tsx) lists six pages (Profile and preferences,
- * Agents, Computers and devices, Mods, Privacy and data, About) and holds a search over every
+ * Settings: the Profile (#/settings, settings/home.tsx) lists five pages (Profile and preferences,
+ * Agents, Computers and devices, Privacy and data, About) and holds a search over every
  * setting; every row is on its page, in small titled groups. The map of rows, and where each of the
  * old routes lands, is in settings/map.ts. A row with more inside opens as a sheet in the same place.
  */
 const FIVE_PAGE: Record<Five, () => ReactNode> = {
   you: () => <YouFive />,
   agents: () => <AgentsFive />,
-  mods: () => <ModsFive />,
   computers: () => <ComputersFive />,
   privacy: () => <PrivacyFive />,
   about: () => <AboutPage />,
@@ -84,8 +80,6 @@ const SHEETS: Record<string, () => ReactNode> = {
   ),
   skills: () => <SkillsPage />,
   apps: () => <MarketplaceView section="installed" embedded />,
-  storage: () => <StoragePage />,
-  apple: () => <ApplePage />,
   phone: () => <PhonePairing compact />,
   cloud: () => <OrgoPage />,
   password: () => <PasswordForm />,
@@ -111,31 +105,6 @@ const SHEETS: Record<string, () => ReactNode> = {
 /** The rows that have a sheet to open (map.ts marks the same ones `sheet`). */
 export const SHEET_IDS = Object.keys(SHEETS);
 
-/** A mod's settings while it's off: one line and the switch that turns it on (owners only). */
-function ModOff({ mod, owner }: { mod: FeatureKey; owner: boolean }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const turnOn = () => {
-    setBusy(true);
-    setFeatures({ [mod]: true }).then(
-      () => setError(null),
-      (e) => (setError((e as Error).message), setBusy(false)),
-    );
-  };
-  return (
-    <div className="px-1 flex flex-wrap items-center gap-3 text-sm text-muted">
-      <span>{FEATURE_INFO[mod].description}</span>
-      {owner ? (
-        <button type="button" disabled={busy} onClick={turnOn} className="font-medium text-ink hover:underline disabled:opacity-50">
-          Turn on
-        </button>
-      ) : (
-        <span>Only owners can turn it on.</span>
-      )}
-      {error && <span className="text-xs text-bad">{error}</span>}
-    </div>
-  );
-}
 
 /** The top of You: your picture, your name, your role and workspace. */
 function YouHeader() {
@@ -198,7 +167,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
   const row = landing?.row ? rowById(landing.row) : null;
   const current: Five | null = landing?.page ?? null;
   const sheet = row && landing?.sheet ? row : null;
-  // its mod is switched off: say so instead of opening it
+  // the item it needs isn't added: say so instead of opening it
   const modOff = !!row && !rowAvailable(row, guest, features);
 
   // arriving at a row: bring it into view and mark it for a moment
@@ -242,18 +211,15 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
       <div data-tour="settings-page" className="space-y-4">{FIVE_PAGE[p]()}</div>
     </FiveContext.Provider>
   );
-  // a mod's own settings (Storage, Apple) while the mod is off: turn it on right here
-  const offMod = row?.mod && !features[row.mod] ? row.mod : null;
+  // a row that needs a Marketplace item (People needs Invite people) while it isn't added: the way to add it
   const sheetBody = (r: SettingRow) =>
-    modOff ? (
+    modOff && r.feature ? (
       <p className="px-1 text-sm text-muted">
-        {r.label} is off.{" "}
-        <a className="text-accent-text hover:underline" href={href({ view: "settings", page: "mods" })}>
-          Turn it on
+        {FEATURE_INFO[r.feature].name} isn't added.{" "}
+        <a className="text-accent-text hover:underline" href={href({ view: "marketplace", app: `m:${r.feature}` })}>
+          Add it
         </a>
       </p>
-    ) : offMod ? (
-      <ModOff mod={offMod} owner={me.role === "owner"} />
     ) : (
       SHEETS[r.id]()
     );

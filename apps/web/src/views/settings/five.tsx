@@ -210,61 +210,6 @@ export function AgentsFive() {
   );
 }
 
-// --- Mods ---------------------------------------------------------------------------------------
-
-/** A mod's switch; only owners change mods. */
-function ModSwitch({ mod, label }: { mod: FeatureKey; label: string }) {
-  const features = useFeatures();
-  const owner = useStore((s) => s.me?.role) === "owner";
-  const [error, setError] = useState<string | null>(null);
-  return (
-    <>
-      {error && <span className="text-xs text-bad">{error}</span>}
-      <Toggle on={features[mod]} label={label} disabled={!owner} onChange={(v) => void setFeatures({ [mod]: v }).then(() => setError(null), (e) => setError((e as Error).message))} />
-    </>
-  );
-}
-
-/**
- * Every mod, one switch each: what agents do on their own first (on by default), then the extras.
- * Storage and Apple open their own settings, where they're turned on too.
- */
-export function ModsFive() {
-  const features = useFeatures();
-  const owner = useStore((s) => s.me?.role) === "owner";
-  const sw = (id: string, mod: FeatureKey) => (
-    <SRow id={id}>
-      <ModSwitch mod={mod} label={FEATURE_INFO[mod].name} />
-    </SRow>
-  );
-  return (
-    <>
-      <Group title="Agents on their own">
-        {sw("mod-background", "background")}
-        {sw("mod-routines", "routines")}
-        {sw("mod-teach", "teach")}
-      </Group>
-      <Group title="Extras">
-        <SRow id="mod-tasks">
-          {features.tasks && (
-            <a href={href({ view: "tasks" })} className="text-sm text-muted hover:text-ink">
-              Open
-            </a>
-          )}
-          <ModSwitch mod="tasks" label={FEATURE_INFO.tasks.name} />
-        </SRow>
-        <SRow id="storage" value={features.storage ? "On" : "Off"} />
-        <SRow id="apple" value={features.apple ? "On" : "Off"} />
-        {sw("mod-invite", "invite")}
-        {sw("mod-remote", "remoteDesktop")}
-        {sw("mod-code", "code")}
-        {sw("mod-buddy", "buddy")}
-      </Group>
-      {!owner && <Note>Only owners can change mods.</Note>}
-    </>
-  );
-}
-
 // --- Computers ----------------------------------------------------------------------------------
 
 export function ComputersFive() {

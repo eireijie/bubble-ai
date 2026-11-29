@@ -71,8 +71,8 @@ struct AgentWhoPage: View {
 // MARK: apps and skills
 
 /**
- * Apps and skills (agent-Apps.dc.html, agent-Skills.dc.html): one page for both. Turn each connected app
- * and each skill on or off for this agent only; Connect an app and Browse skills open the Marketplace.
+ * Apps and skills (agent-Apps.dc.html, agent-Skills.dc.html): one page for both. Turn Apple, each
+ * connected app and each skill on or off for this agent only; Connect an app and Browse skills open the Marketplace.
  */
 struct AgentAppsPage: View {
   @Environment(Store.self) private var store
@@ -84,6 +84,14 @@ struct AgentAppsPage: View {
   var body: some View {
     AgentFrame(title: "Apps and skills", subtitle: agent.name) {
       CardCaption("Apps")
+      // Apple, once added: on for every agent; this agent is the exception when switched off here
+      if store.features.apple, let apple = store.apple, apple.on != false {
+        CardGroup {
+          SwitchRow(title: "Apple", subtitle: "iMessage, Contacts, Calendar, Reminders, Location",
+                    isOn: Binding(get: { apple.settings.allows(agent.id) }, set: { on in action.run { try await store.setAppleAgent(agent.id, on: on) } }), id: "app-apple")
+        }
+        .disabled(!store.isOwner || action.busy)
+      }
       if store.connectors.isEmpty {
         AgentCard { Text(loaded ? "No apps are connected yet." : "Loading…").font(.system(size: 15)).foregroundStyle(Palette.muted) }
       } else {
@@ -123,6 +131,7 @@ struct AgentAppsPage: View {
       AgentError(text: action.error)
     }
     .task {
+      if store.features.apple && store.apple == nil { await store.refreshApple() }
       try? await store.refreshConnectors()
       loaded = true
       try? await store.refreshSkills()

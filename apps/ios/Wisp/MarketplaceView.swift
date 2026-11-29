@@ -48,10 +48,11 @@ enum TemplateSheet: Identifiable {
 }
 
 /**
- * Connect apps (round 9, the web's 0.1.6 pop-up on the phone): apps, skills and mods in one place,
+ * Connect apps (round 9, the web's 0.1.6 pop-up on the phone): apps, skills and every item in one place,
  * opened as a sheet from the chat list's "Connect apps" pill (and from More). One search; chips for
  * All, Apps, Skills, Your computers and topics; on All, Recommended (Composio first, then what the
- * agent picked from what the person told it), what your computers already have, Apps and Skills.
+ * agent picked from what the person told it), Apple, Your computers (with what they already have),
+ * Files, Working on their own, People and work, Apps and Skills.
  * "N connected" shows what's in. Every page and action of the old Marketplace stays.
  */
 struct MarketplaceView: View {
@@ -140,8 +141,7 @@ struct MarketplaceView: View {
   /** the chip that's on: all, apps, skills, devices, installed (Connected), or a topic */
   @State private var chip = "all"
   @State private var connecting = AppConnecting()
-  @State private var askingMod: FeatureKey?
-  @State private var modAction = FormAction()
+  @State private var itemAction = FormAction()
   @Environment(\.dismiss) private var dismiss
 
   private var searching: Bool { !needle.isEmpty }
@@ -151,11 +151,10 @@ struct MarketplaceView: View {
   private var shownAgents: [AgentType] { MarketTemplates.agents.filter { MarketTemplates.matches($0, needle) } }
   private var shownTeams: [MarketTemplates.TeamCard] { MarketTemplates.teams(own: ownTeams).filter { MarketTemplates.matches($0.template, needle) } }
 
-  /** All · Apps · Skills · Agents · Teams · Mods (round 12, board 15), then This iPhone, Your computers and topics */
+  /** All · Apps · Skills · Agents · Teams (round 12, board 15), then This iPhone, Your computers and topics */
   private var mainChips: [(String, String)] {
     var out = [("all", "All"), ("apps", "Apps"), ("skills", "Skills")]
     if showsTemplates { out += [("agents", "Agents"), ("teams", "Teams")] }
-    if store.canManage { out.append(("mods", "Mods")) }
     // this phone's own features, each with an Allow (round 11, board 14)
     if store.role != "guest" { out.append(("iphone", "This iPhone")) }
     // what your computers already have: on a phone that's never "This iPhone", so it's named for where it is
@@ -202,7 +201,7 @@ struct MarketplaceView: View {
           MarketSearch(text: $query, prompt: chip == "installed" ? "Search apps" : showsTemplates ? "Search apps, skills, agents and teams" : "Search apps and skills")
             .tourTarget("market-page")
           chips
-          InlineError(error: action.error ?? modAction.error)
+          InlineError(error: action.error ?? itemAction.error)
           content
         }
         .padding(.horizontal, 18).padding(.top, 4).padding(.bottom, 40)
@@ -235,9 +234,6 @@ struct MarketplaceView: View {
         }
       }
     }
-    .confirmationDialog(askingMod.map { "Turn on \($0.name)?" } ?? "", isPresented: Binding(get: { askingMod != nil }, set: { if !$0 { askingMod = nil } }), titleVisibility: .visible, presenting: askingMod) { key in
-      Button("Turn on") { setMod(key) }
-    } message: { key in Text(key.detail) }
     .connectFlow($editor, chat: $chat)
     .navigationDestination(item: $chat) { ChannelView(channel: $0.channel, draft: $0.draft) }
     .navigationDestination(item: $settingUp) { target in
@@ -291,12 +287,11 @@ struct MarketplaceView: View {
           chipButton(label, on: chip == key, count: key == "devices" ? pending.count : 0) { pick(key) }
         }
         Menu {
-          // Mods has its own chip now (round 12)
-          ForEach(AppTopic.more.filter { $0 != .mods }, id: \.self) { t in
+          ForEach(AppTopic.more, id: \.self) { t in
             Button(t.label) { pick(t.rawValue) }
           }
         } label: {
-          let on = AppTopic.more.contains { $0 != .mods && $0.rawValue == chip }
+          let on = AppTopic.more.contains { $0.rawValue == chip }
           chipLabel(on ? (topic?.label ?? "More") : "More", on: on, chevron: true)
         }
         .accessibilityIdentifier("market-more")
@@ -343,8 +338,9 @@ struct MarketplaceView: View {
         }
         if store.canManage && !pending.isEmpty { devicesSection(title: nil) }
         appRows(orderedApps, limit: 12)
+        appleRows
+        ForEach(FeatureKey.Section.allCases.filter { $0 != .apple }, id: \.self) { sec in itemRows(sec.keys) }
         skillRows(shownSkills, limit: 12)
-        modRows(matching: true)
       }
     } else {
       switch chip {
@@ -359,8 +355,6 @@ struct MarketplaceView: View {
         agentRows(shownAgents, quiet: false)
       case "teams":
         teamCards(shownTeams, quiet: false)
-      case "mods":
-        modRows(matching: false)
       case "iphone":
         ThisIPhoneList()
       case "all":
@@ -392,7 +386,7 @@ struct MarketplaceView: View {
       }
       .tourTarget("market-apps")
     }
-    if store.canManage && !pending.isEmpty { devicesSection(title: "Your computers") }
+    itemSections
     section("Apps", more: { chip = "apps" }) { appRows(orderedApps.filter { !recIds.contains($0.id) }, limit: 10) }
     section("Skills", more: { chip = "skills" }) { skillRows(takeTurns(shownSkills), limit: 6).tourTarget("market-skills") }
     if showsTemplates {
@@ -402,13 +396,14 @@ struct MarketplaceView: View {
     makeYourOwn
   }
 
-  private func section<C: View>(_ title: String, note: String? = nil, more: (() -> Void)? = nil, @ViewBuilder _ rows: () -> C) -> some View {
+  private func section<C: View>(_ title: String, note: String? = nil, more: (() -> Void)? = nil, action: (String, () -> Void)? = nil, @ViewBuilder _ rows: () -> C) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.muted)
         if let note { Text(note).font(.system(size: 12.5)).foregroundStyle(Palette.faint).lineLimit(1) }
         Spacer()
         if let more { Button("Show all", action: more).font(.system(size: 13)).foregroundStyle(Palette.muted).buttonStyle(.plain) }
+        if let action { Button(action.0, action: action.1).font(.system(size: 13)).foregroundStyle(Palette.muted).buttonStyle(.plain) }
       }
       .padding(.horizontal, 2).padding(.top, 8)
       rows()
@@ -624,30 +619,79 @@ struct MarketplaceView: View {
     }
   }
 
-  /** Mods change the whole app: on with one tap for owners (ones that reach outside ask first). */
-  @ViewBuilder private func modRows(matching: Bool) -> some View {
-    let keys = FeatureKey.allCases.filter { !matching || match($0.name, $0.detail, "mod") }
-    if store.canManage && !keys.isEmpty {
-      VStack(alignment: .leading, spacing: 0) {
-        if !matching { Text("Mods").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.muted).padding(.horizontal, 2).padding(.top, 8).padding(.bottom, 4) }
-        ForEach(keys) { k in
-          HStack(spacing: 8) {
-            NavigationLink { FeaturesView() } label: {
-              ConnectRowView(name: k.name, desc: "A mod: \(k.detail.prefix(1).lowercased() + k.detail.dropFirst())") { LineTile(symbol: k.symbol) } trailing: { EmptyView() }
-            }.buttonStyle(.plain)
-            if store.features[k] { DoneMark(word: "On") }
-            else if store.isOwner { GoPill(title: "Add") { if FeaturesView.needOk.contains(k) { askingMod = k } else { setMod(k) } } }
-          }
-        }
-        if !store.isOwner { Text("Only owners can change mods.").font(.system(size: 13)).foregroundStyle(Palette.muted).padding(.top, 6) }
+  // MARK: items (Apple, Storage, Tasks board…): ordinary Marketplace rows, each in its section
+
+  /** On All: Apple, Your computers (its items, then what the computers already have), Files, Working on their own, People and work. */
+  @ViewBuilder private var itemSections: some View {
+    if store.canManage {
+      let info = store.apple
+      section("Apple", note: info.map { i in i.mac.map { "Through \($0.name)" } ?? "Needs a Mac" }, action: appleLeft.count > 1 && store.isOwner ? ("Add all", { addApple(nil) }) : nil) { appleRows }
+        .accessibilityIdentifier("market-apple")
+      section("Your computers") {
+        itemRows(FeatureKey.Section.computer.keys)
+        devicesSection(title: nil)
+      }
+      section("Files") { itemRows(FeatureKey.Section.files.keys) }
+      section("Working on their own") { itemRows(FeatureKey.Section.own.keys) }
+      section("People and work") {
+        itemRows(FeatureKey.Section.people.keys)
+        if !store.isOwner { Text("Only owners can add these.").font(.system(size: 13)).foregroundStyle(Palette.muted).padding(.top, 6) }
       }
     }
   }
 
-  private func setMod(_ k: FeatureKey) {
+  /** an Apple app is added: Apple is, and the app is past Off */
+  private func appleOn(_ a: AppleApp) -> Bool { store.features.apple && (store.apple?.settings.levels[a] ?? 0) > 0 }
+  /** what Add all would add: Mac apps once a Mac joined, Location once an iPhone reported */
+  private var appleLeft: [AppleApp] {
+    guard let i = store.apple else { return [] }
+    return AppleApp.allCases.filter { !appleOn($0) && (AppleApp.mac.contains($0) ? !i.macs.isEmpty : !i.iphones.isEmpty) }
+  }
+
+  /** Apple's five apps, each with its real icon: Add turns that app on for every agent. */
+  @ViewBuilder private var appleRows: some View {
+    if store.canManage, let info = store.apple {
+      let apps = AppleApp.allCases.filter { match($0.name, $0.words, "apple", $0 == .messages ? "imessage sms texts" : nil) }
+      VStack(spacing: 0) {
+        ForEach(apps) { a in
+          HStack(spacing: 8) {
+            NavigationLink { AppleView() } label: {
+              ConnectRowView(name: a.name, desc: a.words) { AppleIcon(app: a, size: 42) } trailing: { EmptyView() }
+            }.buttonStyle(.plain)
+            if appleOn(a) { DoneMark(word: "Added") }
+            else if store.isOwner && (!AppleApp.mac.contains(a) || !info.macs.isEmpty) {
+              GoPill(title: "Add", busy: itemAction.busy) { addApple([a]) }.accessibilityLabel("Add \(a.name)")
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func itemRows(_ keys: [FeatureKey]) -> some View {
+    if store.canManage {
+    VStack(spacing: 0) {
+      ForEach(keys.filter { match($0.name, $0.detail, $0.words, $0.section.title) }) { k in
+        HStack(spacing: 8) {
+          NavigationLink { MarketItemPage(key: k) } label: {
+            ConnectRowView(name: k.name, desc: k.words) { LineTile(symbol: k.symbol) } trailing: { EmptyView() }
+          }.buttonStyle(.plain)
+          if store.features[k] { DoneMark(word: "Added") }
+          else if store.isOwner { GoPill(title: "Add", busy: itemAction.busy) { addItem(k) }.accessibilityLabel("Add \(k.name)") }
+        }
+      }
+    }
+    }
+  }
+
+  private func addItem(_ k: FeatureKey) {
     var next = store.features
     next[k] = true
-    modAction.run { try await store.setFeatures(next) }
+    itemAction.run { try await store.setFeatures(next) }
+  }
+
+  private func addApple(_ apps: [AppleApp]?) {
+    itemAction.run { try await store.addApple(apps ?? appleLeft) }
   }
 
   private func registryProblem(_ message: String) -> some View {
@@ -666,7 +710,10 @@ struct MarketplaceView: View {
     do { try await store.refreshConnectors(); try await store.refreshSkills() } catch { action.error = error.localizedDescription }
     do { skillList = try await store.skillStore() }
     catch { skillList = SkillStoreList(skills: [], errors: ["Couldn't load the skill store: \(error.localizedDescription)"]) }
-    if store.canManage { shelves = (try? await store.deviceShelves()) ?? [] }
+    if store.canManage {
+      shelves = (try? await store.deviceShelves()) ?? []
+      await store.refreshApple()
+    }
   }
 
   private func searchRegistry() async {

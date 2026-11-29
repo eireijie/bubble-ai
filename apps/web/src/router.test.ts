@@ -161,7 +161,7 @@ describe("device pages", () => {
     expect(router.parseRoute("#/marketplace/app/r%3Aio.github%2Fnotion")).toEqual({ view: "marketplace", section: null, app: "r:io.github/notion" });
     expect(router.href({ view: "marketplace", section: null, app: "b:gmail" })).toBe("#/marketplace/app/b%3Agmail");
     expect(router.href({ view: "marketplace", section: "apps" })).toBe("#/marketplace/apps");
-    expect(router.parseRoute("#/marketplace/mods")).toEqual({ view: "mods" });
+    expect(router.parseRoute("#/marketplace/mods")).toEqual({ view: "marketplace", section: null });
     expect(router.parseRoute("#/more")).toEqual({ view: "more" });
   });
 });

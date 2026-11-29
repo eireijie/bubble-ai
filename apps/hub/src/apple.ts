@@ -5,7 +5,9 @@ import {
   APPLE_APPS,
   APPLE_DEFAULTS,
   AppleSettings,
+  appleAgentAllowed,
   appleAppOf,
+  type Features,
   type Agent,
   type AppleApp,
   type AppleChat,
@@ -24,11 +26,14 @@ import {
   type MessagePart,
 } from "@bubble-ai/core";
 import { id } from "./auth.ts";
-import { featureOn } from "./features.ts";
+import { featureOn, setWorkspaceFeatures } from "./features.ts";
 import type { Hub } from "./hub.ts";
 import type { FoundEvent } from "./watchers/index.ts";
 
 /** A refusal or failure with words for the person or agent, and the HTTP status to send. */
+/** Said when Apple isn't added. */
+export const APPLE_OFF = "Apple isn't added. Add it in the Marketplace.";
+
 export class AppleError extends Error {
   constructor(
     message: string,
@@ -59,7 +64,7 @@ interface IphoneSeen {
 }
 
 /**
- * The Apple mod on the hub: its settings, asking the bridge Mac to read or (after a person's OK)
+ * Apple (a Marketplace item) on the hub: its settings, asking the bridge Mac to read or (after a person's OK)
  * change Messages, Contacts, Calendar and Reminders, the iPhone's location, and what agents bring
  * up on their own (an "apple" watch that reuses the watches' delivery and mention-once rules).
  */
@@ -89,7 +94,9 @@ export class Apple {
     if (!raw) return structuredClone(APPLE_DEFAULTS);
     try {
       const s = JSON.parse(raw);
-      return AppleSettings.parse({ ...APPLE_DEFAULTS, ...s, levels: { ...APPLE_DEFAULTS.levels, ...s.levels }, speakUp: { ...APPLE_DEFAULTS.speakUp, ...s.speakUp } });
+      // saved before Apple was for every agent once added: nobody picked meant nobody could use it, which nobody chose
+      const nobody = s.allAgents === false && !(s.agentIds?.length > 0);
+      return AppleSettings.parse({ ...APPLE_DEFAULTS, ...s, ...(nobody ? { allAgents: true } : {}), levels: { ...APPLE_DEFAULTS.levels, ...s.levels }, speakUp: { ...APPLE_DEFAULTS.speakUp, ...s.speakUp } });
     } catch {
       return structuredClone(APPLE_DEFAULTS);
     }
@@ -104,6 +111,7 @@ export class Apple {
     if (next.macNodeId && !this.macs(workspaceId).some((m) => m.nodeId === next.macNodeId)) throw new AppleError("That Mac isn't part of this workspace.");
     const agents = new Set(this.hub.store.agents(workspaceId).map((a) => a.id));
     next.agentIds = [...new Set(next.agentIds)].filter((a) => agents.has(a));
+    next.offAgentIds = [...new Set(next.offAgentIds)].filter((a) => agents.has(a));
     const ids = new Set<string>();
     for (const p of next.places) if (ids.has(p.id)) throw new AppleError("Two places have the same id.");
     else ids.add(p.id);
@@ -111,6 +119,47 @@ export class Apple {
     this.syncWatch(workspaceId);
     this.changed(workspaceId);
     return next;
+  }
+
+  /**
+   * Add Apple (or some of its apps): the apps asked for go to their first level (Read; Location:
+   * when asked) unless already on, then Apple turns on for every agent. Nothing named: every app,
+   * Location only once an iPhone has reported.
+   */
+  add(workspaceId: string, apps?: AppleApp[]): Features {
+    const s = this.settings(workspaceId);
+    const pick = apps?.length ? apps : APPLE_APPS.filter((a) => a !== "location" || this.iphones(workspaceId).length > 0);
+    const levels = Object.fromEntries(pick.filter((a) => s.levels[a] === 0).map((a) => [a, 1 as const]));
+    if (Object.keys(levels).length) this.save(workspaceId, { levels });
+    const was = featureOn(this.hub.store, workspaceId, "apple");
+    const features = setWorkspaceFeatures(this.hub.store, workspaceId, { apple: true });
+    if (!was) this.hub.broadcast(workspaceId, { type: "features", features });
+    this.featuresChanged(workspaceId, was);
+    return features;
+  }
+
+  /**
+   * After the workspace's features change (`wasOn`: Apple before). Apple just added with nothing
+   * turned on yet (added by an agent, or before this) gets every app, so it works right away.
+   */
+  featuresChanged(workspaceId: string, wasOn: boolean) {
+    if (!wasOn && this.on(workspaceId)) {
+      const s = this.settings(workspaceId);
+      if (APPLE_APPS.every((a) => s.levels[a] === 0)) {
+        const levels = Object.fromEntries(APPLE_APPS.filter((a) => a !== "location" || this.iphones(workspaceId).length > 0).map((a) => [a, 1 as const]));
+        this.save(workspaceId, { levels });
+        return;
+      }
+      this.changed(workspaceId);
+    }
+    this.syncWatch(workspaceId);
+  }
+
+  /** One agent's switch, from its own profile. Every agent stays on by default; this one is the exception. */
+  setAgent(workspaceId: string, agentId: string, on: boolean): AppleSettings {
+    const s = this.settings(workspaceId);
+    if (s.allAgents) return this.save(workspaceId, { offAgentIds: on ? s.offAgentIds.filter((a) => a !== agentId) : [...s.offAgentIds, agentId] });
+    return this.save(workspaceId, { agentIds: on ? [...s.agentIds, agentId] : s.agentIds.filter((a) => a !== agentId) });
   }
 
   changed(workspaceId: string) {
@@ -137,6 +186,7 @@ export class Apple {
 
   view(workspaceId: string): AppleView {
     return {
+      on: this.on(workspaceId),
       settings: this.settings(workspaceId),
       macs: this.macs(workspaceId),
       iphones: this.iphones(workspaceId).map(({ id, name, lastAt }) => ({ id, name, lastAt })),
@@ -153,7 +203,7 @@ export class Apple {
   // --- which agent may do what ------------------------------------------------------------------
 
   private agentAllowed(agent: Agent, s = this.settings(agent.workspaceId)) {
-    return s.allAgents || s.agentIds.includes(agent.id);
+    return appleAgentAllowed(s, agent.id);
   }
 
   /** Apps this agent may use and how far. */
@@ -165,13 +215,13 @@ export class Apple {
   }
 
   private need(agent: Agent, app: AppleApp, level: 1 | 2) {
-    if (!this.on(agent.workspaceId)) throw new AppleError("The Apple mod is off. Turn it on in Mods.", 404);
+    if (!this.on(agent.workspaceId)) throw new AppleError(APPLE_OFF, 404);
     const s = this.settings(agent.workspaceId);
-    if (!this.agentAllowed(agent, s)) throw new AppleError(`${agent.name} isn't allowed to use Apple apps. The owner can change that in Settings → Apple.`, 403);
+    if (!this.agentAllowed(agent, s)) throw new AppleError(`${agent.name} is switched off for Apple. The owner can switch it on in ${agent.name}'s Apps and skills.`, 403);
     const have = s.levels[app];
     if (have < level) {
       const what = APPLE_APP_INFO[app].name;
-      throw new AppleError(have === 0 ? `${what} is off in Settings → Apple.` : `${what} is read-only in Settings → Apple${app === "messages" ? ", so texts can't be sent" : ""}.`, 403);
+      throw new AppleError(have === 0 ? `${what} isn't added. The owner can add it in the Marketplace, under Apple.` : `${what} is read-only on Apple's page in the Marketplace${app === "messages" ? ", so texts can't be sent" : ""}.`, 403);
     }
   }
 
@@ -180,7 +230,7 @@ export class Apple {
   /** Ask the bridge Mac; errors come back in words for the person. */
   async ask<T = unknown>(workspaceId: string, op: AppleOp, timeoutMs = MAC_TIMEOUT_MS): Promise<T> {
     const mac = this.mac(workspaceId);
-    if (!mac) throw new AppleError("Apple apps need a Mac that joined Bubble AI. Add one in Computers, then pick it in Settings → Apple.", 409);
+    if (!mac) throw new AppleError("Apple apps need a Mac that joined Bubble AI. Add one in Computers and devices; Apple uses it once it joins.", 409);
     if (!mac.online) throw new AppleError(`${mac.name} is offline, so Bubble AI can't reach its Apple apps right now.`, 503);
     try {
       return (await this.hub.computers.nodeRequest(mac.nodeId, (requestId) => ({ type: "apple", requestId, op }), timeoutMs)) as T;
@@ -351,7 +401,7 @@ export class Apple {
 
   /** The iPhone sent where it is (on its own, or answering a request). */
   report(workspaceId: string, userId: string, r: AppleLocationReport & { deviceId: string; deviceName: string }) {
-    if (!this.on(workspaceId)) throw new AppleError("The Apple mod is off. Turn it on in Mods.", 404);
+    if (!this.on(workspaceId)) throw new AppleError(APPLE_OFF, 404);
     const s = this.settings(workspaceId);
     if (s.levels.location === 0) return;
     if (s.iphoneId && s.iphoneId !== r.deviceId) return;
@@ -397,7 +447,7 @@ export class Apple {
 
   /** The iPhone crossed a place's edge. */
   placeEvent(workspaceId: string, userId: string, e: ApplePlaceEvent & { deviceId: string }) {
-    if (!this.on(workspaceId)) throw new AppleError("The Apple mod is off. Turn it on in Mods.", 404);
+    if (!this.on(workspaceId)) throw new AppleError(APPLE_OFF, 404);
     const s = this.settings(workspaceId);
     const place = s.places.find((p) => p.id === e.placeId);
     if (!place || s.levels.location < 2 || !s.speakUp.places || !(e.kind === "arrive" ? place.arrive : place.leave)) return;
@@ -428,7 +478,7 @@ export class Apple {
     const wants = this.on(workspaceId) && !!user && ((s.speakUp.unanswered && s.levels.messages > 0) || (s.speakUp.calendar && s.levels.calendar > 0) || (s.speakUp.reminders && s.levels.reminders > 0) || (s.speakUp.places && s.levels.location === 2));
     const agentIds = this.hub.store
       .agents(workspaceId)
-      .filter((a) => (s.allAgents || s.agentIds.includes(a.id)) && this.hub.answers(a, user))
+      .filter((a) => appleAgentAllowed(s, a.id) && this.hub.answers(a, user))
       .map((a) => a.id);
     if (!wants || !agentIds.length) {
       if (existing) this.hub.watches.remove(existing);
@@ -487,10 +537,11 @@ export class Apple {
     const levels = this.levelsFor(agent);
     const apps = Object.entries(levels) as [AppleApp, AppleLevel][];
     if (!apps.length) return "";
-    const line = ([app, lv]: [AppleApp, AppleLevel]) => `- ${APPLE_APP_INFO[app].name}: ${APPLE_APP_INFO[app].levels[lv].toLowerCase()}`;
+    // "iMessage and SMS" said out loud: agents otherwise go looking for an iMessage app or plugin
+    const line = ([app, lv]: [AppleApp, AppleLevel]) => `- ${app === "messages" ? "Messages (iMessage and SMS texts, apple_messages_*)" : APPLE_APP_INFO[app].name}: ${APPLE_APP_INFO[app].levels[lv].toLowerCase()}`;
     return [
       `## The person's Apple apps`,
-      `Through their Mac and iPhone you can use (apple_* tools):`,
+      `Through their Mac and iPhone you can use (apple_* tools; there is no separate iMessage app or plugin to find):`,
       ...apps.map(line),
       `Reading never asks. Sending a text, or adding, moving, deleting or completing an event or reminder, shows the person a card first; after one, end your turn and you'll get a message with their answer. Texts go out as the person, so draft them in their voice, short, and never send something they didn't ask for. Look people up in Contacts before texting a name.`,
     ].join("\n");

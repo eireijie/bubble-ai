@@ -1,6 +1,6 @@
-import { Blocks, BookOpen, Brain, LifeBuoy, ListChecks, ListTodo, Monitor, Settings, SlidersHorizontal, SquareTerminal, Store, type LucideIcon, LayoutTemplate } from "lucide-react";
+import { BookOpen, Brain, LifeBuoy, ListChecks, ListTodo, Monitor, Settings, SlidersHorizontal, SquareTerminal, Store, type LucideIcon, LayoutTemplate } from "lucide-react";
 import { BubbleIcon } from "./icons.tsx";
-import type { FeatureKey } from "@bubble-ai/core";
+import { FEATURE_INFO, FEATURE_KEYS, type FeatureKey } from "@bubble-ai/core";
 import type { Route, SettingsPage } from "../router.ts";
 import { useStore } from "../store.ts";
 import { FIVE, FIVE_LABEL, FIVE_ROUTE, ROWS, rowTarget, type Five } from "../views/settings/map.ts";
@@ -27,20 +27,23 @@ export interface Place {
   /** where it lives, shown on the right ("Settings") */
   where?: string;
   noGuests?: boolean;
-  /** only while this mod is on */
+  /** only while this Marketplace item is added */
   feature?: FeatureKey;
 }
 
 /** A place in Settings: one of its five pages (by the route that opens it), or one row. */
 const settings = (to: { page: SettingsPage; item?: string }, label: string, words: string, more: Pick<Place, "noGuests" | "feature"> = {}): Place => ({ key: `settings:${to.page}${to.item ? `/${to.item}` : ""}`, label, words, icon: SlidersHorizontal, to: { view: "settings", ...to }, where: "Settings", ...more });
 
-const PAGE_WORDS: Record<Five, string> = { you: "profile account me preferences look notifications", agents: "agent settings permissions defaults passwords", mods: "features optional extras addons add-ons switches", computers: "devices settings phone", privacy: "security data memory backup", about: "version updates", learn: "tour show me around guide getting started finish setup" };
+const PAGE_WORDS: Record<Five, string> = { you: "profile account me preferences look notifications", agents: "agent settings permissions defaults passwords", computers: "devices settings phone", privacy: "security data memory backup", about: "version updates", learn: "tour show me around guide getting started finish setup" };
 
 /** Settings' five pages, then every row on them by its name (settings/map.ts), so search reaches a setting wherever it sits. */
 const SETTINGS_PLACES: Place[] = [
   ...FIVE.map((p) => settings({ page: FIVE_ROUTE[p] }, FIVE_LABEL[p], PAGE_WORDS[p], { noGuests: p === "agents" || p === "computers" })),
   ...ROWS.map((r) => settings(rowTarget(r), r.label, r.words, { noGuests: r.noGuests, feature: r.feature })),
 ];
+
+/** Each Marketplace item that was a mod (Apple, Storage, Tasks board…), by its name and words: its page in the Marketplace. Code has its own place. */
+const ITEM_PLACES: Place[] = FEATURE_KEYS.filter((k) => k !== "code").map((k) => ({ key: `item:${k}`, label: FEATURE_INFO[k].name, words: `${FEATURE_INFO[k].words} ${k === "apple" ? "imessage sms texts messages contacts calendar reminders location iphone mac" : ""}`.trim(), icon: Store, to: { view: "marketplace", app: `m:${k}` }, where: "Marketplace", noGuests: true }));
 
 /** In the order they show. Settings' pages and rows carry the names Settings gives them. */
 export const PLACES: Place[] = [
@@ -49,7 +52,7 @@ export const PLACES: Place[] = [
   { key: "memory", label: "Memory", words: "notes vault knows remember knowledge", icon: BookOpen, to: { view: "vault", path: null } },
   { key: "tasks", label: "Tasks", words: "work board todo to do", icon: ListTodo, to: { view: "tasks" }, noGuests: true },
   { key: "code", label: "Code", words: "terminal terminals shell coding", icon: SquareTerminal, to: { view: "code" }, feature: "code", noGuests: true },
-  { key: "mods", label: "Mods", words: "features optional extras addons add-ons", icon: Blocks, to: { view: "mods" } },
+  ...ITEM_PLACES,
   { key: "help", label: "Help and fixes", words: "help support guide stuck not answering report a problem bug see the welcome again intro", icon: LifeBuoy, to: { view: "help" } },
   { key: "agents", label: "All agents", words: "manage list every agent", icon: BubbleIcon as unknown as LucideIcon, to: { view: "agents", agentId: null } },
   { key: "templates", label: "Agent templates", words: "new agent start from template assistant coding research business", icon: LayoutTemplate, to: { view: "marketplace", section: "agents" }, noGuests: true },
@@ -88,7 +91,7 @@ export function findByWords<T extends { label: string; words?: string }>(typed: 
     .map((x) => x.row);
 }
 
-/** The places this person can open: guests and switched-off mods leave some out. */
+/** The places this person can open: guests and items not added leave some out. */
 export function placesFor(guest: boolean, features: Partial<Record<FeatureKey, boolean>>): Place[] {
   return PLACES.filter((p) => !(guest && p.noGuests) && (!p.feature || !!features[p.feature]));
 }

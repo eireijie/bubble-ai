@@ -3,17 +3,21 @@ import { useEffect, useState } from "react";
 import { APPLE_DEFAULTS, type AppleMacStatus, type AppleView } from "@bubble-ai/core";
 import { api, observeEvents } from "../../api.ts";
 import { AppleSeg } from "../../components/AppleParts.tsx";
-import { OwnersOnly } from "./parts.tsx";
-import { ApplePage, MacSheet, agentsPatch, macAllows, needsPermission, panesToAsk, permissionState, speakValue } from "./apple.tsx";
+import { RemoveBtn, RemoveConfirm } from "../../components/MarketParts.tsx";
+import { Button } from "../../components/ui.tsx";
+import { markFeature, setFeatures } from "../../features.ts";
+import { ApplePage, MacSheet, appleAgents, macAllows, needsPermission, panesToAsk, permissionState, speakValue } from "./apple.tsx";
 
 const state = vi.hoisted(() => ({ role: "owner", apple: false }));
 vi.mock("react", async (original) => ({ ...(await original<typeof import("react")>()), useState: vi.fn(), useEffect: vi.fn(), useLayoutEffect: vi.fn() }));
 vi.mock("../../api.ts", () => ({ api: vi.fn(), getToken: () => "t", observeEvents: vi.fn() }));
 vi.mock("../../theme.ts", () => ({ motionReduced: () => false }));
+vi.mock("../../features.ts", () => ({ useFeature: () => state.apple, setFeatures: vi.fn(async () => ({})), markFeature: vi.fn() }));
 vi.mock("../../store.ts", () => ({ usePrefs: () => ({ clock: "24h" }), useStore: (select: (s: unknown) => unknown) => select({ me: { role: state.role, features: { apple: state.apple } }, agents: [] }) }));
 
 const allowed: AppleMacStatus = { fullDiskAccess: "allowed", messagesControl: "allowed", contacts: "allowed", calendars: "allowed", reminders: "allowed", messagesSignedIn: true };
 const view = (over: Partial<AppleView> = {}): AppleView => ({
+  on: state.apple,
   settings: { ...APPLE_DEFAULTS, macNodeId: "mac1", levels: { messages: 2, contacts: 1, calendar: 2, reminders: 2, location: 1 } },
   macs: [{ nodeId: "mac1", name: "MacBook Pro", online: true, status: { ...allowed, reminders: "denied" } }],
   iphones: [{ id: "ph1", name: "iPhone", lastAt: new Date().toISOString() }],
@@ -46,7 +50,7 @@ function findAll(node: any, predicate: (node: any) => boolean, out: any[] = []):
     return out;
   }
   if (predicate(node)) out.push(node);
-  findAll([node.props?.children, node.props?.right, node.props?.sub], predicate, out);
+  findAll([node.props?.children, node.props?.right, node.props?.sub, node.props?.tile], predicate, out);
   return out;
 }
 const text = (node: any): string => (typeof node === "string" ? node : Array.isArray(node) ? node.map(text).join("") : node?.props ? text(node.props.children) : "");
@@ -59,11 +63,14 @@ beforeEach(() => {
   vi.mocked(observeEvents).mockReturnValue(vi.fn());
 });
 
-describe("Settings → Apple", () => {
-  it("loads from the hub and refetches when Apple changes", async () => {
+// ApplePage's state, in order: view, error, sheet, speak, more, busy, removing, asked
+const page = (v: AppleView | null) => [v, null, null, null, false, false, false, false];
+
+describe("Apple's page in the Marketplace", () => {
+  it("loads from the hub (added or not) and refetches when Apple changes", async () => {
     states = [];
     vi.mocked(api).mockResolvedValue(view());
-    render(ApplePage);
+    render(() => ApplePage({}));
     vi.mocked(useEffect).mock.calls[0][0]();
     expect(api).toHaveBeenCalledWith("GET", "/api/apple");
     const listener = vi.mocked(observeEvents).mock.calls[0][0];
@@ -71,35 +78,34 @@ describe("Settings → Apple", () => {
     expect(api).toHaveBeenCalledTimes(2);
   });
 
-  it("looks again when the hub says off right after the mod was switched on, and only then says it's off", async () => {
-    vi.useFakeTimers();
-    states = [];
-    state.apple = true;
-    const loaded = view();
-    vi.mocked(api).mockRejectedValueOnce({ status: 404, message: "The Apple mod is off. Turn it on in Mods." }).mockResolvedValue(loaded);
-    render(ApplePage);
-    vi.mocked(useEffect).mock.calls[0][0]();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(states[2]).not.toBe(true);
-    await vi.advanceTimersByTimeAsync(800);
-    expect(api).toHaveBeenCalledTimes(2);
-    expect(states[0]).toBe(loaded);
-    expect(states[2]).toBe(false);
-    vi.useRealTimers();
+  it("before Add: what it is, Through and Agents, and Add for owners, which adds it for every agent", async () => {
+    states = page(view());
+    const tree = render(() => ApplePage({}));
+    expect(tree.props.children[0].props.line).toBe("iMessage and SMS, Contacts, Calendar, Reminders, Location");
+    const add = findAll(tree, (n) => n.type === Button && text(n) === "Add");
+    expect(add).toHaveLength(1);
+    vi.mocked(api).mockResolvedValue(view());
+    await add[0].props.onClick();
+    expect(api).toHaveBeenCalledWith("POST", "/api/apple/add", {});
+    expect(markFeature).toHaveBeenCalledWith("apple", true);
+    state.role = "member";
+    expect(findAll(render(() => ApplePage({})), (n) => n.type === Button && text(n) === "Add")).toHaveLength(0);
   });
 
-  it("lets owners change each app's level, and flags a missing Mac permission with Fix on the Mac", async () => {
-    states = [view(), null, false, null, null];
-    const tree = render(ApplePage);
-    expect(findAll(tree, (n) => n.type === OwnersOnly)[0].props.show).toBe(false);
+  it("once added, lets owners change each app's level, and flags a missing Mac permission with Fix on the Mac", async () => {
+    state.apple = true;
+    states = page(view());
+    const tree = render(() => ApplePage({}));
+    expect(text(tree)).not.toContain("Only owners can change this.");
     const segs = findAll(tree, (n) => n.type === AppleSeg);
     expect(segs.map((s) => s.props.label)).toEqual(["Messages access", "Contacts access", "Calendar access", "Reminders access", "Location access"]);
     expect(segs.every((s) => !s.props.disabled)).toBe(true);
     expect(segs[4].props.options.map((o: any) => o[1])).toEqual(["Off", "When asked", "Asked and places"]);
+    expect(text(tree)).toContain("iMessage and SMS · ");
     expect(text(tree)).toContain("Needs permission · ");
     const fix = findAll(tree, (n) => n.type === "button" && text(n) === "Fix on the Mac")[0];
     fix.props.onClick();
-    expect(states[3]).toBe("mac1");
+    expect(states[2]).toBe("mac1");
 
     vi.mocked(api).mockResolvedValue(view());
     segs[0].props.onChange(1);
@@ -107,21 +113,33 @@ describe("Settings → Apple", () => {
   });
 
   it("shows members the same page, read-only", () => {
+    state.apple = true;
     state.role = "member";
-    states = [view(), null, false, null, null];
-    const tree = render(ApplePage);
-    expect(findAll(tree, (n) => n.type === OwnersOnly)[0].props.show).toBe(true);
+    states = page(view());
+    const tree = render(() => ApplePage({}));
+    expect(text(tree)).toContain("Only owners can change this.");
     expect(findAll(tree, (n) => n.type === AppleSeg).every((s) => s.props.disabled)).toBe(true);
     expect(findAll(tree, (n) => n.type === "button" && text(n) === "Fix on the Mac")).toHaveLength(0);
     expect(findAll(tree, (n) => n.type === "button" && text(n) === "Use")).toHaveLength(0);
+    expect(findAll(tree, (n) => n.type === RemoveBtn)).toHaveLength(0);
   });
 
-  it("offers each other Mac to an owner, and says when the mod is off", () => {
-    states = [view({ macs: [...view().macs, { nodeId: "mac2", name: "Mac mini", online: false, status: null }] }), null, false, null, null];
-    const use = findAll(render(ApplePage), (n) => n.type === "button" && text(n) === "Use");
-    expect(use.map((b) => b.props["aria-label"])).toEqual(["Use Mac mini"]);
-    states = [null, null, true, null, null];
-    expect(text(render(ApplePage))).toContain("Apple is off.");
+  it("offers each other Mac to an owner, says All but the agents switched off, and asks before Remove", async () => {
+    state.apple = true;
+    const two = view({ macs: [...view().macs, { nodeId: "mac2", name: "Mac mini", online: false, status: null }], settings: { ...view().settings, offAgentIds: ["a2"] } });
+    states = page(two);
+    let tree = render(() => ApplePage({}));
+    expect(findAll(tree, (n) => n.type === "button" && text(n) === "Use").map((b) => b.props["aria-label"])).toEqual(["Use Mac mini"]);
+    expect(text(tree)).toContain("All but Nova");
+    expect(findAll(tree, (n) => n.type === "a" && text(n) === "Nova")[0].props.href).toBe("#/agents/a2/apps");
+    findAll(tree, (n) => n.type === RemoveBtn)[0].props.onClick();
+    expect(states[6]).toBe(true);
+    tree = render(() => ApplePage({}));
+    const confirm = findAll(tree, (n) => n.type === RemoveConfirm)[0];
+    expect(confirm.props.name).toBe("Apple");
+    expect(confirm.props.body).toContain("Your choices come back if you add it again.");
+    await confirm.props.onRemove();
+    expect(setFeatures).toHaveBeenCalledWith({ apple: false });
   });
 });
 
@@ -149,16 +167,17 @@ describe("Apple helpers", () => {
     expect(macAllows(status)).toBe("Allowed: Full Disk Access, Calendars");
   });
 
-  it("starts with every app off and no agent allowed", () => {
+  it("starts with every app off and every agent (new ones too) in", () => {
     expect(Object.values(APPLE_DEFAULTS.levels).every((l) => l === 0)).toBe(true);
-    expect(APPLE_DEFAULTS.allAgents).toBe(false);
+    expect(APPLE_DEFAULTS.allAgents).toBe(true);
+    expect(APPLE_DEFAULTS.offAgentIds).toEqual([]);
   });
 
-  it("treats every agent ticked as every agent", () => {
+  it("says who has Apple: everyone, everyone but a few, or a hand-picked few from before", () => {
     const agents = view().agents;
-    const all = { ...APPLE_DEFAULTS, allAgents: true };
-    expect(agentsPatch(all, agents, "a2", false)).toEqual({ allAgents: false, agentIds: ["a1"] });
-    expect(agentsPatch({ ...APPLE_DEFAULTS, allAgents: false, agentIds: ["a1"] }, agents, "a2", true)).toEqual({ allAgents: true, agentIds: [] });
+    expect(appleAgents(APPLE_DEFAULTS, agents)).toMatchObject({ all: true, listed: [] });
+    expect(appleAgents({ ...APPLE_DEFAULTS, offAgentIds: ["a2"] }, agents)).toMatchObject({ all: true, listed: [agents[1]], using: [agents[0]] });
+    expect(appleAgents({ ...APPLE_DEFAULTS, allAgents: false, agentIds: ["a1"] }, agents)).toMatchObject({ all: false, listed: [agents[0]] });
   });
 
   it("sums up each Speak up row", () => {

@@ -11,21 +11,20 @@ import { cx } from "./ui.tsx";
  * apps" pill share. The pop-up itself is MarketplaceView.
  */
 
-/** The filter chips that pick a topic an app is about, and Mods. */
-export type Topic = "productivity" | "communication" | "passwords" | "developer" | "design" | "money" | "mods";
+/** The filter chips that pick a topic an app is about. */
+export type Topic = "productivity" | "communication" | "passwords" | "developer" | "design" | "money";
 
-/** The chips in the row (round 12, board 15): [key, label]. All, Apps, Skills, Agents and Teams are the page's own sections (the address); Mods is a topic. */
+/** The chips in the row (round 12, board 15): [key, label]. All, Apps, Skills, Agents and Teams are the page's own sections (the address). */
 export const MAIN_CHIPS: readonly [string, string][] = [
   ["all", "All"],
   ["apps", "Apps"],
   ["skills", "Skills"],
   ["agents", "Agents"],
   ["teams", "Teams"],
-  ["mods", "Mods"],
 ];
-/** The rest, under More: This Mac (a section, on the Mac app) and the app topics. */
+/** The rest, under More: This computer (a section) and the app topics. */
 export const MORE_CHIPS: readonly [string, string][] = [
-  ["devices", "This Mac"],
+  ["devices", "This computer"],
   ["productivity", "Productivity"],
   ["communication", "Communication"],
   ["passwords", "Password managers"],
@@ -33,7 +32,7 @@ export const MORE_CHIPS: readonly [string, string][] = [
   ["design", "Design and media"],
   ["money", "Money"],
 ];
-export const TOPICS = new Set<string>(["productivity", "communication", "passwords", "developer", "design", "money", "mods"]);
+export const TOPICS = new Set<string>(["productivity", "communication", "passwords", "developer", "design", "money"]);
 
 /** What "This Mac" is called on the computer this runs on: Mac, PC or computer. */
 export function thisComputer(platform = typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent): string {
@@ -191,7 +190,7 @@ export function FilterChip({ on, onClick, children, ...rest }: { on: boolean; on
 }
 
 /**
- * One app, skill or mod: a 42 px tile, its name (with a Recommended mark), one line of what it does,
+ * One app, skill or item: a 42 px tile, its name (with a Recommended mark), one line of what it does,
  * and at the right Connect / Add or ✓ Connected / ✓ Added. The name opens its page inside the pop-up.
  */
 export function ConnectRow({ tile, name, mark, desc, status, action, onOpen }: { tile: ReactNode; name: string; mark?: string; desc?: string; status?: ReactNode; action?: ReactNode; onOpen?: () => void }) {
@@ -222,7 +221,7 @@ export function ConnectRow({ tile, name, mark, desc, status, action, onOpen }: {
   );
 }
 
-/** The 42 px tile for a line icon (skills, mods, things on this computer): the same white square as a logo's. */
+/** The 42 px tile for a line icon (skills, items, things on this computer): the same white square as a logo's. */
 export function LineTile({ children }: { children: ReactNode }) {
   return (
     <span className="grid size-[42px] shrink-0 place-items-center rounded-[11px] bg-white text-ink ring-1 ring-black/[0.08] dark:bg-[#2c2c2e] dark:ring-white/[0.09]" aria-hidden>

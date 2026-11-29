@@ -54,12 +54,12 @@ final class Store {
   @ObservationIgnored var hubCommit: String?
   /** the optional features this organization has on (all on when the hub doesn't say) */
   var features: Features = .everything {
-    // not while setFeatures is still saving: the hub would answer "Apple mod is off" until the change lands
+    // not while setFeatures is still saving: the hub would answer "Apple isn't added" until the change lands
     didSet { if features.apple != oldValue.apple && !savingFeatures { Task { await refreshApple() } } }
   }
   /** setFeatures has shown a change but the hub hasn't saved it yet */
   var savingFeatures = false
-  /** the Apple mod's settings, Macs and iPhones (GET /api/apple), while the mod is on */
+  /** Apple's settings, Macs and iPhones (GET /api/apple), added or not */
   var apple: AppleInfo?
   /** bumps when the hub says Apple changed, so icons a Mac just sent are fetched again */
   var appleIconsVersion = 0

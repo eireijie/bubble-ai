@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The six Settings pages of your profile (2026-11-28 canvas "Where everything goes"), grouped the way
-// the web groups them: Profile and preferences, Agents, Computers and devices, Mods (FeaturesView),
+// the web groups them: Profile and preferences, Agents, Computers and devices,
 // Privacy and data, and About (UpdatesView). Each page is a short list of the pages it holds.
 
 /** One row of a settings list: a line icon, the title, an optional value, a chevron. */

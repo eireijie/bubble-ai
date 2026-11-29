@@ -19,7 +19,7 @@ struct StartApp: Identifiable, Equatable {
   var symbol: String
   /** `key`: the catalog connector it adds */
   var catalogId: String?
-  /** `mac`: the Apple app the Apple mod reads */
+  /** `mac`: the Apple app Apple reads */
   var apple: AppleApp?
 }
 
@@ -113,7 +113,7 @@ enum OnboardingCatalog {
   /** "Continue with 2 apps" / "Connect one to continue" */
   static func sheetCta(_ n: Int) -> String { n > 0 ? "Continue with \(n) \(n == 1 ? "app" : "apps")" : "Connect one to continue" }
 
-  /** The macOS permission behind each Apple app, as the Apple mod names it. */
+  /** The macOS permission behind each Apple app, as Apple names it. */
   static func applePermission(_ app: AppleApp) -> String {
     switch app {
     case .messages: "fullDiskAccess"

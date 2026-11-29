@@ -416,7 +416,7 @@ private struct HarnessesSection: View {
 private struct WatchRoute: Hashable, Identifiable { var id: String }
 
 /**
- * The Remote desktop mod: how its owner reaches this device from anywhere. RustDesk (set up at the
+ * Remote desktop (a Marketplace item): how its owner reaches this device from anywhere. RustDesk (set up at the
  * device), or the app they already use, by its ID, address or link. Never a password. Its owner's alone.
  */
 private struct RemoteDesktopSection: View {

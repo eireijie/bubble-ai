@@ -3,7 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CONNECTOR_CATALOG, FEATURE_INFO, SKILL_CATALOG, type Agent, type Skill } from "@bubble-ai/core";
 
-/** Who is looking and which mods are on; each test sets what it needs. */
+/** Who is looking and which items are added; each test sets what it needs. */
 const world = vi.hoisted(() => ({ role: "owner", features: {} as Record<string, boolean> }));
 
 vi.mock("../src/api.ts", () => ({ api: vi.fn(() => new Promise(() => {})) }));
@@ -24,15 +24,17 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const add = (section: "all" | "apps" | "skills" | "agents" | "teams" | "devices" | "installed" | "mods" = "all") => renderToStaticMarkup(createElement(MarketplaceView, { section }));
+const add = (section: "all" | "apps" | "skills" | "agents" | "teams" | "devices" | "installed" = "all") => renderToStaticMarkup(createElement(MarketplaceView, { section }));
 
-describe("Connect apps: apps, skills and mods in one pop-up (round 8)", () => {
+describe("Marketplace: apps, skills and every item in one pop-up (round 8, no Mods since 2026-11-29)", () => {
   it("is titled Marketplace, with one search, the filter chips and the sections of All in order (round 12)", () => {
     const html = add();
     expect(html).toContain(">Marketplace</h1>");
     expect(html).toContain('placeholder="Search apps, skills, agents and teams"');
-    expect(html).toContain("0 connected");
-    for (const chip of ["All", "Apps", "Skills", "Agents", "Teams", "Mods", "More"]) expect(html).toMatch(new RegExp(`aria-pressed="(true|false)"[^>]*>${chip}`));
+    // Tasks board is added beyond the simple start
+    expect(html).toMatch(/>1(<!-- -->)? added/);
+    expect(html).not.toMatch(/>Mods?</);
+    for (const chip of ["All", "Apps", "Skills", "Agents", "Teams", "More"]) expect(html).toMatch(new RegExp(`aria-pressed="(true|false)"[^>]*>${chip}`));
     expect(html).toMatch(/aria-pressed="true"[^>]*>All</);
     // Agents (four, with Use) and Teams (three) come first, each with Show all
     const agents = html.split('id="add-agents"')[1].split("</section>")[0];
@@ -45,10 +47,11 @@ describe("Connect apps: apps, skills and mods in one pop-up (round 8)", () => {
     expect(html.indexOf('id="add-agents"')).toBeLessThan(html.indexOf('id="add-teams"'));
     expect(html.indexOf('id="add-teams"')).toBeLessThan(html.indexOf('id="add-recommended"'));
     expect(html).toContain('<section id="add-recommended" aria-label="Recommended"');
-    expect(html.indexOf('id="add-recommended"')).toBeLessThan(html.indexOf('id="add-apps"'));
+    // then the items, in their sections: Apple, This computer, Files, Working on their own, People and work
+    for (const [a, b] of [["recommended", "apple"], ["apple", "found"], ["found", "files"], ["files", "own"], ["own", "people"], ["people", "apps"]]) expect(html.indexOf(`id="add-${a}"`), `${a} before ${b}`).toBeLessThan(html.indexOf(`id="add-${b}"`));
     expect(html.indexOf('id="add-apps"')).toBeLessThan(html.indexOf('id="add-skills"'));
     expect(html.indexOf('id="add-skills"')).toBeLessThan(html.indexOf("Make or bring your own"));
-    // mods have their own chip, not a section on All; the old side list is gone
+    // no Mods section or chip; the old side list is gone
     expect(html).not.toContain('id="add-mods"');
     expect(html).not.toContain('aria-label="Add sections"');
   });
@@ -101,7 +104,7 @@ describe("Connect apps: apps, skills and mods in one pop-up (round 8)", () => {
     // nothing is added and no computer has reported anything (the lists haven't loaded)
     const html = add();
     expect(html).not.toContain('id="add-added"');
-    // This Mac has the Apple mod on a Mac, and nothing else until a computer reports what it has
+    // This Mac has Apple on a Mac, and nothing else until a computer reports what it has
     if (!/mac/i.test(navigator.platform)) expect(html).not.toContain('id="add-found"');
   });
 
@@ -109,22 +112,26 @@ describe("Connect apps: apps, skills and mods in one pop-up (round 8)", () => {
     expect(add("all").split('id="add-skills"')[1]).toContain("Show all");
   });
 
-  it("lists every mod under Mods, the ones that are on with a check and the rest with Add, Code included", () => {
-    const html = add("mods");
-    for (const k of ["background", "routines", "teach", "tasks", "buddy", "invite", "remoteDesktop", "storage", "apple"] as const) expect(html).toContain(FEATURE_INFO[k].name);
-    expect(html).toContain('aria-label="Add Storage"');
-    expect(html).not.toContain('aria-label="Add Tasks board"');
-    expect(html).toContain('role="img" aria-label="On"');
-    expect(html).toContain(">Code<");
-    expect(html).toMatch(/aria-pressed="true"[^>]*>Mods/);
+  it("lists every item in its section, the added ones with Added and the rest with Add, Code included", () => {
+    const html = add();
+    for (const k of ["background", "routines", "teach", "tasks", "buddy", "invite", "remoteDesktop", "storage", "code"] as const) expect(html).toContain(`>${FEATURE_INFO[k].name}<`);
+    const files = html.split('id="add-files"')[1].split("</section>")[0];
+    expect(files).toContain('aria-label="Add Storage"');
+    const people = html.split('id="add-people"')[1].split("</section>")[0];
+    expect(people).toContain('aria-label="Add Invite people"'.replace("Invite people", FEATURE_INFO.invite.name));
+    expect(people).not.toContain(`aria-label="Add ${FEATURE_INFO.tasks.name}"`);
+    expect(people).toContain(">Added<");
   });
 
-  it("only owners add mods, and a guest gets no actions at all", () => {
+  it("only owners add items, and a guest gets no actions at all", () => {
     world.role = "member";
-    expect(add("mods")).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Add Storage"|<button[^>]*aria-label="Add Storage"[^>]*disabled=""/);
+    const member = add();
+    expect(member).not.toContain('aria-label="Add Storage"');
+    expect(member).toContain("Only owners can add these.");
     world.role = "guest";
-    const html = add("mods");
+    const html = add();
     expect(html).not.toContain('aria-label="Add Storage"');
+    expect(html).not.toContain('id="add-files"');
     expect(html).not.toContain("Make or bring your own");
     expect(add()).not.toContain('aria-label="Connect GitHub"');
     // a guest can't add from a device, so This Mac isn't offered

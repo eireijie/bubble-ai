@@ -2,18 +2,18 @@ import type { FeatureKey } from "@bubble-ai/core";
 import type { SettingsPage } from "../../router.ts";
 
 /**
- * Settings is six pages, and Learn Bubble AI, listed on the Profile (settings/home.tsx). Every
+ * Settings is five pages, and Learn Bubble AI, listed on the Profile (settings/home.tsx). Every
  * setting is one row on one of them, in small titled groups, all shown: two clicks (the Profile,
  * then the page) reach any of them, and search finds them by name. A few sheets are opened from
  * outside their page (`away`): from the Profile itself, or from Memory's View menu. The old routes
  * (SETTINGS_PAGES) still open: each lands on the row that holds its content now. This file is the
  * whole map, with no React in it, so it can be tested.
  */
-export const FIVE = ["you", "agents", "computers", "mods", "privacy", "about", "learn"] as const;
+export const FIVE = ["you", "agents", "computers", "privacy", "about", "learn"] as const;
 export type Five = (typeof FIVE)[number];
-export const FIVE_LABEL: Record<Five, string> = { you: "Profile and preferences", agents: "Agents", mods: "Mods", computers: "Computers and devices", privacy: "Privacy and data", about: "About", learn: "Learn Bubble AI" };
+export const FIVE_LABEL: Record<Five, string> = { you: "Profile and preferences", agents: "Agents", computers: "Computers and devices", privacy: "Privacy and data", about: "About", learn: "Learn Bubble AI" };
 /** The route that opens each page at its top. */
-export const FIVE_ROUTE: Record<Five, SettingsPage> = { you: "profile", agents: "agents", mods: "mods", computers: "devices", privacy: "security", about: "updates", learn: "learn" };
+export const FIVE_ROUTE: Record<Five, SettingsPage> = { you: "profile", agents: "agents", computers: "devices", privacy: "security", about: "updates", learn: "learn" };
 
 export interface SettingRow {
   id: string;
@@ -62,7 +62,7 @@ export const ROWS: SettingRow[] = [
   row("agents", "works-device", "Device for new agents", "agent-defaults", "default device where agents run", A),
   row("agents", "asks", "Ask me before", "agents", "approvals asks first permissions allow rules sending paying deleting posting sign up sharing", { ...A, sheet: true }),
   row("agents", "learn", "Learn skills on their own", "agents", "learned skill teach", A),
-  // chats, follow-ups and check-backs use tokens whatever mods are on, and Bubble AI's own usage warnings link here
+  // chats, follow-ups and check-backs use tokens whatever is added, and Bubble AI's own usage warnings link here
   row("agents", "usage", "Usage and daily limit", "usage", "limits cost spend tokens budget allowance", { ...A, sheet: true }),
   row("agents", "accounts", "AI accounts and keys", "harnesses", "api key keys model models provider subscription plan sign in claude chatgpt openai anthropic", { ...A, sheet: true }),
   row("agents", "tools", "AI on each computer", "harnesses", "harness harnesses install claude code codex hermes gemini kimi config setup acp", { ...A, sheet: true }),
@@ -75,19 +75,6 @@ export const ROWS: SettingRow[] = [
   row("agents", "made-max", "Most agents made by agents", "agents", "limit cap", A),
   row("agents", "hops", "Hand-offs in a row", "agents", "loop protection limits", A),
   row("agents", "runs", "Runs per team a minute", "agents", "loop protection limits rate", A),
-
-  // what agents do on their own, then the extras; each a switch (Storage and Apple open their settings)
-  row("mods", "mod-background", "Background agents", "mods", "proactive check apps on their own message first watch", { ...A, mod: "background" }),
-  row("mods", "mod-routines", "Routines", "mods", "schedule timer cron morning summary", { ...A, mod: "routines" }),
-  row("mods", "mod-teach", "Teach a task", "mods", "show watch record skill", { ...A, mod: "teach" }),
-  row("mods", "mod-tasks", "Tasks board", "mods", "tasks board todo to do work hand out", { ...A, mod: "tasks" }),
-  row("mods", "storage", "Storage", "storage", "nextcloud webdav google drive dropbox nas files", { ...A, sheet: true, mod: "storage" }),
-  row("mods", "apple", "Apple", "apple", "messages imessage contacts calendar reminders location iphone mac", { ...A, sheet: true, mod: "apple" }),
-  row("mods", "mod-invite", "Invite people", "mods", "people members guests share", { ...A, mod: "invite" }),
-  row("mods", "mod-remote", "Remote desktop", "mods", "rustdesk reach devices anywhere", { ...A, mod: "remoteDesktop" }),
-  row("mods", "mod-code", "Code", "mods", "code view coding side by side", { ...A, mod: "code" }),
-  // its one switch (and the tray's); #/settings/buddy lands here
-  row("mods", "mod-buddy", "Desk buddy", "buddy", "desktop bubble floating ghost pet", { ...A, mod: "buddy" }),
 
   row("computers", "devices", "Your devices", "devices", "computers phones machines add a device connected offline", A),
   row("computers", "away", "Away from home", "access", "tailscale cloudflare remote outside anywhere network vpn reach", A),
@@ -139,17 +126,13 @@ export const ROUTE_ROW: Record<SettingsPage, string> = {
   agents: "access",
   harnesses: "tools",
   memory: "memory-access",
-  buddy: "mod-buddy",
   logins: "logins",
-  storage: "storage",
-  apple: "apple",
   apps: "apps",
   skills: "skills",
   connections: "outside",
   data: "backup",
   updates: "version",
   learn: "tour",
-  mods: "mod-background",
 };
 
 const BY_ID = new Map(ROWS.map((r) => [r.id, r]));

@@ -1,6 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
-  Apple,
   AudioLines,
   Bell,
   Check,
@@ -38,12 +37,15 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  APPLE_APPS,
+  APPLE_APP_INFO,
   CONNECTOR_CATALOG,
   FEATURE_INFO,
   FEATURE_KEYS,
+  FEATURE_PRESETS,
+  FEATURE_SECTION_TITLE,
   POPULAR_APPS,
   SKILL_CATALOG,
-  UNLISTED_FEATURES,
   appCategory,
   catalogSkill,
   shelfSummary,
@@ -51,11 +53,14 @@ import {
   skillTitle,
   trustLabel,
   type AppCategory,
+  type AppleApp,
+  type AppleView,
   type CatalogConnector,
   type CatalogSkill,
   type Connector,
   type DeviceShelf,
   type FeatureKey,
+  type FeatureSection,
   type ShelfItem,
   type Skill,
   type SignInOption,
@@ -63,16 +68,19 @@ import {
   type StoreSkill,
   type TeamTemplate,
 } from "@bubble-ai/core";
-import { api } from "../api.ts";
+import { api, observeEvents } from "../api.ts";
 import { useStore } from "../store.ts";
-import { setFeatures, useFeatures } from "../features.ts";
+import { markFeature, setFeatures, useFeatures } from "../features.ts";
 import { go, href, SETTINGS_CLOSING, type MarketSection, type Route } from "../router.ts";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { Button, Loader, Menu, cx } from "../components/ui.tsx";
-import { AppTile, Dlg, FactRow, Item, ItemHead, NeedDot, Panel, RemoveBtn, Rows, TextBtn, Tile, matchWords, queryWords, sectionWord, type AddSection } from "../components/MarketParts.tsx";
+import { AppTile, Dlg, FactRow, Item, ItemHead, NeedDot, Panel, RemoveBtn, RemoveConfirm, Rows, TextBtn, Tile, matchWords, queryWords, sectionWord, type AddSection } from "../components/MarketParts.tsx";
+import { AppleIcon, AppleLogo } from "../components/AppleParts.tsx";
+import { ApplePage, activeMac, askMac } from "./settings/apple.tsx";
+import { StoragePage } from "./settings/storage.tsx";
 import "../round11-settings.css";
 import { useThisMacRows, isDesktopMac } from "../components/ThisMacRows.tsx";
-import { ConnectRow, Done, FilterChip, GoPill, LineTile, LogoStack, MAIN_CHIPS, MORE_CHIPS, TOPICS, appTopics, connectedLogos, thisComputer, useAgentPicks, type Topic } from "../components/ConnectParts.tsx";
+import { ConnectRow, Done, FilterChip, GoPill, LineTile, LogoStack, MAIN_CHIPS, MORE_CHIPS, TOPICS, appTopics, connectedLogos, useAgentPicks, type Topic } from "../components/ConnectParts.tsx";
 import { CatalogIcon } from "../components/ShopParts.tsx";
 import { PickApps, noAppsPicked } from "../components/ConnectCard.tsx";
 import { ConnectorForm, registryCatalog } from "./ConnectorsView.tsx";
@@ -104,45 +112,32 @@ const BUILT_IN_SHELF: Record<CatalogConnector["category"], AppCategory> = {
   "Cloud keys": "Developer",
 };
 
-/** Which section of the page an address opens at (the old Marketplace sections, #/connectors, #/skills, #/mods). */
-const SECTION_OF: Record<MarketSection | "mods", AddSection | null> = { all: null, apps: "apps", skills: "skills", agents: null, teams: null, devices: "found", installed: "added", mods: "mods" };
-const SECTION_TITLE: Record<AddSection, string> = { added: "Added", found: "Found on your computers", apps: "Apps", skills: "Skills", mods: "Mods" };
+/** Which section of the page an address opens at (the old Marketplace sections, #/connectors, #/skills). */
+const SECTION_OF: Record<MarketSection, AddSection | null> = { all: null, apps: "apps", skills: "skills", agents: null, teams: null, devices: "found", installed: "added" };
 
-const MOD_ICON: Record<FeatureKey, LucideIcon> = {
-  background: Bell,
-  routines: Clock,
-  teach: CircleDot,
-  tasks: ListChecks,
-  buddy: Ghost,
-  invite: UserPlus,
-  remoteDesktop: MonitorSmartphone,
-  storage: HardDrive,
-  code: SquareTerminal,
-  apple: Apple,
+/** Each item that changes the whole app (what were mods), as its tile: Apple is its own logo. */
+const FEATURE_ICON: Record<FeatureKey, (size: number) => ReactNode> = {
+  background: (n) => <Bell size={n} strokeWidth={1.7} />,
+  routines: (n) => <Clock size={n} strokeWidth={1.7} />,
+  teach: (n) => <CircleDot size={n} strokeWidth={1.7} />,
+  tasks: (n) => <ListChecks size={n} strokeWidth={1.7} />,
+  buddy: (n) => <Ghost size={n} strokeWidth={1.7} />,
+  invite: (n) => <UserPlus size={n} strokeWidth={1.7} />,
+  remoteDesktop: (n) => <MonitorSmartphone size={n} strokeWidth={1.7} />,
+  storage: (n) => <HardDrive size={n} strokeWidth={1.7} />,
+  code: (n) => <SquareTerminal size={n} strokeWidth={1.7} />,
+  apple: (n) => <AppleLogo size={n} />,
 };
-/** A mod in a few words, for its row. */
-const MOD_WORDS: Record<FeatureKey, string> = {
-  background: "They check in first",
-  routines: "Work on a timer",
-  teach: "Show it once",
-  tasks: "Hand out work",
-  buddy: "Bubble on your desktop",
-  invite: "Bring people in",
-  remoteDesktop: "Reach your computers",
-  storage: "Files on your drive",
-  code: "Terminals, side by side",
-  apple: "Messages, Calendar, Reminders",
+/** The items in each section, in the order they show (Apple's section is its five apps). */
+const SECTION_ITEMS: Record<Exclude<FeatureSection, "apple">, FeatureKey[]> = {
+  computer: ["code", "teach", "remoteDesktop", "buddy"],
+  files: ["storage"],
+  own: ["background", "routines"],
+  people: ["invite", "tasks"],
 };
-/** Where a mod lives once it's on, for the note that says it's on: "Each agent, under More", "In Settings › Storage". */
-export function modWhere(k: FeatureKey): string {
-  const r = MOD_ROWS[k][0];
-  if (r.value) return r.value;
-  if (r.to?.view === "settings") return `In Settings › ${r.label}`;
-  return `In ${r.label}`;
-}
 
-/** A mod's own settings, as rows on its page: where they live, and the way there. */
-const MOD_ROWS: Record<FeatureKey, { label: string; value?: string; to?: Route }[]> = {
+/** Where an item lives once it's added, as rows on its page (Apple and Storage hold their settings on the page itself). */
+const FEATURE_ROWS: Partial<Record<FeatureKey, { label: string; value?: string; to?: Route }[]>> = {
   background: [{ label: "Checks", value: "Each agent, under More" }],
   routines: [{ label: "Routines", value: "Each agent's profile, under Routines" }],
   teach: [{ label: "Teach", value: "A computer's menu, Teach a task" }],
@@ -150,10 +145,12 @@ const MOD_ROWS: Record<FeatureKey, { label: string; value?: string; to?: Route }
   buddy: [{ label: "Where", value: "On your desktop" }],
   invite: [{ label: "People", to: { view: "settings", page: "people" } }],
   remoteDesktop: [{ label: "Computers", to: { view: "settings", page: "devices" } }],
-  storage: [{ label: "Drives and folders", to: { view: "settings", page: "storage" } }],
   code: [{ label: "Code", to: { view: "code" } }],
-  apple: [{ label: "Mac, iPhone and apps", to: { view: "settings", page: "apple" } }],
 };
+/** The toast's second line once an item is added: where it is, or that agents have it now. */
+export function featureWhere(k: FeatureKey): string {
+  return FEATURE_ROWS[k]?.[0]?.value ?? "Every agent can use it now";
+}
 
 type SkillItem = { key: string; name: string; description: string; who: string; icon: ReactNode; bigIcon: ReactNode } & ({ library: CatalogSkill } | { store: StoreSkill });
 type Pending = { device: DeviceShelf; item: ShelfItem };
@@ -164,13 +161,13 @@ type Detail =
   | { kind: "connector"; id: string }
   | { kind: "skill"; open: Open; icon?: ReactNode }
   | { kind: "store"; skill: StoreSkill; icon: ReactNode }
-  | { kind: "mod"; mod: FeatureKey }
+  | { kind: "feature"; key: FeatureKey; /** open the Mac's permissions sheet (Apple, added from its row) */ sheet?: boolean }
   | { kind: "found"; device: DeviceShelf; item: ShelfItem };
 
 /** One row of the pop-up, whatever it is. */
 type RowDef = { key: string; tile: ReactNode; name: string; mark?: string; desc?: string; status?: ReactNode; action?: ReactNode; onOpen?: () => void; topics?: Topic[] };
 /** A section of the pop-up: its title (and a note beside it), its rows two to a line, and how many show before "Show all". */
-type Sec = { id: string; title: string; note?: string; rows: RowDef[]; loading?: boolean; limit?: number; head?: ReactNode; foot?: ReactNode; empty?: string; /** cards of its own in place of rows (Agents, Teams) */ cards?: ReactNode };
+type Sec = { id: string; title: string; note?: ReactNode; rows: RowDef[]; loading?: boolean; limit?: number; head?: ReactNode; foot?: ReactNode; empty?: string; /** cards of its own in place of rows (Agents, Teams) */ cards?: ReactNode };
 
 /** One from each maker in turn, so a short list shows a bit of everyone's. */
 function takeTurns<T extends { who: string }>(list: T[]): T[] {
@@ -245,13 +242,14 @@ const added = (label = "Added") => (
 
 /**
  * Add: one page for apps (MCP servers from the MCP Registry and Bubble AI's own list), skills (Bubble AI's
- * library and public SKILL.md repos) and mods. One search over all of it; sections with tiny
- * headers (Added, Found on your computers, Apps, Skills, Mods), each a few rows of tile, name, a
+ * library and public SKILL.md repos) and the items that change the whole app (Apple, Code, Storage…).
+ * One search over all of it; sections with tiny headers (Apple, This computer, Files, Working on
+ * their own, People and work, Apps, Skills), each a few rows of tile, name, a
  * few words and one action; and "Make or bring your own" last. A row's name opens the item's page.
- * It replaces the Marketplace, the Mods page, Connected apps and Skills, whose addresses open it
+ * It replaces the old Mods page, Connected apps and Skills, whose addresses open it
  * at the matching section.
  */
-export function MarketplaceView({ section, app: appKey = null, onBack, embedded = false, forAgent }: { section: MarketSection | "mods"; /** the app whose page the address opens (#/marketplace/app/<key>) */ app?: string | null; onBack?: () => void; embedded?: boolean; /** opened from an agent's Can use: what is added goes to that agent alone */ forAgent?: string | null }) {
+export function MarketplaceView({ section, app: appKey = null, onBack, embedded = false, forAgent }: { section: MarketSection; /** the app whose page the address opens (#/marketplace/app/<key>) */ app?: string | null; onBack?: () => void; embedded?: boolean; /** opened from an agent's Can use: what is added goes to that agent alone */ forAgent?: string | null }) {
   const me = useStore((s) => s.me);
   const agents = useStore((s) => s.agents);
   const inPopup = useInPopup();
@@ -262,16 +260,16 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   const canEdit = !!me && me.role !== "guest";
   const isOwner = me?.role === "owner";
   const target = SECTION_OF[section];
-  // a section picked in the side list shows on its own, in full; All (and the Mods address) shows every section
-  const only = section !== "all" && section !== "mods" ? target : null;
+  // a section picked in the side list shows on its own, in full; All shows every section
+  const only = section !== "all" ? target : null;
   // in Settings the page stays where it is; on its own, each app's page has its own address
   const routed = !embedded;
   const [q, setQ] = useState("");
   // the sections showing every row (the one an address opened, and any "Show all" pressed), and whether "Make or bring your own" is unfolded
   const [expanded, setExpanded] = useState<string[]>(() => (target ? [target] : []));
   const [making, setMaking] = useState(false);
-  // a topic chip (Productivity, Communication, the ones under More); the address keeps All, Apps, Skills, This Mac and Connected
-  const [topic, setTopic] = useState<Topic | null>(() => (section === "mods" ? "mods" : null));
+  // a topic chip (Productivity, Communication, the ones under More); the address keeps All, Apps, Skills, This computer and Added
+  const [topic, setTopic] = useState<Topic | null>(null);
   const nextTopic = useRef<Topic | null>(null);
   const [connectors, setConnectors] = useState<Connector[] | null>(null);
   const [skills, setSkills] = useState<Skill[] | null>(null);
@@ -316,7 +314,10 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   const [adding, setAdding] = useState<string | null>(null);
   const [bringing, setBringing] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
-  const [modOn, setModOn] = useState<FeatureKey | null>(null);
+  // an item just added: the toast that says so
+  const [toast, setToast] = useState<FeatureKey | null>(null);
+  // Apple's Mac, iPhone and levels, for its five rows (undefined while it loads, null when it can't)
+  const [appleView, setAppleView] = useState<AppleView | null | undefined>(undefined);
   // Agents and Teams (round 12): New agent from a template, a team's sheet, and the builder with a team loaded
   const [agentFrom, setAgentFrom] = useState<AgentTypeId | null>(null);
   const [nodes, setNodes] = useState<NodeInfo[]>([]);
@@ -387,7 +388,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     setSharing(null);
     setEditing(null);
     setExpanded(target ? [target] : []);
-    setTopic(nextTopic.current ?? (section === "mods" ? "mods" : null));
+    setTopic(nextTopic.current ?? null);
     nextTopic.current = null;
     auto.current = true;
   }, [section]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -402,16 +403,28 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   }, [target, loaded, featured.length > 0, shelves.length > 0, store !== null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!modOn) return;
-    const t = setTimeout(() => setModOn(null), 8000);
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 8000);
     return () => clearTimeout(t);
-  }, [modOn]);
+  }, [toast]);
+
+  useEffect(() => {
+    if (!canEdit) return;
+    let live = true;
+    const load = () => api<AppleView>("GET", "/api/apple").then((v) => void (live && setAppleView(v)), () => void (live && setAppleView(null)));
+    void load();
+    const stop = observeEvents((e) => e.type === "apple_changed" && void load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [canEdit, features.apple]);
 
   // --- what was typed: words over every section, or one section by name ---
   const words = queryWords(q);
   const whole = sectionWord(q);
   const searching = words.length > 0;
-  const hit = (sec: AddSection, ...fields: (string | null | undefined)[]) => (whole ? whole === sec : matchWords(words, fields));
+  const hit = (sec: AddSection | "items", ...fields: (string | null | undefined)[]) => (whole ? whole === sec : matchWords(words, fields));
 
   // --- apps ---
   /** Signs in with one click from here (until the hub says, a company's own sign-in is taken to work and Bubble AI's app with it not). */
@@ -461,9 +474,9 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     const e = [...(market.entries ?? []), ...featured, ...(linked ? [linked] : [])].find((x) => x.id === id);
     return e ? registryItem(e) : null;
   };
-  // m:<mod> is a mod's own page (Tasks while it's off lands there, not at the top of everything)
-  const routeMod = appKey?.startsWith("m:") ? FEATURE_KEYS.find((k) => k === appKey.slice(2)) : undefined;
-  const routeDetail: Detail | null = !routed || !appKey ? null : routeMod ? { kind: "mod", mod: routeMod } : appKey.startsWith("c:") ? { kind: "connector", id: appKey.slice(2) } : (() => {
+  // m:<key> is an item's own page: Apple, Storage (old Settings addresses land here), Tasks board while it isn't added
+  const routeFeature = appKey?.startsWith("m:") ? FEATURE_KEYS.find((k) => k === appKey.slice(2)) : undefined;
+  const routeDetail: Detail | null = !routed || !appKey ? null : routeFeature ? { kind: "feature", key: routeFeature } : appKey.startsWith("c:") ? { kind: "connector", id: appKey.slice(2) } : (() => {
     const a = appByKey(appKey);
     return a ? { kind: "app", app: a } : null;
   })();
@@ -481,7 +494,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     };
   }, [appKey, featured.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const detail: Detail | null = routeDetail ?? local;
-  const listRoute = { view: "marketplace" as const, section: section === "mods" ? null : section, ...(forA ? { forAgent: forA.id } : {}) };
+  const listRoute = { view: "marketplace" as const, section, ...(forA ? { forAgent: forA.id } : {}) };
   /** Open an item's page: an app's at its own address, anything else in place. Null goes back to the list. */
   const setDetail = (d: Detail | null) => {
     if (routed && d && (d.kind === "app" || d.kind === "connector")) {
@@ -658,16 +671,30 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     else connect(a, 0);
   };
 
-  // --- mods ---
-  // an unlisted mod (Code) stays out while it is on, and shows once it is off, so "Code is turned off" always has a way back
-  const mods = FEATURE_KEYS.filter((k) => !UNLISTED_FEATURES.includes(k) || !features[k]);
-  async function setMod(k: FeatureKey, on: boolean) {
+  // --- items that change the whole app (Apple, Code, Storage…): only owners add and remove them ---
+  async function setFeature(k: FeatureKey, on: boolean) {
     setError(null);
     try {
       await setFeatures({ [k]: on });
-      setModOn(on ? k : null);
+      setToast(on ? k : null);
     } catch (e) {
       setError(`Couldn't save that: ${(e as Error).message}`);
+    }
+  }
+  /** Add Apple (or some of its apps): every agent gets it now, then the Mac is asked for what those apps need. */
+  async function addApple(apps?: AppleApp[]) {
+    setError(null);
+    setAdding("apple");
+    try {
+      const v = await api<AppleView>("POST", "/api/apple/add", apps ? { apps } : {});
+      setAppleView(v);
+      markFeature("apple", true);
+      setToast("apple");
+      if (await askMac(v, apps ?? APPLE_APPS, setAppleView)) setDetail({ kind: "feature", key: "apple", sheet: true });
+    } catch (e) {
+      setError(`Couldn't add Apple: ${(e as Error).message}`);
+    } finally {
+      setAdding(null);
     }
   }
 
@@ -796,30 +823,78 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     };
   });
 
-  const modRow = (k: FeatureKey): RowDef => {
-    const I = MOD_ICON[k];
-    return {
-      key: `m:${k}`,
-      tile: lineTile(<I size={20} strokeWidth={1.7} />),
-      name: FEATURE_INFO[k].name,
-      desc: `A mod: ${MOD_WORDS[k].toLowerCase()}`,
-      ...(features[k]
-        ? { status: <Done word="On" /> }
-        : {
-            action: canEdit && (
-              <GoPill onClick={() => void setMod(k, true)} disabled={!isOwner} title={isOwner ? undefined : "Only owners can change mods"} aria-label={`Add ${FEATURE_INFO[k].name}`}>
-                Add
-              </GoPill>
-            ),
-          }),
-      onOpen: () => setDetail({ kind: "mod", mod: k }),
-    };
+  // the items that change the whole app: a row each, Add (owners) or ✓ Added; not when adding to one agent
+  const featureRow = (k: FeatureKey): RowDef => ({
+    key: `m:${k}`,
+    tile: lineTile(FEATURE_ICON[k](20)),
+    name: FEATURE_INFO[k].name,
+    desc: FEATURE_INFO[k].words,
+    ...(features[k]
+      ? { status: <Done word="Added" /> }
+      : {
+          action: isOwner && (
+            <GoPill onClick={() => void setFeature(k, true)} aria-label={`Add ${FEATURE_INFO[k].name}`}>
+              Add
+            </GoPill>
+          ),
+        }),
+    onOpen: () => setDetail({ kind: "feature", key: k }),
+  });
+  const featureHit = (k: FeatureKey) => hit(FEATURE_INFO[k].section === "computer" ? "found" : "items", FEATURE_INFO[k].name, FEATURE_INFO[k].description, FEATURE_INFO[k].words, FEATURE_SECTION_TITLE[FEATURE_INFO[k].section]);
+  const featureRows = (sec: Exclude<FeatureSection, "apple">): RowDef[] => (canEdit && !forA ? SECTION_ITEMS[sec].filter(featureHit).map(featureRow) : []);
+
+  // Apple: its five apps, each with its real icon; Add turns that app on for every agent (from one agent's list too: it's one Mac)
+  const apple = appleView || null;
+  const appleMac = apple ? activeMac(apple) : null;
+  const appleOn = (a: AppleApp) => features.apple && !!apple && apple.settings.levels[a] > 0;
+  const appleRows: RowDef[] =
+    canEdit && apple
+      ? APPLE_APPS.filter((a) => hit("apple", APPLE_APP_INFO[a].name, APPLE_APP_INFO[a].words, "apple", a === "messages" ? "imessage sms texts" : "")).map((a) => {
+          const canAdd = isOwner && (APPLE_APP_INFO[a].where !== "mac" || apple.macs.length > 0);
+          return {
+            key: `apple:${a}`,
+            tile: <AppleIcon app={a} size={42} />,
+            name: APPLE_APP_INFO[a].name,
+            desc: APPLE_APP_INFO[a].words,
+            ...(appleOn(a)
+              ? { status: <Done word="Added" /> }
+              : {
+                  action: canAdd && (
+                    <GoPill onClick={() => void addApple([a])} disabled={adding === "apple"} aria-label={`Add ${APPLE_APP_INFO[a].name}`}>
+                      Add
+                    </GoPill>
+                  ),
+                }),
+            onOpen: () => setDetail({ kind: "feature", key: "apple" }),
+          };
+        })
+      : [];
+  // Add all: every app Add would turn on (Location only once an iPhone has reported)
+  const appleLeft = apple ? APPLE_APPS.filter((a) => !appleOn(a) && (APPLE_APP_INFO[a].where === "mac" ? apple.macs.length > 0 : apple.iphones.length > 0)) : [];
+  const appleSec: Sec = {
+    id: "apple",
+    title: FEATURE_SECTION_TITLE.apple,
+    note: !apple ? undefined : appleMac ? (
+      `Through ${appleMac.name}`
+    ) : (
+      <>
+        Needs a Mac ·{" "}
+        <a href={href({ view: "settings", page: "devices" })} className="text-accent-text hover:underline">
+          Add a Mac
+        </a>
+      </>
+    ),
+    head: isOwner && appleLeft.length > 1 && (
+      <TextBtn className="-my-2 py-2 text-[13px]" onClick={() => void addApple()} disabled={adding === "apple"}>
+        Add all
+      </TextBtn>
+    ),
+    rows: appleRows,
+    loading: canEdit && appleView === undefined,
   };
-  // mods change the whole app, not one agent
-  const modRows: RowDef[] = forA ? [] : mods.filter((k) => hit("mods", FEATURE_INFO[k].name, FEATURE_INFO[k].description, MOD_WORDS[k], "mod")).map(modRow);
-  const macName = thisComputer();
-  // This Mac: what the harnesses on your computers already have, and the Apple mod (Messages, Calendar, Reminders)
-  const macRows: RowDef[] = [...foundRows, ...(canEdit && !forA && macName === "This Mac" && mods.includes("apple") && hit("found", FEATURE_INFO.apple.name, MOD_WORDS.apple, "mac") ? [modRow("apple")] : [])];
+
+  // This computer: Code, Teach a task, Remote desktop, Desk buddy, then what the harnesses on your computers already have
+  const macRows: RowDef[] = [...featureRows("computer"), ...foundRows];
 
   const readyCount = pending.filter((p) => p.item.kind === "skill" || readyAsIs(p.item)).length;
   const canLook = shelves.some((d) => d.online);
@@ -856,10 +931,16 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   const onMac = canEdit && !forA && isDesktopMac();
   const thisMac = useThisMacRows(onMac && section === "devices" && !q.trim());
   const macNote = onMac && <p className="col-span-full px-3 pt-2 text-[13px] leading-[18px] text-muted">Let your agents use these on this Mac. Nothing is shared until you click Allow.</p>;
-  const macSec: Sec = { id: "found", title: macName, rows: macRows, head: macHead, empty: canEdit ? "Nothing new" : undefined };
-  const thisMacSec: Sec = { id: "found", title: macName, rows: [...thisMac, ...macRows], head: macHead, foot: macNote || undefined, empty: canEdit ? "Nothing new" : undefined };
-  const modsSec: Sec = { id: "mods", title: "Mods", rows: modRows, empty: forA ? "Mods change the whole app; add them for every agent." : undefined };
-  const connectedSec: Sec = { id: "added", title: "Connected", rows: addedRows, loading: !loaded, empty: "Nothing connected yet" };
+  const computerTitle = FEATURE_SECTION_TITLE.computer;
+  const macSec: Sec = { id: "found", title: computerTitle, rows: macRows, head: macHead, empty: canEdit ? "Nothing new" : undefined };
+  const thisMacSec: Sec = { id: "found", title: computerTitle, rows: [...thisMac, ...macRows], head: macHead, foot: macNote || undefined, empty: canEdit ? "Nothing new" : undefined };
+  const ownerNote = !isOwner && <p className="col-span-full px-3 py-2 text-[13px] text-muted">Only owners can add these.</p>;
+  const filesSec: Sec = { id: "files", title: FEATURE_SECTION_TITLE.files, rows: featureRows("files") };
+  const ownSec: Sec = { id: "own", title: FEATURE_SECTION_TITLE.own, rows: featureRows("own") };
+  const peopleSec: Sec = { id: "people", title: FEATURE_SECTION_TITLE.people, rows: featureRows("people"), foot: ownerNote || undefined };
+  // what was added beyond the simple start: the items (Apple, Storage…), then apps and skills
+  const extraFeatures = canEdit && !forA ? FEATURE_KEYS.filter((k) => features[k] && !FEATURE_PRESETS.simple[k]) : [];
+  const addedSec: Sec = { id: "added", title: "Added", rows: [...extraFeatures.filter((k) => hit("added", FEATURE_INFO[k].name, FEATURE_INFO[k].words)).map(featureRow), ...addedRows], loading: !loaded, empty: "Nothing added yet" };
   // --- Agents and Teams: the templates, for every agent (not when adding to one agent, nor for guests) ---
   const templatesHere = canEdit && !forA;
   const agentList = templatesHere ? AGENT_TEMPLATES.filter((t) => !whole && (!searching || agentHit(words, t))) : [];
@@ -906,15 +987,15 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     head: limit && teamList.length > limit ? <ShowAll onClick={() => pickChip("teams")} /> : undefined,
     cards: teamList.length > 0 && <TeamCards list={teamList.slice(0, limit ?? teamList.length)} own={teamTemplates.own} canEdit={canEdit} onOpen={setTeamOpen} onDelete={deleteTeam} />,
   });
-  // what shows: Connected; a search (one section by name, or Results over everything); a chip
-  const chip: string = topic ?? (section === "mods" ? "mods" : section === "installed" ? "installed" : section);
+  // what shows: Added; a search (one section by name, or Results over everything); a chip
+  const chip: string = topic ?? section;
   const sections: Sec[] = (() => {
-    if (chip === "installed" && !searching) return [connectedSec];
-    if (whole) return [({ added: connectedSec, found: macSec, apps: appsSec(appRows), skills: skillsSec(), mods: modsSec } as Record<AddSection, Sec>)[whole]];
+    if (chip === "installed" && !searching) return [addedSec];
+    if (whole) return [({ added: addedSec, found: macSec, apps: appsSec(appRows), skills: skillsSec(), apple: appleSec } as Record<AddSection, Sec>)[whole]];
     if (searching) {
       // apps someone added themselves (or brought in from a harness) aren't in the catalog: they show too
       const own = addedApps.filter((r) => !appFor(connectorById(r.key.slice(2))!));
-      return [agentsSec(), teamsSec(), { id: "results", title: "Results", rows: [...macRows, ...appRows, ...own, ...skillRows, ...modRows], loading: market.entries === null || store === null }];
+      return [agentsSec(), teamsSec(), { id: "results", title: "Results", rows: [...appleRows, ...macRows, ...filesSec.rows, ...ownSec.rows, ...peopleSec.rows, ...appRows, ...own, ...skillRows], loading: market.entries === null || store === null }];
     }
     switch (chip) {
       case "apps":
@@ -927,15 +1008,18 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
         return [teamsSec()];
       case "devices":
         return [onMac ? thisMacSec : macSec];
-      case "mods":
-        return [modsSec];
       case "all":
         return [
           // Agents and Teams near the top, before the apps (board 15): four agents, three teams
           agentsSec(4),
           teamsSec(3),
           { id: "recommended", title: "Recommended", note: picker && pickedApps.length ? `${picker.name} picked these from what you told it` : undefined, rows: recRows },
-          macSec,
+          appleSec,
+          // its four items, then a few of what your computers already have (Show all for the rest)
+          { ...macSec, limit: 8 },
+          filesSec,
+          ownSec,
+          peopleSec,
           appsSec(appRows.filter((r) => !recKeys.has(r.key)), 10),
           skillsSec(6),
         ];
@@ -948,7 +1032,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   // a section shows when it has rows, is loading, or has something to say when empty (only when it is the one picked)
   const shownSections = sections.filter((s) => !!s.cards || s.rows.length > 0 || (s.loading && s.id !== "added") || (sections.length === 1 && (s.empty || s.foot)));
   const stillLoading = sections.some((s) => s.loading);
-  const connectedCount = (connectors?.length ?? 0) + (skills?.length ?? 0);
+  const addedCount = (connectors?.length ?? 0) + (skills?.length ?? 0) + extraFeatures.length;
   const stackLogos = connectedLogos(connectors ?? []);
 
   const row = (r: RowDef) => <ConnectRow key={r.key} tile={r.tile} name={r.name} mark={r.mark} desc={r.desc} status={r.status} action={r.action || undefined} onOpen={r.onOpen} />;
@@ -992,7 +1076,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
         >
           {/* phones keep the title whole: the logos show on wider screens */}
           <LogoStack logos={stackLogos} className="max-sm:hidden" />
-          {connectedCount} connected
+          {addedCount} added
           <ChevronRight size={12} strokeWidth={2.2} aria-hidden />
         </button>
         {closeBtn}
@@ -1005,7 +1089,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
           <a href={href({ view: "agents", agentId: forA.id, tab: "apps" })} className="shrink-0 font-medium text-ink hover:underline">
             Done
           </a>
-          <a href={href({ view: "marketplace", section: section === "mods" ? null : section })} className="shrink-0 hover:text-ink hover:underline">
+          <a href={href({ view: "marketplace", section })} className="shrink-0 hover:text-ink hover:underline">
             For every agent
           </a>
         </div>
@@ -1016,18 +1100,16 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
           <input type="search" value={q} onChange={(e) => ((auto.current = false), setQ(e.target.value))} placeholder={templatesHere ? "Search apps, skills, agents and teams" : "Search apps and skills"} aria-label="Search the Marketplace" className="min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-muted md:text-[14.5px]" />
         </label>
         <nav aria-label="Filter" className="-mx-[30px] mt-3.5 flex gap-[7px] overflow-x-auto px-[30px] pb-1 [scrollbar-width:none] max-md:-mx-5 max-md:px-5">
-          {MAIN_CHIPS.filter(([k]) => (k !== "agents" && k !== "teams") || templatesHere)
-            .filter(([k]) => k !== "mods" || !forA)
-            .map(([k, label]) => (
+          {MAIN_CHIPS.filter(([k]) => (k !== "agents" && k !== "teams") || templatesHere).map(([k, label]) => (
               <FilterChip key={k} on={!searching && chip === k} onClick={() => pickChip(k)}>
                 {label}
               </FilterChip>
             ))}
           <Menu
-            items={MORE_CHIPS.filter(([k]) => k !== "devices" || (canEdit && isDesktopMac())).map(([k, label]) => ({ label: k === "devices" ? macName : label, onSelect: () => pickChip(k) }))}
+            items={MORE_CHIPS.filter(([k]) => k !== "devices" || canEdit).map(([k, label]) => ({ label, onSelect: () => pickChip(k) }))}
             trigger={(open, t) => (
               <FilterChip on={!!moreOn} onClick={t} aria-expanded={open} aria-haspopup="menu">
-                {moreOn ? (moreOn[0] === "devices" ? macName : moreOn[1]) : "More"}
+                {moreOn ? moreOn[1] : "More"}
                 <ChevronDown size={12} strokeWidth={2.2} aria-hidden />
               </FilterChip>
             )}
@@ -1118,7 +1200,12 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       );
     }
     if (detail.kind === "store") return <StoreSkillDetail s={detail.skill} icon={detail.icon} canEdit={canEdit} onAdd={() => void addSkill({ storeId: detail.skill.id }, `s:${detail.skill.id}`, true)} />;
-    if (detail.kind === "mod") return <ModPage mod={detail.mod} on={!!features[detail.mod]} isOwner={isOwner} onAdd={() => void setMod(detail.mod, true)} onRemove={() => void setMod(detail.mod, false)} />;
+    if (detail.kind === "feature")
+      return detail.key === "apple" ? (
+        <ApplePage openSheet={!!detail.sheet} onAdded={() => setToast("apple")} />
+      ) : (
+        <FeaturePage k={detail.key} on={!!features[detail.key]} isOwner={isOwner} onAdd={() => void setFeature(detail.key, true)} onRemove={() => void setFeature(detail.key, false)} />
+      );
     if (detail.kind === "found") return <FoundPage found={detail} canEdit={canEdit} busy={adding === foundKey(detail)} onBring={() => bringIn(detail, true)} />;
     return (
       <SkillDetail
@@ -1221,18 +1308,20 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
         </Suspense>
       )}
       {teamOpen && <TeamSheet template={teamOpen} canEdit={canEdit} onClose={() => setTeamOpen(null)} onUse={() => startTeam(teamOpen)} />}
-      {modOn && (
+      {toast && (
         <div role="status" className={`m-toast glass fixed bottom-6 right-6 ${LAYER.toast} flex w-[320px] items-center gap-2.5 rounded-[18px] py-3 pl-4 pr-3 max-md:inset-x-[18px] max-md:bottom-[calc(1.5rem+env(safe-area-inset-bottom))] max-md:right-auto max-md:w-auto`}>
           <span className="min-w-0 flex-1">
-            <span className="block text-[14px] font-medium">{FEATURE_INFO[modOn].name} on</span>
-            <span className="block truncate text-[13px] text-muted">{modWhere(modOn)}</span>
+            <span className="block text-[14px] font-medium">{FEATURE_INFO[toast].name} added</span>
+            <span className="block truncate text-[13px] text-muted">{featureWhere(toast)}</span>
           </span>
-          {MOD_ROWS[modOn].some((r) => r.to) && (
+          {(toast === "apple" || toast === "storage" ? !(detail?.kind === "feature" && detail.key === toast) : FEATURE_ROWS[toast]?.some((r) => r.to)) && (
             <Button
               variant="primary"
               onClick={() => {
-                go(MOD_ROWS[modOn].find((r) => r.to)!.to!);
-                setModOn(null);
+                const to = FEATURE_ROWS[toast]?.find((r) => r.to)?.to;
+                if (to) go(to);
+                else setDetail({ kind: "feature", key: toast });
+                setToast(null);
               }}
             >
               Open
@@ -1244,38 +1333,36 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   );
 }
 
-/** A mod's page: what it is; Add while it is off; once on, the rows that lead to its own settings, and Remove. */
-function ModPage({ mod, on, isOwner, onAdd, onRemove }: { mod: FeatureKey; on: boolean; isOwner: boolean; onAdd: () => void; onRemove: () => void }) {
+/** An item that changes the whole app (Code, Tasks board, Storage…): what it is; Add until it's added; then where it lives, its settings (Storage), and Remove. */
+function FeaturePage({ k, on, isOwner, onAdd, onRemove }: { k: FeatureKey; on: boolean; isOwner: boolean; onAdd: () => void; onRemove: () => void }) {
   const [more, setMore] = useState(false);
-  const I = MOD_ICON[mod];
+  const [removing, setRemoving] = useState(false);
+  const info = FEATURE_INFO[k];
   return (
     <div className="space-y-4">
-      <ItemHead
-        tile={
-          <Tile size={56}>
-            <I size={26} strokeWidth={1.7} />
-          </Tile>
-        }
-        name={FEATURE_INFO[mod].name}
-        line={`Mod · ${MOD_WORDS[mod]}`}
-      >
+      <ItemHead tile={<Tile size={56}>{FEATURE_ICON[k](26)}</Tile>} name={info.name} line={`${FEATURE_SECTION_TITLE[info.section]} · ${info.words}`}>
         {!on && isOwner && (
           <Button variant="primary" onClick={onAdd}>
             Add
           </Button>
         )}
       </ItemHead>
-      {!isOwner && <p className="px-1 text-[13px] text-muted">Only owners can change mods.</p>}
       <Rows>
-        {on && MOD_ROWS[mod].map((r) => <FactRow key={r.label} label={r.label} value={r.value} href={r.to ? href(r.to) : undefined} />)}
+        {on && (FEATURE_ROWS[k] ?? []).map((r) => <FactRow key={r.label} label={r.label} value={r.value} href={r.to ? href(r.to) : undefined} />)}
         <FactRow label="More" onClick={() => setMore(!more)} open={more} />
       </Rows>
-      {more && <p className="px-1 text-[14px] leading-[22px] text-muted">{FEATURE_INFO[mod].description}</p>}
-      {on && isOwner && (
-        <div className="pt-3">
-          <RemoveBtn onClick={onRemove}>Remove</RemoveBtn>
-        </div>
+      {more && <p className="px-1 text-[14px] leading-[22px] text-muted">{info.description}</p>}
+      {on && k === "storage" && <StoragePage />}
+      {!isOwner ? (
+        <p className="px-1 text-[13px] text-muted">{on ? "Only owners can change this." : "Only owners can add this."}</p>
+      ) : (
+        on && (
+          <div className="pt-3">
+            <RemoveBtn onClick={() => setRemoving(true)}>Remove</RemoveBtn>
+          </div>
+        )
       )}
+      {removing && <RemoveConfirm name={info.name} body={`${info.name} goes away for everyone. Your choices come back if you add it again.`} onCancel={() => setRemoving(false)} onRemove={() => (setRemoving(false), onRemove())} />}
     </div>
   );
 }

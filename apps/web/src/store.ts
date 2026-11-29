@@ -117,7 +117,7 @@ interface State {
   routinesVersion: number;
   /** bumped when an agent's background work or follow-ups change */
   backgroundVersion: number;
-  /** bumps when an agent changes a setting or mod for someone, or someone undoes one */
+  /** bumps when an agent changes a setting or item for someone, or someone undoes one */
   changesVersion: number;
   /** bumps when tasks change, so the Tasks page refetches */
   tasksVersion: number;
@@ -395,7 +395,7 @@ export const useStore = create<State>((set, get) => ({
 
   handle(e, notify = true) {
     const before = get();
-    // features changed for this organization (an owner flipped one in Settings → General → Mods)
+    // features changed for this organization (an owner added or removed a Marketplace item)
     if (e.type === "features") {
       set((s) => (s.me ? { me: { ...s.me, features: e.features } } : {}));
       return;

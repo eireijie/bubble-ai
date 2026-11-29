@@ -1,49 +1,74 @@
 import SwiftUI
 
-/** Settings → Mods (set-Mods.dc.html): the optional parts of Bubble AI; turn on only what you use. Owners change it; everyone sees what's on. */
-struct FeaturesView: View {
+/**
+ * One Marketplace item's page (Background agents, Routines, Teach a task, Tasks board, Desk buddy,
+ * Invite people, Remote desktop, Storage): what it is, where it is once added, Add for owners, and
+ * Remove (asked first). Apple has its own page, AppleView. Everyone sees what's added.
+ */
+struct MarketItemPage: View {
   @Environment(Store.self) private var store
+  var key: FeatureKey
   @State private var action = FormAction()
-  @State private var justAdded: FeatureKey?
-  /** a mod that reaches outside Bubble AI waits for an OK before it turns on (MODS_NEED_OK) */
-  @State private var asking: FeatureKey?
-  static let needOk: Set<FeatureKey> = [.background, .teach, .invite, .remoteDesktop, .storage, .apple]
+  @State private var removing = false
+
+  private var added: Bool { store.features[key] }
 
   var body: some View {
-    SettingsPage("Mods", id: "mods") {
-      // one list in a fixed order, so a row stays under your finger when you switch it
-      CardGroup { ForEach(FeatureKey.allCases) { row($0) } }.tourTarget("mods-page")
-      if !store.isOwner { OwnersOnlyNote() }
-      StatusLine(error: action.error)
-      if let key = justAdded { CardHint("\(key.name) is on — in \(key.home).") }
+    MarketScreen(title: key.name, screenId: "item-\(key.rawValue)") {
+      MarketItemHead(name: key.name, line: added ? "Added · \(key.section.title)" : "\(key.section.title) · \(key.words)", tile: { LineTile(symbol: key.symbol, size: 56) }) {
+        if !added && store.isOwner { GoPill(title: "Add", busy: action.busy) { set(true) }.accessibilityLabel("Add \(key.name)") }
+      }
+      Text(key.detail).font(.system(size: 15)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 4)
+      CardGroup {
+        RowLabel(title: added ? "Where" : "Once added", subtitle: key.home, chevron: false)
+        if added && key == .storage {
+          NavigationLink { StorageView() } label: { RowLabel(title: "Drives and folders") }.buttonStyle(.plain).accessibilityIdentifier("item-storage-open")
+        }
+      }
+      InlineError(error: action.error)
+      if added && store.isOwner {
+        Button("Remove", role: .destructive) { removing = true }
+          .buttonStyle(.pill(.danger)).disabled(action.busy).accessibilityIdentifier("item-remove")
+      } else if !store.isOwner {
+        MarketNote(text: added ? "Only owners can change this." : "Only owners can add this.")
+      }
     }
+    .confirmationDialog("Remove \(key.name)?", isPresented: $removing, titleVisibility: .visible) {
+      Button("Remove", role: .destructive) { set(false) }
+    } message: { Text("\(key.name) goes away for everyone. Your choices come back if you add it again.") }
     .task { await store.refreshFeatures() }
-    .confirmationDialog(asking.map { "Turn on \($0.name)?" } ?? "", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), titleVisibility: .visible, presenting: asking) { key in
-      Button("Turn on") { set(key, true) }
-    } message: { key in Text(key.detail) }
   }
 
-  private func set(_ key: FeatureKey, _ on: Bool) {
+  private func set(_ on: Bool) {
     var next = store.features
     next[key] = on
-    justAdded = on ? key : nil
-    save(next)
-  }
-
-  private func row(_ key: FeatureKey) -> some View {
-    ToggleRow(title: key.name, subtitle: key.detail, symbol: key.symbol, isOn: Binding(get: { store.features[key] }, set: { on in
-      if on, Self.needOk.contains(key) { asking = key } else { set(key, on) }
-    }), id: "feature-\(key.rawValue)")
-    .disabled(!store.isOwner || action.busy)
-  }
-
-  private func save(_ next: Features) {
     action.run { try await store.setFeatures(next) }
   }
 }
 
+/** An item page's top: a big tile, the name, one line, and Add at the right (MarketParts' ItemHead). */
+struct MarketItemHead<Tile: View, Action: View>: View {
+  var name: String
+  var line: String
+  @ViewBuilder var tile: Tile
+  @ViewBuilder var action: Action
+
+  var body: some View {
+    HStack(spacing: 14) {
+      tile
+      VStack(alignment: .leading, spacing: 2) {
+        Text(name).font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
+        Text(line).font(.system(size: 13.5)).foregroundStyle(Palette.muted).lineLimit(2)
+      }
+      Spacer(minLength: 8)
+      action
+    }
+    .padding(.horizontal, 2)
+  }
+}
+
 extension FeatureKey {
-  /** where the mod shows up once it is on */
+  /** where the item shows up once it's added */
   var home: String {
     switch self {
     case .background: "each agent's page, under Background"
@@ -53,8 +78,8 @@ extension FeatureKey {
     case .buddy: "a small bubble on your desktop"
     case .invite: "Settings › Privacy and data › People"
     case .remoteDesktop: "each device's page"
-    case .storage: "your profile, under From your mods"
-    case .apple: "your profile, under From your mods"
+    case .storage: "Storage's page, here in the Marketplace"
+    case .apple: "Every agent can use it now"
     }
   }
 

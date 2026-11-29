@@ -37,8 +37,8 @@ extension Route {
 
 /**
  * Your profile (2026-11-28 canvas "iPhone More moves into the profile"): one sheet from your initials
- * that holds everything that isn't a tab. Your name, then Agents and work, the pages your mods add,
- * today's use, the six Settings pages, Help, the workspace and Sign out. Every feature has one home.
+ * that holds everything that isn't a tab. Your name, then Agents and work,
+ * today's use, the Settings pages, Help, the workspace and Sign out. Every feature has one home.
  */
 struct ProfileSheet: View {
   @Environment(Store.self) private var store
@@ -51,7 +51,6 @@ struct ProfileSheet: View {
   private var guest: Bool { store.role == "guest" }
   private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
   private var openTasks: Int { store.tasks.filter { !$0.closed }.count }
-  private var modsOn: Int { FeatureKey.allCases.filter { store.features[$0] }.count }
   private var finishSetup: Bool {
     guard !guest, let id = store.workspace?.id else { return false }
     return ReadyList.showsFinishSetup(id, agentCount: store.agents.count)
@@ -70,7 +69,6 @@ struct ProfileSheet: View {
             header
             if guest { guestNote }
             work
-            if !guest { fromMods }
             if !guest { usage }
             settings
             CardGroup {
@@ -95,7 +93,6 @@ struct ProfileSheet: View {
       }
       .navigationDestination(isPresented: tourShows(.usage)) { UsageView() }
       .navigationDestination(isPresented: tourShows(.ai)) { HarnessesView() }
-      .navigationDestination(isPresented: tourShows(.mods)) { FeaturesView() }
       .navigationDestination(isPresented: tourShows(.inbox)) { InboxView() }
     }
     .environment(\.closeProfile, SheetOpener(open: { dismiss() }))
@@ -187,19 +184,6 @@ struct ProfileSheet: View {
     }
   }
 
-  /** a page for each mod that adds one, while it's on */
-  @ViewBuilder private var fromMods: some View {
-    if store.features.storage || store.features.apple {
-      VStack(spacing: 6) {
-        CardCaption("From your mods")
-        CardGroup {
-          if store.features.storage { link("Storage", id: "profile-storage") { StorageView() } }
-          if store.features.apple { link("Apple", id: "profile-apple") { AppleView() } }
-        }
-      }
-    }
-  }
-
   /** "Usage today": the share of the daily limit, or the tokens when there's no limit */
   private var usage: some View {
     let a = store.allowance
@@ -239,7 +223,6 @@ struct ProfileSheet: View {
         if !guest {
           link("Agents", id: "profile-settings-agents") { AgentsSettingsPage() }
           link("Computers and devices", value: store.nodes.isEmpty ? nil : "\(store.nodes.count)", id: "profile-settings-devices") { DevicesSettingsPage() }
-          link("Mods", value: "\(modsOn) on", id: "profile-settings-mods") { FeaturesView() }
         }
         link("Privacy and data", id: "profile-settings-privacy") { PrivacySettingsPage() }
         link("About", value: version.isEmpty ? nil : version, id: "profile-settings-about") { UpdatesView() }
