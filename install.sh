@@ -83,7 +83,9 @@ export PATH="$(dirname "$NODE"):$PATH"
 # Git: a fresh Mac has only Apple's stub /usr/bin/git (it opens a developer-tools dialog and fails), and
 # many Linux computers have none. Then Bubble AI brings its own: dugite-native, the portable Git GitHub
 # Desktop ships, pinned like the desktop app's copy (apps/desktop/scripts/git-launcher.mjs, DUGITE_BUILDS).
-# bin/bundled-git.mjs finds it in $STATE/runtime/git for the hub and the device later.
+# It's laid out like the app's copy, with the same launcher at bin/git (GIT_LAUNCHER there; a test keeps
+# the pins and the launcher in step), and bin/bundled-git.mjs finds it in $STATE/runtime/git for the hub
+# and the device later.
 git_works() {
   g=$(command -v git 2>/dev/null) || return 1
   if [ "$(uname -s)" = Darwin ] && [ "$g" = /usr/bin/git ]; then
@@ -93,7 +95,7 @@ git_works() {
   "$g" --version >/dev/null 2>&1
 }
 OWN_GIT="$STATE/runtime/git"
-if [ -x "$OWN_GIT/cmd/git" ] && ! git_works; then export PATH="$OWN_GIT/cmd:$PATH"; fi
+if [ -x "$OWN_GIT/bin/git" ] && ! git_works; then export PATH="$OWN_GIT/bin:$PATH"; fi
 if ! git_works; then
   case "$(uname -s)-$(uname -m)" in
     Darwin-arm64) git_name=macOS-arm64 git_sha=a882ec6882416b57d212a22bac845ae27944f96cf73453a864f6a12c17863a79 ;;
@@ -110,31 +112,35 @@ if ! git_works; then
   [ "$(sha256 "$TEMP/git.tar.gz")" = "$git_sha" ] || fail 'The Git download was incomplete; run this installer again.'
   mkdir -p "$TEMP/git"
   quiet tar -xzf "$TEMP/git.tar.gz" -C "$TEMP/git"
-  # only Git: not its credential manager (.NET) or Git LFS
+  # only git, its git-* helpers and mergetools, as the app keeps (keepGitCore): not Git LFS or its credential manager (.NET)
   for f in "$TEMP/git/libexec/git-core/"*; do
     n=$(basename "$f")
-    case "$n" in mergetools|scalar) ;; git-credential-manager*|git-lfs) rm -rf "$f" ;; git*) ;; *) rm -rf "$f" ;; esac
+    case "$n" in git-lfs*|git-credential-manager*) rm -rf "$f" ;; git|git-*|mergetools) ;; *) rm -rf "$f" ;; esac
   done
-  mkdir -p "$TEMP/git/cmd"
-  # it's built for prefix /, so it's told where its helpers and templates are (as GitHub Desktop does)
-  cat >"$TEMP/git/cmd/git" <<'SH'
+  # bin/git and bin/scalar are copies of what's in git-core; the launcher replaces them
+  rm -rf "$TEMP/git/bin" "$TEMP/git/share/bash-completion"
+  mkdir -p "$TEMP/git/bin"
+  # it can sit in any folder, so the launcher says where its helpers are (as GitHub Desktop does)
+  cat >"$TEMP/git/bin/git" <<'SH'
 #!/bin/sh
-# Bubble AI's own Git (dugite-native): tell it where its parts are, then run it.
-here=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-GIT_EXEC_PATH="$here/libexec/git-core"
-GIT_TEMPLATE_DIR="$here/share/git-core/templates"
+# Bubble AI's own Git (dugite-native v2.56.1): it can sit in any folder, so say where its helpers are.
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 127
+GIT_EXEC_PATH="$root/libexec/git-core"
+GIT_TEMPLATE_DIR="$root/share/git-core/templates"
 export GIT_EXEC_PATH GIT_TEMPLATE_DIR
-if [ "$(uname -s)" = Linux ]; then
-  PREFIX="$here"
-  export PREFIX
-  if [ -z "${GIT_SSL_CAINFO:-}" ] && [ -f "$here/ssl/cacert.pem" ]; then GIT_SSL_CAINFO="$here/ssl/cacert.pem"; export GIT_SSL_CAINFO; fi
+if [ -z "$GIT_SSL_CAINFO" ] && [ -f "$root/ssl/cacert.pem" ]; then
+  ca=
+  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+    if [ -f "$f" ]; then ca=$f; break; fi
+  done
+  if [ -z "$ca" ]; then GIT_SSL_CAINFO="$root/ssl/cacert.pem"; export GIT_SSL_CAINFO; fi
 fi
-exec "$here/bin/git" "$@"
+exec "$GIT_EXEC_PATH/git" "$@"
 SH
-  chmod 755 "$TEMP/git/cmd/git"
+  chmod 755 "$TEMP/git/bin/git"
   rm -rf "$OWN_GIT"
   mv "$TEMP/git" "$OWN_GIT"
-  export PATH="$OWN_GIT/cmd:$PATH"
+  export PATH="$OWN_GIT/bin:$PATH"
   git_works || fail "Bubble AI's Git didn't start; check $LOG and run this installer again."
   printf '%s\n' '✓ Downloaded Git'
 fi

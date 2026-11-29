@@ -51,11 +51,11 @@ export function withBundledGit(pathValue, dir, { platform = process.platform, st
 }
 
 /**
- * Where install.sh / install.ps1 put Git when the computer had none: ~/.bubble-ai/runtime/git, with
- * `cmd/git` (a launcher like the app's) on Mac and Linux and MinGit's `cmd/git.exe` on Windows.
+ * Where install.sh / install.ps1 put Git when the computer had none: ~/.bubble-ai/runtime/git, laid out
+ * like the app's (the same launcher at bin/git on Mac and Linux, MinGit's cmd/git.exe on Windows).
  * Used only when this isn't the desktop app's own copy, which carries its Git beside it.
  */
-const installedDir = path.join(os.homedir(), ".bubble-ai", "runtime", "git", "cmd");
+const installedDir = path.join(os.homedir(), ".bubble-ai", "runtime", "git", isWin ? "cmd" : "bin");
 
 const gitIn = (dir) => fs.existsSync(path.join(dir, isWin ? "git.exe" : "git"));
 const own = [bundledDir, installedDir].find(gitIn);

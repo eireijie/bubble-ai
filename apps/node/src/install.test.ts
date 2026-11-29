@@ -104,14 +104,18 @@ describe.skipIf(process.platform === "win32")("POSIX installer", () => {
     fs.mkdirSync(path.join(pkg, "bin"), { recursive: true });
     fs.mkdirSync(path.join(pkg, "share/git-core/templates"), { recursive: true });
     fs.mkdirSync(core, { recursive: true });
-    fs.writeFileSync(path.join(pkg, "bin/git"), `#!/bin/sh
+    // the real git lives in git-core (bin/git is only a copy the installer swaps for the app's launcher)
+    for (const name of ["git-remote-https", "git-http-backend", "git-credential-manager", "git-lfs", "libSkiaSharp.dylib", "scalar"]) fs.writeFileSync(path.join(core, name), "x");
+    fs.mkdirSync(path.join(core, "mergetools"));
+    fs.writeFileSync(path.join(core, "git"), `#!/bin/sh
 [ -n "$GIT_EXEC_PATH" ] || exit 3
 if [ "$1" = clone ]; then
   mkdir -p "$3/.git" "$3/bin"
   printf '%s\\n' 'console.log(JSON.stringify(process.argv.slice(2)))' > "$3/bin/bubble-ai.mjs"
 fi
 `, { mode: 0o755 });
-    for (const name of ["git", "git-remote-https", "git-http-backend", "git-credential-manager", "git-lfs", "libSkiaSharp.dylib"]) fs.writeFileSync(path.join(core, name), "x");
+    fs.writeFileSync(path.join(pkg, "bin/git"), "#!/bin/sh\nexit 4\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(pkg, "bin/scalar"), "x");
     const archive = path.join(f.dir, "git.tar.gz");
     execFileSync("tar", ["-czf", archive, "-C", pkg, "."]);
     const sha = createHash("sha256").update(fs.readFileSync(archive)).digest("hex");
@@ -121,8 +125,12 @@ fi
     expect(output).toContain("✓ Downloaded Git");
     expect(output).toContain("✓ Downloaded Bubble AI");
     const own = path.join(f.home, ".bubble-ai/runtime/git");
-    expect(fs.existsSync(path.join(own, "cmd/git"))).toBe(true);
-    expect(fs.readdirSync(path.join(own, "libexec/git-core")).sort()).toEqual(["git", "git-http-backend", "git-remote-https"]);
+    // laid out like the app's copy: its launcher at bin/git, and only what the app keeps in git-core
+    expect(fs.readdirSync(path.join(own, "bin"))).toEqual(["git"]);
+    // (apps/desktop/test/git-launcher.test.ts checks this text is the app's GIT_LAUNCHER)
+    const launcher = /<<'SH'\n([\s\S]*?\n)SH\n/.exec(fs.readFileSync(path.join(root, "install.sh"), "utf8"))![1];
+    expect(fs.readFileSync(path.join(own, "bin/git"), "utf8")).toBe(launcher);
+    expect(fs.readdirSync(path.join(own, "libexec/git-core")).sort()).toEqual(["git", "git-http-backend", "git-remote-https", "mergetools"]);
     // the next run uses it without downloading again
     f.script("curl", "exit 99");
     expect(run(f, ["--no-service"])).not.toContain("Downloaded Git");
