@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import env from "../src/env.cjs";
+import { DUGITE, DUGITE_BUILDS, GIT_LAUNCHER, gitNotice, keepGitCore } from "./git-launcher.mjs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,10 +48,13 @@ run(npm, ["install", "--omit=dev", "--no-audit", "--no-fund", ...(arch ? [`--cpu
 
 fs.rmSync(path.join(out, "package-lock.json"), { force: true });
 
-// Windows doesn't come with Git, and the hub can't start without it (its vault is a git repository),
-// so the Windows app carries Git for Windows' portable MinGit, plus git-http-backend from the full
-// build: MinGit leaves that out, and Obsidian sync serves the vault with it. bin/bundled-git.mjs puts
-// it on PATH. Both downloads are pinned to the hashes Git for Windows publishes for the release.
+// The hub can't start without Git (its vault is a git repository) and the Hermes installer clones
+// with it, but Windows doesn't come with Git, a bare Linux desktop often doesn't either, and a Mac
+// without Xcode's command line tools only has Apple's stand-in, which pops an install dialog instead
+// of running. So every app carries Git, and bin/bundled-git.mjs puts it on PATH.
+// The Windows app carries Git for Windows' portable MinGit, plus git-http-backend from the full
+// build: MinGit leaves that out, and Obsidian sync serves the vault with it. Both downloads are
+// pinned to the hashes Git for Windows publishes for the release.
 const GIT_RELEASE = "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1";
 const MINGIT = { file: "MinGit-2.56.1-64-bit.zip", sha256: "4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd" };
 const FULL_GIT = { file: "Git-2.56.1-64-bit.tar.bz2", sha256: "d7d89e69855f00e73d957b513c49538a420c465c84b9d212cf1add400eecdf54" };
@@ -86,6 +90,34 @@ if (process.platform === "win32") {
   execFileSync(tar, ["-xjf", await gitDownload(FULL_GIT), "-C", git, HTTP_BACKEND], { stdio: "inherit" });
   for (const f of ["cmd/git.exe", HTTP_BACKEND]) if (!fs.existsSync(path.join(git, f))) throw new Error(`the bundled Git is missing ${f}`);
   console.log(`bundled ${execFileSync(path.join(git, "cmd", "git.exe"), ["--version"], { encoding: "utf8" }).trim()}`);
+}
+
+// The Mac and Linux apps carry the portable Git that GitHub Desktop ships (desktop/dugite-native):
+// Git built from source to run from any folder, linking only the system's own libraries (libz,
+// libiconv, libcurl), pinned to the hashes dugite-native publishes for the release. It also brings Git
+// LFS and Git Credential Manager (.NET, over 100 MB), which Bubble AI doesn't use, so only git and its
+// own helpers are kept. bin/git is a small launcher that tells this Git where its helpers are
+// (scripts/git-launcher.mjs, with the pins).
+if (process.platform !== "win32") {
+  const target = `${process.platform}-${arch ?? process.arch}`;
+  const build = DUGITE_BUILDS[target];
+  if (!build) throw new Error(`no Git build pinned for ${target}`);
+  const file = `dugite-native-${DUGITE.tag}-${DUGITE.commit}-${build.name}.tar.gz`;
+  const archive = await pinnedDownload({ url: `https://github.com/desktop/dugite-native/releases/download/${DUGITE.tag}/${file}`, file, sha256: build.sha256, cache: "git-download", from: "dugite-native" });
+  const git = path.join(out, "git");
+  fs.mkdirSync(git, { recursive: true });
+  execFileSync("tar", ["-xzf", archive, "-C", git], { stdio: "inherit" });
+  const core = path.join(git, "libexec", "git-core");
+  for (const f of fs.readdirSync(core)) if (!keepGitCore(f)) fs.rmSync(path.join(core, f), { recursive: true, force: true });
+  // bin/git and bin/scalar are copies of what's in git-core; the launcher replaces them
+  for (const rel of ["bin", "share/bash-completion"]) fs.rmSync(path.join(git, rel), { recursive: true, force: true });
+  fs.mkdirSync(path.join(git, "bin"));
+  fs.writeFileSync(path.join(git, "bin", "git"), GIT_LAUNCHER, { mode: 0o755 });
+  fs.writeFileSync(path.join(git, "NOTICE"), gitNotice(build.name));
+  for (const rel of ["libexec/git-core/git", "libexec/git-core/git-remote-https", "libexec/git-core/git-http-backend", "share/git-core/templates"]) if (!fs.existsSync(path.join(git, rel))) throw new Error(`the bundled Git is missing ${rel}`);
+  // a build for another processor (Intel on Apple silicon) may not run here
+  if (!arch || arch === process.arch) console.log(`bundled ${execFileSync(path.join(git, "bin", "git"), ["--version"], { encoding: "utf8" }).trim()}`);
+  else console.log(`bundled Git ${DUGITE.git} for ${target}`);
 }
 
 // The app runs Bubble AI with itself as Node, which has no npm, and most harnesses (Claude Code,
