@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { WispClient } from "@bubble-ai/sdk";
 import { buildHub } from "../src/app.ts";
-import { HOME_KEY, SHARED_KEY } from "../src/shared-computer.ts";
+import { HOME_KEY, SHARED_KEY, adoptShared, mayShareOnDemand } from "../src/shared-computer.ts";
 import { agentDefaults } from "../src/agent-defaults.ts";
 import type { Hub } from "../src/hub.ts";
 import { makeRoomFor } from "./room.ts";
@@ -133,5 +133,43 @@ describe("an agent on the shared desktop and the person's other computers", () =
     await owner.request("PATCH", `/api/agents/${a.id}`, { settings: { useDevices: {} } });
     expect(hub.computerSection(a.id)).not.toContain("Other computers");
     started.mockRestore();
+  });
+});
+
+describe("review fixes", () => {
+  it("my computer on a device that could run the shared desktop: never moved onto it, nor are the agents after it", async () => {
+    hub.store.setNodeCapabilities(server, caps("linux", true, false));
+    const a = await agent("stays");
+    const res = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "device" });
+    expect(res.agent.settings.noShared).toBe(true);
+    expect(mayShareOnDemand(hub, a.id)).toBe(false);
+    expect(adoptShared(hub, ws)).not.toContain(a.id);
+    const next = await agent("next");
+    expect(next.settings.noShared).toBe(true);
+    expect(mayShareOnDemand(hub, next.id)).toBe(false);
+    // choosing the shared desktop again clears it
+    const started = vi.spyOn(hub.computers, "startInBackground").mockImplementation(() => {});
+    const back = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "shared" });
+    expect(back.agent.settings.noShared).toBeUndefined();
+    started.mockRestore();
+  });
+
+  it("my computer only asks to use a device that is the chooser's own", async () => {
+    const theirs = (await member.request("POST", "/api/nodes", { name: "Mem's laptop" })).node.id;
+    const a = await member.request("POST", "/api/agents", { handle: "visitor", name: "visitor", harness: "custom", nodeId: theirs });
+    const res = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "device" });
+    expect(res.agent.settings.useDevices?.[theirs]).toBeUndefined();
+  });
+
+  it("won't put the shared desktop on a different device from the agent's AI tool", async () => {
+    const a = await agent("elsewhere", mac);
+    await expect(owner.request("POST", `/api/agents/${a.id}/where`, { where: "shared" })).rejects.toThrow(/409|different device/);
+    expect(hub.store.agent(a.id)!.computerId).toBeNull();
+  });
+
+  it("won't put a member's agent on the owner's shared desktop", async () => {
+    const a = await member.request("POST", "/api/agents", { handle: "memsbot", name: "memsbot", harness: "custom" });
+    await expect(owner.request("POST", `/api/agents/${a.id}/where`, { where: "shared" })).rejects.toThrow(/409|owner/);
+    expect(hub.store.agent(a.id)!.computerId).toBeNull();
   });
 });

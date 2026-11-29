@@ -129,7 +129,7 @@ export function adoptShared(hub: Hub, workspaceId: string): string[] {
   if (advancedOn(store, workspaceId)) return [];
   const upgrading = store.setting(workspaceId, ADOPTED_KEY) !== "true";
   const owners = new Set(store.members(workspaceId).filter((m) => m.role === "owner").map((m) => m.id));
-  const waiting = store.agents(workspaceId).filter((a) => !a.computerId && !a.settings.headless && (a.settings.waitsForShared || (upgrading && (!a.settings.createdBy || owners.has(a.settings.createdBy)))));
+  const waiting = store.agents(workspaceId).filter((a) => !a.computerId && !a.settings.headless && !a.settings.noShared && (a.settings.waitsForShared || (upgrading && (!a.settings.createdBy || owners.has(a.settings.createdBy)))));
   if (!waiting.length) {
     if (upgrading) store.setSetting(workspaceId, ADOPTED_KEY, "true");
     return [];
@@ -186,7 +186,7 @@ export function shareOnDemand(hub: Hub, agentId: string): Computer | null {
 export function mayShareOnDemand(hub: Hub, agentId: string): boolean {
   const { store } = hub;
   const a = store.agent(agentId);
-  if (!a || a.computerId || a.settings.headless || !a.nodeId || advancedOn(store, a.workspaceId)) return false;
+  if (!a || a.computerId || a.settings.headless || a.settings.noShared || !a.nodeId || advancedOn(store, a.workspaceId)) return false;
   if (harnessInfo(a.harness)?.protocol === "mcp") return false;
   const maker = a.settings.createdBy;
   if (maker && store.role(a.workspaceId, maker) !== "owner") return false;
@@ -202,27 +202,36 @@ export type AgentWhere = "shared" | "device" | "none";
  * agent made after it (Settings can change it). Shared desktop: its own screen on the one shared
  * computer, which starts building now so its first task doesn't wait. My computer: the device it runs
  * on, asking first each time. No screen: chat, shell and files only. An agent whose AI runs inside a
- * computer of its own keeps it. Throws (409) for the shared desktop when no device can run it.
+ * computer of its own keeps it. Throws (409) for the shared desktop when no device can run it, when it
+ * would be on a different device from the agent's AI tool, or for an agent a member made (the shared
+ * desktop holds the owner's sign-ins); the apps then fall back to My computer. `actorId` is the person
+ * choosing: My computer only allows a device that is theirs.
  */
-export function placeAgent(hub: Hub, agentId: string, where: AgentWhere): Agent {
+export function placeAgent(hub: Hub, agentId: string, where: AgentWhere, actorId: string): Agent {
   const { store } = hub;
   const a = store.agent(agentId);
   if (!a) throw new ComputerError("agent not found", 404);
   const ws = a.workspaceId;
   // settings are merged when saved: a key set to undefined is what removes it
-  const settings = { ...a.settings, headless: undefined, waitsForShared: undefined };
+  const settings = { ...a.settings, headless: undefined, waitsForShared: undefined, noShared: undefined };
   if (a.settings.runIn !== "computer") {
     if (where === "shared") {
+      const maker = a.settings.createdBy;
+      if (maker && store.role(ws, maker) !== "owner") throw new ComputerError("Only an owner's agents can use the shared desktop.", 409);
+      const host = sharedComputer(hub, ws, false)?.nodeId ?? sharedHost(store, ws);
+      if (!host) throw new ComputerError("None of your devices can run a shared desktop yet (it needs Docker, or Apple's container on a Mac).", 409);
+      // its AI tool stays where it was signed in, so the computer has to be on that same device
+      if (a.nodeId && a.nodeId !== host) throw new ComputerError("The shared desktop is on a different device from this agent.", 409);
       const shared = sharedComputer(hub, ws);
       if (!shared) throw new ComputerError("None of your devices can run a shared desktop yet (it needs Docker, or Apple's container on a Mac).", 409);
       store.updateAgent(a.id, { nodeId: a.nodeId ?? shared.nodeId, computerId: shared.id, settings });
       if (shared.status === "stopped" || shared.status === "error") hub.computers.startInBackground(shared);
     } else if (where === "device") {
       const node = a.nodeId ? store.node(a.nodeId) : undefined;
-      // its own device's screen, asking each time; only a device of the person who owns the workspace
-      const mine = node?.ownerId && store.role(ws, node.ownerId) === "owner";
+      // its own device's screen, asking each time; only when the device is the chooser's own
+      const mine = !!node && node.ownerId === actorId;
       const useDevices = { ...(settings.useDevices ?? {}), ...(mine ? { [node!.id]: "ask" as const } : {}) };
-      store.updateAgent(a.id, { computerId: null, settings: { ...settings, useDevices } });
+      store.updateAgent(a.id, { computerId: null, settings: { ...settings, useDevices, noShared: true } });
     } else {
       store.updateAgent(a.id, { computerId: null, settings: { ...settings, useDevices: undefined, headless: true } });
     }

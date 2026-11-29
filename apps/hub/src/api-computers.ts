@@ -845,7 +845,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const agent = store.agent((req.params as { id: string }).id);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     try {
-      const placed = placeAgent(hub, agent.id, body.where);
+      const placed = placeAgent(hub, agent.id, body.where, c.actor.id);
       const comp = placed.computerId ? store.computer(placed.computerId) : undefined;
       return { agent: placed, computer: comp ? computers.view(comp) : null };
     } catch (err) {
