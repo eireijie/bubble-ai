@@ -1,70 +1,5 @@
 import SwiftUI
 
-/** All settings: the web's list of sections as grouped cards (You, Workspace, Agents, Devices, More). */
-struct NativeSettingsView: View {
-  @Environment(Store.self) private var store
-
-  private var guest: Bool { store.role == "guest" }
-
-  var body: some View {
-    SettingsPage("Settings", id: "settings") {
-      CardLabel("You")
-      CardGroup {
-        NavigationLink { ProfileSettingsView() } label: { RowLabel(title: "Profile", leading: { rowIcon("person.crop.circle") }) }.accessibilityIdentifier("settings-profile")
-        NavigationLink { NotificationSettingsView() } label: { RowLabel(title: "Notifications", leading: { rowIcon("bell") }) }.accessibilityIdentifier("settings-notifications")
-        NavigationLink { AppearanceSettingsView() } label: { RowLabel(title: "Appearance", leading: { rowIcon("circle.lefthalf.filled") }) }.accessibilityIdentifier("settings-appearance")
-        NavigationLink { PreferencesView() } label: { RowLabel(title: "App behavior", leading: { rowIcon("switch.2") }) }.accessibilityIdentifier("settings-behavior")
-        if !guest { NavigationLink { VoiceSettingsView() } label: { RowLabel(title: "Voice", leading: { rowIcon("waveform") }) }.accessibilityIdentifier("settings-voice") }
-        if !guest { NavigationLink { DeskBuddySettingsView() } label: { RowLabel(title: "Desk buddy", leading: { rowIcon("desktopcomputer") }) }.accessibilityIdentifier("settings-buddy") }
-        NavigationLink { SecuritySettingsView() } label: { RowLabel(title: "Security", leading: { rowIcon("lock") }) }.accessibilityIdentifier("settings-security")
-      }
-      if !guest {
-        CardLabel("Workspace")
-        CardGroup {
-          NavigationLink { WorkspaceSettingsView() } label: { RowLabel(title: "Workspace", leading: { rowIcon("building.2") }) }.accessibilityIdentifier("settings-workspace")
-          if store.features.invite || store.members.count > 1 {
-            NavigationLink { PeopleSettingsView() } label: { RowLabel(title: "People", leading: { rowIcon("person.2") }) }.accessibilityIdentifier("settings-people")
-          }
-          NavigationLink { UsageView() } label: { RowLabel(title: "Usage", leading: { rowIcon("chart.bar") }) }.accessibilityIdentifier("settings-usage")
-        }
-      }
-      if store.canManage {
-        CardLabel("Agents")
-        CardGroup {
-          NavigationLink { AgentPolicyView() } label: { RowLabel(title: "Permissions", leading: { rowIcon("hand.raised") }) }.accessibilityIdentifier("settings-agents")
-          NavigationLink { AgentDefaultsView() } label: { RowLabel(title: "Agent defaults", leading: { rowIcon("slider.horizontal.3") }) }.accessibilityIdentifier("settings-agent-defaults")
-          NavigationLink { ConnectionsSettingsView() } label: { RowLabel(title: "Outside agents", leading: { rowIcon("arrow.down.left.circle") }) }.accessibilityIdentifier("settings-connections")
-          NavigationLink { MemoryStorageView() } label: { RowLabel(title: "Memory storage", leading: { rowIcon("internaldrive") }) }.accessibilityIdentifier("settings-memory-storage")
-          NavigationLink { HarnessesView() } label: { RowLabel(title: "Harnesses", leading: { rowIcon("terminal") }) }.accessibilityIdentifier("ai-harnesses")
-          NavigationLink { ModelsSettingsView() } label: { RowLabel(title: "Models", leading: { rowIcon("cpu") }) }.accessibilityIdentifier("ai-models")
-          NavigationLink { SkillsView() } label: { RowLabel(title: "Skills", leading: { rowIcon("bolt") }) }.accessibilityIdentifier("settings-skills")
-          NavigationLink { LoginsView() } label: { RowLabel(title: "Logins", leading: { rowIcon("key") }) }.accessibilityIdentifier("settings-logins")
-          if store.features.storage {
-            NavigationLink { StorageView() } label: { RowLabel(title: "Storage", leading: { rowIcon("externaldrive") }) }.accessibilityIdentifier("settings-storage")
-          }
-          if store.features.apple {
-            NavigationLink { AppleView() } label: { RowLabel(title: "Apple", leading: { rowIcon("applelogo") }) }.accessibilityIdentifier("settings-apple")
-          }
-        }
-      }
-      if !guest {
-        CardLabel("Devices")
-        CardGroup {
-          NavigationLink { ComputersAndDevicesSettingsView() } label: { RowLabel(title: "Computers and devices", leading: { rowIcon("laptopcomputer") }) }.accessibilityIdentifier("settings-computers")
-          NavigationLink { DevicesSettingsView() } label: { RowLabel(title: "Away from home", leading: { rowIcon("globe") }) }.accessibilityIdentifier("settings-devices")
-          NavigationLink { AgentRuntimesView() } label: { RowLabel(title: "Harness setup", leading: { rowIcon("wrench.and.screwdriver") }) }.accessibilityIdentifier("ai-runtimes")
-          Button { store.route = .inbox } label: { RowLabel(title: "Approvals", leading: { rowIcon("checkmark.seal") }) }.buttonStyle(.plain).accessibilityIdentifier("settings-approvals")
-        }
-      }
-      CardLabel("More")
-      CardGroup {
-        if !guest { NavigationLink { DataExportView() } label: { RowLabel(title: "Data", leading: { rowIcon("square.and.arrow.down") }) }.accessibilityIdentifier("settings-data") }
-        NavigationLink { UpdatesView() } label: { RowLabel(title: "About", leading: { rowIcon("info.circle") }) }.accessibilityIdentifier("settings-about")
-      }
-    }
-  }
-}
-
 /** Settings → App behavior (set-AppBehavior.dc.html): how sending, the clock and replies work, on every device. */
 struct PreferencesView: View {
   @Environment(Store.self) private var store
@@ -103,23 +38,21 @@ struct PreferencesView: View {
   }
 }
 
-/** Settings → Workspace (set-Workspace.dc.html), with the way to delete the organization. */
-struct WorkspaceSettingsView: View {
+/** This workspace (set-Workspace.dc.html): its name, and the way to delete it. It sits under the switcher on Profile › Workspace. */
+struct WorkspaceDetails: View {
   @Environment(Store.self) private var store
   @State private var name = ""
   @State private var saved = false
   @State private var action = FormAction()
 
   private var current: OrgSummary? { store.orgList.first(where: { store.isCurrent($0) }) }
-  private var roleName: String { store.role == "owner" ? "Owner" : store.role == "guest" ? "Guest" : "Member" }
 
   var body: some View {
-    SettingsPage("Workspace", id: "workspace") {
+    VStack(spacing: 14) {
       if !store.isOwner { OwnersOnlyNote() }
       CardGroup {
         FieldRow(title: "Workspace name", text: $name, id: "workspace-name").disabled(!store.isOwner)
         ValueRow(title: "Hub address", value: store.api?.base.host() ?? store.api?.base.absoluteString ?? "")
-        ValueRow(title: "Your role", value: roleName)
       }
       CardGroup {
         ValueRow(title: "Live updates", value: store.connected ? "Connected" : "Reconnecting")
@@ -137,9 +70,8 @@ struct WorkspaceSettingsView: View {
         deleteSection
       }
     }
-    .onAppear { name = store.workspace?.name ?? "" }
+    .onChange(of: store.workspace?.name, initial: true) { name = store.workspace?.name ?? "" }
     .onChange(of: name) { saved = false }
-    .task { await store.refreshOrgs() }
   }
 
   @ViewBuilder private var deleteSection: some View {
@@ -178,7 +110,7 @@ struct DeleteOrgView: View {
   }
 }
 
-/** Settings → Computers → Phone (set-Mobile.dc.html): pair another phone with this Bubble AI by scanning a QR code, then matching a code. */
+/** Settings › Computers and devices › Phone (set-Mobile.dc.html): pair another phone with this Bubble AI by scanning a QR code, then matching a code. */
 struct MobileSettingsView: View {
   @Environment(Store.self) private var store
   @State private var started: Started?
@@ -193,7 +125,7 @@ struct MobileSettingsView: View {
   private var phone: String { pairing?.deviceName ?? (pairing?.platform == "android" ? "your Android phone" : "your iPhone") }
 
   var body: some View {
-    SettingsPage("Mobile", id: "mobile") {
+    SettingsPage("Phone", id: "mobile") {
       VStack(spacing: 14) {
         switch pairing?.state {
         case "waiting":
@@ -289,53 +221,5 @@ enum QRImage {
     guard let image = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 8, y: 8)),
           let cg = CIContext().createCGImage(image, from: image.extent) else { return nil }
     return UIImage(cgImage: cg)
-  }
-}
-
-/** Settings → AI: Harnesses, Models and Harness setup under one entry. */
-struct AISettingsView: View {
-  var body: some View {
-    SettingsPage("AI", subtitle: "What runs your agents, which models they use, and what is installed.", id: "ai") {
-      CardGroup {
-        NavigationLink { HarnessesView() } label: { RowLabel(title: "Harnesses") }.accessibilityIdentifier("ai-harnesses")
-        NavigationLink { ModelsSettingsView() } label: { RowLabel(title: "Models") }.accessibilityIdentifier("ai-models")
-        NavigationLink { AgentRuntimesView() } label: { RowLabel(title: "Harness setup") }.accessibilityIdentifier("ai-runtimes")
-      }
-    }
-  }
-}
-
-/** Settings → Computers and devices: the list of computers, plus their defaults and phone pairing, under one entry. */
-struct ComputersAndDevicesSettingsView: View {
-  @Environment(Store.self) private var store
-  var body: some View {
-    SettingsPage("Computers and devices", id: "computers-and-devices") {
-      CardGroup {
-        Button { store.route = .device(id: nil) } label: { RowLabel(title: "Your computers and devices") }.buttonStyle(.plain).accessibilityIdentifier("computers-list")
-        if store.canManage { NavigationLink { ComputerSettingsView() } label: { RowLabel(title: "Computer defaults") }.accessibilityIdentifier("settings-agent-computers") }
-        NavigationLink { MobileSettingsView() } label: { RowLabel(title: "Mobile") }.accessibilityIdentifier("settings-mobile")
-      }
-    }
-  }
-}
-
-/** Settings → Desk buddy: the mod's switch, so it can be found without opening Mods. It stays a mod. */
-struct DeskBuddySettingsView: View {
-  @Environment(Store.self) private var store
-  @State private var action = FormAction()
-  var body: some View {
-    SettingsPage("Desk buddy", id: "buddy") {
-      CardGroup {
-        ToggleRow(title: FeatureKey.buddy.name, subtitle: FeatureKey.buddy.detail, symbol: FeatureKey.buddy.symbol, isOn: Binding(get: { store.features.buddy }, set: { on in
-          var next = store.features
-          next.buddy = on
-          action.run { try await store.setFeatures(next) }
-        }), id: "feature-buddy")
-        .disabled(!store.isOwner || action.busy)
-      }
-      if !store.isOwner { OwnersOnlyNote() }
-      StatusLine(error: action.error)
-    }
-    .task { await store.refreshFeatures() }
   }
 }

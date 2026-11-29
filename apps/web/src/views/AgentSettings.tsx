@@ -624,7 +624,8 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
         <Line label="Edits its personality">
           <Toggle label={`Let @${agent.handle} refine its own personality`} on={!agent.settings.soulLocked} onChange={(v) => void patch({ soulLocked: !v })} />
         </Line>
-        <Line label="Approvals" value="For all agents" to={href({ view: "settings", page: "agents" })} />
+        {/* the rules every agent asks before: Settings › Agents › Ask me before */}
+        <Line label="Approvals" value="For all agents" to={href({ view: "settings", page: "agents", item: "asks" })} />
         {canOwnPlugins && (
           <Line label={`My own ${harnessLabel(agent.harness)} plugins`}>
             <Toggle label={`Use my own ${harnessLabel(agent.harness)} plugins`} on={ownPlugins} onChange={(v) => void patch({ ownPlugins: v })} />
@@ -693,7 +694,8 @@ function RemoteMcp({ agent }: { agent: FullAgent }) {
       ) : (
         <p className="px-1 text-[13px] text-muted">
           {connectorBlocker(info)}{" "}
-          <a className="text-ink underline underline-offset-2" href={href({ view: "settings", page: "devices" })}>
+          {/* the switch is Settings › Agents › Outside apps */}
+          <a className="text-ink underline underline-offset-2" href={href({ view: "settings", page: "connections" })}>
             Turn it on
           </a>
         </p>

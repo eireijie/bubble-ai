@@ -18,8 +18,8 @@ final class AgentScreensTests: XCTestCase {
     app.launchEnvironment["BUBBLE_HUB"] = hub
     app.launchEnvironment["BUBBLE_TOKEN"] = token
     app.launch()
-    XCTAssertTrue(app.buttons["tab-more"].waitForExistence(timeout: 30))
-    app.buttons["tab-more"].tap(); app.buttons["more-agents"].tap(); settle()
+    XCTAssertTrue(app.buttons["home-initials"].waitForExistence(timeout: 30))
+    app.buttons["home-initials"].tap(); app.buttons["profile-agents"].tap(); settle()
     shot("agents-list")
     app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.tap()
     XCTAssertTrue(app.buttons["agent-library"].waitForExistence(timeout: 10))

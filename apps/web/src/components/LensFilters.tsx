@@ -22,6 +22,8 @@ export function LensFilters() {
     <svg width="0" height="0" aria-hidden style={{ position: "absolute", width: 0, height: 0, overflow: "hidden" }}>
       <Lens id="lens40" size={40} scale={-14} />
       <Lens id="lens32" size={32} scale={-11} />
+      {/* your initials in the sidebar's foot (liquid-glass.css, .you-lens) */}
+      <Lens id="lens34" size={34} scale={-12} />
     </svg>
   );
 }

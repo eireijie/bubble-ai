@@ -101,7 +101,7 @@ struct AgentConnect: View {
         CardCaption("Add it as a custom connector in Grok, ChatGPT or Claude, then pick @\(current.handle) when you sign in.")
       } else {
         // a private address is never offered: the apps' servers can't reach it
-        CardCaption("\(reach?.connectorBlocker ?? "Checking this Bubble AI's address…") Turn it on in Settings → Away from home.")
+        CardCaption("\(reach?.connectorBlocker ?? "Checking this Bubble AI's address…") Turn it on in Settings › Computers and devices › Away from home.")
       }
 
       CardCaption("Connected")

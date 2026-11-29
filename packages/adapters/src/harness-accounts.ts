@@ -1,7 +1,7 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ACCOUNT_ID, harnessInfo, type HarnessAccount } from "@bubble-ai/core";
+import { execFileTree } from "./process.ts";
 import { HARNESS_SPECS, harnessConfigPath, harnessDir, type HarnessHomes } from "./harness-config.ts";
 
 /**
@@ -45,9 +45,10 @@ export const SIGN_IN_STATUS: Record<string, { binary: string; args: string[]; re
 const askHarness: SignInProbe = (harness, binary, env) =>
   new Promise((resolve) => {
     const s = SIGN_IN_STATUS[harness];
-    // On Windows an npm-installed harness is a claude.cmd / codex.cmd shim, which only a shell can start
+    // On Windows an npm-installed harness is a claude.cmd / codex.cmd shim, which only a shell can
+    // start; a check that runs out of time ends the harness too, not only that shell
     const win = process.platform === "win32";
-    execFile(win && !binary.startsWith('"') ? `"${binary}"` : binary, s.args, { env: { ...process.env, ...env }, timeout: 15_000, shell: win, windowsHide: true }, (err, stdout, stderr) => {
+    execFileTree(win && !binary.startsWith('"') ? `"${binary}"` : binary, s.args, { env: { ...process.env, ...env }, timeout: 15_000 }, (err, stdout, stderr) => {
       const code = err ? (err as { code?: unknown }).code : 0;
       // it didn't run at all (not installed, timed out): that says nothing about the sign-in
       resolve(typeof code === "number" ? s.read(stdout, code, stderr) : null);

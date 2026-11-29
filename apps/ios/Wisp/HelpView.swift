@@ -34,10 +34,12 @@ struct HelpView: View {
     let steps = Self.steps(hasHelper: !store.agents.isEmpty, hasDevice: !store.nodes.isEmpty || !(store.onboarding?.devices.isEmpty ?? true), reachable: store.onboarding?.reachable)
     let done = steps.filter(\.done).count
     let next = steps.first { !$0.done }
-    SettingsPage("Help", id: "help") {
+    let stops = Tour.stops(guest: store.role == "guest")
+    let seen = Tour.seenCount(store.prefs?.learn, stops)
+    SettingsPage("Help and fixes", id: "help") {
       CardGroup {
-        Button { TourRun.shared.start(store) } label: {
-          RowLabel(title: "Show me around", value: Tour.resumeLabel(store.prefs?.learn, Tour.stops(guest: store.role == "guest")) == "Resume" ? "Resume" : nil, leading: { rowIcon("map") })
+        Button { TourRun.shared.start(store, at: seen >= stops.count ? 0 : nil) } label: {
+          RowLabel(title: "Show me around", value: seen > 0 && seen < stops.count ? "\(seen) of \(stops.count)" : nil, leading: { rowIcon("map") })
         }
         .buttonStyle(.plain).accessibilityIdentifier("help-tour")
       }

@@ -1,10 +1,11 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type ModelOption } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunResult } from "./types.ts";
-import { commandVersion, launched, spawnCommand, stopProcess, versionLine } from "./process.ts";
+import { commandVersion, launched, spawnCommand, stopProcess, versionLine, type KillOptions } from "./process.ts";
 
 /**
  * Agent Client Protocol (https://agentclientprotocol.com): JSON-RPC 2.0 over stdio, one JSON
@@ -35,6 +36,7 @@ export class AcpConnection {
     readonly child: ChildProcessWithoutNullStreams,
     private onNotify: (method: string, params: Json) => void,
     private onRequest: (method: string, params: Json) => Promise<Json>,
+    private kill: KillOptions = {},
   ) {
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
@@ -115,12 +117,16 @@ export class AcpConnection {
     }
   }
 
+  private stopping = false;
+
+  /** Stop the agent: SIGTERM then SIGKILL on Mac/Linux, its whole process tree at once on Windows. */
   close() {
+    if (this.stopping) return;
+    this.stopping = true;
     try {
       this.child.stdin.end();
     } catch {}
-    // SIGTERM, and SIGKILL a little later for an agent that ignores it
-    stopProcess(this.child);
+    stopProcess(this.child, undefined, this.kill);
   }
 }
 
@@ -391,7 +397,13 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         return base;
       } finally {
         conn.close();
-        if (dir) fs.rmSync(dir, { recursive: true, force: true });
+        if (dir) {
+          // On Windows the agent's folder can't be removed while the agent is still exiting (it starts
+          // through a .cmd shim, so closing stops the shim first). A folder left behind must never
+          // cost the harness its place in the list.
+          await Promise.race([conn.exited, new Promise((r) => setTimeout(r, 2000).unref())]);
+          await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+        }
       }
     },
   };

@@ -3,7 +3,7 @@ import { href, type Route } from "../router.ts";
 import { PlaceIcon, type PlaceKey } from "./r11Icons.tsx";
 import { cx } from "./ui.tsx";
 
-/** Which of the five tabs a page belongs to on phones, or null when the page is deeper than a tab (a chat, one computer). */
+/** Which of the four tabs a page belongs to on phones, or null when the page is deeper than a tab (a chat, one computer, the Profile). */
 export function phoneTab(r: Route): PlaceKey | null {
   switch (r.view) {
     case "chats":
@@ -20,16 +20,16 @@ export function phoneTab(r: Route): PlaceKey | null {
     case "skills":
     case "mods":
       return "marketplace";
-    case "more":
-      return "more";
     default:
       return null;
   }
 }
 
 /**
- * The phone's tab bar (round 11, board 8 C): Chats, Computers, Memory, Marketplace, More, on one glass
- * pill at the bottom. Chats carries a blue count when something needs you. Switching tabs is instant.
+ * The phone's tab bar (2026-11-28 "Profile holds everything"): Chats, Computers, Memory, Marketplace,
+ * on one glass pill at the bottom; what More held is on the Profile (your initials over the chats).
+ * Guests get Chats and Memory. Chats carries a blue count when something needs you. Switching tabs
+ * is instant.
  */
 export function PhoneTabs({ on }: { on: PlaceKey }) {
   const guest = useStore((s) => s.me?.role === "guest");
@@ -39,7 +39,6 @@ export function PhoneTabs({ on }: { on: PlaceKey }) {
     ...(!guest ? [{ key: "computers" as const, label: "Computers", to: { view: "computers", computerId: null } as Route }] : []),
     { key: "memory", label: "Memory", to: { view: "vault", path: null } },
     ...(!guest ? [{ key: "marketplace" as const, label: "Marketplace", to: { view: "marketplace" } as Route }] : []),
-    { key: "more", label: "More", to: { view: "more" } },
   ];
   return (
     <nav aria-label="Places" className="r11-tabbar pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 pb-[max(14px,env(safe-area-inset-bottom))]">

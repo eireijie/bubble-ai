@@ -597,7 +597,7 @@ export function MoreTab({ agent }: { agent: Agent }) {
       </div>
       <div className={CARD}>
         <Line label="Voice and calls" to={to("voice")} />
-        <Line label="Files" to={to("library")} />
+        <Line label="Library" to={to("library")} />
         <Line label="Recent runs" to={to("runs")} />
       </div>
       <a href={to("remove")} className={cx(CARD, "flex min-h-[44px] items-center justify-center text-[14px] font-medium text-bad hover:bg-hover")}>
