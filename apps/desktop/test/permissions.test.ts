@@ -35,16 +35,19 @@ describe("first-run permissions", () => {
       // someone at the device chose in the tray: that wins
       expect(screenShouldTurnOn({ platform, node: { screenConsent: true, shareScreen: false }, perms: {} })).toBe(false);
       expect(screenShouldTurnOn({ platform, node: { screenConsent: true, noScreen: true }, perms: {} })).toBe(false);
-      expect(consentNeeded({ platform, node: {} })).toBe(true);
+      expect(consentNeeded({ platform, node: {} })).toBe("new");
       expect(consentNeeded({ platform, node: { screenConsent: false } })).toBe(false);
       expect(consentNeeded({ platform, node: { screenConsent: true } })).toBe(false);
-      expect(consentNeeded({ platform, node: { shareScreen: true } })).toBe(false);
+      expect(consentNeeded({ platform, node: { shareScreen: true } })).toBe("existing"); // an older version turned it on unasked
+      expect(consentNeeded({ platform, node: { shareScreen: false } })).toBe(false);
+      expect(consentNeeded({ platform, node: { shareScreen: true, screenConsent: true } })).toBe(false);
       expect(consentNeeded({ platform, node: { noScreen: true } })).toBe(false);
     }
     // a Mac is asked by macOS itself
     expect(consentNeeded({ platform: "darwin", node: {} })).toBe(false);
     expect(consentPrompt()).toMatchObject({ message: "Allow this device to be used in Bubble AI", buttons: ["Allow", "Not now"] });
     expect(consentPrompt().detail).not.toMatch(/Wisp/);
+    expect(consentPrompt("existing")).toMatchObject({ buttons: ["Keep on", "Turn off"] });
   });
 
   it("Allow asks macOS first, then opens the right System Settings pane", async () => {

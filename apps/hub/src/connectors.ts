@@ -97,7 +97,7 @@ export class ConnectorStore {
   /** Before a run: refresh sign-ins to the agent's remote connectors that are about to expire. */
   async prepare(agentId: string) {
     const ids = this.forAgentRows(agentId)
-      .filter((r) => r.enabled && r.kind === "mcp-http" && this.db.prepare("SELECT 1 FROM connector_auth WHERE connector_id = ? AND tokens_json IS NOT NULL").get(r.id))
+      .filter((r) => r.enabled && r.kind === "mcp-http" && this.auth.signedIn(r.id))
       .map((r) => r.id);
     await Promise.all(ids.map((cid) => this.auth.fresh(cid, this.serverUrl(cid)!).catch(() => {})));
   }
@@ -292,6 +292,8 @@ export class ConnectorStore {
   private rowHoldsSecrets(r: ConnectorRow): boolean {
     if (Object.keys(JSON.parse(r.env_json)).length) return true;
     if (Object.values(JSON.parse(r.headers_json) as Record<string, string>).some(literalHeader)) return true;
+    // any saved sign-in counts, even one this hub can't open (storage.key replaced): erring towards
+    // "holds secrets" keeps the connector on its creator's devices until it's signed in again
     return !!this.db.prepare("SELECT 1 FROM connector_auth WHERE connector_id = ? AND tokens_json IS NOT NULL").get(r.id);
   }
 

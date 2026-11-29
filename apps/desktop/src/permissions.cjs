@@ -50,13 +50,27 @@ function screenShouldTurnOn({ platform, node, perms }) {
   return perms.screen === "granted" && perms.accessibility === "granted";
 }
 
-/** Whether this Windows or Linux device still has to be asked: not on a Mac (macOS asks), not once answered or chosen at the tray. */
+/**
+ * Whether this Windows or Linux device still has to be asked, and which question: "new" before its
+ * screen has ever turned on for agents, "existing" for one an older Bubble AI turned on without
+ * asking (shareScreen already true, never answered). False on a Mac (macOS asks), once answered, or
+ * when someone turned it off at the tray.
+ */
 function consentNeeded({ platform, node }) {
-  return platform !== "darwin" && node.screenConsent === undefined && node.shareScreen === undefined && !node.noScreen;
+  if (platform === "darwin" || node.screenConsent !== undefined || node.noScreen) return false;
+  if (node.shareScreen === undefined) return "new";
+  return node.shareScreen === true ? "existing" : false;
 }
 
 /** The one question Windows and Linux ask before agents can use the device (the Mac's wording, for Bubble AI). */
-function consentPrompt() {
+function consentPrompt(kind = "new") {
+  if (kind === "existing") {
+    return {
+      message: "Keep this device on for Bubble AI agents?",
+      detail: "Bubble AI agents can use this device: see its screen, move its mouse and type. An earlier version turned this on without asking. You can change it any time from the Bubble AI menu: Let Me Use This Screen from Bubble AI.",
+      buttons: ["Keep on", "Turn off"],
+    };
+  }
   return {
     message: "Allow this device to be used in Bubble AI",
     detail: "Bubble AI agents will be able to use this device (see its screen, move its mouse and type) if enabled. You can turn it off any time from the Bubble AI menu: Let Me Use This Screen from Bubble AI.",

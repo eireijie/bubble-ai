@@ -449,9 +449,10 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
       return fail(err.name === "TimeoutError" || err.name === "AbortError" ? "The hub request timed out. Try connecting again." : `Couldn't reach the hub: ${err.message}`);
     }
   }
-  // allowed already on a Mac, or said yes to the question on Windows and Linux: agents can use its screen from the start
-  await askDeviceConsent();
-  screenOnByDefault();
+  // allowed already on a Mac, or said yes to the question on Windows and Linux: agents can use its screen from the start.
+  // Not awaited: after a hidden launch at login nobody may see the question for a while, and the device
+  // must come online meanwhile (it picks up the answer from node.json).
+  void askDeviceConsent().then(screenOnByDefault);
   config.device = true;
   save();
   if (service) {
@@ -568,12 +569,16 @@ let consentAsking = null;
  * second device joining later asks too) before it turns on. Not now leaves it off until the tray's checkbox.
  */
 function askDeviceConsent() {
-  if (!permissions.consentNeeded({ platform: process.platform, node: engine.readNodeConfig() })) return Promise.resolve();
+  const kind = permissions.consentNeeded({ platform: process.platform, node: engine.readNodeConfig() });
+  if (!kind) return Promise.resolve();
   consentAsking ??= (async () => {
     try {
-      const { buttons, ...text } = permissions.consentPrompt();
+      const { buttons, ...text } = permissions.consentPrompt(kind);
       const { response } = await dialog.showMessageBox(win, { type: "question", buttons, defaultId: 0, cancelId: 1, ...text });
-      engine.writeNodeConfig({ screenConsent: response === 0 });
+      const yes = response === 0;
+      // a screen an older version turned on without asking stays on only on a yes
+      engine.writeNodeConfig(kind === "existing" ? { screenConsent: yes, shareScreen: yes } : { screenConsent: yes });
+      if (kind === "existing") refresh();
     } catch {
       // no answer, no consent: asked again next time
     } finally {

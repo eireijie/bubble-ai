@@ -100,4 +100,21 @@ describe("connected-app sign-ins", () => {
     expect(hub.connectors.specFor(c.id)).toMatchObject({ headers: { Authorization: "Bearer at-PLAIN" } });
     expect(auth.sealSaved()).toBe(0);
   });
+
+  it("read as signed out when the hub's key can't open them (storage.key lost or replaced)", async () => {
+    const c = hub.connectors.create(ws, ownerId, { name: "Calendar", kind: "mcp-http", url: "https://mcp.example.com/cal" } as any);
+    const otherDir = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-other-key-"));
+    try {
+      const other = new SecretBox();
+      other.configure(otherDir);
+      const sealedElsewhere = other.seal({ access_token: "at-OTHER", token_type: "Bearer" });
+      hub.store.db.prepare("INSERT INTO connector_auth (connector_id, required, tokens_json, updated_at) VALUES (?, 1, ?, 'now')").run(c.id, sealedElsewhere);
+      const auth = hub.connectors.auth;
+      expect(auth.accessToken(c.id)).toBeNull();
+      expect(auth.signedIn(c.id)).toBe(false);
+      expect(auth.status(c.id)).toMatchObject({ required: true, signedIn: false });
+    } finally {
+      await fs.rm(otherDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -186,7 +186,16 @@ export class ConnectorAuth {
   status(connectorId: string): ConnectorAuthStatus | null {
     const r = this.row(connectorId);
     if (!r || !r.required) return null;
-    return { required: true, signedIn: !!r.tokens_json, error: r.error };
+    return { required: true, signedIn: this.signedIn(connectorId), error: r.error };
+  }
+
+  /**
+   * Whether this connector holds a sign-in the hub can actually use. A saved one it can't open
+   * (storage.key lost or replaced) counts as signed out, so the Connectors page offers Sign in again
+   * instead of every call failing with 401.
+   */
+  signedIn(connectorId: string): boolean {
+    return !!this.box.open<OAuthTokens>(this.row(connectorId)?.tokens_json)?.access_token;
   }
 
   /**

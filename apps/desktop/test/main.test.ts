@@ -399,6 +399,27 @@ describe("this computer's screen for agents", () => {
     expect(f.windows).toHaveLength(1);
   });
 
+  it("asks a device an older version turned on without asking, and turns it off on Turn off", async () => {
+    const f = fixture();
+    f.cfg.shareScreen = true; // screenOnByDefault wrote this before the question existed
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 1 });
+    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
+    expect(f.showMessageBox.mock.calls[0][1]).toMatchObject({ buttons: ["Keep on", "Turn off"] });
+    expect(f.cfg).toMatchObject({ screenConsent: false, shareScreen: false });
+    await f.handlers.get("permissions:status")!(hubEvent(f));
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an older device's screen on after Keep on", async () => {
+    const f = fixture();
+    f.cfg.shareScreen = true;
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 0 });
+    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: true });
+    expect(f.cfg).toMatchObject({ screenConsent: true, shareScreen: true });
+  });
+
   it("stays off when the person says Not now, and doesn't ask again", async () => {
     const f = fixture();
     f.main.init();
