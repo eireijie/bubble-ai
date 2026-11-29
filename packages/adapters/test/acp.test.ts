@@ -1,9 +1,9 @@
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { removeLater } from "../src/acp.ts";
 import { acpAdapter, acpModels, deviceAdapters, parseAcpUpdate, permissionOutcome, type AdapterEvent } from "../src/index.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-acp-agent.mjs", import.meta.url));
@@ -86,16 +86,14 @@ describe("ACP adapter", () => {
     expect(res.finalText).toMatch(/^Hello world/);
   });
 
-  it("still lists a harness whose scratch folder can't be removed yet (Windows, while it's still stopping)", async () => {
-    const adapter = acpAdapter({ id: "fake", label: "Fake", binary: process.execPath, args: [FAKE] });
-    const real = fs.rmSync;
-    const rm = vi.spyOn(fs, "rmSync").mockImplementation((p, o) => {
-      if (String(p).includes("wisp-acp-")) throw Object.assign(new Error("EPERM, Permission denied"), { code: "EPERM" }); // what Windows said in the No Node.js smoke
-      return real(p, o);
-    });
+  it("still lists the harness when its scratch folder can't be removed (Windows, the agent still exiting)", async () => {
+    const rm = vi.spyOn(fsp, "rm").mockRejectedValue(Object.assign(new Error("EPERM, Permission denied"), { code: "EPERM" }));
     try {
+      const { adapter } = setup();
       const c = await adapter.catalog!();
+      expect(c.harness).toBe("fake");
       expect(c.version).toBe(process.version);
+      expect(rm).toHaveBeenCalled();
     } finally {
       rm.mockRestore();
     }
@@ -149,25 +147,5 @@ describe("ACP pieces", () => {
     // a device's own command for a known harness doesn't follow the agent into its VM
     const moved = deviceAdapters({ kimi: { command: "/opt/homebrew/bin/kimi", args: ["--acp-old"] } });
     expect(moved.kimi.binary).toBe("/opt/homebrew/bin/kimi");
-  });
-});
-
-describe("removing a scratch folder", () => {
-  it("tries again later when it's in use, and never throws", async () => {
-    vi.useFakeTimers();
-    try {
-      let calls = 0;
-      const rm = () => {
-        if (++calls < 3) throw new Error("EBUSY");
-      };
-      expect(() => removeLater("/x", rm, 3, 1000)).not.toThrow();
-      expect(calls).toBe(1);
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(calls).toBe(3);
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(calls).toBe(3);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

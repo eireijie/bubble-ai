@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type ModelOption } from "@bubble-ai/core";
@@ -396,9 +397,13 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         return base;
       } finally {
         conn.close();
-        // tidying up never costs the harness its place in the list: on Windows the folder can't be
-        // removed while the agent that just ran in it is still going, so that's tried again later
-        if (dir) removeLater(dir);
+        if (dir) {
+          // On Windows the agent's folder can't be removed while the agent is still exiting (it starts
+          // through a .cmd shim, so closing stops the shim first). A folder left behind must never
+          // cost the harness its place in the list.
+          await Promise.race([conn.exited, new Promise((r) => setTimeout(r, 2000).unref())]);
+          await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+        }
       }
     },
   };
@@ -408,15 +413,6 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
  * Commands that make no sense in a chat run one message at a time: Bubble AI has its own (/new, /compact,
  * /stop, /model, /context), or they act on a running turn that Bubble AI's runs never leave open.
  */
-/** Remove a scratch folder; when it's still in use (Windows), try again a little later, and never throw. Exported for tests. */
-export function removeLater(dir: string, rm: (dir: string) => void = (d) => fs.rmSync(d, { recursive: true, force: true }), tries = 3, waitMs = 5000): void {
-  try {
-    rm(dir);
-  } catch {
-    if (tries > 1) setTimeout(() => removeLater(dir, rm, tries - 1, waitMs), waitMs).unref();
-  }
-}
-
 const ACP_CHAT_SKIP = new Set(["new", "reset", "clear", "compact", "compress", "model", "context", "steer", "queue", "stop"]);
 
 /** The commands from an available_commands_update; an agent runs them when a prompt starts with "/name". Exported for tests. */
