@@ -55,6 +55,9 @@ jobs:
       - run: npm ci
       - run: git config --global user.email ci@example.com && git config --global user.name CI
       - run: npm run bundle -w @bubble-ai/desktop
+        env:
+          # as desktop-release.yml sets it: empty for a build on its own processor
+          BUBBLE_BUNDLE_ARCH: ${{ matrix.arch }}
       - run: npx electron-builder ${{ matrix.build }} --publish never
         shell: bash
         working-directory: apps/desktop

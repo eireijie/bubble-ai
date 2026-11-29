@@ -19,7 +19,8 @@ const out = path.join(desktop, "build", "wisp-runtime");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const run = (cmd, args, cwd, env = {}) => execFileSync(cmd, args, { cwd, stdio: "inherit", shell: process.platform === "win32", env: { ...process.env, ...env } });
 // BUBBLE_BUNDLE_ARCH=x64 bundles for Intel on an Apple silicon Mac: native modules come prebuilt for that processor
-const arch = env.envVar("BUNDLE_ARCH");
+// (the release workflow sets it to "" for builds on their own processor: that means "this one")
+const arch = env.envVar("BUNDLE_ARCH") || undefined;
 
 console.log("building the web app");
 run(npm, ["run", "build"], repo);
