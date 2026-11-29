@@ -284,6 +284,7 @@ function UseMyComputers({ agent, nodes, teach }: { agent: Agent; nodes: DeviceIn
   const on = mine.some((n) => allowed[n.id]);
   const [open, setOpen] = useState(on);
   useEffect(() => setOpen(on), [on]);
+  const [howTo, setHowTo] = useState<string | null>(null);
   if (!mine.length && !teach) return null;
   const screenOn = (n: DeviceInfo) => !!n.capabilities?.screen.ok && !n.capabilities.screen.off;
   const save = async (next: Record<string, "ask" | "tell">) => {
@@ -346,7 +347,18 @@ function UseMyComputers({ agent, nodes, teach }: { agent: Agent; nodes: DeviceIn
               </div>
             </Line>
           ) : (
-            <Line key={n.id} label={n.name} icon={<Laptop size={16} />} value={n.capabilities?.screen.ok === false && !n.capabilities.screen.off ? "No screen" : "Screen is off there"} />
+            n.capabilities?.screen.ok === false && !n.capabilities.screen.off ? (
+              <Line key={n.id} label={n.name} icon={<Laptop size={16} />} value="No screen" />
+            ) : (
+              <div key={n.id}>
+                <Line label={n.name} icon={<Laptop size={16} />} value={howTo === n.id ? "Hide" : "Turn on"} onClick={() => setHowTo(howTo === n.id ? null : n.id)} />
+                {howTo === n.id && (
+                  <p className="px-3.5 pb-3 text-[13px] text-muted">
+                    Only someone at {n.name} can turn its screen on. There, click Bubble AI in the {n.capabilities?.platform === "darwin" ? "menu bar" : "tray"} and tick <span className="text-ink">Let Me Use This Screen</span>.
+                  </p>
+                )}
+              </div>
+            )
           ),
         )}
       {teach && <Line label="Teach a task" to={teach} />}
