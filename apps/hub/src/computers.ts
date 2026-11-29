@@ -416,7 +416,8 @@ export class Computers {
     const ctl = this.control.get(c.id);
     const transfer = (TRANSFER_ACTIONS as readonly string[]).includes(action.action);
     // moving files and clipboard text doesn't need control: it doesn't touch the screen
-    const input = !transfer && !["screenshot", "status", "start", "stop", "destroy", "harness_status", "signin", "inspect"].includes(action.action);
+    // nor does reading or changing a device's files for an agent: a person watching its screen doesn't hold that up
+    const input = !transfer && !["screenshot", "status", "start", "stop", "destroy", "harness_status", "signin", "inspect", "fs_list", "fs_read", "fs_search", "fs_write", "fs_edit"].includes(action.action);
     if (c.kind === "device") this.checkScreenUse(c, by, opts.requester !== undefined ? opts.requester : by.kind === "agent" ? (this.hub.currentRun(by.id)?.requestedBy ?? null) : null, action, !!opts.borrowed);
     if (by.kind === "user" && by.id !== "system" && (input || transfer) && !this.canUse(c, by.id)) throw new ComputerError(this.notYours(c), 403);
     if (this.hub.isNodePaused(c.nodeId)) throw new ComputerError(`${c.name} is paused at its device. Someone there has to run \`bubble-ai node resume\` first.`, 423);
@@ -979,6 +980,16 @@ export function describe(a: ComputerAction): string {
       return `Uploaded ${a.name}`;
     case "file_mkdir":
       return `Made the folder ${a.name}`;
+    case "fs_list":
+      return `Looking in ${a.path ?? "~"}`;
+    case "fs_read":
+      return `Reading ${a.path.split(/[/\\]/).pop()}`;
+    case "fs_write":
+      return `Writing ${a.path.split(/[/\\]/).pop()}`;
+    case "fs_edit":
+      return `Editing ${a.path.split(/[/\\]/).pop()}`;
+    case "fs_search":
+      return `Searching for ${a.query.slice(0, 60)}`;
     default:
       return "Working";
   }

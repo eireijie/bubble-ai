@@ -44,6 +44,7 @@ import { guestEvent } from "./guest-computers.ts";
 import { adoptShared, mayShareOnDemand, placeWaitingAgents } from "./shared-computer.ts";
 import { defaultDeviceUse } from "./device-defaults.ts";
 import { DeviceUse } from "./device-use.ts";
+import { ChatPlacements } from "./chat-placement.ts";
 
 const CONTEXT_MESSAGES = 20;
 /** How long after a run ends its device may still send back the sign-in it renewed. */
@@ -102,6 +103,8 @@ export class Hub {
   /** the Code mod's terminals, relayed to devices */
   readonly terminals: Terminals;
   readonly deviceUse: DeviceUse;
+  /** chats moved to another device ("Move this chat?") */
+  readonly placements: ChatPlacements;
   /** logins agents fill from the person's password manager */
   readonly logins: Logins;
   /** files on the person's own storage (the Storage mod) */
@@ -169,6 +172,7 @@ export class Hub {
     this.computers = new Computers(this);
     this.terminals = new Terminals(this);
     this.deviceUse = new DeviceUse(this);
+    this.placements = new ChatPlacements(this);
     this.logins = new Logins(this);
     this.storage = new Storage(this);
     this.apple = new Apple(this);
@@ -1106,7 +1110,7 @@ export class Hub {
     const run = this.store.run(runId);
     if (!run) return undefined;
     const agent = this.store.agent(run.agentId);
-    return agent?.nodeId === conn.nodeId ? run : undefined;
+    return agent && this.placements.nodeFor(agent, run) === conn.nodeId ? run : undefined;
   }
 
   private send(conn: NodeConn, msg: HubToNode) {
@@ -1270,7 +1274,8 @@ export class Hub {
       targets = solo ? [solo] : [];
     }
     for (const agentId of targets) {
-      const agent = this.store.agent(agentId)!;
+      // where it answers this chat: its own device, or the one the chat moved to
+      const agent = this.placements.agentFor(this.store.agent(agentId)!, { agentId, channelId: msg.channelId });
       // an agent that only answers certain people stays quiet for everyone else
       // (a routine or team step posts as the system, on someone's behalf: it's them who's asking)
       if (!this.answers(agent, msg.author.kind === "user" && msg.author.id !== "system" ? msg.author.id : requestedBy)) continue;
@@ -1518,7 +1523,9 @@ export class Hub {
   dispatchRun(runId: string) {
     const run = this.store.run(runId);
     if (!run || run.status !== "queued") return;
-    const agent = this.store.agent(run.agentId);
+    const home = this.store.agent(run.agentId);
+    // a chat moved to another device ("Move this chat?") runs its replies there
+    const agent = home && this.placements.agentFor(home, run);
     const conn = agent?.nodeId ? this.nodes.get(agent.nodeId) : undefined;
     if (!agent || !conn || this.pausedNodes.has(conn.nodeId)) return;
     // the owner has its keyboard: the run waits until they hand it back
@@ -1554,7 +1561,7 @@ export class Hub {
         if (this.closed) return;
         // a device from before run parts gets them joined, as it always did
         const apart = !!this.store.nodeCapabilities(conn.nodeId)?.runParts;
-        const prompt = apart ? parts.prompt : [parts.system, parts.context, parts.prompt].filter(Boolean).join("\n");
+        let prompt = apart ? parts.prompt : [parts.system, parts.context, parts.prompt].filter(Boolean).join("\n");
         // looked up after the prompt so a task handed out in this same tick is linked to its thread by now
         const workspace = this.workspaceFor(run);
         // a task the agent starts on is being worked on
@@ -1579,9 +1586,12 @@ export class Hub {
         const checkModel = bg?.model === SAME_MODEL_AS_AGENT ? undefined : bg?.model || (run.kind === "background" || run.kind === "memory" ? await this.smallModel(agent, sent?.connectionId ?? null) : undefined);
         const effort = run.kind === "triage" ? this.lowEffort(agent, sortModel) : bg?.effort ?? (!run.kind ? this.voiceEffort(agent, run.triggerMessageId) : run.kind === "memory" || run.kind === "greet" ? this.lowEffort(agent, run.kind === "memory" ? checkModel : undefined) : undefined);
         const threadId = run.kind === "background" ? BACKGROUND_THREAD : run.kind === "memory" ? MEMORY_THREAD : run.kind === "triage" ? TRIAGE_THREAD : run.threadId;
+        // on a moved chat: its own session on that device, started once with the handoff notes
+        const placed = this.placements.forRun(run, this.chatOfRun(run));
+        if (placed.handoff) prompt = `${placed.handoff}\n\n---\n\n${prompt}`;
         this.send(conn, {
           type: "run",
-          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(this.chatOfRun(run) ? { conversation: this.chatOfRun(run) } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
+          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(placed.conversation ? { conversation: placed.conversation } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
         });
       },
       // the prompt couldn't be built (a vault read failed, say): say so like any other failure

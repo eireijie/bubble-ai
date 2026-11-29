@@ -404,6 +404,8 @@ export class NodeDaemon {
     if (apps.length) caps.remoteApps = apps;
     caps.paused = this.local.paused;
     caps.runParts = true;
+    // agents using this device from elsewhere may run commands on it only with full access here
+    caps.fullAccess = !!this.cfg.allowFullAccess;
     caps.commands = this.commandsHere();
     if (this.apple) {
       caps.apple = await this.apple.status().catch(() => undefined);
