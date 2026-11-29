@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { DUGITE_BUILDS, GIT_LAUNCHER, keepGitCore } from "../scripts/git-launcher.mjs";
+import { DUGITE, DUGITE_BUILDS, GIT_LAUNCHER, keepGitCore } from "../scripts/git-launcher.mjs";
 
 // The Mac and Linux apps start their own Git through a small launcher (bin/git) that says where its
 // helpers are. Each test builds a throwaway copy of that layout with a stand-in git that reports
@@ -71,5 +71,19 @@ describe("what's kept of the downloaded Git", () => {
   it("is pinned for every Mac and Linux the app is built for", () => {
     expect(Object.keys(DUGITE_BUILDS).sort()).toEqual(["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]);
     for (const b of Object.values(DUGITE_BUILDS)) expect(b.sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+// install.sh downloads the same Git for a computer that has none (a device installed from the
+// terminal), so its pins and its launcher have to move with the app's.
+describe("install.sh's Git", () => {
+  const installSh = fs.readFileSync(new URL("../../../install.sh", import.meta.url), "utf8");
+  it("downloads the release the app is pinned to, checked against the same hashes", () => {
+    expect(installSh).toContain(`/download/${DUGITE.tag}/dugite-native-${DUGITE.tag}-${DUGITE.commit}-`);
+    for (const b of Object.values(DUGITE_BUILDS)) expect(installSh).toContain(b.sha256);
+  });
+  it("writes the app's launcher, word for word", () => {
+    const heredoc = /<<'SH'\n([\s\S]*?\n)SH\n/.exec(installSh)?.[1];
+    expect(heredoc).toBe(GIT_LAUNCHER);
   });
 });

@@ -1,6 +1,8 @@
 // Drives a freshly installed Bubble AI.exe through first-run setup (Self-Host), creates the account
-// with test values, walks onboarding up to the AI page (no model key on CI), tries Claude
-// subscription there, and checks this computer joined the hub as a device. Screenshot at every step. Used by windows-smoke.yml.
+// with test values, walks onboarding up to the AI page ("Which AI app runs <name>?"; no model key on
+// CI), checks it offers no app that can only end in an error, installs Claude Code there with one tap
+// and checks it then says Windows needs an API key, and checks this computer joined the hub as a
+// device. Screenshot at every step. Used by windows-smoke.yml.
 //   node drive.mjs <path to Bubble AI.exe> <screenshot folder>
 import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
@@ -103,7 +105,7 @@ while (Date.now() < until) {
   if (exited !== null) throw new Error(`Bubble AI.exe quit during onboarding (exit ${exited})`);
   const text = await visibleText(page);
   const h = await heading(page);
-  if (/think with\?/i.test(text)) {
+  if (/Which AI app runs/i.test(text)) {
     aiPage = true;
     break;
   }
@@ -149,31 +151,37 @@ if (aiPage) {
   console.log(`\n=== AI page (${page.url()})\n${text.slice(0, 1500)}`);
   await shot(page, "ai-page");
   proven.push("onboarding reached the AI page");
-  // the device's details (its platform) arrive a moment after the page
+  for (const want of ["Claude Code", "Codex", "Hermes", "Goose"]) if (!text.includes(want)) failures.push(`AI page has no "${want}"`);
+  // Cursor installs only by hand: offering it here would end in an error
+  if (/\bCursor\b/.test(text)) failures.push("AI page offers Cursor, which Bubble AI can't install");
+  // Claude Code: one tap installs it on this computer (with the app's own Node.js and npm)
+  await page.getByRole("radio", { name: /^Claude Code/ }).first().click({ timeout: 5000 }).catch((e) => failures.push(`couldn't pick Claude Code: ${e.message}`));
+  // the button shows once this computer has joined as a device
+  const install = page.getByRole("button", { name: "Install Claude Code" }).first();
+  for (let i = 0; i < 60 && !(await install.isVisible().catch(() => false)); i++) await sleep(1000);
+  if (await install.isVisible().catch(() => false)) {
+    console.log('click "Install Claude Code"');
+    await install.click({ timeout: 5000 });
+    let after = "";
+    for (let i = 0; i < 120; i++) {
+      after = await visibleText(page);
+      if (!/Installing Claude Code/.test(after)) break;
+      await sleep(2000);
+    }
+    await shot(page, "ai-claude-installed");
+    console.log(`\n=== after Install Claude Code\n${after.slice(0, 1500)}`);
+    if (/Try again|didn't|couldn't|isn't installed/i.test(after)) failures.push("installing Claude Code from the AI page failed (see screenshot)");
+    else proven.push("installed Claude Code with one tap on Windows");
+  } else console.log("NOTE: no Install Claude Code button (already installed on this runner?)");
+  // its sign-in runs in a terminal, which Windows can't do yet: the page says so up front
   let upFront = false;
   for (let i = 0; i < 20 && !upFront; i++) {
-    upFront = /On Windows, use an API key/.test(await visibleText(page));
+    upFront = /Not on Windows yet\. Use an API key\./.test(await visibleText(page));
     if (!upFront) await sleep(1000);
   }
-  await shot(page, "ai-page-device-known");
-  if (upFront) proven.push("Claude subscription says up front it needs an API key on Windows");
-  else failures.push("Claude subscription doesn't say it needs an API key on Windows");
-  for (const want of ["Claude subscription", "ChatGPT subscription", "I have an API key"]) if (!text.includes(want)) failures.push(`AI page has no "${want}" option`);
-  // Claude subscription on Windows: it must say plainly what to do, not fail silently
-  await page.getByText("Claude subscription", { exact: true }).first().click({ timeout: 5000 }).catch((e) => failures.push(`couldn't pick Claude subscription: ${e.message}`));
-  await sleep(1500);
-  await shot(page, "ai-claude-picked");
-  const go = page.locator("button:visible", { hasText: /^(Continue|Sign in.*)$/ }).first();
-  if (await go.count()) {
-    console.log(`click "${(await go.innerText()).trim()}"`);
-    await go.click({ timeout: 5000 }).catch(() => {});
-  }
-  await sleep(10_000);
-  await shot(page, "ai-claude-after");
-  const after = await visibleText(page);
-  console.log(`\n=== after Claude subscription\n${after.slice(0, 1500)}`);
-  if (/API key/i.test(after) && /Windows|Mac or Linux/i.test(after)) proven.push("after Sign in, Claude subscription still says to use an API key on Windows");
-  else console.log("NOTE: no Windows-specific explanation seen after picking Claude subscription (see screenshot)");
+  await shot(page, "ai-claude-windows-note");
+  if (upFront) proven.push("Claude Code says up front that Windows needs an API key");
+  else failures.push("Claude Code doesn't say Windows needs an API key");
 } else failures.push(`onboarding never reached the AI page (stuck on "${last}")`);
 
 // 4. this computer joined its hub as a device (the app runs `bubble-ai node start` once signed in)

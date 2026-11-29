@@ -23,9 +23,9 @@ struct HarnessChoice: Identifiable {
     HarnessChoice(id: "custom", label: "Custom", blurb: "Your own agent, or one Bubble AI doesn't list.", account: "Set up where it already runs. It connects to Bubble AI through the API or bubble-ai-mcp.", protocolName: "mcp")
   ]
 
-  /// Harnesses Bubble AI installs on a person's own device with one tap: npm packages, and Hermes
-  /// with its official installer pinned to a release in the device's code (HARNESSES[].install).
-  static let oneTapInstall = ["claude-code", "codex", "hermes", "gemini", "opencode", "kimi", "qwen", "openclaw"]
+  /// Harnesses Bubble AI installs on a person's own device with one tap: npm packages, Hermes with its
+  /// official installer and Goose from its release, both pinned in the device's code (HARNESSES[].install).
+  static let oneTapInstall = ["claude-code", "codex", "hermes", "gemini", "opencode", "goose", "kimi", "qwen", "openclaw"]
   /// Harnesses with their own installer, which takes longer (Python and its packages) than npm.
   static func usesInstaller(_ id: String) -> Bool { id == "hermes" }
 

@@ -72,16 +72,21 @@ describe("installing a harness from Settings", () => {
     // npm harnesses never carry a connection
     await api("POST", `/api/nodes/${node.id}/install`, { harness: "codex" });
     expect(sent[2].msg).toEqual({ type: "install_harness", requestId: "rq", harness: "codex" });
-    // and a harness with only a copy-and-paste command is still refused
-    r = await api("POST", `/api/nodes/${node.id}/install`, { harness: "goose" });
+    // Goose comes from its pinned release: one tap, no connection, no Hermes-sized wait
+    await api("POST", `/api/nodes/${node.id}/install`, { harness: "goose" });
+    expect(sent[3]).toEqual({ msg: { type: "install_harness", requestId: "rq", harness: "goose" }, timeoutMs: 16 * 60_000 });
+    // and a harness with only a copy-and-paste command (Cursor) is still refused, in plain words
+    r = await api("POST", `/api/nodes/${node.id}/install`, { harness: "cursor" });
     expect(r.status).toBe(400);
-    expect(sent).toHaveLength(3);
+    expect(r.data.error).toBe("Bubble AI can't install Cursor by itself. Install it on the device with its own installer, then press Check.");
+    expect(sent).toHaveLength(4);
   });
 
   it("offers Install in the chat when Hermes isn't on the device", () => {
     const agent = { harness: "hermes", computerId: null, settings: {} as any, nodeId: "n1" };
     const run = { id: "r1", triggerMessageId: "m1", discussionId: null };
     expect(hub.failurePart(agent as any, run as any, { error: "spawn hermes ENOENT" })).toMatchObject({ reason: "not_installed", fix: "install", harness: "hermes", nodeId: "n1" });
-    expect(hub.failurePart({ ...agent, harness: "goose" } as any, run as any, { error: "spawn goose ENOENT" })).not.toHaveProperty("fix");
+    expect(hub.failurePart({ ...agent, harness: "goose" } as any, run as any, { error: "spawn goose ENOENT" })).toMatchObject({ fix: "install", harness: "goose" });
+    expect(hub.failurePart({ ...agent, harness: "cursor" } as any, run as any, { error: "spawn cursor-agent ENOENT" })).not.toHaveProperty("fix");
   });
 });

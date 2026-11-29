@@ -1,4 +1,4 @@
-import { HARNESSES } from "@bubble-ai/core";
+import { HARNESSES, oneTapInstall } from "@bubble-ai/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -87,11 +87,16 @@ describe("the first run is three screens", () => {
     expect(html).toContain("Needs Docker on a computer");
     expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-device"/);
   });
-  it("Which AI app: every harness at once, each with its logo, and the three big ones first", () => {
+  it("Which AI app: every harness Bubble AI can set up, each with its logo, and the three big ones first", () => {
     useStore.setState({ agents: [juno] });
     const html = renderToStaticMarkup(createElement(AIStep, { agentId: "a1", device, onDone: () => {} }));
     expect(html).toContain("Which AI app runs Juno?");
-    for (const h of HARNESSES.filter((x) => x.protocol !== "mcp")) expect(html).toContain(`>${h.label}<`);
+    for (const h of HARNESSES.filter((x) => x.protocol !== "mcp" && oneTapInstall(x.id))) expect(html).toContain(`>${h.label}<`);
+    expect(html).toContain(">Goose<"); // one tap now: a pinned release
+    // Cursor installs only by hand, so picking it here would only end in an error
+    expect(html).not.toContain(">Cursor<");
+    const withCursor = renderToStaticMarkup(createElement(AIStep, { agentId: "a1", device: { ...device, harnesses: [...device.harnesses!, { id: "cursor", version: "1" }] }, onDone: () => {} }));
+    expect(withCursor).toContain(">Cursor<");
     expect(html.indexOf(">Claude Code<")).toBeLessThan(html.indexOf(">Gemini CLI<"));
     expect(html).toContain("Claude, ChatGPT, Grok, Gemini");
     expect(html).not.toMatch(/Something else|Step 3 of 3/);

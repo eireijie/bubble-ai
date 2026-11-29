@@ -36,7 +36,6 @@ done
 case "$HUB" in */join/*) MODE=join; INVITE="$HUB" ;; esac
 if [ "$MODE" = device ]; then [ -n "$HUB" ] && [ -n "$TOKEN" ] || fail 'Use join [invite-link], or provide both --hub and --token.'; fi
 printf '%s\n' 'Bubble AI'
-command -v git >/dev/null 2>&1 || fail 'Install Git, then run this installer again.'
 command -v curl >/dev/null 2>&1 || fail 'Install curl, then run this installer again.'
 STATE="$HOME/.bubble-ai"
 # An older Wisp or Warren home moves to ~/.bubble-ai with `bubble-ai migrate` below; until then it stays in use.
@@ -49,6 +48,11 @@ LOG="$STATE/install.log"
 TEMP=$(mktemp -d "${TMPDIR:-/tmp}/wisp-install.XXXXXX")
 trap 'rm -rf "$TEMP"' EXIT HUP INT TERM
 quiet() { "$@" >>"$LOG" 2>&1 || fail "Couldn't finish getting ready; check $LOG and run bubble-ai doctor."; }
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}'
+  else fail 'Install a SHA-256 checker, then run this installer again.'; fi
+}
 node_major() { "$1" -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0; }
 RUNTIME="$STATE/runtime/node"
 if command -v node >/dev/null 2>&1 && [ "$(node_major "$(command -v node)")" -ge 22 ]; then
@@ -76,6 +80,70 @@ else
   printf '%s\n' '✓ Downloaded Node 22'
 fi
 export PATH="$(dirname "$NODE"):$PATH"
+# Git: a fresh Mac has only Apple's stub /usr/bin/git (it opens a developer-tools dialog and fails), and
+# many Linux computers have none. Then Bubble AI brings its own: dugite-native, the portable Git GitHub
+# Desktop ships, pinned like the desktop app's copy (apps/desktop/scripts/git-launcher.mjs, DUGITE_BUILDS).
+# It's laid out like the app's copy, with the same launcher at bin/git (GIT_LAUNCHER there; a test keeps
+# the pins and the launcher in step), and bin/bundled-git.mjs finds it in $STATE/runtime/git for the hub
+# and the device later.
+git_works() {
+  g=$(command -v git 2>/dev/null) || return 1
+  if [ "$(uname -s)" = Darwin ] && [ "$g" = /usr/bin/git ]; then
+    dev=$(/usr/bin/xcode-select -p 2>/dev/null) || return 1
+    [ -x "$dev/usr/bin/git" ] || return 1
+  fi
+  "$g" --version >/dev/null 2>&1
+}
+OWN_GIT="$STATE/runtime/git"
+if [ -x "$OWN_GIT/bin/git" ] && ! git_works; then export PATH="$OWN_GIT/bin:$PATH"; fi
+if ! git_works; then
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) git_name=macOS-arm64 git_sha=a882ec6882416b57d212a22bac845ae27944f96cf73453a864f6a12c17863a79 ;;
+    Darwin-x86_64) git_name=macOS-x64 git_sha=3fdb0c2f102fe0273d64b5d5fb77315c19f2b4648a154593723cb9ed98f2bc7d ;;
+    Linux-aarch64|Linux-arm64) git_name=ubuntu-arm64 git_sha=8626f036e1235f5b209d8331c368d85a9790988fb21a443e5f61662a178abcb6 ;;
+    Linux-x86_64|Linux-amd64) git_name=ubuntu-x64 git_sha=e5bc3e8e80b57a5bcd8da18d59b23f5b39533d19019ac1d50b0bd34f051d111d ;;
+    *) fail 'Install Git, then run this installer again.' ;;
+  esac
+  git_url="https://github.com/desktop/dugite-native/releases/download/v2.56.1/dugite-native-v2.56.1-238326e-$git_name.tar.gz"
+  # someone who chooses another copy (a mirror; the tests) gives its address and hash together
+  if [ -n "${BUBBLE_GIT_DOWNLOAD:-}" ]; then git_url="$BUBBLE_GIT_DOWNLOAD"; git_sha="${BUBBLE_GIT_SHA256:?BUBBLE_GIT_DOWNLOAD needs BUBBLE_GIT_SHA256}"; fi
+  printf '%s\n' '◌ Getting Git ready…'
+  quiet curl -fsSL "$git_url" -o "$TEMP/git.tar.gz"
+  [ "$(sha256 "$TEMP/git.tar.gz")" = "$git_sha" ] || fail 'The Git download was incomplete; run this installer again.'
+  mkdir -p "$TEMP/git"
+  quiet tar -xzf "$TEMP/git.tar.gz" -C "$TEMP/git"
+  # only git, its git-* helpers and mergetools, as the app keeps (keepGitCore): not Git LFS or its credential manager (.NET)
+  for f in "$TEMP/git/libexec/git-core/"*; do
+    n=$(basename "$f")
+    case "$n" in git-lfs*|git-credential-manager*) rm -rf "$f" ;; git|git-*|mergetools) ;; *) rm -rf "$f" ;; esac
+  done
+  # bin/git and bin/scalar are copies of what's in git-core; the launcher replaces them
+  rm -rf "$TEMP/git/bin" "$TEMP/git/share/bash-completion"
+  mkdir -p "$TEMP/git/bin"
+  # it can sit in any folder, so the launcher says where its helpers are (as GitHub Desktop does)
+  cat >"$TEMP/git/bin/git" <<'SH'
+#!/bin/sh
+# Bubble AI's own Git (dugite-native v2.56.1): it can sit in any folder, so say where its helpers are.
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P) || exit 127
+GIT_EXEC_PATH="$root/libexec/git-core"
+GIT_TEMPLATE_DIR="$root/share/git-core/templates"
+export GIT_EXEC_PATH GIT_TEMPLATE_DIR
+if [ -z "$GIT_SSL_CAINFO" ] && [ -f "$root/ssl/cacert.pem" ]; then
+  ca=
+  for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+    if [ -f "$f" ]; then ca=$f; break; fi
+  done
+  if [ -z "$ca" ]; then GIT_SSL_CAINFO="$root/ssl/cacert.pem"; export GIT_SSL_CAINFO; fi
+fi
+exec "$GIT_EXEC_PATH/git" "$@"
+SH
+  chmod 755 "$TEMP/git/bin/git"
+  rm -rf "$OWN_GIT"
+  mv "$TEMP/git" "$OWN_GIT"
+  export PATH="$OWN_GIT/bin:$PATH"
+  git_works || fail "Bubble AI's Git didn't start; check $LOG and run this installer again."
+  printf '%s\n' '✓ Downloaded Git'
+fi
 # Update only a clean checkout; never discard someone's local changes.
 if [ -d "$DIR/.git" ]; then
   origin=$(git -C "$DIR" remote get-url origin)

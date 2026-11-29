@@ -488,7 +488,7 @@ function Harnesses({ node: n }: { node: NodeInfo }) {
     setNote(null);
     try {
       const result = await api("POST", `/api/nodes/${n.id}/install`, { harness: h.id });
-      setNote(h.install?.installer ? installedNote(h, n.name, result) : `${h.label} is installed. Sign it in on ${n.name}: ${h.login ?? h.binary}`);
+      setNote(h.install?.installer === "hermes" ? installedNote(h, n.name, result) : `${h.label} is installed. Sign it in on ${n.name}: ${h.login ?? h.binary}`);
     } catch (e) {
       setError({ text: (e as Error).message, details: errorDetails(e) });
     } finally {

@@ -7,6 +7,7 @@
 // on PATH is that Apple stand-in (then Bubble AI's comes first).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -49,4 +50,13 @@ export function withBundledGit(pathValue, dir, { platform = process.platform, st
   return (theirs && stub(theirs, platform) ? [dir, ...dirs] : [...dirs, dir]).join(path.delimiter);
 }
 
-if (fs.existsSync(path.join(bundledDir, isWin ? "git.exe" : "git"))) process.env.PATH = withBundledGit(process.env.PATH, bundledDir);
+/**
+ * Where install.sh / install.ps1 put Git when the computer had none: ~/.bubble-ai/runtime/git, laid out
+ * like the app's (the same launcher at bin/git on Mac and Linux, MinGit's cmd/git.exe on Windows).
+ * Used only when this isn't the desktop app's own copy, which carries its Git beside it.
+ */
+const installedDir = path.join(os.homedir(), ".bubble-ai", "runtime", "git", isWin ? "cmd" : "bin");
+
+const gitIn = (dir) => fs.existsSync(path.join(dir, isWin ? "git.exe" : "git"));
+const own = [bundledDir, installedDir].find(gitIn);
+if (own) process.env.PATH = withBundledGit(process.env.PATH, own);

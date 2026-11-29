@@ -96,6 +96,51 @@ describe.skipIf(process.platform === "win32")("POSIX installer", () => {
     catch (error) { expect(String((error as { stderr: string }).stderr)).toContain("Node 22 download was incomplete"); }
     expect(fs.existsSync(path.join(f.home, ".bubble-ai/runtime/node"))).toBe(false);
   }, 30_000);
+  it("brings its own Git when this computer's doesn't work (a Mac's stub), checked against its hash", () => {
+    const f = fixture();
+    f.script("git", "exit 1"); // like Apple's stub before the developer tools are installed
+    const pkg = path.join(f.dir, "portable-git");
+    const core = path.join(pkg, "libexec/git-core");
+    fs.mkdirSync(path.join(pkg, "bin"), { recursive: true });
+    fs.mkdirSync(path.join(pkg, "share/git-core/templates"), { recursive: true });
+    fs.mkdirSync(core, { recursive: true });
+    // the real git lives in git-core (bin/git is only a copy the installer swaps for the app's launcher)
+    for (const name of ["git-remote-https", "git-http-backend", "git-credential-manager", "git-lfs", "libSkiaSharp.dylib", "scalar"]) fs.writeFileSync(path.join(core, name), "x");
+    fs.mkdirSync(path.join(core, "mergetools"));
+    fs.writeFileSync(path.join(core, "git"), `#!/bin/sh
+[ -n "$GIT_EXEC_PATH" ] || exit 3
+if [ "$1" = clone ]; then
+  mkdir -p "$3/.git" "$3/bin"
+  printf '%s\\n' 'console.log(JSON.stringify(process.argv.slice(2)))' > "$3/bin/bubble-ai.mjs"
+fi
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(pkg, "bin/git"), "#!/bin/sh\nexit 4\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(pkg, "bin/scalar"), "x");
+    const archive = path.join(f.dir, "git.tar.gz");
+    execFileSync("tar", ["-czf", archive, "-C", pkg, "."]);
+    const sha = createHash("sha256").update(fs.readFileSync(archive)).digest("hex");
+    f.script("curl", `cp ${quote(archive)} "$4"`);
+    Object.assign(f.env, { BUBBLE_GIT_DOWNLOAD: "https://mirror.example/git.tar.gz", BUBBLE_GIT_SHA256: sha });
+    const output = run(f, ["--no-service"]);
+    expect(output).toContain("✓ Downloaded Git");
+    expect(output).toContain("✓ Downloaded Bubble AI");
+    const own = path.join(f.home, ".bubble-ai/runtime/git");
+    // laid out like the app's copy: its launcher at bin/git, and only what the app keeps in git-core
+    expect(fs.readdirSync(path.join(own, "bin"))).toEqual(["git"]);
+    // (apps/desktop/test/git-launcher.test.ts checks this text is the app's GIT_LAUNCHER)
+    const launcher = /<<'SH'\n([\s\S]*?\n)SH\n/.exec(fs.readFileSync(path.join(root, "install.sh"), "utf8"))![1];
+    expect(fs.readFileSync(path.join(own, "bin/git"), "utf8")).toBe(launcher);
+    expect(fs.readdirSync(path.join(own, "libexec/git-core")).sort()).toEqual(["git", "git-http-backend", "git-remote-https", "mergetools"]);
+    // the next run uses it without downloading again
+    f.script("curl", "exit 99");
+    expect(run(f, ["--no-service"])).not.toContain("Downloaded Git");
+    // and a download that isn't the pinned file is refused
+    fs.rmSync(own, { recursive: true });
+    f.script("curl", `printf 'incomplete' > "$4"`);
+    try { run(f, ["--no-service"]); throw new Error("expected failure"); }
+    catch (error) { expect(String((error as { stderr: string }).stderr)).toContain("Git download was incomplete"); }
+    expect(fs.existsSync(own)).toBe(false);
+  }, 30_000);
   it("keeps the old connection flags working", () => {
     const f = fixture();
     run(f, ["--hub", "http://mac:4747", "--token", "test-device-key", "--name", "Laptop"]);

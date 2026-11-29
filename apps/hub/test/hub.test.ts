@@ -757,8 +757,9 @@ describe("agent settings", () => {
     await api("PATCH", `/api/agents/${atlas.id}`, { instructions: "You own the research backlog." });
     const before = node.runs.length;
     await api("POST", `/api/channels/${ch}/messages`, { body: "@atlas status?" });
-    await waitFor(async () => (node.runs.length > before ? true : undefined));
-    const last = node.runs.at(-1)!;
+    // this message's run, not whatever run of Atlas's lands first (one woken before the instructions
+    // were saved arrived after `before` on the 0.1.10 merge's CI and failed this test)
+    const last = await waitFor(async () => node.runs.slice(before).find((r) => r.type === "run" && r.run.agentId === atlas.id && r.run.prompt.includes("@atlas status?")));
     const prompt = last.type === "run" ? last.run.prompt : "";
     expect(prompt).toContain("Always answers in haiku.");
     expect(prompt).not.toContain("tags: [soul]"); // frontmatter stripped
