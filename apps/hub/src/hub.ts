@@ -2136,6 +2136,8 @@ export class Hub {
         ? `Before any of these that nobody asked for in so many words: ${asks.join("; ")}, ask first with approval_request and end your turn; you'll be woken with the answer. Ask about anything else that's hard to undo, too.`
         : `When something is hard to undo and nobody asked for it in so many words, ask first with approval_request and end your turn; you'll be woken with the answer.`,
       background ? "" : `To come back to something at a set time (a reminder they asked for, checking whether a reply came), use followup_set; you'll be woken then.`,
+      !background && channel.kind === "dm" && user ? `\n${this.loops.guide(user.preferredName || user.name)}\n` : "",
+      `When you learn something lasting about a person (a preference, a plan, something they did, a small detail they mention), save it right away with memory_remember. They can see and edit all of it in Bubble AI. Never save passwords, keys or other secrets.`,
       background ? "" : `When someone asks you to change how Bubble AI works for them (how often you check in, quiet hours, what to watch, turning a mod on or off), do it with settings_read and settings_change instead of sending them to Settings.`,
       this.computerSection(agent.id),
       skills ? `\n${skills}` : "",
@@ -2155,7 +2157,7 @@ export class Hub {
       .join("\n");
     const prompt = [
       memory ? `\n${memory}` : "",
-      !background && channel.kind === "dm" && user ? `\n${this.loops.promptSection(agent.id, channel.id, user.id, user.preferredName || user.name)}` : "",
+      !background && channel.kind === "dm" && user ? `\n${this.loops.state(agent.id, channel.id, user.id, user.preferredName || user.name)}` : "",
       setup ? `\n${setup}` : "",
       localTime,
       recent.line ? `\n${recent.line} Mention it if it helps with what they asked.` : "",

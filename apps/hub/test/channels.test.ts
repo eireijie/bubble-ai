@@ -165,6 +165,10 @@ describe("who answers in a channel", () => {
     expect(parts.prompt).toContain("run the backtest again");
     expect(parts.prompt).not.toContain("You are @atlas");
     expect(parts.prompt).not.toContain("CEG/VST");
+    // how to keep track and what to remember is standing, not repeated each turn
+    expect(parts.system).toContain("## Keeping track");
+    expect(parts.prompt).not.toContain("## Keeping track");
+    expect(parts.prompt).not.toContain("memory_remember");
     // the joined form keeps all of it, for devices from before
     expect(await hub.buildPrompt(atlas.id, dm.id, null, msg.id)).toContain("CEG/VST");
   });
