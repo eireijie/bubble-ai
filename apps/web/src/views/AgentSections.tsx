@@ -16,7 +16,7 @@ export const TAB_TITLES: Record<AgentTab, string> = {
   wallpaper: "Background",
   settings: "Settings",
   more: "More",
-  library: "Files",
+  library: "Library",
   screen: "Screen",
   voice: "Voice",
   role: "What it does",

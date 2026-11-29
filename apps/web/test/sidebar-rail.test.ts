@@ -64,20 +64,22 @@ describe("docked sidebar", () => {
     return renderToStaticMarkup(createElement(Rail, { route: { view: "dashboard" } }));
   }
 
-  it("opens at the remembered width: your initials and + on top, the list, five places at the foot, a resize edge", () => {
+  it("opens at the remembered width: the + on top, the list, you in a glass strip at the foot, a resize edge", () => {
     const html = render({ width: 360, collapsed: false });
     expect(html).toContain("width:360px");
     expect(html).toContain('role="separator"');
     expect(html).toContain(">Iris<");
-    // round 11: your initials open settings, and the + menu sits beside them
-    expect(html).toMatch(/aria-label="You and settings"[^>]*>[^]*?<span>SR<\/span>/);
+    // 2026-11-28: the + alone on top (no initials there)
     expect(html).toContain('aria-label="New agent, team or chat"');
-    // the five places, icon-only, in the strip at the foot (a guest gets fewer: guest-computers.test.ts)
-    const places = html.slice(html.indexOf('aria-label="Places"'));
-    for (const place of ["Chats", "Computers", "Memory", "Marketplace", "More"]) expect(places).toMatch(new RegExp(`aria-label="${place}[",]`));
-    expect(places).toContain('href="#/computers" aria-label="Computers"');
-    expect(places).toContain('data-tour="vault"');
-    expect(places).toContain('href="#/marketplace" aria-label="Marketplace"');
+    expect(html.slice(0, html.indexOf("side-list"))).not.toContain("<span>SR</span>");
+    // you at the foot: your initials, name and the up-down mark, opening the Profile
+    const you = html.slice(html.indexOf('class="you-strip"') - 300);
+    expect(you).toMatch(/href="#\/settings"/);
+    expect(you).toContain("you-lens");
+    expect(you).toContain("<span>SR</span>");
+    expect(you).toContain(">Sam Rivera<");
+    // no places row and no More menu: the Profile holds them (guest-computers.test.ts)
+    for (const gone of ['aria-label="Places"', 'href="#/computers"', 'href="#/marketplace"', 'aria-label="More"', 'data-tour="vault"']) expect(html).not.toContain(gone);
     // no search box, no account button, no Connect apps pill
     for (const gone of ['aria-label="Search"', 'aria-label="Account, settings and help"', ">Connect apps<", "Connect apps"]) expect(html).not.toContain(gone);
     // no All / Your turn filter and no Needs you row (round 4): a blue dot on the chat says it
@@ -148,11 +150,13 @@ describe("docked sidebar", () => {
     const html = render({ width: 360, collapsed: true });
     expect(html).toContain(`width:${SIDEBAR.rail}px`);
     expect(html).not.toContain(">Iris<");
-    // + at the top, the agent column, and your initials at the foot, which open a menu of the five places
-    for (const place of ["New agent, team or chat", "Iris", "Your profile, settings and places"]) expect(html).toContain(`aria-label="${place}`);
-    expect(html).toContain('aria-haspopup="menu"');
-    // the full sidebar has no such menu button: the places sit in its foot instead
-    expect(render({ width: 360, collapsed: false })).not.toContain("Your profile, settings and places");
+    // + at the top, the agent column, a way to open the sidebar, and your initials, which open the Profile directly (no menu)
+    for (const place of ["New agent, team or chat", "Iris", "Open the sidebar", "Sam Rivera: your profile"]) expect(html).toContain(`aria-label="${place}`);
+    const foot = html.slice(html.indexOf('aria-label="Open the sidebar"'));
+    expect(foot).toMatch(/href="#\/settings"[^>]*aria-label="Sam Rivera: your profile/);
+    expect(foot).not.toContain('aria-haspopup="menu"');
+    // the full sidebar has no open button
+    expect(render({ width: 360, collapsed: false })).not.toContain("Open the sidebar");
   });
 
   it("starts at the default width with nothing saved", () => expect(render(null)).toContain(`width:${SIDEBAR.default}px`));

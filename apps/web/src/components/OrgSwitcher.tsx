@@ -28,7 +28,8 @@ const ROLE = { owner: "Owner", member: "Member", guest: "Guest" } as const;
  * join one with an invite link or code. Shown as a popover beside the rail on desktops and as a
  * sheet on phones.
  */
-export function OrgList({ onDone, onNewOrg }: { onDone: () => void; onNewOrg?: () => void }) {
+/** Your workspaces, then New workspace and Join. `plain` draws it as part of a page (the Workspace page), not a menu. */
+export function OrgList({ onDone, onNewOrg, plain }: { onDone: () => void; onNewOrg?: () => void; plain?: boolean }) {
   const me = useStore((s) => s.me)!;
   const { orgs } = useOrgs();
   const [busy, setBusy] = useState<string | null>(null);
@@ -62,13 +63,15 @@ export function OrgList({ onDone, onNewOrg }: { onDone: () => void; onNewOrg?: (
   };
 
   const row = "w-full flex items-center gap-3 min-h-11 px-3.5 rounded-xl text-left text-body hover:bg-hover";
+  // a menu takes Escape and arrow keys; on a page it is just rows (a menu there would keep Escape from closing the pop-up)
+  const item = plain ? undefined : "menuitem";
   return (
-    <div role="menu" aria-label="Switch workspace" className="py-1.5">
+    <div role={plain ? "group" : "menu"} aria-label="Switch workspace" className="py-1.5">
       <div className="px-3.5 pt-1 pb-1.5 text-xs font-medium uppercase tracking-wide text-faint">Workspaces</div>
       {list.map((o) => {
         const isCurrent = o.current || o.id === me.workspace.id;
         return (
-          <button key={o.id} role="menuitem" disabled={!!busy} onClick={() => void pick(o)} className={cx(row, "min-h-[54px] disabled:opacity-60")}>
+          <button key={o.id} role={item} disabled={!!busy} onClick={() => void pick(o)} className={cx(row, "min-h-[54px] disabled:opacity-60")}>
             <span className="relative">
               <OrgTile size={36} />
               {o.unread && !isCurrent && <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-badge ring-2 ring-panel" aria-label="New messages" />}
@@ -83,7 +86,7 @@ export function OrgList({ onDone, onNewOrg }: { onDone: () => void; onNewOrg?: (
       })}
       <div className="h-px bg-line mx-2 my-1.5" />
       {me.hubOwner !== false && (
-        <button role="menuitem" onClick={() => (onNewOrg ? onNewOrg() : setNewOrg(true))} className={row}>
+        <button role={item} onClick={() => (onNewOrg ? onNewOrg() : setNewOrg(true))} className={row}>
           <Plus size={20} strokeWidth={1.7} className="text-muted" />
           <span className="flex-1">New workspace</span>
         </button>

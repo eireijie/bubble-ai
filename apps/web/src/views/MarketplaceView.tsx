@@ -144,8 +144,8 @@ export function modWhere(k: FeatureKey): string {
 /** A mod's own settings, as rows on its page: where they live, and the way there. */
 const MOD_ROWS: Record<FeatureKey, { label: string; value?: string; to?: Route }[]> = {
   background: [{ label: "Checks", value: "Each agent, under More" }],
-  routines: [{ label: "Routines", value: "Each agent, under More" }],
-  teach: [{ label: "Teach", value: "Each agent, under Knows" }],
+  routines: [{ label: "Routines", value: "Each agent's profile, under Routines" }],
+  teach: [{ label: "Teach", value: "A computer's menu, Teach a task" }],
   tasks: [{ label: "Tasks", to: { view: "tasks" } }],
   buddy: [{ label: "Where", value: "On your desktop" }],
   invite: [{ label: "People", to: { view: "settings", page: "people" } }],
