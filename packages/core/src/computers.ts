@@ -99,6 +99,8 @@ export const DeviceCapabilities = z.object({
   commands: z.record(z.string().max(100), z.boolean()).optional(),
   /** a Mac: what the Apple mod's bridge can reach (Messages, Contacts, Calendar, Reminders) */
   apple: AppleMacStatus.optional(),
+  /** takes a run's `system` and `context` apart from its prompt (RunRequest); older devices get them joined into the prompt */
+  runParts: z.boolean().optional(),
 });
 export type DeviceCapabilities = z.infer<typeof DeviceCapabilities>;
 

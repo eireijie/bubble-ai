@@ -112,6 +112,8 @@ export function codexArgs(input: RunInput, personalServers: string[] = []): stri
   if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers));
   common.push(...codexConnectionArgs(input.connection));
   common.push(...codexMcpConfig(input).overrides);
+  // Bubble AI's standing instructions as Codex's own developer instructions, not part of the message
+  if (input.system?.trim()) common.push("-c", `developer_instructions=${tomlString(input.system)}`);
   return input.sessionId ? ["exec", "resume", input.sessionId, ...common, "-"] : ["exec", ...common, "-"];
 }
 
@@ -270,6 +272,7 @@ export const codex: HarnessAdapter = {
   id: "codex",
   label: "Codex",
   binary: "codex",
+  systemPrompt: true,
 
   async catalog(place?: CatalogPlace): Promise<HarnessCatalog> {
     let models: ModelOption[] = [];

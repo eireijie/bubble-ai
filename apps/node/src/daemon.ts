@@ -403,6 +403,7 @@ export class NodeDaemon {
     const apps = await detectRemoteApps().catch(() => []);
     if (apps.length) caps.remoteApps = apps;
     caps.paused = this.local.paused;
+    caps.runParts = true;
     caps.commands = this.commandsHere();
     if (this.apple) {
       caps.apple = await this.apple.status().catch(() => undefined);
@@ -907,7 +908,7 @@ export class NodeDaemon {
     const attempt = async (sessionId: string | null) =>
       adapter.run(
         {
-          prompt: run.prompt,
+          ...runPrompt(run, sessionId, adapter.systemPrompt === true),
           cwd,
           // a background check can run on its own (usually smaller) model; fast mode is the agent's, for its own model
           // on a connection with no model picked: the one the hub chose from what the connection offers
@@ -1547,4 +1548,14 @@ export function hubUnreachableMessage(device: string, hub: string, err: unknown)
   if (status === 401 || status === 403) return `${device} isn't signed in to Bubble AI any more (${hub} turned it away). Pair it again from Computers, then ask again.`;
   if (typeof status === "number") return `${device} reached Bubble AI but it answered with an error (${status}: ${(err as Error).message}). Try again in a moment.`;
   return `${device} couldn't reach Bubble AI at ${hub}. Check that it's online and the Bubble AI hub is running, then try again.`;
+}
+
+/**
+ * What a harness is sent for a run: Bubble AI's standing instructions as its own system instructions
+ * where it takes them (else at the top), and the conversation so far only when it starts a new
+ * session, since a continued session already holds it. Exported for tests.
+ */
+export function runPrompt(run: { prompt: string; system?: string; context?: string }, sessionId: string | null, takesSystem: boolean): { prompt: string; system?: string } {
+  const prompt = [takesSystem ? "" : run.system, sessionId ? "" : run.context, run.prompt].filter((s) => s?.trim()).join("\n\n");
+  return takesSystem && run.system?.trim() ? { prompt, system: run.system } : { prompt };
 }

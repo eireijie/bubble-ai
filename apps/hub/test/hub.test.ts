@@ -1284,8 +1284,8 @@ describe("runs that go wrong", () => {
 
   it("says so when a prompt can't even be built", async () => {
     const ch = (room({ name: "no-prompt" })).data.id;
-    const original = hub.buildPrompt;
-    hub.buildPrompt = async () => {
+    const original = hub.buildRunParts;
+    hub.buildRunParts = async () => {
       throw new Error("vault exploded");
     };
     try {
@@ -1294,7 +1294,7 @@ describe("runs that go wrong", () => {
       expect(status.type === "status" && status.text).toBe("Run failed: couldn't prepare the request: vault exploded");
       expect((await api<any[]>("GET", "/api/agents")).data.find((a) => a.id === nova.id).status).toBe("online");
     } finally {
-      hub.buildPrompt = original;
+      hub.buildRunParts = original;
     }
   });
 

@@ -25,13 +25,21 @@ export function claudeMcpConfig(input: RunInput): { mcpServers: Record<string, u
 }
 
 /**
- * CLI arguments for one run. Soul and instructions travel in the prompt rather than
- * --append-system-prompt: a resumed session replays its original system prompt, so
- * edits would never reach an ongoing conversation. The MCP config holds the agent's token
- * and connector secrets, so a run passes it as a private file (`mcpConfigFile`) rather than
+ * Claude Code's own tools an agent may use without anyone there to say yes, by access level. A run
+ * has nobody to answer a permission prompt, so anything not listed is refused: at "edit" it runs
+ * commands and reads the web like Claude Code in a terminal; "read-only" stays in plan mode;
+ * "full" bypasses prompts altogether.
+ */
+const OWN_TOOLS: Record<AccessLevel, string[]> = { "read-only": ["WebSearch", "WebFetch"], edit: ["Bash", "WebSearch", "WebFetch", "Edit", "Write", "NotebookEdit"], full: [] };
+
+/**
+ * CLI arguments for one run. Bubble AI's standing instructions (`system`) go in as Claude Code's own
+ * system prompt from a private file, with the snapshot off so a resumed session rebuilds it every turn
+ * and edits to the soul or instructions reach an ongoing conversation. The MCP config holds the agent's
+ * token and connector secrets, so a run passes it as a private file (`mcpConfigFile`) rather than
  * inline, where `ps` would show it. Exported for tests.
  */
-export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string } = {}): string[] {
+export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; systemFile?: string } = {}): string[] {
   // partial messages stream the reply as it's written, so a voice call can speak its first sentence early
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
   if (input.sessionId) args.push("--resume", input.sessionId);
@@ -42,11 +50,15 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string } = {
   if (input.fast) args.push("--settings", JSON.stringify({ fastMode: true }));
   // not the person's own plugins, hooks, MCP servers or browser link: only what Bubble AI passes in below
   if (input.ownPlugins !== true) args.push("--strict-mcp-config", "--setting-sources", input.ownMemory ? "user,project,local" : "project,local", "--no-chrome");
-  const mcp = claudeMcpConfig(input);
-  if (mcp) {
-    args.push("--mcp-config", opts.mcpConfigFile ?? JSON.stringify(mcp));
-    args.push("--allowedTools", Object.keys(mcp.mcpServers).map((n) => `mcp__${n}`).join(","));
+  if (input.system?.trim()) {
+    if (opts.systemFile) args.push("--append-system-prompt-file", opts.systemFile);
+    else args.push("--append-system-prompt", input.system);
+    args.push("--system-prompt-snapshot", "off");
   }
+  const mcp = claudeMcpConfig(input);
+  if (mcp) args.push("--mcp-config", opts.mcpConfigFile ?? JSON.stringify(mcp));
+  const allowed = [...OWN_TOOLS[input.access ?? "edit"], ...Object.keys(mcp?.mcpServers ?? {}).map((n) => `mcp__${n}`)];
+  if (allowed.length) args.push("--allowedTools", allowed.join(","));
   return args;
 }
 
@@ -69,6 +81,7 @@ export const claudeCode: HarnessAdapter = {
   id: "claude-code",
   label: "Claude Code",
   binary: "claude",
+  systemPrompt: true,
 
   async catalog(place?: CatalogPlace): Promise<HarnessCatalog> {
     // Claude Code has no model-list command; these aliases always resolve to the latest model of each tier.
@@ -112,7 +125,8 @@ export const claudeCode: HarnessAdapter = {
     try {
       const mcp = claudeMcpConfig(input);
       const mcpFile = mcp ? await files.add("mcp.json", JSON.stringify(mcp)) : undefined;
-      const l = await launched(input, this.binary, claudeArgs(input, { mcpConfigFile: mcpFile?.path }), claudeEnv(input), files.list);
+      const systemFile = input.system?.trim() ? await files.add("system.md", input.system) : undefined;
+      const l = await launched(input, this.binary, claudeArgs(input, { mcpConfigFile: mcpFile?.path, systemFile: systemFile?.path }), claudeEnv(input), files.list);
       proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: input.prompt, signal: input.signal }, (m) => {
         for (const e of parseClaudeLine(m, toolNames, streamed)) {
           if (e.type === "session") sessionId = e.id;

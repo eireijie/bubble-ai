@@ -19,7 +19,7 @@ describe("connectors reach the harness", () => {
     expect(config.mcpServers.github).toEqual({ type: "http", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer t0k" } });
     expect(config.mcpServers.postgres).toEqual({ type: "stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-postgres", "postgres://h/db"], env: { PGSSL: "1" } });
     expect(config.mcpServers.legacy.type).toBe("sse");
-    expect(a[a.indexOf("--allowedTools") + 1].split(",")).toEqual(["mcp__wisp", "mcp__github", "mcp__postgres", "mcp__legacy"]);
+    expect(a[a.indexOf("--allowedTools") + 1].split(",").filter((t) => t.startsWith("mcp__"))).toEqual(["mcp__wisp", "mcp__github", "mcp__postgres", "mcp__legacy"]);
   });
 
   it("claude: connectors alone still produce a config", () => {

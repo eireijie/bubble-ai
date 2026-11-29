@@ -1546,12 +1546,15 @@ export class Hub {
     if (agent.computerId) this.computers.dropHelp(agent.computerId, agent.id);
     // lets browsers show "Nova: thinking" right away, before the harness streams anything
     if (!run.kind || run.kind === "greet") this.broadcast(conn.workspaceId, { type: "run_event", runId: run.id, agentId: agent.id, channelId: run.channelId, ...this.whereRuns(run), event: { type: "status", text: "started" } }, this.audience(run.channelId));
-    this.buildPrompt(agent.id, run.channelId, run.threadId, run.triggerMessageId, run).then(
-      async (prompt) => {
+    this.buildRunParts(agent.id, run.channelId, run.threadId, run.triggerMessageId, run).then(
+      async (parts) => {
         // sign-ins to remote connectors that are about to expire are refreshed first
         await this.connectors.prepare(agent.id).catch(() => {});
         // the hub stopped while this was being prepared: its database is closed and its devices are gone
         if (this.closed) return;
+        // a device from before run parts gets them joined, as it always did
+        const apart = !!this.store.nodeCapabilities(conn.nodeId)?.runParts;
+        const prompt = apart ? parts.prompt : [parts.system, parts.context, parts.prompt].filter(Boolean).join("\n");
         // looked up after the prompt so a task handed out in this same tick is linked to its thread by now
         const workspace = this.workspaceFor(run);
         // a task the agent starts on is being worked on
@@ -1578,7 +1581,7 @@ export class Hub {
         const threadId = run.kind === "background" ? BACKGROUND_THREAD : run.kind === "memory" ? MEMORY_THREAD : run.kind === "triage" ? TRIAGE_THREAD : run.threadId;
         this.send(conn, {
           type: "run",
-          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, hop: run.hop, ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(this.chatOfRun(run) ? { conversation: this.chatOfRun(run) } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
+          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(this.chatOfRun(run) ? { conversation: this.chatOfRun(run) } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
         });
       },
       // the prompt couldn't be built (a vault read failed, say): say so like any other failure
@@ -1990,9 +1993,8 @@ export class Hub {
   }
 
   /**
-   * The prompt an agent receives: its soul (who it is), its instructions (its job),
-   * where it is, the recent conversation, and the new message. Sent fresh every run so
-   * edits to the soul or instructions apply to ongoing conversations too.
+   * The prompt an agent receives, as one text: its standing instructions, the conversation so far,
+   * and the new message (see buildRunParts).
    */
   async buildPrompt(
     agentId: string,
@@ -2001,10 +2003,31 @@ export class Hub {
     triggerId: string,
     run?: { id?: string; discussionId: string | null; phase: string | null; kind?: RunKind | null; requestedBy?: string | null },
   ): Promise<string> {
+    const p = await this.buildRunParts(agentId, channelId, threadId, triggerId, run);
+    return [p.system, p.context, p.prompt].filter(Boolean).join("\n");
+  }
+
+  /**
+   * What an agent is sent for a run, in three parts:
+   * - `system`: who it is and how Bubble AI works for it (soul, role, instructions, its tools). The
+   *   harness takes it as its own system instructions, rebuilt every turn, so edits reach ongoing chats.
+   * - `context`: the conversation so far. Only a harness starting a new session gets it; a continued
+   *   session already has it.
+   * - `prompt`: what's new this turn: the message, plus what changes with it (memory found for it, the time).
+   * Work with its own prompt (memory passes, greetings, sorting, a harness command) comes as `prompt` alone.
+   */
+  async buildRunParts(
+    agentId: string,
+    channelId: string,
+    threadId: string | null,
+    triggerId: string,
+    run?: { id?: string; discussionId: string | null; phase: string | null; kind?: RunKind | null; requestedBy?: string | null },
+  ): Promise<{ system: string; context: string; prompt: string }> {
+    const only = (prompt: string) => ({ system: "", context: "", prompt });
     const { store } = this;
-    if (run?.kind === "memory" && run.id) return this.autoMemory.prompt({ id: run.id, agentId });
-    if (run?.kind === "greet") return greetingPrompt(this, agentId, run.requestedBy ?? null);
-    if (run?.kind === "triage" && run.id) return this.triage.prompt({ id: run.id, agentId, requestedBy: run.requestedBy ?? null });
+    if (run?.kind === "memory" && run.id) return only(await this.autoMemory.prompt({ id: run.id, agentId }));
+    if (run?.kind === "greet") return only(await greetingPrompt(this, agentId, run.requestedBy ?? null));
+    if (run?.kind === "triage" && run.id) return only(await this.triage.prompt({ id: run.id, agentId, requestedBy: run.requestedBy ?? null }));
     const agent = store.agent(agentId)!;
     const channel = store.channel(channelId)!;
     // a background check has no message that woke it; it gets its own section instead
@@ -2030,8 +2053,8 @@ export class Hub {
     const trigger = found ? store.withReplyQuote(found) : { body: "", parts: [], author: { kind: "user" as const, id: "system" }, replyTo: undefined };
     // a harness's own command goes to it exactly as typed, into the same conversation
     const command = !background && trigger.author.kind === "user" ? this.commandFor(agent, trigger.body) : null;
-    if (command?.via === "raw") return `/${command.name}${command.args ? ` ${command.args}` : ""}`;
-    if (!background && trigger.author.kind === "user" && this.isSummaryCompact(agent, trigger.body)) return SUMMARY_REQUEST;
+    if (command?.via === "raw") return only(`/${command.name}${command.args ? ` ${command.args}` : ""}`);
+    if (!background && trigger.author.kind === "user" && this.isSummaryCompact(agent, trigger.body)) return only(SUMMARY_REQUEST);
     const others = store
       .agents(agent.workspaceId)
       .filter((a) => a.id !== agent.id)
@@ -2082,7 +2105,7 @@ export class Hub {
       ? "Your soul is locked by your owner; don't try to edit it."
       : "As you learn who you are, you may refine it with memory_write on me/SOUL.md. Keep it short.";
 
-    return [
+    const system = [
       `You are @${agent.handle} ("${agent.name}"), an agent in the Bubble AI workspace "${store.workspace(agent.workspaceId)?.name}".`,
       // models often don't know their exact version, so say what this agent actually runs on
       `You run in ${harnessLabel(agent.harness)} with ${agent.model ? `the model "${agent.model}"` : "its default model"}${agent.settings.effort ? ` at ${agent.settings.effort} reasoning effort` : ""}. If asked what model you are, say exactly that.`,
@@ -2091,7 +2114,6 @@ export class Hub {
       agent.instructions ? `\n## Your instructions (from your owner): your job\n${agent.instructions}` : "",
       leading ? `\n${leading}` : "",
       making ? `\n${making}` : "",
-      memory ? `\n${memory}` : "",
       `\n## Where you are`,
       background ? `Other agents in the workspace: ${others.join(", ") || "none yet"}.` : `You are replying in ${where}. Other agents you can bring in by @mentioning them: ${others.join(", ") || "none yet"}.`,
       channelNotes ? `\n## This channel\n${channelNotes}` : "",
@@ -2103,28 +2125,39 @@ export class Hub {
         ? `Before any of these that nobody asked for in so many words: ${asks.join("; ")}, ask first with approval_request and end your turn; you'll be woken with the answer. Ask about anything else that's hard to undo, too.`
         : `When something is hard to undo and nobody asked for it in so many words, ask first with approval_request and end your turn; you'll be woken with the answer.`,
       background ? "" : `To come back to something at a set time (a reminder they asked for, checking whether a reply came), use followup_set; you'll be woken then.`,
-      !background && channel.kind === "dm" && user ? `\n${this.loops.promptSection(agent.id, channel.id, user.id, user.preferredName || user.name)}` : "",
-      setup ? `\n${setup}` : "",
       background ? "" : `When someone asks you to change how Bubble AI works for them (how often you check in, quiet hours, what to watch, turning a mod on or off), do it with settings_read and settings_change instead of sending them to Settings.`,
-      localTime,
       this.computerSection(agent.id),
       skills ? `\n${skills}` : "",
-      connectors ? `\n${connectors}${recent.line ? `\n${recent.line} Mention it if it helps with what they asked.` : ""}` : "",
+      connectors ? `\n${connectors}` : "",
       storage ? `\n${storage}` : "",
       apple ? `\n${apple}` : "",
-      routines ? `\n${routines}` : "",
-      discussion ? `\n${discussion}` : "",
-      background,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const context = [
       parentThread.length ? `\nThis is a sub-thread. Earlier, in the thread it branched off from:\n${parentThread.map((m) => `${this.displayName(m.author)}: ${this.historyLine(m)}`).join("\n")}` : "",
       hasOlder ? `\nThis chat started ${when(chatStart!)}, after a quiet break, so earlier chats here aren't shown. If they refer back to something from before, look with chat_read (before: "${chatStart}").` : "",
       ...earlier.map((e) => `\nAn earlier chat they're picking back up (from ${when(e.at!)}):\n${e.messages.map((m) => `${this.displayName(m.author)}: ${this.historyLine(m)}`).join("\n")}`),
       history.length ? `\nRecent conversation:\n${history.map((m) => `${this.displayName(m.author)}: ${this.historyLine(m)}`).join("\n")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const prompt = [
+      memory ? `\n${memory}` : "",
+      !background && channel.kind === "dm" && user ? `\n${this.loops.promptSection(agent.id, channel.id, user.id, user.preferredName || user.name)}` : "",
+      setup ? `\n${setup}` : "",
+      localTime,
+      recent.line ? `\n${recent.line} Mention it if it helps with what they asked.` : "",
+      routines ? `\n${routines}` : "",
+      discussion ? `\n${discussion}` : "",
+      background,
       background ? "" : trigger.replyTo ? `\nThis message replies to ${this.displayName(trigger.replyTo.author)}'s earlier message${trigger.replyTo.deleted ? " (since deleted)" : `: "${trigger.replyTo.snippet}"`}.` : "",
       background || !isVoiceMessage(trigger) ? "" : `\n${VOICE_CALL_NOTE}`,
       background ? "" : `\nNew message from ${this.displayName(trigger.author)}:\n${withFiles(trigger, command?.via === "prompt" ? skillRequest(command.name, command.args) : trigger.body)}${taskInstructions(store, agent.id, trigger)}`,
     ]
       .filter(Boolean)
       .join("\n");
+    return { system, context: context.trim(), prompt: prompt.trim() };
   }
 }
 
