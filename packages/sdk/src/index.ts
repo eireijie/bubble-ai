@@ -146,6 +146,14 @@ export class WispClient {
   computer<T = any>(action: ComputerAction, on?: { device: string; why?: string }) {
     return this.request<T>("POST", "/api/computers/mine/act", { action, ...(on ? { on: on.device, ...(on.why ? { why: on.why } : {}) } : {}) });
   }
+  /** Its person's devices this agent may use: on or asleep, OS, how it asks, and what it may do there (look, change, run). */
+  devices() {
+    return this.request<{ runsOn: string | null; devices: { name: string; os: string; state: string; lastSeen?: string; asks: string; can: ("look" | "change" | "run")[]; youRunHere?: boolean }[] }>("GET", "/api/devices/mine");
+  }
+  /** Ask to move the chat it's answering in to another device; a person says yes first. */
+  suggestChatMove(device: string, handoff: string, why = "") {
+    return this.request<{ status: "asked"; message: string }>("POST", "/api/chats/move", { device, handoff, why });
+  }
   /** Its person's own computers this agent may use, and whether it asks first ("ask") or tells after ("tell"). */
   myDevices() {
     return this.request<{ id: string; name: string; how: "ask" | "tell"; online: boolean; screenOn: boolean }[]>("GET", "/api/computers/mine/devices");

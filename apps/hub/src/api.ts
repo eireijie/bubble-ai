@@ -1711,7 +1711,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const p = resolveToken(db, bearer(req.headers.authorization));
     if (!p || p.kind !== "node") return reply.code(401).send({ error: "node token required" });
     const agent = store.agent((req.params as { id: string }).id);
-    if (!agent || agent.nodeId !== p.subjectId) return reply.code(404).send({ error: "that agent isn't on this device" });
+    // its own device, or one a chat of its moved to
+    const placed = !!agent && hub.placements.agentsPlacedOn(p.subjectId).some((a) => a.id === agent.id);
+    if (!agent || (agent.nodeId !== p.subjectId && !placed)) return reply.code(404).send({ error: "that agent isn't on this device" });
     return { token: issueToken(db, "agent", agent.id, agent.workspaceId, `harness:${p.subjectId}`) };
   });
 
@@ -1719,7 +1721,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/node/agents", async (req, reply) => {
     const p = resolveToken(db, bearer(req.headers.authorization));
     if (!p || p.kind !== "node") return reply.code(401).send({ error: "node token required" });
-    return store.agentsOnNode(p.subjectId);
+    // and agents with a chat moved here, which run here for that chat
+    return [...store.agentsOnNode(p.subjectId), ...hub.placements.agentsPlacedOn(p.subjectId)];
   });
 
   // --- teams: read-only, a channel's team is edited with the channel ---------

@@ -67,23 +67,30 @@ export function x11Clipboard(sh: ShRunner): Clipboard {
 }
 
 /**
+ * A path in the home folder, as its real path: `~`, `~/x`, a path relative to the home folder, or an
+ * absolute one inside it. Anything outside (after following links) is refused. With `mustExist`
+ * false, a path whose last parts don't exist yet is fine (it's about to be made).
+ */
+export async function insideHome(home: string, p: string, mustExist = true): Promise<string> {
+  const abs = path.resolve(home, expandHome(p, home));
+  // a folder that doesn't exist yet: the real path of the part that does, plus the rest
+  let real: string | null = null;
+  for (let at = abs, rest = ""; !real; rest = path.join(path.basename(at), rest), at = path.dirname(at)) {
+    real = await fs.realpath(at).then((r) => path.join(r, rest), () => null);
+    if (!real && (mustExist || at === path.dirname(at))) throw new ActionError(`There is no ${path.basename(abs)} here`);
+  }
+  const homeReal = await fs.realpath(home);
+  const rel = path.relative(homeReal, real);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) throw new ActionError("Only files in your home folder can be reached from Bubble AI");
+  return real;
+}
+
+/**
  * Files on this device itself, for its owner. Only inside the home folder: that's where people's
  * files are, and it keeps system folders out of reach.
  */
 export function localFiles(home = os.homedir()): Files {
-  const inside = async (p: string, mustExist = true) => {
-    const abs = path.resolve(expandHome(p, home));
-    // a folder that doesn't exist yet: the real path of the part that does, plus the rest
-    let real: string | null = null;
-    for (let at = abs, rest = ""; !real; rest = path.join(path.basename(at), rest), at = path.dirname(at)) {
-      real = await fs.realpath(at).then((r) => path.join(r, rest), () => null);
-      if (!real && (mustExist || at === path.dirname(at))) throw new ActionError(`There is no ${path.basename(abs)} here`);
-    }
-    const homeReal = await fs.realpath(home);
-    const rel = path.relative(homeReal, real);
-    if (rel.startsWith("..") || path.isAbsolute(rel)) throw new ActionError("Only files in your home folder can be reached from Bubble AI");
-    return real;
-  };
+  const inside = (p: string, mustExist = true) => insideHome(home, p, mustExist);
   return {
     async list(folder) {
       const dir = await inside(folder ?? "~");
