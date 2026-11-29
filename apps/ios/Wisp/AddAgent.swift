@@ -370,7 +370,7 @@ struct AddAgent: View {
   }
 
   @ViewBuilder private var who: some View {
-    CardCaption("Who can ask it")
+    CardCaption("Who can message")
     Segments(options: [("me", "Only me"), ("anyone", "Anyone"), ("people", "Picked")], selection: $draft.respondTo, id: "new-who")
     if draft.respondTo == "people" {
       if store.otherPeople.isEmpty {

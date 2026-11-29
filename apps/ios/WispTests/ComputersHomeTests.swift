@@ -52,8 +52,9 @@ final class ComputersHomeTests: XCTestCase {
     // the old Devices entry points set this route; the tab then shows the device (or the page)
     XCTAssertEqual(Route.device(id: nil).tab, .computers)
     XCTAssertEqual(Route.computer(id: "c1").tab, .computers)
-    XCTAssertEqual(Route.inbox.tab, .more)
-    XCTAssertEqual(Route.approval(id: "a1").tab, .more)
+    // the Inbox and approvals open in your profile, a sheet over Chats
+    XCTAssertEqual(Route.inbox.tab, .chats)
+    XCTAssertEqual(Route.approval(id: "a1").tab, .chats)
     XCTAssertEqual(Route.chat(channelId: "c", threadId: nil).tab, .chats)
     XCTAssertNotEqual(Route.device(id: nil), Route.device(id: "n1"))
     XCTAssertEqual(Route.device(id: "n1"), Route.device(id: "n1"))

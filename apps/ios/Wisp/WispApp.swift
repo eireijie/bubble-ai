@@ -127,14 +127,18 @@ struct LaunchSplash: View {
   }
 }
 
-/** The five places on the bottom bar (MainBar.swift, round 11): Chats, Computers (hidden for guests), Memory, Marketplace and More. */
-enum MainTab: Int, CaseIterable { case chats, computers, memory, marketplace, more }
+/** The four places on the bottom bar (MainBar.swift): Chats, Computers, Memory and Marketplace. Everything else is in your profile. */
+enum MainTab: Int, CaseIterable {
+  case chats, computers, memory, marketplace
+
+  /** the tabs someone sees: guests only get Chats and Memory, like the web */
+  static func shown(guest: Bool) -> [MainTab] { guest ? [.chats, .memory] : allCases }
+}
 
 struct MainTabs: View {
   @Environment(Store.self) private var store
   @State private var bar = MainBarModel()
-  @State private var orgs = false
-  /** You and settings (round 11): a sheet from your initials at the top of Chats */
+  /** your profile: a sheet from your initials at the top of Chats */
   @State private var settings = false
   /** the first run, over everything, when nobody has made an agent on this Bubble AI yet */
   @State private var onboarding: String?
@@ -157,10 +161,8 @@ struct MainTabs: View {
     .tint(Palette.accent)
     .onChange(of: bar.tab, initial: true) { _, t in visited.insert(t) }
     .environment(\.openSettings, SheetOpener(open: { settings = true }))
-    .environment(\.openOrganizations, SheetOpener(open: { orgs = true }))
     .overlay(alignment: .top) { AppBanners() }
-    .sheet(isPresented: $orgs) { OrgSwitcherSheet().environment(store) }
-    .sheet(isPresented: $settings) { SettingsSheet().environment(store).environment(bar) }
+    .sheet(isPresented: $settings) { ProfileSheet().environment(store).environment(bar) }
     .fullScreenCover(item: Binding(get: { onboarding.map(OnboardingRun.init) }, set: { onboarding = $0?.id })) { run in
       OnboardingFlow(workspaceId: run.id) { channelId in
         onboarding = nil
@@ -176,19 +178,18 @@ struct MainTabs: View {
     // Show me around: the tab its stop is on
     .onChange(of: TourRun.shared.nav) {
       guard TourRun.shared.active, let place = TourRun.shared.place else { return }
-      if place.tab != .computers || store.canViewComputers { bar.tab = place.tab }
+      if MainTab.shown(guest: store.role == "guest").contains(place.tab) { bar.tab = place.tab }
       settings = place.inSettings
-      orgs = false
     }
-    .onChange(of: store.canViewComputers) { _, allowed in
-      if !allowed && bar.tab == .computers { bar.tab = .chats }
+    .onChange(of: store.role) {
+      if !MainTab.shown(guest: store.role == "guest").contains(bar.tab) { bar.tab = .chats }
     }
     .onChange(of: store.unreadTotal, initial: true) { store.updateBadge() }
-    // a tapped notification: go to its tab; the tab's own screen opens the chat, computer or approval
+    // a tapped notification: go to its tab, whose own screen opens the chat or computer; the Inbox and approvals open in your profile
     .onChange(of: store.route, initial: true) { _, route in
-      if route != nil { orgs = false; settings = false }
       guard let route else { return }
       if route.tab == .computers && !store.canViewComputers { store.route = nil; return }
+      settings = route.inProfile
       bar.tab = route.tab
     }
   }
@@ -198,8 +199,7 @@ struct MainTabs: View {
     case .chats: ChatsView()
     case .computers: if store.canViewComputers { ComputersView() }
     case .memory: MemoryTab()
-    case .marketplace: MarketplaceTab()
-    case .more: MoreTab()
+    case .marketplace: if store.role != "guest" { MarketplaceTab() }
     }
   }
 }
@@ -211,8 +211,7 @@ extension Route {
   /** the tab that shows this route's screen */
   var tab: MainTab {
     switch self {
-    case .chat: .chats
-    case .approval, .inbox: .more
+    case .chat, .approval, .inbox: .chats
     case .computer, .device: .computers
     }
   }

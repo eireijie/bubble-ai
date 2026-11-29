@@ -114,7 +114,6 @@ struct ComputerStatus: View {
 /** Every computer in one place: devices with their agents' computers, cloud computers, phones. */
 struct ComputersView: View {
   @Environment(Store.self) private var store
-  @Environment(\.openSettings) private var openSettings
   @State private var path: [ComputersRoute] = []
   @State private var chooser = false
   @State private var pending: AddChoice?

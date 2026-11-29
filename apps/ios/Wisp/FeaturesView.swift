@@ -49,12 +49,12 @@ extension FeatureKey {
     case .background: "each agent's page, under Background"
     case .routines: "each agent's page, under Routines"
     case .teach: "Computers: open one and tap Teach"
-    case .tasks: "Tasks, in More"
+    case .tasks: "your profile, under Tasks"
     case .buddy: "a small bubble on your desktop"
-    case .invite: "Settings, People"
+    case .invite: "Settings › Privacy and data › People"
     case .remoteDesktop: "each device's page"
-    case .storage: "More, under Storage"
-    case .apple: "More, under Apple"
+    case .storage: "your profile, under From your mods"
+    case .apple: "your profile, under From your mods"
     }
   }
 
