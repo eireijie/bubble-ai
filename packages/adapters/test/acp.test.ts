@@ -69,7 +69,7 @@ describe("ACP adapter", () => {
     const events: AdapterEvent[] = [];
     const res = await adapter.run({ prompt: "x", cwd: dir, env, mcp }, (e) => events.push(e));
     expect(res.finalText).toMatch(/^Hello world/);
-    expect(events.some((e) => e.type === "status" && /wisp-mcp/.test(e.text))).toBe(true);
+    expect(events.some((e) => e.type === "status" && /bubble-ai-mcp/.test(e.text))).toBe(true);
   });
 
   it("starts the copy that comes with a VM when a launcher takes it there, not the device's own command", async () => {

@@ -21,7 +21,7 @@ const quote = (s: string) => `'${s.replaceAll("'", "''")}'`;
 /** Rewrite only our names/paths; all arguments and environment settings remain in the definition. */
 export function rewriteService(text: string, moveHome = true): string {
   return text.replace(/ai\.warren\.(hub|node)/g, "ai.wisp.$1")
-    .replace(/Warren (hub|node|device)/g, "Bubble AI $1")
+    .replace(/(?:Warren|Wisp) (hub|node|device)/g, "Bubble AI $1")
     .replace(/WARREN_/g, "BUBBLE_")
     .replace(/([/\\])\.warren(?=[/\\]|[\s"'<]|$)/g, moveHome ? "$1.bubble-ai" : "$1.warren")
     .replace(/\/var\/lib\/warren(?=\/|[\s"'<]|$)/g, "/var/lib/wisp")
@@ -107,16 +107,19 @@ export function migrateServices({ platform = process.platform, home, run = servi
         attempt("systemctl", [...prefix, "stop", oldName]);
       }
     } else if (platform === "win32") {
-      const oldName = `Warren ${kind}`, name = `Wisp ${kind}`;
-      const definition = attempt("powershell.exe", ["-NoProfile", "-Command", `if (Get-ScheduledTask -TaskName ${quote(oldName)} -ErrorAction SilentlyContinue) { Export-ScheduledTask -TaskName ${quote(oldName)} }`]);
-      if (!definition.trim()) continue;
-      if (!removeOnly) {
-        const xml = rewrite(definition, kind);
-        run("powershell.exe", ["-NoProfile", "-Command", `if (-not (Get-ScheduledTask -TaskName ${quote(name)} -ErrorAction SilentlyContinue)) { Register-ScheduledTask -TaskName ${quote(name)} -Xml ${quote(xml)} | Out-Null }`]);
+      // Warren and Wisp task names both become "Bubble AI <kind>"
+      for (const oldName of [`Warren ${kind}`, `Wisp ${kind}`]) {
+        const name = `Bubble AI ${kind}`;
+        const definition = attempt("powershell.exe", ["-NoProfile", "-Command", `if (Get-ScheduledTask -TaskName ${quote(oldName)} -ErrorAction SilentlyContinue) { Export-ScheduledTask -TaskName ${quote(oldName)} }`]);
+        if (!definition.trim()) continue;
+        if (!removeOnly) {
+          const xml = rewrite(definition, kind);
+          run("powershell.exe", ["-NoProfile", "-Command", `if (-not (Get-ScheduledTask -TaskName ${quote(name)} -ErrorAction SilentlyContinue)) { Register-ScheduledTask -TaskName ${quote(name)} -Xml ${quote(xml)} | Out-Null }`]);
+          run("powershell.exe", ["-NoProfile", "-Command", `Start-ScheduledTask -TaskName ${quote(name)}`]);
+        }
+        run("powershell.exe", ["-NoProfile", "-Command", `Stop-ScheduledTask -TaskName ${quote(oldName)} -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName ${quote(oldName)} -Confirm:$false`]);
+        changed.push(oldName);
       }
-      if (!removeOnly) run("powershell.exe", ["-NoProfile", "-Command", `Start-ScheduledTask -TaskName ${quote(name)}`]);
-      run("powershell.exe", ["-NoProfile", "-Command", `Stop-ScheduledTask -TaskName ${quote(oldName)} -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName ${quote(oldName)} -Confirm:$false`]);
-      changed.push(oldName);
     }
   }
   if (changed.length) log(`Bubble AI ${removeOnly ? "removed" : "replaced"} old services: ${changed.join(", ")}`);

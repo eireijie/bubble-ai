@@ -142,7 +142,7 @@ function serviceRunning(kind) {
     else if (process.platform === "linux")
       execFile("systemctl", [...(process.getuid?.() === 0 ? [] : ["--user"]), "is-active", "--quiet", kind === "hub" ? "wisp" : "wisp-node"], { timeout: 4000 }, (err) => resolve(!err));
     else if (process.platform === "win32")
-      execFile("powershell.exe", ["-NoProfile", "-Command", `(Get-ScheduledTask -TaskName 'Wisp ${kind}').State`], { timeout: 4000 }, (err, out) => resolve(!err && out.trim() === "Running"));
+      execFile("powershell.exe", ["-NoProfile", "-Command", `(Get-ScheduledTask -TaskName 'Bubble AI ${kind}','Wisp ${kind}' -ErrorAction SilentlyContinue | Select-Object -First 1).State`], { timeout: 4000 }, (err, out) => resolve(!err && out.trim() === "Running"));
     else resolve(false);
   });
 }
@@ -153,7 +153,7 @@ function restartService(kind) {
     const done = (err) => resolve(!err);
     if (process.platform === "darwin") execFile("launchctl", ["kickstart", "-k", `gui/${process.getuid()}/ai.wisp.${kind}`], { timeout: 8000 }, done);
     else if (process.platform === "linux") execFile("systemctl", [...(process.getuid?.() === 0 ? [] : ["--user"]), "restart", kind === "hub" ? "wisp" : "wisp-node"], { timeout: 8000 }, done);
-    else if (process.platform === "win32") execFile("powershell.exe", ["-NoProfile", "-Command", `$ErrorActionPreference = 'Stop'; Stop-ScheduledTask -TaskName 'Wisp ${kind}'; Start-ScheduledTask -TaskName 'Wisp ${kind}'`], { timeout: 8000 }, done);
+    else if (process.platform === "win32") execFile("powershell.exe", ["-NoProfile", "-Command", `$ErrorActionPreference = 'Stop'; $n = if (Get-ScheduledTask -TaskName 'Bubble AI ${kind}' -ErrorAction SilentlyContinue) { 'Bubble AI ${kind}' } else { 'Wisp ${kind}' }; Stop-ScheduledTask -TaskName $n; Start-ScheduledTask -TaskName $n`], { timeout: 8000 }, done);
     else resolve(false);
   });
 }

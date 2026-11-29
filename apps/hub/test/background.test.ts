@@ -558,8 +558,9 @@ describe("what a check costs", () => {
     await waitFor(() => calls.length > n || undefined);
     expect(calls.at(-1)!.model ?? null).toBeNull();
     await idle();
-    // blank = the agent's own again
-    await owner.request("PUT", `/api/agents/${agentId}/background`, { model: "", effort: null });
+    // "agent" = the agent's own, on purpose (blank = the harness's cheap model when it has one; this test node offers no catalog, so also the agent's own)
+    await owner.request("PUT", `/api/agents/${agentId}/background`, { model: "agent", effort: null });
+    expect((await owner.request("GET", `/api/agents/${agentId}/background`)).background).toMatchObject({ model: "agent" });
     expect((await settle(wake)).model ?? null).toBeNull();
   });
 

@@ -80,6 +80,15 @@ describe("the smallest model a harness offers", () => {
     expect(smallestModel([{ id: "a", label: "Big" }, { id: "b", label: "Other", description: "A fast model for simple work" }])).toBe("b");
   });
 
+  it("uses the harness's own cheap model before guessing", () => {
+    const claude = [{ id: "opus", label: "Opus", description: "Fast and simple" }, { id: "haiku-4-5", label: "Haiku 4.5" }, { id: "sonnet", label: "Sonnet" }];
+    expect(smallestModel(claude, "claude-code")).toBe("haiku-4-5");
+    expect(smallestModel([{ id: "gemini-3-flash", label: "Flash" }, { id: "gemini-3-flash-lite", label: "Flash Lite" }, { id: "gemini-3-pro", label: "Pro" }], "gemini")).toBe("gemini-3-flash-lite");
+    // a harness with no entry, or none of its patterns offered, falls back to the guess
+    expect(smallestModel([{ id: "x-mini", label: "X mini" }, { id: "x", label: "X" }], "goose")).toBe("x-mini");
+    expect(smallestModel([{ id: "big", label: "Big" }], "claude-code")).toBeUndefined();
+  });
+
   it("says nothing when none looks small", () => {
     expect(smallestModel([{ id: "big", label: "Big" }])).toBeUndefined();
     expect(smallestModel([])).toBeUndefined();

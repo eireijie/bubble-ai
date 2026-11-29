@@ -100,7 +100,6 @@ struct MessageRow: View {
   private var onlyLink: Bool { message.replyTo == nil && links.count == 1 && message.body.trimmingCharacters(in: .whitespacesAndNewlines) == links[0].url }
 
   private var held: Bool { actions?.held?.message.id == message.id }
-  private var hasReactions: Bool { (message.reactions ?? []).contains { !$0.actors.isEmpty } }
   /** its thread, from the menu's "Reply in thread" (a swipe to the right is the chat's Back) */
   private var openThread: ThreadRef? { message.deletedAt == nil ? thread : nil }
 
@@ -125,7 +124,7 @@ struct MessageRow: View {
       if Loops.isClosed(message) { ClosedLine(message: message) }
     }
     .padding(.horizontal, 16)
-    .padding(.top, (compact ? 0 : 4) + (hasReactions && showsBubble ? 12 : 0))
+    .padding(.top, compact ? 0 : 4)
     .padding(.bottom, last ? 4 : 1)
     .background {
       if flashed == message.id { Palette.accent.opacity(0.14) }
@@ -149,7 +148,6 @@ struct MessageRow: View {
   @ViewBuilder private var voiceOverActions: some View {
     if store.canReply(message) { Button("Reply") { store.startReply(message, thread: composerThread) } }
     if let openThread { Button("Reply in thread") { actions?.thread = openThread } }
-    if store.canReact(message) { Button("React…") { hold() } }
     if !message.body.isEmpty { Button("Copy") { UIPasteboard.general.string = message.body } }
     if store.canPin(message) { Button(pinned ? "Unpin" : "Pin to team") { actions?.setPinned(message, !pinned, store: store) } }
     if store.canEdit(message) { Button("Edit") { actions?.editing = message } }
@@ -185,11 +183,7 @@ struct MessageRow: View {
           .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { bubbleBox.frame = $0 }
           .accessibilityElement(children: .combine)
           .accessibilityActions { voiceOverActions }
-          .overlay(alignment: mine ? .topLeading : .topTrailing) {
-            if hasReactions { ReactionBadges(message: message).offset(x: mine ? -12 : 12, y: -16) }
-          }
         }
-        if !showsBubble && message.deletedAt == nil && hasReactions { ReactionBadges(message: message) }
         ForEach(links) { LinkCard(link: $0) }
         ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
           PartView(part: part, message: message)

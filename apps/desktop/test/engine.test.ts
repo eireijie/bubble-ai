@@ -190,11 +190,11 @@ describe("installed services", () => {
   it("uses Scheduled Task state on Windows and propagates restart failure", async () => {
     const f = fixture("win32", 501, "Running\r\n");
     expect(await f.engine.serviceRunning("hub")).toBe(true);
-    expect(f.execFile.mock.calls[0].slice(0, 2)).toEqual(["powershell.exe", ["-NoProfile", "-Command", "(Get-ScheduledTask -TaskName 'Wisp hub').State"]]);
+    expect(f.execFile.mock.calls[0].slice(0, 2)).toEqual(["powershell.exe", ["-NoProfile", "-Command", "(Get-ScheduledTask -TaskName 'Bubble AI hub','Wisp hub' -ErrorAction SilentlyContinue | Select-Object -First 1).State"]]);
     expect(await fixture("win32", 501, "Ready").engine.serviceRunning("hub")).toBe(false);
     expect(await fixture("win32", 501, "", true).engine.restartService("node")).toBe(false);
     await f.engine.restartService("node");
-    expect(f.execFile.mock.calls[1][1][2]).toContain("Stop-ScheduledTask -TaskName 'Wisp node'; Start-ScheduledTask -TaskName 'Wisp node'");
+    expect(f.execFile.mock.calls[1][1][2]).toContain("{ 'Bubble AI node' } else { 'Wisp node' }; Stop-ScheduledTask -TaskName $n; Start-ScheduledTask -TaskName $n");
   });
 
   it("preserves macOS detection and ignores services for an isolated node directory", async () => {

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type ModelOption } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunResult } from "./types.ts";
-import { commandVersion, launched, spawnCommand, stopProcess, versionLine, type KillOptions } from "./process.ts";
+import { commandVersion, killProcessTree, launched, spawnCommand, stopProcess, versionLine, type KillOptions } from "./process.ts";
 
 /**
  * Agent Client Protocol (https://agentclientprotocol.com): JSON-RPC 2.0 over stdio, one JSON
@@ -118,14 +118,28 @@ export class AcpConnection {
   }
 
   private stopping = false;
+  /** Resolves once stopping has been carried out (on Windows: taskkill is done with the whole tree). */
+  stopped: Promise<void> = Promise.resolve();
 
-  /** Stop the agent: SIGTERM then SIGKILL on Mac/Linux, its whole process tree at once on Windows. */
+  /**
+   * Stop the agent: SIGTERM then SIGKILL on Mac/Linux, its whole process tree at once on Windows.
+   * On Windows the tree goes before stdin closes: an agent that quits on end of input lets cmd.exe exit
+   * first, and then taskkill /T finds no tree, so a process the agent started (Gemini CLI relaunches
+   * itself as a child) lives on, holding its folder and the person's sign-in.
+   */
   close() {
     if (this.stopping) return;
     this.stopping = true;
-    try {
-      this.child.stdin.end();
-    } catch {}
+    const endInput = () => {
+      try {
+        this.child.stdin.end();
+      } catch {}
+    };
+    if ((this.kill.platform ?? process.platform) === "win32") {
+      this.stopped = killProcessTree(this.child, this.kill).then(endInput, endInput);
+      return;
+    }
+    endInput();
     stopProcess(this.child, undefined, this.kill);
   }
 }
@@ -335,7 +349,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
           } catch (err) {
             // some agents (OpenClaw) refuse per-session MCP servers; run without Bubble AI's tools rather than not at all
             if (!mcpServers.length || !/mcp/i.test((err as Error).message)) throw err;
-            onEvent({ type: "status", text: `${info.label} doesn't accept Bubble AI's tools per session; add wisp-mcp to its own MCP settings to give it chat, memory and computer tools.` });
+            onEvent({ type: "status", text: `${info.label} doesn't accept Bubble AI's tools per session; add bubble-ai-mcp to its own MCP settings to give it chat, memory and computer tools.` });
             session = await conn.request("session/new", { cwd: input.cwd, mcpServers: [] }, 120_000);
           }
           sessionId = session?.sessionId;
@@ -401,8 +415,8 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
           // On Windows the agent's folder can't be removed while the agent is still exiting (it starts
           // through a .cmd shim, so closing stops the shim first). A folder left behind must never
           // cost the harness its place in the list.
-          await Promise.race([conn.exited, new Promise((r) => setTimeout(r, 2000).unref())]);
-          await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+          await Promise.race([Promise.all([conn.exited, conn.stopped]), new Promise((r) => setTimeout(r, 3000).unref())]);
+          await fsp.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 }).catch(() => {});
         }
       }
     },

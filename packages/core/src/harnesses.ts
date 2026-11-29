@@ -1,7 +1,7 @@
 /**
  * The agent harnesses Bubble AI knows. "native" harnesses have their own adapter; "acp" ones are
  * driven through the Agent Client Protocol (JSON-RPC over stdio), which most agent CLIs speak;
- * "mcp" ones join through wisp-mcp from wherever they already run.
+ * "mcp" ones join through bubble-ai-mcp from wherever they already run.
  *
  * A device can override how a harness starts, or add its own ACP agents, in its node.json:
  *   "harnesses": { "qwen": { "args": ["--experimental-acp"] }, "acp:my-bot": { "label": "My bot", "command": "my-bot", "args": ["acp"] } }
@@ -44,8 +44,8 @@ export const HARNESSES: HarnessInfo[] = [
   { id: "qwen", label: "Qwen Code", binary: "qwen", protocol: "acp", acpArgs: ["--acp"], note: "Alibaba's agent", blurb: "Made by Alibaba. Works with Qwen models.", account: "Sign in with the account Qwen Code asks for on the device.", login: "qwen (then sign in)", install: { npm: "@qwen-code/qwen-code" } },
   { id: "cursor", label: "Cursor", binary: "cursor-agent", protocol: "acp", acpArgs: ["acp"], note: "Cursor's agent CLI", blurb: "Made by Cursor, the code editor company.", account: "Needs a Cursor account, signed in on the device.", login: "cursor-agent login", install: { command: "curl https://cursor.com/install -fsS | bash", docs: "https://cursor.com/cli" } },
   { id: "openclaw", label: "OpenClaw", binary: "openclaw", protocol: "acp", acpArgs: ["acp"], note: "Needs its gateway running", blurb: "An open-source assistant that runs through its own gateway.", account: "Set up and sign in inside OpenClaw first; its gateway must be running.", login: "openclaw onboard", install: { npm: "openclaw" } },
-  { id: "grok", label: "Grok", binary: "grok", protocol: "mcp", note: "Connects through wisp-mcp", blurb: "Made by xAI. Works with Grok models.", account: "Set up where it already runs. It connects to Bubble AI through wisp-mcp." },
-  { id: "custom", label: "Custom", binary: "", protocol: "mcp", note: "Your own agent, through the API or MCP", blurb: "Your own agent, or one Bubble AI doesn't list.", account: "Set up where it already runs. It connects to Bubble AI through the API or wisp-mcp." },
+  { id: "grok", label: "Grok", binary: "grok", protocol: "mcp", note: "Connects through bubble-ai-mcp", blurb: "Made by xAI. Works with Grok models.", account: "Set up where it already runs. It connects to Bubble AI through bubble-ai-mcp." },
+  { id: "custom", label: "Custom", binary: "", protocol: "mcp", note: "Your own agent, through the API or MCP", blurb: "Your own agent, or one Bubble AI doesn't list.", account: "Set up where it already runs. It connects to Bubble AI through the API or bubble-ai-mcp." },
 ];
 
 export const HARNESS_IDS = HARNESSES.map((h) => h.id);

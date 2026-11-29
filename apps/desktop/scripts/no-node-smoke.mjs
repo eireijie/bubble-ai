@@ -226,11 +226,31 @@ process.exit(0);
     console.log(`${h}: ${v ?? "(no version)"}`);
     if (!v) throw new Error(`${h} is listed but didn't report a version, so it didn't start`);
   }
-  // an agent's scratch folder still there means the agent outlived Bubble AI closing it
-  await new Promise((r) => setTimeout(r, 5000));
-  const left = fs.readdirSync(work).filter((f) => f.startsWith("wisp-acp-"));
-  if (left.length) throw new Error(`${left.length} agent scratch folder(s) left behind 5s after the device closed them, so an agent outlived being stopped: ${left.join(", ")}`);
-  console.log("no agent scratch folders left behind");
+  // an agent's scratch folder still there means the agent outlived Bubble AI closing it. A version shows
+  // up before the device has finished closing the agent it asked for models (and, on Windows, waited for
+  // taskkill and retried the folder), so a slow runner gets time; one still there after 20s is an orphan.
+  const scratch = () => fs.readdirSync(work).filter((f) => f.startsWith("wisp-acp-"));
+  const waited = Date.now();
+  while (scratch().length && Date.now() - waited < 20_000) await new Promise((r) => setTimeout(r, 500));
+  const left = scratch();
+  if (left.length) {
+    for (const f of left) console.error(`in ${f}: ${fs.readdirSync(path.join(work, f), { recursive: true }).slice(0, 40).join(", ") || "(empty)"}`);
+    // which process is still alive with the folder in its command line or as its cwd, so the next run names the harness
+    if (isWin) {
+      try {
+        const ps = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine -match 'wisp-acp-|bubble-no-node-|harnesses') } | ForEach-Object { "$($_.ProcessId) parent $($_.ParentProcessId) $($_.Name): $($_.CommandLine)" }`;
+        console.error(`--- processes still running ---\n${execFileSync("powershell.exe", ["-NoProfile", "-Command", ps], { encoding: "utf8", timeout: 30_000 }).trim()}`);
+      } catch (e) {
+        console.error(`couldn't list processes: ${e.message}`);
+      }
+    } else {
+      try {
+        console.error(`--- processes still running ---\n${execFileSync("ps", ["-eo", "pid,ppid,command"], { encoding: "utf8" }).split("\n").filter((l) => /wisp-acp-|bubble-no-node-|harnesses/.test(l)).join("\n")}`);
+      } catch {}
+    }
+    throw new Error(`${left.length} agent scratch folder(s) left behind 20s after the device closed them, so an agent outlived being stopped: ${left.join(", ")}`);
+  }
+  console.log(`no agent scratch folders left behind (gone after ${((Date.now() - waited) / 1000).toFixed(1)}s)`);
   console.log("PASS: harnesses installed and started with no Node.js on this computer");
 } catch (err) {
   failed = true;
