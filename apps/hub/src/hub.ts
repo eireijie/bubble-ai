@@ -1171,17 +1171,17 @@ export class Hub {
    * Decide which agents should respond to a message: anyone @mentioned; in a DM, its agent unless the
    * person @mentioned another agent (asking someone else, as in a channel, goes to them only); for a
    * person's plain reply in a thread, the agent already talking there; otherwise the channel's
-   * default agent, if it has one. Agents only wake each other by @mention, so they can't loop.
+   * default agent, if it has one. An agent wakes another only by asking it alone: a reply that names
+   * several agents (a plan listing who does what) wakes none of them, since that's talk about them,
+   * not a hand-off; real hand-offs go through task_delegate. So agents can't loop or pile on.
    */
   targets(msg: Message, workspaceId: string): string[] {
     const { store } = this;
     const out = new Set<string>();
     const channel = store.channel(msg.channelId);
     if (channel?.archivedAt) return [];
-    for (const handle of parseMentions(msg.body)) {
-      const a = store.agentByHandle(workspaceId, handle);
-      if (a) out.add(a.id);
-    }
+    const named = [...new Set(parseMentions(msg.body).map((h) => store.agentByHandle(workspaceId, h)?.id).filter((id): id is string => !!id && id !== msg.author.id))];
+    if (msg.author.kind !== "agent" || named.length === 1) for (const id of named) out.add(id);
     if (channel?.kind === "dm" && msg.author.kind === "user" && !out.size) {
       for (const m of store.channelMembers(channel.id)) if (m.kind === "agent") out.add(m.id);
     }
@@ -2119,7 +2119,8 @@ export class Hub {
       channelNotes ? `\n## This channel\n${channelNotes}` : "",
       teamNotes ? `\n${teamNotes}` : "",
       `Your memory vault: your private notes live under agents/${agent.id}/ (shorthand me/), shared notes under shared/, and people may give you other folders. Use the wisp MCP tools (memory_search, memory_read, memory_write, memory_remember, memory_share) when they are available, and follow your memory skill (me/skills/memory/SKILL.md) whenever you save something.`,
-      background ? "" : `Reply with the message you want posted. Keep it conversational; only @mention another agent when you actually need them to act.`,
+      background ? "" : `Your final reply is posted in the chat. Do the work first with your tools (run it, check it, look it up), then reply with what you did or found, briefly and plainly. Don't describe a plan you could just carry out.`,
+      background ? "" : `To hand work to another agent, use task_delegate. @mentioning one agent alone also wakes it; naming several in one reply wakes none of them.`,
       background ? "" : `To send a file you made (a report, an image, a spreadsheet), call file_upload with its path; it's attached to your reply. Only say a file is attached after file_upload succeeded.`,
       asks.length
         ? `Before any of these that nobody asked for in so many words: ${asks.join("; ")}, ask first with approval_request and end your turn; you'll be woken with the answer. Ask about anything else that's hard to undo, too.`

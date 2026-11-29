@@ -157,8 +157,8 @@ describe("token usage", () => {
 });
 
 describe("claude env", () => {
-  it("turns off Claude Code's device-local auto memory so memory lives in Bubble AI", () => {
-    expect(claudeEnv({ prompt: "", cwd: "/", env: { A: "1" } })).toEqual({ MCP_TIMEOUT: "180000", A: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+  it("leaves Claude Code's own memory on, like in a terminal", () => {
+    expect(claudeEnv({ prompt: "", cwd: "/", env: { A: "1" } })).toEqual({ MCP_TIMEOUT: "180000", A: "1" });
   });
 
   it("gives tool servers three minutes to start, unless the run's own environment says otherwise", () => {

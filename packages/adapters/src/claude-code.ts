@@ -63,14 +63,12 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; syst
 }
 
 /**
- * Environment for one run. Claude Code's own auto-memory is off: it writes to files on the
- * device that nobody else can see, while Bubble AI's memory is shared and visible.
+ * Environment for one run. Claude Code keeps its own memory as it would in a terminal: it lives with
+ * the agent's folder, so it's the agent's own; Bubble AI's shared memory sits beside it as tools.
  */
 export function claudeEnv(input: RunInput): Record<string, string> {
   // a tool server that's slow to start (a busy or small computer) gets time to, instead of a run without Bubble AI's tools
-  const env = { MCP_TIMEOUT: String(MCP_STARTUP_MS), ...input.env };
-  if (input.ownMemory) return env;
-  return { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+  return { MCP_TIMEOUT: String(MCP_STARTUP_MS), ...input.env };
 }
 
 /**
