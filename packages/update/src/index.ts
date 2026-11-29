@@ -23,10 +23,18 @@ export const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const MARKER = ".wisp-updated";
 
 export interface Version {
-  /** short commit hash, or null when this isn't a git checkout */
+  /** short commit hash, or null when it can't be known */
   commit: string | null;
   /** when that commit was made (ISO) */
   date: string | null;
+  /**
+   * How this copy updates: "git" pulls from GitHub (the Update buttons work), "app" comes with the
+   * desktop app and updates with it, "other" can't update itself (Docker, a plain copy). Missing
+   * from devices older than this field.
+   */
+  source?: "git" | "app" | "other";
+  /** the desktop app's version ("0.1.14") when this copy came with it */
+  app?: string | null;
 }
 
 export interface UpdateCheck extends Version {
@@ -68,22 +76,32 @@ function isCheckout(root: string) {
   return fs.existsSync(path.join(root, ".git"));
 }
 
-/** The copy inside the desktop app (see apps/desktop/scripts/bundle-bubble-ai.mjs), which updates with the app. */
-function isBundled(root: string) {
+/** The copy's package.json, or null. */
+function packageJson(root: string): { name?: string; build?: { commit?: string | null; date?: string | null; app?: string | null } } | null {
   try {
-    return JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).name === "wisp-runtime";
+    return JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   } catch {
-    return false;
+    return null;
   }
 }
 
+/** The copy inside the desktop app (see apps/desktop/scripts/bundle-bubble-ai.mjs), which updates with the app. */
+function isBundled(root: string) {
+  return packageJson(root)?.name === "wisp-runtime";
+}
+
 export async function version(root = REPO_ROOT, runner: Runner = run): Promise<Version> {
-  if (!isCheckout(root)) return { commit: null, date: null };
+  if (!isCheckout(root)) {
+    // the desktop app's copy has no .git; the bundle script wrote down what it was built from
+    const pkg = packageJson(root);
+    if (pkg?.name === "wisp-runtime") return { commit: pkg.build?.commit ?? null, date: pkg.build?.date ?? null, source: "app", app: pkg.build?.app ?? null };
+    return { commit: null, date: null, source: "other" };
+  }
   try {
     const [commit, date] = (await git(root, ["log", "-1", "--format=%h%n%cI"], runner)).split("\n");
-    return { commit, date };
+    return { commit, date, source: "git" };
   } catch {
-    return { commit: null, date: null };
+    return { commit: null, date: null, source: "git" };
   }
 }
 

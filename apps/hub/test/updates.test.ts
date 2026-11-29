@@ -34,15 +34,15 @@ async function waitFor<T>(fn: () => Promise<T | undefined>, ms = 3000): Promise<
   throw new Error("timed out");
 }
 
-/** A device that reports `commit` and answers update requests with `answer`. */
-async function device(commit: string, answer: (requestId: string) => NodeToHub) {
+/** A device that reports `commit` (from a git checkout unless `v` says otherwise) and answers update requests with `answer`. */
+async function device(commit: string, answer: (requestId: string) => NodeToHub, v: { date?: string; source?: "git" | "app" | "other"; app?: string } = {}) {
   const ws = new WebSocket(base.replace("http", "ws") + "/ws/node", { headers: { authorization: `Bearer ${nodeToken}` } });
   const send = (m: NodeToHub) => ws.send(JSON.stringify(m));
   await new Promise<void>((resolve, reject) => {
     ws.on("message", (raw) => {
       const msg = JSON.parse(raw.toString()) as HubToNode;
       if (msg.type === "welcome") {
-        send({ type: "hello", nodeName: "box", agents: [], version: { commit, date: "2026-10-11T12:00:00Z" } });
+        send({ type: "hello", nodeName: "box", agents: [], version: { commit, date: v.date ?? "2026-10-11T12:00:00Z", source: v.source ?? "git", ...(v.app ? { app: v.app } : {}) } });
         resolve();
       }
       if (msg.type === "update") send(answer(msg.requestId));
@@ -77,7 +77,7 @@ afterAll(async () => {
 describe("updates", () => {
   it("explains when the hub can't update itself", async () => {
     const r = await api("POST", "/api/updates/check");
-    expect(r.data.version).toEqual({ commit: null, date: null });
+    expect(r.data.version).toEqual({ commit: null, date: null, source: "other" });
     expect(r.data.check).toMatchObject({ canUpdate: false });
     expect(r.data.check.reason).toMatch(/git/);
     expect(r.data.update.state).toBe("idle");
@@ -85,7 +85,7 @@ describe("updates", () => {
 
   it("updates a device and sees it come back on the new version", async () => {
     const ws = await device("aaa1111", (requestId) => ({ type: "result", requestId, ok: true, result: { from: "aaa1111", to: "bbb2222", changes: ["bbb2222 New"], installed: false, built: false } }));
-    expect((await waitFor(nodeInfo)).version).toEqual({ commit: "aaa1111", date: "2026-10-11T12:00:00Z" });
+    expect((await waitFor(nodeInfo)).version).toEqual({ commit: "aaa1111", date: "2026-10-11T12:00:00Z", source: "git" });
 
     const r = await api("POST", `/api/nodes/${nodeId}/update`);
     expect(r.data.update.state).toBe("updating");
@@ -109,6 +109,36 @@ describe("updates", () => {
     const failed = await waitFor(async () => ((await nodeInfo()).update?.state === "failed" ? nodeInfo() : undefined));
     expect(failed.update.message).toContain("changed by hand");
     ws.close();
+  });
+
+  it("clears a failed update once the device comes back", async () => {
+    await waitFor(async () => ((await nodeInfo()).online ? undefined : true));
+    const ws = await device("ccc3333", () => ({ type: "result", requestId: "", ok: true }));
+    const back = await waitFor(async () => {
+      const n = await nodeInfo();
+      return n.version?.commit === "ccc3333" ? n : undefined;
+    });
+    expect(back.update).toBeNull();
+    ws.close();
+  });
+
+  it("offers the Update button only to a git device that's behind the hub", async () => {
+    hub.updates.runningVersion = async () => ({ commit: "hub0000", date: "2026-10-12T12:00:00Z", source: "git" });
+    const check = async (commit: string, v: { date?: string; source?: "git" | "app" | "other"; app?: string }) => {
+      await waitFor(async () => ((await nodeInfo()).online ? undefined : true));
+      const ws = await device(commit, () => ({ type: "result", requestId: "", ok: true }), v);
+      const n = await waitFor(async () => {
+        const n = await nodeInfo();
+        return n.online && n.version?.commit === commit ? n : undefined;
+      });
+      ws.close();
+      return n.updateAvailable;
+    };
+    expect(await check("old1111", { date: "2026-10-11T12:00:00Z" })).toBe(true);
+    expect(await check("hub0000", { date: "2026-10-12T12:00:00Z" })).toBe(false);
+    expect(await check("new2222", { date: "2026-10-13T12:00:00Z" })).toBe(false);
+    // the desktop app's copy updates with the app; the button can't help
+    expect(await check("app3333", { date: "2026-10-11T12:00:00Z", source: "app", app: "0.1.13" })).toBe(false);
   });
 
   it("can't update a device that's offline", async () => {

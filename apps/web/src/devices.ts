@@ -40,6 +40,8 @@ export interface DeviceInfo {
   /** the Bubble AI version it runs */
   version?: { commit: string | null; date: string | null } | null;
   update?: { state: "idle" | "updating" | "restarting" | "failed"; message: string } | null;
+  /** the hub's answer to "would the Update button help": the device is behind the hub and updates from GitHub itself */
+  updateAvailable?: boolean;
   remoteDesktop?: OwnRemoteDesktop | null;
 }
 

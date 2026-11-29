@@ -16,6 +16,8 @@ export interface NodeInfo {
   /** the Bubble AI version it runs; null for devices from before updates */
   version: { commit: string | null; date: string | null } | null;
   update: { state: "idle" | "updating" | "restarting" | "failed"; message: string } | null;
+  /** the hub's answer to "would the Update button help": it's behind the hub and pulls from GitHub itself */
+  updateAvailable?: boolean;
   /** the remote desktop app its owner uses to reach it; only they get it */
   remoteDesktop?: OwnRemoteDesktop | null;
   /** the AI tools installed on it, and whether each account on it is signed in (null: nobody can tell) */

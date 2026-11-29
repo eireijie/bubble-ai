@@ -114,14 +114,10 @@ describe("a computer's sheet, from what the hub has", () => {
     expect(askLevel([agent("a", { settings: { useDevices: { mac: "tell" } } })], "mac").level).toBe("tell");
     expect(askLevel([agent("a", { settings: { useDevices: { mac: "tell" } } }), agent("b", { settings: { useDevices: { mac: "ask" } } }), agent("c", { settings: { useDevices: { pc: "tell" } } })], "mac")).toMatchObject({ level: "ask", agents: [{ id: "a" }, { id: "b" }] });
   });
-  it("offers a Bubble AI update only when there is one, or when nobody can tell", () => {
-    const hub = { version: { commit: "abc" }, check: { behind: 0 } };
-    expect(updateExists({ version: { commit: "abc" } }, hub)).toBe(false);
-    expect(updateExists({ version: { commit: "old" } }, hub)).toBe(true);
-    expect(updateExists({ version: { commit: "abc" } }, { ...hub, check: { behind: 3 } })).toBe(true);
-    expect(updateExists({ version: { commit: "abc" }, update: { state: "failed" } }, hub)).toBe(true);
-    expect(updateExists({ version: null }, hub)).toBe(true);
-    expect(updateExists({ version: { commit: "abc" } }, null)).toBe(true);
+  it("offers a Bubble AI update only when the hub says it would help", () => {
+    expect(updateExists({ updateAvailable: true })).toBe(true);
+    expect(updateExists({ updateAvailable: false })).toBe(false);
+    expect(updateExists({})).toBe(false);
   });
   it("says a computer's size", () => {
     expect(sizeLine(computer("vm", "vm", "mac", { config: { cpus: 2, memoryGb: 4 } }))).toBe("2 CPUs, 4 GB");
