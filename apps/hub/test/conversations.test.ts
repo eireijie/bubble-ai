@@ -99,7 +99,10 @@ describe("chats split after a quiet break", () => {
     expect(booked.sent.conversationId).toBe(hotel.sent.id);
     // the same chat continues the harness session it started
     expect(calls[n].sessionId).toBe(`sess-${n}`);
-    expect(calls[n].prompt).toContain("Find a hotel near Shoreditch");
+    // the chat so far is there for a harness that starts over, and a continued session isn't sent it again
+    const parts = await hub.buildRunParts(agentId, dm().id, null, booked.sent.id);
+    expect(parts.context).toContain("Find a hotel near Shoreditch");
+    expect(parts.prompt).not.toContain("Find a hotel near Shoreditch");
   });
 
   it("starts a fresh chat after the break: new session, only this chat in the prompt", async () => {
