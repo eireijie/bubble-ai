@@ -64,6 +64,8 @@ export class Apns {
   private jwt: { key: string; value: string; at: number } | null = null;
   /** approvals and help requests already pushed, so a re-broadcast doesn't push twice */
   private seen = new Set<string>();
+  /** why the last push to a person's phones didn't arrive ("workspace:user" → plain words), until one does */
+  private problems = new Map<string, string>();
 
   constructor(private hub: Hub) {}
 
@@ -201,8 +203,26 @@ export class Apns {
 
   // --- sending ------------------------------------------------------------------------------------
 
+  /** Why pushes to this person's phones aren't arriving, in plain words; null when the last one did (or none was tried). */
+  problem(workspaceId: string, userId: string): string | null {
+    return this.problems.get(`${workspaceId}:${userId}`) ?? null;
+  }
+
   /** Push to this person's phones in the event's workspace, with that workspace's unread badge. */
   async sendTo(workspaceId: string, userId: string, payload: PushPayload): Promise<{ sent: number; failed: { status: number; reason?: string }[] }> {
+    const result = await this.deliver(workspaceId, userId, payload);
+    // a refused push is otherwise silent: say so in the hub's log, and to the app (GET /api/me/push)
+    const key = `${workspaceId}:${userId}`;
+    if (result.sent) this.problems.delete(key);
+    else if (result.failed.length) {
+      const said = problemText(result.failed[0]);
+      if (this.problems.get(key) !== said) console.warn(`[bubble-ai] push didn't reach a phone: ${result.failed.map((f) => f.reason ?? f.status).join(", ")}`);
+      this.problems.set(key, said);
+    }
+    return result;
+  }
+
+  private async deliver(workspaceId: string, userId: string, payload: PushPayload): Promise<{ sent: number; failed: { status: number; reason?: string }[] }> {
     const all = this.devices(userId).filter((d) => d.workspaceId === workspaceId);
     const result = { sent: 0, failed: [] as { status: number; reason?: string }[] };
     if (!all.length) return result;
@@ -306,6 +326,24 @@ export class Apns {
 /** "@alex", "@alexandra": what people are @mentioned as (their preferred name and first name). */
 function handlesOf(p: { name: string; preferredName: string | null }) {
   return [p.preferredName, p.name.split(/\s+/)[0]].filter((x): x is string => !!x).map((x) => x.toLowerCase());
+}
+
+/** What a refused push means for the person, in a sentence. */
+export function problemText(f: { status: number; reason?: string }): string {
+  switch (f.reason) {
+    case "InvalidProviderToken":
+    case "MissingProviderToken":
+      return "Apple turned down this Bubble AI's push key. Check its Key ID and Team ID, and that the key belongs to the Apple team that publishes the app.";
+    case "TopicDisallowed":
+    case "DeviceTokenNotForTopic":
+    case "BadDeviceToken":
+      return "Apple says this phone's app doesn't match this Bubble AI's push key. Open the app again to register once more.";
+    case "Unregistered":
+    case "UNREGISTERED":
+      return "This phone stopped taking notifications. Open the app again to register once more.";
+  }
+  if (f.status === 0) return `Couldn't reach the push service${f.reason ? `: ${f.reason}` : ""}.`;
+  return `The push service refused the notification (${f.reason ?? f.status}).`;
 }
 
 function preview(m: Message) {

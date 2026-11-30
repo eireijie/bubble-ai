@@ -75,7 +75,8 @@ object Push {
         }
         val firebase = android?.optJSONObject("firebase")
         if (android == null || !android.optBoolean("available") || firebase == null) {
-            prefs(ctx).edit().remove(FIREBASE).apply()
+            // the token went to a hub that can't send any more: this phone isn't set up for push now
+            prefs(ctx).edit().remove(FIREBASE).remove(TOKEN).apply()
             return false
         }
         // Firebase can only be started once per run; new settings take effect the next time the app starts

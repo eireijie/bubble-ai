@@ -125,6 +125,8 @@ final class Store {
   var showNotificationPrimer = false
   var notificationStatus: UNAuthorizationStatus = .notDetermined
   var pushRegistrationError: String?
+  /** why the hub's last push to you didn't arrive (Apple refused its key, say); nil when it did */
+  var pushProblem: String?
   @ObservationIgnored var pushToken: String?
   @ObservationIgnored var pushUploadTask: Task<Void, Never>?
 
@@ -209,6 +211,8 @@ final class Store {
 
   /** Closes the live connection and starts a new session: anything still in flight from the old one is dropped. */
   private func disconnect() {
+    // the tour's own window sits over everything and takes touches: it can't outlive the session it ran in
+    TourRun.shared.stop()
     pushUploadTask?.cancel()
     pushUploadTask = nil
     session += 1
@@ -266,7 +270,7 @@ final class Store {
     activityThread = [:]; activityPath = [:]; discussions = [:]
     openChannel = nil; openThreads = [:]
     noEarlierThreads = []; seenReplies = []; removedReplies = []
-    allowance = nil; changes = nil; joinRequests = []; pushAvailable = false; pushRegistrationError = nil
+    allowance = nil; changes = nil; joinRequests = []; pushAvailable = false; pushRegistrationError = nil; pushProblem = nil
     route = nil
   }
 
@@ -617,14 +621,68 @@ final class Store {
     }
   }
 
-  /** Called when the app comes back to the foreground: sockets don't survive the background. */
+  /** What coming back to the foreground does with the live connection. */
+  enum ResumeStep: Equatable {
+    /** open a new socket; its "ready" reloads everything missed */
+    case reconnect
+    /** the socket looks alive: ask it with a ping before trusting it */
+    case ping
+    /** it answered: keep it, and with it the chat on screen and any reply streaming in */
+    case keep
+  }
+
+  enum PingResult: Equatable { case pong, failed, timedOut }
+
+  /**
+   * Whether the socket survived the trip to the background. A short one (Notification Center,
+   * Face ID, a permission prompt) usually leaves it working; only a dead one is replaced, since a
+   * new one reloads every list and the open chat. `ping` is nil before the ping is sent.
+   */
+  static func resumeStep(connected: Bool, socketRunning: Bool, ping: PingResult?) -> ResumeStep {
+    guard connected && socketRunning else { return .reconnect }
+    guard let ping else { return .ping }
+    return ping == .pong ? .keep : .reconnect
+  }
+
+  /** how long a ping on resume may take before the socket counts as dead */
+  static let resumePingTimeout: Duration = .seconds(4)
+
+  /** Called when the app comes back to the foreground: sockets often don't survive the background. */
   func resume() {
     guard phase == .ready else { return }
-    // the new socket's "ready" does the catch-up, so it isn't done twice
-    connect()
+    // a new socket's "ready" does the catch-up, so it isn't done twice
+    checkSocket()
     Task { await setUpPush() }
     // Apple settings may have changed while away; a fresh copy also sends the "app opened" location
     if features.apple { Task { await refreshApple() } }
+  }
+
+  /** Keeps a socket that still answers a ping; reconnects one that is gone, failed or doesn't answer in time. */
+  private func checkSocket() {
+    guard let task = socket,
+          Self.resumeStep(connected: connected, socketRunning: task.state == .running, ping: nil) == .ping else {
+      connect()
+      return
+    }
+    let gen = socketGeneration
+    Task {
+      let result = await Self.ping(task, timeout: Self.resumePingTimeout)
+      // a sign-out, a switch or a newer connection (a failed receive retrying) since then decides instead
+      guard gen == socketGeneration, api != nil, phase == .ready else { return }
+      if Self.resumeStep(connected: connected, socketRunning: task.state == .running, ping: result) == .reconnect { connect() }
+    }
+  }
+
+  /** A WebSocket ping that gives up after `timeout`: a socket left over from the background may never answer. */
+  private static func ping(_ task: URLSessionWebSocketTask, timeout: Duration) async -> PingResult {
+    await withCheckedContinuation { (c: CheckedContinuation<PingResult, Never>) in
+      let once = PingOnce(c)
+      task.sendPing { error in once.finish(error == nil ? .pong : .failed) }
+      Task.detached {
+        try? await Task.sleep(for: timeout)
+        once.finish(.timedOut)
+      }
+    }
   }
 
   /** Events missed while offline aren't replayed. Reload every collection those events maintain. */
@@ -915,4 +973,15 @@ struct AnyEncodable: Encodable, Sendable {
   let value: any Encodable & Sendable
   init(_ v: any Encodable & Sendable) { value = v }
   func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
+}
+
+/** Finishes a resume ping once: with the pong, its error or the timeout, whichever comes first. */
+private final class PingOnce: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<Store.PingResult, Never>?
+  init(_ c: CheckedContinuation<Store.PingResult, Never>) { continuation = c }
+  func finish(_ r: Store.PingResult) {
+    lock.lock(); let c = continuation; continuation = nil; lock.unlock()
+    c?.resume(returning: r)
+  }
 }

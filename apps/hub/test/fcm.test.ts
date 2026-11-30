@@ -97,7 +97,7 @@ describe("Android push notifications", () => {
   const serviceAccount = () => JSON.stringify({ type: "service_account", project_id: "demo", client_email: "wisp@demo.iam.gserviceaccount.com", private_key: pem, token_uri: tokenUri });
 
   it("is optional: a phone registers before Firebase is set up, and nothing is sent", async () => {
-    expect((await api("GET", "/api/me/push")).data).toEqual({ available: false, devices: 0, android: { available: false, firebase: null } });
+    expect((await api("GET", "/api/me/push")).data).toEqual({ available: false, devices: 0, problem: null, android: { available: false, firebase: null } });
     expect((await api("POST", "/api/me/push", { platform: "android", token: "short" })).status).toBe(400);
     // the token keeps its case (FCM tokens are case-sensitive)
     expect((await api("POST", "/api/me/push", { platform: "android", token: PHONE, bundleId: "ai.bubbleai.android" })).data).toEqual({ ok: true, available: false });

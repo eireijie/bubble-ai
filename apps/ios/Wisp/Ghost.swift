@@ -3,7 +3,8 @@ import SwiftUI
 /**
  * An agent's avatar: a bubble (Bubble.swift) in its own shape and colour. The name stays from the
  * ghost days so every screen that drew a ghost now draws a bubble. Eyes glance around and look
- * toward your finger; a tap spins it once. Reduce Motion (the system's or Bubble AI's) stills it.
+ * toward your finger; a tap spins it once. Reduce Motion (the system's or Bubble AI's) stills it, and it
+ * holds still while its tab is hidden or the app isn't in front.
  */
 struct GhostView: View {
   var look: GhostLook?
@@ -19,11 +20,13 @@ struct GhostView: View {
   @AppStorage(ThemeSettings.motionKey, store: WispPreferences.standard) private var motionSetting = false
   private var reduceMotion: Bool { systemReduceMotion || motionSetting }
   @Environment(\.scenePhase) private var scenePhase
+  /** its tab is hidden (MainTabs keeps it built): the timeline pauses until the tab is shown */
+  @Environment(\.paneActive) private var paneActive
   @Environment(\.colorScheme) private var colorScheme
   @State private var spunAt: Date?
   @State private var gaze = BubbleGaze()
 
-  private var animated: Bool { animate && !reduceMotion && scenePhase == .active && size >= 12 }
+  private var animated: Bool { animate && !reduceMotion && scenePhase == .active && paneActive && size >= 12 }
 
   var body: some View {
     if let id = LookPhoto.fileId(look?.photo) {

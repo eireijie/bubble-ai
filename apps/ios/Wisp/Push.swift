@@ -101,11 +101,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 extension Store {
   /** After sign-in: if you already allowed notifications, make sure the hub has this phone. */
   func setUpPush() async {
-    struct Status: Decodable { var available: Bool }
+    struct Status: Decodable { var available: Bool; var problem: String? }
     let gen = session
     let status: Status? = try? await fetch { try await $0.get("/api/me/push") }
     guard gen == session else { return }
     pushAvailable = status?.available ?? false
+    pushProblem = status?.problem
     let settings = await UNUserNotificationCenter.current().notificationSettings()
     guard gen == session else { return }
     notificationStatus = settings.authorizationStatus
