@@ -650,7 +650,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const a = store.approval((req.params as { id: string }).id);
     if (!a || !canSeeApproval(c, a)) return reply.code(404).send({ error: "not found" });
-    const body = parse(z.object({ approve: z.boolean(), note: z.string().max(4000).default(""), always: z.boolean().optional(), code: SCREEN_CODE.optional(), text: z.string().min(1).max(4000).optional() }), req.body, reply);
+    const body = parse(z.object({ approve: z.boolean(), note: z.string().max(4000).default(""), always: z.boolean().optional(), code: SCREEN_CODE.optional(), text: z.string().min(1).max(50_000).optional() }), req.body, reply);
     if (!body) return;
     if (a.status !== "pending") return reply.code(409).send({ error: `already ${a.status}` });
     const agent = store.agent(a.agentId);
@@ -725,6 +725,21 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       const verdict = decideModsApproval(hub, a, body.approve);
       if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}`, onBehalfOf: a.mods.requestedBy });
+      return decided;
+    }
+    if (a.action) {
+      // a send, post, buy or delete the gate held: the person it was for (or an owner) decides, and a yes runs exactly that call
+      const ask = a.action;
+      const who = (ask.requestedBy && store.user(ask.requestedBy)?.name) || "an owner";
+      if (!hub.gate.mayDecide(a, c.actor.id, c.viewer.role ?? "")) return reply.code(403).send({ error: `Only ${who} can OK this` });
+      if (body.text !== undefined && !ask.body) return reply.code(400).send({ error: "This one has no text to edit" });
+      const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
+      hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
+      void hub.gate.answer(a, body.approve, body.approve ? body.text : undefined).then((verdict) => {
+        const now = store.approval(a.id);
+        if (now) hub.broadcast(c.workspaceId, { type: "approval", approval: now }, hub.audience(a.channelId));
+        if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}`, onBehalfOf: ask.requestedBy ?? c.actor.id });
+      });
       return decided;
     }
     const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;

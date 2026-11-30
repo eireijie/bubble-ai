@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { HUB_MARKER, TOKEN_MARKER } from "@bubble-ai/core";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
 import { lanHttp } from "../src/api-connectors.ts";
@@ -122,8 +123,9 @@ describe("connecting Composio", () => {
     linked = { connections: [] };
     const back = await fetch(`${base}/api/connectors/oauth/callback?state=${to.searchParams.get("state")}&code=good`, { redirect: "manual", headers: { cookie: r.cookie } });
     expect(back.status).toBe(200);
-    // each agent's runs get the server with the sign-in token
-    for (const a of [agentA, agentB]) expect(hub.connectors.specsFor(a).find((s) => s.name === "composio")).toMatchObject({ kind: "mcp-http", url: `${COMPOSIO}/mcp`, headers: { Authorization: "Bearer cat1" } });
+    // each agent's runs reach the server through the hub, which checks changes and adds the sign-in token
+    for (const a of [agentA, agentB]) expect(hub.connectors.specsFor(a).find((s) => s.name === "composio")).toMatchObject({ kind: "mcp-http", url: `${HUB_MARKER}/mcp/agents/${a}/connectors/${connId}`, headers: { Authorization: TOKEN_MARKER } });
+    expect(hub.connectors.upstream(connId)).toMatchObject({ url: `${COMPOSIO}/mcp`, headers: { Authorization: "Bearer cat1" } });
     expect(hub.connectors.promptSection(agentA)).toContain("- Composio (composio): Hundreds of apps through one connection: Gmail, Slack, Notion, HubSpot, Salesforce and more.");
   });
 

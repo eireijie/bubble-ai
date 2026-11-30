@@ -153,17 +153,16 @@ describe("signing in with Google through the relay", () => {
     expect(exchange.form.get("client_secret")).toBe("g-secret");
     expect(exchange.form.get("code_verifier")).toMatch(/^[A-Za-z0-9_-]{40,}$/);
 
-    // agents get the token with their run; people never see it
+    // the token stays on the hub, which uses it for the agent's calls; agents and people never see it
     const specs = hub.connectors.specsFor(agentId);
-    expect(specs.map((s) => [s.name, s.headers])).toEqual([
-      ["gmail", { Authorization: "Bearer g-at1" }],
-      ["google-calendar", { Authorization: "Bearer g-at1" }],
-    ]);
+    expect(specs.map((s) => s.name)).toEqual(["gmail", "google-calendar"]);
+    expect(JSON.stringify(specs)).not.toContain("g-at1");
+    expect([gmail, gcal].map((c) => hub.connectors.upstream(c.id)!.headers)).toEqual([{ Authorization: "Bearer g-at1" }, { Authorization: "Bearer g-at1" }]);
     expect(JSON.stringify((await api("GET", "/api/connectors")).data)).not.toContain("g-at1");
 
     // it runs out within 5 minutes: refreshed through the relay before the next run
     await hub.connectors.prepare(agentId);
-    expect(hub.connectors.specsFor(agentId)[0].headers).toEqual({ Authorization: "Bearer g-at2" });
+    expect(hub.connectors.upstream(gmail.id)!.headers).toEqual({ Authorization: "Bearer g-at2" });
     expect(seen.filter((s) => s.form.get("grant_type") === "refresh_token")).toHaveLength(2);
 
     // a used or made-up state goes nowhere

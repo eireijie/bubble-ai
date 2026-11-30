@@ -95,6 +95,13 @@ export interface AgentSettings {
    * Bubble AI's screen switch and approval cards.
    */
   ownPlugins?: boolean;
+  /**
+   * The model that checks this agent's sends, posts, buys and deletes against what people asked
+   * (the action gate). Unset = its own model at low effort. Shown in the profile's first section.
+   */
+  checkModel?: string | null;
+  /** the harness checkModel runs on, when it isn't the agent's own (any one signed in on its device) */
+  checkHarness?: string | null;
   /** how its ghost looks; unset = a default derived from its handle */
   appearance?: import("./appearance.ts").GhostAppearance;
   /** Voice IDs per speech engine; unset voices are derived from the agent handle. */
@@ -535,6 +542,8 @@ export interface Approval {
   device?: DeviceUseRequest | null;
   /** set when an agent asks to turn on mods that widen its reach: an owner decides, and a yes turns them on */
   mods?: { mods: Partial<Record<import("./features.ts").FeatureKey, boolean>>; requestedBy: string } | null;
+  /** set when the action gate held a send, post, buy or delete nobody asked for: a yes runs exactly this, once */
+  action?: import("./action-gate.ts").ActionRequest | null;
   /** set when an agent asks to move this chat to another device (its harness runs there from then on) */
   move?: ChatMoveRequest | null;
 }

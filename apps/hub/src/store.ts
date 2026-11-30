@@ -5,7 +5,7 @@ import type { Db } from "./db.ts";
 /** Runs nobody wrote a message for: a background check, or a memory pass after recent work. Both count against the background allowance. */
 /** `greet`: a new agent writing its own first hello (greeting.ts); posted like a reply, as the setup's first message. */
 /** `triage` is a tiny tool-less run that sorts changes before a full check (triage.ts). */
-export type RunKind = "background" | "memory" | "greet" | "triage";
+export type RunKind = "background" | "memory" | "greet" | "triage" | "check";
 
 export interface PushPrefs {
   dms?: boolean;
@@ -419,11 +419,11 @@ export class Store {
 
   // --- approvals ------------------------------------------------------------
 
-  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"] }): Approval {
+  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"]; action?: Approval["action"] }): Approval {
     const approvalId = id("apr");
     this.db
-      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null);
+      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json, action_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null, a.action ? JSON.stringify(a.action) : null);
     return this.approval(approvalId)!;
   }
 
@@ -437,6 +437,11 @@ export class Store {
       ? this.db.prepare("SELECT * FROM approvals WHERE workspace_id = ? AND status = ? ORDER BY created_at DESC LIMIT 200").all(workspaceId, status)
       : this.db.prepare("SELECT * FROM approvals WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 200").all(workspaceId);
     return (rows as ApprovalRow[]).map(toApproval);
+  }
+
+  /** A held action's saved call, changed: an edited body before a send, or its outcome once run. */
+  setApprovalAction(approvalId: string, action: NonNullable<Approval["action"]>) {
+    this.db.prepare("UPDATE approvals SET action_json = ? WHERE id = ?").run(JSON.stringify(action), approvalId);
   }
 
   decideApproval(approvalId: string, status: "approved" | "denied", userId: string, note: string) {
@@ -1128,7 +1133,7 @@ export class Store {
         `SELECT r.id, r.status, r.kind, r.error, r.note, r.created_at AS createdAt, r.finished_at AS finishedAt, r.channel_id AS channelId, r.thread_id AS threadId,
                 c.name AS channelName, c.kind AS channelKind, m.body AS trigger
          FROM runs r LEFT JOIN channels c ON c.id = r.channel_id LEFT JOIN messages m ON m.id = r.trigger_message_id
-         WHERE r.agent_id = ? AND NOT (r.kind IN ('background','memory','triage') AND r.status = 'queued') ORDER BY r.created_at DESC LIMIT ?`,
+         WHERE r.agent_id = ? AND NOT (r.kind IN ('background','memory','triage','check') AND r.status = 'queued') ORDER BY r.created_at DESC LIMIT ?`,
       )
       .all(agentId, limit) as {
       id: string;
@@ -1353,7 +1358,7 @@ export class Store {
   /** Background checks for one person since `since`, by every agent in a workspace: what each used. */
   backgroundRunsFor(workspaceId: string, userId: string, since: string) {
     const rows = this.db
-      .prepare("SELECT r.agent_id AS agentId, r.usage_json AS usage, r.kind, r.created_at AS createdAt FROM runs r JOIN agents a ON a.id = r.agent_id WHERE a.workspace_id = ? AND r.requested_by = ? AND r.kind IN ('background','memory','triage') AND r.status != 'queued' AND r.created_at >= ?")
+      .prepare("SELECT r.agent_id AS agentId, r.usage_json AS usage, r.kind, r.created_at AS createdAt FROM runs r JOIN agents a ON a.id = r.agent_id WHERE a.workspace_id = ? AND r.requested_by = ? AND r.kind IN ('background','memory','triage','check') AND r.status != 'queued' AND r.created_at >= ?")
       .all(workspaceId, userId, since) as { agentId: string; usage: string | null; kind: string; createdAt: string }[];
     return rows.map((r) => {
       const u = r.usage ? (JSON.parse(r.usage) as Omit<ContextUsage, "at">) : null;
@@ -1376,7 +1381,7 @@ export class Store {
     return this.db
       .prepare(
         `SELECT substr(r.created_at, 1, 14) || printf('%02d', (CAST(substr(r.created_at, 15, 2) AS INTEGER) / 15) * 15) AS slot,
-                r.agent_id AS agentId, r.kind IN ('background','memory','triage') AS background, json_extract(r.usage_json, '$.model') AS model,
+                r.agent_id AS agentId, r.kind IN ('background','memory','triage','check') AS background, json_extract(r.usage_json, '$.model') AS model,
                 COUNT(*) AS runs, SUM(r.status = 'failed') AS failed,
                 SUM(CASE WHEN ${tokenSql} THEN ${spentSql} WHEN r.kind = 'triage' THEN ? ELSE ? END) AS tokens,
                 SUM(NOT ${tokenSql}) AS guessed
@@ -1580,6 +1585,7 @@ type ApprovalRow = {
   apple_json: string | null;
   device_json?: string | null;
   mods_json?: string | null;
+  action_json?: string | null;
   move_json?: string | null;
 };
 
@@ -1603,6 +1609,7 @@ function toApproval(r: ApprovalRow): Approval {
     apple: r.apple_json ? JSON.parse(r.apple_json) : null,
     device: r.device_json ? JSON.parse(r.device_json) : null,
     mods: r.mods_json ? JSON.parse(r.mods_json) : null,
+    action: r.action_json ? JSON.parse(r.action_json) : null,
     move: r.move_json ? JSON.parse(r.move_json) : null,
   };
 }

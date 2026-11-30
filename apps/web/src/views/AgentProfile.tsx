@@ -48,6 +48,7 @@ export const PART_PARENT: Partial<Record<AgentTab, AgentTab>> = {
   voice: "settings",
   model: "settings",
   harness: "settings",
+  checks: "settings",
   role: "settings",
   effort: "more",
   memory: "more",

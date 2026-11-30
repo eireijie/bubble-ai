@@ -287,9 +287,20 @@ export function EditAgent({ agent }: { agent: Agent }) {
       <div className="r11-grp">
         <Row label="Model" value={headless ? (agent.model ? prettyModel(agent.model) : "Automatic") : `Set in ${harnessLabel(agent.harness)}`} href={to(agent, "model")} />
         <Row label="Harness" value={harnessLabel(agent.harness)} href={to(agent, "harness")} />
+        {headless && <Row label="Checks actions with" value={checkerLabel(agent)} href={to(agent, "checks")} />}
       </div>
     </div>
   );
+}
+
+/** Who checks this agent's sends, payments and deletes, in a few words: its own AI, or the one picked. */
+export function checkerLabel(agent: Pick<Agent, "name" | "harness" | "settings">): string {
+  const h = agent.settings.checkHarness ?? agent.harness;
+  const m = agent.settings.checkModel;
+  if (h === agent.harness && !m) return `Same as ${agent.name}`;
+  const other = h !== agent.harness ? harnessLabel(h) : null;
+  const name = m ? prettyModel(m) : "";
+  return m ? [name.charAt(0).toUpperCase() + name.slice(1), other].filter(Boolean).join(" · ") : `${other} default`;
 }
 
 type LookMode = "colour" | "describe" | "style" | "photo";

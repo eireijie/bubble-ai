@@ -16,6 +16,7 @@ import { BACKGROUND_THREAD, Background } from "./background.ts";
 import { Watches } from "./watches.ts";
 import { Limits } from "./limits.ts";
 import { Triage, TRIAGE_THREAD } from "./triage.ts";
+import { CHECK_THREAD, Gate } from "./gate.ts";
 import { AutoMemory, MEMORY_THREAD } from "./auto-memory.ts";
 import { Push } from "./push.ts";
 import { Loops } from "./loops.ts";
@@ -120,6 +121,8 @@ export class Hub {
   readonly limits: Limits;
   /** sorts changes on the smallest model before a full check */
   readonly triage: Triage;
+  /** checks an agent's sends, posts, buys and deletes against what a person said (gate.ts) */
+  readonly gate: Gate;
   readonly loops: Loops;
   /** memory passes after meaningful work, and the daily tidy of the graph */
   readonly autoMemory: AutoMemory;
@@ -182,6 +185,8 @@ export class Hub {
     this.watches = new Watches(this);
     this.limits = new Limits(this);
     this.triage = new Triage(this);
+    this.gate = new Gate(this);
+    this.gate.checker = this.gate.harnessChecker;
     this.loops = new Loops(this);
     this.autoMemory = new AutoMemory(this);
     this.push = new Push(this);
@@ -446,6 +451,18 @@ export class Hub {
     const account = here?.agentAccounts?.[agent.id] ?? "default";
     if (here?.accounts?.[account] !== false) return null;
     return { harness: agent.harness, where: this.store.node(agent.nodeId)?.name ?? "its device", nodeId: agent.nodeId, computerId: null, account };
+  }
+
+  /**
+   * The other AI an agent's actions are checked with (settings.checkHarness), when it is installed on
+   * the agent's device; null for its own harness. One that isn't there any more falls back to the
+   * agent's own, so a check never stops happening because a harness was removed.
+   */
+  otherChecker(agent: Pick<Agent, "nodeId" | "harness" | "settings">): { harness: string; model: string | undefined } | null {
+    const h = agent.settings.checkHarness;
+    if (!h || h === agent.harness || !agent.nodeId || !(h.startsWith("acp:") || (harnessInfo(h)?.protocol ?? "mcp") !== "mcp")) return null;
+    if (!this.store.nodeCatalog(agent.nodeId).some((x) => x.harness === h)) return null;
+    return { harness: h, model: agent.settings.checkModel ?? undefined };
   }
 
   /** The catalog an agent's models, efforts and "/" commands come from: its harness where it runs. */
@@ -892,7 +909,11 @@ export class Hub {
     const gone = !store.channel(run.channelId);
     const agent = store.agent(run.agentId);
     let body = "";
-    if (run.kind === "triage") {
+    if (run.kind === "check") {
+      // an action check posts nothing: its answer goes to the gate that asked
+      store.setRunStatus(run.id, "finalText" in result ? "done" : "failed", "error" in result ? result.error : undefined);
+      this.gate.checkFinished(run.id, "finalText" in result ? { finalText: result.finalText.trim() || live.text.trim() } : { error: result.error });
+    } else if (run.kind === "triage") {
       // a sort posts nothing: it either lets its changes go or wakes the agent with them
       store.setRunStatus(run.id, "finalText" in result ? "done" : "failed", "error" in result ? result.error : undefined);
       this.triage.finished(run, "finalText" in result ? { finalText: result.finalText.trim() || live.text.trim() } : result);
@@ -1571,27 +1592,29 @@ export class Hub {
           this.broadcast(conn.workspaceId, { type: "tasks_changed" });
         }
         // a VM on the agent's own device shares its folder with the agent's harness
-        const c = agent.computerId ? this.store.computer(agent.computerId) : undefined;
+        // an action check on another AI runs that harness on the device itself, on its own sign-in there
+        const other = run.kind === "check" ? this.otherChecker(agent) : null;
+        const c = agent.computerId && !other ? this.store.computer(agent.computerId) : undefined;
         const computer: ComputerSpec | undefined = c?.kind === "vm" && c.nodeId === agent.nodeId ? this.computers.spec(c) : undefined;
-        const inComputer = this.runsInComputer(agent);
+        const inComputer = !other && this.runsInComputer(agent);
         const connectors = this.connectors.specsFor(agent.id);
         // every background check (and memory pass) starts a new session (its prompt carries what it needs), on the model the person picked for checks
         const bg = (run.kind === "background" || run.kind === "memory") && run.requestedBy ? this.store.background(agent.id, run.requestedBy) : undefined;
-        const sent = credential ? (this.credentialFor(agent) ?? credential) : null;
+        const sent = credential && !other ? (this.credentialFor(agent) ?? credential) : null;
         const fallback = sent && !agent.model ? await this.connectionDefaultModel(agent, sent.connectionId) : undefined;
         // a memory pass is light work: low effort unless the person picked an effort for background work
         // a sort is a few lines on the smallest model the harness (or the connection) offers, with no tools
-        const sortModel = run.kind === "triage" ? await this.smallModel(agent, sent?.connectionId ?? null) : undefined;
+        const sortModel = run.kind === "triage" ? await this.smallModel(agent, sent?.connectionId ?? null) : run.kind === "check" ? (other ? other.model : (agent.settings.checkModel ?? undefined)) : undefined;
         // checks and memory passes run on the cheap model unless a model was picked for them (or "the agent's own"); none cheaper: the agent's own
         const checkModel = bg?.model === SAME_MODEL_AS_AGENT ? undefined : bg?.model || (run.kind === "background" || run.kind === "memory" ? await this.smallModel(agent, sent?.connectionId ?? null) : undefined);
-        const effort = run.kind === "triage" ? this.lowEffort(agent, sortModel) : bg?.effort ?? (!run.kind ? this.voiceEffort(agent, run.triggerMessageId) : run.kind === "memory" || run.kind === "greet" ? this.lowEffort(agent, run.kind === "memory" ? checkModel : undefined) : undefined);
-        const threadId = run.kind === "background" ? BACKGROUND_THREAD : run.kind === "memory" ? MEMORY_THREAD : run.kind === "triage" ? TRIAGE_THREAD : run.threadId;
+        const effort = run.kind === "triage" || run.kind === "check" ? this.lowEffort(other ? { ...agent, harness: other.harness, computerId: null, model: null } : agent, sortModel) : bg?.effort ?? (!run.kind ? this.voiceEffort(agent, run.triggerMessageId) : run.kind === "memory" || run.kind === "greet" ? this.lowEffort(agent, run.kind === "memory" ? checkModel : undefined) : undefined);
+        const threadId = run.kind === "background" ? BACKGROUND_THREAD : run.kind === "memory" ? MEMORY_THREAD : run.kind === "triage" ? TRIAGE_THREAD : run.kind === "check" ? CHECK_THREAD : run.threadId;
         // on a moved chat: its own session on that device, started once with the handoff notes
         const placed = this.placements.forRun(run, this.chatOfRun(run));
         if (placed.handoff) prompt = `${placed.handoff}\n\n---\n\n${prompt}`;
         this.send(conn, {
           type: "run",
-          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(placed.conversation ? { conversation: placed.conversation } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
+          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(other ? { harness: other.harness } : {}), ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" || run.kind === "check" ? { bare: true } : {}), ...(placed.conversation ? { conversation: placed.conversation } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
         });
       },
       // the prompt couldn't be built (a vault read failed, say): say so like any other failure
@@ -2092,6 +2115,7 @@ export class Hub {
     const { store } = this;
     if (run?.kind === "memory" && run.id) return only(await this.autoMemory.prompt({ id: run.id, agentId }));
     if (run?.kind === "greet") return only(await greetingPrompt(this, agentId, run.requestedBy ?? null));
+    if (run?.kind === "check" && run.id) return only(this.gate.checkPrompt(run.id));
     if (run?.kind === "triage" && run.id) return only(await this.triage.prompt({ id: run.id, agentId, requestedBy: run.requestedBy ?? null }));
     const agent = store.agent(agentId)!;
     const channel = store.channel(channelId)!;

@@ -122,6 +122,7 @@ export function AgentDetail({ agent, nodes, tab }: { agent: FullAgent; nodes: No
             {part === "runs" && <RecentRuns agent={agent} />}
             {part === "role" && <RolePart agent={agent} />}
             {(part === "model" || part === "harness" || part === "effort") && <ThinksWith agent={agent} nodes={nodes} />}
+            {part === "checks" && <ThinksWith agent={agent} nodes={nodes} only="checks" />}
             {(part === "device" || part === "computer") && <RunsOn agent={agent} nodes={nodes} problem={readiness.ready ? null : (readiness.problem ?? "Setup incomplete")} fix={fixHere ? null : next} />}
             {(part === "apps" || part === "skills") && <CanUse agent={agent} />}
             {part === "permissions" && <AsksFirst agent={agent} nodes={nodes} />}
@@ -406,11 +407,11 @@ export function harnessChoices(agent: Pick<Agent, "harness" | "computerId" | "se
  * the model has it. Each saves as it changes. A model that isn't on the list is
  * typed in ("Other model…").
  */
-function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
+function ThinksWith({ agent, nodes, only }: { agent: FullAgent; nodes: NodeInfo[]; /** just the "Checks actions with" picker (its own row on the profile) */ only?: "checks" }) {
   const refreshAgents = useStore((s) => s.refreshAgents);
   const device = nodes.find((n) => n.id === agent.nodeId);
   const choices = harnessChoices(agent, device);
-  const [info, setInfo] = useState<{ device: { name: string; online: boolean } | null; catalog: HarnessCatalog | null } | null>(null);
+  const [info, setInfo] = useState<{ device: { name: string; online: boolean } | null; catalog: HarnessCatalog | null; checkers?: Checker[] } | null>(null);
   const [custom, setCustom] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hLabel = harnessLabel(agent.harness);
@@ -479,6 +480,17 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
           : `${info.device.name} is offline`
         : null;
 
+  if (only === "checks")
+    return (
+      <>
+        <div className={CARD}>
+          <ChecksWith agent={agent} checkers={info?.checkers ?? []} own={models} onSave={(settings) => patch({ settings }).catch(() => {})} />
+        </div>
+        <p className="px-1 text-[13px] text-muted">Reads the chat before {agent.name} sends, pays or deletes anything. Any AI on its device can do it.</p>
+        {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
+      </>
+    );
+
   return (
     <>
       <div className={CARD}>
@@ -519,6 +531,7 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
             ))}
           </select>
         </Line>
+        <ChecksWith agent={agent} checkers={info?.checkers ?? []} own={models} onSave={(settings) => patch({ settings }).catch(() => {})} />
         {efforts.length > 0 && (
           <Line label="Effort">
             <select aria-label="Reasoning effort" value={effortDropped ? "" : effort} onChange={(e) => void patch({ settings: { effort: e.target.value || null } }).catch(() => {})} className={SELECT}>
@@ -545,6 +558,54 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
       )}
       {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
     </>
+  );
+}
+
+/** An AI installed on the agent's device, and its models: what "Checks actions with" offers. */
+interface Checker {
+  harness: string;
+  models: { id: string; label: string }[];
+  defaultModel: string | null;
+}
+
+/**
+ * "Checks actions with": the AI that reads the chat before this agent sends, pays or deletes
+ * anything. Its own model at low effort by default, or any model of any AI installed on its device.
+ */
+function ChecksWith({ agent, checkers, own, onSave }: { agent: FullAgent; checkers: Checker[]; own: { id: string; label: string }[]; onSave: (s: { checkHarness: string | null; checkModel: string | null }) => void }) {
+  const harness = agent.settings.checkHarness ?? agent.harness;
+  const model = agent.settings.checkModel ?? "";
+  const value = harness === agent.harness && !model ? "" : `${harness}\n${model}`;
+  // its own AI first (with the models its sign-in offers), then the rest in Bubble AI's order
+  const order = HARNESSES.map((h) => h.id);
+  const groups = [{ harness: agent.harness, models: own }, ...checkers.filter((c) => c.harness !== agent.harness).sort((a, b) => (order.indexOf(a.harness) + 1 || 99) - (order.indexOf(b.harness) + 1 || 99))];
+  // a pick that isn't offered any more (its AI was removed) still shows as picked
+  const known = !value || groups.some((g) => (g.harness === harness && !model) || (g.harness === harness && g.models.some((m) => m.id === model)));
+  return (
+    <Line label="Checks actions with">
+      <select
+        aria-label="Checks actions with"
+        value={value}
+        onChange={(e) => {
+          const [h = "", m = ""] = e.target.value.split("\n");
+          onSave(e.target.value ? { checkHarness: h === agent.harness ? null : h, checkModel: m || null } : { checkHarness: null, checkModel: null });
+        }}
+        className={SELECT}
+      >
+        <option value="">Same as {agent.name}, quick</option>
+        {!known && <option value={value}>{model || harnessLabel(harness)}</option>}
+        {groups.map((g) => (
+          <optgroup key={g.harness} label={harnessLabel(g.harness)}>
+            {g.harness !== agent.harness && <option value={`${g.harness}\n`}>{harnessLabel(g.harness)} default</option>}
+            {g.models.map((m) => (
+              <option key={m.id} value={`${g.harness}\n${m.id}`}>
+                {prettyModel(m.label)}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </Line>
   );
 }
 

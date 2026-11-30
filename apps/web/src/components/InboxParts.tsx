@@ -6,6 +6,7 @@ import { usePrefs, useStore, type ComputerInfo, type LiveRun } from "../store.ts
 import { go, href } from "../router.ts";
 import { AgentAvatar, Menu, cx, timeAgo } from "./ui.tsx";
 import { AppleApprovalCard } from "./AppleParts.tsx";
+import { ActionApprovalCard } from "./ActionCard.tsx";
 import { PickTime, changeFollowup, reminderTimes, whenText } from "./Loops.tsx";
 import { LAYER } from "./layers.ts";
 
@@ -183,7 +184,10 @@ export function ApprovalNeed({ approval: a, text }: { approval: Approval; text: 
       to={href({ view: "chat", channelId: a.channelId, threadId: a.threadId, ...(messageId ? { messageId } : {}) })}
       meta={[name, team, a.login?.site, a.login?.username, timeAgo(a.createdAt)]}
     >
-      {a.apple ? (
+      {a.action ? (
+        // a send, payment or delete the action gate held: the same card as in the chat
+        <ActionApprovalCard approval={a} className="!mt-0 max-w-none" />
+      ) : a.apple ? (
         // a text or an event (the Apple mod): the same card as in the chat, with its own answers
         <AppleApprovalCard approval={a} className="!mt-0 max-w-none" />
       ) : (

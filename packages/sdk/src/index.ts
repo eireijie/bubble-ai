@@ -347,6 +347,28 @@ export class WispClient {
       ...(channelId ? { "x-channel-id": channelId } : {}),
     });
   }
+  /**
+   * A request to one of the agent's API-key apps through the hub, which adds the key and checks changes:
+   * the status and the answer as text. A held change comes back as 409 with what the person was asked.
+   */
+  async appRequest(agentId: string, app: string, method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
+    const p = path.startsWith("/") ? path : `/${path}`;
+    const runId = typeof this.opts.runId === "function" ? this.opts.runId() : this.opts.runId;
+    const raw = body === undefined || body === null || body === "" ? undefined : typeof body === "string" ? body : JSON.stringify(body);
+    const res = await (this.opts.fetch ?? fetch)(`${this.url}/proxy/agents/${encodeURIComponent(agentId)}/${encodeURIComponent(app)}${p}`, {
+      method,
+      headers: {
+        authorization: `Bearer ${this.opts.token}`,
+        ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}),
+        ...(runId ? { "x-wisp-run": runId } : {}),
+        ...(raw !== undefined ? { "content-type": typeof body === "string" && !/^\s*[[{]/.test(body) ? "application/x-www-form-urlencoded" : "application/json" } : {}),
+        accept: "application/json",
+      },
+      body: raw,
+    });
+    return { status: res.status, text: await res.text() };
+  }
+
   async downloadFile(id: string): Promise<{ data: Uint8Array; name: string; mime: string }> {
     const res = await (this.opts.fetch ?? fetch)(`${this.url}/api/files/${id}`, { headers: { authorization: `Bearer ${this.opts.token}`, ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}) } });
     if (!res.ok) throw new WispError(`download failed: ${res.status}`, res.status);

@@ -75,4 +75,11 @@ describe("connectors reach the harness", () => {
     expect(servers.map((s: any) => s.name)).toEqual(["wisp", "postgres"]);
     expect(servers[1]).toEqual({ name: "postgres", command: "npx", args: ["-y", "@modelcontextprotocol/server-postgres", "postgres://h/db"], env: [{ name: "PGSSL", value: "1" }] });
   });
+
+  it("acp: apps connected by address too, for agents that take them", () => {
+    const servers = acpMcpServers(wisp, undefined, connectors, true);
+    expect(servers.map((s: any) => s.name)).toEqual(["wisp", "github", "postgres", "legacy"]);
+    expect(servers[1]).toEqual({ type: "http", name: "github", url: "https://api.githubcopilot.com/mcp/", headers: [{ name: "Authorization", value: "Bearer t0k" }] });
+    expect(servers[3]).toEqual({ type: "sse", name: "legacy", url: "https://example.com/sse", headers: [] });
+  });
 });

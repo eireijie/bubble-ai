@@ -9,6 +9,13 @@ import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type Dev
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string): { content: Content[] } => ({ content: [{ type: "text" as const, text: t }] });
 const json = (v: unknown) => text(JSON.stringify(v, null, 2));
+const safeParse = (t: string): unknown => {
+  try {
+    return JSON.parse(t);
+  } catch {
+    return null;
+  }
+};
 
 /**
  * The Bubble AI MCP server: gives any MCP-capable harness (Claude Code, Codex,
@@ -603,13 +610,40 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     }),
   );
 
+  // --- API-key apps ------------------------------------------------------------------
+  // runs here, outside the harness's sandbox, so it works whether or not the agent's shell may reach the network
+
+  server.registerTool(
+    "app_request",
+    {
+      description:
+        "Call the API of one of your connected API-key apps (listed under \"Your connected apps\"). Bubble AI adds the key; you never see it. Reads go straight through; a send, payment, delete or change is checked against what a person asked first.",
+      inputSchema: {
+        app: z.string().describe('the app\'s name as listed, e.g. "fakepay"'),
+        method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]),
+        path: z.string().describe("the API path with any query, e.g. /v1/charges?limit=3"),
+        body: z.union([z.record(z.string(), z.unknown()), z.array(z.unknown()), z.string()]).optional().describe("JSON body (or a form-encoded string)"),
+      },
+    },
+    safe(async ({ app, method, path, body }) => {
+      const r = await client.appRequest(self.id, app, method, path, body);
+      if (r.status === 409) {
+        const held = safeParse(r.text) as { error?: string } | null;
+        return text(held?.error ?? r.text);
+      }
+      if (r.status === 404 && /doesn't have that API key/.test(r.text)) return { ...text(`No connected API-key app called "${app}".`), isError: true };
+      const out = r.text.length > 20_000 ? `${r.text.slice(0, 20_000)}\n… (cut at 20,000 characters)` : r.text;
+      return { ...text(`${r.status}\n${out}`), ...(r.status >= 400 ? { isError: true } : {}) };
+    }),
+  );
+
   // --- approvals & routines ---------------------------------------------------------
 
   server.registerTool(
     "approval_request",
     {
       description:
-        "Ask a person's OK before doing something sensitive or hard to undo (sending an email or message outside Bubble AI, buying something, deleting things, posting publicly). Posts an Approve / Deny card where you're working. End your turn after calling it: you'll be woken with the answer.",
+        "Ask a person's OK before doing something sensitive or hard to undo that nobody asked you for in so many words (sending an email or message outside Bubble AI, buying something, deleting things, posting publicly). When the person asked for exactly that, do it instead: don't ask again. Posts an Approve / Deny card where you're working. End your turn after calling it: you'll be woken with the answer.",
       inputSchema: { summary: z.string().describe("what you want to do, in one line"), details: z.string().optional().describe("the draft, the list, or why") },
     },
     safe(async ({ summary, details }) => {

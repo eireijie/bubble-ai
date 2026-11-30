@@ -164,16 +164,20 @@ export function acpIsolationArgs(id: string, input: Pick<RunInput, "mcp" | "brow
   return ["-e", "none", ...(names.length ? names.flatMap((n) => [`--allowed-mcp-server-names=${n}`]) : ["--allowed-mcp-server-names=wisp"])];
 }
 
-/** ACP wants MCP server env as a list of {name, value}. Exported for tests. */
-export function acpMcpServers(mcp: McpServerSpec | undefined, browser?: McpServerSpec, connectors: ConnectorSpec[] = []): Json[] {
+/**
+ * ACP wants MCP server env as a list of {name, value}. Apps connected by address go in too when the
+ * agent takes them (`http`). Exported for tests.
+ */
+export function acpMcpServers(mcp: McpServerSpec | undefined, browser?: McpServerSpec, connectors: ConnectorSpec[] = [], http = false): Json[] {
   const out: Json[] = [];
   for (const [name, s] of [["wisp", mcp], ["browser", browser]] as [string, McpServerSpec | undefined][]) {
     if (s) out.push({ name, command: s.command, args: s.args, env: Object.entries(s.env).map(([n, value]) => ({ name: n, value })) });
   }
-  // every ACP agent must accept stdio servers; http ones are optional in the protocol, so they're left out
+  // every ACP agent must accept stdio servers; http ones are optional in the protocol, so only agents that take them get them
   for (const c of connectors) {
-    if (c.kind !== "mcp-stdio" || out.some((o) => o.name === c.name)) continue;
-    out.push({ name: c.name, command: c.command ?? "", args: c.args ?? [], env: Object.entries(c.env ?? {}).map(([n, value]) => ({ name: n, value })) });
+    if (out.some((o) => o.name === c.name)) continue;
+    if (c.kind === "mcp-stdio") out.push({ name: c.name, command: c.command ?? "", args: c.args ?? [], env: Object.entries(c.env ?? {}).map(([n, value]) => ({ name: n, value })) });
+    else if (c.kind === "mcp-http" && http && c.url) out.push({ type: /\/sse\/?$/.test(c.url) ? "sse" : "http", name: c.name, url: c.url, headers: Object.entries(c.headers ?? {}).map(([n, value]) => ({ name: n, value })) });
   }
   return out;
 }
@@ -333,7 +337,10 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
 
       try {
         const init = await conn.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "wisp", version: "0.1.0" } }, 60_000);
-        const mcpServers = acpMcpServers(input.mcp, input.browser, input.connectors);
+        // Hermes takes http servers without saying so in its capabilities
+        const caps = init?.agentCapabilities?.mcpCapabilities ?? init?.agentCapabilities?.mcp;
+        const http = caps?.http === true || info.id === "hermes";
+        const mcpServers = acpMcpServers(input.mcp, input.browser, input.connectors, http);
         let session: Json = null;
         if (input.sessionId && init?.agentCapabilities?.loadSession) {
           try {
