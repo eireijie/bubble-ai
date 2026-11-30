@@ -1097,6 +1097,9 @@ body.side-resizing iframe { pointer-events: none; }
 @media (min-width: 768px) { .chat-walled { --chat-top: 106px; } }
 :root[data-chat-wall] .chat-walled .bubble.them { -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
 :root[data-mode="dark"][data-chat-wall] .chat-walled .bubble.them { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); }
+/* the glass over a background (the name at the top, the composer) is as solid as the agent's bubbles, so it never fades into a bright photo */
+:root[data-chat-wall] .chat-walled { --lg-bg: rgb(255 255 255 / 0.88); --lg-bg-strong: rgb(255 255 255 / 0.94); }
+:root[data-mode="dark"][data-chat-wall] .chat-walled { --lg-bg: rgb(26 26 28 / 0.86); --lg-bg-strong: rgb(38 38 40 / 0.9); }
 .chat-walled .bubble.them pre, .chat-walled .bubble.them code { background: rgb(0 0 0 / 0.06); }
 :root[data-mode="dark"] .chat-walled .bubble.them pre, :root[data-mode="dark"] .chat-walled .bubble.them code { background: rgb(255 255 255 / 0.08); }
 /* messages fade out as they scroll up under the floating header */
