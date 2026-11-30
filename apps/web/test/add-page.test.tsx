@@ -104,8 +104,11 @@ describe("Marketplace: apps, skills and every item in one pop-up (round 8, no Mo
     // nothing is added and no computer has reported anything (the lists haven't loaded)
     const html = add();
     expect(html).not.toContain('id="add-added"');
-    // This Mac has Apple on a Mac, and nothing else until a computer reports what it has
-    if (!/mac/i.test(navigator.platform)) expect(html).not.toContain('id="add-found"');
+    // This computer holds its own items (Code, Teach a task…); nothing found on a computer shows until one reports
+    const computer = html.split('id="add-found"')[1]?.split("<section")[0] ?? "";
+    expect(computer).toContain(">Code<");
+    expect(computer).not.toContain('aria-label="Bring in');
+    expect(computer).not.toContain('aria-label="Set up');
   });
 
   it("folds Apps and Skills on All behind Show all", () => {
