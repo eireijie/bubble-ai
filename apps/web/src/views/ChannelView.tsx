@@ -3,9 +3,9 @@ import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
 import { contextWords } from "../contextWords.ts";
-import { Monitor, Globe, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft } from "lucide-react";
+import { Monitor, Globe, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
 import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
-import { SCHEDULE_MARK, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
+import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
 import { conversationKey, useHandleColors, useHandleNames, useNames, usePrefs, useStore, type ChannelInfo, type LiveRun } from "../store.ts";
 import { liveShape } from "../liveShape.ts";
@@ -856,7 +856,8 @@ function SystemItem({ m, replies, onReplies, working = [] }: { m: Message; repli
   const task = m.parts.find((p) => p.type === "task");
   // a step Bubble AI handed out: a row that opens the work in its own sub-thread
   if (task && task.type === "task") return <HandoffRow m={m} taskId={task.taskId} replies={replies} working={working} onOpen={onReplies} />;
-  if (m.parts.some((p) => p.type === "status" && p.text === SCHEDULE_MARK)) return <ScheduleRow m={m} replies={replies} onReplies={onReplies} />;
+  const start = m.parts.find((p) => p.type === "status" && isStartMark(p.text));
+  if (start && start.type === "status") return <StartRow m={m} mark={start.text} replies={replies} onReplies={onReplies} />;
   return (
     <div className="px-5 py-1.5 text-xs text-muted flex items-center gap-2" data-message-id={m.id}>
       <span className="h-px flex-1 bg-line" />
@@ -869,19 +870,20 @@ function SystemItem({ m, replies, onReplies, working = [] }: { m: Message; repli
   );
 }
 
-/** The message that opens a scheduled run: what the team was asked, and how far it's got. */
-function ScheduleRow({ m, replies, onReplies }: { m: Message; replies?: number; onReplies?: () => void }) {
+/** The message that opens a run a start began (a schedule, an app, a web link): what the team was given, and how far it's got. */
+function StartRow({ m, mark, replies, onReplies }: { m: Message; mark: string; replies?: number; onReplies?: () => void }) {
+  const Icon = mark === SCHEDULE_MARK ? Clock : mark === HOOK_MARK ? Link2 : Zap;
   return (
     <div className="flex gap-3 px-5 py-2" data-message-id={m.id}>
       <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-chip text-muted">
-        <Clock size={16} aria-hidden />
+        <Icon size={16} aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <span className="text-[13.5px] font-semibold">Schedule</span>
+          <span className="text-[13.5px] font-semibold">{mark}</span>
           <span className="text-xs text-muted">{new Date(m.createdAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}</span>
         </div>
-        <div className="mt-0.5 text-body">{m.body}</div>
+        <div className="mt-0.5 line-clamp-6 whitespace-pre-wrap break-words text-body">{m.body}</div>
         <FlowStrip channelId={m.channelId} threadId={m.id} />
         {onReplies && (
           <button type="button" onClick={onReplies} className="mt-1 text-[14px] text-muted hover:text-ink">

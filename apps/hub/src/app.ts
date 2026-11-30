@@ -96,6 +96,7 @@ export async function buildHub(opts: HubOptions) {
   await hub.routines.migrateLearning();
   hub.routines.start();
   hub.schedules.start();
+  hub.starts.start();
   hub.background.start();
   hub.watches.start();
   hub.autoMemory.start();

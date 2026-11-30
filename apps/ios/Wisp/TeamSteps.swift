@@ -33,6 +33,28 @@ extension ChannelTeam.Step {
     case .handOut: ("square.split.2x2", "Splits the work")
     case .custom: ("slider.horizontal.3", "Custom")
     case .schedule: ("clock", "Schedule")
+    case .watch: ("bolt", "App start")
+    case .hook: ("link", "Web link")
+    }
+  }
+
+  /** The icon of a start's chip. */
+  static func startSymbol(_ kind: Kind) -> String {
+    switch kind {
+    case .watch: "bolt"
+    case .hook: "link"
+    default: "clock"
+    }
+  }
+
+  /** What a start's chip says: "Mondays at 9:00", "GitHub · a review is asked of you", "Web link". */
+  var startText: String {
+    switch kind {
+    case .watch:
+      guard let service = watchService else { return "Pick an app" }
+      return "\(Self.watchAppName(service)) · \(FlowWords.lcFirst(watchStartLabel))"
+    case .hook: return "Web link"
+    default: return describeCron(schedule ?? "") + (enabled == false ? " · Off" : "")
     }
   }
 
@@ -46,6 +68,8 @@ extension ChannelTeam.Step {
     case .branch: "If / else"
     case .custom: "Custom"
     case .schedule: "Schedule"
+    case .watch: "Something changes in an app"
+    case .hook: "Web link"
     }
   }
 }
@@ -77,8 +101,17 @@ struct TeamBuilder: View {
   @State private var templateName = ""
   @State private var action = FormAction()
   @State private var savedTemplate = false
+  /** the new agent step asking "What does <name> do?" */
+  @State private var namingStep: String?
+  @State private var addingStart = false
+  /** an app start's or web link's own sheet */
+  @State private var openStart: StepRef?
+  /** how the team's starts stand on the hub (web links, app errors, the outside door) */
+  @State private var startsState: TeamStartsState?
 
   private var steps: [ChannelTeam.Step] { team.steps ?? [] }
+  private var starts: [ChannelTeam.Step] { ChannelTeam.teamStarts(steps) }
+  private var work: [ChannelTeam.Step] { steps.filter { !$0.kind.isStart } }
   private var problems: [String] { team.stepsProblems }
 
   var body: some View {
@@ -105,6 +138,15 @@ struct TeamBuilder: View {
       AddStepSheet(team: team, request: request) { kind, anchor in add(kind, request: request, anchor: anchor) }
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationBackground(Palette.sheet).presentationCornerRadius(Corner.sheet)
     }
+    .sheet(isPresented: $addingStart) {
+      AddStartSheet { start in addStart(start) }
+        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationBackground(Palette.sheet).presentationCornerRadius(Corner.sheet)
+    }
+    .sheet(item: $openStart) { ref in
+      StartSheet(team: $team, stepId: ref.id, channelId: channelId, state: $startsState, reload: loadStarts) { openStart = nil }
+        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible).presentationBackground(Palette.sheet).presentationCornerRadius(Corner.sheet)
+    }
+    .task(id: channelId) { await loadStarts() }
     .sheet(isPresented: $reordering) {
       ReorderSteps(team: $team) { reordering = false }
         .presentationDetents([.large]).presentationDragIndicator(.visible).presentationBackground(Palette.sheet).presentationCornerRadius(Corner.sheet)
@@ -142,16 +184,15 @@ struct TeamBuilder: View {
         .padding(4)
         .glassPill()
       } trailing: {
-        CircleButton(symbol: "checkmark", label: "Done", id: "builder-done") { if problems.isEmpty && !steps.isEmpty { onDone() } }
-          .opacity(problems.isEmpty && !steps.isEmpty ? 1 : 0.4)
+        CircleButton(symbol: "checkmark", label: "Done", id: "builder-done") { if problems.isEmpty && !work.isEmpty { onDone() } }
+          .opacity(problems.isEmpty && !work.isEmpty ? 1 : 0.4)
           .disabled(saving)
       }
       HStack {
         Text(savedTemplate ? "Saved as a template" : name).font(.system(size: 15)).foregroundStyle(Palette.muted).lineLimit(1)
         Spacer()
-        if !steps.isEmpty {
-          Menu {
-            Button("Reorder steps", systemImage: "arrow.up.arrow.down") { reordering = true }
+        Menu {
+            if team.orderedSteps.count > 1 { Button("Reorder steps", systemImage: "arrow.up.arrow.down") { reordering = true } }
             Button("Start from a template", systemImage: "square.grid.2x2") { templates = true }
             if channelId != nil && canSaveTemplate { Button("Save as template", systemImage: "square.and.arrow.down") { naming = true } }
           } label: {
@@ -163,7 +204,6 @@ struct TeamBuilder: View {
             .frame(minHeight: 44)
           }
           .accessibilityIdentifier("builder-more")
-        }
       }
       .padding(.horizontal, 28)
     }
@@ -184,22 +224,20 @@ struct TeamBuilder: View {
 
   // MARK: states
 
+  /** From scratch: "A message comes in" and one + for the first step. */
   private var emptyState: some View {
-    VStack(spacing: 14) {
-      Spacer()
-      Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 34)).foregroundStyle(Palette.faint)
-      Text("No steps yet").font(.system(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
-      Text("A step is an agent doing one thing. Add more and join them up.")
-        .font(.system(size: 15)).foregroundStyle(Palette.muted).multilineTextAlignment(.center).padding(.horizontal, 40)
+    VStack(spacing: 0) {
+      Spacer().frame(height: 150)
+      StartChip(symbol: "bubble.left", text: "A message comes in")
+      Rectangle().fill(Palette.faint.opacity(0.55)).frame(width: 1.5, height: 26)
       Button { adding = AddRequest(from: [], to: [], after: nil, between: false) } label: {
-        Label("Add a step", systemImage: "plus").frame(maxWidth: .infinity)
+        Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(Palette.ground)
+          .frame(width: 44, height: 44).background(Circle().fill(Palette.text))
       }
-      .primaryButton().padding(.horizontal, 40).padding(.top, 8)
+      .buttonStyle(.plain)
+      .accessibilityLabel("Add the first step")
       .accessibilityIdentifier("builder-add-first")
-      Button("Or start from a template") { templates = true }
-        .font(.system(size: 15)).foregroundStyle(Palette.muted).frame(minHeight: 44)
-        .accessibilityIdentifier("builder-templates")
-      Spacer(); Spacer()
+      Spacer()
     }
     .frame(maxWidth: .infinity)
   }
@@ -207,43 +245,83 @@ struct TeamBuilder: View {
   // MARK: the flow
 
   private var canvas: some View {
-    let rows = ChannelTeam.stepRows(steps)
-    return ScrollView {
-      VStack(spacing: 0) {
-        if !problems.isEmpty || error != nil { problemBanner.padding(.bottom, 16) }
-        // a schedule box starts the team too, beside a message coming in
-        let scheduled = steps.contains { $0.kind == .schedule }
-        Chip(symbol: "bubble.left", text: "A message comes in")
-        if scheduled { Text("or").font(.system(size: 13)).foregroundStyle(Palette.faint).padding(.vertical, 8) }
-        ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
-          let before = i == 0 ? 0 : rows[i - 1].count
-          if i > 0 || !scheduled {
-            Connector(from: before, to: row.count, plus: row.count == 1) {
+    let rows = ChannelTeam.stepRows(work)
+    return ScrollViewReader { proxy in
+      ScrollView {
+        VStack(spacing: 0) {
+          if !problems.isEmpty || error != nil { problemBanner.padding(.bottom, 16) }
+          startStack
+          ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+            Connector(from: i == 0 ? 1 : rows[i - 1].count, to: row.count, plus: row.count == 1) {
               adding = AddRequest(from: i == 0 ? [] : rows[i - 1].map(\.id), to: row.map(\.id), after: nil, between: true)
             }
-          }
-          HStack(alignment: .top, spacing: 10) {
-            ForEach(row) { s in
-              StepCard(team: team, step: s, wide: row.count == 1, problem: team.problem(of: s)) { editing = StepRef(id: s.id) } onGrip: { reordering = true } onDelete: {
-                if team.deleteNeedsConfirm(s.id) { deleting = StepRef(id: s.id) } else { team = team.removingStep(s.id) }
+            HStack(alignment: .top, spacing: 10) {
+              ForEach(row) { s in
+                StepCard(team: team, step: s, wide: row.count == 1, problem: team.problem(of: s), naming: namingStep == s.id) { editing = StepRef(id: s.id) } onGrip: { reordering = true } onDelete: {
+                  if team.deleteNeedsConfirm(s.id) { deleting = StepRef(id: s.id) } else { team = team.removingStep(s.id) }
+                } onNamed: { name in finishNaming(s.id, name) }
+                .id(s.id)
               }
             }
+            .padding(.horizontal, 18)
           }
-          .padding(.horizontal, 18)
+          Connector(from: rows.last?.count ?? 1, to: 0, plus: true) {
+            adding = AddRequest(from: rows.last?.map(\.id) ?? [], to: [], after: nil, between: true)
+          }
+          Chip(symbol: "flag", text: "Done")
+          Button { adding = AddRequest(from: [], to: [], after: ChannelTeam.stepOrder(work).last?.id, between: false) } label: {
+            Label("Add a step", systemImage: "plus").frame(maxWidth: .infinity)
+          }
+          .primaryButton().padding(.horizontal, 60).padding(.top, 28).padding(.bottom, 40)
+          .accessibilityIdentifier("builder-add")
         }
-        Connector(from: rows.last?.count ?? 0, to: 0, plus: true) {
-          adding = AddRequest(from: rows.last?.map(\.id) ?? [], to: [], after: nil, between: true)
-        }
-        Chip(symbol: "flag", text: "Done")
-        Button { adding = AddRequest(from: [], to: [], after: ChannelTeam.stepOrder(steps).last?.id, between: false) } label: {
-          Label("Add a step", systemImage: "plus").frame(maxWidth: .infinity)
-        }
-        .primaryButton().padding(.horizontal, 60).padding(.top, 28).padding(.bottom, 40)
-        .accessibilityIdentifier("builder-add")
+        .padding(.top, 8)
       }
-      .padding(.top, 8)
+      .scrollIndicators(.hidden)
+      .scrollDismissesKeyboard(.interactively)
+      .onChange(of: namingStep) { _, id in if let id { proxy.scrollTo(id, anchor: .center) } }
     }
-    .scrollIndicators(.hidden)
+  }
+
+  /** Every way the team starts, stacked above the first step: a message always, then each start, then + Start. */
+  private var startStack: some View {
+    VStack(spacing: 8) {
+      StartChip(symbol: "bubble.left", text: "A message comes in")
+      ForEach(starts) { s in
+        let trouble = team.problem(of: s) != nil || startsState?.watches[s.id]?.error != nil
+        StartChip(symbol: ChannelTeam.Step.startSymbol(s.kind), text: s.startText, trouble: trouble) { open(s) }
+          .contextMenu {
+            Button(role: .destructive) { team = team.removingStep(s.id) } label: { Label("Remove this start", systemImage: "trash") }
+          }
+          .accessibilityIdentifier("start-chip")
+      }
+      if !work.isEmpty {
+        Button { addingStart = true } label: {
+          HStack(spacing: 6) {
+            Image(systemName: "plus").font(.system(size: 13, weight: .semibold))
+            Text("Start").font(.system(size: 15))
+          }
+          .foregroundStyle(Palette.muted)
+          .padding(.horizontal, 16).frame(height: 36)
+          .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(minHeight: 44)
+        .accessibilityLabel("Add a start")
+        .accessibilityIdentifier("builder-add-start")
+      }
+    }
+    .padding(.horizontal, 18)
+  }
+
+  private func open(_ start: ChannelTeam.Step) {
+    if start.kind == .schedule { editing = StepRef(id: start.id) } else { openStart = StepRef(id: start.id) }
+  }
+
+  private func loadStarts() async {
+    guard let channelId else { return }
+    if let state = try? await store.teamStarts(channelId: channelId) { startsState = state }
   }
 
   private var problemBanner: some View {
@@ -269,40 +347,55 @@ struct TeamBuilder: View {
     let anchor = anchor ?? request.after ?? request.from.last
     let fresh = newStep(kind, anchor: anchor)
     var next = team
-    switch kind {
-    case .beside:
+    if kind == .beside {
       next = next.inserting(fresh, beside: anchor)
-    case .schedule:
-      // it comes in front of the steps a message starts
-      let starts = ChannelTeam.startSteps(steps).map(\.id)
-      next = next.appending(fresh)
-      for s in starts { next = next.connecting(fresh.id, s) }
-    default:
-      if request.between {
-        next = next.insertingBetween(fresh, from: request.from, to: request.to)
-      } else if anchor != nil {
-        next = next.inserting(fresh, after: anchor)
-      } else {
-        next = next.inserting(fresh, atEnd: !steps.isEmpty)
-      }
+    } else if request.between {
+      next = next.insertingBetween(fresh, from: request.from, to: request.to)
+    } else if anchor != nil {
+      next = next.inserting(fresh, after: anchor)
+    } else {
+      next = next.inserting(fresh, atEnd: !work.isEmpty)
     }
-    team = next
+    // starts whose steps were all taken off start this one
+    team = next.adoptingLooseStarts
     adding = nil
-    // straight to the new step, to say what it does
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { editing = StepRef(id: fresh.id) }
+    if case .agent = kind {
+      // an agent's step asks what it does, right on its card
+      namingStep = fresh.id
+    } else {
+      // straight to the new step, to say what it does
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { editing = StepRef(id: fresh.id) }
+    }
+  }
+
+  private func finishNaming(_ id: String, _ text: String) {
+    guard namingStep == id else { return }
+    let clean = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200))
+    if !clean.isEmpty { team = team.updating(id) { $0.action = clean } }
+    namingStep = nil
+  }
+
+  private func addStart(_ start: ChannelTeam.Step) {
+    var fresh = start
+    fresh.id = team.freeStepId("start")
+    team = team.addingStart(fresh)
+    addingStart = false
+    // a schedule is set up in its sheet; a web link shows where its link will be
+    if fresh.kind == .schedule {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { editing = StepRef(id: fresh.id) }
+    } else if fresh.kind == .hook {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { openStart = StepRef(id: fresh.id) }
+    }
   }
 
   /** A new step of this kind with sensible words in it. */
   private func newStep(_ kind: AddKind, anchor: String?) -> ChannelTeam.Step {
     let id = team.freeStepId()
     let anchorStep = team.step(anchor)
-    let agent = anchorStep.flatMap { team.agentId(of: $0) } ?? steps.compactMap { team.agentId(of: $0) }.last ?? store.agents.first?.id
+    let agent = anchorStep.flatMap { team.agentId(of: $0) } ?? work.compactMap { team.agentId(of: $0) }.last ?? store.agents.first?.id
     switch kind {
-    case .schedule:
-      var s = ChannelTeam.Step(id: id, kind: .schedule, action: "", prompt: "Do this team's usual work and tell me how it went.")
-      s.schedule = "0 9 * * 1"; s.timezone = TimeZone.current.identifier; s.enabled = true
-      return s
-    case .agent, .beside: return .init(id: id, kind: .do, action: "New step", agentId: agent)
+    case .agent(let who): return .init(id: id, kind: .do, action: "", agentId: who)
+    case .beside: return .init(id: id, kind: .do, action: "New step", agentId: agent)
     case .review: return .init(id: id, kind: .review, action: "Check the work", sendBackTo: anchor, maxRounds: ChannelTeam.defaultRounds, agentId: agent)
     case .ask: return .init(id: id, kind: .ask, action: "Approve before it goes on", notifyPhone: true)
     case .handoff: return .init(id: id, kind: .handoff, action: "Hand off the work", waitForReply: true)
@@ -322,7 +415,10 @@ extension ChannelTeam {
     let live = to.filter { self.step($0) != nil }
     // what leads into `to` is what goes through the new step (not just the row drawn above it, which can miss a join's other inputs)
     var sources = from
-    if !live.isEmpty && !from.isEmpty {
+    if !live.isEmpty && from.isEmpty {
+      // at the very top: the starts (a schedule, an app, a web link) that started `to` now start the new step
+      for b in live { for i in self.step(b)?.inputIds ?? [] where self.step(i)?.kind.isStart == true && !sources.contains(i) { sources.append(i) } }
+    } else if !live.isEmpty {
       sources = []
       for b in live { for i in self.step(b)?.inputIds ?? [] where !sources.contains(i) { sources.append(i) } }
     }
@@ -404,48 +500,47 @@ private struct StepCard: View {
   var step: ChannelTeam.Step
   var wide: Bool
   var problem: String?
+  /** a new agent step asking "What does <name> do?" in place */
+  var naming = false
   var open: () -> Void
   var onGrip: () -> Void
   var onDelete: () -> Void
+  var onNamed: (String) -> Void = { _ in }
+  @State private var typed = ""
+  @FocusState private var focused: Bool
 
   private var agent: Agent? { team.agentId(of: step).flatMap { store.agent($0) } }
   private var number: Int { team.number(of: step.id) }
   private var title: String { step.action.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled step" : step.action }
 
-  private var nextText: String? {
-    guard step.enabled != false else { return "Off" }
-    let zone = step.timezone ?? "UTC"
-    guard let at = CronSchedule(step.schedule ?? "")?.nextRun(timezone: zone) else { return nil }
-    var style = Date.FormatStyle(date: .abbreviated, time: .omitted).weekday(.abbreviated)
-    style.timeZone = TimeZone(identifier: zone) ?? .current
-    return "Next: \(at.formatted(style))"
-  }
-
-  private var scheduleCard: some View {
-    Button(action: open) {
-      VStack(alignment: .leading, spacing: 6) {
-        Label("Schedule", systemImage: "clock").labelStyle(CompactLabel()).font(.system(size: 13)).foregroundStyle(Palette.muted)
-        Text(describeCron(step.schedule ?? "")).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
-        if let nextText { Text(nextText).font(.system(size: 15)).foregroundStyle(Palette.muted) }
-        if let problem { Text(problem).font(.system(size: 13)).foregroundStyle(Palette.red).fixedSize(horizontal: false, vertical: true) }
-      }
-      .padding(.horizontal, 16).padding(.vertical, 14)
-      .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
-      .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
-      .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(problem != nil ? Palette.red.opacity(0.6) : Palette.cardBorder))
-      .contentShape(RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
-    }
-    .buttonStyle(.plain)
-    .contextMenu {
-      Button(action: open) { Label("Edit schedule", systemImage: "pencil") }
-      Button(role: .destructive, action: onDelete) { Label("Delete schedule", systemImage: "trash") }
-    }
-    .accessibilityAction(named: "Delete schedule", onDelete)
-    .accessibilityIdentifier("step-card")
-  }
-
   var body: some View {
-    if step.kind == .schedule { scheduleCard } else { stepCard }
+    if naming { namingCard } else { stepCard }
+  }
+
+  /** "What does Sol do?": Return saves it as the step's title. */
+  private var namingCard: some View {
+    HStack(alignment: .center, spacing: 14) {
+      visual(size: wide ? 44 : 30)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(agent?.name ?? "New step").font(.system(size: 15)).foregroundStyle(Palette.muted).lineLimit(1)
+        TextField("What does \(agent?.name ?? "it") do?", text: $typed)
+          .font(.system(size: wide ? 19 : 17, weight: .semibold)).foregroundStyle(Palette.text)
+          .submitLabel(.done)
+          .focused($focused)
+          .onSubmit { onNamed(typed) }
+          .accessibilityIdentifier("step-naming")
+      }
+    }
+    .padding(.horizontal, 16).padding(.vertical, 14)
+    .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+    .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.accent, lineWidth: 1.5))
+    .task {
+      // after the Add a step sheet has gone
+      try? await Task.sleep(for: .milliseconds(450))
+      focused = true
+    }
+    .onChange(of: focused) { was, now in if was && !now { onNamed(typed) } }
   }
 
   private var stepCard: some View {
@@ -616,7 +711,7 @@ struct TeamHowLine: View {
     HStack(alignment: .top, spacing: 12) {
       Group {
         if line.n > 0 { Text("\(line.n)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.muted) }
-        else { Image(systemName: "clock").font(.system(size: 13)).foregroundStyle(Palette.muted) }
+        else { Image(systemName: ChannelTeam.Step.startSymbol(team.step(line.stepId)?.kind ?? .schedule)).font(.system(size: 13)).foregroundStyle(Palette.muted) }
       }
         .frame(width: 24, height: 24).background(Circle().fill(Palette.badge)).padding(.top, 4)
       who
@@ -634,8 +729,8 @@ struct TeamHowLine: View {
     let step = team.step(line.stepId)
     if let step, step.kind == .ask {
       Image(systemName: "person.crop.circle").font(.system(size: size * 0.7)).foregroundStyle(Palette.muted).frame(width: size, height: size)
-    } else if step?.kind == .schedule {
-      Image(systemName: "clock").font(.system(size: size * 0.6)).foregroundStyle(Palette.muted).frame(width: size, height: size)
+    } else if let step, step.kind.isStart {
+      Image(systemName: ChannelTeam.Step.startSymbol(step.kind)).font(.system(size: size * 0.6)).foregroundStyle(Palette.muted).frame(width: size, height: size)
     } else if let step, step.kind == .handoff {
       Image(systemName: "arrow.up.forward.square").font(.system(size: size * 0.55)).foregroundStyle(Palette.muted).frame(width: size, height: size)
     } else if let step, let agent = team.agentId(of: step).flatMap({ store.agent($0) }) {

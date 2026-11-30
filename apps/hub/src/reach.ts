@@ -36,6 +36,8 @@ export interface TailscaleStatus {
    * Funnel, while the rest of Bubble AI (sign-in, the app itself) stays on the private address
    */
   connectors: boolean;
+  /** teams' web links are open through the same door (HOOK_PATH, public on CONNECTOR_PORT) */
+  hooks: boolean;
   /** the sign-in page, while one is pending */
   authUrl: string | null;
   /** why the last command failed, in plain words */
@@ -48,6 +50,10 @@ export interface TailscaleStatus {
  * browser, on the private address.
  */
 export const CONNECTOR_PATHS = ["/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration", "/oauth/register", "/oauth/token"] as const;
+/** Where teams' web links answer ("/hook/<secret>"). They go out through the connectors' door, opened and closed with it. */
+export const HOOK_PATH = "/hook";
+/** Everything the outside door lets through. */
+export const DOOR_PATHS = [...CONNECTOR_PATHS, HOOK_PATH] as const;
 /** Funnel only allows 443, 8443 and 10000; 443 stays Bubble AI's private address. */
 export const CONNECTOR_PORT = 8443;
 
@@ -109,6 +115,7 @@ export function readStatus(status: unknown, serve: unknown, port: number): Omit<
   const door = dnsName ? `${dnsName}:${CONNECTOR_PORT}` : null;
   const handlers = door ? cfg.Web?.[door]?.Handlers ?? {} : {};
   const connectors = !!door && !!cfg.AllowFunnel?.[door] && CONNECTOR_PATHS.every((p) => ownsPath(handlers[p]?.Proxy, port, p));
+  const hooks = !!door && !!cfg.AllowFunnel?.[door] && ownsPath(handlers[HOOK_PATH]?.Proxy, port, HOOK_PATH);
   return {
     state,
     dnsName: state === "needs-login" ? null : dnsName,
@@ -119,6 +126,7 @@ export function readStatus(status: unknown, serve: unknown, port: number): Omit<
     serving,
     funnel: serving && !!(key && cfg.AllowFunnel?.[key]),
     connectors,
+    hooks,
     authUrl: s.AuthURL || null,
   };
 }
@@ -132,7 +140,7 @@ const ownsPath = (proxy: string | undefined, port: number, path: string) => !!pr
 export function otherUseOfConnectorPort(serve: unknown, dnsName: string | null, port: number): string | null {
   if (!dnsName) return null;
   const handlers = (serve as ServeConfig | null)?.Web?.[`${dnsName}:${CONNECTOR_PORT}`]?.Handlers ?? {};
-  return Object.entries(handlers).find(([p, h]) => !(CONNECTOR_PATHS as readonly string[]).includes(p) || !ownsPath(h.Proxy, port, p))?.[0] ?? null;
+  return Object.entries(handlers).find(([p, h]) => !(DOOR_PATHS as readonly string[]).includes(p) || !ownsPath(h.Proxy, port, p))?.[0] ?? null;
 }
 
 /** A failed tailscale command in plain words, with the fix when it's a known one. */
@@ -197,7 +205,7 @@ export class Reach {
 
   private async look(): Promise<TailscaleStatus> {
     const bin = this.find();
-    const empty: TailscaleStatus = { state: "missing", dnsName: null, ip: null, tailnet: null, canHttps: false, canFunnel: false, serving: false, funnel: false, connectors: false, authUrl: null, error: null };
+    const empty: TailscaleStatus = { state: "missing", dnsName: null, ip: null, tailnet: null, canHttps: false, canFunnel: false, serving: false, funnel: false, connectors: false, hooks: false, authUrl: null, error: null };
     if (!bin) return empty;
     // both questions at once: each command takes a moment to start
     const [st, sv] = await Promise.all([this.run(bin, ["status", "--json"], 5000), this.run(bin, ["serve", "status", "--json"], 5000)]);
@@ -231,6 +239,12 @@ export class Reach {
     return t.state === "running" && t.connectors && t.dnsName ? `https://${t.dnsName}:${CONNECTOR_PORT}` : null;
   }
 
+  /** Where other apps reach teams' web links while the door is open (they add HOOK_PATH and the secret). */
+  async hookUrl(): Promise<string | null> {
+    const t = await this.tailscale();
+    return t.state === "running" && t.hooks && t.dnsName ? `https://${t.dnsName}:${CONNECTOR_PORT}` : null;
+  }
+
   /**
    * Do one thing with Tailscale: sign in (returns the page to open), connect, or turn the https
    * address on or off, privately (serve) or for everyone (funnel), or open and close the
@@ -242,7 +256,7 @@ export class Reach {
     this.lastError = null;
     const target = `http://127.0.0.1:${this.port}`;
     const https = `--https=${CONNECTOR_PORT}`;
-    const closeDoor = CONNECTOR_PATHS.map((p) => ["funnel", https, `--set-path=${p}`, "off"]);
+    const closeDoor = DOOR_PATHS.map((p) => ["funnel", https, `--set-path=${p}`, "off"]);
     if (action === "connectors") {
       // the port may already carry someone's own funnel; never replace it
       const before = await this.tailscale(true);
@@ -266,7 +280,7 @@ export class Reach {
                 ? [["funnel", "--bg", "--yes", target]]
                 : action === "connectors"
                   ? // the consent page opens on the private address, so it has to be on too
-                    [...(await this.tailscale()).serving ? [] : [["serve", "--bg", "--yes", target]], ...CONNECTOR_PATHS.map((p) => ["funnel", "--bg", "--yes", https, `--set-path=${p}`, `${target}${p}`])]
+                    [...(await this.tailscale()).serving ? [] : [["serve", "--bg", "--yes", target]], ...DOOR_PATHS.map((p) => ["funnel", "--bg", "--yes", https, `--set-path=${p}`, `${target}${p}`])]
                   : action === "unconnectors"
                     ? closeDoor
                     : [["funnel", "--https=443", "off"], ["serve", "--bg", "--yes", target]];
@@ -288,7 +302,7 @@ export class Reach {
     if (action === "connectors" && this.lastError) for (const args of closeDoor) await this.run(bin, args, 20_000);
     const after = await this.tailscale(true);
     // never report public access as off without seeing it off
-    const stillOpen = action === "unserve" ? after.serving || after.funnel || after.connectors : action === "unfunnel" ? after.funnel : action === "unconnectors" ? after.connectors : false;
+    const stillOpen = action === "unserve" ? after.serving || after.funnel || after.connectors || after.hooks : action === "unfunnel" ? after.funnel : action === "unconnectors" ? after.connectors || after.hooks : false;
     if (stillOpen) {
       this.lastError = action === "unserve"
         ? "Bubble AI couldn't turn off its Tailscale address. Run: tailscale funnel --https=443 off && tailscale serve --https=443 off"

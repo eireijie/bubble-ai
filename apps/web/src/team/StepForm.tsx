@@ -1,11 +1,12 @@
 import { Check, Minus, Plus } from "lucide-react";
-import { DEFAULT_ROUNDS, MAX_ROUNDS_LIMIT, stepAgentId, stepGraph, stepsAfter, workSteps, type ChannelTeam, type StepRule, type TeamRole, type TeamStep, type TeamStepKind } from "@bubble-ai/core";
+import { DEFAULT_ROUNDS, MAX_ROUNDS_LIMIT, isStartKind, stepAgentId, stepGraph, stepsAfter, workSteps, type ChannelTeam, type StepRule, type TeamRole, type TeamStep, type TeamStepKind } from "@bubble-ai/core";
 import { useStore } from "../store.ts";
 import { useCreateAgent } from "./NewAgent.tsx";
 import { AgentAvatar, cx } from "../components/ui.tsx";
 import { MoreOptions } from "../components/MoreOptions.tsx";
 import { AgentField, FieldBox, InputsField, KindIcon, PickBox, TextBox } from "./parts.tsx";
 import { ScheduleForm } from "./ScheduleForm.tsx";
+import { HookForm, WatchForm, startHeading } from "./starts.tsx";
 import { freeStepId, handoffCanWait,insertingBefore, numberOf, possibleInputs, retype, roleById, settingInputs, stepById, titleOf, updating, disconnecting } from "./flow.ts";
 
 const KIND_NAME: Record<TeamStepKind, string> = {
@@ -17,6 +18,8 @@ const KIND_NAME: Record<TeamStepKind, string> = {
   branch: "If / else",
   custom: "Custom",
   schedule: "Schedule",
+  watch: "App start",
+  hook: "Web link",
 };
 export const kindName = (k: TeamStepKind) => KIND_NAME[k];
 
@@ -31,7 +34,7 @@ const uid = (p: string) => `${p}-${Math.random().toString(36).slice(2, 7)}`;
 
 /** A step's header text: what the step is called (its kind is in the sheet, under "Show all"). */
 export function stepHeading(_team: ChannelTeam, s: TeamStep): string {
-  return s.kind === "schedule" ? "Schedule" : titleOf(s);
+  return isStartKind(s.kind) ? startHeading(s) : titleOf(s);
 }
 
 function Rounds({ value, onChange }: { value: number; onChange: (n: number) => void }) {
@@ -67,6 +70,8 @@ export function StepForm({ team, stepId, onChange, onDelete, channelId }: { team
   const step = stepById(team, stepId);
   if (!step) return null;
   if (step.kind === "schedule") return <ScheduleForm team={team} stepId={stepId} onChange={onChange} onDelete={onDelete} channelId={channelId} />;
+  if (step.kind === "watch") return <WatchForm team={team} stepId={stepId} onChange={onChange} onDelete={onDelete} channelId={channelId} />;
+  if (step.kind === "hook") return <HookForm team={team} stepId={stepId} onChange={onChange} onDelete={onDelete} channelId={channelId} />;
   const steps = team.steps ?? [];
   const set = (patch: Partial<TeamStep>) => onChange(updating(team, stepId, patch));
   const order = workSteps(steps);
@@ -286,7 +291,7 @@ export function StepForm({ team, stepId, onChange, onDelete, channelId }: { team
             label="Kind of step"
             lead={<KindIcon kind={step.kind} size={18} />}
             shown={kindName(step.kind)}
-            options={(Object.keys(KIND_NAME) as TeamStepKind[]).filter((k) => k !== "schedule").map((k) => ({ value: k, label: KIND_NAME[k] }))}
+            options={(Object.keys(KIND_NAME) as TeamStepKind[]).filter((k) => !isStartKind(k)).map((k) => ({ value: k, label: KIND_NAME[k] }))}
             onPick={(k) => onChange(retype(team, stepId, k as TeamStepKind, agents))}
           />
         </div>

@@ -12,6 +12,7 @@ import { Fcm } from "./fcm.ts";
 import { Reach } from "./reach.ts";
 import { Routines } from "./routines.ts";
 import { TeamSchedules } from "./team-schedules.ts";
+import { TeamStarts } from "./team-starts.ts";
 import { BACKGROUND_THREAD, Background } from "./background.ts";
 import { Watches } from "./watches.ts";
 import { Limits } from "./limits.ts";
@@ -114,6 +115,8 @@ export class Hub {
   readonly deviceApps: DeviceApps;
   readonly routines: Routines;
   readonly schedules: TeamSchedules;
+  /** teams' app starts and web links */
+  readonly starts: TeamStarts;
   readonly background: Background;
   readonly watches: Watches;
   /** how full each sign-in's plan is, and whether unattended work has to wait for it */
@@ -178,6 +181,7 @@ export class Hub {
     this.apple = new Apple(this);
     this.routines = new Routines(this);
     this.schedules = new TeamSchedules(this);
+    this.starts = new TeamStarts(this);
     this.background = new Background(this);
     this.watches = new Watches(this);
     this.limits = new Limits(this);
@@ -300,6 +304,7 @@ export class Hub {
     this.computers.shutdown();
     this.routines.stop();
     this.schedules.stop();
+    this.starts.stop();
     this.background.stop();
     this.watches.stop();
     this.autoMemory.stop();
