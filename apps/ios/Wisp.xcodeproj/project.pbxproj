@@ -135,6 +135,7 @@
 		7B3904021C19EB5C69C33652 /* Chrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51C17561F670F6FEF5EAC56F /* Chrome.swift */; };
 		7C1AC45090EB41643EEAE407 /* SettingsKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C6B11DB8263CEFD96F19AA5 /* SettingsKit.swift */; };
 		7FBC6E0DB4D7138174EE8421 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E82C1A0EDF072A656171B27 /* Models.swift */; };
+		806DFEC869F649EE6E775FC0 /* TeamStarts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6471896831BDAF1BB5BB3628 /* TeamStarts.swift */; };
 		821EC0E648290B0A36ED7EF3 /* ChatWall.swift in Sources */ = {isa = PBXBuildFile; fileRef = 468879EA9478B97EB43A99B4 /* ChatWall.swift */; };
 		84A9D85982EFCD002E184276 /* VoiceText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F61A8094D775BC7D4D3CE23 /* VoiceText.swift */; };
 		84CBD2B7AA19A0D7AB052230 /* SearchInboxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37AF26FB6B1EAF4BBA9EE793 /* SearchInboxTests.swift */; };
@@ -384,6 +385,7 @@
 		626CDF1EBB9F9A04DC4ED0CC /* UsageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UsageView.swift; sourceTree = "<group>"; };
 		629B181B6D387EAAFA58B32D /* Store+Tasks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Store+Tasks.swift"; sourceTree = "<group>"; };
 		62B9478935C10014F8F1F480 /* ModelsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelsSettingsView.swift; sourceTree = "<group>"; };
+		6471896831BDAF1BB5BB3628 /* TeamStarts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamStarts.swift; sourceTree = "<group>"; };
 		64B962AB99AB5CE63EBCD814 /* ChatFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatFormat.swift; sourceTree = "<group>"; };
 		654382AAB9DF39C4245B9E80 /* ConnectorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectorsView.swift; sourceTree = "<group>"; };
 		6670705395F3A73A945D023D /* PairView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairView.swift; sourceTree = "<group>"; };
@@ -829,6 +831,7 @@
 				9545B3875A9D4688931488C9 /* TeamFlow.swift */,
 				0EE3B6BDC311BBF054D08283 /* TeamInfo.swift */,
 				3658022E405A8C925E5C55FC /* TeamRuns.swift */,
+				6471896831BDAF1BB5BB3628 /* TeamStarts.swift */,
 				226324AE3FD8DCF66F55AAB0 /* TeamSteps.swift */,
 				097DC04DD211361DB094FAD7 /* TeamStepSheets.swift */,
 				021FC729BCD970DF94FE1433 /* TeamTemplateData.swift */,
@@ -1229,6 +1232,7 @@
 				43D124A9961309E02247B344 /* TeamFlow.swift in Sources */,
 				5043E9BF3D6F47609EEA74BD /* TeamInfo.swift in Sources */,
 				A590FCE5FC9A8FD073E81AE2 /* TeamRuns.swift in Sources */,
+				806DFEC869F649EE6E775FC0 /* TeamStarts.swift in Sources */,
 				F9B6F72AB8FBABB05D03617B /* TeamStepSheets.swift in Sources */,
 				193EACB2D2F272805C9A78ED /* TeamSteps.swift in Sources */,
 				C4977B4F1353830F6D47CC14 /* TeamTemplateData.swift in Sources */,

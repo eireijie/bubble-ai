@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Clock, GitBranch, LayoutGrid, MessageSquare, Repeat2, SlidersHorizontal, UserCheck, Bot, Share2 } from "lucide-react";
+import { Check, ChevronDown, Clock, GitBranch, LayoutGrid, Link2, MessageSquare, Repeat2, SlidersHorizontal, UserCheck, Bot, Share2, Zap } from "lucide-react";
 import { stepAgentId, type Agent, type ChannelTeam, type TeamStep, type TeamStepKind } from "@bubble-ai/core";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { Ghost } from "../components/Ghost.tsx";
 import { useStore } from "../store.ts";
-import { AgentAvatar, Menu, cx } from "../components/ui.tsx";
+import { AgentAvatar, cx } from "../components/ui.tsx";
 import { numberOf, titleOf } from "./flow.ts";
 import { useCreateAgent } from "./createAgentContext.ts";
 
@@ -22,6 +22,10 @@ export function KindIcon({ kind, size = 16 }: { kind: TeamStepKind | "beside" | 
   switch (kind) {
     case "schedule":
       return <Clock {...p} />;
+    case "watch":
+      return <Zap {...p} />;
+    case "hook":
+      return <Link2 {...p} />;
     case "review":
       return <Repeat2 {...p} />;
     case "ask":
@@ -41,30 +45,77 @@ export function KindIcon({ kind, size = 16 }: { kind: TeamStepKind | "beside" | 
   }
 }
 
-/**
- * What starts the team: "A message comes in". With `onSchedule` it is a button whose menu also
- * starts it on a schedule (a Schedule step, opened to set its times).
- */
-export function MessageChip({ className, onSchedule }: { className?: string; onSchedule?: () => void }) {
-  const cls = cx("inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-line bg-card px-3.5 text-[13px] text-muted", className);
-  const inner = (
-    <>
-      <MessageSquare size={14} aria-hidden /> A message comes in
-    </>
-  );
-  if (!onSchedule) return <span className={cls}>{inner}</span>;
-  // the menu is drawn in a portal, but its presses still bubble through React to the canvas, which would grab the pointer
+/** What always starts a team: "A message comes in". */
+export function MessageChip({ className, note }: { className?: string; note?: string }) {
   return (
-    <span data-ui className="inline-flex" onPointerDown={(e) => e.stopPropagation()}>
-      <Menu
-        items={[{ label: "Also on a schedule", icon: <Clock size={15} aria-hidden />, onSelect: onSchedule }]}
-        trigger={(open, toggle) => (
-          <button type="button" data-ui onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label="What starts the team: a message comes in" className={cx(cls, "outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring", open && "bg-hover text-ink")}>
-            {inner}
-          </button>
-        )}
-      />
+    <span className={cx("inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-line bg-card px-3.5 text-[13px] text-muted", className)}>
+      <MessageSquare size={14} aria-hidden /> A message comes in{note ? ` · ${note}` : ""}
     </span>
+  );
+}
+
+/** A small picture of a step shape: dots are steps, lines are hand-offs. */
+export function ShapeGlyph({ kind, className, big = false }: { kind: "beside" | "review" | "handOut" | "branch" | "handoff" | "custom"; className?: string; /** drawn larger: lines keep their weight */ big?: boolean }) {
+  const line = { stroke: "currentColor", strokeWidth: big ? 1.6 : 1.3, fill: "none", vectorEffect: big ? "non-scaling-stroke" : undefined } as const;
+  const dot = (cx: number, cy: number, r = 2.3) => <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={big ? r * 0.75 : r} fill="currentColor" />;
+  const body = {
+    beside: (
+      <>
+        {dot(3, 8, 2.4)}
+        <path d="M5 7 L13 3.5 M5 9 L13 12.5 M25 3.5 L34 7 M25 12.5 L34 9" {...line} />
+        <rect x="13" y="1" width="12" height="5" rx="1.5" {...line} />
+        <rect x="13" y="10" width="12" height="5" rx="1.5" {...line} />
+        {dot(36.5, 8, 2.4)}
+      </>
+    ),
+    review: (
+      <>
+        {dot(5, 11, 2.4)}
+        <path d="M8 11 L28 11" {...line} />
+        {dot(31, 11, 2.4)}
+        <path d="M31 7.5 C31 1, 5 1, 5 6.5" {...line} strokeDasharray="2.2 1.8" />
+        <path d="M2.6 4.8 L5 7.6 L7.4 4.8" {...line} />
+      </>
+    ),
+    handOut: (
+      <>
+        {dot(4, 8, 2.4)}
+        <path d="M6.5 8 L27 2.5 M6.5 8 L27 8 M6.5 8 L27 13.5" {...line} />
+        {dot(30, 2.5)}
+        {dot(30, 8)}
+        {dot(30, 13.5)}
+      </>
+    ),
+    branch: (
+      <>
+        {dot(3, 8, 2.4)}
+        <path d="M5.5 8 L12 8 M21.5 8 L28 3 M21.5 8 L28 13" {...line} />
+        <path d="M17 3.5 L21.5 8 L17 12.5 L12.5 8 Z" {...line} />
+        {dot(31, 3)}
+        {dot(31, 13)}
+      </>
+    ),
+    handoff: (
+      <>
+        {dot(4, 8, 2.4)}
+        <path d="M6.5 8 L19 8" {...line} />
+        <circle cx="25" cy="8" r="5" {...line} />
+        <circle cx="31" cy="8" r="5" {...line} />
+      </>
+    ),
+    custom: (
+      <>
+        <path d="M6 4 L34 4 M6 8 L34 8 M6 12 L34 12" {...line} />
+        {dot(12, 4)}
+        {dot(27, 8)}
+        {dot(18, 12)}
+      </>
+    ),
+  }[kind];
+  return (
+    <svg viewBox="0 0 40 16" aria-hidden className={cx("h-4 w-10 shrink-0", className)}>
+      {body}
+    </svg>
   );
 }
 

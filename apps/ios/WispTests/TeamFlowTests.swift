@@ -481,4 +481,133 @@ final class TeamFlowTests: XCTestCase {
     XCTAssertEqual(ScheduleChoices(cron: "0 9 * * 1-5").repeats, .custom)
     XCTAssertNil(ScheduleChoices(cron: "0 9 * * 1-5").cron)
   }
+
+  // MARK: starts: a schedule, an app, a web link
+
+  private func linear() -> ChannelTeam {
+    team([step("a", nexts: ["b"]), step("b", agent: "kimi", inputs: ["a"])])
+  }
+
+  func testAppAndWebLinkStartsAreNotNumberedAndStartTheFirstSteps() {
+    let t = linear()
+      .addingStart(.newWatch(id: "w", service: "github", kinds: ["review_requested"]))
+      .addingStart(.newHook(id: "h"))
+    let steps = t.steps ?? []
+    XCTAssertEqual(t.step("w")?.nexts, ["a"])
+    XCTAssertEqual(t.step("h")?.nexts, ["a"])
+    XCTAssertEqual(Set(t.step("a")?.inputs ?? []), ["w", "h"])
+    XCTAssertEqual(ChannelTeam.startSteps(steps).map(\.id), ["a"])
+    XCTAssertEqual(ChannelTeam.teamStarts(steps).map(\.id), ["w", "h"])
+    XCTAssertEqual(t.orderedSteps.map(\.id), ["a", "b"])
+    XCTAssertEqual(t.number(of: "w"), 0)
+    XCTAssertEqual(t.number(of: "h"), 0)
+    XCTAssertEqual(t.number(of: "a"), 1)
+    XCTAssertEqual(t.number(of: "b"), 2)
+    XCTAssertFalse(t.step("w")!.needsAgent)
+    XCTAssertFalse(t.step("h")!.needsAgent)
+    XCTAssertNil(t.stepsProblem)
+    assertConsistent(t)
+    // nothing leads to a start, and taking a step's inputs away keeps the start's arrow
+    XCTAssertEqual(t.connecting("b", "w").step("b")?.nexts ?? [], [])
+    XCTAssertTrue(t.setting(inputs: [], of: "a").step("a")?.inputs?.contains("w") == true)
+  }
+
+  func testAddingAStartPointsItAtWhatAMessageStarts() {
+    // two steps start together: the start points at both
+    let t = team([step("a"), step("b", agent: "kimi"), step("c", inputs: ["a", "b"])]).addingStart(.newSchedule(id: "s"))
+    XCTAssertEqual(Set(t.step("s")?.nexts ?? []), ["a", "b"])
+    XCTAssertEqual(t.step("s")?.prompt, ChannelTeam.Step.defaultSchedulePrompt)
+    XCTAssertEqual(t.number(of: "c"), 3)
+    assertConsistent(t)
+    // a second start points at the same first steps
+    let two = t.addingStart(.newHook(id: "h"))
+    XCTAssertEqual(Set(two.step("h")?.nexts ?? []), ["a", "b"])
+    XCTAssertEqual(two.step("h")?.hookToken, "")
+  }
+
+  func testAStepPutAtTheTopTakesOverTheStarts() {
+    let t = linear().addingStart(.newHook(id: "h"))
+    let top = t.insertingBetween(.init(id: "n", kind: .do, action: "Triage", agentId: "nova"), from: [], to: ["a"])
+    XCTAssertEqual(top.step("h")?.nexts, ["n"])
+    XCTAssertEqual(top.step("n")?.nexts, ["a"])
+    XCTAssertEqual(top.orderedSteps.map(\.id), ["n", "a", "b"])
+    assertConsistent(top)
+    // moving a step to the top does the same
+    let moved = t.moving("b", after: nil)
+    XCTAssertEqual(moved.step("h")?.nexts, ["b"])
+    XCTAssertEqual(moved.orderedSteps.map(\.id), ["b", "a"])
+    assertConsistent(moved)
+    // a start left pointing at nothing starts the next first step
+    let bare = team([]).addingStart(.newHook(id: "h"))
+    XCTAssertEqual(bare.step("h")?.nexts ?? [], [])
+    let filled = bare.appending(.init(id: "a", kind: .do, action: "Do", agentId: "nova")).adoptingLooseStarts
+    XCTAssertEqual(filled.step("h")?.nexts, ["a"])
+  }
+
+  func testStartProblems() {
+    var watch = ChannelTeam.Step.newWatch(id: "w", service: "github", kinds: [])
+    watch.watchService = nil
+    XCTAssertEqual(linear().addingStart(watch).stepsProblem, "Pick the app that starts the team.")
+    let loose = ChannelTeam(nodes: [], edges: [], steps: (linear().steps ?? []) + [.newHook(id: "h")])
+    XCTAssertEqual(loose.stepsProblem, "Point the web link at the steps it starts.")
+    let looseApp = ChannelTeam(nodes: [], edges: [], steps: (linear().steps ?? []) + [.newWatch(id: "w", service: "gmail", kinds: [])])
+    XCTAssertEqual(looseApp.stepsProblem, "Point the app start at the steps it starts.")
+    // a repeat can't send work back to a start
+    let t = linear().addingStart(.newHook(id: "h"))
+    let back = t.inserting(.init(id: "r", kind: .review, action: "Check", sendBackTo: "h", maxRounds: 2, agentId: "kimi"), after: "b")
+    XCTAssertEqual(back.stepsProblem, "Work can't go back to a start.")
+  }
+
+  func testWatchStartLabelsFollowTheCoreChoices() {
+    typealias S = ChannelTeam.Step
+    XCTAssertEqual(S.watchServices, ["github", "gmail", "gcal", "slack", "linear", "notion", "jira", "stripe", "gdrive"])
+    XCTAssertEqual(S.watchServices.map { S.watchAppName($0) }, ["GitHub", "Gmail", "Calendar", "Slack", "Linear", "Notion", "Jira", "Stripe", "Drive"])
+    XCTAssertEqual(S.watchStartLabel(service: "github", kinds: ["review_requested"]), "A review is asked of you")
+    XCTAssertEqual(S.watchStartLabel(service: "github", kinds: ["team_mention", "mention"]), "You're mentioned")
+    XCTAssertEqual(S.watchStartLabel(service: "github", kinds: []), "Any notification")
+    XCTAssertEqual(S.watchStartLabel(service: "stripe", kinds: ["charge.failed", "invoice.payment_failed", "payment_intent.payment_failed"]), "A payment fails")
+    XCTAssertEqual(S.watchStartLabel(service: "github", kinds: ["some_new_kind"]), "some new kind")
+    XCTAssertEqual(S.watchStartLabel(service: nil, kinds: nil), "Any change")
+    XCTAssertEqual(S.newWatch(id: "w", service: "github", kinds: ["review_requested"]).startText, "GitHub · a review is asked of you")
+    XCTAssertTrue(ChannelTeam.isStartMark("Schedule"))
+    XCTAssertTrue(ChannelTeam.isStartMark("Web link"))
+    XCTAssertTrue(ChannelTeam.isStartMark("Calendar"))
+    XCTAssertFalse(ChannelTeam.isStartMark("Working"))
+  }
+
+  func testStartsReadAsPlainLines() {
+    let t = linear()
+      .addingStart(.newWatch(id: "w", service: "github", kinds: ["review_requested"]))
+      .addingStart(.newHook(id: "h"))
+    let lines = t.describeFlow(nameOf: nameOf)
+    XCTAssertEqual(lines.map(\.text).prefix(2), ["App start starts step 1 when a review is asked of you in GitHub.", "Web link starts step 1 when another app sends something to its link."])
+    XCTAssertEqual(lines.map(\.n), [0, 0, 1, 2])
+  }
+
+  func testStartFieldsDecodeAndRoundTrip() throws {
+    let json = #"{"id":"w","roleId":"","kind":"watch","action":"","next":"a","nexts":["a"],"inputs":[],"watchService":"linear","watchKinds":["assigned"],"x":0,"y":0}"#
+    let w = try Wire.decoder.decode(ChannelTeam.Step.self, from: Data(json.utf8))
+    XCTAssertEqual(w.kind, .watch)
+    XCTAssertEqual(w.watchService, "linear")
+    XCTAssertEqual(w.watchKinds, ["assigned"])
+    let hook = try Wire.decoder.decode(ChannelTeam.Step.self, from: Data(#"{"id":"h","kind":"hook","hookToken":"abc"}"#.utf8))
+    XCTAssertEqual(hook.kind, .hook)
+    XCTAssertEqual(hook.hookToken, "abc")
+    // a new web link asks for its link with "", and teams from before starts still load
+    let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(ChannelTeam.Step.newHook(id: "h"))) as? [String: Any]
+    XCTAssertEqual(sent?["hookToken"] as? String, "")
+    XCTAssertEqual(sent?["kind"] as? String, "hook")
+    let old = try Wire.decoder.decode(ChannelTeam.Step.self, from: Data(#"{"id":"a","kind":"do","action":"Plan"}"#.utf8))
+    XCTAssertNil(old.watchService)
+    XCTAssertNil(old.hookToken)
+    // the hub's state of the starts, and a link built from it
+    let state = try Wire.decoder.decode(TeamStartsState.self, from: Data(#"{"hooks":{"h":{"path":"/hook/abc"}},"watches":{"w":{"error":"Connect Notion to an agent on this team first.","lastLookedAt":null}},"publicBase":null,"canOpenDoor":true}"#.utf8))
+    XCTAssertEqual(state.link("h", hub: "http://192.168.1.20:4747"), "http://192.168.1.20:4747/hook/abc")
+    XCTAssertEqual(state.watches["w"]?.error, "Connect Notion to an agent on this team first.")
+    XCTAssertTrue(state.canOpenDoor)
+    var open = state
+    open.publicBase = "https://box.example.ts.net/"
+    XCTAssertEqual(open.link("h", hub: "http://192.168.1.20:4747"), "https://box.example.ts.net/hook/abc")
+    XCTAssertNil(state.link("nope", hub: "http://x"))
+  }
 }

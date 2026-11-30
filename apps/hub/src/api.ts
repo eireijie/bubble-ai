@@ -53,7 +53,11 @@ import {
   credentialSupport,
   harnessLabel,
   providerLabel,
+  isStartKind,
+  WATCH_SERVICES,
 } from "@bubble-ai/core";
+import { HOOK_MAX_BODY, newHookToken } from "./team-starts.ts";
+import { HOOK_PATH } from "./reach.ts";
 import { VaultError, notePath } from "@bubble-ai/vault";
 import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
@@ -631,7 +635,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
           id: z.string().trim().min(1).max(60),
           // older teams name a role; steps made in the flow chart builder name their agent
           roleId: z.string().max(60).default(""),
-          kind: z.enum(["do", "review", "hand_out", "ask", "handoff", "branch", "custom", "schedule"]),
+          kind: z.enum(["do", "review", "hand_out", "ask", "handoff", "branch", "custom", "schedule", "watch", "hook"]),
           action: z.string().trim().max(200),
           next: z.string().nullable().default(null),
           nexts: z.array(z.string()).max(40).optional(),
@@ -654,6 +658,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
           schedule: z.string().max(100).optional(),
           timezone: z.string().max(80).optional(),
           enabled: z.boolean().optional(),
+          watchService: z.enum(WATCH_SERVICES).optional(),
+          watchKinds: z.array(z.string().max(80)).max(20).optional(),
+          // the hub keeps a web link's secret: "" asks for a new one, anything else keeps the one it has
+          hookToken: z.string().max(80).optional(),
           x: z.number().finite().default(0),
           y: z.number().finite().default(0),
         }),
@@ -712,14 +720,28 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const graph = migrateTeam(team as unknown as ChannelTeam) as unknown as T;
     return { ...graph, ...chartFromSteps(graph as unknown as ChannelTeam, graph.nodes) };
   };
-  /** A schedule runs for whoever last set it up: new or changed ones become this caller's, the rest stay whose they were. */
+  /**
+   * A team's starts (schedules, app starts, web links) run for whoever last set them up: new or
+   * changed ones become this caller's, the rest stay whose they were. A web link keeps the secret
+   * the hub gave it; an app can only ask for a new one (by sending ""), never choose it.
+   */
   const stampSchedules = <T extends z.infer<typeof CHANNEL_TEAM>>(c: Caller, team: T, before?: ChannelTeam | null): T => {
-    if (!team.steps?.some((s) => s.kind === "schedule")) return team;
+    if (!team.steps?.some((s) => isStartKind(s.kind))) return team;
+    const me = c.actor.kind === "user" ? c.actor.id : null;
     const steps = team.steps.map((s) => {
-      if (s.kind !== "schedule") return s;
-      const was = before?.steps?.find((o) => o.id === s.id && o.kind === "schedule");
-      const same = was && was.schedule === s.schedule && (was.timezone ?? "UTC") === (s.timezone ?? "UTC") && (was.prompt ?? "") === (s.prompt ?? "") && (was.enabled ?? true) === (s.enabled ?? true);
-      return { ...s, scheduledBy: same ? (was.scheduledBy ?? null) : c.actor.kind === "user" ? c.actor.id : null };
+      if (!isStartKind(s.kind)) return s;
+      const was = before?.steps?.find((o) => o.id === s.id && o.kind === s.kind);
+      const on = (was?.enabled ?? true) === (s.enabled ?? true);
+      if (s.kind === "schedule") {
+        const same = was && on && was.schedule === s.schedule && (was.timezone ?? "UTC") === (s.timezone ?? "UTC") && (was.prompt ?? "") === (s.prompt ?? "");
+        return { ...s, scheduledBy: same ? (was.scheduledBy ?? null) : me };
+      }
+      if (s.kind === "watch") {
+        const same = was && on && was.watchService === s.watchService && [...(was.watchKinds ?? [])].sort().join(",") === [...(s.watchKinds ?? [])].sort().join(",");
+        return { ...s, scheduledBy: same ? (was.scheduledBy ?? null) : me };
+      }
+      const fresh = s.hookToken === "" || !was?.hookToken;
+      return { ...s, hookToken: fresh ? newHookToken() : was.hookToken, scheduledBy: was && on && !fresh ? (was.scheduledBy ?? null) : me };
     });
     return { ...team, steps };
   };
@@ -811,7 +833,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const firsts = startSteps(steps).map((s) => s.id);
     const schedules: TeamStep[] = (
       body.schedules?.map((s, i): TeamStep => ({ id: `schedule-${i + 1}`, roleId: "", kind: "schedule", action: "", next: null, schedule: s.cron, timezone: s.timezone ?? "UTC", prompt: s.ask, enabled: true, x: 0, y: 0 })) ??
-      (current?.steps ?? []).filter((s) => s.kind === "schedule")
+      (current?.steps ?? []).filter((s) => isStartKind(s.kind))
     ).map((s) => ({ ...s, inputs: [], next: firsts[0] ?? null, nexts: firsts }));
     return { team: stampSchedules(c, withChart({ ...(current ?? { nodes: [], edges: [] }), roles, steps: layoutSteps([...schedules, ...steps]) }), current) };
   };
@@ -856,7 +878,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     }
     joinTeam(ch.id, body.settings);
     const updated = store.updateChannel(ch.id, body);
-    if (body.settings && "team" in body.settings) hub.flows.teamChanged(ch.id, ch.settings.team, updated!.settings.team);
+    if (body.settings && "team" in body.settings) {
+      hub.flows.teamChanged(ch.id, ch.settings.team, updated!.settings.team);
+      hub.starts.changed();
+    }
     if (body.settings?.team?.folder !== ch.settings.team?.folder) await briefFor(c, updated!.name, body.settings?.team?.folder);
     hub.broadcast(c.workspaceId, { type: "channels_changed" });
     return updated;
@@ -1183,6 +1208,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     store.addChannelMember(ch.id, c.actor);
     for (const m of members) store.addChannelMember(ch.id, m as Actor);
     joinTeam(ch.id, ch.settings);
+    if (ch.settings.team) hub.starts.changed();
     await briefFor(c, ch.name, ch.settings.team?.folder);
     hub.broadcast(c.workspaceId, { type: "channels_changed" });
     return ch;
@@ -2387,6 +2413,64 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const flow = hub.schedules.run(ch.id, step.id, c.actor.kind === "user" ? c.actor.id : null);
     if (!flow) return reply.code(409).send({ error: "This schedule's last run is still going." });
     return flow;
+  });
+
+  /** How a team's starts stand: its web links' paths, whether its app starts can watch their apps, and whether the outside door is open. */
+  app.get("/api/channels/:id/starts", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const ch = channelVisible(c, (req.params as { id: string }).id);
+    if (!ch) return reply.code(404).send({ error: "channel not found" });
+    return hub.starts.state(ch.id, isHubOwner(c));
+  });
+
+  /** New link: a saved web link gets a new secret now, and the old one stops working. */
+  app.post("/api/channels/:id/starts/:stepId/new-link", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const { id: channelId, stepId } = req.params as { id: string; stepId: string };
+    const ch = channelVisible(c, channelId);
+    const team = ch?.settings.team;
+    if (!ch || !team?.steps?.some((s) => s.id === stepId && s.kind === "hook")) return reply.code(404).send({ error: "Save the team first, then make a new link." });
+    const hookToken = newHookToken();
+    const steps = team.steps.map((s) => (s.id === stepId ? { ...s, hookToken, scheduledBy: c.actor.kind === "user" ? c.actor.id : (s.scheduledBy ?? null) } : s));
+    store.updateChannel(ch.id, { settings: { ...ch.settings, team: { ...team, steps } } });
+    hub.broadcast(c.workspaceId, { type: "channels_changed" });
+    return { hookToken, path: `${HOOK_PATH}/${hookToken}` };
+  });
+
+  /** Try it: a test through a web link, or an app start as if its app had changed. */
+  app.post("/api/channels/:id/starts/:stepId/try", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const { id: channelId, stepId } = req.params as { id: string; stepId: string };
+    const ch = channelVisible(c, channelId);
+    if (!ch || !ch.settings.team?.steps?.some((s) => s.id === stepId && (s.kind === "hook" || s.kind === "watch"))) return reply.code(404).send({ error: "Save the team first, then try it." });
+    const flow = hub.starts.tryStart(ch.id, stepId, c.actor.kind === "user" ? c.actor.id : null);
+    if (!flow) return reply.code(409).send({ error: "This team can't start right now." });
+    return flow;
+  });
+
+  /**
+   * A team's web link: what another app sends here becomes the team's first message. The secret in
+   * the address is the only key, so it answers the same "not here" for every wrong one. Any body is
+   * taken (JSON, text, a form), up to HOOK_MAX_BODY.
+   */
+  void app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser("application/json", { parseAs: "string", bodyLimit: HOOK_MAX_BODY }, (_req, body, done) => {
+      try {
+        done(null, body ? JSON.parse(String(body)) : null);
+      } catch {
+        done(null, String(body));
+      }
+    });
+    scope.addContentTypeParser("*", { parseAs: "string", bodyLimit: HOOK_MAX_BODY }, (_req, body, done) => done(null, String(body)));
+    scope.post(`${HOOK_PATH}/:token`, async (req, reply) => {
+      const r = hub.starts.hookCalled((req.params as { token: string }).token, req.body);
+      if (r.error) return reply.code(r.code).send({ error: r.error });
+      return reply.code(202).send({ ok: true, started: r.flow!.id });
+    });
   });
 
   // --- discussions --------------------------------------------------------------
