@@ -427,6 +427,38 @@ body {
 :root[data-mode="dark"] .prose-w .mention.agent { color: oklch(from var(--agent) clamp(0.74, l, 0.86) min(c, 0.16) h); }
 .prose-w .tag { color: var(--muted); }
 
+/* Memory notes, read like Obsidian: links underlined in the accent, callouts, embedded notes, tasks that tick */
+.vault-note { --note-link: var(--vault-link); font-size: 15px; line-height: 1.65; }
+.vault-note h1 { font-size: 1.6em; font-weight: 700; letter-spacing: -0.01em; margin-top: 1em; }
+.vault-note h2 { font-size: 1.3em; font-weight: 650; margin-top: 1.1em; }
+.vault-note h3 { font-size: 1.1em; font-weight: 650; margin-top: 1em; }
+.vault-note .wikilink { color: var(--note-link); background: none; padding: 0; border-radius: 0; border-bottom: 1px solid color-mix(in oklab, var(--note-link) 40%, transparent); }
+.vault-note .wikilink:hover { border-bottom-color: var(--note-link); }
+.vault-note .wikilink.missing { color: var(--muted); border-bottom: 1px dashed var(--faint); }
+.vault-note .tag { display: inline-flex; align-items: center; height: 1.45em; padding: 0 0.45em; border-radius: 6px; font-size: 0.85em; color: var(--note-link); background: color-mix(in oklab, var(--note-link) 14%, transparent); cursor: pointer; }
+.vault-note li > input[type="checkbox"] { accent-color: var(--note-link); width: 15px; height: 15px; cursor: pointer; }
+.vault-note li:has(> input[type="checkbox"]:checked) { color: var(--muted); text-decoration: line-through; }
+.vault-note blockquote { border-left: 2px solid var(--line2); }
+.vault-note .callout { --c: var(--note-link); border-radius: 8px; padding: 10px 14px; background: color-mix(in oklab, var(--c) 11%, transparent); }
+.vault-note .callout-title { display: flex; align-items: center; gap: 8px; font-weight: 600; color: var(--c); }
+.vault-note .callout-title svg { width: 16px; height: 16px; flex-shrink: 0; }
+.vault-note .callout-body { margin-top: 4px; }
+.vault-note .callout-body > * + * { margin-top: 0.4em; }
+.vault-note .callout[data-callout="info"], .vault-note .callout[data-callout="todo"] { --c: #3b82f6; }
+.vault-note .callout[data-callout="tip"] { --c: #0ea5a4; }
+.vault-note .callout[data-callout="success"] { --c: #16a34a; }
+.vault-note .callout[data-callout="warning"] { --c: #ea8a1a; }
+.vault-note .callout[data-callout="danger"] { --c: #e5484d; }
+.vault-note .callout[data-callout="question"] { --c: #d4a017; }
+.vault-note .callout[data-callout="quote"] { --c: var(--muted); }
+.vault-note .note-embed { display: block; margin: 0.6em 0; border: 1px solid var(--line2); border-radius: 8px; overflow: hidden; }
+.vault-note .note-embed > .embed-head { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.vault-note .note-embed > .embed-head .wikilink { color: var(--muted); border: 0; }
+.vault-note .note-embed > .embed-body { padding: 10px 14px; font-size: 14px; }
+.vault-note .note-embed > .embed-body > * + * { margin-top: 0.4em; }
+:root { --vault-link: #7444d4; }
+:root[data-mode="dark"] { --vault-link: #b9a2f8; }
+
 /* chat bubbles, like Messages: yours blue on the right, everyone else's grey on the left */
 :root { --bubble-me: var(--wisp); --bubble-me-ink: var(--wisp-ink); --bubble-them: rgb(28 28 28 / 0.055); }
 :root[data-mode="dark"] { --bubble-them: #1f1f1f; }

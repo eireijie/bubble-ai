@@ -74,7 +74,8 @@ describe("mentions", () => {
     const { unlinked } = await vault.mentions("shared/topics/cloudflare-pages.md");
     expect(unlinked).toHaveLength(20);
     expect(unlinked[0]).toEqual({ path: "shared/many.md", title: "Many", snippets: ["cloudflare pages 1", "cloudflare pages 2", "cloudflare pages 3"] });
-  });
+    // 26 notes, each a git commit: slow when the whole suite runs at once
+  }, 30_000);
 });
 
 describe("linkMention", () => {
