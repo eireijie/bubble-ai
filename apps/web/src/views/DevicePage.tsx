@@ -1,11 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Copy, Download, ExternalLink, Link2, MoreHorizontal, Plus, RefreshCw, Smartphone } from "lucide-react";
-import { HARNESSES, OwnRemoteDesktop, REMOTE_APPS, REMOTE_APP_IDS, formatRustdeskId, harnessLabel, oneTapInstall, remoteDesktopLink, runsInVm, type Actor, type Agent, type DeviceRole, type HarnessInfo, type RemoteApp } from "@bubble-ai/core";
-import { api, errorDetails } from "../api.ts";
+import { APPLE_APPS, HARNESSES, OwnRemoteDesktop, REMOTE_APPS, REMOTE_APP_IDS, formatRustdeskId, harnessLabel, oneTapInstall, remoteDesktopLink, runsInVm, skillTitle, type Actor, type Agent, type AppleView, type DeviceRole, type HarnessInfo, type RemoteApp } from "@bubble-ai/core";
+import { api, errorDetails, observeEvents } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { go, href } from "../router.ts";
 import { isSharedComputer, useDevices } from "../devices.ts";
 import { useFeature } from "../features.ts";
+import { useFoundOn } from "../components/ConnectParts.tsx";
+import { activeMac, askMac } from "./settings/apple.tsx";
 import { CreateAgent } from "./CreateAgent.tsx";
 import { HowToInstall, installedNote } from "./settings/runtimes.tsx";
 import { HarnessLogo } from "../components/HarnessLogo.tsx";
@@ -278,6 +280,69 @@ function AskSheet({ node: n }: { node: NodeInfo }) {
 
 const ROLE_LABEL: Record<DeviceRole, string> = { vms: "Runs VMs", screen: "Uses its screen", headless: "Headless" };
 
+/** "Found on it": what this device's AI tools have that Bubble AI doesn't yet; it opens This computer in the Marketplace, showing only this device. */
+function FoundOnIt({ node: n }: { node: NodeInfo }) {
+  const canEdit = useStore((s) => s.me?.role) !== "guest";
+  const found = useFoundOn(n.id, canEdit);
+  if (!found?.length) return null;
+  const names = found.map((i) => (i.kind === "skill" ? skillTitle(i.name) : i.name));
+  return <Row label="Found on it" value={names.join(", ")} href={href({ view: "marketplace", section: "devices", device: n.id })} />;
+}
+
+/**
+ * A Mac's Apple row, once Apple is added: which Mac answers for it (one at a time: it is your
+ * Messages account), and Use this Mac for owners, which switches it and asks this Mac for permission.
+ */
+function AppleHere({ node: n }: { node: NodeInfo }) {
+  const added = useFeature("apple");
+  const owner = useStore((s) => s.me?.role) === "owner";
+  const [view, setView] = useState<AppleView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!added) return;
+    let live = true;
+    const load = () => api<AppleView>("GET", "/api/apple").then((v) => void (live && setView(v)), () => {});
+    void load();
+    const stop = observeEvents((e) => e.type === "apple_changed" && void load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [added]);
+  const here = view?.macs.find((m) => m.nodeId === n.id);
+  if (!added || !view || !here) return null;
+  const active = activeMac(view);
+  const answers = active?.nodeId === n.id;
+  const use = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await api<AppleView>("PUT", "/api/apple/settings", { macNodeId: n.id });
+      setView(next);
+      // what this Mac isn't allowed to do yet: asked here, or fixed on Apple's page
+      if (await askMac(next, APPLE_APPS.filter((a) => next.settings.levels[a] > 0), setView)) go({ view: "marketplace", section: null, app: "m:apple" });
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={ROW}>
+      <a href={href({ view: "marketplace", section: null, app: "m:apple" })} className="flex min-w-0 flex-1 items-center gap-3 hover:underline">
+        <span className="shrink-0 font-medium">Apple</span>
+        <span className="min-w-0 flex-1 truncate text-right text-[13px] text-muted">{error ?? (answers ? "Through this Mac" : `Through ${active?.name ?? "no Mac yet"}`)}</span>
+      </a>
+      {owner && !answers && (
+        <button type="button" onClick={() => void use()} disabled={busy} className="h-7 shrink-0 rounded-[8px] border border-control-line bg-control px-3 text-[13px] font-medium hover:bg-hover disabled:opacity-50">
+          Use this Mac
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** The rest of a device: its kind, sharing, AI tools, agents, activity, updates, remote desktop, what is set only there, and Forget. */
 function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen?: ComputerInfo; open: (s: Sub) => void; refresh: () => Promise<void> }) {
   const isOwner = useStore((s) => s.me)?.role === "owner";
@@ -333,6 +398,8 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
         {n.mine ? <SwitchRow label="Shared with the workspace" on={n.shared} onChange={(shared) => void patch({ shared })} /> : <Fact label="Shared with" value={n.shared ? "The workspace" : `Just ${n.ownerName ?? "its owner"}`} />}
         <Row label="AI tools" value={installed.join(", ") || "None yet"} onClick={() => open("tools")} />
         <Row label="Agents" value={agents.map((a) => a.name).join(", ") || "None yet"} onClick={() => open("agents")} />
+        <FoundOnIt node={n} />
+        <AppleHere node={n} />
         {screen && <Row label="Activity" onClick={() => open("activity")} />}
         {n.mine && remoteDesktop && <Row label="Remote desktop" value={way} onClick={() => open("remote")} />}
         {isOwner && n.online && (busyUpdate || updateExists(n)) && <Row act label={busyUpdate ? "Updating…" : "Update Bubble AI"} onClick={() => void update()} disabled={busyUpdate} />}

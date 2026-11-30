@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
-import type { AppCategory, Connector, ConnectSuggestion, Message } from "@bubble-ai/core";
+import { skillSlug, type AppCategory, type Connector, type ConnectSuggestion, type DeviceShelf, type Message, type ShelfItem, type Skill } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { brandLogo, isDarkMark, type BrandLogo } from "../brandLogos.ts";
 import { useStore } from "../store.ts";
@@ -124,6 +124,37 @@ export function connectedLogos(list: Connector[], max = 3): BrandLogo[] {
     if (out.length >= max) break;
   }
   return out;
+}
+
+/** The id a skill brought in from a device is saved under. */
+export const deviceSkillId = (nodeId: string, i: ShelfItem) => `device:${nodeId}:${i.harness}:${i.key.split(":skill:")[1] ?? i.name}`;
+
+/** Something a device's AI tools have that Bubble AI already has: the skill brought in, or an app by the same name. */
+export function inBubble(nodeId: string, i: ShelfItem, skills: readonly Skill[] | null, connectors: readonly Connector[] | null): boolean {
+  return i.kind === "skill" ? (skills ?? []).some((s) => s.catalogId === deviceSkillId(nodeId, i) || s.slug === skillSlug(i.name)) : (connectors ?? []).some((c) => c.name.toLowerCase() === i.name.toLowerCase());
+}
+
+/**
+ * What one device's AI tools have that Bubble AI doesn't yet (its "Found on it" row): null while
+ * loading, or when the device hasn't reported. Not for guests (they can't bring anything in).
+ */
+export function useFoundOn(nodeId: string, on = true): ShelfItem[] | null {
+  const connectors = useConnectors();
+  const version = useStore((s) => s.skillsVersion);
+  const [found, setFound] = useState<{ shelf: DeviceShelf | null; skills: Skill[] } | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    Promise.all([api<DeviceShelf[]>("GET", "/api/shelf"), api<Skill[]>("GET", "/api/skills")]).then(
+      ([shelves, skills]) => live && setFound({ shelf: shelves.find((d) => d.nodeId === nodeId) ?? null, skills }),
+      () => live && setFound({ shelf: null, skills: [] }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [nodeId, on, version]);
+  if (!on || !found?.shelf || connectors === null) return null;
+  return found.shelf.items.filter((i) => !inBubble(nodeId, i, found.skills, connectors));
 }
 
 /** The person's added apps, kept fresh: loaded once, again when the hub says they changed and when the page moves on (back from a sign-in, the pop-up closing). */

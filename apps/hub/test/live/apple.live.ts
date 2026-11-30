@@ -3,6 +3,7 @@
  *
  *   npx tsx apps/hub/test/live/apple.live.ts                 # add Apple, ask a brand-new agent for the latest texts
  *   LIVE_SERVE=4791 npx tsx apps/hub/test/live/apple.live.ts # and keep the hub up on that port for the web app
+ *   LIVE_SKIP_ASK=1 LIVE_SECOND_MAC=1 LIVE_SERVE=4791 …      # no agent run; a second Mac joins (its Apple row offers Use this Mac)
  *
  * Starts a throwaway hub in this process (data in a temp folder) and this Mac as its device. HOME
  * stays real, so the device sees Messages (reading them needs Full Disk Access for this process).
@@ -82,6 +83,17 @@ async function main() {
   const added = await api<AppleView>("POST", "/api/apple/add", {});
   const features = (await api<{ features: Record<string, boolean> }>("GET", "/api/me")).features;
   console.log(`after Add: added ${added.on} (features.apple ${features?.apple}); levels ${JSON.stringify(added.settings.levels)}; every agent ${added.settings.allAgents}`);
+
+  if (process.env.LIVE_SECOND_MAC) {
+    const second = await api<{ node: { id: string }; token: string }>("POST", "/api/nodes", { name: "Studio" });
+    new NodeDaemon({ hub: base, token: second.token, name: "Studio", dir: path.join(dir, "node2"), noPrepare: true }, (m) => log.push(`studio: ${m}`), deviceAdapters()).start();
+    await waitFor("Studio to report Apple", async () => (await api<AppleView>("GET", "/api/apple")).macs.length > 1, 60_000);
+    console.log("a second Mac, Studio, joined");
+  }
+  if (process.env.LIVE_SKIP_ASK) {
+    console.log(`serving ${base} without asking an agent (token in ${path.join(dir, "token")})`);
+    return;
+  }
 
   // a brand-new agent, made after Apple was added
   const agent = await api<{ id: string; handle: string }>("POST", "/api/agents", { handle: "dio", name: "Dio", harness: HARNESS, model: MODEL || null, nodeId: node.id, greet: "later" });

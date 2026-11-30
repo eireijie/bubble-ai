@@ -12,6 +12,7 @@ import { useMemo, useSyncExternalStore } from "react";
  *   #/computers[/<id>[/teach/<agentId>]]  devices and their agents' computers, live view, teaching a task
  *   #/computers/d/<nodeId>           one device's page (#/nodes[/<nodeId>] still lands here)
  *   #/marketplace[/<section>][/for/<agentId>]  apps and skills to get, and what devices already have (MARKET_SECTIONS); "for" adds to one agent
+ *   #/marketplace/devices/<nodeId>   This computer, showing only what one device's AI tools have
  *   #/marketplace/app/<key>[/for/<agentId>]  one item's page (b:<catalog id>, r:<registry name>, c:<added app id>, m:<feature key>)
  *   #/connectors, #/skills           older addresses of the marketplace (installed apps, skills)
  *   #/settings[/<page>[/<item>]]     the Profile (no page), and your settings and the organization's (see SETTINGS_PAGES); a pop-up on desktops; <item> opens one thing in a page (a skill)
@@ -39,7 +40,7 @@ export type Route =
   | { view: "about" }
   | { view: "tasks" }
   | { view: "computers"; computerId: string | null; teach?: string | null; deviceId?: string | null; /** its live screen (#/computers/<id>/watch) */ watch?: boolean }
-  | { view: "marketplace"; section?: MarketSection | null; app?: string | null; /** adding for one agent: what is added goes to it alone */ forAgent?: string | null }
+  | { view: "marketplace"; section?: MarketSection | null; app?: string | null; /** adding for one agent: what is added goes to it alone */ forAgent?: string | null; /** This computer, showing one device's finds (#/marketplace/devices/<nodeId>) */ device?: string | null }
   | { view: "connectors" }
   | { view: "skills" }
   | { view: "settings"; page?: SettingsPage | null; item?: string | null }
@@ -94,6 +95,8 @@ export function parseRoute(hash: string): Route {
       const extra = forAgent ? { forAgent } : {};
       // one app's page; a registry name has slashes in it, so it's encoded as one part
       if (rest[1] === "app") return rest[2] ? { view: "marketplace", section: null, app: rest.slice(2).join("/"), ...extra } : { view: "marketplace", section: null, ...extra };
+      // This computer for one device: #/marketplace/devices/<nodeId>
+      if (rest[1] === "devices" && rest[2]) return { view: "marketplace", section: "devices", device: rest[2], ...extra };
       return { view: "marketplace", section: MARKET_SECTIONS.find((x) => x === rest[1]) ?? null, ...extra };
     }
     case "connectors":
@@ -163,7 +166,7 @@ export function href(r: Route): string {
     case "dashboard":
       return "#/dashboard";
     case "marketplace":
-      return (r.app ? `#/marketplace/app/${encodeURIComponent(r.app)}` : "#/marketplace" + (r.section && r.section !== "all" ? `/${r.section}` : "")) + (r.forAgent ? `/for/${encodeURIComponent(r.forAgent)}` : "");
+      return (r.app ? `#/marketplace/app/${encodeURIComponent(r.app)}` : "#/marketplace" + (r.section && r.section !== "all" ? `/${r.section}` : "") + (r.section === "devices" && r.device ? `/${encodeURIComponent(r.device)}` : "")) + (r.forAgent ? `/for/${encodeURIComponent(r.forAgent)}` : "");
     case "connectors":
       return "#/connectors";
     case "skills":

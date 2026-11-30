@@ -257,3 +257,15 @@ describe("an app that can't be signed in to yet", () => {
     expect(html).not.toContain("Signing in with Google is coming soon.");
   });
 });
+
+describe("what a device found that Bubble AI doesn't have yet", async () => {
+  const { inBubble, deviceSkillId } = await import("../src/components/ConnectParts.tsx");
+  const app = { key: "mcp:linear", kind: "mcp", name: "Linear", harness: "codex" } as any;
+  const skill = { key: "claude-code:skill:pdf", kind: "skill", name: "pdf", harness: "claude-code" } as any;
+  it("counts an app with the same name, or the skill brought in from that device, as already there", () => {
+    expect(inBubble("n1", app, [], [])).toBe(false);
+    expect(inBubble("n1", app, [], [{ name: "linear" } as any])).toBe(true);
+    expect(inBubble("n1", skill, [{ catalogId: deviceSkillId("n1", skill), slug: "x" } as any], [])).toBe(true);
+    expect(inBubble("n1", skill, [], [])).toBe(false);
+  });
+});

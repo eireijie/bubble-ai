@@ -63,6 +63,8 @@ struct MarketplaceView: View {
   var inSheet = false
   /** the Marketplace tab (round 11): no Back */
   var asTab = false
+  /** opened from a device's "Found on it": Your computers shows only that device */
+  var onlyDevice: String? = nil
   @State private var query = ""
   @State private var library: [HelperSkill] = []
   @State private var builtIn: [AppConnector] = []
@@ -711,7 +713,7 @@ struct MarketplaceView: View {
     do { skillList = try await store.skillStore() }
     catch { skillList = SkillStoreList(skills: [], errors: ["Couldn't load the skill store: \(error.localizedDescription)"]) }
     if store.canManage {
-      shelves = (try? await store.deviceShelves()) ?? []
+      shelves = ((try? await store.deviceShelves()) ?? []).filter { onlyDevice == nil || $0.nodeId == onlyDevice }
       await store.refreshApple()
     }
   }
@@ -731,7 +733,7 @@ struct MarketplaceView: View {
     action.run {
       try await store.refreshShelf(d.nodeId)
       try await Task.sleep(for: .milliseconds(2500))
-      shelves = try await store.deviceShelves()
+      shelves = try await store.deviceShelves().filter { onlyDevice == nil || $0.nodeId == onlyDevice }
     }
   }
 }

@@ -80,7 +80,7 @@ import { ApplePage, activeMac, askMac } from "./settings/apple.tsx";
 import { StoragePage } from "./settings/storage.tsx";
 import "../round11-settings.css";
 import { useThisMacRows, isDesktopMac } from "../components/ThisMacRows.tsx";
-import { ConnectRow, Done, FilterChip, GoPill, LineTile, LogoStack, MAIN_CHIPS, MORE_CHIPS, TOPICS, appTopics, connectedLogos, useAgentPicks, type Topic } from "../components/ConnectParts.tsx";
+import { ConnectRow, Done, FilterChip, GoPill, LineTile, LogoStack, MAIN_CHIPS, MORE_CHIPS, TOPICS, appTopics, connectedLogos, deviceSkillId, inBubble, useAgentPicks, type Topic } from "../components/ConnectParts.tsx";
 import { CatalogIcon } from "../components/ShopParts.tsx";
 import { PickApps, noAppsPicked } from "../components/ConnectCard.tsx";
 import { ConnectorForm, registryCatalog } from "./ConnectorsView.tsx";
@@ -205,7 +205,6 @@ function skillIcon(text: string, size = 17): ReactNode {
 }
 
 /** How a shelf skill is known to Bubble AI once it's brought in. */
-const deviceSkillId = (nodeId: string, i: ShelfItem) => `device:${nodeId}:${i.harness}:${i.key.split(":skill:")[1] ?? i.name}`;
 
 /** A server a harness has, as something the connector form can fill in: its keys asked for, or a sign-in. */
 function shelfConnector(nodeId: string, i: ShelfItem): CatalogConnector {
@@ -249,7 +248,7 @@ const added = (label = "Added") => (
  * It replaces the old Mods page, Connected apps and Skills, whose addresses open it
  * at the matching section.
  */
-export function MarketplaceView({ section, app: appKey = null, onBack, embedded = false, forAgent }: { section: MarketSection; /** the app whose page the address opens (#/marketplace/app/<key>) */ app?: string | null; onBack?: () => void; embedded?: boolean; /** opened from an agent's Can use: what is added goes to that agent alone */ forAgent?: string | null }) {
+export function MarketplaceView({ section, app: appKey = null, onBack, embedded = false, forAgent, device = null }: { section: MarketSection; /** the app whose page the address opens (#/marketplace/app/<key>) */ app?: string | null; onBack?: () => void; embedded?: boolean; /** opened from an agent's Can use: what is added goes to that agent alone */ forAgent?: string | null; /** opened from a device's "Found on it": This computer shows only what that device has */ device?: string | null }) {
   const me = useStore((s) => s.me);
   const agents = useStore((s) => s.agents);
   const inPopup = useInPopup();
@@ -540,9 +539,9 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
   }
 
   // --- found on your computers ---
-  const inWisp = (nodeId: string, i: ShelfItem) =>
-    i.kind === "skill" ? (skills ?? []).some((s) => s.catalogId === deviceSkillId(nodeId, i) || s.slug === skillSlug(i.name)) : (connectors ?? []).some((c) => c.name.toLowerCase() === i.name.toLowerCase());
-  const pending: Pending[] = shelves.flatMap((d) => d.items.filter((i) => !inWisp(d.nodeId, i)).map((i) => ({ device: d, item: i })));
+  // opened from a device's "Found on it": only that device
+  const onlyDevice = device ? (shelves.find((d) => d.nodeId === device) ?? null) : null;
+  const pending: Pending[] = shelves.filter((d) => !device || d.nodeId === device).flatMap((d) => d.items.filter((i) => !inBubble(d.nodeId, i, skills, connectors)).map((i) => ({ device: d, item: i })));
   const foundKey = (p: Pending) => `f:${p.device.nodeId}:${p.item.key}`;
   const bringIn = (p: Pending, open = false) => {
     const { device: d, item: i } = p;
@@ -1007,6 +1006,17 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       case "teams":
         return [teamsSec()];
       case "devices":
+        if (device) {
+          return [{
+            id: "found",
+            title: `Found on ${onlyDevice?.nodeName ?? "this computer"}`,
+            rows: foundRows,
+            head: macHead,
+            note: <a href={href({ view: "marketplace", section: "devices" })} className="text-accent-text hover:underline">Every computer</a>,
+            loading: canEdit && !loaded,
+            empty: canEdit ? "Nothing new" : undefined,
+          }];
+        }
         return [onMac ? thisMacSec : macSec];
       case "all":
         return [
