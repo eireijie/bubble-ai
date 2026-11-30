@@ -255,6 +255,8 @@ describe("node daemon", () => {
 
   it("stops when another daemon keeps taking its place on the hub, rather than the two replacing each other forever", async () => {
     const bolt = async () => (await owner.agents()).find((a) => a.handle === "bolt")?.status;
+    let replaced = 0;
+    daemon.onReplaced = () => replaced++;
     daemon.start(); // the test above stopped it
     await waitFor(async () => ((await bolt()) === "online" ? true : undefined));
     const bump = async () => {
@@ -268,6 +270,8 @@ describe("node daemon", () => {
     // twice within a minute: that's another daemon with the same token, so this one gives up
     const second = await bump();
     await waitFor(async () => (logs.some((l) => l.includes("This one stops")) ? true : undefined), 8000);
+    // the desktop app hears about it (`node start` exits with its own code), so it can stop the other one
+    expect(replaced).toBe(1);
     second.close();
     await waitFor(async () => ((await bolt()) === "offline" ? true : undefined));
     await new Promise((r) => setTimeout(r, 2500));
