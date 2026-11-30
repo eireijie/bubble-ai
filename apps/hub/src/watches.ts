@@ -132,6 +132,36 @@ const APP_INFO: WatchServiceInfo = {
   unavailableReason: null,
 };
 
+/** What each built-in watch tells about, in a few words, for screens. */
+const WATCH_WHAT: Partial<Record<WatchService, string>> = {
+  gmail: "New email",
+  gcal: "Calendar changes",
+  gdrive: "Files change",
+  github: "Reviews and mentions",
+  slack: "New messages",
+  notion: "Pages change",
+  linear: "Issues change",
+  jira: "Issues change",
+  stripe: "Payments change",
+  browser: "The page changes",
+  apple: "Messages and reminders",
+};
+const READ_WORDS = new Set("list get fetch search find read query retrieve lookup show browse view recent latest all my".split(" "));
+
+/**
+ * A watch as a screen names it: the app ("Gmail", "Inbox") and what it tells about ("New email",
+ * "Messages change"). An app watch's label is "<app>: <tool in words>"; its reading verbs go.
+ */
+export function watchWords(w: Pick<Watch, "service" | "label">, connectorName?: string): { app: string; what: string } {
+  if (w.service !== "mcp") return { app: connectorName ?? watcherFor(w.service)?.name ?? w.label, what: WATCH_WHAT[w.service] ?? "Changes" };
+  const cut = w.label.indexOf(": ");
+  const app = connectorName ?? (cut > 0 ? w.label.slice(0, cut) : w.label);
+  const rest = cut > 0 ? w.label.slice(cut + 2) : "";
+  const appWords = new Set(app.toLowerCase().split(/\W+/));
+  const noun = rest.split(/\s+/).filter((x) => x && !READ_WORDS.has(x.toLowerCase()) && !appWords.has(x.toLowerCase())).join(" ");
+  return { app, what: noun ? `${noun[0]!.toUpperCase()}${noun.slice(1)} change` : "Changes" };
+}
+
 /** The text of an app's error answer, a line at most. */
 const answerText = (a: ToolAnswer) =>
   (a.content ?? [])
@@ -567,14 +597,19 @@ export class Watches {
       .map((c) => {
         const builtIn = WATCHERS.find((x) => !!c.catalogId && x.catalogIds.includes(c.catalogId));
         const why = builtIn?.unavailable?.() ?? (c.kind === "secret" && !builtIn ? "only a key, with nothing Bubble AI can ask" : c.auth?.required && !c.auth.signedIn ? "not signed in" : "not watched yet");
-        return { connectorId: c.id, name: c.name, why };
+        const word = !checksIn ? "Check-ins off" : why === "not signed in" ? "Not signed in" : why.startsWith("only a key") ? "Only a key" : why === "not watched yet" ? "Not yet" : "Can't watch yet";
+        return { connectorId: c.id, name: c.name, why, word };
       });
     return {
       agentId,
       userId,
       checksIn,
       checksInWhy,
-      watching: watches.map((w) => ({ watchId: w.id, label: w.label, service: w.service, connectorId: w.connectorId, paused: w.paused, lastError: w.lastError })),
+      everyMinutes: b?.everyMinutes ?? 60,
+      watching: watches.map((w) => {
+        const conn = w.connectorId ? connectors.find((c) => c.id === w.connectorId) : undefined;
+        return { watchId: w.id, label: w.label, ...watchWords(w, conn?.name), service: w.service, connectorId: w.connectorId, paused: w.paused, lastError: w.lastError };
+      }),
       notWatching,
     };
   }

@@ -102,3 +102,13 @@ describe("telling what's new", () => {
     expect(twice).toMatchObject({ events: [], unstable: true });
   });
 });
+
+describe("watchWords", () => {
+  it("names a watch by its app and what it tells about", async () => {
+    const { watchWords } = await import("../src/watches.ts");
+    expect(watchWords({ service: "mcp", label: "Inbox: list messages" })).toEqual({ app: "Inbox", what: "Messages change" });
+    expect(watchWords({ service: "mcp", label: "Composio: gmail fetch emails" }, "Composio")).toEqual({ app: "Composio", what: "Gmail emails change" });
+    expect(watchWords({ service: "mcp", label: "Tracker: list" })).toEqual({ app: "Tracker", what: "Changes" });
+    expect(watchWords({ service: "gmail", label: "My inbox" }, "Gmail")).toEqual({ app: "Gmail", what: "New email" });
+  });
+});

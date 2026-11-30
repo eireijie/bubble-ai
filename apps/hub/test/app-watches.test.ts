@@ -174,7 +174,7 @@ describe("agents work first, with any app", () => {
   it("connecting an app turns check-ins on by themselves; the first check watches it with a tool that only reads", async () => {
     const conn = hub.connectors.create(ws, me, { kind: "mcp-http", name: "Tracker", url: trackerUrl });
     hub.connectors.attach(conn.id, agentId, true);
-    expect(await owner.agentWatching(agentId)).toMatchObject({ checksIn: false, checksInWhy: "starting soon", notWatching: [{ name: "Tracker", why: "not watched yet" }] });
+    expect(await owner.agentWatching(agentId)).toMatchObject({ checksIn: false, checksInWhy: "starting soon", notWatching: [{ name: "Tracker", why: "not watched yet", word: "Check-ins off" }] });
     expect(hub.background.autoStart()).toEqual([agentId]);
     expect(hub.store.background(agentId, me)).toMatchObject({ enabled: true, chosen: false });
     let prompt = "";
@@ -199,7 +199,7 @@ describe("agents work first, with any app", () => {
     trackerWatch = w.id;
     expect(w).toMatchObject({ label: "Tracker: list issues", connectorId: conn.id, config: { tool: "list_issues", args: "{}" }, everyMinutes: 10 });
     expect(w.estimate.note).toMatch(/costs nothing/);
-    expect(await owner.agentWatching(agentId)).toMatchObject({ checksIn: true, watching: [{ label: "Tracker: list issues", service: "mcp" }], notWatching: [] });
+    expect(await owner.agentWatching(agentId)).toMatchObject({ checksIn: true, everyMinutes: 60, watching: [{ label: "Tracker: list issues", app: "Tracker", what: "Issues change", service: "mcp" }], notWatching: [] });
     // the next check isn't told to watch it again
     expect(hub.watches.promptLines({ id: "none", agentId, requestedBy: me }, "Me", String).join("\n")).not.toContain("Nothing tells you when Tracker");
   });

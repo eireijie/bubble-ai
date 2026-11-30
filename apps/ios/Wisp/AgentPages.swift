@@ -384,3 +384,147 @@ enum RunOpen {
     if let ref = Self.thread(for: run) { thread = ref } else { chat = channel }
   }
 }
+
+// MARK: watching
+
+/** What an agent watches for the person signed in (GET /api/agents/:id/watching). */
+struct WatchingInfo: Decodable {
+  struct Watched: Decodable, Identifiable {
+    var watchId: String
+    var app: String
+    var what: String
+    var paused: Bool
+    var lastError: String?
+    var id: String { watchId }
+  }
+  struct NotWatched: Decodable, Identifiable {
+    var connectorId: String
+    var name: String
+    var word: String
+    var id: String { connectorId }
+  }
+  var checksIn: Bool
+  var everyMinutes: Int
+  var watching: [Watched]
+  var notWatching: [NotWatched]
+
+  /** The profile's Watching value: the apps it watches, or "Nothing". */
+  var word: String {
+    var apps: [String] = []
+    for w in watching where !w.paused && !apps.contains(w.app) { apps.append(w.app) }
+    if apps.isEmpty { return "Nothing" }
+    return apps.count <= 2 ? apps.joined(separator: ", ") : "\(apps.prefix(2).joined(separator: ", ")) +\(apps.count - 2)"
+  }
+
+  /** "Every 15 min", "Every hour", "Every 3 hours" */
+  var every: String {
+    if everyMinutes < 60 { return "Every \(everyMinutes) min" }
+    let h = Int((Double(everyMinutes) / 60).rounded())
+    return h == 1 ? "Every hour" : "Every \(h) hours"
+  }
+}
+
+extension Store {
+  func watchingInfo(_ agentId: String) async -> WatchingInfo? {
+    try? await fetch { try await $0.get("/api/agents/\(agentId)/watching") }
+  }
+
+  /** This agent stops watching it; a watch nobody else is on goes away. */
+  func stopWatching(_ watchId: String, agentId: String) async throws {
+    let rest = (await watches()).first { $0.id == watchId }?.agentIds.filter { $0 != agentId } ?? []
+    if rest.isEmpty { try await fetch { _ = try await $0.delete("/api/watches/\(watchId)") } }
+    else { try await fetch { _ = try await $0.raw("PATCH", "/api/watches/\(watchId)", body: ["agentIds": rest]) } }
+  }
+}
+
+/** Watching: whether it checks in on its own, what it tells you about (each with Stop), and the apps it doesn't watch. */
+struct AgentWatchingPage: View {
+  @Environment(Store.self) private var store
+  var agent: Agent
+  @State private var info: WatchingInfo?
+  @State private var action = FormAction()
+
+  var body: some View {
+    AgentFrame(title: "Watching") {
+      if let info {
+        CardGroup {
+          Toggle(isOn: Binding(get: { info.checksIn }, set: { on in checkIns(on) })) {
+            HStack(spacing: 8) {
+              Text("Checks in on its own").font(.system(size: 15)).foregroundStyle(Palette.text)
+              Spacer(minLength: 8)
+              if info.checksIn { Text(info.every).font(.system(size: 15)).foregroundStyle(Palette.faint).lineLimit(1) }
+            }
+          }
+          .tint(Palette.statusOnline)
+          .padding(.horizontal, 14).frame(minHeight: 48)
+          .disabled(action.busy || !store.features.background)
+          .accessibilityIdentifier("watching-checks-in")
+        }
+        if !info.watching.isEmpty {
+          section("Tells you when") {
+            CardGroup {
+              ForEach(info.watching) { w in
+                HStack(spacing: 12) {
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(w.app).font(.system(size: 15)).foregroundStyle(Palette.text).lineLimit(1)
+                    Text(w.lastError ?? (w.paused ? "Paused" : w.what)).font(.system(size: 13)).foregroundStyle(w.lastError == nil ? Palette.faint : Palette.statusNeeds).lineLimit(1)
+                  }
+                  Spacer(minLength: 8)
+                  Button { stop(w.watchId) } label: {
+                    Text("Stop").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
+                      .padding(.horizontal, 12).frame(height: 30)
+                      .background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+                      .contentShape(Capsule())
+                  }
+                  .buttonStyle(.plain)
+                  .disabled(action.busy)
+                  .accessibilityLabel("Stop watching \(w.app)")
+                  .accessibilityIdentifier("watching-stop-\(w.watchId)")
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8).frame(minHeight: 56)
+              }
+            }
+          }
+        }
+        if !info.notWatching.isEmpty {
+          section("Not watched") {
+            CardGroup {
+              ForEach(info.notWatching) { n in
+                RowLabel(title: n.name, value: n.word, chevron: false)
+              }
+            }
+          }
+        }
+      }
+      AgentError(text: action.error)
+    }
+    .task(id: store.backgroundVersion) { await load() }
+  }
+
+  private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(title).font(.system(size: 13)).foregroundStyle(Palette.faint).padding(.horizontal, 14)
+      content()
+    }
+  }
+
+  private func load() async {
+    if let fresh = await store.watchingInfo(agent.id) { info = fresh }
+  }
+
+  private func checkIns(_ on: Bool) {
+    info?.checksIn = on
+    action.run {
+      defer { Task { await load() } }
+      try await store.saveBackground(agent.id, ["enabled": AnyEncodable(on)])
+    }
+  }
+
+  private func stop(_ watchId: String) {
+    info?.watching.removeAll { $0.watchId == watchId }
+    action.run {
+      defer { Task { await load() } }
+      try await store.stopWatching(watchId, agentId: agent.id)
+    }
+  }
+}

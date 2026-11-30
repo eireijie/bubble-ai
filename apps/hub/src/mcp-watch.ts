@@ -337,7 +337,10 @@ const failed = (app: string, e: unknown): WatchError => {
   if (e instanceof WatchError) return e;
   const msg = e instanceof Error ? e.message : String(e);
   const refused = /\b(401|403)\b|unauthori[sz]ed|forbidden|invalid[_ ]token|sign in/i.test(msg);
-  return new WatchError(refused ? `${app} refused Bubble AI's sign-in. Sign in to it again on its page.` : `${app}: ${msg.slice(0, 200)}`, refused);
+  if (refused) return new WatchError(`${app} refused Bubble AI's sign-in. Sign in to it again on its page.`, true);
+  // the app's address doesn't answer (it's down, or its computer is off)
+  if (/fetch failed|ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ETIMEDOUT|socket hang up/i.test(msg)) return new WatchError(`Can't reach ${app}`);
+  return new WatchError(`${app}: ${msg.slice(0, 200)}`);
 };
 
 /** An app reached by address: Composio and any remote MCP server, with its sign-in. */

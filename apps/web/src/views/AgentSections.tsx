@@ -36,7 +36,7 @@ export const TAB_TITLES: Record<AgentTab, string> = {
   permissions: "Permissions",
   connect: "Connections",
   runs: "Recent runs",
-  watches: "Watches",
+  watches: "Watching",
   look: "Look",
   soul: "Personality",
   instructions: "Instructions",

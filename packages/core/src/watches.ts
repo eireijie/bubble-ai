@@ -81,9 +81,12 @@ export interface AgentWatching {
   checksIn: boolean;
   /** why it doesn't, in a few words, when it doesn't */
   checksInWhy: string | null;
-  watching: { watchId: string; label: string; service: WatchService; connectorId: string | null; paused: boolean; lastError: string | null }[];
-  /** connected apps nothing watches, with why ("no watch yet", "only a key") */
-  notWatching: { connectorId: string; name: string; why: string }[];
+  /** how often it checks in, in minutes */
+  everyMinutes: number;
+  /** `app` is the app's name and `what` what it tells about ("New email", "Messages change"), for screens */
+  watching: { watchId: string; label: string; app: string; what: string; service: WatchService; connectorId: string | null; paused: boolean; lastError: string | null }[];
+  /** connected apps nothing watches, with why ("no watch yet", "only a key") and the same in a word or two for screens */
+  notWatching: { connectorId: string; name: string; why: string; word: string }[];
 }
 
 /** About how many tokens one browser check uses: screenshots and reading the page. */
