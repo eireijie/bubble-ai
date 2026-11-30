@@ -61,6 +61,8 @@ export interface DeviceTool {
   name: string;
   description: string;
   inputSchema?: Record<string, unknown>;
+  /** what the app says about the tool (read-only, destructive): the action gate uses it */
+  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean };
 }
 
 /** A device-local app as an agent sees it: where it lives and whether it can be used now. */

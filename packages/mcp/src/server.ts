@@ -930,6 +930,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       },
       safe(async ({ app, tool, arguments: args }) => {
         const r = await client.deviceAppCall(app, tool, args ?? {});
+        // held by Bubble AI's check (a card for the person): its own words, not the app's output
+        if (r.held) return { content: (r.content as Content[]).filter((c) => c.type === "text"), ...(r.isError ? { isError: true } : {}) };
         const content = (r.content as Content[]).map((c) => (c.type === "text" ? { ...c, text: frameOutside(`${app} on another device`, c.text) } : c)).filter((c) => c.type === "text" || c.type === "image");
         return { content: content.length ? content : [{ type: "text" as const, text: "(no output)" }], ...(r.isError ? { isError: true } : {}) };
       }),

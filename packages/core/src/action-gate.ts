@@ -212,8 +212,11 @@ export interface ActionField {
 
 /** An action an agent tried that nobody's words covered: saved exactly, run once on a yes. */
 export interface ActionRequest {
-  /** mcp: an http app the hub calls; http: a key proxy request; local: an app on the agent's device (it runs it itself, once) */
-  via: "mcp" | "http" | "local";
+  /**
+   * mcp: an http app the hub calls; http: a key proxy request; local: an app on the agent's device (it
+   * runs it itself, once); device: an app living on another device, which the hub asks to run it
+   */
+  via: "mcp" | "http" | "local" | "device";
   connectorId: string;
   connectorName: string;
   /** the MCP tool, or "POST /v1/refunds" */

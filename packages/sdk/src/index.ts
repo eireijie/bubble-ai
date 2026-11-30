@@ -207,7 +207,7 @@ export class WispClient {
   }
   /** Call a tool of an app living on another device (through the hub, while that device is online). */
   deviceAppCall(app: string, tool: string, args: Record<string, unknown> = {}) {
-    return this.request<{ content: unknown[]; isError?: boolean }>("POST", "/api/device-apps/call", { app, tool, arguments: args });
+    return this.request<{ content: unknown[]; isError?: boolean; held?: boolean }>("POST", "/api/device-apps/call", { app, tool, arguments: args });
   }
   storageMine() {
     return this.request<{ id: string; name: string; service: StorageService; folders: StorageFolder[] }[]>("GET", "/api/storage/mine");

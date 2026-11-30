@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Caller } from "./api.ts";
 import { DeviceAppError } from "./device-apps.ts";
 import type { Hub } from "./hub.ts";
+import { RUN_HEADER } from "@bubble-ai/core";
 
 interface Helpers {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { user?: boolean; owner?: boolean; member?: boolean }): Caller | null;
@@ -18,6 +19,8 @@ const CALL = z.object({ app: z.string().trim().min(1).max(100), tool: z.string()
  */
 export function registerDeviceAppsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   const { need, parse, requesterOf } = h;
+  // a yes to a held call on an app living on another device: the hub asks that device to make it, once
+  hub.gate.setExecutor("device", hub.deviceApps.execute);
 
   const agentOf = (req: FastifyRequest, reply: FastifyReply) => {
     const c = need(req, reply);
@@ -56,7 +59,7 @@ export function registerDeviceAppsApi(app: FastifyInstance, hub: Hub, h: Helpers
     const body = parse(CALL, req.body, reply);
     if (!body) return;
     try {
-      return await hub.deviceApps.call(a.agent, body.app, body.tool, body.arguments, requesterOf(a.c));
+      return await hub.deviceApps.call(a.agent, body.app, body.tool, body.arguments, requesterOf(a.c), req.headers[RUN_HEADER]);
     } catch (e) {
       if (e instanceof DeviceAppError) return reply.code(e.status).send({ error: e.message });
       throw e;

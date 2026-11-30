@@ -1,5 +1,6 @@
 import type { Agent, DeviceApp, DeviceTool } from "@bubble-ai/core";
 import { now } from "./auth.ts";
+import { ExecuteError } from "./gate.ts";
 import type { Hub } from "./hub.ts";
 
 /** A refusal or failure with words for the agent, and the HTTP status to send. */
@@ -34,6 +35,26 @@ type ToolsRow = { connector_id: string; node_id: string; tools_json: string; err
  */
 export class DeviceApps {
   constructor(private hub: Hub) {}
+
+  /**
+   * A person said yes to a held call: the hub asks the device to make exactly that call, once. It
+   * fails without trying when the app or its device is gone; a failure after it was sent may have run.
+   */
+  readonly execute = async (req: { connectorId: string; connectorName: string; tool: string; args: unknown }, agent: Agent): Promise<string> => {
+    const app = this.forAgent(agent).find((a) => a.connectorId === req.connectorId);
+    if (!app) throw new ExecuteError(`${req.connectorName} isn't connected for this agent any more`, false);
+    if (app.unavailable) throw new ExecuteError(app.unavailable, false);
+    let r: { content: unknown[]; isError?: boolean };
+    try {
+      r = await this.send(app, req.tool, (req.args ?? {}) as Record<string, unknown>);
+    } catch (e) {
+      throw new ExecuteError((e as Error).message, (e as DeviceAppError).status !== 404);
+    }
+    const text = r.content.map((c) => ((c as { type?: string; text?: string }).type === "text" ? (c as { text: string }).text : "")).join("\n").trim();
+    // the app said no: it didn't happen
+    if (r.isError) throw new ExecuteError(text.slice(0, 500) || "the app reported an error", false);
+    return text.slice(0, 2000) || "done";
+  };
 
   private cached(connectorId: string): ToolsRow | undefined {
     return this.hub.store.db.prepare("SELECT * FROM device_tools WHERE connector_id = ?").get(connectorId) as ToolsRow | undefined;
@@ -71,7 +92,12 @@ export class DeviceApps {
     if (!this.hub.isNodeOnline(conn.nodeId)) return this.tools(connectorId);
     try {
       const r = (await this.hub.computers.nodeRequest(conn.nodeId, (requestId) => ({ type: "device_mcp", requestId, connectorId, spec, op: "list" }), LIST_TIMEOUT_MS)) as { tools?: DeviceTool[] };
-      const tools = (r?.tools ?? []).slice(0, MAX_TOOLS).map((t) => ({ name: String(t.name).slice(0, 128), description: String(t.description ?? "").slice(0, 1000), ...(t.inputSchema && typeof t.inputSchema === "object" ? { inputSchema: t.inputSchema } : {}) }));
+      const tools = (r?.tools ?? []).slice(0, MAX_TOOLS).map((t) => ({
+        name: String(t.name).slice(0, 128),
+        description: String(t.description ?? "").slice(0, 1000),
+        ...(t.inputSchema && typeof t.inputSchema === "object" ? { inputSchema: t.inputSchema } : {}),
+        ...(t.annotations && typeof t.annotations === "object" ? { annotations: { ...(typeof t.annotations.readOnlyHint === "boolean" ? { readOnlyHint: t.annotations.readOnlyHint } : {}), ...(typeof t.annotations.destructiveHint === "boolean" ? { destructiveHint: t.annotations.destructiveHint } : {}) } } : {}),
+      }));
       this.save(connectorId, conn.nodeId, tools, null);
       return tools;
     } catch (e) {
@@ -118,7 +144,7 @@ export class DeviceApps {
    * Call a tool of an app living on another device, for work `requester` asked for. Offline, or not
    * allowed, fails at once with words for the agent; the device's answer (MCP content) comes back as is.
    */
-  async call(agent: Agent, appName: string, tool: string, args: Record<string, unknown>, requester: string | null): Promise<{ content: unknown[]; isError?: boolean }> {
+  async call(agent: Agent, appName: string, tool: string, args: Record<string, unknown>, requester: string | null, runHeader?: unknown): Promise<{ content: unknown[]; isError?: boolean; held?: boolean }> {
     const { store } = this.hub;
     const want = appName.trim().toLowerCase();
     const apps = this.forAgent(agent);
@@ -134,8 +160,23 @@ export class DeviceApps {
       throw new DeviceAppError(`${app.title} lives on ${node.name}, ${owner}'s own device, so you can only use it for things ${owner} asked for.`, 403);
     }
     if (app.tools.length && !app.tools.some((t) => t.name === tool)) throw new DeviceAppError(`${app.title} has no tool "${tool}". Its tools: ${app.tools.map((t) => t.name).join(", ")}.`, 404);
+    // a send, payment, delete or change is checked against what a person asked, like any app's
+    let verdict;
+    try {
+      verdict = await this.hub.gate.decide({ agentId: agent.id, runHeader, via: "device", connectorId: app.connectorId, connectorName: app.title, tool, args, hints: app.tools.find((t) => t.name === tool)?.annotations ?? null });
+    } catch (e) {
+      // nowhere to ask (no conversation): nothing runs
+      return { content: [{ type: "text", text: `Not done: ${(e as Error).message}.` }], isError: true, held: true };
+    }
+    if (!verdict.allow) return { content: [{ type: "text", text: verdict.text }], held: true };
+    return this.send(app, tool, args);
+  }
+
+  /** Ask the app's device to run one tool and wait for its answer. */
+  private async send(app: DeviceApp, tool: string, args: Record<string, unknown>): Promise<{ content: unknown[]; isError?: boolean }> {
+    const node = this.hub.store.node(app.nodeId);
     const spec = this.hub.connectors.specFor(app.connectorId);
-    if (!spec) throw new DeviceAppError(`${app.title} was removed.`, 404);
+    if (!node || !spec) throw new DeviceAppError(`${app.title} was removed.`, 404);
     try {
       const r = (await this.hub.computers.nodeRequest(app.nodeId, (requestId) => ({ type: "device_mcp", requestId, connectorId: app.connectorId, spec, op: "call", tool, args }), CALL_TIMEOUT_MS)) as { content?: unknown[]; isError?: boolean };
       return { content: Array.isArray(r?.content) ? r.content : [], ...(r?.isError ? { isError: true } : {}) };

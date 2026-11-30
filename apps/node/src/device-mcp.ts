@@ -27,7 +27,7 @@ export class DeviceMcp {
     r.lastUsed = Date.now();
     if (op === "list") {
       const { tools } = await r.client.listTools();
-      return { tools: tools.map((t) => ({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema })) };
+      return { tools: tools.map((t) => ({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema, ...(hintsOf(t.annotations) ? { annotations: hintsOf(t.annotations) } : {}) })) };
     }
     if (!tool) throw new Error("which tool?");
     const out = await r.client.callTool({ name: tool, arguments: args ?? {} });
@@ -87,4 +87,12 @@ export class DeviceMcp {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
   }
+}
+
+/** The read-only and destructive hints a tool carries, if any (the hub's action gate uses them). */
+function hintsOf(a: unknown): { readOnlyHint?: boolean; destructiveHint?: boolean } | undefined {
+  if (!a || typeof a !== "object") return undefined;
+  const { readOnlyHint, destructiveHint } = a as { readOnlyHint?: unknown; destructiveHint?: unknown };
+  const out = { ...(typeof readOnlyHint === "boolean" ? { readOnlyHint } : {}), ...(typeof destructiveHint === "boolean" ? { destructiveHint } : {}) };
+  return Object.keys(out).length ? out : undefined;
 }

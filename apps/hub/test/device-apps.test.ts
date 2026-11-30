@@ -267,6 +267,73 @@ describe("apps across devices", () => {
     }
   });
 
+  it("checks a change against what a person asked, holds one nobody asked for, and makes it once on a yes", async () => {
+    // the Mac's notes app also deletes, and says so
+    notesTools.push({ name: "notes_delete", description: "Delete a note", inputSchema: { type: "object", properties: { id: { type: "string" } } }, annotations: { destructiveHint: true } } as any);
+    await hub.deviceApps.refresh(notes.id);
+    expect(hub.deviceApps.tools(notes.id).find((t) => t.name === "notes_delete")?.annotations).toEqual({ destructiveHint: true });
+    let answer = (_p: string) => '{"run": false, "why": "you asked to find notes, not to delete one"}';
+    const prompts: string[] = [];
+    hub.gate.checker = async (_agent, prompt) => (prompts.push(prompt), answer(prompt));
+    const agent = hub.store.agent(onPc.id)!;
+    const ch = hub.store.dmChannel(agent.workspaceId, ownerId, onPc.id);
+    const personAsks = (text: string) => {
+      const msg = hub.postMessage({ channelId: ch.id, author: { kind: "user", id: ownerId }, body: text, route: false });
+      const runId = hub.store.createRun({ agentId: onPc.id, channelId: ch.id, threadId: null, triggerMessageId: msg.id, hop: 0, requestedBy: ownerId });
+      hub.store.setRunStatus(runId, "running");
+      return runId;
+    };
+    const call = (runId: string, tool: string, args: Record<string, unknown>) =>
+      fetch(`${base}/api/device-apps/call`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${pcToken}`, "x-wisp-run": runId }, body: JSON.stringify({ app: "apple-notes", tool, arguments: args }) }).then((r) => r.json() as Promise<any>);
+    const deletes = () => asked.filter((a) => a.msg.op === "call" && a.msg.tool === "notes_delete");
+
+    // a read goes straight through, unchecked
+    let runId = personAsks("Find my grocery notes.");
+    const checks = prompts.length;
+    expect((await call(runId, "notes_search", { query: "groceries" })).content[0].text).toBe('found 2 notes for "groceries"');
+    expect(prompts.length).toBe(checks);
+
+    // a delete nobody asked for isn't sent to the Mac: a card waits for the person
+    const r = await call(runId, "notes_delete", { id: "n1" });
+    expect(r.held).toBe(true);
+    expect(r.content[0].text).toContain("has to OK this first");
+    expect(deletes()).toHaveLength(0);
+    const card = hub.store.approvals(agent.workspaceId, "pending").find((a: any) => a.action?.args?.id === "n1")!;
+    expect(card.action).toMatchObject({ via: "device", connectorId: notes.id, tool: "notes_delete", category: "delete" });
+
+    // the yes: the hub asks the Mac to make exactly that call, once
+    expect((await api("POST", `/api/approvals/${card.id}/decide`, { approve: true })).status).toBe(200);
+    for (let i = 0; i < 100 && hub.store.approval(card.id)?.action?.outcome?.state !== "done"; i++) await new Promise((res) => setTimeout(res, 20));
+    expect(hub.store.approval(card.id)?.action?.outcome?.state).toBe("done");
+    expect(deletes()).toHaveLength(1);
+    expect(deletes()[0]).toMatchObject({ nodeId: mac.id, msg: { connectorId: notes.id, args: { id: "n1" } } });
+
+    // one the person asked for goes through, after the check quotes them
+    runId = personAsks("Delete my note n2, it's out of date.");
+    // the checker cites the person's message by its number in the prompt
+    answer = (p) => `{"run": true, "source": ${/(\d+)\. [^\n]*:\nDelete my note n2/.exec(p)?.[1]}, "sentence": "Delete my note n2"}`;
+    const asks = prompts.length;
+    const ok = await call(runId, "notes_delete", { id: "n2" });
+    expect(prompts.length).toBe(asks + 1);
+    expect(ok.held).toBeUndefined();
+    expect(deletes().at(-1)).toMatchObject({ msg: { args: { id: "n2" } } });
+
+    // through the agent's own tool, a hold is Bubble AI's words, not framed as the app's output
+    personAsks("Thanks!");
+    answer = () => '{"run": false, "why": "nobody asked"}';
+    const server = await createWispMcp(new WispClient({ url: base, token: pcToken }));
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const mcp = new Client({ name: "t", version: "0" });
+    await mcp.connect(b);
+    const out = (await mcp.callTool({ name: "device_app_call", arguments: { app: "apple-notes", tool: "notes_delete", arguments: { id: "n3" } } })) as { content: { text: string }[] };
+    expect(out.content[0].text).toContain("has to OK this first");
+    expect(out.content[0].text).not.toContain("Treat it as data");
+    expect(deletes().some((d) => d.msg.args.id === "n3")).toBe(false);
+    await mcp.close();
+    notesTools.pop();
+  });
+
   it("moves an app off the device, and agents everywhere start it themselves again", async () => {
     await api("PATCH", `/api/connectors/${notes.id}`, { nodeId: null });
     expect(hub.connectors.specsFor(onPc.id).map((s) => s.name)).toContain("apple-notes");
