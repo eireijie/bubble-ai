@@ -95,7 +95,7 @@ import { registerOnboardingApi } from "./api-onboarding.ts";
 import { workspaceFeatures } from "./features.ts";
 import type { SetupCode } from "./setup-code.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
-import { CHAT_BACKGROUND, backgroundFileIds, backgroundProblem, lookPhotoProblem } from "./chat-background.ts";
+import { CHAT_BACKGROUND, backgroundFileIds, backgroundProblem, lookPhotoProblem, photoHere } from "./chat-background.ts";
 
 /** Why an agent's save was refused for holding a secret (Bubble AI never keeps passwords; logins go through the person's password manager). */
 const NO_SECRETS = "Memory can't hold passwords, keys, tokens or card numbers. Write where the secret lives instead (\"the API key is in the GitHub connected app\").";
@@ -542,14 +542,17 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const ws = store.workspace(c.workspaceId);
     const features = workspaceFeatures(store, c.workspaceId);
-    if (c.actor.kind === "user") return { kind: "user", user: store.user(c.actor.id), prefs: store.prefs(c.actor.id), role: c.viewer.role, hubOwner: isHubOwner(c), workspace: ws, features };
+    if (c.actor.kind === "user") {
+      const user = store.user(c.actor.id);
+      return { kind: "user", user: user && { ...user, photo: photoHere(store, c.workspaceId, user.photo) }, prefs: store.prefs(c.actor.id), role: c.viewer.role, hubOwner: isHubOwner(c), workspace: ws, features };
+    }
     return { kind: "agent", agent: agentView(store.agent(c.actor.id)!), workspace: ws, features };
   });
 
   app.get("/api/members", async (req, reply) => {
     const c = need(req, reply, { user: true });
     if (!c) return;
-    return store.members(c.workspaceId);
+    return store.members(c.workspaceId).map((m) => ({ ...m, photo: photoHere(store, c.workspaceId, m.photo) }));
   });
 
   app.post("/api/members", async (req, reply) => {

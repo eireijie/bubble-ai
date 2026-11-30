@@ -213,12 +213,12 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         <div className="absolute inset-x-0 top-[var(--chat-top)] z-20 h-0">
           <div ref={setBannerSlot} className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 px-4 empty:hidden" />
         </div>
-        <ChatSearchHost key={channel.id} channelId={channel.id} />
+        <ChatSearchHost key={`search:${channel.id}`} channelId={channel.id} />
         <SoloAgent.Provider value={dmAgent?.id ?? null}>
           <MessageList messageId={!route.threadId ? route.messageId : undefined} onDetails={openAgent} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} calling={calling && !!callee} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
         </SoloAgent.Provider>
         {!channel.archivedAt && dmFull?.signIn && <SignInNeededBar agent={dmFull} />}
-        {!channel.archivedAt && dmFull && <SetupTour key={channel.id} agent={dmFull} channelId={channel.id} />}
+        {!channel.archivedAt && dmFull && <SetupTour key={`tour:${channel.id}`} agent={dmFull} channelId={channel.id} />}
         {!channel.archivedAt && dmFull && <FirstChatExtras agent={dmFull} channelId={channel.id} workspaceId={channel.workspaceId} />}
         {callRecord && callRecord.channelId === channel.id && callee && !calling && <CallRecordCard agent={callee} record={callRecord} onHide={() => setCallRecord(null)} />}
         {calling && callee && (
@@ -247,7 +247,7 @@ function CallRecordCard({ agent, record, onHide }: { agent: Agent; record: CallR
   const m = Math.floor(record.seconds / 60);
   const length = `${String(m).padStart(2, "0")}:${String(record.seconds % 60).padStart(2, "0")}`;
   return (
-    <div className="shrink-0 px-4 md:px-11 w-full max-w-3xl md:max-w-[808px] mx-auto">
+    <div className="shrink-0 px-(--chat-gutter) w-full">
       <section className="call-record overflow-hidden rounded-[18px] border border-line bg-card" aria-label={`Call with ${agent.name}`}>
         <div className="flex h-11 items-center gap-2 border-b border-line pl-3.5 pr-2 text-[14px] text-muted">
           <AudioLines size={15} strokeWidth={1.7} aria-hidden />
@@ -555,7 +555,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
         }}
       >
         {/* one centred column on wider screens (round 11, board 10): yours at its right edge, theirs at its left */}
-        <div className="r11-col w-full md:px-2">
+        <div className="r11-col w-full">
         <LatestChat.Provider value={messages.at(-1)?.conversationId ?? null}>
         {history.controls}
         {!history.error && empty && !runs.length && <ChannelIntro channel={channel} onAddAgent={onAddAgent} onMembers={onMembers} />}
@@ -921,7 +921,7 @@ function HandoffRow({ m, taskId, replies, working, onOpen }: { m: Message; taskI
   const busy = working.length > 0;
   const state = busy ? "Working" : st?.label;
   return (
-    <div className="px-3 md:px-5 pl-[3.25rem] md:pl-[4.25rem] py-1" data-message-id={m.id}>
+    <div className="pr-(--chat-gutter) pl-[3.25rem] md:pl-[4.25rem] py-1" data-message-id={m.id}>
       <button
         onClick={onOpen}
         title={task?.title}
@@ -1008,7 +1008,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         openMenu({ x: e.clientX, y: e.clientY });
       }}
       onWheel={swipe.handlers.onWheel}
-      className={cx("msg-press relative px-3 md:px-5 flex items-end gap-2 rounded-lg transition-colors", mine ? "justify-end" : "justify-start", last ? "pb-1.5" : "pb-[3px]", !grouped && "pt-2.5", m.reactions?.some((r) => r.actors.length) && "pt-3.5")}
+      className={cx("msg-press relative px-(--chat-gutter) flex items-end gap-2 rounded-lg transition-colors", mine ? "justify-end" : "justify-start", last ? "pb-1.5" : "pb-[3px]", !grouped && "pt-2.5", m.reactions?.some((r) => r.actors.length) && "pt-3.5")}
     >
       {showAvatar && (
         <div className="w-8 shrink-0 self-end">
@@ -1018,7 +1018,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
                 <AgentAvatar agent={agent} size={32} />
               </button>
             ) : (
-              <UserAvatar name={name} size={32} />
+              <UserAvatar name={name} id={m.author.id} size={32} />
             ))}
         </div>
       )}
@@ -1036,7 +1036,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         }}
         data-dragging={swipe.dragging}
         style={swipe.dx ? { transform: `translateX(${swipe.dx}px)` } : undefined}
-        className={cx("m-swipe relative min-w-0 flex flex-col max-w-[80%] md:max-w-[min(62%,680px)] rounded-[18px] outline-none focus-visible:ring-2 focus-visible:ring-ring touch-pan-y", mine ? "items-end" : "items-start")}
+        className={cx("m-swipe relative min-w-0 flex flex-col max-w-[90%] md:max-w-[82%] rounded-[18px] outline-none focus-visible:ring-2 focus-visible:ring-ring touch-pan-y", mine ? "items-end" : "items-start")}
       >
         {swipe.dx > 0 && (
           <span
@@ -1386,14 +1386,14 @@ function StreamingItem({ run }: { run: LiveRun }) {
   const screen = run.usedComputer && !!computerId;
   if (!html && !screen) return null;
   return (
-    <div className="px-3 md:px-5 pt-1 pb-1.5 flex items-end gap-2">
+    <div className="px-(--chat-gutter) pt-1 pb-1.5 flex items-end gap-2">
       {!home && (
         <div className="w-8 shrink-0 self-end">
           {/* it plays its reaction here too (leaning in as it types), never the working dots over its own words */}
           <AgentAvatar agent={agent} size={32} chat={run.channelId} />
         </div>
       )}
-      <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[84%] md:max-w-[680px]">
+      <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[90%] md:max-w-[82%]">
         {!home && <div className="px-3.5 pb-0.5 text-[12px] text-muted">{agent?.name ?? "Agent"}</div>}
         {html && <div className="bubble them text-[15px] md:text-[16px]"><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
         {screen && <ComputerPart computerId={computerId} agentId={run.agentId} />}
@@ -1963,7 +1963,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   // the icon pops in when what you've typed swaps it (not when the composer first opens)
   const swapped = useChangedSinceMount(action);
   return (
-    <div className="composer-wrap r11-col shrink-0 px-2.5 md:px-4 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-3 w-full flex flex-col">
+    <div className="composer-wrap r11-col shrink-0 px-(--chat-gutter) pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-3 w-full flex flex-col">
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       <input ref={photoInput} type="file" accept="image/*" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       {/* who's working here and on what, in one line; it opens their panel */}

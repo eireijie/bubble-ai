@@ -365,6 +365,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["users", "preferred_name", "TEXT"],
   ["users", "timezone", "TEXT"],
   ["users", "prefs_json", "TEXT NOT NULL DEFAULT '{}'"],
+  // their picture: a hub file ("/api/files/<id>"); NULL shows their initials
+  ["users", "photo", "TEXT"],
   ["discussions", "requested_by", "TEXT"],
   ["tasks", "parent_id", "TEXT"],
   ["runs", "kind", "TEXT"],
