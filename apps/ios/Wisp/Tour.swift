@@ -32,7 +32,7 @@ enum Tour {
     case mods
     /** your profile, the sheet from your initials */
     case settings
-    /** Profile › Usage today */
+    /** Profile › Today (usage) */
     case usage
     /** Profile › Settings › Agents › Harnesses */
     case ai

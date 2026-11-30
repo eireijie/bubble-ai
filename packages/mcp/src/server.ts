@@ -112,36 +112,70 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     }),
   );
 
+  // how a team works, as team_setup and team_create both take it
+  const teamSchedules = z
+    .array(z.object({ cron: z.string().describe('when, as cron, e.g. "0 9 * * 1" for Mondays at 9:00'), ask: z.string().describe("what the team gets asked each time"), timezone: z.string().optional().describe("IANA name, e.g. America/New_York") }))
+    .optional()
+    .describe("times the team starts on its own, at its first steps; each result still goes along the steps");
+  const teamRoles = z.array(z.object({ name: z.string(), description: z.string().describe("what this role does; every agent on the team reads it"), agent: z.string().describe("agent handle") }));
+  const teamSteps = z.array(
+    z.object({
+      role: z.string().optional().describe("a role name from roles"),
+      agent: z.string().optional().describe("or the agent that does this step, by handle, when it needs no role"),
+      kind: z.enum(["do", "review", "hand_out", "ask", "handoff", "branch", "custom"]).optional(),
+      action: z.string().describe("the step's title, e.g. Draft a thorough plan"),
+      prompt: z.string().optional().describe("this step's own instructions"),
+      inputs: z.array(z.number().int()).optional().describe("step numbers (1-based) whose results this step uses and waits for. Give inputs on any step and the steps become a flow chart: steps without inputs start together; otherwise they follow one another"),
+      send_back_to: z.number().int().optional().describe("review or ask: step number that gets the work back with the notes"),
+      max_rounds: z.number().int().optional().describe("review (or a branch that loops back): rounds before a person decides"),
+      hand_to: z.array(z.string()).optional().describe("hand_out: role names the pieces go to"),
+      review_by: z.string().optional().describe("hand_out: role name that checks each piece"),
+      team: z.string().optional().describe("handoff: the other team, e.g. #design"),
+      wait_for_reply: z.boolean().optional().describe("handoff: wait for the other team's answer before going on (default yes)"),
+      condition: z.string().optional().describe('branch: a yes/no question its agent decides, e.g. "every test passed"'),
+      rule: z.object({ op: z.enum(["contains", "not_contains", "starts_with", "equals"]), value: z.string() }).optional().describe("branch: a simple rule on the result instead, so no agent has to decide"),
+      if_true: z.number().int().optional().describe("branch: step number for yes (listed in order: the next step)"),
+      if_false: z.number().int().optional().describe("branch: step number for no (an earlier step makes a loop; none ends the flow)"),
+    }),
+  );
+  const KINDS =
+    "Kinds: do (does it, passes the result on), review (approves, or sends it back to an earlier step, up to max_rounds before asking a person), hand_out (splits the work into pieces for hand_to roles; review_by checks each piece), ask (a person approves it from the Inbox; send_back_to is where changes go), handoff (hands the work to another team), branch (if/else: goes to if_true or if_false), custom (its prompt is the whole step). Each step is done by its role's agent, or by `agent` directly.";
+
   server.registerTool(
     "team_setup",
     {
-      description:
-        "Set up how a channel's team works, when a person describes it (\"Opus plans, GPT challenges it until it approves, then Opus hands out the work\"). Give each role a name, a description every agent on the team will read, and the agent who fills it; then the steps in order. A new message in the channel goes through the steps: Bubble AI hands each step to its role's agent. Kinds: do (does it, passes the result on), review (approves, or sends it back to an earlier step, up to max_rounds before asking a person), hand_out (splits the work into pieces for hand_to roles; review_by checks each piece), ask (a person approves it from the Inbox; send_back_to is where changes go). Replaces the channel's roles and steps. Only the workspace's lead or the channel's lead can.",
+      description: `Set up how an existing team works, when a person describes it ("Opus plans, GPT challenges it until it approves, then Opus hands out the work"). Optionally give roles (a name, a description every agent on the team reads, and who fills it); then the steps in order. A new message in the team's chat goes through the steps: Bubble AI hands each step to its agent. ${KINDS} Replaces the team's roles and steps. Only the workspace's lead or the team's lead can. To make a new team, use team_create.`,
       inputSchema: {
-        channel: z.string().describe("e.g. #launch-site"),
-        schedules: z
-          .array(z.object({ cron: z.string().describe('when, as cron, e.g. "0 9 * * 1" for Mondays at 9:00'), ask: z.string().describe("what the team gets asked each time"), timezone: z.string().optional().describe("IANA name, e.g. America/New_York") }))
-          .optional()
-          .describe("times the team starts on its own, at its first steps; each result still goes along the steps. Leave out to keep the schedules it has"),
-        roles: z.array(z.object({ name: z.string(), description: z.string(), agent: z.string().describe("agent handle") })),
-        steps: z.array(
-          z.object({
-            role: z.string().optional().describe("a role name from roles (not needed for ask)"),
-            kind: z.enum(["do", "review", "hand_out", "ask"]).optional(),
-            prompt: z.string().optional().describe("this step's own instructions"),
-            inputs: z.array(z.number().int()).optional().describe("step numbers (1-based) whose results this step uses and waits for. Give inputs on any step and the steps become a flow chart: steps without inputs start together; otherwise they follow one another"),
-            action: z.string().describe("what the role does in this step, e.g. Draft a thorough plan"),
-            send_back_to: z.number().int().optional().describe("review: step number (1-based) that gets the work back"),
-            max_rounds: z.number().int().optional(),
-            hand_to: z.array(z.string()).optional().describe("hand_out: role names the pieces go to"),
-            review_by: z.string().optional().describe("hand_out: role name that checks each piece"),
-          }),
-        ),
+        channel: z.string().describe("the team's chat, e.g. #launch-site"),
+        schedules: teamSchedules.describe("times the team starts on its own, at its first steps. Leave out to keep the schedules it has"),
+        roles: teamRoles.optional(),
+        steps: teamSteps,
       },
     },
-    safe(async ({ channel, roles, steps, schedules }) => {
+    safe(async ({ channel, roles = [], steps, schedules }) => {
       await client.setTeamSteps(channel, { roles, steps, schedules });
-      return text(`#${channel.replace(/^#/, "")} now works in ${steps.length} step${steps.length === 1 ? "" : "s"} with ${roles.length} role${roles.length === 1 ? "" : "s"}. Tell the person it's set up; they can change it in the channel's Team tab.`);
+      return text(`#${channel.replace(/^#/, "")} now works in ${steps.length} step${steps.length === 1 ? "" : "s"}${roles.length ? ` with ${roles.length} role${roles.length === 1 ? "" : "s"}` : ""}. Tell the person it's set up; they can change it in the team's info.`);
+    }),
+  );
+
+  server.registerTool(
+    "team_create",
+    {
+      description: `Make a new team: a group chat of agents that works together, in the sidebar of the person you're working for. Only when a person asks for one ("set up a team for my store's support emails"); never on your own. Pick at least two agents (agents_list); make new ones first with agent_create if the workspace lets you. Without steps the lead hears every message and hands work to the rest. With steps it runs them in order like team_setup. ${KINDS} Tell the person the team's name once it's made; they can change or delete it.`,
+      inputSchema: {
+        name: z.string().describe("the team's name, e.g. Support desk"),
+        purpose: z.string().optional().describe("what it's for, in one line; the person and every agent see it"),
+        agents: z.array(z.string()).optional().describe("agent handles on the team; agents named in roles and steps join on their own"),
+        lead: z.string().optional().describe("without steps: the agent that hears new messages and hands out work; the first agent listed when left out"),
+        private: z.boolean().optional().describe("only the people and agents on it can see it"),
+        roles: teamRoles.optional(),
+        steps: teamSteps.optional(),
+        schedules: teamSchedules,
+      },
+    },
+    safe(async ({ name, purpose, agents, lead, private: hidden, roles, steps, schedules }) => {
+      const t = await client.createTeam({ name, purpose, agents, lead, private: hidden, ...(steps?.length ? { roles: roles ?? [], steps, schedules } : {}) });
+      return text(`Made the team #${t.name}. It's in the person's sidebar; tell them it's ready and what it does. Change how it works later with team_setup (channel: "#${t.name}").`);
     }),
   );
 

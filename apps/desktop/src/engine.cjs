@@ -296,6 +296,8 @@ function lanAddresses(port) {
 
 /** what `bubble-ai node start` exits with when the hub turns its token down ($BUBBLE_EXIT_IF_REJECTED) */
 const REJECTED_CODE = 78;
+/** what it exits with when another one with the same token keeps taking its place ($BUBBLE_EXIT_IF_REPLACED) */
+const REPLACED_CODE = 79;
 
 const alive = (pid) => {
   try {
@@ -331,6 +333,96 @@ function leftover(pidFile, args) {
   if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid || !alive(pid)) return null;
   const cmd = commandOf(pid);
   return /(?:bubble-ai|wisp|warren)\.mjs/.test(cmd) && cmd.includes(args.join(" ")) ? pid : null;
+}
+
+/** `--dir <folder>` or `--dir=<folder>` on a command line, quoted or not. */
+const dirArg = (cmd) => cmd.match(/\s--dir(?:=|\s+)(?:"([^"]+)"|'([^']+)'|(\S+))/)?.slice(1).find(Boolean);
+
+/**
+ * The Bubble AI folder whose CLI a command line runs (…/bin/bubble-ai.mjs), when that file can be
+ * found: paths may hold spaces, so each place a word starts is tried. Undefined when it can't be.
+ */
+function cliDirOf(command) {
+  const end = command.search(/(?:bubble-ai|wisp|warren)\.mjs["']?\s+node\s+start/);
+  if (end < 0) return undefined;
+  const stop = command.indexOf(".mjs", end) + 4;
+  for (let i = 0; i < stop; i++) {
+    if (i > 0 && !/\s/.test(command[i - 1])) continue;
+    const file = command.slice(i, stop).replace(/^["']/, "");
+    if (path.isAbsolute(file) && fs.existsSync(file)) return path.dirname(path.dirname(file));
+  }
+  return undefined;
+}
+
+/**
+ * Of a list of running processes, the `bubble-ai node start`s that run this computer's device: the
+ * same node.json, so the same token (or an older one for a server it left). Its folder is the one
+ * after `--dir`, else $BUBBLE_NODE_DIR, else ~/.bubble-ai; a process whose settings can't be read
+ * (`envOf` gives null: Windows, another person's) counts by its command line alone, and one whose
+ * script lies outside a Bubble AI folder doesn't count. The installed service is never one: the app runs the device through it when it's there.
+ */
+function deviceProcesses(rows, { nodeDir = NODE_DIR, home = os.homedir(), envOf = () => null, exclude = [] } = {}) {
+  const want = path.resolve(nodeDir);
+  return rows
+    .filter(({ pid, command }) => Number.isInteger(pid) && pid > 0 && pid !== process.pid && !exclude.includes(pid)
+      && /(?:bubble-ai|wisp|warren)\.mjs["']?\s+node\s+start(?:\s|$)/.test(command))
+    .filter(({ pid, command }) => {
+      // a script that isn't a Bubble AI folder's (a test's stand-in, say) isn't a device
+      const cli = cliDirOf(command);
+      if (cli !== undefined && !isWisp(cli)) return false;
+      const env = envOf(pid) ?? {};
+      if (envVar("SERVICE", env) || /^ai\.wisp\.node$/.test(env.XPC_SERVICE_NAME ?? "")) return false;
+      return path.resolve(dirArg(command) ?? envVar("NODE_DIR", env) ?? path.join(home, ".bubble-ai")) === want;
+    })
+    .map(({ pid }) => pid);
+}
+
+/** Every process's id and command line, or none when they can't be listed. */
+async function listProcesses() {
+  const run = (cmd, args) => new Promise((resolve) => execFile(cmd, args, { encoding: "utf8", timeout: 10_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, out) => resolve(err ? "" : out)));
+  const out = isWin
+    ? await run("powershell.exe", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process -Filter \"CommandLine like '%node start%'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }"])
+    : await run("ps", ["-A", "-o", "pid=", "-o", "command="]);
+  return out.split(/\r?\n/).map((line) => line.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean).map((m) => ({ pid: Number(m[1]), command: m[2] }));
+}
+
+/** A process's environment as name → value, or null when it can't be read. */
+function envOf(pid) {
+  try {
+    if (process.platform === "linux")
+      return Object.fromEntries(fs.readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
+    if (process.platform === "darwin") {
+      // `ps -E` puts the environment after the command; only the folder and service settings matter here
+      const out = execFileSync("ps", ["-E", "-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 3000 });
+      return Object.fromEntries([...out.matchAll(/(?:^|\s)((?:BUBBLE|WISP|WARREN)_(?:NODE_DIR|SERVICE)|XPC_SERVICE_NAME)=(\S+)/g)].map((m) => [m[1], m[2]]));
+    }
+  } catch {}
+  return null;
+}
+
+/** The other `bubble-ai node start`s running this computer's device (see deviceProcesses). */
+async function otherDevices({ exclude = [] } = {}) {
+  return deviceProcesses(await listProcesses(), { envOf, exclude: exclude.filter(Boolean) });
+}
+
+/** Ask each to stop, wait for them (8 seconds at most, then force them), and say so in `log`. */
+async function stopProcesses(pids, { log } = {}) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {}
+  }
+  if (log && pids.length)
+    try {
+      fs.appendFileSync(log, `--- ${new Date().toISOString()} stopped another \`bubble-ai node start\` running this computer's device (process ${pids.join(", ")}), so the app's own runs it\n`);
+    } catch {}
+  const until = Date.now() + 8000;
+  while (pids.some(alive) && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
+  for (const pid of pids.filter(alive)) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  }
 }
 
 /** A Bubble AI process this app started; it stops when the app quits. */
@@ -429,6 +521,11 @@ class Child {
         this.wanted = false;
         return this.set("rejected", "");
       }
+      if (code === REPLACED_CODE) {
+        // another process runs this device and took its place on the hub: restarting would just fight it
+        this.wanted = false;
+        return this.set("replaced", "");
+      }
       // crashed: try again a few times, then say so
       if (Date.now() - startedAt > 60_000) this.restarts = 0;
       if (this.restarts < 3) {
@@ -469,4 +566,4 @@ class Child {
   }
 }
 
-module.exports = { env, Child, findNode, findWisp, isWisp, cliOf, runtime, localSetupCode, hubUp, deviceConnected, deviceLogConnected, testHub, restartService, candidates, lanAddresses, serviceRunning, readNodeConfig, writeNodeConfig, NODE_CONFIG };
+module.exports = { env, Child, deviceProcesses, otherDevices, stopProcesses, findNode, findWisp, isWisp, cliOf, runtime, localSetupCode, hubUp, deviceConnected, deviceLogConnected, testHub, restartService, candidates, lanAddresses, serviceRunning, readNodeConfig, writeNodeConfig, NODE_CONFIG };

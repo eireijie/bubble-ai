@@ -162,7 +162,7 @@
 :root[data-titlebar="inset"] .side.r11-side[data-wide], :root[data-titlebar="inset"] .side.r11-side:not([data-wide]) { padding-top: var(--r11-tl-top, 23px); }
 :root[data-titlebar="inset"] .r11-railtop { height: var(--r11-tl-rail, 41px); }
 
-/* Round 11 chat (board 10): on wider screens the messages and the chat bar share one centred column */
-@media (min-width: 768px) {
-  .chat-walled .r11-col { width: min(640px, 86%); margin-inline: auto; padding-inline: 0; }
-}
+/* chat runs nearly edge to edge: 24px gutters (16px beside a narrow rail, 12px on a phone); messages, composer, tour and cards line up */
+:root { --chat-gutter: 12px; }
+@media (min-width: 768px) { :root { --chat-gutter: 16px; } }
+@media (min-width: 1100px) { :root { --chat-gutter: 24px; } }

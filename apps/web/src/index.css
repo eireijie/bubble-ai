@@ -462,8 +462,8 @@ body {
 /* chat bubbles, like Messages: yours blue on the right, everyone else's grey on the left */
 :root { --bubble-me: var(--wisp); --bubble-me-ink: var(--wisp-ink); --bubble-them: rgb(28 28 28 / 0.055); }
 :root[data-mode="dark"] { --bubble-them: #1f1f1f; }
-.bubble { padding: 9px 14px; border-radius: 18px; width: fit-content; max-width: min(640px, 100%); line-height: 22px; }
-@media (min-width: 768px) { .bubble { padding: 11px 17px; border-radius: 22px; max-width: min(680px, 100%); line-height: 25px; } }
+.bubble { padding: 9px 14px; border-radius: 18px; width: fit-content; max-width: 100%; line-height: 22px; }
+@media (min-width: 768px) { .bubble { padding: 11px 17px; border-radius: 22px; max-width: 100%; line-height: 25px; } }
 .bubble.them { background: var(--bubble-them); color: var(--ink); }
 /* the last bubble of a group gets a small tail at its bottom corner, like Messages: one curved
    shape cut by a clip path, so it works over any chat background (no cut-out in the panel colour) */
@@ -1119,15 +1119,19 @@ body.side-resizing iframe { pointer-events: none; }
 }
 /* over a background (chatBackground.ts) the agent's bubbles are white glass (dark glass in dark); with none they stay as usual */
 .chat-walled { --chat-top: calc(max(0.5rem, env(safe-area-inset-top)) + 94px); }
-:root[data-chat-wall] .chat-walled { --bubble-them: rgb(255 255 255 / 0.82); }
-:root[data-mode="dark"][data-chat-wall] .chat-walled { --bubble-them: rgb(255 255 255 / 0.11); }
+:root[data-chat-wall] .chat-walled { --bubble-them: rgb(255 255 255 / 0.92); }
+:root[data-mode="dark"][data-chat-wall] .chat-walled { --bubble-them: rgb(26 26 28 / 0.86); }
 /* on a colour, a solid, lighter tint of it (a see-through fill doubles up where the tail meets the bubble) */
-:root[data-mode="dark"][data-chat-wall="color"] .chat-walled { --bubble-them: color-mix(in srgb, var(--chat-wall-tint-dark, #262f45) 82%, white); }
+:root[data-mode="dark"][data-chat-wall="color"] .chat-walled { --bubble-them: color-mix(in srgb, var(--chat-wall-tint-dark, #262f45) 40%, rgb(26 26 28) 60%); }
 /* over a background in the dark, secondary text is a little brighter so it stays 4.5:1 on the
    colour, the agent's bubbles and the glass */
 :root[data-mode="dark"][data-chat-wall] .chat-walled, :root[data-mode="dark"][data-chat-wall] .side-glass { --muted: rgb(245 245 245 / 0.8); --faint: rgb(245 245 245 / 0.74); }
 @media (min-width: 768px) { .chat-walled { --chat-top: 106px; } }
-:root[data-chat-wall] .chat-walled .bubble.them { -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+:root[data-chat-wall] .chat-walled .bubble.them { -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
+:root[data-mode="dark"][data-chat-wall] .chat-walled .bubble.them { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); }
+/* the glass over a background (the name at the top, the composer) is as solid as the agent's bubbles, so it never fades into a bright photo */
+:root[data-chat-wall] .chat-walled { --lg-bg: rgb(255 255 255 / 0.88); --lg-bg-strong: rgb(255 255 255 / 0.94); }
+:root[data-mode="dark"][data-chat-wall] .chat-walled { --lg-bg: rgb(26 26 28 / 0.86); --lg-bg-strong: rgb(38 38 40 / 0.9); }
 .chat-walled .bubble.them pre, .chat-walled .bubble.them code { background: rgb(0 0 0 / 0.06); }
 :root[data-mode="dark"] .chat-walled .bubble.them pre, :root[data-mode="dark"] .chat-walled .bubble.them code { background: rgb(255 255 255 / 0.08); }
 /* messages fade out as they scroll up under the floating header */

@@ -102,7 +102,7 @@ export function SetupTour({ agent, channelId }: { agent: Agent; channelId: strin
 
   return (
     // the same column and side as the agent's own messages, each group ending in a tail
-    <div className="mx-auto flex w-full max-w-3xl flex-col items-start gap-[3px] px-3 pb-3 md:max-w-[840px] md:px-5" aria-live="polite">
+    <div className="flex w-full flex-col items-start gap-[3px] px-(--chat-gutter) pb-3" aria-live="polite">
       <>
           {[...opening, ...(missing && state.bannerGone ? [missing] : [])].map((line, i, all) => (
             <div key={line} className={cx("bubble them m-pop text-[15px] md:text-[16px]", i === all.length - 1 && "tail")}>

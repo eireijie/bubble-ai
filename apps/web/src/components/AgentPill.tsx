@@ -6,6 +6,7 @@ import { useStore } from "../store.ts";
 import { agentMood } from "../ghostMood.ts";
 import { Ghost, type GhostMood } from "./Ghost.tsx";
 import { cx } from "./ui.tsx";
+import { seqKey } from "./bubbleDirector.ts";
 
 const MOOD_TEXT: Partial<Record<GhostMood, string>> = { working: "working", thinking: "thinking", waiting: "needs you", error: "having trouble", asleep: "asleep", done: "done", awake: "online" };
 
@@ -82,14 +83,14 @@ export function ChatHead({ avatar, name, line, tone, open, onClick, label }: { a
 }
 
 /** A DM's header middle: the agent's live bubble and how it is. */
-export function AgentHead({ agent, open, onClick }: { agent: Agent; open?: boolean; onClick: () => void }) {
+export function AgentHead({ agent, channelId, open, onClick }: { agent: Agent; /** the chat it heads: its bubble plays its reactions there */ channelId?: string; open?: boolean; onClick: () => void }) {
   const base = useStore((s) => agentMood(agent, s.approvals, s.computers));
   const look = agent.settings?.appearance ?? defaultAppearance(agent.handle);
   // the pill is just the name and › (round 11, board 10); the bubble's face shows how it is, and screen readers hear it
   const line = STATUS_LINE[base] ?? null;
   return (
     <ChatHead
-      avatar={<Ghost look={look} size={46} mood={base} interactive label={agent.name} seed={agent.handle} />}
+      avatar={<Ghost look={look} size={46} mood={base} interactive label={agent.name} seed={agent.handle} seq={channelId ? seqKey(agent.id, channelId) : null} />}
       name={agent.name}
       open={open}
       onClick={onClick}

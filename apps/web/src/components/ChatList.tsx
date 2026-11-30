@@ -11,7 +11,8 @@ import { liveShape } from "../liveShape.ts";
 import { agentReadiness } from "../devices.ts";
 import { go, href, type Route } from "../router.ts";
 import { openDm, startNewChat } from "../openDm.ts";
-import { AgentAvatar, Menu, cx, clockTime } from "./ui.tsx";
+import { AgentAvatar, Menu, agentColor, cx, clockTime } from "./ui.tsx";
+import { GlassDot } from "./Bubble.tsx";
 import { useSheetBackdrop } from "../motion.ts";
 import { ChannelSettings, SectionDialog, leaveChannel, setChannelPrefs } from "./Channels.tsx";
 import { workingLine } from "./agentActivity.ts";
@@ -64,27 +65,45 @@ export function shortTime(at: number, clock: "auto" | "12h" | "24h"): string {
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
 
+/**
+ * The colour of a chat's unread (or needs-you) dot: a tiny glass bubble in its agent's colour, or in
+ * a team the agent who wrote last (2026-11-30). Null when nobody's colour fits: it stays blue.
+ */
+export function chatDotColor(chat: Pick<Chat, "kind" | "agent" | "channel">, agents: readonly Agent[]): string | null {
+  if (chat.kind === "dm" && chat.agent) return agentColor(chat.agent);
+  const by = chat.channel?.last?.author;
+  const agent = by?.kind === "agent" ? agents.find((a) => a.id === by.id) : undefined;
+  return agent ? agentColor(agent) : null;
+}
+
+/** The unread dot: a glass bubble in the chat's agent's colour, else the plain blue one. */
+export function UnreadDot({ chat, className, blue, size }: { chat: Pick<Chat, "kind" | "agent" | "channel">; className: string; blue: string; size?: number }) {
+  const agents = useStore((s) => s.agents);
+  const color = chatDotColor(chat, agents);
+  return color ? <GlassDot color={color} size={size} className={className} /> : <span aria-hidden className={className} style={{ background: blue }} />;
+}
+
 /** A team's chosen image, else its first two agents' ghosts overlapped; one ghost for a chat with an agent. */
 export function ChatAvatar({ chat, size, ghostsOnly = false }: { chat: Pick<Chat, "kind" | "agent" | "channel">; size: number; ghostsOnly?: boolean }) {
   const agents = useStore((s) => s.agents);
   const image = useTeamImage(chat.kind === "team" && !ghostsOnly ? chat.channel?.settings?.iconFileId : null);
-  if (chat.kind === "dm") return <AgentAvatar agent={chat.agent ?? undefined} size={size} live />;
+  if (chat.kind === "dm") return <AgentAvatar agent={chat.agent ?? undefined} size={size} live chat={chat.channel?.id} />;
   if (image.loading) return <span className="inline-block shrink-0 rounded-full bg-chip" style={{ width: size, height: size }} aria-hidden />;
   if (image.url) return <img src={image.url} alt="" className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />;
   const members = (chat.channel ? teamIconAgentIds(chat.channel) : []).map((id) => agents.find((a) => a.id === id)).filter((a): a is Agent => !!a);
   // nobody on the team yet: a plain team icon, never somebody's ghost
   if (!members.length) return <span className="grid shrink-0 place-items-center rounded-full bg-chip text-muted" style={{ width: size, height: size }} aria-hidden><Users size={size * 0.5} strokeWidth={1.8} /></span>;
-  if (members.length === 1) return <AgentAvatar agent={members[0]} size={size} live />;
+  if (members.length === 1) return <AgentAvatar agent={members[0]} size={size} live chat={chat.channel?.id} />;
   // two of its agents' bubbles, overlapped (board 7): the first up and left, the second down and right
   const a = Math.round(size * 0.66);
   const b = Math.round(size * 0.7);
   return (
     <span className="relative inline-block shrink-0" style={{ width: size, height: size }} aria-hidden>
       <span className="absolute left-0 top-[4%]">
-        <AgentAvatar agent={members[0]} size={a} live />
+        <AgentAvatar agent={members[0]} size={a} live chat={chat.channel?.id} />
       </span>
       <span className="absolute right-0 bottom-0">
-        <AgentAvatar agent={members[1]} size={b} live />
+        <AgentAvatar agent={members[1]} size={b} live chat={chat.channel?.id} />
       </span>
     </span>
   );

@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, type Agent, parseMentions, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST } from "@bubble-ai/core";
+import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, type Agent, parseMentions, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST } from "@bubble-ai/core";
 import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
 import { Terminals } from "./terminals.ts";
@@ -12,6 +12,7 @@ import { Fcm } from "./fcm.ts";
 import { Reach } from "./reach.ts";
 import { Routines } from "./routines.ts";
 import { TeamSchedules } from "./team-schedules.ts";
+import { TeamStarts } from "./team-starts.ts";
 import { BACKGROUND_THREAD, Background } from "./background.ts";
 import { Watches } from "./watches.ts";
 import { Limits } from "./limits.ts";
@@ -114,6 +115,8 @@ export class Hub {
   readonly deviceApps: DeviceApps;
   readonly routines: Routines;
   readonly schedules: TeamSchedules;
+  /** teams' app starts and web links */
+  readonly starts: TeamStarts;
   readonly background: Background;
   readonly watches: Watches;
   /** how full each sign-in's plan is, and whether unattended work has to wait for it */
@@ -178,6 +181,7 @@ export class Hub {
     this.apple = new Apple(this);
     this.routines = new Routines(this);
     this.schedules = new TeamSchedules(this);
+    this.starts = new TeamStarts(this);
     this.background = new Background(this);
     this.watches = new Watches(this);
     this.limits = new Limits(this);
@@ -300,6 +304,7 @@ export class Hub {
     this.computers.shutdown();
     this.routines.stop();
     this.schedules.stop();
+    this.starts.stop();
     this.background.stop();
     this.watches.stop();
     this.autoMemory.stop();
@@ -1925,11 +1930,12 @@ export class Hub {
    * means for it. Everyone on the team knows everyone else on it. Empty when the channel has no
    * team or the agent isn't on it.
    */
-  teamSection(channel: { name: string; settings: { team: ChannelTeam | null } }, agentId: string): string {
+  teamSection(channel: { id?: string; workspaceId?: string; name: string; settings: { team: ChannelTeam | null } }, agentId: string): string {
     const team = channel.settings.team;
-    if (team && hasSteps(team)) return this.stepsSection(channel.name, team, agentId);
+    if (team && hasSteps(team)) return this.stepsSection(channel, team, agentId);
     const me = team?.nodes.find((n) => n.agentId === agentId);
-    if (!team || !me) return "";
+    if (!team) return "";
+    if (!me) return this.bystanderSection(channel, team.nodes.map((n) => n.agentId), agentId);
     const live = team.nodes.filter((n) => this.store.agent(n.agentId));
     // its role on this team, else the one in its own settings
     const roleOf = (id: string) => team.nodes.find((n) => n.agentId === id)?.role?.trim() || this.store.agent(id)?.settings.role?.trim() || "";
@@ -1958,7 +1964,48 @@ export class Hub {
           "When you finish a task, report the result with task_update so whoever handed it to you hears back.",
         ];
     const role = me.role?.trim() ? `Your role here: ${me.role.trim()}.${me.roleNotes?.trim() ? ` ${me.roleNotes.trim()}` : ""}` : "";
-    return [`## Your team in #${channel.name}`, role, ...job.filter(Boolean), `The whole team:\n${chart}`].filter(Boolean).join("\n");
+    return [`## Your team in #${channel.name}`, role, ...job.filter(Boolean), `The whole team:\n${chart}`, this.otherTeamsLine(channel, agentId)].filter(Boolean).join("\n");
+  }
+
+  /**
+   * An agent that's in a team's chat but not on its chart or steps (made there, or added by hand):
+   * who is on the team, and that the team's work won't come to it until it's given a place.
+   * Empty for an agent that isn't in the chat at all.
+   */
+  private bystanderSection(channel: { id?: string; workspaceId?: string; name: string }, onTeam: string[], agentId: string): string {
+    if (!channel.id || !this.store.isMember(channel.id, { kind: "agent", id: agentId })) return "";
+    const people = [...new Set(onTeam)].filter((a) => this.store.agent(a)).map((a) => `${this.handleOf(a)} (${this.store.agent(a)!.name})`);
+    return [
+      `## The team in #${channel.name}`,
+      `You're in #${channel.name} but not on its team yet, so its work doesn't come to you; you're woken when someone @mentions you or hands you a task. A lead can give you a place with team_setup.`,
+      people.length ? `On the team: ${people.join(", ")}.` : "",
+      this.otherTeamsLine(channel, agentId),
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+
+  /**
+   * The other teams in the workspace this agent can reach, so it can hand work across with
+   * task_delegate ("team:<name>") instead of doing everything itself. At most a dozen.
+   */
+  private otherTeamsLine(channel: { id?: string; workspaceId?: string }, agentId: string): string {
+    const ws = channel.workspaceId ?? this.store.agent(agentId)?.workspaceId;
+    if (!ws) return "";
+    const me: Actor = { kind: "agent", id: agentId };
+    const teams = this.store.channels(ws).filter((c) => c.kind === "channel" && c.id !== channel.id && !c.archivedAt && c.settings.team && (!c.private || this.store.isMember(c.id, me)));
+    if (!teams.length) return "";
+    const leadOf = (t: ChannelTeam) => {
+      const chart = hasSteps(t) ? chartFromSteps(t) : t;
+      const lead = chart.nodes.find((n) => n.lead && this.store.agent(n.agentId));
+      return lead ? this.handleOf(lead.agentId) : null;
+    };
+    const lines = teams.slice(0, 12).map((c) => {
+      const lead = leadOf(c.settings.team!);
+      return `- #${c.name}${c.topic.trim() ? `: ${c.topic.trim().slice(0, 120)}` : ""}${lead ? ` (lead ${lead})` : ""}`;
+    });
+    const more = teams.length > 12 ? `\n(${teams.length - 12} more: teams_list has them all.)` : "";
+    return `Other teams you can hand work to with task_delegate (to: "team:<name>"):\n${lines.join("\n")}${more}`;
   }
 
   /**
@@ -1966,13 +2013,14 @@ export class Hub {
    * what runs at the same time), who does each, and the instructions for the ones it does. Bubble AI
    * hands out each step as a task, so agents don't chase each other.
    */
-  stepsSection(channelName: string, team: ChannelTeam, agentId: string): string {
+  stepsSection(channel: { id?: string; workspaceId?: string; name: string }, team: ChannelTeam, agentId: string): string {
+    const channelName = channel.name;
     const t = migrateTeam(team);
     const roles = t.roles ?? [];
     const all = (t.steps ?? []).filter((s) => s.kind !== "schedule");
     const mineRoles = roles.filter((r) => r.agentId === agentId);
     const mineSteps = all.filter((s) => stepAgentId(t, s) === agentId);
-    if (!mineRoles.length && !mineSteps.length) return "";
+    if (!mineRoles.length && !mineSteps.length) return this.bystanderSection(channel, [...all.map((s) => stepAgentId(t, s)), ...roles.map((r) => r.agentId)].filter((a): a is string => !!a), agentId);
     const order = stepOrder(all);
     const g = stepGraph(all);
     const num = (id: string | null | undefined) => order.findIndex((s) => s.id === id) + 1;
@@ -1989,17 +2037,29 @@ export class Hub {
       const label = `${s.kind === "ask" ? "A person" : s.kind === "handoff" ? "Another team" : nameOf(s) || "Step"}: ${s.action.trim() || stepLabel(s, roles)}`;
       return `${i + 1}. ${label}.${bits.length ? ` ${bits.join(" ")}` : ""}`;
     });
-    const agents = [...new Set(all.map((s) => stepAgentId(t, s)).filter((a): a is string => !!a && !!this.store.agent(a)))];
-    const people = agents.map((a) => `- ${this.store.agent(a)!.name}: ${this.handleOf(a)}${a === agentId ? " (you)" : ""}`);
+    const agents = [...new Set([...all.map((s) => stepAgentId(t, s)), ...roles.map((r) => r.agentId)].filter((a): a is string => !!a && !!this.store.agent(a)))];
+    // what each one does here, so a teammate knows who to ask about what
+    const doesOf = (a: string) => [...new Set([...roles.filter((r) => r.agentId === a).map((r) => r.name), ...all.filter((s) => !s.roleId && stepAgentId(t, s) === a).map((s) => s.action.trim())].filter(Boolean))].join(", ");
+    const people = agents.map((a) => `- ${this.store.agent(a)!.name}: ${this.handleOf(a)}${a === agentId ? " (you)" : ""}${doesOf(a) ? `, ${doesOf(a)}` : ""}`);
+    // agents in the chat that no step uses yet: they're here, but the steps don't reach them
+    const extra = channel.id
+      ? this.store
+          .channelMembers(channel.id)
+          .filter((m) => m.kind === "agent" && !agents.includes(m.id) && this.store.agent(m.id))
+          .map((m) => `- ${this.store.agent(m.id)!.name}: ${this.handleOf(m.id)}, in the chat, not on a step`)
+      : [];
     const own = mineSteps.filter((s) => (s.prompt ?? "").trim() && !mineRoles.some((r) => r.id === s.roleId && r.description.trim() === (s.prompt ?? "").trim()));
     return [
       `## Your team in #${channelName}`,
       ...mineRoles.map((r) => `You are the ${r.name}. ${r.description.trim()}`),
       ...own.map((s) => `Your instructions for step ${num(s.id)} (${s.action.trim() || "no title"}): ${(s.prompt ?? "").trim()}`),
       `How this team works. A new message in the channel starts every step nothing comes before, all at once; a step with several inputs waits for all of them. Bubble AI hands each step to its agent as a task, with what the steps before produced. When you're handed a step, do it and finish the task with task_update; the next steps start on their own.\n${steps.join("\n")}`,
-      `Who is on the team:\n${people.join("\n")}`,
+      `Who is on the team:\n${[...people, ...extra].join("\n")}`,
       "Ask a teammate something with an @mention in the thread. Don't hand the steps themselves to anyone: Bubble AI does that. Use task_delegate only when your step tells you to hand out pieces.",
-    ].join("\n");
+      this.otherTeamsLine(channel, agentId),
+    ]
+      .filter(Boolean)
+      .join("\n");
   }
 
   /**

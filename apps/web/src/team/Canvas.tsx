@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Clock, Plus, Share2, Trash2, UserCheck } from "lucide-react";
-import { stepAgentId, stepGraph, stepOrder, type ChannelTeam, type TeamStep } from "@bubble-ai/core";
+import { Plus, Share2, Trash2, UserCheck } from "lucide-react";
+import { isStartKind, stepAgentId, stepGraph, stepOrder, type Agent, type ChannelTeam, type TeamStep } from "@bubble-ai/core";
 import { useStore } from "../store.ts";
 import { AgentAvatar, agentColor, cx } from "../components/ui.tsx";
-import { nextText, whenText } from "./ScheduleForm.tsx";
-import { ADD_KINDS, BOX_H, BOX_W, backLabel, cardSentence, fromCanvas, numberOf, stepById, titleOf, toCanvas, type AddAt, type AddKind, KIND_MARK } from "./flow.ts";
-import { KindIcon, MessageChip, useHandoffName } from "./parts.tsx";
+import { BOX_H, BOX_W, addChoices, backLabel, cardSentence, fromCanvas, numberOf, stepById, titleOf, toCanvas, type AddAt, type AddKind, KIND_MARK } from "./flow.ts";
+import { AddMenu } from "./AddMenu.tsx";
+import { KindIcon, useHandoffName } from "./parts.tsx";
+import { StartChip, StartIcon, StartMenu, startText, useIncomingTeams, type StartPick } from "./starts.tsx";
 
 type Pt = { x: number; y: number };
 
 const MIN_K = 0.3;
 const MAX_K = 2;
 const clampK = (k: number) => Math.min(MAX_K, Math.max(MIN_K, k));
-const CHIP_W = 176;
+/** The starts stack: one chip per way the team starts, left of the first steps. */
+const CHIP_W = 208;
+const CHIP_H = 40;
+const CHIP_ROW = 58;
 
 /** A smooth curve from the right side of one box to the left side of the next, with its midpoint (for the +). */
 function across(a: Pt, b: Pt) {
@@ -39,13 +43,8 @@ interface Edge {
   from: string | null;
   to: string | null;
   label?: string;
-}
-
-/** The kinds a + offers, as the iPhone's sheet does: fewer when the chart is empty or the step goes first. */
-export function kindsFor(empty: boolean, at: AddAt): AddKind[] {
-  if (empty) return ["agent", "custom", "handOut"];
-  if (at.between && !at.between.from.length) return ["agent", "ask", "handoff", "branch", "custom", "handOut"];
-  return ADD_KINDS.map((k) => k.kind);
+  /** false: no + on it (the arrows out of the starts stack, besides "A message comes in") */
+  plus?: boolean;
 }
 
 export function StepCanvas({
@@ -56,6 +55,11 @@ export function StepCanvas({
   onDelete,
   onMove,
   onAdd,
+  onAddStart,
+  people,
+  naming,
+  onName,
+  channelId,
   fitKey,
   empty,
   working,
@@ -68,7 +72,15 @@ export function StepCanvas({
   onDelete: (id: string) => void;
   /** a box was dragged to a new place (stored coordinates) */
   onMove: (id: string, pos: Pt) => void;
-  onAdd: (kind: AddKind, at: AddAt) => void;
+  onAdd: (kind: AddKind, at: AddAt, agentId?: string) => void;
+  /** add a way for the team to start (from "+ Start") */
+  onAddStart: (p: StartPick) => void;
+  /** the agents the + menu leads with */
+  people: Agent[];
+  /** a new step being told what it does, in place */
+  naming: string | null;
+  onName: (id: string, action: string | null) => void;
+  channelId?: string;
   /** change to fit the whole chart again (a template was used, steps were tidied) */
   fitKey: number;
   empty: ReactNode;
@@ -84,19 +96,23 @@ export function StepCanvas({
   const [drag, setDrag] = useState<{ id: string; pos: Pt } | null>(null);
   const [menu, setMenu] = useState<{ at: AddAt; title: string; pos: Pt } | null>(null);
   const [ctx, setCtx] = useState<{ id: string; pos: Pt } | null>(null);
+  const [startMenu, setStartMenu] = useState<Pt | null>(null);
+  const incoming = useIncomingTeams(channelId);
   // an open menu closes on Escape (the builder's own Escape steps aside for open menus) and on a click anywhere outside it
-  const menuOpen = !!(menu || ctx);
+  const menuOpen = !!(menu || ctx || startMenu);
   useEffect(() => {
     if (!menuOpen) return;
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setMenu(null);
       setCtx(null);
+      setStartMenu(null);
     };
     const away = (e: Event) => {
-      if (!(e.target as HTMLElement | null)?.closest?.('[role="menu"]')) {
+      if (!(e.target as HTMLElement | null)?.closest?.('[role="menu"], [data-menu]')) {
         setMenu(null);
         setCtx(null);
+        setStartMenu(null);
       }
     };
     window.addEventListener("keydown", esc);
@@ -118,19 +134,23 @@ export function StepCanvas({
 
   const g = useMemo(() => stepGraph(steps), [steps]);
   const order = useMemo(() => stepOrder(steps), [steps]);
-  const starts = order.filter((s) => s.kind !== "schedule" && (g.ins.get(s.id) ?? []).every((i) => stepById(team, i)?.kind === "schedule"));
-  const schedules = order.filter((s) => s.kind === "schedule");
-  const ends = order.filter((s) => !(g.outs.get(s.id) ?? []).length);
+  // starts are chips in a stack, not boxes; the boxes are the work
+  const startList = order.filter((s) => isStartKind(s.kind));
+  const work = order.filter((s) => !isStartKind(s.kind));
+  const firsts = work.filter((s) => (g.ins.get(s.id) ?? []).every((i) => isStartKind(stepById(team, i)?.kind)));
+  const ends = work.filter((s) => !(g.outs.get(s.id) ?? []).length);
 
-  // the "A message comes in" chip sits left of the first steps, level with them
-  const chip = useMemo<Pt>(() => {
-    if (!starts.length) return { x: 0, y: 0 };
-    const xs = starts.map((s) => pos.get(s.id)!.x);
-    const ys = starts.map((s) => pos.get(s.id)!.y + BOX_H / 2);
-    // with a schedule in front of the first steps, the chip goes under it so the arrows stay clear
-    if (schedules.length) return { x: Math.min(...schedules.map((s) => pos.get(s.id)!.x)), y: Math.max(...schedules.map((s) => pos.get(s.id)!.y)) + BOX_H + 28 };
-    return { x: Math.min(...xs) - CHIP_W - 56, y: (Math.min(...ys) + Math.max(...ys)) / 2 - 20 };
-  }, [starts, schedules, pos]);
+  // the stack sits left of the first steps, level with them; with no steps yet, a + stands where the first one goes
+  const rows = 1 + startList.length + incoming.length;
+  const stack = useMemo(() => {
+    const height = rows * CHIP_ROW - (CHIP_ROW - CHIP_H);
+    if (!firsts.length) return { x: 0, y: -height / 2 + BOX_H / 2, height, first: { x: CHIP_W + 72, y: BOX_H / 2 } };
+    const xs = firsts.map((s) => pos.get(s.id)!.x);
+    const ys = firsts.map((s) => pos.get(s.id)!.y + BOX_H / 2);
+    const mid = (Math.min(...ys) + Math.max(...ys)) / 2;
+    return { x: Math.min(...xs) - CHIP_W - 72, y: mid - height / 2, height, first: { x: Math.min(...xs), y: mid } };
+  }, [firsts, pos, rows]);
+  const chipAt = (i: number): Pt => ({ x: stack.x + CHIP_W, y: stack.y + i * CHIP_ROW + CHIP_H / 2 });
 
   /** Who a step belongs to, for the words on an arrow back to it: its agent, you, or the team it hands to. */
   const whoOf = (id: string): string => {
@@ -145,8 +165,14 @@ export function StepCanvas({
     const out: Edge[] = [];
     const right = (id: string): Pt => ({ x: pos.get(id)!.x + BOX_W, y: pos.get(id)!.y + BOX_H / 2 });
     const left = (id: string): Pt => ({ x: pos.get(id)!.x, y: pos.get(id)!.y + BOX_H / 2 });
-    for (const s of starts) out.push({ key: `start>${s.id}`, ...across({ x: chip.x + CHIP_W, y: chip.y + 20 }, left(s.id)), tone: "go", from: null, to: s.id });
-    for (const s of steps) {
+    for (const s of firsts) out.push({ key: `start>${s.id}`, ...across(chipAt(0), left(s.id)), tone: "go", from: null, to: s.id });
+    startList.forEach((st, i) => {
+      for (const t of g.outs.get(st.id) ?? []) if (pos.has(t) && !isStartKind(stepById(team, t)?.kind)) out.push({ key: `${st.id}>${t}`, ...across(chipAt(i + 1), left(t)), tone: "go", from: null, to: t, plus: false });
+    });
+    incoming.forEach((tm, i) => {
+      for (const s of firsts) out.push({ key: `in:${tm.id}>${s.id}`, ...across(chipAt(1 + startList.length + i), left(s.id)), tone: "go", from: null, to: s.id, plus: false });
+    });
+    for (const s of work) {
       for (const t of g.outs.get(s.id) ?? []) {
         const label = s.kind === "branch" ? (s.ifTrue === t && s.ifFalse === t ? "Yes or no" : s.ifTrue === t ? "Yes" : s.ifFalse === t ? "No" : undefined) : undefined;
         out.push({ key: `${s.id}>${t}`, ...across(right(s.id), left(t)), tone: "go", from: s.id, to: t, label });
@@ -160,17 +186,19 @@ export function StepCanvas({
     return out;
     // whoOf reads the team, agents and teams listed here
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [steps, g, pos, starts, chip, team, agents, channels]);
+  }, [steps, g, pos, firsts, stack, team, agents, channels, incoming]);
 
   const bounds = useCallback(() => {
-    if (!steps.length) return { x: 0, y: 0, w: 400, h: 200 };
-    const xs = [...steps.map((s) => pos.get(s.id)!.x), chip.x];
-    const x1 = Math.max(...steps.map((s) => pos.get(s.id)!.x + BOX_W)) + 70;
-    const y0 = Math.min(...steps.map((s) => pos.get(s.id)!.y)) - 30;
-    const y1 = Math.max(...steps.map((s) => pos.get(s.id)!.y + BOX_H)) + (edges.some((e) => e.tone === "back") ? 130 : 40);
-    const x0 = Math.min(...xs) - 20;
+    // the starts stack and its "+ Start" count too
+    const top = stack.y - 30;
+    const bottom = stack.y + stack.height + 70;
+    if (!work.length) return { x: stack.x - 20, y: Math.min(top, -30), w: CHIP_W + 72 + 60 + 40, h: Math.max(bottom, BOX_H + 40) - Math.min(top, -30) };
+    const x1 = Math.max(...work.map((s) => pos.get(s.id)!.x + BOX_W)) + 70;
+    const y0 = Math.min(top, ...work.map((s) => pos.get(s.id)!.y - 30));
+    const y1 = Math.max(bottom, ...work.map((s) => pos.get(s.id)!.y + BOX_H + (edges.some((e) => e.tone === "back") ? 130 : 40)));
+    const x0 = stack.x - 20;
     return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  }, [steps, pos, chip, edges]);
+  }, [work, pos, stack, edges]);
 
   const fit = useCallback(() => {
     const b = bounds();
@@ -272,7 +300,8 @@ export function StepCanvas({
 
   // a step that was just picked or added comes into view
   useEffect(() => {
-    if (!selected) return;
+    // starts sit in the stack, which is in view with the first steps
+    if (!selected || isStartKind(stepById(team, selected)?.kind)) return;
     const at = pos.get(selected);
     if (!at) return;
     setView((v) => {
@@ -296,7 +325,7 @@ export function StepCanvas({
   const toScreen = (p: Pt): Pt => ({ x: p.x * view.k + view.x, y: p.y * view.k + view.y });
   const openMenu = (at: AddAt, title: string, world: Pt) => setMenu({ at, title, pos: toScreen(world) });
   const nameOf = (id: string | null) => (id ? titleOf(stepById(team, id) ?? { action: "" }) : "");
-  const menuKinds = menu ? kindsFor(steps.length === 0, menu.at) : [];
+  const choices = menu ? addChoices(work.length === 0, menu.at) : null;
   const unscale = Math.min(2, 1 / view.k);
 
   return (
@@ -325,10 +354,46 @@ export function StepCanvas({
           ))}
         </svg>
 
-        {steps.length > 0 && (
-          <div className="absolute" style={{ left: chip.x, top: chip.y }}>
-            <MessageChip onSchedule={() => onAdd("schedule", {})} />
+        <div className="absolute flex flex-col" style={{ left: stack.x, top: stack.y, width: CHIP_W, gap: CHIP_ROW - CHIP_H }} role="group" aria-label="Starts when">
+          <StartChip icon={<StartIcon kind="message" />} className="w-full" label="Starts when a message comes in">
+            A message comes in
+          </StartChip>
+          {startList.map((s) => (
+            <StartChip key={s.id} icon={<StartIcon kind={s.kind as "schedule" | "watch" | "hook"} />} className={cx("w-full", s.enabled === false && "opacity-60")} selected={selected === s.id} onClick={() => onSelect(s.id)} label={`Starts: ${startText(s)}`}>
+              {startText(s)}
+            </StartChip>
+          ))}
+          {incoming.map((t) => (
+            <StartChip key={t.id} icon={<Share2 size={14} strokeWidth={1.9} aria-hidden />} className="w-full" label={`${t.name} hands off to this team`}>
+              {t.name} hands off
+            </StartChip>
+          ))}
+          <div className="relative" style={{ transform: `scale(${unscale})`, transformOrigin: "left top" }}>
+            <button
+              type="button"
+              data-ui
+              data-menu
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                const o = el.current!.getBoundingClientRect();
+                setStartMenu((m) => (m ? null : { x: r.left - o.left, y: r.bottom - o.top + 6 }));
+              }}
+              aria-haspopup="menu"
+              aria-expanded={!!startMenu} className={cx("inline-flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring", startMenu && "bg-hover text-ink")}>
+              <Plus size={14} strokeWidth={2.2} aria-hidden /> Start
+            </button>
           </div>
+        </div>
+
+        {!work.length && (
+          <>
+            <svg className="pointer-events-none absolute overflow-visible" style={{ left: 0, top: 0, width: 1, height: 1 }} aria-hidden>
+              <path d={`M ${chipAt(0).x} ${chipAt(0).y} L ${stack.first.x - 2} ${stack.first.y}`} className="stroke-faint" strokeWidth={2} strokeDasharray="5 5" fill="none" />
+            </svg>
+            <button type="button" data-ui aria-label="Add the first step" onClick={() => openMenu({}, "Add the first step", { x: stack.first.x + 14, y: stack.first.y })} className="absolute grid size-9 place-items-center rounded-full bg-accent text-accent-ink shadow-[0_0_0_4px_color-mix(in_oklab,var(--accent)_18%,transparent)] outline-none focus-visible:ring-2 focus-visible:ring-ring" style={{ left: stack.first.x, top: stack.first.y - 18, transform: `scale(${unscale})` }}>
+              <Plus size={16} strokeWidth={2.4} />
+            </button>
+          </>
         )}
 
         {edges
@@ -339,13 +404,13 @@ export function StepCanvas({
             </span>
           ))}
 
-        {steps.map((s) => (
-          <Box key={s.id} step={s} team={team} at={pos.get(s.id)!} selected={selected === s.id} problem={problems.get(s.id)} dragging={drag?.id === s.id} working={!!working?.has(s.id)} agents={agents} onKey={() => onSelect(s.id)} />
+        {work.map((s) => (
+          <Box key={s.id} step={s} team={team} at={pos.get(s.id)!} selected={selected === s.id} problem={problems.get(s.id)} dragging={drag?.id === s.id} working={!!working?.has(s.id)} agents={agents} onKey={() => onSelect(s.id)} naming={naming === s.id} onName={(a) => onName(s.id, a)} />
         ))}
 
         {/* a + on every arrow (it shows when the arrow is pointed at), and one after the last steps */}
         {edges
-          .filter((l) => l.tone === "go")
+          .filter((l) => l.tone === "go" && l.plus !== false)
           .map((l) => (
             <button
               key={`${l.key}:plus`}
@@ -391,26 +456,28 @@ export function StepCanvas({
         </div>
       )}
 
-      {menu && (
-        <div data-ui data-scroll role="menu" aria-label={menu.title} className="pop-glass absolute z-20 w-[230px] overflow-y-auto p-[5px]" style={{ left: Math.max(8, Math.min(size.w - 238, menu.pos.x + 12)), top: Math.max(8, Math.min(size.h - (menuKinds.length * 36 + 12) - 8, menu.pos.y - 24)), maxHeight: size.h - 16 }}>
-          {ADD_KINDS.filter((k) => menuKinds.includes(k.kind)).map((k) => (
-            <button
-              key={k.kind}
-              type="button"
-              role="menuitem"
-              title={k.blurb}
-              onClick={() => {
-                setMenu(null);
-                onAdd(k.kind, menu.at);
-              }}
-              className="flex h-9 w-full items-center gap-2.5 rounded-[10px] px-2.5 text-left text-[14px] hover:bg-hover"
-            >
-              <span className="shrink-0 text-muted">
-                <KindIcon kind={k.kind === "agent" ? "do" : k.kind === "handOut" ? "hand_out" : k.kind === "beside" ? "beside" : k.kind} size={16} />
-              </span>
-              <span className="min-w-0 truncate">{k.title}</span>
-            </button>
-          ))}
+      {startMenu && (
+        <div data-ui data-menu className="absolute z-20" style={{ left: Math.max(8, Math.min(size.w - 760, startMenu.x)), top: Math.max(8, Math.min(size.h - 340, startMenu.y)) }} onPointerDown={(e) => e.stopPropagation()}>
+          <StartMenu
+            onPick={(p) => {
+              setStartMenu(null);
+              onAddStart(p);
+            }}
+          />
+        </div>
+      )}
+
+      {menu && choices && (
+        <div data-ui data-scroll role="menu" aria-label={menu.title} className="pop-glass absolute z-20 w-[256px] p-1.5" style={{ left: Math.max(8, Math.min(size.w - 264 - (size.w > 760 ? 250 : 0), menu.pos.x + 12)), top: Math.max(8, Math.min(size.h - 420, menu.pos.y - 24)), maxHeight: size.h - 16 }}>
+          <AddMenu
+            people={people}
+            you={choices.you}
+            shapes={choices.shapes}
+            onPick={(kind, agentId) => {
+              setMenu(null);
+              onAdd(kind, menu.at, agentId);
+            }}
+          />
         </div>
       )}
 
@@ -419,31 +486,32 @@ export function StepCanvas({
   );
 }
 
-/** One step on the chart: whose it is (the agent's ghost and name) and what it does in a few words. */
-function Box({ step, team, at, selected, problem, dragging, working, agents, onKey }: { step: TeamStep; team: ChannelTeam; at: Pt; selected: boolean; problem?: string; dragging: boolean; working: boolean; agents: ReturnType<typeof useStore.getState>["agents"]; onKey: () => void }) {
+/** One step on the chart: whose it is (the agent's bubble and name) and what it does in a few words. A step just added from an agent's bubble asks what that agent does, in place. */
+function Box({ step, team, at, selected, problem, dragging, working, agents, onKey, naming, onName }: { step: TeamStep; team: ChannelTeam; at: Pt; selected: boolean; problem?: string; dragging: boolean; working: boolean; agents: ReturnType<typeof useStore.getState>["agents"]; onKey: () => void; naming: boolean; onName: (action: string | null) => void }) {
   const agent = agents.find((a) => a.id === stepAgentId(team, step));
   const handoff = useHandoffName(step.handoffTo);
   const n = numberOf(team, step.id);
-  const plain = step.kind === "schedule" || step.kind === "ask" || step.kind === "handoff";
-  const who = step.kind === "schedule" ? "Schedule" : step.kind === "ask" ? "You" : step.kind === "handoff" ? handoff : agent?.name;
-  const words = step.kind === "schedule" ? (step.enabled === false ? "Off" : whenText(step)) : cardSentence(step);
+  const plain = step.kind === "ask" || step.kind === "handoff";
+  const who = step.kind === "ask" ? "You" : step.kind === "handoff" ? handoff : agent?.name;
+  const words = cardSentence(step);
   const mark = KIND_MARK[step.kind];
+  const [text, setText] = useState(step.action);
   return (
     <div
       data-step={step.id}
       role="button"
       tabIndex={0}
       aria-pressed={selected}
-      aria-label={`${step.kind === "schedule" ? `Schedule, ${whenText(step)}` : `Step ${n}, ${titleOf(step)}`}${working ? ", working now" : ""}${problem ? `. ${problem}` : ""}`}
-      title={problem ?? (step.kind === "schedule" ? (nextText(step) ?? undefined) : undefined)}
+      aria-label={`Step ${n}, ${titleOf(step)}${working ? ", working now" : ""}${problem ? `. ${problem}` : ""}`}
+      title={problem}
       onKeyDown={(e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onKey())}
-      className={cx("absolute cursor-grab rounded-[12px] border bg-card p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring", dragging && "cursor-grabbing shadow-panel", problem ? "border-bad/50" : "border-line", selected && "ring-2 ring-ink/20", working && "border-[1.5px]")}
+      className={cx("absolute cursor-grab rounded-[12px] border bg-card p-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring", dragging && "cursor-grabbing shadow-panel", naming ? "border-info ring-[3px] ring-info/20" : problem ? "border-bad/50" : "border-line", selected && !naming && "ring-2 ring-ink/20", working && "border-[1.5px]")}
       style={{ left: at.x, top: at.y, width: BOX_W, height: BOX_H, ...(working ? { borderColor: agent ? agentColor(agent) : "var(--st-working)" } : {}) }}
     >
       <div className="flex items-center gap-2">
         {plain ? (
           <span className="grid size-[26px] shrink-0 place-items-center rounded-full bg-chip text-muted" aria-hidden>
-            {step.kind === "schedule" ? <Clock size={14} strokeWidth={1.8} /> : step.kind === "ask" ? <UserCheck size={14} strokeWidth={1.8} /> : <Share2 size={14} strokeWidth={1.8} />}
+            {step.kind === "ask" ? <UserCheck size={14} strokeWidth={1.8} /> : <Share2 size={14} strokeWidth={1.8} />}
           </span>
         ) : agent ? (
           <AgentAvatar agent={agent} size={26} live={working} interactive={false} />
@@ -457,7 +525,29 @@ function Box({ step, team, at, selected, problem, dragging, working, agents, onK
           </span>
         )}
       </div>
-      <div className={cx("mt-1.5 line-clamp-2 text-[13px] leading-[18px]", working ? "animate-pulse text-ink motion-reduce:animate-none" : "text-muted")}>{words}</div>
+      {naming ? (
+        <>
+          <input
+            data-ui
+            autoFocus
+            value={text}
+            maxLength={200}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") onName(text);
+              if (e.key === "Escape") onName(null);
+            }}
+            onBlur={() => onName(text)}
+            placeholder={`What does ${who ?? "it"} do?`}
+            aria-label={`What does ${who ?? "this step"} do?`}
+            className="mt-1.5 block h-8 w-full bg-transparent text-[13px] outline-none placeholder:text-faint"
+          />
+          <span className="pointer-events-none absolute left-0 top-[calc(100%+10px)] whitespace-nowrap text-[12px] text-faint">Enter saves · click the step for more</span>
+        </>
+      ) : (
+        <div className={cx("mt-1.5 line-clamp-2 text-[13px] leading-[18px]", working ? "animate-pulse text-ink motion-reduce:animate-none" : "text-muted")}>{words}</div>
+      )}
     </div>
   );
 }

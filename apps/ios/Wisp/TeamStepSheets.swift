@@ -2,8 +2,9 @@ import SwiftUI
 
 // The sheets of the builder: add a step, and edit one (each kind has its own fields).
 
-enum AddKind: CaseIterable {
-  case schedule, agent, beside, review, ask, handoff, branch, custom, handOut
+/** What the + menu adds: an agent's step, an ask-me step for you, or one of the shapes. */
+enum AddKind: Hashable {
+  case agent(String), ask, beside, review, handoff, branch, custom, handOut
 }
 
 private func uid(_ prefix: String) -> String {
@@ -12,7 +13,9 @@ private func uid(_ prefix: String) -> String {
 
 // MARK: add a step
 
+/** The + menu: the team's agents first (and you), then the shapes. */
 struct AddStepSheet: View {
+  @Environment(Store.self) private var store
   var team: ChannelTeam
   var request: AddRequest
   var onPick: (AddKind, String?) -> Void
@@ -20,62 +23,117 @@ struct AddStepSheet: View {
   @State private var anchor: String?
 
   private var steps: [ChannelTeam.Step] { team.orderedSteps }
-  private var empty: Bool { steps.isEmpty }
+  /** the very first step: only an agent, Split the work or Fully custom */
+  private var first: Bool { steps.isEmpty }
+
+  /** the agents on the team first, then everyone else here */
+  private var agents: [Agent] {
+    let on = Set(team.nodes.map(\.agentId) + (team.roles ?? []).compactMap(\.agentId) + (team.steps ?? []).compactMap(\.agentId))
+    return store.agents.filter { on.contains($0.id) } + store.agents.filter { !on.contains($0.id) }
+  }
 
   var body: some View {
-    VStack(spacing: 0) {
-      SheetHeader(title: "Add a step") { dismiss() }
+    VStack(alignment: .leading, spacing: 0) {
+      HStack {
+        Text("Add a step").font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text)
+        Spacer()
+        CircleButton(symbol: "xmark", label: "Close", size: 32) { dismiss() }
+      }
+      .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 6)
       ScrollView {
-        VStack(alignment: .leading, spacing: 14) {
-          if !request.between && !empty {
-            HStack {
-              Text("After").font(.system(size: 15)).foregroundStyle(Palette.muted)
-              Menu {
-                ForEach(steps) { s in Button("\(team.number(of: s.id)). \(s.action.isEmpty ? "Untitled step" : s.action)") { anchor = s.id } }
-              } label: {
-                HStack(spacing: 6) {
-                  Text(team.step(anchor).map { $0.action.isEmpty ? "Untitled step" : $0.action } ?? "").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-                  Image(systemName: "chevron.up.chevron.down").font(.system(size: 12)).foregroundStyle(Palette.faint)
-                }
-                .padding(.horizontal, 14).frame(height: 44).glassPill()
-              }
-              .accessibilityIdentifier("add-after")
-              Spacer()
-            }
-            .padding(.horizontal, 18)
-          }
-          CardGroup {
-            ForEach(kinds, id: \.self) { kind in
+        VStack(alignment: .leading, spacing: 16) {
+          if !request.between && !first { afterMenu }
+          who
+          VStack(spacing: 0) {
+            ForEach(Array(shapes.enumerated()), id: \.element) { i, kind in
+              if i > 0 { Rectangle().fill(Palette.separator).frame(height: 1).padding(.leading, 70) }
               Button { onPick(kind, anchor) } label: {
-                RowLabel(title: title(kind), subtitle: blurb(kind), chevron: false) {
-                  Image(systemName: symbol(kind)).font(.system(size: 18)).foregroundStyle(Palette.muted).frame(width: 28)
+                HStack(spacing: 14) {
+                  StepShapeGlyph(kind: kind).frame(width: 40, height: 16).foregroundStyle(Palette.faint)
+                  Text(Self.title(kind)).font(.system(size: 17)).foregroundStyle(Palette.text)
+                  Spacer(minLength: 0)
                 }
+                .padding(.horizontal, 16).frame(height: 50).contentShape(Rectangle())
               }
               .buttonStyle(.plain)
-              .accessibilityIdentifier("add-\(String(describing: kind))")
+              .accessibilityIdentifier("add-\(Self.id(kind))")
             }
           }
-          .padding(.horizontal, 18)
+          .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
+          .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.cardBorder))
         }
-        .padding(.top, 6).padding(.bottom, 30)
+        .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 30)
       }
+      .scrollBounceBehavior(.basedOnSize)
     }
     .background(Palette.sheet.ignoresSafeArea())
     .onAppear { anchor = request.between ? nil : (request.after ?? steps.last?.id) }
   }
 
-  private var kinds: [AddKind] {
-    empty ? [.agent, .custom, .handOut] : request.between && request.from.isEmpty ? [.agent, .ask, .handoff, .branch, .custom, .handOut]
-      : [.schedule, .agent, .beside, .review, .ask, .handoff, .branch, .custom, .handOut]
+  /** "After <step>" for the Add a step button under the flow */
+  private var afterMenu: some View {
+    HStack {
+      Text("After").font(.system(size: 15)).foregroundStyle(Palette.muted)
+      Menu {
+        ForEach(steps) { s in Button("\(team.number(of: s.id)). \(s.action.isEmpty ? "Untitled step" : s.action)") { anchor = s.id } }
+      } label: {
+        HStack(spacing: 6) {
+          Text(team.step(anchor).map { $0.action.isEmpty ? "Untitled step" : $0.action } ?? "").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
+          Image(systemName: "chevron.up.chevron.down").font(.system(size: 12)).foregroundStyle(Palette.faint)
+        }
+        .padding(.horizontal, 14).frame(height: 44).glassPill()
+      }
+      .accessibilityIdentifier("add-after")
+      Spacer()
+    }
   }
 
-  private func title(_ k: AddKind) -> String {
+  /** the agents as bubbles, then You (an ask-me step) */
+  private var who: some View {
+    HStack(alignment: .top, spacing: 4) {
+      ScrollView(.horizontal) {
+        HStack(alignment: .top, spacing: 4) {
+          ForEach(agents) { a in
+            whoButton(a.name, id: "add-agent-\(a.id)") { AgentAvatar(agent: a, size: 52, showStatus: false) } action: { onPick(.agent(a.id), anchor) }
+          }
+        }
+      }
+      .scrollIndicators(.hidden)
+      .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+      if !first {
+        whoButton("You", id: "add-you") {
+          Image(systemName: "person.crop.circle.badge.checkmark").font(.system(size: 44, weight: .light)).foregroundStyle(Palette.muted)
+        } action: { onPick(.ask, anchor) }
+      }
+    }
+  }
+
+  private func whoButton<Face: View>(_ name: String, id: String, @ViewBuilder face: () -> Face, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      VStack(spacing: 6) {
+        face().frame(width: 52, height: 52)
+        Text(name).font(.system(size: 13)).foregroundStyle(Palette.text).lineLimit(1)
+      }
+      .frame(width: 80).contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .accessibilityLabel(name == "You" ? "Ask me" : name)
+    .accessibilityIdentifier(id)
+  }
+
+  private var shapes: [AddKind] {
+    if first { return [.handOut, .custom] }
+    // at the very top nothing comes before it to repeat or sit beside
+    if request.between && request.from.isEmpty { return [.handOut, .branch, .handoff, .custom] }
+    return [.beside, .review, .handOut, .branch, .handoff, .custom]
+  }
+
+  static func title(_ k: AddKind) -> String {
     switch k {
-    case .schedule: "Schedule"
     case .agent: "Agent step"
+    case .ask: "Ask me"
     case .beside: "Side by side"
     case .review: "Repeat until approved"
-    case .ask: "Ask me"
     case .handoff: "Hand off to another team"
     case .branch: "If / else"
     case .custom: "Fully custom"
@@ -83,32 +141,75 @@ struct AddStepSheet: View {
     }
   }
 
-  private func blurb(_ k: AddKind) -> String {
+  static func id(_ k: AddKind) -> String {
     switch k {
-    case .schedule: "Starts the team at set times."
-    case .agent: "An agent does one thing."
-    case .beside: "Runs at the same time as the step above."
-    case .review: "A checker sends it back, up to a limit."
-    case .ask: "Waits for your yes."
-    case .handoff: "Another team takes it from here."
-    case .branch: "Go one way or the other."
-    case .custom: "Write your own rules."
-    case .handOut: "An agent hands pieces to others."
+    case .agent: "agent"
+    case .ask: "ask"
+    case .beside: "beside"
+    case .review: "review"
+    case .handoff: "handoff"
+    case .branch: "branch"
+    case .custom: "custom"
+    case .handOut: "handOut"
     }
   }
+}
 
-  private func symbol(_ k: AddKind) -> String {
-    switch k {
-    case .schedule: "clock"
-    case .agent: "person.crop.circle"
-    case .beside: "arrow.triangle.branch"
-    case .review: "arrow.triangle.2.circlepath"
-    case .ask: "person.crop.circle.badge.checkmark"
-    case .handoff: "arrow.up.forward.square"
-    case .branch: "arrow.triangle.swap"
-    case .custom: "slider.horizontal.3"
-    case .handOut: "square.split.2x2"
+/** The small picture of a shape in the + menu (40 by 16). */
+struct StepShapeGlyph: View {
+  var kind: AddKind
+
+  var body: some View {
+    Canvas { ctx, size in
+      ctx.scaleBy(x: size.width / 40, y: size.height / 16)
+      let line = StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round)
+      let ink = GraphicsContext.Shading.foreground
+      func dot(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat = 2.3) { ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: ink) }
+      func stroke(_ build: (inout Path) -> Void, dash: [CGFloat] = []) {
+        var p = Path()
+        build(&p)
+        var style = line
+        style.dash = dash
+        ctx.stroke(p, with: ink, style: style)
+      }
+      switch kind {
+      case .beside:
+        dot(3, 8, 2.4); dot(36.5, 8, 2.4)
+        stroke { p in
+          p.move(to: .init(x: 5, y: 7)); p.addLine(to: .init(x: 13, y: 3.5)); p.move(to: .init(x: 5, y: 9)); p.addLine(to: .init(x: 13, y: 12.5))
+          p.addRoundedRect(in: CGRect(x: 13, y: 1, width: 12, height: 5), cornerSize: .init(width: 1.5, height: 1.5))
+          p.addRoundedRect(in: CGRect(x: 13, y: 10, width: 12, height: 5), cornerSize: .init(width: 1.5, height: 1.5))
+          p.move(to: .init(x: 25, y: 3.5)); p.addLine(to: .init(x: 34, y: 7)); p.move(to: .init(x: 25, y: 12.5)); p.addLine(to: .init(x: 34, y: 9))
+        }
+      case .review:
+        dot(5, 11, 2.4); dot(31, 11, 2.4)
+        stroke { p in p.move(to: .init(x: 8, y: 11)); p.addLine(to: .init(x: 28, y: 11)) }
+        stroke({ p in p.move(to: .init(x: 31, y: 7.5)); p.addCurve(to: .init(x: 5, y: 6.5), control1: .init(x: 31, y: 1), control2: .init(x: 5, y: 1)) }, dash: [2.2, 1.8])
+        stroke { p in p.move(to: .init(x: 2.6, y: 4.8)); p.addLine(to: .init(x: 5, y: 7.6)); p.addLine(to: .init(x: 7.4, y: 4.8)) }
+      case .handOut:
+        dot(4, 8, 2.4); dot(30, 2.5, 2.2); dot(30, 8, 2.2); dot(30, 13.5, 2.2)
+        stroke { p in for y in [2.5, 8, 13.5] { p.move(to: .init(x: 6.5, y: 8)); p.addLine(to: .init(x: 27, y: y)) } }
+      case .branch:
+        dot(3, 8, 2.4); dot(31, 3, 2.2); dot(31, 13, 2.2)
+        stroke { p in
+          p.move(to: .init(x: 5.5, y: 8)); p.addLine(to: .init(x: 12, y: 8))
+          p.move(to: .init(x: 17, y: 3.5)); p.addLine(to: .init(x: 21.5, y: 8)); p.addLine(to: .init(x: 17, y: 12.5)); p.addLine(to: .init(x: 12.5, y: 8)); p.closeSubpath()
+          p.move(to: .init(x: 21.5, y: 8)); p.addLine(to: .init(x: 28, y: 3)); p.move(to: .init(x: 21.5, y: 8)); p.addLine(to: .init(x: 28, y: 13))
+        }
+      case .handoff:
+        dot(4, 8, 2.4)
+        stroke { p in
+          p.move(to: .init(x: 6.5, y: 8)); p.addLine(to: .init(x: 19, y: 8))
+          p.addEllipse(in: CGRect(x: 20, y: 3, width: 10, height: 10)); p.addEllipse(in: CGRect(x: 26, y: 3, width: 10, height: 10))
+        }
+      case .custom:
+        dot(12, 4, 2.2); dot(27, 8, 2.2); dot(18, 12, 2.2)
+        stroke { p in for y in [4.0, 8, 12] { p.move(to: .init(x: 6, y: y)); p.addLine(to: .init(x: 34, y: y)) } }
+      case .agent, .ask:
+        dot(20, 8, 3)
+      }
     }
+    .accessibilityHidden(true)
   }
 }
 
@@ -410,12 +511,15 @@ struct StepEditor: View {
             case .branch: ifStep(step)
             case .handOut: splitStep(step)
             case .schedule: ScheduleStep(team: $team, stepId: stepId, channelId: channelId)
+            // app and web link starts have their own sheets (TeamStarts.swift)
+            case .watch, .hook: EmptyView()
             }
-            if step.kind != .schedule { Field(title: "Kind of step") { kindMenu(step) } }
+            if !step.kind.isStart { Field(title: "Kind of step") { kindMenu(step) } }
             Button(role: .destructive) {
-              if team.deleteNeedsConfirm(stepId) { confirmDelete = true } else { team = team.removingStep(stepId); close() }
+              // a start only starts: taking it off loses nothing else
+              if !step.kind.isStart && team.deleteNeedsConfirm(stepId) { confirmDelete = true } else { team = team.removingStep(stepId); close() }
             } label: {
-              Label("Delete step", systemImage: "trash").font(.system(size: 15)).foregroundStyle(Palette.red)
+              Label(step.kind.isStart ? "Remove this start" : "Delete step", systemImage: "trash").font(.system(size: 15)).foregroundStyle(Palette.red)
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.cardBorder))
@@ -485,7 +589,7 @@ struct StepEditor: View {
 
   private func kindMenu(_ step: ChannelTeam.Step) -> some View {
     Menu {
-      ForEach(ChannelTeam.Step.Kind.allCases.filter { $0 != .schedule }, id: \.self) { kind in
+      ForEach(ChannelTeam.Step.Kind.allCases.filter { !$0.isStart }, id: \.self) { kind in
         Button(ChannelTeam.Step.kindName(kind)) { team = team.retyping(stepId, to: kind, agents: store.agents.map(\.id)) }
       }
     } label: {

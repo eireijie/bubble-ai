@@ -146,7 +146,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
         />
       </header>
       <div className="flex flex-col items-center gap-1.5 px-6 pt-0.5 pb-[18px] text-center">
-        <AgentAvatar agent={agent} size={phone ? 104 : 80} live />
+        <AgentAvatar agent={agent} size={phone ? 104 : 80} live hero />
         <h2 className="mt-1 max-w-full truncate text-[22px] font-bold leading-7">{agent.name}</h2>
         {agent.settings.role ? <p className="max-w-full truncate text-[13.5px] text-muted">{agent.settings.role}</p> : <p className="text-[13.5px] text-muted">{harnessLabel(agent.harness)}</p>}
         <div className="mt-1.5 flex gap-2">
@@ -262,7 +262,7 @@ export function EditAgent({ agent }: { agent: Agent }) {
       <PageBar back={to(agent, "overview")} title={`Edit ${agent.name}`} done={() => go({ view: "agents", agentId: agent.id, tab: "overview" })} />
       <div className="flex justify-center pt-3.5 pb-4">
         <a href={to(agent, "look")} className="relative rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/40" aria-label={`Change ${agent.name}'s bubble`}>
-          <AgentAvatar agent={agent} size={92} live />
+          <AgentAvatar agent={agent} size={92} live hero />
           <span className="absolute -right-1 bottom-0 grid size-7 place-items-center rounded-full bg-[var(--r11-card)] text-ink shadow-[0_0_0_2px_var(--r11-page)]" aria-hidden>
             <Pencil size={13} strokeWidth={2.2} />
           </span>

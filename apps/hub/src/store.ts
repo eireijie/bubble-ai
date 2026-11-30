@@ -39,18 +39,19 @@ export class Store {
   }
 
   user(userId: string): User | undefined {
-    const r = this.db.prepare("SELECT id, email, name, preferred_name, timezone, created_at FROM users WHERE id = ?").get(userId) as
-      | { id: string; email: string; name: string; preferred_name: string | null; timezone: string | null; created_at: string }
+    const r = this.db.prepare("SELECT id, email, name, preferred_name, timezone, photo, created_at FROM users WHERE id = ?").get(userId) as
+      | { id: string; email: string; name: string; preferred_name: string | null; timezone: string | null; photo: string | null; created_at: string }
       | undefined;
-    return r && { id: r.id, email: r.email, name: r.name, preferredName: r.preferred_name, timezone: r.timezone, createdAt: r.created_at };
+    return r && { id: r.id, email: r.email, name: r.name, preferredName: r.preferred_name, timezone: r.timezone, photo: r.photo, createdAt: r.created_at };
   }
 
-  updateUser(userId: string, patch: Partial<{ name: string; email: string; preferredName: string | null; timezone: string | null; passwordHash: string }>) {
+  updateUser(userId: string, patch: Partial<{ name: string; email: string; preferredName: string | null; timezone: string | null; photo: string | null; passwordHash: string }>) {
     const cols: [string, unknown][] = [];
     if (patch.name !== undefined) cols.push(["name", patch.name]);
     if (patch.email !== undefined) cols.push(["email", patch.email.toLowerCase()]);
     if (patch.preferredName !== undefined) cols.push(["preferred_name", patch.preferredName]);
     if (patch.timezone !== undefined) cols.push(["timezone", patch.timezone]);
+    if (patch.photo !== undefined) cols.push(["photo", patch.photo]);
     if (patch.passwordHash !== undefined) cols.push(["password_hash", patch.passwordHash]);
     if (cols.length) this.db.prepare(`UPDATE users SET ${cols.map(([c]) => `${c} = ?`).join(", ")} WHERE id = ?`).run(...cols.map(([, v]) => v), userId);
     return this.user(userId);
@@ -187,8 +188,8 @@ export class Store {
 
   members(workspaceId: string) {
     return this.db
-      .prepare("SELECT u.id, u.email, u.name, u.preferred_name AS preferredName, u.timezone, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.name")
-      .all(workspaceId) as { id: string; email: string; name: string; preferredName: string | null; timezone: string | null; role: Role }[];
+      .prepare("SELECT u.id, u.email, u.name, u.preferred_name AS preferredName, u.timezone, u.photo, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.name")
+      .all(workspaceId) as { id: string; email: string; name: string; preferredName: string | null; timezone: string | null; photo: string | null; role: Role }[];
   }
 
   renameWorkspace(workspaceId: string, name: string) {
