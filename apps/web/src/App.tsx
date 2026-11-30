@@ -418,7 +418,7 @@ function Workspace() {
 function popupLabel(r: Route): string {
   switch (r.view) {
     case "agents":
-      return r.agentId ? "Agent profile" : "All agents";
+      return r.agentId ? "Agent profile" : "Agents";
     case "computers":
       return "Computers";
     case "vault":

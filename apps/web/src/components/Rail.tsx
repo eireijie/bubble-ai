@@ -368,7 +368,7 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
     { label: "New chat", icon: <MessageSquarePlus {...icon} />, onSelect: () => useStore.setState({ newChatOpen: true }) },
     ...(!isGuest ? [{ label: "New folder", icon: <FolderPlus {...icon} />, onSelect: startFolder }] : []),
     "divider" as const,
-    { label: "Browse teams", icon: <Search {...icon} />, onSelect: () => useStore.setState({ channelBrowser: { sectionId: null } }) },
+    { label: "Teams", icon: <Search {...icon} />, onSelect: () => useStore.setState({ channelBrowser: { sectionId: null } }) },
   ];
 
   const initials = <PersonFace name={me.user.name} photo={me.user.photo} size={wide ? 34 : 40} />;
