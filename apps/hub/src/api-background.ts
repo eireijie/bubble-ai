@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { FEATURE_INFO, FEATURE_KEYS, MODS_NEED_OK, UNLISTED_FEATURES, type Agent, type Approval, type BackgroundWork, type FeatureKey, type MessagePart } from "@bubble-ai/core";
+import { aboutKey, FEATURE_INFO, FEATURE_KEYS, MODS_NEED_OK, UNLISTED_FEATURES, type Agent, type Approval, type BackgroundWork, type FeatureKey, type MessagePart } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { DEFAULT_DAILY_CAP, DEFAULT_AGENT_DAILY_TOKENS, parseWhen } from "./background.ts";
 import { setWorkspaceFeatures, workspaceFeatures } from "./features.ts";
@@ -262,6 +262,12 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     return { ...f, timezone: tz };
   });
 
+  /** The keys of the app changes a check carries ("mcp:inbox/msg-2"); none when it also looks at a site, whose notes have keys of the agent's own. */
+  const changeKeys = (runId: string) => {
+    const events = hub.watches.eventsForRun(runId);
+    return events.some((e) => e.kind === "browser_check") ? [] : [...new Set(events.map((e) => aboutKey(`${e.service}:${e.itemId}`)))];
+  };
+
   app.post("/api/message-person", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
@@ -273,6 +279,8 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
         replies: z.array(z.string()).default([]).transform((r) => r.map((x) => x.trim().slice(0, 40)).filter(Boolean).slice(0, 4)),
         // what it's about ("notion:<page id>"), so it's only ever raised once
         about: z.string().trim().max(200).optional(),
+        // when it's due, if it's tied to a time: the one reminder may come in time for it
+        due: z.string().trim().max(60).refine((d) => !Number.isNaN(Date.parse(d)), "due: a date or time like 2026-12-05 or 2026-12-05T17:00:00Z").optional(),
       }),
       req.body,
       reply,
@@ -280,15 +288,30 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     if (!body) return;
     const userId = personFor(c);
     if (!userId) return reply.code(409).send({ error: "nobody to message" });
-    if (body.about) {
-      const may = hub.watches.mayRaise(c.actor.id, userId, body.about);
-      if (!may.ok) return reply.code(409).send({ error: `You already raised "${body.about}" on ${new Date(may.saidAt).toUTCString()} and they didn't answer, so it's dropped. Don't bring it up again unless they do.` });
+    const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
+    // on its own (a check, not checking back on something it promised), it says what it's about: each thing is raised once
+    const own = run?.kind === "background" && !hub.background.carriesFollowups(run.id);
+    let about = body.about ? aboutKey(body.about) : "";
+    const changes = own ? changeKeys(run.id) : [];
+    if (own && !about) {
+      // a check woken by one change is about that change, whatever the agent says
+      if (changes.length === 1) about = changes[0];
+      else
+        return reply.code(409).send({
+          error: changes.length
+            ? `Say what this is about: pass one of these keys as \`about\`: ${changes.join(", ")}. One message per change, with everything about it.`
+            : `Say what this is about: pass a short key as \`about\` ("essay-due-friday"), so it's raised once.`,
+        });
     }
+    // a check woken by changes writes about those changes (or reminds of something raised before), not under new names
+    if (changes.length && !changes.includes(about) && !hub.watches.announces(run!.id).has(about) && !hub.watches.mention(userId, about))
+      return reply.code(409).send({ error: `This check is about these changes: ${changes.join(", ")}. Write one message per change, with everything about it (dates, amounts, what you suggest) in that message, and pass its key as \`about\`.` });
+    const may = about ? hub.watches.mayRaise(userId, about, body.text) : { ok: true as const, reminder: false };
+    if (!may.ok) return reply.code(409).send({ error: may.error });
     const channel = store.dmChannel(c.workspaceId, userId, c.actor.id);
     const files = body.fileIds.map((f) => store.file(f)).filter((f) => f?.workspaceId === c.workspaceId);
     // written because something came due: the person sees the agent checking back, with its quick replies;
     // not the line where it lets a chat go (that one shows "Closed")
-    const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
     const checkingBack = run?.kind === "background" && hub.background.carriesFollowups(run.id) && !hub.loops.closing(run.id);
     const parts: MessagePart[] = files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name }));
     if (checkingBack || body.replies.length) parts.push({ type: "checkback", replies: body.replies });
@@ -298,7 +321,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     const contextId = due.length ? ((from && store.message(from)?.conversationId) || store.latestWritten(channel.id)?.conversationId || null) : null;
     const msg = hub.postMessage({ channelId: channel.id, author: c.actor, body: body.text, parts, route: false, onBehalfOf: userId, contextId });
     if (run?.kind === "background") hub.loops.wrote(run.id, msg.id);
-    if (body.about) hub.watches.raised(c.actor.id, userId, body.about, msg.id);
+    if (about) hub.watches.raised(c.actor.id, userId, about, msg.id, { reminder: may.reminder, dueAt: body.due ? new Date(body.due).toISOString() : null });
     return { messageId: msg.id, channelId: channel.id };
   });
 

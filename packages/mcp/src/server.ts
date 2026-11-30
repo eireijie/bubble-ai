@@ -453,11 +453,12 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         text: z.string(),
         file_ids: z.array(z.string()).optional(),
         replies: z.array(z.string()).optional().describe("2–4 quick answers they can tap, a few words each, under 40 characters (\"Sent it\", \"Tomorrow\"), when they'd answer in a word"),
-        about: z.string().optional().describe("a short key for what this is about (\"notion:<page id>\", \"essay-due-friday\"), so you only raise it once: if they don't answer, Bubble AI won't let you raise the same key again"),
+        about: z.string().optional().describe("a short key for what this is about (\"notion:<page id>\", \"essay-due-friday\"), needed in a check: each thing is raised once, by you or any of their agents. Put every detail in this one message; a second one about the same thing is refused (one \"Reminder: …\" is allowed only if they never responded and it's due soon or unseen)"),
+        due: z.string().optional().describe("when it's due, if it's tied to a time (\"2026-12-05T17:00:00-05:00\"): a deadline, a meeting, a reply due"),
       },
     },
-    safe(async ({ text: t, file_ids, replies, about }) => {
-      await client.messagePerson(t, file_ids ?? [], replies ?? [], about);
+    safe(async ({ text: t, file_ids, replies, about, due }) => {
+      await client.messagePerson(t, file_ids ?? [], replies ?? [], about, due);
       return text("Sent.");
     }),
   );
@@ -507,7 +508,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       const cfg = service === "mcp" ? { ...(config ?? {}), ...(tool ? { tool, args: JSON.stringify(args ?? {}) } : {}), ...(resource ? { resource } : {}) } : config;
       const w = await client.startWatch({ service, app, key, config: cfg, label, everyMinutes: every_minutes });
       return text(
-        `Watching ${w.label} (${w.id}). ${w.estimate.note}${w.backgroundOn ? "" : " Background work is off for them, so changes will wait until it's on: ask them, then use settings_change with enabled true."}`,
+        `Watching ${w.label} (${w.id}). ${w.estimate.note}${w.backgroundOn ? "" : " Background work is off for them, so changes will wait until it's on: ask them, then use settings_change with enabled true."}${w.announce ? ` They don't know yet: before you finish, tell them in one short message what you now watch and what you'll tell them about (message_person, about: "${w.announce}"), one message for everything you started.` : ""}`,
       );
     }),
   );

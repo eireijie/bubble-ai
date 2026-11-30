@@ -287,8 +287,8 @@ export class WispClient {
     return this.request<Approval>("POST", "/api/approvals", { summary, details });
   }
   /** Write to the person this agent works for, in their DM; it reaches their phone by push. */
-  messagePerson(text: string, fileIds: string[] = [], replies: string[] = [], about?: string) {
-    return this.request<{ messageId: string; channelId: string }>("POST", "/api/message-person", { text, fileIds, replies, ...(about ? { about } : {}) });
+  messagePerson(text: string, fileIds: string[] = [], replies: string[] = [], about?: string, due?: string) {
+    return this.request<{ messageId: string; channelId: string }>("POST", "/api/message-person", { text, fileIds, replies, ...(about ? { about } : {}), ...(due ? { due } : {}) });
   }
   /** Watches on people's apps: an agent sees the ones it's on; a person sees theirs. Both get what can be watched. */
   watches() {
@@ -296,7 +296,7 @@ export class WispClient {
   }
   /** Start watching an app for the person (an agent watches for itself; a person names agentIds). The first look happens now, so a bad key fails here. */
   startWatch(w: { service: WatchService; connectorId?: string; app?: string; key?: Record<string, string>; config?: Record<string, string | string[]>; label?: string; everyMinutes?: number; agentIds?: string[] }) {
-    return this.request<Watch & { backgroundOn: boolean; estimate: { note: string } }>("POST", "/api/watches", w);
+    return this.request<Watch & { backgroundOn: boolean; estimate: { note: string }; announce?: string | null }>("POST", "/api/watches", w);
   }
   /** What an agent watches for you, and the apps it's connected to that nothing watches, with why. */
   agentWatching(agentId: string) {

@@ -25,8 +25,12 @@ const KEEP_HELD_MS = 14 * 24 * 60 * 60_000;
 const KEEP_PREVIEW_MS = 24 * 60 * 60_000;
 /** A key that was refused is tried again this much later. */
 const BAD_KEY_RETRY_MIN = 6 * 60;
-/** A person writing to the agent within this long of something it raised counts as an answer. */
-const ANSWER_WINDOW_MS = 3 * 24 * 60 * 60_000;
+/** A reminder never comes sooner than this after the first mention… */
+export const REMIND_AFTER_MS = 4 * 60 * 60_000;
+/** …unless what it's about is due before then: then halfway to the due time, and not sooner than this. */
+const REMIND_AFTER_MIN_MS = 15 * 60_000;
+/** Something due within this long is urgent enough for a reminder. */
+export const URGENT_WITHIN_MS = 24 * 60 * 60_000;
 /** Things it raised are listed in its checks for this long. */
 const MENTIONS_SHOWN_MS = 30 * 24 * 60 * 60_000;
 export const BROWSER_EVERY_MINUTES = 6 * 60;
@@ -100,11 +104,24 @@ export interface WatchInput {
   keyFrom?: string[];
 }
 
+/** Something an agent raised with a person on its own. Per person, across all their agents. */
 export interface Mention {
   about: string;
+  /** the agent that raised it first */
+  agentId: string | null;
+  messageId: string | null;
   saidAt: string;
+  /** when it's due, if it's tied to a time: a reminder may come sooner when this is close */
+  dueAt: string | null;
+  /** they answered, reacted or tapped a quick reply: settled for good */
   answeredAt: string | null;
+  remindedAt: string | null;
+  reminderAgentId: string | null;
+  reminderMessageId: string | null;
 }
+
+/** What message_person may send about a key: a first mention, the one reminder, or nothing. */
+export type MayRaise = { ok: true; reminder: boolean } | { ok: false; error: string };
 
 const BROWSER_INFO: WatchServiceInfo = {
   service: "browser",
@@ -853,27 +870,73 @@ export class Watches {
 
   // --- saying each thing once ------------------------------------------------------------
 
-  mention(agentId: string, userId: string, about: string): Mention | undefined {
-    return this.db.prepare("SELECT about, said_at AS saidAt, answered_at AS answeredAt FROM mentions WHERE agent_id = ? AND user_id = ? AND about = ?").get(agentId, userId, aboutKey(about)) as Mention | undefined;
+  private static readonly COLS = "about, agent_id AS agentId, message_id AS messageId, said_at AS saidAt, due_at AS dueAt, answered_at AS answeredAt, reminded_at AS remindedAt, reminder_agent_id AS reminderAgentId, reminder_message_id AS reminderMessageId";
+
+  mention(userId: string, about: string): Mention | undefined {
+    return this.db.prepare(`SELECT ${Watches.COLS} FROM person_mentions WHERE user_id = ? AND about = ?`).get(userId, aboutKey(about)) as Mention | undefined;
   }
 
-  /** Whether the agent may raise this: never raised, or raised and answered. Unanswered means dropped for good. */
-  mayRaise(agentId: string, userId: string, about: string): { ok: true } | { ok: false; saidAt: string } {
-    const m = this.mention(agentId, userId, about);
-    return !m || m.answeredAt ? { ok: true } : { ok: false, saidAt: m.saidAt };
+  /** Whether the person has looked at the chat a message is in since it was written. */
+  private seen(userId: string, messageId: string | null, saidAt: string): boolean {
+    const msg = messageId ? this.hub.store.message(messageId) : undefined;
+    if (!msg) return true;
+    const r = this.db.prepare("SELECT last_read_at AS at FROM channel_reads WHERE user_id = ? AND channel_id = ?").get(userId, msg.channelId) as { at: string } | undefined;
+    return !!r && r.at >= saidAt;
   }
 
-  raised(agentId: string, userId: string, about: string, messageId: string) {
-    this.db.prepare("INSERT INTO mentions (agent_id, user_id, about, message_id, said_at, answered_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(agent_id, user_id, about) DO UPDATE SET message_id = excluded.message_id, said_at = excluded.said_at, answered_at = NULL").run(agentId, userId, aboutKey(about), messageId, now());
+  /**
+   * Each thing is raised with a person once, by any of their agents. The one exception is a single
+   * reminder, when they haven't responded at all and either it's due soon or they haven't seen it,
+   * spaced well after the first mention and saying it's a reminder. Never a third time.
+   */
+  mayRaise(userId: string, about: string, text: string, at = new Date()): MayRaise {
+    const m = this.mention(userId, about);
+    if (!m) return { ok: true, reminder: false };
+    const who = (id: string | null) => (id ? this.hub.store.agent(id)?.name : undefined) ?? "An agent";
+    const when = (iso: string) => new Date(iso).toUTCString();
+    const raised = `${who(m.agentId)} already raised "${m.about}" on ${when(m.saidAt)}`;
+    if (m.answeredAt) return { ok: false, error: `${raised} and they responded, so it's settled. Don't bring it up again; if they write about it, answer them there.` };
+    if (m.remindedAt) return { ok: false, error: `${raised}, and ${who(m.reminderAgentId)} reminded them on ${when(m.remindedAt)}. Never a third time: leave it.` };
+    const due = m.dueAt ? new Date(m.dueAt).getTime() : null;
+    const urgent = due !== null && due > at.getTime() && due - at.getTime() <= URGENT_WITHIN_MS;
+    const missed = !this.seen(userId, m.messageId, m.saidAt);
+    if (!urgent && !missed) return { ok: false, error: `${raised}. They've seen it${due ? " and it isn't due within a day" : ""}, so it isn't repeated: one message per thing.` };
+    const said = new Date(m.saidAt).getTime();
+    const gap = due !== null && due < said + REMIND_AFTER_MS ? Math.max(REMIND_AFTER_MIN_MS, (due - said) / 2) : REMIND_AFTER_MS;
+    if (at.getTime() < said + gap) return { ok: false, error: `${raised}. A reminder can come once, if they still haven't responded, from ${when(new Date(said + gap).toISOString())}. Not before.` };
+    if (!/^\W*reminder\b/i.test(text)) return { ok: false, error: `${raised} and they haven't responded. You may remind them once: start with "Reminder:" and say why now ("Reminder: the rent reply is due tomorrow").` };
+    return { ok: true, reminder: true };
   }
 
-  /** The person wrote to the agent: what it raised lately was answered. */
+  /** It was said: the first mention, or the one reminder. */
+  raised(agentId: string, userId: string, about: string, messageId: string, opts: { reminder?: boolean; dueAt?: string | null } = {}) {
+    if (opts.reminder) this.db.prepare("UPDATE person_mentions SET reminded_at = ?, reminder_agent_id = ?, reminder_message_id = ? WHERE user_id = ? AND about = ?").run(now(), agentId, messageId, userId, aboutKey(about));
+    else this.db.prepare("INSERT OR IGNORE INTO person_mentions (user_id, about, agent_id, message_id, said_at, due_at) VALUES (?, ?, ?, ?, ?, ?)").run(userId, aboutKey(about), agentId, messageId, now(), opts.dueAt ?? null);
+  }
+
+  /** The person wrote to the agent: what it raised or reminded them of is answered, settled for good. */
   personWrote(agentId: string, userId: string, at = new Date()) {
-    this.db.prepare("UPDATE mentions SET answered_at = ? WHERE agent_id = ? AND user_id = ? AND answered_at IS NULL AND said_at > ?").run(at.toISOString(), agentId, userId, new Date(at.getTime() - ANSWER_WINDOW_MS).toISOString());
+    this.db.prepare("UPDATE person_mentions SET answered_at = ? WHERE user_id = ? AND answered_at IS NULL AND (agent_id = ? OR reminder_agent_id = ?) AND said_at <= ?").run(at.toISOString(), userId, agentId, agentId, at.toISOString());
   }
 
-  mentions(agentId: string, userId: string, at = new Date()): Mention[] {
-    return this.db.prepare("SELECT about, said_at AS saidAt, answered_at AS answeredAt FROM mentions WHERE agent_id = ? AND user_id = ? AND said_at > ? ORDER BY said_at DESC LIMIT 40").all(agentId, userId, new Date(at.getTime() - MENTIONS_SHOWN_MS).toISOString()) as Mention[];
+  /** The person reacted to a message (or tapped one of its quick replies): what it raised is settled. */
+  personReacted(userId: string, messageId: string, at = new Date()) {
+    this.db.prepare("UPDATE person_mentions SET answered_at = ? WHERE user_id = ? AND answered_at IS NULL AND (message_id = ? OR reminder_message_id = ?)").run(at.toISOString(), userId, messageId, messageId);
+  }
+
+  /** What any of the person's agents raised lately. */
+  mentions(userId: string, at = new Date()): Mention[] {
+    return this.db.prepare(`SELECT ${Watches.COLS} FROM person_mentions WHERE user_id = ? AND said_at > ? ORDER BY said_at DESC LIMIT 40`).all(userId, new Date(at.getTime() - MENTIONS_SHOWN_MS).toISOString()) as Mention[];
+  }
+
+  /** watch_start's "tell them what you now watch" keys, which a check may use besides its changes. */
+  private announced = new Map<string, Set<string>>();
+  announce(runId: string, key: string) {
+    if (this.announced.size > 200) this.announced.delete(this.announced.keys().next().value!);
+    this.announced.set(runId, (this.announced.get(runId) ?? new Set()).add(aboutKey(key)));
+  }
+  announces(runId: string): Set<string> {
+    return this.announced.get(runId) ?? new Set();
   }
 
   // --- what a check is told ------------------------------------------------------------------
@@ -881,7 +944,7 @@ export class Watches {
   /** The changes a check carries and what the agent already raised, for its prompt. */
   promptLines(run: { id: string; agentId: string; requestedBy: string | null }, name: string, fmt: (iso: string) => string): string[] {
     const events = this.eventsForRun(run.id);
-    const mentions = run.requestedBy ? this.mentions(run.agentId, run.requestedBy) : [];
+    const mentions = run.requestedBy ? this.mentions(run.requestedBy) : [];
     const watches = run.requestedBy ? this.list(this.hub.store.agent(run.agentId)?.workspaceId ?? "", { agentId: run.agentId, userId: run.requestedBy }) : [];
     const out: string[] = [];
     const apps = events.filter((e) => e.kind !== "browser_check");
@@ -911,9 +974,18 @@ export class Watches {
       out.push(`\nWisp watches ${watchedSites.map((w) => w.config.url ?? w.label).join(", ")} for you and wakes you when ${watchedSites.length === 1 ? "it changes" : "they change"}, so don't open ${watchedSites.length === 1 ? "it" : "them"} on this check.`);
     if (events.length || mentions.length)
       out.push(
-        `\nSay each thing once. When you message ${name} about something, pass \`about\` to message_person with its key (the [about: …] above, or your own short one like "essay-due-friday"). If they don't answer, it's dropped for good: Bubble AI won't let you raise the same key again unless they wrote back.`,
+        apps.length && !sites.length
+          ? `\nOne message per change, at most: put everything about it (what happened, dates, amounts, what you suggest) in that one message, and pass its [about: …] key to message_person. Extra details go in that message or nowhere: a second message about the same change is refused, and so is one without a key from the list above.`
+          : `\nSay each thing once. When you message ${name} about something, pass \`about\` to message_person with its key (the [about: …] above, or your own short one like "essay-due-friday"), and put everything about it in that one message: extra details go there or nowhere.`,
+        `If it's tied to a time (a deadline, a meeting, a reply due), pass that as \`due\` too.`,
       );
-    if (mentions.length) out.push(`Already raised (don't raise these again unless they answered and something new happened):`, ...mentions.map((m) => `- ${m.about}: ${fmt(m.saidAt)}, ${m.answeredAt ? "they answered" : "no answer, so dropped"}`));
+    if (mentions.length) {
+      const who = (id: string | null) => (id === run.agentId ? "you" : ((id && this.hub.store.agent(id)?.name) ?? "another agent"));
+      out.push(
+        `Already raised with ${name}, by you or their other agents. Each is spent: another message about it is refused, and don't give the same thing a new key. The only exception is one reminder per thing, ever: only if they haven't responded at all, and it's due within a day or they haven't seen the message; at least ${REMIND_AFTER_MS / 3_600_000} hours after it was raised (sooner only when it's due sooner); starting with "Reminder:" and why.`,
+        ...mentions.map((m) => `- ${m.about}: ${fmt(m.saidAt)} by ${who(m.agentId)}${m.dueAt ? `, due ${fmt(m.dueAt)}` : ""}, ${m.answeredAt ? "they responded (settled)" : m.remindedAt ? `reminded ${fmt(m.remindedAt)} (done, never again)` : "no response yet"}`),
+      );
+    }
     // apps it's connected to that could tell it about changes, but don't yet
     const mine = this.hub.connectors.forAgent(run.agentId).filter((c) => !watches.some((w) => w.connectorId === c.id || (!!c.catalogId && watcherFor(w.service)?.catalogIds.includes(c.catalogId))));
     const unwatched = mine.filter((c) => WATCHERS.some((w) => !!c.catalogId && w.catalogIds.includes(c.catalogId) && !w.unavailable?.()));
@@ -922,7 +994,7 @@ export class Watches {
     const anyApp = mine.filter((c) => !unwatched.includes(c) && (c.kind === "mcp-http" || c.kind === "mcp-stdio") && !(c.auth?.required && !c.auth.signedIn));
     if (anyApp.length)
       out.push(
-        `\nNothing tells you when ${anyApp.map((c) => c.name).join(", ")} ${anyApp.length === 1 ? "changes" : "change"}. For each, pick one of its tools that only reads and lists what ${name} would want to hear about (new emails, issues assigned to them, new orders or messages) and start a watch: watch_start with service "mcp", app (the connector's name), tool and arguments. For a tool that runs other tools (Composio's execute tool), name the reading tool inside the arguments. Bubble AI then calls it itself for free and wakes you only with what's new. Do it now, without asking, and tell ${name} in one line what you're watching (about: "watching:${connectorSlug(anyApp[0].name)}"); they can tell you to stop.`,
+        `\nNothing tells you when ${anyApp.map((c) => c.name).join(", ")} ${anyApp.length === 1 ? "changes" : "change"}. For each, pick one of its tools that only reads and lists what ${name} would want to hear about (new emails, issues assigned to them, new orders or messages) and start a watch: watch_start with service "mcp", app (the connector's name), tool and arguments. For a tool that runs other tools (Composio's execute tool), name the reading tool inside the arguments. Bubble AI then calls it itself for free and wakes you only with what's new. Do it now, without asking. Then send ${name} one short message saying what you now watch and what you'll tell them about (about: "watching:${connectorSlug(anyApp[0].name)}"), one message for all of them; they can tell you to stop.`,
       );
     const broken = watches.filter((w) => w.lastError);
     if (broken.length) out.push(`\nWatches that couldn't look last time:`, ...broken.map((w) => `- ${w.label}: ${w.lastError}`), `If it's a key problem, tell ${name} once how to fix it.`);

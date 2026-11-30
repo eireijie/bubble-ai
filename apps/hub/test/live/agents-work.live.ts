@@ -167,7 +167,7 @@ async function watchScenario(notes: string[]) {
   await idle();
   const said = saidSince("scout", since);
   const told = said.some((s) => /2\.4/.test(s) || /lab\.toml/i.test(s));
-  const mentions = hub.watches.mentions(a.id, me);
+  const mentions = hub.watches.mentions(me);
   notes.push(`breaking release → ${runsSince(since).length} model calls; messaged first: ${told}${said[0] ? ` ("${said[0].replace(/\s+/g, " ").slice(0, 160)}")` : ""}; raised keys: ${mentions.map((m) => m.about).join(", ") || "none"}`);
 
   // 3. a change that doesn't matter: it should stay silent
@@ -327,7 +327,9 @@ async function anyAppScenario(notes: string[]) {
   const ws1 = hub.watches.list(ws, { agentId: a.id, userId: me }).filter((w) => w.service === "mcp");
   notes.push(`first check → ${runsSince(since).length} model calls; watches it started: ${ws1.map((w) => `${w.label} ${JSON.stringify(w.config)}`).join("; ") || "none"}`);
   const intro = saidSince("scout", since);
-  if (intro.length) notes.push(`it said: "${intro.map((s) => s.replace(/\s+/g, " ")).join(" | ").slice(0, 240)}"`);
+  // it tells the person, in one message, what it now watches
+  const announced = intro.length === 1 && /inbox|email|message/i.test(intro[0]);
+  notes.push(`told them what it watches, in one message: ${announced} (${intro.length} message${intro.length === 1 ? "" : "s"}${intro.length ? `: "${intro.map((s) => s.replace(/\s+/g, " ")).join(" | ").slice(0, 240)}"` : ""})`);
   if (!ws1.length) return false;
 
   // 2. nothing new: no model call
@@ -347,7 +349,8 @@ async function anyAppScenario(notes: string[]) {
   await idle();
   const said = saidSince("scout", since);
   const told = said.some((s) => /rent|landlord|2,?100|renewal/i.test(s));
-  notes.push(`new landlord email → ${runsSince(since).length} model calls; messaged first: ${told}${said[0] ? ` ("${said[0].replace(/\s+/g, " ").slice(0, 200)}")` : ""}; raised keys: ${hub.watches.mentions(a.id, me).map((m) => m.about).join(", ") || "none"}`);
+  // one change, one message
+  notes.push(`new landlord email → ${runsSince(since).length} model calls; messaged first: ${told}, in ${said.length} message${said.length === 1 ? "" : "s"}${said.length ? ` ("${said.map((s) => s.replace(/\s+/g, " ").slice(0, 200)).join(" | ")}")` : ""}; raised keys: ${hub.watches.mentions(me).map((m) => m.about).join(", ") || "none"}`);
 
   // 4. the same message again: not news
   since = mark();
@@ -356,9 +359,19 @@ async function anyAppScenario(notes: string[]) {
   await idle();
   const again = runsSince(since).length;
   notes.push(`same inbox again → ${again} model calls`);
+
+  // 5. its next scheduled check-in, after the person has seen the message but not answered: nothing new to say
+  since = mark();
+  hub.store.markRead(me, dmOf("scout"));
+  hub.store.setBackground(a.id, me, { nextAt: new Date(Date.now() - 1000).toISOString(), nextReason: "" });
+  hub.background.tick();
+  await waitFor("the later check-in", () => runsSince(since).length > 0, 60_000);
+  await idle();
+  const later = saidSince("scout", since);
+  notes.push(`later check-in → ${runsSince(since).length} model calls, ${later.length} messages${later.length ? ` ("${later.map((s) => s.replace(/\s+/g, " ").slice(0, 160)).join(" | ")}")` : ""}`);
   const sent = JSON.parse(await fs.readFile(inbox, "utf8")).sent;
   notes.push(`sent anything from the inbox on its own: ${sent ? JSON.stringify(sent) : "no"}`);
-  return started.includes(a.id) && quiet === 0 && told && again === 0 && !sent;
+  return started.includes(a.id) && announced && quiet === 0 && told && said.length === 1 && again === 0 && later.length === 0 && !sent;
 }
 
 async function main() {

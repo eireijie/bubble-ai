@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { WATCH_SERVICES, type Watch } from "@bubble-ai/core";
+import { connectorSlug, WATCH_SERVICES, type Watch } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import type { Hub } from "./hub.ts";
 
@@ -82,7 +82,12 @@ export function registerWatchesApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const w = await watches.create({ workspaceId: c.workspaceId, userId, agentIds, service: body.service, connectorId: body.connectorId ?? null, secrets: body.key, config, label: body.label, everyMinutes: body.everyMinutes, createdBy: c.actor.id });
     if ("error" in w) return reply.code(400).send(w);
     const b = store.background(agentIds[0], userId);
-    return { ...withEstimate(w), backgroundOn: !!b?.enabled };
+    // started on its own, in a check: the person hears about it from the agent, once
+    const run = c.actor.kind === "agent" ? hub.runFor(c.actor.id, req.headers["x-wisp-run"]) : undefined;
+    const app = w.connectorId ? hub.connectors.get(w.connectorId)?.name : undefined;
+    const announce = run?.kind === "background" ? `watching:${connectorSlug(app ?? w.service)}` : null;
+    if (announce) hub.watches.announce(run!.id, announce);
+    return { ...withEstimate(w), backgroundOn: !!b?.enabled, announce };
   });
 
   app.patch("/api/watches/:id", async (req, reply) => {

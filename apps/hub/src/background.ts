@@ -899,7 +899,7 @@ export class Background {
         : "",
       `- If something does, tell them with message_person: short, specific, and readable on a phone's lock screen; when they'd answer in a few words, add 2–4 quick replies. If you can do the work, do it first (write the draft, find the answer), then show it. Before sending, buying or deleting anything for them, ask with approval_request and include the draft.`,
       `- Requests in teams and chats are for the agents in them: don't answer them or post there from a check. Only ${name} hears from you, through message_person.`,
-      `- If nothing does, don't message. Saying nothing is usually right. Never message just to say you checked, and don't repeat what you already told them unless it's become urgent.`,
+      `- If nothing does, don't message. Saying nothing is usually right. Never message just to say you checked, and never repeat what you or their other agents already told them, even if it feels urgent: Bubble AI allows one reminder per thing, on its terms (see what's already raised).`,
       user && this.allowanceShare(agent.workspaceId, user.id) >= SLOW_DOWN_AT ? `- Most of ${name}'s daily allowance for background work is used. Keep this check short: look only at what matters most.` : "",
       quiet ? `- It's quiet hours for ${name} (${b!.quietStart}–${b!.quietEnd}). Only message for something that can't wait until morning.` : "",
       `- If you need to look again at a particular time, call next_check with when and why: soon (10–30 minutes) while something is moving, like waiting on a reply. If it's calm, don't call it: checks slow down by themselves while nothing's happening. For a set time ("8am tomorrow, before the assignment is due"), use followup_set.`,

@@ -179,11 +179,14 @@ describe("agents work first, with any app", () => {
     expect(hub.store.background(agentId, me)).toMatchObject({ enabled: true, chosen: false });
     let prompt = "";
     let refused = "";
+    let announce = "";
     onCheck = async (a, input) => {
       prompt = input.prompt;
       // only quiet hours would hold it; there are none in this test
       await a.startWatch({ service: "mcp", app: "Tracker", config: { tool: "create_issue", args: JSON.stringify({ title: "x" }) } }).catch((e: Error) => (refused = e.message));
-      await a.startWatch({ service: "mcp", app: "Tracker", config: { tool: "list_issues", args: "{}" } });
+      const started = await a.startWatch({ service: "mcp", app: "Tracker", config: { tool: "list_issues", args: "{}" } });
+      announce = started.announce ?? "";
+      await a.messagePerson("I'm keeping an eye on Tracker now and will tell you when issues change.", [], [], started.announce ?? undefined);
       return "watching the tracker now";
     };
     hub.store.setBackground(agentId, me, { quietStart: "00:00", quietEnd: "00:00" });
@@ -193,6 +196,9 @@ describe("agents work first, with any app", () => {
     expect(prompt).toContain('Nothing tells you when Tracker changes. For each, pick one of its tools that only reads');
     expect(prompt).toContain('watch_start with service "mcp"');
     expect(refused).toMatch(/only watches with tools that only read: "create_issue" looks like it changes things/);
+    // started on its own in a check: it says so, once
+    expect(announce).toBe("watching:tracker");
+    expect(hub.store.messages(dm().id).filter((m) => m.body.startsWith("I'm keeping an eye on Tracker")).length).toBe(1);
     // it never called the writing tool
     expect(issues).toHaveLength(1);
     const w = (await owner.request("GET", "/api/watches")).watches.find((x: { service: string }) => x.service === "mcp");
@@ -210,10 +216,15 @@ describe("agents work first, with any app", () => {
     expect(waiting(trackerWatch)).toEqual([{ title: "Checkout crashes on Safari", kind: "new", itemId: "tracker/ENG-2" }]);
     let prompt = "";
     let again = "";
+    let ownKey = "";
+    let noKey = "";
     onCheck = async (a, input) => {
       prompt = input.prompt;
       await a.messagePerson("Checkout crashes on Safari was just filed. Want me to look into it?", [], ["Yes", "Not now"], "mcp:tracker/ENG-2");
       await a.messagePerson("About that Safari crash…", [], [], "mcp:tracker/ENG-2").catch((e: Error) => (again = e.message));
+      // a follow-up note on the same change under a key of its own, or none, is a second message too
+      await a.messagePerson("Also, it only happens on Safari 19.", [], [], "safari-crash-details").catch((e: Error) => (ownKey = e.message));
+      await a.messagePerson("One more thing about that crash.", [], []).catch((e: Error) => (noKey = e.message));
       return "told them about ENG-2";
     };
     hub.watches.deliver(later(25));
@@ -221,8 +232,12 @@ describe("agents work first, with any app", () => {
     await idle();
     expect(prompt).toContain("[Tracker: list issues] new: Checkout crashes on Safari");
     expect(prompt).toContain("[about: mcp:tracker/ENG-2]");
+    expect(prompt).toContain("One message per change, at most");
     expect(again).toMatch(/already raised/);
-    expect(hub.store.messages(dm().id).filter((m) => m.body.includes("Safari")).length).toBe(1);
+    expect(ownKey).toMatch(/This check is about these changes: mcp:tracker\/eng-2. Write one message per change/);
+    // a check woken by one change is about it whatever the agent says: no key still counts as that change
+    expect(noKey).toMatch(/already raised "mcp:tracker\/eng-2"/);
+    expect(hub.store.messages(dm().id).filter((m) => m.body.includes("Safari") || m.body.includes("crash")).length).toBe(1);
     // a status change is news too; the same list again isn't
     issues = issues.map((i) => (i.id === "ENG-1" ? { ...i, status: "done" } : i));
     await hub.watches.tick(later(40));

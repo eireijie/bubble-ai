@@ -1633,6 +1633,8 @@ export class Hub {
     const channel = msg && this.store.channel(msg.channelId);
     if (!msg || !channel) return false;
     const added = this.store.toggleReaction(messageId, actor, emoji, on);
+    // a reaction to something an agent raised is an answer: it's settled
+    if (added && actor.kind === "user") this.watches.personReacted(actor.id, messageId);
     this.broadcast(channel.workspaceId, { type: "reactions", messageId, channelId: msg.channelId, threadId: msg.threadId, reactions: this.store.reactions([messageId])[messageId] ?? [] }, this.audience(channel.id));
     return added;
   }

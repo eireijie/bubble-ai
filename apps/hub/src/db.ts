@@ -309,11 +309,14 @@ CREATE TABLE IF NOT EXISTS app_events (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS app_events_once ON app_events(watch_id, agent_id, item_id, happened_at);
 CREATE INDEX IF NOT EXISTS app_events_waiting ON app_events(run_id, agent_id);
-CREATE TABLE IF NOT EXISTS mentions (
-  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  about TEXT NOT NULL, message_id TEXT, said_at TEXT NOT NULL, answered_at TEXT,
-  PRIMARY KEY (agent_id, user_id, about)
+-- what agents raised with a person on their own, one row per thing across all agents: raised once, reminded at most once
+CREATE TABLE IF NOT EXISTS person_mentions (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, about TEXT NOT NULL,
+  agent_id TEXT, message_id TEXT, said_at TEXT NOT NULL, due_at TEXT, answered_at TEXT,
+  reminded_at TEXT, reminder_agent_id TEXT, reminder_message_id TEXT,
+  PRIMARY KEY (user_id, about)
 );
+CREATE INDEX IF NOT EXISTS person_mentions_messages ON person_mentions(message_id);
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   keys_json TEXT NOT NULL, created_at TEXT NOT NULL
@@ -468,6 +471,7 @@ export function openDb(file: string): Database.Database {
   migrateTaskAssignee(db);
   migrateSkillSources(db);
   migrateLoans(db);
+  migrateMentions(db);
   dropOrphanChannelMembers(db);
   expireOldAgentTokens(db);
   reusePrepared(db);
@@ -495,6 +499,21 @@ function reusePrepared(db: Database.Database, max = 500) {
     if (kept.size > max) kept.delete(kept.keys().next().value!);
     return made;
   }) as typeof db.prepare;
+}
+
+/**
+ * Things agents raised used to be kept per agent, so a second agent could raise the same thing again.
+ * Now they're kept per person: the first time anyone raised it wins, and an answer to any of them settles it.
+ */
+export function migrateMentions(db: Database.Database) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mentions'").get()) return;
+  db.transaction(() => {
+    // MIN(said_at) makes SQLite take agent_id and message_id from that earliest row
+    db.exec(`INSERT OR IGNORE INTO person_mentions (user_id, about, agent_id, message_id, said_at, answered_at)
+      SELECT user_id, about, agent_id, message_id, MIN(said_at), (SELECT MAX(o.answered_at) FROM mentions o WHERE o.user_id = m.user_id AND o.about = m.about)
+      FROM mentions m WHERE user_id IN (SELECT id FROM users) GROUP BY user_id, about`);
+    db.exec("DROP TABLE mentions");
+  })();
 }
 
 /** Messages from before chats split after a quiet break: each top-level run of them is split the same way. */
