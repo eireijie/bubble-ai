@@ -360,18 +360,25 @@ async function anyAppScenario(notes: string[]) {
   const again = runsSince(since).length;
   notes.push(`same inbox again → ${again} model calls`);
 
-  // 5. its next scheduled check-in, after the person has seen the message but not answered: nothing new to say
+  // 5. its next check-in comes, after the person has seen the message but not answered. Everything it
+  // knows of is watched and nothing changed, so the hub doesn't wake it at all
   since = mark();
   hub.store.markRead(me, dmOf("scout"));
   hub.store.setBackground(a.id, me, { nextAt: new Date(Date.now() - 1000).toISOString(), nextReason: "" });
   hub.background.tick();
-  await waitFor("the later check-in", () => runsSince(since).length > 0, 60_000);
+  await sleep(2000);
+  await idle();
+  const rested = runsSince(since).length;
+  // and a check it asked for itself ("look again later") runs, and still doesn't bring the email up again
+  hub.store.setBackground(a.id, me, { nextAt: new Date(Date.now() - 1000).toISOString(), nextReason: "see if Dana's email was answered", nextPicked: true });
+  hub.background.tick();
+  await waitFor("the later check-in", () => runsSince(since).length > rested, 60_000);
   await idle();
   const later = saidSince("scout", since);
-  notes.push(`later check-in → ${runsSince(since).length} model calls, ${later.length} messages${later.length ? ` ("${later.map((s) => s.replace(/\s+/g, " ").slice(0, 160)).join(" | ")}")` : ""}`);
+  notes.push(`later check-in, nothing changed → ${rested} model calls; one it picked itself → ${runsSince(since).length - rested} model calls, ${later.length} messages${later.length ? ` ("${later.map((s) => s.replace(/\s+/g, " ").slice(0, 160)).join(" | ")}")` : ""}`);
   const sent = JSON.parse(await fs.readFile(inbox, "utf8")).sent;
   notes.push(`sent anything from the inbox on its own: ${sent ? JSON.stringify(sent) : "no"}`);
-  return started.includes(a.id) && announced && quiet === 0 && told && said.length === 1 && again === 0 && later.length === 0 && !sent;
+  return started.includes(a.id) && announced && quiet === 0 && told && said.length === 1 && again === 0 && rested === 0 && later.length === 0 && !sent;
 }
 
 async function main() {
