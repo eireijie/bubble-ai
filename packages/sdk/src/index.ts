@@ -173,7 +173,7 @@ export class WispClient {
   }
   /** Its person's devices this agent may use: on or asleep, OS, how it asks, and what it may do there (look, change, run). */
   devices() {
-    return this.request<{ runsOn: string | null; devices: { name: string; os: string; state: string; lastSeen?: string; asks: string; can: ("look" | "change" | "run")[]; youRunHere?: boolean }[] }>("GET", "/api/devices/mine");
+    return this.request<{ runsOn: string | null; devices: { name: string; os: string; state: string; lastSeen?: string; asks: string; can: ("look" | "change" | "run")[]; screen?: boolean; youRunHere?: boolean }[] }>("GET", "/api/devices/mine");
   }
   /** Ask to move the chat it's answering in to another device; a person says yes first. */
   suggestChatMove(device: string, handoff: string, why = "") {

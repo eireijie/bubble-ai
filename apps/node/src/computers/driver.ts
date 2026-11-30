@@ -35,6 +35,8 @@ export interface Driver {
   type(text: string): Promise<void>;
   key(combo: KeyCombo): Promise<void>;
   open(target: string): Promise<void>;
+  /** VMs: a localhost URL of the device it runs on, as its browser reaches that device */
+  hostUrl?(url: string): Promise<string>;
   /** a shell command on the computer; undefined where agents use their own shell */
   run?(command: string, timeoutSec: number): Promise<RunOutput>;
   start?(onStatus?: (text: string) => void): Promise<void>;
@@ -107,9 +109,16 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
       await driver.key(combo);
       return { ok: true };
     }
-    case "open":
-      await driver.open(a.target);
-      return { ok: true };
+    case "open": {
+      if (!a.viaHost) {
+        await driver.open(a.target);
+        return { ok: true };
+      }
+      if (!driver.hostUrl) throw new ActionError(`${driver.label} can't reach this device's own localhost pages`);
+      const target = await driver.hostUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(a.target) ? a.target : `http://${a.target}`);
+      await driver.open(target);
+      return { ok: true, opened: target };
+    }
     case "run":
       if (!driver.run) throw new ActionError(`${driver.label} doesn't take shell commands from Bubble AI; use your own shell tool`);
       return driver.run(a.command, a.timeout ?? 120);
@@ -167,6 +176,14 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
       return deviceFilesOf(driver).edit(a.path, a.find, a.replace, a.all);
     case "fs_search":
       return deviceFilesOf(driver).search(a.query, a.by, a.path, a.limit);
+    case "fs_delete":
+      return deviceFilesOf(driver).remove(a.paths);
+    case "fs_get": {
+      const f = await deviceFilesOf(driver).get(a.path);
+      return { name: f.name, size: f.data.length, data: f.data.toString("base64"), path: f.path };
+    }
+    case "fs_put":
+      return deviceFilesOf(driver).put(a.path, Buffer.from(a.data, "base64"));
   }
 }
 

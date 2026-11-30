@@ -46,6 +46,8 @@ Usage:
       Connect with saved settings; the older --hub and --token flags still work.
   bubble-ai node screen on|off|code|remote [off]
       Control screen sharing and its code on this computer.
+  bubble-ai node files on|off
+      Let agents you allowed use files in your home folder here (on unless turned off).
   bubble-ai node rustdesk [off]
       Set up RustDesk to reach this computer from anywhere; its ID shows on this device's page.
   bubble-ai node pause | bubble-ai node resume
@@ -62,6 +64,7 @@ Settings in DIR/node.json (all optional):
   "vmEngine": "podman"     use Podman instead of Docker for VMs
   "shareScreen": true      what \`bubble-ai node screen on\` sets
   "noScreen": true         never offer this device's own screen, even if shareScreen is on
+  "shareFiles": false      what \`bubble-ai node files off\` sets
 `;
 
 const { values, positionals } = parseArgs({
@@ -163,6 +166,21 @@ if (values.help || !cmd) {
     });
 } else if (cmd === "node" && sub === "screen") {
   await screen(positionals[2], positionals[3]);
+} else if (cmd === "node" && sub === "files") {
+  // agents using this device's files is decided here, like its screen; on unless turned off
+  const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
+  const what = positionals[2];
+  if (what === "on" || what === "off") {
+    saved.shareFiles = what === "on";
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
+  }
+  console.log(
+    saved.shareFiles === false
+      ? "Files are off. Agents can't find, read or change files on this computer. `bubble-ai node files on` to allow it."
+      : "Files are on. Agents you allowed (in Bubble AI, on each agent's page) can find, read, copy and change files in your home folder here, and ask you before deleting any. `bubble-ai node files off` to stop it.",
+  );
+  if (what && what !== "on" && what !== "off") process.exit(1);
 } else if (cmd === "node" && sub === "rustdesk") {
   await rustdesk(positionals[2]);
 } else if (cmd === "node" && (sub === "pause" || sub === "resume")) {
