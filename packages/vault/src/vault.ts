@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type Database from "better-sqlite3";
 import { fillFrontmatter, guessType, linkNames, mentions, noteWords, overlap } from "./filing.ts";
-import { basename, normalizeTarget, parseNote, withoutCode } from "./markdown.ts";
+import { basename, linkKey, normalizeTarget, parseNote, rewriteLinks, withoutCode } from "./markdown.ts";
 
 const exec = promisify(execFile);
 
@@ -306,17 +306,59 @@ export class Vault {
     });
   }
 
-  async move(from: string, to: string, author: CommitAuthor): Promise<NoteMeta> {
+  /**
+   * Move or rename a note and, as Obsidian does, update the [[links]] that pointed at it in other
+   * notes, all in one commit. Only links that resolved to this note and wouldn't any more are
+   * rewritten; #headings and |aliases stay. `relink` limits which notes may be changed (the mover's
+   * edit access): the others are listed in `notRelinked`.
+   */
+  async move(from: string, to: string, author: CommitAuthor, opts: { relink?: (path: string) => boolean } = {}): Promise<NoteMeta & { relinked: string[]; notRelinked: string[] }> {
     const a = notePath(from);
     const b = notePath(to);
     const note = await this.read(a);
-    return this.saving([a, b], async () => {
+    if (a.toLowerCase() !== b.toLowerCase() && (await fs.stat(this.resolve(b)).then(() => true, () => false))) throw new VaultError(`there's already a note at ${b}`, 409);
+    const all = this.list();
+    const stored = all.find((n) => n.path.toLowerCase() === a.toLowerCase())?.path ?? a;
+    const movedAll = all.map((n) => (n.path === stored ? { path: b, title: parseNote(b, note.content).title } : n));
+    const before = linkResolver(all);
+    const after = linkResolver(movedAll);
+    // the same by file name and path only: a link that found the note by its name must still find it by name
+    const beforeByName = linkResolver(all.map((n) => n.path));
+    const afterByName = linkResolver(movedAll.map((n) => n.path));
+    const needsRelink = (target: string, src: string, srcAfter: string) =>
+      before(target, src) === stored && (beforeByName(target, src) === stored ? afterByName(target, srcAfter) : after(target, srcAfter)) !== b;
+    // a link written as a path gets the new path; a name gets the new name, unless another note has it too
+    const name = basename(b);
+    const nameTaken = movedAll.some((n) => n.path !== b && normalizeTarget(basename(n.path)) === normalizeTarget(name));
+    const newTarget = (target: string) => (!target.includes("/") && !nameTaken ? name : b.replace(/\.md$/i, ""));
+    const relinkIn = (content: string, src: string, srcAfter: string) => rewriteLinks(content, (t) => (needsRelink(t, src, srcAfter) ? newTarget(t) : null));
+
+    const edits: { path: string; content: string }[] = [];
+    const notRelinked: string[] = [];
+    for (const n of all) {
+      if (n.path === stored || !n.links.some((t) => needsRelink(t, n.path, n.path))) continue;
+      if (opts.relink && !opts.relink(n.path)) {
+        notRelinked.push(n.path);
+        continue;
+      }
+      const old = await this.read(n.path).catch(() => null);
+      if (!old) continue;
+      const content = relinkIn(old.content, n.path, n.path);
+      if (content !== old.content) edits.push({ path: n.path, content });
+    }
+    const moved = relinkIn(note.content, stored, b);
+    return this.saving([a, b, ...edits.map((e) => e.path)], async () => {
       await fs.mkdir(path.dirname(this.resolve(b)), { recursive: true });
       await fs.rename(this.resolve(a), this.resolve(b));
-      this.unindex(a);
-      const meta = this.indexNote(b, note.content, Date.now());
-      await this.commit([a, b], author, `Move ${a} -> ${b}`);
-      return meta;
+      if (moved !== note.content) await fs.writeFile(this.resolve(b), moved, "utf8");
+      for (const e of edits) await fs.writeFile(this.resolve(e.path), e.content, "utf8");
+      const now = Date.now();
+      this.unindex(stored);
+      const meta = this.indexNote(b, moved, now);
+      for (const e of edits) this.indexNote(e.path, e.content, now);
+      const relinked = edits.map((e) => e.path);
+      await this.commit([stored, b, ...relinked], author, `Move ${a} -> ${b}${relinked.length ? ` and update links in ${relinked.length} note${relinked.length === 1 ? "" : "s"}` : ""}`);
+      return { ...meta, relinked, notRelinked };
     });
   }
 
@@ -331,12 +373,31 @@ export class Vault {
       .map((r) => ({ path: r.path, title: r.title, tags: JSON.parse(r.tags), links: links.get(r.path) ?? [], updatedAt: r.updated_at }));
   }
 
-  /** Notes linking to `rel`, matched Obsidian-style by basename or full path. */
+  /** Notes `allow` accepts whose [[links]] land on `rel` (resolved the way linkResolver does, among those notes). */
   backlinks(rel: string, allow?: (path: string) => boolean): string[] {
-    const p = notePath(rel);
-    const keys = [normalizeTarget(p), normalizeTarget(basename(p))];
-    const rows = this.db.prepare("SELECT DISTINCT src FROM vault_links WHERE target IN (?, ?) ORDER BY src").all(...keys) as { src: string }[];
-    return rows.map((r) => r.src).filter((s) => s !== p && (!allow || allow(s)));
+    const p = notePath(rel).toLowerCase();
+    const resolve = linkResolver(this.list((q) => q.toLowerCase() === p || !allow || allow(q)));
+    const rows = this.db.prepare("SELECT src, target FROM vault_links ORDER BY src").all() as { src: string; target: string }[];
+    const out = new Set<string>();
+    for (const r of rows) if (r.src.toLowerCase() !== p && (!allow || allow(r.src)) && resolve(r.target, r.src)?.toLowerCase() === p) out.add(r.src);
+    return [...out];
+  }
+
+  /**
+   * Where a note's [[links]] go: each target with the note it resolves to among the notes `allow`
+   * accepts, or null when there's no such note yet (or none the caller may see). Attachments are left out.
+   */
+  linksOut(rel: string, allow?: (path: string) => boolean): { target: string; path: string | null }[] {
+    const p = notePath(rel).toLowerCase();
+    const resolve = linkResolver(this.list(allow));
+    const rows = this.db.prepare("SELECT src, target FROM vault_links").all() as { src: string; target: string }[];
+    return rows.filter((r) => r.src.toLowerCase() === p && !isAttachment(r.target)).map((r) => ({ target: r.target, path: resolve(r.target, r.src) }));
+  }
+
+  /** Notes whose front matter says `type: <type>`, newest first. */
+  ofType(type: string, allow?: (path: string) => boolean): NoteMeta[] {
+    const rows = this.db.prepare("SELECT path, title, tags, updated_at FROM vault_notes WHERE type = ? ORDER BY updated_at DESC").all(type.toLowerCase()) as Row[];
+    return rows.filter((r) => !allow || allow(r.path)).map((r) => ({ path: r.path, title: r.title, tags: JSON.parse(r.tags), links: [], updatedAt: r.updated_at }));
   }
 
   /**
@@ -348,7 +409,7 @@ export class Vault {
   graph(allow?: (path: string) => boolean): VaultGraph {
     const rows = (this.db.prepare("SELECT path, title, tags, updated_at, type FROM vault_notes ORDER BY path").all() as (Row & { type: string | null })[]).filter((r) => !isMachinery(r.path) && (!allow || allow(r.path)));
     const paths = rows.map((r) => r.path);
-    const resolveIn = linkResolver(paths);
+    const resolveIn = linkResolver(rows);
     const linkRows = this.db.prepare("SELECT src, target FROM vault_links").all() as { src: string; target: string }[];
     const visible = new Set(paths);
     const edges = new Map<string, GraphEdge>();
@@ -356,7 +417,7 @@ export class Vault {
     for (const l of linkRows) {
       if (!visible.has(l.src)) continue;
       // attachments (![[photo.png]]) aren't notes
-      if (/\.(png|jpe?g|gif|svg|webp|pdf|mp[34]|mov|wav|canvas)$/i.test(l.target)) continue;
+      if (isAttachment(l.target)) continue;
       let to = resolveIn(l.target, l.src);
       if (!to) {
         to = `ghost:${l.target}`;
@@ -377,19 +438,9 @@ export class Vault {
     return { nodes: [...nodes, ...ghosts.values()], edges: [...edges.values()] };
   }
 
-  /** Resolve a wikilink target to a note path, preferring the same scope folder. */
-  resolveLink(target: string, fromPath?: string): string | null {
-    const t = normalizeTarget(target);
-    const all = this.list().map((n) => n.path);
-    const exact = all.find((p) => normalizeTarget(p) === t);
-    if (exact) return exact;
-    const byName = all.filter((p) => normalizeTarget(basename(p)) === t);
-    if (fromPath) {
-      const dir = fromPath.split("/").slice(0, 2).join("/");
-      const local = byName.find((p) => p.startsWith(dir + "/"));
-      if (local) return local;
-    }
-    return byName[0] ?? null;
+  /** Resolve a wikilink target to a note path (see linkResolver), preferring the linking note's scope. */
+  resolveLink(target: string, fromPath?: string, allow?: (path: string) => boolean): string | null {
+    return linkResolver(this.list(allow))(target, fromPath);
   }
 
   /**
@@ -397,18 +448,44 @@ export class Vault {
    * match any of the meaningful words (finding memory related to a message).
    */
   search(query: string, allow?: (path: string) => boolean, limit = 20, mode: "all" | "any" = "all"): SearchHit[] {
-    const q = toFtsQuery(query, mode);
-    if (!q) return [];
+    // a search box takes Obsidian's operators: tag:#x, path:shared/projects, file:name, "a phrase"
+    const ops = mode === "all" ? parseSearch(query) : null;
+    const only = ops ? this.searchFilter(ops) : null;
+    const ok = (p: string) => (!allow || allow(p)) && (!only || only(p));
+    const q = ops ? [toFtsQuery(ops.words.join(" ")), ...ops.phrases.map((p) => `"${p}"`)].filter(Boolean).join(" ") : toFtsQuery(query, mode);
+    if (!q) {
+      if (!only) return [];
+      // only operators: the newest notes that pass them
+      const rows = this.db.prepare("SELECT n.path, n.title, substr(f.body, 1, 400) AS body FROM vault_notes n LEFT JOIN vault_fts f ON f.path = n.path ORDER BY n.updated_at DESC").all() as { path: string; title: string; body: string | null }[];
+      return rows
+        .filter((r) => ok(r.path))
+        .slice(0, limit)
+        .map((r) => ({ path: r.path, title: r.title, snippet: snippetOf(r.body ?? "") }));
+    }
     const page = 100;
     const stmt = this.db.prepare(`SELECT path, title, snippet(vault_fts, 2, '**', '**', '…', 12) AS snippet FROM vault_fts WHERE vault_fts MATCH ? ORDER BY rank LIMIT ? OFFSET ?`);
     // filter page by page so notes the caller can't read never crowd out ones it can
     const out: SearchHit[] = [];
     for (let offset = 0; out.length < limit; offset += page) {
       const rows = stmt.all(q, page, offset) as SearchHit[];
-      for (const r of rows) if ((!allow || allow(r.path)) && out.push(r) >= limit) break;
+      for (const r of rows) if (ok(r.path) && out.push(r) >= limit) break;
       if (rows.length < page) break;
     }
     return out;
+  }
+
+  /** The tag:, path: and file: parts of a search as one check, or null when there are none. */
+  private searchFilter(ops: SearchQuery): ((path: string) => boolean) | null {
+    if (!ops.tags.length && !ops.paths.length && !ops.files.length) return null;
+    const tags = new Map<string, string[]>();
+    if (ops.tags.length) {
+      for (const r of this.db.prepare("SELECT path, tags FROM vault_notes").all() as { path: string; tags: string }[]) tags.set(r.path, (JSON.parse(r.tags) as string[]).map((t) => t.toLowerCase()));
+    }
+    return (p) =>
+      // tag:#work also finds #work/acme, as in Obsidian
+      ops.tags.every((t) => (tags.get(p) ?? []).some((have) => have === t || have.startsWith(t + "/"))) &&
+      ops.paths.every((x) => p.toLowerCase().includes(x)) &&
+      ops.files.every((f) => linkKey(basename(p)).includes(f));
   }
 
   async history(rel: string, limit = 50): Promise<HistoryEntry[]> {
@@ -451,8 +528,9 @@ export class Vault {
   }
 
   /** Recent commits across the vault, newest first, with the notes each one touched. */
-  async changes(limit = 100): Promise<Change[]> {
-    const { stdout } = await this.git(["log", `-n${limit}`, "--name-status", "-M", "--format=%x1e%H%x1f%an%x1f%aI%x1f%s"]);
+  async changes(limit = 100, opts: { since?: Date } = {}): Promise<Change[]> {
+    const since = opts.since && !Number.isNaN(opts.since.getTime()) ? [`--since=${opts.since.toISOString()}`] : [];
+    const { stdout } = await this.git(["log", `-n${limit}`, ...since, "--name-status", "-M", "--format=%x1e%H%x1f%an%x1f%aI%x1f%s"]);
     const kinds: Record<string, Change["files"][number]["change"]> = { A: "added", M: "modified", D: "deleted", R: "renamed" };
     return stdout
       .split("\x1e")
@@ -466,7 +544,9 @@ export class Vault {
           .filter((f) => f.length >= 2 && f[f.length - 1].toLowerCase().endsWith(".md"))
           .map((f) => ({ path: f[f.length - 1], change: kinds[f[0][0]] ?? "modified", ...(f[0][0] === "R" ? { from: f[1] } : {}) }));
         return { hash, author: this.credit(hash, author), date, message, files };
-      });
+      })
+      // git reads some dates loosely (or not at all, far in the future): check again
+      .filter((c) => !since.length || Date.parse(c.date) >= opts.since!.getTime());
   }
 
   async readAt(rel: string, hash: string): Promise<string> {
@@ -850,26 +930,49 @@ export function folderKind(p: string): FolderKind {
 }
 
 /**
- * Obsidian-style link resolution among `paths`: the exact path, then a note with that name,
- * preferring one in the linking note's own scope (`shared/`, or `agents/<id>/`, `people/<id>/`…).
+ * Obsidian-style link resolution among `notes` (paths, or notes with their titles), the way
+ * people expect a [[link]] to land: the exact path, then a note with exactly that file name, then
+ * the same with case, spaces, dashes and underscores ignored ([[Cloudflare Pages]] finds
+ * `cloudflare-pages.md`; [[topics/cloudflare pages]] finds `shared/topics/cloudflare-pages.md`),
+ * then a note with that title. Among several, one in the linking note's own scope (`shared/`, or
+ * `agents/<id>/`, `people/<id>/`…) wins.
  */
-export function linkResolver(paths: string[]): (target: string, from?: string | null) => string | null {
+export function linkResolver(notes: (string | { path: string; title?: string })[]): (target: string, from?: string | null) => string | null {
   const exact = new Map<string, string>();
+  const loose = new Map<string, string>();
   const byName = new Map<string, string[]>();
-  for (const p of paths) {
+  const byLooseName = new Map<string, string[]>();
+  const byTitle = new Map<string, string[]>();
+  const add = (m: Map<string, string[]>, k: string, p: string) => m.set(k, [...(m.get(k) ?? []), p]);
+  const all: string[] = [];
+  for (const n of notes) {
+    const p = typeof n === "string" ? n : n.path;
+    all.push(p);
     exact.set(normalizeTarget(p), p);
-    const k = normalizeTarget(basename(p));
-    byName.set(k, [...(byName.get(k) ?? []), p]);
+    if (!loose.has(linkKey(p))) loose.set(linkKey(p), p);
+    add(byName, normalizeTarget(basename(p)), p);
+    add(byLooseName, linkKey(basename(p)), p);
+    const title = typeof n === "string" ? "" : (n.title ?? "");
+    if (title.trim()) add(byTitle, linkKey(title), p);
   }
   return (target, from) => {
     const t = normalizeTarget(target);
+    if (!t) return null;
     const hit = exact.get(t);
     if (hit) return hit;
-    const named = byName.get(t) ?? [];
     const scope = from?.split("/").slice(0, from.startsWith("shared/") ? 1 : 2).join("/");
-    return (scope && named.find((p) => p.startsWith(scope + "/"))) || named[0] || null;
+    const pick = (named: string[] | undefined) => (named?.length ? (scope && named.find((p) => p.startsWith(scope + "/"))) || named[0] : null);
+    const k = linkKey(t);
+    if (t.includes("/")) {
+      // a partial path ([[topics/cloudflare-pages]]) ends a full one
+      return pick(all.filter((p) => normalizeTarget(p).endsWith("/" + t))) ?? loose.get(k) ?? pick(all.filter((p) => linkKey(p).endsWith("/" + k)));
+    }
+    return pick(byName.get(t)) ?? pick(byLooseName.get(k)) ?? pick(byTitle.get(k));
   };
 }
+
+/** A link to a picture, file or canvas (![[photo.png]]) rather than a note. */
+const isAttachment = (target: string) => /\.(png|jpe?g|gif|svg|webp|pdf|mp[34]|mov|wav|canvas)$/i.test(target);
 
 /** Notes that run agents rather than hold knowledge (skills, souls): never suggested as links or merges. */
 const isMachinery = (p: string) => /(^|\/)skills\/[^/]+\/SKILL\.md$/i.test(p) || /(^|\/)SOUL\.md$/i.test(p);
@@ -883,6 +986,39 @@ export function notePath(rel: string): string {
 const STOPWORDS = new Set(
   "a an and are as at be but by can could did do does for from had has have how i if in into is it its just me my of on or our so than that the their them then there these they this to was we were what when where which who why will with would you your about please thanks hey hi ok okay".split(" "),
 );
+
+/** A search box query taken apart: plain words, "quoted phrases", and tag:/path:/file: filters (lowercased). */
+export interface SearchQuery {
+  words: string[];
+  phrases: string[];
+  tags: string[];
+  paths: string[];
+  files: string[];
+}
+
+/** Read Obsidian-style search operators: `tag:#x` or `tag:x`, `path:shared/projects`, `file:name`, `"a phrase"` (values can be quoted too). */
+export function parseSearch(query: string): SearchQuery {
+  const out: SearchQuery = { words: [], phrases: [], tags: [], paths: [], files: [] };
+  for (const m of query.matchAll(/\b(tag|path|file):(?:"([^"]*)"|(\S+))|"([^"]*)"|(\S+)/gi)) {
+    const [, op, quoted, bare, phrase, word] = m;
+    if (op) {
+      const v = (quoted ?? bare ?? "").trim().toLowerCase();
+      if (!v) continue;
+      if (op.toLowerCase() === "tag") out.tags.push(v.replace(/^#/, ""));
+      else if (op.toLowerCase() === "path") out.paths.push(v.replace(/^\/+/, ""));
+      else out.files.push(linkKey(v));
+    } else if (phrase !== undefined) {
+      const p = phrase.replace(/"/g, " ").trim();
+      if (p) out.phrases.push(p);
+    } else if (word) out.words.push(word);
+  }
+  return out;
+}
+
+const snippetOf = (body: string) => {
+  const s = withoutCode(body).replace(/^#+\s+.*$/m, "").replace(/\s+/g, " ").trim();
+  return s.length > 160 ? s.slice(0, 160) + "…" : s;
+};
 
 /** Turn free text into a safe FTS5 prefix query: every word ("all"), or any meaningful word ("any"). */
 function toFtsQuery(q: string, mode: "all" | "any" = "all"): string {

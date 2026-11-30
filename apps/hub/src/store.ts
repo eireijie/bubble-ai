@@ -331,6 +331,16 @@ export class Store {
     this.db.prepare("DELETE FROM agents WHERE id = ?").run(agentId);
   }
 
+  /** An agent opened a handoff note (memory_handoff): it stops being listed in its runs. Paths are kept lowercased. */
+  markHandoffRead(agentId: string, path: string) {
+    this.db.prepare("INSERT OR IGNORE INTO handoff_reads (agent_id, path, read_at) VALUES (?, ?, ?)").run(agentId, path.toLowerCase(), new Date().toISOString());
+  }
+
+  /** The handoff notes this agent has opened, lowercased. */
+  handoffsRead(agentId: string): Set<string> {
+    return new Set((this.db.prepare("SELECT path FROM handoff_reads WHERE agent_id = ?").all(agentId) as { path: string }[]).map((r) => r.path));
+  }
+
   private agentRow(agentId: string) {
     return this.db.prepare("SELECT * FROM agents WHERE id = ?").get(agentId) as AgentRow | undefined;
   }

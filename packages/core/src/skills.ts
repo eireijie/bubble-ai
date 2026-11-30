@@ -582,7 +582,7 @@ Memory is a shared second brain: markdown notes that link to each other with \`[
 Save as you go, before you reply: when you finish a task, someone decides something, a person tells you how they like things, or you learn how a connected app or site works. If the same kind of task comes up again, or someone shows you how they want it done, save the steps with skill_save. If you don't save, Bubble AI asks you to in a short pass after the chat goes quiet, which costs more.
 
 ## 1. Search first
-- memory_search for the person, project or topic before writing. Open the closest matches with memory_read.
+- memory_search for the person, project or topic before writing. Open the closest matches with memory_read. Narrow a search with \`tag:#x\`, \`path:shared/projects\`, \`file:name\` or \`"an exact phrase"\`; memory_tree shows which folders hold what.
 - If a note on the same idea exists, **update it** (memory_read, then memory_write the whole note with your change) instead of making a near-duplicate. Bubble AI refuses a new note that repeats one and names the note to update.
 - When a save comes back with "Similar notes", read them and merge if it's the same idea.
 
@@ -626,7 +626,11 @@ Bubble AI fills in \`type\`, \`created\` and \`updated\` if you leave them out, 
 - When a save comes back with "Mentions you could link", add the links that fit.
 - A note that links nothing gets a "Related:" line from Bubble AI. Swap in better links when you know them.
 
-## 7. Never save secrets
+## 7. Pass it on
+- To hand results, context or next steps to another agent or team, use **memory_handoff** (to, title, text, links). They see it the next time they work, until they open it.
+- memory_recent shows what others changed lately; look there when you pick up shared work.
+
+## 8. Never save secrets
 No passwords, API keys, tokens, card numbers or one-time codes, not even in your private folder. Write where the secret lives instead ("the API key is in the GitHub connected app").`,
 };
 

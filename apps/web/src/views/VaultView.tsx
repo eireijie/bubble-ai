@@ -18,6 +18,12 @@ import { lastAuthors, saveView, savedView, type MemoryView } from "./memory/logi
 
 const norm = (s: string) => s.trim().replace(/\.md$/i, "").toLowerCase();
 const base = (p: string) => p.split("/").pop()!.replace(/\.md$/i, "");
+/** A link's key with case, spaces, dashes and underscores not mattering. */
+const loose = (s: string) =>
+  norm(s)
+    .split("/")
+    .map((x) => x.replace(/[\s_-]+/g, " ").trim())
+    .join("/");
 
 function snippetHtml(s: string) {
   const esc = s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!);
@@ -121,16 +127,23 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
     setRecent(false);
   }, [isNote, path]);
 
-  /** Obsidian-style resolution: exact path, then basename (preferring the same top folder). */
+  /**
+   * Obsidian-style resolution, as the hub's linkResolver does it: exact path, then exact file name,
+   * then the same ignoring case, spaces, dashes and underscores ([[Cloudflare Pages]] finds
+   * cloudflare-pages.md), then the note's title. Among several, the linking note's own scope wins.
+   */
   const resolve = useCallback(
     (target: string, from?: string | null): string | null => {
       if (!notes) return null;
       const t = norm(target);
+      if (!t) return null;
       const exact = notes.find((n) => norm(n.path) === t);
       if (exact) return exact.path;
-      const byName = notes.filter((n) => norm(base(n.path)) === t);
       const scope = from?.split("/").slice(0, from.startsWith("shared/") ? 1 : 2).join("/");
-      return (scope && byName.find((n) => n.path.startsWith(scope + "/"))?.path) || byName[0]?.path || null;
+      const pick = (found: NoteMeta[]) => (found.length ? (scope && found.find((n) => n.path.startsWith(scope + "/"))?.path) || found[0].path : null);
+      const k = loose(t);
+      if (t.includes("/")) return pick(notes.filter((n) => norm(n.path).endsWith("/" + t))) ?? pick(notes.filter((n) => loose(n.path) === k || loose(n.path).endsWith("/" + k)));
+      return pick(notes.filter((n) => norm(base(n.path)) === t)) ?? pick(notes.filter((n) => loose(base(n.path)) === k)) ?? pick(notes.filter((n) => !!n.title?.trim() && loose(n.title) === k));
     },
     [notes],
   );
