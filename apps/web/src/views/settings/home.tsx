@@ -11,7 +11,8 @@ import { machinesOn, useDevices } from "../../devices.ts";
 import { useNoteStatus } from "../../noteStatus.ts";
 import { useReadyChecklist } from "../../onboarding.ts";
 import { STOPS, TOTAL, seenCount } from "../../tour.ts";
-import { initialsOf, modNav } from "../../components/Rail.tsx";
+import { modNav } from "../../components/Rail.tsx";
+import { YourPhotoButton } from "../../components/personFace.tsx";
 import { isOn, useConnectors } from "../../components/ConnectParts.tsx";
 import { BubbleIcon } from "../../components/icons.tsx";
 import { PlaceIcon, type PlaceKey } from "../../components/r11Icons.tsx";
@@ -23,7 +24,7 @@ import { FIVE_LABEL, FIVE_ROUTE, fivePages, type Five } from "./map.ts";
 
 const IC = { size: 18, strokeWidth: 1.8 };
 
-/** Each settings page's line icon, and the one line under its name on the Profile. */
+/** Each settings page's line icon on the Profile. */
 export const FIVE_ICON: Record<Five, ReactNode> = {
   you: <UserRound {...IC} />,
   agents: <SlidersHorizontal {...IC} />,
@@ -32,15 +33,6 @@ export const FIVE_ICON: Record<Five, ReactNode> = {
   about: <Info {...IC} />,
   learn: <Compass {...IC} />,
   mods: <Blocks {...IC} />,
-};
-const FIVE_SUB: Record<Five, string> = {
-  you: "Name, look, notifications, voice",
-  agents: "Defaults, ask before, AI accounts, passwords",
-  computers: "Away from home, phone, sizes",
-  mods: "Turn extras on and off",
-  privacy: "Password, people, memory access, backup",
-  about: "Version, updates, hub address",
-  learn: "",
 };
 
 interface Usage {
@@ -105,17 +97,14 @@ function Chev() {
   return <ChevronRight size={14} strokeWidth={2} className="shrink-0 text-faint" aria-hidden />;
 }
 
-/** One row of a Profile card: a line icon, the name (and one line under it), a value, a chevron. */
-function PRow({ icon, label, sub, value, to, onClick, danger, chevron = true }: { icon: ReactNode; label: string; sub?: string; value?: ReactNode; to?: string; onClick?: () => void; danger?: boolean; chevron?: boolean }) {
+/** One row of a Profile card: a line icon, the name, a value, a chevron. */
+function PRow({ icon, label, value, to, onClick, danger, chevron = true }: { icon: ReactNode; label: string; value?: ReactNode; to?: string; onClick?: () => void; danger?: boolean; chevron?: boolean }) {
   const inner = (
     <>
       <span className="pf-ic" aria-hidden>
         {icon}
       </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">{label}</span>
-        {sub && <span className="pf-sub truncate">{sub}</span>}
-      </span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
       {(value != null || chevron) && (
         <span className="pf-val">
           {value}
@@ -124,7 +113,7 @@ function PRow({ icon, label, sub, value, to, onClick, danger, chevron = true }: 
       )}
     </>
   );
-  const cls = cx("pf-row", sub && "is-two", danger && "text-bad!");
+  const cls = cx("pf-row", danger && "text-bad!");
   if (to)
     return (
       <a href={to} className={cls}>
@@ -138,11 +127,11 @@ function PRow({ icon, label, sub, value, to, onClick, danger, chevron = true }: 
   );
 }
 
-function Card({ cap, children, className }: { cap?: string; children: ReactNode; className?: string }) {
+/** A group of rows, with no title over it: `label` is for screen readers. */
+function Card({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
-    <section aria-label={cap} className={className}>
-      {cap && <h2 className="pf-cap">{cap}</h2>}
-      <div className="pf-card">{children}</div>
+    <section aria-label={label} className={cx("pf-card", className)}>
+      {children}
     </section>
   );
 }
@@ -166,7 +155,8 @@ function Tile({ place, label, line, dot, to, "data-tour": tour }: { place: Place
 /**
  * The Profile (2026-11-28 "Profile holds everything"): the home of everything that isn't a chat. It
  * replaces the sidebar's places row, the More menu and the settings home; every feature keeps one
- * home, and this is where the way to it is. Your name and Edit profile at the top. Then, on the
+ * home, and this is where the way to it is. Your photo (a click changes it), name, email and Edit
+ * profile at the top; no titles over the groups and no second lines under the rows. Then, on the
  * left, your three places (Computers, Memory, Marketplace) with what's going on in each, your agents
  * and their work, the pages mods add, and this week's usage; on the right, the settings search, the
  * six settings pages, Help, your workspace and Sign out. Desktops show it as a two-column pop-up
@@ -194,13 +184,13 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
   const elsewhere = allOrgs.some((o) => o.unread && !o.current && o.id !== me.workspace.id);
   const page = (p: Five) => href({ view: "settings", page: FIVE_ROUTE[p] });
   const to = (r: Route) => href(r);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   const onCount = machinesOn(guest ? [] : devices, computers);
   const working = [...new Set(Object.values(live).map((r) => r.agentId))].map((id) => agents.find((a) => a.id === id)?.name).filter((n): n is string => !!n);
   const connected = connectors?.filter(isOn).length ?? null;
   const deviceCount = devices?.filter((d) => d.mine || d.shared).length ?? 0;
   const modsOn = FEATURE_KEYS.filter((k) => features[k]).length;
-  const role = me.role === "owner" ? `Owner of ${orgName}` : me.role === "guest" ? `Guest in ${orgName}` : `Member of ${orgName}`;
   const mods = guest ? [] : modNav(features);
   const pageValue: Partial<Record<Five, ReactNode>> = {
     computers: deviceCount > 0 ? deviceCount : undefined,
@@ -210,20 +200,14 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
 
   const header = (
     <header className="flex items-center gap-4">
-      <span className="pf-me" aria-hidden>
-        {initialsOf(me.user.name)}
-      </span>
+      <YourPhotoButton className="pf-me" onError={setPhotoError} />
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-[20px] font-[650] leading-6 tracking-[-0.01em]">{me.user.name}</h1>
-        {/* a phone has no room for both on one line: the email, then the role under it */}
-        {wide ? (
-          <div className="truncate text-[13px] leading-[18px] text-muted">{[me.user.email, role].filter(Boolean).join(" · ")}</div>
-        ) : (
-          [me.user.email, role].filter(Boolean).map((line) => (
-            <div key={line} className="truncate text-[13px] leading-[18px] text-muted">
-              {line}
-            </div>
-          ))
+        <div className="truncate text-[13px] leading-[18px] text-muted">{me.user.email}</div>
+        {photoError && (
+          <div role="alert" className="truncate text-[13px] leading-[18px] text-bad">
+            {photoError}
+          </div>
         )}
       </div>
       <a href={page("you")} className="pf-pill">
@@ -241,22 +225,22 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
     <div className="grid grid-cols-3 gap-2">
       {!guest && <Tile place="computers" label="Computers" line={computersLine(onCount, working)} dot={onCount > 0 ? "#30d158" : null} to={to({ view: "computers", computerId: null })} data-tour="computers" />}
       <Tile place="memory" label="Memory" line={notesLine(notes, fresh)} dot={fresh > 0 ? "var(--wisp)" : null} to={to({ view: "vault", path: null })} data-tour="vault" />
-      {!guest && <Tile place="marketplace" label="Marketplace" line={connected == null ? "" : `${connected} connected`} to={to({ view: "marketplace" })} data-tour="apps" />}
+      {!guest && <Tile place="marketplace" label="Marketplace" line={connected == null ? "" : `${connected} added`} to={to({ view: "marketplace" })} data-tour="apps" />}
     </div>
   );
 
   const work = (
-    <Card cap="Agents and work">
-      <PRow icon={<BubbleIcon {...IC} />} label="All agents" value={agents.length} to={to({ view: "agents", agentId: null })} />
+    <Card label="Agents and work">
+      <PRow icon={<BubbleIcon {...IC} />} label="Agents" value={agents.length} to={to({ view: "agents", agentId: null })} />
       {!guest && <PRow icon={<Bell {...IC} />} label="Needs you" value={inbox > 0 ? <span className="pf-count">{inbox > 99 ? "99+" : inbox}</span> : undefined} to={to({ view: "dashboard" })} />}
       {!guest && features.tasks && <PRow icon={<ListTodo {...IC} />} label="Tasks" value={openTasks ? `${openTasks} open` : undefined} to={to({ view: "tasks" })} />}
-      <PRow icon={<Users {...IC} />} label="Browse teams" onClick={() => useStore.setState({ channelBrowser: { sectionId: null } })} />
+      <PRow icon={<Users {...IC} />} label="Teams" onClick={() => useStore.setState({ channelBrowser: { sectionId: null } })} />
       {!guest && ready.started && ready.left > 0 && <PRow icon={<ListChecks {...IC} />} label="Finish setup" value={`${ready.left} left`} to={to({ view: "settings", page: "learn" })} />}
     </Card>
   );
 
   const fromMods = mods.length > 0 && (
-    <Card cap="From your mods">
+    <Card label="From your mods">
       {mods.map((m) => (
         <PRow key={m.feature} icon={m.icon(18)} label={m.label} to={to(m.to)} />
       ))}
@@ -266,7 +250,7 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
   const week = !guest && (
     <a href={to({ view: "settings", page: "usage" })} className="pf-usage">
       <span className="flex justify-between gap-3 text-[14px]">
-        <span>Usage this week</span>
+        <span>This week</span>
         <span className="text-[13px] text-muted">{usage == null ? "" : !usage.tokens ? "None yet" : usage.pct != null ? `${usage.pct}%` : `${compact(usage.tokens)} tokens`}</span>
       </span>
       <span className="pf-bar" aria-hidden>
@@ -276,15 +260,15 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
   );
 
   const settings = (
-    <Card cap="Settings">
+    <Card label="Settings">
       {pages.map((p) => (
-        <PRow key={p} icon={FIVE_ICON[p]} label={FIVE_LABEL[p]} sub={FIVE_SUB[p]} value={pageValue[p]} to={page(p)} />
+        <PRow key={p} icon={FIVE_ICON[p]} label={FIVE_LABEL[p]} value={pageValue[p]} to={page(p)} />
       ))}
     </Card>
   );
 
   const help = (
-    <Card cap="Help">
+    <Card label="Help">
       <PRow icon={<LifeBuoy {...IC} />} label="Help and fixes" to={to({ view: "help" })} />
       {!guest && <PRow icon={<Compass {...IC} />} label="Show me around" value={learnSeen < TOTAL ? `${learnSeen} of ${TOTAL}` : undefined} chevron={false} onClick={() => startTour(learnSeen >= TOTAL ? 0 : undefined)} />}
       <PRow icon={<Sparkles {...IC} />} label="What's new" to={to({ view: "settings", page: "updates", item: "news" })} />

@@ -34,6 +34,8 @@ export interface Member {
   email: string;
   name: string;
   role: string;
+  /** their picture ("/api/files/<id>"), or null for their initials; missing from older hubs */
+  photo?: string | null;
 }
 
 /** A channel as the sidebar sees it: membership, size and your read state. */

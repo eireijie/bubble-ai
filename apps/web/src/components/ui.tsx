@@ -10,6 +10,8 @@ import { MotionMark } from "./MotionMark.tsx";
 import { PasswordInput } from "./PasswordInput.tsx";
 import { familyColor } from "../ghostFamily.ts";
 import { useStore } from "../store.ts";
+import { initialsOf, usePersonPhoto } from "./personFace.tsx";
+import { LookPhoto, lookPhotoId } from "./lookPhoto.tsx";
 import { agentMood } from "../ghostMood.ts";
 import { EASE, play, useOnChange, usePresence, useSheetBackdrop } from "../motion.ts";
 import { motionReduced } from "../theme.ts";
@@ -175,17 +177,17 @@ export function AgentAvatar({
   );
 }
 
-export function UserAvatar({ name, size = 32 }: { name: string; size?: number }) {
-  // people get round initials; agents get ghosts, so the two never look alike
-  const initials = name
-    .split(/\s+/)
-    .map((p) => p[0])
-    .slice(0, 2)
-    .join("")
-    .toUpperCase();
+/**
+ * A person: their picture when they set one, else round initials; agents get ghosts, so the two
+ * never look alike. `id` finds their picture (you or anyone in the workspace); `photo` gives it outright.
+ */
+export function UserAvatar({ name, size = 32, id, photo }: { name: string; size?: number; id?: string | null; photo?: string | null }) {
+  const stored = usePersonPhoto(id);
+  const face = lookPhotoId(photo !== undefined ? photo : stored);
+  if (face) return <LookPhoto id={face} size={size} />;
   return (
     <div className="shrink-0 rounded-full grid place-items-center bg-chip text-muted font-medium" style={{ width: size, height: size, fontSize: Math.max(10, size * 0.4) }}>
-      {initials || "?"}
+      {initialsOf(name)}
     </div>
   );
 }

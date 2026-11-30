@@ -34,7 +34,7 @@ const PAGE = 100;
 /**
  * What the view button opens: the three views with a check on the current one, then the quiet
  * ways out of the list: who changed what, About you, Import memory, Memory's settings (the Memory
- * group of Privacy and data), and seeing memory as an agent does.
+ * group of Privacy), and seeing memory as an agent does.
  */
 export function ViewMenu({ view, onView, onRecent, onSeeAs, close }: { view: MemoryView; onView: (view: MemoryView) => void; onRecent: () => void; onSeeAs?: () => void; close: () => void }) {
   const quiet = cx(menuRow, "text-muted");
@@ -62,7 +62,7 @@ export function ViewMenu({ view, onView, onRecent, onSeeAs, close }: { view: Mem
       <a role="menuitem" href={href({ view: "settings", page: "memory", item: "import" })} onClick={close} className={quiet}>
         Import memory
       </a>
-      {/* who can see what, where memory is kept, Obsidian and backups: Privacy and data's Memory group */}
+      {/* who can see what, where memory is kept, Obsidian and backups: Privacy's Memory group */}
       <a role="menuitem" href={href({ view: "settings", page: "security", item: MEMORY_GROUP })} onClick={close} className={quiet}>
         Settings
       </a>

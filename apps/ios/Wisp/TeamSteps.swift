@@ -522,8 +522,11 @@ private struct StepCard: View {
   @ViewBuilder private func visual(size: CGFloat) -> some View {
     switch step.kind {
     case .ask:
-      Text(initials).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(Palette.muted)
-        .frame(width: size, height: size).background(Circle().fill(Palette.badge))
+      if let id = LookPhoto.fileId(store.me?.photo) { LookPhoto(id: id, size: size) }
+      else {
+        Text(initials).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(Palette.muted)
+          .frame(width: size, height: size).background(Circle().fill(Palette.badge))
+      }
     case .handoff:
       Image(systemName: "arrow.up.forward.square").font(.system(size: size * 0.45)).foregroundStyle(Palette.muted)
         .frame(width: size, height: size).background(Circle().fill(Palette.badge))

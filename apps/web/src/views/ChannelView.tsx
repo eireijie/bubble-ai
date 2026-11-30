@@ -965,7 +965,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
                 <AgentAvatar agent={agent} size={32} />
               </button>
             ) : (
-              <UserAvatar name={name} size={32} />
+              <UserAvatar name={name} id={m.author.id} size={32} />
             ))}
         </div>
       )}

@@ -129,7 +129,12 @@ struct StatusDot: View {
 struct PersonAvatar: View {
   var name: String
   var size: CGFloat = 36
+  /** their picture ("/api/files/<id>"), shown instead of the initials */
+  var photo: String? = nil
   var body: some View {
+    if let id = LookPhoto.fileId(photo) { LookPhoto(id: id, size: size) } else { letters }
+  }
+  private var letters: some View {
     Text(initials)
       .font(.system(size: size * 0.38, weight: .semibold))
       .foregroundStyle(Color(.systemBackground))
