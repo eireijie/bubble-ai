@@ -84,6 +84,7 @@ struct ChannelView: View {
             thread: ThreadRef(channelId: channel.id, rootId: m.id), working: inThreads.filter { store.activityThread[$0.id] == m.id || (store.activityPath[$0.id] ?? []).contains(m.id) })
             .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
         }
+        WorkingRows(channel: current)
         ForEach(store.streaming(in: channel.id, thread: nil)) { StreamingRow(run: $0).workingArrival() }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
@@ -278,7 +279,7 @@ struct ChannelView: View {
     } center: {
       Button { showDetails = true } label: {
         VStack(spacing: 4) {
-          if let agent = store.dmAgent(current) { AgentAvatar(agent: agent, size: 46, showStatus: false) }
+          if let agent = store.dmAgent(current) { AgentAvatar(agent: agent, size: 46, showStatus: false, chat: current.id) }
           else { TeamGhosts(agents: teamAgents, seed: current.name, size: 40, iconFileId: current.settings?.iconFileId) }
           HStack(spacing: 3) {
             Text(store.title(of: current)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
@@ -637,7 +638,7 @@ struct EmptyChannel: View {
   var body: some View {
     VStack(spacing: 10) {
       if let a = store.dmAgent(channel) {
-        AgentAvatar(agent: a, size: 72, showStatus: false, interactive: true)
+        AgentAvatar(agent: a, size: 72, showStatus: false, interactive: true, hero: true)
         Text(a.name).font(.system(size: 20, weight: .semibold))
         Text("This is the start of your conversation with @\(a.handle). Ask it anything, or hand it a task.")
           .font(.system(size: 15)).foregroundStyle(Palette.muted)

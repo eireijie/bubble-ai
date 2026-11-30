@@ -15,8 +15,9 @@ struct ActivityPill: View {
 
   private var working: [Agent] {
     if let thread { return store.working(in: channel.id, thread: thread) }
+    let here = Set(store.workingHere(channel).map(\.id))
     return store.agents.filter { a in
-      a.status == .busy && (store.activityChannel[a.id] == channel.id || (store.activityChannel[a.id] == nil && store.dmAgent(channel)?.id == a.id))
+      !here.contains(a.id) && a.status == .busy && (store.activityChannel[a.id] == channel.id || (store.activityChannel[a.id] == nil && store.dmAgent(channel)?.id == a.id))
     }
   }
 
