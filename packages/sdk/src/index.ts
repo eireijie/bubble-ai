@@ -296,7 +296,7 @@ export class WispClient {
   }
   /** Start watching an app for the person (an agent watches for itself; a person names agentIds). The first look happens now, so a bad key fails here. */
   startWatch(w: { service: WatchService; connectorId?: string; app?: string; key?: Record<string, string>; config?: Record<string, string | string[]>; label?: string; everyMinutes?: number; agentIds?: string[] }) {
-    return this.request<Watch & { backgroundOn: boolean; turnedOn?: boolean; estimate: { note: string }; announce?: string | null }>("POST", "/api/watches", w);
+    return this.request<Watch & { backgroundOn: boolean; turnedOn?: boolean; pageRead?: boolean; estimate: { note: string }; announce?: string | null }>("POST", "/api/watches", w);
   }
   /** What an agent watches for you, and the apps it's connected to that nothing watches, with why. */
   agentWatching(agentId: string) {

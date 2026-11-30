@@ -97,7 +97,7 @@ export function registerWatchesApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const app = w.connectorId ? hub.connectors.get(w.connectorId)?.name : undefined;
     const announce = run?.kind === "background" ? `watching:${connectorSlug(app ?? w.service)}` : null;
     if (announce) hub.watches.announce(run!.id, announce);
-    return { ...withEstimate(w), backgroundOn: !!b?.enabled, turnedOn, announce };
+    return { ...withEstimate(w), backgroundOn: !!b?.enabled, turnedOn, pageRead: w.service === "browser" && watches.readsPage(w.id), announce };
   });
 
   app.patch("/api/watches/:id", async (req, reply) => {

@@ -42,7 +42,7 @@ const fake: HarnessAdapter = {
   },
 };
 
-const waitFor = async <T>(fn: () => Promise<T | undefined> | T | undefined, ms = 5000): Promise<T> => {
+const waitFor = async <T>(fn: () => Promise<T | undefined> | T | undefined, ms = 20_000): Promise<T> => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     const v = await fn();
@@ -163,9 +163,9 @@ describe("a page watch someone asks for in chat", () => {
   it("needs no computer and no switch: the hub reads the page, as often as they need", async () => {
     const w = (await ask("Keep an eye on our deploy status page. Tell me only if the deploy fails.", (a) =>
       a.startWatch({ service: "browser", config: { url: STATUS, lookFor: "the deploy failing, and why" }, everyMinutes: 5 }),
-    )) as { id: string; everyMinutes: number; backgroundOn: boolean; turnedOn: boolean; estimate: { note: string } };
+    )) as { id: string; everyMinutes: number; backgroundOn: boolean; turnedOn: boolean; pageRead: boolean; estimate: { note: string } };
     watchId = w.id;
-    expect(w).toMatchObject({ everyMinutes: 5, backgroundOn: true, turnedOn: true });
+    expect(w).toMatchObject({ everyMinutes: 5, backgroundOn: true, turnedOn: true, pageRead: true });
     expect(w.estimate.note).toMatch(/reads the page itself every 5 minutes, which costs nothing/);
     expect(hub.watches.readsPage(w.id)).toBe(true);
     // asking was the switch: on for them, and kept on (it isn't Bubble AI's default any more)

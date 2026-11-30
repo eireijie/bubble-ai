@@ -97,7 +97,8 @@ async function advance(agentId: string, minutes: number) {
   const ms = minutes * 60_000;
   const shift = (iso: string | null) => (iso ? new Date(Date.parse(iso) - ms).toISOString() : iso);
   for (const f of db().prepare("SELECT id, due_at FROM followups WHERE agent_id = ? AND status = 'pending'").all(agentId) as { id: string; due_at: string }[]) db().prepare("UPDATE followups SET due_at = ? WHERE id = ?").run(shift(f.due_at), f.id);
-  for (const b of db().prepare("SELECT user_id, next_at, last_at FROM background WHERE agent_id = ?").all(agentId) as { user_id: string; next_at: string | null; last_at: string | null }[]) db().prepare("UPDATE background SET next_at = ?, last_at = ? WHERE agent_id = ? AND user_id = ?").run(shift(b.next_at), shift(b.last_at), agentId, b.user_id);
+  // the last check stays when it really was: moving it back would make notes written since (the hub's welcome note) look new
+  for (const b of db().prepare("SELECT user_id, next_at FROM background WHERE agent_id = ?").all(agentId) as { user_id: string; next_at: string | null }[]) db().prepare("UPDATE background SET next_at = ? WHERE agent_id = ? AND user_id = ?").run(shift(b.next_at), agentId, b.user_id);
   for (const w of db().prepare("SELECT w.id, w.next_poll_at, w.last_polled_at FROM watches w JOIN watch_agents a ON a.watch_id = w.id WHERE a.agent_id = ?").all(agentId) as { id: string; next_poll_at: string | null; last_polled_at: string | null }[]) db().prepare("UPDATE watches SET next_poll_at = ?, last_polled_at = ? WHERE id = ?").run(shift(w.next_poll_at), shift(w.last_polled_at), w.id);
   for (const e of db().prepare("SELECT id, created_at FROM app_events WHERE agent_id = ? AND run_id IS NULL").all(agentId) as { id: string; created_at: string }[]) db().prepare("UPDATE app_events SET created_at = ? WHERE id = ?").run(shift(e.created_at), e.id);
   await hub.watches.tick();
@@ -150,7 +151,8 @@ async function answerIfAsked(agentId: string, since: string, notes: string[]) {
 
 // --- the outside world: pages the script changes -------------------------------------------------
 
-const stamp = () => new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
+const stamp = () => (state.tick ? new Date() : FIRST_STAMP).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+const FIRST_STAMP = new Date();
 const state = {
   deploy: "ok" as "ok" | "failed",
   tick: false,
@@ -160,7 +162,7 @@ const state = {
 const shell = (title: string, body: string) => `<!doctype html><html><head><title>${title}</title></head><body><main>${body}</main></body></html>`;
 function statusPage() {
   const latest = state.deploy === "ok" ? "Latest deploy: #4411 (commit 9f2c1ab) to production — deploy ok" : "Latest deploy: #4412 (commit 3e1d07c) to production — deploy failed: migration 0042 timed out after 300s; production rolled back to #4411";
-  return shell("Acme deploy status", `<h1>Acme deploy status</h1><p>Status of the web-api service. This page is refreshed by the deploy bot after every deploy.</p><ul><li>Region us-east-1: healthy, 12 instances</li><li>Region eu-west-1: healthy, 8 instances</li><li>Database primary: healthy, replication lag normal</li></ul><p>${latest}</p><p>Previous deploy: #4410 (commit 1b77e0d) — deploy ok</p>${state.tick ? `<p>Last refreshed at ${stamp()}</p>` : "<p>Last refreshed by deploy-bot</p>"}<footer><p>Questions about deploys go to the platform team channel.</p></footer>`);
+  return shell("Acme deploy status", `<h1>Acme deploy status</h1><p>Status of the web-api service. This page is refreshed by the deploy bot after every deploy.</p><ul><li>Region us-east-1: healthy, 12 instances</li><li>Region eu-west-1: healthy, 8 instances</li><li>Database primary: healthy, replication lag normal</li></ul><p>${latest}</p><p>Previous deploy: #4410 (commit 1b77e0d) — deploy ok</p><p>Last refreshed at ${stamp()}</p><footer><p>Questions about deploys go to the platform team channel.</p></footer>`);
 }
 const BUILD_NOISE = [
   "> acme-web@3.14.0 build", "> npm run lint && npm run typecheck && npm test", "npm WARN deprecated inflight@1.0.6: This module is not supported, and leaks memory.", "npm WARN deprecated glob@7.2.3: Glob versions prior to v9 are no longer supported",
