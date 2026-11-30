@@ -133,6 +133,15 @@ CREATE TABLE IF NOT EXISTS approvals (
   status TEXT NOT NULL CHECK (status IN ('pending','approved','denied')), decided_by TEXT, note TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL, decided_at TEXT
 );
+CREATE TABLE IF NOT EXISTS actions (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, run_id TEXT,
+  connector TEXT NOT NULL, tool TEXT NOT NULL, kind TEXT NOT NULL, category TEXT,
+  args_hash TEXT NOT NULL, summary TEXT NOT NULL DEFAULT '',
+  basis TEXT NOT NULL, source_message_id TEXT, sentence TEXT, approval_id TEXT,
+  result TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS actions_agent ON actions(agent_id, created_at);
 CREATE TABLE IF NOT EXISTS storage_connections (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL, service TEXT NOT NULL, kind TEXT NOT NULL, url TEXT, account TEXT NOT NULL DEFAULT '',
@@ -382,6 +391,11 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["approvals", "apple_json", "TEXT"],
   // an agent asking to turn on mods that widen its reach (Apple, Storage, ...)
   ["approvals", "mods_json", "TEXT"],
+  // an action the gate held (a send, post, buy or delete nobody asked for): run exactly this on a yes
+  ["approvals", "action_json", "TEXT"],
+  ["connectors", "key_to_agent", "INTEGER NOT NULL DEFAULT 0"],
+  // the person's message a chain of delegated tasks started from (the action gate traces it back)
+  ["tasks", "origin_message_id", "TEXT"],
   // last_run_at is when a run was requested; this is when one actually finished
   ["routines", "last_completed_at", "TEXT"],
   ["messages", "edited_at", "TEXT"],
@@ -525,7 +539,7 @@ function migrateTaskAssignee(db: Database.Database) {
       from_kind TEXT NOT NULL, from_id TEXT NOT NULL, to_agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
       title TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('open','in_progress','done','failed')),
       result TEXT, channel_id TEXT, thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      team_id TEXT, branch TEXT, review_of TEXT, merged_at TEXT, parent_id TEXT
+      team_id TEXT, branch TEXT, review_of TEXT, merged_at TEXT, parent_id TEXT, origin_message_id TEXT
     )`);
     db.exec(`INSERT INTO tasks_new (${columns}) SELECT ${columns} FROM tasks`);
     db.exec("DROP TABLE tasks");

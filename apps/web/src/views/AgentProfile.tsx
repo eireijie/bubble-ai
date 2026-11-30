@@ -49,6 +49,7 @@ export const PART_PARENT: Partial<Record<AgentTab, AgentTab>> = {
   library: "notes",
   model: "settings",
   harness: "settings",
+  checks: "settings",
   device: "settings",
   computer: "settings",
   permissions: "settings",
@@ -799,6 +800,7 @@ export function SettingsTab({ agent }: { agent: Agent }) {
       <div className={CARD}>
         <Line label="Model" value={headless ? (agent.model ? prettyModel(agent.model) : "Automatic") : `Set in ${harnessLabel(agent.harness)}`} to={to("model")} />
         <Line label="Harness" value={harnessLabel(agent.harness)} to={to("harness")} />
+        {headless && <Line label="Checks actions with" value={checkerLabel(agent)} to={to("checks")} />}
         <Line label="Computer" value={!readiness.ready ? (readiness.problem ?? "Setup incomplete") : computer ? (isSharedComputer(computer) ? "Shared" : computer.name) : (device?.name ?? "None yet")} warn={!readiness.ready} to={to("computer")} />
         <Line label="Permissions" value={ACCESS_LABEL[agent.settings.access ?? "edit"]} to={to("permissions")} />
       </div>
@@ -809,6 +811,16 @@ export function SettingsTab({ agent }: { agent: Agent }) {
       </div>
     </div>
   );
+}
+
+/** Who checks this agent's sends, payments and deletes, in a few words: its own AI, or the one picked. */
+export function checkerLabel(agent: Pick<Agent, "name" | "harness" | "settings">): string {
+  const h = agent.settings.checkHarness ?? agent.harness;
+  const m = agent.settings.checkModel;
+  if (h === agent.harness && !m) return `Same as ${agent.name}`;
+  const other = h !== agent.harness ? harnessLabel(h) : null;
+  const name = m ? prettyModel(m) : "";
+  return m ? [name.charAt(0).toUpperCase() + name.slice(1), other].filter(Boolean).join(" · ") : `${other} default`;
 }
 
 const listNames = (names: string[]) => (names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`);

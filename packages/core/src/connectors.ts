@@ -30,6 +30,8 @@ export interface Connector {
   agentIds: string[];
   /** on for every agent in the workspace, including ones made later */
   allAgents: boolean;
+  /** an API key with an address (url + headers): agents get the key itself (Advanced), not the hub's checked proxy */
+  keyToAgent?: boolean;
   createdBy: string | null;
   createdAt: string;
 }
@@ -43,6 +45,8 @@ export const ConnectorSpec = z.object({
   url: z.string().max(2000).optional(),
   headers: z.record(z.string().max(8000)).optional(),
   env: z.record(z.string().max(8000)).optional(),
+  /** a local app the hub checks: the device runs it behind bubble-ai-gate, which asks the hub before each change (the connector's id) */
+  gate: z.string().max(100).optional(),
 });
 export type ConnectorSpec = z.infer<typeof ConnectorSpec>;
 

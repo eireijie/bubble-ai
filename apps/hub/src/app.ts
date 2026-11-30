@@ -14,6 +14,7 @@ import { registerApi } from "./api.ts";
 import { openDb } from "./db.ts";
 import { Hub } from "./hub.ts";
 import { registerVaultGit } from "./vault-git.ts";
+import { registerConnectorProxy } from "./connector-proxy.ts";
 import { carryOverVault, rememberVaultDir, resolveVaultLocation } from "./vault-location.ts";
 import { Store } from "./store.ts";
 import { Vaults } from "./vaults.ts";
@@ -129,6 +130,8 @@ export async function buildHub(opts: HubOptions) {
     setupCode,
   });
   registerVaultGit(app, hub, { dataDir: path.resolve(opts.dataDir) });
+  // agents' app calls the hub checks before they reach the app (connector-proxy.ts, gate.ts)
+  registerConnectorProxy(app, hub);
   // the hub's own computer becomes a device once someone asks for it and there's an owner
   const stopLocalDevice = watchLocalDevice(hub, path.resolve(opts.dataDir));
   // agents made before the shared computer, with none of their own, get it (shared-computer.ts)

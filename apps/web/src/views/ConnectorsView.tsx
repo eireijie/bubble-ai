@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { CONNECTOR_HELP, connectorUnsupportedReason, harnessSupportsConnectors, isMasked, SIGN_IN_PROVIDERS, trustLabel, type Agent, type CatalogConnector, type CatalogField, type Connector, type ConnectorKind, type MarketplaceEntry, type MarketplaceInstall } from "@bubble-ai/core";
 import { api } from "../api.ts";
+import { useStore } from "../store.ts";
 import { AreaBox, Circle, Dlg, Label, Labeled, Prim, Seg, TextBox } from "../components/MarketParts.tsx";
 import { AgentPicker } from "../components/ShopParts.tsx";
 import { useDevices, type DeviceInfo } from "../devices.ts";
@@ -180,6 +181,9 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
   });
   const [agentIds, setAgentIds] = useState<string[]>(existing?.agentIds ?? presetAgents ?? (agents.length === 1 && harnessSupportsConnectors(agents[0].harness, existing?.kind ?? entry?.kind ?? "mcp-stdio") ? [agents[0].id] : []));
   const [allAgents, setAllAgents] = useState(existing?.allAgents ?? !presetAgents);
+  // an API key with its address goes through Bubble AI, which adds the key and checks changes; an owner may give agents the key itself
+  const [keyToAgent, setKeyToAgent] = useState(!!existing?.keyToAgent);
+  const isOwner = useStore((s) => s.me?.role === "owner");
   // a different kind (custom form) can rule out agents that were ticked
   useEffect(() => {
     if (existing) return;
@@ -233,6 +237,12 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
     const body: Record<string, unknown> = { name: finalName, env, agentIds, allAgents };
     if (kind === "mcp-stdio") Object.assign(body, { command: command.trim(), args: lines(args) });
     if (kind === "mcp-http") Object.assign(body, { url: url.trim(), headers: hdrs });
+    if (kind === "secret") {
+      // with an address and no header said, the first key goes in as a bearer token (most APIs)
+      const first = Object.keys(env)[0];
+      const keyHeaders = url.trim() && !Object.keys(hdrs).length && first ? { Authorization: `Bearer {{${first}}}` } : hdrs;
+      Object.assign(body, url.trim() ? { url: url.trim(), headers: keyHeaders } : existing?.url ? { url: "" } : {}, isOwner ? { keyToAgent } : {});
+    }
     setBusy(true);
     try {
       if (existing) onSaved(await api<Connector>("PATCH", `/api/connectors/${existing.id}`, body));
@@ -332,8 +342,8 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
                 </Labeled>
               ) : (
                 <div key={i} className="flex items-center gap-2">
-                  <TextBox className="w-2/5 font-mono" value={r.key} onChange={(e) => setRow(i, { key: e.target.value.replace(/[^A-Za-z0-9_]/g, "_") })} placeholder="NAME" aria-label="Variable name" />
-                  <TextBox className="flex-1 font-mono" type="password" autoComplete="off" value={r.value} onChange={(e) => setRow(i, { value: e.target.value })} placeholder={r.saved ? `Saved (${r.saved})` : "••••••••"} aria-label="Value" />
+                  <TextBox className="!w-2/5 shrink-0 font-mono" value={r.key} onChange={(e) => setRow(i, { key: e.target.value.replace(/[^A-Za-z0-9_]/g, "_") })} placeholder="NAME" aria-label="Variable name" />
+                  <TextBox className="min-w-0 flex-1 font-mono" type="password" autoComplete="off" value={r.value} onChange={(e) => setRow(i, { value: e.target.value })} placeholder={r.saved ? `Saved (${r.saved})` : "••••••••"} aria-label="Value" />
                   <Circle label="Remove" className="circle-sm" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
                     <Trash2 size={15} />
                   </Circle>
@@ -344,6 +354,41 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
               <button type="button" className="inline-flex items-center gap-1.5 px-1 text-sm text-muted hover:text-ink" onClick={() => setRows([...rows, { key: "", value: "" }])}>
                 <Plus size={14} /> Add a value
               </button>
+            )}
+          </div>
+        )}
+
+        {kind === "secret" && (
+          <div className="space-y-3">
+            <Labeled label="Address">
+              {(id) => <TextBox id={id} className="font-mono" type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://api.example.com" />}
+            </Labeled>
+            {url.trim() && !keyToAgent ? (
+              <p role="status" className="flex items-start gap-2 px-1 text-[13px] text-ok">
+                <ShieldCheck size={15} className="mt-px shrink-0" aria-hidden />
+                Agents never see the key. Reads go straight through; changes are checked first.
+              </p>
+            ) : (
+              <div role="alert" className="flex items-start gap-2.5 rounded-[8px] border border-warn/40 bg-warn/10 px-3 py-2.5 text-[13px]">
+                <AlertTriangle size={15} className="mt-px shrink-0 text-warn" aria-hidden />
+                <div>
+                  <div className="font-medium text-warn">{keyToAgent ? "Agents get the key itself" : "Without an address, nothing is checked"}</div>
+                  <div className="mt-0.5 text-muted">{keyToAgent ? "They can use it for anything; nothing they do with it is checked." : "Agents get the key and can use it for anything. Add the address so changes need someone's OK."}</div>
+                </div>
+              </div>
+            )}
+            {(more || existing) && url.trim() && (
+              <>
+                <Labeled label="Key goes in header" hint="As Name: value. {{NAME}} is filled with your key.">
+                  {(id) => <TextBox id={id} className="font-mono" value={headers} onChange={(e) => setHeaders(e.target.value)} placeholder={`Authorization: Bearer {{${rows.find((r) => r.key.trim())?.key.trim() || "API_KEY"}}}`} />}
+                </Labeled>
+                {isOwner && (
+                  <label className="flex items-center gap-3 px-1 text-[14px]">
+                    <span className="flex-1">Give agents the key itself</span>
+                    <input type="checkbox" role="switch" checked={keyToAgent} onChange={(e) => setKeyToAgent(e.target.checked)} className="h-4 w-4 accent-[var(--ink)]" />
+                  </label>
+                )}
+              </>
             )}
           </div>
         )}
@@ -372,7 +417,7 @@ export function ConnectorForm({ entry, existing, agents, taken, onClose, onSaved
         )}
         <div className="flex justify-end gap-2 pt-1">
           <Prim type="submit" className="h-11 text-body" disabled={busy || !finalName || nameTaken || missing.length > 0 || blocked} title={blocked ? CONNECTOR_HELP : missing.length ? `Needs: ${missing.join(", ")}` : undefined}>
-            {saveLabel}
+            {kind === "secret" && !existing && (!url.trim() || keyToAgent) ? "Add anyway" : saveLabel}
           </Prim>
         </div>
       </form>

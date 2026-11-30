@@ -22,6 +22,7 @@ export const TAB_TITLES: Record<AgentTab, string> = {
   role: "What it does",
   model: "Model",
   harness: "Harness",
+  checks: "Checks actions with",
   effort: "Effort",
   device: "Computer",
   computer: "Computer",

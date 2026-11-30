@@ -61,6 +61,7 @@ describe("wisp-mcp", () => {
     expect(names).toEqual([
       "agent_create",
       "agents_list",
+      "app_request",
       "approval_request",
       "branch_merge",
       "chat_channels",

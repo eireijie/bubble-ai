@@ -566,6 +566,26 @@ struct Approval: Codable, Identifiable, Hashable {
   }
   /** set when an agent asks to send a text or change an event or reminder (the Apple mod) */
   var apple: AppleRequest? = nil
+  /** set when the action gate held a send, post, payment or delete nobody asked for: a yes runs exactly this, once */
+  var action: ActionRequest? = nil
+
+  struct ActionRequest: Codable, Hashable {
+    var via: String
+    var connectorName: String
+    var tool: String
+    var category: String // send | spend | delete | post | signup | share | change
+    var verb: String
+    /** what happens and to whom: "Send email to bob@example.com" */
+    var title: String
+    var fields: [Field]
+    var body: Body?
+    var why: String
+    var requestedBy: String?
+    var outcome: Outcome?
+    struct Field: Codable, Hashable { var label: String; var value: String }
+    struct Body: Codable, Hashable { var key: String; var text: String }
+    struct Outcome: Codable, Hashable { var state: String; var text: String; var at: String }
+  }
 }
 
 struct Frame { var image: Data; var width: Int; var height: Int }

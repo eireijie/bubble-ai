@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, HARNESSES, HubToNode, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, HARNESSES, HubToNode, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, readTunnelFrame, resolveHubMarkers, tunnelFrame, usesHubMarkers, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
 import { HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, changeHarnessSettings, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace } from "@bubble-ai/adapters";
 import { WispClient, WispError } from "@bubble-ai/sdk";
 import { MEMORY_ANSWER_MAX, memoryPrompt } from "@bubble-ai/core/src/memory-import.ts";
@@ -23,7 +23,7 @@ import { ModelLogins } from "./model-login.ts";
 import { importCodexSignin, SharedSignins } from "./shared-signin.ts";
 import { recipeTag, type DockerVm } from "./computers/docker.ts";
 import { screenSlug } from "./computers/agent-screens.ts";
-import { mcpBundle } from "./vm-tools.ts";
+import { gateBundle, mcpBundle } from "./vm-tools.ts";
 import { NO_NODE, findNpmDir, harnessPrefix, npmInstall, prefixBin, withDir, withHarnessBin } from "./npm.ts";
 import { discoverAgents, readDiscovered } from "./discover.ts";
 import { agentFolder } from "./agent-dir.ts";
@@ -37,6 +37,7 @@ const SIGN_IN_CHECK_MS = 20_000;
 const APPLE_CHECK_MS = 60_000;
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
 const BROWSER_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-browser.mjs", import.meta.url));
+const GATE_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-gate.mjs", import.meta.url));
 
 export interface NodeConfig {
   hub: string;
@@ -728,6 +729,9 @@ export class NodeDaemon {
       );
     } else if (msg.type === "run") {
       if (this.local.paused) return this.send({ type: "run_failed", runId: msg.run.runId, error: `${this.cfg.name} is paused; ask again once someone resumes it there` });
+      // a bare run (an action check, a sort) has its own fresh session and no tools, and the agent's own run may be
+      // waiting on it mid-call: it never waits its turn behind that run
+      if (msg.run.bare) return void this.execute(msg.run).catch(() => undefined);
       // one run at a time per agent so its harness session stays consistent
       const prev = this.queues.get(msg.run.agentId) ?? Promise.resolve();
       const next = prev.then(() => this.execute(msg.run));
@@ -768,8 +772,10 @@ export class NodeDaemon {
       // the hub didn't answer: say so, instead of claiming the agent isn't assigned here
       return this.send({ type: "run_failed", runId: run.runId, error: hubUnreachableMessage(this.cfg.name, this.cfg.hub, err) });
     }
-    const agent = agents.find((a) => a.id === run.agentId);
-    if (!agent) return this.send({ type: "run_failed", runId: run.runId, error: "agent is not assigned to this node" });
+    const assigned = agents.find((a) => a.id === run.agentId);
+    if (!assigned) return this.send({ type: "run_failed", runId: run.runId, error: "agent is not assigned to this node" });
+    // an action check the hub asked another AI on this device for: that harness, its own sign-in here
+    const agent = run.harness && run.harness !== assigned.harness ? { ...assigned, harness: run.harness } : assigned;
     const adapter = this.registry[agent.harness];
     if (!adapter) return this.send({ type: "run_failed", runId: run.runId, error: `no headless adapter for ${agent.harness} yet; connect it with wisp-mcp instead` });
 
@@ -876,6 +882,45 @@ export class NodeDaemon {
         this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text } });
       }
       connectors = connectors.filter((c) => !missing.includes(c));
+    }
+    // a local app the hub checks runs behind bubble-ai-gate, which asks the hub before each change
+    // (inside a VM: a copy of the wrapper in the VM, run with the VM's node, reaching the hub from in there)
+    if (connectors.some((c) => c.kind === "mcp-stdio" && c.gate)) {
+      try {
+        const token = await this.harnessToken(agent.id);
+        if (!token) throw new Error("the hub didn't give this agent a token of its own; update the hub");
+        const asNode: Record<string, string> = process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {};
+        let runner: { command: string; args: string[]; env: Record<string, string>; hub: string } = { command: process.execPath, args: [GATE_BIN], env: asNode, hub: this.cfg.hub };
+        if (inside) {
+          const bundle = await gateBundle();
+          const file = `${vm!.home}/.bubble-ai/bubble-ai-gate.mjs`;
+          if (this.vmTools.get(`gate:${vm!.name}`) !== bundle.hash) {
+            await vm!.writeFile(file, bundle.code);
+            this.vmTools.set(`gate:${vm!.name}`, bundle.hash);
+          }
+          runner = { command: "node", args: [file], env: {}, hub: await vm!.hubUrl(this.cfg.hub) };
+        }
+        connectors = connectors.map((c) =>
+          c.kind === "mcp-stdio" && c.gate && c.command
+            ? { ...c, command: runner.command, args: [...runner.args, c.command, ...(c.args ?? [])], env: { ...(c.env ?? {}), ...runner.env, BUBBLE_URL: runner.hub, BUBBLE_TOKEN: token, BUBBLE_RUN: run.runId, BUBBLE_GATE_CONNECTOR: c.gate } }
+            : c,
+        );
+      } catch (err) {
+        this.aborts.delete(run.runId);
+        return this.send({ type: "run_failed", runId: run.runId, error: `couldn't set up its connected apps: ${(err as Error).message}` });
+      }
+    }
+    // a connector the hub checks points at the hub: its address as this harness reaches it, the agent's own token, this run
+    if (connectors.some(usesHubMarkers)) {
+      try {
+        const hub = inside ? await vm!.hubUrl(this.cfg.hub) : this.cfg.hub;
+        const token = await this.harnessToken(agent.id);
+        if (!token) throw new Error("the hub didn't give this agent a token of its own; update the hub");
+        connectors = connectors.map((c) => resolveHubMarkers(c, { hub, token, runId: run.runId }));
+      } catch (err) {
+        this.aborts.delete(run.runId);
+        return this.send({ type: "run_failed", runId: run.runId, error: `couldn't set up its connected apps: ${(err as Error).message}` });
+      }
     }
 
     // did the harness get going (text, a tool call)? A resumed session that failed after that isn't rerun from scratch

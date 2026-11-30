@@ -12,6 +12,11 @@ export type AppItem = { key: string; name: string; description: string; category
 const HARNESS_NAMES: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", hermes: "Hermes" };
 
 /** Why signing in to an app doesn't work from where Bubble AI is open, and what to do instead (or, where it does, what happens). */
+/** Whether the action gate sees what agents do with this app: an API key only when it has its address and isn't handed over. */
+function checkedFirst(c: Connector): boolean {
+  return c.kind !== "secret" || (!!c.url && !c.keyToAgent);
+}
+
 export function howToSignIn(name: string, o: SignInOption): string {
   if (o.signIn) return `A page opens in your browser to sign in to ${name}. Bubble AI never sees your password.`;
   // Bubble AI's own sign-in with that company isn't made yet: say so calmly, and the way that works today
@@ -165,6 +170,7 @@ export function AppPage({
       <Rows>
         {have && <FactRow label="Who can use it" value={whoLine(have, agents)} onClick={canEdit ? () => setWho(true) : undefined} />}
         <FactRow label="Can" value={can} />
+        {have && <FactRow label="Sends, pays, deletes" value={checkedFirst(have) ? "Checked first" : "Not checked"} need={!checkedFirst(have)} />}
         {!have && registry && registry.installs.length > 1 && (
           <Menu align="right" items={registry.installs.map((x, j) => ({ label: x.label, onSelect: () => setPick(j) }))} trigger={(open, toggle) => <FactRow label="Connect with" value={install?.label} onClick={toggle} open={open} />} />
         )}

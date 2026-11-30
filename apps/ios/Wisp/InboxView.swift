@@ -256,6 +256,11 @@ struct ApprovalNeedCard: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       NeedHead(agent: agent, title: "\(agent?.name ?? "An agent") wants your OK", sub: [where_, Wire.date(approval.createdAt).map { $0.formatted(.relative(presentation: .named)) }].compactMap { $0 }.joined(separator: " · "))
+      if let action = approval.action {
+        // a send, payment or delete the action gate held: the same card as in the chat
+        ActionApprovalCard(approval: approval, request: action, inList: true)
+        Button("Open chat", action: openChat).buttonStyle(CardPill(tone: .ghost)).frame(maxWidth: .infinity)
+      } else {
       Text(approval.summary)
         .font(.system(size: 13, design: .monospaced)).foregroundStyle(Palette.text.opacity(0.85))
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 10)
@@ -272,6 +277,7 @@ struct ApprovalNeedCard: View {
       .disabled(busy)
       Button("Open chat", action: openChat).buttonStyle(CardPill(tone: .ghost)).frame(maxWidth: .infinity)
       if let error { Text(error).font(.caption).foregroundStyle(Palette.red) }
+      }
     }
     .padding(16)
     .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))

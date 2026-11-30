@@ -671,6 +671,8 @@ struct ApprovalBox: View {
   var body: some View {
     if let apple = approval.apple {
       AppleApprovalCard(approval: approval, request: apple, inList: inList)
+    } else if let action = approval.action {
+      ActionApprovalCard(approval: approval, request: action, inList: inList)
     } else if inList {
       (storage != nil ? AnyView(storageContent) : AnyView(content)).padding(.vertical, 6)
     } else if storage != nil {
@@ -801,6 +803,155 @@ struct ApprovalBox: View {
     busy = true
     Task {
       do { try await store.decide(approval, approve: yes, note: note.trimmingCharacters(in: .whitespacesAndNewlines), always: always) } catch { self.error = error.localizedDescription }
+      busy = false
+    }
+  }
+}
+
+/**
+ * A send, post, payment or delete the action gate held because nobody's words asked for it (web:
+ * ActionCard.tsx): what happens and to whom, the saved details, the text (editable before a send),
+ * why it asked, and the verb or Not now. Answered, it shrinks to one line that follows the call.
+ */
+struct ActionApprovalCard: View {
+  @Environment(Store.self) private var store
+  var approval: Approval
+  var request: Approval.ActionRequest
+  var inList = false
+  @State private var draft: String?
+  @State private var busy = false
+  @State private var error: String?
+
+  private var pending: Bool { approval.status == "pending" }
+  /** the person it was for answers; an owner may too (the hub checks the same) */
+  private var mine: Bool { request.requestedBy == nil || request.requestedBy == store.me?.id || store.isOwner }
+  private var symbol: String {
+    ["send": "paperplane", "spend": "creditcard", "delete": "trash", "post": "megaphone", "signup": "person.badge.plus", "share": "square.and.arrow.up"][request.category] ?? "pencil"
+  }
+  private var past: String {
+    if let known = ["Send": "sent", "Pay": "paid", "Delete": "deleted", "Post": "posted", "Sign up": "signed up", "Share": "shared", "Save": "saved"][request.verb] { return known }
+    let v = request.verb.lowercased()
+    if v.hasSuffix("e") { return v + "d" }
+    if v.hasSuffix("y"), let before = v.dropLast().last, !"aeiou".contains(before) { return String(v.dropLast()) + "ied" }
+    return v + "ed"
+  }
+  private var decider: String? {
+    guard let id = approval.decidedBy else { return nil }
+    return id == store.me?.id ? "you" : store.members.first { $0.id == id }?.name
+  }
+
+  var body: some View {
+    if pending { card } else { outcome }
+  }
+
+  private var card: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .top, spacing: 10) {
+        Image(systemName: symbol).font(.system(size: 15)).foregroundStyle(Palette.text).padding(.top, 2)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(request.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+          Text("\(request.connectorName) · \(request.tool)").font(.system(size: 13)).foregroundStyle(Palette.muted).lineLimit(1)
+        }
+        Spacer(minLength: 6)
+        Text("Waiting").font(.system(size: 12)).foregroundStyle(Palette.statusNeedsText)
+          .padding(.horizontal, 7).padding(.vertical, 2)
+          .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.statusNeeds.opacity(0.5)))
+      }
+      .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 10)
+
+      if !request.fields.isEmpty {
+        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
+          ForEach(request.fields, id: \.self) { f in
+            GridRow {
+              Text(f.label).foregroundStyle(Palette.muted)
+              Text(f.value).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
+            }
+          }
+        }
+        .font(.system(size: 13))
+        .padding(.horizontal, 14).padding(.bottom, 10)
+      }
+
+      if let body = request.body {
+        VStack(alignment: .leading, spacing: 6) {
+          Text(mine ? "Message · you can edit it" : "Message").font(.system(size: 12)).foregroundStyle(Palette.muted)
+          TextField("", text: Binding(get: { draft ?? body.text }, set: { draft = $0 }), axis: .vertical)
+            .lineLimit(3...10)
+            .font(.system(size: 15))
+            .disabled(!mine || busy)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.ground))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.hairline))
+            .accessibilityIdentifier("action-body")
+        }
+        .padding(.horizontal, 14).padding(.bottom, 10)
+      }
+
+      HStack(alignment: .top, spacing: 8) {
+        Image(systemName: "info.circle").font(.system(size: 13)).foregroundStyle(Palette.muted)
+        (Text("Why it asks: ").foregroundStyle(Palette.muted) + Text(request.why.prefix(1).uppercased() + request.why.dropFirst()).foregroundStyle(Palette.text)).font(.system(size: 13))
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .padding(.horizontal, 12).padding(.vertical, 9)
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.ground))
+      .padding(.horizontal, 14).padding(.bottom, 12)
+
+      Rectangle().fill(Palette.hairline).frame(height: 1)
+      Group {
+        if store.role == "guest" {
+          EmptyView()
+        } else if mine {
+          HStack(spacing: 10) {
+            Button("Not now") { decide(false) }.buttonStyle(CardButtonStyle()).accessibilityIdentifier("approval-deny")
+            Button(request.verb) { decide(true) }.buttonStyle(CardButtonStyle(prominent: true)).accessibilityIdentifier("approval-approve")
+          }
+          .disabled(busy)
+        } else {
+          Text("Waiting for \(request.requestedBy.flatMap { id in store.members.first { $0.id == id }?.name } ?? "an owner")")
+            .font(.system(size: 13)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity, alignment: .leading)
+        }
+      }
+      .padding(12)
+      if let error { Text(error).font(.caption).foregroundStyle(Palette.red).padding(.horizontal, 14).padding(.bottom, 10) }
+    }
+    .frame(maxWidth: inList ? .infinity : 340, alignment: .leading)
+    .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.cardBorder))
+  }
+
+  /** An answered action, as one line: what it's doing now, or how it ended. */
+  private var outcome: some View {
+    let by = ["Allowed by \(decider ?? "someone")", approval.decidedAt.flatMap(Wire.date).map { $0.formatted(.dateTime.hour().minute()) }].compactMap { $0 }.joined(separator: " · ")
+    let o = request.outcome
+    let Past = past.prefix(1).uppercased() + past.dropFirst()
+    // the title stays as the card said it; the icon and the line under it say how it went
+    let line: (String, Color, String, String) =
+      approval.status == "denied" ? ("minus.circle", Palette.muted, request.title, "Not \(past) · \(decider.map { $0 == "you" ? "You" : $0 } ?? "Someone") said not now")
+      : o == nil || o?.state == "running" ? ("arrow.triangle.2.circlepath", Palette.text, request.title, "Working on it · \(by)")
+      : o?.state == "done" ? ("checkmark", Palette.statusOnline, request.title, "\(Past) · \(by)")
+      : o?.state == "failed" ? ("xmark", Palette.red, request.title, o?.text.isEmpty == false ? "Didn't go through · \(o!.text)" : "Didn't go through")
+      : ("exclamationmark.triangle", Palette.statusNeeds, request.title, "May have \(past) · \(o?.text.isEmpty == false ? o!.text : "\(request.connectorName) stopped answering. Check there before trying again.")")
+    return HStack(spacing: 10) {
+      Image(systemName: line.0).font(.system(size: 14, weight: .semibold)).foregroundStyle(line.1)
+      VStack(alignment: .leading, spacing: 1) {
+        Text(line.2).font(.system(size: 14, weight: .medium)).foregroundStyle(approval.status == "denied" ? Palette.muted : Palette.text).lineLimit(2)
+        Text(line.3).font(.system(size: 13)).foregroundStyle(Palette.muted).lineLimit(2)
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 12).padding(.vertical, 10)
+    .frame(maxWidth: inList ? .infinity : 340, alignment: .leading)
+    .background(approval.status == "denied" ? Color.clear : Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(o?.state == "uncertain" ? Palette.statusNeeds.opacity(0.5) : Palette.cardBorder, style: StrokeStyle(lineWidth: 1, dash: approval.status == "denied" ? [4, 3] : [])))
+    .accessibilityElement(children: .combine)
+  }
+
+  private func decide(_ yes: Bool) {
+    busy = true
+    error = nil
+    let edited = yes && request.body != nil && draft != nil && draft != request.body?.text ? draft : nil
+    Task {
+      do { try await store.decide(approval, approve: yes, text: edited) } catch { self.error = error.localizedDescription }
       busy = false
     }
   }

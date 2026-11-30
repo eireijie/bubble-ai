@@ -50,6 +50,7 @@ import {
   credentialSupport,
   harnessLabel,
   providerLabel,
+  harnessInfo,
 } from "@bubble-ai/core";
 import { VaultError, notePath } from "@bubble-ai/vault";
 import { MEMORY_KINDS } from "./profile.ts";
@@ -145,6 +146,9 @@ const SETTINGS = z
     soulLocked: z.boolean(),
     fast: z.boolean(),
     ownPlugins: z.boolean(),
+    /** the model that checks its sends and deletes against what people asked (gate.ts); null = its own model at low effort */
+    checkModel: z.string().trim().min(1).max(200).nullable(),
+    checkHarness: z.string().trim().min(1).max(60).nullable(),
     appearance: APPEARANCE,
     voice: z.object({ device: z.string().max(300).optional(), openai: z.string().max(100).optional(), elevenlabs: z.string().max(100).optional() }).strict(),
     headless: z.boolean(),
@@ -1522,6 +1526,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       // whose account it is (an email) is for its owner only
       connection: r ? { id: r.id, provider: r.provider, kind: r.kind, label: r.label, account: r.user_id === c.actor.id ? r.account : null, plan: r.plan, mine: r.user_id === c.actor.id } : null,
       models,
+      /** every AI installed on its device, for "Checks actions with" (a check on another one runs on the device) */
+      checkers: node ? store.nodeCatalog(node.id).filter((h) => h.harness.startsWith("acp:") || (harnessInfo(h.harness)?.protocol ?? "mcp") !== "mcp").map((h) => ({ harness: h.harness, models: h.models.map((m) => ({ id: m.id, label: m.label })), defaultModel: h.defaultModel ?? null })) : [],
     };
   });
 
@@ -1765,6 +1771,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       onBehalfOf: o.onBehalfOf,
     });
     db.prepare("UPDATE tasks SET thread_id = ? WHERE id = ?").run(msg.id, task.id);
+    // the person's words this work started from go along, so the action gate can check against them
+    hub.gate.noteTaskOrigin(task.id, o.from, o.from.kind === "user" ? msg.id : null, o.parentId ?? null);
     hub.broadcast(o.workspaceId, { type: "tasks_changed" });
     return store.task(task.id)!;
   }

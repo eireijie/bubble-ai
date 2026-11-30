@@ -25,5 +25,6 @@ export * from "./models.ts";
 export * from "./watches.ts";
 export * from "./conversations.ts";
 export * from "./outside.ts";
+export * from "./action-gate.ts";
 export * from "./usage-limits.ts";
 export * from "./role-phrase.ts";

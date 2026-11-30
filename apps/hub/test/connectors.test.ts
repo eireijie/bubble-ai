@@ -86,17 +86,19 @@ describe("connectors", () => {
     expect((await api("POST", "/api/connectors", { kind: "secret", name: "github", env: { X: "1" } })).status).toBe(409);
 
     let specs = hub.connectors.specsFor(atlas.id);
+    // the agent's device gets the hub's address for the http app (the hub checks and forwards each call), never its token
     expect(specs).toEqual([
-      { name: "github", kind: "mcp-http", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer github_pat_supersecret1234" } },
-      { name: "postgres", kind: "mcp-stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-postgres", "postgres://u:p@h/db"], env: { DATABASE_URL: "postgres://u:p@h/db" } },
+      { name: "github", kind: "mcp-http", url: `bubble-hub:/mcp/agents/${atlas.id}/connectors/${gh.data.id}`, headers: { Authorization: "bubble-token:", "x-wisp-run": "bubble-run:" } },
+      { name: "postgres", kind: "mcp-stdio", command: "npx", args: ["-y", "@modelcontextprotocol/server-postgres", "postgres://u:p@h/db"], env: { DATABASE_URL: "postgres://u:p@h/db" }, gate: pg.id },
     ]);
+    expect(hub.connectors.upstream(gh.data.id)).toMatchObject({ url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer github_pat_supersecret1234" } });
 
     // sending the masked value back keeps the secret; a new value replaces it
     await api("PATCH", `/api/connectors/${gh.data.id}`, { env: { GITHUB_TOKEN: "••••1234" }, enabled: false });
     specs = hub.connectors.specsFor(atlas.id);
     expect(specs.map((s) => s.name)).toEqual(["postgres"]);
     await api("PATCH", `/api/connectors/${gh.data.id}`, { enabled: true });
-    expect(hub.connectors.specsFor(atlas.id)[0].headers).toEqual({ Authorization: "Bearer github_pat_supersecret1234" });
+    expect(hub.connectors.upstream(gh.data.id)!.headers).toEqual({ Authorization: "Bearer github_pat_supersecret1234" });
 
     expect(await promptFor(atlas.id)).toContain("## Your connected apps");
     await api("DELETE", `/api/connectors/${pg.id}/agents/${atlas.id}`);

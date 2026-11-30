@@ -27,11 +27,12 @@ const NAME = z.string().trim().min(1).max(60);
 const CONNECTOR = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("mcp-stdio"), name: NAME, catalogId: z.string().max(300).nullish(), command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(100).default([]), env: ENV.default({}), enabled: z.boolean().optional(), agentIds: AGENT_IDS.optional(), allAgents: z.boolean().optional() }),
   z.object({ kind: z.literal("mcp-http"), name: NAME, catalogId: z.string().max(300).nullish(), url: URL_, headers: HEADERS.default({}), env: ENV.default({}), enabled: z.boolean().optional(), agentIds: AGENT_IDS.optional(), allAgents: z.boolean().optional() }),
-  z.object({ kind: z.literal("secret"), name: NAME, catalogId: z.string().max(300).nullish(), env: ENV.refine((o) => Object.values(o).some(Boolean), "add at least one value"), enabled: z.boolean().optional(), agentIds: AGENT_IDS.optional(), allAgents: z.boolean().optional() }),
+  // an API key; with its API's address and how the key is sent, agents use it through the hub's checked proxy
+  z.object({ kind: z.literal("secret"), name: NAME, catalogId: z.string().max(300).nullish(), env: ENV.refine((o) => Object.values(o).some(Boolean), "add at least one value"), url: URL_.optional(), headers: HEADERS.default({}), keyToAgent: z.boolean().optional(), enabled: z.boolean().optional(), agentIds: AGENT_IDS.optional(), allAgents: z.boolean().optional() }),
 ]);
 
 const CONNECTOR_PATCH = z
-  .object({ name: NAME, command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(100), url: URL_, headers: HEADERS, env: ENV, enabled: z.boolean(), agentIds: AGENT_IDS, allAgents: z.boolean() })
+  .object({ name: NAME, command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(100), url: z.union([URL_, z.literal("")]), headers: HEADERS, env: ENV, enabled: z.boolean(), agentIds: AGENT_IDS, allAgents: z.boolean(), keyToAgent: z.boolean() })
   .partial()
   .strict();
 
@@ -146,7 +147,9 @@ export function registerConnectorApi(app: FastifyInstance, hub: Hub, h: Helpers)
     const body = parse(CONNECTOR, req.body, reply);
     if (!body) return;
     if (body.kind === "mcp-stdio" && !isOwner(c)) return reply.code(403).send({ error: "Only an owner can add a connected app that runs a command" });
-    if (body.kind === "mcp-http" && !(await addressAllowed(c, body.url, body.env, reply))) return;
+    if ((body.kind === "mcp-http" || (body.kind === "secret" && body.url)) && !(await addressAllowed(c, body.url!, body.env, reply))) return;
+    // handing agents the key itself skips the hub's check: an owner's call
+    if (body.kind === "secret" && body.keyToAgent && !isOwner(c)) return reply.code(403).send({ error: "Only an owner can give agents the key itself" });
     if (connectors.byName(c.workspaceId, body.name)) return reply.code(409).send({ error: `there's already a connected app named "${body.name}"` });
     const agentIds = agentsIn(c, body.agentIds ?? [], reply);
     if (!agentIds || !deviceAllows(c, agentIds, reply)) return;
@@ -364,7 +367,8 @@ export function registerConnectorApi(app: FastifyInstance, hub: Hub, h: Helpers)
     if (!canChange(c, conn, reply)) return;
     const body = parse(CONNECTOR_PATCH, req.body, reply);
     if (!body) return;
-    if (conn.kind === "mcp-http" && (body.url || body.env) && !(await addressAllowed(c, body.url ?? conn.url ?? "", body.env ?? {}, reply))) return;
+    if ((conn.kind === "mcp-http" || conn.kind === "secret") && (body.url || (body.env && conn.url)) && !(await addressAllowed(c, body.url || conn.url || "", body.env ?? {}, reply))) return;
+    if (body.keyToAgent && store.role(c.workspaceId, c.actor.id) !== "owner") return reply.code(403).send({ error: "Only an owner can give agents the key itself" });
     if (body.allAgents !== undefined && body.allAgents !== conn.allAgents && conn.createdBy !== c.actor.id && store.role(c.workspaceId, c.actor.id) !== "owner")
       return reply.code(403).send({ error: "Only the person who added this connected app, or the workspace owner, can turn All agents on or off" });
     if (body.name) {
