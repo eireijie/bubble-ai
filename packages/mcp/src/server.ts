@@ -4,7 +4,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { WispClient } from "@bubble-ai/sdk";
-import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type Screenshot } from "@bubble-ai/core";
+import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type DeviceListing, type DeviceSearch, type DeviceText, type Screenshot } from "@bubble-ai/core";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string): { content: Content[] } => ({ content: [{ type: "text" as const, text: t }] });
@@ -336,6 +336,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   if (computer) registerComputerTools(server, client, computer, safe);
   else if (choices?.onDemand) registerComputerTools(server, client, { name: "the shared computer", kind: "vm" }, safe, choices.devices);
   else if (choices?.devices.length) registerComputerTools(server, client, null, safe, choices.devices);
+  // the person's own devices, used as if the agent ran on them: commands, files, moving a chat there
+  if (choices?.devices.length) registerDeviceTools(server, client, safe);
 
   // --- reaching the person, and coming back to things -------------------------------------------
 
@@ -1126,6 +1128,103 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
       await client.computerHelp(request);
       return text("Asked. End your turn now; you'll get a message when they hand the computer back.");
     }),
+  );
+}
+
+/**
+ * The person's own devices (their Macs, PCs, servers), used from wherever the agent runs as if it ran
+ * there: commands, finding, reading and changing files, and moving a chat onto one. Each tool names
+ * the device; the hub checks what this agent may do there and asks the person first when they chose that.
+ */
+export function registerDeviceTools(server: McpServer, client: WispClient, safe: Safe) {
+  const device = z.string().describe("the device's name, from devices_list");
+  const why = z.string().max(500).optional().describe("what it's for, shown to the person if they're asked first");
+  const on = (d: string, w?: string) => ({ device: d, ...(w ? { why: w } : {}) });
+
+  server.registerTool(
+    "devices_list",
+    { description: "List the person's devices you may use (their Macs, PCs, servers) with each one's state (online, or asleep and when it was last seen), OS, whether the person is asked first, and what you may do there: look (list, search, read files), change (write and edit files), run (commands). Check it to pick a device by name." },
+    safe(async () => {
+      const { runsOn, devices } = await client.devices();
+      if (!devices.length) return text("You may not use any of the person's devices. They can allow one on your page (Computer → Use my computers).");
+      const rows = devices.map((d) => `${d.name} (${d.os}): ${d.state}${d.lastSeen ? `, last seen ${d.lastSeen}` : ""}; ${d.asks}; you may ${d.can.length ? d.can.join(", ") : "do nothing there now"}${d.youRunHere ? "; you run here" : ""}`);
+      return text(`${runsOn ? `You run on ${runsOn}.\n` : ""}${rows.join("\n")}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_run",
+    {
+      description: "Run a shell command on one of the person's devices, as if you were there: zsh/bash on Mac and Linux, PowerShell on Windows, starting in its home folder. Returns the exit code and output. Use it to build, install, check things or work with files beyond reading and editing. Needs run on that device (devices_list).",
+      inputSchema: { device, command: z.string().min(1), timeout_s: z.number().int().min(1).max(600).optional().describe("default 120"), why },
+    },
+    safe(async ({ device: d, command, timeout_s, why: w }) => {
+      const r = await client.computer<{ exitCode: number; output: string }>({ action: "run", command, timeout: timeout_s }, on(d, w));
+      return text(`exit ${r.exitCode}\n${r.output || "(no output)"}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_search",
+    {
+      description: "Find files on one of the person's devices: by name (a glob like \"*.pdf\", or part of a name) or by text inside them. Looks through the home folder, or a folder in it. Use it when you don't know where a file is, then device_read it.",
+      inputSchema: { device, query: z.string().min(1).max(500), by: z.enum(["name", "content"]).optional().describe("default name"), path: z.string().optional().describe("a folder to search in, e.g. ~/Documents; default the home folder"), limit: z.number().int().min(1).max(500).optional().describe("default 100"), why },
+    },
+    safe(async ({ device: d, query, by, path: p, limit, why: w }) => {
+      const r = await client.computer<DeviceSearch>({ action: "fs_search", query, by: by ?? "name", ...(p ? { path: p } : {}), ...(limit ? { limit } : {}) }, on(d, w));
+      if (!r.matches.length) return text(`Nothing found in ${r.root}${r.truncated ? " (it stopped before searching everything; try a smaller folder)" : ""}.`);
+      const rows = r.matches.map((m) => (m.line ? `${m.path}:${m.line}: ${m.text ?? ""}` : m.path));
+      return text(`${rows.join("\n")}${r.truncated ? "\n(more may be there: narrow the search or the folder)" : ""}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_list",
+    { description: "List a folder on one of the person's devices (default: its home folder): names, sizes and when each changed.", inputSchema: { device, path: z.string().optional().describe("e.g. ~/Desktop"), why } },
+    safe(async ({ device: d, path: p, why: w }) => {
+      const r = await client.computer<DeviceListing>({ action: "fs_list", ...(p ? { path: p } : {}) }, on(d, w));
+      const rows = r.entries.map((e) => (e.dir ? `${e.name}/` : `${e.name}  ${e.size} B  ${e.modified?.slice(0, 16) ?? ""}`));
+      return text(`${r.path}\n${rows.join("\n") || "(empty)"}${r.more ? `\n…and ${r.more} more` : ""}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_read",
+    {
+      description: "Read a text file on one of the person's devices. Paths are in its home folder: ~/Documents/notes.txt or Documents/notes.txt. Long files come in parts: pass offset (a line number) to read on.",
+      inputSchema: { device, path: z.string().min(1), offset: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(5000).optional().describe("lines, default 400"), why },
+    },
+    safe(async ({ device: d, path: p, offset, limit, why: w }) => {
+      const r = await client.computer<DeviceText>({ action: "fs_read", path: p, ...(offset ? { offset } : {}), ...(limit ? { limit } : {}) }, on(d, w));
+      const shown = r.text ? r.text.split("\n").length : 0;
+      return text(`${r.path} (lines ${r.from}-${r.from + Math.max(0, shown - 1)} of ${r.lines}${r.truncated ? `; more from offset ${r.from + shown}` : ""})\n${r.text}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_write",
+    {
+      description: "Change a text file on one of the person's devices. Give content to write the whole file (folders are made as needed), or find and replace to change part of it: find must match the file exactly, once (or set all). Needs change on that device (devices_list).",
+      inputSchema: { device, path: z.string().min(1), content: z.string().optional(), find: z.string().optional(), replace: z.string().optional(), all: z.boolean().optional(), why },
+    },
+    safe(async ({ device: d, path: p, content, find, replace, all, why: w }) => {
+      if (find !== undefined) {
+        const r = await client.computer<{ path: string; replaced: number }>({ action: "fs_edit", path: p, find, replace: replace ?? "", ...(all ? { all } : {}) }, on(d, w));
+        return text(`Replaced ${r.replaced} in ${r.path}.`);
+      }
+      if (content === undefined) throw new Error("give content (the whole file) or find and replace");
+      const r = await client.computer<{ path: string; bytes: number }>({ action: "fs_write", path: p, content }, on(d, w));
+      return text(`Wrote ${r.bytes} bytes to ${r.path}.`);
+    }),
+  );
+
+  server.registerTool(
+    "chat_move_suggest",
+    {
+      description: "Ask to move this chat to another of the person's devices, when heavy work belongs there (its files, apps, power or sign-ins). The person gets a card; nothing moves without their yes. After a yes your replies in this chat run on that device, in a fresh session that starts with your handoff, so put in it everything needed to carry on. End your turn after asking.",
+      inputSchema: { device, handoff: z.string().min(1).max(6000).describe("what's happened in this chat so far and what's next, for the fresh session there"), why: z.string().max(500).optional().describe("one line for the person, e.g. 'The project and its build tools are on the Mac mini.'") },
+    },
+    safe(async ({ device: d, handoff, why: w }) => text((await client.suggestChatMove(d, handoff, w ?? "")).message)),
   );
 }
 

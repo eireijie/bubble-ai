@@ -1,0 +1,103 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { perform, type Driver } from "./driver.ts";
+import { deviceFiles, nameMatcher } from "./device-files.ts";
+
+let home: string;
+let outside: string;
+
+beforeAll(async () => {
+  home = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "devfiles-home-")));
+  outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "devfiles-out-")));
+  await fs.mkdir(path.join(home, "Documents", "taxes"), { recursive: true });
+  await fs.mkdir(path.join(home, "node_modules", "junk"), { recursive: true });
+  await fs.writeFile(path.join(home, "Documents", "taxes", "Return-2025.pdf"), "%PDF-1.4 not really");
+  await fs.writeFile(path.join(home, "Documents", "plan.md"), "# Plan\nship the device tools\nthen rest\n");
+  await fs.writeFile(path.join(home, "node_modules", "junk", "plan.md"), "ship it from node_modules\n");
+  await fs.writeFile(path.join(home, "photo.bin"), Buffer.from([1, 0, 2, 3]));
+  await fs.writeFile(path.join(outside, "secret.txt"), "nope");
+});
+
+afterAll(async () => {
+  await fs.rm(home, { recursive: true, force: true });
+  await fs.rm(outside, { recursive: true, force: true });
+});
+
+const noTools = async () => false;
+
+describe("device files", () => {
+  it("lists, reads by lines, writes and edits inside the home folder", async () => {
+    const f = deviceFiles(home, { has: noTools });
+    const top = await f.list();
+    expect(top.path).toBe(home);
+    expect(top.entries.map((e) => e.name)).toEqual(["Documents", "node_modules", "photo.bin"]);
+    const r = await f.read("~/Documents/plan.md", 2, 1);
+    expect(r).toMatchObject({ text: "ship the device tools", from: 2, lines: 4, truncated: true });
+    // relative paths are from the home folder, not wherever the device runs
+    expect((await f.read("Documents/plan.md")).text).toContain("# Plan");
+    const w = await f.write("~/notes/new/today.txt", "hello\nworld\n");
+    expect(w).toEqual({ path: path.join(home, "notes", "new", "today.txt"), bytes: 12 });
+    expect(await f.edit("notes/new/today.txt", "world", "there")).toMatchObject({ replaced: 1 });
+    expect(await fs.readFile(path.join(home, "notes", "new", "today.txt"), "utf8")).toBe("hello\nthere\n");
+    await f.write("notes/twice.txt", "a a a");
+    await expect(f.edit("notes/twice.txt", "a", "b")).rejects.toThrow(/3 times/);
+    expect(await f.edit("notes/twice.txt", "a", "b", true)).toMatchObject({ replaced: 3 });
+    await expect(f.edit("notes/twice.txt", "zzz", "b")).rejects.toThrow(/isn't in/);
+  });
+
+  it("keeps out of everything outside the home folder, and binary files", async () => {
+    const f = deviceFiles(home, { has: noTools });
+    await expect(f.read(path.join(outside, "secret.txt"))).rejects.toThrow(/home folder/);
+    await expect(f.read("../" + path.basename(outside) + "/secret.txt")).rejects.toThrow(/home folder/);
+    await expect(f.write(path.join(outside, "x.txt"), "x")).rejects.toThrow(/home folder/);
+    // a link out of the home folder doesn't get around it
+    await fs.symlink(outside, path.join(home, "sneaky"));
+    await expect(f.read("sneaky/secret.txt")).rejects.toThrow(/home folder/);
+    await fs.rm(path.join(home, "sneaky"));
+    await expect(f.read("photo.bin")).rejects.toThrow(/isn't a text file/);
+    await expect(f.read("Documents")).rejects.toThrow(/is a folder/);
+  });
+
+  for (const platform of ["linux", "win32"] as const) {
+    it(`searches by name and by content with ${platform === "linux" ? "find and grep" : "its own walk"}`, async () => {
+      const f = deviceFiles(home, { has: noTools, platform });
+      const byName = await f.search("return", "name");
+      expect(byName.via).toBe(platform === "linux" ? "find" : "walk");
+      expect(byName.matches.map((m) => m.path)).toEqual([path.join(home, "Documents", "taxes", "Return-2025.pdf")]);
+      const glob = await f.search("*.md", "name");
+      // node_modules is never searched
+      expect(glob.matches.map((m) => m.path)).toEqual([path.join(home, "Documents", "plan.md")]);
+      const byText = await f.search("DEVICE TOOLS", "content");
+      expect(byText.via).toBe(platform === "linux" ? "grep" : "walk");
+      expect(byText.matches).toEqual([{ path: path.join(home, "Documents", "plan.md"), line: 2, text: "ship the device tools" }]);
+      // in one folder only
+      expect((await f.search("ship", "content", "~/Documents/taxes")).matches).toEqual([]);
+    });
+  }
+
+  it("stops at the limit and says there may be more", async () => {
+    for (let i = 0; i < 5; i++) await fs.writeFile(path.join(home, `many-${i}.log`), "x");
+    const f = deviceFiles(home, { has: noTools, platform: "linux" });
+    const r = await f.search("many-", "name", undefined, 3);
+    expect(r.matches).toHaveLength(3);
+    expect(r.truncated).toBe(true);
+  });
+
+  it("matches globs and parts of names, ignoring case", () => {
+    expect(nameMatcher("*.PDF")("Return-2025.pdf")).toBe(true);
+    expect(nameMatcher("report-??.txt")("Report-01.txt")).toBe(true);
+    expect(nameMatcher("report-??.txt")("Report-001.txt")).toBe(false);
+    expect(nameMatcher("[ab]*.md")("b-notes.md")).toBe(true);
+    expect(nameMatcher("tax")("2025 Taxes.xlsx")).toBe(true);
+    expect(nameMatcher("a.b")("axb")).toBe(false);
+  });
+
+  it("goes through perform like any other action, and a driver without them says so", async () => {
+    const d = { label: "the Mac", deviceFiles: deviceFiles(home, { has: noTools, platform: "linux" }) } as unknown as Driver;
+    expect(await perform(d, { action: "fs_read", path: "Documents/plan.md", limit: 1 })).toMatchObject({ text: "# Plan" });
+    expect(await perform(d, { action: "fs_search", query: "plan", by: "name" })).toMatchObject({ via: "find" });
+    await expect(perform({ label: "the VM" } as unknown as Driver, { action: "fs_list" })).rejects.toThrow(/the VM has no device file tools/);
+  });
+});

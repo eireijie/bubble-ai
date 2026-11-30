@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// A tiny stand-in for `claude -p --input-format stream-json --output-format stream-json` for tests.
+// Each user message gets one turn: init, streamed text, assistant message, result. The reply text is
+// JSON: { pid, turn, heard, history, resume, model, run } so tests can see which process answered,
+// what it remembers, and which run Bubble AI's tools would name (from BUBBLE_RUN_FILE in the MCP config).
+// Messages: "crash" exits mid-turn; "hang" waits for an interrupt; "ask" asks the host to approve a tool;
+// "fail" ends the turn with an error result. FAKE_CLAUDE_LOG: file to append "start <pid> <args>" to.
+import fs from "node:fs";
+import readline from "node:readline";
+
+const args = process.argv.slice(2);
+const flag = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+const resume = flag("--resume") ?? null;
+const model = flag("--model") ?? null;
+const sessionId = resume ?? `sess-${process.pid}`;
+if (process.env.FAKE_CLAUDE_LOG) fs.appendFileSync(process.env.FAKE_CLAUDE_LOG, `start ${process.pid} ${JSON.stringify(args)}\n`);
+if (!args.includes("--input-format")) {
+  console.error("fake claude: expected --input-format stream-json");
+  process.exit(2);
+}
+if (resume === "gone") {
+  console.error("No conversation found with session ID: gone");
+  process.exit(1);
+}
+
+const send = (m) => process.stdout.write(JSON.stringify(m) + "\n");
+const runFile = () => {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(flag("--mcp-config"), "utf8"));
+    const f = cfg.mcpServers?.wisp?.env?.BUBBLE_RUN_FILE;
+    return f ? fs.readFileSync(f, "utf8") : null;
+  } catch {
+    return null;
+  }
+};
+
+let turn = 0;
+const history = [];
+let waiting = null; // a turn waiting for an interrupt or a control response
+process.stdout.write("fake claude banner, not json\n");
+
+const finish = (text, extra = {}) => {
+  const id = `msg-${process.pid}-${turn}`;
+  send({ type: "stream_event", event: { type: "message_start", message: { id } } });
+  send({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  send({ type: "assistant", message: { id, model: "claude-haiku", content: [{ type: "text", text }], usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100 } } });
+  send({ type: "result", subtype: "success", is_error: false, result: text, session_id: sessionId, usage: { input_tokens: 10, output_tokens: 5 }, modelUsage: { "claude-haiku": { contextWindow: 200000 } }, ...extra });
+};
+
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.type === "control_request" && m.request?.subtype === "interrupt") {
+    send({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
+    if (waiting?.kind === "hang") {
+      waiting = null;
+      send({ type: "result", subtype: "error_during_execution", is_error: true, result: "", session_id: sessionId });
+    }
+    return;
+  }
+  if (m.type === "control_response") {
+    if (waiting?.kind === "ask" && m.response?.request_id === waiting.id) {
+      waiting = null;
+      finish(`approval:${m.response.response?.behavior}`);
+    }
+    return;
+  }
+  if (m.type !== "user") return;
+  const heard = m.message.content;
+  turn++;
+  send({ type: "system", subtype: "init", session_id: sessionId, cwd: process.cwd(), slash_commands: ["compact", "review"], tools: [] });
+  if (heard === "crash") {
+    console.error("fake claude crashed");
+    process.exit(3);
+  }
+  if (heard === "hang") {
+    waiting = { kind: "hang" };
+    return;
+  }
+  if (heard === "ask") {
+    waiting = { kind: "ask", id: `ask-${turn}` };
+    send({ type: "control_request", request_id: waiting.id, request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" } } });
+    return;
+  }
+  if (heard === "fail") {
+    send({ type: "result", subtype: "success", is_error: true, result: "API Error: overloaded", session_id: sessionId });
+    return;
+  }
+  history.push(heard);
+  finish(JSON.stringify({ pid: process.pid, turn, heard, history, resume, model, run: runFile() }));
+});

@@ -25,6 +25,12 @@ export interface Launch {
 
 export interface RunInput {
   prompt: string;
+  /**
+   * Bubble AI's standing instructions for the agent (who it is, how to use Bubble). Only for adapters
+   * with `systemPrompt: true`, which put it in the harness's own system instructions; for the rest
+   * the device puts it at the top of `prompt` instead.
+   */
+  system?: string | null;
   cwd: string;
   model?: string | null;
   /** Harness session to continue, if this conversation ran before. */
@@ -110,6 +116,8 @@ export interface HarnessAdapter {
   label: string;
   /** Binary the adapter shells out to; used for `bubble-ai doctor`. */
   binary: string;
+  /** Takes `RunInput.system` as the harness's own system instructions, applied fresh on every resumed turn. */
+  systemPrompt?: boolean;
   run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult>;
   /** Models and effort levels this harness offers on this device, or in `place` (shown in agent settings). */
   catalog?(place?: CatalogPlace): Promise<HarnessCatalog>;

@@ -67,7 +67,7 @@ export class AgentMemory {
 
     return [
       person
-        ? `## What you know about ${person.name}\nFrom memory; ${person.name} can see and edit all of it in Bubble AI. When you learn something lasting about them (a preference, a plan, something they did, a small detail they mention), save it right away with memory_remember. Never save passwords, keys or other secrets.${about ? `\n\n${about}` : "\n\nNothing saved yet."}`
+        ? `## What you know about ${person.name}\nFrom memory.${about ? `\n\n${about}` : " Nothing saved yet."}`
         : "",
       mine,
       below,

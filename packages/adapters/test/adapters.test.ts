@@ -157,8 +157,8 @@ describe("token usage", () => {
 });
 
 describe("claude env", () => {
-  it("turns off Claude Code's device-local auto memory so memory lives in Bubble AI", () => {
-    expect(claudeEnv({ prompt: "", cwd: "/", env: { A: "1" } })).toEqual({ MCP_TIMEOUT: "180000", A: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+  it("leaves Claude Code's own memory on, like in a terminal", () => {
+    expect(claudeEnv({ prompt: "", cwd: "/", env: { A: "1" } })).toEqual({ MCP_TIMEOUT: "180000", A: "1" });
   });
 
   it("gives tool servers three minutes to start, unless the run's own environment says otherwise", () => {
@@ -192,7 +192,7 @@ describe("secrets stay off the command line", () => {
     try {
       const a = claudeArgs(input, { mcpConfigFile: file.path });
       expect(a[a.indexOf("--mcp-config") + 1]).toBe(file.path);
-      expect(a[a.indexOf("--allowedTools") + 1]).toBe("mcp__wisp");
+      expect(a[a.indexOf("--allowedTools") + 1].split(",")).toContain("mcp__wisp");
       expect(a.join(" ")).not.toContain("wr_agent_secret");
       expect(JSON.parse(fs.readFileSync(file.path, "utf8")).mcpServers.wisp.env.BUBBLE_TOKEN).toBe("wr_agent_secret");
       if (process.platform !== "win32") expect((await fsp.stat(file.path)).mode & 0o777).toBe(0o600);
