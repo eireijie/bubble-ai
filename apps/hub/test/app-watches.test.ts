@@ -109,7 +109,9 @@ const composio = async (input: RequestInfo | URL, init?: RequestInit): Promise<R
   if (rpc.id === undefined) return new Response(null, { status: 202 });
   const ok = (result: unknown) => json(200, { jsonrpc: "2.0", id: rpc.id, result });
   if (rpc.method === "initialize") return ok({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "composio", version: "1" } });
-  if (rpc.method === "tools/list") return ok({ tools: ["COMPOSIO_SEARCH_TOOLS", "COMPOSIO_MULTI_EXECUTE_TOOL", "COMPOSIO_MANAGE_CONNECTIONS"].map((name) => ({ name, inputSchema: { type: "object", properties: {} } })) });
+  // as Composio lists them: its runner says it changes things, since it can run anything
+  const runner = { name: "COMPOSIO_MULTI_EXECUTE_TOOL", annotations: { readOnlyHint: false, destructiveHint: true }, inputSchema: { type: "object", required: ["tools", "sync_response_to_workbench"], properties: { tools: { type: "array", items: { type: "object", properties: { tool_slug: { type: "string" }, arguments: { type: "object" } } } }, sync_response_to_workbench: { type: "boolean" }, session_id: { type: "string" } } } };
+  if (rpc.method === "tools/list") return ok({ tools: [{ name: "COMPOSIO_SEARCH_TOOLS", inputSchema: { type: "object", properties: {} } }, runner, { name: "COMPOSIO_MANAGE_CONNECTIONS", inputSchema: { type: "object", properties: {} } }] });
   if (rpc.method === "tools/call" && rpc.params?.name === "COMPOSIO_MULTI_EXECUTE_TOOL") {
     const slugs = (rpc.params.arguments?.tools ?? []).map((t) => t.tool_slug);
     ranInComposio.push(...slugs);
@@ -305,6 +307,12 @@ describe("agents work first, with any app", () => {
     hub.store.db.prepare("DELETE FROM app_events WHERE run_id IS NULL").run();
     await hub.watches.tick(later(105));
     expect(waiting(w.id)).toEqual([]);
+    // the tool Composio runs, named on its own, goes through the runner, and a writing one still doesn't
+    await expect(agent.startWatch({ service: "mcp", app: "composio", config: { tool: "GMAIL_SEND_EMAIL", args: "{}" } })).rejects.toThrow(/"GMAIL_SEND_EMAIL" looks like it changes things/);
+    const direct = await agent.startWatch({ service: "mcp", app: "composio", config: { tool: "GMAIL_FETCH_EMAILS", args: JSON.stringify({ max_results: 5 }) } });
+    expect(direct.config).toEqual({ tool: "COMPOSIO_MULTI_EXECUTE_TOOL", args: JSON.stringify({ tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { max_results: 5 } }], sync_response_to_workbench: false }) });
+    expect(direct.label).toBe("Composio: gmail fetch emails");
+    expect(ranInComposio).not.toContain("GMAIL_SEND_EMAIL");
   });
 
   it("off stays off: background work someone turned off isn't turned back on", async () => {

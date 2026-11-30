@@ -5,7 +5,7 @@ import { isPublicUrl } from "./connector-auth.ts";
 import { APPLE_WATCH_MINUTES } from "./apple.ts";
 import { featureOn } from "./features.ts";
 import type { Hub } from "./hub.ts";
-import { appState, compare, itemsOf, openApp, readOnlyTool, toolLabel, type AppLink, type ToolAnswer } from "./mcp-watch.ts";
+import { appState, compare, itemsOf, openApp, readOnlyTool, runnerCall, toolLabel, type AppLink, type ToolAnswer } from "./mcp-watch.ts";
 import { addedLines, lineKey, readPage } from "./page-diff.ts";
 import { WatchError, watcherFor, WATCHERS, type FoundEvent } from "./watchers/index.ts";
 
@@ -484,15 +484,24 @@ export class Watches {
     try {
       if (tool) {
         const tools = await link.listTools();
-        const t = tools.find((x) => x.name === tool) ?? tools.find((x) => x.name.toLowerCase() === tool.toLowerCase());
+        let t = tools.find((x) => x.name === tool) ?? tools.find((x) => x.name.toLowerCase() === tool.toLowerCase());
+        let wrapped = false;
         if (!t) {
-          const reading = tools.filter((x) => readOnlyTool(x).ok).map((x) => x.name);
-          return { error: `${conn.name} has no tool "${tool}".${reading.length ? ` Ones that only read: ${reading.slice(0, 30).join(", ")}.` : ""}` };
+          // a tool the app runs for you (Composio's GMAIL_FETCH_EMAILS): through its runner
+          const via = runnerCall(tools, tool, args);
+          t = via ? tools.find((x) => x.name === via.tool) : undefined;
+          if (!t || !via) {
+            const reading = tools.filter((x) => readOnlyTool(x).ok).map((x) => x.name);
+            return { error: `${conn.name} has no tool "${tool}".${reading.length ? ` Ones that only read: ${reading.slice(0, 30).join(", ")}.` : ""}` };
+          }
+          args = via.args;
+          wrapped = true;
         }
         const ok = readOnlyTool(t, args);
         if (!ok.ok) return { error: `Bubble AI only watches with tools that only read: ${ok.why}.` };
         name = t.name;
         answer = await link.callTool(t.name, args);
+        if (wrapped && answer.isError) return { error: `${conn.name} said: ${answerText(answer)}. Start the watch with its runner yourself: tool "${t.name}" and arguments ${JSON.stringify(args)}, adding anything else it needs.` };
       } else answer = await link.readResource(resource);
     } catch (e) {
       return { error: (e as Error).message };

@@ -74,6 +74,8 @@ export interface ToolInfo {
   name: string;
   description?: string;
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean } | null;
+  /** its arguments, as the app describes them (to ask a runner to run another tool) */
+  inputSchema?: unknown;
 }
 
 /**
@@ -83,8 +85,7 @@ export interface ToolInfo {
  * every tool it's asked to run passes.
  */
 export function readOnlyTool(tool: ToolInfo, args: Record<string, unknown> = {}): { ok: true } | { ok: false; why: string } {
-  const hint = tool.annotations?.readOnlyHint;
-  if (hint === false || tool.annotations?.destructiveHint === true) return { ok: false, why: `the app says "${tool.name}" changes things` };
+  // a runner is judged by what it's asked to run: its own word is about anything it could run (Composio marks it as changing things)
   if (RUNS.test(nameWords(tool.name).join("_"))) {
     const inner = innerTools(args);
     if (!inner.length) return { ok: false, why: `"${tool.name}" runs other tools; say which one in its arguments (a reading one, like a list or fetch tool)` };
@@ -94,10 +95,35 @@ export function readOnlyTool(tool: ToolInfo, args: Record<string, unknown> = {})
     }
     return { ok: true };
   }
+  const hint = tool.annotations?.readOnlyHint;
+  if (hint === false || tool.annotations?.destructiveHint === true) return { ok: false, why: `the app says "${tool.name}" changes things` };
   const r = nameOnlyReads(tool.name);
   // the app's word that it only reads is taken, unless its name says otherwise
   if (hint === true && (r.ok || !nameWords(tool.name).some((w) => WRITES.has(w)))) return { ok: true };
   return r;
+}
+
+/**
+ * How to ask one of the app's runners to run a tool the app doesn't list itself (Composio lists only
+ * its own few tools; GMAIL_FETCH_EMAILS runs through COMPOSIO_MULTI_EXECUTE_TOOL): a runner whose
+ * arguments are a list of { tool name, arguments }. Other required switches are left off.
+ */
+export function runnerCall(tools: ToolInfo[], inner: string, args: Record<string, unknown>): { tool: string; args: Record<string, unknown> } | null {
+  type Schema = { type?: string; properties?: Record<string, Schema>; items?: Schema; required?: string[] };
+  for (const t of tools) {
+    if (!RUNS.test(nameWords(t.name).join("_"))) continue;
+    const schema = (t.inputSchema ?? {}) as Schema;
+    const list = Object.entries(schema.properties ?? {}).find(([, p]) => p?.type === "array" && p.items?.properties);
+    if (!list) continue;
+    const item = list[1].items!.properties!;
+    const nameKey = Object.keys(item).find((k) => INNER_NAME_KEYS.has(k.toLowerCase()));
+    const argsKey = Object.keys(item).find((k) => /^(arguments|args|params|input)$/i.test(k));
+    if (!nameKey || !argsKey) continue;
+    const out: Record<string, unknown> = { [list[0]]: [{ [nameKey]: inner, [argsKey]: args }] };
+    for (const k of schema.required ?? []) if (!(k in out) && schema.properties?.[k]?.type === "boolean") out[k] = false;
+    return { tool: t.name, args: out };
+  }
+  return null;
 }
 
 // --- what came back, as items --------------------------------------------------------------------
@@ -374,7 +400,7 @@ async function httpLink(hub: Hub, conn: Connector): Promise<AppLink> {
       let cursor: string | undefined;
       for (let page = 0; page < 10; page++) {
         const r = await withTimeout(client.listTools(cursor ? { cursor } : undefined), `Listing ${conn.name}'s tools`).catch((e) => Promise.reject(failed(conn.name, e)));
-        out.push(...r.tools.map((t) => ({ name: t.name, description: t.description, annotations: t.annotations ?? null })));
+        out.push(...r.tools.map((t) => ({ name: t.name, description: t.description, annotations: t.annotations ?? null, inputSchema: t.inputSchema })));
         cursor = r.nextCursor;
         if (!cursor) break;
       }
@@ -425,7 +451,7 @@ function deviceLink(hub: Hub, conn: Connector, nodeId: string): AppLink {
   return {
     async listTools() {
       const r = await ask("list");
-      return ((r?.tools as ToolInfo[]) ?? []).map((t) => ({ name: String(t.name), description: t.description, annotations: t.annotations ?? null }));
+      return ((r?.tools as ToolInfo[]) ?? []).map((t) => ({ name: String(t.name), description: t.description, annotations: t.annotations ?? null, inputSchema: t.inputSchema }));
     },
     async callTool(name, args) {
       return (await ask("call", name, args)) as ToolAnswer;

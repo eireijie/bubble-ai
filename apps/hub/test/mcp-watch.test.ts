@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compare, itemsOf, readOnlyTool, textLines, toolLabel } from "../src/mcp-watch.ts";
+import { compare, itemsOf, readOnlyTool, runnerCall, textLines, toolLabel } from "../src/mcp-watch.ts";
 
 /**
  * Watching any connected app (mcp-watch.ts), the parts with no app in them: which tools Bubble AI
@@ -32,6 +32,18 @@ describe("only tools that read", () => {
     expect(readOnlyTool(run, {})).toEqual({ ok: false, why: expect.stringMatching(/runs other tools/) });
     expect(readOnlyTool({ name: "call_tool" }, { name: "list_issues" }).ok).toBe(true);
     expect(toolLabel("COMPOSIO_MULTI_EXECUTE_TOOL", { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS" }] })).toBe("gmail fetch emails");
+    // Composio marks its runner as changing things (it can run anything): what it's asked to run decides
+    const marked = { name: "COMPOSIO_MULTI_EXECUTE_TOOL", annotations: { readOnlyHint: false, destructiveHint: true } };
+    expect(readOnlyTool(marked, { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS" }] }).ok).toBe(true);
+    expect(readOnlyTool(marked, { tools: [{ tool_slug: "GMAIL_SEND_EMAIL" }] }).ok).toBe(false);
+    expect(readOnlyTool(marked, {}).ok).toBe(false);
+  });
+
+  it("asks a runner to run a tool the app doesn't list itself", () => {
+    const runner = { name: "COMPOSIO_MULTI_EXECUTE_TOOL", inputSchema: { type: "object", required: ["tools", "sync_response_to_workbench"], properties: { tools: { type: "array", items: { type: "object", properties: { tool_slug: { type: "string" }, arguments: { type: "object" } } } }, sync_response_to_workbench: { type: "boolean" } } } };
+    expect(runnerCall([{ name: "COMPOSIO_SEARCH_TOOLS" }, runner], "GMAIL_FETCH_EMAILS", { max_results: 5 })).toEqual({ tool: "COMPOSIO_MULTI_EXECUTE_TOOL", args: { tools: [{ tool_slug: "GMAIL_FETCH_EMAILS", arguments: { max_results: 5 } }], sync_response_to_workbench: false } });
+    expect(runnerCall([{ name: "COMPOSIO_SEARCH_TOOLS" }], "GMAIL_FETCH_EMAILS", {})).toBeNull();
+    expect(runnerCall([{ name: "run_report", inputSchema: { type: "object", properties: { id: { type: "string" } } } }], "x", {})).toBeNull();
   });
 });
 

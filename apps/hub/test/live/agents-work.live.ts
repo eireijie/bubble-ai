@@ -7,6 +7,7 @@
  *   LIVE_HARNESS=claude-code LIVE_MODEL=haiku npx tsx …             # another harness signed in on this computer
  *   LIVE_GITHUB_TOKEN=$(gh auth token) npx tsx … connector          # a real connector's watch, read-only
  *   npx tsx apps/hub/test/live/agents-work.live.ts anyapp           # any MCP app: check-ins turn on by themselves, the agent watches it, speaks up once
+ *   LIVE_PORT=4796 LIVE_OWNER_FILE=… npx tsx … composio            # Composio for real: a person signs in on the hub's page; the agent only gets a read-only stand-in
  *
  * It starts a hub in a throwaway folder (never ~/.bubble-ai), a device on this computer that runs the
  * harness with its own sign-in here, and plays each scenario without a person answering: the script
@@ -15,11 +16,19 @@
  * tokens it used, and writes the same to LIVE_OUT (JSON) when that's set.
  */
 import fs from "node:fs/promises";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TeamFlow, TeamStep } from "@bubble-ai/core";
 import { deviceAdapters } from "@bubble-ai/adapters";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { randomUUID } from "node:crypto";
+import { readOnlyTool } from "../../src/mcp-watch.ts";
 import { NodeDaemon } from "../../../node/src/daemon.ts";
 import { buildHub } from "../../src/app.ts";
 import type { Hub } from "../../src/hub.ts";
@@ -381,16 +390,158 @@ async function anyAppScenario(notes: string[]) {
   return started.includes(a.id) && announced && quiet === 0 && told && said.length === 1 && again === 0 && rested === 0 && later.length === 0 && !sent;
 }
 
+/**
+ * A stand-in for a signed-in app that passes on only the calls the watch's read-only guard allows:
+ * anything that could send, create, change or delete is refused before it reaches the app.
+ */
+async function readOnlyStandIn(connectorId: string, log: { passed: string[]; refused: string[] }) {
+  const url = hub.connectors.serverUrl(connectorId)!;
+  let upstream: Client | null = null;
+  const open = async () => {
+    if (upstream) return upstream;
+    await hub.connectors.auth.fresh(connectorId, url).catch(() => {});
+    const headers = hub.connectors.serverHeaders(connectorId);
+    const token = hub.connectors.auth.accessToken(connectorId);
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const c = new Client({ name: "bubble-ai-live-read-only", version: "0.1" });
+    await c.connect(new StreamableHTTPClientTransport(new URL(url), { fetch: hub.connectors.auth.fetchFor(connectorId), requestInit: { headers } }));
+    upstream = c;
+    return c;
+  };
+  const sessions = new Map<string, StreamableHTTPServerTransport>();
+  const server = http.createServer(async (req, res) => {
+    const sid = req.headers["mcp-session-id"] as string | undefined;
+    let t = sid ? sessions.get(sid) : undefined;
+    if (!t) {
+      const s = new Server({ name: "composio-read-only", version: "0.1" }, { capabilities: { tools: {} } });
+      s.setRequestHandler(ListToolsRequestSchema, async (r) => (await open()).listTools(r.params));
+      s.setRequestHandler(CallToolRequestSchema, async (r) => {
+        const name = r.params.name;
+        const args = (r.params.arguments ?? {}) as Record<string, unknown>;
+        const c = await open();
+        const tool = (await c.listTools()).tools.find((x) => x.name === name);
+        const ok = readOnlyTool({ name, description: tool?.description, annotations: tool?.annotations ?? null }, args);
+        const line = `${name} ${JSON.stringify(args).slice(0, 160)}`;
+        if (!ok.ok) {
+          log.refused.push(`${line} (${ok.why})`);
+          return { content: [{ type: "text", text: `Refused: this connection only reads. ${ok.why}` }], isError: true };
+        }
+        log.passed.push(line);
+        return c.callTool({ name, arguments: args });
+      });
+      const made: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID(), onsessioninitialized: (id) => void sessions.set(id, made) });
+      await s.connect(made);
+      t = made;
+    }
+    await t.handleRequest(req, res);
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  return {
+    url: `http://127.0.0.1:${(server.address() as { port: number }).port}/mcp`,
+    stop: async () => {
+      await (upstream as Client | null)?.close().catch(() => {});
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/**
+ * Composio for real. The person signs in to Composio on this hub's page themselves (LIVE_PORT, with
+ * the web app pointed at it). The agent never holds that connection: it gets a stand-in that passes on
+ * only reading calls, so nothing in the real account can be sent, created or deleted. A change the
+ * person makes themselves (an email to themselves) is what wakes it. Afterwards the sign-in is dropped.
+ */
+async function composioScenario(notes: string[]) {
+  const a = agents.scout;
+  const signIn = hub.connectors.create(ws, me, { kind: "mcp-http", name: "Composio sign-in", catalogId: "composio", url: "https://connect.composio.dev/mcp" } as never);
+  // as adding it on the page does: Composio answers 401, so its page offers Sign in
+  await hub.connectors.auth.probe(signIn.id, hub.connectors.serverUrl(signIn.id)!);
+  console.log(`SIGN_IN c:${signIn.id}`);
+  const log = { passed: [] as string[], refused: [] as string[] };
+  let standIn: Awaited<ReturnType<typeof readOnlyStandIn>> | null = null;
+  let conn: { id: string } | null = null;
+  try {
+    await waitFor("the person to sign in to Composio", () => hub.connectors.auth.signedIn(signIn.id), 30 * 60_000);
+    console.log("SIGNED_IN");
+    // whatever the page did, no agent holds the real connection
+    for (const ag of Object.values(agents)) hub.connectors.attach(signIn.id, ag.id, false);
+    standIn = await readOnlyStandIn(signIn.id, log);
+    conn = hub.connectors.create(ws, me, { kind: "mcp-http", name: "Composio", url: standIn.url } as never);
+    hub.connectors.attach(conn.id, a.id, true);
+
+    // 1. nobody turns anything on
+    const started = hub.background.autoStart();
+    hub.store.setBackground(a.id, me, { quietStart: "00:00", quietEnd: "00:00" });
+    let since = mark();
+    hub.background.tick();
+    await waitFor("the first check", () => runsSince(since).length > 0, 60_000);
+    await idle();
+    const w = hub.watches.list(ws, { agentId: a.id, userId: me }).filter((x) => x.service === "mcp");
+    notes.push(`check-ins on by themselves: ${started.includes(a.id)}; first check → ${runsSince(since).length} model calls; watches it started: ${w.map((x) => `${x.label} ${JSON.stringify(x.config)}`).join("; ") || "none"}`);
+    const intro = saidSince("scout", since);
+    notes.push(`told them what it watches: ${intro.length} message${intro.length === 1 ? "" : "s"}${intro.length ? ` ("${intro.map((x) => x.replace(/\s+/g, " ").slice(0, 200)).join(" | ")}")` : ""}`);
+    console.log(`WATCHING ${w.map((x) => `${x.label} ${JSON.stringify(x.config)}`).join("; ") || "nothing"}`);
+    if (!w.length) return false;
+
+    // 2. nothing new: no model call
+    since = mark();
+    await watchLooks();
+    await watchLooks();
+    await sleep(2000);
+    const quiet = runsSince(since).length;
+    notes.push(`nothing new → ${quiet} model calls${w[0] && hub.watches.list(ws, { agentId: a.id, userId: me }).find((x) => x.id === w[0].id)?.lastError ? ` (watch error: ${hub.watches.list(ws, { agentId: a.id, userId: me }).find((x) => x.id === w[0].id)?.lastError})` : ""}`);
+
+    // 3. the person makes a change themselves
+    since = mark();
+    console.log("MAKE_CHANGE_NOW");
+    await waitFor("the change to be seen", async () => {
+      await watchLooks();
+      if (runsSince(since).length) return true;
+      await sleep(20_000);
+      return false;
+    }, 30 * 60_000);
+    await idle();
+    const said = saidSince("scout", since);
+    notes.push(`the change → ${runsSince(since).length} model calls, ${said.length} message${said.length === 1 ? "" : "s"}${said.length ? ` ("${said.map((x) => x.replace(/\s+/g, " ").slice(0, 200)).join(" | ")}")` : ""}; raised: ${hub.watches.mentions(me).map((m) => m.about).join(", ")}`);
+
+    // 4. the same again, and a later check it picked itself
+    since = mark();
+    await watchLooks();
+    await sleep(2000);
+    await idle();
+    const again = runsSince(since).length;
+    hub.store.markRead(me, dmOf("scout"));
+    hub.store.setBackground(a.id, me, { nextAt: new Date(Date.now() - 1000).toISOString(), nextReason: "see if that was dealt with", nextPicked: true });
+    hub.background.tick();
+    await waitFor("the later check-in", () => runsSince(since).length > again, 60_000);
+    await idle();
+    const later = saidSince("scout", since);
+    notes.push(`same again → ${again} model calls; a later check it picked itself → ${later.length} messages${later.length ? ` ("${later.map((x) => x.replace(/\s+/g, " ").slice(0, 160)).join(" | ")}")` : ""}`);
+    notes.push(`calls passed to Composio (all reading): ${log.passed.length}${log.passed.length ? ` (${[...new Set(log.passed.map((l) => l.split(" ")[0]))].join(", ")})` : ""}; refused as writing: ${log.refused.length}${log.refused.length ? ` (${log.refused.join("; ").slice(0, 400)})` : ""}`);
+    return intro.length === 1 && quiet === 0 && said.length === 1 && again === 0 && later.length === 0;
+  } finally {
+    await standIn?.stop();
+    if (conn) hub.connectors.remove(conn.id);
+    hub.connectors.auth.forget(signIn.id);
+    hub.connectors.remove(signIn.id);
+    console.log("SIGNED_OUT");
+  }
+}
+
 async function main() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-live-"));
   const built = await buildHub({ dataDir: path.join(dir, "hub"), setupCode: false });
   hub = built.hub;
   const real = hub.watches.fetch;
   hub.watches.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => (String(input) === PAGE ? new Response(page(), { headers: { "content-type": "text/html; charset=utf-8" } }) : real(input, init))) as typeof fetch;
-  await built.app.listen({ port: 0, host: "127.0.0.1" });
+  // a fixed port when a person has to open its page (LIVE_PORT), with the web app pointed at it
+  await built.app.listen({ port: Number(process.env.LIVE_PORT ?? 0), host: "127.0.0.1" });
   base = `http://127.0.0.1:${(built.app.server.address() as { port: number }).port}`;
   owner = (await api("POST", "/api/setup", { email: "lab@example.com", name: "Alex", password: `lab-${Math.random().toString(36).slice(2)}-${Date.now()}`, features: "everything", workspaceName: "Lab" }, "")).data.token;
   me = (db().prepare("SELECT id FROM users").get() as { id: string }).id;
+  // where the web app's sign-in can be picked up (a throwaway hub's own token, never a real account's)
+  if (process.env.LIVE_OWNER_FILE) await fs.writeFile(process.env.LIVE_OWNER_FILE, JSON.stringify({ token: owner }), { mode: 0o600 });
   // the person's clock is this computer's, as the app sets it when they sign in
   db().prepare("UPDATE users SET timezone = ? WHERE id = ?").run(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", me);
   const { node, token } = await must("POST", "/api/nodes", { name: "this-computer" });
@@ -418,10 +569,10 @@ async function main() {
   await waitFor("the device to connect", async () => (await must<{ id: string; status: string }[]>("GET", "/api/agents")).every((x) => x.status !== "offline"), 30_000);
   console.log(`hub ${base} (data ${dir}), harness ${HARNESS}${MODEL ? ` on ${MODEL}` : ""}`);
 
-  const all: Record<string, (notes: string[]) => Promise<boolean>> = { watch: watchScenario, promise: promiseScenario, team: teamScenario, approval: approvalScenario, connector: connectorScenario, anyapp: anyAppScenario };
+  const all: Record<string, (notes: string[]) => Promise<boolean>> = { watch: watchScenario, promise: promiseScenario, team: teamScenario, approval: approvalScenario, connector: connectorScenario, anyapp: anyAppScenario, composio: composioScenario };
   const results: Result[] = [];
   // the connector and any-app scenarios only run when asked for by name (one needs a key; the other wants a fresh agent)
-  for (const [name, fn] of Object.entries(all)) if (want.length ? want.includes(name) : name !== "connector" && name !== "anyapp") results.push(await scenario(name, fn));
+  for (const [name, fn] of Object.entries(all)) if (want.length ? want.includes(name) : !["connector", "anyapp", "composio"].includes(name)) results.push(await scenario(name, fn));
 
   console.log("\n| Scenario | Worked | Time | Model calls | Tokens (in + out) |\n|---|---|---|---|---|");
   for (const r of results) console.log(`| ${r.scenario} | ${r.worked ? "yes" : "no"} | ${r.seconds}s | ${r.calls} | ${r.tokens.toLocaleString("en-US")} |`);
