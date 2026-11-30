@@ -65,13 +65,66 @@ final class MarkMotionTests: XCTestCase {
   }
 }
 
-/** Idle eyes rest to one side, picked with the web's FNV-1a hash and table (bubbleMotion.ts restingGaze). */
-final class RestingGazeTests: XCTestCase {
-  func testMatchesTheWebTable() {
-    // expected values computed with the web's restingGaze
-    XCTAssertEqual(BubblePainter.rest("juno"), CGPoint(x: -0.55, y: -0.30))
-    XCTAssertEqual(BubblePainter.rest("atlas"), CGPoint(x: 0.60, y: 0))
-    XCTAssertEqual(BubblePainter.rest("pip"), CGPoint(x: -0.60, y: 0))
-    XCTAssertEqual(BubblePainter.rest(""), CGPoint(x: 0.55, y: -0.30))
+/** The face on a sphere and the steps around a message: the same numbers as the web's bubbleMath.ts and bubbleSequence.ts. */
+final class BubbleMotionTests: XCTestCase {
+  func testFacingYouPutsTheEyesWhereTheyAlwaysWere() {
+    let f = BubbleMath.projectFace(yaw: 0, pitch: 0)
+    XCTAssertEqual(f.eyes[0].x, 0.365, accuracy: 0.002)
+    XCTAssertEqual(f.eyes[1].x, 0.635, accuracy: 0.002)
+    XCTAssertEqual(f.eyes[0].y, 0.465, accuracy: 0.002)
+    XCTAssertEqual(f.glassX, 50, accuracy: 1e-9)
+    XCTAssertEqual(f.wear.a, 1, accuracy: 1e-9)
+    XCTAssertEqual(f.wear.tx, 0, accuracy: 1e-9)
+  }
+
+  func testTurningSlidesSqueezesAndFades() {
+    let right = BubbleMath.projectFace(yaw: 28, pitch: 0)
+    XCTAssertGreaterThan(right.eyes[0].x, BubbleMath.eyeRest[0].x)
+    XCTAssertLessThan(right.eyes[1].sx, right.eyes[0].sx)
+    XCTAssertEqual(right.rimTurn, 22.4, accuracy: 1e-9)
+    let back = BubbleMath.projectFace(yaw: 180, pitch: 0)
+    XCTAssertEqual(back.eyes[0].opacity, 0)
+    XCTAssertEqual(back.wearOpacity, 0)
+    // the wear matrix carries each resting eye onto where it went
+    let f = BubbleMath.projectFace(yaw: 28, pitch: 14, roll: 16)
+    for i in 0..<2 {
+      let p = CGPoint(x: BubbleMath.eyeRest[i].x, y: BubbleMath.eyeRest[i].y).applying(f.wear)
+      XCTAssertEqual(p.x, f.eyes[i].x, accuracy: 1e-9)
+      XCTAssertEqual(p.y, f.eyes[i].y, accuracy: 1e-9)
+    }
+  }
+
+  private func run(_ s: BubbleSeq?, _ from: Double, _ to: Double, _ sig: BubbleSeq.Signals) -> BubbleSeq? {
+    var s = s, t = from
+    while let cur = s, t < to { t = min(to, t + 1.0 / 60); s = cur.step(t, sig) }
+    return s
+  }
+
+  func testYouSendItWorksTypesAndCelebrates() {
+    let busy = BubbleSeq.Signals(working: true, streaming: false)
+    let writing = BubbleSeq.Signals(working: true, streaming: true)
+    let idle = BubbleSeq.Signals()
+    var s = run(.work(0), 0, 10, busy)
+    XCTAssertEqual(s?.phase, .dots)
+    XCTAssertEqual(s?.chatState, .working)
+    s = run(s, 10, 11, writing)
+    XCTAssertEqual(s?.phase, .typing)
+    XCTAssertEqual(s?.chatState, .typing)
+    s = BubbleSeq.land(s, 11)
+    s = run(s, 11, 11.2, idle)
+    XCTAssertEqual(s?.phase, .spin)
+    XCTAssertTrue(s!.lookAt(11.2).happy)
+    s = run(s, 11.2, 30, idle)
+    XCTAssertNil(s)
+  }
+
+  func testStoppingWithoutAReplyRestsAndAnIncomingMessageHops() {
+    var s = run(.work(0), 0, 3, .init(working: true, streaming: false))
+    s = run(s, 3, 6, .init())
+    XCTAssertNil(s)
+    let hi = BubbleSeq.land(nil, 0)
+    XCTAssertEqual(hi.kind, .incoming)
+    XCTAssertEqual(run(hi, 0, 0.3, .init())?.phase, .hop)
+    XCTAssertNil(run(hi, 0, 6, .init()))
   }
 }

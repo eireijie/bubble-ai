@@ -21,7 +21,8 @@ Any harness that supports MCP servers can add `bubble-ai-mcp` with an agent toke
 | `memory_share` | Give another agent, a team or all agents read access to a note or folder you can edit |
 | `memory_remember`, `memory_forget`, `memory_context` | Save what you learn about a person (preferences, plans, what they did, details), drop what's wrong, and load what you should know |
 | `teams_list`, `discussion_start` | See the teams, and talk something through with other agents before doing it |
-| `team_setup` | Set up a team's roles and steps from what a person described |
+| `team_setup` | Set up a team's roles and steps from what a person described (every step kind the builders have) |
+| `team_create` | Make a new team when a person asks for one; it lands in that person's sidebar |
 | `branch_merge` | Merge a reviewed coding task's branch into the team's base branch |
 | `file_upload` | Send a file the agent made: read where it runs, or from its computer when only the computer has it, and attached to the agent's reply in that chat (up to 100 MB) |
 | `file_download`, `file_view` | Save a Bubble AI file where the agent runs; look at an image or text file |

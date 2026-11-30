@@ -7,7 +7,7 @@ import { Ghost } from "../src/components/Ghost.tsx";
 import { agentMood } from "../src/ghostMood.ts";
 import { activitySnapshot, subscribeActivity } from "../src/ghostActivity.ts";
 import { Bubble } from "../src/components/Bubble.tsx";
-import { bubbleMotionState, liteEyes } from "../src/components/bubbleMotion.ts";
+import { loopState, mountBubble, type BubbleOpts } from "../src/components/bubbleLoop.ts";
 
 const motion = vi.hoisted(() => ({ reduced: false }));
 vi.mock("../src/theme.ts", () => ({ useMotionReduced: () => motion.reduced, motionReduced: () => motion.reduced }));
@@ -125,61 +125,102 @@ describe("onboarding shares the app's bubble", async () => {
   });
 });
 
-describe("cheap small bubbles (2026-11-25 speed pass)", () => {
+describe("one loop for every bubble (2026-11-30)", () => {
   const look = { ...defaultAppearance("nova"), bubble: "round" as const };
   const html = (size: number, mood?: "awake" | "working") => renderToStaticMarkup(createElement(Bubble, { look, seed: "nova", size, mood }));
 
-  it("holds small bubbles still except their eyes; big ones keep every loop", () => {
-    expect(html(40)).toContain("bub-lite");
-    expect(html(70)).toContain("bub-lite");
-    expect(html(132)).not.toContain("bub-lite");
-    expect(html(132)).toContain("bub-move");
+  it("marks bubbles that move, small or big, and none with reduced motion", () => {
+    expect(html(40)).toContain("bub-move");
+    expect(html(40)).not.toContain("bub-big");
+    expect(html(132)).toContain("bub-big");
     motion.reduced = true;
-    expect(html(40)).not.toContain("bub-lite");
     expect(html(40)).not.toContain("bub-move");
   });
 
-  function fakeBubble() {
-    const eyes = [{ animate: vi.fn() }, { animate: vi.fn() }];
+  function fakeNode() {
     const props = new Map<string, string>();
-    const el = {
-      dataset: {} as Record<string, string>,
-      style: { setProperty: (k: string, v: string) => props.set(k, v), removeProperty: (k: string) => props.delete(k) },
-      querySelectorAll: () => eyes,
+    let writes = 0;
+    const node = {
+      style: { setProperty: (k: string, v: string) => (writes++, props.set(k, v)) },
+      classList: { contains: () => false, toggle: () => {} },
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 40, height: 40 }),
+      isConnected: true,
     };
-    return { el: el as unknown as HTMLElement, eyes, props, raw: el };
+    return { node, props, writes: () => writes };
+  }
+  function fakeBubble() {
+    const root = fakeNode();
+    const body = fakeNode();
+    const eyes = [fakeNode(), fakeNode()];
+    const dots = fakeNode();
+    const dot = [fakeNode(), fakeNode(), fakeNode()];
+    const el = {
+      ...root.node,
+      querySelector: (q: string) => (q.endsWith(".bub-w") ? body.node : q.endsWith(".bub-dots") ? dots.node : null),
+      querySelectorAll: (q: string) => (q.endsWith(".bub-e") ? eyes.map((e) => e.node) : q.endsWith(".bub-dot") ? dot.map((d) => d.node) : []),
+    };
+    const all = () => [root, body, ...eyes, dots, ...dot].reduce((n, x) => n + x.writes(), 0);
+    return { el: el as unknown as HTMLElement, root, body, eyes, dots, all };
+  }
+  const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, faceScale: 1, moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
+  function page() {
+    const frames: FrameRequestCallback[] = [];
+    const doc = { hidden: false, addEventListener: () => {} };
+    vi.stubGlobal("document", doc);
+    vi.stubGlobal("window", { addEventListener: () => {} });
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+    return { frames, doc };
   }
 
-  it("blinks and glances from one shared timer, skips bubbles off screen, and stops when done", () => {
-    vi.useFakeTimers();
-    vi.stubGlobal("document", { hidden: false });
-    const a = fakeBubble();
+  it("paints a small bubble once, in the rest pose, and starts no loop for it", () => {
+    const { frames } = page();
     const b = fakeBubble();
-    b.raw.dataset.off = "";
-    const undoA = liteEyes(a.el, { sleepy: false, glances: true });
-    const undoB = liteEyes(b.el, { sleepy: false, glances: true });
-    expect(bubbleMotionState()).toEqual({ lite: 2, timer: true });
-    vi.advanceTimersByTime(20_000);
-    expect(a.eyes[0].animate).toHaveBeenCalled();
-    expect(a.props.has("--gx")).toBe(true);
-    expect(b.eyes[0].animate).not.toHaveBeenCalled();
-    undoA();
-    undoB();
-    expect(a.props.has("--gx")).toBe(false);
-    expect(bubbleMotionState()).toEqual({ lite: 0, timer: false });
+    const h = mountBubble(b.el, opts());
+    // facing up and to the right: the eyes have moved off their CSS spot
+    expect(b.eyes[0].props.get("transform")).toMatch(/^translate\((?!0px,0px)/);
+    expect(b.root.props.get("--bub-gx")).not.toBe("50.0%");
+    expect(frames).toHaveLength(0);
+    // painting it again writes nothing: every style is unchanged
+    const before = b.all();
+    h.update(opts({ interactive: false }));
+    // one frame finds it settled: nothing written, and the loop stops
+    while (frames.length) frames.shift()!(performance.now() + 16);
+    expect(b.all()).toBe(before);
+    expect(loopState().running).toBe(false);
+    h.unmount();
+    expect(loopState().bubbles).toBe(0);
   });
 
-  it("does nothing with reduced motion or while the page is hidden", () => {
-    vi.useFakeTimers();
-    const a = fakeBubble();
-    vi.stubGlobal("document", { hidden: true });
-    const undo = liteEyes(a.el, { sleepy: true, glances: true });
-    vi.advanceTimersByTime(30_000);
-    vi.stubGlobal("document", { hidden: false });
+  it("runs while a big bubble is on screen, and stops while the page is hidden", () => {
+    const { frames, doc } = page();
+    const b = fakeBubble();
+    const h = mountBubble(b.el, opts({ big: true, size: 128 }));
+    expect(frames).toHaveLength(1);
+    frames.shift()!(performance.now() + 16);
+    expect(frames).toHaveLength(1);
+    doc.hidden = true;
+    frames.shift()!(performance.now() + 32);
+    expect(frames).toHaveLength(0);
+    h.unmount();
+  });
+
+  it("shows the three dots for a small bubble working with no sequence of its own", () => {
+    page();
+    const b = fakeBubble();
+    const h = mountBubble(b.el, opts({ working: true }));
+    expect(b.dots.props.get("opacity")).toBe("1.000");
+    expect(b.body.props.get("opacity")).toBe("0.000");
+    h.unmount();
+  });
+
+  it("faces you, still, with reduced motion", () => {
+    page();
     motion.reduced = true;
-    vi.advanceTimersByTime(30_000);
-    expect(a.eyes[0].animate).not.toHaveBeenCalled();
-    expect(a.props.size).toBe(0);
-    undo();
+    const b = fakeBubble();
+    const h = mountBubble(b.el, opts({ moving: false, working: true }));
+    // straight on, an eye 16° off centre is already a touch narrower (the sphere)
+    expect(b.eyes[0].props.get("transform")).toBe("translate(0px,0px) rotate(0deg) scale(0.961,0.998)");
+    expect(b.dots.props.get("opacity")).toBe("0.000");
+    h.unmount();
   });
 });

@@ -51,10 +51,10 @@ extension FeatureKey {
     case .teach: "Computers: open one and tap Teach"
     case .tasks: "your profile, under Tasks"
     case .buddy: "a small bubble on your desktop"
-    case .invite: "Settings › Privacy and data › People"
+    case .invite: "Settings › Privacy › People"
     case .remoteDesktop: "each device's page"
-    case .storage: "your profile, under From your mods"
-    case .apple: "your profile, under From your mods"
+    case .storage: "your profile"
+    case .apple: "your profile"
     }
   }
 

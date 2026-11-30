@@ -88,6 +88,8 @@ const dir = path.resolve(values.dir ?? envVar("NODE_DIR") ?? migration.dir);
 const configFile = path.join(dir, "node.json");
 /** `node start` exits with this once the hub turns its token down, when $BUBBLE_EXIT_IF_REJECTED asks it to (the desktop app does) */
 const REJECTED_CODE = 78;
+/** `node start` exits with this once another one with the same token keeps taking its place, when $BUBBLE_EXIT_IF_REPLACED asks it to (the desktop app does, to stop that one and run its own) */
+const REPLACED_CODE = 79;
 const [cmd, sub] = positionals;
 function isInviteAddress(raw: string): boolean {
   try { return !!joinTarget(raw).invite; } catch { return false; }
@@ -142,6 +144,7 @@ if (values.help || !cmd) {
     };
   // the desktop app asks for this, so it can add this computer again instead of leaving a dead device running
   if (envVar("EXIT_IF_REJECTED")) daemon.onRejected = () => process.exit(REJECTED_CODE);
+  if (envVar("EXIT_IF_REPLACED")) daemon.onReplaced = () => void daemon.stop().finally(() => process.exit(REPLACED_CODE));
   daemon.start();
   watchForUpdates(async () => {
     if (!kept) return console.log("[wisp] Bubble AI was updated; restart `bubble-ai node start` to use the new version");

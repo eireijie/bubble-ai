@@ -429,6 +429,10 @@ final class Store {
 
   func send(_ text: String, in channelId: String, thread: String? = nil, files: [String] = [], replyTo: String? = nil) async throws {
     struct Body: Encodable { var body: String; var threadId: String?; var fileIds: [String]; var replyToId: String? }
+    // its bubble turns to you and gets to work as you send (BubbleMotion.swift)
+    if let ch = channels.first(where: { $0.id == channelId }), let agent = dmAgent(ch), agent.status != .offline {
+      BubbleDirector.shared.sent(agent: agent.id, channel: channelId, store: self)
+    }
     let m: Message = try await fetch { try await $0.post("/api/channels/\(channelId)/messages", Body(body: text, threadId: thread, fileIds: files, replyToId: replyTo)) }
     insert(m)
     // a new agent's first chat asks about pings itself, after its first answer (FirstChatExtras)
@@ -788,6 +792,12 @@ final class Store {
     case "message":
       guard let e = try? d.decode(MessageEvent.self, from: data) else { return }
       insert(e.message)
+      // bubbles react: its reply landed (or it messaged you), or you sent from another device
+      if e.message.author.kind == .agent {
+        BubbleDirector.shared.landed(agent: e.message.author.id, channel: e.message.channelId, inFront: openChannel == e.message.channelId, store: self)
+      } else if e.message.author == Actor(kind: .user, id: me?.id ?? ""), let ch = channels.first(where: { $0.id == e.message.channelId }), let agent = dmAgent(ch), agent.status != .offline {
+        BubbleDirector.shared.sent(agent: agent.id, channel: ch.id, store: self)
+      }
       if e.message.author.kind == .agent {
         clearLive(agent: e.message.author.id, channel: e.message.channelId)
         activity[e.message.author.id] = nil
@@ -839,6 +849,8 @@ final class Store {
       if let run = e.runId, activityRun[e.agentId] != run {
         activityRun[e.agentId] = run
         activitySteps[e.agentId] = []
+        // a new run here: its bubble gets to work if it isn't already
+        BubbleDirector.shared.runSeen(agent: e.agentId, channel: e.channelId, store: self)
         activitySince[e.agentId] = Date()
       }
       if let run = e.runId {

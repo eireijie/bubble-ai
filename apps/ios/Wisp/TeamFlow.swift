@@ -17,7 +17,11 @@ extension ChannelTeam {
 
   /** One box on the flow chart (TeamStep in packages/core). Every field after `action` is optional so older teams still load. */
   struct Step: Codable, Hashable, Identifiable {
-    enum Kind: String, Codable, CaseIterable { case `do`, review, handOut = "hand_out", ask, handoff, branch, custom, schedule }
+    enum Kind: String, Codable, CaseIterable {
+      case `do`, review, handOut = "hand_out", ask, handoff, branch, custom, schedule, watch, hook
+      /** the kinds that only start a team (isStartKind): they do no work and nothing leads to them */
+      var isStart: Bool { self == .schedule || self == .watch || self == .hook }
+    }
 
     /** A simple rule on a result, for an if/else that needs no agent. */
     struct Rule: Codable, Hashable {
@@ -72,6 +76,11 @@ extension ChannelTeam {
     var schedule: String?
     var timezone: String?
     var enabled: Bool?
+    /** watch (an app start): the app it watches ("github"), and the changes that start the team (empty = any change) */
+    var watchService: String?
+    var watchKinds: [String]?
+    /** hook (a web link start): the secret part of its link, set by the hub. "" asks the hub for a new one. */
+    var hookToken: String?
     var x: Double
     var y: Double
 
@@ -79,17 +88,20 @@ extension ChannelTeam {
          handTo: [String]? = nil, reviewBy: String? = nil, x: Double = 0, y: Double = 0,
          nexts: [String]? = nil, inputs: [String]? = nil, agentId: String? = nil, prompt: String? = nil, harness: String? = nil,
          show: String? = nil, notifyPhone: Bool? = nil, handoffTo: String? = nil, waitForReply: Bool? = nil,
-         condition: String? = nil, rule: Rule? = nil, ifTrue: String? = nil, ifFalse: String? = nil) {
+         condition: String? = nil, rule: Rule? = nil, ifTrue: String? = nil, ifFalse: String? = nil,
+         watchService: String? = nil, watchKinds: [String]? = nil, hookToken: String? = nil) {
       self.id = id; self.roleId = roleId; self.kind = kind; self.action = action; self.next = next
       self.nexts = nexts; self.inputs = inputs; self.agentId = agentId; self.prompt = prompt; self.harness = harness
       self.sendBackTo = sendBackTo; self.maxRounds = maxRounds; self.handTo = handTo; self.reviewBy = reviewBy
       self.show = show; self.notifyPhone = notifyPhone; self.handoffTo = handoffTo; self.waitForReply = waitForReply
       self.condition = condition; self.rule = rule; self.ifTrue = ifTrue; self.ifFalse = ifFalse; self.x = x; self.y = y
+      self.watchService = watchService; self.watchKinds = watchKinds; self.hookToken = hookToken
     }
 
     private enum K: String, CodingKey {
       case id, roleId, kind, action, next, nexts, inputs, agentId, prompt, harness, sendBackTo, maxRounds, handTo, reviewBy
       case show, notifyPhone, handoffTo, waitForReply, condition, rule, ifTrue, ifFalse, schedule, timezone, enabled, x, y
+      case watchService, watchKinds, hookToken
     }
 
     init(from decoder: Decoder) throws {
@@ -119,6 +131,9 @@ extension ChannelTeam {
       schedule = try? c.decodeIfPresent(String.self, forKey: .schedule)
       timezone = try? c.decodeIfPresent(String.self, forKey: .timezone)
       enabled = try? c.decodeIfPresent(Bool.self, forKey: .enabled)
+      watchService = try? c.decodeIfPresent(String.self, forKey: .watchService)
+      watchKinds = try? c.decodeIfPresent([String].self, forKey: .watchKinds)
+      hookToken = try? c.decodeIfPresent(String.self, forKey: .hookToken)
       x = (try? c.decode(Double.self, forKey: .x)) ?? 0
       y = (try? c.decode(Double.self, forKey: .y)) ?? 0
     }
@@ -151,6 +166,9 @@ extension ChannelTeam {
       try c.encodeIfPresent(schedule, forKey: .schedule)
       try c.encodeIfPresent(timezone, forKey: .timezone)
       try c.encodeIfPresent(enabled, forKey: .enabled)
+      try c.encodeIfPresent(watchService, forKey: .watchService)
+      try c.encodeIfPresent(watchKinds, forKey: .watchKinds)
+      try c.encodeIfPresent(hookToken, forKey: .hookToken)
       try c.encode(x, forKey: .x)
       try c.encode(y, forKey: .y)
     }
@@ -159,7 +177,7 @@ extension ChannelTeam {
     var inputIds: [String] { inputs ?? [] }
     /** the kinds an agent does (the rest are a person, another team, or a rule) */
     var needsAgent: Bool {
-      if kind == .ask || kind == .handoff || kind == .schedule { return false }
+      if kind == .ask || kind == .handoff || kind.isStart { return false }
       if kind == .branch && rule != nil { return false }
       return true
     }
@@ -256,12 +274,18 @@ extension ChannelTeam {
     }
   }
 
-  /** The steps nothing leads to but a schedule: where a new message starts, all at once. */
+  /** The steps nothing leads to but a start (a schedule, an app, a web link): where a new message starts, all at once. */
   static func startSteps(_ steps: [Step]) -> [Step] {
     let g = stepGraph(steps)
     let kinds = Dictionary(steps.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a })
-    return steps.filter { $0.kind != .schedule && (g.ins[$0.id] ?? []).allSatisfy { kinds[$0] == .schedule } }
+    return steps.filter { !$0.kind.isStart && (g.ins[$0.id] ?? []).allSatisfy { kinds[$0]?.isStart == true } }
   }
+
+  /** A team's extra starts, in the order they were added (teamStarts). "A message comes in" is always one too. */
+  static func teamStarts(_ steps: [Step]) -> [Step] { steps.filter(\.kind.isStart) }
+
+  /** The steps that do work, in the order they happen: what step numbers count (workSteps). */
+  static func workSteps(_ steps: [Step]) -> [Step] { stepOrder(steps).filter { !$0.kind.isStart } }
 
   static func firstStep(_ steps: [Step]) -> Step? { startSteps(steps).first ?? steps.first }
 
@@ -316,8 +340,8 @@ extension ChannelTeam {
     (orderedSteps.firstIndex { $0.id == id }).map { $0 + 1 } ?? 0
   }
 
-  /** The steps that do work, in order (a schedule box only starts them). */
-  var orderedSteps: [Step] { Self.stepOrder(steps ?? []).filter { $0.kind != .schedule } }
+  /** The steps that do work, in order (a start only starts them). */
+  var orderedSteps: [Step] { Self.workSteps(steps ?? []) }
 
   /** An older linear team as a graph: every step's edges spelled out, its prompt on the step, nothing lost. Safe to run again. */
   var migrated: ChannelTeam {
@@ -394,7 +418,12 @@ extension ChannelTeam {
     if s.kind == .schedule {
       if (s.prompt ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Say what the schedule asks the team." }
       if CronSchedule(s.schedule ?? "") == nil { return "Say when the schedule runs." }
-      if (s.nexts ?? []).isEmpty { return "Point the schedule at the steps it starts." }
+    }
+    if s.kind == .watch, let p = Step.watchStartProblem(service: s.watchService) { return p }
+    if s.kind.isStart {
+      let words = Step.startWords(s.kind)
+      if !(s.inputs ?? []).isEmpty { return "Nothing can lead to \(words.a). It starts the steps its arrows point to." }
+      if (s.nexts ?? []).isEmpty { return "Point \(words.the) at the steps it starts." }
     }
     if s.kind == .review {
       guard let b = s.sendBackTo, stepIds.contains(b) else { return "Say where “\(label)” sends work back to." }
@@ -432,6 +461,8 @@ extension ChannelTeam {
     let g = Self.stepGraph(steps)
     let circle = "The steps go round in a circle. To loop, use a repeat step with a limit, or an ask-me step."
     func label(_ s: Step) -> String { let t = s.action.trimmingCharacters(in: .whitespaces); return t.isEmpty ? (role(s.roleId)?.name ?? "a step") : t }
+    let kinds = Dictionary(steps.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a })
+    if steps.contains(where: { (g.back[$0.id] ?? []).contains { kinds[$0]?.isStart == true } }) { return "Work can't go back to a start." }
     // forward arrows never go round: loops go through a repeat, ask-me or if/else step
     var left = Dictionary(steps.map { ($0.id, (g.ins[$0.id] ?? []).count) }, uniquingKeysWith: { a, _ in a })
     var queue = steps.filter { left[$0.id] == 0 }.map(\.id)
@@ -627,17 +658,28 @@ extension ChannelTeam {
   /** How a team works, one plain line per step (describeFlow). `nameOf` gives an agent's name; `teamName` a team's name by channel id. */
   func describeFlow(nameOf: (String?) -> String, teamName: (String) -> String = { _ in "another" }) -> [FlowLine] {
     let everything = steps ?? []
-    let steps = everything.filter { $0.kind != .schedule }
+    let steps = everything.filter { !$0.kind.isStart }
     let order = Self.stepOrder(steps)
     func num(_ id: String?) -> Int { (order.firstIndex { $0.id == id }).map { $0 + 1 } ?? 0 }
     let g = Self.stepGraph(steps)
     var lines: [FlowLine] = []
-    for s in everything where s.kind == .schedule {
+    for s in everything where s.kind.isStart {
       let starts = (s.nexts ?? []).map { num($0) }.filter { $0 > 0 }.sorted()
       let what = starts.isEmpty ? "nothing yet" : "step\(starts.count > 1 ? "s" : "") \(FlowWords.join(starts.map(String.init)))"
-      let when = describeCron(s.schedule ?? "")
-      let rest = "\(s.enabled == false ? "is off. When on, it starts" : "starts") \(what) \(when.hasPrefix("Every") ? "every" + when.dropFirst(5) : when)"
-      lines.append(FlowLine(stepId: s.id, n: 0, together: false, who: "Schedule", rest: rest, text: "Schedule \(rest)."))
+      let when: String
+      switch s.kind {
+      case .schedule:
+        let cron = s.schedule ?? ""
+        let said = describeCron(cron)
+        when = cron.isEmpty ? "at its times" : said.hasPrefix("Every") ? "every" + said.dropFirst(5) : said
+      case .watch:
+        when = "when \(FlowWords.lcFirst(s.watchStartLabel)) in \(s.watchService.map { Step.watchAppName($0) } ?? "an app")"
+      default:
+        when = "when another app sends something to its link"
+      }
+      let who = s.kind == .schedule ? "Schedule" : s.kind == .watch ? "App start" : "Web link"
+      let rest = "\(s.enabled == false ? "is off. When on, it starts" : "starts") \(what) \(when)"
+      lines.append(FlowLine(stepId: s.id, n: 0, together: false, who: who, rest: rest, text: "\(who) \(rest)."))
     }
     var prevKey = ""
     for (i, s) in order.enumerated() {
@@ -722,7 +764,7 @@ extension ChannelTeam {
 
   /** Draw an arrow a -> b (both ends, and `next`). */
   func connecting(_ a: String, _ b: String) -> ChannelTeam {
-    guard a != b, step(b)?.kind != .schedule else { return self }
+    guard a != b, step(b)?.kind.isStart != true else { return self }
     // an if/else leads only where its Yes and No point: fill an empty one, or do nothing when both are taken
     if let src = step(a), src.kind == .branch {
       if src.ifTrue == b || src.ifFalse == b { return self }
@@ -763,8 +805,8 @@ extension ChannelTeam {
   func setting(inputs: [String], of id: String) -> ChannelTeam {
     var team = self
     let current = step(id)?.inputIds ?? []
-    // the arrow from a schedule isn't a result, so it stays
-    for a in current where !inputs.contains(a) && step(a)?.kind != .schedule { team = team.disconnecting(a, id) }
+    // the arrow from a start isn't a result, so it stays
+    for a in current where !inputs.contains(a) && step(a)?.kind.isStart != true { team = team.disconnecting(a, id) }
     for a in inputs where !current.contains(a) { team = team.connecting(a, id) }
     return team
   }
@@ -912,9 +954,16 @@ extension ChannelTeam {
     fresh.inputs = []; fresh.nexts = []; fresh.next = nil
     if let target, team.step(target) != nil { team = team.inserting(fresh, after: target) }
     else {
-      // first: the steps that started before now wait for it
+      // first: the steps that started before now wait for it, and the starts that started them start it instead
       let starts = Self.startSteps(team.steps ?? []).map(\.id)
+      let starters = Self.teamStarts(team.steps ?? [])
       team = team.appending(fresh)
+      for x in starters {
+        let led = (x.nexts ?? []).filter { starts.contains($0) }
+        guard !led.isEmpty else { continue }
+        for s in led { team = team.disconnecting(x.id, s) }
+        team = team.connecting(x.id, fresh.id)
+      }
       for s in starts { team = team.connecting(fresh.id, s) }
     }
     for (owner, back, yes, no) in pointing where team.step(owner) != nil {
@@ -939,6 +988,146 @@ extension ChannelTeam {
       var s = s
       if let a = s.agentId, !live.contains(a) { s.agentId = nil }
       return s
+    }
+    return team
+  }
+}
+
+// MARK: starts (a schedule, an app, a web link)
+
+extension ChannelTeam.Step {
+  /** One change an app start can wait for, in plain words; empty `kinds` = any change (WATCH_START_CHOICES). */
+  struct WatchChoice: Hashable {
+    var label: String
+    var kinds: [String]
+  }
+
+  /** The apps a team can start from, in the order "+ Start" lists them (WATCH_START_SERVICES). */
+  static let watchServices = ["github", "gmail", "gcal", "slack", "linear", "notion", "jira", "stripe", "gdrive"]
+
+  /** Apps' names, as a start says them (WATCH_APP_NAMES). */
+  static let watchAppNames: [String: String] = [
+    "github": "GitHub", "gmail": "Gmail", "gcal": "Calendar", "slack": "Slack", "linear": "Linear",
+    "notion": "Notion", "jira": "Jira", "stripe": "Stripe", "gdrive": "Drive",
+  ]
+
+  static func watchAppName(_ service: String) -> String { watchAppNames[service] ?? service }
+
+  /** The changes each app start can wait for (WATCH_START_CHOICES in packages/core). */
+  static let watchChoices: [String: [WatchChoice]] = [
+    "github": [
+      .init(label: "A review is asked of you", kinds: ["review_requested"]),
+      .init(label: "You're mentioned", kinds: ["mention", "team_mention"]),
+      .init(label: "Something is assigned to you", kinds: ["assign"]),
+      .init(label: "A check fails", kinds: ["ci_activity"]),
+      .init(label: "Any notification", kinds: []),
+    ],
+    "gmail": [
+      .init(label: "Any new email", kinds: []),
+      .init(label: "Important email", kinds: ["important_email"]),
+    ],
+    "gcal": [
+      .init(label: "Any change to an event", kinds: []),
+      .init(label: "An event is added", kinds: ["event_added"]),
+      .init(label: "An event is cancelled", kinds: ["event_cancelled"]),
+    ],
+    "slack": [
+      .init(label: "You're mentioned", kinds: ["mention"]),
+      .init(label: "A direct message", kinds: ["dm"]),
+      .init(label: "Any new message", kinds: []),
+    ],
+    "linear": [
+      .init(label: "Something is assigned to you", kinds: ["assigned to you", "assigned"]),
+      .init(label: "You're mentioned", kinds: ["mention", "comment mention"]),
+      .init(label: "Any notification", kinds: []),
+    ],
+    "notion": [
+      .init(label: "A page is added or edited", kinds: []),
+      .init(label: "A page is added", kinds: ["created"]),
+    ],
+    "jira": [.init(label: "An issue of yours changes", kinds: [])],
+    "stripe": [
+      .init(label: "A payment fails", kinds: ["invoice.payment_failed", "payment_intent.payment_failed", "charge.failed"]),
+      .init(label: "A dispute is opened", kinds: ["charge.dispute.created"]),
+      .init(label: "A subscription is cancelled", kinds: ["customer.subscription.deleted"]),
+      .init(label: "Anything", kinds: []),
+    ],
+    "gdrive": [
+      .init(label: "A file is added or edited", kinds: []),
+      .init(label: "A file is added", kinds: ["created"]),
+    ],
+  ]
+
+  /** What an app start waits for, in plain words: "A review is asked of you" (watchStartLabel). */
+  static func watchStartLabel(service: String?, kinds: [String]?) -> String {
+    let choices = service.flatMap { watchChoices[$0] } ?? []
+    let want = (kinds ?? []).sorted().joined(separator: ",")
+    return choices.first { $0.kinds.sorted().joined(separator: ",") == want }?.label ?? (want.isEmpty ? "Any change" : want.replacingOccurrences(of: "_", with: " "))
+  }
+
+  var watchStartLabel: String { Self.watchStartLabel(service: watchService, kinds: watchKinds) }
+
+  /** What's wrong with an app start on its own, or nil (watchStartProblem). */
+  static func watchStartProblem(service: String?) -> String? {
+    guard let service, watchChoices[service] != nil else { return "Pick the app that starts the team." }
+    return nil
+  }
+
+  /** How a start is named in a sentence (START_WORDS). */
+  static func startWords(_ kind: Kind) -> (a: String, the: String) {
+    switch kind {
+    case .watch: ("an app start", "the app start")
+    case .hook: ("a web link", "the web link")
+    default: ("a schedule", "the schedule")
+    }
+  }
+
+  /** What the team gets asked on a new schedule until the person words it themselves (DEFAULT_SCHEDULE_PROMPT). */
+  static let defaultSchedulePrompt = "Do this team's usual work and tell me how it went."
+
+  /** A new schedule start: Mondays at 9 in this phone's time zone. */
+  static func newSchedule(id: String) -> Self {
+    var s = Self(id: id, kind: .schedule, action: "", prompt: defaultSchedulePrompt)
+    s.schedule = "0 9 * * 1"; s.timezone = TimeZone.current.identifier; s.enabled = true
+    return s
+  }
+
+  /** A new app start. */
+  static func newWatch(id: String, service: String, kinds: [String]) -> Self {
+    Self(id: id, kind: .watch, action: "", watchService: service, watchKinds: kinds)
+  }
+
+  /** A new web link start: "" asks the hub to make its link when the team is saved. */
+  static func newHook(id: String) -> Self { Self(id: id, kind: .hook, action: "", hookToken: "") }
+}
+
+extension ChannelTeam {
+  /** The status text on the message that opens a scheduled run, and on one a web link opens (SCHEDULE_MARK, HOOK_MARK). */
+  static let scheduleMark = "Schedule"
+  static let hookMark = "Web link"
+
+  /** Is this status text the mark on a message that opened a run from a start (a schedule, an app, a web link)? (isStartMark) */
+  static func isStartMark(_ text: String) -> Bool {
+    text == scheduleMark || text == hookMark || Step.watchAppNames.values.contains(text)
+  }
+
+  /** Add a start: it points at the steps a message starts. */
+  func addingStart(_ start: Step) -> ChannelTeam {
+    let starts = Self.startSteps(steps ?? []).map(\.id)
+    var new = start
+    new.inputs = []; new.nexts = []; new.next = nil
+    var team = appending(new)
+    for s in starts { team = team.connecting(new.id, s) }
+    return team
+  }
+
+  /** Starts that point at nothing (every step they started was taken off) point at the steps a message starts again. */
+  var adoptingLooseStarts: ChannelTeam {
+    let starts = Self.startSteps(steps ?? []).map(\.id)
+    guard !starts.isEmpty else { return self }
+    var team = self
+    for x in Self.teamStarts(steps ?? []) where (x.nexts ?? []).isEmpty {
+      for s in starts { team = team.connecting(x.id, s) }
     }
     return team
   }

@@ -10,6 +10,7 @@ struct ProfileSettingsView: View {
   @State private var timezone = ""
   @State private var saved = false
   @State private var action = FormAction()
+  @State private var photoError: String?
 
   private var roleName: String { store.role == "owner" ? "Owner" : store.role == "guest" ? "Guest" : "Member" }
   private var valid: Bool { !name.trimmed.isEmpty && name.count <= 80 && preferred.count <= 40 && email.contains("@") }
@@ -18,9 +19,18 @@ struct ProfileSettingsView: View {
   var body: some View {
     SettingsPage("Profile", id: "profile") {
       VStack(spacing: 6) {
-        InitialsDot(name: store.me?.preferredName ?? store.me?.name ?? "", size: 84)
+        YourPhotoPicker(size: 84, error: $photoError)
         Text(store.me?.name ?? "").font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.text).padding(.top, 6)
         Text("\(roleName) · \(store.workspace?.name ?? "Bubble AI")").font(.system(size: 13)).foregroundStyle(Palette.faint)
+        if let photoError { Text(photoError).font(.system(size: 13)).foregroundStyle(Palette.red) }
+        if store.me?.photo != nil {
+          Button("Remove photo") {
+            photoError = nil
+            Task { do { try await store.savePhoto(nil) } catch { photoError = "That didn't save." } }
+          }
+          .font(.system(size: 14)).foregroundStyle(Palette.muted)
+          .accessibilityIdentifier("profile-photo-remove")
+        }
       }.padding(.vertical, 4)
       if store.role == "guest" {
         Text("You're a guest in \(store.workspace?.name ?? "this workspace"). You can chat in the teams you're added to and use the shared folder in memory. Agents, computers and people belong to the owner.")

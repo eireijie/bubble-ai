@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Clock, Flag, Plus, Share2, UserCheck } from "lucide-react";
-import { stepOrder, type ChannelTeam, type TeamStep } from "@bubble-ai/core";
+import { ArrowDown, ArrowUp, ChevronRight, Flag, Plus, Share2, UserCheck } from "lucide-react";
+import { isStartKind, stepOrder, type Agent, type ChannelTeam, type TeamStep } from "@bubble-ai/core";
 import { useStore } from "../store.ts";
 import { AgentAvatar, Button, Modal, agentColor, cx } from "../components/ui.tsx";
-import { whenText } from "./ScheduleForm.tsx";
-import { ADD_KINDS, cardSentence, movingAfter, numberOf, rowInputs, stepRows, titleOf, type AddAt, type AddKind, KIND_MARK } from "./flow.ts";
-import { kindsFor } from "./Canvas.tsx";
-import { KindIcon, MessageChip, StepNum, agentOfStep, useHandoffName } from "./parts.tsx";
+import { addChoices, cardSentence, movingAfter, numberOf, rowInputs, stepRows, titleOf, type AddAt, type AddKind, KIND_MARK } from "./flow.ts";
+import { AddMenu } from "./AddMenu.tsx";
+import { KindIcon, StepNum, agentOfStep, useHandoffName } from "./parts.tsx";
+import { StartIcon, StartMenu, startText, useIncomingTeams, type StartPick } from "./starts.tsx";
 
 /** The lines between two rows of steps, with a + to put a step there (and "At the same time" where they split). */
 function Connector({ from, to, plus, onAdd }: { from: number; to: number; plus: boolean; onAdd: () => void }) {
@@ -40,9 +40,9 @@ function StepCard({ team, step, wide, problem, working, onOpen, onHold }: { team
   const agent = agentOfStep(team, agents, step);
   const mark = KIND_MARK[step.kind];
   const handoff = useHandoffName(step.handoffTo);
-  const plain = step.kind === "schedule" || step.kind === "ask" || step.kind === "handoff";
-  const who = step.kind === "schedule" ? "Schedule" : step.kind === "ask" ? "You" : step.kind === "handoff" ? handoff : agent?.name;
-  const words = step.kind === "schedule" ? (step.enabled === false ? "Off" : whenText(step)) : cardSentence(step);
+  const plain = step.kind === "ask" || step.kind === "handoff";
+  const who = step.kind === "ask" ? "You" : step.kind === "handoff" ? handoff : agent?.name;
+  const words = cardSentence(step);
   return (
     <button
       type="button"
@@ -64,13 +64,13 @@ function StepCard({ team, step, wide, problem, working, onOpen, onHold }: { team
         held.current = true;
         onHold();
       }}
-      aria-label={`${step.kind === "schedule" ? `Schedule, ${whenText(step)}` : `Step ${numberOf(team, step.id)}, ${titleOf(step)}`}${working ? ", working now" : ""}${problem ? `. ${problem}` : ""}`}
+      aria-label={`Step ${numberOf(team, step.id)}, ${titleOf(step)}${working ? ", working now" : ""}${problem ? `. ${problem}` : ""}`}
       className={cx("flex min-w-0 select-none items-center gap-3 rounded-[12px] border bg-card p-3 text-left [-webkit-touch-callout:none]", wide ? "w-full" : "flex-1", problem ? "border-bad/50" : working ? "border-[1.5px]" : "border-transparent")}
       style={working ? { borderColor: agent ? agentColor(agent) : "var(--st-working)" } : undefined}
     >
       {plain ? (
         <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-chip text-muted" aria-hidden>
-          {step.kind === "schedule" ? <Clock size={16} strokeWidth={1.8} /> : step.kind === "ask" ? <UserCheck size={16} strokeWidth={1.8} /> : <Share2 size={16} strokeWidth={1.8} />}
+          {step.kind === "ask" ? <UserCheck size={16} strokeWidth={1.8} /> : <Share2 size={16} strokeWidth={1.8} />}
         </span>
       ) : agent ? (
         <AgentAvatar agent={agent} size={32} live={working} interactive={false} />
@@ -90,21 +90,26 @@ function StepCard({ team, step, wide, problem, working, onOpen, onHold }: { team
   );
 }
 
-/** The flow at phone width: top to bottom, steps that run together side by side. */
-export function PhoneFlow({ team, problems, working, banner, onOpen, onHold, onAdd, onSchedule }: { team: ChannelTeam; problems: Map<string, string>; /** the steps a request is on right now */ working?: ReadonlySet<string>; banner: React.ReactNode; onOpen: (id: string) => void; onHold: (id: string) => void; onAdd: (at: AddAt) => void; /** start the team on a schedule too (from the "A message comes in" chip) */ onSchedule?: () => void }) {
-  const rows = stepRows(team.steps ?? []);
+/** The flow at phone width: what starts it on top, then the steps top to bottom, steps that run together side by side. */
+export function PhoneFlow({ team, problems, working, banner, onOpen, onHold, onAdd, onStarts }: { team: ChannelTeam; problems: Map<string, string>; /** the steps a request is on right now */ working?: ReadonlySet<string>; banner: React.ReactNode; onOpen: (id: string) => void; onHold: (id: string) => void; onAdd: (at: AddAt) => void; /** open "Starts when" */ onStarts: () => void }) {
+  const steps = team.steps ?? [];
+  const rows = stepRows(steps)
+    .map((r) => r.filter((s) => !isStartKind(s.kind)))
+    .filter((r) => r.length);
   const last = rows.at(-1) ?? [];
-  // a schedule box heads the chart instead (its form says a message still starts the team)
-  const scheduled = (team.steps ?? []).some((s) => s.kind === "schedule");
+  const more = steps.filter((s) => isStartKind(s.kind)).length;
+  const firstIn = (row: TeamStep[]) => rowInputs(row).filter((id) => !isStartKind(steps.find((s) => s.id === id)?.kind));
   return (
     <div className="mx-auto flex w-full max-w-md flex-col items-center px-4 pb-6 pt-2">
       {banner}
-      {!scheduled && <MessageChip onSchedule={onSchedule} />}
+      <button type="button" onClick={onStarts} aria-label="Starts when" className="inline-flex h-10 items-center gap-1.5 whitespace-nowrap rounded-[8px] border border-line bg-card px-3.5 text-[13px] text-muted hover:bg-hover hover:text-ink">
+        <StartIcon kind="message" /> A message comes in{more ? ` · +${more}` : ""}
+      </button>
       {rows.map((row, i) => {
-        const before = i === 0 ? 0 : rows[i - 1].length;
+        const before = i === 0 ? 1 : rows[i - 1].length;
         return (
           <div key={i} className="flex w-full flex-col items-center">
-            {(i > 0 || !scheduled) && <Connector from={before} to={row.length} plus={row.length === 1} onAdd={() => onAdd({ between: { from: rowInputs(row), to: row.map((s) => s.id) } })} />}
+            <Connector from={before} to={row.length} plus={row.length === 1} onAdd={() => onAdd({ between: { from: firstIn(row), to: row.map((s) => s.id) } })} />
             <div className="flex w-full items-start gap-2.5">
               {row.map((s) => (
                 <StepCard key={s.id} team={team} step={s} wide={row.length === 1} problem={problems.get(s.id)} working={!!working?.has(s.id)} onOpen={() => onOpen(s.id)} onHold={() => onHold(s.id)} />
@@ -113,7 +118,7 @@ export function PhoneFlow({ team, problems, working, banner, onOpen, onHold, onA
           </div>
         );
       })}
-      <Connector from={last.length} to={0} plus onAdd={() => onAdd({ between: { from: last.map((s) => s.id), to: [] } })} />
+      <Connector from={Math.max(1, last.length)} to={0} plus onAdd={() => onAdd(last.length ? { between: { from: last.map((s) => s.id), to: [] } } : {})} />
       <span className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-line px-3 text-[13px] text-muted">
         <Flag size={13} aria-hidden /> Done
       </span>
@@ -121,11 +126,52 @@ export function PhoneFlow({ team, problems, working, banner, onOpen, onHold, onA
   );
 }
 
-/** Pick the kind of step to add; "After" says where when it isn't between two steps. */
-export function AddStepSheet({ team, at, onPick, onClose }: { team: ChannelTeam; at: AddAt; onPick: (kind: AddKind, anchor: string | null) => void; onClose: () => void }) {
-  const order = stepOrder(team.steps ?? []).filter((s) => s.kind !== "schedule");
+/** "Starts when", at phone width: the team's starts (tap one to change it), then the ways to add one. */
+export function StartsSheet({ team, channelId, onOpen, onAdd, onClose }: { team: ChannelTeam; channelId?: string; onOpen: (id: string) => void; onAdd: (p: StartPick) => void; onClose: () => void }) {
+  const starts = (team.steps ?? []).filter((s) => isStartKind(s.kind));
+  const incoming = useIncomingTeams(channelId);
+  const row = "flex min-h-[52px] w-full items-center gap-3.5 px-3.5 text-left text-body";
+  return (
+    <Modal title="Starts when" onClose={onClose}>
+      <div className="space-y-3">
+        <div className="overflow-hidden rounded-xl bg-card divide-y divide-line">
+          <div className={row}>
+            <span className="text-muted">
+              <StartIcon kind="message" size={18} />
+            </span>
+            <span className="min-w-0 flex-1 truncate">A message comes in</span>
+            <span className="text-[13px] text-muted">On</span>
+          </div>
+          {starts.map((s) => (
+            <button key={s.id} type="button" onClick={() => onOpen(s.id)} className={cx(row, "hover:bg-hover")}>
+              <span className="text-muted">
+                <StartIcon kind={s.kind as "schedule" | "watch" | "hook"} size={18} />
+              </span>
+              <span className="min-w-0 flex-1 truncate">{startText(s)}</span>
+              <ChevronRight size={16} className="text-faint" aria-hidden />
+            </button>
+          ))}
+          {incoming.map((t) => (
+            <div key={t.id} className={row}>
+              <Share2 size={18} strokeWidth={1.9} className="text-muted" aria-hidden />
+              <span className="min-w-0 flex-1 truncate">{t.name} hands off</span>
+            </div>
+          ))}
+        </div>
+        <div className="px-1.5 pt-1 text-xs text-faint">Add a start</div>
+        <div className="overflow-hidden rounded-xl bg-card">
+          <StartMenu stacked onPick={onAdd} />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** Add a step at phone width: the team's agents first, then the shapes; "After" says where when it isn't between two steps. */
+export function AddStepSheet({ team, at, people, onPick, onClose }: { team: ChannelTeam; at: AddAt; people: Agent[]; onPick: (kind: AddKind, anchor: string | null, agentId?: string) => void; onClose: () => void }) {
+  const order = stepOrder(team.steps ?? []).filter((s) => !isStartKind(s.kind));
   const [anchor, setAnchor] = useState<string | null>(at.after ?? order.at(-1)?.id ?? null);
-  const kinds = kindsFor(order.length === 0, at);
+  const choices = addChoices(order.length === 0, at);
   return (
     <Modal title="Add a step" onClose={onClose}>
       <div className="space-y-3">
@@ -141,16 +187,7 @@ export function AddStepSheet({ team, at, onPick, onClose }: { team: ChannelTeam;
             </select>
           </label>
         )}
-        <div className="overflow-hidden rounded-[12px] bg-card divide-y divide-line">
-          {ADD_KINDS.filter((k) => kinds.includes(k.kind)).map((k) => (
-            <button key={k.kind} type="button" title={k.blurb} onClick={() => onPick(k.kind, at.between ? null : anchor)} className="flex h-12 w-full items-center gap-3 px-4 text-left hover:bg-hover">
-              <span className="shrink-0 text-muted">
-                <KindIcon kind={k.kind === "agent" ? "do" : k.kind === "handOut" ? "hand_out" : k.kind === "beside" ? "beside" : k.kind} size={18} />
-              </span>
-              <span className="min-w-0 truncate text-body">{k.title}</span>
-            </button>
-          ))}
-        </div>
+        <AddMenu phone people={people} you={choices.you} shapes={choices.shapes} onPick={(kind, agentId) => onPick(kind, at.between ? null : anchor, agentId)} />
       </div>
     </Modal>
   );
@@ -158,7 +195,7 @@ export function AddStepSheet({ team, at, onPick, onClose }: { team: ChannelTeam;
 
 /** Change the order steps happen in: a step moves up or down one place. */
 export function ReorderSheet({ team, onChange, onClose }: { team: ChannelTeam; onChange: (t: ChannelTeam) => void; onClose: () => void }) {
-  const order = stepOrder(team.steps ?? []).filter((s) => s.kind !== "schedule");
+  const order = stepOrder(team.steps ?? []).filter((s) => !isStartKind(s.kind));
   return (
     <Modal title="Reorder steps" onClose={onClose}>
       <ol className="overflow-hidden rounded-3xl border border-line bg-card divide-y divide-line">

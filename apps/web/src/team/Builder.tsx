@@ -2,21 +2,22 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useOverlay } from "../overlays.ts";
 import { builderCovered } from "./escape.ts";
-import { ArrowUp, ChevronLeft, Loader2, MoreHorizontal, Plus, X } from "lucide-react";
-import { TEAM_TEMPLATES, type ChannelTeam, type TeamDraft, type TeamTemplate } from "@bubble-ai/core";
+import { ArrowUp, ChevronLeft, Loader2, MoreHorizontal, X } from "lucide-react";
+import { isStartKind, type ChannelTeam, type TeamDraft, type TeamTemplate } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { inkOn } from "../chatTint.ts";
 import { useStore } from "../store.ts";
 import { AgentAvatar, Button, Menu, Modal, agentColor, cx } from "../components/ui.tsx";
 import { StepCanvas } from "./Canvas.tsx";
 import { useFlowLines } from "./How.tsx";
-import { AddStepSheet, PhoneFlow, ReorderSheet } from "./Phone.tsx";
+import { AddStepSheet, PhoneFlow, ReorderSheet, StartsSheet } from "./Phone.tsx";
+import type { StartPick } from "./starts.tsx";
 import { useRunningSteps } from "./Runs.tsx";
 import { StepForm, stepHeading } from "./StepForm.tsx";
 import { TemplateBrowser } from "./Templates.tsx";
 import { useIsPhone } from "./parts.tsx";
 import { CreateAgentContext, NewAgentForTeam } from "./NewAgent.tsx";
-import { addStep, builderLead, castFor, castFrom, changeRequest, fillTemplate, relayout, removingStep, isStepDeleteKey, stepById, stepNeedsConfirm, stepProblems, teamFromSteps, updating, withChart, type AddAt, type AddKind } from "./flow.ts";
+import { addStart, addStep, builderLead, menuAgents, castFor, castFrom, changeRequest, fillTemplate, relayout, removingStep, isStepDeleteKey, stepById, stepNeedsConfirm, stepProblems, teamFromSteps, updating, withChart, type AddAt, type AddKind } from "./flow.ts";
 
 export interface BuilderProps {
   team: ChannelTeam;
@@ -69,12 +70,16 @@ export function TeamBuilder({ team, onChange, name, channelId, saving = false, e
   const [fitKey, setFitKey] = useState(0);
   const [holding, setHolding] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  /** a step just added from an agent's bubble, being told what it does in place */
+  const [namingStep, setNamingStep] = useState<string | null>(null);
+  const [startsOpen, setStartsOpen] = useState(false);
   const manual = useRef(new Set<string>());
   const working = useRunningSteps(channelId);
 
   const steps = team.steps ?? [];
+  const work = steps.filter((s) => !isStartKind(s.kind));
   const problems = useMemo(() => stepProblems(team), [team]);
-  const problem = steps.length ? (problems.lines[0] ?? blocked) : allowEmpty ? blocked : "Add a step first";
+  const problem = work.length ? (problems.lines[0] ?? blocked) : allowEmpty && !steps.length ? blocked : "Add a step first";
   const ready = !problem;
 
   // steps that were never laid out (an agent drew them, or an older chart) get a place on the chart
@@ -95,16 +100,34 @@ export function TeamBuilder({ team, onChange, name, channelId, saving = false, e
 
   const open = (id: string | null) => (phone ? setEditing(id) : setSel(id));
 
-  const add = (kind: AddKind, at: AddAt) => {
+  const add = (kind: AddKind, at: AddAt, agentId?: string) => {
     // the picked lead and the team's agents first, so a step on an empty canvas goes to one of them
-    const made = addStep(team, kind, at, castFor(agents, leadId, pool));
+    const made = addStep(team, kind, at, castFor(agents, leadId, pool), agentId);
     commit(made.team);
     setAdding(null);
     // the first step on an empty canvas: the view was fitted to nothing, so fit it again
-    if (!steps.length) setFitKey((k) => k + 1);
-    // straight to the new step, to say what it does
+    if (!work.length) setFitKey((k) => k + 1);
+    // an agent picked by its bubble: say what it does right on the step (desktop); otherwise straight to the new step's sheet
+    if (kind === "agent" && agentId && !phone) {
+      setSel(null);
+      setNamingStep(made.id);
+    } else setTimeout(() => open(made.id), phone ? 150 : 0);
+  };
+
+  /** "+ Start": a schedule, an app start or a web link, opened to set it up. */
+  const addStartPick = (p: StartPick) => {
+    const made = addStart(team, p.kind, p.patch);
+    commit(made.team);
+    setStartsOpen(false);
     setTimeout(() => open(made.id), phone ? 150 : 0);
   };
+
+  const named = (id: string, action: string | null) => {
+    setNamingStep((n) => (n === id ? null : n));
+    const text = action?.trim();
+    if (text && stepById(team, id)?.action !== text) commit(updating(team, id, { action: text }));
+  };
+  const people = menuAgents(team, agents, leadId, pool);
 
   const remove = (id: string) => {
     commit(removingStep(team, id));
@@ -221,7 +244,7 @@ export function TeamBuilder({ team, onChange, name, channelId, saving = false, e
 
   const selected = sel ? stepById(team, sel) : undefined;
   const form = (id: string) => <StepForm team={team} stepId={id} onChange={commit} onDelete={() => askRemove(id)} channelId={channelId} />;
-  const empty = <EmptyState onAdd={() => (phone ? setAdding({}) : add("agent", {}))} onTemplates={() => setTemplates(true)} onTemplate={useTemplate} />;
+  const empty = <EmptyState onTemplates={() => setTemplates(true)} />;
 
   return createPortal(
     <CreateAgentContext.Provider value={(done) => setNewAgent(() => done)}>
@@ -250,7 +273,8 @@ export function TeamBuilder({ team, onChange, name, channelId, saving = false, e
       <div className="relative flex min-h-0 flex-1">
         {phone ? (
           <div className="min-w-0 flex-1 overflow-y-auto">
-            {steps.length === 0 ? <div className="relative h-full">{empty}</div> : <PhoneFlow team={team} problems={problems.byStep} working={working} banner={banner ? <div className="mb-4 w-full">{banner}</div> : null} onOpen={open} onHold={setHolding} onAdd={setAdding} onSchedule={() => add("schedule", {})} />}
+            <PhoneFlow team={team} problems={problems.byStep} working={working} banner={banner && work.length ? <div className="mb-4 w-full">{banner}</div> : null} onOpen={open} onHold={setHolding} onAdd={setAdding} onStarts={() => setStartsOpen(true)} />
+            {!work.length && <div className="relative h-16">{empty}</div>}
           </div>
         ) : (
           <>
@@ -268,9 +292,14 @@ export function TeamBuilder({ team, onChange, name, channelId, saving = false, e
                   onChange(updating(team, id, pos));
                 }}
                 onAdd={add}
-                empty={steps.length === 0 ? empty : null}
+                onAddStart={addStartPick}
+                people={people}
+                naming={namingStep}
+                onName={named}
+                channelId={channelId}
+                empty={work.length === 0 ? empty : null}
               />
-              {banner && <div className="pointer-events-none absolute inset-x-4 top-3 z-10">{banner}</div>}
+              {banner && work.length > 0 && <div className="pointer-events-none absolute inset-x-4 top-3 z-10">{banner}</div>}
             </div>
             {selected && (
               <aside aria-label="Step" className="m-details flex w-[360px] shrink-0 flex-col overflow-hidden border-l border-line bg-panel">
@@ -381,7 +410,8 @@ export function TeamBuilder({ team, onChange, name, channelId, saving = false, e
           </div>
         </Modal>
       )}
-      {adding && <AddStepSheet team={team} at={adding} onPick={(kind, a) => add(kind, adding.between ? adding : { after: a })} onClose={() => setAdding(null)} />}
+      {adding && <AddStepSheet team={team} at={adding} people={people} onPick={(kind, a, agentId) => add(kind, adding.between ? adding : a ? { after: a } : {}, agentId)} onClose={() => setAdding(null)} />}
+      {startsOpen && <StartsSheet team={team} channelId={channelId} onOpen={(id) => { setStartsOpen(false); setTimeout(() => open(id), 150); }} onAdd={addStartPick} onClose={() => setStartsOpen(false)} />}
       {reordering && <ReorderSheet team={team} onChange={commit} onClose={() => setReordering(false)} />}
       {templates && <TemplateBrowser onClose={() => setTemplates(false)} onUse={useTemplate} />}
       {naming && channelId && <SaveTemplate channelId={channelId} onClose={() => setNaming(false)} />}
@@ -400,25 +430,13 @@ export function TeamBuilder({ team, onChange, name, channelId, saving = false, e
   );
 }
 
-/** An empty chart: one plus for the first step, the first three ready-made teams by name, and the rest behind "Templates". */
-function EmptyState({ onAdd, onTemplates, onTemplate }: { onAdd: () => void; onTemplates: () => void; onTemplate: (t: TeamTemplate) => void }) {
+/** Under an empty chart (its + is beside "A message comes in"): a way to start from a template instead. */
+function EmptyState({ onTemplates }: { onTemplates: () => void }) {
   return (
-    <div className="absolute inset-0 z-[5] grid place-items-center p-6 text-center" data-ui>
-      <div className="flex max-w-[460px] flex-col items-center gap-4">
-        <button type="button" onClick={onAdd} aria-label="Add a step" className="grid size-12 place-items-center rounded-full bg-accent text-accent-ink outline-none focus-visible:ring-3 focus-visible:ring-ring/40">
-          <Plus size={20} strokeWidth={2.2} />
-        </button>
-        <div className="flex flex-wrap justify-center gap-1.5">
-          {TEAM_TEMPLATES.slice(0, 3).map((t) => (
-            <button key={t.id} type="button" onClick={() => onTemplate(t)} title={t.blurb} className="h-8 rounded-[8px] border border-line bg-panel px-3 text-[13px] hover:bg-hover">
-              {t.name}
-            </button>
-          ))}
-          <button type="button" onClick={onTemplates} className="h-8 rounded-[8px] px-2.5 text-[13px] text-muted hover:text-ink">
-            Templates
-          </button>
-        </div>
-      </div>
+    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-[5] flex justify-center" data-ui>
+      <button type="button" onClick={onTemplates} className="pointer-events-auto h-8 rounded-[8px] px-3 text-[13px] text-muted hover:bg-hover hover:text-ink">
+        Or start from a template
+      </button>
     </div>
   );
 }

@@ -167,7 +167,7 @@ export const SETUP_GOALS: SetupGoal[] = [
   { id: "money", label: "Keep an eye on money and bills", want: "keeping an eye on money and bills", icon: "M3 7h18v12H3zM3 11h18M16 15h2" },
   { id: "health", label: "Help me stay healthy", want: "staying healthy", icon: "M3 12h4l3-7 4 14 3-7h4" },
   { id: "business", label: "Help run my business", want: "running my business", icon: "M4 9l1-5h14l1 5M4 9v11h16V9M4 9h16M9 20v-6h6v6" },
-  { id: "learn", label: "Help me learn and build things", want: "learning and building things", icon: "M4 5h7a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-7" },
+  { id: "learn", label: "Help me learn and build things", want: "learning and building things", icon: "M2 5h6a4 4 0 0 1 4 4v11a3 3 0 0 0-3-3H2zM22 5h-6a4 4 0 0 0-4 4v11a3 3 0 0 1 3-3h7z" },
 ];
 
 export type Talk = "short" | "friendly" | "thorough";

@@ -140,4 +140,48 @@ describe("chat backgrounds on the hub", () => {
       }
     });
   });
+
+  describe("a person's picture (PATCH /api/me photo)", () => {
+    it("starts with none", async () => {
+      expect((await call("GET", "/api/me")).json.user.photo).toBeNull();
+    });
+
+    it("keeps an uploaded photo on you, shows it to the organization, and drops it with null", async () => {
+      const face = await upload("image/jpeg");
+      let r = await call("PATCH", "/api/me", { photo: `/api/files/${face}` });
+      expect(r.status, JSON.stringify(r.json)).toBe(200);
+      expect(r.json.photo).toBe(`/api/files/${face}`);
+      expect((await call("GET", "/api/me")).json.user.photo).toBe(`/api/files/${face}`);
+      const me = (await call("GET", "/api/members")).json.find((m: { email: string }) => m.email === "me@example.com");
+      expect(me.photo).toBe(`/api/files/${face}`);
+      // a picture isn't a shared file
+      expect((await call("GET", "/api/files")).json.map((f: { id: string }) => f.id)).not.toContain(face);
+      // the same person in another organization: that file isn't there, so their initials show
+      expect((await call("GET", "/api/me", undefined, other)).json.user.photo).toBeNull();
+      // other fields leave it alone
+      r = await call("PATCH", "/api/me", { preferredName: "Mo" });
+      expect(r.json.photo).toBe(`/api/files/${face}`);
+      r = await call("PATCH", "/api/me", { photo: null });
+      expect(r.status).toBe(200);
+      expect(r.json.photo).toBeNull();
+      expect((await call("GET", "/api/me")).json.user.photo).toBeNull();
+    });
+
+    it("refuses outside addresses, unknown files, non-images, chat files and other organizations' files", async () => {
+      const general = (await call("POST", `/api/dm/${agentId}`, {})).json;
+      const bad = [
+        "https://elsewhere.example/x.png",
+        "/api/files/../../etc",
+        "/api/files/nope",
+        `/api/files/${await upload("image/svg+xml")}`,
+        `/api/files/${await upload("image/png", token, general.id)}`,
+        `/api/files/${await upload("image/png", other)}`,
+      ];
+      for (const photo of bad) {
+        const r = await call("PATCH", "/api/me", { photo });
+        expect(r.status, photo).toBe(400);
+      }
+      expect((await call("GET", "/api/me")).json.user.photo).toBeNull();
+    });
+  });
 });

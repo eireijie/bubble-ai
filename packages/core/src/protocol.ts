@@ -127,6 +127,17 @@ export const RunRequest = z.object({
   channelId: z.string(),
   threadId: z.string().nullable(),
   prompt: z.string(),
+  /**
+   * Who the agent is and how Bubble AI works for it (soul, role, instructions, its Bubble tools). The
+   * harness gets it as its own system instructions where it can take them; elsewhere it leads the prompt.
+   * Devices from before this ignore it, so the hub only sends it apart to devices that say they take it.
+   */
+  system: z.string().max(400_000).optional(),
+  /**
+   * The conversation so far. A harness continuing its session already has it, so the device only
+   * adds it when the harness starts a new session for this chat.
+   */
+  context: z.string().max(400_000).optional(),
   hop: z.number().int(),
   /** start a new harness session instead of continuing this conversation's (background checks) */
   fresh: z.boolean().optional(),

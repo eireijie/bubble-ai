@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONNECTOR_PATHS, Reach, explainTailscaleError, lanAddresses, parseJson, readStatus, tailscaleCandidates, type Run } from "../src/reach.ts";
+import { CONNECTOR_PATHS, DOOR_PATHS, Reach, explainTailscaleError, lanAddresses, parseJson, readStatus, tailscaleCandidates, type Run } from "../src/reach.ts";
 
 const HOST = "box.tail1234.ts.net";
 const status = (state: string, extra: Record<string, unknown> = {}) => ({
@@ -127,19 +127,26 @@ describe("the door for Grok, ChatGPT and Claude", () => {
     expect(readStatus(status("Running"), door(), 4747)).toMatchObject({ connectors: true, funnel: false, serving: true });
     expect(readStatus(status("Running"), { ...door(), AllowFunnel: {} }, 4747).connectors).toBe(false);
     expect(readStatus(status("Running"), door(), 3000).connectors).toBe(false);
+    // a door opened before web links existed is still open for the connectors, not for web links
+    expect(readStatus(status("Running"), door(), 4747).hooks).toBe(false);
+    expect(readStatus(status("Running"), door({ "/hook": { Proxy: "http://127.0.0.1:4747/hook" } }), 4747)).toMatchObject({ connectors: true, hooks: true });
   });
 
   it("opens just the connector paths on 8443 and closes them again, leaving the private address", async () => {
     const { calls, reach } = door443();
     const opened = await reach.act("connectors");
     expect(opened).toMatchObject({ connectors: true, funnel: false, serving: true, error: null });
-    expect(calls.filter((c) => c.startsWith("funnel"))).toEqual(CONNECTOR_PATHS.map((p) => `funnel --bg --yes --https=8443 --set-path=${p} http://127.0.0.1:4747${p}`));
+    // teams' web links go out through the same door
+    expect(calls.filter((c) => c.startsWith("funnel"))).toEqual(DOOR_PATHS.map((p) => `funnel --bg --yes --https=8443 --set-path=${p} http://127.0.0.1:4747${p}`));
+    expect(opened.hooks).toBe(true);
+    expect(await reach.hookUrl()).toBe(`https://${HOST}:8443`);
     // the whole hub is never made public
     expect(calls.some((c) => c.startsWith("funnel") && !c.includes("--https=8443"))).toBe(false);
     expect(await reach.connectorUrl()).toBe(`https://${HOST}:8443`);
     const closed = await reach.act("unconnectors");
-    expect(closed).toMatchObject({ connectors: false, serving: true });
+    expect(closed).toMatchObject({ connectors: false, hooks: false, serving: true });
     expect(await reach.connectorUrl()).toBeNull();
+    expect(await reach.hookUrl()).toBeNull();
   });
 
   it("turns on the private address first, since the approval page opens there", async () => {
@@ -164,7 +171,7 @@ describe("the door for Grok, ChatGPT and Claude", () => {
     });
     const r = await reach.act("connectors");
     expect(r.error).toBe("Funnel is off for your tailnet. Turn it on, then try again: https://login.tailscale.com/f/funnel?node=abc");
-    expect(calls.filter((c) => c.endsWith("off"))).toEqual(CONNECTOR_PATHS.map((p) => `funnel --https=8443 --set-path=${p} off`));
+    expect(calls.filter((c) => c.endsWith("off"))).toEqual(DOOR_PATHS.map((p) => `funnel --https=8443 --set-path=${p} off`));
   });
 
   it("closes with the private address, so nothing is left pointing at this port", async () => {

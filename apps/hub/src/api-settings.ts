@@ -12,7 +12,7 @@ import { DEFAULT_TOPIC } from "./apns.ts";
 import { parseServiceAccount } from "./fcm.ts";
 import { registerHarnessSettingsApi } from "./api-harness-settings.ts";
 import { featureOn } from "./features.ts";
-import { CHAT_BACKGROUND, backgroundProblem } from "./chat-background.ts";
+import { CHAT_BACKGROUND, PERSON_PHOTO, backgroundProblem, personPhotoProblem, photoHere } from "./chat-background.ts";
 import { trustVaultGit } from "@bubble-ai/vault";
 
 interface Helpers {
@@ -59,16 +59,21 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply, { user: true });
     if (!c) return;
     const body = parse(
-      z.object({ name: z.string().trim().min(1).max(80), email: z.string().trim().email(), preferredName: z.string().trim().max(40).nullable(), timezone: TIMEZONE.nullable() }).partial(),
+      z.object({ name: z.string().trim().min(1).max(80), email: z.string().trim().email(), preferredName: z.string().trim().max(40).nullable(), timezone: TIMEZONE.nullable(), photo: PERSON_PHOTO.nullable() }).partial(),
       req.body,
       reply,
     );
     if (!body) return;
+    if (body.photo) {
+      const why = personPhotoProblem(store, c.workspaceId, body.photo);
+      if (why) return reply.code(400).send({ error: why });
+    }
     if (body.email) {
       const other = store.userByEmail(body.email);
       if (other && other.id !== c.actor.id) return reply.code(409).send({ error: "another account already uses that email" });
     }
-    return store.updateUser(c.actor.id, { ...body, preferredName: body.preferredName === "" ? null : body.preferredName });
+    const user = store.updateUser(c.actor.id, { ...body, preferredName: body.preferredName === "" ? null : body.preferredName });
+    return user && { ...user, photo: photoHere(store, c.workspaceId, user.photo) };
   });
 
   app.put("/api/me/prefs", async (req, reply) => {

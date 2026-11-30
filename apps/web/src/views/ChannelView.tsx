@@ -3,9 +3,9 @@ import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
 import { contextWords } from "../contextWords.ts";
-import { Monitor, Globe, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft } from "lucide-react";
+import { Monitor, Globe, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
 import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
-import { SCHEDULE_MARK, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
+import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
 import { conversationKey, useHandleColors, useHandleNames, useNames, usePrefs, useStore, type ChannelInfo, type LiveRun } from "../store.ts";
 import { liveShape } from "../liveShape.ts";
@@ -23,7 +23,7 @@ import { AppleReadLines } from "../components/AppleParts.tsx";
 import { ConnectCard } from "../components/ConnectCard.tsx";
 import { downloadFile, FilePreview } from "../components/FilePreview.tsx";
 import { fileKind } from "../components/fileKind.ts";
-import { AgentAvatar, Menu, Pill, Popover, StatusDot, UserAvatar, clockTime, cx } from "../components/ui.tsx";
+import { AgentAvatar, Menu, Pill, Popover, StatusDot, UserAvatar, agentColor, clockTime, cx } from "../components/ui.tsx";
 import { AgentHead, ChatHead } from "../components/AgentPill.tsx";
 import { usePageBackground } from "../chatBackground.ts";
 import { BannerSlot } from "../components/SuggestionBanner.tsx";
@@ -34,7 +34,10 @@ import { didThings, roundAction } from "../chatTint.ts";
 import { AgentPanel, panelSheet, type AgentPanelTab } from "../components/AgentPanel.tsx";
 import { slashEnterAction } from "../slashCommand.ts";
 import { slashQuery, useAgentCommands, useSlashMenu, type SlashItem } from "../components/SlashMenu.tsx";
-import { ActivityPill, stopRuns } from "../components/ActivityPill.tsx";
+import { ActivityPill, runActivity, stopRuns } from "../components/ActivityPill.tsx";
+import { chatWork, sent as bubbleSent, subscribeWork, type ChatWork } from "../components/bubbleDirector.ts";
+import { StillDots } from "../components/Bubble.tsx";
+import { useMotionReduced } from "../theme.ts";
 import { RightPane } from "../components/RightPane.tsx";
 import { workSummary } from "../components/agentActivity.ts";
 import { DeleteMessageDialog, EditMessageDialog, MessageMenu, SWIPE_ARM, useLongPress, useMessageActionList, useSwipeToThread } from "../components/MessageActions.tsx";
@@ -190,7 +193,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
           {dmAgent ? (
             // the agent lives here, in the middle; it opens the agent's profile
             <div ref={pillRef} className="flex min-w-0 justify-center">
-              <AgentHead agent={dmAgent} open={!!dmPanel && dmPanel !== "computer"} onClick={() => (dmPanel && dmPanel !== "computer" ? setSide(null) : openAgent(dmAgent.id))} />
+              <AgentHead agent={dmAgent} channelId={channel.id} open={!!dmPanel && dmPanel !== "computer"} onClick={() => (dmPanel && dmPanel !== "computer" ? setSide(null) : openAgent(dmAgent.id))} />
               {/* straight from setup: the host flies into the header */}
               {dmFull && isFirstChat(dmFull, channel.id) && <GhostLanding key={channel.id} agent={dmFull} target={() => pillRef.current} />}
             </div>
@@ -210,12 +213,12 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         <div className="absolute inset-x-0 top-[var(--chat-top)] z-20 h-0">
           <div ref={setBannerSlot} className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 px-4 empty:hidden" />
         </div>
-        <ChatSearchHost key={channel.id} channelId={channel.id} />
+        <ChatSearchHost key={`search:${channel.id}`} channelId={channel.id} />
         <SoloAgent.Provider value={dmAgent?.id ?? null}>
-          <MessageList messageId={!route.threadId ? route.messageId : undefined} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} calling={calling && !!callee} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
+          <MessageList messageId={!route.threadId ? route.messageId : undefined} onDetails={openAgent} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} calling={calling && !!callee} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
         </SoloAgent.Provider>
         {!channel.archivedAt && dmFull?.signIn && <SignInNeededBar agent={dmFull} />}
-        {!channel.archivedAt && dmFull && <SetupTour key={channel.id} agent={dmFull} channelId={channel.id} />}
+        {!channel.archivedAt && dmFull && <SetupTour key={`tour:${channel.id}`} agent={dmFull} channelId={channel.id} />}
         {!channel.archivedAt && dmFull && <FirstChatExtras agent={dmFull} channelId={channel.id} workspaceId={channel.workspaceId} />}
         {callRecord && callRecord.channelId === channel.id && callee && !calling && <CallRecordCard agent={callee} record={callRecord} onHide={() => setCallRecord(null)} />}
         {calling && callee && (
@@ -244,7 +247,7 @@ function CallRecordCard({ agent, record, onHide }: { agent: Agent; record: CallR
   const m = Math.floor(record.seconds / 60);
   const length = `${String(m).padStart(2, "0")}:${String(record.seconds % 60).padStart(2, "0")}`;
   return (
-    <div className="shrink-0 px-4 md:px-11 w-full max-w-3xl md:max-w-[808px] mx-auto">
+    <div className="shrink-0 px-(--chat-gutter) w-full">
       <section className="call-record overflow-hidden rounded-[18px] border border-line bg-card" aria-label={`Call with ${agent.name}`}>
         <div className="flex h-11 items-center gap-2 border-b border-line pl-3.5 pr-2 text-[14px] text-muted">
           <AudioLines size={15} strokeWidth={1.7} aria-hidden />
@@ -436,7 +439,7 @@ function useMessageHistory(channelId: string, threadId: string | undefined, mess
   return { controls, error, prepended };
 }
 
-function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, calling, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ calling?: boolean; /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
+function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, messageId, calling, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; /** opens an agent's panel (what it's doing, Stop) */ onDetails?: (agentId: string) => void; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ calling?: boolean; /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
   const messages = useStore((s) => s.messages[channel.id]);
   const replyCounts = useStore((s) => s.replyCounts);
   const me = useStore((s) => s.me);
@@ -452,6 +455,8 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
   // (only these re-render the list as they write; a run in a thread or another chat doesn't)
   const runs = useLiveRuns((r) => r.channelId === channel.id && !r.threadId);
   const working = useWorkingByThread(channel.id);
+  // agents working on what you said: a small bubble each under your latest message (bubbleDirector.ts)
+  const work = useChatWork(channel.id);
 
   // what was already here when the chat opened: a reply that arrives while you watch isn't "new"
   const seenAtOpen = useRef<{ channelId: string; ids: Set<string> } | null>(null);
@@ -524,7 +529,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
         setNewSince(0);
       }
     } else if (added > 0) setNewSince((n) => n + added);
-  }, [messages, runs.map((r) => `${r.runId}${r.text.length}${r.last?.name ?? ""}`).join(), channel.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [messages, runs.map((r) => `${r.runId}${r.text.length}${r.last?.name ?? ""}`).join(), work.map((w) => w.agentId + w.state).join(), channel.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setNewSince(0);
@@ -550,7 +555,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
         }}
       >
         {/* one centred column on wider screens (round 11, board 10): yours at its right edge, theirs at its left */}
-        <div className="r11-col w-full md:px-2">
+        <div className="r11-col w-full">
         <LatestChat.Provider value={messages.at(-1)?.conversationId ?? null}>
         {history.controls}
         {!history.error && empty && !runs.length && <ChannelIntro channel={channel} onAddAgent={onAddAgent} onMembers={onMembers} />}
@@ -569,6 +574,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
             arrived={fresh.has(m.id)}
           />
         ))}
+        <WorkRows channelId={channel.id} work={work} onDetails={onDetails} />
         {runs.map((r) => (
           <StreamingItem key={r.runId} run={r} />
         ))}
@@ -595,6 +601,53 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
 }
 
 const NO_RUNS: LiveRun[] = [];
+const NO_WORK: ChatWork[] = [];
+
+/** Which agents are working on something in this chat, and whether they're writing yet. */
+function useChatWork(channelId: string): ChatWork[] {
+  return useSyncExternalStore(subscribeWork, () => chatWork(channelId), () => NO_WORK);
+}
+
+/**
+ * Under your latest message (2026-11-30): each agent working on it as a small bubble of its own,
+ * which tumbles into three tiny bubbles while it works and says "Typing…" while it writes. What it's
+ * doing (a tool) shows beside it; a click opens its panel, with Stop. Work in a thread shows there.
+ */
+function WorkRows({ channelId, work, onDetails }: { channelId: string; work: ChatWork[]; onDetails?: (agentId: string) => void }) {
+  const live = useStore(liveShape);
+  const agents = useStore((s) => s.agents);
+  const reduced = useMotionReduced();
+  if (!work.length) return null;
+  const runs = Object.values(live).filter((r) => r.channelId === channelId);
+  return (
+    <div className="px-3 md:px-5 pt-1 pb-1.5 flex flex-col items-start gap-1">
+      {work.map((w) => {
+        const agent = agents.find((a) => a.id === w.agentId);
+        const mine = runs.filter((r) => r.agentId === w.agentId);
+        // only working in a thread: it shows there, not here
+        if (!agent || (mine.length > 0 && mine.every((r) => r.threadId))) return null;
+        const run = mine.filter((r) => !r.threadId).at(-1);
+        const doing = run?.last ? runActivity(run, agents).replace(/^./, (c) => c.toUpperCase()) : "";
+        const text = w.state === "typing" ? "Typing…" : doing;
+        const said = w.state === "typing" ? "is typing" : doing ? `is ${doing.toLowerCase()}` : "is working";
+        return (
+          <button
+            key={w.agentId}
+            type="button"
+            onClick={() => (onDetails ? onDetails(w.agentId) : go({ view: "agents", agentId: w.agentId, tab: "overview" }))}
+            aria-label={`${agent.name} ${said}. Open details`}
+            title={`${agent.name} ${said}`}
+            className="flex h-[26px] min-w-0 max-w-full items-center gap-[9px] rounded-full pl-1 pr-2 text-[14px] text-muted outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <AgentAvatar agent={agent} size={22} chat={channelId} interactive={false} badge={false} />
+            {reduced && w.state === "working" && <StillDots color={agentColor(agent)} size={22} />}
+            {text && <span className="min-w-0 truncate">{text}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /**
  * The live runs a view shows word by word: the same array until one of them changes, so a run
@@ -714,7 +767,7 @@ function ChannelIntro({ channel, onAddAgent, onMembers }: { channel: ChannelInfo
     const a = names.agent(channel.name.split(":").pop()!);
     return (
       <div className="px-8 pb-6 pt-10 flex flex-col items-center text-center">
-        <AgentAvatar agent={a} size={72} live />
+        <AgentAvatar agent={a} size={72} live hero />
         <h2 className="mt-3 t-title">{a?.name}</h2>
       </div>
     );
@@ -803,7 +856,8 @@ function SystemItem({ m, replies, onReplies, working = [] }: { m: Message; repli
   const task = m.parts.find((p) => p.type === "task");
   // a step Bubble AI handed out: a row that opens the work in its own sub-thread
   if (task && task.type === "task") return <HandoffRow m={m} taskId={task.taskId} replies={replies} working={working} onOpen={onReplies} />;
-  if (m.parts.some((p) => p.type === "status" && p.text === SCHEDULE_MARK)) return <ScheduleRow m={m} replies={replies} onReplies={onReplies} />;
+  const start = m.parts.find((p) => p.type === "status" && isStartMark(p.text));
+  if (start && start.type === "status") return <StartRow m={m} mark={start.text} replies={replies} onReplies={onReplies} />;
   return (
     <div className="px-5 py-1.5 text-xs text-muted flex items-center gap-2" data-message-id={m.id}>
       <span className="h-px flex-1 bg-line" />
@@ -816,19 +870,20 @@ function SystemItem({ m, replies, onReplies, working = [] }: { m: Message; repli
   );
 }
 
-/** The message that opens a scheduled run: what the team was asked, and how far it's got. */
-function ScheduleRow({ m, replies, onReplies }: { m: Message; replies?: number; onReplies?: () => void }) {
+/** The message that opens a run a start began (a schedule, an app, a web link): what the team was given, and how far it's got. */
+function StartRow({ m, mark, replies, onReplies }: { m: Message; mark: string; replies?: number; onReplies?: () => void }) {
+  const Icon = mark === SCHEDULE_MARK ? Clock : mark === HOOK_MARK ? Link2 : Zap;
   return (
     <div className="flex gap-3 px-5 py-2" data-message-id={m.id}>
       <span className="grid size-8 shrink-0 place-items-center rounded-[8px] bg-chip text-muted">
-        <Clock size={16} aria-hidden />
+        <Icon size={16} aria-hidden />
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <span className="text-[13.5px] font-semibold">Schedule</span>
+          <span className="text-[13.5px] font-semibold">{mark}</span>
           <span className="text-xs text-muted">{new Date(m.createdAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}</span>
         </div>
-        <div className="mt-0.5 text-body">{m.body}</div>
+        <div className="mt-0.5 line-clamp-6 whitespace-pre-wrap break-words text-body">{m.body}</div>
         <FlowStrip channelId={m.channelId} threadId={m.id} />
         {onReplies && (
           <button type="button" onClick={onReplies} className="mt-1 text-[14px] text-muted hover:text-ink">
@@ -868,7 +923,7 @@ function HandoffRow({ m, taskId, replies, working, onOpen }: { m: Message; taskI
   const busy = working.length > 0;
   const state = busy ? "Working" : st?.label;
   return (
-    <div className="px-3 md:px-5 pl-[3.25rem] md:pl-[4.25rem] py-1" data-message-id={m.id}>
+    <div className="pr-(--chat-gutter) pl-[3.25rem] md:pl-[4.25rem] py-1" data-message-id={m.id}>
       <button
         onClick={onOpen}
         title={task?.title}
@@ -955,7 +1010,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         openMenu({ x: e.clientX, y: e.clientY });
       }}
       onWheel={swipe.handlers.onWheel}
-      className={cx("msg-press relative px-3 md:px-5 flex items-end gap-2 rounded-lg transition-colors", mine ? "justify-end" : "justify-start", last ? "pb-1.5" : "pb-[3px]", !grouped && "pt-2.5", m.reactions?.some((r) => r.actors.length) && "pt-3.5")}
+      className={cx("msg-press relative px-(--chat-gutter) flex items-end gap-2 rounded-lg transition-colors", mine ? "justify-end" : "justify-start", last ? "pb-1.5" : "pb-[3px]", !grouped && "pt-2.5", m.reactions?.some((r) => r.actors.length) && "pt-3.5")}
     >
       {showAvatar && (
         <div className="w-8 shrink-0 self-end">
@@ -965,7 +1020,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
                 <AgentAvatar agent={agent} size={32} />
               </button>
             ) : (
-              <UserAvatar name={name} size={32} />
+              <UserAvatar name={name} id={m.author.id} size={32} />
             ))}
         </div>
       )}
@@ -983,7 +1038,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         }}
         data-dragging={swipe.dragging}
         style={swipe.dx ? { transform: `translateX(${swipe.dx}px)` } : undefined}
-        className={cx("m-swipe relative min-w-0 flex flex-col max-w-[80%] md:max-w-[min(62%,680px)] rounded-[18px] outline-none focus-visible:ring-2 focus-visible:ring-ring touch-pan-y", mine ? "items-end" : "items-start")}
+        className={cx("m-swipe relative min-w-0 flex flex-col max-w-[90%] md:max-w-[82%] rounded-[18px] outline-none focus-visible:ring-2 focus-visible:ring-ring touch-pan-y", mine ? "items-end" : "items-start")}
       >
         {swipe.dx > 0 && (
           <span
@@ -1320,7 +1375,7 @@ function FileChip({ id, name }: { id: string; name: string }) {
 
 /**
  * An agent's reply as it streams in, before it's posted: its words so far. What it's doing shows
- * once, in the activity pill above the composer (with Stop), not again here.
+ * once, beside its small bubble under your message (WorkRows, with Stop in its panel), not again here.
  */
 function StreamingItem({ run }: { run: LiveRun }) {
   const names = useNames();
@@ -1333,13 +1388,14 @@ function StreamingItem({ run }: { run: LiveRun }) {
   const screen = run.usedComputer && !!computerId;
   if (!html && !screen) return null;
   return (
-    <div className="px-3 md:px-5 pt-1 pb-1.5 flex items-end gap-2">
+    <div className="px-(--chat-gutter) pt-1 pb-1.5 flex items-end gap-2">
       {!home && (
         <div className="w-8 shrink-0 self-end">
-          <AgentAvatar agent={agent} size={32} live />
+          {/* it plays its reaction here too (leaning in as it types), never the working dots over its own words */}
+          <AgentAvatar agent={agent} size={32} chat={run.channelId} />
         </div>
       )}
-      <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[84%] md:max-w-[680px]">
+      <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[90%] md:max-w-[82%]">
         {!home && <div className="px-3.5 pb-0.5 text-[12px] text-muted">{agent?.name ?? "Agent"}</div>}
         {html && <div className="bubble them text-[15px] md:text-[16px]"><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
         {screen && <ComputerPart computerId={computerId} agentId={run.agentId} />}
@@ -1730,6 +1786,8 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   const key = draftKey(channelId, threadId);
   // in a thread, who's working in it (or a sub-thread of it); at the top, everyone in the channel
   const working = Object.values(live).filter((r) => r.channelId === channelId && (!threadId || r.threadId === threadId || r.threadPath.includes(threadId)));
+  // at the top of a chat, who works on what you said has a small bubble under it (WorkRows): the pill keeps the rest
+  const pillRuns = threadId ? working : working.filter((r) => r.threadId);
   const channel = useStore((s) => s.channels.find((c) => c.id === channelId));
   const dictation = useDictation((t) => t && setText(`${getDraft().text}${getDraft().text && !/\s$/.test(getDraft().text) ? " " : ""}${t}`), `${channelId}/${threadId ?? ""}`);
 
@@ -1828,6 +1886,8 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     const attached = current.files;
     const quoted = current.replyTo;
     updateDraft((d) => ({ ...d, text: "", files: [], replyTo: null, sending: true, error: null }));
+    // its bubbles turn to you and get to work (a thread's work shows in the thread)
+    if (agentId && !threadId) bubbleSent(agentId, channelId);
     try {
       await api("POST", `/api/channels/${channelId}/messages`, { body, threadId, fileIds: attached.map((f) => f.id), ...(quoted ? { replyToId: quoted.id } : {}) });
     } catch (e) {
@@ -1905,13 +1965,13 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   // the icon pops in when what you've typed swaps it (not when the composer first opens)
   const swapped = useChangedSinceMount(action);
   return (
-    <div className="composer-wrap r11-col shrink-0 px-2.5 md:px-4 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-3 w-full flex flex-col">
+    <div className="composer-wrap r11-col shrink-0 px-(--chat-gutter) pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-3 w-full flex flex-col">
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       <input ref={photoInput} type="file" accept="image/*" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       {/* who's working here and on what, in one line; it opens their panel */}
-      {working.length > 0 && (
+      {pillRuns.length > 0 && (
         <div className="flex px-2 pb-1.5">
-          <ActivityPill runs={working} onDetails={(id) => (onDetails ? onDetails(id) : go({ view: "agents", agentId: id, tab: "overview" }))} />
+          <ActivityPill runs={pillRuns} onDetails={(id) => (onDetails ? onDetails(id) : go({ view: "agents", agentId: id, tab: "overview" }))} />
         </div>
       )}
       {replyTo && (

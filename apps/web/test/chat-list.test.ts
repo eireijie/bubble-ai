@@ -95,6 +95,7 @@ describe("chats list", () => {
     const html = render("page");
     expect(html).not.toContain('href="#/dashboard"');
     expect(html).toContain('aria-label="Ghosty, needs you"');
-    expect(html).toContain("background:#0a84ff");
+    // the dot is a tiny glass bubble in the agent's own colour (2026-11-30)
+    expect(html).toContain("bub-gdot");
   });
 });

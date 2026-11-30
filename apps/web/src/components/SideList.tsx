@@ -8,7 +8,7 @@ import { useStore } from "../store.ts";
 import { go, href } from "../router.ts";
 import { openDm } from "../openDm.ts";
 import { addSection, baseLayout, clearUnread, deleteSection, foldSection, forget, hide, markUnread, moveTo, movePin, newSectionName, NONE, pin, pinsFullNotice, placeHome, renameSection, unpin } from "../sidebarLayout.ts";
-import { ChatAvatar, shortTime, type Chat, type PreviewLine } from "./ChatList.tsx";
+import { ChatAvatar, UnreadDot, shortTime, type Chat, type PreviewLine } from "./ChatList.tsx";
 import { ChannelSettings, leaveChannel, setChannelPrefs } from "./Channels.tsx";
 import { ConfirmDialog } from "./InboxParts.tsx";
 import { cx } from "./ui.tsx";
@@ -45,8 +45,8 @@ type MenuAt = { key: string; x: number; y: number; left?: boolean; tile?: boolea
 /** The one mark a chat gets (round 4): a blue dot when its agent needs you or there's something unread. */
 export const BLUE_DOT = "#0a84ff";
 /** Needs you or unread: a blue dot on the bubble's top-left corner, as on the pins */
-function BlueDot({ on }: { on: boolean }) {
-  return on ? <span aria-hidden className="side-pin-dot side-row-dot" style={{ background: BLUE_DOT }} /> : null;
+function BlueDot({ on, chat }: { on: boolean; chat: Chat }) {
+  return on ? <UnreadDot chat={chat} className="side-pin-dot side-row-dot" blue={BLUE_DOT} size={11} /> : null;
 }
 
 export function useSideLayout(chats: readonly Chat[]): [SidebarLayout, (next: SidebarLayout) => void] {
@@ -248,7 +248,7 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
             >
               <span className="relative grid place-items-center" style={{ width: tileSize, height: tileSize }}>
                 <ChatAvatar chat={c} size={tileSize} />
-                {loud && <span aria-hidden className="side-tile-dot" style={{ background: BLUE_DOT }} />}
+                {loud && <UnreadDot chat={c} className="side-tile-dot" blue={BLUE_DOT} />}
               </span>
               {renaming === c.key ? (
                 <RenameField value={c.name} onDone={(v) => void doRename(c, v)} className={cx("text-center", phone ? "w-[100px] text-[13px]" : "w-[84px] text-[12.5px]")} />
@@ -309,12 +309,12 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
               style={{ width: avatar, height: avatar }}
             >
               <ChatAvatar chat={c} size={avatar} />
-              <BlueDot on={unread || !!line?.needs} />
+              <BlueDot on={unread || !!line?.needs} chat={c} />
             </span>
           ) : (
             <span className="relative grid shrink-0 place-items-center" style={{ width: avatar, height: avatar }}>
               <ChatAvatar chat={c} size={avatar} />
-              <BlueDot on={unread || !!line?.needs} />
+              <BlueDot on={unread || !!line?.needs} chat={c} />
             </span>
           )}
           <span className={cx("flex min-w-0 flex-1 flex-col", c.muted && "opacity-60")}>

@@ -108,6 +108,7 @@ struct ChannelView: View {
               keptRowMoved(m.id, top: y, first: i == 0, rows: rows, keep: keepPlace, frame: lastFrame.value, position: &position)
             })
         }
+        WorkingRows(channel: current)
         ForEach(store.streaming(in: channel.id, thread: nil)) { StreamingRow(run: $0).workingArrival() }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
@@ -340,7 +341,7 @@ struct ChannelView: View {
     } center: {
       Button { showDetails = true } label: {
         VStack(spacing: 4) {
-          if let agent = store.dmAgent(current) { AgentAvatar(agent: agent, size: 46, showStatus: false) }
+          if let agent = store.dmAgent(current) { AgentAvatar(agent: agent, size: 46, showStatus: false, chat: current.id) }
           else { TeamGhosts(agents: teamAgents, seed: current.name, size: 40, iconFileId: current.settings?.iconFileId) }
           HStack(spacing: 3) {
             Text(store.title(of: current)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
@@ -659,7 +660,7 @@ struct ThreadRoot: View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         if message.author.kind == .agent { AgentAvatar(agent: store.agent(message.author.id), size: 26, showStatus: false) }
-        else { PersonAvatar(name: store.name(of: message.author), size: 26) }
+        else { PersonAvatar(name: store.name(of: message.author), size: 26, photo: store.photo(ofUser: message.author.id)) }
         Text(message.author == Actor(kind: .user, id: store.me?.id ?? "") ? "You" : store.name(of: message.author)).font(.system(size: 15, weight: .semibold))
         Text(message.date, format: .dateTime.hour().minute()).font(.system(size: 13)).foregroundStyle(Palette.faint)
       }
@@ -874,7 +875,7 @@ struct EmptyChannel: View {
   var body: some View {
     VStack(spacing: 10) {
       if let a = store.dmAgent(channel) {
-        AgentAvatar(agent: a, size: 72, showStatus: false, interactive: true)
+        AgentAvatar(agent: a, size: 72, showStatus: false, interactive: true, hero: true)
         Text(a.name).font(.system(size: 20, weight: .semibold))
         Text("This is the start of your conversation with @\(a.handle). Ask it anything, or hand it a task.")
           .font(.system(size: 15)).foregroundStyle(Palette.muted)
@@ -1144,7 +1145,7 @@ struct Composer: View {
             if suggestion.actor.kind == .agent {
               AgentAvatar(agent: store.agent(suggestion.actor.id), size: 32, showStatus: false)
             } else {
-              PersonAvatar(name: suggestion.name, size: 32)
+              PersonAvatar(name: suggestion.name, size: 32, photo: store.photo(ofUser: suggestion.actor.id))
             }
             VStack(alignment: .leading, spacing: 0) {
               Text(suggestion.name).font(.system(size: 15, weight: .medium))

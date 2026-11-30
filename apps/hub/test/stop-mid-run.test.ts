@@ -33,10 +33,10 @@ it("drops a run that was still being prepared when the hub stopped", async () =>
     });
 
     // both agents get work; each request is still being built when the hub stops
-    const building: { resolve: (prompt: string) => void; reject: (err: Error) => void }[] = [];
+    const building: { resolve: (parts: { system: string; context: string; prompt: string }) => void; reject: (err: Error) => void }[] = [];
     const bothBuilding = new Promise<void>((done) => {
-      hub.buildPrompt = () =>
-        new Promise<string>((resolve, reject) => {
+      hub.buildRunParts = () =>
+        new Promise<{ system: string; context: string; prompt: string }>((resolve, reject) => {
           building.push({ resolve, reject });
           if (building.length === agents.length) done();
         });
@@ -49,7 +49,7 @@ it("drops a run that was still being prepared when the hub stopped", async () =>
     await app.close();
     stopped = true;
     // one request is ready after the stop, the other couldn't be built
-    building[0].resolve("a prompt");
+    building[0].resolve({ system: "", context: "", prompt: "a prompt" });
     building[1].reject(new Error("the vault couldn't be read"));
     // an error nobody caught is reported once the turn it happened in is over
     for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));

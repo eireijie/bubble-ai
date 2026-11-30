@@ -119,8 +119,8 @@ final class GhostTests: XCTestCase {
     XCTAssertEqual(worn.sized(22).mouth, "none")
     XCTAssertEqual(worn.sized(22).hat, "tophat")
     XCTAssertEqual(worn.sized(18), BubbleWorn(GhostLook(color: "#6cc4ff", eyes: "big", motion: "bounce", parts: true)))
-    // idle eyes never rest dead ahead, whatever the eye style
-    for seed in ["a", "b", "rex", "ivy", "agt_1"] { XCTAssertNotEqual(BubblePainter.rest(seed).x, 0) }
+    // at rest the face is turned up and to the right, never dead ahead
+    XCTAssertGreaterThan(BubbleMath.projectFace(yaw: BubblePose.rest.yaw, pitch: BubblePose.rest.pitch).eyes[0].x, BubbleMath.eyeRest[0].x)
   }
 
   func testRenderWornParts() throws {
@@ -229,7 +229,8 @@ final class GhostTests: XCTestCase {
           Canvas { context, _ in
             var c = context
             c.translateBy(x: 6, y: 6)
-            BubblePainter(shape: .round, color: "#a59bff", mood: mood, size: 50, dark: true, time: time, animated: animated, gaze: nil, spin: nil, ground: .black).draw(c)
+            BubblePainter(shape: .round, color: "#a59bff", mood: mood, size: 50, dark: true, time: time, animated: animated,
+              frame: animated ? BubbleFrame(pose: BubblePose(yaw: 20 * sin(time), pitch: 0, roll: 0)) : .still(.front), ground: .black).draw(c)
           }.frame(width: 62, height: 62)
         }
       }.background(.black)
@@ -240,7 +241,8 @@ final class GhostTests: XCTestCase {
     for size in [16.0, 24, 26, 28, 44] {
       for shape in BubbleForm.allCases {
         let view = Canvas { context, _ in
-          BubblePainter(shape: shape, color: "#ff7d8f", mood: .working, size: size, dark: false, time: 1, animated: true, gaze: CGPoint(x: 1, y: 1), spin: nil, ground: .white).draw(context)
+          BubblePainter(shape: shape, color: "#ff7d8f", mood: .working, size: size, dark: false, time: 1, animated: true,
+            frame: BubbleFrame(pose: .tumble, morph: 0.5, wave: 1), ground: .white).draw(context)
         }.frame(width: size, height: size)
         XCTAssertNotNil(ImageRenderer(content: view).uiImage)
       }
@@ -254,7 +256,8 @@ final class GhostTests: XCTestCase {
     let window = UIWindow(windowScene: scene)
     let grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(76)), count: 4), spacing: 8) {
       ForEach(0..<36) { i in
-        GhostView(look: nil, seed: "agent-\(i)", size: 68, mood: GhostMood.allCases[i % GhostMood.allCases.count])
+        // big bubbles idle on their own (small ones sit still until something happens)
+        GhostView(look: nil, seed: "agent-\(i)", size: 68, mood: GhostMood.allCases[i % GhostMood.allCases.count], hero: true)
       }
     }.environment(\.scenePhase, .active)
       .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
@@ -289,7 +292,7 @@ final class GhostTests: XCTestCase {
     Canvas { context, _ in
       var c = context
       c.translateBy(x: 14, y: 14)
-      BubblePainter(shape: BubbleForm(look), color: BubbleColors.color(look, seed: "warren"), mood: mood, size: 70, dark: dark, time: 0.5, animated: true, gaze: nil, spin: nil, ground: dark ? .black : .white, worn: BubbleWorn(look).sized(70)).draw(c)
+      BubblePainter(shape: BubbleForm(look), color: BubbleColors.color(look, seed: "warren"), mood: mood, size: 70, dark: dark, time: 0.5, animated: true, frame: .still(.rest), ground: dark ? .black : .white, worn: BubbleWorn(look).sized(70)).draw(c)
     }.frame(width: 98, height: 98)
   }
 }

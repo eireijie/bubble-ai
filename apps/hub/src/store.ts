@@ -39,18 +39,19 @@ export class Store {
   }
 
   user(userId: string): User | undefined {
-    const r = this.db.prepare("SELECT id, email, name, preferred_name, timezone, created_at FROM users WHERE id = ?").get(userId) as
-      | { id: string; email: string; name: string; preferred_name: string | null; timezone: string | null; created_at: string }
+    const r = this.db.prepare("SELECT id, email, name, preferred_name, timezone, photo, created_at FROM users WHERE id = ?").get(userId) as
+      | { id: string; email: string; name: string; preferred_name: string | null; timezone: string | null; photo: string | null; created_at: string }
       | undefined;
-    return r && { id: r.id, email: r.email, name: r.name, preferredName: r.preferred_name, timezone: r.timezone, createdAt: r.created_at };
+    return r && { id: r.id, email: r.email, name: r.name, preferredName: r.preferred_name, timezone: r.timezone, photo: r.photo, createdAt: r.created_at };
   }
 
-  updateUser(userId: string, patch: Partial<{ name: string; email: string; preferredName: string | null; timezone: string | null; passwordHash: string }>) {
+  updateUser(userId: string, patch: Partial<{ name: string; email: string; preferredName: string | null; timezone: string | null; photo: string | null; passwordHash: string }>) {
     const cols: [string, unknown][] = [];
     if (patch.name !== undefined) cols.push(["name", patch.name]);
     if (patch.email !== undefined) cols.push(["email", patch.email.toLowerCase()]);
     if (patch.preferredName !== undefined) cols.push(["preferred_name", patch.preferredName]);
     if (patch.timezone !== undefined) cols.push(["timezone", patch.timezone]);
+    if (patch.photo !== undefined) cols.push(["photo", patch.photo]);
     if (patch.passwordHash !== undefined) cols.push(["password_hash", patch.passwordHash]);
     if (cols.length) this.db.prepare(`UPDATE users SET ${cols.map(([c]) => `${c} = ?`).join(", ")} WHERE id = ?`).run(...cols.map(([, v]) => v), userId);
     return this.user(userId);
@@ -187,8 +188,8 @@ export class Store {
 
   members(workspaceId: string) {
     return this.db
-      .prepare("SELECT u.id, u.email, u.name, u.preferred_name AS preferredName, u.timezone, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.name")
-      .all(workspaceId) as { id: string; email: string; name: string; preferredName: string | null; timezone: string | null; role: Role }[];
+      .prepare("SELECT u.id, u.email, u.name, u.preferred_name AS preferredName, u.timezone, u.photo, m.role FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ? ORDER BY u.name")
+      .all(workspaceId) as { id: string; email: string; name: string; preferredName: string | null; timezone: string | null; photo: string | null; role: Role }[];
   }
 
   renameWorkspace(workspaceId: string, name: string) {
@@ -418,11 +419,11 @@ export class Store {
 
   // --- approvals ------------------------------------------------------------
 
-  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"] }): Approval {
+  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"] }): Approval {
     const approvalId = id("apr");
     this.db
-      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)")
-      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null);
+      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null);
     return this.approval(approvalId)!;
   }
 
@@ -1096,7 +1097,10 @@ export class Store {
 
   queuedRunsForNode(nodeId: string) {
     return this.db
-      .prepare("SELECT r.id FROM runs r JOIN agents a ON a.id = r.agent_id WHERE a.node_id = ? AND r.status = 'queued' ORDER BY r.created_at")
+      // a chat moved to another device (chat_placements) runs its replies there
+      .prepare(
+        "SELECT r.id FROM runs r JOIN agents a ON a.id = r.agent_id LEFT JOIN chat_placements p ON p.agent_id = r.agent_id AND p.channel_id = r.channel_id AND r.kind IS NULL WHERE COALESCE(p.node_id, a.node_id) = ? AND r.status = 'queued' ORDER BY r.created_at",
+      )
       .all(nodeId) as { id: string }[];
   }
 
@@ -1576,6 +1580,7 @@ type ApprovalRow = {
   apple_json: string | null;
   device_json?: string | null;
   mods_json?: string | null;
+  move_json?: string | null;
 };
 
 function toApproval(r: ApprovalRow): Approval {
@@ -1598,6 +1603,7 @@ function toApproval(r: ApprovalRow): Approval {
     apple: r.apple_json ? JSON.parse(r.apple_json) : null,
     device: r.device_json ? JSON.parse(r.device_json) : null,
     mods: r.mods_json ? JSON.parse(r.mods_json) : null,
+    move: r.move_json ? JSON.parse(r.move_json) : null,
   };
 }
 

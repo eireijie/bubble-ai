@@ -25,13 +25,21 @@ export function claudeMcpConfig(input: RunInput): { mcpServers: Record<string, u
 }
 
 /**
- * CLI arguments for one run. Soul and instructions travel in the prompt rather than
- * --append-system-prompt: a resumed session replays its original system prompt, so
- * edits would never reach an ongoing conversation. The MCP config holds the agent's token
- * and connector secrets, so a run passes it as a private file (`mcpConfigFile`) rather than
+ * Claude Code's own tools an agent may use without anyone there to say yes, by access level. A run
+ * has nobody to answer a permission prompt, so anything not listed is refused: at "edit" it runs
+ * commands and reads the web like Claude Code in a terminal; "read-only" stays in plan mode;
+ * "full" bypasses prompts altogether.
+ */
+const OWN_TOOLS: Record<AccessLevel, string[]> = { "read-only": ["WebSearch", "WebFetch"], edit: ["Bash", "WebSearch", "WebFetch", "Edit", "Write", "NotebookEdit"], full: [] };
+
+/**
+ * CLI arguments for one run. Bubble AI's standing instructions (`system`) go in as Claude Code's own
+ * system prompt from a private file, with the snapshot off so a resumed session rebuilds it every turn
+ * and edits to the soul or instructions reach an ongoing conversation. The MCP config holds the agent's
+ * token and connector secrets, so a run passes it as a private file (`mcpConfigFile`) rather than
  * inline, where `ps` would show it. Exported for tests.
  */
-export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string } = {}): string[] {
+export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; systemFile?: string } = {}): string[] {
   // partial messages stream the reply as it's written, so a voice call can speak its first sentence early
   const args = ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages"];
   if (input.sessionId) args.push("--resume", input.sessionId);
@@ -42,23 +50,25 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string } = {
   if (input.fast) args.push("--settings", JSON.stringify({ fastMode: true }));
   // not the person's own plugins, hooks, MCP servers or browser link: only what Bubble AI passes in below
   if (input.ownPlugins !== true) args.push("--strict-mcp-config", "--setting-sources", input.ownMemory ? "user,project,local" : "project,local", "--no-chrome");
-  const mcp = claudeMcpConfig(input);
-  if (mcp) {
-    args.push("--mcp-config", opts.mcpConfigFile ?? JSON.stringify(mcp));
-    args.push("--allowedTools", Object.keys(mcp.mcpServers).map((n) => `mcp__${n}`).join(","));
+  if (input.system?.trim()) {
+    if (opts.systemFile) args.push("--append-system-prompt-file", opts.systemFile);
+    else args.push("--append-system-prompt", input.system);
+    args.push("--system-prompt-snapshot", "off");
   }
+  const mcp = claudeMcpConfig(input);
+  if (mcp) args.push("--mcp-config", opts.mcpConfigFile ?? JSON.stringify(mcp));
+  const allowed = [...OWN_TOOLS[input.access ?? "edit"], ...Object.keys(mcp?.mcpServers ?? {}).map((n) => `mcp__${n}`)];
+  if (allowed.length) args.push("--allowedTools", allowed.join(","));
   return args;
 }
 
 /**
- * Environment for one run. Claude Code's own auto-memory is off: it writes to files on the
- * device that nobody else can see, while Bubble AI's memory is shared and visible.
+ * Environment for one run. Claude Code keeps its own memory as it would in a terminal: it lives with
+ * the agent's folder, so it's the agent's own; Bubble AI's shared memory sits beside it as tools.
  */
 export function claudeEnv(input: RunInput): Record<string, string> {
   // a tool server that's slow to start (a busy or small computer) gets time to, instead of a run without Bubble AI's tools
-  const env = { MCP_TIMEOUT: String(MCP_STARTUP_MS), ...input.env };
-  if (input.ownMemory) return env;
-  return { ...env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" };
+  return { MCP_TIMEOUT: String(MCP_STARTUP_MS), ...input.env };
 }
 
 /**
@@ -69,6 +79,7 @@ export const claudeCode: HarnessAdapter = {
   id: "claude-code",
   label: "Claude Code",
   binary: "claude",
+  systemPrompt: true,
 
   async catalog(place?: CatalogPlace): Promise<HarnessCatalog> {
     // Claude Code has no model-list command; these aliases always resolve to the latest model of each tier.
@@ -97,43 +108,72 @@ export const claudeCode: HarnessAdapter = {
   },
 
   async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
-    let finalText = "";
-    let sessionId: string | null = input.sessionId ?? null;
-    let error: string | null = null;
-    const toolNames = new Map<string, string>();
-    const streamed = new Set<string>();
-    let lastAssistant: any = null;
-    let result: any = null;
-    let plan: PlanUsage | undefined;
-    let init: any = null;
-
+    const turn = new ClaudeTurn(input, onEvent);
     const files = new RunFiles("wisp-claude-");
     let proc;
     try {
       const mcp = claudeMcpConfig(input);
       const mcpFile = mcp ? await files.add("mcp.json", JSON.stringify(mcp)) : undefined;
-      const l = await launched(input, this.binary, claudeArgs(input, { mcpConfigFile: mcpFile?.path }), claudeEnv(input), files.list);
-      proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: input.prompt, signal: input.signal }, (m) => {
-        for (const e of parseClaudeLine(m, toolNames, streamed)) {
-          if (e.type === "session") sessionId = e.id;
-          onEvent(e);
-        }
-        if (m.type === "system" && m.subtype === "init") init = m;
-        const compacted = claudeCompactNotice(m);
-        if (compacted) onEvent({ type: "notice", text: compacted });
-        if (m.type === "assistant" && m.message?.usage) lastAssistant = m;
-        if (m.type === "rate_limit_event") plan = claudePlan(m.rate_limit_info) ?? plan;
-        if (m.type === "result") {
-          result = m;
-          if (typeof m.result === "string") finalText = m.result;
-          if (m.is_error) error = typeof m.result === "string" ? m.result : (m.subtype ?? "error");
-        }
-      });
+      const systemFile = input.system?.trim() ? await files.add("system.md", input.system) : undefined;
+      const l = await launched(input, this.binary, claudeArgs(input, { mcpConfigFile: mcpFile?.path, systemFile: systemFile?.path }), claudeEnv(input), files.list);
+      proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: input.prompt, signal: input.signal }, (m) => turn.line(m));
     } finally {
       await files.cleanup();
     }
 
     if (input.signal?.aborted) throw new Error("cancelled");
+    const { finalText, sessionId, error } = await turn.finish();
+    if (error) throw new Error(error);
+    if (proc.exitCode !== 0 && !finalText) throw new Error(lastLine(proc.stderr) || `claude exited with code ${proc.exitCode}`);
+    return { finalText, sessionId };
+  },
+};
+
+/**
+ * One turn of Claude Code's stream-json output turned into Bubble AI events: what a one-shot run
+ * reads until the process exits, and what a live session (claude-live.ts) reads until the turn's
+ * `result` line. `finish` reports what only the end of a turn knows (its "/" list, usage).
+ */
+export class ClaudeTurn {
+  finalText = "";
+  sessionId: string | null;
+  error: string | null = null;
+  /** the turn's `result` line has arrived */
+  done = false;
+  private toolNames = new Map<string, string>();
+  private streamed = new Set<string>();
+  private lastAssistant: any = null;
+  private result: any = null;
+  private plan: PlanUsage | undefined;
+  private init: any = null;
+
+  constructor(
+    private input: RunInput,
+    private onEvent: (e: AdapterEvent) => void,
+  ) {
+    this.sessionId = input.sessionId ?? null;
+  }
+
+  line(m: any) {
+    for (const e of parseClaudeLine(m, this.toolNames, this.streamed)) {
+      if (e.type === "session") this.sessionId = e.id;
+      this.onEvent(e);
+    }
+    if (m.type === "system" && m.subtype === "init") this.init = m;
+    const compacted = claudeCompactNotice(m);
+    if (compacted) this.onEvent({ type: "notice", text: compacted });
+    if (m.type === "assistant" && m.message?.usage) this.lastAssistant = m;
+    if (m.type === "rate_limit_event") this.plan = claudePlan(m.rate_limit_info) ?? this.plan;
+    if (m.type === "result") {
+      this.done = true;
+      this.result = m;
+      if (typeof m.result === "string") this.finalText = m.result;
+      if (m.is_error) this.error = typeof m.result === "string" ? m.result : (m.subtype ?? "error");
+    }
+  }
+
+  async finish(): Promise<{ finalText: string; sessionId: string | null; error: string | null }> {
+    const { input, init, plan } = this;
     // the session's own "/" list: what the device's catalog shows from now on
     if (init) {
       const known = input.place ? CLAUDE_BUILTINS : await claudeCommands().catch(() => []);
@@ -141,16 +181,14 @@ export const claudeCode: HarnessAdapter = {
       const project = await projectCommands(cwd, input.place);
       const mcpServers = Object.keys(claudeMcpConfig(input)?.mcpServers ?? {});
       const commands = claudeInitCommands(init, known, { project, mcpServers, vm: !!input.place });
-      if (commands) onEvent({ type: "commands", commands });
+      if (commands) this.onEvent({ type: "commands", commands });
     }
-    const usage = claudeUsage(lastAssistant, result);
-    if (usage) onEvent({ ...usage, effort: input.effort ?? null, ...(plan ? { plan } : {}) });
-    else if (plan) onEvent({ type: "usage", plan });
-    if (error) throw new Error(error);
-    if (proc.exitCode !== 0 && !finalText) throw new Error(lastLine(proc.stderr) || `claude exited with code ${proc.exitCode}`);
-    return { finalText, sessionId };
-  },
-};
+    const usage = claudeUsage(this.lastAssistant, this.result);
+    if (usage) this.onEvent({ ...usage, effort: input.effort ?? null, ...(plan ? { plan } : {}) });
+    else if (plan) this.onEvent({ type: "usage", plan });
+    return { finalText: this.finalText, sessionId: this.sessionId, error: this.error };
+  }
+}
 
 /**
  * Context in use = the last model call's full prompt (fresh + cached tokens) plus its output.

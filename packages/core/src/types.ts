@@ -16,6 +16,8 @@ export interface User {
   preferredName: string | null;
   /** IANA time zone, e.g. "America/New_York"; agents see their local time, routines run in it */
   timezone: string | null;
+  /** their picture: a hub file ("/api/files/<id>") in this workspace, or null for their initials; missing from older hubs */
+  photo?: string | null;
   createdAt: string;
 }
 
@@ -533,6 +535,17 @@ export interface Approval {
   device?: DeviceUseRequest | null;
   /** set when an agent asks to turn on mods that widen its reach: an owner decides, and a yes turns them on */
   mods?: { mods: Partial<Record<import("./features.ts").FeatureKey, boolean>>; requestedBy: string } | null;
+  /** set when an agent asks to move this chat to another device (its harness runs there from then on) */
+  move?: ChatMoveRequest | null;
+}
+
+/** An agent asking to run this chat on another device; only that device's owner answers. */
+export interface ChatMoveRequest {
+  nodeId: string;
+  deviceName: string;
+  ownerId: string;
+  /** what's happened in the chat so far, for the fresh session there */
+  handoff: string;
 }
 
 /** An agent asking to use someone's own computer for the task at hand. */

@@ -319,7 +319,7 @@ export function ChannelMembers({ channel, canManage, onClose }: { channel: Chann
               {candidates.length === 0 && <p className="px-3 py-2 text-sm text-muted">None</p>}
               {candidates.map((c) => (
                 <button key={`${c.kind}:${c.id}`} onClick={() => change("PUT", c)} disabled={!!busy} className="w-full px-2 h-10 rounded-lg flex items-center gap-2.5 text-sm text-left hover:bg-hover">
-                  {c.kind === "agent" ? <AgentAvatar agent={agentById(c.id)} size={24} /> : <UserAvatar name={c.name} size={24} />}
+                  {c.kind === "agent" ? <AgentAvatar agent={agentById(c.id)} size={24} /> : <UserAvatar name={c.name} id={c.id} size={24} />}
                   <span className="min-w-0 truncate font-medium">{c.name}</span>
                   <Plus size={14} className="ml-auto shrink-0 text-faint" />
                 </button>
@@ -337,7 +337,7 @@ export function ChannelMembers({ channel, canManage, onClose }: { channel: Chann
             const sub = m.kind === "agent" ? (node?.lead ? "Leads" : (node?.role ?? `@${m.handle}`)) : m.role;
             const who = (
               <>
-                {m.kind === "agent" ? <AgentAvatar agent={agentById(m.id) ?? { name: m.name, handle: m.handle ?? undefined, harness: "custom" }} size={28} interactive={false} /> : <UserAvatar name={m.name} size={28} />}
+                {m.kind === "agent" ? <AgentAvatar agent={agentById(m.id) ?? { name: m.name, handle: m.handle ?? undefined, harness: "custom" }} size={28} interactive={false} /> : <UserAvatar name={m.name} id={m.id} size={28} />}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-medium">
                     {m.name}
