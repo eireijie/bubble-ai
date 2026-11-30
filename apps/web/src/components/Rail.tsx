@@ -11,7 +11,7 @@ import { openDm } from "../openDm.ts";
 import { useOrgs } from "./OrgSwitcher.tsx";
 import { Menu, cx } from "./ui.tsx";
 import { PersonFace } from "./personFace.tsx";
-import { ChatAvatar, chatPreviewLine, startNewAgent, type Chat, type PreviewLine } from "./ChatList.tsx";
+import { ChatAvatar, UnreadDot, chatPreviewLine, startNewAgent, type Chat, type PreviewLine } from "./ChatList.tsx";
 import { BLUE_DOT, RailChatMenu, SideList, newSideSection, useSideLayout } from "./SideList.tsx";
 import { placeChats } from "../sidebarLayout.ts";
 import { SIDEBAR, SIDEBAR_CLOSE_MS, SIDEBAR_EASE, SIDEBAR_OPEN_MS, SIDEBAR_TOGGLE, dragWidth, loadSidebar, saveSidebar, settle, stepWidth, type SidebarState } from "../sidebarWidth.ts";
@@ -153,11 +153,11 @@ const SideRow = memo(function SideRow({ chat, chats, wide, active, activeId, lin
   const cls = cx(wide ? ITEM : TILE, active ? "bg-side-active" : "hover:bg-side-hover");
   const inner = (
     <>
-      {wide && <span aria-hidden className="side-dot" style={{ background: dot ? BLUE_DOT : "transparent" }} />}
+      {wide && (dot ? <UnreadDot chat={chat} className="side-dot" blue={BLUE_DOT} size={9} /> : <span aria-hidden className="side-dot" />)}
       {/* agents and teams at one size: every bubble shape fills its box (Bubble.tsx) */}
       <span className={cx("relative grid shrink-0 place-items-center", wide ? "size-[46px]" : "size-[56px]")}>
         <ChatAvatar chat={chat} size={wide ? 46 : 56} />
-        {!wide && dot && <span aria-hidden className="side-tile-dot" style={{ background: BLUE_DOT }} />}
+        {!wide && dot && <UnreadDot chat={chat} className="side-tile-dot" blue={BLUE_DOT} />}
       </span>
       {wide && (
         <span className={cx("flex min-w-0 flex-1 flex-col", chat.muted && "opacity-60")}>

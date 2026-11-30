@@ -23,7 +23,7 @@ import { AppleReadLines } from "../components/AppleParts.tsx";
 import { ConnectCard } from "../components/ConnectCard.tsx";
 import { downloadFile, FilePreview } from "../components/FilePreview.tsx";
 import { fileKind } from "../components/fileKind.ts";
-import { AgentAvatar, Menu, Pill, Popover, StatusDot, UserAvatar, clockTime, cx } from "../components/ui.tsx";
+import { AgentAvatar, Menu, Pill, Popover, StatusDot, UserAvatar, agentColor, clockTime, cx } from "../components/ui.tsx";
 import { AgentHead, ChatHead } from "../components/AgentPill.tsx";
 import { usePageBackground } from "../chatBackground.ts";
 import { BannerSlot } from "../components/SuggestionBanner.tsx";
@@ -34,7 +34,10 @@ import { didThings, roundAction } from "../chatTint.ts";
 import { AgentPanel, panelSheet, type AgentPanelTab } from "../components/AgentPanel.tsx";
 import { slashEnterAction } from "../slashCommand.ts";
 import { slashQuery, useAgentCommands, useSlashMenu, type SlashItem } from "../components/SlashMenu.tsx";
-import { ActivityPill, stopRuns } from "../components/ActivityPill.tsx";
+import { ActivityPill, runActivity, stopRuns } from "../components/ActivityPill.tsx";
+import { chatWork, sent as bubbleSent, subscribeWork, type ChatWork } from "../components/bubbleDirector.ts";
+import { StillDots } from "../components/Bubble.tsx";
+import { useMotionReduced } from "../theme.ts";
 import { RightPane } from "../components/RightPane.tsx";
 import { workSummary } from "../components/agentActivity.ts";
 import { DeleteMessageDialog, EditMessageDialog, MessageMenu, SWIPE_ARM, useLongPress, useMessageActionList, useSwipeToThread } from "../components/MessageActions.tsx";
@@ -190,7 +193,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
           {dmAgent ? (
             // the agent lives here, in the middle; it opens the agent's profile
             <div ref={pillRef} className="flex min-w-0 justify-center">
-              <AgentHead agent={dmAgent} open={!!dmPanel && dmPanel !== "computer"} onClick={() => (dmPanel && dmPanel !== "computer" ? setSide(null) : openAgent(dmAgent.id))} />
+              <AgentHead agent={dmAgent} channelId={channel.id} open={!!dmPanel && dmPanel !== "computer"} onClick={() => (dmPanel && dmPanel !== "computer" ? setSide(null) : openAgent(dmAgent.id))} />
               {/* straight from setup: the host flies into the header */}
               {dmFull && isFirstChat(dmFull, channel.id) && <GhostLanding key={channel.id} agent={dmFull} target={() => pillRef.current} />}
             </div>
@@ -212,7 +215,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         </div>
         <ChatSearchHost key={`search:${channel.id}`} channelId={channel.id} />
         <SoloAgent.Provider value={dmAgent?.id ?? null}>
-          <MessageList messageId={!route.threadId ? route.messageId : undefined} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} calling={calling && !!callee} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
+          <MessageList messageId={!route.threadId ? route.messageId : undefined} onDetails={openAgent} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} calling={calling && !!callee} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
         </SoloAgent.Provider>
         {!channel.archivedAt && dmFull?.signIn && <SignInNeededBar agent={dmFull} />}
         {!channel.archivedAt && dmFull && <SetupTour key={`tour:${channel.id}`} agent={dmFull} channelId={channel.id} />}
@@ -436,7 +439,7 @@ function useMessageHistory(channelId: string, threadId: string | undefined, mess
   return { controls, error, prepended };
 }
 
-function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, calling, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ calling?: boolean; /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
+function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, messageId, calling, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; /** opens an agent's panel (what it's doing, Stop) */ onDetails?: (agentId: string) => void; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ calling?: boolean; /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
   const messages = useStore((s) => s.messages[channel.id]);
   const replyCounts = useStore((s) => s.replyCounts);
   const me = useStore((s) => s.me);
@@ -452,6 +455,8 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
   // (only these re-render the list as they write; a run in a thread or another chat doesn't)
   const runs = useLiveRuns((r) => r.channelId === channel.id && !r.threadId);
   const working = useWorkingByThread(channel.id);
+  // agents working on what you said: a small bubble each under your latest message (bubbleDirector.ts)
+  const work = useChatWork(channel.id);
 
   // what was already here when the chat opened: a reply that arrives while you watch isn't "new"
   const seenAtOpen = useRef<{ channelId: string; ids: Set<string> } | null>(null);
@@ -524,7 +529,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
         setNewSince(0);
       }
     } else if (added > 0) setNewSince((n) => n + added);
-  }, [messages, runs.map((r) => `${r.runId}${r.text.length}${r.last?.name ?? ""}`).join(), channel.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [messages, runs.map((r) => `${r.runId}${r.text.length}${r.last?.name ?? ""}`).join(), work.map((w) => w.agentId + w.state).join(), channel.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setNewSince(0);
@@ -569,6 +574,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
             arrived={fresh.has(m.id)}
           />
         ))}
+        <WorkRows channelId={channel.id} work={work} onDetails={onDetails} />
         {runs.map((r) => (
           <StreamingItem key={r.runId} run={r} />
         ))}
@@ -595,6 +601,53 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
 }
 
 const NO_RUNS: LiveRun[] = [];
+const NO_WORK: ChatWork[] = [];
+
+/** Which agents are working on something in this chat, and whether they're writing yet. */
+function useChatWork(channelId: string): ChatWork[] {
+  return useSyncExternalStore(subscribeWork, () => chatWork(channelId), () => NO_WORK);
+}
+
+/**
+ * Under your latest message (2026-11-30): each agent working on it as a small bubble of its own,
+ * which tumbles into three tiny bubbles while it works and says "Typing…" while it writes. What it's
+ * doing (a tool) shows beside it; a click opens its panel, with Stop. Work in a thread shows there.
+ */
+function WorkRows({ channelId, work, onDetails }: { channelId: string; work: ChatWork[]; onDetails?: (agentId: string) => void }) {
+  const live = useStore(liveShape);
+  const agents = useStore((s) => s.agents);
+  const reduced = useMotionReduced();
+  if (!work.length) return null;
+  const runs = Object.values(live).filter((r) => r.channelId === channelId);
+  return (
+    <div className="px-3 md:px-5 pt-1 pb-1.5 flex flex-col items-start gap-1">
+      {work.map((w) => {
+        const agent = agents.find((a) => a.id === w.agentId);
+        const mine = runs.filter((r) => r.agentId === w.agentId);
+        // only working in a thread: it shows there, not here
+        if (!agent || (mine.length > 0 && mine.every((r) => r.threadId))) return null;
+        const run = mine.filter((r) => !r.threadId).at(-1);
+        const doing = run?.last ? runActivity(run, agents).replace(/^./, (c) => c.toUpperCase()) : "";
+        const text = w.state === "typing" ? "Typing…" : doing;
+        const said = w.state === "typing" ? "is typing" : doing ? `is ${doing.toLowerCase()}` : "is working";
+        return (
+          <button
+            key={w.agentId}
+            type="button"
+            onClick={() => (onDetails ? onDetails(w.agentId) : go({ view: "agents", agentId: w.agentId, tab: "overview" }))}
+            aria-label={`${agent.name} ${said}. Open details`}
+            title={`${agent.name} ${said}`}
+            className="flex h-[26px] min-w-0 max-w-full items-center gap-[9px] rounded-full pl-1 pr-2 text-[14px] text-muted outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <AgentAvatar agent={agent} size={22} chat={channelId} interactive={false} badge={false} />
+            {reduced && w.state === "working" && <StillDots color={agentColor(agent)} size={22} />}
+            {text && <span className="min-w-0 truncate">{text}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /**
  * The live runs a view shows word by word: the same array until one of them changes, so a run
@@ -714,7 +767,7 @@ function ChannelIntro({ channel, onAddAgent, onMembers }: { channel: ChannelInfo
     const a = names.agent(channel.name.split(":").pop()!);
     return (
       <div className="px-8 pb-6 pt-10 flex flex-col items-center text-center">
-        <AgentAvatar agent={a} size={72} live />
+        <AgentAvatar agent={a} size={72} live hero />
         <h2 className="mt-3 t-title">{a?.name}</h2>
       </div>
     );
@@ -1320,7 +1373,7 @@ function FileChip({ id, name }: { id: string; name: string }) {
 
 /**
  * An agent's reply as it streams in, before it's posted: its words so far. What it's doing shows
- * once, in the activity pill above the composer (with Stop), not again here.
+ * once, beside its small bubble under your message (WorkRows, with Stop in its panel), not again here.
  */
 function StreamingItem({ run }: { run: LiveRun }) {
   const names = useNames();
@@ -1336,7 +1389,8 @@ function StreamingItem({ run }: { run: LiveRun }) {
     <div className="px-(--chat-gutter) pt-1 pb-1.5 flex items-end gap-2">
       {!home && (
         <div className="w-8 shrink-0 self-end">
-          <AgentAvatar agent={agent} size={32} live />
+          {/* it plays its reaction here too (leaning in as it types), never the working dots over its own words */}
+          <AgentAvatar agent={agent} size={32} chat={run.channelId} />
         </div>
       )}
       <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[90%] md:max-w-[82%]">
@@ -1730,6 +1784,8 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   const key = draftKey(channelId, threadId);
   // in a thread, who's working in it (or a sub-thread of it); at the top, everyone in the channel
   const working = Object.values(live).filter((r) => r.channelId === channelId && (!threadId || r.threadId === threadId || r.threadPath.includes(threadId)));
+  // at the top of a chat, who works on what you said has a small bubble under it (WorkRows): the pill keeps the rest
+  const pillRuns = threadId ? working : working.filter((r) => r.threadId);
   const channel = useStore((s) => s.channels.find((c) => c.id === channelId));
   const dictation = useDictation((t) => t && setText(`${getDraft().text}${getDraft().text && !/\s$/.test(getDraft().text) ? " " : ""}${t}`), `${channelId}/${threadId ?? ""}`);
 
@@ -1828,6 +1884,8 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     const attached = current.files;
     const quoted = current.replyTo;
     updateDraft((d) => ({ ...d, text: "", files: [], replyTo: null, sending: true, error: null }));
+    // its bubbles turn to you and get to work (a thread's work shows in the thread)
+    if (agentId && !threadId) bubbleSent(agentId, channelId);
     try {
       await api("POST", `/api/channels/${channelId}/messages`, { body, threadId, fileIds: attached.map((f) => f.id), ...(quoted ? { replyToId: quoted.id } : {}) });
     } catch (e) {
@@ -1909,9 +1967,9 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       <input ref={photoInput} type="file" accept="image/*" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       {/* who's working here and on what, in one line; it opens their panel */}
-      {working.length > 0 && (
+      {pillRuns.length > 0 && (
         <div className="flex px-2 pb-1.5">
-          <ActivityPill runs={working} onDetails={(id) => (onDetails ? onDetails(id) : go({ view: "agents", agentId: id, tab: "overview" }))} />
+          <ActivityPill runs={pillRuns} onDetails={(id) => (onDetails ? onDetails(id) : go({ view: "agents", agentId: id, tab: "overview" }))} />
         </div>
       )}
       {replyTo && (

@@ -6,6 +6,7 @@ import { X } from "lucide-react";
 import { type Agent } from "@bubble-ai/core";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { Ghost, type GhostMood } from "./Ghost.tsx";
+import { seqKey } from "./bubbleDirector.ts";
 import { MotionMark } from "./MotionMark.tsx";
 import { PasswordInput } from "./PasswordInput.tsx";
 import { familyColor } from "../ghostFamily.ts";
@@ -148,6 +149,8 @@ export function AgentAvatar({
   live = false,
   animate,
   interactive = size >= 24,
+  chat,
+  hero = false,
 }: {
   agent: (Pick<Agent, "harness" | "name"> & { handle?: string; id?: string; status?: Agent["status"]; computerId?: string | null; settings?: Agent["settings"] }) | undefined;
   size?: number;
@@ -155,6 +158,10 @@ export function AgentAvatar({
   live?: boolean;
   animate?: boolean;
   interactive?: boolean;
+  /** the chat it stands for (a sidebar row, a chat header): it plays its reactions there (bubbleDirector.ts) */
+  chat?: string | null;
+  /** big motion whatever its size: follows the pointer anywhere and idles */
+  hero?: boolean;
 }) {
   const look = agent?.settings?.appearance ?? defaultAppearance(agent?.handle ?? agent?.name ?? "agent");
   const baseMood = useStore((s) => live ? agentMood(agent, s.approvals, s.computers) : "awake");
@@ -171,7 +178,7 @@ export function AgentAvatar({
   const mood: GhostMood = done && baseMood === "awake" ? "done" : baseMood;
   return (
     <span className="relative inline-block shrink-0" style={{ width: size, height: size }}>
-      <Ghost key={agent?.id} look={look} size={size} mood={mood} animate={animate ?? (live || interactive)} ambient={live || interactive} interactive={interactive} label={agent?.name ?? "agent"} seed={agent?.handle ?? agent?.name} />
+      <Ghost key={agent?.id} look={look} size={size} mood={mood} animate={animate ?? (live || interactive || !!chat || hero)} ambient={live || interactive || !!chat || hero} interactive={interactive} hero={hero} seq={chat && agent?.id ? seqKey(agent.id, chat) : null} label={agent?.name ?? "agent"} seed={agent?.handle ?? agent?.name} />
       {badge && agent?.status && <StatusDot status={agent.status} needsSignIn={!!(agent as { signIn?: unknown }).signIn} className="absolute bottom-0 right-0 ring-2 ring-panel" />}
     </span>
   );

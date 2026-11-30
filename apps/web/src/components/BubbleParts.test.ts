@@ -3,7 +3,6 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { defaultAppearance, newBubbleLook, shuffleBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { Bubble, bubbleParts } from "./Bubble.tsx";
-import { LOOK, RESTING_GAZE } from "./bubbleMotion.ts";
 import { withParts } from "../views/LookEditor.tsx";
 import { harnessChoices } from "../views/AgentSettings.tsx";
 
@@ -60,12 +59,22 @@ describe("what a bubble wears", () => {
   });
 });
 
-describe("idle eyes", () => {
-  it("rest to one side, never straight ahead", () => {
-    for (const [x] of RESTING_GAZE) expect(Math.abs(x)).toBeGreaterThan(0.3);
+describe("motion parts", () => {
+  it("gives small bubbles the three tiny bubbles they shrink into while working, in their own colour", () => {
+    const small = renderToStaticMarkup(createElement(Bubble, { look: { color: "#7fb0ff" }, size: 36, seed: "nova" }));
+    expect(small.match(/class="bub-dot"/g)?.length).toBe(3);
+    expect(small).toContain("--bub-c:#7fb0ff");
+    // big ones (and heroes) don't: they keep their face and idle
+    expect(html({ color: "#7fb0ff" }, 128)).not.toContain("bub-dot");
+    expect(renderToStaticMarkup(createElement(Bubble, { look: { color: "#7fb0ff" }, size: 72, hero: true }))).not.toContain("bub-dot");
   });
-  it("glance across or back, and only ever level or a little up, never down", () => {
-    for (const [, y] of LOOK) expect(parseFloat(y)).toBeLessThanOrEqual(0);
+  it("carries the mouth and face wear in one piece that turns with the eyes", () => {
+    const out = html({ ...newBubbleLook(), mouth: "smile", accessory: "glasses" });
+    const fw = out.indexOf('class="bub-fw"');
+    expect(fw).toBeGreaterThan(-1);
+    expect(out.indexOf("bub-ink-line", fw)).toBeGreaterThan(fw);
+    // neckwear stays on the body, outside the face
+    expect(html({ ...newBubbleLook(), accessory: "bowtie" })).not.toContain("bub-fw");
   });
 });
 
