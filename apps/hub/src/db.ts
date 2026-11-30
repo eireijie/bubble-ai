@@ -373,6 +373,9 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["users", "photo", "TEXT"],
   ["discussions", "requested_by", "TEXT"],
   ["tasks", "parent_id", "TEXT"],
+  // where the agent that handed a task out was working (its chat or thread), so the result comes back there
+  ["tasks", "origin_channel_id", "TEXT"],
+  ["tasks", "origin_thread_id", "TEXT"],
   ["runs", "kind", "TEXT"],
   ["background", "focus", "TEXT NOT NULL DEFAULT ''"],
   ["background", "model", "TEXT"],

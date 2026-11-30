@@ -54,27 +54,36 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   server.registerTool(
     "chat_send",
     {
-      description: "Post a message to a Bubble AI channel (by name, e.g. 'launch'). @mention another agent's handle to wake it up.",
-      inputSchema: { channel: z.string(), message: z.string(), thread_id: z.string().optional(), file_ids: z.array(z.string()).optional() },
+      description:
+        "Post a message to a Bubble AI channel (by name, e.g. 'launch'). While you work in a thread of that channel it goes in your thread (top_level: true posts at the top). To ask another agent something, start the message with its @handle and ask (\"@luna what did you find?\"): that wakes it, and it answers in the same thread. Mentioning agents anywhere else, or telling them things (thanks, \"got it\"), wakes nobody. Your final reply is posted anyway, so don't use this to say your answer.",
+      inputSchema: { channel: z.string(), message: z.string(), thread_id: z.string().optional(), top_level: z.boolean().optional().describe("post at the top of the channel, not in the thread you're working in"), file_ids: z.array(z.string()).optional() },
     },
-    safe(async ({ channel, message, thread_id, file_ids }) => {
+    safe(async ({ channel, message, thread_id, top_level, file_ids }) => {
       const ch = await resolveChannel(channel);
-      const m = await client.send(ch.id, message, { threadId: thread_id, fileIds: file_ids });
-      return text(`Posted ${m.id} to #${ch.name}.`);
+      const m = await client.send(ch.id, message, { threadId: thread_id, topLevel: top_level, fileIds: file_ids });
+      return text(`Posted ${m.id} to #${ch.name}${m.threadId ? ` (in thread ${m.threadId})` : ""}.`);
     }),
   );
 
   server.registerTool(
     "chat_read",
     {
-      description: "Read recent messages from a channel, or a thread when thread_id is given. Use before (a time from an earlier line) to read further back, into earlier chats.",
+      description:
+        "Read recent messages from a channel, or a thread when thread_id is given. At the top of a channel, each message with replies shows how many and the latest one, so you see the answers sitting in threads; read a thread with its id for all of it. Use before (a time from an earlier line) to read further back, into earlier chats.",
       inputSchema: { channel: z.string(), thread_id: z.string().optional(), limit: z.number().int().min(1).max(100).optional(), before: z.string().optional() },
     },
     safe(async ({ channel, thread_id, limit, before }) => {
       const ch = await resolveChannel(channel);
-      const [{ messages }, agents] = await Promise.all([client.messages(ch.id, { thread: thread_id, limit: limit ?? 30, before }), client.agents()]);
+      const [{ messages, replyCounts = {}, latestReplies = {} }, agents] = await Promise.all([client.messages(ch.id, { thread: thread_id, limit: limit ?? 30, before, latest: true }), client.agents()]);
       const names = new Map(agents.map((a) => [a.id, `@${a.handle}`]));
-      return text(messages.map((m) => `[${m.id}] ${m.createdAt} ${m.author.kind === "agent" ? names.get(m.author.id) : m.author.id === "system" ? "system" : "human"}: ${m.body}`).join("\n") || "(no messages)");
+      const who = (m: { author: { kind: string; id: string } }) => (m.author.kind === "agent" ? (names.get(m.author.id) ?? "agent") : m.author.id === "system" ? "system" : "human");
+      const line = (m: (typeof messages)[number]) => {
+        const n = replyCounts[m.id] ?? 0;
+        const last = latestReplies[m.id];
+        const replies = n && m.id !== thread_id ? `\n    ↳ ${n} repl${n === 1 ? "y" : "ies"} (thread_id ${m.id})${last ? `; latest ${who(last)}: ${last.body.replace(/\s+/g, " ").slice(0, 400)}` : ""}` : "";
+        return `[${m.id}] ${m.createdAt} ${who(m)}: ${m.body}${replies}`;
+      };
+      return text(messages.map(line).join("\n") || "(no messages)");
     }),
   );
 
@@ -175,7 +184,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     },
     safe(async ({ name, purpose, agents, lead, private: hidden, roles, steps, schedules }) => {
       const t = await client.createTeam({ name, purpose, agents, lead, private: hidden, ...(steps?.length ? { roles: roles ?? [], steps, schedules } : {}) });
-      return text(`Made the team #${t.name}. It's in the person's sidebar; tell them it's ready and what it does. Change how it works later with team_setup (channel: "#${t.name}").`);
+      return text(`Made the team #${t.name}. It's in the person's sidebar; tell them it's ready and what it does. Change how it works later with team_setup (channel: "#${t.name}").${steps?.length ? ` To run it on a request, use team_run (team: "#${t.name}").` : ""}`);
     }),
   );
 
@@ -185,7 +194,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "task_delegate",
     {
       description:
-        "Hand a piece of work to another agent (possibly on another computer). They get woken up, and you get a message back when they mark it done. Work you hand out while working on a task becomes a subtask of it (or name the parent with parent_task_id); if you're the lead, this is how you assign the pieces of a task to agents by their roles.",
+        "Hand a piece of work to another agent (possibly on another computer). They get woken up, and the result comes back to you once, right here in the chat you're in now, when they finish: end your turn and you'll be woken with it (don't wait or poll). Work you hand out while working on a task becomes a subtask of it (or name the parent with parent_task_id); if you're the lead, this is how you assign the pieces of a task to agents by their roles. To a team that works in steps (\"#channel\"), it runs the steps, like team_run.",
       inputSchema: {
         to: z.string().describe('agent handle, e.g. @nova, or "#channel" for the lead of that channel\'s team'),
         title: z.string(),
@@ -199,6 +208,19 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       const ch = channel ? await resolveChannel(channel) : undefined;
       const t = (await client.delegate(to, title, brief, { channelId: ch?.id, fileIds: file_ids, parentTaskId: parent_task_id })) as { id: string; parentId?: string | null };
       return text(`Created task ${t.id} for ${to}${t.parentId ? ` (a subtask of ${t.parentId})` : ""}.`);
+    }),
+  );
+
+  server.registerTool(
+    "team_run",
+    {
+      description:
+        "Run a team that works in steps: the request goes through its steps (each step's agent gets it in turn, reviews send work back), exactly as when a person posts it in the team's chat. Use it when a person asks you to run a team, or after team_create with steps when they said \"then run it\". Don't hand the steps out yourself and don't task_delegate the team's lead. When the steps are done, the result comes back to you here, in this chat: end your turn and you'll be woken with it.",
+      inputSchema: { team: z.string().describe("the team's chat, e.g. #webb-post-desk"), request: z.string().describe("what the team should do, with everything it needs"), title: z.string().optional().describe("a short name for this request") },
+    },
+    safe(async ({ team, request, title }) => {
+      const r = await client.runTeam(team, request, title);
+      return text(`#${r.channel} is working on it (task ${r.taskId}). Its steps run on their own; the result comes back to you in this chat when they're done. Tell the person it's started, then end your turn.`);
     }),
   );
 
@@ -224,8 +246,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "task_update",
     { description: "Update a task assigned to you. Mark it done (with the result) when finished, or failed with the reason. A task you split into subtasks isn't finished on its own: mark it done once its subtasks are in (results of subtasks come back to you with how many are done). For a review, say whether it's approved or needs changes with verdict.", inputSchema: { task_id: z.string(), status: z.enum(["in_progress", "done", "failed"]), result: z.string().optional(), verdict: z.enum(["approved", "changes"]).optional().describe("for a review: approved moves the work on, changes sends it back with your result as the notes") } },
     safe(async ({ task_id, status, result, verdict }) => {
-      await client.updateTask(task_id, status, result, verdict);
-      return text(`Task ${task_id} is now ${status}.`);
+      const t = (await client.updateTask(task_id, status, result, verdict)) as { note?: string } | null;
+      return text(t?.note ?? `Task ${task_id} is now ${status}.${status === "done" || status === "failed" ? " Whoever handed it out gets the result; no need to tell them again." : ""}`);
     }),
   );
 

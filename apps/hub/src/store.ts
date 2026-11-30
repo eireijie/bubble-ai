@@ -847,6 +847,7 @@ export class Store {
   deleteChannel(channelId: string) {
     this.db.transaction(() => {
       this.db.prepare("UPDATE tasks SET channel_id = NULL, thread_id = NULL WHERE channel_id = ?").run(channelId);
+      this.db.prepare("UPDATE tasks SET origin_channel_id = NULL, origin_thread_id = NULL WHERE origin_channel_id = ?").run(channelId);
       this.db.prepare("UPDATE files SET channel_id = NULL WHERE channel_id = ?").run(channelId);
       this.db.prepare("DELETE FROM channels WHERE id = ?").run(channelId);
     })();
@@ -972,6 +973,17 @@ export class Store {
       .prepare(`SELECT thread_id, COUNT(*) AS n FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) GROUP BY thread_id`)
       .all(...messageIds) as { thread_id: string; n: number }[];
     return Object.fromEntries(rows.map((r) => [r.thread_id, r.n]));
+  }
+
+  /** The last thing someone other than the system said in each of these threads (deleted ones skipped). */
+  latestReplies(messageIds: string[]): Record<string, Message> {
+    if (!messageIds.length) return {};
+    const rows = this.db
+      .prepare(
+        `SELECT m.* FROM messages m JOIN (SELECT thread_id, MAX(rowid) AS r FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) AND deleted_at IS NULL AND author_id != 'system' GROUP BY thread_id) last ON last.r = m.rowid`,
+      )
+      .all(...messageIds) as MessageRow[];
+    return Object.fromEntries(rows.map((r) => [r.thread_id!, toMessage(r)]));
   }
 
   // --- reactions ------------------------------------------------------------
@@ -1205,7 +1217,7 @@ export class Store {
 
   // --- tasks ----------------------------------------------------------------
 
-  createTask(t: { workspaceId: string; from: Actor; toAgentId: string; title: string; brief: string; channelId: string | null; threadId: string | null; teamId?: string | null; branch?: string | null; reviewOf?: string | null; parentId?: string | null }) {
+  createTask(t: { workspaceId: string; from: Actor; toAgentId: string | null; title: string; brief: string; channelId: string | null; threadId: string | null; teamId?: string | null; branch?: string | null; reviewOf?: string | null; parentId?: string | null }) {
     const taskId = id("task");
     const ts = now();
     this.db
@@ -1244,6 +1256,16 @@ export class Store {
   taskByThread(threadId: string) {
     const r = this.db.prepare("SELECT * FROM tasks WHERE thread_id = ? ORDER BY created_at DESC LIMIT 1").get(threadId) as TaskRow | undefined;
     return r && toTask(r);
+  }
+
+  /** Where the agent that handed this task out was working when it did: the result is brought back there. */
+  setTaskOrigin(taskId: string, origin: { channelId: string; threadId: string | null }) {
+    this.db.prepare("UPDATE tasks SET origin_channel_id = ?, origin_thread_id = ? WHERE id = ?").run(origin.channelId, origin.threadId, taskId);
+  }
+
+  taskOrigin(taskId: string): { channelId: string; threadId: string | null } | null {
+    const r = this.db.prepare("SELECT origin_channel_id AS c, origin_thread_id AS t FROM tasks WHERE id = ?").get(taskId) as { c: string | null; t: string | null } | undefined;
+    return r?.c ? { channelId: r.c, threadId: r.t } : null;
   }
 
   setTaskBranch(taskId: string, branch: string | null) {

@@ -999,6 +999,8 @@ export interface TeamFlow {
   result?: string;
   /** how many teams deep this request was handed on */
   depth?: number;
+  /** an agent ran the team (team_run): its task for the team, which finishes with the result and goes back to that agent */
+  reportTaskId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
