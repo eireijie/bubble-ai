@@ -3,7 +3,8 @@ import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
 import { contextWords } from "../contextWords.ts";
-import { Monitor, MoreHorizontal, Info, Shield, Search, Bell, BellOff, Globe, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ArrowDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, UserPlus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft } from "lucide-react";
+import { Monitor, Globe, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft } from "lucide-react";
+import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
 import { SCHEDULE_MARK, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
 import { conversationKey, useHandleColors, useHandleNames, useNames, usePrefs, useStore, type ChannelInfo, type LiveRun } from "../store.ts";
@@ -12,7 +13,7 @@ import { go, href, type Route } from "../router.ts";
 import type { TaskRow } from "./TasksView.tsx";
 import { renderMarkdown, renderMessage } from "../markdown.ts";
 import { lazyView } from "../lazy.tsx";
-import { ChannelSettings, landingChannel, setArchived, setChannelPrefs, type ChannelSettingsTab } from "../components/Channels.tsx";
+import { ChannelSettings, landingChannel, setArchived, type ChannelSettingsTab } from "../components/Channels.tsx";
 import { ChatSearch } from "../components/ChatSearch.tsx";
 import { ChatAvatar } from "../components/ChatList.tsx";
 import { prettyModel, tokens, useAgentContext } from "../models.ts";
@@ -36,10 +37,9 @@ import { slashQuery, useAgentCommands, useSlashMenu, type SlashItem } from "../c
 import { ActivityPill, stopRuns } from "../components/ActivityPill.tsx";
 import { RightPane } from "../components/RightPane.tsx";
 import { workSummary } from "../components/agentActivity.ts";
-import { DeleteMessageDialog, EditMessageDialog, MessageMenu, ReactionBadges, SWIPE_ARM, useLongPress, useMessageActionList, useSwipeToThread } from "../components/MessageActions.tsx";
+import { DeleteMessageDialog, EditMessageDialog, MessageMenu, SWIPE_ARM, useLongPress, useMessageActionList, useSwipeToThread } from "../components/MessageActions.tsx";
 import { useChangedSinceMount, useFreshIds } from "../motion.ts";
 import { TeamInfo, type InfoTab } from "../components/TeamInfo.tsx";
-import { useFeature } from "../features.ts";
 import { chatName, isGrouped, needsStamp, snippetOf, stampLabel, startsChat, toolLine } from "../chatFormat.ts";
 import { SignInNeededBar } from "../components/HarnessSignInButton.tsx";
 import { CheckbackLabel, ClosedLine, LoopParts } from "../components/Loops.tsx";
@@ -177,7 +177,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         <BannerSlot.Provider value={bannerSlot}>
         {/* like Messages (round 4): the agent's bubble over a small glass capsule in the middle, round glass
             buttons on either side. It floats over the chat, whose background runs up behind it */}
-        <header className="chat-top win-safe absolute inset-x-0 top-0 z-20 grid grid-cols-[1fr_auto_1fr] items-start gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
+        <header className="chat-top absolute inset-x-0 top-0 z-20 grid grid-cols-[1fr_auto_1fr] items-start gap-2 px-3 pt-[max(0.5rem,env(safe-area-inset-top))] md:px-4 md:pt-3">
           <div className="flex items-center gap-2 pt-1.5">
             {onBack && (
               <span className="md:hidden">
@@ -199,7 +199,6 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
           )}
           <div className="flex items-center justify-end gap-2 pt-1.5">
             {dmAgent && <DmContext agentId={dmAgent.id} channelId={channel.id} onOpen={() => openAgent(dmAgent.id, "thinks")} />}
-            <ChatMore agent={dmAgent} channel={channel} onOpen={(tab) => dmAgent && openAgent(dmAgent.id, tab)} onInfo={toggleInfo} />
             {dmAgent?.computerId && (
               <button type="button" onClick={() => (dmPanel === "computer" ? setSide(null) : openAgent(dmAgent.id, "computer"))} aria-pressed={dmPanel === "computer"} className={cx("lg-glass lg-round lg-press", dmPanel === "computer" && "is-on")} aria-label={`${dmAgent.name}'s screen`} title={`${dmAgent.name}'s screen`}>
                 <Monitor size={18} strokeWidth={1.8} />
@@ -211,11 +210,12 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         <div className="absolute inset-x-0 top-[var(--chat-top)] z-20 h-0">
           <div ref={setBannerSlot} className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 px-4 empty:hidden" />
         </div>
+        <ChatSearchHost key={`search:${channel.id}`} channelId={channel.id} />
         <SoloAgent.Provider value={dmAgent?.id ?? null}>
           <MessageList messageId={!route.threadId ? route.messageId : undefined} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} calling={calling && !!callee} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
         </SoloAgent.Provider>
         {!channel.archivedAt && dmFull?.signIn && <SignInNeededBar agent={dmFull} />}
-        {!channel.archivedAt && dmFull && <SetupTour key={channel.id} agent={dmFull} channelId={channel.id} />}
+        {!channel.archivedAt && dmFull && <SetupTour key={`tour:${channel.id}`} agent={dmFull} channelId={channel.id} />}
         {!channel.archivedAt && dmFull && <FirstChatExtras agent={dmFull} channelId={channel.id} workspaceId={channel.workspaceId} />}
         {callRecord && callRecord.channelId === channel.id && callee && !calling && <CallRecordCard agent={callee} record={callRecord} onHide={() => setCallRecord(null)} />}
         {calling && callee && (
@@ -223,7 +223,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
             <CallScreen key={`${channel.id}:${callee.id}`} agent={callee} channelId={channel.id} mention={!dmAgent} onClose={(record) => { setCalling(false); if (record) setCallRecord({ ...record, channelId: channel.id }); if (route.call) go({ view: "chat", channelId: channel.id, threadId: null }); }} />
           </Suspense>
         )}
-        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={`Message ${dmAgent ? dmAgent.name : channel.name}`} onDetails={openAgent} onCall={callee && !calling ? () => setCalling(true) : undefined} callName={callee?.name} /></div>}
+        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={dmAgent ? `Ask ${dmAgent.name}` : `Message ${channel.name}`} onDetails={openAgent} onCall={callee && !calling ? () => setCalling(true) : undefined} callName={callee?.name} /></div>}
         </BannerSlot.Provider>
       </div>
       {route.threadId && <ThreadPanel key={route.threadId} messageId={route.messageId} channelId={channel.id} rootId={route.threadId} agentId={dmAgent?.id} />}
@@ -244,7 +244,7 @@ function CallRecordCard({ agent, record, onHide }: { agent: Agent; record: CallR
   const m = Math.floor(record.seconds / 60);
   const length = `${String(m).padStart(2, "0")}:${String(record.seconds % 60).padStart(2, "0")}`;
   return (
-    <div className="shrink-0 px-4 md:px-11 w-full max-w-3xl md:max-w-[808px] mx-auto">
+    <div className="shrink-0 px-(--chat-gutter) w-full">
       <section className="call-record overflow-hidden rounded-[18px] border border-line bg-card" aria-label={`Call with ${agent.name}`}>
         <div className="flex h-11 items-center gap-2 border-b border-line pl-3.5 pr-2 text-[14px] text-muted">
           <AudioLines size={15} strokeWidth={1.7} aria-hidden />
@@ -265,48 +265,37 @@ function CallRecordCard({ agent, record, onHide }: { agent: Agent; record: CallR
 
 /** A team's header middle: its overlapped bubbles over the glass capsule; opens its info page. */
 function TeamHead({ channel, open, onClick }: { channel: ChannelInfo; open: boolean; onClick: () => void }) {
-  const n = channel.agentIds?.length ?? 0;
-  const line = channel.archivedAt ? "Archived" : n ? `${n} ${n === 1 ? "agent" : "agents"}` : null;
+  // just the name and › (round 11, board 10); how many agents and the rest are in the team's info
   return (
     <div data-tour="team-pill" className="flex min-w-0 justify-center">
-      <ChatHead avatar={<ChatAvatar chat={{ kind: "team", agent: null, channel }} size={46} />} name={channel.name} line={line} open={open} onClick={onClick} label={`${channel.name}. Team info`} />
+      <ChatHead avatar={<ChatAvatar chat={{ kind: "team", agent: null, channel }} size={46} />} name={channel.name} open={open} onClick={onClick} label={`${channel.name}. Team info`} />
     </div>
   );
 }
 
 /**
- * The chat's glass ⋯ (round 4): for a DM, About, Permissions, its screen, Search in chat and Mute;
- * for a team, Team info, Search in chat and Mute. Backgrounds are in Settings and the profile. Each says the page it opens.
- * Calls are in the composer, help in the account menu, how the agent thinks in its profile.
+ * The chat's search (round 11 dropped the header's ⋯): ⌘F / Ctrl+F here, or "Search in chat" in the
+ * sidebar's right-click More. Mute is in that More too; About, Permissions and the screen are in the
+ * agent's panel from the name pill.
  */
-function ChatMore({ agent, channel, onOpen, onInfo }: { agent?: Agent; channel: ChannelInfo; onOpen: (tab: AgentPanelTab) => void; onInfo: () => void }) {
-  const icon = { size: 17, strokeWidth: 1.8 };
-  const [searching, setSearching] = useState(false);
-  const muted = channel.notify === "mute";
-  return (
-    <>
-      <Menu
-        align="right"
-        trigger={(open, toggle) => (
-          <button type="button" onClick={toggle} aria-expanded={open} aria-haspopup="menu" className={cx("lg-glass lg-round lg-press", open && "is-on")} aria-label="More" title="More">
-            <MoreHorizontal size={19} strokeWidth={1.8} />
-          </button>
-        )}
-        items={[
-          ...(agent
-            ? [
-                { label: `About ${agent.name}`, icon: <Info {...icon} />, onSelect: () => onOpen("details") },
-                { label: "Permissions", icon: <Shield {...icon} />, onSelect: () => onOpen("asks") },
-                ...(agent.computerId ? [{ label: `${agent.name}'s screen`, icon: <Monitor {...icon} />, onSelect: () => onOpen("computer") }] : []),
-              ]
-            : [{ label: "Team info", icon: <Info {...icon} />, onSelect: onInfo }]),
-          { label: "Search in chat", icon: <Search {...icon} />, onSelect: () => setSearching(true) },
-          { label: muted ? "Unmute" : "Mute", icon: muted ? <Bell {...icon} /> : <BellOff {...icon} />, onSelect: () => void setChannelPrefs(channel, { notify: muted ? "default" : "mute" }) },
-        ]}
-      />
-      {searching && <ChatSearch channelId={channel.id} onClose={() => setSearching(false)} />}
-    </>
-  );
+function ChatSearchHost({ channelId }: { channelId: string }) {
+  const [searching, setSearching] = useState(() => takeChatSearch(channelId));
+  useEffect(() => {
+    const ask = (e: Event) => (e as CustomEvent<string>).detail === channelId && takeChatSearch(channelId) && setSearching(true);
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setSearching(true);
+      }
+    };
+    window.addEventListener(CHAT_SEARCH, ask);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener(CHAT_SEARCH, ask);
+      window.removeEventListener("keydown", key);
+    };
+  }, [channelId]);
+  return searching ? <ChatSearch channelId={channelId} onClose={() => setSearching(false)} /> : null;
 }
 
 /** Past this share of its context window a conversation is nearly full (where the context ring used to turn red). */
@@ -560,8 +549,8 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
           if (bottom) setNewSince(0);
         }}
       >
-        {/* like Messages: the whole width, yours at the right edge and theirs at the left */}
-        <div className="w-full md:px-2">
+        {/* one centred column on wider screens (round 11, board 10): yours at its right edge, theirs at its left */}
+        <div className="r11-col w-full">
         <LatestChat.Provider value={messages.at(-1)?.conversationId ?? null}>
         {history.controls}
         {!history.error && empty && !runs.length && <ChannelIntro channel={channel} onAddAgent={onAddAgent} onMembers={onMembers} />}
@@ -592,9 +581,12 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, messageId, call
             ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: "smooth" });
             setNewSince(0);
           }}
-          className="glass absolute bottom-3 left-1/2 -translate-x-1/2 h-9 px-3.5 rounded-[8px] text-xs font-medium inline-flex items-center gap-1.5 hover:bg-hover"
+          aria-label={newSince > 0 ? `${newSince} new ${newSince === 1 ? "message" : "messages"}` : "Jump to latest"}
+          title="Jump to latest"
+          className="gl absolute bottom-2 left-1/2 -translate-x-1/2 z-10 grid size-[34px] place-items-center rounded-full active:scale-95"
         >
-          <ArrowDown size={13} /> {newSince > 0 ? `${newSince} new ${newSince === 1 ? "message" : "messages"}` : "Jump to latest"}
+          <ChevronDown size={16} strokeWidth={2.2} />
+          {newSince > 0 && <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#0a84ff] px-1 text-[10px] font-bold text-white">{newSince > 99 ? "99+" : newSince}</span>}
         </button>
       )}
     </div>
@@ -717,7 +709,6 @@ function ChatDivider({ at, chat, messages }: { at: string; chat: string; message
 /** What a brand-new chat says: who you're talking to, or how to get a team going. */
 function ChannelIntro({ channel, onAddAgent, onMembers }: { channel: ChannelInfo; onAddAgent: () => void; onMembers: () => void }) {
   const names = useNames();
-  const invite = useFeature("invite");
   const canManage = useStore((s) => s.me?.role !== "guest") && !channel.archivedAt;
   if (channel.kind === "dm") {
     const a = names.agent(channel.name.split(":").pop()!);
@@ -731,7 +722,6 @@ function ChannelIntro({ channel, onAddAgent, onMembers }: { channel: ChannelInfo
   const cards: { icon: React.ReactNode; title: string; onClick: () => void }[] = [
     ...(canManage ? [{ icon: <Bot size={18} />, title: "Add agent", onClick: onAddAgent }] : []),
     ...(!channel.archivedAt ? [{ icon: <Paperclip size={18} />, title: "Add files", onClick: () => window.dispatchEvent(new CustomEvent(COMPOSER_ATTACH, { detail: channel.id })) }] : []),
-    ...(invite && canManage ? [{ icon: <UserPlus size={18} />, title: "Invite people", onClick: onMembers }] : []),
   ];
   // who's on it, leads first, with the role each has on the chart
   const team = teamOf(channel);
@@ -878,7 +868,7 @@ function HandoffRow({ m, taskId, replies, working, onOpen }: { m: Message; taskI
   const busy = working.length > 0;
   const state = busy ? "Working" : st?.label;
   return (
-    <div className="px-3 md:px-5 pl-[3.25rem] md:pl-[4.25rem] py-1" data-message-id={m.id}>
+    <div className="pr-(--chat-gutter) pl-[3.25rem] md:pl-[4.25rem] py-1" data-message-id={m.id}>
       <button
         onClick={onOpen}
         title={task?.title}
@@ -932,7 +922,6 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
   // a reply into an earlier chat says which one, in the bar above the message box
   const latest = useContext(LatestChat);
   const earlier = !!m.conversationId && !!latest && m.conversationId !== latest;
-  const toggleReaction = useStore((s) => s.toggleReaction);
   const actions = useMessageActionList(m, {
     onReply: () => startReply(m, earlier ? `${mine ? "you" : name} · ${stampLabel(m.createdAt, (d) => clockTime(d, clock))}` : name, startsAt),
     // a message already in a thread opens a sub-thread; the thread's own first message has nowhere deeper to go
@@ -943,9 +932,6 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
   const press = useLongPress(() => setMenu({ at: null }), !m.deletedAt && actions.length > 0);
   const swipe = useSwipeToThread(!m.deletedAt ? onReplies : undefined);
   const touch = mergeTouch(press, swipe.handlers);
-  const canReact = !m.deletedAt && actions.some((a) => a.id === "reply");
-  const reacted = (m.reactions ?? []).filter((r) => r.actors.some((a) => a.kind === "user" && a.id === meId)).map((r) => r.emoji);
-  const react = (emoji: string) => void toggleReaction(m.id, emoji).catch((e) => alert((e as Error).message));
   const openMenu = (at: { x: number; y: number } | null) => !m.deletedAt && actions.length > 0 && setMenu({ at });
   const hasChange = m.parts.some((p) => p.type === "change");
   const quote = m.replyTo;
@@ -969,7 +955,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         openMenu({ x: e.clientX, y: e.clientY });
       }}
       onWheel={swipe.handlers.onWheel}
-      className={cx("msg-press relative px-3 md:px-5 flex items-end gap-2 rounded-lg transition-colors", mine ? "justify-end" : "justify-start", last ? "pb-1.5" : "pb-[3px]", !grouped && "pt-2.5", m.reactions?.some((r) => r.actors.length) && "pt-3.5")}
+      className={cx("msg-press relative px-(--chat-gutter) flex items-end gap-2 rounded-lg transition-colors", mine ? "justify-end" : "justify-start", last ? "pb-1.5" : "pb-[3px]", !grouped && "pt-2.5", m.reactions?.some((r) => r.actors.length) && "pt-3.5")}
     >
       {showAvatar && (
         <div className="w-8 shrink-0 self-end">
@@ -997,7 +983,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         }}
         data-dragging={swipe.dragging}
         style={swipe.dx ? { transform: `translateX(${swipe.dx}px)` } : undefined}
-        className={cx("m-swipe relative min-w-0 flex flex-col max-w-[80%] md:max-w-[min(62%,680px)] rounded-[18px] outline-none focus-visible:ring-2 focus-visible:ring-ring touch-pan-y", mine ? "items-end" : "items-start")}
+        className={cx("m-swipe relative min-w-0 flex flex-col max-w-[90%] md:max-w-[82%] rounded-[18px] outline-none focus-visible:ring-2 focus-visible:ring-ring touch-pan-y", mine ? "items-end" : "items-start")}
       >
         {swipe.dx > 0 && (
           <span
@@ -1031,7 +1017,6 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         ) : (
           showBubble && (
             <div ref={bubbleRef} className={cx("bubble relative text-[15px] md:text-[16px]", mine ? "me" : "them", last && !previews.length && "tail", arrived && (mine ? "m-bubble-me" : "m-bubble-them"))} title={time}>
-              {!!m.reactions?.length && <ReactionBadges reactions={m.reactions} meId={meId} mine={mine} onToggle={react} />}
               {quote && (
                 <button
                   type="button"
@@ -1098,8 +1083,6 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
       {menu && (
         <MessageMenu
           actions={actions}
-          reacted={reacted}
-          onReact={canReact ? react : undefined}
           at={menu.at}
           mine={mine}
           source={bubbleRef.current ?? colRef.current}
@@ -1350,13 +1333,13 @@ function StreamingItem({ run }: { run: LiveRun }) {
   const screen = run.usedComputer && !!computerId;
   if (!html && !screen) return null;
   return (
-    <div className="px-3 md:px-5 pt-1 pb-1.5 flex items-end gap-2">
+    <div className="px-(--chat-gutter) pt-1 pb-1.5 flex items-end gap-2">
       {!home && (
         <div className="w-8 shrink-0 self-end">
           <AgentAvatar agent={agent} size={32} live />
         </div>
       )}
-      <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[84%] md:max-w-[680px]">
+      <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[90%] md:max-w-[82%]">
         {!home && <div className="px-3.5 pb-0.5 text-[12px] text-muted">{agent?.name ?? "Agent"}</div>}
         {html && <div className="bubble them text-[15px] md:text-[16px]"><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
         {screen && <ComputerPart computerId={computerId} agentId={run.agentId} />}
@@ -1922,7 +1905,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   // the icon pops in when what you've typed swaps it (not when the composer first opens)
   const swapped = useChangedSinceMount(action);
   return (
-    <div className="composer-wrap shrink-0 px-2.5 md:px-4 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-3 w-full flex flex-col">
+    <div className="composer-wrap r11-col shrink-0 px-(--chat-gutter) pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-3 w-full flex flex-col">
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       <input ref={photoInput} type="file" accept="image/*" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       {/* who's working here and on what, in one line; it opens their panel */}

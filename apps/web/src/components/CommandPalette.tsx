@@ -42,7 +42,7 @@ interface Row {
 /** Things the palette opens after it closes: they outlive it. */
 type After = "org" | "orgs" | "section" | "signout" | null;
 
-/** The places the sidebar's strip has, with their shortcuts (Rail.tsx stripPlaces). */
+/** The places ⌘1 to ⌘5 open (Rail.tsx shortcutTarget, and the desktop's Go menu), with their keys. */
 const PLACE_KEYS: Record<string, number> = { computers: 1, memory: 2, add: 3, tasks: 4, code: 5 };
 
 /** How many of each kind show at most. */
@@ -143,7 +143,7 @@ export function CommandPalette() {
         setOpen(!useStore.getState().paletteOpen);
         return;
       }
-      // ⌘1 Computers, ⌘2 Memory, ⌘3 Connect apps (its pill at the bottom of the sidebar), ⌘4 Tasks, ⌘5 Code (the sidebar's strip, in order), ⌘, Settings
+      // ⌘1 Computers, ⌘2 Memory, ⌘3 Marketplace, ⌘4 Tasks, ⌘5 Code (the Go menu's order), ⌘, the Profile
       const state = useStore.getState();
       const on = resolveFeatures(state.me?.features ?? null);
       const flags = { guest: state.me?.role === "guest", tasks: !!on.tasks, code: !!on.code };
@@ -376,7 +376,7 @@ function Palette({ onClose, onAfter }: { onClose: () => void; onAfter: (after: A
   let lastGroup: string | null = null;
   // it drops in from the top over a dim (Bubble AI's motion), and is gone at once when closed
   return toBody(
-    <div className={`m-palette-scrim fixed inset-0 ${LAYER.modal} flex items-start justify-center bg-black/45 px-3 pb-3 pt-[calc(env(safe-area-inset-top)+12px)] md:pt-[12vh]`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`m-palette-scrim fixed inset-0 win:top-(--wc-h) ${LAYER.modal} flex items-start justify-center bg-black/45 px-3 pb-3 pt-[calc(env(safe-area-inset-top)+12px)] md:pt-[12vh]`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true" aria-label="Search everything" className="m-palette-card flex max-h-full w-full max-w-[583px] flex-col overflow-hidden rounded-[18px] border border-line bg-float shadow-float">
         <div className={cx("flex h-[60px] shrink-0 items-center gap-3 pl-5 pr-3 md:pr-5", rows.length > 0 || q.trim() ? "border-b border-line" : "")}>
           <Search size={19} strokeWidth={1.8} className="shrink-0 text-muted" aria-hidden />

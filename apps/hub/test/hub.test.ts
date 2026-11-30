@@ -757,8 +757,9 @@ describe("agent settings", () => {
     await api("PATCH", `/api/agents/${atlas.id}`, { instructions: "You own the research backlog." });
     const before = node.runs.length;
     await api("POST", `/api/channels/${ch}/messages`, { body: "@atlas status?" });
-    await waitFor(async () => (node.runs.length > before ? true : undefined));
-    const last = node.runs.at(-1)!;
+    // this message's run, not whatever run of Atlas's lands first (one woken before the instructions
+    // were saved arrived after `before` on the 0.1.10 merge's CI and failed this test)
+    const last = await waitFor(async () => node.runs.slice(before).find((r) => r.type === "run" && r.run.agentId === atlas.id && r.run.prompt.includes("@atlas status?")));
     const prompt = last.type === "run" ? last.run.prompt : "";
     expect(prompt).toContain("Always answers in haiku.");
     expect(prompt).not.toContain("tags: [soul]"); // frontmatter stripped
@@ -1283,8 +1284,8 @@ describe("runs that go wrong", () => {
 
   it("says so when a prompt can't even be built", async () => {
     const ch = (room({ name: "no-prompt" })).data.id;
-    const original = hub.buildPrompt;
-    hub.buildPrompt = async () => {
+    const original = hub.buildRunParts;
+    hub.buildRunParts = async () => {
       throw new Error("vault exploded");
     };
     try {
@@ -1293,7 +1294,7 @@ describe("runs that go wrong", () => {
       expect(status.type === "status" && status.text).toBe("Run failed: couldn't prepare the request: vault exploded");
       expect((await api<any[]>("GET", "/api/agents")).data.find((a) => a.id === nova.id).status).toBe("online");
     } finally {
-      hub.buildPrompt = original;
+      hub.buildRunParts = original;
     }
   });
 

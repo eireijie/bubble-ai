@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useStore } from "../src/store.ts";
 import { Rail, sidebarGroups } from "../src/components/Rail.tsx";
+import { SIDEBAR } from "../src/sidebarWidth.ts";
 import type { Chat } from "../src/components/ChatList.tsx";
 
 vi.mock("../src/api.ts", () => ({ api: vi.fn(() => new Promise(() => {})), uploadFile: vi.fn() }));
@@ -52,7 +53,7 @@ describe("docked sidebar", () => {
     vi.unstubAllGlobals();
   });
 
-  // nothing pinned (someone who never pinned gets three agents pinned: sidebarLayout.test.ts)
+  // nothing pinned (round 16: the hub pins someone's first agent; sidebarLayout.test.ts, first-agent-pin.test.ts)
   const pins: { sidebar?: { pins: string[]; sections: [] } } = { sidebar: { pins: [], sections: [] } };
   function render(stored: unknown) {
     const data = new Map<string, string>(stored ? [["wisp.sidebar2", JSON.stringify(stored)]] : []);
@@ -63,19 +64,24 @@ describe("docked sidebar", () => {
     return renderToStaticMarkup(createElement(Rail, { route: { view: "dashboard" } }));
   }
 
-  it("opens at the remembered width: search and New on top, Computers + Memory in the icon strip, the list, you at the foot, a resize edge", () => {
+  it("opens at the remembered width: the + on top, the list, you in a glass strip at the foot, a resize edge", () => {
     const html = render({ width: 360, collapsed: false });
     expect(html).toContain("width:360px");
     expect(html).toContain('role="separator"');
     expect(html).toContain(">Iris<");
-    // round 8: your initial at the foot, beside the Connect apps pill; no apps icon in the strip
-    expect(html).toMatch(/aria-label="Account, settings and help"[^>]*>S</);
-    expect(html).toContain('href="#/marketplace" data-tour="apps"');
-    expect(html).toContain(">Connect apps<");
-    expect(html).not.toContain('aria-label="Connect apps"');
-    expect(html).toContain('href="#/computers" data-tour="computers" aria-label="Computers"');
-    expect(html).toContain('href="#/vault"');
-    for (const control of ["Search", "New chat, agent or team", "Account, settings and help"]) expect(html).toContain(`aria-label="${control}"`);
+    // 2026-11-28: the + alone on top (no initials there)
+    expect(html).toContain('aria-label="New agent, team or chat"');
+    expect(html.slice(0, html.indexOf("side-list"))).not.toContain("<span>SR</span>");
+    // you at the foot: your initials, name and the up-down mark, opening the Profile
+    const you = html.slice(html.indexOf('class="you-strip"') - 300);
+    expect(you).toMatch(/href="#\/settings"/);
+    expect(you).toContain("you-lens");
+    expect(you).toContain("<span>SR</span>");
+    expect(you).toContain(">Sam Rivera<");
+    // no places row and no More menu: the Profile holds them (guest-computers.test.ts)
+    for (const gone of ['aria-label="Places"', 'href="#/computers"', 'href="#/marketplace"', 'aria-label="More"', 'data-tour="vault"']) expect(html).not.toContain(gone);
+    // no search box, no account button, no Connect apps pill
+    for (const gone of ['aria-label="Search"', 'aria-label="Account, settings and help"', ">Connect apps<", "Connect apps"]) expect(html).not.toContain(gone);
     // no All / Your turn filter and no Needs you row (round 4): a blue dot on the chat says it
     expect(html).not.toContain(">All<");
     expect(html).not.toContain(">Your turn<");
@@ -100,29 +106,58 @@ describe("docked sidebar", () => {
     expect(rail).not.toContain(">My pick is Immich.<");
   });
 
-  it("puts one blue dot on the avatar's corner of a chat that waits on you, and none on the rest", () => {
+  it("puts one blue dot on the tile of a chat that waits on you, and none on the rest", () => {
     initial.channels = [{ id: "c1", kind: "dm", name: "dm:person:a1", unread: 0, notify: "default", starred: false, sectionId: null } as unknown as (typeof initial.channels)[number]];
     const quiet = render({ width: 360, collapsed: false });
     expect(quiet).toContain('aria-label="Iris"');
+    expect(quiet).not.toContain("side-tile-dot");
     expect(quiet).not.toContain("background:#0a84ff");
     initial.approvals = { ok: { id: "ok", status: "pending", channelId: "c1", agentId: "a1", summary: "Send it?" } as (typeof initial.approvals)[string] };
+    // not pinned: Iris is a chat row, with one dot on her bubble
+    const row = render({ width: 360, collapsed: false });
+    expect(row).toContain('aria-label="Iris, needs you"');
+    expect(row).not.toContain("side-tile-dot");
+    expect(row.match(/side-row-dot/g)?.length).toBe(1);
+    // pinned: a tile, with exactly one dot, inside Iris's own tile
+    pins.sidebar = { pins: ["a:a1"], sections: [] };
     const html = render({ width: 360, collapsed: false });
-    expect(html).toContain('aria-label="Iris, needs you"');
-    const row = html.slice(html.indexOf('aria-label="Iris, needs you"'));
-    // the dot sits on the avatar's top-left corner, in the row itself
-    expect(row.indexOf("background:#0a84ff")).toBeGreaterThan(-1);
-    expect(row.indexOf("background:#0a84ff")).toBeLessThan(row.indexOf('class="bub'));
-    // the rail marks it too
+    pins.sidebar = { pins: [], sections: [] };
+    expect(html).toContain('aria-label="Iris, pinned, needs you"');
+    expect(html.match(/side-tile-dot/g)?.length).toBe(1);
+    const tile = html.slice(html.indexOf('aria-label="Iris, pinned, needs you"'));
+    expect(tile.indexOf("side-tile-dot")).toBeGreaterThan(-1);
+    expect(tile.indexOf("background:#0a84ff")).toBeGreaterThan(-1);
+    // the narrow rail marks it too
     expect(render({ width: 360, collapsed: true })).toContain("background:#0a84ff");
     initial.approvals = {};
   });
 
-  it("collapsed is an 82px rail of tiles, and every place is still reachable", () => {
-    const html = render({ width: 360, collapsed: true });
-    expect(html).toContain("width:82px");
-    expect(html).not.toContain(">Iris<");
-    for (const place of ["Search", "Iris", "New chat, agent or team", "Computers", "Memory vault", "Account, settings and help"]) expect(html).toContain(`aria-label="${place}`);
+  it("shows only pins as tiles (round 16): an unpinned agent is a chat row, a pinned one a tile under Pinned", () => {
+    initial.channels = [{ id: "c1", kind: "dm", name: "dm:person:a1", unread: 0, notify: "default", starred: false, sectionId: null } as unknown as (typeof initial.channels)[number]];
+    const loose = render({ width: 360, collapsed: false });
+    expect(loose).not.toContain("side-tile ");
+    expect(loose).not.toContain(">Pinned<");
+    expect(loose).toContain('data-tour="chat-row"');
+    pins.sidebar = { pins: ["a:a1"], sections: [] };
+    const pinned = render({ width: 360, collapsed: false });
+    pins.sidebar = { pins: [], sections: [] };
+    expect(pinned).toContain(">Pinned<");
+    expect(pinned).toContain('aria-label="Iris, pinned"');
+    expect(pinned).not.toContain('data-tour="chat-row"');
   });
 
-  it("starts at 325 with nothing saved", () => expect(render(null)).toContain("width:325px"));
+  it("collapsed is a rail of tiles (SIDEBAR.rail wide), and every place is still reachable", () => {
+    const html = render({ width: 360, collapsed: true });
+    expect(html).toContain(`width:${SIDEBAR.rail}px`);
+    expect(html).not.toContain(">Iris<");
+    // + at the top, the agent column, a way to open the sidebar, and your initials, which open the Profile directly (no menu)
+    for (const place of ["New agent, team or chat", "Iris", "Open the sidebar", "Sam Rivera: your profile"]) expect(html).toContain(`aria-label="${place}`);
+    const foot = html.slice(html.indexOf('aria-label="Open the sidebar"'));
+    expect(foot).toMatch(/href="#\/settings"[^>]*aria-label="Sam Rivera: your profile/);
+    expect(foot).not.toContain('aria-haspopup="menu"');
+    // the full sidebar has no open button
+    expect(render({ width: 360, collapsed: false })).not.toContain("Open the sidebar");
+  });
+
+  it("starts at the default width with nothing saved", () => expect(render(null)).toContain(`width:${SIDEBAR.default}px`));
 });

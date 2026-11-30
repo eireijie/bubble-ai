@@ -127,6 +127,17 @@ export const RunRequest = z.object({
   channelId: z.string(),
   threadId: z.string().nullable(),
   prompt: z.string(),
+  /**
+   * Who the agent is and how Bubble AI works for it (soul, role, instructions, its Bubble tools). The
+   * harness gets it as its own system instructions where it can take them; elsewhere it leads the prompt.
+   * Devices from before this ignore it, so the hub only sends it apart to devices that say they take it.
+   */
+  system: z.string().max(400_000).optional(),
+  /**
+   * The conversation so far. A harness continuing its session already has it, so the device only
+   * adds it when the harness starts a new session for this chat.
+   */
+  context: z.string().max(400_000).optional(),
   hop: z.number().int(),
   /** start a new harness session instead of continuing this conversation's (background checks) */
   fresh: z.boolean().optional(),
@@ -185,7 +196,7 @@ export const NodeToHub = z.discriminatedUnion("type", [
     nodeName: z.string(),
     agents: z.array(z.string()),
     /** the Bubble AI version this device runs (missing from devices older than updates) */
-    version: z.object({ commit: z.string().nullable(), date: z.string().nullable() }).optional(),
+    version: z.object({ commit: z.string().nullable(), date: z.string().nullable(), source: z.enum(["git", "app", "other"]).optional(), app: z.string().nullable().optional() }).optional(),
   }),
   /**
    * Models each installed harness offers on this device; sent after hello because it can take a few
@@ -255,6 +266,8 @@ export const HubToNode = z.discriminatedUnion("type", [
   z.object({ type: z.literal("computer"), requestId: z.string(), computer: ComputerSpec, action: ComputerAction, agentId: z.string().optional(), screen: z.string().max(100).optional() }),
   /** the Apple mod: read or (after a person approved it) change Messages, Contacts, Calendar or Reminders on this Mac; answered with `result` */
   z.object({ type: z.literal("apple"), requestId: z.string(), op: AppleOp }),
+  /** an app that lives on this device (a connector's command): list its tools, or call one for an agent elsewhere */
+  z.object({ type: z.literal("device_mcp"), requestId: z.string(), connectorId: z.string().max(100), spec: ConnectorSpec, op: z.enum(["list", "call"]), tool: z.string().max(128).optional(), args: z.record(z.unknown()).optional() }),
   /** start or stop streaming a computer's screen to people watching it */
   z.object({ type: z.literal("screen_watch"), computer: ComputerSpec, on: z.boolean(), fps: z.number().min(0.2).max(10).optional() }),
   /** relay a computer's VNC server: binary frames carry the bytes (see tunnelFrame) */
@@ -298,8 +311,12 @@ export const HubToNode = z.discriminatedUnion("type", [
   z.object({ type: z.literal("discover") }),
   /** check again what this device has: harnesses and their models, its screen and VM support, agents to import */
   z.object({ type: z.literal("refresh") }),
-  /** install a harness with the device's own recipe (npm only); answered with a result */
-  z.object({ type: z.literal("install_harness"), requestId: z.string(), harness: z.string().max(60) }),
+  /**
+   * install a harness with the device's own recipe (npm, or a pinned official installer); answered
+   * with a result. `credential`: the owner's model connection, for a harness that keeps its model in
+   * its own config (Hermes), put there once it's installed unless the harness has one already
+   */
+  z.object({ type: z.literal("install_harness"), requestId: z.string(), harness: z.string().max(60), credential: RunCredential.optional() }),
   /** send everything about one discovered agent (its soul, instructions and notes), to import it */
   z.object({ type: z.literal("read_agent"), requestId: z.string(), key: z.string() }),
   /** update this device's copy of Bubble AI from GitHub and restart; answered with a result (UpdateResult) */
@@ -374,6 +391,8 @@ export type ClientEvent =
   | { type: "sections_changed" }
   | { type: "channels_changed" }
   | { type: "agents_changed" }
+  /** your own prefs changed on the hub (the sidebar's first pin, round 16); refetch GET /api/me */
+  | { type: "prefs_changed" }
   | { type: "lead_changed" }
   | { type: "discussion"; discussion: import("./types.ts").Discussion }
   | { type: "computer"; computer: import("./computers.ts").Computer }

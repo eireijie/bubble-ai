@@ -37,6 +37,13 @@ export class Updates {
     return version(this.root, this.runner);
   }
 
+  private running: Promise<Version> | null = null;
+  /** The version this hub started with. It only changes by restarting, so it's read once. */
+  runningVersion(): Promise<Version> {
+    this.running ??= this.version().catch(() => ({ commit: null, date: null }));
+    return this.running;
+  }
+
   /** What GitHub has that this hub doesn't, reusing a recent answer unless `fresh`. */
   async latest(fresh = false): Promise<UpdateCheck> {
     if (!fresh && this.check && Date.now() - Date.parse(this.check.checkedAt) < CHECK_TTL_MS) return this.check;
@@ -70,12 +77,31 @@ export class Updates {
     return this.deviceUpdates.get(nodeId) ?? null;
   }
 
-  /** A device said hello; a device that just restarted after an update is done. */
+  /**
+   * Should the Update button show for this device? Only when the button can do something: the device
+   * pulls from GitHub itself (a copy that came with the desktop app updates with the app, on its
+   * own) and it's older than this hub, or its last try failed. A device newer than the hub, or one
+   * that can't say, has nothing to get from here.
+   */
+  async deviceUpdateAvailable(nodeId: string): Promise<boolean> {
+    const v = this.devices.get(nodeId);
+    if (v?.source !== "git") return false;
+    if (this.deviceUpdates.get(nodeId)?.state === "failed") return true;
+    const hub = await this.runningVersion();
+    if (!v.commit || !hub.commit || v.commit === hub.commit) return false;
+    const mine = Date.parse(v.date ?? "");
+    const theirs = Date.parse(hub.date ?? "");
+    return Number.isFinite(mine) && Number.isFinite(theirs) && mine < theirs;
+  }
+
+  /** A device said hello. One that comes back on a different version is done with any update, failed or not. */
   deviceConnected(nodeId: string, v: Version | undefined) {
     const before = this.devices.get(nodeId);
     if (v) this.devices.set(nodeId, v);
     const u = this.deviceUpdates.get(nodeId);
-    if (u?.state === "restarting" && v?.commit && v.commit !== before?.commit) this.deviceUpdates.delete(nodeId);
+    if (!u || u.state === "updating") return;
+    const changed = !!v?.commit && v.commit !== before?.commit;
+    if (changed || (u.state !== "restarting" && v)) this.deviceUpdates.delete(nodeId);
   }
 
   updateDevice(nodeId: string): void {

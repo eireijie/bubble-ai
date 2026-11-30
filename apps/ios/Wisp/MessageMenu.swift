@@ -1,15 +1,9 @@
 import SwiftUI
 import UIKit
 
-// Press and hold a message: the chat blurs behind it, the bubble lifts, six quick reactions pop in
-// above it and its actions show below. Swipe a message right to open its thread. Reactions sit on
-// the bubble's top corner. The screen (a chat or a thread) draws the menu over everything, its
+// Press and hold a message: the chat blurs behind it, the bubble lifts and its actions show
+// below it ("Reply in thread" opens its thread). The screen (a chat or a thread) draws the menu over everything, its
 // composer and top bar too, so a row only says which message was held and where it is.
-
-/** The quick reactions on top of a message's menu, in order (TAPBACKS in packages/core). */
-enum Tapbacks {
-  static let all: [(emoji: String, label: String)] = [("❤️", "Love"), ("👍", "Like"), ("👎", "Dislike"), ("😂", "Laugh"), ("‼️", "Emphasize"), ("❓", "Question")]
-}
 
 /** What a chat or thread screen does with its messages: the held one's menu, editing, deleting, opening a thread. */
 @MainActor @Observable final class MessageActions {
@@ -28,15 +22,9 @@ enum Tapbacks {
   var held: Held?
   var editing: Message?
   var deleting: Message?
-  /** a thread to open (the menu's "Reply in thread", a swipe to the right) */
+  /** a thread to open (the menu's "Reply in thread") */
   var thread: ThreadRef?
   var failure: String?
-
-  func react(_ message: Message, _ emoji: String, store: Store) {
-    Task {
-      do { try await store.toggleReaction(message, emoji: emoji) } catch { failure = error.localizedDescription }
-    }
-  }
 
   func setPinned(_ message: Message, _ pinned: Bool, store: Store) {
     Task {
@@ -90,12 +78,13 @@ private struct MessageActionsHost: ViewModifier {
 
 // MARK: the menu
 
-/** A held message over the blurred chat: reactions above, the lifted bubble, its actions below. */
+/** A held message over the blurred chat: the lifted bubble, its actions below. */
 struct MessageMenuOverlay: View {
   @Environment(Store.self) private var store
   @Environment(\.messageActions) private var actions
   var held: MessageActions.Held
-  @ReduceMotion private var reduceMotion
+  /** menus open and close instantly (round 6): only the bubbles move */
+  private let reduceMotion = true
   @State private var shown = false
 
   private struct Item: Identifiable {
@@ -123,13 +112,8 @@ struct MessageMenuOverlay: View {
   }
 
   private var canDelete: Bool { store.canDelete(message) }
-  private var canReact: Bool { store.canReact(message) }
-
-  private static let tapSize: CGFloat = 40
-  private static let tapsHeight: CGFloat = 50
-  private static let tapsWidth: CGFloat = CGFloat(Tapbacks.all.count) * tapSize + CGFloat(Tapbacks.all.count - 1) * 2 + 10
-  private static let menuWidth: CGFloat = 236
-  private static let rowHeight: CGFloat = 44
+  private static let menuWidth: CGFloat = 220
+  private static let rowHeight: CGFloat = 40
   private static let gap: CGFloat = 8
 
   var body: some View {
@@ -139,13 +123,12 @@ struct MessageMenuOverlay: View {
       let size = geo.size
       let f = held.frame.offsetBy(dx: -origin.x, dy: -origin.y)
       let menuHeight = CGFloat(items.count + (canDelete ? 1 : 0)) * Self.rowHeight + (canDelete && !items.isEmpty ? 9 : 0) + 10
-      let tapsHeight = canReact ? Self.tapsHeight : 0
       let top = insets.top + 8
       let bottom = size.height - insets.bottom - 8
-      let room = bottom - top - tapsHeight - menuHeight - Self.gap * 2
+      let room = bottom - top - menuHeight - Self.gap * 2
       let bubbleHeight = min(f.height, max(room, 60))
       let lowest = bottom - menuHeight - Self.gap - bubbleHeight
-      let highest = top + tapsHeight + (canReact ? Self.gap : 0)
+      let highest = top
       let y = min(max(f.minY, highest), max(lowest, highest))
       let lifted = shown || reduceMotion
       let bubbleY = lifted ? y : f.minY
@@ -172,11 +155,6 @@ struct MessageMenuOverlay: View {
           .allowsHitTesting(false)
           .accessibilityHidden(true)
 
-        if canReact {
-          taps
-            .offset(x: x(Self.tapsWidth), y: bubbleY - Self.gap - Self.tapsHeight)
-        }
-
         menu(height: menuHeight)
           .offset(x: x(Self.menuWidth), y: bubbleY + bubbleHeight + Self.gap)
       }
@@ -187,7 +165,7 @@ struct MessageMenuOverlay: View {
     .accessibilityAction(.escape) { close() }
     .onAppear {
       UIImpactFeedbackGenerator(style: .light).impactOccurred()
-      withAnimation(Motion.pick(.spring(response: 0.36, dampingFraction: 0.78), reduceMotion)) { shown = true }
+      shown = true
     }
   }
 
@@ -215,38 +193,6 @@ struct MessageMenuOverlay: View {
     .clipShape(BubbleShape(mine: held.mine))
   }
 
-  private var taps: some View {
-    let mine = Set((message.reactions ?? []).filter { $0.isMine(store.me?.id) }.map(\.emoji))
-    return HStack(spacing: 2) {
-      ForEach(Array(Tapbacks.all.enumerated()), id: \.offset) { i, t in
-        Button {
-          actions?.react(message, t.emoji, store: store)
-          close()
-        } label: {
-          Text(t.emoji).font(.system(size: 21))
-            .frame(width: Self.tapSize, height: Self.tapSize)
-            .background(Circle().fill(mine.contains(t.emoji) ? Palette.accent.opacity(0.28) : .clear))
-            .contentShape(Circle())
-        }
-        .buttonStyle(.press)
-        .scaleEffect(shown || reduceMotion ? 1 : 0.6)
-        .opacity(shown ? 1 : 0)
-        .animation(shown ? Motion.pick(Motion.pop.delay(0.06 + Double(i) * 0.03), reduceMotion) : Motion.fade, value: shown)
-        .accessibilityLabel(mine.contains(t.emoji) ? "\(t.label), your reaction" : t.label)
-        .accessibilityHint(mine.contains(t.emoji) ? "Takes it off" : "Reacts with \(t.emoji)")
-        .accessibilityIdentifier("tapback-\(i)")
-      }
-    }
-    .padding(5)
-    .background(.ultraThinMaterial, in: Capsule())
-    .overlay(Capsule().strokeBorder(Palette.hairline))
-    .shadow(color: .black.opacity(0.3), radius: 15, y: 10)
-    .scaleEffect(shown || reduceMotion ? 1 : 0.6, anchor: held.mine ? .bottomTrailing : .bottomLeading)
-    .opacity(shown ? 1 : 0)
-    .accessibilityElement(children: .contain)
-    .accessibilityLabel("React")
-  }
-
   private func menu(height: CGFloat) -> some View {
     VStack(spacing: 0) {
       ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
@@ -259,26 +205,23 @@ struct MessageMenuOverlay: View {
     }
     .padding(5)
     .frame(width: Self.menuWidth)
-    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hairline))
-    .shadow(color: .black.opacity(0.35), radius: 22, y: 16)
+    .popGlass(radius: 15)
     .scaleEffect(shown || reduceMotion ? 1 : 0.6, anchor: held.mine ? .topTrailing : .topLeading)
     .opacity(shown ? 1 : 0)
-    .animation(shown ? Motion.pick(Motion.pop.delay(0.04), reduceMotion) : Motion.fade, value: shown)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Message actions")
   }
 
   private func row(_ item: Item, first: Bool) -> some View {
     Button(action: item.action) {
-      HStack(spacing: 11) {
-        Image(systemName: item.symbol).font(.system(size: 16)).frame(width: 20)
+      HStack(spacing: 10) {
+        Image(systemName: item.symbol).font(.system(size: 15)).frame(width: 18)
           .foregroundStyle(item.destructive ? Palette.red : Palette.muted)
         Text(item.title).font(.system(size: 15))
         Spacer(minLength: 0)
       }
       .foregroundStyle(item.destructive ? Palette.red : Palette.text)
-      .padding(.horizontal, 11)
+      .padding(.horizontal, 10)
       .frame(height: Self.rowHeight)
       .contentShape(Rectangle())
     }
@@ -288,10 +231,9 @@ struct MessageMenuOverlay: View {
 
   /** Puts the bubble back and fades the rest, then does what was picked. */
   private func close(_ then: (() -> Void)? = nil) {
-    withAnimation(Motion.pick(Motion.soft, reduceMotion)) { shown = false } completion: {
-      actions?.held = nil
-      then?()
-    }
+    shown = false
+    actions?.held = nil
+    then?()
   }
 
   private static var windowInsets: UIEdgeInsets {
@@ -305,45 +247,6 @@ private struct MenuRowStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(configuration.isPressed ? Palette.hairline : .clear))
-  }
-}
-
-// MARK: reactions on a bubble
-
-/** The reactions on a bubble's top corner: one round chip per emoji, with a count past one. A tap adds or takes back yours. */
-struct ReactionBadges: View {
-  @Environment(Store.self) private var store
-  @Environment(\.messageActions) private var actions
-  var message: Message
-  @ReduceMotion private var reduceMotion
-
-  var body: some View {
-    let reactions = (message.reactions ?? []).filter { !$0.actors.isEmpty }
-    HStack(spacing: 3) {
-      ForEach(reactions, id: \.emoji) { r in
-        let mine = r.isMine(store.me?.id)
-        Button {
-          if let actions { actions.react(message, r.emoji, store: store) } else { Task { try? await store.toggleReaction(message, emoji: r.emoji) } }
-        } label: {
-          HStack(spacing: 3) {
-            Text(r.emoji).font(.system(size: 14))
-            if r.actors.count > 1 { Text("\(r.actors.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text).monospacedDigit() }
-          }
-          .padding(.horizontal, 6)
-          .frame(minWidth: 28, minHeight: 28)
-          .background(Capsule().fill(mine ? Palette.accent.opacity(0.22) : Color.clear).background(Capsule().fill(Palette.control)))
-          .overlay(Capsule().strokeBorder(Palette.ground, lineWidth: 2))
-          .contentShape(Capsule())
-        }
-        .buttonStyle(.press)
-        .disabled(!store.canReact(message))
-        .transition(reduceMotion ? .opacity : .scale(scale: 0.3).combined(with: .opacity).combined(with: .offset(y: 10)))
-        .accessibilityLabel("\(r.emoji) \(r.actors.count)\(mine ? ", including you" : "")")
-        .accessibilityHint(mine ? "Takes your reaction off" : "Adds yours")
-        .accessibilityIdentifier("reaction-\(r.emoji)")
-      }
-    }
-    .animation(Motion.pick(Motion.badge, reduceMotion), value: reactions)
   }
 }
 
@@ -364,79 +267,6 @@ struct HoldGesture: UIGestureRecognizerRepresentable {
   }
 }
 
-/**
- * A drag to the right on a message. It only starts when the finger moves clearly sideways and
- * didn't start at the screen's left edge (that's the swipe back), and the chat's scrolling waits
- * for it to decide, so the two never fight.
- */
-struct SwipeRightGesture: UIGestureRecognizerRepresentable {
-  var changed: (CGFloat) -> Void
-  var ended: (_ translation: CGFloat, _ cancelled: Bool) -> Void
-
-  final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-      guard let pan = g as? UIPanGestureRecognizer, let window = pan.view?.window else { return false }
-      let t = pan.translation(in: window)
-      let v = pan.velocity(in: window)
-      let startX = pan.location(in: window).x - t.x
-      guard startX > 24, t.x > 0 || v.x > 0 else { return false }
-      return abs(t.x) > abs(t.y) * 1.4 && abs(v.x) >= abs(v.y)
-    }
-
-    /** the chat's scrolling waits for this to fail first */
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-      other.view is UIScrollView && other is UIPanGestureRecognizer
-    }
-  }
-
-  func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-  func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-    let g = UIPanGestureRecognizer()
-    g.delegate = context.coordinator
-    g.maximumNumberOfTouches = 1
-    return g
-  }
-
-  func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-    let x = recognizer.translation(in: recognizer.view).x
-    switch recognizer.state {
-    case .began, .changed: changed(x)
-    case .ended: ended(x, false)
-    case .cancelled, .failed: ended(x, true)
-    default: break
-    }
-  }
-}
-
-/** Where a swiped bubble sits: with the finger up to the point it opens, then resisting (no give with Reduce Motion). */
-enum SwipeMath {
-  static let arm: CGFloat = 64
-  static func offset(_ raw: CGFloat, reduceMotion: Bool) -> CGFloat {
-    let x = max(0, raw)
-    if x <= arm { return x }
-    return reduceMotion ? arm : min(arm + (x - arm) * 0.35, 110)
-  }
-}
-
-/** The thread icon that shows on a swiped message's left: fades and grows in, blue once it will open. */
-struct SwipeThreadIcon: View {
-  var dx: CGFloat
-
-  var body: some View {
-    let p = min(dx / SwipeMath.arm, 1)
-    let armed = dx >= SwipeMath.arm
-    Image(systemName: "bubble.left")
-      .font(.system(size: 14, weight: .semibold))
-      .foregroundStyle(armed ? Color.white : Palette.muted)
-      .frame(width: 32, height: 32)
-      .background(Circle().fill(armed ? Palette.accent : Palette.hairline))
-      .scaleEffect(0.6 + 0.4 * p)
-      .opacity(p)
-      .animation(.easeOut(duration: 0.15), value: armed)
-      .accessibilityHidden(true)
-  }
-}
 
 /** A frame kept off to the side: read when a message is held, so scrolling never redraws a row. */
 final class FrameBox {

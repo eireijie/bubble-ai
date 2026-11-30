@@ -75,9 +75,19 @@ describe("Use my computers", () => {
   });
 
   it("asks first for each task, then goes ahead after a yes", async () => {
-    await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "macbook", why: "Your bank is only signed in there." }))).rejects.toThrow(/Asked Me whether you can use MacBook Air/);
-    // asking again doesn't post a second card
-    await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "MacBook Air" }))).rejects.toThrow(/Asked/);
+    // a device that's asleep is said so at once, with nobody asked
+    await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "macbook", why: "Your bank is only signed in there." }))).rejects.toThrow(/MacBook Air is asleep or offline/);
+    expect(hub.store.approvals(ws, "pending").filter((a) => a.device)).toHaveLength(0);
+    // the Mac is on: its owner is asked
+    const realOnline = hub.isNodeOnline.bind(hub);
+    hub.isNodeOnline = ((id: string | null) => id === mac || realOnline(id)) as typeof hub.isNodeOnline;
+    try {
+      await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "macbook", why: "Your bank is only signed in there." }))).rejects.toThrow(/Asked Me whether you can use MacBook Air/);
+      // asking again doesn't post a second card
+      await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "MacBook Air" }))).rejects.toThrow(/Asked/);
+    } finally {
+      hub.isNodeOnline = realOnline;
+    }
     const pending = hub.store.approvals(ws, "pending").filter((a) => a.device);
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({ summary: "Use your MacBook Air?", details: "Your bank is only signed in there.", device: { nodeId: mac, ownerId } });

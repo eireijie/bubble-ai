@@ -7,7 +7,7 @@ const { envVar } = require("./env.cjs");
 // the digest GitHub publishes, and swap it in when you restart (or quit) Bubble AI.
 //
 //   Mac      Bubble-AI-mac-<arch>.zip      unzip, replace the .app, open it again
-//   Windows  Bubble-AI-win-x64.exe         run the installer silently; it opens Bubble AI when done
+//   Windows  Bubble-AI-win-x64.exe         once Bubble AI and its programs have stopped, run the installer silently
 //   Linux    Bubble-AI-linux-x86_64.AppImage  replace the AppImage you ran (download and install a newer .deb manually)
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -145,6 +145,38 @@ function linuxScript({ pid, file, target, relaunch }) {
 }
 
 /** The .app bundle this process runs from (…/Bubble AI.app/Contents/MacOS/bubble-ai). */
+/**
+ * The PowerShell script that runs the Windows installer once Bubble AI (`pid`) has quit.
+ *
+ * The installer removes the old version before it copies the new one in, so it must never run while
+ * Bubble AI's own programs (its hub, its device, the Node.js it carries) still hold files in the
+ * install folder: wait for them, stop any that linger, and only then install. Afterwards, if
+ * Bubble AI is missing, open the installer where the person can see it instead of leaving no app
+ * and no shortcut behind.
+ */
+function winScript({ pid, file, exe, log, relaunch }) {
+  const dir = path.win32.dirname(exe);
+  return [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    `function Say($m) { Add-Content -LiteralPath ${ps(log)} -Value ((Get-Date).ToUniversalTime().ToString('o') + ' ' + $m) }`,
+    `Wait-Process -Id ${Number(pid)} -Timeout 60`,
+    `$mine = { Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith(${ps(dir + "\\")}, [StringComparison]::OrdinalIgnoreCase) } }`,
+    "$until = (Get-Date).AddSeconds(15)",
+    "while ((& $mine) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 500 }",
+    "& $mine | Stop-Process -Force",
+    "Start-Sleep -Milliseconds 500",
+    `$p = Start-Process -FilePath ${ps(file)} -ArgumentList '--updated','/S' -Wait -PassThru`,
+    "Say \"update installer finished ($(if ($p) { $p.ExitCode } else { 'did not start' }))\"",
+    `if (-not (Test-Path -LiteralPath ${ps(exe)})) {`,
+    "  Say 'Bubble AI was missing after the update; opening the installer'",
+    `  Start-Process -FilePath ${ps(file)}`,
+    "  exit 1",
+    "}",
+    relaunch ? `Start-Process -FilePath ${ps(exe)}` : "",
+    "",
+  ].join("\r\n");
+}
+
 const macBundle = (execPath = process.execPath) => path.resolve(execPath, "..", "..", "..");
 
 /**
@@ -234,8 +266,8 @@ function createUpdater(o) {
       if (process.platform === "darwin") {
         await runDetached("/bin/sh", [writeScript(macScript({ pid, file, unpacked: path.join(dir, "unpacked"), bundle: macBundle(), dir, relaunch }))]);
       } else if (process.platform === "win32") {
-        // electron-builder's one-click installer: /S is silent, --force-run opens Bubble AI when done
-        await runDetached(file, relaunch ? ["/S", "--force-run"] : ["/S"]);
+        const ps1 = writeScript(winScript({ pid, file, exe: process.execPath, log: path.join(app.getPath("logs"), "updates.log"), relaunch }), "ps1");
+        await runDetached("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps1], { windowsHide: true });
       } else {
         await runDetached("/bin/sh", [writeScript(linuxScript({ pid, file, target: process.env.APPIMAGE, relaunch }))]);
       }
@@ -251,16 +283,16 @@ function createUpdater(o) {
     }
   }
 
-  function writeScript(script) {
-    const sh = path.join(os.tmpdir(), `wisp-update-${process.pid}.sh`);
+  function writeScript(script, ext = "sh") {
+    const sh = path.join(os.tmpdir(), `wisp-update-${process.pid}.${ext}`);
     fs.writeFileSync(sh, script, { mode: 0o755 });
     return sh;
   }
 
   /** Start the installer on its own; if it can't start, say so instead of crashing Bubble AI. */
-  function runDetached(cmd, args) {
+  function runDetached(cmd, args, extra = {}) {
     return new Promise((resolve, reject) => {
-      const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
+      const child = spawn(cmd, args, { detached: true, stdio: "ignore", ...extra });
       const started = () => {
         clearTimeout(timeout);
         child.unref();
@@ -336,5 +368,7 @@ function canReplace(bundle) {
 
 /** Quote a path for /bin/sh. */
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+/** Quote a string for PowerShell. */
+const ps = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
-module.exports = { createUpdater, compareVersions, assetName, pickUpdate, macBundle, canReplace, downloadTo, macScript, linuxScript };
+module.exports = { createUpdater, compareVersions, assetName, pickUpdate, macBundle, canReplace, downloadTo, macScript, linuxScript, winScript };

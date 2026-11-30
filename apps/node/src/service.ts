@@ -30,7 +30,7 @@ export function spec(kind: ServiceKind, dir: string): Spec {
   const env: Record<string, string> = { PATH: process.env.PATH ?? "", BUBBLE_SERVICE: "1" };
   if (kind === "hub") for (const k of ["BUBBLE_DATA_DIR", "PORT", "HOST", "BUBBLE_WEB_DIR"])  { const value = k.startsWith("BUBBLE_") ? envVar(k.slice(5)) : process.env[k]; if (value !== undefined) env[k] = value; }
   if (kind === "node" && dir !== path.join(os.homedir(), ".bubble-ai")) env.BUBBLE_NODE_DIR = dir;
-  const name = process.platform === "darwin" ? `ai.wisp.${kind}` : process.platform === "win32" ? `Wisp ${kind}` : kind === "hub" ? "wisp" : "wisp-node";
+  const name = process.platform === "darwin" ? `ai.wisp.${kind}` : process.platform === "win32" ? `Bubble AI ${kind}` : kind === "hub" ? "wisp" : "wisp-node";
   return { kind, name, args: [process.execPath, script, ...(kind === "node" ? ["node", "start"] : [])], env, log: path.join(dir, `${kind}.log`) };
 }
 
@@ -236,7 +236,11 @@ export function serviceStatus(kind: ServiceKind, dir: string): { installed: bool
     try {
       state = run("powershell.exe", ["-NoProfile", "-Command", `(Get-ScheduledTask -TaskName ${ps(s.name)}).State`], true).trim();
     } catch {}
-    if (!state) { try { state = run("powershell.exe", ["-NoProfile", "-Command", `(Get-ScheduledTask -TaskName ${ps(legacy)}).State`], true).trim(); if (state) base.name = legacy; } catch {} }
+    // a task from before the rename (Wisp, or Warren before that) counts until the next start replaces it
+    for (const old of [`Wisp ${kind}`, legacy]) {
+      if (state) break;
+      try { state = run("powershell.exe", ["-NoProfile", "-Command", `(Get-ScheduledTask -TaskName ${ps(old)}).State`], true).trim(); if (state) base.name = old; } catch {}
+    }
     return { ...base, installed: !!state, running: state === "Running" };
   }
   return { ...base, installed: false, running: false };

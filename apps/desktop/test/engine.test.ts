@@ -107,6 +107,7 @@ describe("the processes the app runs", () => {
     crashed.start(process.execPath, dir, ["node", "start"]);
     await until(() => crashed.running());
     const old = crashed.proc;
+    crashed.wanted = false; // it's gone: nothing restarts its process once that's stopped (or it would outlive the test)
     const next = new engine.Child("device", dir, () => {}); // the app opened again
     next.start(process.execPath, dir, ["node", "start"]);
     await until(() => old.exitCode !== null || old.signalCode !== null);
@@ -116,6 +117,30 @@ describe("the processes the app runs", () => {
     next.stop();
     await until(() => !next.running());
     expect(fs.existsSync(path.join(dir, "device.pid"))).toBe(false);
+  });
+
+  it("doesn't restart a device another process keeps replacing on the hub, so the app can act", async () => {
+    const dir = fakeWisp();
+    fs.writeFileSync(path.join(dir, "bin", "bubble-ai.mjs"), "process.exit(79);\n");
+    const states: string[] = [];
+    const child = new engine.Child("device", dir, () => states.push(child.state));
+    child.start(process.execPath, dir, ["node", "start"]);
+    await until(() => child.state === "replaced");
+    expect(child.running()).toBe(false);
+    await new Promise((r) => setTimeout(r, 1700)); // past the first crash restart's wait
+    expect(child.running()).toBe(false);
+    expect(states).not.toContain("error");
+  });
+
+  it("stops other processes and says so in the device log", async () => {
+    const dir = fakeWisp();
+    const { spawn } = await import("node:child_process");
+    const other = spawn(process.execPath, [path.join(dir, "bin", "bubble-ai.mjs"), "node", "start"], { stdio: "ignore" });
+    await until(() => other.pid !== undefined);
+    const log = path.join(dir, "device.log");
+    await engine.stopProcesses([other.pid!], { log });
+    expect(other.exitCode !== null || other.signalCode !== null || (await new Promise((r) => other.once("exit", () => r(true))))).toBe(true);
+    expect(fs.readFileSync(log, "utf8")).toMatch(new RegExp(`stopped another \`bubble-ai node start\` .*process ${other.pid}`));
   });
 
   it("leaves a process alone when its saved id now belongs to something else", async () => {
@@ -129,6 +154,55 @@ describe("the processes the app runs", () => {
   });
 });
 
+
+describe("finding the processes that run this computer's device", () => {
+  const home = "/Users/alex";
+  const nodeDir = path.join(home, ".bubble-ai");
+  /** A Bubble AI folder (its CLI and a hub), in a path with a space like the app's own copy. */
+  const realWisp = () => {
+    const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "wisp-real-")), "Bubble AI.app", "wisp");
+    fs.mkdirSync(path.join(dir, "bin"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "apps", "hub"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "bin", "bubble-ai.mjs"), "");
+    return dir;
+  };
+  const find = (rows: { pid: number; command: string }[], envs: Record<number, Record<string, string> | null> = {}, exclude: number[] = []) =>
+    engine.deviceProcesses(rows, { nodeDir, home, envOf: (pid: number) => envs[pid] ?? null, exclude });
+
+  it("finds a `node start` of Bubble AI's own CLI that uses this computer's node.json", () => {
+    const app = realWisp();
+    const rows = [
+      { pid: 101, command: `/Applications/Bubble AI.app/Contents/MacOS/Bubble AI ${app}/bin/bubble-ai.mjs node start` },
+      { pid: 102, command: `node ${app}/bin/bubble-ai.mjs hub start` },
+      { pid: 103, command: "node bin/wisp.mjs node start" }, // an older name, from a terminal in a Bubble AI folder
+      { pid: 104, command: `"C:\\Program Files\\nodejs\\node.exe" "${app}/bin/bubble-ai.mjs" node start` },
+      { pid: 105, command: "vim notes-about-node-start.txt" },
+    ];
+    expect(find(rows)).toEqual([101, 103, 104]);
+    expect(find(rows, {}, [101])).toEqual([103, 104]); // the app's own
+  });
+
+  it("leaves alone devices kept in another folder, the installed service, and scripts outside a Bubble AI folder", () => {
+    const fake = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-child-"));
+    fs.mkdirSync(path.join(fake, "bin"));
+    fs.writeFileSync(path.join(fake, "bin", "bubble-ai.mjs"), "");
+    const rows = [
+      { pid: 201, command: "node bin/bubble-ai.mjs node start --dir /srv/other-device" },
+      { pid: 202, command: `node bin/bubble-ai.mjs node start --dir=${nodeDir}` },
+      { pid: 203, command: "node bin/bubble-ai.mjs node start" },
+      { pid: 204, command: "node bin/bubble-ai.mjs node start" },
+      { pid: 205, command: "node bin/bubble-ai.mjs node start" },
+      { pid: 206, command: "node bin/bubble-ai.mjs node start" },
+      { pid: 207, command: `node ${fake}/bin/bubble-ai.mjs node start` },
+    ];
+    expect(find(rows, {
+      203: { BUBBLE_NODE_DIR: "/srv/other-device" },
+      204: { BUBBLE_SERVICE: "1" },
+      205: { XPC_SERVICE_NAME: "ai.wisp.node" },
+      206: { WISP_NODE_DIR: nodeDir },
+    })).toEqual([202, 206]);
+  });
+});
 
 describe("hub identification", () => {
   it("keeps probing after a different server answers and saves the redirected origin", async () => {
@@ -190,11 +264,11 @@ describe("installed services", () => {
   it("uses Scheduled Task state on Windows and propagates restart failure", async () => {
     const f = fixture("win32", 501, "Running\r\n");
     expect(await f.engine.serviceRunning("hub")).toBe(true);
-    expect(f.execFile.mock.calls[0].slice(0, 2)).toEqual(["powershell.exe", ["-NoProfile", "-Command", "(Get-ScheduledTask -TaskName 'Wisp hub').State"]]);
+    expect(f.execFile.mock.calls[0].slice(0, 2)).toEqual(["powershell.exe", ["-NoProfile", "-Command", "(Get-ScheduledTask -TaskName 'Bubble AI hub','Wisp hub' -ErrorAction SilentlyContinue | Select-Object -First 1).State"]]);
     expect(await fixture("win32", 501, "Ready").engine.serviceRunning("hub")).toBe(false);
     expect(await fixture("win32", 501, "", true).engine.restartService("node")).toBe(false);
     await f.engine.restartService("node");
-    expect(f.execFile.mock.calls[1][1][2]).toContain("Stop-ScheduledTask -TaskName 'Wisp node'; Start-ScheduledTask -TaskName 'Wisp node'");
+    expect(f.execFile.mock.calls[1][1][2]).toContain("{ 'Bubble AI node' } else { 'Wisp node' }; Stop-ScheduledTask -TaskName $n; Start-ScheduledTask -TaskName $n");
   });
 
   it("preserves macOS detection and ignores services for an isolated node directory", async () => {

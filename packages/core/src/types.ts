@@ -124,6 +124,8 @@ export interface AgentSettings {
   useDevices?: Record<string, "ask" | "tell">;
   /** made before any device could run the shared computer: it gets it once one can (set by the hub) */
   waitsForShared?: boolean;
+  /** set to work on its own device ("My computer"): never moved onto the shared computer on its own */
+  noShared?: boolean;
   /** made before any device was connected: it gets the first one its maker can use (set by the hub) */
   waitsForDevice?: boolean;
   /** its job title, e.g. "Engineer" or "Researcher"; the lead hands work out by it */
@@ -540,6 +542,17 @@ export interface Approval {
   mods?: { mods: Partial<Record<import("./features.ts").FeatureKey, boolean>>; requestedBy: string } | null;
   /** set when the action gate held a send, post, buy or delete nobody asked for: a yes runs exactly this, once */
   action?: import("./action-gate.ts").ActionRequest | null;
+  /** set when an agent asks to move this chat to another device (its harness runs there from then on) */
+  move?: ChatMoveRequest | null;
+}
+
+/** An agent asking to run this chat on another device; only that device's owner answers. */
+export interface ChatMoveRequest {
+  nodeId: string;
+  deviceName: string;
+  ownerId: string;
+  /** what's happened in the chat so far, for the fresh session there */
+  handoff: string;
 }
 
 /** An agent asking to use someone's own computer for the task at hand. */

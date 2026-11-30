@@ -13,6 +13,7 @@ import {
   GHOST_SHAPES,
   BUBBLE_SHAPES,
   MAX_MODEL_ID_LENGTH,
+  MAX_PINS,
   accessChecker,
   atLeast,
   cleanRulePath,
@@ -33,8 +34,10 @@ import {
   migrateTemplate,
   hasSteps,
   MAX_ROUNDS_LIMIT,
+  MIN_TEAM_AGENTS,
   layoutSteps,
   startSteps,
+  stepNeedsAgent,
   templateFromTeam,
   type TeamTemplate,
   type TeamRole,
@@ -78,11 +81,12 @@ import { registerReachApi } from "./api-reach.ts";
 import { registerLoginsApi } from "./api-logins.ts";
 import { registerStorageApi } from "./api-storage.ts";
 import { registerAppleApi } from "./api-apple.ts";
+import { registerDeviceAppsApi } from "./api-device-apps.ts";
 import { DRAFT_TITLE, registerTeamDraftApi } from "./team-drafts.ts";
 import { registerRemoteMcp } from "./remote-mcp.ts";
 import { agentPolicy } from "./policy.ts";
 import { FEATURE_PRESET, createOrganization, registerOrgApi } from "./api-orgs.ts";
-import { agentDefaults, newAgentComputer } from "./agent-defaults.ts";
+import { agentDefaults, newAgentComputer, savedAgentDefaults } from "./agent-defaults.ts";
 import { simplePlacement } from "./shared-computer.ts";
 import { newAgentDeviceUse } from "./device-defaults.ts";
 import { spawnRight } from "./spawn.ts";
@@ -92,7 +96,7 @@ import { registerOnboardingApi } from "./api-onboarding.ts";
 import { workspaceFeatures } from "./features.ts";
 import type { SetupCode } from "./setup-code.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
-import { CHAT_BACKGROUND, backgroundFileIds, backgroundProblem } from "./chat-background.ts";
+import { CHAT_BACKGROUND, backgroundFileIds, backgroundProblem, lookPhotoProblem } from "./chat-background.ts";
 
 /** Why an agent's save was refused for holding a secret (Bubble AI never keeps passwords; logins go through the person's password manager). */
 const NO_SECRETS = "Memory can't hold passwords, keys, tokens or card numbers. Write where the secret lives instead (\"the API key is in the GitHub connected app\").";
@@ -135,6 +139,8 @@ const APPEARANCE = z
     motion: z.enum(GHOST_MOTIONS),
     bubble: z.enum(BUBBLE_SHAPES).optional(),
     parts: z.boolean().optional(),
+    /** a photo shown instead of the bubble: only a hub file, checked like a chat background */
+    photo: z.string().regex(/^\/api\/files\/[A-Za-z0-9_-]{1,64}$/, "must be an uploaded file (/api/files/<id>)").optional(),
   })
   .strict();
 const SETTINGS = z
@@ -718,6 +724,98 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     });
     return { ...team, steps };
   };
+  /**
+   * A team as an agent describes it (team_setup, team_create): roles and steps by names, handles
+   * and step numbers instead of ids. Every kind the builders have, but schedules come separately.
+   */
+  const AGENT_TEAM = z.object({
+    roles: z.array(z.object({ name: z.string().trim().min(1).max(60), description: z.string().max(4000), agent: z.string().min(1) })).max(30).default([]),
+    steps: z
+      .array(
+        z.object({
+          role: z.string().default(""),
+          /** the agent that does it, by handle, for a step that needs no role */
+          agent: z.string().optional(),
+          kind: z.enum(["do", "review", "hand_out", "ask", "handoff", "branch", "custom"]).default("do"),
+          action: z.string().trim().min(1).max(200),
+          prompt: z.string().max(8000).optional(),
+          inputs: z.array(z.number().int().min(1)).max(40).optional(),
+          send_back_to: z.number().int().min(1).optional(),
+          max_rounds: z.number().int().min(1).max(MAX_ROUNDS_LIMIT).optional(),
+          hand_to: z.array(z.string()).optional(),
+          review_by: z.string().optional(),
+          /** handoff: the other team, by name */
+          team: z.string().optional(),
+          wait_for_reply: z.boolean().optional(),
+          /** branch: a yes/no question the step's agent decides, or a rule on the result */
+          condition: z.string().max(500).optional(),
+          rule: z.object({ op: z.enum(["contains", "not_contains", "starts_with", "equals"]), value: z.string().min(1).max(500) }).optional(),
+          if_true: z.number().int().min(1).optional(),
+          if_false: z.number().int().min(1).optional(),
+        }),
+      )
+      .min(1)
+      .max(40),
+    schedules: z.array(z.object({ cron: z.string().max(100), ask: z.string().min(1).max(8000), timezone: z.string().max(80).optional() })).max(10).optional(),
+  });
+  /** The team an agent described, on top of `current` (its folder, repo and boss stay), or what's wrong with it in plain words. */
+  const agentTeam = (c: Caller, body: z.infer<typeof AGENT_TEAM>, current: ChannelTeam | null, selfId: string | null): { team: ChannelTeam } | { error: string } => {
+    const key = (n: string) => n.trim().toLowerCase();
+    const handle = (h: string) => store.agentByHandle(c.workspaceId, h.trim().replace(/^@/, ""));
+    const roles: TeamRole[] = [];
+    for (const [i, r] of body.roles.entries()) {
+      const a = handle(r.agent);
+      if (!a) return { error: `no agent called ${r.agent}` };
+      roles.push({ id: `role-${i + 1}`, name: r.name, description: r.description, agentId: a.id });
+    }
+    const roleId = (name: string | undefined) => (name ? roles.find((r) => key(r.name) === key(name))?.id : undefined);
+    // with `inputs` the steps form a flow chart (steps without inputs start together); without, they follow one another
+    const chained = !body.steps.some((s) => s.inputs);
+    const ref = (n: number | undefined) => (n ? `step-${n}` : null);
+    const steps: TeamStep[] = [];
+    for (const [i, s] of body.steps.entries()) {
+      const agent = s.agent ? handle(s.agent) : undefined;
+      if (s.agent && !agent) return { error: `no agent called ${s.agent}` };
+      if (s.role && !roleId(s.role)) return { error: `no role called ${s.role}` };
+      const rid = roleId(s.role) ?? "";
+      if (stepNeedsAgent({ kind: s.kind, rule: s.rule ?? null }) && !rid && !agent) return { error: `say who does “${s.action}”: a role or an agent` };
+      let handoffTo: string | null = null;
+      if (s.kind === "handoff") {
+        const name = (s.team ?? "").replace(/^team:/, "").replace(/^#/, "");
+        const other = name ? store.channelByName(c.workspaceId, name) : undefined;
+        if (!other || other.kind !== "channel" || !channelVisible(c, other.id)) return { error: `no team called ${s.team ?? "(none given)"}` };
+        if (other.id === selfId) return { error: "A team can't hand work to itself." };
+        handoffTo = other.id;
+      }
+      steps.push({
+        id: `step-${i + 1}`,
+        roleId: rid,
+        ...(agent ? { agentId: agent.id } : {}),
+        kind: s.kind,
+        action: s.action,
+        ...(s.prompt ? { prompt: s.prompt } : {}),
+        next: chained && i + 1 < body.steps.length && s.kind !== "branch" ? `step-${i + 2}` : null,
+        ...(chained ? {} : { inputs: (s.inputs ?? []).map((n) => `step-${n}`) }),
+        ...(s.kind === "ask" && s.send_back_to ? { sendBackTo: ref(s.send_back_to) } : {}),
+        ...(s.kind === "review" ? { sendBackTo: `step-${s.send_back_to ?? Math.max(1, i)}`, maxRounds: s.max_rounds } : {}),
+        ...(s.kind === "hand_out" ? { handTo: (s.hand_to ?? []).map((n) => roleId(n) ?? n), reviewBy: roleId(s.review_by) ?? null, maxRounds: s.max_rounds } : {}),
+        ...(s.kind === "handoff" ? { handoffTo, waitForReply: s.wait_for_reply ?? true } : {}),
+        // an if/else leads only where its yes and no say; listed in order, "yes" goes on to the next step
+        ...(s.kind === "branch"
+          ? { condition: s.rule ? undefined : (s.condition ?? "").trim(), rule: s.rule ?? null, ifTrue: ref(s.if_true) ?? (chained && i + 1 < body.steps.length ? `step-${i + 2}` : null), ifFalse: ref(s.if_false), maxRounds: s.max_rounds }
+          : {}),
+        x: 0,
+        y: 0,
+      });
+    }
+    // the new steps get the team's schedules: the ones given, else the ones it has, at the new first steps
+    const firsts = startSteps(steps).map((s) => s.id);
+    const schedules: TeamStep[] = (
+      body.schedules?.map((s, i): TeamStep => ({ id: `schedule-${i + 1}`, roleId: "", kind: "schedule", action: "", next: null, schedule: s.cron, timezone: s.timezone ?? "UTC", prompt: s.ask, enabled: true, x: 0, y: 0 })) ??
+      (current?.steps ?? []).filter((s) => s.kind === "schedule")
+    ).map((s) => ({ ...s, inputs: [], next: firsts[0] ?? null, nexts: firsts }));
+    return { team: stampSchedules(c, withChart({ ...(current ?? { nodes: [], edges: [] }), roles, steps: layoutSteps([...schedules, ...steps]) }), current) };
+  };
   /** #general stays public, so everyone in the workspace can still find it. It can be archived or deleted like any other channel. */
   const protectedReason = (_c: Caller, ch: { id: string; name: string }, what: string) => (ch.name === "general" ? `#general can't be ${what}: everyone in the workspace lands there` : null);
   /** A team that just got a memory folder gets a starter brief there. */
@@ -1243,6 +1341,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       computerId = comp.id;
       settings = { runIn: "computer", ...settings };
     } else if (choice === "none") settings = { headless: true, ...settings };
+    else if (choice === "device" && savedAgentDefaults(store, c.workspaceId).computer === "device") settings = { noShared: true, ...settings };
     const created = store.createAgent({ workspaceId: c.workspaceId, handle, name: body.name, harness, model: harness === defaults.harness ? defaults.model : maker.model, nodeId: nodeId ?? null, computerId, instructions: body.instructions });
     const agent = store.updateAgent(created.id, { settings: settings as never })!;
     const general = store.channelByName(c.workspaceId, "general");
@@ -1255,11 +1354,16 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const team = ch?.settings.team;
     const above = team?.nodes.find((n) => n.agentId === maker.id);
     if (ch && team && above) {
-      // the first free spot on the row under its maker, so it doesn't land on another card
-      const y = above.y + 132;
-      let x = above.x;
-      while (team.nodes.some((n) => Math.abs(n.y - y) < 64 && Math.abs(n.x - x) < 196)) x += 212;
-      store.updateChannel(ch.id, { settings: { team: { nodes: [...team.nodes, { agentId: agent.id, lead: false, x, y }], edges: [...team.edges, { from: maker.id, to: agent.id }] } } });
+      // a stepped team's chart follows its steps, so the new agent joins the chat and waits for
+      // its maker to give it a step (team_setup); a plain team gets it on the chart under its maker
+      if (!hasSteps(team)) {
+        // the first free spot on the row under its maker, so it doesn't land on another card
+        const y = above.y + 132;
+        let x = above.x;
+        while (team.nodes.some((n) => Math.abs(n.y - y) < 64 && Math.abs(n.x - x) < 196)) x += 212;
+        // the rest of the team (folder, repo, boss, roles) stays as it was
+        store.updateChannel(ch.id, { settings: { team: { ...team, nodes: [...team.nodes, { agentId: agent.id, lead: false, x, y }], edges: [...team.edges, { from: maker.id, to: agent.id }] } } });
+      }
       store.addChannelMember(ch.id, { kind: "agent", id: agent.id });
       hub.broadcast(c.workspaceId, { type: "channels_changed" });
     }
@@ -1269,6 +1373,23 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return agentView(store.agent(agent.id)!);
   });
+
+  /**
+   * Round 16 (board 16c): the sidebar's tile row is only what someone pins, so the person's first
+   * agent is pinned for them. Only once: never after they've saved a layout of their own (an unpin
+   * included), never when they already pin something (starred chats are their old pins), and never
+   * for a later agent. The layout keeps the workspace's sections the way the apps read them before.
+   */
+  const pinFirstAgent = (workspaceId: string, userId: string, agentId: string) => {
+    const prefs = store.prefs(userId);
+    if (prefs.sidebar) return;
+    if (store.agents(workspaceId).some((a) => a.id !== agentId && a.settings.createdBy === userId)) return;
+    if (Object.values(store.channelPrefs(userId)).some((p) => p.starred)) return;
+    const channels = store.channels(workspaceId).filter((ch) => ch.kind !== "dm" && !ch.archivedAt);
+    const sections = store.sections(workspaceId).map((s) => ({ id: s.id.slice(0, 40), name: s.name.slice(0, 40) || "Folder", items: channels.filter((ch) => ch.sectionId === s.id).map((ch) => `c:${ch.id}`) }));
+    store.setPrefs(userId, { ...prefs, sidebar: { pins: [`a:${agentId}`].slice(0, MAX_PINS), sections } });
+    hub.broadcast(workspaceId, { type: "prefs_changed" }, (u) => u === userId);
+  };
 
   app.post("/api/agents", async (req, reply) => {
     const c = need(req, reply, { member: true });
@@ -1299,6 +1420,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       const why = backgroundProblem(store, c.workspaceId, body.settings.background);
       if (why) return reply.code(400).send({ error: why });
     }
+    if (body.settings?.appearance?.photo) {
+      const why = lookPhotoProblem(store, c.workspaceId, body.settings.appearance.photo);
+      if (why) return reply.code(400).send({ error: why });
+    }
     // set to work without a device by whoever made it: it doesn't wait for one
     const askedHeadless = !!body.settings?.headless;
     const defaults = useDefaults ? agentDefaults(store, c.workspaceId) : null;
@@ -1320,6 +1445,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       // no computer anywhere yet (or no device at all): it gets the shared one once a device can run it
       if (placed.waits && (fields.nodeId ?? null) === placed.nodeId) body.settings = { ...body.settings, waitsForShared: true } as typeof body.settings;
     }
+    // "My computer" picked as the default (first run or Settings): it stays off the shared computer
+    if (computerChoice === "device" && savedAgentDefaults(store, c.workspaceId).computer === "device" && fields.computerId === undefined) body.settings = { ...body.settings, noShared: true } as typeof body.settings;
     const harness = fields.harness;
     if (!harness) return reply.code(400).send({ error: "harness: pick a harness (no device offers one yet to use as a default)" });
     if (store.agentByHandle(c.workspaceId, body.handle)) return reply.code(409).send({ error: "handle taken" });
@@ -1334,7 +1461,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (body.settings?.anyoneCanAsk && (!body.nodeId || store.node(body.nodeId)?.ownerId !== c.actor.id)) delete body.settings.anyoneCanAsk;
     // only a device's owner lets an agent use it
     if (body.settings?.useDevices) body.settings.useDevices = Object.fromEntries(Object.entries(body.settings.useDevices).filter(([nodeId]) => store.node(nodeId)?.ownerId === c.actor.id && store.node(nodeId)?.workspaceId === c.workspaceId));
-    // an owner's new agent may use the owner's own computers, telling them after (Use my computers turns it off)
+    // an owner's new agent may use the owner's own computers, asking first (Use my computers turns it off)
     if (c.actor.kind === "user" && body.settings?.useDevices === undefined) {
       const mine = newAgentDeviceUse(hub, c.workspaceId, c.actor.id);
       if (Object.keys(mine).length) body.settings = { ...body.settings, useDevices: mine } as typeof body.settings;
@@ -1365,6 +1492,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     await hub.ensureBuiltinSkills([agent.id]);
     // it speaks first: hello, then a few questions to get to know whoever made it
     if (greet !== "later") greetNewAgent(hub, agent, c.actor.kind === "user" ? c.actor.id : null);
+    if (c.actor.kind === "user") pinFirstAgent(c.workspaceId, c.actor.id, agent.id);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return agentView(store.agent(agent.id)!);
   });
@@ -1387,6 +1515,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // its chat background: a photo must be an image uploaded here; null = back to the default
     if (body.settings?.background) {
       const why = backgroundProblem(store, c.workspaceId, body.settings.background);
+      if (why) return reply.code(400).send({ error: why });
+    }
+    if (body.settings?.appearance?.photo) {
+      const why = lookPhotoProblem(store, c.workspaceId, body.settings.appearance.photo);
       if (why) return reply.code(400).send({ error: why });
     }
     // whether it may use someone's own computer is that person's call, device by device
@@ -1603,7 +1735,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/nodes", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    return store.nodes(c.workspaceId).map((n) => ({
+    return Promise.all(store.nodes(c.workspaceId).map(async (n) => ({
       ...n,
       ownerName: n.ownerId ? (store.user(n.ownerId)?.name ?? null) : null,
       mine: n.ownerId === c.actor.id,
@@ -1620,7 +1752,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       vmSignIns: Object.fromEntries(store.computersOnNode(n.id).flatMap((vm) => { const list = vm.kind === "vm" ? store.computerCatalog(n.id, vm.id) : null; return list ? [[vm.id, Object.fromEntries(list.map((h) => [h.harness, h.accounts?.default ?? null]))]] : []; })),
       version: hub.updates.deviceVersion(n.id),
       update: hub.updates.deviceUpdate(n.id),
-    }));
+      updateAvailable: await hub.updates.deviceUpdateAvailable(n.id),
+    })));
   });
 
   app.post("/api/nodes", async (req, reply) => {
@@ -1683,7 +1816,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const p = resolveToken(db, bearer(req.headers.authorization));
     if (!p || p.kind !== "node") return reply.code(401).send({ error: "node token required" });
     const agent = store.agent((req.params as { id: string }).id);
-    if (!agent || agent.nodeId !== p.subjectId) return reply.code(404).send({ error: "that agent isn't on this device" });
+    // its own device, or one a chat of its moved to
+    const placed = !!agent && hub.placements.agentsPlacedOn(p.subjectId).some((a) => a.id === agent.id);
+    if (!agent || (agent.nodeId !== p.subjectId && !placed)) return reply.code(404).send({ error: "that agent isn't on this device" });
     return { token: issueToken(db, "agent", agent.id, agent.workspaceId, `harness:${p.subjectId}`) };
   });
 
@@ -1691,7 +1826,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/node/agents", async (req, reply) => {
     const p = resolveToken(db, bearer(req.headers.authorization));
     if (!p || p.kind !== "node") return reply.code(401).send({ error: "node token required" });
-    return store.agentsOnNode(p.subjectId);
+    // and agents with a chat moved here, which run here for that chat
+    return [...store.agentsOnNode(p.subjectId), ...hub.placements.agentsPlacedOn(p.subjectId)];
   });
 
   // --- teams: read-only, a channel's team is edited with the channel ---------
@@ -2166,71 +2302,84 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       const me = c.actor.id;
       if (workspaceLead(store, c.workspaceId)?.id !== me && !ch.settings.team?.nodes.some((n) => n.lead && n.agentId === me)) return reply.code(403).send({ error: "only the workspace's lead or this channel's lead can set up its team" });
     }
-    const body = parse(
-      z.object({
-        roles: z.array(z.object({ name: z.string().trim().min(1).max(60), description: z.string().max(4000), agent: z.string().min(1) })).max(30).default([]),
-        steps: z
-          .array(
-            z.object({
-              role: z.string().default(""),
-              kind: z.enum(["do", "review", "hand_out", "ask"]).default("do"),
-              action: z.string().trim().min(1).max(200),
-              prompt: z.string().max(8000).optional(),
-              inputs: z.array(z.number().int().min(1)).max(40).optional(),
-              send_back_to: z.number().int().min(1).optional(),
-              max_rounds: z.number().int().min(1).max(MAX_ROUNDS_LIMIT).optional(),
-              hand_to: z.array(z.string()).optional(),
-              review_by: z.string().optional(),
-            }),
-          )
-          .min(1)
-          .max(40),
-        schedules: z.array(z.object({ cron: z.string().max(100), ask: z.string().min(1).max(8000), timezone: z.string().max(80).optional() })).max(10).optional(),
-      }),
-      req.body,
-      reply,
-    );
+    const body = parse(AGENT_TEAM, req.body, reply);
     if (!body) return;
-    const key = (n: string) => n.trim().toLowerCase();
-    const roles: TeamRole[] = [];
-    for (const [i, r] of body.roles.entries()) {
-      const a = store.agentByHandle(c.workspaceId, r.agent.replace(/^@/, ""));
-      if (!a) return reply.code(400).send({ error: `no agent called ${r.agent}` });
-      roles.push({ id: `role-${i + 1}`, name: r.name, description: r.description, agentId: a.id });
-    }
-    const roleId = (name: string | undefined) => (name ? roles.find((r) => key(r.name) === key(name))?.id : undefined);
-    // with `inputs` the steps form a flow chart (steps without inputs start together); without, they follow one another
-    const chained = !body.steps.some((s) => s.inputs);
-    const steps = body.steps.map((s, i) => ({
-      id: `step-${i + 1}`,
-      roleId: roleId(s.role) ?? "",
-      kind: s.kind,
-      action: s.action,
-      ...(s.prompt ? { prompt: s.prompt } : {}),
-      next: chained && i + 1 < body.steps.length ? `step-${i + 2}` : null,
-      ...(chained ? {} : { inputs: (s.inputs ?? []).map((n) => `step-${n}`) }),
-      ...(s.kind === "ask" && s.send_back_to ? { sendBackTo: `step-${s.send_back_to}` } : {}),
-      ...(s.kind === "review" ? { sendBackTo: `step-${s.send_back_to ?? Math.max(1, i)}`, maxRounds: s.max_rounds } : {}),
-      ...(s.kind === "hand_out" ? { handTo: (s.hand_to ?? []).map((n) => roleId(n) ?? n), reviewBy: roleId(s.review_by) ?? null, maxRounds: s.max_rounds } : {}),
-      x: 0,
-      y: 0,
-    }));
-    const missing = body.steps.find((s) => s.kind !== "ask" && !roleId(s.role));
-    if (missing) return reply.code(400).send({ error: `no role called ${missing.role}` });
-    // the new steps get the team's schedules: the ones given, else the ones it has, at the new first steps
-    const firsts = startSteps(steps as TeamStep[]).map((s) => s.id);
-    const schedules: TeamStep[] = (
-      body.schedules?.map((s, i): TeamStep => ({ id: `schedule-${i + 1}`, roleId: "", kind: "schedule", action: "", next: null, schedule: s.cron, timezone: s.timezone ?? "UTC", prompt: s.ask, enabled: true, x: 0, y: 0 })) ??
-      (ch.settings.team?.steps ?? []).filter((s) => s.kind === "schedule")
-    ).map((s) => ({ ...s, inputs: [], next: firsts[0] ?? null, nexts: firsts }));
-    const team = stampSchedules(c, withChart({ ...(ch.settings.team ?? { nodes: [], edges: [] }), roles, steps: layoutSteps([...schedules, ...(steps as TeamStep[])]) }), ch.settings.team);
-    const problem = teamProblem(team) ?? teamShrinkProblem(ch.settings.team, team);
+    const built = agentTeam(c, body, ch.settings.team, ch.id);
+    if ("error" in built) return reply.code(400).send({ error: built.error });
+    const team = built.team;
+    const problem = settingsProblem(c, { team }, ch.settings.team, ch.id) ?? teamShrinkProblem(ch.settings.team, team);
     if (problem) return reply.code(400).send({ error: problem });
     joinTeam(ch.id, { team });
     const updated = store.updateChannel(ch.id, { settings: { team } });
     hub.flows.teamChanged(ch.id, ch.settings.team, updated!.settings.team);
     hub.broadcast(c.workspaceId, { type: "channels_changed" });
     return updated;
+  });
+
+  /**
+   * An agent makes a new team chat because a person asked it to ("set up a team for my support
+   * emails"). Any agent can, but only while it's working on something a person asked for: never
+   * from a background check, a memory pass or on its own. The team is that person's: they're in
+   * it, it's in their sidebar, and they can change or delete it like one they made. People use
+   * POST /api/channels.
+   */
+  app.post("/api/teams", async (req, reply) => {
+    const c = need(req, reply, { notGuest: true });
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only; people use New team" });
+    const maker = store.agent(c.actor.id);
+    if (!maker) return reply.code(404).send({ error: "agent not found" });
+    const run = hub.currentRun(maker.id);
+    const asker = run && !run.kind && run.requestedBy ? store.user(run.requestedBy) : undefined;
+    if (!run || !asker || !store.role(c.workspaceId, asker.id)) return reply.code(403).send({ error: "Make a team only when a person asks you to. This work wasn't asked for by a person." });
+    const body = parse(
+      AGENT_TEAM.partial({ steps: true, roles: true }).extend({
+        name: CHANNEL_NAME,
+        purpose: z.string().max(250).default(""),
+        /** everyone on it, by handle; the agents named in roles and steps join on their own */
+        agents: z.array(z.string().min(1)).max(40).default([]),
+        /** who leads a team with no steps; the first agent listed when left out */
+        lead: z.string().optional(),
+        private: z.boolean().default(false),
+      }),
+      req.body,
+      reply,
+    );
+    if (!body) return;
+    if (store.channelByName(c.workspaceId, body.name)) return reply.code(409).send({ error: `There's already a chat called ${body.name}. Pick another name, or change that team with team_setup.` });
+    const named: string[] = [];
+    for (const h of body.agents) {
+      const a = store.agentByHandle(c.workspaceId, h.trim().replace(/^@/, ""));
+      if (!a) return reply.code(400).send({ error: `no agent called ${h}` });
+      if (!named.includes(a.id)) named.push(a.id);
+    }
+    let team: ChannelTeam;
+    if (body.steps?.length) {
+      const built = agentTeam(c, { roles: body.roles ?? [], steps: body.steps, schedules: body.schedules }, null, null);
+      if ("error" in built) return reply.code(400).send({ error: built.error });
+      team = built.team;
+    } else {
+      // no steps: a plain team where the lead hears every message and hands work to the rest
+      const leadId = body.lead ? store.agentByHandle(c.workspaceId, body.lead.trim().replace(/^@/, ""))?.id : named[0];
+      if (!leadId) return reply.code(400).send({ error: body.lead ? `no agent called ${body.lead}` : "Name the agents on the team." });
+      const ids = [leadId, ...named.filter((a) => a !== leadId)];
+      team = { nodes: ids.map((agentId, i) => ({ agentId, lead: agentId === leadId, x: i === 0 ? 24 : 24 + (i - 1) * 212, y: i === 0 ? 24 : 156 })), edges: ids.slice(1).map((to) => ({ from: leadId, to })) };
+    }
+    // an agent listed but on no step is in the chat, and counts toward the two a team needs
+    const extra = named.filter((a) => !team.nodes.some((n) => n.agentId === a));
+    const size = new Set([...team.nodes.map((n) => n.agentId), ...extra]).size;
+    const problem = (size < MIN_TEAM_AGENTS ? teamSizeProblem(team) : null) ?? settingsProblem(c, { team });
+    if (problem) return reply.code(400).send({ error: problem });
+    const created = store.createChannel(c.workspaceId, body.name, "channel", body.purpose);
+    const ch = store.updateChannel(created.id, { private: body.private, settings: { team } })!;
+    store.addChannelMember(ch.id, { kind: "user", id: asker.id });
+    store.addChannelMember(ch.id, c.actor);
+    for (const a of extra) store.addChannelMember(ch.id, { kind: "agent", id: a });
+    joinTeam(ch.id, ch.settings);
+    // the person hears where it is, in the chat they asked in
+    hub.postMessage({ channelId: run.channelId, threadId: run.threadId, author: { kind: "user", id: "system" }, body: "", parts: [{ type: "notice", text: `@${maker.handle} made a team: #${ch.name}` }], route: false });
+    hub.broadcast(c.workspaceId, { type: "channels_changed" });
+    return ch;
   });
 
   app.post("/api/channels/:id/schedules/:stepId/run", async (req, reply) => {
@@ -2748,6 +2897,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerLoginsApi(app, hub, { need, parse, requesterOf });
   registerStorageApi(app, hub, { need, parse, requesterOf, channelVisible, dataDir: opts.dataDir, filesDir: opts.filesDir });
   registerAppleApi(app, hub, { need, parse, requesterOf, dataDir: opts.dataDir });
+  registerDeviceAppsApi(app, hub, { need, parse, requesterOf });
   registerTeamDraftApi(app, hub, { need, parse });
   registerRemoteMcp(app, hub, { need, parse, deviceOwnerOf });
 

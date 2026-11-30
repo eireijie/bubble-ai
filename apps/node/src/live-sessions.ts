@@ -1,0 +1,140 @@
+import { LiveSessionError, type AdapterEvent, type RunInput, type RunResult } from "@bubble-ai/adapters";
+
+/** What the pool needs from a live harness process (ClaudeLiveSession; a stand-in in tests). */
+export interface LiveSession {
+  readonly alive: boolean;
+  readonly busy: boolean;
+  readonly lastUsed: number;
+  compatible(input: RunInput): boolean;
+  turn(input: RunInput, onEvent: (e: AdapterEvent) => void, runId?: string): Promise<RunResult>;
+  close(): Promise<void>;
+}
+
+export interface LiveSessionsOptions {
+  start: (input: RunInput) => Promise<LiveSession>;
+  /** close a process nobody has written to for this long (default 10 minutes) */
+  idleMs?: number;
+  /** live processes at most on this device (default 4); the one idle longest closes first */
+  max?: number;
+  log?: (msg: string) => void;
+}
+
+export const LIVE_IDLE_MS = 10 * 60_000;
+export const LIVE_MAX = 4;
+
+/**
+ * Live harness processes on this device, one per chat (the daemon's session key: agent × channel ×
+ * thread × chat). A message for a chat whose process is up goes straight to it; one whose settings
+ * changed gets a new process that resumes the same harness session.
+ */
+export class LiveSessions {
+  private sessions = new Map<string, { s: LiveSession; timer?: NodeJS.Timeout }>();
+
+  constructor(private opts: LiveSessionsOptions) {}
+
+  get size() {
+    return this.sessions.size;
+  }
+
+  has(key: string) {
+    return this.sessions.has(key);
+  }
+
+  /** One turn in `key`'s live process, started (or restarted) as needed. Throws LiveSessionError when the process itself failed. */
+  async run(key: string, input: RunInput, onEvent: (e: AdapterEvent) => void, runId?: string): Promise<RunResult> {
+    let entry = this.sessions.get(key);
+    if (entry?.s.busy) throw new LiveSessionError("this chat's live session is busy");
+    if (entry && !entry.s.compatible(input)) {
+      this.opts.log?.(entry.s.alive ? `live session ${key}: settings changed, restarting it` : `live session ${key} had ended; starting it again`);
+      await this.drop(key);
+      entry = undefined;
+    }
+    if (!entry) {
+      await this.makeRoom();
+      let s: LiveSession;
+      try {
+        s = await this.opts.start(input);
+      } catch (err) {
+        throw err instanceof LiveSessionError ? err : new LiveSessionError((err as Error).message);
+      }
+      entry = { s };
+      this.sessions.set(key, entry);
+    }
+    const e = entry;
+    if (e.timer) clearTimeout(e.timer);
+    e.timer = undefined;
+    try {
+      return await e.s.turn(input, onEvent, runId);
+    } finally {
+      if (!e.s.alive) {
+        if (this.sessions.get(key) === e) this.sessions.delete(key);
+        void e.s.close();
+      } else if (this.sessions.get(key) === e) {
+        e.timer = setTimeout(() => {
+          if (this.sessions.get(key) !== e || e.s.busy) return;
+          this.opts.log?.(`live session ${key} idle; closing it`);
+          void this.drop(key);
+        }, this.opts.idleMs ?? LIVE_IDLE_MS);
+        e.timer.unref?.();
+      }
+    }
+  }
+
+  /** Close one chat's process. */
+  async drop(key: string) {
+    const e = this.sessions.get(key);
+    if (!e) return;
+    this.sessions.delete(key);
+    if (e.timer) clearTimeout(e.timer);
+    await e.s.close();
+  }
+
+  /** Close them all (the device paused or stopped). */
+  async closeAll() {
+    await Promise.all([...this.sessions.keys()].map((k) => this.drop(k)));
+  }
+
+  /** Get under the cap before a new process starts: the one idle longest goes; when every one is working, this message runs one-shot. */
+  private async makeRoom() {
+    const max = this.opts.max ?? LIVE_MAX;
+    while (this.sessions.size >= max) {
+      const idle = [...this.sessions.entries()].filter(([, e]) => !e.s.busy).sort((a, b) => a[1].s.lastUsed - b[1].s.lastUsed)[0];
+      if (!idle) throw new LiveSessionError(`all ${max} live sessions on this device are working`);
+      this.opts.log?.(`live session ${idle[0]} closed to make room`);
+      await this.drop(idle[0]);
+    }
+  }
+}
+
+/**
+ * Answer a message in its chat's live process, or the one-shot way when the live process failed
+ * before the harness got going (it died, couldn't start, every live slot is working). Its process
+ * is dropped then, and the agent is never left silent. A harness that answered with an error, a
+ * cancel, or a failure after real work is passed on as is: running it again would double it.
+ */
+export async function runLiveOrOnce(o: {
+  pool: LiveSessions;
+  key: string;
+  input: RunInput;
+  onEvent: (e: AdapterEvent) => void;
+  runId?: string;
+  once: () => Promise<RunResult>;
+  progressed: () => boolean;
+  log?: (msg: string) => void;
+}): Promise<RunResult> {
+  try {
+    return await o.pool.run(o.key, o.input, o.onEvent, o.runId);
+  } catch (err) {
+    if (!(err instanceof LiveSessionError) || o.input.signal?.aborted || o.progressed()) throw err;
+    o.log?.(`live session failed (${err.message}); answering this one the one-shot way`);
+    await o.pool.drop(o.key).catch(() => {});
+    return o.once();
+  }
+}
+
+/** Live sessions are on unless the device's config or BUBBLE_LIVE_SESSIONS=0 turns them off. */
+export function liveSessionsOn(cfg: { liveSessions?: boolean | object }, env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = env.BUBBLE_LIVE_SESSIONS ?? env.WISP_LIVE_SESSIONS;
+  if (v !== undefined && /^(0|false|off|no)$/i.test(v.trim())) return false;
+  return cfg.liveSessions !== false;
+}

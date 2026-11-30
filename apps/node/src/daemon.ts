@@ -7,7 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { CONNECTOR_CATALOG, HARNESSES, HubToNode, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, readTunnelFrame, resolveHubMarkers, tunnelFrame, usesHubMarkers, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
-import { HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, changeHarnessSettings, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace } from "@bubble-ai/adapters";
+import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent } from "@bubble-ai/adapters";
+import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
 import { MEMORY_ANSWER_MAX, memoryPrompt } from "@bubble-ai/core/src/memory-import.ts";
 import { branchDiff, branchFiles, runChecks } from "./review.ts";
@@ -25,11 +26,17 @@ import { recipeTag, type DockerVm } from "./computers/docker.ts";
 import { screenSlug } from "./computers/agent-screens.ts";
 import { gateBundle, mcpBundle } from "./vm-tools.ts";
 import { NO_NODE, findNpmDir, harnessPrefix, npmInstall, prefixBin, withDir, withHarnessBin } from "./npm.ts";
+import { HERMES_PIN, hermesBinDir, installHermes } from "./hermes-install.ts";
+import { GOOSE_RELEASE, installRelease, type PinnedRelease } from "./release-install.ts";
+
+/** Harnesses installed from a pinned GitHub release (HARNESSES[].install.installer "release"). */
+const RELEASES: Record<string, PinnedRelease> = { goose: GOOSE_RELEASE };
 import { discoverAgents, readDiscovered } from "./discover.ts";
 import { agentFolder } from "./agent-dir.ts";
 import { runFailed, withReason } from "./run-failure.ts";
 import { bringBack, mergeBranch, prepareCheckout, prepareClone } from "./git.ts";
 import { AppleBridge } from "./apple/index.ts";
+import { DeviceMcp } from "./device-mcp.ts";
 
 /** How often a device looks again at whether its harnesses are signed in (someone may do it in a terminal). */
 const SIGN_IN_CHECK_MS = 20_000;
@@ -81,6 +88,11 @@ export interface NodeConfig {
   noPrepare?: boolean;
   /** the home folder whose harness configs Settings → Harnesses reads and changes (default: this user's); for tests */
   harnessHome?: string;
+  /**
+   * Keep one Claude Code process per chat between messages (live-sessions.ts) instead of starting
+   * one per message. On unless false here or BUBBLE_LIVE_SESSIONS=0; an object tunes it.
+   */
+  liveSessions?: boolean | { idleMinutes?: number; max?: number };
 }
 
 type Log = (msg: string) => void;
@@ -95,6 +107,8 @@ export class NodeDaemon {
   private backoff = 1000;
   private queues = new Map<string, Promise<void>>();
   private aborts = new Map<string, AbortController>();
+  /** Claude Code processes kept per chat between messages, when that's on */
+  private live: LiveSessions | null;
   /** agents whose harness is running right here (not in a VM), with how many runs each: they may use this screen */
   private runningHere = new Map<string, number>();
   private sessions: Record<string, string>;
@@ -132,6 +146,8 @@ export class NodeDaemon {
   /** the Apple mod's bridge to Messages, Contacts, Calendar and Reminders: Macs only */
   private apple = process.platform === "darwin" ? new AppleBridge() : null;
   private appleTimer: ReturnType<typeof setInterval> | null = null;
+  /** apps living here, run for agents on the owner's other devices */
+  private deviceMcp = new DeviceMcp((m) => this.log(m));
   /** the Apple status last sent with the capabilities */
   private appleSent = "";
   /** sign-ins running for those accounts */
@@ -159,6 +175,8 @@ export class NodeDaemon {
   private replaced: number[] = [];
   /** called once the hub turns this device's token down for good (the device was removed, say) */
   onRejected?: () => void;
+  /** called once this daemon gives up because another one with its token keeps taking its place */
+  onReplaced?: () => void;
   /** asked after a few failed connections: the new address of the Bubble AI, if it moved */
   relocate?: () => Promise<string | null>;
   private failures = 0;
@@ -178,6 +196,9 @@ export class NodeDaemon {
     fs.mkdirSync(cfg.dir, { recursive: true });
     // harnesses Bubble AI installed: found after the person's own, with the node they run on
     if (fs.existsSync(harnessPrefix(cfg.dir))) for (const dir of [prefixBin(harnessPrefix(cfg.dir)), findNpmDir()]) if (dir) process.env.PATH = withHarnessBin(dir, process.env.PATH);
+    // and the `hermes` command its installer puts in the home folder, which a GUI-launched app's PATH misses
+    const hermesBin = hermesBinDir(cfg.harnessHome ?? os.homedir());
+    if (fs.existsSync(hermesBin)) process.env.PATH = withHarnessBin(hermesBin, process.env.PATH);
     this.sessions = readJson(this.sessionsFile, {});
     this.sessionHarness = readJson(path.join(cfg.dir, "session-harness.json"), {});
     this.agentTokens = readJson(this.tokensFile, {});
@@ -190,6 +211,8 @@ export class NodeDaemon {
     this.accounts = new HarnessAccounts(cfg.dir, { home: cfg.harnessHome });
     this.registry = registry ?? deviceAdapters(cfg.harnesses);
     this.fixedRegistry = !!registry;
+    const tune = typeof cfg.liveSessions === "object" ? cfg.liveSessions : {};
+    this.live = liveSessionsOn(cfg) ? new LiveSessions({ start: (input) => ClaudeLiveSession.start(input), idleMs: tune.idleMinutes ? tune.idleMinutes * 60_000 : undefined, max: tune.max, log }) : null;
     this.computers =
       computers ??
       new ComputerHost({ dir: cfg.dir, vmEngine: cfg.vmEngine, allowDeviceShell: cfg.allowFullAccess, log, remoteDesktop: () => this.local.remote, onVmStatus: (computerId, status, text) => this.send({ type: "computer_status", computerId, status, text }), onAgentScreens: (computerId, supported, agents) => this.send({ type: "agent_screens", computerId, supported, agents }) });
@@ -290,6 +313,8 @@ export class NodeDaemon {
     const sessionId = found && this.sessions[found.sessionKey];
     if (!found || !sessionId) throw new Error("Nothing to pick up yet: let the agent run once on this device, then take the keyboard.");
     if ((this.runningHere.get(t.agentId) ?? 0) > 0) throw new Error("the agent is still working; stop its run first");
+    // the owner's terminal continues the session now: a live process holding it would answer the next message from before
+    void this.live?.drop(found.sessionKey);
     return takeoverShell({ harness: found.harness, sessionId, cwd: found.cwd, env: found.env });
   }
 
@@ -370,6 +395,7 @@ export class NodeDaemon {
     if (this.local.paused && !before.paused) {
       this.log("paused: stopping agents and computers until `bubble-ai node resume`");
       for (const a of this.aborts.values()) a.abort("paused");
+      void this.live?.closeAll();
     }
     if (this.local.paused) this.terminals.killAll();
     if (this.local.paused || !this.local.shareScreen) {
@@ -393,6 +419,9 @@ export class NodeDaemon {
     const apps = await detectRemoteApps().catch(() => []);
     if (apps.length) caps.remoteApps = apps;
     caps.paused = this.local.paused;
+    caps.runParts = true;
+    // agents using this device from elsewhere may run commands on it only with full access here
+    caps.fullAccess = !!this.cfg.allowFullAccess;
     caps.commands = this.commandsHere();
     if (this.apple) {
       caps.apple = await this.apple.status().catch(() => undefined);
@@ -427,12 +456,14 @@ export class NodeDaemon {
     if (this.appleTimer) clearInterval(this.appleTimer);
     fs.unwatchFile(this.configFile, this.onLocalChange);
     for (const a of this.aborts.values()) a.abort();
+    void this.live?.closeAll();
     this.computers.stopAll();
     this.logins.stopAll();
     this.modelLogins.stopAll();
     this.closeTunnels();
     this.terminals.killAll();
     this.remoteServer.stop();
+    void this.deviceMcp.close();
     const end = Date.now() + wait;
     while (this.aborts.size && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
     this.ws?.close();
@@ -486,6 +517,7 @@ export class NodeDaemon {
         if (this.replaced.length >= 2) {
           this.log("another `bubble-ai node start` is running with this device's token (the installed service, perhaps: `bubble-ai service status`). This one stops, so the two don't keep replacing each other.");
           this.stopped = true;
+          this.onReplaced?.();
           return;
         }
       }
@@ -657,8 +689,9 @@ export class NodeDaemon {
       if (this.local.paused) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name} is paused` });
       this.installHarness(msg.harness).then(
         async (output) => {
+          const connected = msg.credential ? await this.connectInstalled(msg.harness, msg.credential) : null;
           await this.refresh();
-          this.send({ type: "result", requestId: msg.requestId, ok: true, result: { output } });
+          this.send({ type: "result", requestId: msg.requestId, ok: true, result: { output, ...(connected ? { connected } : {}) } });
         },
         (err) => this.send({ type: "result", requestId: msg.requestId, ok: false, error: (err as Error).message }),
       );
@@ -676,6 +709,13 @@ export class NodeDaemon {
           this.send({ type: "result", requestId, ok: false, error: (err as Error).message });
           void this.recheckApple().catch(() => {});
         },
+      );
+    } else if (msg.type === "device_mcp") {
+      const { requestId } = msg;
+      if (this.local.paused) return this.send({ type: "result", requestId, ok: false, error: `${this.cfg.name} is paused` });
+      this.deviceMcp.handle(msg.connectorId, msg.spec, msg.op, msg.tool, msg.args).then(
+        (result) => this.send({ type: "result", requestId, ok: true, result }),
+        (err) => this.send({ type: "result", requestId, ok: false, error: (err as Error).message.slice(0, 1000) }),
       );
     } else if (msg.type === "read_agent") {
       const agent = readDiscovered(msg.key, this.cfg.discoverHome);
@@ -929,10 +969,15 @@ export class NodeDaemon {
     const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
     if (!inside && !run.fresh && TAKEOVER_HARNESSES.has(agent.harness)) this.takeovers.set(`${agent.id}:${run.channelId}:${run.threadId ?? "main"}`, { sessionKey, harness: agent.harness, cwd, env: runEnv });
+    // a chat with Claude Code on this device keeps its process between messages (live-sessions.ts);
+    // background checks, sorting, memory and greetings (fresh or bare), VM runs and other harnesses run one-shot
+    const live = this.live && adapter === claudeCode && !run.fresh && !run.bare && !inside ? this.live : null;
+    const runOnce = (input: RunInput, onEvent: (e: AdapterEvent) => void) =>
+      live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
     const attempt = async (sessionId: string | null) =>
-      adapter.run(
+      runOnce(
         {
-          prompt: run.prompt,
+          ...runPrompt(run, sessionId, adapter.systemPrompt === true),
           cwd,
           // a background check can run on its own (usually smaller) model; fast mode is the agent's, for its own model
           // on a connection with no model picked: the one the hub chose from what the connection offers
@@ -1128,8 +1173,26 @@ export class NodeDaemon {
    * HARNESSES[].install), so the hub can name a harness but never choose what runs here.
    */
   private async installHarness(id: string): Promise<string> {
+    if (harnessInfo(id)?.install?.installer === "hermes") {
+      const home = this.cfg.harnessHome ?? os.homedir();
+      this.log(`installing Hermes ${HERMES_PIN.tag} (${HERMES_PIN.commit.slice(0, 12)}) with its own installer`);
+      const output = await installHermes({ home, device: this.cfg.name, log: (l) => this.log(l) });
+      process.env.PATH = withHarnessBin(hermesBinDir(home), process.env.PATH);
+      this.log("installed Hermes");
+      return output;
+    }
+    const release = harnessInfo(id)?.install?.installer === "release" ? RELEASES[id] : undefined;
+    if (release) {
+      // into Bubble AI's harness folder, like npm's, found after whatever the person has
+      const bin = prefixBin(harnessPrefix(this.cfg.dir));
+      this.log(`installing ${release.label} ${release.version} into ${bin}`);
+      const output = await installRelease(release, { dest: bin, device: this.cfg.name });
+      process.env.PATH = withHarnessBin(bin, process.env.PATH);
+      this.log(`installed ${release.label}`);
+      return output;
+    }
     const pkg = harnessInfo(id)?.install?.npm;
-    if (!pkg) throw new Error(`${harnessLabel(id)} isn't installed with npm; install it on ${this.cfg.name} with its own installer`);
+    if (!pkg) throw new Error(`Bubble AI can't install ${harnessLabel(id)} by itself. Install it on ${this.cfg.name} with its own installer, then press Check.`);
     // look again each time: someone may have installed Node.js since the last try, and a GUI-launched app has a short PATH
     const npmDir = findNpmDir();
     if (!npmDir) throw new Error(`${NO_NODE}, and ${harnessLabel(id)} is installed with it. Install Node.js from https://nodejs.org, then try again.`);
@@ -1143,6 +1206,26 @@ export class NodeDaemon {
     for (const dir of [prefixBin(prefix), npmDir]) process.env.PATH = withHarnessBin(dir, process.env.PATH);
     this.log(`installed ${harnessLabel(id)}`);
     return output;
+  }
+
+  /**
+   * Right after an install: the owner's model connection, as the harness's own default, so it's ready
+   * without its own setup (Hermes's `hermes setup`). Never over a model someone set up there already.
+   * Says which one, or null when it left things as they were; a failure here doesn't undo the install.
+   */
+  private async connectInstalled(harness: string, cred: RunCredential): Promise<string | null> {
+    if (harness !== "hermes") return null;
+    const home = this.accounts.dir("hermes", "default");
+    try {
+      if (await hermesHasModel(home)) return null;
+      await connectHermesHome(home, cred);
+      const what = `${providerLabel(cred.provider)} ${cred.kind === "oauth" ? "sign-in" : "key"}`;
+      this.log(`Hermes now uses your ${what}`);
+      return what;
+    } catch (err) {
+      this.log(`couldn't connect Hermes's model: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   /**
@@ -1534,4 +1617,14 @@ export function hubUnreachableMessage(device: string, hub: string, err: unknown)
   if (status === 401 || status === 403) return `${device} isn't signed in to Bubble AI any more (${hub} turned it away). Pair it again from Computers, then ask again.`;
   if (typeof status === "number") return `${device} reached Bubble AI but it answered with an error (${status}: ${(err as Error).message}). Try again in a moment.`;
   return `${device} couldn't reach Bubble AI at ${hub}. Check that it's online and the Bubble AI hub is running, then try again.`;
+}
+
+/**
+ * What a harness is sent for a run: Bubble AI's standing instructions as its own system instructions
+ * where it takes them (else at the top), and the conversation so far only when it starts a new
+ * session, since a continued session already holds it. Exported for tests.
+ */
+export function runPrompt(run: { prompt: string; system?: string; context?: string }, sessionId: string | null, takesSystem: boolean): { prompt: string; system?: string } {
+  const prompt = [takesSystem ? "" : run.system, sessionId ? "" : run.context, run.prompt].filter((s) => s?.trim()).join("\n\n");
+  return takesSystem && run.system?.trim() ? { prompt, system: run.system } : { prompt };
 }

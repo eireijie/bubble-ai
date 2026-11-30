@@ -203,7 +203,7 @@ export function Stage({
   ];
 
   return (
-    <div ref={stageRef} className="ob-stage fixed inset-0 z-40 overflow-y-auto overflow-x-hidden bg-panel text-ink" data-testid="setup">
+    <div ref={stageRef} className="ob-stage fixed inset-0 win:top-(--wc-h) z-40 overflow-y-auto overflow-x-hidden bg-panel text-ink" data-testid="setup">
       <BackgroundBubbles />
       <div className="ob-progress" aria-hidden>
         <span style={{ transform: `scaleX(${Math.max(0.02, Math.min(1, progress))})` }} />

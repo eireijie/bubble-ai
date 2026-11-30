@@ -8,11 +8,13 @@ import { NodeDaemon } from "../../node/src/daemon.ts";
 import { buildHub } from "../src/app.ts";
 import { PASSES_PER_DAY } from "../src/auto-memory.ts";
 import type { Hub } from "../src/hub.ts";
+import { runClockFrom, todayAt } from "./clock.ts";
 
 // vault writes go through git, which is slow when the whole suite runs at once
 vi.setConfig({ testTimeout: 30_000 });
 
 let dir: string;
+let restoreClock: () => void;
 let close: () => Promise<void>;
 let daemon: NodeDaemon;
 let owner: WispClient;
@@ -69,6 +71,8 @@ const passes = () => hub.store.db.prepare("SELECT id, status, thread_id AS threa
 const vault = () => hub.vaults.primary;
 
 beforeAll(async () => {
+  // the tests move time on by handing the hub later times: from midday they never cross into tomorrow by accident
+  restoreClock = runClockFrom(todayAt("12:00"));
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-automem-"));
   const built = await buildHub({ dataDir: path.join(dir, "hub"), setupCode: false });
   hub = built.hub;
@@ -95,6 +99,7 @@ afterAll(async () => {
   daemon?.stop();
   await close();
   await fs.rm(dir, { recursive: true, force: true });
+  restoreClock?.();
 });
 
 beforeEach(async () => {

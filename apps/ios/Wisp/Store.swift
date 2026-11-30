@@ -113,6 +113,8 @@ final class Store {
   var connected = false
   /** the channel on screen, so new messages there don't count as unread */
   var openChannel: String?
+  /** the last chat opened: its background stays behind the chat list too (round 9, one background) */
+  var wallChannel: String?
   /** threads on screen (root → channel), refreshed when the connection comes back */
   var openThreads: [String: String] = [:]
   /** where a tapped notification wants to go; the screen that shows it clears it */
@@ -811,6 +813,11 @@ final class Store {
       Task { do { try await refreshAgents() } catch { recordSyncError(error) } }
     case "lead_changed":
       Task { do { try await refreshTaskLead() } catch { recordSyncError(error) } }
+    case "prefs_changed":
+      // your own prefs changed on the hub (it pins your first agent for you, round 16)
+      Task {
+        if let me: Me = try? await fetch({ try await $0.get("/api/me") }) { prefs = me.prefs }
+      }
     case "tasks_changed":
       Task { do { try await refreshTasks() } catch { recordSyncError(error) } }
     case "flows_changed":

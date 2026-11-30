@@ -69,15 +69,18 @@ enum ChatList {
 }
 
 /**
- * Your agents and teams in one list (2026-11-25 "Bubble AI, bubbles", phone list): search and +, up to
- * 9 pins in a 3×3 grid, All / Your turn, then your sections and No section. Pins and sections are
- * kept in the hub (UserPrefs.sidebar), the same as on the desktop. Press and hold a chat for its menu.
+ * Home (round 11, board 8 option C): your initials at the top left (you and settings) and + at the top
+ * right, both on Liquid Glass; what you pinned as tiles (only those, board 16c); then your chats in
+ * folders that fold shut. Search pulls down from the top. Pins and folders (the hub's sections) are
+ * kept in the hub (UserPrefs.sidebar), the same as on the desktop. Press and hold a chat for its menu
+ * (board 11).
  */
 struct ChatsView: View {
   @Environment(Store.self) private var store
+  @Environment(MainBarModel.self) private var bar
   @Environment(\.openSettings) private var openSettings
-  @Environment(\.openOrganizations) private var openOrganizations
   @State private var path = NavigationPath()
+  /** the standard pull-down search field (round 10: no button for it) */
   @State private var search = ""
   @FocusState private var searchFocused: Bool
   @State private var sheet: String?
@@ -85,7 +88,6 @@ struct ChatsView: View {
   /** what the hub found for the search box, with the text it was found for */
   @State private var found: (query: String, results: SearchResults)?
   @State private var searching = false
-  @AppStorage("wisp.chats.filter", store: WispPreferences.standard) private var filter = "all"
   /** "9 pinned is the most…" */
   @State private var notice: String?
   @State private var renaming: ChatEntry?
@@ -93,9 +95,16 @@ struct ChatsView: View {
   @State private var newName = ""
   @State private var deleting: ChatEntry?
   @State private var leaving: ChatEntry?
+  /** Share as template: the team, and the name it's saved under */
+  @State private var templating: ChatEntry?
+  /** a chat held down: lifted over the blurred screen with its menu (board 11) */
+  @State private var lifted: LiftedChat?
+  @State private var templateName = ""
 
   private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
-  private var searchMode: Bool { searchFocused || !query.isEmpty }
+  private var searchMode: Bool { !query.isEmpty }
+  /** one background (round 9): the last chat's, behind the list too, with a see-through tint over it */
+  private var wall: ChatBackground { store.background(of: store.wallChannel.flatMap { id in store.channels.first { $0.id == id } }) }
   private var guest: Bool { store.role == "guest" }
 
   private var entries: [ChatEntry] {
@@ -114,12 +123,23 @@ struct ChatsView: View {
   var body: some View {
     NavigationStack(path: $path) {
       VStack(spacing: 0) {
-        searchRow
+        homeTop
         list
       }
-      .background(Palette.ground.ignoresSafeArea())
+      .background {
+        ZStack {
+          ChatWallView(background: wall, frosted: true)
+          WallTint(background: wall)
+        }
+      }
+      .environment(\.hasWall, true)
       .toolbar(.hidden, for: .navigationBar)
-      .animation(Motion.settle, value: searchMode)
+      .mainBar()
+      .overlay {
+        if let lifted {
+          ChatLift(lifted: lifted, line: ChatRow.line(lifted.entry, store: store), items: liftItems(lifted.entry, layout: layout)) { self.lifted = nil }
+        }
+      }
       .task(id: query) { await runSearch() }
       .chatDestinations()
       .sheet(isPresented: Binding(get: { sheet != nil }, set: { if !$0 { sheet = nil } })) {
@@ -137,7 +157,12 @@ struct ChatsView: View {
         Button("Cancel", role: .cancel) {}
         Button("Save") { if let e = renaming { rename(e, newName) } }
       }
-      .alert("Rename section", isPresented: Binding(get: { renamingSection != nil }, set: { if !$0 { renamingSection = nil } })) {
+      .alert("Share \(templating?.name ?? "") as a template", isPresented: Binding(get: { templating != nil }, set: { if !$0 { templating = nil } })) {
+        TextField("Template name", text: $templateName)
+        Button("Cancel", role: .cancel) {}
+        Button("Save") { if let id = templating?.channel?.id { saveTemplate(id, templateName) } }
+      } message: { Text("Anyone here can start a team from it.") }
+      .alert("Rename folder", isPresented: Binding(get: { renamingSection != nil }, set: { if !$0 { renamingSection = nil } })) {
         TextField("Name", text: $newName)
         Button("Cancel", role: .cancel) {}
         Button("Save") { if let s = renamingSection { save(SideLayout.renameSection(layout, s.id, newName)) } }
@@ -154,66 +179,102 @@ struct ChatsView: View {
       .managementAlert(action)
     }
     .task(id: store.route) { await open(store.route) }
+    // the + on the bottom bar: New chat, New agent, New team or Browse teams
+    .onChange(of: bar.newRequest, initial: true) { _, kind in
+      guard let kind else { return }
+      bar.newRequest = nil
+      path = NavigationPath()
+      sheet = kind
+    }
     .onChange(of: TourRun.shared.nav, initial: true) { tourMove() }
     .task(id: entries.count) { await warmPreviews() }
   }
 
-  // MARK: top of the page
+  // MARK: the top
 
-  /** Search and + on one line (and your profile, for Settings and other workspaces). */
-  private var searchRow: some View {
-    HStack(spacing: 8) {
-      if !searchMode {
-        Button { openSettings() } label: { ProfileCircle(size: 38) }
-          .buttonStyle(.press)
-          .accessibilityIdentifier("profile-button")
-          .contextMenu { Button("Switch workspace", systemImage: "building.2") { openOrganizations() } }
-      }
-      HStack(spacing: 8) {
-        Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.faint)
-        TextField("Search", text: $search)
-          .font(.system(size: 16)).foregroundStyle(Palette.text)
-          .focused($searchFocused)
-          .submitLabel(.search)
-          .textInputAutocapitalization(.never).autocorrectionDisabled()
-          .accessibilityIdentifier("chats-search")
-        if !search.isEmpty {
-          Button { search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.faint) }
-            .buttonStyle(.plain).accessibilityLabel("Clear")
-        }
-      }
-      .padding(.horizontal, 14).frame(height: 38)
-      .background(Capsule().fill(Palette.field))
-      if searchMode {
-        Button("Cancel") { search = ""; searchFocused = false }
-          .font(.system(size: 15)).foregroundStyle(Palette.text).buttonStyle(.plain)
-      } else {
-        Menu {
-          Button("New chat", systemImage: "square.and.pencil") { sheet = "chat" }
-          if store.canManage {
-            Button("New agent", systemImage: "person.crop.circle.badge.plus") { sheet = "agent" }
-            Button("New team", systemImage: "person.2") { sheet = "team" }
-          } else {
-            Button("Browse teams", systemImage: "magnifyingglass") { sheet = "browse" }
+  /** your initials (your profile, with a blue dot while something needs you) on the left, + (new agent, team or chat) on the right, both clear Liquid Glass */
+  private var homeTop: some View {
+    HStack {
+      Button { openSettings() } label: {
+        ProfileCircle(size: 40, glass: false).clearGlassCircle()
+          .overlay(alignment: .topTrailing) {
+            if store.needsYouCount > 0 {
+              Circle().fill(ChatDot.blue).frame(width: 9, height: 9)
+                .overlay(Circle().strokeBorder(Palette.ground, lineWidth: 2).padding(-2))
+                .offset(x: 1, y: -1)
+            }
           }
-        } label: { CircleLabel(symbol: "plus", size: 38, weight: .regular) }
-          .accessibilityLabel("New chat, agent or team").accessibilityIdentifier("new-menu")
-          .tourTarget("new")
       }
+      .buttonStyle(.press)
+      .accessibilityLabel(store.needsYouCount > 0 ? "Your profile, \(store.needsYouCount) need you" : "Your profile")
+      .accessibilityIdentifier("home-initials")
+      .tourTarget("settings")
+      Spacer(minLength: 0)
+      Menu {
+        NewMenuItems { kind in path = NavigationPath(); sheet = kind }
+      } label: {
+        Image(systemName: "plus").font(.system(size: 19, weight: .regular)).foregroundStyle(Palette.text)
+          .frame(width: 40, height: 40).clearGlassCircle().contentShape(Circle())
+      }
+      .accessibilityLabel("New chat, agent or team")
+      .accessibilityIdentifier("new-menu")
+      .tourTarget("new")
     }
-    .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 8)
+    .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 6)
   }
 
   // MARK: the list
 
+  /** the search field, the list's first row: tucked above the top until you pull down (round 10) */
+  private var searchField: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.faint)
+      TextField("Search", text: $search)
+        .font(.system(size: 16)).foregroundStyle(Palette.text)
+        .focused($searchFocused)
+        .submitLabel(.search)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .accessibilityIdentifier("chats-search")
+      if !search.isEmpty {
+        Button { search = ""; searchFocused = false } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.faint) }
+          .buttonStyle(.plain).accessibilityLabel("Clear")
+      }
+    }
+    .padding(.horizontal, 14).frame(height: 40)
+    .background(Capsule().fill(Palette.field))
+    .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 8)
+  }
+
+  /** about how tall the list is under the search field, so a short list still scrolls the field out of sight */
+  private func roughHeight() -> CGFloat {
+    let l = layout
+    let placed = SideLayout.place(l, chats: layoutChats)
+    let pins = CGFloat((placed.pins.count + 2) / 3) * 128
+    let rows = CGFloat(placed.sections.filter { !$0.folded }.reduce(0) { $0 + $1.keys.count }) * 70
+    let headers = CGFloat(l.sections.isEmpty ? 0 : placed.sections.count) * 36
+    return pins + rows + headers + 20
+  }
+
   private var list: some View {
+    GeometryReader { g in
+    ScrollViewReader { proxy in
     List {
+      plain(searchField).id("chats-search-row")
+      plain(Color.clear.frame(height: 1)).id("list-top")
       if searchMode {
         searchRows
       } else {
         chatRows
+        // room enough to scroll the search field away even when there are only a few chats
+        plain(Color.clear.frame(height: max(0, g.size.height - roughHeight())))
       }
     }
+    // nothing scrolls up under the clock: the tucked search field stays out of sight
+    .clipShape(Rectangle())
+    .onAppear { tuck(proxy) }
+    // the chats arrive after the first layout: tuck the field once they're in
+    .onChange(of: entries.count) { old, new in if old == 0 && new > 0 && query.isEmpty { tuck(proxy) } }
+    .onChange(of: searchFocused) { _, on in if !on && query.isEmpty { tuck(proxy) } }
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
     .listRowSpacing(0)
@@ -236,6 +297,16 @@ struct ChatsView: View {
         }
       }
     }
+    }
+    }
+  }
+
+  /** scroll the search field just out of sight (the top of the list is the first pin or chat) */
+  private func tuck(_ proxy: ScrollViewProxy) {
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(60))
+      proxy.scrollTo("list-top", anchor: .top)
+    }
   }
 
   private func plain<V: View>(_ v: V) -> some View {
@@ -252,16 +323,11 @@ struct ChatsView: View {
     if let notice {
       plain(SuggestionBanner(symbol: "pin", text: notice, onClose: { self.notice = nil }, closeLabel: "OK").padding(.horizontal, -12).padding(.bottom, 8))
     }
-    let pins = placed.pins.compactMap { byKey[$0] }
-    if !pins.isEmpty { plain(pinGrid(pins, layout: l).tourTarget("pins")) }
-    plain(filterTabs(all))
+    // only what's pinned is a tile (board 16c); everything else is a chat row below. Pin and Unpin are in the hold menu.
+    let tiles = placed.pins.compactMap { byKey[$0] }
+    if !tiles.isEmpty { plain(pinGrid(tiles, layout: l).tourTarget("pins").tourTarget("yourturn")) }
     let firstNeeds = all.first(where: needsYou)?.id
-    if filter == "turn" {
-      let waiting = all.filter(needsYou)
-      ForEach(Array(waiting.enumerated()), id: \.element.id) { i, e in rowView(e, i, layout: l, needsFirst: e.id == firstNeeds) }
-      plain(Text(waiting.isEmpty ? "Nobody is waiting on you." : "Everyone else is under All.")
-        .font(.system(size: 13)).foregroundStyle(Palette.muted).padding(.horizontal, 6).padding(.top, 10).padding(.bottom, 6))
-    } else {
+    do {
       let shown = placed.sections.filter { !$0.isNone || !$0.keys.isEmpty || placed.sections.count == 1 }
       let firstNamed = shown.first { !$0.isNone }?.id
       let firstRow = shown.first { !$0.folded && !$0.keys.isEmpty }.flatMap { $0.keys.first }
@@ -271,7 +337,7 @@ struct ChatsView: View {
         if !section.folded {
           ForEach(Array(rows.enumerated()), id: \.element.id) { i, e in rowView(e, i, layout: l, needsFirst: e.id == firstNeeds, first: e.key == firstRow) }
           if !section.isNone && rows.isEmpty {
-            plain(Text("Hold an agent or team, then choose Move to section")
+            plain(Text("Hold a chat, then choose Move to")
               .font(.system(size: 13)).foregroundStyle(Palette.muted)
               .frame(maxWidth: .infinity).frame(height: 52)
               .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hairline, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
@@ -281,7 +347,7 @@ struct ChatsView: View {
       }
       if !guest {
         plain(Button { newSection() } label: {
-          Label("New section", systemImage: "plus").font(.system(size: 14)).foregroundStyle(Palette.muted)
+          Label("New folder", systemImage: "plus").font(.system(size: 14)).foregroundStyle(Palette.muted)
             .frame(maxWidth: .infinity, alignment: .leading).frame(height: 40).padding(.horizontal, 6).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("new-section").tourTarget("new-section"))
       }
@@ -290,10 +356,13 @@ struct ChatsView: View {
 
   // MARK: pins
 
+  /** Agent tiles read big (board 8: 78 on phones), the tile leaving even room on every side. */
+  static let pinSize: CGFloat = 76
+
   private func pinCell(_ e: ChatEntry, layout l: SidebarLayout) -> some View {
     VStack(spacing: 6) {
-      ChatAvatar(entry: e, size: 70)
-        .overlay(alignment: .topTrailing) { dot(e, size: 70, layout: l) }
+      ChatAvatar(entry: e, size: Self.pinSize)
+        .dotOnEdge(dotColor(e, layout: l), size: 14)
       Text(e.name).font(.system(size: 14, weight: isUnread(e, l) ? .semibold : .regular))
         .foregroundStyle(isUnread(e, l) ? Palette.text : Palette.muted).lineLimit(1).frame(maxWidth: 96)
     }
@@ -302,69 +371,35 @@ struct ChatsView: View {
   private func pinGrid(_ pins: [ChatEntry], layout l: SidebarLayout) -> some View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
       ForEach(pins) { e in
-        // A menu whose tap opens the chat: inside one List row, .contextMenu on several pins
-        // would all show the first pin's menu, so each pin holds its own.
-        Menu { menu(e, layout: l) } label: {
+        // tap opens the chat; press and hold lifts it with its menu (board 11)
+        Button { openEntry(e) } label: {
           pinCell(e, layout: l)
-            .frame(maxWidth: .infinity).frame(height: 100)
+            .frame(maxWidth: .infinity).frame(height: 122)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        } primaryAction: { openEntry(e) }
-        .menuStyle(.button)
+        }
         .buttonStyle(.press)
+        .liftOnHold { lifted = LiftedChat(entry: e, frame: $0) }
         .accessibilityLabel("\(e.name), pinned\(isUnread(e, l) ? ", unread" : "")\(needsYou(e) ? ", needs you" : "")")
         .accessibilityIdentifier("pin")
       }
     }
     .padding(.bottom, 6)
-    .accessibilityElement(children: .contain).accessibilityLabel("Pinned")
+    .accessibilityElement(children: .contain).accessibilityLabel("Agents")
   }
 
-  /** a blue dot when unread, orange when a team waits on you (an agent's own bubble shows that) */
-  @ViewBuilder private func dot(_ e: ChatEntry, size: CGFloat, layout l: SidebarLayout) -> some View {
-    let d = max(8, size * 0.22)
-    if needsYou(e) && e.isTeam {
-      Circle().fill(Color(hex: 0xFF9F0A)).frame(width: d, height: d).overlay(Circle().stroke(Palette.ground, lineWidth: 2)).offset(x: 2, y: -2)
-    } else if !needsYou(e) && isUnread(e, l) {
-      Circle().fill(Color(hex: 0x0A84FF)).frame(width: d, height: d).overlay(Circle().stroke(Palette.ground, lineWidth: 2)).offset(x: 2, y: -2)
-    }
-  }
-
-  // MARK: All / Your turn
-
-  private func filterTabs(_ all: [ChatEntry]) -> some View {
-    let waiting = all.filter(needsYou).count
-    return HStack(spacing: 0) {
-      ForEach(["all", "turn"], id: \.self) { f in
-        Button { withAnimation(Motion.settle) { filter = f } } label: {
-          HStack(spacing: 4) {
-            Text(f == "all" ? "All" : "Your turn")
-            if f == "turn" && waiting > 0 { Text("\(waiting)").fontWeight(.bold).foregroundStyle(Color(light: 0xB25E00, dark: 0xFF9F0A)) }
-          }
-          .font(.system(size: 15, weight: filter == f ? .semibold : .regular))
-          .foregroundStyle(filter == f ? Palette.text : Palette.muted)
-          .frame(maxWidth: .infinity).frame(height: 32)
-          .background { if filter == f { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.control).shadow(color: .black.opacity(0.12), radius: 1.5, y: 1) } }
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(filter == f ? [.isSelected] : [])
-        .accessibilityIdentifier(f == "all" ? "filter-all" : "filter-turn")
-        .tourTarget("yourturn", enabled: f == "turn")
-      }
-    }
-    .padding(3)
-    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Palette.field))
-    .padding(.horizontal, 4).padding(.bottom, 6)
+  /** a blue dot when it needs you or there's something unread (the web's one mark, round 4) */
+  private func dotColor(_ e: ChatEntry, layout l: SidebarLayout) -> Color? {
+    needsYou(e) || isUnread(e, l) ? ChatDot.blue : nil
   }
 
   // MARK: rows and sections
 
   private func rowView(_ entry: ChatEntry, _ index: Int = 0, layout l: SidebarLayout? = nil, needsFirst: Bool = false, first: Bool = false) -> some View {
-    ChatRow(entry: entry, unread: l.map { isUnread(entry, $0) } ?? (entry.badge > 0), open: { openEntry(entry) }, path: $path) {
-      if let l { menu(entry, layout: l) }
-    }
+    ChatRow(entry: entry, unread: l.map { isUnread(entry, $0) } ?? (entry.badge > 0), needs: needsYou(entry), open: { openEntry(entry) }, path: $path,
+      onHold: l == nil ? nil : { lifted = LiftedChat(entry: entry, frame: $0) })
     .tourTarget("needs-row", enabled: needsFirst)
     .tourTarget("chat-row", enabled: first)
+    .tourTarget("yourturn", enabled: first)
     .rowEntrance(index)
     .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
     .listRowSeparator(.hidden)
@@ -375,10 +410,9 @@ struct ChatsView: View {
     Button {
       withAnimation(Motion.settle) { save(SideLayout.fold(l, s.id, !s.folded)) }
     } label: {
-      HStack(spacing: 6) {
-        Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).rotationEffect(.degrees(s.folded ? -90 : 0))
-        Text(s.name).font(.system(size: 15, weight: .medium)).lineLimit(1)
-        if count > 0 { Text("\(count)").font(.system(size: 15)) }
+      HStack(spacing: 5) {
+        Text(s.isNone ? "Unsorted" : s.name).font(.system(size: 15, weight: .medium)).lineLimit(1)
+        Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).rotationEffect(.degrees(s.folded ? -90 : 0))
         Spacer()
       }
       .foregroundStyle(Palette.muted)
@@ -386,50 +420,64 @@ struct ChatsView: View {
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .accessibilityLabel("\(s.name), \(count) \(count == 1 ? "chat" : "chats"), \(s.folded ? "collapsed" : "expanded")")
+    .accessibilityLabel("\(s.isNone ? "Unsorted" : s.name), \(count) \(count == 1 ? "chat" : "chats"), \(s.folded ? "collapsed" : "expanded")")
     .contextMenu {
       if !guest && !s.isNone {
-        Button("Rename section", systemImage: "pencil") { newName = s.name; renamingSection = s }
-        Button("Delete section", systemImage: "trash", role: .destructive) { save(SideLayout.deleteSection(l, s.id)) }
+        Button("Rename folder", systemImage: "pencil") { newName = s.name; renamingSection = s }
+        Button("Delete folder", systemImage: "trash", role: .destructive) { save(SideLayout.deleteSection(l, s.id)) }
       }
     }
   }
 
-  /** Press and hold (board 7): Pin, Move to section, Mark as unread, Rename, Hide, and the rest of what a chat can do. */
-  @ViewBuilder private func menu(_ e: ChatEntry, layout l: SidebarLayout) -> some View {
+  /**
+   * Press and hold (board 11): Mark unread, Pin, Move to (its folders open in place, inside the menu),
+   * Share as template, Hide, and More for the rest (Rename, Mute, Agent profile, Copy ID, Leave, Delete).
+   */
+  private func liftItems(_ e: ChatEntry, layout l: SidebarLayout) -> [LiftItem] {
+    let done = { (work: @escaping () -> Void) in { lifted = nil; work() } }
     let pinned = l.pins.contains(e.key)
     let channel = e.channel.flatMap { c in store.channels.first { $0.id == c.id } } ?? e.channel
     let muted = channel?.isMuted == true
-    if pinned { Button("Unpin", systemImage: "pin.slash") { unpin(e, l) } }
-    else { Button("Pin", systemImage: "pin") { pin(e, l) } }
-    if !guest {
-      let here = l.sections.first { $0.items.contains(e.key) }?.id ?? SideLayout.none
-      Menu("Move to section", systemImage: "folder") {
-        Button { move(e, to: SideLayout.none, l) } label: { Label("No section", systemImage: here == SideLayout.none && !pinned ? "checkmark" : "tray") }
-        ForEach(l.sections, id: \.id) { s in
-          Button { move(e, to: s.id, l) } label: { Label(s.name, systemImage: here == s.id && !pinned ? "checkmark" : "folder") }
-        }
-        Button("New section", systemImage: "plus") { newSection(with: e) }
-      }
-    }
+    var out: [LiftItem] = []
     if isUnread(e, l) {
-      Button("Mark as read", systemImage: "checkmark.message") {
+      out.append(LiftItem(title: "Mark read", symbol: "envelope.open", action: done {
         save(SideLayout.clearUnread(l, e.key))
         if let id = channel?.id, e.badge > 0 { action.run { try await store.readChannel(id) } }
-      }
+      }))
     } else {
-      Button("Mark as unread", systemImage: "message.badge") { save(SideLayout.markUnread(l, e.key)) }
+      out.append(LiftItem(title: "Mark unread", symbol: "envelope", action: done { save(SideLayout.markUnread(l, e.key)) }))
     }
-    if canRename(e) { Button("Rename", systemImage: "pencil") { newName = e.name; renaming = e } }
-    Button("Hide", systemImage: "eye.slash") { save(SideLayout.hide(l, e.key)) }
-    Button(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash") {
+    out.append(pinned ? LiftItem(title: "Unpin", symbol: "pin.slash", action: done { unpin(e, l) }) : LiftItem(title: "Pin", symbol: "pin", action: done { pin(e, l) }))
+    if !guest {
+      let here = l.sections.first { $0.items.contains(e.key) }?.id ?? SideLayout.none
+      var folders = l.sections.map { s in LiftItem(title: s.name, symbol: "folder", checked: here == s.id && !pinned, action: done { move(e, to: s.id, l) }) }
+      folders.append(LiftItem(title: "Unsorted", symbol: "tray", checked: here == SideLayout.none && !pinned, action: done { move(e, to: SideLayout.none, l) }))
+      folders.append(LiftItem(title: "New folder", symbol: "plus", action: done { newSection(with: e) }))
+      out.append(LiftItem(title: "Move to", symbol: "folder", children: folders))
+    }
+    if e.isTeam, store.canManage, channel?.settings?.team?.steps?.isEmpty == false {
+      out.append(LiftItem(title: "Share as template", symbol: "doc.text", action: done { templateName = e.name; templating = e }))
+    }
+    out.append(LiftItem(title: "Hide", symbol: "eye.slash", destructive: true, action: done { save(SideLayout.hide(l, e.key)) }))
+    var more: [LiftItem] = []
+    if canRename(e) { more.append(LiftItem(title: "Rename", symbol: "pencil", action: done { newName = e.name; renaming = e })) }
+    more.append(LiftItem(title: muted ? "Unmute" : "Mute", symbol: muted ? "bell" : "bell.slash", action: done {
       action.run { let c = try await ensureChannel(e); try await store.setChannelPrefs(c.id, ["notify": AnyEncodable(muted ? "default" : "mute")]) }
-    }
-    if case .agent(let a) = e.kind { Button("Agent profile", systemImage: "person.crop.circle") { path.append(store.agent(a.id) ?? a) } }
-    if e.isTeam, channel?.name != "general" { Button("Leave team", systemImage: "rectangle.portrait.and.arrow.right") { leaving = e } }
+    }))
+    if case .agent(let a) = e.kind { more.append(LiftItem(title: "Agent profile", symbol: "person.crop.circle", action: done { path.append(store.agent(a.id) ?? a) })) }
+    more.append(LiftItem(title: "Copy ID", symbol: "doc.on.doc", action: done { UIPasteboard.general.string = e.key.dropFirst(2).description }))
+    if e.isTeam, channel?.name != "general" { more.append(LiftItem(title: "Leave team", symbol: "rectangle.portrait.and.arrow.right", action: done { leaving = e })) }
     if store.canManage, !(e.isTeam && channel?.name == "general") {
-      Button("Delete", systemImage: "trash", role: .destructive) { deleting = e }
+      more.append(LiftItem(title: "Delete", symbol: "trash", destructive: true, action: done { deleting = e }))
     }
+    out.append(LiftItem(title: "More", symbol: "ellipsis", children: more))
+    return out
+  }
+
+  private func saveTemplate(_ channelId: String, _ name: String) {
+    let clean = String(name.trimmingCharacters(in: .whitespaces).prefix(60))
+    guard !clean.isEmpty else { return }
+    action.run { try await store.saveTeamTemplate(channelId: channelId, name: clean) }
   }
 
   // MARK: what the menu does
@@ -481,7 +529,6 @@ struct ChatsView: View {
     let l = layout
     let id = "s\(String(Int(Date().timeIntervalSince1970 * 1000), radix: 36))"
     let name = SideLayout.newSectionName(l)
-    filter = "all"
     save(SideLayout.addSection(l, name: name, id: id, key: e?.key))
     newName = name
     renamingSection = SideLayout.Placed(id: id, name: name, folded: false, keys: [])
@@ -575,6 +622,8 @@ struct ChatsView: View {
   }
 
   private func openEntry(_ entry: ChatEntry) {
+    // the finger lifting after a press and hold isn't a tap
+    guard lifted == nil else { return }
     // opening a chat you marked unread clears the mark
     let l = layout
     if (l.unread ?? []).contains(entry.key) { save(SideLayout.clearUnread(l, entry.key)) }
@@ -603,7 +652,6 @@ struct ChatsView: View {
         path.append(ChatsScreen.note(path: notePath))
       }
       search = ""
-      searchFocused = false
     }
   }
 
@@ -620,7 +668,7 @@ struct ChatsView: View {
       } else { path = NavigationPath() }
     case .chats:
       if sheet == "team" { sheet = nil }
-      search = ""; searchFocused = false
+      search = ""
       path = NavigationPath()
     case .newTeam:
       path = NavigationPath()
@@ -657,13 +705,16 @@ struct ChatAvatar: View {
 }
 
 /** A row (80pt): the bubble, its name and time, and up to two lines of what was said or what it's doing. */
-struct ChatRow<Menu: View>: View {
+struct ChatRow: View {
   @Environment(Store.self) private var store
   var entry: ChatEntry
   var unread: Bool
+  /** waiting on you (signing in, an approval, an answer): the blue dot, like unread */
+  var needs = false
   var open: () -> Void
   @Binding var path: NavigationPath
-  @ViewBuilder var menu: Menu
+  /** press and hold (board 11): lift it with its menu; nil = no menu (search results) */
+  var onHold: ((CGRect) -> Void)? = nil
   @State private var action = FormAction()
 
   private var channel: Channel? { entry.channel.flatMap { c in store.channels.first { $0.id == c.id } } ?? entry.channel }
@@ -672,14 +723,9 @@ struct ChatRow<Menu: View>: View {
   var body: some View {
     Button(action: open) {
       HStack(spacing: 12) {
+        // needs you, or unread without a count: one blue dot on the bubble's top-left edge (web round 6)
         ChatAvatar(entry: entry, size: 48)
-          .overlay(alignment: .topTrailing) {
-            if unread && !needsTeam && entry.badge == 0 {
-              Circle().fill(Palette.accent).frame(width: 11, height: 11).overlay(Circle().stroke(Palette.ground, lineWidth: 2)).offset(x: 2, y: -2)
-            } else if needsTeam {
-              Circle().fill(Color(hex: 0xFF9F0A)).frame(width: 11, height: 11).overlay(Circle().stroke(Palette.ground, lineWidth: 2)).offset(x: 2, y: -2)
-            }
-          }
+          .dotOnEdge(needs || (unread && entry.badge == 0) ? ChatDot.blue : nil, size: 11)
         VStack(alignment: .leading, spacing: 2) {
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(entry.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
@@ -704,7 +750,8 @@ struct ChatRow<Menu: View>: View {
     .buttonStyle(.pressRow)
     .accessibilityElement(children: .combine)
     .accessibilityIdentifier(entry.isTeam ? "team-row" : "chat-row")
-    .contextMenu { menu }
+    // board 11: the chat lifts as a small card (its name and what was said last) and everything else blurs
+    .modifier(HoldIf(hold: onHold))
     .swipeActions(edge: .leading, allowsFullSwipe: false) {
       if channel != nil { Button("Mark as read", systemImage: "checkmark") { action.run { try await store.readChannel(channel!.id) } }.tint(Palette.accent) }
     }
@@ -712,12 +759,6 @@ struct ChatRow<Menu: View>: View {
       muteButton.tint(.gray)
     }
     .managementAlert(action)
-  }
-
-  /** a team that waits on you gets the orange dot (an agent's bubble hops with its own) */
-  private var needsTeam: Bool {
-    guard entry.isTeam, store.role != "guest", let id = channel?.id else { return false }
-    return store.pendingApprovals.contains { $0.channelId == id }
   }
 
   /** an agent is replying in this team right now */
@@ -744,21 +785,11 @@ struct ChatRow<Menu: View>: View {
       Text("Needs sign-in · \(HarnessChoice.label(signIn.harness)) on \(signIn.where_)").font(Self.line).foregroundStyle(Palette.statusNeedsText).lineLimit(2)
     } else if let waiting = needsApproval {
       Text("Needs approval" + (waiting.isEmpty ? "" : " · \(waiting)")).font(Self.line).foregroundStyle(Palette.statusNeedsText).lineLimit(2)
-    } else if let line = channel.flatMap({ Loops.listLine($0) }) {
-      // where a chat with an agent stands: waiting on you, when it comes back, or done
-      switch line {
-      case .waiting(let text):
-        Text(text).font(Self.line).foregroundStyle(Palette.statusNeedsText).lineLimit(2)
-      case .back(let text):
-        HStack(spacing: 5) {
-          Image(systemName: "clock").font(.system(size: 13)).foregroundStyle(Palette.faint)
-          Text(text).font(Self.line).foregroundStyle(Palette.muted).lineLimit(2)
-        }
-      case .done:
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-          Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.statusOnline).accessibilityLabel("Done")
-          Text(Self.mentioned(preview)).font(Self.line).foregroundStyle(Palette.muted).lineLimit(2)
-        }
+    } else if let line = channel.flatMap({ Loops.listLine($0) }), case .done = line {
+      // round 6: under the name is its last message, not where the chat stands (waiting on you lights the dot); done keeps its tick
+      HStack(alignment: .firstTextBaseline, spacing: 5) {
+        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.statusOnline).accessibilityLabel("Done")
+        Text(Self.mentioned(preview)).font(Self.line).foregroundStyle(Palette.muted).lineLimit(2)
       }
     } else {
       Text(Self.mentioned(preview)).font(Self.line).foregroundStyle(Palette.muted).lineLimit(2)
@@ -785,7 +816,10 @@ struct ChatRow<Menu: View>: View {
     return out
   }
 
-  private var preview: String {
+  private var preview: String { Self.line(entry, store: store) }
+
+  /** the row's second line: what was said last, or what it does */
+  static func line(_ entry: ChatEntry, store: Store) -> String {
     if let m = entry.last, m.deletedAt == nil {
       var text = SearchText.clean(m.body, max: 120)
       if text.isEmpty, !m.files.isEmpty { text = "Sent \(m.files.count == 1 ? "a file" : "\(m.files.count) files")" }
@@ -796,7 +830,10 @@ struct ChatRow<Menu: View>: View {
       }
     }
     switch entry.kind {
-    case .agent(let a): return a.settings?.description.flatMap { $0.isEmpty ? nil : $0 } ?? a.settings?.role.flatMap { $0.isEmpty ? nil : $0 } ?? "No messages yet"
+    // never spoke: what it does, so the row isn't blank
+    case .agent(let a):
+      let live = store.agent(a.id) ?? a
+      return live.settings?.role.flatMap { $0.trimmed.isEmpty ? nil : $0.trimmed } ?? live.settings?.description.flatMap { $0.isEmpty ? nil : $0 } ?? "No messages yet"
     case .team(let c):
       if let leads = c.leadLine(agents: store.agents) { return leads }
       return c.topic.isEmpty ? "No messages yet" : c.topic
@@ -814,6 +851,29 @@ struct ChatRow<Menu: View>: View {
     Button(muted ? "Unmute" : "Mute", systemImage: muted ? "bell" : "bell.slash") {
       action.run { let c = try await ensureChannel(); try await store.setChannelPrefs(c.id, ["notify": AnyEncodable(muted ? "default" : "mute")]) }
     }
+  }
+}
+
+/** What a held chat lifts into (board 11): its bubble and name, then what was said last. */
+struct ChatPeek: View {
+  var entry: ChatEntry
+  var line: String
+  var width: CGFloat = 320
+  var lines = 4
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(spacing: 10) {
+        ChatAvatar(entry: entry, size: 26)
+        Text(entry.name).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
+      }
+      Text(line).font(.system(size: 15)).foregroundStyle(Palette.text).lineLimit(lines)
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Palette.text.opacity(0.07)))
+    }
+    .padding(14)
+    .frame(width: width, alignment: .leading)
+    .background(Palette.sheet)
   }
 }
 
@@ -880,5 +940,13 @@ struct UnreadBadge: View {
         .badgePop(count)
         .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
     }
+  }
+}
+
+/** Press and hold on a row when it has a menu (search results have none). */
+private struct HoldIf: ViewModifier {
+  var hold: ((CGRect) -> Void)?
+  func body(content: Content) -> some View {
+    if let hold { content.liftOnHold(hold) } else { content }
   }
 }

@@ -2,7 +2,6 @@ import { GITHUB_URL } from "@bubble-ai/core";
 import { useEffect, useState } from "react";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
-import { href } from "../../router.ts";
 import { Button, Modal } from "../../components/ui.tsx";
 import { MotionMark } from "../../components/MotionMark.tsx";
 import { DesktopUpdates } from "./DesktopUpdates.tsx";
@@ -152,14 +151,10 @@ export function AboutPage() {
       )}
       {u?.state === "idle" && u.message && <Note>{u.message}</Note>}
       {error && <Note bad>{error}</Note>}
+      {/* What's new, Help and the welcome live on the Profile's Help card and the Help page */}
       <Group>
-        <SRow id="news" />
-        <SRow id="help" to={href({ view: "help" })} />
         <SRow id="source" to={GITHUB_URL} external value="GitHub" />
-      </Group>
-      <Group title="More">
         <SRow id="hub" value={<HubAddress />} />
-        <SRow id="welcome" to={href({ view: "welcome", intro: true })} />
         <RemoveWispRow />
       </Group>
       {confirm && (

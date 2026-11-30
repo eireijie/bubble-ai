@@ -1,10 +1,10 @@
 import SwiftUI
 
-// The smaller pages of an agent: who can ask it, connected apps, skills, memory, activity and a run.
+// The smaller pages of an agent: who can message it, its apps and skills, memory, activity and a run.
 
-// MARK: who can ask it
+// MARK: who can message
 
-/** Who can ask it (agent-Access.dc.html): only me, anyone, or picked people; plus the device's own rule. */
+/** Who can message (agent-Access.dc.html): only me, anyone, or picked people; plus the device's own rule. */
 struct AgentWhoPage: View {
   @Environment(Store.self) private var store
   @Environment(\.dismiss) private var dismiss
@@ -24,7 +24,7 @@ struct AgentWhoPage: View {
   private var dirty: Bool { mode != saved || (mode == "people" && people != savedPeople) }
 
   var body: some View {
-    AgentFrame(title: "Who can ask it", subtitle: current.name) {
+    AgentFrame(title: "Who can message", subtitle: current.name) {
       if canSet && !locked {
         CardGroup {
           ChoiceRow(title: "Only me", selected: mode == "me") { mode = "me" }
@@ -68,17 +68,22 @@ struct AgentWhoPage: View {
   }
 }
 
-// MARK: connected apps
+// MARK: apps and skills
 
-/** Connected apps (agent-Apps.dc.html): turn each app on or off for this agent only. */
+/**
+ * Apps and skills (agent-Apps.dc.html, agent-Skills.dc.html): one page for both. Turn each connected app
+ * and each skill on or off for this agent only; Connect an app and Browse skills open the Marketplace.
+ */
 struct AgentAppsPage: View {
   @Environment(Store.self) private var store
   var agent: Agent
   @State private var action = FormAction()
   @State private var loaded = false
+  @State private var skillsLoaded = false
 
   var body: some View {
-    AgentFrame(title: "Connected apps", subtitle: agent.name) {
+    AgentFrame(title: "Apps and skills", subtitle: agent.name) {
+      CardCaption("Apps")
       if store.connectors.isEmpty {
         AgentCard { Text(loaded ? "No apps are connected yet." : "Loading…").font(.system(size: 15)).foregroundStyle(Palette.muted) }
       } else {
@@ -94,37 +99,11 @@ struct AgentAppsPage: View {
         }
         .disabled(!store.canManage || action.busy)
       }
-      CardCaption("Turn an app off to take it away from \(agent.name) only. Other agents keep it.")
-      AgentError(text: action.error)
       NavigationLink { ConnectorsView() } label: { PillLabel(title: "Connect an app", kind: .secondary) }
         .buttonStyle(.plain).accessibilityIdentifier("apps-connect")
-    }
-    .task {
-      try? await store.refreshConnectors()
-      loaded = true
-    }
-  }
-
-  private func set(_ app: AppConnector, _ on: Bool) {
-    var ids = Set(app.agentIds ?? [])
-    if on { ids.insert(agent.id) } else { ids.remove(agent.id) }
-    action.run { _ = try await store.saveConnector(app.id, ["agentIds": AnyEncodable(ids.sorted())]) }
-  }
-}
-
-// MARK: skills
-
-/** Skills (agent-Skills.dc.html): which skills this agent has; Browse skills opens the shop. */
-struct AgentSkillsPage: View {
-  @Environment(Store.self) private var store
-  var agent: Agent
-  @State private var action = FormAction()
-  @State private var loaded = false
-
-  var body: some View {
-    AgentFrame(title: "Skills", subtitle: agent.name) {
+      CardCaption("Skills")
       if store.skills.isEmpty {
-        AgentCard { Text(loaded ? "No skills yet. Browse skills to add some." : "Loading…").font(.system(size: 15)).foregroundStyle(Palette.muted) }
+        AgentCard { Text(skillsLoaded ? "No skills yet." : "Loading…").font(.system(size: 15)).foregroundStyle(Palette.muted) }
       } else {
         CardGroup {
           ForEach(store.skills) { skill in
@@ -138,14 +117,23 @@ struct AgentSkillsPage: View {
         }
         .disabled(!store.canManage || action.busy)
       }
-      AgentError(text: action.error)
-      NavigationLink { MarketplaceView() } label: { PillLabel(title: "Browse skills", kind: .secondary) }
+      NavigationLink { MarketplaceView(start: .skills) } label: { PillLabel(title: "Browse skills", kind: .secondary) }
         .buttonStyle(.plain).accessibilityIdentifier("skills-browse")
+      CardCaption("Turning one off takes it from \(agent.name) only. Other agents keep it.")
+      AgentError(text: action.error)
     }
     .task {
-      try? await store.refreshSkills()
+      try? await store.refreshConnectors()
       loaded = true
+      try? await store.refreshSkills()
+      skillsLoaded = true
     }
+  }
+
+  private func set(_ app: AppConnector, _ on: Bool) {
+    var ids = Set(app.agentIds ?? [])
+    if on { ids.insert(agent.id) } else { ids.remove(agent.id) }
+    action.run { _ = try await store.saveConnector(app.id, ["agentIds": AnyEncodable(ids.sorted())]) }
   }
 
   private func set(_ skill: HelperSkill, _ on: Bool) {

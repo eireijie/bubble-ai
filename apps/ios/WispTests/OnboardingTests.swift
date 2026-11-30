@@ -13,6 +13,19 @@ final class OnboardingTests: XCTestCase {
     return d
   }
 
+  // MARK: where it works
+
+  func testWherePageComesRightAfterHowItStarts() {
+    let all = OnboardingFlow.Step.allCases
+    XCTAssertEqual(all.firstIndex(of: .whereTo), all.firstIndex(of: .start)! + 1)
+    XCTAssertEqual(all.firstIndex(of: .ai), all.firstIndex(of: .whereTo)! + 1)
+  }
+
+  func testWherePicksGoToTheHubAsItsWords() {
+    XCTAssertEqual(WorkPlace.allCases.map(\.rawValue), ["shared", "device", "none"])
+    XCTAssertEqual(WorkPlace.shared.title, "Shared desktop")
+  }
+
   // MARK: pick your agent
 
   func testUsesTheOwnersNamesInOrder() {
@@ -167,6 +180,14 @@ final class OnboardingTests: XCTestCase {
     XCTAssertEqual(OnboardingAI.harness(for: "xai", kind: "key", providers: providers, support: []), "hermes")
   }
 
+  func testMoreAppsOffersOnlyWhatCanBeSetUp() {
+    // Goose installs with one tap now; Cursor only by hand, so it shows once the computer has it
+    let ids = OnboardingAI.offered { _ in false }.map(\.id)
+    XCTAssertTrue(ids.contains("goose"))
+    XCTAssertFalse(ids.contains("cursor"))
+    XCTAssertTrue(OnboardingAI.offered { $0 == "cursor" }.map(\.id).contains("cursor"))
+  }
+
   func testTheAIPageOneButton() {
     XCTAssertEqual(OnboardingAI.next(nil, signedIn: false, installed: false, hasDevice: true), .none)
     XCTAssertEqual(OnboardingAI.next("claude-code", signedIn: true, installed: true, hasDevice: true), .use)
@@ -188,27 +209,24 @@ final class OnboardingTests: XCTestCase {
   // MARK: Make it yours and Connect (BubbleSetup.tsx)
 
   func testTheMessageItWouldSend() {
-    XCTAssertEqual(SetupGoals.sample(["inbox", "cal"], talk: .balanced, when: .morning), "Morning. 3 emails need a reply and your 2pm moved to 3. Want me to handle it?")
-    XCTAssertEqual(SetupGoals.sample(["cal"], talk: .brief, when: .morning), "Morning. Your 2pm moved to 3.")
-    XCTAssertEqual(SetupGoals.sample(["cal"], talk: .brief, when: .needed), "Heads up: your 2pm moved to 3.")
-    XCTAssertEqual(SetupGoals.sample([], talk: .detailed, when: .evening), "Today's wrap-up: Nothing needs you yet.")
-    XCTAssertTrue(SetupGoals.sample(["code", "research", "orders"], talk: .detailed, when: .morning).hasSuffix("Say go and I'll send it."))
+    XCTAssertEqual(SetupGoals.sample(["days"], talk: .short, when: .morning, about: "", person: "Sam Lee"), "Morning, Sam! The dentist is at 10, so I moved the gym to 6.")
+    XCTAssertEqual(SetupGoals.sample(["days"], talk: .short, when: .needed, about: "", person: "Sam Lee"), "Hey Sam, the dentist is at 10, so I moved the gym to 6.")
+    XCTAssertEqual(SetupGoals.sample([], talk: .friendly, when: .evening, about: "", person: ""), "Evening. Tell me what's on your mind and I'll take it from there.")
+    let s = SetupGoals.sample(["days", "people"], talk: .thorough, when: .morning, about: "I work weekends.", person: "Sam")
+    XCTAssertTrue(s.contains("Also, it's your mom's birthday Saturday. Want me to find a gift?"))
+    XCTAssertTrue(s.hasSuffix("say go and I'll handle it. (I'll keep in mind: I work weekends.)"))
   }
 
-  func testInstructionsAndRoleFromWhatWasPicked() {
-    XCTAssertEqual(SetupGoals.role(["inbox", "code"]), "Helps with email and code.")
+  func testPicksGoToTheAgentAndShapeItsInstructions() {
+    XCTAssertEqual(SetupGoals.picksMessage(["days"], about: "  student,  I love hiking. "), "I'd like help with: keeping my days on track. About me: student, I love hiking.")
+    XCTAssertEqual(SetupGoals.picksMessage([], about: ""), "I'm not sure yet what I'd like help with.")
+    XCTAssertEqual(SetupGoals.role(["days"]), "Helps with keeping my days on track.")
     XCTAssertEqual(SetupGoals.role([]), OnboardingText.noGoalRole)
-    let text = SetupGoals.instructions(agent: "Juno", person: "Sam Lee", goals: ["inbox"], talk: .brief, when: .needed)
-    XCTAssertTrue(text.hasPrefix("You are Juno, Sam's agent in Bubble AI. Your job: help with email."))
-    XCTAssertTrue(text.hasSuffix("Keep messages short: one or two lines. Only message Sam when something needs them."))
-  }
-
-  func testConnectListsOnlyAppsThatConnectFromHere() {
-    let opts = ["notion": SignInOption(signIn: true), "linear": SignInOption(signIn: true), "vercel": SignInOption(signIn: true), "github": SignInOption(signIn: false), "gmail": SignInOption(signIn: false)]
-    XCTAssertEqual(SetupGoals.connectable(["code", "research"], options: opts, onMac: false).map(\.id), ["notion", "linear", "vercel"])
-    // Gmail can't sign in yet: nothing to connect for email off a Mac; Messages on one
-    XCTAssertEqual(SetupGoals.connectable(["inbox"], options: opts, onMac: false).map(\.id), [])
-    XCTAssertEqual(SetupGoals.connectable(["inbox", "cal"], options: opts, onMac: true).map(\.id), ["messages", "calendar", "reminders"])
+    let text = SetupGoals.instructions(agent: "Juno", person: "Sam Lee", goals: ["msgs"], talk: .short, when: .needed, about: "I work nights")
+    XCTAssertTrue(text.hasPrefix("You are Juno, Sam's agent in Bubble AI. Your job: help with staying on top of my messages."))
+    XCTAssertTrue(text.contains("About Sam, in their words: \"I work nights.\""))
+    XCTAssertTrue(text.hasSuffix("Keep messages short: one or two lines. Only message Sam when something matters."))
+    XCTAssertEqual(SetupGoals.all.count, 8)
     XCTAssertEqual(SetupPath.simple.features, .simple)
   }
 
@@ -380,8 +398,9 @@ final class OnboardingTests: XCTestCase {
     XCTAssertEqual(start.connectors.map(\.id), ["cn1"])
     let request = try sent("POST", "/api/connectors/connect")
     let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
-    // only which apps, where to come back to, and who gets them: nothing the person typed
-    XCTAssertEqual(Set(body.keys), ["catalogIds", "origin", "returnTo", "agentIds"])
+    // only which apps, where to come back to, and who gets them (every agent, like the web): nothing the person typed
+    XCTAssertEqual(Set(body.keys), ["catalogIds", "origin", "returnTo", "allAgents"])
+    XCTAssertEqual(body["allAgents"] as? Bool, true)
     XCTAssertEqual(body["catalogIds"] as? [String], ["notion"]); XCTAssertEqual(body["returnTo"] as? String, "close"); XCTAssertEqual(body["origin"] as? String, "https://management.test:8443")
     // the browser sheet only opens web pages
     XCTAssertNil(BrowserPage("javascript:alert(1)")); XCTAssertNil(BrowserPage("wisp://pair")); XCTAssertNil(BrowserPage(nil))

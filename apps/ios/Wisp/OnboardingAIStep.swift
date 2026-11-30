@@ -16,6 +16,8 @@ enum OnboardingAI {
   ]
   /** every other app an agent can run on, smaller, under "More apps" */
   static var more: [HarnessChoice] { HarnessChoice.all.filter { h in h.protocolName != "mcp" && !featured.contains { $0.harness == h.id } } }
+  /** the ones to offer: Bubble AI installs it, or the computer has it (Cursor installs only by hand, so it would end in an error) */
+  static func offered(installed: (String) -> Bool) -> [HarnessChoice] { more.filter { HarnessChoice.oneTapInstall.contains($0.id) || installed($0.id) } }
 
   /** The best harness for a provider and kind of connection, from the shared support table. */
   static func harness(for provider: String, kind: String, providers: [ModelProviderInfo], support: [CredentialSupport]) -> String {
@@ -160,7 +162,7 @@ struct OnboardingAIStep: View {
         }
         ObLabel(text: "More apps")
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-          ForEach(OnboardingAI.more) { h in
+          ForEach(OnboardingAI.offered(installed: installed)) { h in
             Button { pick(h.id) } label: {
               HStack(spacing: 8) {
                 BrandLogo(id: h.id, size: 22)

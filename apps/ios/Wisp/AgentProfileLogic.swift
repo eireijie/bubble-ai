@@ -38,7 +38,10 @@ enum AgentLine {
       }
     }
     if agent.computerId != nil { return "Ready" }
-    return agent.settings?.headless == true ? "Headless" : device?.name ?? "None yet"
+    if agent.settings?.headless == true { return "Headless" }
+    // its state, not the device's name: Runs on names the device (board 16c)
+    guard let device else { return "None yet" }
+    return device.online == true ? "Idle" : "Offline"
   }
 
   /** The Routines row: how many are on. */
@@ -57,7 +60,7 @@ enum AgentLine {
     return agent.settings?.respondTo ?? "anyone"
   }
 
-  /** Who can ask it, in the row's words. */
+  /** Who can message it, in the row's words. */
   static func respond(_ agent: Agent, device: AgentNode? = nil) -> String {
     switch askMode(agent, device: device) {
     case "me": "Only me"
@@ -149,7 +152,7 @@ enum RunLine {
   }
 }
 
-/** Picked people on "Who can ask it", and what saves. */
+/** Picked people on "Who can message", and what saves. */
 enum AskWho {
   /** the settings to send for a choice; the people only matter for "people" */
   static func settings(_ mode: String, people: Set<String>) -> Fields {

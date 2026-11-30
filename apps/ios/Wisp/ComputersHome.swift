@@ -114,7 +114,6 @@ struct ComputerStatus: View {
 /** Every computer in one place: devices with their agents' computers, cloud computers, phones. */
 struct ComputersView: View {
   @Environment(Store.self) private var store
-  @Environment(\.openSettings) private var openSettings
   @State private var path: [ComputersRoute] = []
   @State private var chooser = false
   @State private var pending: AddChoice?
@@ -135,7 +134,7 @@ struct ComputersView: View {
     NavigationStack(path: $path) {
       VStack(spacing: 0) {
         TopBar {
-          Button { openSettings() } label: { ProfileCircle() }.buttonStyle(.press).accessibilityIdentifier("profile-button")
+          EmptyView()
         } center: {
           VStack(spacing: 1) {
             Text("Computers").font(.system(size: 20, weight: .bold)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
@@ -160,6 +159,7 @@ struct ComputersView: View {
       }
       .background(Palette.ground.ignoresSafeArea())
       .toolbar(.hidden, for: .navigationBar)
+      .mainBar()
       .navigationDestination(for: ComputersRoute.self) { route in
         switch route {
         case .computer(let id): ComputerDetail(computerId: id)

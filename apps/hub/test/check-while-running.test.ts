@@ -26,10 +26,10 @@ const fake: HarnessAdapter = {
   binary: "true",
   async run(input) {
     calls.push(input);
-    if (isCheck(input)) return { finalText: `{"run": true, "source": 1, "sentence": "x"}` };
+    if (isCheck(input)) return { finalText: `{"run": true, "source": 1, "sentence": "x"}`, sessionId: null };
     const agent = hub.store.agent(agentId)!;
-    checkAnswer = hub.gate.harnessChecker(agent, "Is this asked for?");
-    return { finalText: `checked: ${await checkAnswer}` };
+    checkAnswer = hub.gate.harnessChecker(agent, "Is this asked for?", null);
+    return { finalText: `checked: ${await checkAnswer}`, sessionId: null };
   },
 };
 

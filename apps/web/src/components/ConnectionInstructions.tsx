@@ -23,14 +23,14 @@ export function ConnectionInstructions({
   const shell = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
   const config =
     format === "claude"
-      ? `claude mcp add bubble-ai --env BUBBLE_URL=${shell(hub)} --env BUBBLE_TOKEN=${shell(token)} -- wisp-mcp`
+      ? `claude mcp add bubble-ai --env BUBBLE_URL=${shell(hub)} --env BUBBLE_TOKEN=${shell(token)} -- bubble-ai-mcp`
       : format === "codex"
-        ? `[mcp_servers.wisp]\ncommand = "wisp-mcp"\nenv = { BUBBLE_URL = ${JSON.stringify(hub)}, BUBBLE_TOKEN = ${JSON.stringify(token)} }`
+        ? `[mcp_servers.bubble-ai]\ncommand = "bubble-ai-mcp"\nenv = { BUBBLE_URL = ${JSON.stringify(hub)}, BUBBLE_TOKEN = ${JSON.stringify(token)} }`
         : JSON.stringify(
             {
               mcpServers: {
-                wisp: {
-                  command: "wisp-mcp",
+                "bubble-ai": {
+                  command: "bubble-ai-mcp",
                   env: { BUBBLE_URL: hub, BUBBLE_TOKEN: token },
                 },
               },

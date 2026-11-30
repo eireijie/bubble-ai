@@ -63,7 +63,7 @@ struct LoginsView: View {
   private func agentName(_ id: String) -> String { store.agent(id)?.name ?? "An agent" }
 
   var body: some View {
-    MarketScreen(title: "Logins", screenId: "logins") {
+    MarketScreen(title: "Passwords", screenId: "logins") {
       Text("Agents sign in to websites through your password manager. Bubble AI never stores a password.").font(.system(size: 15)).foregroundStyle(Palette.muted).padding(.horizontal, 4)
       if !store.isOwner { MarketNote(text: "Only owners can change these. You can see how they're set.") }
       CardGroup {

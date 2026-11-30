@@ -10,7 +10,7 @@ const { execFile, spawn: nativeSpawn } = require("node:child_process");
 const LIST = {
   launchAgents: ["ai.wisp.hub", "ai.wisp.node", "ai.warren.hub", "ai.warren.node"],
   systemdUnits: ["wisp", "wisp-node", "warren", "warren-node"],
-  scheduledTasks: ["Wisp hub", "Wisp node", "Warren hub", "Warren node"],
+  scheduledTasks: ["Bubble AI hub", "Bubble AI node", "Wisp hub", "Wisp node", "Warren hub", "Warren node"],
   vm: /^(wisp|warren)-cmp_/,
   image: /(^|\/)(wisp|warren)-computer$/,
   // the app's own names, newest first, with the id its bundle has: Bubble AI, then Wisp and Warren from before the renames
@@ -337,7 +337,7 @@ function createRemoval({
     if (hub.wispDir && !installs.includes(hub.wispDir)) kept.push(`the Bubble AI folder at ${short(hub.wispDir)}`);
 
     // the hub goes with its service, or with the app when the app is what runs it
-    const hubService = services.some((s) => /^(ai\.(wisp|warren)\.hub|wisp|warren|(Wisp|Warren) hub)$/.test(s.name));
+    const hubService = services.some((s) => /^(ai\.(wisp|warren)\.hub|wisp|warren|(Bubble AI|Wisp|Warren) hub)$/.test(s.name));
     const tailscaleWith = hubService ? "services" : hub.localHub ? "app" : null;
     plan = { tailscaleWith, services, vms, images, commands, states, installs, data, bundles, appFiles, image, removeApp, items };
     return { items, manual, tailscale: (tailscale.serving || tailscale.door.length > 0) && !!tailscaleWith, tailscaleWith, kept };

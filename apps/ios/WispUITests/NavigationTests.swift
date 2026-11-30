@@ -19,38 +19,39 @@ final class NavigationTests: XCTestCase {
     app.launchEnvironment["BUBBLE_TOKEN"] = token
     app.launch()
 
-    let bar = app.tabBars.firstMatch
-    XCTAssertTrue(bar.buttons["Chats"].waitForExistence(timeout: 30))
-    for name in ["Inbox", "Chats", "Agents", "Computers", "More"] { XCTAssertTrue(bar.buttons[name].exists, name) }
-    XCTAssertFalse(bar.buttons["You"].exists, "The You tab is gone")
+    XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 30))
+    for id in ["tab-chats", "tab-computers", "tab-memory", "tab-marketplace", "home-initials"] { XCTAssertTrue(app.buttons[id].exists, id) }
+    XCTAssertFalse(app.buttons["tab-more"].exists, "More moved into the profile")
+    XCTAssertFalse(app.buttons["tab-profile"].exists, "Profile is a sheet from your initials")
+    XCTAssertFalse(app.buttons["tab-you"].exists, "The You tab is gone")
     settle(); shot("home")
 
     // + menu
     app.buttons["new-menu"].tap()
     XCTAssertTrue(app.buttons["New chat"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["New team"].exists)
-    XCTAssertTrue(app.buttons["New section"].exists)
+    XCTAssertTrue(app.buttons["New agent"].exists || app.buttons["Browse teams"].exists)
     settle(); shot("new-menu")
     app.buttons["New chat"].tap()
     settle(); shot("new-chat")
     app.buttons["Close"].firstMatch.tap()
 
-    // Agents and Inbox
-    bar.buttons["Agents"].tap(); settle(); shot("agents")
-    XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.exists)
-    bar.buttons["Inbox"].tap(); settle(); shot("inbox")
-    bar.buttons["Computers"].tap(); settle()
-    bar.buttons["Chats"].tap(); settle()
-
-    // settings sheet from the avatar
-    app.buttons["profile-button"].firstMatch.tap()
-    XCTAssertTrue(app.buttons["you-settings"].waitForExistence(timeout: 5))
+    // your profile from your initials: Agents, Needs you, the workspace
+    app.buttons["home-initials"].tap()
+    XCTAssertTrue(app.buttons["profile-agents"].waitForExistence(timeout: 5))
     settle(); shot("settings")
-    app.buttons["you-organizations"].tap()
-    XCTAssertTrue(app.buttons["org-new"].waitForExistence(timeout: 5))
+    app.buttons["profile-agents"].tap(); settle(); shot("agents")
+    XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.exists)
+    app.buttons["agents-back"].tap(); settle()
+    app.buttons["profile-needs-you"].tap(); settle(); shot("inbox")
+    app.navigationBars.buttons.element(boundBy: 0).firstMatch.tap(); settle()
+    app.buttons["profile-workspace"].tap()
+    XCTAssertTrue(app.buttons["org-join"].waitForExistence(timeout: 5))
     settle(); shot("organizations")
-    app.buttons["Close"].firstMatch.tap(); settle()
-    app.buttons["Close"].firstMatch.tap(); settle()
+    app.buttons["settings-back"].firstMatch.tap(); settle()
+    app.buttons["profile-close"].tap(); settle()
+    app.buttons["tab-computers"].tap(); settle()
+    app.buttons["tab-chats"].tap(); settle()
 
     // a chat
     let chat = app.buttons.containing(NSPredicate(format: "label CONTAINS 'general'")).firstMatch
@@ -61,7 +62,7 @@ final class NavigationTests: XCTestCase {
     XCTAssertTrue(app.textFields["composer-field"].exists || app.textViews["composer-field"].exists)
     settle(); shot("chat")
     app.buttons["chat-back"].tap()
-    XCTAssertTrue(bar.buttons["Chats"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 5))
   }
 
   private func settle() { Thread.sleep(forTimeInterval: 1.2) }

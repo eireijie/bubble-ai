@@ -194,6 +194,16 @@ CREATE TABLE IF NOT EXISTS agent_connectors (
   connector_id TEXT NOT NULL REFERENCES connectors(id) ON DELETE CASCADE,
   PRIMARY KEY (agent_id, connector_id)
 );
+CREATE TABLE IF NOT EXISTS connector_told (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  connector_id TEXT NOT NULL REFERENCES connectors(id) ON DELETE CASCADE,
+  told_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, connector_id)
+);
+CREATE TABLE IF NOT EXISTS device_tools (
+  connector_id TEXT PRIMARY KEY REFERENCES connectors(id) ON DELETE CASCADE,
+  node_id TEXT NOT NULL, tools_json TEXT NOT NULL DEFAULT '[]', error TEXT, checked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS skills (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL, slug TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
@@ -317,6 +327,12 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   keys_json TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_placements (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, stamp TEXT NOT NULL, handoff TEXT NOT NULL DEFAULT '',
+  handoff_pending INTEGER NOT NULL DEFAULT 0, moved_from TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, channel_id)
+);
 `;
 
 /** Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS won't add them to existing databases. */
@@ -396,6 +412,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["connectors", "key_to_agent", "INTEGER NOT NULL DEFAULT 0"],
   // the person's message a chain of delegated tasks started from (the action gate traces it back)
   ["tasks", "origin_message_id", "TEXT"],
+  // an agent asking to move a chat to another device
+  ["approvals", "move_json", "TEXT"],
   // last_run_at is when a run was requested; this is when one actually finished
   ["routines", "last_completed_at", "TEXT"],
   ["messages", "edited_at", "TEXT"],
@@ -414,6 +432,11 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   // on for every agent in the workspace, including ones made later
   ["skills", "all_agents", "INTEGER NOT NULL DEFAULT 0"],
   ["connectors", "all_agents", "INTEGER NOT NULL DEFAULT 0"],
+  // when an agent got a connector, and when one went on for every agent: for its one-time "You can now use …" line
+  ["agent_connectors", "connected_at", "TEXT"],
+  ["connectors", "all_agents_at", "TEXT"],
+  // a command that lives on one device: agents elsewhere reach its tools through the hub while that device is online
+  ["connectors", "node_id", "TEXT"],
   // signed in through Bubble AI's own app with GitHub, Slack or Google (null: the server's own MCP sign-in)
   ["connector_auth", "provider", "TEXT"],
   // where the browser goes after signing in ("#/connectors", or "close")

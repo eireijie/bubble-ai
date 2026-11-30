@@ -141,6 +141,38 @@ describe("who answers in a channel", () => {
     expect(hub.targets(await post(dm.id, "mail me at someone@example.com"), dm.workspaceId)).toEqual([atlas.id]);
   });
 
+  it("an agent wakes another only by asking it alone, never by listing several", async () => {
+    const ch = room({ name: "planning" }).data;
+    const fromAtlas = async (body: string) => ({ ...(await post(ch.id, body)), author: { kind: "agent" as const, id: atlas.id } });
+    expect(hub.targets(await fromAtlas("@nova can you pull the data?"), ch.workspaceId)).toEqual([nova.id]);
+    // a plan naming who does what is talk about them, not a hand-off
+    const sol = (await api("POST", "/api/agents", { handle: "sol", name: "Sol", harness: "custom" })).data;
+    expect(hub.targets(await fromAtlas("Plan: @nova does research, @sol does messaging, and I lead."), ch.workspaceId)).toEqual([]);
+    // naming itself doesn't count against it
+    expect(hub.targets(await fromAtlas("I'm @atlas; @sol, can you send it?"), ch.workspaceId)).toEqual([sol.id]);
+    // a person can still ask several at once
+    expect(hub.targets(await post(ch.id, "@nova and @sol, both of you"), ch.workspaceId).sort()).toEqual([nova.id, sol.id].sort());
+  });
+
+  it("sends the standing instructions, the conversation and the new message apart", async () => {
+    const dm = (await api("POST", `/api/dm/${atlas.id}`)).data;
+    await post(dm.id, "earlier: the CEG/VST pair looked best");
+    const msg = await post(dm.id, "run the backtest again");
+    const parts = await hub.buildRunParts(atlas.id, dm.id, null, msg.id);
+    expect(parts.system).toContain("You are @atlas");
+    expect(parts.system).not.toContain("run the backtest again");
+    expect(parts.context).toContain("CEG/VST");
+    expect(parts.prompt).toContain("run the backtest again");
+    expect(parts.prompt).not.toContain("You are @atlas");
+    expect(parts.prompt).not.toContain("CEG/VST");
+    // how to keep track and what to remember is standing, not repeated each turn
+    expect(parts.system).toContain("## Keeping track");
+    expect(parts.prompt).not.toContain("## Keeping track");
+    expect(parts.prompt).not.toContain("memory_remember");
+    // the joined form keeps all of it, for devices from before
+    expect(await hub.buildPrompt(atlas.id, dm.id, null, msg.id)).toContain("CEG/VST");
+  });
+
   it("only wakes @mentioned agents until the channel has a default agent", async () => {
     const ch = room({ name: "support" }).data;
     expect(ch.settings).toEqual({ defaultAgentId: null, replyInThread: false, instructions: "", team: null });

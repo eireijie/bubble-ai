@@ -1,17 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Copy, Download, ExternalLink, Link2, MoreHorizontal, Plus, RefreshCw, Smartphone } from "lucide-react";
-import { HARNESSES, OwnRemoteDesktop, REMOTE_APPS, REMOTE_APP_IDS, formatRustdeskId, harnessLabel, remoteDesktopLink, runsInVm, type Actor, type Agent, type DeviceRole, type HarnessInfo, type RemoteApp } from "@bubble-ai/core";
+import { HARNESSES, OwnRemoteDesktop, REMOTE_APPS, REMOTE_APP_IDS, formatRustdeskId, harnessLabel, oneTapInstall, remoteDesktopLink, runsInVm, type Actor, type Agent, type DeviceRole, type HarnessInfo, type RemoteApp } from "@bubble-ai/core";
 import { api, errorDetails } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { go, href } from "../router.ts";
 import { isSharedComputer, useDevices } from "../devices.ts";
 import { useFeature } from "../features.ts";
 import { CreateAgent } from "./CreateAgent.tsx";
-import { HowToInstall } from "./settings/runtimes.tsx";
+import { HowToInstall, installedNote } from "./settings/runtimes.tsx";
 import { HarnessLogo } from "../components/HarnessLogo.tsx";
 import { Toggle } from "./settings/parts.tsx";
 import { SheetHead, StartProblem, TilePicture, startComputer, toneText, useAddFlow, usePhones, useTileStatus } from "./ComputersParts.tsx";
-import { ASK_LEVELS, activityDot, askLevel, screenOffText, screenSwitch, sizeLine, updateExists, watchBlock, watchHref, type HubVersion, type SheetTarget } from "./computerState.ts";
+import { ASK_LEVELS, activityDot, askLevel, screenOffText, screenSwitch, sizeLine, updateExists, watchBlock, watchHref, type SheetTarget } from "./computerState.ts";
 import { connectionLine, type NodeInfo } from "./deviceBits.tsx";
 import { AgentAvatar, Button, CopyBlock, Field, Input, Menu, Modal, Problem, cx, timeAgo } from "../components/ui.tsx";
 import { copyText } from "../clipboard.ts";
@@ -170,7 +170,7 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
                 </button>
               )}
             </div>
-            {n?.update?.message && n.update.state !== "idle" && <p className={cx("px-0.5 text-[13px] whitespace-pre-wrap", n.update.state === "failed" ? "text-bad" : "text-muted")}>{n.update.message}</p>}
+            {n?.update?.message && <p className={cx("px-0.5 text-[13px] whitespace-pre-wrap", n.update.state === "failed" ? "text-bad" : "text-muted")}>{n.update.message}</p>}
             {c && c.kind !== "device" ? <StartProblem computer={c} className="px-0.5" /> : c?.status === "error" && c.statusText && <p className="px-0.5 text-[13px] text-bad">{c.statusText}</p>}
             <div className="flex gap-2">
               <Button variant="primary" className="flex-1" disabled={busy || !screenReady} onClick={() => void run(() => open(false))}>
@@ -278,21 +278,11 @@ function AskSheet({ node: n }: { node: NodeInfo }) {
 
 const ROLE_LABEL: Record<DeviceRole, string> = { vms: "Runs VMs", screen: "Uses its screen", headless: "Headless" };
 
-/** The hub's own version, to tell whether a device has a newer Bubble AI to get. Undefined while asking. */
-function useHubVersion(): HubVersion | null | undefined {
-  const [v, setV] = useState<HubVersion | null | undefined>(undefined);
-  useEffect(() => {
-    api<HubVersion>("GET", "/api/updates").then(setV, () => setV(null));
-  }, []);
-  return v;
-}
-
 /** The rest of a device: its kind, sharing, AI tools, agents, activity, updates, remote desktop, what is set only there, and Forget. */
 function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen?: ComputerInfo; open: (s: Sub) => void; refresh: () => Promise<void> }) {
   const isOwner = useStore((s) => s.me)?.role === "owner";
   const agents = useStore((s) => s.agents).filter((a) => a.nodeId === n.id);
   const remoteDesktop = useFeature("remoteDesktop");
-  const hub = useHubVersion();
   const [error, setError] = useState<string | null>(null);
   const canManage = n.mine || isOwner;
   const busyUpdate = n.update?.state === "updating" || n.update?.state === "restarting";
@@ -345,7 +335,7 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
         <Row label="Agents" value={agents.map((a) => a.name).join(", ") || "None yet"} onClick={() => open("agents")} />
         {screen && <Row label="Activity" onClick={() => open("activity")} />}
         {n.mine && remoteDesktop && <Row label="Remote desktop" value={way} onClick={() => open("remote")} />}
-        {isOwner && n.online && hub !== undefined && (busyUpdate || updateExists(n, hub)) && <Row act label={busyUpdate ? "Updating…" : "Update Bubble AI"} onClick={() => void update()} disabled={busyUpdate} />}
+        {isOwner && n.online && (busyUpdate || updateExists(n)) && <Row act label={busyUpdate ? "Updating…" : "Update Bubble AI"} onClick={() => void update()} disabled={busyUpdate} />}
       </div>
       {vmNo && n.mine && <p className="px-1 text-[13px] text-muted">{vmNo}</p>}
       {n.mine && (
@@ -487,8 +477,8 @@ function Harnesses({ node: n }: { node: NodeInfo }) {
     setError(null);
     setNote(null);
     try {
-      await api("POST", `/api/nodes/${n.id}/install`, { harness: h.id });
-      setNote(`${h.label} is installed. Sign it in on ${n.name}: ${h.login ?? h.binary}`);
+      const result = await api("POST", `/api/nodes/${n.id}/install`, { harness: h.id });
+      setNote(h.install?.installer === "hermes" ? installedNote(h, n.name, result) : `${h.label} is installed. Sign it in on ${n.name}: ${h.login ?? h.binary}`);
     } catch (e) {
       setError({ text: (e as Error).message, details: errorDetails(e) });
     } finally {
@@ -514,7 +504,7 @@ function Harnesses({ node: n }: { node: NodeInfo }) {
               <HarnessLogo harness={h.id} size={18} />
               <span className="min-w-0 flex-1 truncate font-medium">{h.label}</span>
               {!here ? (
-                h.install?.npm && n.mine ? (
+                oneTapInstall(h.id) && n.mine ? (
                   <button type="button" className={act} disabled={busy === h.id || !n.online} onClick={() => void install(h)}>
                     {busy === h.id ? "Installing…" : "Install"}
                   </button>

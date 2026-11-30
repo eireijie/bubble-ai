@@ -9,7 +9,7 @@ import { ConnectionInstructions } from "../components/ConnectionInstructions.tsx
 import { effortName, prettyModel } from "../components/EffortSlider.tsx";
 import { AppTile } from "../components/MarketParts.tsx";
 import { AGENT_TYPES, START_APPS, type AgentType, type AgentTypeId } from "./onboarding/agentTypes.ts";
-import { HARNESSES, accountsSignedIn, preferSignedIn, roleSentence, runsInVm, type Agent, type AgentSignIn, type Connector, type DiscoveredAgent, type Skill } from "@bubble-ai/core";
+import { HARNESSES, accountsSignedIn, offerToSetUp, preferSignedIn, roleSentence, runsInVm, type Agent, type AgentSignIn, type Connector, type DiscoveredAgent, type Skill } from "@bubble-ai/core";
 import { HarnessSignInButton } from "../components/HarnessSignInButton.tsx";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
@@ -400,7 +400,7 @@ export function sampleGreeting({ name, role, apps, instructions }: { name: strin
  * whose closed row says what's picked. "Bring one in" and "Make it a team" sit by Create.
  */
 /** `onCreated`: hand the new agent back (to a team being built, say) instead of opening its page. `nodeId`: start on this device. `template`: start from one of the agent templates. */
-export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringIn, template: startTemplate }: { nodes: NodeInfo[]; onClose: () => void; onCreated?: (agent: Agent) => void; nodeId?: string; bringIn?: boolean; template?: AgentTypeId }) {
+export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringIn, template: startTemplate, initialName, initialLook }: { nodes: NodeInfo[]; onClose: () => void; onCreated?: (agent: Agent) => void; nodeId?: string; bringIn?: boolean; template?: AgentTypeId; /** from the New agent sheet: what was already picked there */ initialName?: string; initialLook?: GhostAppearance }) {
   const refreshAgents = useStore((s) => s.refreshAgents);
   const agents = useStore((s) => s.agents);
   const computers = useStore((s) => s.computers);
@@ -434,14 +434,14 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
   }, [view]);
 
   // who it is
-  const [name, setName] = useState(() => suggestName(agents));
+  const [name, setName] = useState(() => initialName?.trim() || suggestName(agents));
   // only what was typed; without it a free handle follows the name
   const [handle, setHandle] = useState("");
   const [role, setRole] = useState("");
   const [instructions, setInstructions] = useState("");
   const [templateId, setTemplateId] = useState<AgentTypeId | null>(null);
   // every new agent gets a bubble of its own: round, in one of the bubble colours
-  const [appearance, setAppearance] = useState<GhostAppearance>(() => newBubbleLook());
+  const [appearance, setAppearance] = useState<GhostAppearance>(() => initialLook ?? newBubbleLook());
 
   // which AI and computer
   const [defaults, setDefaults] = useState<AgentDefaults | null | "error">(null);
@@ -457,6 +457,8 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
   // the AI was picked here: send it, rather than leave it to the defaults
   const aiPicked = useRef(false);
   const placePicked = useRef(false);
+  // a device picked here goes with it, even when the rest comes from your defaults
+  const devicePicked = useRef(false);
   // devices can arrive after the dialog opened with none: settle on one then
   const firstUsable = usable.find((n) => n.online)?.id ?? usable[0]?.id;
   useEffect(() => {
@@ -577,7 +579,8 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
   ];
   // every AI it can run with, the ones installed on the device first; the rest say "Not installed" and offer Install
   const notInstalled = (id: string) => !!node?.harnesses && !installed.has(id);
-  const runnable = harnesses.filter((h) => h.protocol !== "mcp").sort((a, b) => Number(notInstalled(a.id)) - Number(notInstalled(b.id)));
+  // one that installs only by hand (Cursor) is left out until the device has it: Install would only fail
+  const runnable = harnesses.filter((h) => h.protocol !== "mcp" && (h.id.startsWith("acp:") || offerToSetUp(h.id, !notInstalled(h.id)))).sort((a, b) => Number(notInstalled(a.id)) - Number(notInstalled(b.id)));
   const [installing, setInstalling] = useState<string | null>(null);
   const [installError, setInstallError] = useState<string | null>(null);
   const installHere = async (id: string) => {
@@ -650,7 +653,8 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
         if (useDefaults) {
           // the AI picked here, the rest placed by your defaults
           const ai = aiPicked.current && !external ? { harness, ...(model.trim() ? { model: model.trim() } : {}) } : {};
-          a = await api<Agent>("POST", "/api/agents", { ...common, ...ai, useDefaults: true, settings });
+          const where = devicePicked.current && nodeId && !external ? { nodeId } : {};
+          a = await api<Agent>("POST", "/api/agents", { ...common, ...ai, ...where, useDefaults: true, settings });
         } else {
           const computer: ComputerChoice = place.kind === "auto" ? { kind: "later" } : place;
           const computerId = external ? null : await resolveComputer(computer, nodeId, cleanName);
@@ -900,7 +904,7 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
                     </label>
 
                     {!invite && selectedHarness.protocol !== "mcp" && (
-                      <PlacePicker value={place} onChange={choosePlace} node={node} nodes={nodes} usable={usable} nodeId={nodeId} onNode={(id) => (setNodeId(id), choosePlace(place.kind === "auto" ? place : defaultComputer(nodes.find((n) => n.id === id), computers)))} auto={defaults !== "error" ? (summary?.computer ?? "Automatic") : null} advanced={pickWhere} />
+                      <PlacePicker value={place} onChange={choosePlace} node={node} nodes={nodes} usable={usable} nodeId={nodeId} onNode={(id) => ((devicePicked.current = true), setNodeId(id), choosePlace(place.kind === "auto" ? place : defaultComputer(nodes.find((n) => n.id === id), computers)))} auto={defaults !== "error" ? (summary?.computer ?? "Automatic") : null} advanced={pickWhere} />
                     )}
                     {!invite && place.kind !== "auto" && node && !node.online && (
                       <p role="status" className="text-xs text-warn">
@@ -1087,7 +1091,8 @@ export function RespondPicker({ value, onChange, disabled }: { value: RespondTo;
 
 /**
  * Where a new agent works, as tiles: Automatic (your defaults: the shared computer in Simple), its
- * own computer, your screen, or none. In Advanced, also the computers already here and the device.
+ * own computer, your screen, or none, and which device it runs on. In Advanced, also the
+ * computers already here.
  */
 function PlacePicker({ value, onChange, node, nodes, usable, nodeId, onNode, auto, advanced }: { value: Place; onChange: (p: Place) => void; node: NodeInfo | undefined; nodes: NodeInfo[]; usable: NodeInfo[]; nodeId: string; onNode: (id: string) => void; auto: string | null; advanced: boolean }) {
   const computers = useStore((s) => s.computers);
@@ -1106,8 +1111,9 @@ function PlacePicker({ value, onChange, node, nodes, usable, nodeId, onNode, aut
     <section className="space-y-2">
       <div className="flex items-center gap-2">
         <span className={cx(LABEL, "flex-1")}>Computer</span>
-        {advanced && usable.length > 1 && (
-          <select aria-label="Device" value={nodeId} onChange={(e) => onNode(e.target.value)} className="h-8 rounded-[8px] border border-input bg-panel px-2 text-[12px]">
+        {/* which device: for everyone, not only in Advanced (round 16, board 16c) */}
+        {usable.length > 1 && (
+          <select aria-label="Runs on" title="Runs on" value={nodeId} onChange={(e) => onNode(e.target.value)} className="h-8 rounded-[8px] border border-input bg-panel px-2 text-[12px]">
             {usable.map((n) => (
               <option key={n.id} value={n.id}>
                 {n.name}

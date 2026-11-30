@@ -85,6 +85,14 @@ describe("checkForUpdate", () => {
     expect(c.reason).toContain("Check for Updates");
     expect(c.reason).not.toMatch(/git/);
   });
+
+  it("reads what the desktop app's copy was built from, and how each copy updates", async () => {
+    const bundled = fs.mkdtempSync(path.join(dir, "built-"));
+    fs.writeFileSync(path.join(bundled, "package.json"), JSON.stringify({ name: "wisp-runtime", build: { commit: "abc1234", date: "2026-11-29T06:00:00Z", app: "0.1.14" } }));
+    expect(await version(bundled, runner)).toEqual({ commit: "abc1234", date: "2026-11-29T06:00:00Z", source: "app", app: "0.1.14" });
+    expect(await version(fs.mkdtempSync(path.join(dir, "bare-")), runner)).toEqual({ commit: null, date: null, source: "other" });
+    expect((await version(install, runner)).source).toBe("git");
+  });
 });
 
 describe("runUpdate", () => {

@@ -21,7 +21,7 @@ vi.mock("react", async (original) => ({
 }));
 vi.mock("../api.ts", () => ({ api: vi.fn() }));
 vi.mock("../theme.ts", () => ({ motionReduced: () => false }));
-vi.mock("../features.ts", () => ({ useFeatures: () => world.features }));
+vi.mock("../features.ts", () => ({ useFeatures: () => world.features, useFeature: (k: string) => !!(world.features as Record<string, boolean>)[k] }));
 vi.mock("../store.ts", () => ({
   useStore: Object.assign((select: (s: unknown) => unknown) => select(world.store), {
     setState: (patch: unknown) => world.setState(patch),
@@ -223,7 +223,8 @@ describe("typing", () => {
 
   it("finds settings by the words a person would type", () => {
     const first = (typed: string) => draw(typed).rows.find((r) => r.group === "Places");
-    expect(first("password")).toMatchObject({ label: "Password", meta: "Settings" });
+    // your own password and the saved Passwords (Logins) both answer it
+    expect(draw("password").rows.filter((r) => r.group === "Places").map((r) => r.label).slice(0, 2).sort()).toEqual(["Password", "Passwords"]);
     expect(first("dark")).toMatchObject({ label: "Appearance", meta: "Settings" });
     expect(first("tailscale")).toMatchObject({ label: "Away from home", meta: "Settings" });
     expect(first("api key")).toMatchObject({ label: "AI accounts and keys", meta: "Settings" });
@@ -240,7 +241,8 @@ describe("typing", () => {
   it("shows the sidebar strip's shortcuts beside its places", () => {
     expect(draw("comp").row("Computers")!.meta).toBe("⌘1");
     expect(draw("memory").row("Memory")!.meta).toBe("⌘2");
-    expect(draw("connect apps").row("Connect apps")!.meta).toBe("⌘3");
+    expect(draw("market").row("Marketplace")!.meta).toBe("⌘3");
+    expect(draw("connect apps").row("Marketplace")!.meta).toBe("⌘3");
     expect(draw("tasks").row("Tasks")!.meta).toBe("⌘4");
   });
 
@@ -294,19 +296,20 @@ describe("plain words", () => {
   const find = (typed: string) => findByWords(typed, placesFor(false, all)).map((p) => p.label);
 
   it("finds a place by words that aren't in its name", () => {
-    expect(find("password")[0]).toBe("Password");
+    expect(find("password").slice(0, 2).sort()).toEqual(["Password", "Passwords"]);
     expect(find("dark")).toEqual(["Appearance"]);
     expect(find("tailscale")).toEqual(["Away from home"]);
     expect(find("away")[0]).toBe("Away from home");
     expect(find("voice")[0]).toBe("Voice");
     expect(find("api key")[0]).toBe("AI accounts and keys");
-    expect(find("marketplace")).toEqual(["Connect apps"]);
+    expect(find("marketplace")).toEqual(["Marketplace"]);
+    expect(find("apps and skills")[0]).toBe("Marketplace");
     expect(find("terminal")).toEqual(["Code"]);
   });
 
   it("puts a name that matches ahead of other words that match", () => {
     expect(find("memory").slice(0, 2)).toEqual(["Memory", "Memory access"]);
-    expect(find("comp").slice(0, 2)).toEqual(["Computers", "Computers"]);
+    expect(find("comp").slice(0, 2)).toEqual(["Computers", "Computers and devices"]);
     expect(wordMatch("away", "Away from home")).toBe(3);
     expect(wordMatch("home", "Away from home")).toBe(2);
     expect(wordMatch("tailscale", "Away from home", "tailscale vpn")).toBe(1);

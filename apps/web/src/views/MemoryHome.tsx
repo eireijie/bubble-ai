@@ -3,6 +3,7 @@ import { Check, ChevronLeft, Folder, List, Plus, Search, Share2, X } from "lucid
 import type { AccessRule, Agent } from "@bubble-ai/core";
 import { useStore } from "../store.ts";
 import { href } from "../router.ts";
+import { MEMORY_GROUP } from "./settings/map.ts";
 import { AgentAvatar, Popover, cx } from "../components/ui.tsx";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { type GraphData } from "../components/MemoryGraph.tsx";
@@ -32,8 +33,8 @@ const PAGE = 100;
 
 /**
  * What the view button opens: the three views with a check on the current one, then the quiet
- * ways out of the list: who changed what, About you, the settings for sharing and storage, and
- * seeing memory as an agent does.
+ * ways out of the list: who changed what, About you, Import memory, Memory's settings (the Memory
+ * group of Privacy and data), and seeing memory as an agent does.
  */
 export function ViewMenu({ view, onView, onRecent, onSeeAs, close }: { view: MemoryView; onView: (view: MemoryView) => void; onRecent: () => void; onSeeAs?: () => void; close: () => void }) {
   const quiet = cx(menuRow, "text-muted");
@@ -57,9 +58,13 @@ export function ViewMenu({ view, onView, onRecent, onSeeAs, close }: { view: Mem
       <a role="menuitem" href={href({ view: "about" })} onClick={close} className={quiet}>
         About you
       </a>
-      {/* who can see what, where memory is kept and Obsidian are settings */}
-      <a role="menuitem" href={href({ view: "settings", page: "memory" })} onClick={close} className={quiet}>
-        Sharing and storage
+      {/* round 11: bring what another AI knows about you */}
+      <a role="menuitem" href={href({ view: "settings", page: "memory", item: "import" })} onClick={close} className={quiet}>
+        Import memory
+      </a>
+      {/* who can see what, where memory is kept, Obsidian and backups: Privacy and data's Memory group */}
+      <a role="menuitem" href={href({ view: "settings", page: "security", item: MEMORY_GROUP })} onClick={close} className={quiet}>
+        Settings
       </a>
       {onSeeAs && (
         <button role="menuitem" onClick={act(onSeeAs)} className={quiet}>

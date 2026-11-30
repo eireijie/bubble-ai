@@ -33,7 +33,7 @@ export function HelpView({ onBack }: { onBack?: () => void }) {
             <ChevronLeft size={22} />
           </button>
         )}
-        <h1 className="t-title flex-1 truncate">Help</h1>
+        <h1 className="t-title flex-1 truncate">Help and fixes</h1>
       </header>
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-xl px-4 md:px-7 pt-2 pb-[max(2rem,env(safe-area-inset-bottom))] space-y-6">

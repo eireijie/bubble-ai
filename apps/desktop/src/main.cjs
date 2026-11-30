@@ -93,6 +93,7 @@ const hub = new engine.Child("hub", logDir, () => refresh());
 const device = new engine.Child("device", logDir, () => {
   deviceOnline = false;
   if (device.state === "rejected") deviceRejected();
+  if (device.state === "replaced") void deviceReplaced();
   refresh();
 });
 
@@ -124,13 +125,14 @@ app.setAboutPanelOptions?.({ applicationName: "Bubble AI", copyright: "Apache-2.
 
 /**
  * No grey title bar: on a Mac the traffic lights sit inside the sidebar (the page leaves room for
- * them and makes its top strip draggable); on Windows the page runs to the top and the window
- * buttons float over its top-right corner, coloured to match it. Linux keeps its own frame, since
+ * them and makes its top strip draggable); on Windows the window buttons float over the page's
+ * top-right corner, coloured to match it, in a strip the page leaves free along its top (Windows'
+ * usual 32px title bar), so nothing in the page sits under them. Linux keeps its own frame, since
  * window managers there draw very different ones.
  */
 const TITLE_BAR =
   process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 20, y: 32 } }
-  : process.platform === "win32" ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#ffffff", symbolColor: "#1b1a22", height: 40 } }
+  : process.platform === "win32" ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#ffffff", symbolColor: "#1b1a22", height: 32 } }
   : {};
 
 // the page tells us its colours so the Windows buttons blend in, light or dark
@@ -448,8 +450,10 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
       return fail(err.name === "TimeoutError" || err.name === "AbortError" ? "The hub request timed out. Try connecting again." : `Couldn't reach the hub: ${err.message}`);
     }
   }
-  // allowed already (or not a Mac): agents can use its screen from the start
-  screenOnByDefault();
+  // allowed already on a Mac, or said yes to the question on Windows and Linux: agents can use its screen from the start.
+  // Not awaited: after a hidden launch at login nobody may see the question for a while, and the device
+  // must come online meanwhile (it picks up the answer from node.json).
+  void askDeviceConsent().then(screenOnByDefault);
   config.device = true;
   save();
   if (service) {
@@ -465,7 +469,11 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
     return;
   }
   deviceBy = "app";
-  device.start(found.node, found.wispDir, ["node", "start"], { ...found.env, BUBBLE_EXIT_IF_REJECTED: "1" });
+  const origin = hubOrigin;
+  // one an older run or a terminal left going would fight this one for the hub, or keep a server it left
+  await stopOtherDevices();
+  if (!config.device || hubOrigin !== origin || deviceBy !== "app") return refresh();
+  launchDevice(found);
   if (!quiet) notify(`${deviceName()} is a device now`, "Agents can run here. Choose what it does for them in Bubble AI → Devices.");
 
   function fail(msg) {
@@ -473,6 +481,47 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
     refresh();
     if (!quiet) dialog.showMessageBox(win, { type: "warning", message: "Couldn't connect this computer", detail: msg });
   }
+}
+
+/** Run this computer's device from the app; it exits with its own code when turned down or replaced, so the app can act. */
+function launchDevice(found) {
+  device.start(found.node, found.wispDir, ["node", "start"], { ...found.env, BUBBLE_EXIT_IF_REJECTED: "1", BUBBLE_EXIT_IF_REPLACED: "1" });
+}
+
+/** Stop every other `bubble-ai node start` running this computer's device (never the app's own, nor the service). */
+async function stopOtherDevices() {
+  const others = await engine.otherDevices({ exclude: [device.proc?.pid] }).catch(() => []);
+  if (others.length) await engine.stopProcesses(others, { log: device.log });
+  return others.length;
+}
+
+let tookBackAt = 0;
+/**
+ * Another `bubble-ai node start` with this computer's device token kept taking the app's place on
+ * the hub (one left over from before a re-join, or started in a terminal), and the app's own gave
+ * up. Stop that one and run the app's own again, so Quit, Disconnect and the screen switches act on
+ * the device that's really connected. Once a minute at most: if it keeps happening, or the other one
+ * isn't on this computer, say so instead of fighting it.
+ */
+async function deviceReplaced() {
+  device.state = "stopped";
+  const origin = hubOrigin;
+  if (!config.device || !origin || deviceBy !== "app") return refresh();
+  const again = Date.now() - tookBackAt < 60_000;
+  const stopped = again ? 0 : await stopOtherDevices();
+  if (!config.device || hubOrigin !== origin || deviceBy !== "app" || device.running()) return refresh();
+  if (!stopped) {
+    deviceError = again ? "another copy of Bubble AI keeps connecting in its place" : "another copy of Bubble AI is connected in its place";
+    return refresh();
+  }
+  tookBackAt = Date.now();
+  const found = needs();
+  if (found.problem) {
+    deviceError = found.problem;
+    return refresh();
+  }
+  launchDevice(found);
+  refresh();
 }
 
 /**
@@ -489,11 +538,12 @@ function deviceRejected() {
 async function readDeviceStatus() {
   const origin = hubOrigin;
   const cfg = engine.readNodeConfig();
-  const active = () => config.device && !deviceError && (deviceBy === "service" || device.running());
+  const active = () => config.device && !deviceError && (deviceBy === "service" || device.running() || deviceHere(engine.readNodeConfig()));
   const session = await sessionToken();
   const online = !!(active() && cfg.token && origin && sameOrigin(cfg.hub, origin) && (session
     ? await engine.deviceConnected(origin, cfg, session)
-    : (deviceBy !== "service" || await engine.serviceRunning("node")) && engine.deviceLogConnected(origin, deviceBy === "service" ? undefined : device.log)));
+    // signed out: only the app's own device log (or the service's) says, so only while that process runs
+    : (deviceBy === "service" ? await engine.serviceRunning("node") : device.running()) && engine.deviceLogConnected(origin, deviceBy === "service" ? undefined : device.log)));
   // A server switch or disconnect during the request invalidates its result.
   if (hubOrigin !== origin || engine.readNodeConfig().token !== cfg.token) return false;
   deviceOnline = !!(active() && online);
@@ -538,6 +588,13 @@ const sameOrigin = (a, b) => {
   }
 };
 
+/**
+ * This computer is a device of the Bubble AI in the window: chosen here, with a token for it in
+ * node.json. Whichever process runs it (the app's, the service, one left from earlier) reads the
+ * screen and pause switches from there every second, so they work for all of them.
+ */
+const deviceHere = (n) => !!(config.device && n.token && hubOrigin && sameOrigin(n.hub, hubOrigin));
+
 /** Screen sharing and pausing live in node.json, which a running device picks up on its own. */
 function setDeviceFlag(key, on) {
   engine.writeNodeConfig(key === "shareScreen" ? { shareScreen: on, noScreen: on ? undefined : engine.readNodeConfig().noScreen } : { [key]: on });
@@ -557,6 +614,32 @@ function screenOnByDefault() {
   engine.writeNodeConfig({ shareScreen: true });
   refresh();
   return true;
+}
+
+let consentAsking = null;
+
+/**
+ * Windows and Linux have no system prompt for agents using the screen, so ask once per device (a
+ * second device joining later asks too) before it turns on. Not now leaves it off until the tray's checkbox.
+ */
+function askDeviceConsent() {
+  const kind = permissions.consentNeeded({ platform: process.platform, node: engine.readNodeConfig() });
+  if (!kind) return Promise.resolve();
+  consentAsking ??= (async () => {
+    try {
+      const { buttons, ...text } = permissions.consentPrompt(kind);
+      const { response } = await dialog.showMessageBox(win, { type: "question", buttons, defaultId: 0, cancelId: 1, ...text });
+      const yes = response === 0;
+      // a screen an older version turned on without asking stays on only on a yes
+      engine.writeNodeConfig(kind === "existing" ? { screenConsent: yes, shareScreen: yes } : { screenConsent: yes });
+      if (kind === "existing") refresh();
+    } catch {
+      // no answer, no consent: asked again next time
+    } finally {
+      consentAsking = null;
+    }
+  })();
+  return consentAsking;
 }
 
 /** @type {BrowserWindow | null} */
@@ -831,7 +914,8 @@ function serverAddressItems() {
 
 function trayMenu() {
   const n = engine.readNodeConfig();
-  const isDevice = deviceBy === "service" || device.running();
+  const running = deviceBy === "service" || device.running();
+  const isDevice = running || deviceHere(n);
   return Menu.buildFromTemplate([
     { label: hubLine(), enabled: false },
     { label: deviceLine(), enabled: false },
@@ -840,7 +924,7 @@ function trayMenu() {
     ...serverAddressItems(),
     buddy.menu(),
     { type: "separator" },
-    isDevice || deviceWaiting
+    running || deviceWaiting
       ? { label: deviceWaiting ? "Don't Make This Computer a Device" : "Disconnect This Computer for Agents…", enabled: deviceBy !== "service", click: () => stopDevice() }
       : { label: "Connect This Computer for Agents…", enabled: !!hubOrigin, click: () => startDevice() },
     { label: "Let Me Use This Screen from Bubble AI", type: "checkbox", visible: isDevice, checked: !!n.shareScreen && !n.noScreen, click: (i) => setDeviceFlag("shareScreen", i.checked) },
@@ -878,14 +962,14 @@ function appMenu() {
     {
       label: "Go",
       submenu: [
-        // ⌘1 to ⌘5 are the sidebar's strip, in its order (the web app answers the same keys)
+        // ⌘1 to ⌘5: the places the Profile and the web app's keys open (Tasks shows its mod while it's off)
         { label: "Computers", accelerator: "CmdOrCtrl+1", click: go("computers") },
         { label: "Memory", accelerator: "CmdOrCtrl+2", click: go("vault") },
-        { label: "Apps and skills", accelerator: "CmdOrCtrl+3", click: go("marketplace") },
+        { label: "Marketplace", accelerator: "CmdOrCtrl+3", click: go("marketplace") },
         { label: "Tasks", accelerator: "CmdOrCtrl+4", click: go("tasks") },
         { label: "Code", accelerator: "CmdOrCtrl+5", click: go("code") },
         { type: "separator" },
-        { label: "Inbox", click: go("dashboard") },
+        { label: "Needs you", click: go("dashboard") },
         { label: "Chats", click: go("chats") },
         { label: "Agents", click: go("agents") },
         { type: "separator" },
@@ -1147,8 +1231,9 @@ ipcMain.handle("notifications:open-settings", async (e) => {
 // First run: "Let your agents use this Mac". Live statuses, an Allow per permission, and the screen
 // turns on for agents once they can use it.
 const permissionsAsked = new Set();
-ipcMain.handle("permissions:status", (e) => {
+ipcMain.handle("permissions:status", async (e) => {
   if (!fromHub(e)) return null;
+  await askDeviceConsent();
   screenOnByDefault();
   const n = engine.readNodeConfig();
   return { platform: process.platform, name: deviceName(), statuses: permissionStatus(), screenOn: !!n.shareScreen && !n.noScreen };

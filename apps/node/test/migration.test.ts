@@ -202,6 +202,21 @@ describe("service migration with a fake command runner", () => {
     expect(calls).toContain("systemctl --user disable warren"); expect(calls).toContain("systemctl --user restart wisp"); expect(calls).toContain("systemctl disable warren-node"); expect(calls).toContain("systemctl restart wisp-node");
     expect(migrateServices({ platform: "linux", home, run, systemDir, system: true })).toEqual([]);
   });
+  it("replaces a Windows task named Wisp with one named Bubble AI, once", () => {
+    let exists = true; const calls: string[] = [];
+    const run: ServiceRunner = (_c, args) => {
+      const script = args.at(-1)!; calls.push(script);
+      if (script.includes("Export-ScheduledTask")) return exists && script.includes("'Wisp hub'") ? "<Task><URI>\\Wisp hub</URI></Task>" : "";
+      if (script.includes("Unregister-ScheduledTask")) exists = false;
+      return "";
+    };
+    expect(migrateServices({ platform: "win32", home, run, kinds: ["hub"] })).toEqual(["Wisp hub"]);
+    expect(calls.find((c) => c.includes("Register-ScheduledTask"))).toContain("Bubble AI hub</URI>");
+    expect(calls.some((c) => c.includes("Unregister-ScheduledTask -TaskName 'Wisp hub'"))).toBe(true);
+    // nothing old is left, so a second pass does nothing
+    expect(migrateServices({ platform: "win32", home, run, kinds: ["hub"] })).toEqual([]);
+  });
+
   it("exports and replaces Windows tasks without reconstructing or losing their settings", () => {
     let exists = true; const calls: string[] = [];
     const run: ServiceRunner = (_c, args) => {
@@ -212,7 +227,7 @@ describe("service migration with a fake command runner", () => {
     };
     expect(migrateServices({ platform: "win32", home, run })).toEqual(["Warren node"]);
     const install = calls.find((c) => c.includes("Register-ScheduledTask"))!;
-    expect(install).toContain("Wisp node"); expect(install).toContain(settings); expect(install).toContain("BUBBLE_HUB"); expect(install).toContain("BUBBLE_NODE_TOKEN"); expect(install).toContain(`${home}/.bubble-ai/bin/bubble-ai.mjs`);
+    expect(install).toContain("Bubble AI node"); expect(install).toContain(settings); expect(install).toContain("BUBBLE_HUB"); expect(install).toContain("BUBBLE_NODE_TOKEN"); expect(install).toContain(`${home}/.bubble-ai/bin/bubble-ai.mjs`);
     expect(calls.some((c) => c.includes("Unregister-ScheduledTask -TaskName 'Warren node'"))).toBe(true);
     expect(migrateServices({ platform: "win32", home, run })).toEqual([]);
   });

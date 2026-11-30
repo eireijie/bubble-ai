@@ -1,11 +1,11 @@
-import type { Agent, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
+import type { Agent, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
 
 export interface WispClientOptions {
   url: string; // hub base URL, e.g. http://localhost:4747
   token: string; // agent token, or node token + agentId
   agentId?: string;
-  /** the request the agent is working on, so the hub knows which chat its calls are about */
-  runId?: string;
+  /** the request the agent is working on, so the hub knows which chat its calls are about; a function is asked on every call */
+  runId?: string | (() => string | undefined);
   /** used instead of the global fetch, e.g. by the hub calling its own API in-process */
   fetch?: typeof fetch;
 }
@@ -27,12 +27,13 @@ export class WispClient {
   }
 
   async request<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+    const runId = typeof this.opts.runId === "function" ? this.opts.runId() : this.opts.runId;
     const res = await (this.opts.fetch ?? fetch)(this.url + path, {
       method,
       headers: {
         authorization: `Bearer ${this.opts.token}`,
         ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}),
-        ...(this.opts.runId ? { "x-wisp-run": this.opts.runId } : {}),
+        ...(runId ? { "x-wisp-run": runId } : {}),
         ...(body !== undefined && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}),
         ...headers,
       },
@@ -118,11 +119,15 @@ export class WispClient {
   mergeTask(taskId: string) {
     return this.request<{ ok: boolean; output: string }>("POST", `/api/tasks/${taskId}/merge`);
   }
-  /** Every channel's team: `name` is the channel's, `folder` "" when it has no memory folder. */
   /** Set up a channel's roles and steps by role names and agent handles. */
-  setTeamSteps(channel: string, team: { schedules?: { cron: string; ask: string; timezone?: string }[]; roles: { name: string; description: string; agent: string }[]; steps: { role?: string; kind?: "do" | "review" | "hand_out" | "ask"; action: string; prompt?: string; inputs?: number[]; send_back_to?: number; max_rounds?: number; hand_to?: string[]; review_by?: string }[] }) {
+  setTeamSteps(channel: string, team: AgentTeamSpec) {
     return this.request("PUT", `/api/channels/${encodeURIComponent(channel.replace(/^#/, ""))}/team-steps`, team);
   }
+  /** Make a new team chat for the person this agent is working for, when they asked for one. */
+  createTeam(t: { name: string; purpose?: string; agents?: string[]; lead?: string; private?: boolean } & Partial<AgentTeamSpec>) {
+    return this.request<{ id: string; name: string }>("POST", "/api/teams", t);
+  }
+  /** Every channel's team: `name` is the channel's, `folder` "" when it has no memory folder. */
   teams() {
     return this.request<{ id: string; channelId: string; name: string; leads: string[]; leadId: string | null; reportsTo: string | null; folder: string; repo: string | null; members: { agentId: string; role: string }[] }[]>("GET", "/api/teams");
   }
@@ -145,6 +150,14 @@ export class WispClient {
    */
   computer<T = any>(action: ComputerAction, on?: { device: string; why?: string }) {
     return this.request<T>("POST", "/api/computers/mine/act", { action, ...(on ? { on: on.device, ...(on.why ? { why: on.why } : {}) } : {}) });
+  }
+  /** Its person's devices this agent may use: on or asleep, OS, how it asks, and what it may do there (look, change, run). */
+  devices() {
+    return this.request<{ runsOn: string | null; devices: { name: string; os: string; state: string; lastSeen?: string; asks: string; can: ("look" | "change" | "run")[]; youRunHere?: boolean }[] }>("GET", "/api/devices/mine");
+  }
+  /** Ask to move the chat it's answering in to another device; a person says yes first. */
+  suggestChatMove(device: string, handoff: string, why = "") {
+    return this.request<{ status: "asked"; message: string }>("POST", "/api/chats/move", { device, handoff, why });
   }
   /** Its person's own computers this agent may use, and whether it asks first ("ask") or tells after ("tell"). */
   myDevices() {
@@ -184,6 +197,18 @@ export class WispClient {
     return this.request<{ latitude: number; longitude: number; accuracyMeters: number; at: string; ageMinutes: number; near?: string }>("POST", "/api/apple/agent/location", {});
   }
   /** The storage this agent may use (the Storage mod), with its folders; empty when it has none. */
+  /** The agent's connected apps, a line each saying what it does and how to reach it, and the ones it just got. */
+  connectorsMine() {
+    return this.request<{ apps: string[]; recent: string | null }>("GET", "/api/connectors/mine");
+  }
+  /** The agent's apps that live on the owner's other devices, and whether each can be used now. */
+  deviceAppsMine() {
+    return this.request<DeviceApp[]>("GET", "/api/device-apps/mine");
+  }
+  /** Call a tool of an app living on another device (through the hub, while that device is online). */
+  deviceAppCall(app: string, tool: string, args: Record<string, unknown> = {}) {
+    return this.request<{ content: unknown[]; isError?: boolean }>("POST", "/api/device-apps/call", { app, tool, arguments: args });
+  }
   storageMine() {
     return this.request<{ id: string; name: string; service: StorageService; folders: StorageFolder[] }[]>("GET", "/api/storage/mine");
   }
@@ -328,13 +353,14 @@ export class WispClient {
    */
   async appRequest(agentId: string, app: string, method: string, path: string, body?: unknown): Promise<{ status: number; text: string }> {
     const p = path.startsWith("/") ? path : `/${path}`;
+    const runId = typeof this.opts.runId === "function" ? this.opts.runId() : this.opts.runId;
     const raw = body === undefined || body === null || body === "" ? undefined : typeof body === "string" ? body : JSON.stringify(body);
     const res = await (this.opts.fetch ?? fetch)(`${this.url}/proxy/agents/${encodeURIComponent(agentId)}/${encodeURIComponent(app)}${p}`, {
       method,
       headers: {
         authorization: `Bearer ${this.opts.token}`,
         ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}),
-        ...(this.opts.runId ? { "x-wisp-run": this.opts.runId } : {}),
+        ...(runId ? { "x-wisp-run": runId } : {}),
         ...(raw !== undefined ? { "content-type": typeof body === "string" && !/^\s*[[{]/.test(body) ? "application/x-www-form-urlencoded" : "application/json" } : {}),
         accept: "application/json",
       },
@@ -358,6 +384,33 @@ function safeJson(t: string) {
   } catch {
     return { error: t };
   }
+}
+
+/** One step of a team as an agent describes it: by role names, agent handles, team names and step numbers. */
+export interface AgentTeamStep {
+  role?: string;
+  agent?: string;
+  kind?: "do" | "review" | "hand_out" | "ask" | "handoff" | "branch" | "custom";
+  action: string;
+  prompt?: string;
+  inputs?: number[];
+  send_back_to?: number;
+  max_rounds?: number;
+  hand_to?: string[];
+  review_by?: string;
+  team?: string;
+  wait_for_reply?: boolean;
+  condition?: string;
+  rule?: { op: "contains" | "not_contains" | "starts_with" | "equals"; value: string };
+  if_true?: number;
+  if_false?: number;
+}
+
+/** A team's roles, steps and schedules as an agent describes them (team_setup, team_create). */
+export interface AgentTeamSpec {
+  schedules?: { cron: string; ask: string; timezone?: string }[];
+  roles: { name: string; description: string; agent: string }[];
+  steps: AgentTeamStep[];
 }
 
 /** What the hub says after an agent saves a note: hints only (similar notes to merge into, names it could link). */

@@ -46,12 +46,46 @@ extension Store {
    * page, which the app opens in the system browser sheet. Bubble AI's hub does the sign-in; the app
    * never sees a password or a token. Several apps from one company share one sign-in.
    */
+  /**
+   * Make it yours (round 7): the person's picks go to the agent as their first message in its chat;
+   * it answers with the apps it suggests connecting (or Bubble AI's own short list when it can't).
+   * Its creator only, once per agent: a second send is refused (409) and changes nothing.
+   */
+  func sendSetupPicks(_ agentId: String, text: String, goals: [String]) async throws {
+    struct Sent: Decodable { var messageId: String; var channelId: String; var answered: Bool }
+    let body: Fields = ["text": AnyEncodable(text), "goals": AnyEncodable(goals)]
+    let _: Sent = try await fetch { try await $0.post("/api/agents/\(agentId)/setup-picks", body) }
+    await refreshChannels()
+  }
+
+  /**
+   * Where an agent works (POST /api/agents/:id/where): the shared desktop, the person's own computer
+   * or none. No device can run the shared desktop (409): the person's own computer instead. Any
+   * other failure is left alone: the first run never stops on it.
+   */
+  func setWhere(_ agentId: String, _ place: WorkPlace) async {
+    func send(_ p: WorkPlace) async throws {
+      _ = try await fetch { try await $0.raw("POST", "/api/agents/\(agentId)/where", body: ["where": p.rawValue]) }
+    }
+    do { try await send(place) } catch let e as API.Failure where e.status == 409 && place == .shared {
+      try? await send(.device)
+    } catch {}
+    await refreshChannels()
+  }
+
   func connectApps(_ catalogIds: [String]) async throws -> ConnectStart {
     guard let origin = hubOrigin else { throw API.Failure(status: 0, message: "Bubble AI isn't connected.") }
-    let body: Fields = ["catalogIds": AnyEncodable(catalogIds), "origin": AnyEncodable(origin), "returnTo": AnyEncodable("close"), "agentIds": AnyEncodable([String]())]
+    let body: Fields = ["catalogIds": AnyEncodable(catalogIds), "origin": AnyEncodable(origin), "returnTo": AnyEncodable("close"), "allAgents": AnyEncodable(true)]
     let start: ConnectStart = try await fetch { try await $0.post("/api/connectors/connect", body) }
     try? await refreshConnectors()
     return start
+  }
+
+  /** Back from an app hub's own page (Composio's Pick apps): ask which apps are picked now, and show it. */
+  func recheckLinkedApps(_ connectorId: String) async {
+    struct Answer: Decodable { var linkedApps: LinkedApps? }
+    let _: Answer? = try? await fetch { try await $0.get("/api/connectors/\(connectorId)/linked-apps") }
+    try? await refreshConnectors()
   }
 
   /** One read to check a key works. A hub that can't say counts as unchecked, not as wrong. */

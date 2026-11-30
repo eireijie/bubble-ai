@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import type { Duplex } from "node:stream";
 import { AGENT_SCREEN, MAX_TRANSFER_BYTES, parseKeys, toScreen, type ComputerAction, type FileData, type KeyCombo, type LoginFillResult, type PageElement, type RunOutput, type Screenshot } from "@bubble-ai/core";
 import type { Clipboard, Files } from "./transfer.ts";
+import type { DeviceFiles } from "./device-files.ts";
 
 export interface Size {
   width: number;
@@ -54,6 +55,8 @@ export interface Driver {
   clipboard?: Clipboard;
   /** its files, to move them between it and people's devices */
   files?: Files;
+  /** a person's own device: its files for agents using it from elsewhere (device tools) */
+  deviceFiles?: DeviceFiles;
 }
 
 export class ActionError extends Error {}
@@ -154,7 +157,22 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
     }
     case "file_mkdir":
       return { path: await filesOf(driver).mkdir(a.folder, a.name) };
+    case "fs_list":
+      return deviceFilesOf(driver).list(a.path);
+    case "fs_read":
+      return deviceFilesOf(driver).read(a.path, a.offset, a.limit);
+    case "fs_write":
+      return deviceFilesOf(driver).write(a.path, a.content);
+    case "fs_edit":
+      return deviceFilesOf(driver).edit(a.path, a.find, a.replace, a.all);
+    case "fs_search":
+      return deviceFilesOf(driver).search(a.query, a.by, a.path, a.limit);
   }
+}
+
+function deviceFilesOf(driver: Driver): DeviceFiles {
+  if (!driver.deviceFiles) throw new ActionError(`${driver.label} has no device file tools; use its own shell`);
+  return driver.deviceFiles;
 }
 
 function clipboardOf(driver: Driver): Clipboard {

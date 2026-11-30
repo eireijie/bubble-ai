@@ -236,6 +236,41 @@ describe("an existing Obsidian vault", () => {
   });
 });
 
+describe("a broken .git folder", () => {
+  it("is repaired instead of stopping the server (an empty .git isn't a repository to git)", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-brokengit-"));
+    try {
+      await fs.mkdir(path.join(root, ".git"));
+      await put(root, "note.md", "# Kept");
+      const v = new Vault(root, new Database(":memory:"));
+      await v.init();
+      expect(gitOut(root, "log", "-1", "--format=%s")).toBe("Start tracking this folder");
+      expect(gitOut(root, "ls-files").split("\n")).toContain("note.md");
+      expect(await fs.readFile(path.join(root, "note.md"), "utf8")).toBe("# Kept");
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("a vault folder git thinks belongs to someone else", () => {
+  it("still starts and saves (Windows: folders made by an admin app or on another drive)", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-owner-"));
+    const before = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+    process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = "1";
+    try {
+      const v = new Vault(root, new Database(":memory:"));
+      await v.init();
+      await v.write("shared/a.md", "# A", me);
+      expect(await v.history("shared/a.md")).toHaveLength(1);
+    } finally {
+      if (before === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+      else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = before;
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("edits made outside Bubble AI", () => {
   it("are committed as 'Edited in Obsidian', indexed, and never confused with Bubble AI's own saves", async () => {
     await vault.write("shared/ours.md", "# Ours\n", me);
@@ -312,5 +347,30 @@ describe("edits made outside Bubble AI", () => {
     expect((await vault.changes(1))[0].author).toBe("Sam");
     expect((await vault.history("shared/p.md"))[0].author).toBe("Sam");
     expect((await vault.blame("shared/p.md"))[0].author).toBe("Sam");
+  });
+});
+
+describe.skipIf(process.platform === "win32")("without a working Git", () => {
+  let fakeBin: string;
+  let oldPath: string | undefined;
+  beforeEach(async () => {
+    fakeBin = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-vault-nogit-"));
+    oldPath = process.env.PATH;
+  });
+  afterEach(async () => {
+    process.env.PATH = oldPath;
+    await fs.rm(fakeBin, { recursive: true, force: true });
+  });
+
+  it("says Git is missing when there is none", async () => {
+    process.env.PATH = fakeBin;
+    await expect(new Vault(await fs.mkdtemp(path.join(fakeBin, "v-")), new Database(":memory:")).init()).rejects.toThrow("Bubble AI needs Git to keep its notes. Install it from git-scm.com");
+  });
+
+  it("says how to get Git when the only one is Apple's stand-in (no command line tools)", async () => {
+    // what /usr/bin/git prints on a Mac without Xcode's command line tools
+    await fs.writeFile(path.join(fakeBin, "git"), '#!/bin/sh\necho "xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun" >&2\nexit 1\n', { mode: 0o755 });
+    process.env.PATH = fakeBin;
+    await expect(new Vault(await fs.mkdtemp(path.join(fakeBin, "v-")), new Database(":memory:")).init()).rejects.toThrow("Install Apple's command line tools (run xcode-select --install) or Git from git-scm.com");
   });
 });

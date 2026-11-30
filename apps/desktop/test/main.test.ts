@@ -36,6 +36,8 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const engine = {
     localSetupCode: vi.fn(() => null as string | null),
     Child: class {
+      constructor(_name: string, _logDir: string, onChange: () => void) { this.onChange = onChange; }
+      onChange: () => void;
       state = "starting";
       log = "/desktop-test/device.log";
       running = vi.fn(() => true);
@@ -51,6 +53,8 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     runtime: () => ({ node: "node", wispDir: "/runtime" }),
     deviceConnected: vi.fn().mockResolvedValue(false),
     deviceLogConnected: vi.fn(() => false),
+    otherDevices: vi.fn().mockResolvedValue([] as number[]),
+    stopProcesses: vi.fn().mockResolvedValue(undefined),
   };
   const server = { id: 42, name: "pending", ip: "203.0.113.7", type: "cx23", location: "fsn1" };
   const cloud = { deleteServer: vi.fn().mockResolvedValue(undefined) };
@@ -64,7 +68,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   });
   const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device,
     init() { win = new BrowserWindow(); hubOrigin = 'https://hub'; config.device = true; },
-    service() { deviceBy = 'service'; }, config };`;
+    service() { deviceBy = 'service'; }, byApp() { deviceBy = 'app'; }, config };`;
   runInNewContext(code, {
     module, __dirname: path.dirname(filename), URL, AbortSignal, fetch,
     process: { ...process, platform: "linux" }, setTimeout: vi.fn(), clearTimeout: vi.fn(), setInterval: vi.fn(), clearInterval: vi.fn(),
@@ -147,7 +151,7 @@ describe("desktop approval IPC", () => {
     await f.handlers.get("setup:request-join")!(event, "http://home:4747");
     f.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ status: "approved", nodeId: "n", nodeToken: "t" }) });
     expect(await f.handlers.get("setup:poll-join")!(event)).toEqual({ ok: true, status: "approved" });
-    expect(f.main.device.start).toHaveBeenCalledWith("node", "/runtime", ["node", "start"], { BUBBLE_EXIT_IF_REJECTED: "1" });
+    expect(f.main.device.start).toHaveBeenCalledWith("node", "/runtime", ["node", "start"], { BUBBLE_EXIT_IF_REJECTED: "1", BUBBLE_EXIT_IF_REPLACED: "1" });
     expect(f.cfg).toMatchObject({ hub: "http://home:4747", token: "t", nodeId: "n" });
     expect(f.fetch).toHaveBeenCalledTimes(2);
   });
@@ -168,6 +172,70 @@ describe("desktop approval IPC", () => {
     expect(await f.handlers.get("setup:create")!(f.setupEvent())).toEqual({ ok: true });
     await f.handlers.get("setup:open")!(f.setupEvent());
     await vi.waitFor(() => expect(f.windows[0].loadURL).toHaveBeenCalledWith("http://localhost:4747/#/setup/k7qm-29xd-hp4c"));
+  });
+});
+
+describe("another process running this computer's device", () => {
+  /** An app-run device for https://hub, as after "Connect This Computer for Agents…". */
+  async function appDevice(others: number[]) {
+    const f = fixture();
+    f.main.init();
+    f.engine.serviceRunning.mockResolvedValue(false);
+    Object.assign(f.cfg, { hub: "https://hub", token: "t" });
+    f.engine.otherDevices.mockResolvedValue(others);
+    await f.main.startDevice({ quiet: true });
+    return f;
+  }
+  const replaced = (f: ReturnType<typeof fixture>) => {
+    f.main.device.running.mockReturnValue(false);
+    f.main.device.state = "replaced";
+    f.main.device.onChange();
+  };
+
+  it("stops one left from earlier before starting the app's own", async () => {
+    const f = await appDevice([4242]);
+    expect(f.engine.stopProcesses).toHaveBeenCalledWith([4242], { log: "/desktop-test/device.log" });
+    expect(f.engine.stopProcesses.mock.invocationCallOrder[0]).toBeLessThan(f.main.device.start.mock.invocationCallOrder[0]);
+    expect(f.main.device.start).toHaveBeenCalledWith("node", "/runtime", ["node", "start"], { BUBBLE_EXIT_IF_REJECTED: "1", BUBBLE_EXIT_IF_REPLACED: "1" });
+  });
+
+  it("stops the one that took the app's place on the hub, then runs the app's own again", async () => {
+    const f = await appDevice([]);
+    expect(f.engine.stopProcesses).not.toHaveBeenCalled();
+    f.engine.otherDevices.mockResolvedValue([5151]);
+    replaced(f);
+    await vi.waitFor(() => expect(f.main.device.start).toHaveBeenCalledTimes(2));
+    expect(f.engine.stopProcesses).toHaveBeenCalledWith([5151], expect.anything());
+    expect(f.main.device.state).toBe("stopped");
+    expect(f.main.deviceLine()).not.toMatch(/another copy/);
+  });
+
+  it("says so, instead of fighting, when the other one isn't on this computer or keeps coming back", async () => {
+    const f = await appDevice([]);
+    replaced(f);
+    await vi.waitFor(() => expect(f.main.deviceLine()).toBe("This computer: another copy of Bubble AI is connected in its place"));
+    expect(f.main.device.start).toHaveBeenCalledTimes(1);
+    // the screen switches still work: the other copy reads them from node.json
+    expect((f.main.trayMenu() as { label?: string; visible?: boolean }[]).find((i) => i.label === "Let Me Use This Screen from Bubble AI")?.visible).toBe(true);
+
+    const g = await appDevice([]);
+    g.engine.otherDevices.mockResolvedValue([6161]);
+    replaced(g);
+    await vi.waitFor(() => expect(g.main.device.start).toHaveBeenCalledTimes(2));
+    replaced(g); // replaced again within a minute
+    await vi.waitFor(() => expect(g.main.deviceLine()).toBe("This computer: another copy of Bubble AI keeps connecting in its place"));
+    expect(g.engine.stopProcesses).toHaveBeenCalledTimes(1);
+    expect(g.main.device.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves it alone once this computer was disconnected", async () => {
+    const f = await appDevice([]);
+    f.main.config.device = false;
+    f.engine.otherDevices.mockResolvedValue([7171]);
+    replaced(f);
+    await new Promise((r) => setImmediate(r));
+    expect(f.engine.otherDevices).toHaveBeenCalledTimes(1);
+    expect(f.main.device.start).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -238,11 +306,11 @@ describe("desktop device status", () => {
     expect(await f.main.readDeviceStatus()).toBe(false);
   });
 
-  it("puts the sidebar strip on ⌘1-⌘5 (Computers first) and keeps Inbox pointed at its existing route", () => {
+  it("puts the places on ⌘1-⌘5 (Computers first) and keeps Needs you pointed at its existing route", () => {
     const f = fixture();
     const go = f.main.appMenu().find((i: any) => i.label === "Go").submenu;
     expect(go[0]).toMatchObject({ label: "Computers", accelerator: "CmdOrCtrl+1" });
-    const inbox = go.find((i: any) => i.label === "Inbox");
+    const inbox = go.find((i: any) => i.label === "Needs you");
     f.main.init();
     inbox.click();
     expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/dashboard"');
@@ -383,13 +451,61 @@ describe("the window setup opens for a VM's sign-in", () => {
 describe("this computer's screen for agents", () => {
   const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
 
-  it("is on by default once nothing stops agents using it, with no code window", async () => {
+  it("asks once before agents can use this screen, and turns it on only after Allow", async () => {
     const f = fixture();
     f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 0 });
     const r = await f.handlers.get("permissions:status")!(hubEvent(f));
-    expect(r).toMatchObject({ platform: "linux", screenOn: true, statuses: { screen: "granted", accessibility: "granted" } });
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
+    expect(f.showMessageBox.mock.calls[0][1]).toMatchObject({ message: "Allow this device to be used in Bubble AI", buttons: ["Allow", "Not now"] });
+    expect(r).toMatchObject({ platform: "linux", screenOn: true });
+    expect(f.cfg.screenConsent).toBe(true);
     expect(f.cfg.shareScreen).toBe(true);
+    // answered: never asked again
+    await f.handlers.get("permissions:status")!(hubEvent(f));
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
     expect(f.windows).toHaveLength(1);
+  });
+
+  it("asks a device an older version turned on without asking, and turns it off on Turn off", async () => {
+    const f = fixture();
+    f.cfg.shareScreen = true; // screenOnByDefault wrote this before the question existed
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 1 });
+    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
+    expect(f.showMessageBox.mock.calls[0][1]).toMatchObject({ buttons: ["Keep on", "Turn off"] });
+    expect(f.cfg).toMatchObject({ screenConsent: false, shareScreen: false });
+    await f.handlers.get("permissions:status")!(hubEvent(f));
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
+  });
+
+  it("keeps an older device's screen on after Keep on", async () => {
+    const f = fixture();
+    f.cfg.shareScreen = true;
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 0 });
+    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: true });
+    expect(f.cfg).toMatchObject({ screenConsent: true, shareScreen: true });
+  });
+
+  it("stays off when the person says Not now, and doesn't ask again", async () => {
+    const f = fixture();
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 1 });
+    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
+    expect(f.cfg.screenConsent).toBe(false);
+    expect(f.cfg.shareScreen).toBeUndefined();
+    await f.handlers.get("permissions:status")!(hubEvent(f));
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
+  });
+
+  it("a device joining later asks too (connecting it asks before its screen turns on)", async () => {
+    const f = fixture();
+    f.main.init();
+    f.showMessageBox.mockResolvedValue({ response: 1 });
+    await f.main.startDevice({ quiet: true, confirmed: true });
+    expect(f.showMessageBox.mock.calls.some((c: any[]) => c[1]?.message === "Allow this device to be used in Bubble AI")).toBe(true);
+    expect(f.cfg.shareScreen).toBeUndefined();
   });
 
   it("stays off when someone at the device turned it off", async () => {
@@ -398,6 +514,24 @@ describe("this computer's screen for agents", () => {
     f.cfg.shareScreen = false;
     expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
     expect(f.cfg.shareScreen).toBe(false);
+  });
+
+  it("shows the screen switches while this server's device token is saved here, whichever process runs it", () => {
+    const f = fixture();
+    f.main.init();
+    Object.assign(f.cfg, { hub: "https://hub", token: "t", shareScreen: true });
+    f.main.device.running.mockReturnValue(false); // the app's own device stopped: another process connected in its place
+    const visible = (label: string) => (f.main.trayMenu() as { label?: string; visible?: boolean }[]).find((i) => i.label === label)?.visible;
+    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(true);
+    expect(visible("Pick a Screen Code…")).toBe(true);
+    expect(visible("Pause Agents on This Computer")).toBe(true);
+    // the app isn't running it, so the menu still offers to connect (which takes it back)
+    expect((f.main.trayMenu() as { label?: string }[]).some((i) => i.label === "Connect This Computer for Agents…")).toBe(true);
+    f.cfg.hub = "https://another-server";
+    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(false);
+    Object.assign(f.cfg, { hub: "https://hub" });
+    f.main.config.device = false; // disconnected here: the token stays in node.json, the switches go
+    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(false);
   });
 
   it("turning it on from the tray doesn't pop up the screen code window", () => {

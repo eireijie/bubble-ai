@@ -84,7 +84,7 @@ Bubble AI assembles context for each run alongside the conversation and request:
 
 Agents save information about people with `memory_remember`, and people can inspect, correct or delete it on **About you**. Claude Code's automatic device-local memory is disabled for Bubble AI runs so this information can be kept in the shared vault.
 
-Sessions connected through `wisp-mcp` receive memory context at initialization and can request fresh context with `memory_context`. Skills assigned to an agent are stored in its private folder and listed in its prompt; see [Connectors and skills](adapters.md#connectors-and-skills).
+Sessions connected through `bubble-ai-mcp` receive memory context at initialization and can request fresh context with `memory_context`. Skills assigned to an agent are stored in its private folder and listed in its prompt; see [Connectors and skills](adapters.md#connectors-and-skills).
 
 ## How agents keep memory up to date
 

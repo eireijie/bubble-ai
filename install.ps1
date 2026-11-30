@@ -30,7 +30,6 @@ $Mode = if ($Command -eq "join") { "join" } elseif ($HubServer) { "hub" } elseif
 if ($Hub -match '/join/[^/]+/?$') { $Mode = "join"; $Invite = $Hub }
 if ($Mode -eq "device" -and (-not $Hub -or -not $Token)) { Fail "Use join [invite-link], or provide both -Hub and -Token." }
 Write-Host "Bubble AI"
-if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail "Install Git, then run this installer again." }
 $State = Join-Path $HOME ".bubble-ai"
 # An older Wisp or Warren home moves to ~\.bubble-ai with `bubble-ai migrate` below; until then it stays in use.
 $OldState = $State
@@ -89,6 +88,35 @@ if (-not $Node -or (NodeMajor $Node) -lt 22) {
 }
 $env:Path = (Split-Path $Node) + ";" + $env:Path
 $Npm = Join-Path (Split-Path $Node) "npm.cmd"
+# Most Windows computers have no Git, and Bubble AI needs it (its notes are a git repository): bring
+# Git for Windows' portable MinGit, pinned like the desktop app's (apps/desktop/scripts/bundle-bubble-ai.mjs).
+# bin/bundled-git.mjs finds it in runtime\git for the hub and the device later.
+$OwnGit = Join-Path $State "runtime\git"
+if (-not (Get-Command git -ErrorAction SilentlyContinue) -and (Test-Path (Join-Path $OwnGit "cmd\git.exe"))) { $env:Path = (Join-Path $OwnGit "cmd") + ";" + $env:Path }
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+  $MachineArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+  $MinGit = switch ($MachineArch) {
+    "ARM64" { @{ File = "MinGit-2.56.1-arm64.zip"; Sha256 = "96571E442E90523A90E5FD8661B4C4E43BC192910F3C6DB938816E6955B4CC8C" } }
+    "AMD64" { @{ File = "MinGit-2.56.1-64-bit.zip"; Sha256 = "4A92850B6E917DA4FD010669B614B55DCCF5B0EC333A534CC4BE4700DFEFDAFD" } }
+    default { Fail "Install Git, then run this installer again." }
+  }
+  Write-Host "$Work Getting Git ready..."
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  $Temp = Join-Path ([IO.Path]::GetTempPath()) ("wisp-git-" + [guid]::NewGuid())
+  New-Item -ItemType Directory -Path $Temp | Out-Null
+  try {
+    $Archive = Join-Path $Temp $MinGit.File
+    Invoke-WebRequest "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/$($MinGit.File)" -OutFile $Archive -UseBasicParsing
+    if ((Get-FileHash $Archive -Algorithm SHA256).Hash -ne $MinGit.Sha256) { Fail "The Git download was incomplete; run this installer again." }
+    Expand-Archive $Archive -DestinationPath (Join-Path $Temp "git")
+    New-Item -ItemType Directory -Path (Split-Path $OwnGit) -Force | Out-Null
+    if (Test-Path $OwnGit) { Remove-Item $OwnGit -Recurse -Force }
+    Move-Item (Join-Path $Temp "git") $OwnGit
+  } finally { Remove-Item $Temp -Recurse -Force -ErrorAction SilentlyContinue }
+  $env:Path = (Join-Path $OwnGit "cmd") + ";" + $env:Path
+  if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail "Bubble AI's Git didn't start; run this installer again." }
+  Write-Host "$Check Downloaded Git"
+}
 if (Test-Path (Join-Path $Dir ".git")) {
   $Origin = git -C $Dir remote get-url origin
   if ($Origin -match "^(https://github.com/eireijie/warren(?:\.git)?|git@github.com:eireijie/warren\.git)$") { git -C $Dir remote set-url origin $Repo }

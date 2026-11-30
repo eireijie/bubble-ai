@@ -145,15 +145,15 @@ enum ConnectionFormat: String, CaseIterable, Identifiable {
   func config(hub: String, token: String) -> String {
     switch self {
     case .claude:
-      return "claude mcp add bubble-ai --env BUBBLE_URL=\(Self.shell(hub)) --env BUBBLE_TOKEN=\(Self.shell(token)) -- wisp-mcp"
+      return "claude mcp add bubble-ai --env BUBBLE_URL=\(Self.shell(hub)) --env BUBBLE_TOKEN=\(Self.shell(token)) -- bubble-ai-mcp"
     case .codex:
-      return "[mcp_servers.wisp]\ncommand = \"wisp-mcp\"\nenv = { BUBBLE_URL = \(Self.quoted(hub)), BUBBLE_TOKEN = \(Self.quoted(token)) }"
+      return "[mcp_servers.bubble-ai]\ncommand = \"bubble-ai-mcp\"\nenv = { BUBBLE_URL = \(Self.quoted(hub)), BUBBLE_TOKEN = \(Self.quoted(token)) }"
     case .json:
       return """
       {
         "mcpServers": {
-          "wisp": {
-            "command": "wisp-mcp",
+          "bubble-ai": {
+            "command": "bubble-ai-mcp",
             "env": {
               "BUBBLE_URL": \(Self.quoted(hub)),
               "BUBBLE_TOKEN": \(Self.quoted(token))

@@ -21,7 +21,7 @@ body:
         - A device (bubble-ai node)
         - An agent's VM
         - Memory
-        - wisp-mcp
+        - bubble-ai-mcp
         - Something else
   - type: input
     id: harness

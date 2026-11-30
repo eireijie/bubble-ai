@@ -11,7 +11,7 @@ import { sessionName } from "./terminals.ts";
 import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
 import { greetNewAgent } from "./greeting.ts";
-import { ADVANCED_KEY, adoptShared, advancedOn, mayShareOnDemand, shareOnDemand, sharedComputer } from "./shared-computer.ts";
+import { ADVANCED_KEY, adoptShared, advancedOn, mayShareOnDemand, placeAgent, shareOnDemand, sharedComputer } from "./shared-computer.ts";
 
 export const HARNESS = z.union([z.enum(HARNESS_IDS as [string, ...string[]]), z.string().regex(DEVICE_HARNESS, 'a known harness, or "acp:<name>" declared on a device')]);
 
@@ -537,7 +537,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       if (extra.on) {
         const agent = store.agent(c.actor.id)!;
         const requester = h.requesterOf(c);
-        const screen = hub.deviceUse.use(agent, extra.on, requester, extra.why ?? "");
+        const screen = hub.deviceUse.use(agent, extra.on, requester, extra.why ?? "", action);
         const result = await computers.act(screen, action, c.actor, { requester, borrowed: true });
         hub.deviceUse.noteUse(hub.runFor(agent.id, req.headers["x-wisp-run"])?.id, screen.nodeId!);
         return result;
@@ -555,6 +555,32 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only" });
     const agent = store.agent(c.actor.id);
     return agent ? hub.deviceUse.list(agent) : [];
+  });
+
+  /** The person's devices this agent may use, with whether each is on, its OS, and what it may do there (devices_list). */
+  app.get("/api/devices/mine", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only" });
+    const agent = store.agent(c.actor.id);
+    return agent ? hub.deviceUse.describe(agent) : { runsOn: null, devices: [] };
+  });
+
+  /**
+   * An agent suggesting this chat moves to another device (heavy work belongs there). It asks the
+   * device's owner with a card; only a yes moves it (see the approvals' decide, and chat-placement.ts).
+   */
+  app.post("/api/chats/move", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only" });
+    const body = parse(z.object({ device: z.string().trim().min(1).max(100), handoff: z.string().trim().min(1).max(6000), why: z.string().max(1000).default("") }), req.body, reply);
+    if (!body) return;
+    try {
+      return hub.placements.suggest(store.agent(c.actor.id)!, body.device, body.handoff, body.why, hub.runFor(c.actor.id, req.headers["x-wisp-run"]));
+    } catch (err) {
+      return fail(reply, err);
+    }
   });
 
   /**
@@ -655,6 +681,17 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       }
       const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
+      if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}` });
+      return decided;
+    }
+    if (a.move) {
+      // running an agent on a device is its owner's call
+      const ask = a.move;
+      const who = store.user(ask.ownerId)?.name ?? "its owner";
+      if (c.actor.id !== ask.ownerId) return reply.code(403).send({ error: `Only ${who} can move chats to ${ask.deviceName}` });
+      const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
+      hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
+      const verdict = hub.placements.decide(a, body.approve);
       if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}` });
       return decided;
     }
@@ -849,6 +886,23 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const shared = sharedComputer(hub, c.workspaceId);
     if (!shared) return reply.code(409).send({ error: "None of your devices can run a computer yet. Bubble AI sets one up once a device can (it needs Docker, or Apple's container on a Mac)." });
     return computers.view(shared);
+  });
+
+  /** First run, "Where should it work?": the shared desktop, the device it runs on, or no screen; also the default from then on. */
+  app.post("/api/agents/:id/where", async (req, reply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    const body = parse(z.object({ where: z.enum(["shared", "device", "none"]) }), req.body, reply);
+    if (!body) return;
+    const agent = store.agent((req.params as { id: string }).id);
+    if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
+    try {
+      const placed = placeAgent(hub, agent.id, body.where, c.actor.id);
+      const comp = placed.computerId ? store.computer(placed.computerId) : undefined;
+      return { agent: placed, computer: comp ? computers.view(comp) : null };
+    } catch (err) {
+      return fail(reply, err);
+    }
   });
 
   app.get("/api/settings/computers", async (req, reply) => {

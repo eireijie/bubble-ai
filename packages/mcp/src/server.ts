@@ -4,7 +4,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { WispClient } from "@bubble-ai/sdk";
-import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type Screenshot } from "@bubble-ai/core";
+import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type DeviceListing, type DeviceSearch, type DeviceText, type Screenshot } from "@bubble-ai/core";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string): { content: Content[] } => ({ content: [{ type: "text" as const, text: t }] });
@@ -119,36 +119,70 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     }),
   );
 
+  // how a team works, as team_setup and team_create both take it
+  const teamSchedules = z
+    .array(z.object({ cron: z.string().describe('when, as cron, e.g. "0 9 * * 1" for Mondays at 9:00'), ask: z.string().describe("what the team gets asked each time"), timezone: z.string().optional().describe("IANA name, e.g. America/New_York") }))
+    .optional()
+    .describe("times the team starts on its own, at its first steps; each result still goes along the steps");
+  const teamRoles = z.array(z.object({ name: z.string(), description: z.string().describe("what this role does; every agent on the team reads it"), agent: z.string().describe("agent handle") }));
+  const teamSteps = z.array(
+    z.object({
+      role: z.string().optional().describe("a role name from roles"),
+      agent: z.string().optional().describe("or the agent that does this step, by handle, when it needs no role"),
+      kind: z.enum(["do", "review", "hand_out", "ask", "handoff", "branch", "custom"]).optional(),
+      action: z.string().describe("the step's title, e.g. Draft a thorough plan"),
+      prompt: z.string().optional().describe("this step's own instructions"),
+      inputs: z.array(z.number().int()).optional().describe("step numbers (1-based) whose results this step uses and waits for. Give inputs on any step and the steps become a flow chart: steps without inputs start together; otherwise they follow one another"),
+      send_back_to: z.number().int().optional().describe("review or ask: step number that gets the work back with the notes"),
+      max_rounds: z.number().int().optional().describe("review (or a branch that loops back): rounds before a person decides"),
+      hand_to: z.array(z.string()).optional().describe("hand_out: role names the pieces go to"),
+      review_by: z.string().optional().describe("hand_out: role name that checks each piece"),
+      team: z.string().optional().describe("handoff: the other team, e.g. #design"),
+      wait_for_reply: z.boolean().optional().describe("handoff: wait for the other team's answer before going on (default yes)"),
+      condition: z.string().optional().describe('branch: a yes/no question its agent decides, e.g. "every test passed"'),
+      rule: z.object({ op: z.enum(["contains", "not_contains", "starts_with", "equals"]), value: z.string() }).optional().describe("branch: a simple rule on the result instead, so no agent has to decide"),
+      if_true: z.number().int().optional().describe("branch: step number for yes (listed in order: the next step)"),
+      if_false: z.number().int().optional().describe("branch: step number for no (an earlier step makes a loop; none ends the flow)"),
+    }),
+  );
+  const KINDS =
+    "Kinds: do (does it, passes the result on), review (approves, or sends it back to an earlier step, up to max_rounds before asking a person), hand_out (splits the work into pieces for hand_to roles; review_by checks each piece), ask (a person approves it from the Inbox; send_back_to is where changes go), handoff (hands the work to another team), branch (if/else: goes to if_true or if_false), custom (its prompt is the whole step). Each step is done by its role's agent, or by `agent` directly.";
+
   server.registerTool(
     "team_setup",
     {
-      description:
-        "Set up how a channel's team works, when a person describes it (\"Opus plans, GPT challenges it until it approves, then Opus hands out the work\"). Give each role a name, a description every agent on the team will read, and the agent who fills it; then the steps in order. A new message in the channel goes through the steps: Bubble AI hands each step to its role's agent. Kinds: do (does it, passes the result on), review (approves, or sends it back to an earlier step, up to max_rounds before asking a person), hand_out (splits the work into pieces for hand_to roles; review_by checks each piece), ask (a person approves it from the Inbox; send_back_to is where changes go). Replaces the channel's roles and steps. Only the workspace's lead or the channel's lead can.",
+      description: `Set up how an existing team works, when a person describes it ("Opus plans, GPT challenges it until it approves, then Opus hands out the work"). Optionally give roles (a name, a description every agent on the team reads, and who fills it); then the steps in order. A new message in the team's chat goes through the steps: Bubble AI hands each step to its agent. ${KINDS} Replaces the team's roles and steps. Only the workspace's lead or the team's lead can. To make a new team, use team_create.`,
       inputSchema: {
-        channel: z.string().describe("e.g. #launch-site"),
-        schedules: z
-          .array(z.object({ cron: z.string().describe('when, as cron, e.g. "0 9 * * 1" for Mondays at 9:00'), ask: z.string().describe("what the team gets asked each time"), timezone: z.string().optional().describe("IANA name, e.g. America/New_York") }))
-          .optional()
-          .describe("times the team starts on its own, at its first steps; each result still goes along the steps. Leave out to keep the schedules it has"),
-        roles: z.array(z.object({ name: z.string(), description: z.string(), agent: z.string().describe("agent handle") })),
-        steps: z.array(
-          z.object({
-            role: z.string().optional().describe("a role name from roles (not needed for ask)"),
-            kind: z.enum(["do", "review", "hand_out", "ask"]).optional(),
-            prompt: z.string().optional().describe("this step's own instructions"),
-            inputs: z.array(z.number().int()).optional().describe("step numbers (1-based) whose results this step uses and waits for. Give inputs on any step and the steps become a flow chart: steps without inputs start together; otherwise they follow one another"),
-            action: z.string().describe("what the role does in this step, e.g. Draft a thorough plan"),
-            send_back_to: z.number().int().optional().describe("review: step number (1-based) that gets the work back"),
-            max_rounds: z.number().int().optional(),
-            hand_to: z.array(z.string()).optional().describe("hand_out: role names the pieces go to"),
-            review_by: z.string().optional().describe("hand_out: role name that checks each piece"),
-          }),
-        ),
+        channel: z.string().describe("the team's chat, e.g. #launch-site"),
+        schedules: teamSchedules.describe("times the team starts on its own, at its first steps. Leave out to keep the schedules it has"),
+        roles: teamRoles.optional(),
+        steps: teamSteps,
       },
     },
-    safe(async ({ channel, roles, steps, schedules }) => {
+    safe(async ({ channel, roles = [], steps, schedules }) => {
       await client.setTeamSteps(channel, { roles, steps, schedules });
-      return text(`#${channel.replace(/^#/, "")} now works in ${steps.length} step${steps.length === 1 ? "" : "s"} with ${roles.length} role${roles.length === 1 ? "" : "s"}. Tell the person it's set up; they can change it in the channel's Team tab.`);
+      return text(`#${channel.replace(/^#/, "")} now works in ${steps.length} step${steps.length === 1 ? "" : "s"}${roles.length ? ` with ${roles.length} role${roles.length === 1 ? "" : "s"}` : ""}. Tell the person it's set up; they can change it in the team's info.`);
+    }),
+  );
+
+  server.registerTool(
+    "team_create",
+    {
+      description: `Make a new team: a group chat of agents that works together, in the sidebar of the person you're working for. Only when a person asks for one ("set up a team for my store's support emails"); never on your own. Pick at least two agents (agents_list); make new ones first with agent_create if the workspace lets you. Without steps the lead hears every message and hands work to the rest. With steps it runs them in order like team_setup. ${KINDS} Tell the person the team's name once it's made; they can change or delete it.`,
+      inputSchema: {
+        name: z.string().describe("the team's name, e.g. Support desk"),
+        purpose: z.string().optional().describe("what it's for, in one line; the person and every agent see it"),
+        agents: z.array(z.string()).optional().describe("agent handles on the team; agents named in roles and steps join on their own"),
+        lead: z.string().optional().describe("without steps: the agent that hears new messages and hands out work; the first agent listed when left out"),
+        private: z.boolean().optional().describe("only the people and agents on it can see it"),
+        roles: teamRoles.optional(),
+        steps: teamSteps.optional(),
+        schedules: teamSchedules,
+      },
+    },
+    safe(async ({ name, purpose, agents, lead, private: hidden, roles, steps, schedules }) => {
+      const t = await client.createTeam({ name, purpose, agents, lead, private: hidden, ...(steps?.length ? { roles: roles ?? [], steps, schedules } : {}) });
+      return text(`Made the team #${t.name}. It's in the person's sidebar; tell them it's ready and what it does. Change how it works later with team_setup (channel: "#${t.name}").`);
     }),
   );
 
@@ -343,6 +377,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   if (computer) registerComputerTools(server, client, computer, safe);
   else if (choices?.onDemand) registerComputerTools(server, client, { name: "the shared computer", kind: "vm" }, safe, choices.devices);
   else if (choices?.devices.length) registerComputerTools(server, client, null, safe, choices.devices);
+  // the person's own devices, used as if the agent ran on them: commands, files, moving a chat there
+  if (choices?.devices.length) registerDeviceTools(server, client, safe);
 
   // --- reaching the person, and coming back to things -------------------------------------------
 
@@ -859,6 +895,47 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     );
   }
 
+  // --- connected apps ---------------------------------------------------------------------------
+
+  server.registerTool(
+    "connected_apps",
+    { description: "List the apps your owner connected for you, what each one does, and how to use it (including ones that just got connected). Check it when a task may need an app.", inputSchema: {} },
+    safe(async () => {
+      const r = await client.connectorsMine();
+      return text([r.apps.length ? r.apps.join("\n") : "No connected apps yet. Your owner can connect some in Connect apps.", r.recent ?? ""].filter(Boolean).join("\n\n"));
+    }),
+  );
+
+  // apps that live on the owner's other devices (only there when this agent has some)
+  const onDevices = await client.deviceAppsMine().catch(() => []);
+  if (onDevices.length) {
+    const appList = onDevices.map((d) => `"${d.name}" (${d.title}, on ${d.device}${d.unavailable ? ", unavailable now" : ""})`).join(", ");
+    server.registerTool(
+      "device_apps",
+      { description: `List your apps that live on your owner's other devices, with their tools and whether each device is online. You have: ${appList}.`, inputSchema: {} },
+      safe(async () => {
+        const list = await client.deviceAppsMine();
+        return text(
+          list
+            .map((d) => [`${d.name} (${d.title}) on ${d.device}: ${d.unavailable ?? "available"}`, ...d.tools.map((t) => `  - ${t.name}: ${t.description.split("\n")[0].slice(0, 200)}${t.inputSchema ? ` args ${JSON.stringify((t.inputSchema as { properties?: unknown }).properties ?? {})}` : ""}`)].join("\n"))
+            .join("\n\n") || "You have no apps on other devices.",
+        );
+      }),
+    );
+    server.registerTool(
+      "device_app_call",
+      {
+        description: `Call a tool of an app that lives on another of your owner's devices; Bubble AI runs it there while that device is online. Apps: ${appList}. See device_apps for each app's tools and arguments. If the device is offline you'll be told at once: say so instead of retrying.`,
+        inputSchema: { app: z.string().describe("the app's name from device_apps"), tool: z.string(), arguments: z.record(z.unknown()).optional() },
+      },
+      safe(async ({ app, tool, arguments: args }) => {
+        const r = await client.deviceAppCall(app, tool, args ?? {});
+        const content = (r.content as Content[]).map((c) => (c.type === "text" ? { ...c, text: frameOutside(`${app} on another device`, c.text) } : c)).filter((c) => c.type === "text" || c.type === "image");
+        return { content: content.length ? content : [{ type: "text" as const, text: "(no output)" }], ...(r.isError ? { isError: true } : {}) };
+      }),
+    );
+  }
+
   // --- Apple (the Apple mod: only the apps and levels this agent has) ---------------------------
 
   const appleLv = await client.appleMine().catch(() => ({}) as Awaited<ReturnType<typeof client.appleMine>>);
@@ -1119,6 +1196,103 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
       await client.computerHelp(request);
       return text("Asked. End your turn now; you'll get a message when they hand the computer back.");
     }),
+  );
+}
+
+/**
+ * The person's own devices (their Macs, PCs, servers), used from wherever the agent runs as if it ran
+ * there: commands, finding, reading and changing files, and moving a chat onto one. Each tool names
+ * the device; the hub checks what this agent may do there and asks the person first when they chose that.
+ */
+export function registerDeviceTools(server: McpServer, client: WispClient, safe: Safe) {
+  const device = z.string().describe("the device's name, from devices_list");
+  const why = z.string().max(500).optional().describe("what it's for, shown to the person if they're asked first");
+  const on = (d: string, w?: string) => ({ device: d, ...(w ? { why: w } : {}) });
+
+  server.registerTool(
+    "devices_list",
+    { description: "List the person's devices you may use (their Macs, PCs, servers) with each one's state (online, or asleep and when it was last seen), OS, whether the person is asked first, and what you may do there: look (list, search, read files), change (write and edit files), run (commands). Check it to pick a device by name." },
+    safe(async () => {
+      const { runsOn, devices } = await client.devices();
+      if (!devices.length) return text("You may not use any of the person's devices. They can allow one on your page (Computer → Use my computers).");
+      const rows = devices.map((d) => `${d.name} (${d.os}): ${d.state}${d.lastSeen ? `, last seen ${d.lastSeen}` : ""}; ${d.asks}; you may ${d.can.length ? d.can.join(", ") : "do nothing there now"}${d.youRunHere ? "; you run here" : ""}`);
+      return text(`${runsOn ? `You run on ${runsOn}.\n` : ""}${rows.join("\n")}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_run",
+    {
+      description: "Run a shell command on one of the person's devices, as if you were there: zsh/bash on Mac and Linux, PowerShell on Windows, starting in its home folder. Returns the exit code and output. Use it to build, install, check things or work with files beyond reading and editing. Needs run on that device (devices_list).",
+      inputSchema: { device, command: z.string().min(1), timeout_s: z.number().int().min(1).max(600).optional().describe("default 120"), why },
+    },
+    safe(async ({ device: d, command, timeout_s, why: w }) => {
+      const r = await client.computer<{ exitCode: number; output: string }>({ action: "run", command, timeout: timeout_s }, on(d, w));
+      return text(`exit ${r.exitCode}\n${r.output || "(no output)"}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_search",
+    {
+      description: "Find files on one of the person's devices: by name (a glob like \"*.pdf\", or part of a name) or by text inside them. Looks through the home folder, or a folder in it. Use it when you don't know where a file is, then device_read it.",
+      inputSchema: { device, query: z.string().min(1).max(500), by: z.enum(["name", "content"]).optional().describe("default name"), path: z.string().optional().describe("a folder to search in, e.g. ~/Documents; default the home folder"), limit: z.number().int().min(1).max(500).optional().describe("default 100"), why },
+    },
+    safe(async ({ device: d, query, by, path: p, limit, why: w }) => {
+      const r = await client.computer<DeviceSearch>({ action: "fs_search", query, by: by ?? "name", ...(p ? { path: p } : {}), ...(limit ? { limit } : {}) }, on(d, w));
+      if (!r.matches.length) return text(`Nothing found in ${r.root}${r.truncated ? " (it stopped before searching everything; try a smaller folder)" : ""}.`);
+      const rows = r.matches.map((m) => (m.line ? `${m.path}:${m.line}: ${m.text ?? ""}` : m.path));
+      return text(`${rows.join("\n")}${r.truncated ? "\n(more may be there: narrow the search or the folder)" : ""}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_list",
+    { description: "List a folder on one of the person's devices (default: its home folder): names, sizes and when each changed.", inputSchema: { device, path: z.string().optional().describe("e.g. ~/Desktop"), why } },
+    safe(async ({ device: d, path: p, why: w }) => {
+      const r = await client.computer<DeviceListing>({ action: "fs_list", ...(p ? { path: p } : {}) }, on(d, w));
+      const rows = r.entries.map((e) => (e.dir ? `${e.name}/` : `${e.name}  ${e.size} B  ${e.modified?.slice(0, 16) ?? ""}`));
+      return text(`${r.path}\n${rows.join("\n") || "(empty)"}${r.more ? `\n…and ${r.more} more` : ""}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_read",
+    {
+      description: "Read a text file on one of the person's devices. Paths are in its home folder: ~/Documents/notes.txt or Documents/notes.txt. Long files come in parts: pass offset (a line number) to read on.",
+      inputSchema: { device, path: z.string().min(1), offset: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(5000).optional().describe("lines, default 400"), why },
+    },
+    safe(async ({ device: d, path: p, offset, limit, why: w }) => {
+      const r = await client.computer<DeviceText>({ action: "fs_read", path: p, ...(offset ? { offset } : {}), ...(limit ? { limit } : {}) }, on(d, w));
+      const shown = r.text ? r.text.split("\n").length : 0;
+      return text(`${r.path} (lines ${r.from}-${r.from + Math.max(0, shown - 1)} of ${r.lines}${r.truncated ? `; more from offset ${r.from + shown}` : ""})\n${r.text}`);
+    }),
+  );
+
+  server.registerTool(
+    "device_write",
+    {
+      description: "Change a text file on one of the person's devices. Give content to write the whole file (folders are made as needed), or find and replace to change part of it: find must match the file exactly, once (or set all). Needs change on that device (devices_list).",
+      inputSchema: { device, path: z.string().min(1), content: z.string().optional(), find: z.string().optional(), replace: z.string().optional(), all: z.boolean().optional(), why },
+    },
+    safe(async ({ device: d, path: p, content, find, replace, all, why: w }) => {
+      if (find !== undefined) {
+        const r = await client.computer<{ path: string; replaced: number }>({ action: "fs_edit", path: p, find, replace: replace ?? "", ...(all ? { all } : {}) }, on(d, w));
+        return text(`Replaced ${r.replaced} in ${r.path}.`);
+      }
+      if (content === undefined) throw new Error("give content (the whole file) or find and replace");
+      const r = await client.computer<{ path: string; bytes: number }>({ action: "fs_write", path: p, content }, on(d, w));
+      return text(`Wrote ${r.bytes} bytes to ${r.path}.`);
+    }),
+  );
+
+  server.registerTool(
+    "chat_move_suggest",
+    {
+      description: "Ask to move this chat to another of the person's devices, when heavy work belongs there (its files, apps, power or sign-ins). The person gets a card; nothing moves without their yes. After a yes your replies in this chat run on that device, in a fresh session that starts with your handoff, so put in it everything needed to carry on. End your turn after asking.",
+      inputSchema: { device, handoff: z.string().min(1).max(6000).describe("what's happened in this chat so far and what's next, for the fresh session there"), why: z.string().max(500).optional().describe("one line for the person, e.g. 'The project and its build tools are on the Mac mini.'") },
+    },
+    safe(async ({ device: d, handoff, why: w }) => text((await client.suggestChatMove(d, handoff, w ?? "")).message)),
   );
 }
 

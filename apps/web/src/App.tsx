@@ -23,13 +23,15 @@ import { Loader, cx } from "./components/ui.tsx";
 import { enterDeskPane, enterPane, staggerRows, usePresence } from "./motion.ts";
 import { noteAppPage, setupProgress, useDismissed, useOnboarding } from "./onboarding.ts";
 import { useFeatures } from "./features.ts";
+import { useNoteTracker } from "./noteStatus.ts";
 import { usePageBackground } from "./chatBackground.ts";
 import { useDesktopAgents } from "./desktop.ts";
+import { LensFilters } from "./components/LensFilters.tsx";
+import { PhoneTabs, phoneTab } from "./components/PhoneTabs.tsx";
 import { lazyView, preloadViews, type LazyView } from "./lazy.tsx";
 
 // The shell, the Inbox and the open chat come with the app. Every other page is a file of its own,
 // fetched in the background once the app is up (lazy.tsx), so the first file stays small.
-const MorePage = lazyView(() => import("./views/MorePage.tsx").then((m) => m.MorePage));
 const VaultView = lazyView(() => import("./views/VaultView.tsx").then((m) => m.VaultView));
 const AgentsView = lazyView(() => import("./views/AgentsView.tsx").then((m) => m.AgentsView));
 const YouPage = lazyView(() => import("./views/YouPage.tsx").then((m) => m.YouPage));
@@ -44,7 +46,6 @@ const NewTask = lazyView(() => import("./views/TasksView.tsx").then((m) => m.New
 const CodeView = lazyView(() => import("./views/CodeView.tsx").then((m) => m.CodeView));
 const MarketplaceView = lazyView(() => import("./views/MarketplaceView.tsx").then((m) => m.MarketplaceView));
 const HelpView = lazyView(() => import("./views/HelpView.tsx").then((m) => m.HelpView));
-const TemplatesView = lazyView(() => import("./views/TemplatesView.tsx").then((m) => m.TemplatesView));
 const BuddyView = lazyView(() => import("./views/BuddyView.tsx").then((m) => m.BuddyView));
 const AuthorizeView = lazyView(() => import("./views/AuthorizeView.tsx").then((m) => m.AuthorizeView));
 
@@ -52,9 +53,9 @@ const AuthorizeView = lazyView(() => import("./views/AuthorizeView.tsx").then((m
 export const preloadRoute = (route: Route): Promise<void> => viewFor(route)?.preload() ?? Promise.resolve();
 function viewFor(route: Route): Pick<LazyView<object>, "preload"> | null {
   const views: Partial<Record<Route["view"], Pick<LazyView<object>, "preload">>> = {
-    more: MorePage, vault: VaultView, agents: AgentsView, you: YouPage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
+    more: YouPage, vault: VaultView, agents: AgentsView, you: YouPage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
     computers: ComputersView, tasks: TasksView, code: CodeView, marketplace: MarketplaceView, connectors: MarketplaceView, skills: MarketplaceView, mods: MarketplaceView,
-    help: HelpView, buddy: BuddyView, authorize: AuthorizeView, templates: TemplatesView,
+    help: HelpView, buddy: BuddyView, authorize: AuthorizeView,
   };
   return views[route.view] ?? null;
 }
@@ -64,9 +65,12 @@ export function App() {
   // a page's file arrives behind the same ghost the app starts with (the desk buddy's window stays clear)
   return (
     // before anyone is signed in (straight from the desktop's setup page) the page just stays clear: no bubble pops in and out
-    <Suspense fallback={route.view === "buddy" ? null : getToken() ? <Loader /> : <div className="h-full w-full bg-panel" />}>
-      <Routed route={route} />
-    </Suspense>
+    <>
+      <LensFilters />
+      <Suspense fallback={route.view === "buddy" ? null : getToken() ? <Loader /> : <div className="h-full w-full bg-panel" />}>
+        <Routed route={route} />
+      </Suspense>
+    </>
   );
 }
 
@@ -161,6 +165,9 @@ function Workspace() {
   // desktops open on the chat you were last in (#/), never on a list of places
   const home = useStore((s) => (phone ? null : homeChat(s.channels)));
   const route: Route = !phone && under.view === "chat" && !under.channelId && home ? { view: "chat", channelId: home, threadId: null } : under;
+  const features = useFeatures();
+  // the Profile's Memory tile: how many notes, and how many came in since Memory was last open
+  useNoteTracker(me?.role === "guest", asked.view === "vault");
   const popPresence = usePresence(popped, 140);
   const heldPop = useRef<{ route: Route; node: ReactNode } | null>(null);
   const sidePresence = usePresence(profiled, 200);
@@ -233,12 +240,14 @@ function Workspace() {
     // the bare root on desktops: the chat you were last in (replace, so Back doesn't bounce here
     // again). Not while a pop-up is open over it: that would close it
     if (!phone && loaded && !popped && asked.view === "chat" && !asked.channelId && home) location.replace(href({ view: "chat", channelId: home, threadId: null }));
-    if (!phone && asked.view === "you") go({ view: "settings" });
-    if (!phone && asked.view === "more") go({ view: "chat", channelId: null, threadId: null });
+    // the phone's Profile addresses (and the old More tab) land on the Profile
+    if (!phone && (asked.view === "you" || asked.view === "more")) location.replace(href({ view: "settings", page: null }));
+    // Tasks is a mod: while it's off, its address (the desktop's Go › Tasks, an old link) shows the mod's page
+    if (loaded && asked.view === "tasks" && !features.tasks) location.replace(href({ view: "marketplace", app: "m:tasks" }));
     // Mods live in Settings on desktops
     if (!phone && asked.view === "mods") location.replace(href({ view: "settings", page: "mods" }));
     if (phone && route.view === "chat" && !route.channelId) go({ view: "chats" });
-  }, [phone, route, asked, loaded, popped, home]);
+  }, [phone, route, asked, loaded, popped, home, features.tasks]);
   // a different pop-up starts at its own size
   const popKey = popped ? popupKey(asked) : null;
   useEffect(() => {
@@ -259,7 +268,10 @@ function Workspace() {
   if (!me) return <Loader launch />;
 
   const toChats = () => go({ view: "chats" });
-  const toYou = () => go({ view: "you" });
+  // phones (round 11, board 8 C): the five tabs' own pages sit under the tab bar and need no Back
+  const tab = phone ? phoneTab(route) : null;
+  const toYouFn = () => go({ view: "you" });
+  const toYou = tab ? undefined : toYouFn;
   // phones have no tab bar: a page whose own header has no Back gets a slim bar with one
   const backBar = (node: ReactNode, pull = true, to: Route = { view: "you" }) => (phone ? <PhoneBack to={href(to)} pull={pull}>{node}</PhoneBack> : node);
   const viewFor = (route: Route): ReactNode => {
@@ -276,9 +288,8 @@ function Workspace() {
       case "chats":
         return <div className="type-chat contents">{phone ? <ChatsPage route={route} /> : <DesktopChats route={route} />}</div>;
       case "you":
-        return <YouPage />;
       case "more":
-        return <MorePage />;
+        return <YouPage />;
       case "dashboard":
         return <DashboardView onBack={phone ? toChats : undefined} />;
       case "marketplace":
@@ -297,8 +308,6 @@ function Workspace() {
       case "agents":
         // one agent's page has its own Back to the list
         return route.agentId ? <AgentsView agentId={route.agentId} tab={route.tab ?? null} /> : backBar(<AgentsView agentId={route.agentId} tab={route.tab ?? null} />);
-      case "templates":
-        return backBar(<TemplatesView />, true, { view: "agents", agentId: null });
       case "about":
         return <AboutView onBack={phone ? toYou : undefined} />;
       case "tasks":
@@ -312,11 +321,11 @@ function Workspace() {
             <ComputersView computerId={route.computerId} teach={route.teach ?? null} deviceId={route.deviceId ?? null} />
           </div>
         );
-        // one computer or device has its own Back to the list
-        return route.computerId || route.deviceId ? computers : backBar(computers);
+        // one computer or device has its own Back to the list; the list itself is a tab on phones
+        return route.computerId || route.deviceId || tab ? computers : backBar(computers);
       }
       case "settings":
-        return <SettingsView page={route.page ?? null} onBack={toYou} fullWindow={!phone} />;
+        return <SettingsView page={route.page ?? null} onBack={toYouFn} fullWindow={!phone} />;
       case "welcome":
         return <WelcomeView intro={route.intro} />;
       case "here":
@@ -334,7 +343,7 @@ function Workspace() {
   const view = viewFor(route);
   // a page whose file isn't in yet (only in the app's first moments) holds its place, empty, until it is
   // the first run covers the whole window from its first frame: the workspace never shows under it while it loads
-  const page = <Suspense fallback={route.view === "welcome" ? <div className="fixed inset-0 z-40 bg-panel" /> : <div className="flex-1 min-h-0" />}>{view}</Suspense>;
+  const page = <Suspense fallback={route.view === "welcome" ? <div className="fixed inset-0 win:top-(--wc-h) z-40 bg-panel" /> : <div className="flex-1 min-h-0" />}>{view}</Suspense>;
   if (chatOpen) heldChat.current = page;
   const chatLayer = chatOpen || chatPresence.mounted;
   // the pop-up keeps what it showed while it closes
@@ -353,7 +362,7 @@ function Workspace() {
     heldPop.current &&
     held &&
     (
-      <SettingsDialog label={popupLabel(held)} closing={!popped} onClose={closePopup} size={popFull && held.view === "vault" ? "full" : popSize === "medium" || popSize === "profile" || popSize === "apps" ? popSize : "large"} swapKey={popupKey(held)} setFull={setPopFull}>
+      <SettingsDialog label={popupLabel(held)} closing={!popped} onClose={closePopup} size={popFull && held.view === "vault" ? "full" : popSize} swapKey={popupKey(held)} setFull={setPopFull}>
         {heldPop.current.node}
       </SettingsDialog>
     );
@@ -370,7 +379,7 @@ function Workspace() {
           <NewTask onClose={() => useStore.setState({ newTaskOpen: false })} />
         </Suspense>
       )}
-      {channelBrowser && <ChannelBrowser sectionId={channelBrowser.sectionId} create={channelBrowser.create} onClose={() => useStore.setState({ channelBrowser: null })} />}
+      {channelBrowser && <ChannelBrowser sectionId={channelBrowser.sectionId} create={channelBrowser.create} template={channelBrowser.template} onClose={() => useStore.setState({ channelBrowser: null })} />}
     </>
   );
 
@@ -389,6 +398,7 @@ function Workspace() {
                 <div ref={baseRef} data-open={chatOpen} inert={chatOpen} className={cx("m-under absolute inset-0 flex flex-col", route.view !== "vault" && "[&_.overflow-y-auto]:pb-[max(1.5rem,env(safe-area-inset-bottom))]")}>
                   {chatOpen ? <ChatsPage route={route} /> : page}
                 </div>
+                {tab && !chatOpen && <PhoneTabs on={tab} />}
                 <div className="m-dim" data-open={chatOpen} aria-hidden />
                 {chatLayer && heldChat.current && (
                   <ChatLayer leaving={!chatOpen} instant={!started.current}>
@@ -424,13 +434,13 @@ function popupLabel(r: Route): string {
     case "connectors":
     case "skills":
     case "mods":
-      return "Connect apps";
+      return "Marketplace";
     case "help":
       return "Help";
-    case "templates":
-      return "Templates";
     case "about":
       return "What agents know";
+    case "settings":
+      return r.page ? "Settings" : "Profile";
     default:
       return "Settings";
   }

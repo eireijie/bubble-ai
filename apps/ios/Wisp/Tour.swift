@@ -20,23 +20,21 @@ enum Tour {
     case chat
     /** the Chats tab's list */
     case chats
-    /** the Inbox tab */
+    /** Profile › Needs you */
     case inbox
     /** the Computers tab */
     case computers
-    /** the More tab's list */
-    case more
-    /** More › Memory */
+    /** the Memory tab */
     case memory
-    /** More › Marketplace */
+    /** the Marketplace tab */
     case marketplace
-    /** More › Mods */
+    /** Profile › Settings › Mods */
     case mods
-    /** the Settings sheet */
+    /** your profile, the sheet from your initials */
     case settings
-    /** Settings › Usage */
+    /** Profile › Usage today */
     case usage
-    /** Settings › AI */
+    /** Profile › Settings › Agents › Harnesses */
     case ai
     /** the New team sheet, over Chats */
     case newTeam
@@ -46,14 +44,15 @@ enum Tour {
     var tab: MainTab {
       switch self {
       case .chat, .chats, .newTeam, .team: .chats
-      case .inbox: .inbox
       case .computers: .computers
-      case .more, .memory, .marketplace, .mods: .more
-      // the Settings sheet opens over whatever tab is showing
-      case .settings, .usage, .ai: .chats
+      case .memory: .memory
+      case .marketplace: .marketplace
+      // your profile is a sheet over Chats
+      case .settings, .usage, .ai, .inbox, .mods: .chats
       }
     }
-    var inSettings: Bool { self == .settings || self == .usage || self == .ai }
+    /** a place in your profile */
+    var inSettings: Bool { [.settings, .usage, .ai, .inbox, .mods].contains(self) }
   }
 
   /** What finishes a stop: sending a message, typing /, opening Your turn, or a tap on the control. */
@@ -83,7 +82,7 @@ enum Tour {
   static let stops: [Stop] = [
     Stop(id: "write", title: "Say hi to {agent}", body: "Type anything and press Return.", place: .chat, targets: ["composer"], phoneBody: "Type anything and send it.", doIt: .send),
     Stop(id: "slash", title: "Type /", body: "Quick commands: new chat, stop, switch model.", place: .chat, targets: ["composer"], doIt: .slash),
-    Stop(id: "your-turn", title: "Open Your turn", body: "Chats waiting on you land here.", place: .chats, targets: ["yourturn"], doIt: .yourturn),
+    Stop(id: "your-turn", title: "Blue dot = your turn", body: "An agent that needs you, or a new reply, gets a blue dot.", place: .chats, targets: ["yourturn"], doIt: .tap),
     Stop(id: "new", title: "Make another", body: "Another agent, or a team of them.", place: .chats, targets: ["new"], doIt: .tap, noGuests: true),
   ]
 

@@ -14,17 +14,19 @@ final class TourTests: XCTestCase {
     app.launchEnvironment["BUBBLE_HUB"] = hub
     app.launchEnvironment["BUBBLE_TOKEN"] = token
     app.launch()
-    XCTAssertTrue(app.tabBars.buttons["Chats"].waitForExistence(timeout: 30), "The test session must reach Bubble AI.")
-    XCTAssertEqual(app.tabBars.buttons.count, 5, "Inbox, Chats, Agents, Computers and More")
-    app.tabBars.buttons["More"].tap()
+    XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 30), "The test session must reach Bubble AI.")
+    for id in ["tab-chats", "tab-computers", "tab-memory", "tab-marketplace", "home-initials", "new-menu"] { XCTAssertTrue(app.buttons[id].exists, id) }
+    XCTAssertFalse(app.buttons["tab-more"].exists, "More moved into the profile")
+    app.buttons["home-initials"].tap()
 
-    open("you-tasks")
+    open("profile-tasks")
     shot("tasks")
     if let task = first("task-row") { task.tap(); shot("task-detail"); back() }
     else { shot("task-detail", note: "No tasks; detail is unavailable in this workspace.") }
     back()
+    app.buttons["profile-close"].tap()
 
-    open("you-memory"); shot("memory")
+    app.buttons["tab-memory"].tap(); shot("memory")
     // Folders are native navigation rows; descend until a note is available.
     var depth = 0
     while first("note-row") == nil && depth < 6 {
@@ -40,22 +42,19 @@ final class TourTests: XCTestCase {
       shot("note", note: "No accessible notes.")
       shot("note-edit", note: "No note is available to edit.")
     }
-    for _ in 0...depth { back() }
+    for _ in 0..<depth { back() }
 
-    // your avatar opens what's about you
-    app.buttons["profile-button"].firstMatch.tap()
-    for (id, name) in [("you-about", "about")] {
-      if reveal(id) { open(id); shot(name); back() }
-      else { shot(name, note: "Not available in this workspace.") }
-    }
-    open("you-settings"); shot("settings")
-    for name in ["profile", "people", "workspace"] {
-      open("settings-\(name)"); shot(name); back()
-    }
+    // your initials open your profile
+    app.buttons["tab-chats"].tap(); app.buttons["home-initials"].tap()
+    open("profile-settings-you"); shot("settings")
+    open("settings-profile"); shot("profile"); back()
     back()
-    app.buttons["Close"].firstMatch.tap()
-    XCTAssertTrue(app.tabBars.buttons["Agents"].waitForExistence(timeout: 5))
-    app.tabBars.buttons["Agents"].tap()
+    open("profile-settings-privacy")
+    if reveal("settings-people") { open("settings-people"); shot("people"); back() }
+    else { shot("people", note: "Not available in this workspace.") }
+    back()
+    open("profile-workspace"); shot("workspace"); back()
+    open("profile-agents")
     if let agent = first("agent-tile") {
       agent.tap()
       for name in ["routines", "background"] { open("agent-\(name)"); shot(name); back() }

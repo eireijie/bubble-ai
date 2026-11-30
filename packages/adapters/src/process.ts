@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcessWithoutNullStreams, type SpawnOptions } from "node:child_process";
+import { execFile, spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type ExecFileOptions, type SpawnOptions } from "node:child_process";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
@@ -38,14 +38,86 @@ export class RunFiles {
 /** How long a cancelled harness gets to stop on SIGTERM before SIGKILL. */
 const KILL_AFTER_MS = 5000;
 
-/** Ask a process to stop, and make it if it won't. On Windows the first signal already ends it. */
-export function stopProcess(child: ChildProcessWithoutNullStreams, killAfterMs = KILL_AFTER_MS): () => void {
+type Stoppable = Pick<ChildProcess, "pid" | "exitCode" | "signalCode" | "kill">;
+
+/** Which platform's rules to stop a process by, and how a Windows process tree is ended. Tests swap these. */
+export interface KillOptions {
+  platform?: NodeJS.Platform;
+  /** Force-end a process and everything it started (taskkill /T /F); may resolve once that's done. */
+  killTree?: (pid: number) => void | Promise<void>;
+}
+
+function exited(child: Stoppable) {
+  return child.exitCode !== null || child.signalCode !== null;
+}
+
+/** taskkill /T /F, resolving once taskkill itself is done (or couldn't start, after the fallback). */
+function taskkill(pid: number, fallback: () => void): Promise<void> {
+  const root = process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows";
+  return new Promise((resolve) => {
+    const tk = spawn(path.join(root, "System32", "taskkill.exe"), ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    tk.on("error", () => {
+      fallback();
+      resolve();
+    });
+    tk.on("exit", () => resolve());
+  });
+}
+
+/**
+ * End a process now, and on Windows everything it started too. An npm-installed harness starts
+ * through cmd.exe (see spawnCommand), and `child.kill()` there ends only cmd.exe: the agent itself
+ * would keep running, and keep using the person's plan.
+ */
+export function killProcessTree(child: Stoppable, opts: KillOptions = {}): Promise<void> {
+  if (exited(child)) return Promise.resolve();
+  if ((opts.platform ?? process.platform) === "win32" && child.pid) {
+    if (opts.killTree) return Promise.resolve(opts.killTree(child.pid));
+    return taskkill(child.pid, () => child.kill());
+  }
+  child.kill("SIGKILL");
+  return Promise.resolve();
+}
+
+/**
+ * Ask a process to stop, and make it if it won't. Windows has no signal to ask with (`kill` there
+ * is already TerminateProcess, of cmd.exe alone), so there the whole tree ends at once.
+ */
+export function stopProcess(child: Stoppable, killAfterMs = KILL_AFTER_MS, opts: KillOptions = {}): () => void {
+  if ((opts.platform ?? process.platform) === "win32") {
+    killProcessTree(child, opts);
+    return () => {};
+  }
   child.kill("SIGTERM");
   const timer = setTimeout(() => {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    if (!exited(child)) child.kill("SIGKILL");
   }, killAfterMs);
   timer.unref();
   return () => clearTimeout(timer);
+}
+
+/**
+ * `execFile` that goes through the shell on Windows (so .cmd shims work) and, when it runs out of
+ * time, ends the whole process tree rather than only the shell. A timeout fails with code "ETIMEDOUT".
+ */
+export function execFileTree(
+  file: string,
+  args: string[],
+  opts: ExecFileOptions & { timeout?: number; kill?: KillOptions },
+  done: (err: (Error & { code?: unknown }) | null, stdout: string, stderr: string) => void,
+): void {
+  const { timeout, kill, ...rest } = opts;
+  let timedOut = false;
+  const child = execFile(file, args, { windowsHide: true, ...rest, shell: process.platform === "win32" }, (err, stdout, stderr) => {
+    clearTimeout(timer);
+    if (timedOut) done(Object.assign(new Error(`${file} took longer than ${timeout}ms`), { code: "ETIMEDOUT" }), String(stdout), String(stderr));
+    else done(err, String(stdout), String(stderr));
+  });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    killProcessTree(child, kill);
+  }, timeout ?? 10_000);
+  timer.unref();
 }
 
 /** On Windows, a harness installed with npm is a `claude.cmd` shim; only cmd.exe can start those. */
@@ -93,7 +165,7 @@ export interface JsonlProcess {
 export function runJsonl(
   command: string,
   args: string[],
-  opts: { cwd: string; env?: Record<string, string>; stdin?: string; signal?: AbortSignal; killAfterMs?: number },
+  opts: { cwd: string; env?: Record<string, string>; stdin?: string; signal?: AbortSignal; killAfterMs?: number; kill?: KillOptions },
   onLine: (obj: any) => void,
 ): Promise<JsonlProcess> {
   return new Promise((resolve, reject) => {
@@ -102,7 +174,7 @@ export function runJsonl(
     let stderr = "";
     // a cancel asks nicely first, then insists: a harness stuck in a tool call would otherwise live on
     let forget = () => {};
-    const onAbort = () => (forget = stopProcess(child, opts.killAfterMs));
+    const onAbort = () => (forget = stopProcess(child, opts.killAfterMs, opts.kill));
     opts.signal?.addEventListener("abort", onAbort, { once: true });
 
     child.stdout.setEncoding("utf8");
@@ -145,16 +217,21 @@ export function runJsonl(
 }
 
 /** Run a command with simple arguments (no quoting needed) and get its stdout. On Windows it goes through the shell so .cmd shims work. */
-export function execCommand(binary: string, args: string[], opts: { timeout?: number; maxBuffer?: number } = {}): Promise<string> {
+export function execCommand(binary: string, args: string[], opts: { timeout?: number; maxBuffer?: number; kill?: KillOptions } = {}): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(binary, args, { timeout: opts.timeout ?? 10_000, maxBuffer: opts.maxBuffer, shell: process.platform === "win32" }, (err, stdout) => (err ? reject(err) : resolve(String(stdout))));
+    execFileTree(binary, args, { timeout: opts.timeout ?? 10_000, maxBuffer: opts.maxBuffer, kill: opts.kill }, (err, stdout) => (err ? reject(err) : resolve(stdout)));
   });
+}
+
+/**
+ * The version a harness prints, as one short line: its first line, without the build details some
+ * add after a " · " (Hermes: "Hermes Agent v0.21.5 (2026.9.24) · upstream d71a6574 · local …").
+ */
+export function versionLine(out: string): string | null {
+  return out.trim().split("\n")[0].split(" · ")[0].trim() || null;
 }
 
 /** First line of `<binary> --version`, or null when it isn't installed. */
 export function commandVersion(binary: string): Promise<string | null> {
-  return execCommand(binary, ["--version"]).then(
-    (out) => out.trim().split("\n")[0] || null,
-    () => null,
-  );
+  return execCommand(binary, ["--version"]).then(versionLine, () => null);
 }

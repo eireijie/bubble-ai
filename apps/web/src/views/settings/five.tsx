@@ -13,7 +13,6 @@ import { AwayRow, DevicesRows, McpValue, PickSwitch } from "./devices.tsx";
 import { MemoryFolderValue } from "./memory.tsx";
 import { VoiceValue } from "./voice.tsx";
 import { compact } from "./usage.tsx";
-import { SignOutButton } from "./signout.tsx";
 import { Select, Toggle } from "./parts.tsx";
 import { FiveContext, Group, Note, SRow, Seg } from "./rows.tsx";
 import { FEATURE_INFO, type FeatureKey } from "@bubble-ai/core";
@@ -26,12 +25,6 @@ import { href } from "../../router.ts";
  */
 
 // --- You ----------------------------------------------------------------------------------------
-
-function BuddySwitch() {
-  const features = useFeatures();
-  const owner = useStore((s) => s.me?.role) === "owner";
-  return <Toggle on={features.buddy} label="Desk buddy" disabled={!owner} onChange={(v) => void setFeatures({ buddy: v })} />;
-}
 
 /** Every chat's background unless an agent has its own (its profile). */
 function DefaultBackground() {
@@ -73,13 +66,9 @@ export function YouFive() {
           <MotionSwitch />
         </SRow>
       </Group>
-      <Group title="Extras">
+      <Group>
         <SRow id="voice" value={<VoiceValue />} />
-        <SRow id="buddy">
-          <BuddySwitch />
-        </SRow>
       </Group>
-      <SignOutButton className="px-1 h-8 text-sm text-muted hover:text-ink" />
     </>
   );
 }
@@ -126,14 +115,18 @@ const numbers = (list: number[]) =>
   ));
 
 export function AgentsFive() {
+  const five = useContext(FiveContext);
   const { p, error, save, isOwner } = useAgentPolicy();
-  const defaults = useAgentDefaults();
+  const d = useAgentDefaults();
+  const { choices, noneCanRun } = useDefaultDeviceChoices(d.saved?.computer);
   const off = !isOwner || !p;
+  const noDefaults = !d.isOwner || !d.saved || d.busy;
+  const setDefault = (patch: Partial<AgentDefaults>) => d.saved && void d.save({ ...d.saved, ...patch });
   const makers = !p?.leadsCreateAgents ? "off" : p.subAgents ? "sub" : "leads";
   return (
     <>
-      <Group>
-        <SRow id="thinks" value={thinksValue(defaults.saved)} />
+      <Group title="New agents">
+        <SRow id="thinks" value={thinksValue(d.saved)} />
         <SRow id="access">
           <Seg
             label="New agents can"
@@ -147,6 +140,30 @@ export function AgentsFive() {
             ]}
           />
         </SRow>
+        <SRow id="works-on">
+          <Select label="New agents work on" value={d.saved?.computer ?? "device"} disabled={noDefaults} onChange={(v) => setDefault({ computer: v as AgentDefaults["computer"] })}>
+            <option value="device">Their device directly</option>
+            <option value="shared">The shared computer</option>
+            <option value="own-vm">Their own computer</option>
+            <option value="none">No computer</option>
+          </Select>
+        </SRow>
+        <SRow id="works-device">
+          <Select label="Device for new agents" value={d.saved?.nodeId ?? ""} disabled={noDefaults} onChange={(v) => setDefault({ nodeId: v || null })} className="max-w-60">
+            <option value="">Automatic</option>
+            {choices.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+                {c.online ? "" : " (offline)"}
+              </option>
+            ))}
+            {d.saved?.nodeId && !choices.some((c) => c.id === d.saved!.nodeId) && <option value={d.saved.nodeId}>A device you can't use</option>}
+          </Select>
+        </SRow>
+      </Group>
+      {noneCanRun && (five.landed === "works-on" || five.landed === "works-device") && <Note>None of your devices can run a computer for an agent yet.</Note>}
+      {d.error && <Note bad>{d.error}</Note>}
+      <Group>
         <SRow id="asks" value={askValue(p)} />
         <SRow id="learn">
           <Toggle label="Learn skills on their own" on={p?.learnSkills ?? true} disabled={off} onChange={(v) => void save({ learnSkills: v })} />
@@ -253,11 +270,7 @@ export function ModsFive() {
 export function ComputersFive() {
   const five = useContext(FiveContext);
   const { s, error, put, isOwner } = useComputerSettings();
-  const d = useAgentDefaults();
-  const { choices, noneCanRun } = useDefaultDeviceChoices(d.saved?.computer);
   const off = !isOwner || !s;
-  const noDefaults = !d.isOwner || !d.saved || d.busy;
-  const setDefault = (patch: Partial<AgentDefaults>) => d.saved && void d.save({ ...d.saved, ...patch });
   return (
     <>
       <DevicesRows />
@@ -288,43 +301,24 @@ export function ComputersFive() {
         </SRow>
       </Group>
       {error && <Note bad>{error}</Note>}
-      <Group title="New agents">
-        <SRow id="works-on">
-          <Select label="New agents work on" value={d.saved?.computer ?? "device"} disabled={noDefaults} onChange={(v) => setDefault({ computer: v as AgentDefaults["computer"] })}>
-            <option value="device">Their device directly</option>
-            <option value="shared">The shared computer</option>
-            <option value="own-vm">Their own computer</option>
-            <option value="none">No computer</option>
-          </Select>
-        </SRow>
-        <SRow id="works-device">
-          <Select label="Device for new agents" value={d.saved?.nodeId ?? ""} disabled={noDefaults} onChange={(v) => setDefault({ nodeId: v || null })} className="max-w-60">
-            <option value="">Automatic</option>
-            {choices.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {c.online ? "" : " (offline)"}
-              </option>
-            ))}
-            {d.saved?.nodeId && !choices.some((c) => c.id === d.saved!.nodeId) && <option value={d.saved.nodeId}>A device you can't use</option>}
-          </Select>
-        </SRow>
+      <Group>
         <SRow id="pick">
           <PickSwitch />
         </SRow>
         {/* Orgo shows once it is set up, or when something sends you here to set it up (a cloud computer asks for its key) */}
         {(s?.orgo.configured || five.landed === "cloud") && <SRow id="cloud" value={s?.orgo.configured ? "Connected" : "Not connected"} />}
       </Group>
-      {noneCanRun && (five.landed === "works-on" || five.landed === "works-device") && <Note>None of your devices can run a computer for an agent yet.</Note>}
-      {d.error && <Note bad>{d.error}</Note>}
     </>
   );
 }
 
 // --- Privacy and data ---------------------------------------------------------------------------
 
+/**
+ * Your password and sign-ins, people, then the Memory group (Memory's View › Settings opens it), then
+ * recent changes. The Workspace sheet opens from the Profile; Import memory from Memory's View menu.
+ */
 export function PrivacyFive() {
-  const me = useStore((s) => s.me)!;
   const people = useStore((s) => s.members.length);
   return (
     <>
@@ -333,16 +327,14 @@ export function PrivacyFive() {
         <SRow id="sessions" value={<SessionsValue />} />
         <SRow id="people" value={`${people} ${people === 1 ? "person" : "people"}`} />
       </Group>
-      <Group>
+      <Group title="Memory">
         <SRow id="memory-access" value={<RulesValue />} />
         <SRow id="memory-folder" value={<MemoryFolderValue />} />
+        <SRow id="obsidian" />
         <SRow id="backup" value={<BackupValue />} />
       </Group>
-      <Group title="Workspace">
-        <SRow id="workspace" value={me.workspace.name} />
+      <Group>
         <SRow id="changes" />
-        <SRow id="obsidian" />
-        <SRow id="import" />
       </Group>
     </>
   );

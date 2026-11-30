@@ -51,6 +51,10 @@ struct AgentNode: Decodable, Identifiable, Hashable {
   struct Update: Decodable, Hashable { var state: String; var message: String? }
   var update: Update?
   var isUpdating: Bool { update?.state == "updating" || update?.state == "restarting" }
+  /** the hub's answer to "would Update Bubble AI help": it's behind the hub and pulls from GitHub itself (older hubs don't say) */
+  var updateAvailable: Bool?
+  /** show Update Bubble AI: the hub says it helps, it's already running, or an older hub can't tell */
+  var offersUpdate: Bool { isUpdating || (updateAvailable ?? true) }
   var usable: Bool { mine == true || shared == true }
 }
 

@@ -1,8 +1,9 @@
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { acpAdapter, acpModels, deviceAdapters, parseAcpUpdate, permissionOutcome, type AdapterEvent } from "../src/index.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-acp-agent.mjs", import.meta.url));
@@ -68,7 +69,7 @@ describe("ACP adapter", () => {
     const events: AdapterEvent[] = [];
     const res = await adapter.run({ prompt: "x", cwd: dir, env, mcp }, (e) => events.push(e));
     expect(res.finalText).toMatch(/^Hello world/);
-    expect(events.some((e) => e.type === "status" && /wisp-mcp/.test(e.text))).toBe(true);
+    expect(events.some((e) => e.type === "status" && /bubble-ai-mcp/.test(e.text))).toBe(true);
   });
 
   it("starts the copy that comes with a VM when a launcher takes it there, not the device's own command", async () => {
@@ -83,6 +84,19 @@ describe("ACP adapter", () => {
     const res = await adapter.run({ prompt: "hi", cwd: dir, env, launch, browser: { command: "wisp-browser-mcp", args: [], env: {} } }, () => {});
     expect(started).toMatchObject({ command: "fake-in-vm", args: ["acp"], cwd: dir });
     expect(res.finalText).toMatch(/^Hello world/);
+  });
+
+  it("still lists the harness when its scratch folder can't be removed (Windows, the agent still exiting)", async () => {
+    const rm = vi.spyOn(fsp, "rm").mockRejectedValue(Object.assign(new Error("EPERM, Permission denied"), { code: "EPERM" }));
+    try {
+      const { adapter } = setup();
+      const c = await adapter.catalog!();
+      expect(c.harness).toBe("fake");
+      expect(c.version).toBe(process.version);
+      expect(rm).toHaveBeenCalled();
+    } finally {
+      rm.mockRestore();
+    }
   });
 
   it("reports a missing binary as an error", async () => {

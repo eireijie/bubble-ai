@@ -27,7 +27,9 @@ struct AgentPolicyView: View {
   var body: some View {
     SettingsPage("Permissions", id: "agent-policy") {
       if !store.isOwner { OwnersOnlyNote() }
-      if let policy {
+      if let policy, !store.isOwner {
+        readOnly(policy)
+      } else if let policy {
         CardGroup {
           if !store.agents.isEmpty {
             NavigationLink { TeamLeadView() } label: { RowLabel(title: "Team lead", value: lead) }.accessibilityIdentifier("policy-lead")
@@ -59,6 +61,33 @@ struct AgentPolicyView: View {
       StatusLine(error: action.error)
     }
     .task { await store.refreshAgentPolicyAndLead(into: action) }
+  }
+
+  /** what a member sees: how each rule is set, as plain values with nothing that looks editable */
+  @ViewBuilder private func readOnly(_ policy: AgentPolicy) -> some View {
+    CardGroup {
+      if !store.agents.isEmpty { ValueRow(title: "Team lead", value: lead ?? "Automatic") }
+      ValueRow(title: "New agents", value: accessChoices.first { $0.key == policy.defaultAccess }?.title ?? "")
+    }
+    CardLabel("Ask before")
+    CardGroup {
+      ForEach(askActions, id: \.key) { item in
+        ValueRow(title: item.title, value: policy.askBefore.contains(item.key) ? "Asks" : "Doesn't ask")
+      }
+    }
+    if canSpawn {
+      CardLabel("Agents making agents")
+      CardGroup {
+        ValueRow(title: "Leads can create agents", value: policy.leadsCreateAgents == true ? "On" : "Off")
+        ValueRow(title: "Those agents can make sub-agents", value: policy.subAgents == true ? "On" : "Off")
+        ValueRow(title: "Most agents made by agents", value: "\(policy.maxAgentMade ?? 10)")
+      }
+    }
+    CardLabel("Loop protection")
+    CardGroup {
+      ValueRow(title: "Hand-offs in a row", value: "\(policy.maxHops)")
+      ValueRow(title: "Agent runs per team per minute", value: "\(policy.maxRunsPerMinute)")
+    }
   }
 
   private func change<T>(_ key: WritableKeyPath<AgentPolicy, T?>, _ fallback: T) -> Binding<T> {
@@ -222,7 +251,7 @@ struct ConnectionsSettingsView: View {
 
   var body: some View {
     SettingsPage("Outside agents", id: "connections") {
-      group("Connection tokens", kind: "connection", name: { _ in "wisp-mcp" }, none: "None.", hint: "Made on an agent's Connect tab, for a harness that runs elsewhere.")
+      group("Connection tokens", kind: "connection", name: { _ in "bubble-ai-mcp" }, none: "None.", hint: "Made on an agent's Connect tab, for a harness that runs elsewhere.")
       group("Harnesses on devices", kind: "harness", name: { $0.device ?? "Device" }, none: "None.", hint: "Disconnecting one makes the device get a fresh one next run.")
       StatusLine(error: action.error)
     }

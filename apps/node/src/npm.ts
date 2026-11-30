@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { killProcessTree } from "@bubble-ai/adapters";
 import { withDetails } from "@bubble-ai/core";
 
 /** Shown when this computer has no Node.js; the setup screen recognises it and offers the download. */
@@ -89,7 +90,8 @@ export async function npmInstall(opts: { npm: string; env: NodeJS.ProcessEnv; pr
     let text = "";
     child.stdout.on("data", (d) => (text = (text + d).slice(-8000)));
     child.stderr.on("data", (d) => (text = (text + d).slice(-8000)));
-    const timer = setTimeout(() => child.kill("SIGKILL"), opts.timeoutMs ?? 15 * 60_000);
+    // on Windows npm runs through cmd.exe: end npm and its scripts too, not only the shell
+    const timer = setTimeout(() => killProcessTree(child), opts.timeoutMs ?? 15 * 60_000);
     child.on("error", (e) => (clearTimeout(timer), resolve({ code: -1, text: (e as NodeJS.ErrnoException).code === "ENOENT" ? "ENOENT" : e.message })));
     child.on("close", (code) => (clearTimeout(timer), resolve({ code, text })));
   });

@@ -3,7 +3,8 @@ import SwiftUI
 /**
  * The first run on the phone (2026-11-26 canvas "Bubble AI onboarding flow", iPhone board), right
  * after pairing with a Bubble AI nobody has made an agent on yet: Your agent → How it starts → Which
- * AI app, then for Advanced, Make it yours → Connect, then its chat. Like the web's Stage.tsx, it is
+ * AI app, then for Advanced, Make it yours, then its chat, where the picks are the person's first
+ * message and the agent answers with the apps it suggests connecting (round 7). Like the web's Stage.tsx, it is
  * one stage that stays put while only the page under it changes: the progress line along the top,
  * Back, and the agent's own bubble, which travels from where it sat on one page to where it sits on
  * the next (each page marks the spot with an ObSlot) and resizes on the way, with one small squash.
@@ -18,7 +19,7 @@ struct OnboardingFlow: View {
   var workspaceId: String
   /** the flow is over: open this chat (nil: there's no agent yet) */
   var onFinish: (_ channelId: String?) -> Void
-  enum Step: String, CaseIterable { case agent, start, ai, yours, connect }
+  enum Step: String, CaseIterable { case agent, start, whereTo, ai, yours, away }
   @State private var step = Step.agent
   @State private var forward = true
   @State private var stage = HostStage()
@@ -27,29 +28,39 @@ struct OnboardingFlow: View {
   @State private var busy = false
   @State private var agentId: String?
   @State private var path = SetupPath.advanced
+  @State private var place = WorkPlace.shared
   @State private var goals = SetupGoals.start
-  @State private var talk = SetupTalk.balanced
+  @State private var about = ""
+  @State private var talk = SetupTalk.friendly
   @State private var checkIn = SetupCheckIn.morning
-  @State private var connectable: [StartApp] = []
-  /** which apps can sign in from here, asked once at the start so Connect never waits on it */
-  @State private var signIns: Task<[String: SignInOption], Never>?
   /** its AI answered: the first run's own extras (a morning plan) can switch on at the end */
   @State private var answered = false
+  /** the hub has no address that works away from home and the person can turn one on: the last page is Tailscale (board 16) */
+  @State private var needsAway = false
   @ReduceMotion private var reduceMotion
 
   private var agent: Agent? { agentId.flatMap { store.agent($0) } }
   private var name: String { agent?.name ?? "your agent" }
-  private var steps: [Step] { path == .advanced ? Step.allCases : [.agent, .start, .ai] }
+  private var person: String { store.me?.preferredName ?? store.me?.name ?? "" }
+  /** only the owner chooses where agents work; members skip that page */
+  private var steps: [Step] {
+    let pages: [Step] = path == .advanced ? [.agent, .start, .whereTo, .ai, .yours] : [.agent, .start, .whereTo, .ai]
+    return pages.filter { $0 != .whereTo || store.isOwner } + (needsAway ? [.away] : [])
+  }
+  /** no device in the workspace can run a shared desktop */
+  private var sharedAvailable: Bool { store.nodes.contains { $0.capabilities?.vm?.ok == true } }
   private var progress: Double { Double((steps.firstIndex(of: step) ?? 0) + 1) / Double(steps.count + 1) }
   private var backTo: Step? {
     guard !busy else { return nil }
     switch step {
     case .agent: return nil
     case .start: return .agent
-    case .ai: return .start
+    case .whereTo: return .start
+    case .ai: return store.isOwner ? .whereTo : .start
     // once its AI has answered, its chat is open: there's no going back to choose again
     case .yours: return answered ? nil : .ai
-    case .connect: return .yours
+    // the first message has gone: nothing before this to change
+    case .away: return nil
     }
   }
 
@@ -95,23 +106,25 @@ struct OnboardingFlow: View {
         if store.role == "owner" { let f = path.features; Task { try? await store.setFeatures(f) } }
         let p = path.rawValue
         Task { try? await store.savePrefs(["experience": AnyEncodable(p)]) }
-        go(.ai)
+        go(store.isOwner ? .whereTo : .ai)
+      }
+    case .whereTo:
+      OnboardingWhereStep(name: name, sharedAvailable: sharedAvailable, place: $place, busy: busy) {
+        Task { await saveWhere() }
       }
     case .ai:
       if let agentId {
         OnboardingAIStep(workspaceId: workspaceId, agentId: agentId, onBusy: { busy = $0 }) { ok in
           answered = ok
-          if path == .advanced { go(.yours) } else { Task { await finish() } }
+          if path == .advanced { go(.yours) } else { Task { await afterLastPage() } }
         }
       }
     case .yours:
-      OnboardingYoursStep(name: name, look: agent?.settings?.appearance ?? look, goals: $goals, talk: $talk, checkIn: $checkIn, busy: busy) {
+      OnboardingYoursStep(name: name, person: person, look: agent?.settings?.appearance ?? look, goals: $goals, about: $about, talk: $talk, checkIn: $checkIn, busy: busy) {
         Task { await saveYours() }
       }
-    case .connect:
-      if let agent {
-        OnboardingConnectStep(workspaceId: workspaceId, agent: agent, apps: connectable) { Task { await finish() } }
-      }
+    case .away:
+      OnboardingAwayStep { Task { await finish() } }
     }
   }
 
@@ -160,35 +173,59 @@ struct OnboardingFlow: View {
 
   // MARK: moving on
 
+  /** After the last of the usual pages: Tailscale when this Bubble AI is only reachable at home, else its chat. */
+  private func afterLastPage() async {
+    if needsAway { go(.away) } else { await finish() }
+  }
+
+  /** Owners only (they're the ones who can turn it on), and never for a Cloud server, which has its own address. */
+  private func checkAway() async {
+    guard store.isOwner, let info = try? await store.reach() else { return }
+    needsAway = OnboardingAway.needed(info)
+  }
+
+  /** Where it works: tell the hub, then on to its AI. Never blocks the first run. */
+  private func saveWhere() async {
+    guard let agentId else { go(.ai); return }
+    busy = true
+    await store.setWhere(agentId, place)
+    busy = false
+    go(.ai)
+  }
+
   private func load() {
     guard !loaded else { return }
+    if !sharedAvailable { place = .device }
+    Task { await checkAway() }
     let saved = OnboardingAnswers.load(workspaceId)
     if let id = saved.agentId, store.agent(id) != nil { agentId = id }
     if let p = saved.path.flatMap(SetupPath.init(rawValue:)) { path = p }
-    if let g = saved.goals { goals = g.filter { id in SetupGoals.all.contains { $0.id == id } } }
+    // picks saved by an older first run (Email, Calendar…) aren't these: start from the usual two
+    if let g = saved.goals?.filter({ id in SetupGoals.all.contains { $0.id == id } }), !g.isEmpty { goals = g }
     talk = saved.talk.flatMap(SetupTalk.init(rawValue:)) ?? talk
     checkIn = saved.checkIn.flatMap(SetupCheckIn.init(rawValue:)) ?? checkIn
     if let draft = saved.agentDraft { look = OnboardingLook.agent(color: draft.color, shape: draft.shape) }
     // after leaving mid-way, pick up at the first page not done yet
     step = agentId == nil ? .agent : saved.path == nil ? .start : .ai
-    signIns = Task { (try? await store.signInOptions()) ?? [:] }
     loaded = true
   }
 
-  /** Make it yours: its instructions say what was picked; then Connect, only when something there can connect. */
+  /**
+   * Make it yours: the agent's instructions say what was picked, then the picks go to it as the
+   * person's first message (POST /api/agents/:id/setup-picks, sent once) and it answers in its chat
+   * with the apps it suggests connecting, Composio always among them. No goal → app lists here.
+   */
   private func saveYours() async {
     guard let agent else { return }
     busy = true
     OnboardingAnswers.save(workspaceId) { $0.goals = goals; $0.talk = talk.rawValue; $0.checkIn = checkIn.rawValue }
-    let person = store.me?.preferredName ?? store.me?.name ?? ""
-    let instructions = SetupGoals.instructions(agent: agent.name, person: person, goals: goals, talk: talk, when: checkIn)
+    let instructions = SetupGoals.instructions(agent: agent.name, person: person, goals: goals, talk: talk, when: checkIn, about: about)
     _ = try? await store.updateAgent(agent.id, ["instructions": AnyEncodable(instructions), "settings": AnyEncodable(["role": AnyEncodable(SetupGoals.role(goals))] as Fields)])
-    try? await store.refreshNodes()
-    let options = await signIns?.value ?? [:]
-    connectable = SetupGoals.connectable(goals, options: options, onMac: store.onAMac)
+    // the message they saw on the right is the one that goes, word for word
+    let text = SetupGoals.introMessage(agent: agent.name, person: person, goals: goals, about: about, talk: talk, when: checkIn)
+    try? await store.sendSetupPicks(agent.id, text: text, goals: goals)
     busy = false
-    // nothing these goals use can connect yet: straight to its chat, no empty Connect page
-    if connectable.isEmpty { await finish() } else { go(.connect) }
+    await afterLastPage()
   }
 
   /** The end: its chat opens (Show me around follows there). Closed before an agent exists: nothing opens. */
@@ -212,7 +249,6 @@ struct OnboardingFlow: View {
   /** Once it can answer: one morning plan from what it helps with, only when there's something to build it from. Runs once. */
   private func switchOnRecommended(_ agentId: String, channelId: String?) async {
     guard !OnboardingAnswers.load(workspaceId).setupDone else { return }
-    let person = store.me?.preferredName ?? store.me?.name ?? ""
     if path == .advanced, checkIn == .morning, let plan = OnboardingText.morningPlan(person: person, role: SetupGoals.role(goals)) {
       if store.role == "owner", !store.features.routines {
         var next = store.features

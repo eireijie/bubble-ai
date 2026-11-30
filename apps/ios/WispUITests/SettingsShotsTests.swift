@@ -15,25 +15,29 @@ final class SettingsShotsTests: XCTestCase {
     app.launchEnvironment["BUBBLE_HUB"] = hub
     app.launchEnvironment["BUBBLE_TOKEN"] = token
     app.launch()
-    XCTAssertTrue(app.tabBars.buttons["Chats"].waitForExistence(timeout: 30))
-    app.buttons["profile-button"].firstMatch.tap()
+    XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 30))
+    app.buttons["home-initials"].tap()
     Thread.sleep(forTimeInterval: 1.5)
     shot("00-sheet")
-    // pages the sheet opens
-    for (id, screen) in [("you-profile", "profile"), ("settings-appearance", "appearance"), ("settings-agent-defaults", "agent-defaults")] {
+    // the profile's own pages, then each Settings page and what it holds
+    for (id, screen) in [("you-profile", "profile"), ("profile-workspace", "workspace-page"), ("profile-settings-mods", "mods"), ("profile-settings-about", "about")] {
       visit(id, screen)
     }
-    guard reveal("you-settings") else { return XCTFail("no all-settings row") }
-    first("you-settings")?.tap()
-    Thread.sleep(forTimeInterval: 1)
-    shot("01-all-settings")
-    let pages: [(String, String)] = [
-      ("settings-notifications", "notifications"), ("settings-behavior", "behavior"), ("settings-voice", "voice"), ("settings-security", "security"),
-      ("settings-workspace", "workspace"), ("settings-people", "people"), ("settings-usage", "usage"),
-      ("settings-agents", "agent-policy"), ("settings-connections", "connections"), ("settings-computers", "computers-and-devices"), ("ai-harnesses", "harnesses"), ("settings-buddy", "buddy"),
-      ("settings-data", "data"), ("settings-about", "about"),
+    let groups: [(String, String, [(String, String)])] = [
+      ("profile-settings-you", "settings-you", [("settings-profile", "profile"), ("settings-notifications", "notifications"), ("settings-appearance", "appearance"), ("settings-behavior", "behavior"), ("settings-voice", "voice")]),
+      ("profile-settings-agents", "settings-agents-page", [("settings-agents", "agent-policy"), ("settings-agent-defaults", "agent-defaults"), ("settings-connections", "connections"), ("ai-harnesses", "harnesses"), ("settings-usage", "usage")]),
+      ("profile-settings-devices", "computers-and-devices", [("settings-agent-computers", "computers-settings"), ("settings-mobile", "mobile"), ("settings-devices", "devices-settings")]),
+      ("profile-settings-privacy", "settings-privacy", [("settings-security", "security"), ("settings-people", "people"), ("settings-data", "data")]),
     ]
-    for (id, screen) in pages { visit(id, screen) }
+    for (id, screen, pages) in groups {
+      guard reveal(id), let row = first(id) else { XCTFail("missing row \(id)"); continue }
+      row.tap()
+      XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "screen-" + screen).firstMatch.waitForExistence(timeout: 10), "screen-\(screen)")
+      shot(screen)
+      for (id, screen) in pages { visit(id, screen) }
+      first("settings-back")?.tap()
+      Thread.sleep(forTimeInterval: 1)
+    }
   }
 
   private func visit(_ id: String, _ screen: String) {

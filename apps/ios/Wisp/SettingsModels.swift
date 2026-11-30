@@ -209,7 +209,7 @@ struct AppTheme: Identifiable, Equatable {
   var dark: UInt32
   static let all: [AppTheme] = [
     AppTheme(id: "mono", name: "Mono", blurb: "Black and white. Color only for status and agents.", light: 0x171717, dark: 0xf5f5f5),
-    AppTheme(id: "mint", name: "Ghost mint", blurb: "Fresh mint with cool grays.", light: 0x1aa577, dark: 0x43d19c),
+    AppTheme(id: "mint", name: "Mint", blurb: "Fresh mint with cool grays.", light: 0x1aa577, dark: 0x43d19c),
     AppTheme(id: "iris", name: "Iris", blurb: "Calm periwinkle with cool grays.", light: 0x5b5fe0, dark: 0x8b8ef8),
     AppTheme(id: "lilac", name: "Lilac", blurb: "Soft and a little playful.", light: 0x8455e0, dark: 0xb593ff),
     AppTheme(id: "sky", name: "Sky", blurb: "Clear blue, bright and simple.", light: 0x1aa3e8, dark: 0x38bdf8)

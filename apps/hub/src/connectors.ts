@@ -1,7 +1,8 @@
-import { BUILTIN_SKILLS, BUILTIN_SKILL_SLUGS, HUB_MARKER, RUN_HEADER, RUN_MARKER, TOKEN_MARKER, catalogConnector, connectorSlug, deviceLocalUrl, fillTemplate, isMasked, maskSecret, type Connector, type ConnectorKind, type ConnectorSpec, type Skill, type SkillSource } from "@bubble-ai/core";
+import { BUILTIN_SKILLS, BUILTIN_SKILL_SLUGS, HUB_MARKER, RUN_HEADER, RUN_MARKER, TOKEN_MARKER, catalogConnector, connectorDoes, connectorSlug, deviceLocalUrl, fillTemplate, isMasked, maskSecret, type Connector, type ConnectorKind, type ConnectorSpec, type LinkedApps, type Skill, type SkillSource } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 import { ConnectorAuth } from "./connector-auth.ts";
+import { SecretBox } from "./secret-box.ts";
 
 /**
  * Connectors (MCP servers and secrets agents can use) and skills (SKILL.md instructions agents
@@ -36,6 +37,8 @@ type ConnectorRow = {
   enabled: number;
   all_agents: number;
   key_to_agent?: number;
+  all_agents_at: string | null;
+  node_id: string | null;
   created_by: string | null;
   created_at: string;
 };
@@ -53,7 +56,12 @@ export interface ConnectorInput {
   allAgents?: boolean;
   /** an API key with an address: give agents the key itself instead of the hub's checked proxy */
   keyToAgent?: boolean;
+  /** a command that lives on this device (see Connector.nodeId) */
+  nodeId?: string | null;
 }
+
+/** How long a new app counts as just connected, for the one-time "You can now use …" line. */
+export const RECENT_CONNECT_MS = 7 * 86_400_000;
 
 /** A header value is a secret unless it only fills in `{{KEY}}`s (then the secret lives in env). */
 const literalHeader = (v: string) => !/\{\{\s*[A-Za-z_]\w*\s*\}\}/.test(v);
@@ -70,9 +78,17 @@ const plainFields = (catalogId: string | null) => new Set((catalogConnector(cata
 export class ConnectorStore {
   /** sign-ins to remote MCP servers */
   readonly auth: ConnectorAuth;
+  /** what an app hub (Composio) last said about the apps inside it, by connector */
+  readonly linked = new Map<string, LinkedApps>();
+  /**
+   * Whether this agent's harness runs on that device itself (so a command living there starts
+   * for it directly). The hub sets this; without it, an agent placed on the device counts.
+   */
+  runsOn: (agentId: string, nodeId: string) => boolean = (agentId, nodeId) =>
+    (this.db.prepare("SELECT node_id FROM agents WHERE id = ?").get(agentId) as { node_id: string | null } | undefined)?.node_id === nodeId;
 
-  constructor(readonly db: Db) {
-    this.auth = new ConnectorAuth(db);
+  constructor(readonly db: Db, readonly secrets: SecretBox = new SecretBox()) {
+    this.auth = new ConnectorAuth(db, secrets);
   }
 
   /** A remote connector's address with its values filled in, as agents reach it. */
@@ -98,7 +114,7 @@ export class ConnectorStore {
   /** Before a run: refresh sign-ins to the agent's remote connectors that are about to expire. */
   async prepare(agentId: string) {
     const ids = this.forAgentRows(agentId)
-      .filter((r) => r.enabled && r.kind === "mcp-http" && this.db.prepare("SELECT 1 FROM connector_auth WHERE connector_id = ? AND tokens_json IS NOT NULL").get(r.id))
+      .filter((r) => r.enabled && r.kind === "mcp-http" && this.auth.signedIn(r.id))
       .map((r) => r.id);
     await Promise.all(ids.map((cid) => this.auth.fresh(cid, this.serverUrl(cid)!).catch(() => {})));
   }
@@ -135,6 +151,8 @@ export class ConnectorStore {
       ...(r.kind === "secret" ? { keyToAgent: !!r.key_to_agent } : {}),
       createdBy: r.created_by,
       createdAt: r.created_at,
+      nodeId: r.node_id ?? null,
+      ...(catalogConnector(r.catalog_id ?? "")?.appsPage ? { linkedApps: this.linked.get(r.id) ?? null } : {}),
     };
   }
 
@@ -155,7 +173,7 @@ export class ConnectorStore {
     const cid = id("conn");
     this.db
       .prepare(
-        "INSERT INTO connectors (id, workspace_id, name, kind, catalog_id, command, args_json, url, headers_json, env_json, enabled, all_agents, created_by, created_at, key_to_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO connectors (id, workspace_id, name, kind, catalog_id, command, args_json, url, headers_json, env_json, enabled, all_agents, all_agents_at, node_id, created_by, created_at, key_to_agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(
         cid,
@@ -170,6 +188,8 @@ export class ConnectorStore {
         JSON.stringify(dropBlank(c.env ?? {})),
         c.enabled === false ? 0 : 1,
         c.allAgents ? 1 : 0,
+        c.allAgents ? now() : null,
+        c.kind === "mcp-stdio" ? (c.nodeId ?? null) : null,
         by,
         now(),
         c.kind === "secret" && c.keyToAgent ? 1 : 0,
@@ -204,7 +224,7 @@ export class ConnectorStore {
       this.auth.forget(connectorId);
     }
     this.db
-      .prepare("UPDATE connectors SET name = ?, command = ?, args_json = ?, url = ?, headers_json = ?, env_json = ?, enabled = ?, all_agents = ?, key_to_agent = ? WHERE id = ?")
+      .prepare("UPDATE connectors SET name = ?, command = ?, args_json = ?, url = ?, headers_json = ?, env_json = ?, enabled = ?, all_agents = ?, all_agents_at = ?, node_id = ?, key_to_agent = ? WHERE id = ?")
       .run(
         patch.name ?? r.name,
         r.kind === "mcp-stdio" ? (patch.command ?? r.command) : null,
@@ -214,9 +234,13 @@ export class ConnectorStore {
         JSON.stringify(env),
         patch.enabled === undefined ? r.enabled : patch.enabled ? 1 : 0,
         patch.allAgents === undefined ? r.all_agents : patch.allAgents ? 1 : 0,
+        // turning "every agent" on is when they all got it
+        patch.allAgents && !r.all_agents ? now() : r.all_agents_at,
+        r.kind === "mcp-stdio" && patch.nodeId !== undefined ? patch.nodeId : r.node_id,
         r.kind === "secret" && (patch.keyToAgent ?? !!r.key_to_agent) ? 1 : 0,
         connectorId,
       );
+    if (r.kind === "mcp-stdio" && patch.nodeId !== undefined && patch.nodeId !== r.node_id) this.db.prepare("DELETE FROM device_tools WHERE connector_id = ?").run(connectorId);
     return this.get(connectorId);
   }
 
@@ -234,18 +258,22 @@ export class ConnectorStore {
     for (const r of given) if (this.rowHoldsSecrets(r) && r.created_by !== by && r.created_by !== newOwner) this.attach(r.id, agentId, false);
   }
 
-  /** Give exactly these agents the connector. */
+  /** Give exactly these agents the connector. Ones that already had it keep when they got it. */
   setAgents(connectorId: string, agentIds: string[]) {
     this.db.transaction(() => {
-      this.db.prepare("DELETE FROM agent_connectors WHERE connector_id = ?").run(connectorId);
-      const ins = this.db.prepare("INSERT OR IGNORE INTO agent_connectors (agent_id, connector_id) VALUES (?, ?)");
-      for (const a of agentIds) ins.run(a, connectorId);
+      const want = new Set(agentIds);
+      for (const a of this.agentIds(connectorId)) if (!want.has(a)) this.attach(connectorId, a, false);
+      for (const a of want) this.attach(connectorId, a, true);
     })();
   }
 
   attach(connectorId: string, agentId: string, on: boolean) {
-    if (on) this.db.prepare("INSERT OR IGNORE INTO agent_connectors (agent_id, connector_id) VALUES (?, ?)").run(agentId, connectorId);
-    else this.db.prepare("DELETE FROM agent_connectors WHERE agent_id = ? AND connector_id = ?").run(agentId, connectorId);
+    if (on) this.db.prepare("INSERT OR IGNORE INTO agent_connectors (agent_id, connector_id, connected_at) VALUES (?, ?, ?)").run(agentId, connectorId, now());
+    else {
+      this.db.prepare("DELETE FROM agent_connectors WHERE agent_id = ? AND connector_id = ?").run(agentId, connectorId);
+      // given again later, it's news again
+      this.db.prepare("DELETE FROM connector_told WHERE agent_id = ? AND connector_id = ?").run(agentId, connectorId);
+    }
   }
 
   /**
@@ -284,6 +312,8 @@ export class ConnectorStore {
   private rowHoldsSecrets(r: ConnectorRow): boolean {
     if (Object.keys(JSON.parse(r.env_json)).length) return true;
     if (Object.values(JSON.parse(r.headers_json) as Record<string, string>).some(literalHeader)) return true;
+    // any saved sign-in counts, even one this hub can't open (storage.key replaced): erring towards
+    // "holds secrets" keeps the connector on its creator's devices until it's signed in again
     return !!this.db.prepare("SELECT 1 FROM connector_auth WHERE connector_id = ? AND tokens_json IS NOT NULL").get(r.id);
   }
 
@@ -294,32 +324,73 @@ export class ConnectorStore {
       .map((r) => this.view(r));
   }
 
-  /** The agent's enabled connectors, resolved for its device: `{{KEY}}`s filled, secrets in the clear. */
+  /**
+   * The agent's enabled connectors that run where it does, resolved for its device: `{{KEY}}`s
+   * filled, secrets in the clear. A command living on another device isn't among them (see deviceRows).
+   */
   specsFor(agentId: string): ConnectorSpec[] {
-    const rows = this.forAgentRows(agentId).filter((r) => r.enabled);
+    const slugs = this.slugs(agentId);
+    return this.localRows(agentId).map((r) => this.specOf(r, slugs.get(r.id)!, agentId));
+  }
+
+  private localRows(agentId: string): ConnectorRow[] {
+    return this.forAgentRows(agentId).filter((r) => r.enabled && (r.kind !== "mcp-stdio" || !r.node_id || this.runsOn(agentId, r.node_id)));
+  }
+
+  /** The agent's MCP name for each of its connectors ("github", "notes-2"), the same in every list. */
+  private slugs(agentId: string): Map<string, string> {
     const used = new Set<string>();
-    return rows.map((r) => {
-      const env = JSON.parse(r.env_json) as Record<string, string>;
+    const out = new Map<string, string>();
+    for (const r of this.forAgentRows(agentId).filter((x) => x.enabled)) {
       let name = connectorSlug(r.name);
       for (let i = 2; used.has(name); i++) name = `${connectorSlug(r.name)}-${i}`;
       used.add(name);
+      out.set(r.id, name);
+    }
+    return out;
+  }
+
+  /** One connector resolved for the device it runs on. */
+  specFor(connectorId: string): ConnectorSpec | null {
+    const r = this.row(connectorId);
+    return r ? this.specOf(r, connectorSlug(r.name), null) : null;
+  }
+
+  /**
+   * The agent's enabled commands that live on another device: it reaches their tools through the
+   * hub (DeviceApps), with its own name for each.
+   */
+  deviceRows(agentId: string): { id: string; name: string; title: string; nodeId: string; catalogId: string | null; createdBy: string | null }[] {
+    const slugs = this.slugs(agentId);
+    return this.forAgentRows(agentId)
+      .filter((r) => r.enabled && r.kind === "mcp-stdio" && r.node_id && !this.runsOn(agentId, r.node_id))
+      .map((r) => ({ id: r.id, name: slugs.get(r.id)!, title: r.name, nodeId: r.node_id!, catalogId: r.catalog_id, createdBy: r.created_by }));
+  }
+
+  /** Connectors that live on this device (enabled commands), for it to list and run. */
+  onDevice(nodeId: string): string[] {
+    return (this.db.prepare("SELECT id FROM connectors WHERE node_id = ? AND kind = 'mcp-stdio' AND enabled = 1 ORDER BY created_at, rowid").all(nodeId) as { id: string }[]).map((r) => r.id);
+  }
+
+  /** `agentId`: the agent it's resolved for, whose use of it the hub checks (null: the device that runs it for the hub) */
+  private specOf(r: ConnectorRow, name: string, agentId: string | null): ConnectorSpec {
+    const env = JSON.parse(r.env_json) as Record<string, string>;
       // a local app runs on the device; there the gate wrapper asks the hub before each change it makes
-      if (r.kind === "mcp-stdio") return { name, kind: r.kind, command: fillTemplate(r.command ?? "", env), args: (JSON.parse(r.args_json) as string[]).map((a) => fillTemplate(a, env)), env, ...(gateOn() ? { gate: r.id } : {}) };
+      if (r.kind === "mcp-stdio") return { name, kind: r.kind, command: fillTemplate(r.command ?? "", env), args: (JSON.parse(r.args_json) as string[]).map((a) => fillTemplate(a, env)), env, ...(agentId && gateOn() ? { gate: r.id } : {}) };
       if (r.kind === "mcp-http") {
         const up = this.upstreamOf(r);
         // the hub checks what the agent does with it: the agent gets the hub's address, the hub keeps the app's and its token
-        if (proxied(up.url)) return { name, kind: r.kind, url: `${HUB_MARKER}/mcp/agents/${agentId}/connectors/${r.id}`, headers: { Authorization: TOKEN_MARKER, [RUN_HEADER]: RUN_MARKER } };
+        if (agentId && proxied(up.url)) return { name, kind: r.kind, url: `${HUB_MARKER}/mcp/agents/${agentId}/connectors/${r.id}`, headers: { Authorization: TOKEN_MARKER, [RUN_HEADER]: RUN_MARKER } };
         return { name, kind: r.kind, url: up.url, headers: up.headers };
       }
       // an API key with its address: the agent gets the hub's address and its own token; the hub adds the key and checks each change
-      if (r.kind === "secret" && r.url && !r.key_to_agent && gateOn()) {
+      if (agentId && r.kind === "secret" && r.url && !r.key_to_agent && gateOn()) {
         const hidden = headerKeys(JSON.parse(r.headers_json) as Record<string, string>);
         const p = envPrefix(name);
         const rest = Object.fromEntries(Object.entries(env).filter(([k]) => !hidden.has(k)));
         return { name, kind: r.kind, env: { ...rest, [`${p}_URL`]: `${HUB_MARKER}/proxy/agents/${agentId}/${r.id}`, [`${p}_TOKEN`]: TOKEN_MARKER } };
       }
-      return { name, kind: r.kind, env };
-    });
+    return { name, kind: r.kind, env };
   }
 
   /** Where an http connector really is, with its headers and sign-in filled in (the hub's side of the proxy). */
@@ -329,7 +400,6 @@ export class ConnectorStore {
     return { ...this.upstreamOf(r), name: r.name };
   }
 
-  /** The agent's enabled connector, or nothing if it doesn't have that one. */
   /**
    * An API key the agent reaches through the hub (an address, no key given to it), by the name it has in
    * the agent's prompt ("fakepay") or the connector's own name: what the app_request tool names.
@@ -343,6 +413,7 @@ export class ConnectorStore {
     return byName.length === 1 ? byName[0].id : null;
   }
 
+  /** The agent's enabled connector, or nothing if it doesn't have that one. */
   agentConnector(agentId: string, connectorId: string): { id: string; name: string; kind: ConnectorKind } | null {
     const r = this.forAgentRows(agentId).find((x) => x.id === connectorId && x.enabled);
     return r ? { id: r.id, name: r.name, kind: r.kind } : null;
@@ -368,19 +439,45 @@ export class ConnectorStore {
     return { url: fillTemplate(r.url ?? "", env), headers };
   }
 
-  /** One line per connector the agent has, for its prompt. */
-  promptSection(agentId: string): string {
-    const specs = this.specsFor(agentId);
-    if (!specs.length) return "";
-    const lines = specs.map((s) => {
-      if (s.kind !== "secret") return `- ${s.name}: MCP tools (named mcp__${s.name}__… or ${s.name}.…, depending on your harness)`;
-      const via = Object.entries(s.env ?? {}).find(([, v]) => v.startsWith(HUB_MARKER));
-      if (!via) return `- ${s.name}: set in your environment as ${Object.keys(s.env ?? {}).join(", ")}`;
-      const p = via[0].replace(/_URL$/, "");
-      const real = this.forAgentRows(agentId).find((r) => via[1].endsWith(`/${r.id}`))?.url ?? "its API";
-      const others = Object.keys(s.env ?? {}).filter((k) => k !== `${p}_URL` && k !== `${p}_TOKEN`);
-      return `- ${s.name}: its API (${real}). Call it with the app_request tool (app "${s.name}", same paths as the API); Bubble AI adds the real key. From code, $${p}_URL with the header "Authorization: Bearer $${p}_TOKEN" works too${others.length ? `; also ${others.join(", ")}` : ""}`;
+  /**
+   * The agent's apps, one line each saying what it does and how to reach it, for its prompt (and
+   * the connected_apps tool). `devices` are its apps living on other devices (DeviceApps.forAgent).
+   */
+  appLines(agentId: string, devices: DeviceAppLine[] = []): string[] {
+    const slugs = this.slugs(agentId);
+    const specs = new Map(this.specsFor(agentId).map((s) => [s.name, s]));
+    const local = this.localRows(agentId).map((r) => {
+      const name = slugs.get(r.id)!;
+      const does = connectorDoes(r.catalog_id);
+      const label = oneLine(r.name) === name ? name : `${oneLine(r.name)} (${name})`;
+      if (r.kind === "secret") {
+        // an API key the hub keeps: the agent calls it through app_request (or the hub's address from code)
+        const env = specs.get(name)?.env ?? {};
+        const via = Object.entries(env).find(([, v]) => v.startsWith(HUB_MARKER));
+        if (!via) return `- ${label}: ${does ? `${does} ` : ""}A key in your environment: ${Object.keys(JSON.parse(r.env_json)).join(", ")}.`;
+        const p = via[0].replace(/_URL$/, "");
+        const others = Object.keys(env).filter((k) => k !== `${p}_URL` && k !== `${p}_TOKEN`);
+        return `- ${label}: ${does ? `${does} ` : ""}Its API (${r.url}). Call it with the app_request tool (app "${name}", same paths as the API); Bubble AI adds the real key. From code, $${p}_URL with the header "Authorization: Bearer $${p}_TOKEN" works too${others.length ? `; also ${others.join(", ")}` : ""}.`;
+      }
+      const linked = this.linked.get(r.id);
+      const hub = linked?.picked === false ? ` No apps are picked inside ${oneLine(r.name)} yet; if a task needs one, ask them to pick it on ${oneLine(r.name)}'s page.` : linked?.picked && linked.names.length ? ` Apps picked there: ${linked.names.slice(0, 12).join(", ")}.` : "";
+      return `- ${label}: ${does ?? "Tools from an MCP server your owner added."}${hub} Its tools are named mcp__${name}__… (or ${name}.…, depending on your harness).`;
     });
+    const remote = devices.map((d) => {
+      const does = connectorDoes(d.catalogId);
+      const label = `${oneLine(d.title)} (${d.name}, on ${oneLine(d.device)})`;
+      if (d.unavailable) return `- ${label}: ${does ? `${does} ` : ""}${d.unavailable}`;
+      const tools = d.tools.slice(0, 15).map((t) => t.name);
+      return `- ${label}: ${does ? `${does} ` : ""}It lives on ${oneLine(d.device)}, so call its tools with device_app_call (app "${d.name}")${tools.length ? `: ${tools.join(", ")}${d.tools.length > tools.length ? ", …" : ""}` : "; list them with device_apps"}.`;
+    });
+    return [...local, ...remote];
+  }
+
+  /** The agent's apps for its prompt: what each does and how to reach it. */
+  promptSection(agentId: string, devices: DeviceAppLine[] = []): string {
+    const lines = this.appLines(agentId, devices);
+    if (!lines.length) return "";
+    const specs = this.specsFor(agentId);
     const checked = specs.some((s) => (s.kind === "mcp-http" && s.url?.startsWith(HUB_MARKER)) || !!s.gate || Object.values(s.env ?? {}).some((v) => v.startsWith(HUB_MARKER)));
     return [
       `## Your connected apps`,
@@ -393,6 +490,46 @@ export class ConnectorStore {
         : []),
     ].join("\n");
   }
+
+  /**
+   * Apps the agent got since it last ran (given to it, or turned on for every agent, after it was
+   * made and within RECENT_CONNECT_MS), that it hasn't been told about: for a one-time line.
+   */
+  recentlyConnected(agentId: string, at = Date.now()): { ids: string[]; line: string } {
+    const agent = this.db.prepare("SELECT created_at FROM agents WHERE id = ?").get(agentId) as { created_at: string } | undefined;
+    if (!agent) return { ids: [], line: "" };
+    const given = new Map((this.db.prepare("SELECT connector_id, connected_at FROM agent_connectors WHERE agent_id = ?").all(agentId) as { connector_id: string; connected_at: string | null }[]).map((r) => [r.connector_id, r.connected_at]));
+    const told = new Set((this.db.prepare("SELECT connector_id FROM connector_told WHERE agent_id = ?").all(agentId) as { connector_id: string }[]).map((r) => r.connector_id));
+    const born = Date.parse(agent.created_at);
+    const fresh = this.forAgentRows(agentId).filter((r) => {
+      if (!r.enabled || told.has(r.id)) return false;
+      const since = [given.get(r.id), r.all_agents ? r.all_agents_at : null].filter((x): x is string => !!x).map(Date.parse);
+      const t = since.length ? Math.min(...since) : NaN;
+      return t > born && at - t < RECENT_CONNECT_MS;
+    });
+    if (!fresh.length) return { ids: [], line: "" };
+    const what = fresh.map((r) => {
+      const does = connectorDoes(r.catalog_id);
+      return `${oneLine(r.name)}${does ? `: ${does.charAt(0).toLowerCase()}${does.slice(1)}` : "."}`;
+    });
+    return { ids: fresh.map((r) => r.id), line: `Recently connected: You can now use ${what.join(" You can now use ")}` };
+  }
+
+  /** The agent was told about these apps (its run's prompt had the line). */
+  markTold(agentId: string, connectorIds: string[]) {
+    const ins = this.db.prepare("INSERT OR IGNORE INTO connector_told (agent_id, connector_id, told_at) VALUES (?, ?, ?)");
+    for (const c of connectorIds) ins.run(agentId, c, now());
+  }
+}
+
+/** A device-local app as the prompt lists it. */
+export interface DeviceAppLine {
+  name: string;
+  title: string;
+  device: string;
+  catalogId: string | null;
+  unavailable: string | null;
+  tools: { name: string }[];
 }
 
 type SkillRow = {

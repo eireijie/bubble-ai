@@ -178,6 +178,35 @@ describe("installing an update on a Mac", () => {
   });
 });
 
+describe("installing an update on Windows", () => {
+  const exe = "C:\\Users\\o'neil\\AppData\\Local\\Programs\\Bubble AI\\Bubble AI.exe";
+  const file = "C:\\Users\\o'neil\\AppData\\Roaming\\Bubble AI\\updates\\Bubble-AI-win-x64.exe";
+  const script = (relaunch: boolean) => updater.winScript({ pid: 42, file, exe, log: "C:\\logs\\updates.log", relaunch });
+
+  it("waits for Bubble AI and stops its own programs before the installer removes the old version", () => {
+    const s = script(true);
+    const wait = s.indexOf("Wait-Process -Id 42");
+    const stop = s.indexOf("& $mine | Stop-Process -Force");
+    const install = s.indexOf("-ArgumentList '--updated','/S' -Wait -PassThru");
+    expect(wait).toBeGreaterThan(-1);
+    expect(stop).toBeGreaterThan(wait);
+    expect(install).toBeGreaterThan(stop);
+    // only programs inside Bubble AI's install folder, with quotes in the path escaped
+    expect(s).toContain("$_.Path.StartsWith('C:\\Users\\o''neil\\AppData\\Local\\Programs\\Bubble AI\\', [StringComparison]::OrdinalIgnoreCase)");
+  });
+
+  it("opens the installer where the person can see it if Bubble AI is missing afterwards", () => {
+    const s = script(false);
+    expect(s).toContain("if (-not (Test-Path -LiteralPath 'C:\\Users\\o''neil\\AppData\\Local\\Programs\\Bubble AI\\Bubble AI.exe')) {");
+    expect(s).toContain("  Start-Process -FilePath 'C:\\Users\\o''neil\\AppData\\Roaming\\Bubble AI\\updates\\Bubble-AI-win-x64.exe'\r\n  exit 1");
+    expect(s).not.toContain("Start-Process -FilePath 'C:\\Users\\o''neil\\AppData\\Local\\Programs\\Bubble AI\\Bubble AI.exe'");
+  });
+
+  it("reopens Bubble AI itself on Restart to Update, even if the installer gave up", () => {
+    expect(script(true).trimEnd().split("\r\n").at(-1)).toBe("Start-Process -FilePath 'C:\\Users\\o''neil\\AppData\\Local\\Programs\\Bubble AI\\Bubble AI.exe'");
+  });
+});
+
 describe("starting the update installer", () => {
   async function fixture(platform = "win32") {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-installer-"));
@@ -220,7 +249,7 @@ describe("starting the update installer", () => {
     const f = await fixture(platform);
     try {
       const restart = f.u.restart();
-      expect(f.spawn.mock.calls[0][2]).toEqual({ detached: true, stdio: "ignore" });
+      expect(f.spawn.mock.calls[0][2]).toMatchObject({ detached: true, stdio: "ignore" });
       expect(f.app.quit).not.toHaveBeenCalled();
       expect(f.children[0].unref).not.toHaveBeenCalled();
       // Repeated restart/quit requests must not launch another installer or quit early.
@@ -234,6 +263,22 @@ describe("starting the update installer", () => {
       expect(f.children[0].unref).toHaveBeenCalledOnce();
       expect(f.app.quit).toHaveBeenCalledOnce();
       expect(f.u.installOnQuit({ preventDefault: vi.fn() })).toBe(false);
+    } finally { f.cleanup(); }
+  });
+
+  it("runs the Windows installer through a hidden script, not directly", async () => {
+    const f = await fixture("win32");
+    try {
+      const restart = f.u.restart();
+      const [cmd, args, options] = f.spawn.mock.calls[0];
+      expect(cmd).toBe("powershell.exe");
+      expect(args.slice(0, -1)).toEqual(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"]);
+      expect(options).toEqual({ detached: true, stdio: "ignore", windowsHide: true });
+      const s = fs.readFileSync(args.at(-1), "utf8");
+      expect(s).toContain(`Start-Process -FilePath '${f.file}' -ArgumentList '--updated','/S' -Wait -PassThru`);
+      f.children[0].emit("spawn");
+      await restart;
+      expect(f.app.quit).toHaveBeenCalledOnce();
     } finally { f.cleanup(); }
   });
 
