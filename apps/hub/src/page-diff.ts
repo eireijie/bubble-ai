@@ -19,7 +19,27 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
 /** "3 minutes ago", "just now", "yesterday": they change on their own, so they don't count as a change. */
 export const RELATIVE_TIME = /\b(?:(?:\d+|an?|one|a few)\s+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s+ago|just now|yesterday|today|\d+\s*(?:s|m|h|d|w|mo|y)\s+ago)\b/gi;
 
-/** The text a person would see on the page, one trimmed line per block, without times that only say how long ago. */
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\b\\.?";
+const DAY = "(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\\b\\.?,?";
+const ZONE = "(?:\\s*(?:z|utc|gmt|[ecmp][sd]t|bst|cet|cest|ist|jst|aest|[+-]\\d{2}:?\\d{2}))?";
+const CLOCK = `\\d{1,2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:\\s*[ap]\\.?m\\.?)?${ZONE}`;
+/**
+ * Dates and clock times written out ("2026-11-30T20:15:02Z", "2026-11-30 20:15:02 UTC", "Mon, 30 Nov 2026",
+ * "Nov 30, 2026 3:15 PM", "11/30/2026", "at 20:15", a Unix time): a "Last refreshed at …" line ticks on every
+ * look without anything happening, so they don't count as a change either.
+ */
+export const ABSOLUTE_TIME = new RegExp(
+  [
+    `\\b\\d{4}-\\d{2}-\\d{2}(?:[t ]${CLOCK})?`,
+    `\\b(?:${DAY}\\s*)?(?:\\d{1,2}(?:st|nd|rd|th)?\\s+${MONTH}|${MONTH}\\s+\\d{1,2}(?:st|nd|rd|th)?)(?:,?\\s+\\d{4})?(?:,?\\s+(?:at\\s+)?${CLOCK})?`,
+    `\\b(?:\\d{1,2}/\\d{1,2}/\\d{2,4}|\\d{1,2}\\.\\d{1,2}\\.\\d{4})(?:,?\\s+${CLOCK})?`,
+    `\\b${CLOCK}`,
+    `\\b1\\d{9}(?:\\d{3})?\\b`,
+  ].join("|"),
+  "gi",
+);
+
+/** The text a person would see on the page, one trimmed line per block, without times that only say how long ago or when it was shown. */
 export function pageLines(html: string): string[] {
   const text = html
     .replace(/<!--[\s\S]*?-->/g, " ")
@@ -37,7 +57,7 @@ export function pageLines(html: string): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of text.split("\n")) {
-    const line = raw.replace(RELATIVE_TIME, " ").replace(/\s+/g, " ").trim();
+    const line = raw.replace(ABSOLUTE_TIME, " ").replace(RELATIVE_TIME, " ").replace(/\s+/g, " ").trim();
     // lines with almost no words (counters, dates, icons) change without anything happening
     if ((line.match(/\p{L}/gu)?.length ?? 0) < 3 || seen.has(line)) continue;
     seen.add(line);

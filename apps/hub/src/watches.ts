@@ -33,8 +33,12 @@ const REMIND_AFTER_MIN_MS = 15 * 60_000;
 export const URGENT_WITHIN_MS = 24 * 60 * 60_000;
 /** Things it raised are listed in its checks for this long. */
 const MENTIONS_SHOWN_MS = 30 * 24 * 60 * 60_000;
+/** A site only the agent's browser can see: each look is a check, so it's slow on purpose. */
 export const BROWSER_EVERY_MINUTES = 6 * 60;
 export const BROWSER_MIN_MINUTES = 2 * 60;
+/** A page Bubble AI reads itself costs nothing to look at, so it can be looked at as often as the person needs ("tell me when the deploy fails"). */
+export const PAGE_EVERY_MINUTES = 15;
+export const PAGE_MIN_MINUTES = 2;
 /** A page Bubble AI could read that fails this many looks in a row is handed to the agent's browser. */
 const PAGE_FAILS_BEFORE_AGENT = 3;
 /** Quiet looks in a row that keep doubling a signed-in site's wait (capped at a day). */
@@ -128,10 +132,10 @@ const BROWSER_INFO: WatchServiceInfo = {
   name: "A website, in the agent's browser",
   catalogIds: [],
   howToConnect:
-    "For apps with no easy key (Google, Meta, school and bank sites…): the agent opens the site in its computer's browser, where the person signed in (or with login_fill), and looks for what they asked. Give the address and what to look for. It costs a check each time, so it's slow on purpose.",
+    "Any web page: give the address and what to look for. A page anyone can open (a status page, a listing) is read by Bubble AI itself, at no cost, as often as every few minutes (every 15 unless told), and the agent is woken only when its text changes. A site behind a sign-in (Google, Meta, school and bank sites…) is opened in the agent's computer's browser, where the person signed in (or with login_fill): that costs a check each time, so it's slow on purpose.",
   watches: "whatever the person asks it to look for on one site",
   everyMinutes: BROWSER_EVERY_MINUTES,
-  minMinutes: BROWSER_MIN_MINUTES,
+  minMinutes: PAGE_MIN_MINUTES,
   available: true,
   unavailableReason: null,
 };
@@ -298,13 +302,17 @@ export class Watches {
   }
 
   /**
-   * The person changed how often an agent checks for them: its website watches follow, so "checks every
-   * 3 hours" means the same thing for both. Only watches this agent alone is on.
+   * The person changed how often an agent checks for them (from `wasEvery` minutes): its website watches follow, so
+   * "checks every 3 hours" means the same thing for both. Only watches this agent alone is on. A page Bubble AI
+   * reads itself follows only if it was at the agent's pace: one asked for at its own ("every 5 minutes, for the
+   * deploy") keeps it, since looking costs nothing.
    */
-  followPace(agentId: string, userId: string, everyMinutes: number) {
-    const every = Math.min(24 * 60, Math.max(BROWSER_MIN_MINUTES, Math.round(everyMinutes)));
+  followPace(agentId: string, userId: string, everyMinutes: number, wasEvery?: number) {
     const rows = this.db.prepare("SELECT w.* FROM watches w JOIN watch_agents a ON a.watch_id = w.id WHERE a.agent_id = ? AND w.user_id = ? AND w.service = 'browser' AND (SELECT COUNT(*) FROM watch_agents x WHERE x.watch_id = w.id) = 1").all(agentId, userId) as WatchRow[];
     for (const r of rows) {
+      const page = !!siteState(r.cursor).page;
+      if (page && r.every_minutes !== wasEvery) continue;
+      const every = Math.min(24 * 60, Math.max(page ? PAGE_MIN_MINUTES : BROWSER_MIN_MINUTES, Math.round(everyMinutes)));
       if (r.every_minutes === every) continue;
       const from = r.last_polled_at ? new Date(r.last_polled_at).getTime() : Date.now();
       this.db.prepare("UPDATE watches SET every_minutes = ?, next_poll_at = ? WHERE id = ?").run(every, new Date(from + every * 60_000).toISOString(), r.id);
@@ -318,11 +326,12 @@ export class Watches {
   }
 
   /** Why an agent may not get this watch's changes, or null when it may. */
-  private whyNotFor(w: Pick<WatchRow, "workspace_id" | "user_id" | "service" | "connector_id">, agentId: string): string | null {
+  private whyNotFor(w: Pick<WatchRow, "workspace_id" | "user_id" | "service" | "connector_id" | "cursor">, agentId: string): string | null {
     const agent = this.hub.store.agent(agentId);
     if (!agent || agent.workspaceId !== w.workspace_id) return "agent not found";
     if (this.hub.whyNotAllowed(agent, w.user_id) || !this.hub.answers(agent, w.user_id)) return `${agent.name} doesn't work for that person`;
-    if (w.service === "browser" && !agent.computerId) return `${agent.name} needs its own computer to check a website`;
+    // a page Bubble AI reads itself needs no computer; only a site behind a sign-in is looked at in the agent's browser
+    if (w.service === "browser" && !agent.computerId && !siteState(w.cursor).page) return `${agent.name} has no computer of its own to look at this site in a browser`;
     if (w.connector_id && !this.hub.connectors.forAgent(agentId).some((c) => c.id === w.connector_id)) return `${agent.name} isn't connected to that app`;
     return null;
   }
@@ -357,12 +366,19 @@ export class Watches {
       if (!/^https?:\/\/[^\s]+$/i.test(url)) return { error: "a browser watch needs the site's address (config.url)" };
       if (!String(config.lookFor ?? "").trim()) return { error: "say what to look for on the site (config.lookFor)" };
       label ||= `${new URL(url).hostname.replace(/^www\./, "")} (browser)`;
-      // unless it's told otherwise, it looks as often as the agent checks in for this person, so the two never disagree
       const pace = agentIds.length === 1 ? this.hub.store.background(agentIds[0], input.userId)?.everyMinutes : undefined;
-      every = Math.min(24 * 60, Math.max(BROWSER_MIN_MINUTES, Math.round(input.everyMinutes ?? pace ?? BROWSER_EVERY_MINUTES)));
       // a page Bubble AI can read itself is compared from now on, at no cost; the agent already saw it while setting this up
       const read = await readPage(this.fetch, url);
-      if (read.ok) cursor = JSON.stringify({ page: read.lines.map(lineKey) } satisfies SiteState);
+      if (read.ok) {
+        cursor = JSON.stringify({ page: read.lines.map(lineKey) } satisfies SiteState);
+        // looking costs nothing: as often as asked (minutes, for a deploy), else at the agent's pace for this person, else every 15 minutes
+        every = Math.min(24 * 60, Math.max(PAGE_MIN_MINUTES, Math.round(input.everyMinutes ?? pace ?? PAGE_EVERY_MINUTES)));
+      } else {
+        // only the agent's browser sees it: unless it's told otherwise, it looks as often as the agent checks in for this person, so the two never disagree
+        every = Math.min(24 * 60, Math.max(BROWSER_MIN_MINUTES, Math.round(input.everyMinutes ?? pace ?? BROWSER_EVERY_MINUTES)));
+        const without = agentIds.map((a) => this.hub.store.agent(a)).find((a) => a && !a.computerId);
+        if (without) return { error: `Bubble AI couldn't read ${url} itself (${read.why}), and ${without.name} has no computer of its own to look at it in a browser.` };
+      }
     } else {
       const w = watcherFor(service)!;
       const why = w.unavailable?.();
@@ -385,7 +401,7 @@ export class Watches {
         return { error: e instanceof Error ? e.message : String(e) };
       }
     }
-    const probe = { workspace_id: input.workspaceId, user_id: input.userId, service, connector_id: connectorId };
+    const probe = { workspace_id: input.workspaceId, user_id: input.userId, service, connector_id: connectorId, cursor };
     for (const a of agentIds) {
       const why = this.whyNotFor(probe, a);
       if (why) return { error: why };
@@ -418,7 +434,7 @@ export class Watches {
     }
     // what an app watch calls was checked to only read when it started: a different call is a new watch
     if (r.service === "mcp" && patch.config) return { error: "To watch something else in this app, start a new watch." };
-    const min = r.service === "browser" ? BROWSER_MIN_MINUTES : r.service === "apple" ? APPLE_WATCH_MINUTES : r.service === "mcp" ? APP_MIN_MINUTES : watcherFor(r.service)!.minMinutes;
+    const min = r.service === "browser" ? (siteState(r.cursor).page ? PAGE_MIN_MINUTES : BROWSER_MIN_MINUTES) : r.service === "apple" ? APPLE_WATCH_MINUTES : r.service === "mcp" ? APP_MIN_MINUTES : watcherFor(r.service)!.minMinutes;
     if (patch.everyMinutes !== undefined) this.db.prepare("UPDATE watches SET every_minutes = ? WHERE id = ?").run(Math.min(24 * 60, Math.max(min, Math.round(patch.everyMinutes))), watchId);
     if (patch.config) this.db.prepare("UPDATE watches SET config_json = ? WHERE id = ?").run(JSON.stringify(patch.config), watchId);
     if (patch.label?.trim()) this.db.prepare("UPDATE watches SET label = ? WHERE id = ?").run(patch.label.trim().slice(0, 80), watchId);
@@ -739,8 +755,10 @@ export class Watches {
       this.db.prepare("UPDATE watches SET cursor = ?, last_polled_at = ?, next_poll_at = ?, last_error = NULL WHERE id = ?").run(JSON.stringify({ page: read.lines.map(lineKey) } satisfies SiteState), at.toISOString(), after(r.every_minutes), r.id);
       return;
     }
-    // it could read the page before: try again a few times before paying for the agent to look
-    if (state.page && (state.fails ?? 0) + 1 < PAGE_FAILS_BEFORE_AGENT) {
+    // it could read the page before: try again a few times before paying for the agent to look,
+    // and for as long as it takes when no agent on the watch has a browser to look in
+    const browser = this.agentIds(r.id).some((a) => !!this.hub.store.agent(a)?.computerId);
+    if (state.page && (!browser || (state.fails ?? 0) + 1 < PAGE_FAILS_BEFORE_AGENT)) {
       this.db.prepare("UPDATE watches SET cursor = ?, last_error = ?, next_poll_at = ? WHERE id = ?").run(JSON.stringify({ ...state, fails: (state.fails ?? 0) + 1 } satisfies SiteState), `Couldn't read the page: ${read.why}`.slice(0, 300), after(Math.min(60, r.every_minutes)), r.id);
       return;
     }

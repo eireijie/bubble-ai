@@ -81,13 +81,23 @@ export function registerWatchesApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const config = body.app ? { ...(body.config ?? {}), app: body.app } : body.config;
     const w = await watches.create({ workspaceId: c.workspaceId, userId, agentIds, service: body.service, connectorId: body.connectorId ?? null, secrets: body.key, config, label: body.label, everyMinutes: body.everyMinutes, createdBy: c.actor.id });
     if ("error" in w) return reply.code(400).send(w);
+    const run = c.actor.kind === "agent" ? hub.runFor(c.actor.id, req.headers["x-wisp-run"]) : undefined;
+    // the person asked for it in a chat ("tell me if the deploy fails"): asking is the switch. The agent's background
+    // work for them goes on, so what the watch finds reaches them, even if it was off before. Watching costs nothing
+    // while it's quiet; checks only start when something changed or there's something only a model can look at.
+    const asked = c.actor.kind === "agent" && !!run && !run.kind && run.requestedBy === userId;
+    const was = store.background(agentIds[0], userId);
+    const turnedOn = asked && !was?.enabled;
+    if (turnedOn) {
+      store.setBackground(agentIds[0], userId, { enabled: true, chosen: true });
+      hub.broadcast(c.workspaceId, { type: "background_changed", agentId: agentIds[0] });
+    }
     const b = store.background(agentIds[0], userId);
     // started on its own, in a check: the person hears about it from the agent, once
-    const run = c.actor.kind === "agent" ? hub.runFor(c.actor.id, req.headers["x-wisp-run"]) : undefined;
     const app = w.connectorId ? hub.connectors.get(w.connectorId)?.name : undefined;
     const announce = run?.kind === "background" ? `watching:${connectorSlug(app ?? w.service)}` : null;
     if (announce) hub.watches.announce(run!.id, announce);
-    return { ...withEstimate(w), backgroundOn: !!b?.enabled, announce };
+    return { ...withEstimate(w), backgroundOn: !!b?.enabled, turnedOn, announce };
   });
 
   app.patch("/api/watches/:id", async (req, reply) => {
