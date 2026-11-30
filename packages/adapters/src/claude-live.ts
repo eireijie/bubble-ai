@@ -41,6 +41,8 @@ export function claudeLiveFingerprint(input: RunInput): string {
     effort: input.effort ?? null,
     access: input.access ?? "edit",
     fast: !!input.fast,
+    mode: input.mode ?? null,
+    harnessSettings: input.harnessSettings ?? null,
     ownPlugins: input.ownPlugins === true,
     ownMemory: !!input.ownMemory,
     mcp: withoutRun(input.mcp) ?? null,

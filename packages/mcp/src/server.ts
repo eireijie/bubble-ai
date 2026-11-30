@@ -636,6 +636,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       `apps (MCP servers set up in the harness): ${list(s.apps)}`,
       `plugins: ${list(s.plugins)}`,
       `skills: ${list(s.skills)}`,
+      s.config?.length ? `other settings: ${s.config.map((o) => `${o.label} [${o.id}] = ${o.value === null ? `default${o.default !== undefined ? ` (${String(o.default)})` : ""}` : String(o.value)}${o.type === "enum" ? ` (${(o.choices ?? []).map((c) => c.value).join("/")})` : o.type === "bool" ? " (true/false)" : ` (${o.type})`}`).join("; ")}` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -651,7 +652,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "harness_settings_change",
     {
       description:
-        "Change your harness's own settings on your device when its owner asks (\"switch Hermes to GPT-5\", \"turn off the GitHub plugin\", \"use my work account\"): its default model, provider, which of its accounts you use, and turning apps, plugins and skills on or off. Only works while you're doing something the device's owner asked for. Names come from harness_settings. The change applies from your next reply on.",
+        "Change your harness's own settings on your device when its owner asks (\"switch Hermes to GPT-5\", \"turn off the GitHub plugin\", \"use my work account\"): its default model, provider, which of its accounts you use, turning apps, plugins and skills on or off, and its other settings (approvals, sandbox, memory, timeouts…). Only works while you're doing something the device's owner asked for. Names come from harness_settings. The change applies from your next reply on.",
       inputSchema: {
         harness: z.string().optional().describe(`${SETTINGS_HARNESSES.join(", ")}; default: your own`),
         model: z.string().optional(),
@@ -659,9 +660,13 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         turn_on: z.array(z.object({ kind: z.enum(["app", "plugin", "skill"]), name: z.string() })).optional(),
         turn_off: z.array(z.object({ kind: z.enum(["app", "plugin", "skill"]), name: z.string() })).optional(),
         use_account: z.string().optional().describe("the name of another of your harness's accounts on this device to use from now on"),
+        set: z
+          .array(z.object({ setting: z.string().describe("an id from harness_settings' other settings, like approvals.timeout"), value: z.union([z.string(), z.number(), z.boolean()]) }))
+          .optional()
+          .describe("change any of the other settings harness_settings lists"),
       },
     },
-    safe(async ({ harness, model, provider, turn_on, turn_off, use_account }) => {
+    safe(async ({ harness, model, provider, turn_on, turn_off, use_account, set }) => {
       const now = await client.harnessSettings(harness);
       const find = (kind: "app" | "plugin" | "skill", name: string) => {
         const items = kind === "app" ? now.apps : kind === "plugin" ? now.plugins : now.skills;
@@ -675,8 +680,15 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         ...(provider ? [{ op: "provider" as const, provider }] : []),
         ...(turn_on ?? []).map((t) => ({ op: "toggle" as const, kind: t.kind, id: find(t.kind, t.name), enabled: true })),
         ...(turn_off ?? []).map((t) => ({ op: "toggle" as const, kind: t.kind, id: find(t.kind, t.name), enabled: false })),
+        ...(set ?? []).map((x) => {
+          const opt = now.config?.find((o) => o.id === x.setting) ?? now.config?.find((o) => o.label.toLowerCase() === x.setting.toLowerCase());
+          if (!opt) throw new Error(`${now.harness} has no setting "${x.setting}" Bubble AI can change. It has: ${(now.config ?? []).map((o) => o.id).join(", ") || "none"}`);
+          // "true"/"5" from a model that sent text for an on/off or a number
+          const value = opt.type === "bool" && typeof x.value === "string" ? /^(true|on|yes)$/i.test(x.value) : opt.type === "number" && typeof x.value === "string" ? Number(x.value) : x.value;
+          return { op: "set" as const, key: opt.id, value };
+        }),
       ];
-      if (!changes.length && !use_account) return text("Nothing to change: give model, provider, use_account, turn_on or turn_off.");
+      if (!changes.length && !use_account) return text("Nothing to change: give model, provider, use_account, turn_on, turn_off or set.");
       const r = await client.changeHarnessSettings(changes, harness, use_account);
       return text(`Changed ${r.changed.join(", ")}.\n${settingsLine({ ...r, models: [] })}`);
     }),

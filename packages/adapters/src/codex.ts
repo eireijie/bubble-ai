@@ -1,12 +1,78 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type ModelOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
+import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type HarnessMode, type HarnessOption, type ModelOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunResult } from "./types.ts";
 import { codexCommands } from "./commands.ts";
 import { commandVersion, execCommand, launched, runJsonl } from "./process.ts";
 
 const SANDBOX: Record<AccessLevel, string> = { "read-only": "read-only", edit: "workspace-write", full: "danger-full-access" };
+
+/** Codex's /approvals presets: each is a sandbox (`codex exec` never stops to ask). Exported for tests. */
+export const CODEX_MODES: HarnessMode[] = [
+  { id: "read-only", label: "Read only", description: "Reads files and runs safe commands; changes nothing", access: "read-only" },
+  { id: "auto", label: "Auto", description: "Edits files and runs commands in its working folder", access: "edit" },
+  { id: "full-access", label: "Full access", description: "No sandbox: any file, any command, the network", access: "full" },
+];
+const MODE_SANDBOX: Record<string, string> = { "read-only": "read-only", auto: "workspace-write", "full-access": "danger-full-access" };
+const RANK: Record<AccessLevel, number> = { "read-only": 0, edit: 1, full: 2 };
+
+/**
+ * Codex config.toml settings an agent can have its own value for, passed with -c for its runs only.
+ * Only these: other keys (notify, model providers) run commands or send its key elsewhere. Exported for tests.
+ */
+export const CODEX_OPTIONS: HarnessOption[] = [
+  {
+    id: "model_verbosity",
+    label: "Answer length",
+    description: "How much it writes",
+    type: "enum",
+    choices: [{ value: "low", label: "Short" }, { value: "medium", label: "Medium" }, { value: "high", label: "Long" }],
+  },
+  {
+    id: "model_reasoning_summary",
+    label: "Reasoning summary",
+    description: "How much of its thinking it sums up",
+    type: "enum",
+    choices: [{ value: "auto", label: "Auto" }, { value: "concise", label: "Concise" }, { value: "detailed", label: "Detailed" }, { value: "none", label: "None" }],
+  },
+  {
+    id: "web_search",
+    label: "Web search",
+    description: "Whether it searches the web, and how fresh",
+    type: "enum",
+    choices: [{ value: "disabled", label: "Off" }, { value: "cached", label: "Cached" }, { value: "indexed", label: "Indexed" }, { value: "live", label: "Live" }],
+  },
+  { id: "sandbox_workspace_write.network_access", label: "Network in Auto", description: "Let commands reach the internet in Auto mode", type: "bool", default: false },
+  { id: "hide_agent_reasoning", label: "Hide reasoning", description: "Leave its thinking out of what it reports", type: "bool", default: false },
+  {
+    id: "shell_environment_policy.inherit",
+    label: "Command environment",
+    description: "Which environment variables its commands get",
+    type: "enum",
+    choices: [{ value: "all", label: "All" }, { value: "core", label: "Core only" }, { value: "none", label: "None" }],
+    default: "all",
+  },
+];
+
+/** The sandbox for a run: the agent's own mode when it's one of Codex's and within its access, else its access's. Exported for tests. */
+export function codexSandbox(input: Pick<RunInput, "mode" | "access">): string {
+  const access = input.access ?? "edit";
+  const mine = CODEX_MODES.find((m) => m.id === input.mode);
+  return mine && RANK[mine.access] <= RANK[access] ? MODE_SANDBOX[mine.id] : SANDBOX[access];
+}
+
+/** -c overrides for the agent's own values of CODEX_OPTIONS (nothing else). Exported for tests. */
+export function codexSettingArgs(settings: RunInput["harnessSettings"]): string[] {
+  const out: string[] = [];
+  for (const opt of CODEX_OPTIONS) {
+    const v = settings?.[opt.id];
+    if (v === undefined || v === null) continue;
+    if (opt.type === "bool" && typeof v === "boolean") out.push("-c", `${opt.id}=${v}`);
+    else if (opt.type === "enum" && opt.choices?.some((c) => c.value === v)) out.push("-c", `${opt.id}=${tomlString(String(v))}`);
+  }
+  return out;
+}
 
 /**
  * The MCP servers a run gets, as `-c` overrides, and the environment they take their secrets
@@ -104,11 +170,12 @@ export function codexIsolation(personal: string[]): string[] {
 /** CLI arguments for one run. `personalServers` are the MCP servers in the person's own config (see codexIsolation). Exported for tests. */
 export function codexArgs(input: RunInput, personalServers: string[] = []): string[] {
   // `exec resume` has no -s flag, so the sandbox is set through config for both forms
-  const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${tomlString(SANDBOX[input.access ?? "edit"])}`];
+  const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${tomlString(codexSandbox(input))}`];
   if (input.model) common.push("-m", input.model);
   if (input.effort) common.push("-c", `model_reasoning_effort=${tomlString(input.effort)}`);
   // Codex's fast mode is the "priority" service tier (models advertise it in their catalog)
   if (input.fast) common.push("-c", `service_tier="priority"`);
+  common.push(...codexSettingArgs(input.harnessSettings));
   if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers));
   common.push(...codexConnectionArgs(input.connection));
   common.push(...codexMcpConfig(input).overrides);
@@ -288,7 +355,7 @@ export const codex: HarnessAdapter = {
     const defaults = configText ? codexDefaults(configText) : {};
     const version = place ? await run(["--version"]).then((o) => o.trim().split("\n")[0] || null, () => null) : await commandVersion(this.binary);
     // in a VM: no skills listed (its folders there aren't read from here)
-    return { harness: this.id, version, efforts: ["low", "medium", "high"], models, ...defaults, commands: place ? [] : await codexCommands(codexHome()) };
+    return { harness: this.id, version, efforts: ["low", "medium", "high"], models, modes: CODEX_MODES, defaultMode: "auto", options: CODEX_OPTIONS, ...defaults, commands: place ? [] : await codexCommands(codexHome()) };
   },
 
   async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {

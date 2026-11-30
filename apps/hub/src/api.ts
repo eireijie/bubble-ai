@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { currentMode, settleHarnessChoices } from "./harness-choices.ts";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -51,6 +52,8 @@ import {
   credentialSupport,
   harnessLabel,
   providerLabel,
+  HARNESS_SETTINGS_PATCH,
+  type AgentSettings,
 } from "@bubble-ai/core";
 import { VaultError, notePath } from "@bubble-ai/vault";
 import { MEMORY_KINDS } from "./profile.ts";
@@ -146,6 +149,10 @@ const SETTINGS = z
     /** a model connection of the caller's (GET /api/model-connections) its harness can use; null = the device's own login */
     connectionId: z.string().min(1).max(64).nullable(),
     access: z.enum(["read-only", "edit", "full"]),
+    /** one of its harness's own permission modes (HarnessCatalog.modes); it sets `access` to match. null = the one its access picks */
+    mode: z.string().regex(/^[\w.:-]{1,64}$/).nullable(),
+    /** its own values for its harness's settings (HarnessCatalog.options), merged in; null clears one, or all */
+    harnessSettings: HARNESS_SETTINGS_PATCH.nullable(),
     soulLocked: z.boolean(),
     fast: z.boolean(),
     ownPlugins: z.boolean(),
@@ -1381,8 +1388,14 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       // no device yet (first-run setup, before the person's computer joins): it gets the first one it can use
       if (!fields.nodeId && computerChoice !== "shared" && !askedHeadless) body.settings = { ...body.settings, waitsForDevice: true } as typeof body.settings;
     }
+    // its harness's own mode and settings, checked against what that harness offers where it will run
+    if (body.settings && (body.settings.mode !== undefined || body.settings.harnessSettings !== undefined)) {
+      const settled = settleHarnessChoices({}, { access: body.settings.access, mode: body.settings.mode, harnessSettings: body.settings.harnessSettings }, hub.catalogFor({ nodeId: fields.nodeId ?? null, computerId: computerId ?? null, harness, settings: {} }));
+      if ("error" in settled) return reply.code(400).send({ error: settled.error });
+      body.settings = { ...body.settings, ...settled.settings } as typeof body.settings;
+    }
     const created = store.createAgent({ ...fields, harness, computerId, workspaceId: c.workspaceId });
-    const agent = store.updateAgent(created.id, { settings: body.settings })!;
+    const agent = store.updateAgent(created.id, { settings: body.settings as AgentSettings })!;
     const general = store.channelByName(c.workspaceId, "general");
     if (general) store.addChannelMember(general.id, { kind: "agent", id: agent.id });
     await vaultOf(c).write(soulPath(agent.id), body.soul ?? soulTemplate(agent.name, agent.handle), commitAuthor(c), `Create soul for @${agent.handle}`);
@@ -1436,7 +1449,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       if (body.settings.respondPeople?.some((p) => !store.role(c.workspaceId, p))) return reply.code(400).send({ error: "respondPeople: someone isn't in this workspace" });
     }
     // whoever's device the agent runs directly on (now, or after this change) decides about it
-    const after = { ...agent, ...body, settings: { ...agent.settings, ...body.settings } };
+    const after = { ...agent, ...body, settings: { ...agent.settings, ...body.settings } as AgentSettings };
     for (const owner of [deviceOwnerOf(agent), deviceOwnerOf(after)]) {
       if (!owner || owner === c.actor.id) continue;
       const name = store.user(owner)?.name ?? "its owner";
@@ -1485,7 +1498,14 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (moved) hub.connectors.leaveBehindOnMove(agent.id, c.actor.id, after.nodeId ? (store.node(after.nodeId)?.ownerId ?? null) : null);
     // giving an agent a computer means it isn't headless anymore
     if (body.computerId) body.settings = { ...body.settings, headless: false };
-    const updated = store.updateAgent(agent.id, body)!;
+    // its harness's own mode and settings: checked against what the harness offers, access kept in step
+    const otherHarness = !!body.harness && body.harness !== agent.harness;
+    if (otherHarness || (body.settings && (body.settings.mode !== undefined || body.settings.harnessSettings !== undefined || body.settings.access !== undefined))) {
+      const settled = settleHarnessChoices(agent.settings, { access: body.settings?.access, mode: body.settings?.mode, harnessSettings: body.settings?.harnessSettings }, hub.catalogFor(after), otherHarness);
+      if ("error" in settled) return reply.code(400).send({ error: settled.error });
+      body.settings = { ...body.settings, ...settled.settings } as typeof body.settings;
+    }
+    const updated = store.updateAgent(agent.id, body as Parameters<typeof store.updateAgent>[1])!;
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     // work that waited for a device goes now that it has one
     if (moved && updated.nodeId) hub.dispatchQueued(updated.id);
@@ -1603,6 +1623,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       effort,
       effortIsDefault: !agent.settings.effort,
       access: agent.settings.access ?? "edit",
+      /** its harness's own permission mode it runs in (its pick, else the one its access picks), and the ones it has */
+      mode: currentMode(agent.settings, catalog)?.id ?? agent.settings.mode ?? null,
+      modeIsDefault: !agent.settings.mode,
+      modes: catalog?.modes ?? [],
+      /** its harness's other settings, and the agent's own values for them (unset = the harness's) */
+      options: catalog?.options ?? [],
+      harnessSettings: agent.settings.harnessSettings ?? {},
       soulLocked: !!agent.settings.soulLocked,
       fast: !!agent.settings.fast,
       // whether the model in use offers a fast tier, and what it costs

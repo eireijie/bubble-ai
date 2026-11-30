@@ -40,6 +40,16 @@ export type HarnessAccount = z.infer<typeof HarnessAccount>;
 /** Account ids people pick: lower case, digits and dashes (they name folders on the device). */
 export const ACCOUNT_ID = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 
+/** One of a harness's own settings (types.ts HarnessOption), as devices report it. */
+export const HarnessOptionSchema = z.object({
+  id: z.string().max(120),
+  label: z.string().max(120),
+  description: z.string().max(300).optional(),
+  type: z.enum(["bool", "enum", "string", "number"]),
+  choices: z.array(z.object({ value: z.string().max(200), label: z.string().max(120).optional() })).max(100).optional(),
+  default: z.union([z.string().max(500), z.number(), z.boolean()]).optional(),
+});
+
 export const HarnessSettings = z.object({
   harness: z.string().max(60),
   /** which account these settings are for */
@@ -68,6 +78,11 @@ export const HarnessSettings = z.object({
    * there for harnesses whose config has one Bubble AI can change (Codex); absent for the rest.
    */
   effort: z.string().max(40).nullable().optional(),
+  /**
+   * The rest of its settings Bubble AI can change in its config file (approvals, sandbox, memory,
+   * timeouts…), each with what the file has now (null: not in the file, so the harness's default).
+   */
+  config: z.array(HarnessOptionSchema.extend({ value: z.union([z.string().max(500), z.number(), z.boolean()]).nullable() })).max(100).optional(),
   /** the config couldn't be read (shown instead of the settings) */
   error: z.string().max(1000).optional(),
 });
@@ -78,10 +93,12 @@ export const HarnessSettingsChange = z.discriminatedUnion("op", [
   z.object({ op: z.literal("provider"), provider: SETTING_NAME }),
   z.object({ op: z.literal("toggle"), kind: z.enum(["app", "plugin", "skill"]), id: z.string().min(1).max(300), enabled: z.boolean() }),
   z.object({ op: z.literal("effort"), effort: z.string().regex(/^[a-z]{2,16}$/, "a level like low, medium or high") }),
+  /** one of the settings in HarnessSettings.config, by its id; the device checks the value fits */
+  z.object({ op: z.literal("set"), key: z.string().regex(/^[A-Za-z_][\w.-]{0,119}$/), value: z.union([z.string().max(500).regex(/^[^\u0000-\u001f\u007f]*$/), z.number().finite(), z.boolean()]) }),
 ]);
 export type HarnessSettingsChange = z.infer<typeof HarnessSettingsChange>;
-/** The changes a harness's own editor applies (the reasoning effort is applied on top, where the config has one). */
-export type HarnessConfigChange = Exclude<HarnessSettingsChange, { op: "effort" }>;
+/** The changes a harness's own editor applies (the reasoning effort and other settings are applied on top). */
+export type HarnessConfigChange = Exclude<HarnessSettingsChange, { op: "effort" } | { op: "set" }>;
 
 /** What can be done to a harness's accounts on a device. */
 export const HarnessAccountOp = z.discriminatedUnion("op", [
@@ -122,5 +139,49 @@ export function describeChange(c: HarnessSettingsChange): string {
   if (c.op === "model") return `model → ${c.model}`;
   if (c.op === "provider") return `provider → ${c.provider}`;
   if (c.op === "effort") return `reasoning effort → ${c.effort}`;
+  if (c.op === "set") return `${c.key} → ${typeof c.value === "boolean" ? (c.value ? "on" : "off") : c.value}`;
   return `turned ${c.enabled ? "on" : "off"} ${c.kind} ${c.id}`;
+}
+
+/** A harness setting's key, as an agent's own value names it ("outputStyle", "model_verbosity", "tools.web_search"). */
+export const HARNESS_SETTING_KEY = z.string().regex(/^[A-Za-z_][\w.-]{0,119}$/, "a setting name");
+
+/** A value for one: text on one line (it goes into a flag or config value), a number, or on/off. */
+export const HARNESS_SETTING_VALUE = z.union([
+  z.string().max(500).regex(/^[^\u0000-\u001f\u007f]*$/, "one line of text"),
+  z.number().finite(),
+  z.boolean(),
+]);
+
+/** An agent's own values for its harness's settings (AgentSettings.harnessSettings). */
+export const HARNESS_SETTINGS_PATCH = z.record(HARNESS_SETTING_KEY, HARNESS_SETTING_VALUE.nullable()).refine((r) => Object.keys(r).length <= 100, "too many settings");
+
+/**
+ * What a person typed for a setting ("on", "3", "concise"), as the value the setting takes, or why
+ * it can't be. An enum takes one of its values (or labels), in any case.
+ */
+export function parseSettingValue(option: import("./types.ts").HarnessOption, raw: string): { value: import("./types.ts").HarnessSettingValue } | { error: string } {
+  const text = raw.trim();
+  if (option.type === "bool") {
+    if (/^(on|true|yes|1|enable|enabled)$/i.test(text)) return { value: true };
+    if (/^(off|false|no|0|disable|disabled)$/i.test(text)) return { value: false };
+    return { error: `${option.label} is on or off.` };
+  }
+  if (option.type === "number") {
+    const n = Number(text);
+    return text && Number.isFinite(n) ? { value: n } : { error: `${option.label} takes a number.` };
+  }
+  if (option.type === "enum") {
+    const hit = option.choices?.find((c) => c.value.toLowerCase() === text.toLowerCase() || c.label?.toLowerCase() === text.toLowerCase());
+    return hit ? { value: hit.value } : { error: `${option.label} is one of ${(option.choices ?? []).map((c) => c.value).join(", ")}.` };
+  }
+  const ok = HARNESS_SETTING_VALUE.safeParse(text);
+  return text && ok.success ? { value: text } : { error: `${option.label} takes one line of text.` };
+}
+
+/** A setting's value as people read it ("on", "off", "concise"). */
+export function showSettingValue(v: import("./types.ts").HarnessSettingValue | undefined | null): string {
+  if (v === undefined || v === null) return "unset";
+  if (typeof v === "boolean") return v ? "on" : "off";
+  return String(v);
 }

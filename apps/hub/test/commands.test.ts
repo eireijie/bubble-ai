@@ -80,7 +80,7 @@ const post = async (body: string) => (await api("POST", `/api/channels/${general
 describe("/ commands", () => {
   it("lists Bubble AI's commands, then the harness's own, keeping Bubble AI's names", async () => {
     const { data } = await api<{ commands: any[] }>("GET", `/api/agents/${atlas.id}/commands`);
-    expect(data.commands.map((c) => `${c.name}:${c.kind}:${c.group}`)).toEqual(["context:wisp:wisp", "compact:wisp:wisp", "new:wisp:wisp", "stop:wisp:wisp", "model:wisp:wisp", "effort:wisp:wisp", "harness:wisp:wisp", "compress:command:harness", "humanizer:skill:harness"]);
+    expect(data.commands.map((c) => `${c.name}:${c.kind}:${c.group}`)).toEqual(["context:wisp:wisp", "compact:wisp:wisp", "new:wisp:wisp", "stop:wisp:wisp", "model:wisp:wisp", "effort:wisp:wisp", "mode:wisp:wisp", "config:wisp:wisp", "harness:wisp:wisp", "compress:command:harness", "humanizer:skill:harness"]);
   });
 
   it("puts Bubble AI's commands first, then skills agents learned (with who learned them), and other Bubble AI skills last", async () => {
@@ -89,7 +89,7 @@ describe("/ commands", () => {
     hub.skills.attach(learned.id, atlas.id, true);
     const shared = hub.skills.create(ws, null, { name: "Notes", slug: "meeting-notes", description: "Take notes", source: "custom", content: "x", allAgents: true });
     const { data } = await api<{ commands: any[] }>("GET", `/api/agents/${atlas.id}/commands`);
-    expect(data.commands.map((c) => `${c.name}:${c.group}`)).toEqual(["context:wisp", "compact:wisp", "new:wisp", "stop:wisp", "model:wisp", "effort:wisp", "harness:wisp", "humanizer:learned", "compress:harness", "meeting-notes:skill"]);
+    expect(data.commands.map((c) => `${c.name}:${c.group}`)).toEqual(["context:wisp", "compact:wisp", "new:wisp", "stop:wisp", "model:wisp", "effort:wisp", "mode:wisp", "config:wisp", "harness:wisp", "humanizer:learned", "compress:harness", "meeting-notes:skill"]);
     expect(data.commands.find((c: any) => c.group === "learned")).toMatchObject({ kind: "wisp-skill", via: "prompt", learnedBy: "Atlas", isNew: true });
     hub.skills.remove(learned.id);
     hub.skills.remove(shared.id);
