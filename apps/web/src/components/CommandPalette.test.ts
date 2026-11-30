@@ -4,7 +4,6 @@ import { api } from "../api.ts";
 import { CommandPalette } from "./CommandPalette.tsx";
 import { PLACES, findByWords, openSearch, placesFor, wordMatch } from "./searchIndex.ts";
 import { SETTINGS_PAGES, href, parseRoute } from "../router.ts";
-import { VaultView } from "../views/VaultView.tsx";
 import { MarketplaceView } from "../views/MarketplaceView.tsx";
 
 /** What the mocked store, mods and "Needs you" count say; each test sets what it needs. */
@@ -50,7 +49,6 @@ const cases = [
     const element = (CommandPalette() as any).props.children[0];
     return () => element.type(element.props);
   }, result: (name: string) => ({ channels: [], agents: [], messages: [], notes: [{ path: name, title: name, snippet: name }] }) },
-  { name: "vault", queryIndex: 3, resultIndex: 4, component: () => () => VaultView({ path: null }), result: (name: string) => [{ path: name, title: name, snippet: name }] },
   { name: "marketplace", queryIndex: 0, resultIndex: 6, component: () => () => MarketplaceView({ section: "apps" }), result: (name: string) => ({ entries: [{ id: name, name }] }) },
 ];
 

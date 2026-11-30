@@ -26,13 +26,13 @@ export interface Note {
   editedBy: string | null;
   editedAt: string | null;
 }
-interface BlameBlock {
+export interface BlameBlock {
   hash: string;
   author: string;
   date: string;
   lines: string[];
 }
-interface Commit {
+export interface Commit {
   hash: string;
   author: string;
   date: string;
@@ -476,7 +476,7 @@ export function NoteView({
   );
 }
 
-function Segmented({ mode, setMode, labels }: { mode: "read" | "authors"; setMode: (m: "read" | "authors") => void; labels: [string, string] }) {
+export function Segmented({ mode, setMode, labels }: { mode: "read" | "authors"; setMode: (m: "read" | "authors") => void; labels: [string, string] }) {
   return (
     <div role="tablist" className="p-[2px] rounded-[8px] bg-side-active flex gap-0.5">
       {(["read", "authors"] as const).map((m, i) => (
@@ -488,7 +488,7 @@ function Segmented({ mode, setMode, labels }: { mode: "read" | "authors"; setMod
   );
 }
 
-function HistoryList({ history, viewing, canEdit, onView, onRestore }: { history: Commit[] | null; viewing: { commit: Commit } | null; canEdit: boolean; onView: (c: Commit, current: boolean) => void; onRestore: (c: Commit) => void }) {
+export function HistoryList({ history, viewing, canEdit, onView, onRestore }: { history: Commit[] | null; viewing: { commit: Commit } | null; canEdit: boolean; onView: (c: Commit, current: boolean) => void; onRestore: (c: Commit) => void }) {
   const agents = useStore((s) => s.agents);
   const members = useStore((s) => s.members);
   if (!history) return <p className="text-sm text-muted px-1">Loading…</p>;
@@ -524,7 +524,7 @@ function HistoryList({ history, viewing, canEdit, onView, onRestore }: { history
 }
 
 /** Who wrote what: every stretch of the note beside the person or helper who wrote it. */
-function Blame({ blocks }: { blocks: BlameBlock[] | null }) {
+export function Blame({ blocks }: { blocks: BlameBlock[] | null }) {
   const agents = useStore((s) => s.agents);
   const members = useStore((s) => s.members);
   if (!blocks) return <p className="text-sm text-muted px-1">Loading…</p>;

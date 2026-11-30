@@ -225,15 +225,14 @@ export function go(r: Route) {
 /**
  * Desktops open most places as a pop-up over the chat, not as a page (canvas "Calmer layout",
  * board B): these addresses are the pop-up, and the page under it is the last address that wasn't
- * one. What stays a page: chats, Code, a computer's live screen and Teach, onboarding, sign-in,
- * join, authorize and the desk buddy.
+ * one. What stays a page: chats, Code, Memory (laid out like Obsidian, it needs the whole window),
+ * a computer's live screen and Teach, onboarding, sign-in, join, authorize and the desk buddy.
  */
 export function isDialogRoute(r: Route): boolean {
   switch (r.view) {
     case "settings":
     case "agents":
     case "dashboard":
-    case "vault":
     case "tasks":
     case "marketplace":
     case "connectors":

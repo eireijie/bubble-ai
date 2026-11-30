@@ -1,0 +1,513 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { BookOpen, Calendar, CircleDot, ExternalLink, FolderInput, Lock, MoreHorizontal, PencilLine, Plus, Send, Share2, Tag, Text, Trash2, User, Pencil } from "lucide-react";
+import { api } from "../../api.ts";
+import { useStore } from "../../store.ts";
+import { renderMarkdown } from "../../markdown.ts";
+import { Menu, cx, timeAgo } from "../../components/ui.tsx";
+import { obsidianLink, onHubMachine, useMemoryStorage } from "../../obsidian.ts";
+import { type Note } from "./NoteView.tsx";
+import { DeleteDialog, MoveDialog, RenameDialog } from "./NoteDialogs.tsx";
+import { folderSteps, noteName, useFolderLabel, whoIs } from "./parts.tsx";
+import { bodyOnly } from "./logic.ts";
+import { type NoteMeta } from "./Sidebar.tsx";
+import { handoffParty, linkText, openLink, suggestNotes, toggleTask } from "./vaultLogic.ts";
+
+/** A note as the Memory page shows it, with what the panel beside it and the bar under it need. */
+export interface OpenNote extends Note {
+  outgoing?: { target: string; path: string | null }[];
+}
+export interface NoteInfo {
+  note: OpenNote;
+  /** the text as it is now, edits included */
+  content: string;
+  editing: boolean;
+}
+
+const SAVE_AFTER = 1200;
+
+/**
+ * One note, as Obsidian shows it: where it lives, its properties, then the text. ⌘E switches between
+ * reading it and writing it; what's written saves itself. Links, tags and tasks work while reading.
+ */
+export function NotePane({
+  path,
+  notes,
+  resolve,
+  readOnly,
+  active,
+  onInfo,
+  onOpen,
+  onWrite,
+  onSearch,
+  onShare,
+  onGraph,
+  onStorage,
+  onChanged,
+  onMoved,
+  editFirst,
+  leading,
+}: {
+  path: string;
+  notes: NoteMeta[];
+  resolve: (t: string, from?: string | null) => string | null;
+  readOnly?: boolean;
+  /** the tab on show: only it answers ⌘E */
+  active: boolean;
+  onInfo: (info: NoteInfo | null) => void;
+  onOpen: (path: string, fresh: boolean) => void;
+  onWrite?: (title: string) => void;
+  onSearch: (q: string) => void;
+  onShare: () => void;
+  onGraph: () => void;
+  onStorage: () => void;
+  onChanged: () => void;
+  onMoved: (from: string, to: string | null) => void;
+  /** a note just made here opens straight into writing */
+  editFirst?: boolean;
+  /** before the breadcrumb: the phone's back circle */
+  leading?: ReactNode;
+}) {
+  const [note, setNote] = useState<OpenNote | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<"rename" | "move" | "delete" | null>(null);
+  const agents = useStore((s) => s.agents);
+  const members = useStore((s) => s.members);
+  const memoryVersion = useStore((s) => s.memoryVersion);
+  const storage = useMemoryStorage();
+  const label = useFolderLabel();
+  const handles = useMemo(() => new Set(agents.map((a) => a.handle)), [agents]);
+  const textRef = useRef<HTMLDivElement>(null);
+  const saved = useRef<string | null>(null);
+  const draftRef = useRef<string | null>(null);
+  draftRef.current = draft;
+
+  const load = () =>
+    api<OpenNote>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`).then(
+      (n) => {
+        setError(null);
+        // while writing, what's typed wins over a reload
+        if (draftRef.current === null) {
+          setNote(n);
+          saved.current = n.content;
+        }
+      },
+      (e) => setError((e as Error).message),
+    );
+  useEffect(() => {
+    load();
+  }, [path, memoryVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const canEdit = !readOnly && !!note && (note.access === "edit" || note.access === "manage");
+  const content = draft ?? note?.content ?? "";
+
+  useEffect(() => {
+    if (note) onInfo({ note, content, editing: draft !== null });
+  }, [note, content, draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onInfo(null), []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- saving ----------------------------------------------------------------------------
+  const write = async (text: string) => {
+    if (text === saved.current) return;
+    saved.current = text;
+    try {
+      await api("PUT", "/api/vault/note", { path, content: text });
+      setSaveError(null);
+      setNote((n) => (n ? { ...n, content: text } : n));
+      onChanged();
+    } catch (e) {
+      saved.current = null;
+      setSaveError((e as Error).message);
+    }
+  };
+  useEffect(() => {
+    if (draft === null || draft === saved.current) return;
+    const t = setTimeout(() => write(draft), SAVE_AFTER);
+    return () => clearTimeout(t);
+  }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
+  // leaving the note (another tab, another place) saves what was typed
+  useEffect(
+    () => () => {
+      const d = draftRef.current;
+      if (d !== null && d !== saved.current) void api("PUT", "/api/vault/note", { path, content: d }).catch(() => {});
+    },
+    [path],
+  );
+
+  const startEditing = (text?: string) => canEdit && setDraft(text ?? note!.content);
+  const stopEditing = async () => {
+    if (draft !== null) await write(draft);
+    setDraft(null);
+  };
+  const toggle = () => (draft === null ? startEditing() : stopEditing());
+  const firstEdit = useRef(editFirst);
+  useEffect(() => {
+    if (firstEdit.current && canEdit) {
+      firstEdit.current = false;
+      startEditing();
+    }
+  }, [canEdit]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!active) return;
+    const k = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "e" && canEdit) {
+        e.preventDefault();
+        toggle();
+      } else if (key === "s" && draftRef.current !== null) {
+        e.preventDefault();
+        void write(draftRef.current);
+      }
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  });
+
+  // ---- reading ---------------------------------------------------------------------------
+  const title = note?.title || noteName(path);
+  const html = useMemo(() => renderMarkdown(bodyOnly(note?.content ?? "", title), { known: (t) => !!resolve(t, path), handles, stripFrontmatter: true, note: true }), [note, resolve, path, handles, title]);
+
+  // ![[notes]] embedded in this one: filled in with that note's text, one level deep
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el || draft !== null) return;
+    let live = true;
+    for (const box of el.querySelectorAll<HTMLElement>("[data-embed]")) {
+      const target = resolve(box.dataset.embed!, path);
+      if (!target || target === path) continue;
+      api<Note>("GET", `/api/vault/note?path=${encodeURIComponent(target)}`).then(
+        (n) => {
+          if (!live) return;
+          const head = `<div class="embed-head"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><a class="wikilink" data-wikilink="${escapeAttr(box.dataset.embed!)}">${escapeHtml(n.title)}</a></div>`;
+          box.innerHTML = head + `<div class="embed-body">${renderMarkdown(bodyOnly(n.content, n.title), { known: (t) => !!resolve(t, target), handles, stripFrontmatter: true })}</div>`;
+        },
+        () => {},
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [html, draft, path, resolve, handles]);
+
+  const onText = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    const link = t.closest<HTMLElement>("[data-wikilink]");
+    if (link) {
+      e.preventDefault();
+      const found = resolve(link.dataset.wikilink!, path);
+      if (found) onOpen(found, e.metaKey || e.ctrlKey);
+      else if (!readOnly) onWrite?.(link.dataset.wikilink!);
+      return;
+    }
+    const box = t.closest<HTMLInputElement>("input[data-task]");
+    if (box) {
+      if (!canEdit) return e.preventDefault();
+      const next = toggleTask(note!.content, Number(box.dataset.task));
+      setNote({ ...note!, content: next });
+      void write(next);
+      return;
+    }
+    const tag = t.closest<HTMLElement>(".tag");
+    if (tag) onSearch(`tag:${tag.textContent!.replace(/^#/, "")}`);
+  };
+
+  if (error)
+    return <p className="mx-auto max-w-[700px] px-8 pt-10 text-[14px] text-muted">{/not found/i.test(error) ? "This note was moved or deleted." : error}</p>;
+  if (!note) return null;
+
+  const dir = path.split("/").slice(0, -1).join("/");
+  const crumbs = dir ? folderSteps(dir).map((s, i) => (i === 0 ? label(s) : s)) : [];
+  const openObsidian = () => {
+    if (storage?.path && onHubMachine()) window.location.href = obsidianLink(storage.path, path);
+    else onStorage();
+  };
+  const fm = note.frontmatter ?? {};
+  const handoff = fm.type === "handoff";
+  const author = note.editedBy ? whoIs(note.editedBy, agents, members, 14) : null;
+  const tool = "grid size-8 max-md:size-11 place-items-center rounded-[8px] text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40";
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-11 max-md:h-auto max-md:pt-[max(0.5rem,env(safe-area-inset-top))] max-md:pb-1 shrink-0 items-center gap-1.5 pl-5 max-md:pl-3 pr-3 text-[13px] text-muted">
+        {leading}
+        <nav aria-label="Where this note is" className="flex min-w-0 flex-1 items-center gap-1.5">
+          {crumbs.map((c, i) => (
+            <span key={i} className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate">{c}</span>
+              <span aria-hidden>/</span>
+            </span>
+          ))}
+          <span className="truncate text-ink">{title}</span>
+        </nav>
+        {saveError && <span className="text-bad">Not saved: {saveError}</span>}
+        {canEdit && (
+          <button className={tool} onClick={toggle} aria-label={draft === null ? "Edit (⌘E)" : "Read (⌘E)"} title={draft === null ? "Edit (⌘E)" : "Read (⌘E)"}>
+            {draft === null ? <Pencil size={16} /> : <BookOpen size={16} />}
+          </button>
+        )}
+        <Menu
+          align="right"
+          trigger={(_o, t) => (
+            <button onClick={t} className={tool} aria-haspopup="menu" aria-label="More" title="More">
+              <MoreHorizontal size={16} />
+            </button>
+          )}
+          items={[
+            { label: "Who can see it", icon: <Lock size={17} />, onSelect: onShare },
+            ...(canEdit ? [{ label: "Rename", icon: <PencilLine size={17} />, onSelect: () => setDialog("rename") }, { label: "Move to…", icon: <FolderInput size={17} />, onSelect: () => setDialog("move") }] : []),
+            { label: "Show in graph", icon: <Share2 size={17} />, onSelect: onGraph },
+            { label: "Open in Obsidian", icon: <ExternalLink size={17} />, onSelect: openObsidian },
+            ...(canEdit ? ["divider" as const, { label: "Delete", icon: <Trash2 size={17} />, danger: true, onSelect: () => setDialog("delete") }] : []),
+          ]}
+        />
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto" data-note-scroll>
+        <article className="mx-auto w-full max-w-[720px] px-8 max-md:px-5 pb-24 pt-4">
+          {draft !== null ? (
+            <SourceEditor value={draft} onChange={setDraft} notes={notes} path={path} />
+          ) : (
+            <>
+              {handoff && <HandoffHead fm={fm} at={note.editedAt} onReply={canEdit ? () => startEditing(`${note.content.replace(/\s+$/, "")}\n\n## Reply\n`) : undefined} onShare={onShare} />}
+              <h1 className="mb-3 break-words text-[30px] font-bold leading-[38px] tracking-[-0.01em]">{title}</h1>
+              <Properties fm={fm} tags={note.tags} resolve={(t) => resolve(t, path)} onOpen={onOpen} onSearch={onSearch} />
+              <div ref={textRef} onClick={onText} onDoubleClick={() => canEdit && !window.getSelection()?.toString() && startEditing()} className={cx("prose-w vault-note pt-4", !readOnly && onWrite && "[&_.wikilink.missing]:cursor-pointer")} dangerouslySetInnerHTML={{ __html: html }} />
+              {!bodyOnly(note.content, title).trim() && canEdit && (
+                <button onClick={() => startEditing()} className="mt-2 text-[15px] text-muted hover:text-ink">
+                  Write something
+                </button>
+              )}
+              {author && (
+                <p className="mt-10 flex items-center gap-1.5 text-[12px] text-faint">
+                  {author.avatar}
+                  {author.name} · {note.editedAt ? timeAgo(note.editedAt) : ""}
+                </p>
+              )}
+            </>
+          )}
+        </article>
+      </div>
+
+      {dialog === "rename" && <RenameDialog path={path} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
+      {dialog === "move" && <MoveDialog path={path} folders={[...new Set(notes.map((n) => n.path.split("/").slice(0, -1).join("/")).filter(Boolean))]} onClose={() => setDialog(null)} onDone={(to) => (setDialog(null), onMoved(path, to))} />}
+      {dialog === "delete" && <DeleteDialog path={path} onClose={() => setDialog(null)} onDone={() => (setDialog(null), onMoved(path, null))} />}
+    </div>
+  );
+}
+
+const escapeHtml = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+const escapeAttr = escapeHtml;
+
+/** A handoff's top line: who handed it to whom, and when. */
+function HandoffHead({ fm, at, onReply, onShare }: { fm: Record<string, string | string[]>; at: string | null; onReply?: () => void; onShare: () => void }) {
+  const agents = useStore((s) => s.agents);
+  const members = useStore((s) => s.members);
+  const from = typeof fm.from === "string" ? fm.from : "";
+  const who = from ? whoIs(from, agents, members, 28) : null;
+  const to = handoffParty(fm.to);
+  return (
+    <div className="mb-5 rounded-[10px] bg-accent-soft px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2.5">
+        {who?.avatar ?? <Send size={18} className="text-muted" />}
+        <div className="min-w-0 flex-1 basis-[180px] text-[14px]">
+          <div>
+            <strong>{who?.name ?? "Someone"}</strong> handed this to <strong>{to || "an agent"}</strong>
+          </div>
+          {at && <div className="text-[12px] text-muted">{timeAgo(at)}</div>}
+        </div>
+        {onReply && (
+          <button onClick={onReply} className="h-8 max-md:h-10 rounded-[8px] bg-accent px-3 text-[13px] font-medium text-accent-ink hover:opacity-90">
+            Reply in note
+          </button>
+        )}
+        <button onClick={onShare} className="h-8 max-md:h-10 rounded-[8px] border border-control-line bg-control px-3 text-[13px] hover:bg-hover">
+          Share
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const PROP_ICON: Record<string, typeof Text> = { type: Text, status: CircleDot, due: Calendar, date: Calendar, created: Calendar, updated: Calendar, owner: User, from: User, to: User, person: User, people: User, author: User, tags: Tag };
+const HIDDEN_PROPS = new Set(["title", "tags", "aliases", "cssclasses"]);
+
+/** The note's properties (front matter), always in view like Obsidian's, with links and tags that work. */
+function Properties({ fm, tags, resolve, onOpen, onSearch }: { fm: Record<string, string | string[]>; tags: string[]; resolve: (t: string) => string | null; onOpen: (p: string, fresh: boolean) => void; onSearch: (q: string) => void }) {
+  const rows = Object.entries(fm).filter(([k, v]) => !HIDDEN_PROPS.has(k) && (Array.isArray(v) ? v.length : v !== ""));
+  if (!rows.length && !tags.length) return null;
+  const value = (k: string, v: string, i: number) => {
+    const link = v.match(/^\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]*))?\]\]$/);
+    if (link) {
+      const to = resolve(link[1]!);
+      return to ? (
+        <button key={i} onClick={(e) => onOpen(to, e.metaKey || e.ctrlKey)} className="text-[color:var(--vault-link)] underline decoration-[color:var(--vault-link)]/40 underline-offset-[3px] hover:decoration-[color:var(--vault-link)]">
+          {link[2] ?? link[1]}
+        </button>
+      ) : (
+        <span key={i} className="text-muted">
+          {link[2] ?? link[1]}
+        </span>
+      );
+    }
+    if (k === "status") {
+      const done = /^(done|complete|closed|shipped)$/i.test(v);
+      const off = /^(dropped|cancel+ed|archived)$/i.test(v);
+      return (
+        <span key={i} className={cx("inline-flex h-[22px] items-center rounded-[6px] px-2 text-[12px] capitalize", off ? "bg-chip text-muted" : done ? "bg-chip text-ink" : "bg-[color-mix(in_oklab,var(--kind-shared)_16%,transparent)] text-[color:var(--kind-shared)]")}>
+          {v}
+        </span>
+      );
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return <span key={i}>{new Date(v + "T00:00").toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</span>;
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v) && !isNaN(Date.parse(v))) return <span key={i}>{new Date(v).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })}</span>;
+    if (k === "type") return <span key={i} className="capitalize">{v}</span>;
+    return (
+      <span key={i} className="break-words">
+        {v}
+      </span>
+    );
+  };
+  return (
+    <dl className="mb-1 border-b border-line pb-3 text-[13px]" aria-label="Properties">
+      {rows.map(([k, v]) => {
+        const Icon = PROP_ICON[k] ?? Text;
+        return (
+          <div key={k} className="grid min-h-[30px] grid-cols-[132px_minmax(0,1fr)] items-center">
+            <dt className="flex items-center gap-2 text-muted">
+              <Icon size={14} aria-hidden />
+              {k}
+            </dt>
+            <dd className="flex min-w-0 flex-wrap items-center gap-1.5">{(Array.isArray(v) ? v : [v]).map((x, i) => value(k, x, i))}</dd>
+          </div>
+        );
+      })}
+      {tags.length > 0 && (
+        <div className="grid min-h-[30px] grid-cols-[132px_minmax(0,1fr)] items-center">
+          <dt className="flex items-center gap-2 text-muted">
+            <Tag size={14} aria-hidden />
+            tags
+          </dt>
+          <dd className="flex flex-wrap gap-1.5">
+            {tags.map((t) => (
+              <button key={t} onClick={() => onSearch(`tag:${t}`)} className="inline-flex h-[22px] items-center rounded-[6px] bg-[color-mix(in_oklab,var(--vault-link)_14%,transparent)] px-2 text-[12px] text-[color:var(--vault-link)] hover:opacity-80">
+                #{t}
+              </button>
+            ))}
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+// ---- writing -------------------------------------------------------------------------------
+
+/** Where the caret sits in a textarea, measured with a hidden copy of its text. */
+function caretPoint(el: HTMLTextAreaElement, pos: number): { x: number; y: number } {
+  const div = document.createElement("div");
+  const cs = getComputedStyle(el);
+  for (const p of ["fontFamily", "fontSize", "fontWeight", "lineHeight", "letterSpacing", "paddingTop", "paddingLeft", "paddingRight", "borderTopWidth", "borderLeftWidth", "boxSizing", "width", "tabSize"] as const) (div.style as unknown as Record<string, string>)[p] = cs[p];
+  div.style.position = "absolute";
+  div.style.visibility = "hidden";
+  div.style.whiteSpace = "pre-wrap";
+  div.style.overflowWrap = "break-word";
+  div.textContent = el.value.slice(0, pos);
+  const mark = document.createElement("span");
+  mark.textContent = "​";
+  div.appendChild(mark);
+  document.body.appendChild(div);
+  const point = { x: mark.offsetLeft, y: mark.offsetTop + mark.offsetHeight };
+  div.remove();
+  return point;
+}
+
+/** The note's Markdown, as Obsidian's source mode: front matter and all, with [[ suggesting notes to link. */
+function SourceEditor({ value, onChange, notes, path }: { value: string; onChange: (v: string) => void; notes: NoteMeta[]; path: string }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const [caret, setCaret] = useState<number | null>(null);
+  const [pick, setPick] = useState(0);
+  const [closed, setClosed] = useState<number | null>(null);
+  const link = caret !== null ? openLink(value, caret) : null;
+  const others = useMemo(() => notes.filter((n) => n.path !== path), [notes, path]);
+  const options = link && closed !== link.start ? suggestNotes(others, link.query) : [];
+  const showing = !!link && closed !== link.start;
+  const point = showing && ref.current && caret !== null ? caretPoint(ref.current, link!.start) : null;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || el.dataset.focused) return;
+    el.dataset.focused = "1";
+    el.focus();
+    el.setSelectionRange(value.length, value.length);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setPick(0), [link?.query]);
+
+  const insert = (text: string) => {
+    if (!link || caret === null) return;
+    // a closing ]] typed already stays single
+    const after = value.slice(caret).startsWith("]]") ? value.slice(caret + 2) : value.slice(caret);
+    const next = `${value.slice(0, link.start)}[[${text}]]${after}`;
+    const at = link.start + text.length + 4;
+    onChange(next);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(at, at);
+      setCaret(at);
+    });
+  };
+  const choose = (i: number) => {
+    if (i < options.length) insert(linkText(options[i]!.path, notes, options[i]!.title));
+    else if (link?.query.trim()) insert(link.query.trim());
+  };
+  const count = options.length + (link?.query.trim() ? 1 : 0);
+
+  return (
+    <div className="relative">
+      <textarea
+        ref={ref}
+        value={value}
+        spellCheck
+        aria-label="Note text"
+        onChange={(e) => {
+          onChange(e.target.value);
+          setCaret(e.target.selectionStart);
+        }}
+        onSelect={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart)}
+        onBlur={() => setTimeout(() => setCaret(null), 150)}
+        onKeyDown={(e) => {
+          if (!showing || !count) return;
+          if (e.key === "ArrowDown") (e.preventDefault(), setPick((p) => (p + 1) % count));
+          else if (e.key === "ArrowUp") (e.preventDefault(), setPick((p) => (p - 1 + count) % count));
+          else if (e.key === "Enter" || e.key === "Tab") (e.preventDefault(), choose(pick));
+          else if (e.key === "Escape") (e.preventDefault(), e.stopPropagation(), setClosed(link!.start));
+        }}
+        className="block min-h-[60vh] w-full resize-none overflow-hidden bg-transparent font-mono text-[14px] leading-[24px] text-ink outline-none"
+      />
+      {showing && count > 0 && point && (
+        <div role="listbox" aria-label="Link to a note" className="absolute z-20 w-[300px] rounded-[10px] border border-line2 bg-panel p-1 shadow-float" style={{ left: Math.min(point.x, (ref.current?.clientWidth ?? 600) - 300), top: point.y + 4 }}>
+          {options.map((n, i) => (
+            <button key={n.path} role="option" aria-selected={i === pick} onMouseDown={(e) => (e.preventDefault(), choose(i))} className={cx("flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-left text-[13px]", i === pick && "bg-accent-soft")}>
+              <span className="min-w-0 flex-1 truncate">{n.title}</span>
+              <span className="max-w-[45%] truncate text-[11px] text-muted">{n.path.split("/").slice(0, -1).join("/")}</span>
+            </button>
+          ))}
+          {link!.query.trim() && (
+            <button role="option" aria-selected={pick === options.length} onMouseDown={(e) => (e.preventDefault(), choose(options.length))} className={cx("flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-left text-[13px] text-muted", pick === options.length && "bg-accent-soft text-ink")}>
+              <Plus size={13} />
+              Link a new note “{link!.query.trim()}”
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
