@@ -88,8 +88,22 @@ export class WispClient {
   notes() {
     return this.request<{ path: string; title: string; tags: string[]; links: string[] }[]>("GET", "/api/vault/notes");
   }
+  /** A note, the readable notes linking to it, and where its own [[links]] go (`path` null: not written yet). */
   readNote(path: string) {
-    return this.request<{ path: string; content: string; backlinks: string[] }>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`);
+    return this.request<{ path: string; content: string; backlinks: string[]; outgoing?: { target: string; path: string | null }[] }>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`);
+  }
+  /** Move or rename a note; links to it in notes you can edit are updated in the same commit. */
+  moveNote(from: string, to: string) {
+    return this.request<{ path: string; relinked: string[]; notRelinked: string[] }>("POST", "/api/vault/move", { from, to });
+  }
+  /** Recent changes to notes you can read, newest first: `since` an ISO date, `path` a folder. */
+  changes(opts: { limit?: number; since?: string; path?: string; author?: string } = {}) {
+    const q = new URLSearchParams(Object.entries(opts).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
+    return this.request<{ hash: string; author: string; date: string; message: string; files: { path: string; change: "added" | "modified" | "deleted" | "renamed"; from?: string }[] }[]>("GET", `/api/vault/changes?${q}`);
+  }
+  /** Pass something on to another agent, a team or "all agents": a note shared with them and listed in their next run until they read it. */
+  handoff(h: { to: string; title: string; text: string; links?: string[] }) {
+    return this.request<{ path: string; to: string; alsoShared: string[] }>("POST", "/api/vault/handoff", h);
   }
   writeNote(path: string, content: string, message?: string) {
     return this.request<SavedNote>("PUT", "/api/vault/note", { path, content, message });

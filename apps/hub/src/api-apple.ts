@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { APPLE_APPS, APPLE_SETTINGS_PANES, AppleLocationReport, AppleOp, ApplePlace, ApplePlaceEvent, type AppleApp } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
-import { AppleError, isChange } from "./apple.ts";
+import { APPLE_OFF, AppleError, isChange } from "./apple.ts";
 import type { Hub } from "./hub.ts";
 
 interface Helpers {
@@ -19,6 +19,7 @@ const SettingsPatch = z
     levels: z.object({ messages: level, contacts: level, calendar: level, reminders: level, location: level }).partial(),
     allAgents: z.boolean(),
     agentIds: z.array(z.string().max(100)).max(500),
+    offAgentIds: z.array(z.string().max(100)).max(500),
     speakUp: z.object({ unanswered: z.boolean(), unansweredFrom: z.array(z.string().trim().min(1).max(200)).max(100), calendar: z.boolean(), reminders: z.boolean(), places: z.boolean() }).partial(),
     iphoneId: z.string().max(200).nullable(),
     places: z.array(ApplePlace).max(20),
@@ -29,8 +30,8 @@ const SettingsPatch = z
 const Device = { deviceId: z.string().trim().min(1).max(200), deviceName: z.string().trim().max(80).default("iPhone") };
 
 /**
- * The Apple mod. People see and change Settings → Apple; the iPhone reports location and places;
- * agents read through the apple tools and ask before any change. Nothing answers while the mod is off.
+ * Apple, a Marketplace item. People add it and change it on its page; the iPhone reports location and places;
+ * agents read through the apple tools and ask before any change. Nothing answers until it's added.
  */
 export function registerAppleApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   const { need, parse } = h;
@@ -45,7 +46,7 @@ export function registerAppleApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const c = need(req, reply, opts);
     if (!c) return null;
     if (!apple.on(c.workspaceId)) {
-      reply.code(404).send({ error: "The Apple mod is off. Turn it on in Mods." });
+      reply.code(404).send({ error: APPLE_OFF });
       return null;
     }
     return c;
@@ -53,11 +54,44 @@ export function registerAppleApi(app: FastifyInstance, hub: Hub, h: Helpers) {
 
   // --- people --------------------------------------------------------------------------------------
 
+  // its page shows before it's added too (which Mac and iPhone it would use)
   app.get("/api/apple", async (req, reply) => {
-    const c = caller(req, reply, { user: true });
+    const c = need(req, reply, { user: true });
     if (!c) return;
     reply.header("cache-control", "no-store");
     return apple.view(c.workspaceId);
+  });
+
+  /** Add Apple, or one of its apps: every agent can use it right away. */
+  app.post("/api/apple/add", async (req, reply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    const body = parse(z.object({ apps: z.array(z.enum(APPLE_APPS)).max(APPLE_APPS.length).optional() }).strict(), req.body ?? {}, reply);
+    if (!body) return;
+    try {
+      apple.add(c.workspaceId, body.apps);
+      return apple.view(c.workspaceId);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
+
+  /** One agent's Apple switch, from its own profile (owners). */
+  app.route({
+    method: ["PUT", "DELETE"],
+    url: "/api/apple/agents/:agentId",
+    handler: async (req, reply) => {
+      const c = need(req, reply, { owner: true });
+      if (!c) return;
+      const agentId = (req.params as { agentId: string }).agentId;
+      if (hub.store.agent(agentId)?.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
+      try {
+        apple.setAgent(c.workspaceId, agentId, req.method === "PUT");
+        return apple.view(c.workspaceId);
+      } catch (e) {
+        return fail(reply, e);
+      }
+    },
   });
 
   app.put("/api/apple/settings", async (req, reply) => {
@@ -93,8 +127,9 @@ export function registerAppleApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     return apple.view(c.workspaceId);
   });
 
+  // icons show on the Marketplace rows before Apple is added
   app.get("/api/apple/icons/:app", async (req, reply) => {
-    const c = caller(req, reply);
+    const c = need(req, reply);
     if (!c) return;
     const name = String((req.params as { app: string }).app).replace(/\.png$/, "");
     if (!(APPLE_APPS as readonly string[]).includes(name)) return reply.code(404).send({ error: "no such icon" });
@@ -161,7 +196,7 @@ export function registerAppleApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!agent) return;
     const op = parse(AppleOp, req.body, reply);
     if (!op) return;
-    if (op.op === "status" || op.op === "request_permission" || op.op === "icons") return reply.code(403).send({ error: "That's for Settings → Apple, not agents." });
+    if (op.op === "status" || op.op === "request_permission" || op.op === "icons") return reply.code(403).send({ error: "That's for Apple's page in the Marketplace, not agents." });
     try {
       if (!isChange(op)) return { status: "done", result: await apple.agentRead(agent, op, req.headers["x-wisp-run"]) };
       const r = await apple.agentChange(agent, op, h.requesterOf(c));

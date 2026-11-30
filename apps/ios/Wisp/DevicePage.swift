@@ -16,6 +16,8 @@ struct DeviceDetail: View {
   @State private var action = FormAction()
   @State private var watching: WatchRoute?
   @State private var addingAgent = false
+  /** what this device's AI tools reported (its "Found on it") */
+  @State private var shelf: DeviceShelf?
 
   init(nodeId: String) { self.nodeId = nodeId }
   init(node: AgentNode) { self.nodeId = node.id; self.fallback = node }
@@ -47,6 +49,13 @@ struct DeviceDetail: View {
     .navigationDestination(item: $watching) { ComputerDetail(computerId: $0.id) }
     .sheet(isPresented: $addingAgent) { AddAgent(nodeId: nodeId) { _ in } }
     .task { await store.refreshComputers() }
+    .task(id: nodeId) {
+      guard store.canManage else { return }
+      try? await store.refreshConnectors()
+      try? await store.refreshSkills()
+      shelf = (try? await store.deviceShelves())?.first { $0.nodeId == nodeId }
+      if store.features.apple && store.apple == nil { await store.refreshApple() }
+    }
     .task {
       // follow an update or a device coming back
       while !Task.isCancelled {
@@ -82,6 +91,7 @@ struct DeviceDetail: View {
       if n.update != nil, n.update?.state != "idle" { updating(n) }
       role(n)
       AgentsHere(node: n) { addingAgent = true }
+      if store.canManage { FoundAndApple(node: n, shelf: shelf) }
       if mine(n) && store.canViewComputers { YourScreen(node: n) { watching = WatchRoute(id: $0) } }
       if mine(n) && store.features.remoteDesktop { RemoteDesktopSection(node: n) }
       HarnessesSection(node: n)
@@ -217,6 +227,58 @@ struct DeviceDetail: View {
             }.padding(.horizontal, -18)
           }.buttonStyle(.plain).disabled(action.busy).accessibilityIdentifier("device-remove")
         }
+      }.listRowBackground(Palette.card)
+    }
+  }
+}
+
+/**
+ * "Found on it" (what this device's AI tools have that Bubble AI doesn't yet; opens Your computers in
+ * the Marketplace, showing only this device) and, on a Mac once Apple is added, which Mac answers for
+ * Apple, with Use this Mac for owners. Hidden when there's nothing to say.
+ */
+private struct FoundAndApple: View {
+  @Environment(Store.self) private var store
+  var node: AgentNode
+  var shelf: DeviceShelf?
+  @State private var action = FormAction()
+
+  private var found: [PendingShelfItem] { shelf.map { ShelfLogic.pending([$0], skills: store.skills, connectors: store.connectors) } ?? [] }
+  private var apple: AppleInfo? { store.features.apple ? store.apple.flatMap { $0.macs.contains { $0.nodeId == node.id } ? $0 : nil } : nil }
+
+  var body: some View {
+    let found = found
+    if !found.isEmpty || apple != nil {
+      Section {
+        if !found.isEmpty {
+          NavigationLink { MarketplaceView(start: .devices, onlyDevice: node.id) } label: {
+            HStack(spacing: 10) {
+              Text("Found on it").font(.system(size: 15)).foregroundStyle(Palette.text)
+              Spacer(minLength: 8)
+              Text(found.map { $0.item.isSkill ? MarketText.skillTitle($0.item.name) : $0.item.name }.joined(separator: ", "))
+                .font(.system(size: 15)).foregroundStyle(Palette.faint).lineLimit(1)
+            }
+          }.accessibilityIdentifier("device-found")
+        }
+        if let apple {
+          let answers = apple.mac?.nodeId == node.id
+          HStack(spacing: 10) {
+            NavigationLink { AppleView() } label: {
+              HStack(spacing: 10) {
+                Text("Apple").font(.system(size: 15)).foregroundStyle(Palette.text)
+                Spacer(minLength: 8)
+                Text(answers ? "Through this Mac" : "Through \(apple.mac?.name ?? "no Mac yet")").font(.system(size: 15)).foregroundStyle(Palette.faint).lineLimit(1)
+              }
+            }
+            if store.isOwner && !answers {
+              Button("Use this Mac") { action.run { try await store.saveApple(AppleSettingsPatch(macNodeId: node.id)) } }
+                .font(.system(size: 13, weight: .medium)).buttonStyle(.bordered).controlSize(.small).disabled(action.busy)
+                .accessibilityIdentifier("device-apple-use")
+            }
+          }
+          .accessibilityIdentifier("device-apple")
+        }
+        if let error = action.error { Text(error).font(.footnote).foregroundStyle(Palette.red) }
       }.listRowBackground(Palette.card)
     }
   }
@@ -416,7 +478,7 @@ private struct HarnessesSection: View {
 private struct WatchRoute: Hashable, Identifiable { var id: String }
 
 /**
- * The Remote desktop mod: how its owner reaches this device from anywhere. RustDesk (set up at the
+ * Remote desktop (a Marketplace item): how its owner reaches this device from anywhere. RustDesk (set up at the
  * device), or the app they already use, by its ID, address or link. Never a password. Its owner's alone.
  */
 private struct RemoteDesktopSection: View {

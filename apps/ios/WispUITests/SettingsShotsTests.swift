@@ -20,7 +20,7 @@ final class SettingsShotsTests: XCTestCase {
     Thread.sleep(forTimeInterval: 1.5)
     shot("00-sheet")
     // the profile's own pages, then each Settings page and what it holds
-    for (id, screen) in [("you-profile", "profile"), ("profile-workspace", "workspace-page"), ("profile-settings-mods", "mods"), ("profile-settings-about", "about")] {
+    for (id, screen) in [("you-profile", "profile"), ("profile-workspace", "workspace-page"), ("profile-settings-about", "about")] {
       visit(id, screen)
     }
     let groups: [(String, String, [(String, String)])] = [

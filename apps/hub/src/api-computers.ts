@@ -720,7 +720,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     }
     if (a.mods) {
       // turning on mods is an owner's call, like Settings → Mods
-      if (c.viewer.role !== "owner") return reply.code(403).send({ error: "Only owners can turn mods on" });
+      if (c.viewer.role !== "owner") return reply.code(403).send({ error: "Only owners can add these" });
       const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       const verdict = decideModsApproval(hub, a, body.approve);

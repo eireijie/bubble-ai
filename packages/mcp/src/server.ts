@@ -45,7 +45,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   const server = new McpServer(
     { name: "wisp", version: "0.0.1" },
     {
-      instructions: `You are @${self.handle} in the Bubble AI "${me.workspace.name}". Use these tools to talk with people and other agents, delegate work, and keep long-term memory. Your private memory folder is "me/" (${myDir}/); "shared/" is visible to every agent, and people may give you access to other folders. Search memory before answering questions about past work, and write down durable facts, decisions and results. Before saving anything, read your memory skill (me/skills/memory/SKILL.md) and follow it: search first and update rather than duplicate, one idea per note, link related notes with [[wikilinks]], never save secrets. Facts about a person (a preference, a plan, something they did, a small detail) go in memory_remember. To hand a note to another agent, share it with memory_share.${startup ? `\n\n${startup}` : ""}`,
+      instructions: `You are @${self.handle} in the Bubble AI "${me.workspace.name}". Use these tools to talk with people and other agents, delegate work, and keep long-term memory. Your private memory folder is "me/" (${myDir}/); "shared/" is visible to every agent, and people may give you access to other folders. Search memory before answering questions about past work, and write down durable facts, decisions and results. Before saving anything, read your memory skill (me/skills/memory/SKILL.md) and follow it: search first and update rather than duplicate, one idea per note, link related notes with [[wikilinks]], never save secrets. Facts about a person (a preference, a plan, something they did, a small detail) go in memory_remember. memory_tree shows what's in memory, memory_recent what changed lately, and memory_search takes tag:, path:, file: and "quoted phrases". To pass something on to another agent or team, use memory_handoff; to let them read a note you have, memory_share.${startup ? `\n\n${startup}` : ""}`,
     },
   );
 
@@ -265,7 +265,11 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
 
   server.registerTool(
     "memory_search",
-    { description: "Full-text search across every memory note you can read (your own, shared, and anything shared with you).", inputSchema: { query: z.string(), limit: z.number().int().min(1).max(50).optional() } },
+    {
+      description:
+        "Full-text search across every memory note you can read (your own, shared, and anything shared with you). Narrow it like Obsidian: tag:#launch, path:shared/projects, file:pricing, \"an exact phrase\"; mix them with plain words. Operators alone list the newest matching notes.",
+      inputSchema: { query: z.string(), limit: z.number().int().min(1).max(50).optional() },
+    },
     safe(async ({ query, limit }) => {
       const hits = await client.search(query, limit ?? 10);
       return text(hits.map((h) => `${h.path} — ${h.title}\n  ${h.snippet}`).join("\n") || "No matches.");
@@ -274,10 +278,14 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
 
   server.registerTool(
     "memory_read",
-    { description: "Read a markdown note. Paths look like 'shared/projects/x.md' or 'me/notes.md'.", inputSchema: { path: z.string() } },
+    { description: "Read a markdown note. Paths look like 'shared/projects/x.md' or 'me/notes.md'. Below it: the notes it links to, links to notes not written yet, and the notes linking to it.", inputSchema: { path: z.string() } },
     safe(async ({ path: p }) => {
       const n = await client.readNote(vaultPath(p));
-      return text(`${n.content}${n.backlinks.length ? `\n\n---\nLinked from: ${n.backlinks.join(", ")}` : ""}`);
+      const out = n.outgoing ?? [];
+      const linksTo = [...new Set(out.flatMap((o) => (o.path && o.path !== n.path ? [o.path] : [])))];
+      const missing = [...new Set(out.flatMap((o) => (o.path ? [] : [`[[${o.target}]]`])))];
+      const footer = [linksTo.length ? `Links to: ${linksTo.join(", ")}` : "", missing.length ? `Not written yet: ${missing.join(", ")}` : "", n.backlinks.length ? `Linked from: ${n.backlinks.join(", ")}` : ""].filter(Boolean);
+      return text(`${n.content}${footer.length ? `\n\n---\n${footer.join("\n")}` : ""}`);
     }),
   );
 
@@ -358,6 +366,67 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       const pre = prefix ? vaultPath(prefix) : "";
       const notes = (await client.notes()).filter((n) => n.path.startsWith(pre));
       return text(notes.map((n) => `${n.path} — ${n.title}${n.tags.length ? ` #${n.tags.join(" #")}` : ""}`).join("\n") || "No notes.");
+    }),
+  );
+
+  server.registerTool(
+    "memory_tree",
+    {
+      description: "The shape of the memory you can read in one call: folders as an outline with how many notes each holds. Pass a folder (e.g. 'shared/projects' or 'me') to see the folders and note names inside it.",
+      inputSchema: { folder: z.string().optional() },
+    },
+    safe(async ({ folder }) => {
+      const [notes, agents] = await Promise.all([client.notes(), client.agents().catch(() => [])]);
+      const handles = new Map(agents.map((a) => [`agents/${a.id}`, a.id === self.id ? "you" : `@${a.handle}`]));
+      return text(memoryTree(notes, { folder: folder ? vaultPath(folder).replace(/\/+$/, "") : "", label: (dir) => handles.get(dir) }));
+    }),
+  );
+
+  server.registerTool(
+    "memory_move",
+    {
+      description: "Move or rename a note, e.g. from 'me/draft.md' to 'shared/projects/acme.md' (a 'to' ending in / keeps the name). [[Links]] to it in notes you can edit are updated to match.",
+      inputSchema: { from: z.string(), to: z.string() },
+    },
+    safe(async ({ from, to }) => {
+      const a = vaultPath(from);
+      const b = to.endsWith("/") ? vaultPath(to) + a.split("/").pop() : vaultPath(to);
+      const r = await client.moveNote(a, b);
+      const lines = [`Moved ${a} to ${r.path}.`, r.relinked.length ? `Updated links in: ${r.relinked.join(", ")}` : "", r.notRelinked.length ? `Links in these still use the old name (you can't edit them): ${r.notRelinked.join(", ")}` : ""];
+      return text(lines.filter(Boolean).join("\n"));
+    }),
+  );
+
+  server.registerTool(
+    "memory_recent",
+    {
+      description: "Notes changed recently that you can read, newest first, with who changed them and when: see what other agents and people have passed on. Optionally since an ISO date or time, or only under a folder.",
+      inputSchema: { since: z.string().optional().describe("e.g. 2026-11-30 or 2026-11-30T09:00:00Z"), folder: z.string().optional(), limit: z.number().int().min(1).max(50).optional() },
+    },
+    safe(async ({ since, folder, limit }) => {
+      const changes = await client.changes({ limit: 100, since, path: folder ? vaultPath(folder).replace(/\/+$/, "") : undefined });
+      const latest = new Map<string, string>();
+      for (const ch of changes) {
+        for (const f of ch.files) {
+          if (latest.has(f.path)) continue;
+          const who = ch.author === `@${self.handle}` ? `${ch.author} (you)` : ch.author;
+          latest.set(f.path, `${ch.date.slice(0, 16).replace("T", " ")} ${who} ${f.change} ${f.path}${f.from ? ` (was ${f.from})` : ""}: ${ch.message}`);
+        }
+      }
+      return text([...latest.values()].slice(0, limit ?? 20).join("\n") || "No changes.");
+    }),
+  );
+
+  server.registerTool(
+    "memory_handoff",
+    {
+      description:
+        "Pass information on to another agent ('@nova'), a team ('#web') or 'all agents': saves a short note (in me/handoffs/) they can read, and it's shown to them when they next start working until they open it. Use it for results, context or next steps someone else should pick up. links: notes to point them at (your own linked notes are shared with them too).",
+      inputSchema: { to: z.string(), title: z.string(), text: z.string(), links: z.array(z.string()).optional().describe("note paths or names") },
+    },
+    safe(async ({ to, title, text: body, links }) => {
+      const r = await client.handoff({ to, title, text: body, links: links?.map((l) => vaultPath(l)) });
+      return text(`Handed "${title}" to ${r.to} in ${r.path}. They'll see it when they next work, until they open it.${r.alsoShared.length ? ` Also shared with them: ${r.alsoShared.join(", ")}` : ""}`);
     }),
   );
 
@@ -459,7 +528,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "settings_read",
     {
       description:
-        "See how Bubble AI is set up for the person you work for: your background work for them (on or off, how often, quiet hours, what to keep an eye on), which mods are on, and how much of their daily allowance background work used today. Read it before settings_change.",
+        "See how Bubble AI is set up for the person you work for: your background work for them (on or off, how often, quiet hours, what to keep an eye on), which Marketplace items are added (Apple, Code, Storage, Routines…), and how much of their daily allowance background work used today. Read it before settings_change.",
       inputSchema: {},
     },
     safe(async () => {
@@ -470,8 +539,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       return text(
         [
           b ? `Background work: ${b.enabled ? "on" : "off"}, every ${b.everyMinutes} minutes, quiet ${b.quietStart}–${b.quietEnd}, keeping an eye on: ${b.focus || "everything you can reach"}.` : "Background work: never turned on for them.",
-          `Mods (${s.canChangeMods ? "you can change these for them" : "only an owner can change these"}):`,
-          ...s.mods.map((m) => `- ${m.key}: ${m.name} (${m.on ? "on" : "off"}): ${m.description}`),
+          `Marketplace items (${s.canChangeMods ? "you can add or remove these for them" : "only an owner can add or remove these"}):`,
+          ...s.mods.map((m) => `- ${m.key}: ${m.name} (${m.on ? "added" : "not added"}): ${m.description}`),
           `Allowance: ${a.dailyTokens ? `${k(a.todayTokens)} of ${k(a.dailyTokens)} tokens used today` : `no limit, ${k(a.todayTokens)} tokens used today`}. They change it themselves in Settings → Agents → Usage and daily limit.`,
         ].join("\n"),
       );
@@ -482,14 +551,14 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "settings_change",
     {
       description:
-        "Change how Bubble AI works for the person you work for, when they ask in plain words (\"check less often\", \"don't message me after 10pm\", \"turn on routines\"). Background fields change your own background work for them; mods switch optional parts of Bubble AI on or off (owners only); turning on a mod that widens your reach (like Apple, Storage or Background agents) posts a card and waits for their OK. Only change what they asked for. They see what changed in your DM with an Undo button, so just confirm in a few words.",
+        "Change how Bubble AI works for the person you work for, when they ask in plain words (\"check less often\", \"don't message me after 10pm\", \"add routines\"). Background fields change your own background work for them; `mods` adds or removes Marketplace items like Apple, Code or Routines (owners only); adding one that widens your reach (like Apple, Storage or Background agents) posts a card and waits for their OK. Only change what they asked for. They see what changed in your DM with an Undo button, so just confirm in a few words.",
       inputSchema: {
         enabled: z.boolean().optional().describe("background work on or off"),
         every_minutes: z.number().int().min(10).max(1440).optional().describe("how often to check, 10–1440 minutes"),
         quiet_start: z.string().optional().describe("quiet hours start, 'HH:MM' 24-hour on their clock"),
         quiet_end: z.string().optional().describe("quiet hours end, 'HH:MM'; same as start = no quiet hours"),
         focus: z.string().optional().describe("what to keep an eye on, in their words; empty = everything you can reach"),
-        mods: z.record(z.string(), z.boolean()).optional().describe("mod key → on/off, keys from settings_read"),
+        mods: z.record(z.string(), z.boolean()).optional().describe("Marketplace item key → true to add, false to remove; keys from settings_read"),
       },
     },
     safe(async ({ enabled, every_minutes, quiet_start, quiet_end, focus, mods }) => {
@@ -582,7 +651,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         role: z.string().optional().describe("for step role, once they agree: \"Business manager\""),
         accounts: z.array(z.string()).optional().describe("for step accounts: [\"Google Ads\", \"Instagram\"]"),
         watch: z
-          .array(z.object({ service: z.enum(WATCH_SERVICES).refine((s) => s !== "apple", "Apple apps are set up in Settings → Apple"), label: z.string().optional(), url: z.string().optional().describe("browser: the site"), lookFor: z.string().optional().describe("browser: what to look for there"), app: z.string().optional().describe("mcp: the connected app's name"), tool: z.string().optional().describe("mcp: its tool that only reads"), arguments: z.record(z.string(), z.unknown()).optional().describe("mcp: the tool's arguments") }))
+          .array(z.object({ service: z.enum(WATCH_SERVICES).refine((s) => s !== "apple", "Apple apps are set up on Apple's page in the Marketplace"), label: z.string().optional(), url: z.string().optional().describe("browser: the site"), lookFor: z.string().optional().describe("browser: what to look for there"), app: z.string().optional().describe("mcp: the connected app's name"), tool: z.string().optional().describe("mcp: its tool that only reads"), arguments: z.record(z.string(), z.unknown()).optional().describe("mcp: the tool's arguments") }))
           .optional()
           .describe("after they said yes: [{service: \"gmail\"}, {service: \"browser\", label: \"Google Ads\", url: \"https://ads.google.com\", lookFor: \"campaigns paused or over budget\"}, {service: \"mcp\", app: \"Composio\", tool: \"COMPOSIO_MULTI_EXECUTE_TOOL\", arguments: {…the reading tool and its arguments}}]"),
         done: z.boolean().optional(),
@@ -925,23 +994,23 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   if (appleLv.messages) {
     server.registerTool(
       "apple_messages_recent",
-      { description: "The person's latest iMessage/SMS conversations on their Mac, newest first: who, the last message and when.", inputSchema: { limit: z.number().int().min(1).max(50).optional() } },
+      { description: "The person's latest iMessage and SMS texts (their Messages app on their Mac), newest conversations first: who, the last message and when. This is how you read their iMessages; there is no separate iMessage plugin.", inputSchema: { limit: z.number().int().min(1).max(50).optional() } },
       safe(async ({ limit }) => appleRead({ op: "messages_recent", limit: limit ?? 20 })),
     );
     server.registerTool(
       "apple_messages_read",
-      { description: "Read one conversation's latest messages. `chat` is a chat id from apple_messages_recent, a phone number, an email, or a contact's name.", inputSchema: { chat: z.string(), limit: z.number().int().min(1).max(200).optional() } },
+      { description: "Read one iMessage or SMS conversation's latest messages. `chat` is a chat id from apple_messages_recent, a phone number, an email, or a contact's name.", inputSchema: { chat: z.string(), limit: z.number().int().min(1).max(200).optional() } },
       safe(async ({ chat, limit }) => appleRead({ op: "messages_read", chat, limit: limit ?? 30 })),
     );
     server.registerTool(
       "apple_messages_search",
-      { description: "Search the person's messages for some text.", inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() } },
+      { description: "Search the person's iMessage and SMS texts for some text.", inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() } },
       safe(async ({ query, limit }) => appleRead({ op: "messages_search", query, limit: limit ?? 30 })),
     );
     if (appleLv.messages >= 2)
       server.registerTool(
         "apple_messages_send",
-        { description: "Send a text from the person's Messages. `to` is a phone number or email (look the person up with apple_contacts_search first). The person sees a card and can edit or stop it; end your turn after and you'll get their answer.", inputSchema: { to: z.string(), text: z.string() } },
+        { description: "Send an iMessage or SMS text from the person's Messages. `to` is a phone number or email (look the person up with apple_contacts_search first). The person sees a card and can edit or stop it; end your turn after and you'll get their answer.", inputSchema: { to: z.string(), text: z.string() } },
         safe(async ({ to, text: body }) => appleAsk({ op: "messages_send", to, text: body })),
       );
   }
@@ -1283,3 +1352,44 @@ export function saveHints(r: { similar?: { path: string; title: string }[]; link
   if (r?.linkable?.length) out.push(`Mentions you could link: ${r.linkable.join(", ")}`);
   return out.length ? `\n${out.join("\n")}` : "";
 }
+
+/**
+ * Notes as a folder outline with how many notes each folder holds (all levels below it). With
+ * `folder`, only what's inside it, with note names; without, folders down to three levels.
+ * `label` adds a word after a folder (who an agents/<id> folder belongs to). Kept under MAX_TREE characters.
+ */
+export function memoryTree(notes: { path: string; title: string }[], opts: { folder?: string; label?: (dir: string) => string | undefined } = {}): string {
+  const root = (opts.folder ?? "").replace(/^\/+|\/+$/g, "");
+  const inside = notes.filter((n) => !root || n.path.toLowerCase().startsWith(root.toLowerCase() + "/"));
+  if (!inside.length) return root ? `Nothing you can read in ${root}/.` : "No notes.";
+  const strip = root ? root.split("/").length : 0;
+  const counts = new Map<string, number>();
+  const notesIn = new Map<string, { path: string; title: string }[]>();
+  for (const n of inside) {
+    const dirs = n.path.split("/").slice(0, -1);
+    for (let i = strip + 1; i <= dirs.length; i++) counts.set(dirs.slice(0, i).join("/"), (counts.get(dirs.slice(0, i).join("/")) ?? 0) + 1);
+    const dir = dirs.join("/");
+    notesIn.set(dir, [...(notesIn.get(dir) ?? []), n]);
+  }
+  const maxDepth = root ? Infinity : 3;
+  const lines: string[] = [root ? `${root}/ (${inside.length} note${inside.length === 1 ? "" : "s"})` : `${inside.length} note${inside.length === 1 ? "" : "s"} you can read:`];
+  const noteLines = (dir: string, indent: string) => (root ? (notesIn.get(dir) ?? []).map((n) => `${indent}- ${n.path.split("/").pop()}${n.title && n.title !== n.path.split("/").pop()!.replace(/\.md$/i, "") ? ` (${n.title})` : ""}`) : []);
+  lines.push(...noteLines(root, "  "));
+  if (!root && notesIn.get("")?.length) lines.push(`  (${notesIn.get("")!.length} at the top level)`);
+  for (const dir of [...counts.keys()].sort()) {
+    const depth = dir.split("/").length - strip;
+    if (depth > maxDepth) continue;
+    const indent = "  ".repeat(depth);
+    const label = opts.label?.(dir);
+    const n = counts.get(dir)!;
+    lines.push(`${indent}${dir.split("/").pop()}/ (${n} note${n === 1 ? "" : "s"}${label ? `, ${label}` : ""})`);
+    lines.push(...noteLines(dir, indent + "  "));
+  }
+  let out = "";
+  for (const [i, l] of lines.entries()) {
+    if (out.length + l.length + 1 > MAX_TREE) return `${out}…and ${lines.length - i} more lines. Pass a folder to look inside one.`;
+    out += l + "\n";
+  }
+  return out.trimEnd();
+}
+const MAX_TREE = 6000;

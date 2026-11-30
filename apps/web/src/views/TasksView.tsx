@@ -54,7 +54,7 @@ const cancellable = (s: State) => s === "todo" || s === "blocked" || s === "work
 const column = (wide?: boolean) => cx("mx-auto w-full px-3 md:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-9 pb-[max(2rem,env(safe-area-inset-bottom))]", wide ? "max-w-[780px]" : "max-w-[632px]");
 
 /**
- * Tasks (a mod): work that's been planned and handed out. A task nobody assigned goes to the lead, who
+ * Tasks board (a Marketplace item): work that's been planned and handed out. A task nobody assigned goes to the lead, who
  * splits it up; the pieces show up under it as subtasks. One plain list in three groups (Doing,
  * Waiting on you, Done); a task opens its own page.
  */

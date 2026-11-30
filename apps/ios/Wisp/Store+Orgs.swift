@@ -71,7 +71,7 @@ extension Store {
       let data = try await fetch { try await $0.put("/api/features", next) }
       if let result = try? Wire.decoder.decode(FeaturesResponse.self, from: data) { features = result.features }
       savingFeatures = false
-      // the hub has saved it now, so ask for what the mod needs
+      // the hub has saved it now, so ask for what the item needs
       if features.apple != previous.apple { await refreshApple() }
     } catch {
       savingFeatures = false

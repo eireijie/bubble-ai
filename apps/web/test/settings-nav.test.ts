@@ -8,8 +8,8 @@ const { SETTINGS_PAGES } = await import("../src/router.ts");
 const { FIVE, FIVE_LABEL, ROWS, fivePages, settingsLanding } = await import("../src/views/settings/map.ts");
 
 describe("settings navigation", () => {
-  it("is seven pages: You, Agents, Devices, Mods, Privacy, About, Learn Bubble AI", () => {
-    expect(fivePages(false, FEATURE_PRESETS.everything).map((p) => FIVE_LABEL[p])).toEqual(["You", "Agents", "Devices", "Mods", "Privacy", "About", "Learn Bubble AI"]);
+  it("is six pages: You, Agents, Devices, Privacy, About, Learn Bubble AI", () => {
+    expect(fivePages(false, FEATURE_PRESETS.everything).map((p) => FIVE_LABEL[p])).toEqual(["You", "Agents", "Devices", "Privacy", "About", "Learn Bubble AI"]);
   });
 
   it("has a sheet to open for every row that says it opens one, and no others", () => {

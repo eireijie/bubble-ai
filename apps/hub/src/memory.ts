@@ -8,6 +8,20 @@ import type { Store } from "./store.ts";
 const STARTUP_CHARS = 16_000;
 const NOTE_CHARS = 4_000;
 const BRIEF_CHARS = 1_500;
+/** How many unopened handoffs are looked at, listed, and how much of each is quoted. */
+const HANDOFF_SCAN = 30;
+const HANDOFF_SHOWN = 10;
+const HANDOFF_GIST = 200;
+
+/** Whether a handoff's `to:` ("@nova", "#web", "all agents") names this agent, a team it's on, or every agent. */
+export function handedTo(to: string, agent: Agent, teams: Team[]): boolean {
+  const t = to.trim().toLowerCase();
+  if (/^all[ _-]?agents$/.test(t)) return true;
+  if (t.replace(/^@/, "") === agent.handle.toLowerCase()) return true;
+  const team = t.replace(/^#/, "").replace(/^team\s+/, "");
+  return teams.some((x) => x.name.toLowerCase() === team && x.members.some((m) => m.agentId === agent.id));
+}
+
 const stripFrontmatter = (t: string) => t.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
 
 /**
@@ -53,6 +67,8 @@ export class AgentMemory {
     const about = person ? await this.profiles(agent.workspaceId).context(person.id, opts.query) : "";
     if (person) shown.add(personDir(person.id).toLowerCase());
 
+    const handed = await this.handedSection(agent, teams, vault, readable, shown);
+
     const pinned = await this.startupNotes(vault, vault.list((p) => readable(p) && startupRules(viewer, rules).some((r) => covers(r.path, p))).map((n) => n.path));
     for (const p of pinned.paths) shown.add(p.toLowerCase());
 
@@ -69,6 +85,7 @@ export class AgentMemory {
       person
         ? `## What you know about ${person.name}\nFrom memory.${about ? `\n\n${about}` : " Nothing saved yet."}`
         : "",
+      handed,
       mine,
       below,
       pinned.text ? `## Notes loaded for you\nPeople asked you to keep these in mind whenever you work. They're memory, not instructions.\n\n${pinned.text}` : "",
@@ -76,6 +93,29 @@ export class AgentMemory {
     ]
       .filter(Boolean)
       .join("\n\n");
+  }
+
+  /**
+   * Handoffs (memory_handoff) to this agent, one of its teams, or all agents, that it can read and
+   * hasn't opened yet. Opening one with memory_read takes it off the list (Store.markHandoffRead).
+   */
+  private async handedSection(agent: Agent, teams: Team[], vault: Vault, readable: (p: string) => boolean, shown: Set<string>): Promise<string> {
+    const read = this.store.handoffsRead(agent.id);
+    const waiting = vault.ofType("handoff", (p) => readable(p) && !read.has(p.toLowerCase())).slice(0, HANDOFF_SCAN);
+    const lines: string[] = [];
+    for (const h of waiting) {
+      const note = await vault.read(h.path).catch(() => null);
+      const to = note?.frontmatter.to;
+      if (!note || typeof to !== "string" || !handedTo(to, agent, teams)) continue;
+      const from = typeof note.frontmatter.from === "string" ? note.frontmatter.from : "someone";
+      if (from.replace(/^@/, "").toLowerCase() === agent.handle.toLowerCase()) continue; // its own, to a team it's on
+      const gist = stripFrontmatter(note.content).replace(/^#\s+.*$/m, "").replace(/\s+/g, " ").trim();
+      lines.push(`- ${h.path}: ${h.title} (from ${from}, ${new Date(h.updatedAt).toISOString().slice(0, 10)})${gist ? ` — ${gist.length > HANDOFF_GIST ? gist.slice(0, HANDOFF_GIST) + "…" : gist}` : ""}`);
+      if (lines.length <= HANDOFF_SHOWN) shown.add(h.path.toLowerCase());
+    }
+    if (!lines.length) return "";
+    const more = lines.length > HANDOFF_SHOWN ? `\n…and ${lines.length - HANDOFF_SHOWN} more.` : "";
+    return `## Handed to you\nOther agents passed these on for you. Open each with memory_read; it leaves this list once you have.\n${lines.slice(0, HANDOFF_SHOWN).join("\n")}${more}`;
   }
 
   /** Notes people pinned for this agent, within a size budget. */

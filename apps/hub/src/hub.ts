@@ -101,16 +101,16 @@ export class Hub {
   /** stepped teams: requests going through a channel team's roles and steps */
   readonly flows: TeamFlows;
   readonly computers: Computers;
-  /** the Code mod's terminals, relayed to devices */
+  /** Code's terminals, relayed to devices */
   readonly terminals: Terminals;
   readonly deviceUse: DeviceUse;
   /** chats moved to another device ("Move this chat?") */
   readonly placements: ChatPlacements;
   /** logins agents fill from the person's password manager */
   readonly logins: Logins;
-  /** files on the person's own storage (the Storage mod) */
+  /** files on the person's own storage (Storage, a Marketplace item) */
   readonly storage: Storage;
-  /** Messages, Contacts, Calendar, Reminders and Location (the Apple mod) */
+  /** Messages, Contacts, Calendar, Reminders and Location (Apple, a Marketplace item) */
   readonly apple: Apple;
   readonly deviceApps: DeviceApps;
   readonly routines: Routines;
@@ -1490,7 +1490,7 @@ export class Hub {
     this.broadcast(agent.workspaceId, { type: "message_removed", messageId: sys.id, channelId: sys.channelId, threadId: sys.threadId }, this.audience(sys.channelId));
   }
 
-  /** Agents whose keyboard someone took (Code mod): who has it. Their runs wait. */
+  /** Agents whose keyboard someone took (Code): who has it. Their runs wait. */
   readonly keyboard = new Map<string, { userId: string; workspaceId: string; timer?: NodeJS.Timeout }>();
 
   takeKeyboard(agent: Agent, userId: string) {
@@ -2188,7 +2188,7 @@ export class Hub {
       background ? `Other agents in the workspace: ${others.join(", ") || "none yet"}.` : `You are replying in ${where}. Other agents in the workspace: ${others.join(", ") || "none yet"}.`,
       channelNotes ? `\n## This channel\n${channelNotes}` : "",
       teamNotes ? `\n${teamNotes}` : "",
-      `Your memory vault: your private notes live under agents/${agent.id}/ (shorthand me/), shared notes under shared/, and people may give you other folders. Use the wisp MCP tools (memory_search, memory_read, memory_write, memory_remember, memory_share) when they are available, and follow your memory skill (me/skills/memory/SKILL.md) whenever you save something.`,
+      `Your memory vault: your private notes live under agents/${agent.id}/ (shorthand me/), shared notes under shared/, and people may give you other folders. Use the wisp MCP tools (memory_search, memory_read, memory_write, memory_remember, memory_share, memory_handoff) when they are available, and follow your memory skill (me/skills/memory/SKILL.md) whenever you save something.`,
       background ? "" : `Your final reply is posted in the chat. Do the work first with your tools (run it, check it, look it up), then reply with what you did or found, briefly and plainly. Don't describe a plan you could just carry out.`,
       background ? "" : `Files people mention are usually in your working folder; look there first before searching the whole computer.`,
       background ? "" : `To hand work to another agent, use task_delegate. @mentioning one agent alone also wakes it; naming several in one reply wakes none of them.`,
@@ -2199,7 +2199,7 @@ export class Hub {
       background ? "" : `To come back to something at a set time (a reminder they asked for, checking whether a reply came), use followup_set; you'll be woken then.`,
       !background && channel.kind === "dm" && user ? `\n${this.loops.guide(user.preferredName || user.name)}\n` : "",
       `When you learn something lasting about a person (a preference, a plan, something they did, a small detail they mention), save it right away with memory_remember. They can see and edit all of it in Bubble AI. Never save passwords, keys or other secrets.`,
-      background ? "" : `When someone asks you to change how Bubble AI works for them (how often you check in, quiet hours, what to watch, turning a mod on or off), do it with settings_read and settings_change instead of sending them to Settings.`,
+      background ? "" : `When someone asks you to change how Bubble AI works for them (how often you check in, quiet hours, what to watch, adding or removing a Marketplace item like Apple or Code), do it with settings_read and settings_change instead of sending them to Settings.`,
       this.computerSection(agent.id),
       skills ? `\n${skills}` : "",
       connectors ? `\n${connectors}` : "",

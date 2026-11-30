@@ -192,7 +192,7 @@ function LoginApprovalCard({ approval }: { approval: Approval }) {
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 /**
- * "Can I upload this?" for a file on the person's storage (the Storage mod): the file, where it
+ * "Can I upload this?" for a file on the person's storage (Storage): the file, where it
  * goes, and Allow / Always in this folder / Not now. Replacing says Replace; deleting says Delete and
  * never offers Always. Only owners answer.
  */
@@ -318,7 +318,7 @@ export function describeTool(name: string, input: unknown, agents: Agent[]): { t
   return { text: `using ${tool}`, with: [] };
 }
 
-/** What an agent changed for you (a setting, a mod, a note), one line each, with Undo. */
+/** What an agent changed for you (a setting, an item, a note), one line each, with Undo. */
 export function ChangeCard({ id, fallback }: { id: string; fallback: string }) {
   const changes = useChanges();
   const { clock } = usePrefs();

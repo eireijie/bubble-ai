@@ -103,7 +103,7 @@ struct NewOrgSheet: View {
         Section {
           VStack(spacing: 10) {
             IconTile(symbol: "building.2", size: 56)
-            Text("A fresh place with its own agents, teams and memory. It starts simple; turn on more in Settings → Mods.")
+            Text("A fresh place with its own agents, teams and memory. It starts simple; add more from the Marketplace.")
               .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
           }.frame(maxWidth: .infinity).padding(.vertical, 8)
         }

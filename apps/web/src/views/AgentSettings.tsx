@@ -38,7 +38,7 @@ export { runStatusLabel, runTitle, tookFor } from "./AgentProfile.tsx";
  */
 export function AgentDetail({ agent, nodes, tab }: { agent: FullAgent; nodes: NodeInfo[]; tab: AgentTab | null }) {
   const features = useFeatures();
-  // a part for a mod that's off isn't there; its old address lands on the profile
+  // a part for an item that isn't added isn't there; its old address lands on the profile
   const offTabs: AgentTab[] = [...(features.routines ? [] : ["routines" as const]), ...(features.background ? [] : ["background" as const])];
   const active = tab && offTabs.includes(tab) ? "overview" : (tab ?? "overview");
   const part = profilePlace(active).part;

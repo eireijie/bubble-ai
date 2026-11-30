@@ -52,11 +52,12 @@ function backgroundLines(was: BackgroundPatch, now: BackgroundPatch): string[] {
 export function decideModsApproval(hub: Hub, a: Approval, approve: boolean): string {
   const keys = Object.keys(a.mods?.mods ?? {}).filter((k): k is FeatureKey => (FEATURE_KEYS as readonly string[]).includes(k));
   const names = keys.map((k) => FEATURE_INFO[k].name).join(", ");
-  if (!approve) return `Not approved: leave ${names} off.`;
+  if (!approve) return `Not approved: ${names} stays out.`;
   const patch = Object.fromEntries(keys.map((k) => [k, true])) as Partial<Record<FeatureKey, boolean>>;
+  const appleWas = workspaceFeatures(hub.store, a.workspaceId).apple;
   hub.broadcast(a.workspaceId, { type: "features", features: setWorkspaceFeatures(hub.store, a.workspaceId, patch) });
-  hub.apple.syncWatch(a.workspaceId);
-  return `Approved: ${names} ${keys.length === 1 ? "is" : "are"} on now.`;
+  hub.apple.featuresChanged(a.workspaceId, appleWas);
+  return `Approved: ${names} ${keys.length === 1 ? "is" : "are"} added now.`;
 }
 
 /**
@@ -74,15 +75,15 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
   const askForMods = (agent: Agent, userId: string, keys: FeatureKey[]): string => {
     const names = keys.map((k) => FEATURE_INFO[k].name).join(", ");
     const open = store.approvals(agent.workspaceId, "pending").find((a) => a.agentId === agent.id && a.mods);
-    if (open) return "You already asked to turn on mods; wait for the answer before asking again.";
+    if (open) return "You already asked to add something; wait for the answer before asking again.";
     const where = hub.whereIs(agent.id);
-    if (!where) return `Nobody to ask, so ${names} stayed off.`;
+    if (!where) return `Nobody to ask, so ${names} wasn't added.`;
     const mods = Object.fromEntries(keys.map((k) => [k, true])) as Partial<Record<FeatureKey, boolean>>;
     const details = keys.map((k) => `${FEATURE_INFO[k].name}: ${FEATURE_INFO[k].description}`).join("\n");
-    const approval = store.createApproval({ workspaceId: agent.workspaceId, agentId: agent.id, ...where, summary: `Turn on ${names}`, details, mods: { mods, requestedBy: userId } });
-    hub.postMessage({ ...where, author: { kind: "agent", id: agent.id }, body: `Can I turn on ${names}?`, parts: [{ type: "approval", approvalId: approval.id }], route: false, onBehalfOf: userId });
+    const approval = store.createApproval({ workspaceId: agent.workspaceId, agentId: agent.id, ...where, summary: `Add ${names}`, details, mods: { mods, requestedBy: userId } });
+    hub.postMessage({ ...where, author: { kind: "agent", id: agent.id }, body: `Can I add ${names}?`, parts: [{ type: "approval", approvalId: approval.id }], route: false, onBehalfOf: userId });
     hub.broadcast(agent.workspaceId, { type: "approval", approval }, hub.audience(approval.channelId));
-    return `Asked to turn on ${names}. ${keys.length === 1 ? "It stays" : "They stay"} off until the person approves; end your turn now, you'll get a message once they answer.`;
+    return `Asked to add ${names}. Nothing changes until the person approves; end your turn now, you'll get a message once they answer.`;
   };
 
   const agentFor = (c: Caller, agentId: string, reply: FastifyReply) => {
@@ -417,7 +418,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
       applyBackground(agent.id, userId, c.workspaceId, patch);
     }
     if (body.mods && Object.keys(body.mods).length) {
-      if (!store.members(c.workspaceId).some((m) => m.id === userId && m.role === "owner")) return reply.code(403).send({ error: "only an owner can turn mods on or off; ask them to" });
+      if (!store.members(c.workspaceId).some((m) => m.id === userId && m.role === "owner")) return reply.code(403).send({ error: "only an owner can add or remove these; ask them to" });
       const was = workspaceFeatures(store, c.workspaceId);
       const differs = (Object.keys(body.mods) as FeatureKey[]).filter((k) => was[k] !== body.mods![k]);
       // turning on a mod that widens an agent's reach waits for the person's OK on a card
@@ -427,9 +428,9 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
       if (changed.length) {
         const patch = Object.fromEntries(changed.map((k) => [k, body.mods![k]])) as Partial<Record<FeatureKey, boolean>>;
         undo.mods = Object.fromEntries(changed.map((k) => [k, was[k]]));
-        lines.push(...changed.map((k) => `Mod ${FEATURE_INFO[k].name}: ${patch[k] ? "on" : "off"}`));
+        lines.push(...changed.map((k) => `${FEATURE_INFO[k].name}: ${patch[k] ? "added" : "removed"}`));
         hub.broadcast(c.workspaceId, { type: "features", features: setWorkspaceFeatures(store, c.workspaceId, patch) });
-        hub.apple.syncWatch(c.workspaceId);
+        hub.apple.featuresChanged(c.workspaceId, was.apple);
       }
     }
     if (!lines.length) return asked ? { changed: [], asked } : { changed: [], note: "Nothing was different, so nothing changed." };
@@ -454,7 +455,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     if (!ch || ch.userId !== c.actor.id || store.agent(ch.agentId)?.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "change not found" });
     if (ch.undoneAt) return reply.code(409).send({ error: "already undone" });
     const undo = ch.undo as Undo;
-    if (undo.mods && c.viewer.role !== "owner") return reply.code(403).send({ error: "only an owner can turn mods on or off" });
+    if (undo.mods && c.viewer.role !== "owner") return reply.code(403).send({ error: "only an owner can add or remove these" });
     // only what still is as the change left it goes back; anything changed since stays
     if (undo.background) {
       const { agentId, patch, after } = undo.background;
@@ -467,7 +468,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
       const keep = Object.fromEntries((Object.keys(undo.mods) as FeatureKey[]).filter((k) => now[k] !== undo.mods![k]).map((k) => [k, undo.mods![k]]));
       if (Object.keys(keep).length) {
         hub.broadcast(c.workspaceId, { type: "features", features: setWorkspaceFeatures(store, c.workspaceId, keep) });
-        hub.apple.syncWatch(c.workspaceId);
+        hub.apple.featuresChanged(c.workspaceId, now.apple);
       }
     }
     store.markChangeUndone(ch.id);

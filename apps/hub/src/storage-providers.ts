@@ -61,7 +61,7 @@ export function mimeOf(name: string): string {
 
 /** Turn a service's error into one sentence people and agents can act on. */
 async function failure(res: Response, what: string): Promise<StorageError> {
-  if (res.status === 401) return new StorageError(`The server turned down Bubble AI's sign-in (401). Sign in again from Settings → Storage.`, 502);
+  if (res.status === 401) return new StorageError(`The server turned down Bubble AI's sign-in (401). Sign in again from Storage's page in the Marketplace.`, 502);
   if (res.status === 403) return new StorageError(`The server says this account isn't allowed to ${what} (403).`, 403);
   if (res.status === 404) return new StorageError(`Nothing at that path.`, 404);
   if (res.status === 507) return new StorageError(`The storage is full.`, 507);
@@ -141,7 +141,7 @@ export class WebdavProvider implements StorageProvider {
       redirect: "manual",
       signal: AbortSignal.timeout(120_000),
     });
-    if (res.status >= 300 && res.status < 400) throw new StorageError(`The server sent Bubble AI somewhere else (${res.headers.get("location") ?? res.status}). Use that address in Settings → Storage.`, 502);
+    if (res.status >= 300 && res.status < 400) throw new StorageError(`The server sent Bubble AI somewhere else (${res.headers.get("location") ?? res.status}). Use that address on Storage's page in the Marketplace.`, 502);
     return res;
   }
 

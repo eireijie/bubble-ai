@@ -284,7 +284,7 @@ export class Watches {
   async create(input: WatchInput): Promise<Watch | { error: string }> {
     const { service } = input;
     if (!(WATCH_SERVICES as readonly string[]).includes(service)) return { error: `can't watch "${service}"; pick one of ${WATCH_SERVICES.filter((s) => s !== "apple").join(", ")}` };
-    if (service === "apple") return { error: "Apple apps are watched from Settings → Apple (the Apple mod), not as a watch of their own." };
+    if (service === "apple") return { error: "Apple apps are watched from Apple's page in the Marketplace, not as a watch of their own." };
     const agentIds = [...new Set(input.agentIds)];
     const team = input.teamStart ?? null;
     if (!agentIds.length && !team) return { error: "pick at least one agent" };

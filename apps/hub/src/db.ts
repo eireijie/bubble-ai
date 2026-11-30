@@ -324,6 +324,10 @@ CREATE TABLE IF NOT EXISTS chat_placements (
   handoff_pending INTEGER NOT NULL DEFAULT 0, moved_from TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, channel_id)
 );
+CREATE TABLE IF NOT EXISTS handoff_reads (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, path TEXT NOT NULL, read_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, path)
+);
 `;
 
 /** Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS won't add them to existing databases. */

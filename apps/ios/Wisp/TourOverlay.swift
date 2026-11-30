@@ -239,15 +239,15 @@ private struct Running: View {
     }
   }
 
-  /** A mod that starts off: the card offers it, and only the owner turns it on. */
+  /** An item that isn't added yet: the card offers it, and only the owner adds it. */
   private func modSwitch(_ k: FeatureKey) -> some View {
     let on = store.features[k]
     let owner = store.isOwner
     let name = Self.modName(k)
     return HStack(spacing: 10) {
       VStack(alignment: .leading, spacing: 1) {
-        Text("\(name) mod").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
-        Text(modError ?? (on ? "On" : owner ? "Off. Turn it on to use it." : "Off. Only the owner can turn it on."))
+        Text(name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.text)
+        Text(modError ?? (on ? "Added" : owner ? "Not added. Add it to use it." : "Not added. Only the owner can add it."))
           .font(.system(size: 12)).foregroundStyle(Palette.muted)
       }
       Spacer(minLength: 8)
@@ -259,7 +259,7 @@ private struct Running: View {
           do { try await store.setFeatures(next) } catch { modError = error.localizedDescription }
           modBusy = false
         }
-      })) { Text("\(name) mod") }
+      })) { Text(name) }
         .labelsHidden()
         .tint(Palette.accent)
         .disabled(!owner || modBusy)

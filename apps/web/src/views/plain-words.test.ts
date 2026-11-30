@@ -2,15 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import { FEATURE_KEYS } from "@bubble-ai/core";
 
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, THEMES: [], useAppearance: () => ({}) }));
-const { modWhere } = await import("./MarketplaceView.tsx");
+const { featureWhere } = await import("./MarketplaceView.tsx");
 const { usageText } = await import("./AgentBackground.tsx");
 
 describe("plain words", () => {
-  it("says where every mod lives once it's on", () => {
-    for (const k of FEATURE_KEYS) expect(modWhere(k)).toMatch(/\S/);
-    expect(modWhere("background")).toBe("Each agent, under More");
-    expect(modWhere("storage")).toBe("In Settings › Drives and folders");
-    expect(modWhere("code")).toBe("In Code");
+  it("says where every item is once it's added, or that agents have it now", () => {
+    for (const k of FEATURE_KEYS) expect(featureWhere(k)).toMatch(/\S/);
+    expect(featureWhere("background")).toBe("Each agent, under More");
+    expect(featureWhere("apple")).toBe("Every agent can use it now");
+    expect(featureWhere("storage")).toBe("Every agent can use it now");
   });
 
   it("says what background checks used without jargon, or nothing", () => {

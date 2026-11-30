@@ -58,7 +58,8 @@ import {
 } from "@bubble-ai/core";
 import { HOOK_MAX_BODY, newHookToken } from "./team-starts.ts";
 import { HOOK_PATH } from "./reach.ts";
-import { VaultError, notePath } from "@bubble-ai/vault";
+import { VaultError, mentions as namesIn, notePath } from "@bubble-ai/vault";
+import { handedTo } from "./memory.ts";
 import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
 import { bearer, hashPassword, issueToken, resolveToken, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
@@ -2579,7 +2580,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const [note, [last]] = await Promise.all([vaultOf(c).read(p), vaultOf(c).history(p, 1).catch(() => [])]);
     // an agent reading one of its skills during a run is using it
     if (c.actor.kind === "agent") hub.skillRead(c.actor.id, note.path, req.headers["x-wisp-run"]);
-    return { ...note, access: memory(c)(p).level, backlinks: vaultOf(c).backlinks(note.path, readable(c)), editedBy: last?.author ?? null, editedAt: last?.date ?? null };
+    // a handoff (memory_handoff) leaves the reader's "Handed to you" list once it's opened
+    if (c.actor.kind === "agent" && note.frontmatter.type === "handoff") store.markHandoffRead(c.actor.id, note.path);
+    const canRead = readable(c);
+    return { ...note, access: memory(c)(p).level, backlinks: vaultOf(c).backlinks(note.path, canRead), outgoing: vaultOf(c).linksOut(note.path, canRead), editedBy: last?.author ?? null, editedAt: last?.date ?? null };
   });
 
   app.put("/api/vault/note", async (req, reply) => {
@@ -2620,7 +2624,114 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const from = body && noteFor(c, body.from, "edit", reply);
     const to = from && noteFor(c, body.to, "edit", reply);
     if (!from || !to) return;
-    return vaultOf(c).move(from, to, commitAuthor(c));
+    // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
+    const check = memory(c);
+    const moved = await vaultOf(c).move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
+    const canRead = readable(c);
+    return { ...moved, notRelinked: moved.notRelinked.filter(canRead) };
+  });
+
+  /**
+   * memory_handoff: an agent passes something on to another agent, a team or all agents. It becomes
+   * a note in the sender's own folder (agents/<id>/handoffs/), so only the people and the agents
+   * it's for can read it, shared read-only with them (as memory_share does), along with any of the
+   * sender's own notes it links to. Until they open it with memory_read, it's listed under
+   * "Handed to you" when they start working (AgentMemory).
+   */
+  app.post("/api/vault/handoff", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(400).send({ error: "agents only; people can share a note from Memory" });
+    const body = parse(z.object({ to: z.string().trim().min(1).max(100), title: z.string().trim().min(1).max(120), text: z.string().max(50_000), links: z.array(z.string().max(300)).max(20).optional() }), req.body, reply);
+    if (!body) return;
+    if (holdsSecret(`${body.title}\n${body.text}`)) return reply.code(400).send({ error: NO_SECRETS });
+    const subject = shareSubject(c, body.to);
+    if (!subject) return reply.code(404).send({ error: `no agent or team called "${body.to}"` });
+    if (subject.kind === "agent" && subject.id === c.actor.id) return reply.code(400).send({ error: "that's you; hand it to another agent" });
+    const me = store.agent(c.actor.id)!;
+    const to = subject.kind === "agent" ? `@${store.agent(subject.id)!.handle}` : subject.kind === "team" ? `#${subject.name}` : "all agents";
+    const vault = vaultOf(c);
+    const today = new Date().toISOString().slice(0, 10);
+    const slug = body.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "handoff";
+    const dir = `agents/${me.id}/handoffs`;
+    const taken = new Set(vault.list((p) => p.startsWith(dir + "/")).map((n) => n.path.toLowerCase()));
+    let p = `${dir}/${today}-${slug}.md`;
+    for (let i = 2; taken.has(p.toLowerCase()); i++) p = `${dir}/${today}-${slug}-${i}.md`;
+    const canRead = readable(c);
+    const links = (body.links ?? []).map((l) => l.trim().replace(/^\[\[|\]\]$/g, "").replace(/\.md$/i, "")).filter(Boolean);
+    const content = [
+      `---\ntype: handoff\nfrom: "@${me.handle}"\nto: "${to.replace(/"/g, "'")}"\ncreated: ${today}\n---`,
+      `# ${body.title.replace(/\s+/g, " ")}`,
+      body.text.trim(),
+      links.length ? `Links: ${links.map((l) => `[[${l}]]`).join(", ")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
+    const saved = await vault.write(p, content + "\n", commitAuthor(c), `Hand "${body.title.slice(0, 80)}" to ${to}`);
+    hub.autoMemory.saved(run?.id, saved.path);
+    const shared = shareWith(c, saved.path, to);
+    if ("error" in shared) return reply.code(shared.status).send({ error: shared.error });
+    // the sender's own notes it links to would be out of their reach: share those too
+    const alsoShared: string[] = [];
+    for (const l of links) {
+      const hit = vault.resolveLink(l, saved.path, canRead);
+      if (hit && hit !== saved.path && hit.toLowerCase().startsWith(`agents/${me.id}/`.toLowerCase()) && !("error" in shareWith(c, hit, to))) alsoShared.push(hit);
+    }
+    return { path: saved.path, to, alsoShared };
+  });
+
+  /** Obsidian's linked and unlinked mentions of a note, among the notes the caller can read. */
+  app.get("/api/vault/mentions", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
+    if (!p) return;
+    return vaultOf(c).mentions(p, readable(c));
+  });
+
+  /** Turn the first unlinked mention of `target` in the note at `path` into a [[link]]. */
+  app.post("/api/vault/link-mention", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const body = parse(z.object({ path: z.string().min(1), target: z.string().min(1) }), req.body, reply);
+    const p = body && noteFor(c, body.path, "edit", reply);
+    const target = p && noteFor(c, body.target, "read", reply);
+    if (!p || !target) return;
+    const saved = await vaultOf(c).linkMention(p, target, commitAuthor(c));
+    return { ok: true, path: saved.path };
+  });
+
+  /**
+   * Every handoff (memory_handoff) the caller can read, newest first: who it's from and for, which
+   * agents have opened it, and whether it's waiting on the caller (an agent it's for that hasn't
+   * opened it, or a person its `to:` names).
+   */
+  app.get("/api/vault/handoffs", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const vault = vaultOf(c);
+    const readers = store.handoffReaders();
+    const me = c.actor.kind === "agent" ? store.agent(c.actor.id) : undefined;
+    const teams = me ? store.teams(c.workspaceId) : [];
+    const person = c.actor.kind === "user" ? store.user(c.actor.id) : undefined;
+    const out: { path: string; title: string; from: string; to: string; created: string; updatedAt: number; excerpt: string; readBy: string[]; forYou: boolean }[] = [];
+    for (const h of vault.ofType("handoff", readable(c))) {
+      const note = await vault.read(h.path).catch(() => null);
+      if (!note) continue;
+      const field = (k: string) => (typeof note.frontmatter[k] === "string" ? (note.frontmatter[k] as string) : "");
+      const [from, to] = [field("from"), field("to")];
+      const readBy = (readers.get(h.path.toLowerCase()) ?? [])
+        .map((id) => store.agent(id))
+        .filter((a) => a && a.workspaceId === c.workspaceId)
+        .map((a) => `@${a!.handle}`);
+      const gist = note.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").replace(/^\s*#\s+.*$/m, "").replace(/\s+/g, " ").trim();
+      const forYou = me
+        ? handedTo(to, me, teams) && from.replace(/^@/, "").toLowerCase() !== me.handle.toLowerCase() && !readBy.includes(`@${me.handle}`)
+        : !!person?.name.trim() && namesIn(to.toLowerCase(), person.name.trim().toLowerCase().replace(/\s+/g, " "));
+      out.push({ path: h.path, title: h.title, from, to, created: field("created"), updatedAt: h.updatedAt, excerpt: gist.length > 200 ? gist.slice(0, 200) + "…" : gist, readBy, forYou });
+    }
+    return out.sort((a, b) => b.created.localeCompare(a.created) || b.updatedAt - a.updatedAt);
   });
 
   app.delete("/api/vault/note", async (req, reply) => {
@@ -2643,8 +2754,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply);
     if (!c) return;
     const q = req.query as { target?: string; from?: string };
-    const p = vaultOf(c).resolveLink(q.target ?? "", q.from);
-    return { path: p && readable(c)(p) ? p : null };
+    // resolved among the notes the caller can read, so a hidden note never shadows one it can open
+    return { path: vaultOf(c).resolveLink(q.target ?? "", q.from, readable(c)) };
   });
 
   app.get("/api/vault/history", async (req, reply) => {
@@ -2686,11 +2797,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/vault/changes", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const q = req.query as { limit?: string; author?: string; path?: string };
+    const q = req.query as { limit?: string; author?: string; path?: string; since?: string };
     const canRead = readable(c);
     const prefix = q.path ? cleanRulePath(q.path).toLowerCase() : "";
     const limit = limitParam(q.limit, 50, 200);
-    return (await vaultOf(c).changes(limit * 4))
+    const since = q.since ? new Date(q.since) : undefined;
+    if (since && Number.isNaN(since.getTime())) return reply.code(400).send({ error: "since: use a date like 2026-11-30 or 2026-11-30T09:00:00Z" });
+    return (await vaultOf(c).changes(limit * 4, { since }))
       .map((ch) => ({ ...ch, files: ch.files.filter((f) => canRead(f.path) && (!prefix || f.path.toLowerCase() === prefix || f.path.toLowerCase().startsWith(prefix + "/"))) }))
       .filter((ch) => ch.files.length && (!q.author || ch.author === q.author))
       .slice(0, limit);
@@ -2869,22 +2982,30 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!body) return;
     const path = rulePathFor(body.path, reply);
     if (path === null) return;
-    if (!path || !atLeast(memory(c)(path).level, "edit")) return reply.code(403).send({ error: "you can only share notes and folders you can edit" });
-    const w = body.with.replace(/^@/, "");
-    const agent = store.agentByHandle(c.workspaceId, w.toLowerCase());
-    const subject: Subject | null = /^all[ _-]?agents$/i.test(w)
-      ? { kind: "all_agents" }
-      : agent
-        ? { kind: "agent", id: agent.id }
-        : store.teamByName(c.workspaceId, w.replace(/^team\s+/i, ""))
-          ? { kind: "team", name: store.teamByName(c.workspaceId, w.replace(/^team\s+/i, ""))!.name }
-          : null;
-    if (!subject) return reply.code(404).send({ error: `no agent or team called "${body.with}"` });
-    const existing = store.accessRuleAt(c.workspaceId, path, subject);
-    if (existing?.createdBy?.kind === "user") return reply.code(409).send({ error: "a person already set access for them here; ask them to change it" });
-    if (existing && atLeast(existing.level, "read")) return existing;
-    return store.setAccessRule(c.workspaceId, { path, subject, level: "read", createdBy: c.actor });
+    const shared = shareWith(c, path, body.with);
+    return "error" in shared ? reply.code(shared.status).send({ error: shared.error }) : shared.rule;
   });
+
+  /** Who "@nova", "#web", "team web" or "all agents" is, as an access subject. */
+  function shareSubject(c: Caller, who: string): Subject | null {
+    const w = who.trim().replace(/^@/, "");
+    if (/^all[ _-]?agents$/i.test(w)) return { kind: "all_agents" };
+    const agent = store.agentByHandle(c.workspaceId, w.toLowerCase());
+    if (agent) return { kind: "agent", id: agent.id };
+    const team = store.teamByName(c.workspaceId, w.replace(/^team\s+/i, ""));
+    return team ? { kind: "team", name: team.name } : null;
+  }
+
+  /** Give an agent, a team or all agents read access to a note or folder the caller can edit (memory_share, memory_handoff). */
+  function shareWith(c: Caller, path: string, who: string): { rule: AccessRule } | { status: number; error: string } {
+    if (!path || !atLeast(memory(c)(path).level, "edit")) return { status: 403, error: "you can only share notes and folders you can edit" };
+    const subject = shareSubject(c, who);
+    if (!subject) return { status: 404, error: `no agent or team called "${who}"` };
+    const existing = store.accessRuleAt(c.workspaceId, path, subject);
+    if (existing?.createdBy?.kind === "user") return { status: 409, error: "a person already set access for them here; ask them to change it" };
+    if (existing && atLeast(existing.level, "read")) return { rule: existing };
+    return { rule: store.setAccessRule(c.workspaceId, { path, subject, level: "read", createdBy: c.actor }) };
+  }
 
   /** Everything an agent's memory access comes from, and who its own folder is shared with. */
   app.get("/api/access/agents/:id", async (req, reply) => {
