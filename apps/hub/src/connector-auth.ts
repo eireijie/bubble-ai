@@ -176,7 +176,7 @@ export class ConnectorAuth {
 
   /** How the hub calls this connector's server. Only one the hub's owner added may reach private
    * addresses (anyone can be made owner of an organization of their own). */
-  private fetchFor(connectorId: string): typeof fetch {
+  fetchFor(connectorId: string): typeof fetch {
     const added = this.db
       .prepare("SELECT m.role FROM connectors c JOIN memberships m ON m.user_id = c.created_by AND m.workspace_id = (SELECT id FROM workspaces ORDER BY created_at LIMIT 1) WHERE c.id = ?")
       .get(connectorId) as { role: string } | undefined;

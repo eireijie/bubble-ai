@@ -17,7 +17,7 @@ const TIMEOUT_MS = 20_000;
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'", hellip: "…", mdash: "—", ndash: "–", middot: "·", copy: "©", reg: "®", trade: "™", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", bull: "•" };
 
 /** "3 minutes ago", "just now", "yesterday": they change on their own, so they don't count as a change. */
-const RELATIVE_TIME = /\b(?:(?:\d+|an?|one|a few)\s+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s+ago|just now|yesterday|today|\d+\s*(?:s|m|h|d|w|mo|y)\s+ago)\b/gi;
+export const RELATIVE_TIME = /\b(?:(?:\d+|an?|one|a few)\s+(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\s+ago|just now|yesterday|today|\d+\s*(?:s|m|h|d|w|mo|y)\s+ago)\b/gi;
 
 /** The text a person would see on the page, one trimmed line per block, without times that only say how long ago. */
 export function pageLines(html: string): string[] {

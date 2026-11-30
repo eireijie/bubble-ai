@@ -383,6 +383,9 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   // its first look that worked since "nothing wakes an agent just to look around": where it starts watches for what
   // matters on its computer. NULL on rows from before, so those agents get that look once too
   ["background", "looked_at", "TEXT"],
+  // someone (the person, or the agent for them) set it on or off; 0 = Bubble AI's own default, so once the agent has an
+  // app connected it may turn on by itself. Rows from before count as chosen: nobody's off is turned on behind their back
+  ["background", "chosen", "INTEGER NOT NULL DEFAULT 1"],
   // what a sort decided, in a few words ("no: a small edit")
   ["runs", "note", "TEXT"],
   // a sort (triage.ts) already said these changes are worth a check, so they aren't sorted again

@@ -15,7 +15,7 @@ interface Helpers {
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "a time like 22:00");
 
 /** What an agent may change about its own background work for someone. */
-type BackgroundPatch = Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd">>;
+type BackgroundPatch = Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd" | "chosen">>;
 /** How to put things back the way they were before an agent changed them. */
 interface Undo {
   /** `patch` puts things back; `after` is what the change set, so undo leaves alone anything changed since */
@@ -410,8 +410,9 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
       const before: BackgroundPatch = was ? { enabled: was.enabled, everyMinutes: was.everyMinutes, focus: was.focus, quietStart: was.quietStart, quietEnd: was.quietEnd } : { enabled: false };
       lines.push(...backgroundLines(before, body.background));
       // background work that didn't exist yet goes back to off
-      // changing how often or what to watch for someone who never turned it on keeps it off
-      const patch: BackgroundPatch = !was && body.background.enabled === undefined ? { ...body.background, enabled: false } : body.background;
+      // changing how often or what to watch for someone who never turned it on keeps it off, as Bubble AI's own default:
+      // once the agent has an app connected it turns on by itself (Background.autoStart)
+      const patch: BackgroundPatch = !was && body.background.enabled === undefined ? { ...body.background, enabled: false, chosen: false } : body.background;
       undo.background = { agentId: agent.id, after: patch, patch: Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof BackgroundPatch] ?? (k === "enabled" ? false : undefined)]).filter(([, v]) => v !== undefined)) };
       applyBackground(agent.id, userId, c.workspaceId, patch);
     }

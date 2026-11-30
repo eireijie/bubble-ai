@@ -408,6 +408,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         [
           r.watches.length ? "You watch:" : "You don't watch anything for them yet.",
           ...r.watches.map((w) => `- ${w.id} ${w.label} (${w.service})${w.paused ? ", paused" : ""}${w.lastError ? `, last look failed: ${w.lastError}` : ""}. ${w.estimate.note}`),
+          ...(r.watching?.notWatching.length ? [`\nConnected but not watched: ${r.watching.notWatching.map((n) => `${n.name} (${n.why})`).join(", ")}.`] : []),
+          ...(r.watching && !r.watching.checksIn ? [`You don't check in on your own for them (${r.watching.checksInWhy}), so changes wait.`] : []),
           "\nWhat can be watched:",
           ...r.services.map((s) => `- ${s.service}: ${s.name}, ${s.watches}.${s.available ? "" : ` Not available: ${s.unavailableReason}`} How: ${s.howToConnect}`),
         ].join("\n"),
@@ -419,17 +421,22 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "watch_start",
     {
       description:
-        "Start watching one of the person's apps for them, once they've said yes (\"keep an eye on my Slack\"). Bubble AI looks for changes on its own, at no token cost, and wakes you with what changed. It uses the key from your connector for that app, or one you give in `key` (ask before making a key for them). For apps with no easy key (Google, Meta, school or bank sites), use service \"browser\" with config.url and config.lookFor: Bubble AI reads the page itself when it can and wakes you only when it changed; a site behind a sign-in is looked at in your computer's browser. Unless you pass every_minutes, a site is looked at as often as your background checks for them, so you can tell them one number. Tell them what you'll watch, how often (the result says), and that they can stop it any time.",
+        "Start watching one of the person's apps for them, once they've said yes (\"keep an eye on my Slack\"). Bubble AI looks for changes on its own, at no token cost, and wakes you with what changed. It uses the key from your connector for that app, or one you give in `key` (ask before making a key for them). For any other connected app (Composio, an MCP server someone added), use service \"mcp\" with app (the connector's name), tool (one of its tools that only reads and lists what they'd want to hear about: recent emails, open issues, new orders) and arguments; for a tool that runs other tools (Composio's execute tool) name the reading tool inside the arguments. Bubble AI calls it itself and wakes you only with what's new. For apps with no easy key (Google, Meta, school or bank sites), use service \"browser\" with config.url and config.lookFor: Bubble AI reads the page itself when it can and wakes you only when it changed; a site behind a sign-in is looked at in your computer's browser. Unless you pass every_minutes, a site is looked at as often as your background checks for them, so you can tell them one number. Tell them what you'll watch, how often (the result says), and that they can stop it any time.",
       inputSchema: {
-        service: z.enum(["slack", "github", "notion", "linear", "jira", "stripe", "gdrive", "gmail", "gcal", "browser"]),
+        service: z.enum(["slack", "github", "notion", "linear", "jira", "stripe", "gdrive", "gmail", "gcal", "browser", "mcp"]),
+        app: z.string().optional().describe("mcp: the connected app's name (as in your connected apps)"),
+        tool: z.string().optional().describe("mcp: the app's tool to call, one that only reads (list, get, fetch, search…)"),
+        arguments: z.record(z.string(), z.unknown()).optional().describe("mcp: the tool's arguments"),
+        resource: z.string().optional().describe("mcp: instead of a tool, a resource URI the app offers; Bubble AI listens when the app can say it changed"),
         key: z.record(z.string(), z.string()).optional().describe("values for this watch alone, named like the connector's (GITHUB_TOKEN, SLACK_BOT_TOKEN…)"),
         config: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional().describe("Slack: channels (names); Stripe: types; browser: url and lookFor"),
         label: z.string().optional().describe("what the person sees, e.g. \"Canvas assignments\""),
         every_minutes: z.number().optional().describe("how often to look; browser watches: 120 or more, and leave it out to match your background checks"),
       },
     },
-    safe(async ({ service, key, config, label, every_minutes }) => {
-      const w = await client.startWatch({ service, key, config, label, everyMinutes: every_minutes });
+    safe(async ({ service, app, tool, arguments: args, resource, key, config, label, every_minutes }) => {
+      const cfg = service === "mcp" ? { ...(config ?? {}), ...(tool ? { tool, args: JSON.stringify(args ?? {}) } : {}), ...(resource ? { resource } : {}) } : config;
+      const w = await client.startWatch({ service, app, key, config: cfg, label, everyMinutes: every_minutes });
       return text(
         `Watching ${w.label} (${w.id}). ${w.estimate.note}${w.backgroundOn ? "" : " Background work is off for them, so changes will wait until it's on: ask them, then use settings_change with enabled true."}`,
       );
@@ -575,14 +582,14 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         role: z.string().optional().describe("for step role, once they agree: \"Business manager\""),
         accounts: z.array(z.string()).optional().describe("for step accounts: [\"Google Ads\", \"Instagram\"]"),
         watch: z
-          .array(z.object({ service: z.enum(WATCH_SERVICES).refine((s) => s !== "apple", "Apple apps are set up in Settings → Apple"), label: z.string().optional(), url: z.string().optional().describe("browser: the site"), lookFor: z.string().optional().describe("browser: what to look for there") }))
+          .array(z.object({ service: z.enum(WATCH_SERVICES).refine((s) => s !== "apple", "Apple apps are set up in Settings → Apple"), label: z.string().optional(), url: z.string().optional().describe("browser: the site"), lookFor: z.string().optional().describe("browser: what to look for there"), app: z.string().optional().describe("mcp: the connected app's name"), tool: z.string().optional().describe("mcp: its tool that only reads"), arguments: z.record(z.string(), z.unknown()).optional().describe("mcp: the tool's arguments") }))
           .optional()
-          .describe("after they said yes: [{service: \"gmail\"}, {service: \"browser\", label: \"Google Ads\", url: \"https://ads.google.com\", lookFor: \"campaigns paused or over budget\"}]"),
+          .describe("after they said yes: [{service: \"gmail\"}, {service: \"browser\", label: \"Google Ads\", url: \"https://ads.google.com\", lookFor: \"campaigns paused or over budget\"}, {service: \"mcp\", app: \"Composio\", tool: \"COMPOSIO_MULTI_EXECUTE_TOOL\", arguments: {…the reading tool and its arguments}}]"),
         done: z.boolean().optional(),
       },
     },
     safe(async ({ step, summary, role, accounts, watch, done }) => {
-      const r = await client.setupStep({ step, summary, role, accounts, watch, done });
+      const r = await client.setupStep({ step, summary, role, accounts, watch: watch?.map(({ arguments: args, ...w }) => ({ ...w, ...(args ? { args: JSON.stringify(args) } : {}) })), done });
       const watched = r.watched.map((w) => (w.watching ? `Watching ${w.label}.` : `Couldn't watch ${w.label}: ${w.why}`)).join(" ");
       return text([watched, r.done ? "Setup finished. Wrap up with a concrete offer." : `Noted.${r.left.length ? ` Still to do: ${r.left.join(", ")}.` : " That's every step: call setup_step with done: true and wrap up."}`].filter(Boolean).join(" "));
     }),

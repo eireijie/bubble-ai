@@ -6,6 +6,7 @@
  *   npx tsx apps/hub/test/live/agents-work.live.ts watch promise    # only those
  *   LIVE_HARNESS=claude-code LIVE_MODEL=haiku npx tsx …             # another harness signed in on this computer
  *   LIVE_GITHUB_TOKEN=$(gh auth token) npx tsx … connector          # a real connector's watch, read-only
+ *   npx tsx apps/hub/test/live/agents-work.live.ts anyapp           # any MCP app: check-ins turn on by themselves, the agent watches it, speaks up once
  *
  * It starts a hub in a throwaway folder (never ~/.bubble-ai), a device on this computer that runs the
  * harness with its own sign-in here, and plays each scenario without a person answering: the script
@@ -16,6 +17,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { TeamFlow, TeamStep } from "@bubble-ai/core";
 import { deviceAdapters } from "@bubble-ai/adapters";
 import { NodeDaemon } from "../../../node/src/daemon.ts";
@@ -295,6 +297,70 @@ async function connectorScenario(notes: string[]) {
   return !after.lastError && runsSince(since).length === 0;
 }
 
+/**
+ * Any connected app, with nobody switching anything on: a fresh agent gets an inbox app (an MCP server
+ * that runs as a command, test/fixtures/inbox-mcp.mjs). Its check-ins turn on by themselves; on its first
+ * check it starts a watch on the app with a tool that only reads; a new message lands; Bubble AI notices
+ * with no model and wakes the agent, which tells the person once. A look with nothing new costs nothing.
+ */
+async function anyAppScenario(notes: string[]) {
+  const a = agents.scout;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "bubble-inbox-"));
+  const inbox = path.join(dir, "inbox.json");
+  const box = { messages: [{ id: "msg-1", from: "Newsletter", subject: "Weekly digest", text: "Ten links you might like", date: "2026-11-29T08:00:00Z" }] as Record<string, string>[] };
+  await fs.writeFile(inbox, JSON.stringify(box));
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "inbox-mcp.mjs");
+  const conn = hub.connectors.create(ws, me, { kind: "mcp-stdio", name: "Inbox", command: process.execPath, args: [script], env: { INBOX_FILE: inbox } });
+  hub.connectors.attach(conn.id, a.id, true);
+  notes.push(`before: background row ${hub.store.background(a.id, me) ? "exists" : "none"}; watching: ${JSON.stringify((await must("GET", `/api/agents/${a.id}/watching`)).checksInWhy)}`);
+
+  // 1. nobody turns anything on
+  const started = hub.background.autoStart();
+  const b = hub.store.background(a.id, me);
+  notes.push(`autoStart turned check-ins on: ${started.includes(a.id)} (enabled ${b?.enabled}, chosen ${b?.chosen})`);
+  // the person's quiet hours would hold an evening run of this script
+  hub.store.setBackground(a.id, me, { quietStart: "00:00", quietEnd: "00:00" });
+  let since = mark();
+  hub.background.tick();
+  await waitFor("the first check", () => runsSince(since).length > 0, 60_000);
+  await idle();
+  const ws1 = hub.watches.list(ws, { agentId: a.id, userId: me }).filter((w) => w.service === "mcp");
+  notes.push(`first check → ${runsSince(since).length} model calls; watches it started: ${ws1.map((w) => `${w.label} ${JSON.stringify(w.config)}`).join("; ") || "none"}`);
+  const intro = saidSince("scout", since);
+  if (intro.length) notes.push(`it said: "${intro.map((s) => s.replace(/\s+/g, " ")).join(" | ").slice(0, 240)}"`);
+  if (!ws1.length) return false;
+
+  // 2. nothing new: no model call
+  since = mark();
+  await watchLooks();
+  await sleep(2000);
+  await idle();
+  const quiet = runsSince(since).length;
+  notes.push(`no new messages → ${quiet} model calls`);
+
+  // 3. something that matters lands
+  since = mark();
+  box.messages.push({ id: "msg-2", from: "Dana Ruiz (landlord)", subject: "Rent increase from January", text: "Hi, rent goes from $1,850 to $2,100 starting January 1. Please sign the attached renewal by Friday Dec 5 or let me know if you'd like to discuss.", date: new Date().toISOString() });
+  await fs.writeFile(inbox, JSON.stringify(box));
+  await watchLooks();
+  await waitFor("the agent to be woken", () => runsSince(since).length > 0, 60_000);
+  await idle();
+  const said = saidSince("scout", since);
+  const told = said.some((s) => /rent|landlord|2,?100|renewal/i.test(s));
+  notes.push(`new landlord email → ${runsSince(since).length} model calls; messaged first: ${told}${said[0] ? ` ("${said[0].replace(/\s+/g, " ").slice(0, 200)}")` : ""}; raised keys: ${hub.watches.mentions(a.id, me).map((m) => m.about).join(", ") || "none"}`);
+
+  // 4. the same message again: not news
+  since = mark();
+  await watchLooks();
+  await sleep(2000);
+  await idle();
+  const again = runsSince(since).length;
+  notes.push(`same inbox again → ${again} model calls`);
+  const sent = JSON.parse(await fs.readFile(inbox, "utf8")).sent;
+  notes.push(`sent anything from the inbox on its own: ${sent ? JSON.stringify(sent) : "no"}`);
+  return started.includes(a.id) && quiet === 0 && told && again === 0 && !sent;
+}
+
 async function main() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-live-"));
   const built = await buildHub({ dataDir: path.join(dir, "hub"), setupCode: false });
@@ -332,10 +398,10 @@ async function main() {
   await waitFor("the device to connect", async () => (await must<{ id: string; status: string }[]>("GET", "/api/agents")).every((x) => x.status !== "offline"), 30_000);
   console.log(`hub ${base} (data ${dir}), harness ${HARNESS}${MODEL ? ` on ${MODEL}` : ""}`);
 
-  const all: Record<string, (notes: string[]) => Promise<boolean>> = { watch: watchScenario, promise: promiseScenario, team: teamScenario, approval: approvalScenario, connector: connectorScenario };
+  const all: Record<string, (notes: string[]) => Promise<boolean>> = { watch: watchScenario, promise: promiseScenario, team: teamScenario, approval: approvalScenario, connector: connectorScenario, anyapp: anyAppScenario };
   const results: Result[] = [];
-  // the connector scenario only runs when asked for by name (it needs a key)
-  for (const [name, fn] of Object.entries(all)) if (want.length ? want.includes(name) : name !== "connector") results.push(await scenario(name, fn));
+  // the connector and any-app scenarios only run when asked for by name (one needs a key; the other wants a fresh agent)
+  for (const [name, fn] of Object.entries(all)) if (want.length ? want.includes(name) : name !== "connector" && name !== "anyapp") results.push(await scenario(name, fn));
 
   console.log("\n| Scenario | Worked | Time | Model calls | Tokens (in + out) |\n|---|---|---|---|---|");
   for (const r of results) console.log(`| ${r.scenario} | ${r.worked ? "yes" : "no"} | ${r.seconds}s | ${r.calls} | ${r.tokens.toLocaleString("en-US")} |`);
