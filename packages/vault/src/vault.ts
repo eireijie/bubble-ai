@@ -394,6 +394,102 @@ export class Vault {
     return rows.filter((r) => r.src.toLowerCase() === p && !isAttachment(r.target)).map((r) => ({ target: r.target, path: resolve(r.target, r.src) }));
   }
 
+  /**
+   * Obsidian's "Linked mentions" and "Unlinked mentions" for a note, among the notes `allow`
+   * accepts. `linked`: notes whose [[links]] land on it (resolved as backlinks does), with the lines
+   * holding those links. `unlinked`: up to 20 other notes whose text names it (its title or file
+   * name, as whole words, outside code and existing links) without linking it.
+   */
+  async mentions(rel: string, allow?: (path: string) => boolean): Promise<{ linked: Mention[]; unlinked: Mention[] }> {
+    const p = notePath(rel);
+    const lower = p.toLowerCase();
+    const notes = this.list((q) => q.toLowerCase() === lower || !allow || allow(q));
+    const target = notes.find((n) => n.path.toLowerCase() === lower);
+    if (!target) throw new VaultError("note not found", 404);
+    const resolve = linkResolver(notes);
+    const others = notes.filter((n) => n.path !== target.path);
+
+    const linked: Mention[] = [];
+    const linkers = new Set<string>();
+    for (const n of others) {
+      if (!n.links.some((t) => resolve(t, n.path) === target.path)) continue;
+      linkers.add(n.path);
+      const body = await this.bodyOf(n.path);
+      if (body === null) continue;
+      const masked = maskCode(body);
+      const spans: [number, number][] = [];
+      for (const m of masked.matchAll(WIKILINK)) if (resolve(m[1], n.path) === target.path) spans.push([m.index!, m[0].length]);
+      linked.push({ path: n.path, title: n.title, snippets: snippetsAt(body, spans) });
+    }
+
+    const names = linkNames(target.path, target.title);
+    const unlinked: (Mention & { hits: number })[] = [];
+    if (names.length) {
+      const patterns = names.map(namePattern);
+      const candidates = this.ftsCandidates(names);
+      for (const n of others) {
+        if (linkers.has(n.path) || isMachinery(n.path) || (candidates && !candidates.has(n.path))) continue;
+        const body = await this.bodyOf(n.path);
+        if (body === null) continue;
+        const spans = findNames(maskForMentions(body), patterns);
+        if (spans.length) unlinked.push({ path: n.path, title: n.title, snippets: snippetsAt(body, spans), hits: spans.length });
+      }
+    }
+    unlinked.sort((a, b) => b.hits - a.hits || a.path.localeCompare(b.path));
+    return { linked, unlinked: unlinked.slice(0, MENTION_NOTES).map(({ hits: _, ...m }) => m) };
+  }
+
+  /**
+   * Turn the first unlinked mention of `target`'s name in the note at `rel` into a [[link]]
+   * (outside front matter, code and existing links). The text stays as written: [[Name]] when it
+   * is the target's file name or title and links there as typed, else [[shortest link|text]].
+   * Throws 409 when there is no such mention.
+   */
+  async linkMention(rel: string, target: string, author: CommitAuthor): Promise<NoteMeta> {
+    const p = notePath(rel);
+    const all = this.list();
+    const to = all.find((n) => n.path.toLowerCase() === notePath(target).toLowerCase());
+    if (!to) throw new VaultError("note not found", 404);
+    if (to.path.toLowerCase() === p.toLowerCase()) throw new VaultError("a note can't link to itself", 400);
+    const note = await this.read(p);
+    const fm = note.content.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/)?.[0].length ?? 0;
+    const body = note.content.slice(fm);
+    const spans = findNames(maskForMentions(body), linkNames(to.path, to.title).map(namePattern));
+    if (!spans.length) throw new VaultError(`no unlinked mention of "${to.title}" in ${p}`, 409);
+    const [at, len] = spans[0];
+    const text = body.slice(at, at + len);
+    // the shortest link that lands there: the file name, or the path when another note has the same name
+    const resolve = linkResolver(all);
+    const name = basename(to.path);
+    const link = resolve(name, p) === to.path ? name : to.path.replace(/\.md$/i, "");
+    const named = [name, to.title].some((n) => linkKey(n) === linkKey(text));
+    const wiki = named && resolve(text, p) === to.path && !/[[\]|#^]/.test(text) ? `[[${text}]]` : `[[${link}|${text}]]`;
+    const content = note.content.slice(0, fm + at) + wiki + note.content.slice(fm + at + len);
+    return this.write(p, content, author, `Link ${to.title}`);
+  }
+
+  /** A note's text without its front matter, or null when it can't be read. */
+  private async bodyOf(p: string): Promise<string | null> {
+    const note = await this.read(p).catch(() => null);
+    return note ? note.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "") : null;
+  }
+
+  /** Notes whose text holds any of these names as a phrase (a cheap first pass before reading notes), or null to read them all. */
+  private ftsCandidates(names: string[]): Set<string> | null {
+    const out = new Set<string>();
+    const stmt = this.db.prepare("SELECT path FROM vault_fts WHERE vault_fts MATCH ?");
+    for (const n of names) {
+      const words = n.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+      if (!words) return null;
+      try {
+        for (const r of stmt.all(`body : "${words}"`) as { path: string }[]) out.add(r.path);
+      } catch {
+        return null;
+      }
+    }
+    return out;
+  }
+
   /** Notes whose front matter says `type: <type>`, newest first. */
   ofType(type: string, allow?: (path: string) => boolean): NoteMeta[] {
     const rows = this.db.prepare("SELECT path, title, tags, updated_at FROM vault_notes WHERE type = ? ORDER BY updated_at DESC").all(type.toLowerCase()) as Row[];
@@ -969,6 +1065,76 @@ export function linkResolver(notes: (string | { path: string; title?: string })[
     }
     return pick(byName.get(t)) ?? pick(byLooseName.get(k)) ?? pick(byTitle.get(k));
   };
+}
+
+/** A note that mentions another one, with up to three lines showing where. */
+export interface Mention {
+  path: string;
+  title: string;
+  snippets: string[];
+}
+
+/** At most this many notes are listed under unlinked mentions, with this many lines each, each about this long. */
+const MENTION_NOTES = 20;
+const MENTION_LINES = 3;
+const SNIPPET_CHARS = 160;
+
+const WIKILINK = /!?\[\[([^[\]|#\n]+)(?:#[^\]|\n]*)?(?:\|[^\]\n]*)?\]\]/g;
+const blank = (m: string) => m.replace(/[^\n]/g, " ");
+
+/** The text with code blanked out, so offsets still line up with the original. */
+function maskCode(text: string): string {
+  return text.replace(/```[\s\S]*?```|`[^`\n]*`/g, blank);
+}
+
+/** The text with everything that can't become a [[link]] blanked out: code, links of either kind, web addresses and #tags. */
+function maskForMentions(text: string): string {
+  return maskCode(text)
+    .replace(/!?\[\[[^\]\n]*\]\]/g, blank)
+    .replace(/!?\[[^\]\n]*\]\([^)\n]*\)/g, blank)
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, blank)
+    .replace(/(^|\s)(#[\w/-]+)/g, (_m, pre: string, tag: string) => pre + blank(tag));
+}
+
+/** A note's name as whole words, any case, with spaces, dashes or underscores between them (as `mentions` matches). */
+function namePattern(name: string): RegExp {
+  const words = name
+    .split(" ")
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("[ \\t_-]+");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, "giu");
+}
+
+/** Where any of the names appear, in order, as [offset, length]; the longest wins where two start together, and none overlap. */
+function findNames(text: string, patterns: RegExp[]): [number, number][] {
+  const hits: [number, number][] = [];
+  for (const re of patterns) for (const m of text.matchAll(re)) hits.push([m.index!, m[0].length]);
+  hits.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  const out: [number, number][] = [];
+  for (const h of hits) if (!out.length || h[0] >= out[out.length - 1][0] + out[out.length - 1][1]) out.push(h);
+  return out;
+}
+
+/** The lines holding these spans (one snippet per line, at most three), each cut to about 160 characters around the span. */
+function snippetsAt(text: string, spans: [number, number][]): string[] {
+  const out: string[] = [];
+  const seen = new Set<number>();
+  for (const [at, len] of spans) {
+    const start = text.lastIndexOf("\n", at - 1) + 1;
+    if (seen.has(start)) continue;
+    seen.add(start);
+    const end = text.indexOf("\n", at) === -1 ? text.length : text.indexOf("\n", at);
+    const line = text.slice(start, end).replace(/\r$/, "");
+    if (line.length <= SNIPPET_CHARS) out.push(line.trim());
+    else {
+      const centre = at - start + len / 2;
+      const to = Math.min(line.length, Math.max(0, Math.round(centre - SNIPPET_CHARS / 2)) + SNIPPET_CHARS);
+      const from = Math.max(0, to - SNIPPET_CHARS);
+      out.push(`${from > 0 ? "…" : ""}${line.slice(from, to).trim()}${to < line.length ? "…" : ""}`);
+    }
+    if (out.length >= MENTION_LINES) break;
+  }
+  return out;
 }
 
 /** A link to a picture, file or canvas (![[photo.png]]) rather than a note. */

@@ -341,6 +341,13 @@ export class Store {
     return new Set((this.db.prepare("SELECT path FROM handoff_reads WHERE agent_id = ?").all(agentId) as { path: string }[]).map((r) => r.path));
   }
 
+  /** Who has opened each handoff note: lowercased path → agent ids. */
+  handoffReaders(): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    for (const r of this.db.prepare("SELECT agent_id, path FROM handoff_reads ORDER BY read_at").all() as { agent_id: string; path: string }[]) out.set(r.path, [...(out.get(r.path) ?? []), r.agent_id]);
+    return out;
+  }
+
   private agentRow(agentId: string) {
     return this.db.prepare("SELECT * FROM agents WHERE id = ?").get(agentId) as AgentRow | undefined;
   }

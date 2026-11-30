@@ -52,7 +52,8 @@ import {
   harnessLabel,
   providerLabel,
 } from "@bubble-ai/core";
-import { VaultError, notePath } from "@bubble-ai/vault";
+import { VaultError, mentions as namesIn, notePath } from "@bubble-ai/vault";
+import { handedTo } from "./memory.ts";
 import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
 import { bearer, hashPassword, issueToken, resolveToken, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
@@ -2479,6 +2480,59 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       if (hit && hit !== saved.path && hit.toLowerCase().startsWith(`agents/${me.id}/`.toLowerCase()) && !("error" in shareWith(c, hit, to))) alsoShared.push(hit);
     }
     return { path: saved.path, to, alsoShared };
+  });
+
+  /** Obsidian's linked and unlinked mentions of a note, among the notes the caller can read. */
+  app.get("/api/vault/mentions", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
+    if (!p) return;
+    return vaultOf(c).mentions(p, readable(c));
+  });
+
+  /** Turn the first unlinked mention of `target` in the note at `path` into a [[link]]. */
+  app.post("/api/vault/link-mention", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const body = parse(z.object({ path: z.string().min(1), target: z.string().min(1) }), req.body, reply);
+    const p = body && noteFor(c, body.path, "edit", reply);
+    const target = p && noteFor(c, body.target, "read", reply);
+    if (!p || !target) return;
+    const saved = await vaultOf(c).linkMention(p, target, commitAuthor(c));
+    return { ok: true, path: saved.path };
+  });
+
+  /**
+   * Every handoff (memory_handoff) the caller can read, newest first: who it's from and for, which
+   * agents have opened it, and whether it's waiting on the caller (an agent it's for that hasn't
+   * opened it, or a person its `to:` names).
+   */
+  app.get("/api/vault/handoffs", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const vault = vaultOf(c);
+    const readers = store.handoffReaders();
+    const me = c.actor.kind === "agent" ? store.agent(c.actor.id) : undefined;
+    const teams = me ? store.teams(c.workspaceId) : [];
+    const person = c.actor.kind === "user" ? store.user(c.actor.id) : undefined;
+    const out: { path: string; title: string; from: string; to: string; created: string; updatedAt: number; excerpt: string; readBy: string[]; forYou: boolean }[] = [];
+    for (const h of vault.ofType("handoff", readable(c))) {
+      const note = await vault.read(h.path).catch(() => null);
+      if (!note) continue;
+      const field = (k: string) => (typeof note.frontmatter[k] === "string" ? (note.frontmatter[k] as string) : "");
+      const [from, to] = [field("from"), field("to")];
+      const readBy = (readers.get(h.path.toLowerCase()) ?? [])
+        .map((id) => store.agent(id))
+        .filter((a) => a && a.workspaceId === c.workspaceId)
+        .map((a) => `@${a!.handle}`);
+      const gist = note.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").replace(/^\s*#\s+.*$/m, "").replace(/\s+/g, " ").trim();
+      const forYou = me
+        ? handedTo(to, me, teams) && from.replace(/^@/, "").toLowerCase() !== me.handle.toLowerCase() && !readBy.includes(`@${me.handle}`)
+        : !!person?.name.trim() && namesIn(to.toLowerCase(), person.name.trim().toLowerCase().replace(/\s+/g, " "));
+      out.push({ path: h.path, title: h.title, from, to, created: field("created"), updatedAt: h.updatedAt, excerpt: gist.length > 200 ? gist.slice(0, 200) + "…" : gist, readBy, forYou });
+    }
+    return out.sort((a, b) => b.created.localeCompare(a.created) || b.updatedAt - a.updatedAt);
   });
 
   app.delete("/api/vault/note", async (req, reply) => {
