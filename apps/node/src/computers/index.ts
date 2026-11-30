@@ -12,6 +12,7 @@ import { AgentScreen } from "./agent-screens.ts";
 import { WindowsDesktop } from "./windows.ts";
 import { X11Driver } from "./x11.ts";
 import { localClipboard, localFiles } from "./transfer.ts";
+import { deviceFiles } from "./device-files.ts";
 import { signedInVnc, type RemoteDesktopConfig } from "./remote-desktop.ts";
 
 export { DockerVm, detectEngine } from "./docker.ts";
@@ -311,14 +312,22 @@ function desktopDriver(allowShell?: boolean): Driver {
   // its owner moves files and clipboard text between here and the device they're on
   d.clipboard = localClipboard();
   d.files = localFiles();
-  if (allowShell) {
-    d.run = async (command, timeoutSec) => {
-      const shell = process.platform === "win32" ? ["powershell.exe", ["-NoProfile", "-Command", command]] : [process.env.SHELL || "/bin/sh", ["-lc", command]];
-      const r = await exec(shell[0] as string, shell[1] as string[], { timeoutMs: timeoutSec * 1000, cwd: os.homedir() });
-      return { exitCode: r.code, output: (r.stdout.toString() + (r.stderr ? `\n${r.stderr}` : "")).trim().slice(-50_000) };
-    };
-  }
+  // agents using this device from elsewhere: its files always (the hub checks each agent's access), commands only with full access here
+  d.deviceFiles = deviceFiles();
+  d.run = allowShell
+    ? deviceShell
+    : async () => {
+        throw new ActionError("this device doesn't take commands from Bubble AI: full access is off here. Someone at the device can allow it with `bubble-ai node start --allow-full-access`");
+      };
   return d;
+}
+
+/** A command in this device's own shell (PowerShell on Windows), from the home folder; the output's last 50,000 characters. */
+export async function deviceShell(command: string, timeoutSec: number): Promise<{ exitCode: number; output: string }> {
+  const shell = process.platform === "win32" ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]] : [process.env.SHELL || "/bin/sh", ["-lc", command]];
+  const r = await exec(shell[0] as string, shell[1] as string[], { timeoutMs: timeoutSec * 1000, cwd: os.homedir() });
+  const output = (r.stdout.toString() + (r.stderr ? `\n${r.stderr}` : "")).trim();
+  return { exitCode: r.code, output: output.length > 50_000 ? `…(${output.length - 50_000} characters cut)\n${output.slice(-50_000)}` : output };
 }
 
 /**

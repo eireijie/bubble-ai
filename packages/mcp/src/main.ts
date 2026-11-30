@@ -1,4 +1,5 @@
 #!/usr/bin/env -S npx tsx
+import { readFileSync } from "node:fs";
 import { envVar } from "@bubble-ai/core";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { WispClient } from "@bubble-ai/sdk";
@@ -10,6 +11,9 @@ import { createWispMcp } from "./server.ts";
  *   BUBBLE_TOKEN  agent token, or node token together with BUBBLE_AGENT
  *   BUBBLE_AGENT  agent id when using a node token
  *   BUBBLE_RUN    the request this server works on (set by the device for each run)
+ *   BUBBLE_RUN_FILE  a file holding the request it works on now, read on every call, instead of
+ *                 BUBBLE_RUN. A harness process kept between messages (a live Claude Code session)
+ *                 keeps this server too, and the device rewrites the file each turn.
  */
 const url = envVar("URL") ?? "http://localhost:4747";
 const token = envVar("TOKEN");
@@ -18,5 +22,16 @@ if (!token) {
   process.exit(1);
 }
 
-const server = await createWispMcp(new WispClient({ url, token, agentId: envVar("AGENT"), runId: envVar("RUN") }));
+const runFile = envVar("RUN_FILE");
+// with a run file, its id only: BUBBLE_RUN would name the first turn's run, long finished
+const runId = runFile ? () => currentRun(runFile) : envVar("RUN");
+const server = await createWispMcp(new WispClient({ url, token, agentId: envVar("AGENT"), runId }));
+
+function currentRun(file: string): string | undefined {
+  try {
+    return readFileSync(file, "utf8").trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
 await server.connect(new StdioServerTransport());

@@ -99,7 +99,10 @@ describe("chats split after a quiet break", () => {
     expect(booked.sent.conversationId).toBe(hotel.sent.id);
     // the same chat continues the harness session it started
     expect(calls[n].sessionId).toBe(`sess-${n}`);
-    expect(calls[n].prompt).toContain("Find a hotel near Shoreditch");
+    // the chat so far is there for a harness that starts over, and a continued session isn't sent it again
+    const parts = await hub.buildRunParts(agentId, dm().id, null, booked.sent.id);
+    expect(parts.context).toContain("Find a hotel near Shoreditch");
+    expect(parts.prompt).not.toContain("Find a hotel near Shoreditch");
   });
 
   it("starts a fresh chat after the break: new session, only this chat in the prompt", async () => {
@@ -126,6 +129,10 @@ describe("chats split after a quiet break", () => {
     expect(calls[n].prompt).toContain("Find a hotel near Shoreditch");
     // and still continues this chat's own session
     expect(calls[n].sessionId).toBe(`sess-${n}`);
+    // the brought-back chat is new to that session, so it travels with the message, not with the history a continued session skips
+    const parts = await hub.buildRunParts(agentId, dm().id, null, back.sent.id);
+    expect(parts.prompt).toContain("An earlier chat they're picking back up");
+    expect(parts.prompt).toContain("Find a hotel near Shoreditch");
   });
 
   it("keeps a reply that took longer than the break in the chat it answers", async () => {

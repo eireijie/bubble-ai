@@ -87,16 +87,27 @@ export class Loops {
 
   /** For a reply in a DM: how to keep track of promises and where the chat stands, and what's open now. */
   promptSection(agentId: string, channelId: string, userId: string, name: string): string {
+    return [this.guide(name), this.state(agentId, channelId, userId, name)].filter(Boolean).join("\n");
+  }
+
+  /** How to keep track of promises in a DM: the same every turn, so it belongs with the agent's standing instructions. */
+  guide(name: string): string {
+    return [
+      `## Keeping track`,
+      `- When you promise to come back to something ("I'll look when the build finishes"), when ${name} says they'll do something later ("I'll send it tonight"), or when they mention something worth asking about later ("my interview is Friday"), set it with followup_set: a label they'll see under your reply (2–5 words: "Check the build", "Nudge you about the deck", "Ask how the interview went"), waiting_on "agent" or "person", and when. For their promises, add the condition ("only if it hasn't gone out"). Don't set one for small talk.`,
+      `- When this chat's state changes, call chat_status: "waiting" when the next step is ${name}'s (you asked them something, or they owe a step; summary in their words, like "send Sam the deck"), and Bubble AI checks back for you if they go quiet; "done" when what they asked for is finished (with did, saved and next when real work got done); "open" otherwise.`,
+      `- When something you're tracking is done or no longer needed, call followup_cancel (done: true when it happened).`,
+    ].join("\n");
+  }
+
+  /** Where this chat stands and what the agent is keeping track of right now: changes turn to turn. */
+  state(agentId: string, channelId: string, userId: string, name: string): string {
     const { store } = this.hub;
     const tz = store.user(userId)?.timezone || "UTC";
     const fmt = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", timeZone: tz });
     const open = store.pendingFollowups(agentId).filter((f) => f.kind === "followup" && (!f.userId || f.userId === userId) && (!f.channelId || f.channelId === channelId));
     const loop = store.chatLoop(channelId);
     return [
-      `## Keeping track`,
-      `- When you promise to come back to something ("I'll look when the build finishes"), when ${name} says they'll do something later ("I'll send it tonight"), or when they mention something worth asking about later ("my interview is Friday"), set it with followup_set: a label they'll see under your reply (2–5 words: "Check the build", "Nudge you about the deck", "Ask how the interview went"), waiting_on "agent" or "person", and when. For their promises, add the condition ("only if it hasn't gone out"). Don't set one for small talk.`,
-      `- When this chat's state changes, call chat_status: "waiting" when the next step is ${name}'s (you asked them something, or they owe a step; summary in their words, like "send Sam the deck"), and Bubble AI checks back for you if they go quiet; "done" when what they asked for is finished (with did, saved and next when real work got done); "open" otherwise.`,
-      `- When something you're tracking is done or no longer needed, call followup_cancel (done: true when it happened).`,
       loop && loop.status !== "open" ? `This chat is ${loop.status === "waiting" ? `waiting on ${name}: ${loop.summary}` : loop.status}.` : "",
       open.length ? `You're keeping track of:
 ${open.map((f) => `- ${f.id}: ${f.label ?? f.note}${f.label ? ` (${f.note})` : ""}, ${fmt(f.dueAt)}${f.waitingOn === "person" ? `, on ${name}` : ""}`).join("\n")}` : "",

@@ -59,7 +59,7 @@ function Settled({ approval, className }: { approval: Approval; className?: stri
   return (
     <div className={cx("flex items-center gap-1.5 px-1 text-[13px] leading-5 text-muted", className)} role="status">
       {ok ? <Check size={14} aria-hidden /> : <X size={14} aria-hidden />}
-      {ok ? "Allowed" : "Not now"}
+      {ok ? (approval.move ? "Moved" : "Allowed") : "Not now"}
       {who && <span>· {who}</span>}
     </div>
   );
@@ -114,7 +114,7 @@ export function ApprovalCard({ id }: { id: string }) {
         me?.role !== "guest" && (
           <div className="flex gap-2">
             <button disabled={busy} onClick={() => decide(true)} className={ALLOW}>
-              Allow
+              {approval.move ? "Move" : "Allow"}
             </button>
             <button disabled={busy} onClick={() => decide(false)} className={NOT_NOW}>
               Not now

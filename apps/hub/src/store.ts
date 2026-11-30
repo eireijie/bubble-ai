@@ -418,11 +418,11 @@ export class Store {
 
   // --- approvals ------------------------------------------------------------
 
-  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"] }): Approval {
+  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"] }): Approval {
     const approvalId = id("apr");
     this.db
-      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)")
-      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null);
+      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null);
     return this.approval(approvalId)!;
   }
 
@@ -1096,7 +1096,10 @@ export class Store {
 
   queuedRunsForNode(nodeId: string) {
     return this.db
-      .prepare("SELECT r.id FROM runs r JOIN agents a ON a.id = r.agent_id WHERE a.node_id = ? AND r.status = 'queued' ORDER BY r.created_at")
+      // a chat moved to another device (chat_placements) runs its replies there
+      .prepare(
+        "SELECT r.id FROM runs r JOIN agents a ON a.id = r.agent_id LEFT JOIN chat_placements p ON p.agent_id = r.agent_id AND p.channel_id = r.channel_id AND r.kind IS NULL WHERE COALESCE(p.node_id, a.node_id) = ? AND r.status = 'queued' ORDER BY r.created_at",
+      )
       .all(nodeId) as { id: string }[];
   }
 
@@ -1576,6 +1579,7 @@ type ApprovalRow = {
   apple_json: string | null;
   device_json?: string | null;
   mods_json?: string | null;
+  move_json?: string | null;
 };
 
 function toApproval(r: ApprovalRow): Approval {
@@ -1598,6 +1602,7 @@ function toApproval(r: ApprovalRow): Approval {
     apple: r.apple_json ? JSON.parse(r.apple_json) : null,
     device: r.device_json ? JSON.parse(r.device_json) : null,
     mods: r.mods_json ? JSON.parse(r.mods_json) : null,
+    move: r.move_json ? JSON.parse(r.move_json) : null,
   };
 }
 

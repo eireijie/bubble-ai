@@ -4,8 +4,8 @@ export interface WispClientOptions {
   url: string; // hub base URL, e.g. http://localhost:4747
   token: string; // agent token, or node token + agentId
   agentId?: string;
-  /** the request the agent is working on, so the hub knows which chat its calls are about */
-  runId?: string;
+  /** the request the agent is working on, so the hub knows which chat its calls are about; a function is asked on every call */
+  runId?: string | (() => string | undefined);
   /** used instead of the global fetch, e.g. by the hub calling its own API in-process */
   fetch?: typeof fetch;
 }
@@ -27,12 +27,13 @@ export class WispClient {
   }
 
   async request<T = any>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+    const runId = typeof this.opts.runId === "function" ? this.opts.runId() : this.opts.runId;
     const res = await (this.opts.fetch ?? fetch)(this.url + path, {
       method,
       headers: {
         authorization: `Bearer ${this.opts.token}`,
         ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}),
-        ...(this.opts.runId ? { "x-wisp-run": this.opts.runId } : {}),
+        ...(runId ? { "x-wisp-run": runId } : {}),
         ...(body !== undefined && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}),
         ...headers,
       },
@@ -145,6 +146,14 @@ export class WispClient {
    */
   computer<T = any>(action: ComputerAction, on?: { device: string; why?: string }) {
     return this.request<T>("POST", "/api/computers/mine/act", { action, ...(on ? { on: on.device, ...(on.why ? { why: on.why } : {}) } : {}) });
+  }
+  /** Its person's devices this agent may use: on or asleep, OS, how it asks, and what it may do there (look, change, run). */
+  devices() {
+    return this.request<{ runsOn: string | null; devices: { name: string; os: string; state: string; lastSeen?: string; asks: string; can: ("look" | "change" | "run")[]; youRunHere?: boolean }[] }>("GET", "/api/devices/mine");
+  }
+  /** Ask to move the chat it's answering in to another device; a person says yes first. */
+  suggestChatMove(device: string, handoff: string, why = "") {
+    return this.request<{ status: "asked"; message: string }>("POST", "/api/chats/move", { device, handoff, why });
   }
   /** Its person's own computers this agent may use, and whether it asks first ("ask") or tells after ("tell"). */
   myDevices() {

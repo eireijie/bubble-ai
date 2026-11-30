@@ -168,9 +168,11 @@ describe("agents making agents", () => {
     return () => hub.store.setRunStatus(runId, "done");
   };
 
-  it("is off until an owner turns it on, and then only for leads", async () => {
+  it("is on for leads unless an owner turns it off", async () => {
     const ch = (await api("POST", "/api/channels", { name: "spawning", settings: { team: { nodes: [node(ada.id, true), node(bo.id)], edges: [{ from: ada.id, to: bo.id }] } } })).data;
     const adaToken = await tokenOf(ada.id);
+    expect((await api("GET", "/api/settings/agents")).data).toMatchObject({ leadsCreateAgents: true, subAgents: false });
+    await api("PUT", "/api/settings/agents", { leadsCreateAgents: false });
     const off = await api("POST", "/api/agents/spawn", { name: "Scout", role: "Researcher" }, adaToken);
     expect(off.status).toBe(403);
     expect(off.data.error).toMatch(/switched off/);

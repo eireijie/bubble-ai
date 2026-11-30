@@ -95,10 +95,14 @@ export const DeviceCapabilities = z.object({
   remoteApps: z.array(z.string().max(40)).max(10).optional(),
   /** someone ran `bubble-ai node pause` on the device: no agent runs and no computer use until they resume */
   paused: z.boolean().optional(),
+  /** someone at the device allowed full access (`--allow-full-access`): agents may run commands on it */
+  fullAccess: z.boolean().optional(),
   /** which commands connectors need are on the device's PATH (npx, uvx, docker…), so a connector that can't start is caught before it's enabled */
   commands: z.record(z.string().max(100), z.boolean()).optional(),
   /** a Mac: what the Apple mod's bridge can reach (Messages, Contacts, Calendar, Reminders) */
   apple: AppleMacStatus.optional(),
+  /** takes a run's `system` and `context` apart from its prompt (RunRequest); older devices get them joined into the prompt */
+  runParts: z.boolean().optional(),
 });
 export type DeviceCapabilities = z.infer<typeof DeviceCapabilities>;
 
@@ -110,6 +114,9 @@ export const ScrollDirection = z.enum(["up", "down", "left", "right"]);
 
 /** The biggest file moved to or from a computer in one go. */
 export const MAX_TRANSFER_BYTES = 50 * 1024 * 1024;
+
+/** The most text a device tool reads or writes in one go. */
+export const DEVICE_TEXT_MAX = 400_000;
 
 /** A file or folder name: one path segment. */
 export const FileName = z
@@ -161,7 +168,22 @@ export const ComputerAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("file_write"), folder: z.string().max(4000), name: FileName, data: z.string().max(Math.ceil(MAX_TRANSFER_BYTES / 3) * 4) }),
   /** make a folder inside `folder` → { path } */
   z.object({ action: z.literal("file_mkdir"), folder: z.string().max(4000), name: FileName }),
+  // --- an agent using a person's own device as if it ran there (device tools); paths are inside its home folder ---
+  /** what's in a folder → DeviceListing */
+  z.object({ action: z.literal("fs_list"), path: z.string().max(4000).optional() }),
+  /** a text file, by lines (1-based `offset`, up to `limit` lines) → DeviceText */
+  z.object({ action: z.literal("fs_read"), path: z.string().min(1).max(4000), offset: z.number().int().min(1).optional(), limit: z.number().int().min(1).max(5000).optional() }),
+  /** write a whole text file (folders made as needed) → { path, bytes } */
+  z.object({ action: z.literal("fs_write"), path: z.string().min(1).max(4000), content: z.string().max(DEVICE_TEXT_MAX) }),
+  /** replace `find` with `replace` in a text file: `find` must be there once, unless `all` → { path, replaced } */
+  z.object({ action: z.literal("fs_edit"), path: z.string().min(1).max(4000), find: z.string().min(1).max(100_000), replace: z.string().max(100_000), all: z.boolean().optional() }),
+  /** files by name (a glob like "*.pdf", or part of the name) or by what's in them → DeviceSearch */
+  z.object({ action: z.literal("fs_search"), query: z.string().min(1).max(500), by: z.enum(["name", "content"]), path: z.string().max(4000).optional(), limit: z.number().int().min(1).max(500).optional() }),
 ]);
+
+/** Actions an agent takes on a person's own device that read, change or run, apart from its screen. */
+export const DEVICE_READ_ACTIONS = ["fs_list", "fs_read", "fs_search"] as const;
+export const DEVICE_WRITE_ACTIONS = ["fs_write", "fs_edit"] as const;
 export type ComputerAction = z.infer<typeof ComputerAction>;
 
 /** What filling a login did: which boxes it filled and whether it pressed sign in. */
@@ -203,6 +225,37 @@ export interface FolderListing {
   parent: string | null;
   home: string;
   entries: FileEntry[];
+}
+
+/** A folder on a person's device, for device tools. */
+export interface DeviceListing {
+  path: string;
+  entries: { name: string; dir: boolean; size: number; modified: string | null }[];
+  /** more entries than were listed */
+  more: number;
+}
+
+/** Part of a text file on a person's device. */
+export interface DeviceText {
+  path: string;
+  /** the lines asked for, each as it is in the file */
+  text: string;
+  /** the first line returned (1-based) and how many lines the file has */
+  from: number;
+  lines: number;
+  /** there's more after what was returned */
+  truncated: boolean;
+}
+
+/** What a search on a person's device found. */
+export interface DeviceSearch {
+  root: string;
+  /** file paths; for a content search, the matching line too */
+  matches: { path: string; line?: number; text?: string }[];
+  /** it stopped early (limit or time), so there may be more */
+  truncated: boolean;
+  /** what searched: "rg", "mdfind", "find", "grep" or "walk" */
+  via: string;
 }
 
 export interface FileData {
