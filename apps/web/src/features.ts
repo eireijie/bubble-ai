@@ -4,7 +4,7 @@ import { api } from "./api.ts";
 import { useStore } from "./store.ts";
 
 /**
- * The optional features this organization has switched on (Settings → General → Mods). They come with
+ * The Marketplace items this organization has added (Apple, Storage, Code…). They come with
  * GET /api/me and stay current through the "features" event. A hub that doesn't know about
  * features yet sends none, and then everything is on, so nothing anyone uses disappears.
  */
@@ -32,4 +32,9 @@ export async function setFeatures(patch: Partial<Features>): Promise<Features> {
     useStore.setState((s) => (s.me ? { me: { ...s.me, features: before ?? undefined } } : {}));
     throw e;
   }
+}
+
+/** The hub turned one on itself (POST /api/apple/add): show it at once, before its "features" event. */
+export function markFeature(key: FeatureKey, on: boolean): void {
+  useStore.setState((s) => (s.me ? { me: { ...s.me, features: { ...resolveFeatures(s.me.features ?? null), [key]: on } } } : {}));
 }

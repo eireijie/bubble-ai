@@ -12,16 +12,17 @@ import { useMemo, useSyncExternalStore } from "react";
  *   #/computers[/<id>[/teach/<agentId>]]  devices and their agents' computers, live view, teaching a task
  *   #/computers/d/<nodeId>           one device's page (#/nodes[/<nodeId>] still lands here)
  *   #/marketplace[/<section>][/for/<agentId>]  apps and skills to get, and what devices already have (MARKET_SECTIONS); "for" adds to one agent
- *   #/marketplace/app/<key>[/for/<agentId>]  one app's page (b:<catalog id>, r:<registry name>, c:<added app id>)
+ *   #/marketplace/devices/<nodeId>   This computer, showing only what one device's AI tools have
+ *   #/marketplace/app/<key>[/for/<agentId>]  one item's page (b:<catalog id>, r:<registry name>, c:<added app id>, m:<feature key>)
  *   #/connectors, #/skills           older addresses of the marketplace (installed apps, skills)
  *   #/settings[/<page>[/<item>]]     the Profile (no page), and your settings and the organization's (see SETTINGS_PAGES); a pop-up on desktops; <item> opens one thing in a page (a skill)
  *   #/join/<code>                    accept an invite (signed out)
  *   #/authorize/<requestId>          let an app (Grok, ChatGPT, Claude…) connect as an agent (the hub's /oauth/authorize sends people here)
  *   #/welcome[/intro]                first-run onboarding; /intro opens on "what Bubble AI is"
  *   #/help                           help: finish setup, why a helper isn't answering, words you'll see
- *   #/mods                           mods: optional parts of Bubble AI, switched on or off
+ *   #/mods, #/marketplace/mods       older addresses: the Marketplace (everything that was a mod is an item there)
  *   #/here[/<agentId>]               "Here's your Bubble AI": what setup turned on, each undoable (onboarding's last page)
- *   #/code                           Code (a mod): terminals on your computers
+ *   #/code                           Code (a Marketplace item): terminals on your computers
  *   #/                               the chat you were last in on desktops, the chats list on phones (App.tsx)
  *   #/chats                          channel list (phones; desktops show every chat)
  *
@@ -39,13 +40,12 @@ export type Route =
   | { view: "about" }
   | { view: "tasks" }
   | { view: "computers"; computerId: string | null; teach?: string | null; deviceId?: string | null; /** its live screen (#/computers/<id>/watch) */ watch?: boolean }
-  | { view: "marketplace"; section?: MarketSection | null; app?: string | null; /** adding for one agent: what is added goes to it alone */ forAgent?: string | null }
+  | { view: "marketplace"; section?: MarketSection | null; app?: string | null; /** adding for one agent: what is added goes to it alone */ forAgent?: string | null; /** This computer, showing one device's finds (#/marketplace/devices/<nodeId>) */ device?: string | null }
   | { view: "connectors" }
   | { view: "skills" }
   | { view: "settings"; page?: SettingsPage | null; item?: string | null }
   | { view: "welcome"; intro?: boolean }
   | { view: "help" }
-  | { view: "mods" }
   | { view: "here"; agentId?: string | null }
   | { view: "code" }
   | { view: "chats" }
@@ -54,7 +54,7 @@ export type Route =
 
 export const AGENT_TABS = ["overview", "notes", "wallpaper", "settings", "more", "library", "screen", "voice", "role", "harness", "effort", "look", "soul", "instructions", "model", "device", "computer", "access", "background", "routines", "memory", "skills", "apps", "permissions", "connect", "runs", "watches", "remove"] as const;
 export type AgentTab = (typeof AGENT_TABS)[number];
-export const SETTINGS_PAGES = ["profile", "preferences", "notifications", "usage", "voice", "appearance", "security", "devices", "general", "access", "agent-defaults", "people", "agents", "harnesses", "memory", "buddy", "logins", "storage", "apple", "apps", "skills", "connections", "data", "updates", "learn", "mods"] as const;
+export const SETTINGS_PAGES = ["profile", "preferences", "notifications", "usage", "voice", "appearance", "security", "devices", "general", "access", "agent-defaults", "people", "agents", "harnesses", "memory", "logins", "apps", "skills", "connections", "data", "updates", "learn"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 /** Settings pages that were merged into another: an old link lands on the page that holds them now. */
 export const SETTINGS_REDIRECTS: Record<string, SettingsPage> = { models: "harnesses", runtimes: "harnesses", computers: "devices", mobile: "devices" };
@@ -85,8 +85,8 @@ export function parseRoute(hash: string): Route {
     case "inbox":
       return { view: "dashboard" };
     case "marketplace":
-      // mods have one home now: their own page
-      if (parts[1] === "mods") return { view: "mods" };
+      // what were mods are Marketplace items now: the old address opens the Marketplace
+      if (parts[1] === "mods") return { view: "marketplace", section: null };
     {
       // "/for/<agentId>" at the end: adding for one agent (on the list and on an app's page)
       const forAt = parts.length >= 3 && parts[parts.length - 2] === "for" ? parts.length - 2 : -1;
@@ -95,6 +95,8 @@ export function parseRoute(hash: string): Route {
       const extra = forAgent ? { forAgent } : {};
       // one app's page; a registry name has slashes in it, so it's encoded as one part
       if (rest[1] === "app") return rest[2] ? { view: "marketplace", section: null, app: rest.slice(2).join("/"), ...extra } : { view: "marketplace", section: null, ...extra };
+      // This computer for one device: #/marketplace/devices/<nodeId>
+      if (rest[1] === "devices" && rest[2]) return { view: "marketplace", section: "devices", device: rest[2], ...extra };
       return { view: "marketplace", section: MARKET_SECTIONS.find((x) => x === rest[1]) ?? null, ...extra };
     }
     case "connectors":
@@ -119,6 +121,9 @@ export function parseRoute(hash: string): Route {
       // devices live inside Computers now
       return { view: "computers", computerId: null, ...(parts[1] ? { deviceId: parts[1] } : {}) };
     case "settings": {
+      // Mods, Apple, Storage and Desk buddy were settings pages; they are Marketplace items now
+      if (parts[1] === "mods") return { view: "marketplace", section: null };
+      if (parts[1] === "apple" || parts[1] === "storage" || parts[1] === "buddy") return { view: "marketplace", section: null, app: `m:${parts[1]}` };
       const page = SETTINGS_PAGES.find((p) => p === parts[1]) ?? SETTINGS_REDIRECTS[parts[1] ?? ""] ?? null;
       // one thing inside a page, e.g. a skill: #/settings/skills/<id>
       return { view: "settings", page, ...(page && parts[2] ? { item: parts.slice(2).join("/") } : {}) };
@@ -128,7 +133,7 @@ export function parseRoute(hash: string): Route {
     case "help":
       return { view: "help" };
     case "mods":
-      return { view: "mods" };
+      return { view: "marketplace", section: null };
     case "here":
       return { view: "here", agentId: parts[1] ?? null };
     case "code":
@@ -161,7 +166,7 @@ export function href(r: Route): string {
     case "dashboard":
       return "#/dashboard";
     case "marketplace":
-      return (r.app ? `#/marketplace/app/${encodeURIComponent(r.app)}` : "#/marketplace" + (r.section && r.section !== "all" ? `/${r.section}` : "")) + (r.forAgent ? `/for/${encodeURIComponent(r.forAgent)}` : "");
+      return (r.app ? `#/marketplace/app/${encodeURIComponent(r.app)}` : "#/marketplace" + (r.section && r.section !== "all" ? `/${r.section}` : "") + (r.section === "devices" && r.device ? `/${encodeURIComponent(r.device)}` : "")) + (r.forAgent ? `/for/${encodeURIComponent(r.forAgent)}` : "");
     case "connectors":
       return "#/connectors";
     case "skills":
@@ -182,8 +187,6 @@ export function href(r: Route): string {
       return r.intro ? "#/welcome/intro" : "#/welcome";
     case "help":
       return "#/help";
-    case "mods":
-      return "#/mods";
     case "here":
       return "#/here" + (r.agentId ? `/${r.agentId}` : "");
     case "code":
@@ -237,7 +240,6 @@ export function isDialogRoute(r: Route): boolean {
     case "marketplace":
     case "connectors":
     case "skills":
-    case "mods":
     case "help":
     case "about":
       return true;
@@ -262,7 +264,7 @@ export function popupSize(r: Route): PopupSize {
   // your Profile, the settings home: 820 wide, two columns
   if (r.view === "settings" && !r.page) return "account";
   // Connect apps (round 8): its own 940 × 690 glass pop-up
-  if (r.view === "marketplace" || r.view === "connectors" || r.view === "skills" || r.view === "mods") return "apps";
+  if (r.view === "marketplace" || r.view === "connectors" || r.view === "skills") return "apps";
   if (r.view === "dashboard" || (r.view === "agents" && !r.agentId) || r.view === "help" || r.view === "about") return "medium";
   return "large";
 }
@@ -273,7 +275,6 @@ export function popupKey(r: Route): string {
     case "marketplace":
     case "connectors":
     case "skills":
-    case "mods":
       return "marketplace";
     case "agents":
       return r.agentId ? `agent:${r.agentId}` : "agents";

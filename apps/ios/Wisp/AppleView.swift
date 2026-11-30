@@ -3,9 +3,11 @@ import MapKit
 import SwiftUI
 
 /**
- * More → Apple (PhoneApple.dc.html): where Location comes from and what this iPhone allows, the
- * places it watches, the Mac that answers for Messages, what agents may do in each app, and
- * which agents. Owners change it; members can look (and still allow location on their phone).
+ * Apple's page in the Marketplace (PhoneApple.dc.html): before it's added, what it is and Add; once
+ * added, where Location comes from and what this iPhone allows, the places it watches, the Mac that
+ * answers for Messages, what agents may do in each app, which agents (every one but those switched
+ * off from their own profile), and Remove. Owners change it; members can look (and still allow
+ * location on their phone).
  */
 struct AppleView: View {
   @Environment(Store.self) private var store
@@ -17,22 +19,43 @@ struct AppleView: View {
   @State private var retried = 0
   @State private var editing: ApplePlace?
   @State private var adding = false
+  @State private var removing = false
+  @State private var busy = false
 
   private var info: AppleInfo? { store.apple }
   private var owner: Bool { store.isOwner }
   private var animation: Animation { Motion.pick(Motion.settle, reduceMotion) }
 
+  /** added: the hub says so (older hubs answer only once it is) */
+  private var added: Bool { info?.on ?? store.features.apple }
+  static let line = "iMessage and SMS, Contacts, Calendar, Reminders, Location"
+
   var body: some View {
     MarketScreen(title: "Apple", screenId: "apple") {
-      if !owner { MarketNote(text: "Only owners can change these. You can see how they're set.") }
       if let info {
-        locationSection(info)
-        if info.settings.levels.location == 2 {
-          placesSection(info).transition(.opacity)
+        MarketItemHead(name: "Apple", line: added ? info.mac.map { "Added · through \($0.name)" } ?? "Added" : Self.line, tile: { AppleLogoTile(size: 56) }) {
+          if !added && owner { GoPill(title: "Add", busy: busy) { add() }.accessibilityLabel("Add Apple").accessibilityIdentifier("apple-add") }
         }
-        messagesSection(info)
-        appsSection(info)
-        agentsSection(info)
+        if !owner { MarketNote(text: added ? "Only owners can change these. You can see how they're set." : "Only owners can add this.") }
+        if added {
+          locationSection(info)
+          if info.settings.levels.location == 2 {
+            placesSection(info).transition(.opacity)
+          }
+          messagesSection(info)
+          appsSection(info)
+          agentsSection(info)
+          if owner {
+            Button("Remove", role: .destructive) { removing = true }
+              .buttonStyle(.pill(.danger)).disabled(busy).accessibilityIdentifier("apple-remove")
+          }
+        } else {
+          CardGroup {
+            RowLabel(title: "Through", value: info.mac?.name ?? (info.macs.isEmpty ? "Needs a Mac" : "Pick a Mac"), chevron: false)
+            RowLabel(title: "Agents", value: "All", chevron: false)
+          }
+          caption("Agents read your texts, contacts, calendar and reminders through your Mac, and ask before sending or changing anything.")
+        }
       } else if !loaded {
         ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
       }
@@ -46,8 +69,30 @@ struct AppleView: View {
         save(places: (info?.settings.places ?? []).map { $0.id == changed.id ? changed : $0 })
       }
     }
+    .confirmationDialog("Remove Apple?", isPresented: $removing, titleVisibility: .visible) {
+      Button("Remove", role: .destructive) { remove() }
+    } message: { Text("Agents stop using Messages, Contacts, Calendar, Reminders and Location. Your choices come back if you add it again.") }
     .task { await load() }
     .bubbleRefresh { await load() }
+  }
+
+  /** Add: every Mac app at Read for every agent, then the Mac's permissions where they're missing. */
+  private func add() {
+    busy = true
+    Task {
+      do { try await store.addApple(); error = nil } catch is Store.Stale {} catch { self.error = error.localizedDescription }
+      busy = false
+    }
+  }
+
+  private func remove() {
+    busy = true
+    Task {
+      var next = store.features
+      next.apple = false
+      do { try await store.setFeatures(next); await load(); error = nil } catch is Store.Stale {} catch { self.error = error.localizedDescription }
+      busy = false
+    }
   }
 
   // MARK: Location
@@ -239,19 +284,30 @@ struct AppleView: View {
 
   // MARK: Agents
 
+  /** Every agent, new ones too, but the ones switched off from their own Apps and skills (each name opens it). */
   @ViewBuilder private func agentsSection(_ info: AppleInfo) -> some View {
     let s = info.settings
+    let off = s.allAgents ? info.agents.filter { !s.allows($0.id) } : info.agents.filter { s.allows($0.id) }
     VStack(alignment: .leading, spacing: 6) {
       MarketLabel("Agents")
-      AgentAccessPicker(
-        allAgents: Binding(get: { s.allAgents }, set: { save(AppleSettingsPatch(allAgents: $0)) }),
-        isOn: { agent in Binding(get: { s.agentIds.contains(agent.id) }, set: { on in
-          save(AppleSettingsPatch(agentIds: on ? s.agentIds + [agent.id] : s.agentIds.filter { $0 != agent.id }))
-        }) },
-        subtitle: { agent in info.agents.first { $0.id == agent.id }?.role ?? "@\(agent.handle)" },
-        disabled: !owner
-      )
+      CardGroup {
+        RowLabel(title: "Agents", value: s.allAgents ? (off.isEmpty ? "All" : "All but \(Self.names(off))") : (off.isEmpty ? "None" : "Only \(Self.names(off))"), chevron: false)
+          .accessibilityIdentifier("apple-agents")
+        ForEach(off) { ref in
+          if let agent = store.agent(ref.id) {
+            NavigationLink { AgentAppsPage(agent: agent) } label: {
+              RowLabel(title: ref.name, subtitle: s.allAgents ? "Switched off" : "Can use Apple")
+            }.buttonStyle(.plain)
+          }
+        }
+      }
+      caption("Switch one agent off from its profile, under Apps and skills.")
     }
+  }
+
+  /** "Dio", "Dio and Nova", "3 agents" */
+  static func names(_ list: [AppleInfo.AgentRef]) -> String {
+    list.count == 1 ? list[0].name : list.count == 2 ? "\(list[0].name) and \(list[1].name)" : "\(list.count) agents"
   }
 
   // MARK: saving

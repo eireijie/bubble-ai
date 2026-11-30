@@ -394,9 +394,9 @@ function Shells({ lead, note, store }: { lead?: ReactNode; note?: string | null;
               <SquareTerminal size={22} strokeWidth={1.6} className="text-[#8e8e96]" />
               {!on ? (
                 <>
-                  <p className="text-[13px] text-[#a1a1aa]">Code is turned off.</p>
-                  <a href={href({ view: "mods" })} className="text-[12.5px] text-[#6aa2ff] hover:text-[#9cc2ff]">
-                    Mods
+                  <p className="text-[13px] text-[#a1a1aa]">Code isn't added.</p>
+                  <a href={href({ view: "marketplace", app: "m:code" })} className="text-[12.5px] text-[#6aa2ff] hover:text-[#9cc2ff]">
+                    Add it
                   </a>
                 </>
               ) : targets === null ? (

@@ -1,14 +1,13 @@
 import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Check, ChevronRight, Laptop, Smartphone, X } from "lucide-react";
-import { APPLE_APPS, APPLE_APP_INFO, type AppleApp, type AppleLevel, type AppleMacStatus, type ApplePlace, type AppleSettings, type AppleView, type APPLE_SETTINGS_PANES } from "@bubble-ai/core";
+import { APPLE_APPS, APPLE_APP_INFO, FEATURE_INFO, appleAgentAllowed, type AppleApp, type AppleLevel, type AppleMacStatus, type ApplePlace, type AppleSettings, type AppleView, type APPLE_SETTINGS_PANES } from "@bubble-ai/core";
 import { api, observeEvents } from "../../api.ts";
 import { href } from "../../router.ts";
-import { useFeature } from "../../features.ts";
+import { markFeature, setFeatures, useFeature } from "../../features.ts";
 import { useStore } from "../../store.ts";
-import { AppleIcon, AppleSeg } from "../../components/AppleParts.tsx";
-import { Switch } from "../../components/MarketParts.tsx";
-import { AgentAvatar, Modal, cx } from "../../components/ui.tsx";
-import { OwnersOnly } from "./parts.tsx";
+import { AppleIcon, AppleLogo, AppleSeg } from "../../components/AppleParts.tsx";
+import { FactRow, ItemHead, RemoveBtn, RemoveConfirm, Rows, Switch, Tile } from "../../components/MarketParts.tsx";
+import { AgentAvatar, Button, Loader, Modal, cx } from "../../components/ui.tsx";
 
 type Pane = (typeof APPLE_SETTINGS_PANES)[number];
 type Mac = AppleView["macs"][number];
@@ -86,47 +85,70 @@ function merged(s: AppleSettings, patch: ApplePatch): AppleSettings {
 }
 
 /**
- * Settings → Apple (the Apple mod): which Mac and iPhone answer, what agents may do in each app,
- * which agents, and what they bring up on their own. Owners change it; members see it.
+ * After Add (or a higher level): ask the Mac for what those apps need, with macOS's own prompt
+ * where it has one. True when only System Settings can grant it (Full Disk Access, or something
+ * macOS already refused): then the permissions sheet should open.
  */
-export function ApplePage() {
+export async function askMac(view: AppleView, apps: readonly AppleApp[], onView: (v: AppleView) => void): Promise<boolean> {
+  const m = activeMac(view);
+  if (!m?.online) return false;
+  const panes = [...new Set(apps.filter((a) => APPLE_APP_INFO[a].where === "mac").flatMap((a) => panesToAsk(a, view.settings.levels[a], m.status)))];
+  if (panes.length === 0) return false;
+  if (panes.some((p) => p === "fullDiskAccess" || m.status?.[MAC_PERMISSIONS.find((x) => x.pane === p)!.key] === "denied")) return true;
+  for (const pane of panes) onView(await api<AppleView>("POST", "/api/apple/mac/permission", { pane }));
+  return false;
+}
+
+/** Who has Apple: everyone, everyone but a few (switched off on their own Apps and skills), or a hand-picked few from before. */
+export function appleAgents(s: Pick<AppleSettings, "allAgents" | "agentIds" | "offAgentIds">, agents: AppleView["agents"]): { all: boolean; listed: AppleView["agents"]; using: AppleView["agents"] } {
+  const using = agents.filter((a) => appleAgentAllowed(s, a.id));
+  if (s.allAgents) return { all: true, listed: agents.filter((a) => s.offAgentIds.includes(a.id)), using };
+  return { all: false, listed: using, using };
+}
+
+const LINE = "iMessage and SMS, Contacts, Calendar, Reminders, Location";
+const REMOVE_BODY = "Agents stop using Messages, Contacts, Calendar, Reminders and Location. Your choices come back if you add it again.";
+
+/**
+ * Apple, a Marketplace item: which Mac and iPhone answer, what agents may do in each app, and what
+ * they bring up on their own. Add turns it on for every agent; one agent is switched off from its
+ * own Apps and skills. Owners change it; members see it. `openSheet` opens the Mac's permissions
+ * sheet once it loads (Add from the Marketplace list, when only System Settings can allow it).
+ */
+export function ApplePage({ openSheet = false, onAdded }: { openSheet?: boolean; /** after Add (the Marketplace shows its toast) */ onAdded?: () => void }) {
   const isOwner = useStore((s) => s.me)?.role === "owner";
+  const added = useFeature("apple");
   const [view, setView] = useState<AppleView | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [off, setOff] = useState(false);
   /** the Mac whose permissions sheet is open */
   const [sheet, setSheet] = useState<string | null>(null);
   const [speak, setSpeak] = useState<SpeakKind | null>(null);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [asked, setAsked] = useState(false);
 
-  const modOn = useFeature("apple");
   useEffect(() => {
     let live = true;
-    let tries = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const load = (): Promise<void> =>
       api<AppleView>("GET", "/api/apple").then(
-        (v) => {
-          if (!live) return;
-          setView(v);
-          setOff(false);
-        },
-        (e: { status?: number; message?: string }) => {
-          if (!live) return;
-          if (e.status === 404) {
-            // switched on a moment ago and the hub may not have saved it yet: look again before saying it's off
-            if (modOn && tries++ < 3) timer = setTimeout(() => void load(), 700);
-            else setOff(true);
-          } else setError(e.message ?? "Couldn't load Apple settings.");
-        },
+        (v) => void (live && setView(v)),
+        (e: Error) => void (live && setError(e.message ?? "Couldn't load Apple.")),
       );
     void load();
     const stop = observeEvents((e) => e.type === "apple_changed" && void load());
     return () => {
       live = false;
-      clearTimeout(timer);
       stop();
     };
-  }, [modOn]);
+  }, [added]);
+
+  useEffect(() => {
+    if (!openSheet || asked || !view) return;
+    setAsked(true);
+    const m = activeMac(view);
+    if (m) setSheet(m.nodeId);
+  }, [openSheet, view, asked]);
 
   const save = async (patch: ApplePatch) => {
     if (!view) return;
@@ -141,18 +163,39 @@ export function ApplePage() {
     }
   };
 
-  /** Turning an app on asks macOS for what it needs: its own prompt where it has one, else the permissions sheet. */
+  /** Turning an app up asks macOS for what it needs: its own prompt where it has one, else the permissions sheet. */
   const setLevel = async (app: AppleApp, level: AppleLevel) => {
     await save({ levels: { [app]: level } });
-    if (!view || APPLE_APP_INFO[app].where !== "mac" || level <= view.settings.levels[app]) return;
-    const m = activeMac(view);
-    if (!m?.online) return;
-    const panes = panesToAsk(app, level, m.status);
-    if (panes.length === 0) return;
-    // Full Disk Access and anything macOS already refused can only be switched on in System Settings
-    if (panes.some((p) => p === "fullDiskAccess" || m.status?.[MAC_PERMISSIONS.find((x) => x.pane === p)!.key] === "denied")) return setSheet(m.nodeId);
+    if (!view || level <= view.settings.levels[app]) return;
+    const next = { ...view, settings: merged(view.settings, { levels: { [app]: level } }) };
     try {
-      for (const pane of panes) setView(await api<AppleView>("POST", "/api/apple/mac/permission", { pane }));
+      if (await askMac(next, [app], setView)) setSheet(activeMac(next)!.nodeId);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  const add = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const v = await api<AppleView>("POST", "/api/apple/add", {});
+      setView(v);
+      markFeature("apple", true);
+      onAdded?.();
+      if (await askMac(v, APPLE_APPS, setView)) setSheet(activeMac(v)!.nodeId);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setRemoving(false);
+    setError(null);
+    try {
+      await setFeatures({ apple: false });
     } catch (e) {
       setError((e as Error).message);
     }
@@ -164,29 +207,51 @@ export function ApplePage() {
     if (mac.online && view && APPLE_APPS.some((a) => needsPermission(a, view.settings.levels[a], mac.status))) setSheet(mac.nodeId);
   };
 
-  if (off)
-    return (
-      <>
-        <p className="text-sm text-muted">
-          Apple is off.{" "}
-          <a className="text-accent-text hover:underline" href={href({ view: "mods" })}>
-            Add it
-          </a>
-        </p>
-      </>
-    );
-
   const mac = view ? activeMac(view) : null;
   const phone = view ? activePhone(view) : null;
   const s = view?.settings;
   const sheetMac = sheet ? view?.macs.find((m) => m.nodeId === sheet) : undefined;
+  const who = view && s ? appleAgents(s, view.agents) : null;
+
+  const head = (
+    <ItemHead
+      tile={
+        <Tile size={56}>
+          <AppleLogo size={28} />
+        </Tile>
+      }
+      name="Apple"
+      line={added ? (mac ? `Added · through ${mac.name}` : "Added") : LINE}
+    >
+      {!added && isOwner && (
+        <Button variant="primary" onClick={() => void add()} disabled={busy || !view}>
+          Add
+        </Button>
+      )}
+    </ItemHead>
+  );
+
+  if (!added)
+    return (
+      <div className="space-y-4">
+        {head}
+        {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
+        <Rows>
+          <FactRow label="Through" value={!view ? "" : [mac?.name, phone?.name].filter(Boolean).join(" · ") || "Needs a Mac"} />
+          <FactRow label="Agents" value={who ? agentsLine(who) : ""} />
+          <FactRow label="More" onClick={() => setMore(!more)} open={more} />
+        </Rows>
+        {more && <p className="px-1 text-[14px] leading-[22px] text-muted">{FEATURE_INFO.apple.description}</p>}
+        {!isOwner && <p className="px-1 text-[13px] text-muted">Only owners can add this.</p>}
+      </div>
+    );
 
   return (
-    <div className="max-w-[760px]">
-      <OwnersOnly show={!isOwner} />
-      {error && <p className="mb-4 text-sm text-bad">{error}</p>}
-      {!view || !s ? (
-        !error && <p className="text-sm text-muted">Loading…</p>
+    <div className="space-y-6">
+      {head}
+      {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
+      {!view || !s || !who ? (
+        !error && <Loader />
       ) : (
         <div className="flex flex-col gap-7">
           <Group title="Through">
@@ -215,7 +280,7 @@ export function ApplePage() {
               );
             })}
             {view.iphones.length === 0 ? (
-              <DeviceRow icon={<Smartphone size={18} strokeWidth={1.7} />} name="No iPhone yet" sub="Turn on Apple in Bubble AI on your iPhone" />
+              <DeviceRow icon={<Smartphone size={18} strokeWidth={1.7} />} name="No iPhone yet" sub="Open Bubble AI on your iPhone for Location" />
             ) : (
               view.iphones.map((p) => {
                 const used = p.id === phone?.id;
@@ -252,6 +317,7 @@ export function ApplePage() {
                 const where = info.where === "mac" ? mac : phone;
                 const state = info.where === "mac" && mac && level > 0 ? permissionState(app, level, mac.status) : null;
                 const problem = state === "needed";
+                const status = !where ? (info.where === "mac" ? (view.macs.length ? "No Mac picked" : "No Mac yet") : "No iPhone yet") : level === 0 ? "Off" : state === "allowed" ? "Allowed" : state === "unknown" ? `Not checked on ${where.name} yet` : `On ${where.name}`;
                 return (
                   <div key={app} className="flex flex-wrap items-center gap-x-3 gap-y-2.5 px-3.5 py-3">
                     <AppleIcon app={app} size={36} />
@@ -269,7 +335,7 @@ export function ApplePage() {
                           )}
                         </div>
                       ) : (
-                        <div className="truncate text-[13px] text-muted">{!where ? (info.where === "mac" ? (view.macs.length ? "No Mac picked" : "No Mac yet") : "No iPhone yet") : level === 0 ? "Off" : state === "allowed" ? `Allowed on ${where.name}` : state === "unknown" ? `Not checked on ${where.name} yet` : `On ${where.name}`}</div>
+                        <div className="truncate text-[13px] text-muted">{app === "messages" ? `iMessage and SMS · ${status.charAt(0).toLowerCase()}${status.slice(1)}` : status}</div>
                       )}
                     </div>
                     <AppleSeg
@@ -286,16 +352,6 @@ export function ApplePage() {
             </Box>
           </section>
 
-          <section aria-labelledby="apple-agents" className="flex flex-col gap-2">
-            <GroupTitle id="apple-agents">Agents</GroupTitle>
-            <Box>
-              {view.agents.length === 0 && <p className="px-3.5 py-3 text-[13px] text-muted">No agents yet.</p>}
-              {view.agents.map((a) => (
-                <AgentRow key={a.id} agent={a} on={s.allAgents || s.agentIds.includes(a.id)} disabled={!isOwner} onChange={(on) => void save(agentsPatch(s, view.agents, a.id, on))} />
-              ))}
-            </Box>
-          </section>
-
           <section aria-labelledby="apple-speak" className="flex flex-col gap-2">
             <GroupTitle id="apple-speak">Speak up about</GroupTitle>
             <Box>
@@ -308,20 +364,65 @@ export function ApplePage() {
               ))}
             </Box>
           </section>
+
+          <Box>
+            <div className="flex min-h-[52px] items-center gap-3 px-3.5 py-2">
+              <span className="flex-1 text-[14px] font-medium">Agents</span>
+              <AgentStack agents={who.using} />
+              <span className="min-w-0 truncate text-[13.5px] text-muted">
+                {who.all && who.listed.length === 0 ? "All" : who.all ? "All but " : who.listed.length ? "Only " : "None"}
+                {who.listed.map((a, i) => (
+                  <span key={a.id}>
+                    {i > 0 && ", "}
+                    <a className="text-accent-text hover:underline" href={href({ view: "agents", agentId: a.id, tab: "apps" })}>
+                      {a.name}
+                    </a>
+                  </span>
+                ))}
+              </span>
+            </div>
+          </Box>
+
+          {isOwner ? (
+            <div>
+              <RemoveBtn className="-ml-3.5" onClick={() => setRemoving(true)}>
+                Remove
+              </RemoveBtn>
+            </div>
+          ) : (
+            <p className="px-1 text-[13px] text-muted">Only owners can change this.</p>
+          )}
         </div>
       )}
       {sheetMac && <MacSheet mac={sheetMac} onView={setView} onClose={() => setSheet(null)} />}
       {speak && s && <SpeakUpDialog kind={speak} settings={s} isOwner={isOwner} save={save} onClose={() => setSpeak(null)} />}
+      {removing && <RemoveConfirm name="Apple" body={REMOVE_BODY} onCancel={() => setRemoving(false)} onRemove={() => void remove()} />}
     </div>
   );
 }
 
-/** Ticking an agent on or off. Every agent ticked is "every agent", which includes ones added later. */
-export function agentsPatch(s: AppleSettings, agents: AppleView["agents"], id: string, on: boolean): ApplePatch {
-  const current = s.allAgents ? agents.map((a) => a.id) : s.agentIds.filter((x) => agents.some((a) => a.id === x));
-  const next = on ? [...new Set([...current, id])] : current.filter((x) => x !== id);
-  if (agents.length > 0 && agents.every((a) => next.includes(a.id))) return { allAgents: true, agentIds: [] };
-  return { allAgents: false, agentIds: next };
+/** The Agents row as words: "All", "All but Dio", "Only Remy". */
+function agentsLine(who: ReturnType<typeof appleAgents>): string {
+  const names = who.listed.map((a) => a.name).join(", ");
+  return who.all ? (names ? `All but ${names}` : "All") : names ? `Only ${names}` : "None";
+}
+
+/** Up to four of the agents that use Apple, overlapped. */
+function AgentStack({ agents }: { agents: AppleView["agents"] }) {
+  const all = useStore((s) => s.agents);
+  if (agents.length === 0) return null;
+  return (
+    <span aria-hidden className="flex shrink-0">
+      {agents.slice(0, 4).map((a, i) => {
+        const full = all.find((x) => x.id === a.id);
+        return (
+          <span key={a.id} className={cx("rounded-full ring-2 ring-panel", i > 0 && "-ml-1.5")}>
+            <AgentAvatar agent={full ?? { name: a.name, handle: a.handle, harness: "claude" }} size={22} interactive={false} />
+          </span>
+        );
+      })}
+    </span>
+  );
 }
 
 // --- small pieces ---------------------------------------------------------------------------
@@ -369,20 +470,6 @@ function Online({ on }: { on: boolean }) {
       <span aria-hidden className={cx("size-[7px] rounded-full", on ? "bg-ok" : "bg-faint")} />
       {on ? "Online" : "Offline"}
     </span>
-  );
-}
-
-function AgentRow({ agent, on, disabled, onChange }: { agent: AppleView["agents"][number]; on: boolean; disabled: boolean; onChange: (on: boolean) => void }) {
-  const full = useStore((s) => s.agents.find((a) => a.id === agent.id));
-  return (
-    <label className={cx("flex items-center gap-3 px-3.5 py-2.5", !disabled && "cursor-pointer hover:bg-hover")}>
-      <AgentAvatar agent={full ?? { name: agent.name, handle: agent.handle, harness: "claude" }} size={32} interactive={false} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14px] font-medium">{agent.name}</span>
-        <span className="block truncate text-[13px] text-muted">{agent.role ?? `@${agent.handle}`}</span>
-      </span>
-      <input type="checkbox" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="size-[18px] shrink-0 accent-[var(--accent-chats)]" />
-    </label>
   );
 }
 

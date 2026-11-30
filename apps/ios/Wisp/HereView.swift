@@ -3,7 +3,7 @@ import SwiftUI
 
 /**
  * "Here's your Bubble AI": what setup really turned on, read from the hub, ticking in one by one. Each
- * row can be undone where Bubble AI has a way to (routines and watches pause, mods turn off); what
+ * row can be undone where Bubble AI has a way to (routines and watches pause, items are removed); what
  * isn't ready says so with the one step that fixes it. Below, "When you're ready", which stays in
  * More as "Finish setup" until it's done.
  */
@@ -35,7 +35,7 @@ struct HereView: View {
   @State private var apps: [String]?
   @State private var notes: Int?
   @State private var shown = 0
-  /** mods that were on when the page opened: undoing one keeps its row, as "Undone." */
+  /** items that were added when the page opened: undoing one keeps its row, as "Undone." */
   @State private var mods: [FeatureKey]?
   @State private var firstLook = false
   @State private var cheered = false
@@ -180,7 +180,7 @@ struct HereView: View {
         next[k] = !off
         try await store.setFeatures(next)
       }) : nil
-      rows.append(Row(id: "m:\(k.rawValue)", symbol: "puzzlepiece", title: "\(k.name) mod", sub: "Turned on.", toggle: toggle))
+      rows.append(Row(id: "m:\(k.rawValue)", symbol: k.symbol, title: k.name, sub: "Added.", toggle: toggle))
     }
     // asked for only after its first finished job (in its chat); until then it waits, uncounted
     let status = store.notificationStatus
@@ -236,7 +236,7 @@ struct HereView: View {
     }.count
   }
 
-  /** The apps this agent can read: its connected apps, then the Apple apps the Apple mod lets it read. */
+  /** The apps this agent can read: its connected apps, then the Apple apps Apple lets it read. */
   private func appNames(_ agent: Agent) -> [String] {
     var names = store.connectors.filter { $0.enabled != false && $0.has(agent.id) }.map(\.name)
     if store.features.apple, let apple = store.apple, apple.settings.allAgents || apple.settings.agentIds.contains(agent.id), !apple.macs.isEmpty {

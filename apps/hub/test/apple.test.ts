@@ -11,7 +11,7 @@ import { buildHub } from "../src/app.ts";
 import { readLine, span } from "../src/apple.ts";
 import type { Hub } from "../src/hub.ts";
 
-/** The Apple mod against a pretend Mac: what it's asked, and what it answers. */
+/** Apple (a Marketplace item) against a pretend Mac: what it's asked, and what it answers. */
 let dir: string;
 let base: string;
 let hub: Hub;
@@ -98,25 +98,54 @@ afterAll(async () => {
   await fsp.rm(dir, { recursive: true, force: true });
 });
 
-describe("while the mod is off", () => {
-  it("answers nothing and gives agents no tools", async () => {
+const appleTools = async (token: string) => (await (await tools(token)).listTools()).tools.map((t) => t.name).filter((n) => n.startsWith("apple_"));
+
+describe("before it's added", () => {
+  it("shows its page (which Mac it would use) but answers agents nothing and gives them no tools", async () => {
     expect((await api("GET", "/api/me")).data.features.apple).toBe(false);
-    expect((await api("GET", "/api/apple")).status).toBe(404);
-    const mcp = await tools(scoutToken);
-    expect((await mcp.listTools()).tools.some((t) => t.name.startsWith("apple_"))).toBe(false);
+    const v = await api("GET", "/api/apple");
+    expect(v.status).toBe(200);
+    expect(v.data.on).toBe(false);
+    expect(v.data.macs).toEqual([expect.objectContaining({ nodeId: macId })]);
+    expect(await appleTools(scoutToken)).toEqual([]);
+    const r = await api("POST", "/api/apple/agent", { op: "messages_read", chat: "Sam", limit: 5 }, scoutToken);
+    expect(r.status).toBe(404);
+    expect(r.data.error).toBe("Apple isn't added. Add it in the Marketplace.");
+    // an agent's token can't add it
+    expect((await api("POST", "/api/apple/add", {}, scoutToken)).status).toBe(403);
+  });
+});
+
+describe("adding it", () => {
+  it("turns every Mac app on to Read for every agent, new ones too, and the agent tools say iMessage and SMS", async () => {
+    const v = (await api("POST", "/api/apple/add", {})).data;
+    expect(v.on).toBe(true);
+    expect((await api("GET", "/api/me")).data.features.apple).toBe(true);
+    // no iPhone has reported yet, so Location waits
+    expect(v.settings.levels).toEqual({ messages: 1, contacts: 1, calendar: 1, reminders: 1, location: 0 });
+    expect(v.settings).toMatchObject({ allAgents: true, offAgentIds: [] });
+    expect(await appleTools(scoutToken)).toEqual(expect.arrayContaining(["apple_messages_recent", "apple_messages_read", "apple_contacts_search", "apple_calendar_list", "apple_reminders_list"]));
+    const listed = (await (await tools(scoutToken)).listTools()).tools.find((t) => t.name === "apple_messages_recent")!;
+    expect(listed.description).toMatch(/iMessage and SMS/);
+    // a brand-new agent has it too
+    const nova = (await api("POST", "/api/agents", { handle: "nova", name: "Nova", harness: "custom" })).data;
+    const novaToken = (await api("POST", `/api/agents/${nova.id}/token`)).data.token;
+    expect(await appleTools(novaToken)).toContain("apple_messages_recent");
+    // switched off from Nova's profile: just Nova loses it
+    const off = (await api("DELETE", `/api/apple/agents/${nova.id}`)).data;
+    expect(off.settings).toMatchObject({ allAgents: true, offAgentIds: [nova.id] });
+    expect(await appleTools(novaToken)).toEqual([]);
+    expect((await api("POST", "/api/apple/agent", { op: "messages_read", chat: "Sam", limit: 5 }, novaToken)).status).toBe(403);
+    expect(await appleTools(scoutToken)).toContain("apple_messages_recent");
+    expect((await api("PUT", `/api/apple/agents/${nova.id}`)).data.settings.offAgentIds).toEqual([]);
+    expect((await api("DELETE", "/api/apple/agents/agent_nope")).status).toBe(404);
   });
 });
 
 describe("settings", () => {
-  it("starts with every app off and no agents, finds the Mac and merges partial changes", async () => {
-    expect((await api("PUT", "/api/features", { apple: true })).status).toBe(200);
+  it("finds the Mac and merges partial changes", async () => {
     const v = (await api("GET", "/api/apple")).data;
-    expect(v.settings.levels).toEqual({ messages: 0, contacts: 0, calendar: 0, reminders: 0, location: 0 });
-    expect(v.settings).toMatchObject({ allAgents: false, agentIds: [] });
-    // nothing yet, so an agent gets no Apple tools
-    expect((await (await tools(scoutToken)).listTools()).tools.some((t) => t.name.startsWith("apple_"))).toBe(false);
-    // the person turns apps on and picks the agents
-    await api("PUT", "/api/apple/settings", { levels: { messages: 1, contacts: 1, calendar: 1, reminders: 1, location: 1 }, allAgents: true });
+    await api("PUT", "/api/apple/settings", { levels: { messages: 1, contacts: 1, calendar: 1, reminders: 1, location: 1 } });
     expect(v.macs).toEqual([expect.objectContaining({ nodeId: macId, name: "MacBook Pro", online: true, status: expect.objectContaining({ reminders: "denied" }) })]);
     const next = (await api("PUT", "/api/apple/settings", { levels: { messages: 2 } })).data;
     expect(next.settings.levels).toMatchObject({ messages: 2, calendar: 1 });

@@ -21,7 +21,7 @@ export const FiveContext = createContext<FiveState>({ page: "you", guest: false,
 
 /**
  * Rows in one card, with a small title over it when given. A card whose rows are all hidden (a
- * guest, a mod that's off) takes no room, title and all.
+ * guest, an item that isn't added) takes no room, title and all.
  */
 export function Group({ children, className, title }: { children?: ReactNode; className?: string; title?: string }) {
   const card = <div className={cx("rounded-[12px] bg-card divide-y divide-line overflow-hidden empty:hidden", className)}>{children}</div>;

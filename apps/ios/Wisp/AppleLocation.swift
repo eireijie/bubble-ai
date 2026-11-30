@@ -3,7 +3,7 @@ import OSLog
 import UIKit
 
 /**
- * Location for the Apple mod. Bubble AI never tracks where you go: it gets one fix when an agent asks
+ * Location for Apple. Bubble AI never tracks where you go: it gets one fix when an agent asks
  * (a silent push from the hub) or when you open the app, and, when places are on, iOS tells it
  * when you cross a place's edge. Nothing in between is ever sent.
  */
@@ -76,7 +76,7 @@ final class AppleLocation {
     Task { await updateMonitoring() }
   }
 
-  /** The hub's settings changed (or the mod went off: nil). */
+  /** The hub's settings changed (or Apple was removed: nil). */
   func sync(_ info: AppleInfo?) {
     let settings = info?.settings
     level = settings?.levels.location ?? 0

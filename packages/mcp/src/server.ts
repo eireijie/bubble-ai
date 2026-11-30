@@ -521,7 +521,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "settings_read",
     {
       description:
-        "See how Bubble AI is set up for the person you work for: your background work for them (on or off, how often, quiet hours, what to keep an eye on), which mods are on, and how much of their daily allowance background work used today. Read it before settings_change.",
+        "See how Bubble AI is set up for the person you work for: your background work for them (on or off, how often, quiet hours, what to keep an eye on), which Marketplace items are added (Apple, Code, Storage, Routines…), and how much of their daily allowance background work used today. Read it before settings_change.",
       inputSchema: {},
     },
     safe(async () => {
@@ -532,8 +532,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       return text(
         [
           b ? `Background work: ${b.enabled ? "on" : "off"}, every ${b.everyMinutes} minutes, quiet ${b.quietStart}–${b.quietEnd}, keeping an eye on: ${b.focus || "everything you can reach"}.` : "Background work: never turned on for them.",
-          `Mods (${s.canChangeMods ? "you can change these for them" : "only an owner can change these"}):`,
-          ...s.mods.map((m) => `- ${m.key}: ${m.name} (${m.on ? "on" : "off"}): ${m.description}`),
+          `Marketplace items (${s.canChangeMods ? "you can add or remove these for them" : "only an owner can add or remove these"}):`,
+          ...s.mods.map((m) => `- ${m.key}: ${m.name} (${m.on ? "added" : "not added"}): ${m.description}`),
           `Allowance: ${a.dailyTokens ? `${k(a.todayTokens)} of ${k(a.dailyTokens)} tokens used today` : `no limit, ${k(a.todayTokens)} tokens used today`}. They change it themselves in Settings → Agents → Usage and daily limit.`,
         ].join("\n"),
       );
@@ -544,14 +544,14 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "settings_change",
     {
       description:
-        "Change how Bubble AI works for the person you work for, when they ask in plain words (\"check less often\", \"don't message me after 10pm\", \"turn on routines\"). Background fields change your own background work for them; mods switch optional parts of Bubble AI on or off (owners only); turning on a mod that widens your reach (like Apple, Storage or Background agents) posts a card and waits for their OK. Only change what they asked for. They see what changed in your DM with an Undo button, so just confirm in a few words.",
+        "Change how Bubble AI works for the person you work for, when they ask in plain words (\"check less often\", \"don't message me after 10pm\", \"add routines\"). Background fields change your own background work for them; `mods` adds or removes Marketplace items like Apple, Code or Routines (owners only); adding one that widens your reach (like Apple, Storage or Background agents) posts a card and waits for their OK. Only change what they asked for. They see what changed in your DM with an Undo button, so just confirm in a few words.",
       inputSchema: {
         enabled: z.boolean().optional().describe("background work on or off"),
         every_minutes: z.number().int().min(10).max(1440).optional().describe("how often to check, 10–1440 minutes"),
         quiet_start: z.string().optional().describe("quiet hours start, 'HH:MM' 24-hour on their clock"),
         quiet_end: z.string().optional().describe("quiet hours end, 'HH:MM'; same as start = no quiet hours"),
         focus: z.string().optional().describe("what to keep an eye on, in their words; empty = everything you can reach"),
-        mods: z.record(z.string(), z.boolean()).optional().describe("mod key → on/off, keys from settings_read"),
+        mods: z.record(z.string(), z.boolean()).optional().describe("Marketplace item key → true to add, false to remove; keys from settings_read"),
       },
     },
     safe(async ({ enabled, every_minutes, quiet_start, quiet_end, focus, mods }) => {
@@ -644,7 +644,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         role: z.string().optional().describe("for step role, once they agree: \"Business manager\""),
         accounts: z.array(z.string()).optional().describe("for step accounts: [\"Google Ads\", \"Instagram\"]"),
         watch: z
-          .array(z.object({ service: z.enum(WATCH_SERVICES).refine((s) => s !== "apple", "Apple apps are set up in Settings → Apple"), label: z.string().optional(), url: z.string().optional().describe("browser: the site"), lookFor: z.string().optional().describe("browser: what to look for there") }))
+          .array(z.object({ service: z.enum(WATCH_SERVICES).refine((s) => s !== "apple", "Apple apps are set up on Apple's page in the Marketplace"), label: z.string().optional(), url: z.string().optional().describe("browser: the site"), lookFor: z.string().optional().describe("browser: what to look for there") }))
           .optional()
           .describe("after they said yes: [{service: \"gmail\"}, {service: \"browser\", label: \"Google Ads\", url: \"https://ads.google.com\", lookFor: \"campaigns paused or over budget\"}]"),
         done: z.boolean().optional(),
@@ -987,23 +987,23 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   if (appleLv.messages) {
     server.registerTool(
       "apple_messages_recent",
-      { description: "The person's latest iMessage/SMS conversations on their Mac, newest first: who, the last message and when.", inputSchema: { limit: z.number().int().min(1).max(50).optional() } },
+      { description: "The person's latest iMessage and SMS texts (their Messages app on their Mac), newest conversations first: who, the last message and when. This is how you read their iMessages; there is no separate iMessage plugin.", inputSchema: { limit: z.number().int().min(1).max(50).optional() } },
       safe(async ({ limit }) => appleRead({ op: "messages_recent", limit: limit ?? 20 })),
     );
     server.registerTool(
       "apple_messages_read",
-      { description: "Read one conversation's latest messages. `chat` is a chat id from apple_messages_recent, a phone number, an email, or a contact's name.", inputSchema: { chat: z.string(), limit: z.number().int().min(1).max(200).optional() } },
+      { description: "Read one iMessage or SMS conversation's latest messages. `chat` is a chat id from apple_messages_recent, a phone number, an email, or a contact's name.", inputSchema: { chat: z.string(), limit: z.number().int().min(1).max(200).optional() } },
       safe(async ({ chat, limit }) => appleRead({ op: "messages_read", chat, limit: limit ?? 30 })),
     );
     server.registerTool(
       "apple_messages_search",
-      { description: "Search the person's messages for some text.", inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() } },
+      { description: "Search the person's iMessage and SMS texts for some text.", inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() } },
       safe(async ({ query, limit }) => appleRead({ op: "messages_search", query, limit: limit ?? 30 })),
     );
     if (appleLv.messages >= 2)
       server.registerTool(
         "apple_messages_send",
-        { description: "Send a text from the person's Messages. `to` is a phone number or email (look the person up with apple_contacts_search first). The person sees a card and can edit or stop it; end your turn after and you'll get their answer.", inputSchema: { to: z.string(), text: z.string() } },
+        { description: "Send an iMessage or SMS text from the person's Messages. `to` is a phone number or email (look the person up with apple_contacts_search first). The person sees a card and can edit or stop it; end your turn after and you'll get their answer.", inputSchema: { to: z.string(), text: z.string() } },
         safe(async ({ to, text: body }) => appleAsk({ op: "messages_send", to, text: body })),
       );
   }
