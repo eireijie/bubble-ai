@@ -126,6 +126,10 @@ describe("chats split after a quiet break", () => {
     expect(calls[n].prompt).toContain("Find a hotel near Shoreditch");
     // and still continues this chat's own session
     expect(calls[n].sessionId).toBe(`sess-${n}`);
+    // the brought-back chat is new to that session, so it travels with the message, not with the history a continued session skips
+    const parts = await hub.buildRunParts(agentId, dm().id, null, back.sent.id);
+    expect(parts.prompt).toContain("An earlier chat they're picking back up");
+    expect(parts.prompt).toContain("Find a hotel near Shoreditch");
   });
 
   it("keeps a reply that took longer than the break in the chat it answers", async () => {

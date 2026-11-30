@@ -2151,12 +2151,13 @@ export class Hub {
     const context = [
       parentThread.length ? `\nThis is a sub-thread. Earlier, in the thread it branched off from:\n${parentThread.map((m) => `${this.displayName(m.author)}: ${this.historyLine(m)}`).join("\n")}` : "",
       hasOlder ? `\nThis chat started ${when(chatStart!)}, after a quiet break, so earlier chats here aren't shown. If they refer back to something from before, look with chat_read (before: "${chatStart}").` : "",
-      ...earlier.map((e) => `\nAn earlier chat they're picking back up (from ${when(e.at!)}):\n${e.messages.map((m) => `${this.displayName(m.author)}: ${this.historyLine(m)}`).join("\n")}`),
       history.length ? `\nRecent conversation:\n${history.map((m) => `${this.displayName(m.author)}: ${this.historyLine(m)}`).join("\n")}` : "",
     ]
       .filter(Boolean)
       .join("\n");
     const prompt = [
+      // an earlier chat the person just brought back is new to the session, even a continued one
+      ...earlier.map((e) => `\nAn earlier chat they're picking back up (from ${when(e.at!)}):\n${e.messages.map((m) => `${this.displayName(m.author)}: ${this.historyLine(m)}`).join("\n")}`),
       memory ? `\n${memory}` : "",
       !background && channel.kind === "dm" && user ? `\n${this.loops.state(agent.id, channel.id, user.id, user.preferredName || user.name)}` : "",
       setup ? `\n${setup}` : "",
