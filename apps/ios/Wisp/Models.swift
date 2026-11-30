@@ -15,6 +15,8 @@ struct User: Codable, Identifiable, Hashable {
   var name: String
   var preferredName: String?
   var timezone: String?
+  /** their picture ("/api/files/<id>"); nil shows their initials (missing on older hubs) */
+  var photo: String?
 }
 
 struct Workspace: Codable, Hashable {
@@ -41,6 +43,8 @@ struct Member: Codable, Identifiable, Hashable {
   var name: String
   var preferredName: String?
   var role: String
+  /** their picture ("/api/files/<id>"); nil shows their initials (missing on older hubs) */
+  var photo: String?
 }
 
 struct GhostLook: Codable, Hashable {

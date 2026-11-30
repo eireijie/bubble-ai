@@ -114,8 +114,9 @@ describe("settings rows", () => {
 
 describe("one home each (2026-11-28 \"Profile holds everything\")", () => {
   it("calls each page one name", () => {
-    expect(FIVE_LABEL.you).toBe("Profile and preferences");
-    expect(FIVE_LABEL.computers).toBe("Computers and devices");
+    expect(FIVE_LABEL.you).toBe("You");
+    expect(FIVE_LABEL.computers).toBe("Devices");
+    expect(FIVE_LABEL.privacy).toBe("Privacy");
     expect(rowById("logins").label).toBe("Passwords");
     expect(ROWS.some((r) => r.label === "Logins" || r.label === "Devices")).toBe(false);
   });

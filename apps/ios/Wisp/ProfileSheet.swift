@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /** How a screen opens your profile (your initials); MainTabs holds the sheet. */
@@ -37,8 +38,9 @@ extension Route {
 
 /**
  * Your profile (2026-11-28 canvas "iPhone More moves into the profile"): one sheet from your initials
- * that holds everything that isn't a tab. Your name, then Agents and work,
- * today's use, the Settings pages, Help, the workspace and Sign out. Every feature has one home.
+ * that holds everything that isn't a tab. Your photo (a tap changes it), name and email, then your
+ * agents and their work, today's use, the Settings pages, Help, the workspace and Sign out.
+ * Every feature has one home. No titles over the groups (2026-11-30 "less text").
  */
 struct ProfileSheet: View {
   @Environment(Store.self) private var store
@@ -47,6 +49,7 @@ struct ProfileSheet: View {
   @State private var confirmSignOut = false
   /** the page Show me around opened */
   @State private var tourPage: Tour.Place?
+  @State private var photoError: String?
 
   private var guest: Bool { store.role == "guest" }
   private var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "" }
@@ -142,21 +145,25 @@ struct ProfileSheet: View {
 
   // MARK: parts
 
-  /** your initials and name; a tap edits your profile */
+  /** your photo (a tap picks another), then your name and email (a tap edits your profile) */
   private var header: some View {
-    NavigationLink { ProfileSettingsView() } label: {
-      HStack(spacing: 14) {
-        ProfileInitials(size: 56)
-        VStack(alignment: .leading, spacing: 2) {
-          Text(store.me?.preferredName ?? store.me?.name ?? "You").font(.system(size: 19, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
-          Text("\(store.role.capitalized) of \(store.workspace?.name ?? "Bubble AI") · Edit profile").font(.system(size: 14)).foregroundStyle(Palette.muted).lineLimit(1)
+    HStack(spacing: 14) {
+      YourPhotoPicker(size: 56, error: $photoError)
+      NavigationLink { ProfileSettingsView() } label: {
+        HStack(spacing: 8) {
+          VStack(alignment: .leading, spacing: 2) {
+            Text(store.me?.preferredName ?? store.me?.name ?? "You").font(.system(size: 19, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
+            Text(store.me?.email ?? "").font(.system(size: 14)).foregroundStyle(Palette.muted).lineLimit(1)
+            if let photoError { Text(photoError).font(.system(size: 13)).foregroundStyle(Palette.red).lineLimit(2) }
+          }
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.faint)
         }
-        Spacer(minLength: 0)
+        .contentShape(Rectangle())
       }
-      .contentShape(Rectangle())
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("you-profile")
     }
-    .buttonStyle(.plain)
-    .accessibilityIdentifier("you-profile")
   }
 
   private var guestNote: some View {
@@ -166,10 +173,9 @@ struct ProfileSheet: View {
 
   private var work: some View {
     VStack(spacing: 6) {
-      CardCaption("Agents and work")
       CardGroup {
         if !guest {
-          NavigationLink(value: ProfilePage.agents) { ProfileRow(title: "All agents", value: "\(store.agents.count)") }
+          NavigationLink(value: ProfilePage.agents) { ProfileRow(title: "Agents", value: "\(store.agents.count)") }
             .buttonStyle(.plain).accessibilityIdentifier("profile-agents")
         }
         NavigationLink(value: ChatsScreen.inbox) { ProfileRow(title: "Needs you", badge: store.needsYouCount) }
@@ -184,7 +190,7 @@ struct ProfileSheet: View {
     }
   }
 
-  /** "Usage today": the share of the daily limit, or the tokens when there's no limit */
+  /** "Today": the share of the daily limit used today, or the tokens when there's no limit */
   private var usage: some View {
     let a = store.allowance
     let share: Double? = a.flatMap { a in a.dailyTokens.map { $0 > 0 ? min(1, Double(a.todayTokens) / Double($0)) : 0 } }
@@ -192,7 +198,7 @@ struct ProfileSheet: View {
       NavigationLink { UsageView() } label: {
         VStack(alignment: .leading, spacing: 8) {
           HStack {
-            Text("Usage today").font(.system(size: 15)).foregroundStyle(Palette.text)
+            Text("Today").font(.system(size: 15)).foregroundStyle(Palette.text)
             Spacer()
             if let share { Text("\(Int((share * 100).rounded()))%").font(.system(size: 15)).foregroundStyle(Palette.faint) }
             else if let a { Text(UsageFormat.compact(a.todayTokens)).font(.system(size: 15)).foregroundStyle(Palette.faint) }
@@ -217,14 +223,13 @@ struct ProfileSheet: View {
 
   private var settings: some View {
     VStack(spacing: 6) {
-      CardCaption("Settings")
       CardGroup {
-        link("Profile and preferences", id: "profile-settings-you") { PreferencesSettingsPage() }
+        link("You", id: "profile-settings-you") { PreferencesSettingsPage() }
         if !guest {
           link("Agents", id: "profile-settings-agents") { AgentsSettingsPage() }
-          link("Computers and devices", value: store.nodes.isEmpty ? nil : "\(store.nodes.count)", id: "profile-settings-devices") { DevicesSettingsPage() }
+          link("Devices", value: store.nodes.isEmpty ? nil : "\(store.nodes.count)", id: "profile-settings-devices") { DevicesSettingsPage() }
         }
-        link("Privacy and data", id: "profile-settings-privacy") { PrivacySettingsPage() }
+        link("Privacy", id: "profile-settings-privacy") { PrivacySettingsPage() }
         link("About", value: version.isEmpty ? nil : version, id: "profile-settings-about") { UpdatesView() }
       }
     }
@@ -271,20 +276,81 @@ struct ProfileRow: View {
   }
 }
 
-/** Your initials on a plain circle, for the top of your profile. */
+/** Your picture, or your initials on a plain circle, for the top of your profile. */
 struct ProfileInitials: View {
   @Environment(Store.self) private var store
   var size: CGFloat = 46
 
   var body: some View {
+    if let id = LookPhoto.fileId(store.me?.photo) { LookPhoto(id: id, size: size) } else { letters }
+  }
+
+  private var letters: some View {
     let name = store.me?.preferredName ?? store.me?.name ?? ""
     let letters = name.split(separator: " ").prefix(2).compactMap { $0.first }
-    Text(letters.isEmpty ? "?" : String(letters).uppercased())
+    return Text(letters.isEmpty ? "?" : String(letters).uppercased())
       .font(.system(size: size * 0.34, weight: .semibold))
       .foregroundStyle(Palette.text)
       .frame(width: size, height: size)
       .background(Circle().fill(Palette.card))
       .overlay(Circle().strokeBorder(Palette.cardBorder))
       .accessibilityHidden(true)
+  }
+}
+
+/**
+ * Your picture as a button: pick a photo and it's squared and uploaded like an agent's face
+ * (LookPhoto.jpeg), then saved as your picture. A small camera sits on its edge, ringed in `ring`
+ * (the page behind it).
+ */
+struct YourPhotoPicker: View {
+  @Environment(Store.self) private var store
+  var size: CGFloat
+  @Binding var error: String?
+  var ring: Color = Palette.sheet
+  @State private var item: PhotosPickerItem?
+  @State private var busy = false
+
+  var body: some View {
+    // read here: the picker's label is built off the main actor
+    let dim = busy ? 0.6 : 1.0
+    let size = size, ring = ring
+    PhotosPicker(selection: $item, matching: .images) {
+      ProfileInitials(size: size)
+        .opacity(dim)
+        .overlay(alignment: .bottomTrailing) {
+          Image(systemName: "camera")
+            .font(.system(size: max(9, size * 0.17), weight: .semibold))
+            .foregroundStyle(Palette.text)
+            .frame(width: max(18, size * 0.36), height: max(18, size * 0.36))
+            .background(Circle().fill(Palette.card))
+            .padding(2.5)
+            .background(Circle().fill(ring))
+            .offset(x: 3, y: 3)
+        }
+    }
+    .buttonStyle(.plain)
+    .disabled(busy)
+    .accessibilityLabel(store.me?.photo == nil ? "Add a photo" : "Change photo")
+    .accessibilityIdentifier("profile-photo")
+    .onChange(of: item) { _, item in if let item { upload(item) } }
+  }
+
+  private func upload(_ item: PhotosPickerItem) {
+    busy = true
+    error = nil
+    Task {
+      defer { busy = false; self.item = nil }
+      do {
+        guard let data = try await item.loadTransferable(type: Data.self), let jpeg = LookPhoto.jpeg(data) else {
+          error = "That photo couldn't be read."
+          return
+        }
+        let up = try await store.uploadFile(jpeg, name: "face.jpg", mime: "image/jpeg")
+        try await store.savePhoto("/api/files/\(up.id)")
+      } catch {
+        self.error = "That photo didn't save."
+      }
+    }
   }
 }

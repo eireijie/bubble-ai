@@ -3,7 +3,7 @@ import { BubbleIcon } from "./icons.tsx";
 import { FEATURE_INFO, FEATURE_KEYS, type FeatureKey } from "@bubble-ai/core";
 import type { Route, SettingsPage } from "../router.ts";
 import { useStore } from "../store.ts";
-import { FIVE, FIVE_LABEL, FIVE_ROUTE, ROWS, rowTarget, type Five } from "../views/settings/map.ts";
+import { FIVE, FIVE_LABEL, FIVE_OLD_LABEL, FIVE_ROUTE, ROWS, rowTarget, type Five } from "../views/settings/map.ts";
 
 /**
  * What search (⌘K) can find besides agents, teams, messages and notes: every place in the app,
@@ -38,7 +38,8 @@ const PAGE_WORDS: Record<Five, string> = { you: "profile account me preferences 
 
 /** Settings' five pages, then every row on them by its name (settings/map.ts), so search reaches a setting wherever it sits. */
 const SETTINGS_PLACES: Place[] = [
-  ...FIVE.map((p) => settings({ page: FIVE_ROUTE[p] }, FIVE_LABEL[p], PAGE_WORDS[p], { noGuests: p === "agents" || p === "computers" })),
+  // a page is also found by what it was called before (FIVE_OLD_LABEL)
+  ...FIVE.map((p) => settings({ page: FIVE_ROUTE[p] }, FIVE_LABEL[p], [PAGE_WORDS[p], FIVE_OLD_LABEL[p]].filter(Boolean).join(" "), { noGuests: p === "agents" || p === "computers" })),
   ...ROWS.map((r) => settings(rowTarget(r), r.label, r.words, { noGuests: r.noGuests, feature: r.feature })),
 ];
 

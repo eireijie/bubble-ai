@@ -169,13 +169,18 @@ struct OptionRow: View {
   }
 }
 
-/** A small round-rectangle picture of a person or thing: initials in a dark circle. */
+/** A small round picture of a person or thing: their photo, or initials in a dark circle. */
 struct InitialsDot: View {
   var name: String
   var size: CGFloat = 40
+  /** a person's picture ("/api/files/<id>"), shown instead of the initials */
+  var photo: String? = nil
   var body: some View {
+    if let id = LookPhoto.fileId(photo) { LookPhoto(id: id, size: size) } else { initials }
+  }
+  private var initials: some View {
     let letters = name.split(separator: " ").prefix(2).compactMap { $0.first }
-    Text(letters.isEmpty ? "?" : String(letters).uppercased())
+    return Text(letters.isEmpty ? "?" : String(letters).uppercased())
       .font(.system(size: size * 0.33, weight: .semibold)).foregroundStyle(Palette.muted)
       .frame(width: size, height: size)
       .background(Circle().fill(Color(light: 0xE3E3EA, dark: 0x34343A)))

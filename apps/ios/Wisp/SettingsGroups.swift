@@ -1,8 +1,8 @@
 import SwiftUI
 
 // The six Settings pages of your profile (2026-11-28 canvas "Where everything goes"), grouped the way
-// the web groups them: Profile and preferences, Agents, Computers and devices,
-// Privacy and data, and About (UpdatesView). Each page is a short list of the pages it holds.
+// the web groups them: You, Agents, Devices, Privacy, and About (UpdatesView).
+// Each page is a short list of the pages it holds.
 
 /** One row of a settings list: a line icon, the title, an optional value, a chevron. */
 private struct SettingsLink<Destination: View>: View {
@@ -18,13 +18,13 @@ private struct SettingsLink<Destination: View>: View {
   }
 }
 
-/** Settings › Profile and preferences: you, and how the app looks and behaves for you. */
+/** Settings › You: your profile, and how the app looks and behaves for you. */
 struct PreferencesSettingsPage: View {
   @Environment(Store.self) private var store
   @AppStorage(ThemeSettings.themeKey, store: WispPreferences.standard) private var theme = "mono"
 
   var body: some View {
-    SettingsPage("Profile and preferences", id: "settings-you") {
+    SettingsPage("You", id: "settings-you") {
       CardGroup {
         SettingsLink(title: "Profile", symbol: "person.crop.circle", id: "settings-profile") { ProfileSettingsView() }
         SettingsLink(title: "Notifications", symbol: "bell", id: "settings-notifications") { NotificationSettingsView() }
@@ -64,12 +64,12 @@ struct AgentsSettingsPage: View {
   }
 }
 
-/** Settings › Computers and devices: your computers, their defaults, a phone, and reaching Bubble AI away from home. */
+/** Settings › Devices: your computers, their defaults, a phone, and reaching Bubble AI away from home. */
 struct DevicesSettingsPage: View {
   @Environment(Store.self) private var store
 
   var body: some View {
-    SettingsPage("Computers and devices", id: "computers-and-devices") {
+    SettingsPage("Devices", id: "computers-and-devices") {
       CardGroup {
         Button { store.route = .device(id: nil) } label: {
           RowLabel(title: "Your computers", value: store.nodes.isEmpty ? nil : "\(store.nodes.count)", leading: { rowIcon("laptopcomputer") })
@@ -86,13 +86,13 @@ struct DevicesSettingsPage: View {
   }
 }
 
-/** Settings › Privacy and data: your password and sign-ins, people, memory storage and a copy of your data. */
+/** Settings › Privacy: your password and sign-ins, people, memory storage and a copy of your data. */
 struct PrivacySettingsPage: View {
   @Environment(Store.self) private var store
   private var guest: Bool { store.role == "guest" }
 
   var body: some View {
-    SettingsPage("Privacy and data", id: "settings-privacy") {
+    SettingsPage("Privacy", id: "settings-privacy") {
       CardGroup {
         SettingsLink(title: "Security", symbol: "lock", id: "settings-security") { SecuritySettingsView() }
         if !guest && (store.features.invite || store.members.count > 1) {

@@ -3,6 +3,18 @@ import SwiftUI
 /** The chat list's one mark (web round 4/6/8): a blue dot when a chat needs you or has something unread. */
 enum ChatDot {
   static let blue = Color(hex: 0x0A84FF)
+
+  /** the agent colour the dot takes as a tiny glass bubble: a chat's own agent, or the last agent to write in a team; nil keeps blue */
+  @MainActor static func glass(_ e: ChatEntry, store: Store) -> String? {
+    switch e.kind {
+    case .agent(let a):
+      let cur = store.agent(a.id) ?? a
+      return BubbleColors.color(cur.settings?.appearance, seed: cur.handle)
+    case .team:
+      guard let last = e.last, last.author.kind == .agent, let a = store.agent(last.author.id) else { return nil }
+      return BubbleColors.color(a.settings?.appearance, seed: a.handle)
+    }
+  }
 }
 
 extension View {
@@ -11,14 +23,16 @@ extension View {
    * circle's edge crosses the diagonal), cut cleanly from the bubble by a 2pt see-through ring, so it
    * reads on any background (web round 8's pinned dot). nil: no dot.
    */
-  func dotOnEdge(_ color: Color?, size d: CGFloat) -> some View {
-    modifier(EdgeDot(color: color, d: d))
+  func dotOnEdge(_ color: Color?, size d: CGFloat, glass: String? = nil) -> some View {
+    modifier(EdgeDot(color: color, d: d, glass: glass))
   }
 }
 
 private struct EdgeDot: ViewModifier {
   var color: Color?
   var d: CGFloat
+  /** an agent's colour: the dot is a tiny glass bubble in it instead of flat blue */
+  var glass: String? = nil
   func body(content: Content) -> some View {
     if let color {
       content
@@ -35,7 +49,10 @@ private struct EdgeDot: ViewModifier {
         .overlay {
           GeometryReader { g in
             let at = g.size.width * 0.146
-            Circle().fill(color).frame(width: d, height: d).offset(x: at - d / 2, y: at - d / 2)
+            Group {
+              if let glass { GlassDotView(color: glass, size: d) } else { Circle().fill(color) }
+            }
+            .frame(width: d, height: d).offset(x: at - d / 2, y: at - d / 2)
           }
           .allowsHitTesting(false)
         }

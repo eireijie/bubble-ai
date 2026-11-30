@@ -1,4 +1,4 @@
-import { cronMatches, parseCron, SCHEDULE_MARK, stepAgentId, zonedParts, type TeamFlow, type TeamStep } from "@bubble-ai/core";
+import { cronMatches, isStartKind, parseCron, SCHEDULE_MARK, stepAgentId, zonedParts, type TeamFlow, type TeamStep } from "@bubble-ai/core";
 import type { Hub } from "./hub.ts";
 
 /** Schedule boxes on team flow charts: at their times they ask the team and start the steps they point to. */
@@ -62,17 +62,27 @@ export class TeamSchedules {
 
   /** Start one run now. `by` is the person who pressed Run now; null for the clock. Null back when there's no such schedule or its last run is still going. */
   run(channelId: string, stepId: string, by: string | null): TeamFlow | null {
+    const step = this.hub.store.channel(channelId)?.settings.team?.steps?.find((s) => s.id === stepId && s.kind === "schedule");
+    if (!step || this.hub.flows.scheduleBusy(channelId, stepId)) return null;
+    return this.runStart(channelId, stepId, by, (step.prompt ?? "").trim(), SCHEDULE_MARK);
+  }
+
+  /**
+   * Start a run from one of a team's starts (a schedule, an app start, a web link): `body` is the
+   * message it opens with, `mark` what the message says started it. `by` is a person who asked for it
+   * (Run now, Try it); otherwise it works for whoever set the start up, while they're still here.
+   */
+  runStart(channelId: string, stepId: string, by: string | null, body: string, mark: string): TeamFlow | null {
     const channel = this.hub.store.channel(channelId);
-    const step = channel?.settings.team?.steps?.find((s) => s.id === stepId && s.kind === "schedule");
-    if (!channel || !step || !this.hub.flows.runsSteps(channel) || this.hub.flows.scheduleBusy(channelId, stepId)) return null;
-    // it works for whoever set it up, while they're still here
+    const step = channel?.settings.team?.steps?.find((s) => s.id === stepId && isStartKind(s.kind));
+    if (!channel || !step || !this.hub.flows.runsSteps(channel)) return null;
     const owner = step.scheduledBy && this.hub.store.members(channel.workspaceId).some((m) => m.id === step.scheduledBy) ? step.scheduledBy : null;
     const requestedBy = by ?? owner;
     const msg = this.hub.postMessage({
       channelId,
       author: { kind: "user", id: "system" },
-      body: (step.prompt ?? "").trim(),
-      parts: [{ type: "status", text: SCHEDULE_MARK }],
+      body,
+      parts: [{ type: "status", text: mark }],
       route: false,
       onBehalfOf: requestedBy,
     });

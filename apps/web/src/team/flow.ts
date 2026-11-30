@@ -17,7 +17,11 @@ import {
   stepsProblem,
   DEFAULT_SCHEDULE_PROMPT,
   scheduleProblem,
+  watchStartProblem,
+  START_WORDS,
   startSteps,
+  isStartKind,
+  teamStarts,
   titleAsVerb,
   workSteps,
   type Agent,
@@ -85,7 +89,7 @@ const blank = (s: TeamStep): TeamStep => ({ ...s, inputs: [], nexts: [], next: n
 
 /** Draw an arrow a -> b (both ends, and `next`). */
 export function connecting(team: ChannelTeam, a: string, b: string): ChannelTeam {
-  if (a === b || stepById(team, b)?.kind === "schedule") return team;
+  if (a === b || isStartKind(stepById(team, b)?.kind)) return team;
   const src = stepById(team, a);
   // an if/else leads only where its Yes and No point: fill an empty one, or do nothing when both are taken
   if (src?.kind === "branch") {
@@ -129,7 +133,7 @@ export const handoffCanWait = (target: { settings: { team: Pick<ChannelTeam, "st
 /** The steps a step can take its input from: every step that doesn't come after it. */
 export function possibleInputs(team: ChannelTeam, id: string): TeamStep[] {
   const after = stepsAfter(stepsOf(team), id);
-  return stepOrder(stepsOf(team)).filter((s) => s.id !== id && s.kind !== "schedule" && !after.has(s.id));
+  return stepOrder(stepsOf(team)).filter((s) => s.id !== id && !isStartKind(s.kind) && !after.has(s.id));
 }
 
 /** The steps whose results a step receives. */
@@ -139,8 +143,8 @@ export const inputIds = (s: TeamStep): string[] => s.inputs ?? [];
 export function settingInputs(team: ChannelTeam, id: string, ids: string[]): ChannelTeam {
   let next = team;
   const current = inputIds(stepById(team, id) ?? ({} as TeamStep));
-  // the arrow from a schedule isn't a result, so it stays
-  for (const a of current) if (!ids.includes(a) && stepById(team, a)?.kind !== "schedule") next = disconnecting(next, a, id);
+  // the arrow from a start (a schedule, an app, a web link) isn't a result, so it stays
+  for (const a of current) if (!ids.includes(a) && !isStartKind(stepById(team, a)?.kind)) next = disconnecting(next, a, id);
   for (const a of ids) if (!current.includes(a)) next = connecting(next, a, id);
   return next;
 }
@@ -288,17 +292,38 @@ export type AddKind = "schedule" | "agent" | "beside" | "review" | "ask" | "hand
 export const ADD_KINDS: { kind: AddKind; title: string; blurb: string }[] = [
   { kind: "schedule", title: "Schedule", blurb: "Starts the team at set times." },
   { kind: "agent", title: "Agent step", blurb: "An agent does one thing." },
-  { kind: "beside", title: "Side by side", blurb: "Runs at the same time as this one." },
-  { kind: "review", title: "Repeat until approved", blurb: "A checker sends it back, up to a limit." },
+  { kind: "beside", title: "Side by side", blurb: "Runs at the same time as the step before." },
+  { kind: "review", title: "Repeat until approved", blurb: "A checker sends it back until it's right." },
   { kind: "ask", title: "Ask me", blurb: "Waits for your yes." },
+  { kind: "handOut", title: "Split the work", blurb: "One agent hands pieces to the others." },
+  { kind: "branch", title: "If / else", blurb: "Goes one way or the other." },
   { kind: "handoff", title: "Hand off to another team", blurb: "Another team takes it from here." },
-  { kind: "branch", title: "If / else", blurb: "Go one way or the other." },
-  { kind: "custom", title: "Fully custom", blurb: "Write your own rules." },
-  { kind: "handOut", title: "Split the work", blurb: "An agent hands pieces to others." },
+  { kind: "custom", title: "Fully custom", blurb: "Write its rules yourself." },
 ];
 
-/** A new step of this kind with sensible words in it. */
-export function newStep(team: ChannelTeam, kind: AddKind, anchor: string | null, agents: Pick<Agent, "id">[]): TeamStep {
+/** The shapes the + menu lists under the agents, in its order. */
+export const SHAPES: AddKind[] = ["beside", "review", "handOut", "branch", "handoff", "custom"];
+
+/**
+ * What the + menu offers: the team's agents (and You, for an Ask me step) first, then the shapes.
+ * On an empty chart only agents, Split the work and Fully custom; in front of the first steps, nothing
+ * that needs a step before it.
+ */
+export function addChoices(empty: boolean, at: AddAt): { you: boolean; shapes: AddKind[] } {
+  if (empty) return { you: false, shapes: ["handOut", "custom"] };
+  if (at.between && !at.between.from.length) return { you: true, shapes: ["handOut", "branch", "handoff", "custom"] };
+  return { you: true, shapes: SHAPES };
+}
+
+/** The agents the + menu leads with: the ones already on the team, then the picked lead and the rest picked for it; everyone when there are none. */
+export function menuAgents<A extends { id: string }>(team: ChannelTeam, agents: A[], leadId?: string | null, pool?: string[]): A[] {
+  const ids = [...new Set([...teamAgentIds(team), ...(leadId ? [leadId] : []), ...(pool ?? [])])];
+  const on = ids.map((id) => agents.find((a) => a.id === id)).filter((a): a is A => !!a);
+  return on.length ? on : agents;
+}
+
+/** A new step of this kind with sensible words in it. An agent step picked from the menu's bubbles names its agent and waits to be told what it does. */
+export function newStep(team: ChannelTeam, kind: AddKind, anchor: string | null, agents: Pick<Agent, "id">[], agentId?: string | null): TeamStep {
   const id = freeStepId(team);
   const anchorStep = stepById(team, anchor);
   const fallback = (anchorStep && stepAgentId(team, anchorStep)) || stepsOf(team).map((s) => stepAgentId(team, s)).filter((a): a is string => !!a).at(-1) || agents[0]?.id || null;
@@ -307,6 +332,7 @@ export function newStep(team: ChannelTeam, kind: AddKind, anchor: string | null,
     case "schedule":
       return { ...base, kind: "schedule", action: "", schedule: "0 9 * * 1", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", prompt: DEFAULT_SCHEDULE_PROMPT, enabled: true };
     case "agent":
+      return { ...base, kind: "do", action: agentId ? "" : "New step", agentId: agentId ?? fallback };
     case "beside":
       return { ...base, kind: "do", action: "New step", agentId: fallback };
     case "review":
@@ -332,20 +358,40 @@ export interface AddAt {
   after?: string | null;
 }
 
-/** Add a step of `kind` and return the team and the new step's id. */
-export function addStep(team: ChannelTeam, kind: AddKind, at: AddAt, agents: Pick<Agent, "id">[]): { team: ChannelTeam; id: string } {
-  const anchor = at.after ?? at.between?.from.at(-1) ?? null;
-  const fresh = newStep(team, kind, anchor, agents);
+/** Add a step of `kind` and return the team and the new step's id. `agentId`: the agent picked for it in the + menu. */
+export function addStep(team: ChannelTeam, kind: AddKind, at: AddAt, agents: Pick<Agent, "id">[], agentId?: string | null): { team: ChannelTeam; id: string } {
+  // a step put in front of the first steps comes after the team's starts too, not beside them
+  if (at.between && !at.between.from.length) {
+    const to = at.between.to;
+    at = { between: { from: teamStarts(stepsOf(team)).filter((s) => (s.nexts ?? []).some((n) => to.includes(n))).map((s) => s.id), to } };
+  }
+  const anchor = at.after ?? (at.between?.from.filter((id) => !isStartKind(stepById(team, id)?.kind)).at(-1) || null);
+  const fresh = newStep(team, kind, anchor, agents, agentId);
   let next: ChannelTeam;
-  if (kind === "schedule") {
-    // it comes in front of the steps a message starts
-    next = appending(team, fresh);
-    for (const s of startSteps(stepsOf(team))) next = connecting(next, fresh.id, s.id);
-  } else if (kind === "beside") next = inserting(team, fresh, { beside: anchor });
+  if (kind === "schedule") return addStart(team, "schedule");
+  else if (kind === "beside") next = inserting(team, fresh, { beside: anchor });
   else if (at.between) next = insertingBetween(team, fresh, at.between.from, at.between.to);
   else if (anchor) next = inserting(team, fresh, { after: anchor });
   else next = inserting(team, fresh, { atEnd: stepsOf(team).length > 0 });
   return { team: next, id: fresh.id };
+}
+
+/**
+ * Add a start beside "A message comes in": a schedule, an app start or a web link. It leads to the
+ * steps a message starts. A web link's secret comes from the hub when the team is saved.
+ */
+export function addStart(team: ChannelTeam, kind: "schedule" | "watch" | "hook", patch: Partial<TeamStep> = {}): { team: ChannelTeam; id: string } {
+  const id = freeStepId(team, kind === "schedule" ? "schedule" : kind === "watch" ? "app" : "link");
+  const base = { id, roleId: "", action: "", next: null, x: 0, y: 0, enabled: true };
+  const fresh: TeamStep =
+    kind === "schedule"
+      ? { ...base, kind, schedule: "0 9 * * 1", timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", prompt: DEFAULT_SCHEDULE_PROMPT }
+      : kind === "watch"
+        ? { ...base, kind, watchService: "github", watchKinds: [] }
+        : { ...base, kind };
+  let next = appending(team, { ...fresh, ...patch });
+  for (const s of startSteps(stepsOf(team))) next = connecting(next, id, s.id);
+  return { team: next, id };
 }
 
 /** Change what kind a step is, keeping its words and arrows, with the fields the new kind needs. */
@@ -431,8 +477,12 @@ export function stepProblem(team: ChannelTeam, s: TeamStep): string | null {
   if (s.kind === "schedule") {
     const problem = scheduleProblem(s);
     if (problem) return problem;
-    if (!(s.nexts ?? []).length) return "Point the schedule at the steps it starts.";
   }
+  if (s.kind === "watch") {
+    const problem = watchStartProblem(s);
+    if (problem) return problem;
+  }
+  if (isStartKind(s.kind) && !(s.nexts ?? []).length) return `Point ${START_WORDS[s.kind].the} at the steps it starts.`;
   if (s.kind === "branch") {
     if (!s.rule && !(s.condition ?? "").trim()) return `Say what “${label}” checks for.`;
     if (s.rule && !s.rule.value.trim()) return `Say what “${label}” looks for in the result.`;
@@ -526,6 +576,8 @@ export const KIND_MARK: Record<TeamStepKind, string | null> = {
   hand_out: "Splits the work",
   custom: "Custom",
   schedule: "Schedule",
+  watch: "App",
+  hook: "Web link",
 };
 
 export type { TeamRole };

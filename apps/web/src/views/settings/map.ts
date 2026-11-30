@@ -11,7 +11,9 @@ import type { SettingsPage } from "../../router.ts";
  */
 export const FIVE = ["you", "agents", "computers", "privacy", "about", "learn"] as const;
 export type Five = (typeof FIVE)[number];
-export const FIVE_LABEL: Record<Five, string> = { you: "Profile and preferences", agents: "Agents", computers: "Computers and devices", privacy: "Privacy and data", about: "About", learn: "Learn Bubble AI" };
+export const FIVE_LABEL: Record<Five, string> = { you: "You", agents: "Agents", computers: "Devices", privacy: "Privacy", about: "About", learn: "Learn Bubble AI" };
+/** What the pages were called before (2026-11-30 "less text"): settings search still finds them by these. */
+export const FIVE_OLD_LABEL: Partial<Record<Five, string>> = { you: "Profile and preferences", computers: "Computers and devices", privacy: "Privacy and data" };
 /** The route that opens each page at its top. */
 export const FIVE_ROUTE: Record<Five, SettingsPage> = { you: "profile", agents: "agents", computers: "devices", privacy: "security", about: "updates", learn: "learn" };
 

@@ -1,4 +1,5 @@
 import {
+  isStartKind,
   DEFAULT_ROUNDS,
   migrateTeam,
   stepAgentId,
@@ -185,7 +186,7 @@ export class TeamFlows {
 
   /**
    * A new message in a stepped channel: start every step nothing leads to, in a thread under it.
-   * With `scheduleId` a schedule box started it: only what its arrows lead to runs, and a step
+   * With `scheduleId` a start (a schedule, an app start, a web link) started it: only what its arrows lead to runs, and a step
    * that also waits for something this run won't reach goes on with what it gets.
    */
   start(msg: Message, workspaceId: string, requestedBy: string | null, depth = 0, scheduleId?: string): TeamFlow | null {
@@ -216,8 +217,8 @@ export class TeamFlows {
     };
     this.starting.add(f.id);
     try {
-      // schedules do no work: the arrows of the one that fired (of all of them, for a message) are already open, the others never will be
-      for (const s of team.steps) if (s.kind === "schedule") f.lanes![s.id] = { stepId: s.id, status: !scheduleId || s.id === scheduleId ? "done" : "skipped", taskId: null, carry: null, pieces: {}, waitingFor: null };
+      // starts (schedules, app starts, web links) do no work: the arrows of the one that fired (of all of them, for a message) are already open, the others never will be
+      for (const s of team.steps) if (isStartKind(s.kind)) f.lanes![s.id] = { stepId: s.id, status: !scheduleId || s.id === scheduleId ? "done" : "skipped", taskId: null, carry: null, pieces: {}, waitingFor: null };
       if (scheduleId) {
         const g = stepGraph(team.steps);
         for (const s of team.steps) if (!g.ins.get(s.id)!.length && !f.lanes![s.id]) this.skip(f, team, s.id);

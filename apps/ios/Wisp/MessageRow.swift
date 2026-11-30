@@ -45,20 +45,25 @@ struct MessageRow: View {
   @ViewBuilder private var systemLine: some View {
     if let taskId = handedTask {
       HandoffRow(message: message, taskId: taskId, replies: replies, thread: thread ?? ThreadRef(channelId: message.channelId, rootId: message.id), working: working)
-    } else if message.parts.contains(where: { if case .status("Schedule") = $0 { true } else { false } }) {
-      scheduleRow
+    } else if let mark = startMark {
+      startRow(mark)
     } else {
       plainSystemLine
     }
   }
 
-  /** The message that opens a scheduled run: what the team was asked, and how far it's got. */
-  private var scheduleRow: some View {
+  /** "Schedule", "Web link" or an app's name ("GitHub") when this message opened a run from one of the team's starts */
+  private var startMark: String? {
+    message.parts.lazy.compactMap { if case .status(let t) = $0, ChannelTeam.isStartMark(t) { t } else { nil } }.first
+  }
+
+  /** The message that opens a run from a start (a schedule, an app, a web link): what came in, and how far it's got. */
+  private func startRow(_ mark: String) -> some View {
     HStack(alignment: .top, spacing: 10) {
-      Image(systemName: "clock").font(.system(size: 15)).foregroundStyle(Palette.muted)
+      Image(systemName: mark == ChannelTeam.scheduleMark ? "clock" : mark == ChannelTeam.hookMark ? "link" : "bolt").font(.system(size: 15)).foregroundStyle(Palette.muted)
         .frame(width: 32, height: 32).background(Circle().fill(Palette.badge))
       VStack(alignment: .leading, spacing: 6) {
-        Text("Schedule").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+        Text(mark).font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
         Text(message.body).font(.system(size: 15)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
         FlowStrip(channelId: message.channelId, threadId: message.id)
         NavigationLink(value: thread ?? ThreadRef(channelId: message.channelId, rootId: message.id)) {
@@ -107,23 +112,23 @@ struct MessageRow: View {
     VStack(spacing: 0) {
       HStack(alignment: .bottom, spacing: 8) {
         if mine {
-          Spacer(minLength: 56)
+          Spacer(minLength: 36)
         } else if !home {
           Group {
             if last {
               if message.author.kind == .agent { AgentAvatar(agent: store.agent(message.author.id), size: 24, showStatus: false) }
-              else { PersonAvatar(name: store.name(of: message.author), size: 24) }
+              else { PersonAvatar(name: store.name(of: message.author), size: 24, photo: store.photo(ofUser: message.author.id)) }
             } else { Color.clear }
           }
           .frame(width: 24, height: 24)
         }
         column
-        if !mine { Spacer(minLength: home ? 56 : 40) }
+        if !mine { Spacer(minLength: 36) }
       }
       // the agent let the chat go: a quiet line across the chat, not part of the bubble
       if Loops.isClosed(message) { ClosedLine(message: message) }
     }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, 12)
     .padding(.top, compact ? 0 : 4)
     .padding(.bottom, last ? 4 : 1)
     .background {

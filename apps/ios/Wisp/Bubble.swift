@@ -138,12 +138,46 @@ final class BubbleTouch: UIGestureRecognizer, UIGestureRecognizerDelegate {
   func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
-/** The eyes' current offset, eased towards where they should look (the web's 0.3 s transition). */
-final class BubbleGaze {
+/**
+ * One bubble's motion between frames (eased pose, where the finger was, blinks, the idle clock).
+ * Mutated while it draws, like the web's per-bubble state in bubbleLoop.ts.
+ */
+final class BubbleLive {
   var frame: CGRect = .zero
-  var offset: CGPoint = .zero
-  var following = false
+  var pose = BubblePose.rest
+  var cx = 0.0, cy = 0.0, hold = 0.0, grow = 0.0
   var last: TimeInterval = 0
+  /** when the finger was last on the screen, and where */
+  var touchAt: TimeInterval = -1e9
+  var touch: CGPoint = .zero
+  /** its own idle clock starts somewhere random, so a screen of bubbles never moves in step */
+  let idleOffset = Double.random(in: 0..<BubbleMath.idleTotal)
+  var nextBlink = BubbleMath.nextBlinkIn()
+  var lastBlink = -9.0
+  /** when the plain working mood (no sequence) came or went, for the shrink into dots and back */
+  var workingSince: TimeInterval = -1e9
+  var workingUntil: TimeInterval = -1e9
+}
+
+/** What a bubble looks like this frame: its face's turn, the body's hop and squash, the dots, the eyes. */
+struct BubbleFrame {
+  var pose = BubblePose.rest
+  /** extra spin on top of the pose (degrees) */
+  var yawAdd = 0.0
+  var scaleX: CGFloat = 1, scaleY: CGFloat = 1
+  /** how high it is off the ground, in points, and how far it leans toward the finger */
+  var lift: CGFloat = 0
+  var shift: CGPoint = .zero
+  /** 0 the bubble, 1 the three dots */
+  var morph = 0.0
+  /** seconds into the dots' float (nil: still) */
+  var wave: Double?
+  var blink = 0.0
+  var happy = false
+  /** eyes a little bigger while a finger is on it */
+  var grow = 0.0
+
+  static func still(_ pose: BubblePose) -> BubbleFrame { BubbleFrame(pose: pose) }
 }
 
 /** Draws one bubble at a moment in time. Shared by `GhostView` and the Look editor's shape picker. */
@@ -153,32 +187,15 @@ struct BubblePainter {
   var mood: GhostMood
   var size: CGFloat
   var dark: Bool
-  var time: Double
-  var animated: Bool
-  /** eyes toward the finger, in points from where they rest (already eased) */
-  var gaze: CGPoint?
-  /** where the eyes rest, as fractions of one eye's width and height (`BubblePainter.rest`) */
-  var rest: CGPoint = .zero
-  /** seconds since a tap made it spin */
-  var spin: Double?
+  /** the clock, for the propeller hat */
+  var time: Double = 0
+  var animated = false
+  var frame = BubbleFrame.still(.rest)
   /** the colour behind the bubble, for the ring around the orange dot */
   var ground: Color
   /** eyes, mouth, hat, wear and idle motion picked in Look (`BubbleWorn`); plain for looks saved before them */
   var worn = BubbleWorn.plain
 
-  /**
-   * Where idle eyes rest: never dead centre, but to one side or to the side and a little up (owner,
-   * 2026-11-25). Picked steadily from the agent's id with FNV-1a 32-bit, the same hash and table as
-   * the web's `restingGaze`, so an agent looks the same way on both. Fractions of one eye's size.
-   */
-  static let restingGaze: [CGPoint] = [
-    CGPoint(x: 0.60, y: 0), CGPoint(x: 0.55, y: -0.30), CGPoint(x: -0.60, y: 0), CGPoint(x: -0.55, y: -0.30),
-  ]
-  static func rest(_ seed: String) -> CGPoint {
-    var h: UInt32 = 0x811c_9dc5
-    for c in seed.utf16 { h = (h ^ UInt32(c)) &* 0x0100_0193 }
-    return restingGaze[Int(h % UInt32(restingGaze.count))]
-  }
   /** One eye's width and height in points for a mood. */
   static func eyeSize(_ mood: GhostMood, size s: CGFloat) -> CGSize {
     let height: CGFloat
@@ -201,91 +218,39 @@ struct BubblePainter {
     }
   }
   private var small: Bool { size <= 80 }
+  /** a round bubble with nothing worn on its body turns all of it when it tips (it looks the same); others tip just the face */
+  private var bodyRolls: Bool { shape == .round && !worn.hatted && !["bowtie", "scarf", "tie"].contains(worn.accessory) }
+  private var face: BubbleMath.Face {
+    BubbleMath.projectFace(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: bodyRolls ? 0 : frame.pose.roll)
+  }
 
   func draw(_ ctx: GraphicsContext) {
-    var ctx = ctx
     let s = size
-    // body motion, about 50% across and 90% down (the web's transform-origin)
-    let (dx, dy, sx, sy) = bodyMotion()
-    if let spin, spin < 0.9 {
-      let t = spin / 0.9
-      let e = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
-      ctx.translateBy(x: s / 2, y: s / 2)
-      ctx.rotate(by: .degrees(360 * e))
-      ctx.translateBy(x: -s / 2, y: -s / 2)
-    }
-    drawRing(ctx)
+    let f = face
     var body = ctx
     if worn.hatted {
       // with a hat on, the body steps down and in so the hat fits inside the same square (web .bub-hatted)
       body.translateBy(x: s * 0.105, y: s * 0.21)
       body.scaleBy(x: 0.79, y: 0.79)
     }
-    body.translateBy(x: s * 0.5 + dx * s, y: s * 0.9 + dy * s)
-    body.rotate(by: .degrees(bodyTilt()))
-    body.scaleBy(x: sx, y: sy)
-    body.translateBy(x: -s * 0.5, y: -s * 0.9)
-    for part in shape.parts { drawPart(part, body) }
-    drawEyes(body)
-    // worn things are drawn in the body's own box, so they wobble, hop and spin with it
-    drawWear(body)
+    // shrinking into the dots, it fades and gets smaller; it turns, hops and squashes about 50% across, 60% down
+    let shrink = 1 - 0.65 * CGFloat(frame.morph)
+    body.opacity = 1 - frame.morph
+    body.translateBy(x: s * 0.5 + frame.shift.x, y: s * 0.6 + frame.shift.y - frame.lift)
+    if bodyRolls { body.rotate(by: .degrees(frame.pose.roll)) }
+    body.scaleBy(x: frame.scaleX * shrink, y: frame.scaleY * shrink)
+    body.translateBy(x: -s * 0.5, y: -s * 0.6)
+    if frame.morph < 0.999 {
+      for part in shape.parts { drawPart(part, body, face: f) }
+      drawEyes(body, face: f)
+      // worn things are drawn in the body's own box, so they hop and turn with it
+      drawWear(body, face: f)
+    }
+    GlassDot.drawDots(ctx, size: s, color: color, morph: frame.morph, wave: frame.wave)
     drawFlag(ctx)
   }
 
-  // MARK: motion (bub-wob, bub-bob, bub-hop)
-
-  private func bodyMotion() -> (CGFloat, CGFloat, CGFloat, CGFloat) {
-    guard animated else { return (0, 0, 1, 1) }
-    func wob(_ d: Double) -> (CGFloat, CGFloat, CGFloat, CGFloat) {
-      let p = GhostAnimation.phase(time, d)
-      let x = GhostAnimation.key(p, [(0, 1), (0.25, 1.03), (0.5, 0.98), (0.75, 1.015), (1, 1)])
-      let y = GhostAnimation.key(p, [(0, 1), (0.25, 0.97), (0.5, 1.025), (0.75, 0.985), (1, 1)])
-      let ty = GhostAnimation.key(p, [(0, 0), (0.25, 0), (0.5, -0.02), (0.75, 0), (1, 0)])
-      return (0, ty, x, y)
-    }
-    switch mood {
-    case .working, .thinking:
-      return (0, -0.05 * GhostAnimation.wave(time, 1.3), 1, 1)
-    case .waiting, .error:
-      let p = GhostAnimation.phase(time, 2.4)
-      let ty = GhostAnimation.key(p, [(0, 0), (0.58, 0), (0.68, -0.10), (0.8, 0), (1, 0)])
-      let x = GhostAnimation.key(p, [(0, 1), (0.58, 1), (0.68, 0.97), (0.8, 1.04), (1, 1)])
-      let y = GhostAnimation.key(p, [(0, 1), (0.58, 1), (0.68, 1.04), (0.8, 0.96), (1, 1)])
-      return (0, ty, x, y)
-    case .asleep: return wob(7)
-    case .awake, .done:
-      // the idle motion picked in Look: float (the wobble), bounce, sway or still
-      switch worn.motion {
-      case "bounce":
-        let p = GhostAnimation.phase(time, 2.2)
-        let ty = GhostAnimation.key(p, [(0, 0), (0.45, -0.07), (0.6, 0), (1, 0)])
-        let x = GhostAnimation.key(p, [(0, 1), (0.45, 0.98), (0.6, 1.03), (0.7, 1), (1, 1)])
-        let y = GhostAnimation.key(p, [(0, 1), (0.45, 1.02), (0.6, 0.97), (0.7, 1), (1, 1)])
-        return (0, ty, x, y)
-      case "sway", "still": return (0, 0, 1, 1)
-      default: return wob(4.2)
-      }
-    default: return wob(4.2)
-    }
-  }
-
-  /** degrees the body leans for the "sway" idle motion (web bub-sway-body) */
-  private func bodyTilt() -> Double {
-    guard animated, mood == .awake || mood == .done, worn.motion == "sway" else { return 0 }
-    return -4 + 8 * GhostAnimation.wave(time, 3.6)
-  }
-
   // MARK: the glass
-
-  private func radii(_ part: BubbleForm.Part) -> BubbleForm.Radii {
-    guard animated, shape.morphs, worn.motion != "still" else { return part.radii }
-    let base = shape == .blob ? BubbleForm.blobRadii : .all(0.5)
-    let p = GhostAnimation.phase(time + 1.7, 6)
-    func ease(_ t: Double) -> CGFloat { CGFloat(t * t * (3 - 2 * t)) }
-    if p < 1 / 3 { return base.mix(BubbleForm.morph33, ease(p * 3)) }
-    if p < 2 / 3 { return BubbleForm.morph33.mix(BubbleForm.morph66, ease((p - 1 / 3) * 3)) }
-    return BubbleForm.morph66.mix(base, ease((p - 2 / 3) * 3))
-  }
 
   /** A box with CSS-style elliptical corners. */
   static func path(_ r: CGRect, _ radii: BubbleForm.Radii) -> Path {
@@ -310,7 +275,7 @@ struct BubblePainter {
     return p
   }
 
-  private func drawPart(_ part: BubbleForm.Part, _ ctx: GraphicsContext) {
+  private func drawPart(_ part: BubbleForm.Part, _ ctx: GraphicsContext, face f: BubbleMath.Face) {
     let s = size
     let box = CGRect(x: part.rect.minX * s, y: part.rect.minY * s, width: part.rect.width * s, height: part.rect.height * s)
     var local = ctx
@@ -319,7 +284,7 @@ struct BubblePainter {
       local.rotate(by: .degrees(part.rotation))
       local.translateBy(x: -box.midX, y: -box.midY)
     }
-    let outline = Self.path(box, radii(part))
+    let outline = Self.path(box, part.radii)
     let base = Color(hex: color)
     // dark: lifted further towards white, so a warm colour reads as peach on black instead of brown
     let tint = dark ? Self.mixWhite(color, 0.5) : base
@@ -330,7 +295,8 @@ struct BubblePainter {
     glass.clip(to: outline)
     if asleep { glass.addFilter(.saturation(0.7)) }
     var fill = glass
-    fill.translateBy(x: box.midX, y: box.minY + box.height * 0.54)
+    // the glass's bright centre moves with the face
+    fill.translateBy(x: box.minX + box.width * CGFloat(f.glassX / 100), y: box.minY + box.height * CGFloat(f.glassY / 100))
     fill.scaleBy(x: box.width * 0.72, y: box.height * 0.72)
     fill.fill(Path(CGRect(x: -2, y: -2, width: 4, height: 4)), with: .radialGradient(
       Gradient(stops: [.init(color: tint.opacity(core), location: 0), .init(color: tint.opacity(mid), location: 0.72), .init(color: tint.opacity(edge), location: 1)]),
@@ -340,7 +306,8 @@ struct BubblePainter {
     glass.stroke(outline, with: .color(.white.opacity(dark ? 0.28 : 0.35)), lineWidth: 2)
 
     // the rainbow rim
-    let angle = Angle.degrees(-70 + (animated ? GhostAnimation.phase(time, 9) * 360 : 0))
+    // the rim turns with the face
+    let angle = Angle.degrees(-70 + f.rimTurn)
     let conic = GraphicsContext.Shading.conicGradient(Gradient(colors: rim), center: CGPoint(x: box.midX, y: box.midY), angle: angle)
     if shape == .round {
       // the soft, wide rim of a round bubble: transparent inside, fading in towards the edge
@@ -386,7 +353,11 @@ struct BubblePainter {
 
   // MARK: the face
 
-  private func drawEyes(_ ctx: GraphicsContext) {
+  /**
+   * The eyes on the turned face: each slides to where the sphere puts it, squeezes toward the edge,
+   * tilts with it and fades round the back. Happy (a reply landed): bold arches, 1.9× as wide.
+   */
+  private func drawEyes(_ ctx: GraphicsContext, face f: BubbleMath.Face) {
     let s = size
     var top: CGFloat = 0.38, height: CGFloat = 0.17
     switch mood {
@@ -395,56 +366,61 @@ struct BubblePainter {
     case .asleep: top = 0.41; height = 0.12
     default: break
     }
-    var w = s * 0.11, lefts: [CGFloat] = [0.31, 0.58]
-    if worn.eyes == "big" { top = 0.365; height = 0.20; w = s * 0.14; lefts = [0.295, 0.565] }
-    let h = s * height
-    var blink: CGFloat = 1
-    // everything starts and ends where the eyes rest
-    var look = CGPoint(x: rest.x * w, y: rest.y * h)
-    if animated {
-      let blinkD = mood == .asleep ? 7.0 : 5.2
-      let p = GhostAnimation.phase(time, blinkD)
-      let working = mood == .working || mood == .thinking
-      if !working { blink = CGFloat(GhostAnimation.key(p, [(0, 1), (0.93, 1), (0.95, 0.12), (1, 1)])) }
-      if working {
-        // scan from the resting side across to the other and back
-        look.x = rest.x * w * CGFloat(1 - 2 * GhostAnimation.wave(time, 1.8))
-      } else if gaze == nil, mood == .awake || mood == .done || mood == .asleep {
-        // a glance across to the other side, then a little down, then back to rest (web: LOOK)
-        let q = GhostAnimation.phase(time, mood == .asleep ? 16 : 12)
-        look.x += CGFloat(GhostAnimation.key(q, [(0, 0), (0.38, 0), (0.44, -1.8), (0.56, -1.8), (0.62, 0), (1, 0)])) * rest.x * w
-        look.y += CGFloat(GhostAnimation.key(q, [(0, 0), (0.38, 0), (0.44, 0.08), (0.56, 0.08), (0.62, 0.14), (0.74, 0.14), (1, 0)])) * h
-      }
-    }
-    if let gaze { look.x += gaze.x; look.y += gaze.y }
+    var w0 = s * 0.11
+    if worn.eyes == "big" { top = 0.365; height = 0.20; w0 = s * 0.14 }
+    let h0 = s * height
+    // a mood's eyes sit a little higher or lower than plain ones
+    let moodDy = (top + height / 2 - 0.465) * s
     let eye = ink
     let fx = shape.face.x * s, fy = shape.face.y * s
-    for (i, left) in lefts.enumerated() {
-      if worn.eyes == "happy" || (worn.eyes == "wink" && i == 1) {
-        // a closed, happy arc (web: 13% wide, 9% tall, 42% down, 1% further left)
-        let k = s * 0.013
-        let cx = (left - 0.01 + 0.065) * s + fx + look.x, cy = 0.465 * s + fy + look.y
-        var arc = Path()
-        arc.move(to: CGPoint(x: cx - 3.8 * k, y: cy + 2 * k))
-        arc.addQuadCurve(to: CGPoint(x: cx + 3.8 * k, y: cy + 2 * k), control: CGPoint(x: cx, y: cy - 4.2 * k))
-        ctx.stroke(arc, with: .color(eye), style: StrokeStyle(lineWidth: 1.8 * k, lineCap: .round))
+    let blink = CGFloat(frame.blink)
+    let grow = CGFloat(frame.grow)
+    for (i, e) in f.eyes.enumerated() where e.opacity > 0.001 {
+      var c = ctx
+      c.opacity *= e.opacity
+      let cx = CGFloat(e.x) * s + fx, cy = CGFloat(e.y) * s + fy + moodDy
+      c.translateBy(x: cx, y: cy)
+      c.rotate(by: .degrees(e.angle))
+      let ws = CGFloat(e.sx), hs = CGFloat(e.sy)
+      if frame.happy {
+        // big happy eyes: a bold arch (∩), wider than an open eye, as thick as most of one
+        let base = s * 0.11 * (1 + 0.1 * grow)
+        let ew = base * 1.9 * ws, eh = base * 1.15 * hs * (1 - 0.5 * blink)
+        let t = max(1.5, base * 0.72)
+        let oy = eh * 0.15 + eh / 2 // the arch's base line, below the eye's centre
+        var arch = Path(ellipseIn: CGRect(x: -ew / 2, y: oy - eh, width: ew, height: eh * 2))
+        let irx = ew / 2 - t, iry = eh - t
+        if irx > 0, iry > 0 { arch.addPath(Path(ellipseIn: CGRect(x: -irx, y: oy - iry, width: irx * 2, height: iry * 2))) }
+        var top = c
+        top.clip(to: Path(CGRect(x: -ew, y: oy - eh * 2, width: ew * 2, height: eh * 2)))
+        top.fill(arch, with: .color(eye), style: FillStyle(eoFill: true))
         continue
       }
-      let cx = left * s + w / 2 + fx + look.x
-      let cy = top * s + h / 2 + fy + look.y
-      let eh = h * blink
-      let r = CGRect(x: cx - w / 2, y: cy - eh / 2, width: w, height: eh)
-      ctx.fill(Path(ellipseIn: r), with: .color(eye))
+      if worn.eyes == "happy" || (worn.eyes == "wink" && i == 1) {
+        // a closed, happy arc (web: 13% wide, 9% tall)
+        let k = s * 0.013
+        var arc = Path()
+        arc.move(to: CGPoint(x: -3.8 * k * ws, y: 2 * k * hs))
+        arc.addQuadCurve(to: CGPoint(x: 3.8 * k * ws, y: 2 * k * hs), control: CGPoint(x: 0, y: -4.2 * k * hs))
+        c.stroke(arc, with: .color(eye), style: StrokeStyle(lineWidth: 1.8 * k, lineCap: .round))
+        continue
+      }
+      // a blink closes it to a slit 0.42 of its width tall
+      let w = w0 * ws * (1 + 0.1 * grow)
+      let open = h0 * (1 + 0.15 * grow)
+      let eh = (open + (0.42 * w0 - open) * blink) * hs
+      let r = CGRect(x: -w / 2, y: -eh / 2, width: w, height: eh)
+      c.fill(Path(ellipseIn: r), with: .color(eye))
       // big and sparkly eyes catch the light (web: radial-gradient shines)
       var shines: [(CGFloat, CGFloat, CGFloat, Double)] = []
-      if worn.eyes == "big" { shines = [(0.64, 0.30, hypot(0.64 * w, 0.70 * h) * 0.16, 1)] }
-      if worn.eyes == "sparkle" { shines = [(0.66, 0.27, hypot(0.66 * w, 0.73 * h) * 0.18, 1), (0.34, 0.72, hypot(0.66 * w, 0.72 * h) * 0.10, 0.8)] }
+      if worn.eyes == "big" { shines = [(0.64, 0.30, hypot(0.64 * w, 0.70 * eh) * 0.16, 1)] }
+      if worn.eyes == "sparkle" { shines = [(0.66, 0.27, hypot(0.66 * w, 0.73 * eh) * 0.18, 1), (0.34, 0.72, hypot(0.66 * w, 0.72 * eh) * 0.10, 0.8)] }
       guard !shines.isEmpty else { continue }
-      var lit = ctx
+      var lit = c
       lit.clip(to: Path(ellipseIn: r))
       for (x, y, rad, a) in shines {
-        let c = CGPoint(x: r.minX + x * w, y: r.minY + y * eh)
-        lit.fill(Path(ellipseIn: CGRect(x: c.x - rad, y: c.y - rad * blink, width: rad * 2, height: rad * 2 * blink)), with: .color(.white.opacity(a)))
+        let p = CGPoint(x: r.minX + x * w, y: r.minY + y * eh)
+        lit.fill(Path(ellipseIn: CGRect(x: p.x - rad, y: p.y - rad, width: rad * 2, height: rad * 2)), with: .color(.white.opacity(a)))
       }
     }
   }
@@ -460,25 +436,6 @@ struct BubblePainter {
     ctx.fill(Path(ellipseIn: r), with: .color(mood == .error ? Color(hex: "#ff453a") : Color(hex: "#ff9f0a")))
   }
 
-  private func drawRing(_ ctx: GraphicsContext) {
-    guard mood == .working || mood == .thinking else { return }
-    let s = size
-    let d = max(4, s * 0.16)
-    let base = CGRect(x: s * 1.06 - d, y: s * 0.78 - d, width: d, height: d)
-    let line: Color = dark ? .white.opacity(0.85) : Color(hex: "#1c1c1c").opacity(0.32)
-    func bubble(_ r: CGRect, _ t: Double) {
-      guard animated else { return }
-      let opacity = t < 0.2 ? t / 0.2 : 1 - (t - 0.2) / 0.8
-      let scale = 0.4 + 0.7 * t
-      let moved = r.offsetBy(dx: r.width * 0.7 * t, dy: -r.height * 2.8 * t)
-      let c = CGRect(x: moved.midX - moved.width * scale / 2, y: moved.midY - moved.height * scale / 2, width: moved.width * scale, height: moved.height * scale)
-      ctx.stroke(Path(ellipseIn: c), with: .color(line.opacity(opacity)), lineWidth: 1)
-    }
-    let t = GhostAnimation.phase(time, 1.7)
-    bubble(base, t)
-    let small = CGRect(x: base.minX - d * 1.6, y: base.minY + d * 1.4, width: d * 0.65, height: d * 0.65)
-    bubble(small, t)
-  }
 }
 
 #Preview("Bubbles") {
@@ -631,12 +588,16 @@ extension BubblePainter {
   }
 
   /** Mouth and face wear in the face, neckwear and hats on the body; `body` is the body's context in points. */
-  func drawWear(_ body: GraphicsContext) {
+  func drawWear(_ body: GraphicsContext, face f: BubbleMath.Face) {
     guard worn.mouth != "none" || worn.accessory != "none" || worn.hatted else { return }
     var u = body
     u.scaleBy(x: size / 100, y: size / 100)
     var face = u
     face.translateBy(x: shape.face.x * 100, y: shape.face.y * 100)
+    // the mouth and face wear go where the eyes went (the same matrix as the web's .bub-fw)
+    let m = f.wear
+    face.concatenate(CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx * 100, ty: m.ty * 100))
+    face.opacity *= f.wearOpacity
     drawMouth(face)
     drawFaceWear(face)
     drawNeckwear(u)

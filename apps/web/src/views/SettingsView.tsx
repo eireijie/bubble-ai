@@ -8,7 +8,7 @@ import { useInPopup } from "../components/SettingsDialog.tsx";
 import { OrgList } from "../components/OrgSwitcher.tsx";
 import { ProfileHome } from "./settings/home.tsx";
 import { ImportMemoryPage } from "./settings/importMemory.tsx";
-import { initialsOf } from "../components/Rail.tsx";
+import { YourPhotoButton, savePhoto } from "../components/personFace.tsx";
 import { findByWords } from "../components/searchIndex.ts";
 import { useFeatures } from "../features.ts";
 import { NotificationsPage, PasswordForm, SessionsPage } from "./settings/account.tsx";
@@ -34,8 +34,8 @@ import { FEATURE_INFO } from "@bubble-ai/core";
 import { FIVE_LABEL, FIVE_ROUTE, fivePages, rowAvailable, rowById, rowTarget, searchableRows, settingsLanding, type Five, type SettingRow } from "./settings/map.ts";
 
 /**
- * Settings: the Profile (#/settings, settings/home.tsx) lists five pages (Profile and preferences,
- * Agents, Computers and devices, Privacy and data, About) and holds a search over every
+ * Settings: the Profile (#/settings, settings/home.tsx) lists six pages (You,
+ * Agents, Devices, Privacy, About, Learn Bubble AI) and holds a search over every
  * setting; every row is on its page, in small titled groups. The map of rows, and where each of the
  * old routes lands, is in settings/map.ts. A row with more inside opens as a sheet in the same place.
  */
@@ -106,20 +106,33 @@ const SHEETS: Record<string, () => ReactNode> = {
 export const SHEET_IDS = Object.keys(SHEETS);
 
 
-/** The top of You: your picture, your name, your role and workspace. */
+/** The top of You: your picture (a click changes it; Remove goes back to initials), your name, your role and workspace. */
 function YouHeader() {
   const me = useStore((s) => s.me)!;
+  const [error, setError] = useState<string | null>(null);
+  const remove = () => {
+    setError(null);
+    savePhoto(null).catch((err: Error) => setError(err.message));
+  };
   return (
     <div className="mb-4 flex items-center gap-3">
-      <span className="grid size-10 shrink-0 place-items-center rounded-full bg-wisp-soft text-[14px] font-semibold text-wisp-strong md:size-10 max-md:size-14 max-md:text-[17px]" aria-hidden>
-        {initialsOf(me.user.name)}
-      </span>
-      <div className="min-w-0">
+      <YourPhotoButton onError={setError} className="grid size-10 shrink-0 place-items-center rounded-full bg-wisp-soft text-[14px] font-semibold text-wisp-strong md:size-10 max-md:size-14 max-md:text-[17px]" />
+      <div className="min-w-0 flex-1">
         <div className="truncate text-[15px] font-semibold leading-5 max-md:text-[17px] max-md:leading-6">{me.user.name}</div>
         <div className="truncate t-cap text-muted">
           {me.role === "owner" ? "Owner" : me.role === "guest" ? "Guest" : "Member"} · {me.workspace.name}
         </div>
+        {error && (
+          <div role="alert" className="truncate t-cap text-bad">
+            {error}
+          </div>
+        )}
       </div>
+      {me.user.photo && (
+        <button type="button" onClick={remove} className="shrink-0 h-8 rounded-full px-3 text-[13px] text-muted hover:bg-hover hover:text-ink">
+          Remove photo
+        </button>
+      )}
     </div>
   );
 }

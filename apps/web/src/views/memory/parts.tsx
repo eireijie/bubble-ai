@@ -139,7 +139,7 @@ export function whoIs(author: string, agents: Agent[], members: Member[], size =
     return { name: "Obsidian", avatar: <span className="shrink-0 rounded-full bg-chip grid place-items-center text-muted" style={{ width: size, height: size }}><PencilLine size={size * 0.5} /></span> };
   if (author === "Bubble AI" || author === "Warren")
     return { name: "Bubble AI", avatar: <span className="shrink-0 rounded-full bg-chip grid place-items-center text-muted" style={{ width: size, height: size }}><BubbleMark size={size * 0.55} /></span> };
-  return { name: author, avatar: <UserAvatar name={author} size={size} /> };
+  return { name: author, avatar: <UserAvatar name={author} photo={members.find((m) => m.name === author)?.photo ?? null} size={size} /> };
 }
 
 /** "agents/agt_x" → "Ghosty's notes", "people/<me>" → "My notes", plain folders as written. */

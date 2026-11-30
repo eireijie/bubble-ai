@@ -93,6 +93,7 @@ const hub = new engine.Child("hub", logDir, () => refresh());
 const device = new engine.Child("device", logDir, () => {
   deviceOnline = false;
   if (device.state === "rejected") deviceRejected();
+  if (device.state === "replaced") void deviceReplaced();
   refresh();
 });
 
@@ -468,7 +469,11 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
     return;
   }
   deviceBy = "app";
-  device.start(found.node, found.wispDir, ["node", "start"], { ...found.env, BUBBLE_EXIT_IF_REJECTED: "1" });
+  const origin = hubOrigin;
+  // one an older run or a terminal left going would fight this one for the hub, or keep a server it left
+  await stopOtherDevices();
+  if (!config.device || hubOrigin !== origin || deviceBy !== "app") return refresh();
+  launchDevice(found);
   if (!quiet) notify(`${deviceName()} is a device now`, "Agents can run here. Choose what it does for them in Bubble AI → Devices.");
 
   function fail(msg) {
@@ -476,6 +481,47 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
     refresh();
     if (!quiet) dialog.showMessageBox(win, { type: "warning", message: "Couldn't connect this computer", detail: msg });
   }
+}
+
+/** Run this computer's device from the app; it exits with its own code when turned down or replaced, so the app can act. */
+function launchDevice(found) {
+  device.start(found.node, found.wispDir, ["node", "start"], { ...found.env, BUBBLE_EXIT_IF_REJECTED: "1", BUBBLE_EXIT_IF_REPLACED: "1" });
+}
+
+/** Stop every other `bubble-ai node start` running this computer's device (never the app's own, nor the service). */
+async function stopOtherDevices() {
+  const others = await engine.otherDevices({ exclude: [device.proc?.pid] }).catch(() => []);
+  if (others.length) await engine.stopProcesses(others, { log: device.log });
+  return others.length;
+}
+
+let tookBackAt = 0;
+/**
+ * Another `bubble-ai node start` with this computer's device token kept taking the app's place on
+ * the hub (one left over from before a re-join, or started in a terminal), and the app's own gave
+ * up. Stop that one and run the app's own again, so Quit, Disconnect and the screen switches act on
+ * the device that's really connected. Once a minute at most: if it keeps happening, or the other one
+ * isn't on this computer, say so instead of fighting it.
+ */
+async function deviceReplaced() {
+  device.state = "stopped";
+  const origin = hubOrigin;
+  if (!config.device || !origin || deviceBy !== "app") return refresh();
+  const again = Date.now() - tookBackAt < 60_000;
+  const stopped = again ? 0 : await stopOtherDevices();
+  if (!config.device || hubOrigin !== origin || deviceBy !== "app" || device.running()) return refresh();
+  if (!stopped) {
+    deviceError = again ? "another copy of Bubble AI keeps connecting in its place" : "another copy of Bubble AI is connected in its place";
+    return refresh();
+  }
+  tookBackAt = Date.now();
+  const found = needs();
+  if (found.problem) {
+    deviceError = found.problem;
+    return refresh();
+  }
+  launchDevice(found);
+  refresh();
 }
 
 /**
@@ -492,11 +538,12 @@ function deviceRejected() {
 async function readDeviceStatus() {
   const origin = hubOrigin;
   const cfg = engine.readNodeConfig();
-  const active = () => config.device && !deviceError && (deviceBy === "service" || device.running());
+  const active = () => config.device && !deviceError && (deviceBy === "service" || device.running() || deviceHere(engine.readNodeConfig()));
   const session = await sessionToken();
   const online = !!(active() && cfg.token && origin && sameOrigin(cfg.hub, origin) && (session
     ? await engine.deviceConnected(origin, cfg, session)
-    : (deviceBy !== "service" || await engine.serviceRunning("node")) && engine.deviceLogConnected(origin, deviceBy === "service" ? undefined : device.log)));
+    // signed out: only the app's own device log (or the service's) says, so only while that process runs
+    : (deviceBy === "service" ? await engine.serviceRunning("node") : device.running()) && engine.deviceLogConnected(origin, deviceBy === "service" ? undefined : device.log)));
   // A server switch or disconnect during the request invalidates its result.
   if (hubOrigin !== origin || engine.readNodeConfig().token !== cfg.token) return false;
   deviceOnline = !!(active() && online);
@@ -540,6 +587,13 @@ const sameOrigin = (a, b) => {
     return false;
   }
 };
+
+/**
+ * This computer is a device of the Bubble AI in the window: chosen here, with a token for it in
+ * node.json. Whichever process runs it (the app's, the service, one left from earlier) reads the
+ * screen and pause switches from there every second, so they work for all of them.
+ */
+const deviceHere = (n) => !!(config.device && n.token && hubOrigin && sameOrigin(n.hub, hubOrigin));
 
 /** Screen sharing and pausing live in node.json, which a running device picks up on its own. */
 function setDeviceFlag(key, on) {
@@ -860,7 +914,8 @@ function serverAddressItems() {
 
 function trayMenu() {
   const n = engine.readNodeConfig();
-  const isDevice = deviceBy === "service" || device.running();
+  const running = deviceBy === "service" || device.running();
+  const isDevice = running || deviceHere(n);
   return Menu.buildFromTemplate([
     { label: hubLine(), enabled: false },
     { label: deviceLine(), enabled: false },
@@ -869,7 +924,7 @@ function trayMenu() {
     ...serverAddressItems(),
     buddy.menu(),
     { type: "separator" },
-    isDevice || deviceWaiting
+    running || deviceWaiting
       ? { label: deviceWaiting ? "Don't Make This Computer a Device" : "Disconnect This Computer for Agents…", enabled: deviceBy !== "service", click: () => stopDevice() }
       : { label: "Connect This Computer for Agents…", enabled: !!hubOrigin, click: () => startDevice() },
     { label: "Let Me Use This Screen from Bubble AI", type: "checkbox", visible: isDevice, checked: !!n.shareScreen && !n.noScreen, click: (i) => setDeviceFlag("shareScreen", i.checked) },

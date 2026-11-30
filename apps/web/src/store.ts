@@ -34,6 +34,8 @@ export interface Member {
   email: string;
   name: string;
   role: string;
+  /** their picture ("/api/files/<id>"), or null for their initials; missing from older hubs */
+  photo?: string | null;
 }
 
 /** A channel as the sidebar sees it: membership, size and your read state. */
@@ -402,6 +404,8 @@ export const useStore = create<State>((set, get) => ({
     }
     if (e.type === "message") {
       const m = e.message;
+      // before the live preview goes: the bubbles hear that the reply landed (bubbleDirector.ts)
+      for (const tap of messageTaps) tap(m);
       // the agent's reply replaces its live preview
       if (m.author.kind === "agent") {
         set((s) => ({ live: Object.fromEntries(Object.entries(s.live).filter(([, r]) => !(r.agentId === m.author.id && r.channelId === m.channelId))) }));
@@ -556,6 +560,8 @@ export { liveShape } from "./liveShape.ts";
 /** Views that need every step of a run (Code's agent panes), not the store's short summary. */
 export type RunEvent = Extract<ClientEvent, { type: "run_event" }>;
 export const runTaps = new Set<(e: RunEvent) => void>();
+/** Hears every new message as it arrives, before the store changes (the bubbles' reactions). */
+export const messageTaps = new Set<(m: Message) => void>();
 
 /** A channel and each of its threads have independent history and load errors. */
 export const conversationKey = (channelId: string, threadId?: string) => threadId ? `${channelId}/t/${threadId}` : channelId;

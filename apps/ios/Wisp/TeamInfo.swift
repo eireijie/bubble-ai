@@ -190,7 +190,7 @@ struct TeamInfoPage: View {
       CardGroup {
         ForEach(humans, id: \.actor) { p in
           HStack(spacing: 12) {
-            PersonAvatar(name: p.name, size: 34)
+            PersonAvatar(name: p.name, size: 34, photo: store.photo(ofUser: p.id))
             VStack(alignment: .leading, spacing: 0) {
               Text(p.id == store.me?.id ? "\(p.name) (you)" : p.name).font(.system(size: 15))
               Text(p.role?.capitalized ?? "").font(.system(size: 13)).foregroundStyle(Palette.faint)

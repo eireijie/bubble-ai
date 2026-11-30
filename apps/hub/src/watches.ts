@@ -85,6 +85,10 @@ export interface WatchInput {
   label?: string;
   everyMinutes?: number;
   createdBy: string | null;
+  /** a team's app start ("<channel>/<step>") owns it: its changes start the team instead of waking agents, and it isn't in anyone's list */
+  teamStart?: string;
+  /** for a team's app start: the agents whose connectors may hold the app's key */
+  keyFrom?: string[];
 }
 
 export interface Mention {
@@ -193,7 +197,8 @@ export class Watches {
   list(workspaceId: string, by: { userId?: string; agentId?: string }): Watch[] {
     const rows = by.agentId
       ? (this.db.prepare("SELECT w.* FROM watches w JOIN watch_agents a ON a.watch_id = w.id WHERE w.workspace_id = ? AND a.agent_id = ?" + (by.userId ? " AND w.user_id = ?" : "") + " ORDER BY w.created_at").all(...[workspaceId, by.agentId, ...(by.userId ? [by.userId] : [])]) as WatchRow[])
-      : (this.db.prepare("SELECT * FROM watches WHERE workspace_id = ? AND user_id = ? ORDER BY created_at").all(workspaceId, by.userId ?? "") as WatchRow[]);
+      : // a team's app starts belong to the team, not to the person's own watches
+        (this.db.prepare("SELECT * FROM watches WHERE workspace_id = ? AND user_id = ? AND json_extract(config_json, '$.teamStart') IS NULL ORDER BY created_at").all(workspaceId, by.userId ?? "") as WatchRow[]);
     return rows.map((r) => this.view(r));
   }
 
@@ -243,8 +248,10 @@ export class Watches {
     if (!(WATCH_SERVICES as readonly string[]).includes(service)) return { error: `can't watch "${service}"; pick one of ${WATCH_SERVICES.filter((s) => s !== "apple").join(", ")}` };
     if (service === "apple") return { error: "Apple apps are watched from Apple's page in the Marketplace, not as a watch of their own." };
     const agentIds = [...new Set(input.agentIds)];
-    if (!agentIds.length) return { error: "pick at least one agent" };
-    const config = input.config ?? {};
+    const team = input.teamStart ?? null;
+    if (!agentIds.length && !team) return { error: "pick at least one agent" };
+    if (team && service === "browser") return { error: "A team can't start from a website yet." };
+    const config = team ? { ...(input.config ?? {}), teamStart: team } : (input.config ?? {});
     let connectorId = input.connectorId ?? null;
     const secrets = Object.fromEntries(Object.entries(input.secrets ?? {}).map(([k, v]) => [k, String(v).trim()]).filter(([, v]) => v));
     let cursor: string | null = null;
@@ -273,10 +280,10 @@ export class Watches {
         if (!c || c.workspaceId !== input.workspaceId) return { error: "connector not found" };
       } else if (!has(secrets)) {
         // the agents' own connector for this app, if one holds the key
-        connectorId = agentIds.flatMap((a) => this.hub.connectors.forAgent(a)).find((c) => c.catalogId && w.catalogIds.includes(c.catalogId) && has(this.hub.connectors.values(c.id) ?? {}))?.id ?? null;
+        connectorId = [...agentIds, ...(input.keyFrom ?? [])].flatMap((a) => this.hub.connectors.forAgent(a)).find((c) => c.catalogId && w.catalogIds.includes(c.catalogId) && has(this.hub.connectors.values(c.id) ?? {}))?.id ?? null;
       }
       const creds = this.creds({ connector_id: connectorId, secret_json: JSON.stringify(secrets) });
-      if (!has(creds)) return { error: `${w.name} needs ${w.needs.map((any) => any.join(" or ")).join(" and ")}. ${w.howToConnect}` };
+      if (!has(creds)) return { error: team ? `Connect ${w.name} to an agent on this team first.` : `${w.name} needs ${w.needs.map((any) => any.join(" or ")).join(" and ")}. ${w.howToConnect}` };
       label ||= w.name;
       every = Math.min(24 * 60, Math.max(w.minMinutes, Math.round(input.everyMinutes ?? w.everyMinutes)));
       try {
@@ -472,6 +479,9 @@ export class Watches {
   /** One row per change for each agent that may see it. Repeats (same thing, same time) are dropped. */
   private record(r: WatchRow, events: FoundEvent[], at: Date) {
     if (!events.length) return;
+    // a team's app start: the changes start the team, nothing waits for an agent
+    const team = (JSON.parse(r.config_json) as { teamStart?: string }).teamStart;
+    if (team) return this.hub.starts.watchFired(team, r.service, events);
     const agents = this.agentIds(r.id).filter((a) => !this.whyNotFor(r, a));
     const insert = this.db.prepare("INSERT OR IGNORE INTO app_events (id, watch_id, agent_id, user_id, service, kind, item_id, title, url, actor, preview, happened_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
     const t = at.toISOString();

@@ -10,7 +10,8 @@ import { href, type Route } from "../router.ts";
 import { openDm } from "../openDm.ts";
 import { useOrgs } from "./OrgSwitcher.tsx";
 import { Menu, cx } from "./ui.tsx";
-import { ChatAvatar, chatPreviewLine, startNewAgent, type Chat, type PreviewLine } from "./ChatList.tsx";
+import { PersonFace } from "./personFace.tsx";
+import { ChatAvatar, UnreadDot, chatPreviewLine, startNewAgent, type Chat, type PreviewLine } from "./ChatList.tsx";
 import { BLUE_DOT, RailChatMenu, SideList, newSideSection, useSideLayout } from "./SideList.tsx";
 import { placeChats } from "../sidebarLayout.ts";
 import { SIDEBAR, SIDEBAR_CLOSE_MS, SIDEBAR_EASE, SIDEBAR_OPEN_MS, SIDEBAR_TOGGLE, dragWidth, loadSidebar, saveSidebar, settle, stepWidth, type SidebarState } from "../sidebarWidth.ts";
@@ -56,25 +57,16 @@ export function homeChat(channels: { id: string; kind: string; joined?: boolean;
   return best?.id ?? null;
 }
 
-export function initialsOf(name: string): string {
-  return (
-    name
-      .split(/\s+/)
-      .map((p) => p[0])
-      .slice(0, 2)
-      .join("")
-      .toUpperCase() || "?"
-  );
-}
+export { initialsOf } from "./personFace.tsx";
 
-/** Phones: your initials on a glass circle, at the top of the chats. They open the Profile. */
+/** Phones: your picture (or initials) on a glass circle, at the top of the chats. They open the Profile. */
 export function UserAvatarButton({ size = 44 }: { size?: number }) {
   const me = useStore((s) => s.me)!;
   const { orgs } = useOrgs();
   const elsewhere = orgs.some((o) => o.unread && !o.current && o.id !== me.workspace.id);
   return (
     <a href={href({ view: "you" })} aria-label="Your profile and settings" title="Your profile and settings" data-tour="you" className="lg grid shrink-0 place-items-center rounded-full font-semibold" style={{ width: size, height: size, fontSize: 13 }}>
-      <span>{initialsOf(me.user.name)}</span>
+      <PersonFace name={me.user.name} photo={me.user.photo} size={size} />
       {elsewhere && <span className="absolute right-0 bottom-0 z-[2] size-3 rounded-full bg-badge border-2 border-app" aria-label="New messages in another workspace" />}
     </a>
   );
@@ -146,11 +138,11 @@ const SideRow = memo(function SideRow({ chat, chats, wide, active, activeId, lin
   const cls = cx(wide ? ITEM : TILE, active ? "bg-side-active" : "hover:bg-side-hover");
   const inner = (
     <>
-      {wide && <span aria-hidden className="side-dot" style={{ background: dot ? BLUE_DOT : "transparent" }} />}
+      {wide && (dot ? <UnreadDot chat={chat} className="side-dot" blue={BLUE_DOT} size={9} /> : <span aria-hidden className="side-dot" />)}
       {/* agents and teams at one size: every bubble shape fills its box (Bubble.tsx) */}
       <span className={cx("relative grid shrink-0 place-items-center", wide ? "size-[46px]" : "size-[56px]")}>
         <ChatAvatar chat={chat} size={wide ? 46 : 56} />
-        {!wide && dot && <span aria-hidden className="side-tile-dot" style={{ background: BLUE_DOT }} />}
+        {!wide && dot && <UnreadDot chat={chat} className="side-tile-dot" blue={BLUE_DOT} />}
       </span>
       {wide && (
         <span className={cx("flex min-w-0 flex-1 flex-col", chat.muted && "opacity-60")}>
@@ -379,7 +371,7 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
     { label: "Browse teams", icon: <Search {...icon} />, onSelect: () => useStore.setState({ channelBrowser: { sectionId: null } }) },
   ];
 
-  const initials = initialsOf(me.user.name);
+  const initials = <PersonFace name={me.user.name} photo={me.user.photo} size={wide ? 34 : 40} />;
   const plus = (size: 32 | 40) => (
     <Menu
       up={false}
@@ -414,7 +406,7 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
             </div>
             <a href={profile} data-tour="you" aria-label={youLabel} title="Your profile and settings" aria-current={profileOn ? "page" : undefined} className="you-strip">
               <span className="you-lens" aria-hidden>
-                <span>{initials}</span>
+                {initials}
                 {needs && <span className="you-dot" style={{ background: BLUE_DOT }} />}
                 {elsewhere && <span className="you-dot is-low bg-badge" />}
               </span>
@@ -442,7 +434,7 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
                 <PanelLeftOpen size={17} strokeWidth={1.8} aria-hidden />
               </button>
               <a href={profile} data-tour="you" aria-label={youLabel} title="Your profile and settings" aria-current={profileOn ? "page" : undefined} className={cx("lg grid size-10 shrink-0 place-items-center rounded-full text-[12.5px] font-semibold", profileOn && "is-on")}>
-                <span>{initials}</span>
+                {initials}
                 {(elsewhere || needs) && <span aria-hidden className="absolute! -right-px -top-px z-[2]! box-content size-2 rounded-full border-2 border-[var(--r11-dot-ring)]" style={{ background: elsewhere ? "var(--badge)" : BLUE_DOT }} />}
               </a>
             </div>

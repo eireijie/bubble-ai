@@ -73,6 +73,17 @@ extension Store {
     return "\(label) is installed\(device.map { " on \($0)" } ?? "")."
   }
   func saveProfile(_ fields: Fields) async throws { me = try await fetch { try await $0.patch("/api/me", fields) } }
+  /** Saves your picture (an uploaded "/api/files/<id>"); nil goes back to your initials. The people list follows at once. */
+  func savePhoto(_ photo: String?) async throws {
+    try await saveProfile(["photo": photo.map { AnyEncodable($0) } ?? .null])
+    if let i = members.firstIndex(where: { $0.id == me?.id }) { members[i].photo = me?.photo }
+  }
+  /** A person's picture by their id: you, or anyone in this workspace; nil shows their initials. */
+  func photo(ofUser id: String?) -> String? {
+    guard let id else { return nil }
+    if id == me?.id { return me?.photo }
+    return members.first { $0.id == id }?.photo
+  }
   func savePrefs(_ fields: Fields) async throws {
     let data = try await fetch { try await $0.put("/api/me/prefs", fields) }
     prefs = try Wire.decoder.decode(Me.Prefs.self, from: data)
