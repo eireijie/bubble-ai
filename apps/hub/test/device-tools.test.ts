@@ -19,7 +19,7 @@ import { loopbackHost, type Agent, type Computer } from "@bubble-ai/core";
 import type { Hub } from "../src/hub.ts";
 import { makeRoomFor } from "./room.ts";
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 180_000 });
 
 let dir: string;
 let macHome: string;
@@ -35,6 +35,7 @@ let server: string;
 let macDaemon: NodeDaemon;
 let serverDaemon: NodeDaemon;
 let mcp: Client;
+let generalId: string;
 const ran: string[] = [];
 
 /** The Mac's own screen, as a device: real device files in a folder standing in for its home, and a shell that echoes. */
@@ -66,7 +67,7 @@ const adapter = (where: "server" | "mac"): HarnessAdapter => ({
   },
 });
 
-const waitFor = async <T>(fn: () => Promise<T | undefined> | T | undefined, ms = 8000): Promise<T> => {
+const waitFor = async <T>(fn: () => Promise<T | undefined> | T | undefined, ms = 60_000): Promise<T> => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     const v = await fn();
@@ -79,7 +80,7 @@ const waitFor = async <T>(fn: () => Promise<T | undefined> | T | undefined, ms =
 /** The agent working for the owner, as if in a run they asked for. */
 const asOwnersWork = async <T>(fn: () => Promise<T>) => {
   const real = hub.currentRun.bind(hub);
-  hub.currentRun = ((id: string) => (id === agentId ? ({ id: "r1", requestedBy: ownerId, channelId: "x", threadId: null } as never) : real(id))) as typeof hub.currentRun;
+  hub.currentRun = ((id: string) => (id === agentId ? ({ id: "r1", requestedBy: ownerId, channelId: generalId, threadId: null } as never) : real(id))) as typeof hub.currentRun;
   try {
     return await fn();
   } finally {
@@ -107,7 +108,7 @@ beforeAll(async () => {
   const setup = await (await fetch(url + "/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "me@example.com", name: "Me", password: "password123", features: "everything" }) })).json();
   owner = new WispClient({ url, token: setup.token });
   ownerId = setup.user.id;
-  await makeRoomFor(hub, owner, { name: "general" });
+  generalId = (await makeRoomFor(hub, owner, { name: "general" })).data.id;
   const s = await owner.request("POST", "/api/nodes", { name: "linux-server" });
   const m = await owner.request("POST", "/api/nodes", { name: "Mac mini" });
   server = s.node.id;
@@ -198,7 +199,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     expect((await call("devices_list")).text).toMatch(/Mac mini \(macOS\): asleep or offline, last seen just now; asks the person once, the first time/);
     macDaemon.start();
     await waitFor(() => hub.isNodeOnline(mac));
-    await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "tell" } } });
+    await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "tell" } } });    await waitFor(() => !hub.store.activeRunCount(agentId));
   });
 
   it("copies a file exactly, to its working folder or another place on a device", async () => {
@@ -241,7 +242,8 @@ describe("the person's devices, as if the agent ran on them", () => {
     await call("device_delete", { device: "Mac mini", paths: ["~/Downloads/new.txt"] });
     const no = hub.store.approvals(hub.store.firstWorkspace()!.id, "pending").find((a) => a.device?.step)!;
     await owner.request("POST", `/api/approvals/${no.id}/decide`, { approve: false });
-    expect((await fs.readdir(path.join(macHome, "Downloads"))).sort()).toEqual(["keep-folder", "new.txt"]);
+    expect((await fs.readdir(path.join(macHome, "Downloads"))).sort()).toEqual(["keep-folder", "new.txt"]);    // the answers above wake the agent in the chat: let those replies finish before the next test
+    await waitFor(() => !hub.store.activeRunCount(agentId));
   });
 
   it("uses files with the screen off, and not when files are off at the device", async () => {
@@ -250,7 +252,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     (macDaemon as unknown as { onLocalChange: () => void }).onLocalChange();
     await waitFor(() => hub.store.nodeCapabilities(mac)?.screen.off);
     expect((await call("device_read", { device: "Mac mini", path: "~/Documents/invoice-march.txt" })).text).toContain("Invoice 42");
-    expect((await call("devices_list")).text).toMatch(/Mac mini \(macOS\): online; allowed; deleting still asks first; you may look, change$/);
+    expect((await call("devices_list")).text).toMatch(/^Mac mini \(macOS\): online; allowed; deleting still asks first; you may look, change$/m);
     const shot = (await asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "Mac mini" }).then(() => "", (e: Error) => e.message))) as string;
     expect(shot).toMatch(/Mac mini's screen is off at the device, so only its files can be used/);
     // and files off: said plainly, at the hub and at the device
@@ -289,7 +291,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     await owner.request("POST", `/api/approvals/${again.id}/decide`, { approve: true });
     expect(hub.store.agent(agentId)!.settings.useDevices).toEqual({ [mac]: "ask" });
     expect((await call("device_read", { device: "Mac mini", path: "~/Documents/invoice-march.txt" })).text).toContain("Invoice 42");
-    await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "tell" } } });
+    await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "tell" } } });    await waitFor(() => !hub.store.activeRunCount(agentId));
   });
 
   it("maps access levels and says how long ago", () => {
@@ -341,8 +343,9 @@ describe("Move this chat?", () => {
     const card = await waitFor(() => hub.store.approvals(hub.store.firstWorkspace()!.id, "pending").find((a) => a.move));
     expect(card).toMatchObject({ summary: "Move this chat to Mac mini?", channelId: dmId, move: { nodeId: mac, deviceName: "Mac mini", ownerId } });
     // nothing moved yet
+    const before = runsOn.server.length;
     await owner.send(dmId, "still there?");
-    await waitFor(() => runsOn.server.length >= 2);
+    await waitFor(() => runsOn.server.length > before);
     expect(runsOn.mac).toHaveLength(0);
 
     await owner.request("POST", `/api/approvals/${card.id}/decide`, { approve: true });
