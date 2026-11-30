@@ -185,3 +185,12 @@ export function showSettingValue(v: import("./types.ts").HarnessSettingValue | u
   if (typeof v === "boolean") return v ? "on" : "off";
   return String(v);
 }
+
+/** The harness mode an agent runs in: its pick, else the one its access level picks (the harness's default at "edit"). */
+export function currentHarnessMode(settings: import("./types.ts").AgentSettings, catalog: import("./types.ts").HarnessCatalog | null | undefined): import("./types.ts").HarnessMode | undefined {
+  const modes = catalog?.modes ?? [];
+  if (settings.mode) return modes.find((m) => m.id === settings.mode);
+  const access = settings.access ?? "edit";
+  const byDefault = modes.find((m) => m.id === catalog?.defaultMode);
+  return byDefault?.access === access ? byDefault : modes.find((m) => m.access === access);
+}

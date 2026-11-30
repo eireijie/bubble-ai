@@ -149,6 +149,10 @@ struct Agent: Codable, Identifiable, Hashable {
     var headless: Bool?
     /** what it may do on its device: "read-only", "edit" (the default) or "full" */
     var access: String?
+    /** its harness's own permission mode (Claude Code's plan, acceptEdits…); nil runs the one its access picks */
+    var mode: String?
+    /** its own values for its harness's settings (the catalog's options), by setting id */
+    var harnessSettings: [String: JSONAny]?
     /** the voice it speaks with, per speech engine */
     var voice: AgentVoice?
     /** who it answers: "me" (its creator), "anyone", or "people" (respondPeople); unset is anyone */

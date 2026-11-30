@@ -4,7 +4,7 @@ import { ArrowUp, ChevronLeft, Copy, ExternalLink, Loader2, Plus, Share2, UserPe
 import { harnessLabel, type Connector, type HarnessCatalog, type HarnessLogin, type HarnessSettings, type HarnessSettingsChange, type HarnessSettingItem } from "@bubble-ai/core";
 import { api } from "../../api.ts";
 import { useDevices } from "../../devices.ts";
-import { href } from "../../router.ts";
+import { href, useRoute } from "../../router.ts";
 import { useStore } from "../../store.ts";
 import { AgentAvatar, CopyBlock, cx } from "../../components/ui.tsx";
 import { useHarnessComputers } from "../../models.ts";
@@ -13,6 +13,7 @@ import { HarnessLogo } from "../../components/HarnessLogo.tsx";
 import { Badge, Circle, Dlg, Item, Label, Panel, Pick, Prim, Sec, Seg, Switch, TextBox, Tile } from "../../components/MarketParts.tsx";
 import { AgentPicker } from "../../components/ShopParts.tsx";
 import { InstallHarness } from "./runtimes.tsx";
+import { HarnessOptionControl } from "../../components/HarnessOption.tsx";
 import { canReadClipboard, readClipboard, replyAfter } from "../../harness-signin.ts";
 import { copyText } from "../../clipboard.ts";
 
@@ -53,7 +54,10 @@ export function HarnessesPage() {
   const devices = useDevices(10_000);
   const agents = useStore((s) => s.agents);
   const mine = useMemo(() => (devices ?? []).filter((d) => d.mine), [devices]);
-  const [open, setOpen] = useState<{ deviceId: string; harness: string } | null>(null);
+  // #/settings/harnesses/<device>/<harness> (as an agent's settings link here) opens that one
+  const route = useRoute();
+  const linked = route.view === "settings" && route.page === "harnesses" ? route.item?.split("/") : undefined;
+  const [open, setOpen] = useState<{ deviceId: string; harness: string } | null>(linked?.length === 2 ? { deviceId: linked[0]!, harness: linked[1]! } : null);
   const [installing, setInstalling] = useState<string | "pick" | null>(null);
   const installOn = mine.find((d) => d.id === installing);
 
@@ -318,6 +322,36 @@ function HarnessPanel({ device, settings, agents, catalog, onChange, onLoad }: {
           </Panel>
         )}
       </section>
+
+      {!!settings.config?.length && (
+        <section className="space-y-2">
+          <Label>Settings</Label>
+          <Panel>
+            {settings.config.map((o) => (
+              <Item
+                key={o.id}
+                title={o.label}
+                sub={o.description}
+                right={
+                  <HarnessOptionControl
+                    option={o}
+                    value={o.value}
+                    disabled={busy === `set:${o.id}` || !!settings.fixed?.includes("file")}
+                    onSet={(v) => {
+                      // the file only takes a value; "default" isn't something Bubble AI writes into it
+                      if (v === null) return;
+                      void change(`set:${o.id}`, [{ op: "set", key: o.id, value: v }], { ...settings, config: settings.config!.map((x) => (x.id === o.id ? { ...x, value: v } : x)) });
+                    }}
+                    Switch={Switch}
+                    selectClass="h-9 max-w-[12rem] rounded-[8px] border border-control-line bg-control px-3 text-sm text-ink outline-none focus:ring-3 focus:ring-ring/30 disabled:opacity-60"
+                  />
+                }
+              />
+            ))}
+          </Panel>
+          <p className="px-1 text-[13px] text-faint">On {device.name}, for every use of {label}.</p>
+        </section>
+      )}
 
       {users[0] && <AskBox agent={users[0]} harness={label} device={device.name} />}
 

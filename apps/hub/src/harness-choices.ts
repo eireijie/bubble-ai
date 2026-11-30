@@ -1,4 +1,4 @@
-import { harnessLabel, parseSettingValue, showSettingValue, type AccessLevel, type AgentSettings, type HarnessCatalog, type HarnessMode, type HarnessOption, type HarnessSettingValue } from "@bubble-ai/core";
+import { currentHarnessMode, harnessLabel, parseSettingValue, showSettingValue, type AccessLevel, type AgentSettings, type HarnessCatalog, type HarnessMode, type HarnessOption, type HarnessSettingValue } from "@bubble-ai/core";
 
 /**
  * An agent's picks among its harness's own permission modes and settings (HarnessCatalog.modes and
@@ -79,14 +79,8 @@ export function valueProblem(opt: HarnessOption, value: HarnessSettingValue): st
   return typeof value === "string" ? null : `${opt.label} takes text.`;
 }
 
-/** The mode an agent runs in: its pick, else the one its access level picks (the harness's default at "edit"). */
-export function currentMode(settings: AgentSettings, catalog: HarnessCatalog | undefined): HarnessMode | undefined {
-  const modes = catalog?.modes ?? [];
-  if (settings.mode) return modes.find((m) => m.id === settings.mode);
-  const access = settings.access ?? "edit";
-  const byDefault = modes.find((m) => m.id === catalog?.defaultMode);
-  return byDefault?.access === access ? byDefault : modes.find((m) => m.access === access);
-}
+/** The mode an agent runs in (core's currentHarnessMode). */
+export const currentMode = currentHarnessMode;
 
 /** "/mode plan" → the mode it names: an id or a label, in any case and spacing ("accept edits"). */
 export function findMode(catalog: HarnessCatalog | undefined, ask: string): HarnessMode | undefined {
