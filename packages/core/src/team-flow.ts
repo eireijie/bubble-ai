@@ -1,5 +1,6 @@
 import { describeCron, parseCron } from "./schedule.ts";
 import type { ChannelTeam, ChannelTeamNode } from "./types.ts";
+import type { WatchService } from "./watches.ts";
 
 /**
  * A job on a channel's team: what it's called, what it does (every agent on the team reads this),
@@ -25,8 +26,17 @@ export interface TeamRole {
  * - branch: "if / else": routes by a condition an agent decides, or by a simple rule on the result
  * - custom: a step whose whole behavior is its prompt
  * - schedule: no work of its own: at its times it asks the team `prompt` and starts the steps its arrows point to
+ * - watch: no work of its own: when something changes in an app it starts the steps its arrows point to, with the change as the message
+ * - hook: no work of its own: what another app sends to its web link becomes the message, and it starts the steps its arrows point to
+ *
+ * schedule, watch and hook are a team's extra starts ("A message comes in" is always one too).
  */
-export type TeamStepKind = "do" | "review" | "hand_out" | "ask" | "handoff" | "branch" | "custom" | "schedule";
+export type TeamStepKind = "do" | "review" | "hand_out" | "ask" | "handoff" | "branch" | "custom" | "schedule" | "watch" | "hook";
+
+/** The kinds that only start a team: they do no work and nothing leads to them. */
+export const START_KINDS = ["schedule", "watch", "hook"] as const;
+export type StartKind = (typeof START_KINDS)[number];
+export const isStartKind = (kind: string | undefined | null): kind is StartKind => (START_KINDS as readonly string[]).includes(kind ?? "");
 
 /** A simple rule on a result, for a branch that needs no agent to decide. Case doesn't matter. */
 export interface StepRule {
@@ -83,8 +93,14 @@ export interface TeamStep {
   timezone?: string;
   /** schedule: false rests it without losing it */
   enabled?: boolean;
-  /** schedule: the person it runs for, set by the hub to whoever last changed it */
+  /** schedule, watch, hook: the person it runs for, set by the hub to whoever last changed it */
   scheduledBy?: string | null;
+  /** watch: the app it watches */
+  watchService?: WatchService;
+  /** watch: which changes start the team (the app's own kinds, e.g. "review_requested"); empty = any change */
+  watchKinds?: string[];
+  /** hook: the secret part of its web link, set by the hub. Send "" to get a new one. */
+  hookToken?: string;
   /** where it sits on the chart */
   x: number;
   y: number;
@@ -95,6 +111,8 @@ export const MAX_ROUNDS_LIMIT = 10;
 export const MAX_STEPS = 40;
 /** The status text on the message that opens a scheduled run, so apps can draw it as one. */
 export const SCHEDULE_MARK = "Schedule";
+/** …and on the message a web link start opens its run with. An app start's message carries the app's name ("GitHub"). */
+export const HOOK_MARK = "Web link";
 
 /** A team that runs on steps rather than a plain chart of who hands work to whom. */
 /** A team is a group: it needs at least this many agents. */
@@ -130,7 +148,7 @@ export function hasSteps(team: Pick<ChannelTeam, "steps"> | null | undefined): b
 
 /** The kinds that an agent does (the rest are a person, another team, or a rule). */
 export function stepNeedsAgent(step: Pick<TeamStep, "kind" | "rule">): boolean {
-  if (step.kind === "ask" || step.kind === "handoff" || step.kind === "schedule") return false;
+  if (step.kind === "ask" || step.kind === "handoff" || isStartKind(step.kind)) return false;
   if (step.kind === "branch" && step.rule) return false;
   return true;
 }
@@ -212,16 +230,19 @@ export function normalizeSteps(steps: TeamStep[]): TeamStep[] {
   });
 }
 
-/** The steps nothing leads to but a schedule: where a new message starts, all at once. */
+/** The steps nothing leads to but a start (a schedule, an app, a web link): where a new message starts, all at once. */
 export function startSteps(steps: TeamStep[]): TeamStep[] {
   const g = stepGraph(steps);
   const kind = new Map(steps.map((s) => [s.id, s.kind]));
-  return steps.filter((s) => s.kind !== "schedule" && g.ins.get(s.id)!.every((i) => kind.get(i) === "schedule"));
+  return steps.filter((s) => !isStartKind(s.kind) && g.ins.get(s.id)!.every((i) => isStartKind(kind.get(i))));
 }
+
+/** A team's extra starts, in the order they were added. */
+export const teamStarts = (steps: TeamStep[]): TeamStep[] => steps.filter((s) => isStartKind(s.kind));
 
 /** The steps that do work, in the order they happen: what step numbers count. */
 export function workSteps(steps: TeamStep[]): TeamStep[] {
-  return stepOrder(steps).filter((s) => s.kind !== "schedule");
+  return stepOrder(steps).filter((s) => !isStartKind(s.kind));
 }
 
 /** The first step: a step nothing leads to, else the first one listed. */
@@ -291,6 +312,91 @@ export function isGraphTeam(team: { steps?: Pick<TeamStep, "nexts" | "inputs">[]
 /** What a new schedule box asks the team until the person words it themselves (apps/ios mirrors this). */
 export const DEFAULT_SCHEDULE_PROMPT = "Do this team's usual work and tell me how it went.";
 
+/** How a team's starts stand right now, as `GET /api/channels/:id/starts` reports it. */
+export interface TeamStartsState {
+  /** web links: the path each one answers on ("/hook/<token>"); the app puts its own address in front */
+  hooks: Record<string, { path: string }>;
+  /** app starts: why the hub can't watch the app (no key, a refused key), or null when it's watching */
+  watches: Record<string, { error: string | null; lastLookedAt: string | null }>;
+  /** where other apps on the internet reach the web links while the outside door is open, else null (this network only) */
+  publicBase: string | null;
+  /** the person may open the outside door (the hub's owner) */
+  canOpenDoor: boolean;
+}
+
+/** How a start is named in a sentence. */
+export const START_WORDS: Record<StartKind, { a: string; the: string }> = {
+  schedule: { a: "a schedule", the: "the schedule" },
+  watch: { a: "an app start", the: "the app start" },
+  hook: { a: "a web link", the: "the web link" },
+};
+
+/** The changes an app start can wait for: the app's own kinds of change, in plain words. An empty `kinds` = any change. */
+export const WATCH_START_CHOICES: Partial<Record<WatchService, { label: string; kinds: string[] }[]>> = {
+  github: [
+    { label: "A review is asked of you", kinds: ["review_requested"] },
+    { label: "You're mentioned", kinds: ["mention", "team_mention"] },
+    { label: "Something is assigned to you", kinds: ["assign"] },
+    { label: "A check fails", kinds: ["ci_activity"] },
+    { label: "Any notification", kinds: [] },
+  ],
+  gmail: [
+    { label: "Any new email", kinds: [] },
+    { label: "Important email", kinds: ["important_email"] },
+  ],
+  gcal: [
+    { label: "Any change to an event", kinds: [] },
+    { label: "An event is added", kinds: ["event_added"] },
+    { label: "An event is cancelled", kinds: ["event_cancelled"] },
+  ],
+  slack: [
+    { label: "You're mentioned", kinds: ["mention"] },
+    { label: "A direct message", kinds: ["dm"] },
+    { label: "Any new message", kinds: [] },
+  ],
+  linear: [
+    { label: "Something is assigned to you", kinds: ["assigned to you", "assigned"] },
+    { label: "You're mentioned", kinds: ["mention", "comment mention"] },
+    { label: "Any notification", kinds: [] },
+  ],
+  notion: [
+    { label: "A page is added or edited", kinds: [] },
+    { label: "A page is added", kinds: ["created"] },
+  ],
+  jira: [{ label: "An issue of yours changes", kinds: [] }],
+  stripe: [
+    { label: "A payment fails", kinds: ["invoice.payment_failed", "payment_intent.payment_failed", "charge.failed"] },
+    { label: "A dispute is opened", kinds: ["charge.dispute.created"] },
+    { label: "A subscription is cancelled", kinds: ["customer.subscription.deleted"] },
+    { label: "Anything", kinds: [] },
+  ],
+  gdrive: [
+    { label: "A file is added or edited", kinds: [] },
+    { label: "A file is added", kinds: ["created"] },
+  ],
+};
+
+/** The apps a team can start from, in the order the + Start menu lists them. */
+export const WATCH_START_SERVICES = Object.keys(WATCH_START_CHOICES) as WatchService[];
+
+/** Does an app's change start this app start? */
+export function watchStartMatches(s: Pick<TeamStep, "watchKinds">, kind: string): boolean {
+  return !s.watchKinds?.length || s.watchKinds.includes(kind);
+}
+
+/** What an app start waits for, in plain words: "A review is asked of you". */
+export function watchStartLabel(s: Pick<TeamStep, "watchService" | "watchKinds">): string {
+  const choices = (s.watchService && WATCH_START_CHOICES[s.watchService]) || [];
+  const want = [...(s.watchKinds ?? [])].sort().join(",");
+  return choices.find((c) => [...c.kinds].sort().join(",") === want)?.label ?? (want ? want.replace(/_/g, " ") : "Any change");
+}
+
+/** What's wrong with an app start on its own, or null. */
+export function watchStartProblem(s: Pick<TeamStep, "watchService">): string | null {
+  if (!s.watchService || !WATCH_START_CHOICES[s.watchService]) return "Pick the app that starts the team.";
+  return null;
+}
+
 /** What's wrong with a schedule box on its own, or null. */
 export function scheduleProblem(s: Pick<TeamStep, "schedule" | "timezone" | "prompt">): string | null {
   if (!(s.prompt ?? "").trim()) return "Say what the schedule asks the team.";
@@ -347,6 +453,10 @@ export function stepsProblem(team: Pick<ChannelTeam, "roles" | "steps">): string
       const problem = scheduleProblem(s);
       if (problem) return problem;
     }
+    if (s.kind === "watch") {
+      const problem = watchStartProblem(s);
+      if (problem) return problem;
+    }
     if (s.kind === "branch") {
       if (!s.rule && !(s.condition ?? "").trim()) return `Say what “${label(s)}” checks for.`;
       if (s.rule && !s.rule.value.trim()) return `Say what “${label(s)}” looks for in the result.`;
@@ -360,11 +470,11 @@ export function stepsProblem(team: Pick<ChannelTeam, "roles" | "steps">): string
   if (!steps.some((s) => s.kind !== "ask" && s.kind !== "handoff" && stepNeedsAgent(s))) return "Add at least one step that an agent does.";
   const g = stepGraph(steps);
   for (const s of steps) {
-    if (s.kind !== "schedule") continue;
-    if (g.ins.get(s.id)!.length) return "Nothing can lead to a schedule. It starts the steps its arrows point to.";
-    if (!g.outs.get(s.id)!.length) return "Point the schedule at the steps it starts.";
+    if (!isStartKind(s.kind)) continue;
+    if (g.ins.get(s.id)!.length) return `Nothing can lead to ${START_WORDS[s.kind].a}. It starts the steps its arrows point to.`;
+    if (!g.outs.get(s.id)!.length) return `Point ${START_WORDS[s.kind].the} at the steps it starts.`;
   }
-  if (steps.some((s) => g.back.get(s.id)!.some((t) => steps.find((x) => x.id === t)?.kind === "schedule"))) return "Work can't go back to a schedule.";
+  if (steps.some((s) => g.back.get(s.id)!.some((t) => isStartKind(steps.find((x) => x.id === t)?.kind)))) return "Work can't go back to a start.";
   // forward arrows never go round: loops go through a repeat, ask-me or if/else step
   const left = new Map(steps.map((s) => [s.id, g.ins.get(s.id)!.length]));
   const queue = steps.filter((s) => !left.get(s.id)).map((s) => s.id);
@@ -516,17 +626,25 @@ export interface FlowLine {
 
 /** How a team works, one plain line per step. `nameOf` gives an agent's name; `teamName` the name of a team by channel id. */
 export function describeFlow(team: Pick<ChannelTeam, "roles" | "steps">, nameOf: (agentId: string | null) => string, teamName: (channelId: string) => string = () => "another"): FlowLine[] {
-  const steps = (team.steps ?? []).filter((s) => s.kind !== "schedule");
+  const steps = (team.steps ?? []).filter((s) => !isStartKind(s.kind));
   const order = stepOrder(steps);
   const num = (id: string | null | undefined) => order.findIndex((s) => s.id === id) + 1;
   const g = stepGraph(steps);
   const lines: FlowLine[] = [];
   for (const s of team.steps ?? []) {
-    if (s.kind !== "schedule") continue;
+    if (!isStartKind(s.kind)) continue;
     const starts = joinWords((s.nexts ?? []).map(num).filter(Boolean).sort((a, b) => a - b).map(String));
-    const when = s.schedule ? describeCron(s.schedule).replace(/^Every/, "every") : "at its times";
+    const when =
+      s.kind === "schedule"
+        ? s.schedule
+          ? describeCron(s.schedule).replace(/^Every/, "every")
+          : "at its times"
+        : s.kind === "watch"
+          ? `when ${lcFirst(watchStartLabel(s))} in ${s.watchService ? (WATCH_APP_NAMES[s.watchService] ?? s.watchService) : "an app"}`
+          : "when another app sends something to its link";
+    const who = s.kind === "schedule" ? "Schedule" : s.kind === "watch" ? "App start" : "Web link";
     const rest = `${s.enabled === false ? "is off. When on, it starts" : "starts"} ${starts ? `step${starts.length > 1 ? "s" : ""} ${starts}` : "nothing yet"} ${when}`;
-    lines.push({ stepId: s.id, n: 0, together: false, who: "Schedule", rest, text: `Schedule ${rest}.` });
+    lines.push({ stepId: s.id, n: 0, together: false, who, rest, text: `${who} ${rest}.` });
   }
   let prevKey = "";
   for (const [i, s] of order.entries()) {
@@ -581,8 +699,16 @@ export function describeFlow(team: Pick<ChannelTeam, "roles" | "steps">, nameOf:
 /** How a step reads in a sentence: "Challenger: Find gaps, challenge the plan". */
 export function stepLabel(step: TeamStep, roles: TeamRole[], agentName?: string | null): string {
   const role = roles.find((r) => r.id === step.roleId);
-  const fallback = step.kind === "review" ? "Review" : step.kind === "hand_out" ? "Hand out the work" : step.kind === "ask" ? "Ask you" : step.kind === "handoff" ? "Hand off the work" : step.kind === "branch" ? "Decide where to go" : "Do the work";
+  const fallback = step.kind === "review" ? "Review" : step.kind === "hand_out" ? "Hand out the work" : step.kind === "ask" ? "Ask you" : step.kind === "handoff" ? "Hand off the work" : step.kind === "branch" ? "Decide where to go" : isStartKind(step.kind) ? STEP_KIND_LABELS[step.kind] : "Do the work";
   return `${role?.name ?? agentName ?? "Step"}: ${step.action || fallback}`;
+}
+
+/** Apps' names, as a start says them. */
+export const WATCH_APP_NAMES: Partial<Record<WatchService, string>> = { github: "GitHub", gmail: "Gmail", gcal: "Calendar", slack: "Slack", linear: "Linear", notion: "Notion", jira: "Jira", stripe: "Stripe", gdrive: "Drive" };
+
+/** Is this status text the mark on a message that opened a run from a start (a schedule, an app, a web link)? */
+export function isStartMark(text: string): boolean {
+  return text === SCHEDULE_MARK || text === HOOK_MARK || Object.values(WATCH_APP_NAMES).includes(text);
 }
 
 /** Short names for the kinds, as the builder shows them. */
@@ -595,6 +721,8 @@ export const STEP_KIND_LABELS: Record<TeamStepKind, string> = {
   branch: "If / else",
   custom: "Custom",
   schedule: "Schedule",
+  watch: "Something changes in an app",
+  hook: "Web link",
 };
 
 /** A ready-made team: its roles (unfilled), how they work together, and a sample of how it sounds. */
@@ -779,7 +907,7 @@ export function templateFromTeam(team: Pick<ChannelTeam, "roles" | "steps">, nam
     name,
     blurb,
     roles: (team.roles ?? []).map(({ agentId: _a, ...r }) => r),
-    steps: (team.steps ?? []).map(({ x: _x, y: _y, agentId: _g, handoffTo: _h, scheduledBy: _b, ...s }) => ({ ...s, ...(s.kind === "handoff" ? { handoffTo: null } : {}) })),
+    steps: (team.steps ?? []).map(({ x: _x, y: _y, agentId: _g, handoffTo: _h, scheduledBy: _b, hookToken: _t, ...s }) => ({ ...s, ...(s.kind === "handoff" ? { handoffTo: null } : {}) })),
   };
 }
 
@@ -842,7 +970,7 @@ export interface TeamFlow {
   id: string;
   workspaceId: string;
   channelId: string;
-  /** the schedule box that started it, if one did */
+  /** the start that started it (a schedule, an app start or a web link), if one did; a message starts the rest */
   scheduleId?: string;
   /** the person's message; the steps happen in its thread */
   threadId: string;

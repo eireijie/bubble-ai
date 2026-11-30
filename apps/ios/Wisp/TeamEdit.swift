@@ -62,7 +62,7 @@ struct TeamHowCard: View {
         if let team, team.hasSteps {
           VStack(alignment: .leading, spacing: 10) {
             ForEach(team.flowLines(store)) { line in
-              (Text("\(line.n). ").foregroundColor(Palette.muted)
+              (Text(line.n > 0 ? "\(line.n). " : "").foregroundColor(Palette.muted)
                 + Text(line.together ? "At the same time, " : "").foregroundColor(Palette.muted)
                 + Text(line.together ? line.who : FlowWords.capitalized(line.who)).bold().foregroundColor(Palette.text)
                 + Text(" \(line.rest).").foregroundColor(Palette.muted))

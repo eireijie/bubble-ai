@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { BUBBLE_SHAPES, type BubbleShape, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { BubbleFaceWear, BubbleHat, BubbleMouth, BubbleNeckwear } from "./BubbleParts.tsx";
-import { useMotionReduced, motionReduced } from "../theme.ts";
-import { useGhostActivity } from "../ghostActivity.ts";
+import { useMotionReduced } from "../theme.ts";
 import { familyColor } from "../ghostFamily.ts";
-import { liteEyes, restingGaze, watchBubble } from "./bubbleMotion.ts";
+import { BIG_AT } from "./bubbleMath.ts";
+import { hopBubble, mountBubble, type BubbleOpts } from "./bubbleLoop.ts";
 import "./bubble.css";
 import { LookPhoto, lookPhotoId } from "./lookPhoto.tsx";
 
@@ -82,71 +82,6 @@ const MOOD_CLASS: Record<BubbleMood, string> = {
   done: "bub-done",
 };
 
-// --- eyes that follow the pointer -----------------------------------------------------------------
-
-let following = false;
-/**
- * One listener for the whole page: while the pointer is over a bubble its eyes follow it. Touch and
- * reduced motion never follow (the eyes just glance now and then). No React renders.
- */
-function followPointer() {
-  if (following || typeof document === "undefined") return;
-  following = true;
-  let cur: HTMLElement | null = null;
-  const clear = () => {
-    if (!cur) return;
-    delete cur.dataset.hov;
-    cur.style.removeProperty("--ex");
-    cur.style.removeProperty("--ey");
-    cur = null;
-  };
-  document.addEventListener(
-    "pointermove",
-    (ev) => {
-      if (ev.pointerType === "touch" || motionReduced()) return clear();
-      const t = ev.target as Element | null;
-      // over a bubble, or anywhere on a row that holds one (the sidebar's rows and pins)
-      let b = (t?.closest?.(".bub") as HTMLElement | null) ?? (t?.closest?.("[data-bub-host]")?.querySelector(".bub") as HTMLElement | null) ?? null;
-      if (b && (b.dataset.nofollow !== undefined || !b.classList.contains("bub-move"))) b = null;
-      if (b !== cur) clear();
-      if (!b) return;
-      cur = b;
-      b.dataset.hov = "1";
-      // a glance from the shared timer gives way to the pointer
-      b.style.removeProperty("--gx");
-      b.style.removeProperty("--gy");
-      const r = b.getBoundingClientRect();
-      const dx = (ev.clientX - (r.left + r.width / 2)) / (r.width / 2);
-      const dy = (ev.clientY - (r.top + r.height * 0.45)) / (r.height / 2);
-      const d = Math.hypot(dx, dy);
-      const k = d > 1 ? 1 / d : 1;
-      b.style.setProperty("--ex", `${(dx * k * r.width * 0.08).toFixed(2)}px`);
-      b.style.setProperty("--ey", `${(dy * k * r.height * 0.06).toFixed(2)}px`);
-    },
-    { passive: true },
-  );
-  document.addEventListener("pointerleave", clear);
-  // a press on a row that holds a bubble: a quick pop and spin (round 6). Reduced motion: nothing
-  document.addEventListener(
-    "pointerdown",
-    (ev) => {
-      if (motionReduced()) return;
-      const host = (ev.target as Element | null)?.closest?.("[data-bub-host]");
-      const b = host?.querySelector(".bub.bub-move") as HTMLElement | null;
-      if (!b || b.classList.contains("bub-spin")) return;
-      b.classList.remove("bub-pop");
-      void b.offsetWidth; // start again when pressed twice
-      b.classList.add("bub-pop");
-      b.addEventListener("animationend", function done(e) {
-        if (e.target !== b || e.animationName !== "bub-pop") return;
-        b.classList.remove("bub-pop");
-        b.removeEventListener("animationend", done);
-      });
-    },
-    { passive: true },
-  );
-}
-
 /** The bubble's own parts, without the moods: also used for the shape picker in Look. */
 export function BubbleBody({ shape, color }: { shape: BubbleShape; color: string }) {
   const def = BUBBLE_DEFS[shape];
@@ -164,35 +99,22 @@ export function BubbleBody({ shape, color }: { shape: BubbleShape; color: string
 }
 
 /**
- * An agent as a bubble. Clear with a rainbow rim, tinted with its colour, two eyes that glance
- * around and follow the pointer while it hovers. Moods: working bobs and sends up tiny bubbles,
- * waiting (needs you) hops with an orange dot, asleep (offline) goes grey with closed eyes.
- * All motion stops with `animate={false}`, reduced motion, or after the page has been left alone.
+ * An agent as a bubble. Clear with a rainbow rim, tinted with its colour, two eyes on a face that
+ * turns like a sphere (bubbleMath.ts). Small bubbles sit still in the rest pose and turn toward the
+ * pointer while it's over them or their row; big ones (96px and up, or `hero`) follow it anywhere,
+ * idle and blink. A click spins, bounces or nods. With `seq` it plays its agent's reactions in a chat
+ * (bubbleDirector.ts): working shrinks it into three tiny bubbles. One shared loop moves them all
+ * (bubbleLoop.ts). `animate={false}` paints it once, at rest; reduced motion faces you, still.
  */
 /** An agent's face: its photo in a circle when the look has one (round 11), else the drawn bubble. */
-export function Bubble(props: Parameters<typeof DrawnBubble>[0]) {
+export function Bubble(props: BubbleProps) {
   const id = lookPhotoId(props.look?.photo);
   // shown as it is, whatever the mood: on the web a sleeping bubble keeps its colour too
-  if (id) return <LookPhoto id={id} size={props.size ?? 40} label={props.label} className={props.className} style={props.style} />;
+  if (id) return <PhotoBubble {...props} photo={id} />;
   return <DrawnBubble {...props} />;
 }
 
-function DrawnBubble({
-  look,
-  seed,
-  size = 40,
-  mood = "awake",
-  animate = true,
-  tile = false,
-  label,
-  interactive = false,
-  talking = false,
-  speakingLevel,
-  hop = false,
-  follow = true,
-  className,
-  style,
-}: {
+type BubbleProps = {
   look: BubbleLook | undefined;
   seed?: string;
   size?: number;
@@ -200,21 +122,101 @@ function DrawnBubble({
   animate?: boolean;
   tile?: boolean;
   label?: string;
-  /** a click makes it spin once */
+  /** a click pokes it: a spin, then a bounce, then a nod */
   interactive?: boolean;
-  /** speaking (calls): it wobbles faster; bubbles have no mouth */
+  /** speaking (calls): little nods; bubbles have no mouth */
   talking?: boolean;
   speakingLevel?: number;
   /** one small hop each time this turns on */
   hop?: boolean;
-  /** eyes follow the pointer while it's over the bubble (desktop) */
+  /** turns toward the pointer (desktop) */
   follow?: boolean;
+  /** big: follows the pointer anywhere and idles, whatever its size (the empty chat, a profile) */
+  hero?: boolean;
+  /** its agent's reactions in a chat: `seqKey(agentId, channelId)` */
+  seq?: string | null;
   className?: string;
   style?: CSSProperties;
-}) {
+};
+
+const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+const NECKWEAR = new Set(["bowtie", "scarf", "tie"]);
+
+/** Hooks a bubble's element into the shared loop with these options, kept up to date. */
+function useBubbleLoop(opts: BubbleOpts, hop: boolean) {
+  const el = useRef<HTMLSpanElement>(null);
+  const handle = useRef<ReturnType<typeof mountBubble> | null>(null);
+  const key = JSON.stringify(opts);
+  useIsoLayoutEffect(() => {
+    if (!el.current) return;
+    handle.current = mountBubble(el.current, opts);
+    return () => {
+      handle.current?.unmount();
+      handle.current = null;
+    };
+    // remounted only when the element is replaced; options flow through update below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const first = useRef(true);
+  useIsoLayoutEffect(() => {
+    if (first.current) return void (first.current = false);
+    handle.current?.update(opts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  useEffect(() => {
+    if (hop && el.current) hopBubble(el.current);
+  }, [hop]);
+  return el;
+}
+
+/** The three tiny bubbles it shrinks into while it works, in its own colour. */
+function WorkDots({ size, color }: { size: number; color: string }) {
+  const d = Math.max(5, size * 0.2);
+  return (
+    <span className="bub-dots" aria-hidden style={{ gap: size * 0.09 }}>
+      {[0, 1, 2].map((i) => (
+        <span key={i} className="bub-dot" style={{ width: d, height: d, ["--bub-c" as string]: color }} />
+      ))}
+    </span>
+  );
+}
+
+/** A tiny glass bubble in an agent's colour (the unread dot, the still working mark). */
+export function GlassDot({ color, size = 14, className, style }: { color: string; size?: number; className?: string; style?: CSSProperties }) {
+  return <span aria-hidden className={["bub-dot bub-gdot", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ["--bub-c" as string]: color, ...style }} />;
+}
+
+/** Three still glass dots, for working with reduced motion. */
+export function StillDots({ color, size = 22 }: { color: string; size?: number }) {
+  const d = Math.max(5, size * 0.2);
+  return (
+    <span className="bub-still-dots" aria-hidden style={{ gap: size * 0.09 }}>
+      {[0, 1, 2].map((i) => (
+        <GlassDot key={i} color={color} size={d} />
+      ))}
+    </span>
+  );
+}
+
+function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, hero = false, seq = null, hop = false, className, style }: BubbleProps & { photo: string }) {
+  const reduced = useMotionReduced();
+  const color = bubbleColor(look, seed);
+  const moving = animate && !reduced && size >= 12;
+  const big = hero || size >= BIG_AT;
+  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, faceScale: 1, moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false }, hop);
+  return (
+    <span ref={el} className={["bub bub-photo", moving && "bub-move", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ...style }}>
+      <span className="bub-w">
+        <LookPhoto id={photo} size={size} label={label} />
+      </span>
+      {!big && <WorkDots size={size} color={color} />}
+    </span>
+  );
+}
+
+function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, hero = false, seq = null, className, style }: BubbleProps) {
   const reduced = useMotionReduced();
   const moving = animate && !reduced && size >= 12;
-  const activity = useGhostActivity(moving);
   const shape = bubbleShape(look);
   const color = bubbleColor(look, seed);
   const def = BUBBLE_DEFS[shape];
@@ -223,73 +225,39 @@ function DrawnBubble({
   const hat = size >= 20 ? worn.hat : "none";
   const accessory = size >= 20 ? worn.accessory : "none";
   const mouth = size >= 24 ? worn.mouth : "none";
-  // bubbles in one list don't blink or glance all at once
-  const delay = useMemo(() => `${-(Math.random() * 12).toFixed(2)}s`, []);
-  // idle eyes rest to one side, steadily per agent
-  const [rx, ry] = restingGaze(seed || look?.color || "agent");
-  useEffect(() => {
-    if (moving && follow) followPointer();
-  }, [moving, follow]);
-  const [spin, setSpin] = useState(0);
-  const [hopping, setHopping] = useState(false);
-  const hopTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => {
-    if (!hop || !moving) return;
-    setHopping(true);
-    clearTimeout(hopTimer.current);
-    hopTimer.current = setTimeout(() => setHopping(false), 650);
-    return () => clearTimeout(hopTimer.current);
-  }, [hop, moving]);
   const speaking = talking || (speakingLevel !== undefined && speakingLevel > 0.05);
   const moodClass = speaking && mood !== "asleep" ? "bub-speak" : MOOD_CLASS[mood];
-  // Small bubbles (lists, pins, chat headers) hold their body still and blink and glance from one
-  // shared timer (bubbleMotion.ts); big ones keep every CSS loop. Working eyes still scan in CSS.
-  const lite = moving && size <= 80;
-  const scans = moodClass === "bub-work";
-  const glances = moodClass === "bub-idle" || moodClass === "bub-done" || moodClass === "bub-sleep";
-  const sleepy = moodClass === "bub-sleep";
-  const motionRef = useCallback(
-    (el: HTMLSpanElement | null) => {
-      if (!el || !moving) return;
-      const unwatch = watchBubble(el);
-      const unlite = lite && !scans ? liteEyes(el, { sleepy, glances }) : undefined;
-      return () => {
-        unwatch();
-        unlite?.();
-      };
+  const small = size <= 80;
+  const big = hero || size >= BIG_AT;
+  const faceWear = accessory !== "none" && !NECKWEAR.has(accessory);
+  const el = useBubbleLoop(
+    {
+      size,
+      big,
+      photo: false,
+      // a round bubble with nothing worn turns its whole body as it tips (it looks the same); others tip just the face
+      bodyRoll: shape === "round" && hat === "none" && !NECKWEAR.has(accessory),
+      faceScale: hat !== "none" && !small ? 0.79 : 1,
+      moving,
+      follow,
+      interactive,
+      seq: seq ?? null,
+      working: moodClass === "bub-work",
+      talking: speaking && mood !== "asleep",
     },
-    [moving, lite, scans, sleepy, glances],
+    hop,
   );
   const rim = Math.max(1.2, Math.min(2.4, size * 0.03));
-  const cls = [
-    "bub",
-    `bub-${shape}`,
-    size <= 80 && "bub-small",
-    `bub-eyes-${worn.eyes}`,
-    `bub-m-${worn.motion}`,
-    hat !== "none" && "bub-hatted",
-    moodClass,
-    moving && "bub-move",
-    lite && "bub-lite",
-    moving && activity === "idle" && "bub-rest",
-    hopping && "bub-hop-once",
-    spin > 0 && "bub-spin",
-    className,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  const cls = ["bub", `bub-${shape}`, small && "bub-small", big && "bub-big", `bub-eyes-${worn.eyes}`, `bub-m-${worn.motion}`, hat !== "none" && "bub-hatted", moodClass, moving && "bub-move", className].filter(Boolean).join(" ");
   return (
     <span
-      key={spin}
-      ref={motionRef}
+      ref={el}
       className={cls}
       data-nofollow={follow ? undefined : ""}
       role={label === "" ? undefined : "img"}
       aria-label={label === "" ? undefined : (label ?? "agent")}
       aria-hidden={label === "" ? true : undefined}
-      onClick={interactive && moving ? () => setSpin((n) => n + 1) : undefined}
-      onAnimationEnd={(e) => e.animationName === "bub-spin" && e.currentTarget === e.target && setSpin(0)}
-      style={{ width: size, height: size, ["--bub-c" as string]: color, ["--bub-rim" as string]: `${rim}px`, ["--bub-delay" as string]: delay, ["--rx" as string]: `${Math.round(rx * 100)}%`, ["--ry" as string]: `${Math.round(ry * 100)}%`, ...style }}
+      style={{ width: size, height: size, ["--bub-c" as string]: color, ["--bub-rim" as string]: `${rim}px`, ["--bub-s" as string]: `${size}px`, ...style }}
     >
       {tile && <span className="bub-tile" style={{ background: `color-mix(in srgb, ${color} 22%, transparent)` }} />}
       <span className="bub-ring" />
@@ -297,13 +265,18 @@ function DrawnBubble({
         <BubbleBody shape={shape} color={color} />
         <span className="bub-face" style={def.face[0] || def.face[1] ? { transform: `translate(${def.face[0]}%, ${def.face[1]}%)` } : undefined}>
           <BubbleEyes eyes={worn.eyes} />
-          {mouth !== "none" && <BubbleMouth kind={mouth} />}
-          {accessory !== "none" && <BubbleFaceWear kind={accessory} />}
+          {(mouth !== "none" || faceWear) && (
+            <span className="bub-fw">
+              {mouth !== "none" && <BubbleMouth kind={mouth} />}
+              {faceWear && <BubbleFaceWear kind={accessory} />}
+            </span>
+          )}
         </span>
-        {/* worn things sit on the body, so they wobble, hop and spin with it and never slide on their own */}
+        {/* worn things sit on the body, so they hop and spin with it and never slide on their own */}
         {accessory !== "none" && <BubbleNeckwear kind={accessory} def={def} />}
         {hat !== "none" && <BubbleHat kind={hat} def={def} animate={moving} />}
       </span>
+      {!big && <WorkDots size={size} color={color} />}
       <span className="bub-flag" />
     </span>
   );

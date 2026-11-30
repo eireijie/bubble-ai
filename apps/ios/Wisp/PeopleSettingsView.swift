@@ -82,7 +82,7 @@ struct PeopleSettingsView: View {
 
   private func personFace(_ member: Member, detail: String, chevron: Bool) -> some View {
     HStack(spacing: 12) {
-      InitialsDot(name: member.name, size: 40)
+      InitialsDot(name: member.name, size: 40, photo: member.photo)
       VStack(alignment: .leading, spacing: 2) {
         Text(member.name).font(.system(size: 15)).foregroundStyle(Palette.text)
         Text(detail).font(.system(size: 13)).foregroundStyle(Palette.faint)
@@ -203,7 +203,7 @@ struct ManagePersonView: View {
   var body: some View {
     SettingsPage(member.name, id: "manage-person") {
       HStack(spacing: 14) {
-        InitialsDot(name: member.name, size: 56)
+        InitialsDot(name: member.name, size: 56, photo: store.photo(ofUser: member.id) ?? member.photo)
         VStack(alignment: .leading, spacing: 2) {
           Text(member.name).font(.system(size: 20, weight: .semibold)).foregroundStyle(Palette.text)
           Text("\(member.role.capitalized) · \(member.email)").font(.system(size: 13)).foregroundStyle(Palette.faint)

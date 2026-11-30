@@ -362,7 +362,7 @@ struct ChatsView: View {
   private func pinCell(_ e: ChatEntry, layout l: SidebarLayout) -> some View {
     VStack(spacing: 6) {
       ChatAvatar(entry: e, size: Self.pinSize)
-        .dotOnEdge(dotColor(e, layout: l), size: 14)
+        .dotOnEdge(dotColor(e, layout: l), size: 14, glass: glassDot(e))
       Text(e.name).font(.system(size: 14, weight: isUnread(e, l) ? .semibold : .regular))
         .foregroundStyle(isUnread(e, l) ? Palette.text : Palette.muted).lineLimit(1).frame(maxWidth: 96)
     }
@@ -391,6 +391,9 @@ struct ChatsView: View {
   private func dotColor(_ e: ChatEntry, layout l: SidebarLayout) -> Color? {
     needsYou(e) || isUnread(e, l) ? ChatDot.blue : nil
   }
+
+  /** the dot as a tiny glass bubble in the agent's colour (its own chat, or a team's last agent to write) */
+  private func glassDot(_ e: ChatEntry) -> String? { ChatDot.glass(e, store: store) }
 
   // MARK: rows and sections
 
@@ -698,7 +701,7 @@ struct ChatAvatar: View {
 
   var body: some View {
     switch entry.kind {
-    case .agent(let a): AgentAvatar(agent: store.agent(a.id) ?? a, size: size, showStatus: false)
+    case .agent(let a): AgentAvatar(agent: store.agent(a.id) ?? a, size: size, showStatus: false, chat: entry.channel?.id)
     case .team(let c): TeamGhosts(agents: c.iconAgents(store.agents), seed: c.name, size: size, iconFileId: c.settings?.iconFileId).frame(width: size, height: size)
     }
   }
@@ -725,7 +728,7 @@ struct ChatRow: View {
       HStack(spacing: 12) {
         // needs you, or unread without a count: one blue dot on the bubble's top-left edge (web round 6)
         ChatAvatar(entry: entry, size: 48)
-          .dotOnEdge(needs || (unread && entry.badge == 0) ? ChatDot.blue : nil, size: 11)
+          .dotOnEdge(needs || (unread && entry.badge == 0) ? ChatDot.blue : nil, size: 11, glass: ChatDot.glass(entry, store: store))
         VStack(alignment: .leading, spacing: 2) {
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(entry.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)

@@ -2,27 +2,28 @@
  * Bubbles (2026-11-25 canvas "Bubble AI, bubbles", v20): every agent is a clear bubble with a thin
  * rainbow rim that shimmers, a highlight, a soft edge that never sits still, tinted with its own
  * colour, and two eyes (no mouth). Light mode keeps the body 30% filled; dark mode 62% with dark
- * eyes. Moods: idle wobbles and glances around, working bobs and sends up tiny bubbles, needs you
- * hops with an orange dot. Everything stops with reduced motion (the .bub-still class or the OS).
+ * eyes. Its face turns like a sphere and the loop in bubbleLoop.ts moves it (2026-11-30): the glass's
+ * bright centre (--bub-gx/--bub-gy) and the rim (--bub-ry) turn with the face. Needs you shows an
+ * orange dot. Everything stops with reduced motion.
  */
 .bub { position: relative; display: inline-block; flex: none; vertical-align: middle; --bub-lift: 0%; --bub-mid: 30%; --bub-core: 18%; --bub-edge: 56%; --bub-eye: #1c1c1c; --bub-rim: 2px; --bub-glass: rgb(255 255 255 / 0.35); }
 /* dark (owner's call, 2026-11-25): dark eyes on a frosted body in the agent's own colour, lighter than
    the page so the eyes stand out (about 3:1 or more), still see-through at ~62%, rainbow edge kept */
 [data-mode="dark"] .bub { --bub-core: 56%; --bub-mid: 60%; --bub-edge: 68%; --bub-lift: 42%; --bub-eye: #141414; --bub-glass: rgb(255 255 255 / 0.28); }
-.bub-w { position: absolute; inset: 0; transform-origin: 50% 90%; }
+.bub-w { position: absolute; inset: 0; transform-origin: 50% 60%; }
 .bub-p { position: absolute; border-radius: 50%; }
 /* glass: thin in the middle so what's behind shows through, tinted towards the edge, a pale inner lip */
 /* on dark the tint is lifted towards white, so the glass adds light instead of muddying to brown */
 .bub-f {
   --bub-t: color-mix(in srgb, var(--bub-c), white var(--bub-lift));
   position: absolute; inset: 0; border-radius: inherit;
-  background: radial-gradient(ellipse 72% 72% at 50% 54%, color-mix(in srgb, var(--bub-t) var(--bub-core), transparent) 0%, color-mix(in srgb, var(--bub-t) var(--bub-mid), transparent) 72%, color-mix(in srgb, var(--bub-t) var(--bub-edge), transparent) 100%);
+  background: radial-gradient(ellipse 72% 72% at var(--bub-gx, 50%) var(--bub-gy, 54%), color-mix(in srgb, var(--bub-t) var(--bub-core), transparent) 0%, color-mix(in srgb, var(--bub-t) var(--bub-mid), transparent) 72%, color-mix(in srgb, var(--bub-t) var(--bub-edge), transparent) 100%);
   box-shadow: inset 0 0 0 1px var(--bub-glass), inset 0 -0.12em 0.4em color-mix(in srgb, var(--bub-c) 30%, transparent);
 }
 /* the rim: a conic rainbow cut to a ring (any shape) */
 .bub-r {
   position: absolute; inset: 0; border-radius: inherit; padding: var(--bub-rim);
-  background: conic-gradient(from 20deg, #ff7cc4, #7fb0ff, #6fe8c0, #ffe27a, #ff9c80, #bf86ff, #ff7cc4);
+  background: conic-gradient(from calc(20deg + var(--bub-ry, 0deg)), #ff7cc4, #7fb0ff, #6fe8c0, #ffe27a, #ff9c80, #bf86ff, #ff7cc4);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
@@ -36,7 +37,10 @@
 .bub-small.bub-double .bub-r, .bub-small.bub-cluster .bub-r { padding: 0; -webkit-mask: radial-gradient(closest-side, transparent 70%, #000 92%); mask: radial-gradient(closest-side, transparent 70%, #000 92%); }
 .bub-h { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(ellipse 21% 12% at 34% 23%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0)), radial-gradient(ellipse 7% 5% at 72% 78%, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0)); }
 .bub-face { position: absolute; inset: 0; }
-.bub-e { position: absolute; top: 38%; width: 11%; height: 17%; border-radius: 50%; background: var(--bub-eye); translate: calc(var(--ex, var(--rx, 0%)) + var(--gx, 0%)) calc(var(--ey, var(--ry, 0%)) + var(--gy, 0%)); transition: translate 0.3s cubic-bezier(0.2, 0.8, 0.3, 1), height 0.2s, top 0.2s; }
+/* the eyes sit facing you here; the loop slides, squeezes, tips and fades them as the face turns */
+.bub-e { position: absolute; top: 38%; width: 11%; height: 17%; border-radius: 50%; background: var(--bub-eye); box-sizing: border-box; transition: height 0.2s, top 0.2s; }
+/* the mouth and face wear ride along with the eyes (a matrix from the loop) */
+.bub-fw { position: absolute; inset: 0; transform-origin: 0 0; }
 .bub-e1 { left: 31%; }
 .bub-e2 { left: 58%; }
 .bub-flag { position: absolute; right: -3%; top: -3%; width: 26%; height: 26%; min-width: 7px; min-height: 7px; border-radius: 50%; background: var(--bub-flag, #ff9f0a); box-shadow: 0 0 0 2px var(--bub-ring-bg, var(--app)); display: none; }
@@ -50,63 +54,32 @@
 .bub-error { --bub-flag: var(--st-problem, #ff453a); }
 .bub-need .bub-e { height: 21%; top: 35%; }
 .bub-listen .bub-e { height: 20%; top: 36%; }
-.bub-work .bub-ring { display: block; }
-/* asleep (its computer is off): drowsy, not shut. Half-closed eyes that still glance and follow */
+/* big bubbles show work with a few rising bubbles; small ones shrink into three tiny bubbles instead */
+.bub-big.bub-work .bub-ring { display: block; }
+/* asleep (its computer is off): drowsy, not shut. Half-closed eyes */
 .bub-sleep .bub-f { filter: saturate(0.7); }
 .bub-sleep .bub-r { opacity: 0.8; }
 .bub-sleep .bub-e { height: 12%; top: 41%; }
 
-/* motion (off for .bub-still and reduced motion) */
-.bub-move.bub-round .bub-p, .bub-move.bub-blob .bub-p { animation: bub-morph 6s ease-in-out infinite; }
-.bub-move .bub-r { animation: bub-hue 9s linear infinite; }
-.bub-move.bub-idle .bub-w, .bub-move.bub-listen .bub-w, .bub-move.bub-done .bub-w { animation: bub-wob 4.2s ease-in-out infinite; }
-.bub-move.bub-speak .bub-w { animation: bub-wob 1.6s ease-in-out infinite; }
-.bub-move.bub-work .bub-w { animation: bub-bob 1.3s ease-in-out infinite; }
-.bub-move.bub-work .bub-e { animation: bub-scan 1.8s ease-in-out infinite; }
-.bub-move.bub-work .bub-ring { animation: bub-rise 1.7s ease-out infinite; }
-.bub-move.bub-need .bub-w, .bub-move.bub-error .bub-w { animation: bub-hop 2.4s ease-out infinite; }
-.bub-move .bub-e { animation: bub-blink 5.2s infinite; animation-delay: var(--bub-delay, 0s); }
-.bub-move.bub-idle:not([data-hov]) .bub-e, .bub-move.bub-done:not([data-hov]) .bub-e { animation: bub-blink 5.2s infinite, bub-look 12s ease-in-out infinite; animation-delay: var(--bub-delay, 0s); }
-.bub-move.bub-sleep:not([data-hov]) .bub-e { animation: bub-blink 7s infinite, bub-look 16s ease-in-out infinite; animation-delay: var(--bub-delay, 0s); }
-.bub-move.bub-sleep .bub-w { animation: bub-wob 7s ease-in-out infinite; }
-.bub-move.bub-hop-once .bub-w { animation: bub-hop1 0.6s ease-out; }
-.bub-move.bub-spin { animation: bub-spin 0.55s cubic-bezier(0.65, 0, 0.35, 1); }
-/* round 6: the one place motion is wanted. Hover (the bubble or its row) lifts and tilts it a little
-   while its eyes follow; a press pops and spins it once. Reduced motion has no .bub-move: nothing moves */
-.bub-move { transition: transform 180ms cubic-bezier(0.3, 1.4, 0.5, 1); }
-.bub-move[data-hov] { transform: translateY(-1.5px) rotate(-6deg) scale(1.06); }
-.bub-move.bub-pop { animation: bub-pop 0.48s cubic-bezier(0.3, 1.2, 0.5, 1); }
-@keyframes bub-pop { 0% { transform: scale(1) rotate(0); } 30% { transform: scale(0.86) rotate(-40deg); } 100% { transform: scale(1) rotate(360deg); } }
-/* the page has been left alone a while: everything rests, nothing redraws */
-.bub-rest, .bub-rest * { animation-play-state: paused !important; }
-/* off screen, or the page is hidden: nothing redraws (bubbleMotion.ts sets these) */
-.bub-move[data-off], .bub-move[data-off] *, [data-bub-hidden] .bub-move, [data-bub-hidden] .bub-move * { animation-play-state: paused !important; }
+/* the only loop left in CSS: a big bubble's rising bubbles while it works. Everything else is the shared loop */
+.bub-move.bub-big.bub-work .bub-ring { animation: bub-rise 1.7s ease-out infinite; }
 
 /*
- * Small bubbles (80px and under: lists, pins, chat headers) are cheap: the glass, rim and body hold
- * still, and the eyes blink and glance from one shared timer (bubbleMotion.ts) instead of CSS loops
- * that re-run styles every frame. Moods that mean something still move: working bobs, scans and
- * sends up bubbles, needs you hops, speaking wobbles, and a click still spins it.
+ * The three tiny bubbles an agent shrinks into while it works, and the unread dot: tinted glass in
+ * the agent's own colour, a rainbow rim and a shine, like a bubble of their own.
  */
-.bub.bub-lite .bub-p, .bub.bub-lite .bub-r { animation: none; }
-.bub.bub-lite.bub-idle:not(.bub-hop-once) .bub-w, .bub.bub-lite.bub-listen:not(.bub-hop-once) .bub-w, .bub.bub-lite.bub-done:not(.bub-hop-once) .bub-w, .bub.bub-lite.bub-sleep:not(.bub-hop-once) .bub-w { animation: none; }
-.bub.bub-lite:not(.bub-work) .bub-e { animation: none; transition: translate 0.6s cubic-bezier(0.4, 0, 0.2, 1), height 0.2s, top 0.2s; }
-.bub.bub-lite[data-hov] .bub-e { transition: translate 0.3s cubic-bezier(0.2, 0.8, 0.3, 1), height 0.2s, top 0.2s; }
+.bub-dots { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; opacity: 0; visibility: hidden; }
+.bub-dot { position: relative; display: inline-block; flex: none; border-radius: 50%; background: radial-gradient(ellipse 72% 72% at 50% 54%, color-mix(in srgb, var(--bub-c) 50%, transparent) 0%, color-mix(in srgb, var(--bub-c) 66%, transparent) 70%, color-mix(in srgb, var(--bub-c) 82%, transparent) 100%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3); }
+.bub-dot::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 20deg, #ff7cc4, #7fb0ff, #6fe8c0, #ffe27a, #ff9c80, #bf86ff, #ff7cc4); -webkit-mask: radial-gradient(closest-side, transparent 62%, #000 88%); mask: radial-gradient(closest-side, transparent 62%, #000 88%); }
+.bub-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(ellipse 30% 20% at 34% 26%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0)); }
+.bub-still-dots { display: inline-flex; align-items: center; }
+/* as the unread dot it keeps its glass, with a ring of the sidebar around it */
+.bub-dot.bub-gdot { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3); outline: 2px solid var(--r11-dot-ring, var(--panel)); }
+.bub-still-dots .bub-dot.bub-gdot { outline: 0; }
+/* a photo face moves as one piece */
+.bub-photo .bub-w { display: block; }
 
-@keyframes bub-morph { 0%, 100% { border-radius: 50%; } 33% { border-radius: 54% 46% 52% 48% / 47% 54% 46% 53%; } 66% { border-radius: 47% 53% 46% 54% / 53% 47% 54% 46%; } }
-@keyframes bub-hue { to { filter: hue-rotate(360deg); } }
 @keyframes bub-rise { 0% { transform: translate(0, 0) scale(0.4); opacity: 0; } 20% { opacity: 1; } 100% { transform: translate(70%, -280%) scale(1.1); opacity: 0; } }
-@keyframes bub-wob { 0%, 100% { transform: scale(1, 1); } 25% { transform: scale(1.03, 0.97); } 50% { transform: scale(0.98, 1.025) translateY(-2%); } 75% { transform: scale(1.015, 0.985); } }
-@keyframes bub-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5%); } }
-@keyframes bub-hop { 0%, 58%, 100% { transform: translateY(0) scale(1, 1); } 68% { transform: translateY(-10%) scale(0.97, 1.04); } 80% { transform: translateY(0) scale(1.04, 0.96); } }
-@keyframes bub-hop1 { 0%, 100% { transform: translateY(0) scale(1, 1); } 40% { transform: translateY(-14%) scale(0.96, 1.05); } 75% { transform: translateY(0) scale(1.05, 0.95); } }
-@keyframes bub-blink { 0%, 93%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.12); } }
-@keyframes bub-scan { 0%, 100% { transform: translateX(-45%); } 50% { transform: translateX(45%); } }
-/* idle eyes rest to one side (--rx/--ry, from the agent's id) and glance across and back; never
-   straight ahead and never down: to the side, or to the side and a little up (owner, 2026-11-26) */
-@keyframes bub-look { 0%, 38%, 100% { translate: var(--rx, 0%) var(--ry, 0%); } 44%, 56% { translate: calc(var(--rx, 0%) * -0.8) -12%; } 62%, 74% { translate: var(--rx, 0%) calc(var(--ry, 0%) - 10%); } }
-@keyframes bub-spin { from { transform: rotate(0); } to { transform: rotate(360deg); } }
-
 /* small bubbles drifting up behind the onboarding bubble */
 .bub-field { position: absolute; inset: 0; overflow: hidden; pointer-events: none; transition: opacity 0.6s; }
 .bub-fb { position: absolute; bottom: -30px; animation: bub-float linear infinite; }
@@ -139,16 +112,18 @@
 .bub .bub-e.bub-arc { background: none; color: var(--bub-eye); height: 9%; top: 42%; width: 13%; margin-left: -1%; border-radius: 0; }
 .bub .bub-e.bub-arc svg { display: block; width: 100%; height: 100%; overflow: visible; }
 
-/* idle motion picked in Look: float (the wobble above), bounce, sway or still */
-.bub-move.bub-idle.bub-m-bounce .bub-w, .bub-move.bub-done.bub-m-bounce .bub-w { animation: bub-bounce 2.2s cubic-bezier(0.5, 0, 0.5, 1) infinite; }
-.bub-move.bub-idle.bub-m-sway .bub-w, .bub-move.bub-done.bub-m-sway .bub-w { animation: bub-sway-body 3.6s ease-in-out infinite; }
-.bub-move.bub-idle.bub-m-still .bub-w, .bub-move.bub-done.bub-m-still .bub-w, .bub-move.bub-m-still .bub-p { animation: none; }
-@keyframes bub-bounce { 0%, 100% { transform: translateY(0) scale(1, 1); } 45% { transform: translateY(-7%) scale(0.98, 1.02); } 60% { transform: translateY(0) scale(1.03, 0.97); } 70% { transform: translateY(0) scale(1, 1); } }
-@keyframes bub-sway-body { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
-
 /* the Look editor's option grid slides in when its tab changes */
 .look-pane { animation: look-in 0.24s cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes look-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+/*
+ * Happy eyes, after every eye style so they win (a reply landed, an agent messaged you): each eye a bold arch (∩), 1.9× an eye's width,
+ * as thick as most of one. The loop swaps them in mid-blink.
+ */
+.bub.bub-joy .bub-e, .bub.bub-joy .bub-e.bub-arc { background: transparent; color: transparent; width: 20.9%; height: 12.65%; top: 42.1%; margin-left: 0; border: max(1.5px, calc(var(--bub-s, 40px) * 0.0792)) solid var(--bub-eye); border-bottom-width: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; transition: none; }
+.bub.bub-joy .bub-e.bub-e1 { left: 26.05%; }
+.bub.bub-joy .bub-e.bub-e2 { left: 53.05%; }
+.bub.bub-joy .bub-e svg { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .bub *, .bub { animation: none !important; transition: none !important; }

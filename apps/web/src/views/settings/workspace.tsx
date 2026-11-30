@@ -235,7 +235,7 @@ export function PeoplePage() {
             const lastOwner = m.role === "owner" && owners === 1;
             return (
               <div key={m.id} className="px-4 py-3 flex items-center gap-3">
-                <UserAvatar name={m.name} size={32} />
+                <UserAvatar name={m.name} photo={m.photo ?? null} size={32} />
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium truncate">
                     {m.name} {self && <span className="text-muted font-normal">(you)</span>}

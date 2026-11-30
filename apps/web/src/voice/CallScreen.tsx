@@ -138,7 +138,7 @@ export function CallCard({ agent, state, facts, lines, transcript, onMute, onRet
   return (
     <section className="call-card absolute left-1/2 top-[var(--chat-top,calc(4.75rem+env(safe-area-inset-top)))] z-30 w-[min(400px,calc(100%-24px))] -translate-x-1/2 overflow-hidden rounded-[16px] border border-line2 bg-float shadow-float" aria-label={`Call with ${agent.name}`}>
       <div className={cx("flex h-[72px] items-center gap-2.5 pl-3 pr-3.5", quiet && "call-muted")}>
-        <Ghost look={look} size={44} mood={offline ? "asleep" : phase === "working" || phase === "thinking" || phase === "speaking" ? "working" : "awake"} label="" seed={agent.handle} />
+        <Ghost look={look} size={44} mood={offline ? "asleep" : phase === "working" || phase === "thinking" ? "working" : "awake"} talking={!offline && phase === "speaking"} label="" seed={agent.handle} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="call-wave flex h-[22px] items-center gap-[3px]" aria-hidden style={{ "--amp": (0.45 + Math.min(1, level) * 0.55).toFixed(2) } as CSSProperties}>
             {BARS.map((h, i) => <span key={i} className="call-bar w-[3px] rounded-[2px]" style={{ height: h, background: color, animationDelay: `-${((i * 0.13) % 0.9).toFixed(2)}s` }} />)}

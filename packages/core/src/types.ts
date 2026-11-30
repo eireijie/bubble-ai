@@ -16,6 +16,8 @@ export interface User {
   preferredName: string | null;
   /** IANA time zone, e.g. "America/New_York"; agents see their local time, routines run in it */
   timezone: string | null;
+  /** their picture: a hub file ("/api/files/<id>") in this workspace, or null for their initials; missing from older hubs */
+  photo?: string | null;
   createdAt: string;
 }
 
