@@ -165,7 +165,7 @@ export function FirstChatExtras({ agent, channelId, workspaceId }: { agent: Agen
     <>
     {ask && <SuggestionBanner key={ask.id} label={ask.label} text={ask.ask} action={ask.action} onAction={() => yes(ask.id)} onClose={() => setReadyItem(workspaceId, ask.id, "later")} closeLabel="Later" />}
     {/* an open sheet keeps its place here even once there is nothing else to show */}
-    <div className={nothing ? "hidden" : "shrink-0 w-full max-w-3xl mx-auto px-3 md:px-5 flex flex-col gap-2 pb-2"}>
+    <div className={nothing ? "hidden" : "shrink-0 w-full px-(--chat-gutter) flex flex-col gap-2 pb-2"}>
       {sheets}
       {!!quick.length && (
         <div className="flex flex-wrap gap-1.5 justify-end" role="group" aria-label="Quick replies">

@@ -107,7 +107,7 @@ struct MessageRow: View {
     VStack(spacing: 0) {
       HStack(alignment: .bottom, spacing: 8) {
         if mine {
-          Spacer(minLength: 56)
+          Spacer(minLength: 36)
         } else if !home {
           Group {
             if last {
@@ -118,12 +118,12 @@ struct MessageRow: View {
           .frame(width: 24, height: 24)
         }
         column
-        if !mine { Spacer(minLength: home ? 56 : 40) }
+        if !mine { Spacer(minLength: 36) }
       }
       // the agent let the chat go: a quiet line across the chat, not part of the bubble
       if Loops.isClosed(message) { ClosedLine(message: message) }
     }
-    .padding(.horizontal, 16)
+    .padding(.horizontal, 12)
     .padding(.top, compact ? 0 : 4)
     .padding(.bottom, last ? 4 : 1)
     .background {

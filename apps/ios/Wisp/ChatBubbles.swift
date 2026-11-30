@@ -61,14 +61,28 @@ struct Bubble<Content: View>: View {
   /** the last bubble of its group: it gets a tail */
   var tail = false
   @ViewBuilder var content: Content
+  @Environment(\.hasWall) private var hasWall
 
   var body: some View {
+    let shape = BubbleShape(mine: side == .mine, tail: tail)
     content
       .padding(.horizontal, 13)
       .padding(.vertical, 8)
       .foregroundStyle(side == .mine ? Palette.mineInk : Palette.text)
       .tint(side == .mine ? Palette.mineInk : Palette.accent)
-      .background(BubbleShape(mine: side == .mine, tail: tail).fill(side == .mine ? Palette.mine : Palette.bubble))
+      .background {
+        if side == .theirs && hasWall {
+          // over a background: near-solid so the words stay readable on anything (92% white; 86% dark), blurred behind, with a faint edge
+          ZStack {
+            shape.fill(.ultraThinMaterial)
+            shape.fill(Color(light: 0xFFFFFF, lightAlpha: 0.92, dark: 0x1A1A1C, darkAlpha: 0.86))
+            shape.stroke(Color(light: 0x000000, lightAlpha: 0, dark: 0xFFFFFF, darkAlpha: 0.06), lineWidth: 1)
+          }
+          .shadow(color: Color(light: 0x000000, lightAlpha: 0.06, dark: 0x000000, darkAlpha: 0), radius: 1, y: 1)
+        } else {
+          shape.fill(side == .mine ? Palette.mine : Palette.bubble)
+        }
+      }
   }
 }
 
@@ -217,9 +231,9 @@ struct StreamingRow: View {
           if !home { Text(store.agent(run.agentId)?.name ?? "Agent").font(.system(size: 12)).foregroundStyle(Palette.faint).padding(.leading, 14) }
           Bubble(side: .theirs, tail: true) { MarkdownText(run.text) }
         }
-        Spacer(minLength: 40)
+        Spacer(minLength: 36)
       }
-      .padding(.horizontal, 16)
+      .padding(.horizontal, 12)
       .padding(.top, 8)
       .padding(.bottom, 4)
     }
