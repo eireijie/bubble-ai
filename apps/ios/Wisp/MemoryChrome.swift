@@ -223,12 +223,15 @@ struct ConfirmCard: View {
 
 /** An author: an agent's ghost, a person's initials, Obsidian or Bubble AI. */
 struct AuthorAvatar: View {
+  @Environment(Store.self) private var store: Store?
   var author: ChangeAuthor
   var size: CGFloat = 40
   var body: some View {
     if let agent = author.agent { AgentAvatar(agent: agent, size: size, showStatus: false) }
     else if let symbol = author.symbol {
       Image(systemName: symbol).font(.system(size: size * 0.42)).foregroundStyle(Palette.muted).frame(width: size, height: size).background(Circle().fill(Palette.control))
+    } else if let id = LookPhoto.fileId(store?.members.first(where: { $0.name == author.name })?.photo ?? (author.name == store?.me?.name ? store?.me?.photo : nil)) {
+      LookPhoto(id: id, size: size)
     } else {
       Text(initials(author.name)).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(Palette.muted)
         .frame(width: size, height: size).background(Circle().fill(Color(light: 0xE3E3EA, dark: 0x34343A))).accessibilityHidden(true)

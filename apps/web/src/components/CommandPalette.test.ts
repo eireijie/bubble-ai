@@ -295,6 +295,12 @@ describe("plain words", () => {
   const all = { tasks: true, code: true, invite: true, background: true, storage: true, apple: true };
   const find = (typed: string) => findByWords(typed, placesFor(false, all)).map((p) => p.label);
 
+  it("finds the renamed settings pages by their old names (2026-11-30)", () => {
+    expect(find("profile and preferences")[0]).toBe("You");
+    expect(find("computers and devices")[0]).toBe("Devices");
+    expect(find("privacy and data")[0]).toBe("Privacy");
+  });
+
   it("finds a place by words that aren't in its name", () => {
     expect(find("password").slice(0, 2).sort()).toEqual(["Password", "Passwords"]);
     expect(find("dark")).toEqual(["Appearance"]);
@@ -309,7 +315,8 @@ describe("plain words", () => {
 
   it("puts a name that matches ahead of other words that match", () => {
     expect(find("memory").slice(0, 2)).toEqual(["Memory", "Memory access"]);
-    expect(find("comp").slice(0, 2)).toEqual(["Computers", "Computers and devices"]);
+    expect(find("comp")[0]).toBe("Computers");
+    expect(find("comp")).toContain("Devices");
     expect(wordMatch("away", "Away from home")).toBe(3);
     expect(wordMatch("home", "Away from home")).toBe(2);
     expect(wordMatch("tailscale", "Away from home", "tailscale vpn")).toBe(1);

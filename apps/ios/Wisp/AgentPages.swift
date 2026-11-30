@@ -62,9 +62,7 @@ struct AgentWhoPage: View {
   }
 
   private func initials(_ member: Member) -> some View {
-    let letters = (member.preferredName ?? member.name).split(separator: " ").prefix(2).compactMap { $0.first }
-    return Text(String(letters).uppercased()).font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.muted)
-      .frame(width: 36, height: 36).background(Circle().fill(Color(light: 0xE3E3EA, dark: 0x34343A))).accessibilityHidden(true)
+    InitialsDot(name: member.preferredName ?? member.name, size: 36, photo: member.photo)
   }
 }
 

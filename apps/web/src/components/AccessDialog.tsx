@@ -259,7 +259,7 @@ export function AccessDialog({ path, folder, onClose, onChanged }: { path: strin
                 return (
                   <Row
                     key={p.id}
-                    avatar={<UserAvatar name={p.name} size={28} />}
+                    avatar={<UserAvatar name={p.name} id={p.id} size={28} />}
                     name={`${p.name}${p.id === myId ? " (you)" : ""}`}
                     hint=""
                     level={p.level}

@@ -312,7 +312,7 @@ export function ComputersFive() {
   );
 }
 
-// --- Privacy and data ---------------------------------------------------------------------------
+// --- Privacy -----------------------------------------------------------------------------------
 
 /**
  * Your password and sign-ins, people, then the Memory group (Memory's View › Settings opens it), then

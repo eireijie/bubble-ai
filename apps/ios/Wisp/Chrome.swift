@@ -78,7 +78,7 @@ struct CircleButton: View {
   }
 }
 
-/** Your initials in a glass circle: opens settings. */
+/** Your picture (or initials) in a glass circle: opens settings. */
 struct ProfileCircle: View {
   @Environment(Store.self) private var store
   var size: CGFloat = 44
@@ -91,11 +91,18 @@ struct ProfileCircle: View {
     return letters.isEmpty ? "?" : String(letters).uppercased()
   }
 
+  @ViewBuilder private var face: some View {
+    if let id = LookPhoto.fileId(store.me?.photo) {
+      LookPhoto(id: id, size: size)
+    } else {
+      Text(initials)
+        .font(.system(size: size * 0.31, weight: .semibold))
+        .foregroundStyle(Palette.muted)
+        .frame(width: size, height: size)
+    }
+  }
+
   var body: some View {
-    let face = Text(initials)
-      .font(.system(size: size * 0.31, weight: .semibold))
-      .foregroundStyle(Palette.muted)
-      .frame(width: size, height: size)
     Group {
       if glass { face.glassCircle() } else { face }
     }

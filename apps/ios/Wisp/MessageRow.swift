@@ -112,7 +112,7 @@ struct MessageRow: View {
           Group {
             if last {
               if message.author.kind == .agent { AgentAvatar(agent: store.agent(message.author.id), size: 24, showStatus: false) }
-              else { PersonAvatar(name: store.name(of: message.author), size: 24) }
+              else { PersonAvatar(name: store.name(of: message.author), size: 24, photo: store.photo(ofUser: message.author.id)) }
             } else { Color.clear }
           }
           .frame(width: 24, height: 24)

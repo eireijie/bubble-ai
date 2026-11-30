@@ -574,7 +574,7 @@ struct ThreadRoot: View {
     VStack(alignment: .leading, spacing: 8) {
       HStack(spacing: 8) {
         if message.author.kind == .agent { AgentAvatar(agent: store.agent(message.author.id), size: 26, showStatus: false) }
-        else { PersonAvatar(name: store.name(of: message.author), size: 26) }
+        else { PersonAvatar(name: store.name(of: message.author), size: 26, photo: store.photo(ofUser: message.author.id)) }
         Text(message.author == Actor(kind: .user, id: store.me?.id ?? "") ? "You" : store.name(of: message.author)).font(.system(size: 15, weight: .semibold))
         Text(message.date, format: .dateTime.hour().minute()).font(.system(size: 13)).foregroundStyle(Palette.faint)
       }
@@ -907,7 +907,7 @@ struct Composer: View {
             if suggestion.actor.kind == .agent {
               AgentAvatar(agent: store.agent(suggestion.actor.id), size: 32, showStatus: false)
             } else {
-              PersonAvatar(name: suggestion.name, size: 32)
+              PersonAvatar(name: suggestion.name, size: 32, photo: store.photo(ofUser: suggestion.actor.id))
             }
             VStack(alignment: .leading, spacing: 0) {
               Text(suggestion.name).font(.system(size: 15, weight: .medium))
