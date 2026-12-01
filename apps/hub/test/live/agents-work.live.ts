@@ -28,7 +28,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from "node:crypto";
-import { readOnlyTool } from "../../src/mcp-watch.ts";
+import { itemsOf, readOnlyTool, type ToolAnswer } from "../../src/mcp-watch.ts";
 import { NodeDaemon } from "../../../node/src/daemon.ts";
 import { buildHub } from "../../src/app.ts";
 import type { Hub } from "../../src/hub.ts";
@@ -394,7 +394,7 @@ async function anyAppScenario(notes: string[]) {
  * A stand-in for a signed-in app that passes on only the calls the watch's read-only guard allows:
  * anything that could send, create, change or delete is refused before it reaches the app.
  */
-async function readOnlyStandIn(connectorId: string, log: { passed: string[]; refused: string[] }) {
+async function readOnlyStandIn(connectorId: string, log: { passed: string[]; refused: string[]; looks: string[] }) {
   const url = hub.connectors.serverUrl(connectorId)!;
   let upstream: Client | null = null;
   const open = async () => {
@@ -427,7 +427,17 @@ async function readOnlyStandIn(connectorId: string, log: { passed: string[]; ref
           return { content: [{ type: "text", text: `Refused: this connection only reads. ${ok.why}` }], isError: true };
         }
         log.passed.push(line);
-        return c.callTool({ name, arguments: args });
+        try {
+          const answer = (await c.callTool({ name, arguments: args })) as ToolAnswer;
+          // what the watch would make of it: how many items, and whether the test email is among them
+          const items = itemsOf(answer);
+          const bytes = JSON.stringify(answer).length;
+          log.looks.push(`${new Date().toISOString().slice(11, 19)} ${name}: ${items.length} items, ${bytes} bytes${answer.isError ? ", ERROR" : ""}${items.some((i) => /dinner/i.test(`${i.title} ${i.preview ?? ""}`)) ? ", has the dinner email" : ""}`);
+          return answer;
+        } catch (e) {
+          log.looks.push(`${new Date().toISOString().slice(11, 19)} ${name}: failed ${e instanceof Error ? e.message.slice(0, 200) : e}`);
+          throw e;
+        }
       });
       const made: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => randomUUID(), onsessioninitialized: (id) => void sessions.set(id, made) });
       await s.connect(made);
@@ -458,7 +468,7 @@ async function composioScenario(notes: string[]) {
   // as adding it on the page does: Composio answers 401, so its page offers Sign in
   await hub.connectors.auth.probe(signIn.id, hub.connectors.serverUrl(signIn.id)!);
   console.log(`SIGN_IN c:${signIn.id}`);
-  const log = { passed: [] as string[], refused: [] as string[] };
+  const log = { passed: [] as string[], refused: [] as string[], looks: [] as string[] };
   let standIn: Awaited<ReturnType<typeof readOnlyStandIn>> | null = null;
   let conn: { id: string } | null = null;
   try {
@@ -497,13 +507,26 @@ async function composioScenario(notes: string[]) {
     since = mark();
     const about = (x: string) => /dinner/i.test(x);
     console.log("MAKE_CHANGE_NOW");
-    await waitFor("the agent to tell them about the email", async () => {
-      await watchLooks();
-      await sleep(5000);
-      if (!busy() && saidSince("scout", since).some(about)) return true;
-      await sleep(15_000);
-      return false;
-    }, 20 * 60_000);
+    const looked = log.looks.length;
+    const why = () => {
+      const row = db().prepare("SELECT cursor, last_error AS err FROM watches WHERE id = ?").get(w[0].id) as { cursor: string | null; err: string | null };
+      const st = JSON.parse(row.cursor ?? "{}") as { seen?: string[]; allNew?: number };
+      const evts = db().prepare("SELECT COUNT(*) AS n, SUM(run_id IS NULL) AS waiting FROM app_events WHERE watch_id = ? AND created_at >= ?").get(w[0].id, since) as { n: number; waiting: number | null };
+      return `the watch since: ${evts.n} events (${evts.waiting ?? 0} not handed on), knows ${st.seen?.length ?? 0} items, all-new streak ${st.allNew ?? 0}, error ${row.err ?? "none"}; looks: ${log.looks.slice(looked).join(" | ") || "none"}`;
+    };
+    try {
+      await waitFor("the agent to tell them about the email", async () => {
+        await watchLooks();
+        await sleep(5000);
+        if (!busy() && saidSince("scout", since).some(about)) return true;
+        await sleep(15_000);
+        return false;
+      }, 20 * 60_000);
+    } catch (e) {
+      notes.push(why());
+      throw e;
+    }
+    notes.push(why());
     await idle();
     const told = runsSince(since).length;
     // 4. the hub keeps looking until its own watch has the email too, and a check it picked itself runs:
