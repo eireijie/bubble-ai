@@ -4,6 +4,7 @@ import path from "node:path";
 import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type ModelOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunResult } from "./types.ts";
 import { codexCommands } from "./commands.ts";
+import { findSkills } from "./harness-formats.ts";
 import { commandVersion, execCommand, launched, runJsonl } from "./process.ts";
 
 const SANDBOX: Record<AccessLevel, string> = { "read-only": "read-only", edit: "workspace-write", full: "danger-full-access" };
@@ -87,17 +88,41 @@ export function codexConfiguredServers(toml: string): string[] {
   return [...names];
 }
 
+/** A skill of the person's own that a run switches off: its name and its SKILL.md (real path). */
+export type CodexSkill = { name: string; file: string };
+
 /**
- * What keeps the person's own Codex plugins, connected apps, MCP servers, Computer Use helper and
- * turn-end notifier out of a run: overrides that turn them off. Bubble AI's own servers and the run's
- * connectors are set after these, so they still load. `personal` is the server names in the
- * config the run reads. Exported for tests.
+ * What keeps the person's own Codex plugins, connected apps, MCP servers, skills, Computer Use helper
+ * and turn-end notifier out of a run: overrides that turn them off. Bubble AI's own servers and the
+ * run's connectors are set after these, so they still load. `personal` is the server names in the
+ * config the run reads; `skills` the person's own skills (see codexPersonalSkills), each switched off
+ * by name and by path. Codex's built-in skills (skills/.system) stay. Exported for tests.
  */
-export function codexIsolation(personal: string[]): string[] {
+export function codexIsolation(personal: string[], skills: CodexSkill[] = []): string[] {
   const out: string[] = [];
   for (const f of CODEX_PERSONAL_FEATURES) out.push("-c", `features.${f}=false`);
   out.push("-c", "notify=[]");
   for (const name of personal) out.push("-c", `mcp_servers.${tomlKey(name)}.enabled=false`);
+  if (skills.length) {
+    const off = skills.flatMap((s) => [`{name=${tomlString(s.name)},enabled=false}`, `{path=${tomlString(s.file)},enabled=false}`]);
+    out.push("-c", `skills.config=[${off.join(",")}]`);
+  }
+  return out;
+}
+
+/**
+ * The person's own skills a Codex run on this device would load: those in the run's CODEX_HOME/skills
+ * and in ~/.agents/skills, minus Codex's built-in ones (skills/.system). Paths are real ones (a linked
+ * skill folder is followed), since Codex matches a skill's path after following links.
+ */
+export async function codexPersonalSkills(codexHomeDir: string, home = os.homedir()): Promise<CodexSkill[]> {
+  const out: CodexSkill[] = [];
+  for (const root of [path.join(codexHomeDir, "skills"), path.join(home, ".agents", "skills")]) {
+    for (const s of await findSkills(root)) {
+      const file = await fs.realpath(s.file).catch(() => s.file);
+      if (!out.some((o) => o.name === s.id && o.file === file)) out.push({ name: s.id, file });
+    }
+  }
   return out;
 }
 
@@ -113,15 +138,15 @@ export function codexEditSandbox(input: RunInput): string[] {
   return out;
 }
 
-/** CLI arguments for one run. `personalServers` are the MCP servers in the person's own config (see codexIsolation). Exported for tests. */
-export function codexArgs(input: RunInput, personalServers: string[] = []): string[] {
+/** CLI arguments for one run. `personalServers` and `personalSkills` are the person's own (see codexIsolation). Exported for tests. */
+export function codexArgs(input: RunInput, personalServers: string[] = [], personalSkills: CodexSkill[] = []): string[] {
   // `exec resume` has no -s flag, so the sandbox is set through config for both forms
   const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${tomlString(SANDBOX[input.access ?? "edit"])}`, ...codexEditSandbox(input)];
   if (input.model) common.push("-m", input.model);
   if (input.effort) common.push("-c", `model_reasoning_effort=${tomlString(input.effort)}`);
   // Codex's fast mode is the "priority" service tier (models advertise it in their catalog)
   if (input.fast) common.push("-c", `service_tier="priority"`);
-  if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers));
+  if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers, personalSkills));
   common.push(...codexConnectionArgs(input.connection));
   common.push(...codexMcpConfig(input).overrides);
   // Bubble AI's standing instructions as Codex's own developer instructions, not part of the message
@@ -305,25 +330,28 @@ export const codex: HarnessAdapter = {
 
   async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
     // the servers in the config this run reads (the VM's own, or this device's), so they can be switched off by name
+    // and the person's own skills on this device (a VM has none of theirs; its folders aren't read from here)
     let personal: string[] = [];
+    let skills: CodexSkill[] = [];
     if (input.ownPlugins !== true) {
       const file = input.place ? `${runCodexHome(input)}/config.toml` : path.join(runCodexHome(input), "config.toml");
       const text = input.place ? await input.place.readFile(file).catch(() => null) : await fs.readFile(file, "utf8").catch(() => null);
       personal = text ? codexConfiguredServers(text) : [];
+      if (!input.place) skills = await codexPersonalSkills(runCodexHome(input), input.env?.HOME);
     }
     // the app server streams the reply as it's written; `codex exec` only says each message once it's done.
     // A Codex without a working app server (older, or it won't start) gets exec, as before.
     if (process.env.BUBBLE_CODEX_EXEC !== "1") {
-      const served = await runAppServer(this.binary, input, personal, onEvent);
+      const served = await runAppServer(this.binary, input, personal, skills, onEvent);
       if (served) return served;
     }
-    return runExec(this.binary, input, personal, onEvent);
+    return runExec(this.binary, input, personal, skills, onEvent);
   },
 };
 
-async function runExec(binary: string, input: RunInput, personal: string[], onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
+async function runExec(binary: string, input: RunInput, personal: string[], skills: CodexSkill[], onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
   {
-    const args = codexArgs(input, personal);
+    const args = codexArgs(input, personal, skills);
 
     let finalText = "";
     let sessionId: string | null = input.sessionId ?? null;
@@ -370,8 +398,8 @@ async function reportUsage(input: RunInput, sessionId: string | null, tokens: Re
  * isolation, MCP servers, instructions), as `-c` overrides, minus exec's own flags. It never asks
  * for approval, as exec doesn't. Exported for tests.
  */
-export function codexAppServerArgs(input: RunInput, personalServers: string[] = []): string[] {
-  const exec = codexArgs({ ...input, sessionId: undefined }, personalServers);
+export function codexAppServerArgs(input: RunInput, personalServers: string[] = [], personalSkills: CodexSkill[] = []): string[] {
+  const exec = codexArgs({ ...input, sessionId: undefined }, personalServers, personalSkills);
   const common = exec.slice(1, -1).filter((a) => a !== "--json" && a !== "--skip-git-repo-check");
   const out: string[] = ["app-server"];
   for (let i = 0; i < common.length; i++) {
@@ -493,9 +521,9 @@ const SERVER_START_MS = 60_000;
  * One run through `codex app-server` (JSON-RPC on stdin/stdout), so the reply streams. Null when the
  * app server couldn't start the turn at all, so the caller runs `codex exec` instead.
  */
-async function runAppServer(binary: string, input: RunInput, personal: string[], onEvent: (e: AdapterEvent) => void): Promise<RunResult | null> {
+async function runAppServer(binary: string, input: RunInput, personal: string[], skills: CodexSkill[], onEvent: (e: AdapterEvent) => void): Promise<RunResult | null> {
   const st = newServerRunState(input.sessionId ?? null);
-  const l = await launched(input, binary, codexAppServerArgs(input, personal), codexEnv(input));
+  const l = await launched(input, binary, codexAppServerArgs(input, personal, skills), codexEnv(input));
   let started = false;
   let ended = false;
   let nextId = 0;
