@@ -8,7 +8,8 @@ import SwiftUI
  * right, until something happens: you send this agent a message, it works (three tiny bubbles), its
  * reply lands (a happy spin and hop), or it messages you. Big ones (96pt and up, or `hero`) idle on
  * their own, blink, and look toward your finger. A tap spins, bounces or nods it. Reduce Motion (the
- * system's or Bubble AI's) stills everything, facing you.
+ * system's or Bubble AI's) stills everything, facing you. It also holds still while its tab is
+ * hidden or the app isn't in front.
  */
 struct GhostView: View {
   var look: GhostLook?
@@ -29,6 +30,8 @@ struct GhostView: View {
   @AppStorage(ThemeSettings.motionKey, store: WispPreferences.standard) private var motionSetting = false
   private var reduceMotion: Bool { systemReduceMotion || motionSetting }
   @Environment(\.scenePhase) private var scenePhase
+  /** its tab is hidden (MainTabs keeps it built): the timeline pauses until the tab is shown */
+  @Environment(\.paneActive) private var paneActive
   @Environment(\.colorScheme) private var colorScheme
   @State private var live = BubbleLive()
   @State private var pokeIndex = -1
@@ -41,7 +44,7 @@ struct GhostView: View {
     guard let agentId, let chat else { return nil }
     return BubbleDirector.key(agentId, chat)
   }
-  private var moving: Bool { animate && !reduceMotion && scenePhase == .active && size >= 12 }
+  private var moving: Bool { animate && !reduceMotion && scenePhase == .active && paneActive && size >= 12 }
   private var currentMood: GhostMood { asleep || offline ? .asleep : mood }
   /** working with no message sequence playing: small bubbles turn into the three dots */
   private var workingMood: Bool { !big && (currentMood == .working || currentMood == .thinking) }

@@ -546,7 +546,23 @@ final class CloudSpeaker: NSObject, CallSpeaker, AVAudioPlayerDelegate {
   }
 
   nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-    Task { @MainActor in let done = self.finish; self.finish = nil; done?() }
+    let id = ObjectIdentifier(player)
+    Task { @MainActor in self.ended(id) }
+  }
+
+  /** audio that can't be decoded stops the player without a finish callback; end the piece the same way */
+  nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+    let id = ObjectIdentifier(player)
+    Task { @MainActor in self.ended(id) }
+  }
+
+  /** the playing piece is over: stop its meter and let `play` return (once; `finish` guards that) */
+  private func ended(_ id: ObjectIdentifier) {
+    guard let player, ObjectIdentifier(player) == id else { return }
+    player.stop()
+    meter?.cancel()
+    let done = finish; finish = nil
+    done?()
   }
 }
 

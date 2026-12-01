@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 /** Settings → Profile (set-Profile.dc.html). */
 struct ProfileSettingsView: View {
@@ -131,6 +132,18 @@ struct SecuritySettingsView: View {
   }
 }
 
+/** What POST /api/me/push/test answers: how many phones Apple (or Firebase) took it for. */
+private struct PushTest: Decodable {
+  var sent: Int
+
+  struct Failure: LocalizedError {
+    var problem: String?
+    var errorDescription: String? {
+      problem == nil ? "Nothing was sent: this phone isn't registered with this Bubble AI yet. Try again in a moment." : "Nothing reached this phone."
+    }
+  }
+}
+
 /** Settings → Notifications (set-Notifications.dc.html). */
 struct NotificationSettingsView: View {
   @Environment(Store.self) private var store
@@ -147,21 +160,45 @@ struct NotificationSettingsView: View {
   @State private var sent = false
 
   private var authorized: Bool { store.notificationStatus == .authorized || store.notificationStatus == .provisional }
+  /** on only when both ends can do it: iPhone allows them and the hub has a push key to send with */
+  private var on: Bool { authorized && store.pushAvailable }
+  private var status: String {
+    Self.status(available: store.pushAvailable, authorization: store.notificationStatus, problem: store.pushProblem ?? store.pushRegistrationError)
+  }
+
+  /** The Status row: "Active" only when the hub can send, iPhone allows it, and nothing says it's failing. */
+  static func status(available: Bool, authorization: UNAuthorizationStatus, problem: String?) -> String {
+    if !available { return "Not set up" }
+    switch authorization {
+    case .authorized, .provisional: return problem == nil ? "Active" : "Not arriving"
+    case .denied: return "Blocked"
+    default: return "Off"
+    }
+  }
 
   var body: some View {
     SettingsPage("Notifications", id: "notifications") {
       CardLabel("Notifications on this phone")
       CardGroup {
-        ToggleRow(title: authorized ? "You'll get notifications on this phone, even with Bubble AI closed." : "Get notifications on this phone, even with Bubble AI closed.", isOn: Binding(get: { authorized }, set: { on in
-          if on { Task { await store.enableNotifications() } }
+        ToggleRow(title: on ? "You'll get notifications on this phone, even with Bubble AI closed." : "Get notifications on this phone, even with Bubble AI closed.", isOn: Binding(get: { on }, set: { v in
+          if v { Task { await store.enableNotifications() } }
           else if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
         }), id: "notify-phone")
-        .disabled(!store.pushAvailable && !authorized)
-        ValueRow(title: "Status", value: authorized ? "Active" : store.notificationStatus == .denied ? "Blocked" : "Off")
-        Button { action.run { try await store.connection().post("/api/me/push/test", Empty()); sent = true } } label: { RowLabel(title: "Send a test notification", chevron: false) }
+        .disabled(!store.pushAvailable)
+        ValueRow(title: "Status", value: status)
+        Button {
+          action.run {
+            sent = false
+            let r: PushTest = try await store.connection().post("/api/me/push/test", Empty())
+            await store.setUpPush()
+            guard r.sent > 0 else { throw PushTest.Failure(problem: store.pushProblem) }
+            sent = true
+          }
+        } label: { RowLabel(title: "Send a test notification", chevron: false) }
           .buttonStyle(.plain).disabled(!store.pushAvailable || action.busy)
       }
       if !store.pushAvailable { CardHint("This Bubble AI isn't set up to send notifications. Its owner can add an Apple push key.") }
+      if store.pushAvailable, let problem = store.pushProblem { CardHint(problem) }
       if let error = store.pushRegistrationError {
         CardHint(error)
         Button("Try again") { store.retryPushRegistration() }.buttonStyle(.pill(.secondary, small: true))

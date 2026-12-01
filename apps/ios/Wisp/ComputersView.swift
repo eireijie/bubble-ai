@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 // One computer, live: its screen, taking control and handing back, keys, clipboard, files, details
@@ -7,9 +8,14 @@ import SwiftUI
 /** The latest screen, refreshed every few seconds while it's visible. */
 struct ScreenThumb: View {
   @Environment(Store.self) private var store
+  /** its tab is shown and the app is in front: it only refreshes then, and keeps the last picture meanwhile */
+  @Environment(\.paneActive) private var paneActive
   var computer: Computer
   var radius: CGFloat = 18
   @State private var image: UIImage?
+
+  /** a new computer, state, code or sign-in starts over from no picture */
+  private var source: String { "\(computer.id):\(computer.status):\(computer.code ?? ""):\(store.session)" }
 
   var body: some View {
     let live = image != nil && computer.status == "ready" && computer.code == nil
@@ -27,15 +33,18 @@ struct ScreenThumb: View {
     .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Palette.hairline))
     .opacity(computer.isOnline ? 1 : 0.6)
-    .task(id: "\(computer.id):\(computer.status):\(computer.code ?? ""):\(store.session)") {
-      image = nil
+    .onChange(of: source) { image = nil }
+    .task(id: "\(source):\(paneActive)") {
       // a screen with a code opens only with it, from its own page
-      guard store.canViewComputers, computer.status == "ready", computer.code == nil else { return }
+      guard paneActive, store.canViewComputers, computer.status == "ready", computer.code == nil else { return }
       while !Task.isCancelled {
         do {
           let f = try await store.screen(computer, maxAge: 5000)
           try Task.checkCancellation()
-          image = UIImage(data: f.image)
+          // a small picture: decoded off the main thread, no bigger than it's ever drawn
+          let picture = await ScreenStreaming.image(f.image, maxPixels: ScreenStreaming.thumbPixels)
+          try Task.checkCancellation()
+          image = picture
         } catch {
           if Task.isCancelled { return }
           image = nil
@@ -57,6 +66,8 @@ struct ComputerDetail: View {
   @State private var sendingTyping = false
   @State private var imageCode: String?
   @State private var lastTap: CGPoint?
+  /** its tab is shown and the app is in front: the screen streams only then, and keeps the last frame meanwhile */
+  @Environment(\.paneActive) private var paneActive
 
   private var computer: Computer? { store.computers.first { $0.id == computerId } }
   private var inControl: Bool { computer?.controller?.id == store.me?.id && computer?.controller != nil }
@@ -134,7 +145,11 @@ struct ComputerDetail: View {
       .toolbar(.hidden, for: .navigationBar)
       .toolbar(.hidden, for: .tabBar)
       .tint(Palette.text)
-      .task(id: "\(c.status) \(c.code ?? "") \(codeTry) \(store.session)") { await stream(c) }
+      .onChange(of: streamSource(c)) { image = nil; frame = nil; lastTap = nil }
+      .task(id: "\(streamSource(c)) \(paneActive)") {
+        guard paneActive else { return }
+        await stream(c)
+      }
       .task { if store.nodes.isEmpty { try? await store.refreshNodes() } }
       .onDisappear { if let c = computer, teach != nil { stopTeaching(c) } }
       .onChange(of: needCode) { _, now in showCodeSheet = now }
@@ -577,27 +592,38 @@ struct ComputerDetail: View {
     return CGSize(width: CGFloat(f.width) * s, height: CGFloat(f.height) * s)
   }
 
+  /** A new state, code, code attempt or sign-in starts the screen over; hiding the tab only pauses it. */
+  private func streamSource(_ c: Computer) -> String { "\(c.status) \(c.code ?? "") \(codeTry) \(store.session)" }
+
+  /** A fetched screenshot, decoded off the main thread, becomes the picture. */
+  private func show(_ f: Frame) async throws {
+    let img = await ScreenStreaming.image(f.image)
+    try Task.checkCancellation()
+    guard let img else { return }
+    frame = f.width > 0 ? f : Frame(image: f.image, width: Int(img.size.width), height: Int(img.size.height))
+    image = img
+    error = nil
+  }
+
   /** About two frames a second while it's on screen; faster feels no better on a phone. */
   private func stream(_ c: Computer) async {
-    image = nil; frame = nil; lastTap = nil
     imageCode = c.code
     guard c.status == "ready" else { return }
     if c.code != nil { return await streamWithCode(c) }
     needCode = false
+    var failures = 0
     while !Task.isCancelled {
       do {
         let f = try await store.screen(c, maxAge: 1000)
         try Task.checkCancellation()
-        if let img = UIImage(data: f.image) {
-          frame = f.width > 0 ? f : Frame(image: f.image, width: Int(img.size.width), height: Int(img.size.height))
-          image = img
-          error = nil
-        }
+        try await show(f)
+        failures = 0
       } catch {
         if Task.isCancelled { return }
         image = nil; frame = nil
         self.error = error.localizedDescription
-        try? await Task.sleep(for: .seconds(2))
+        failures += 1
+        try? await Task.sleep(for: ScreenStreaming.retryDelay(failures: failures, base: .seconds(2)))
       }
       try? await Task.sleep(for: .milliseconds(450))
     }
@@ -615,6 +641,8 @@ struct ComputerDetail: View {
       return
     }
     needCode = false
+    /** sockets in a row that ended without a good frame: each waits longer before the next (ScreenStreaming.retryDelay) */
+    var failures = 0
     while !Task.isCancelled {
       let view: Store.LiveView, ws: URLSessionWebSocketTask
       do {
@@ -631,52 +659,80 @@ struct ComputerDetail: View {
         if Task.isCancelled { return }
         image = nil; frame = nil
         self.error = error.localizedDescription
-        try? await Task.sleep(for: .seconds(2))
+        failures += 1
+        try? await Task.sleep(for: ScreenStreaming.retryDelay(failures: failures, base: .seconds(2)))
         continue
       }
-      await withTaskCancellationHandler {
-        guard !Task.isCancelled else { return }
+      let good: Bool = await withTaskCancellationHandler {
+        guard !Task.isCancelled else { return false }
         ws.resume()
         error = nil
-        if view.transport == "frames" {
-          struct Msg: Decodable { var type: String; var image: String?; var width: Int?; var height: Int?; var message: String? }
-          while !Task.isCancelled {
-            guard let m = try? await ws.receive(), !Task.isCancelled else { break }
-            guard case .string(let text) = m, let msg = try? JSONDecoder().decode(Msg.self, from: Data(text.utf8)) else { continue }
-            if msg.type == "error" { self.error = msg.message; image = nil; frame = nil; break }
-            guard msg.type == "frame", let b64 = msg.image, let data = Data(base64Encoded: b64), let img = UIImage(data: data) else { continue }
-            frame = Frame(image: data, width: msg.width ?? Int(img.size.width), height: msg.height ?? Int(img.size.height))
-            image = img
+        if view.transport == "frames" { return await receiveFrames(ws) }
+        var gotFrame = false
+        let drain = Task { while (try? await ws.receive()) != nil {} }
+        while !Task.isCancelled, ws.state == .running {
+          do {
+            let f = try await store.screen(c, maxAge: 1000)
+            try Task.checkCancellation()
+            try await show(f)
+            gotFrame = true
+          } catch {
+            if Task.isCancelled { break }
+            image = nil; frame = nil
+            self.error = error.localizedDescription
+            try? await Task.sleep(for: .seconds(2))
           }
-        } else {
-          let drain = Task { while (try? await ws.receive()) != nil {} }
-          while !Task.isCancelled, ws.state == .running {
-            do {
-              let f = try await store.screen(c, maxAge: 1000)
-              try Task.checkCancellation()
-              if let img = UIImage(data: f.image) {
-                frame = f.width > 0 ? f : Frame(image: f.image, width: Int(img.size.width), height: Int(img.size.height))
-                image = img
-                error = nil
-              }
-            } catch {
-              if Task.isCancelled { break }
-              image = nil; frame = nil
-              self.error = error.localizedDescription
-              try? await Task.sleep(for: .seconds(2))
-            }
-            try? await Task.sleep(for: .milliseconds(450))
-          }
-          drain.cancel()
+          try? await Task.sleep(for: .milliseconds(450))
         }
+        drain.cancel()
+        return gotFrame
       } onCancel: {
         ws.cancel(with: .goingAway, reason: nil)
       }
       ws.cancel(with: .goingAway, reason: nil)
       if Task.isCancelled { return }
       image = nil; frame = nil
-      try? await Task.sleep(for: .seconds(1))
+      failures = good ? 0 : failures + 1
+      try? await Task.sleep(for: ScreenStreaming.retryDelay(failures: failures))
     }
+  }
+
+  /**
+   * The "frames" transport: the device pushes full screens over the socket. Each is decoded off the main
+   * thread; while one decodes, newer ones wait in a single slot and only the newest is decoded next, so a
+   * slow phone skips frames instead of falling behind. Small messages (the device's errors) are read
+   * straight away and never skipped. Says whether at least one good frame came through.
+   */
+  private func receiveFrames(_ ws: URLSessionWebSocketTask) async -> Bool {
+    let gate = FrameGateBox()
+    defer { gate.worker?.cancel() }
+    receiving: while !Task.isCancelled {
+      guard let m = try? await ws.receive(), !Task.isCancelled else { break }
+      guard case .string(let text) = m else { continue }
+      if text.utf8.count <= ScreenStreaming.inlineLimit {
+        switch await ScreenStreaming.message(text) {
+        case .error(let message):
+          self.error = message; image = nil; frame = nil
+          break receiving
+        case .frame(let f, let img):
+          guard !Task.isCancelled else { break receiving }
+          frame = f; image = img; gate.good = true
+        case .other: continue
+        }
+        continue
+      }
+      guard gate.slot.offer(text) else { continue }
+      gate.worker = Task {
+        var next: String? = text
+        while let current = next, !Task.isCancelled {
+          if case .frame(let f, let img) = await ScreenStreaming.message(current), !Task.isCancelled {
+            frame = f; image = img; gate.good = true
+          }
+          next = gate.slot.finished()
+        }
+      }
+    }
+    return gate.good
   }
 
   private func tap(_ c: Computer, at pt: CGPoint, in size: CGSize) {
@@ -732,6 +788,102 @@ struct ComputerDetail: View {
       do { try await store.act(c, action) } catch { self.error = error.localizedDescription }
     }
   }
+}
+
+/**
+ * Screens arrive as big images: these turn them into pictures away from the main thread, and say how long
+ * to wait before opening a screen again after it failed.
+ */
+enum ScreenStreaming {
+  /** socket messages up to this size are read straight away (errors, notes); bigger ones are frames */
+  static let inlineLimit = 16 * 1024
+  /** the most pixels across a thumbnail needs: 320 points (the widest ScreenThumb) on a 3x screen */
+  static let thumbPixels = 960
+  static let maxRetryDelay: Duration = .seconds(30)
+
+  enum Message: Sendable {
+    case frame(Frame, UIImage)
+    case error(String?)
+    case other
+  }
+
+  /**
+   * How long to wait before trying again after `failures` failures in a row: `base` for the first (and when
+   * nothing failed), then doubling up to `cap`. A good frame sets the count back to zero.
+   */
+  static func retryDelay(failures: Int, base: Duration = .seconds(1), cap: Duration = maxRetryDelay) -> Duration {
+    guard failures > 1 else { return min(base, cap) }
+    var delay = base
+    for _ in 1..<min(failures, 32) {
+      delay *= 2
+      if delay >= cap { return cap }
+    }
+    return delay
+  }
+
+  /** Image bytes as a picture ready to draw, decoded on a background thread; `maxPixels` shrinks it for small views. */
+  static func image(_ data: Data, maxPixels: Int? = nil) async -> UIImage? {
+    await Task.detached(priority: .userInitiated) { ScreenStreaming.decode(data, maxPixels: maxPixels) }.value
+  }
+
+  /** A socket message read and decoded on a background thread. */
+  static func message(_ text: String) async -> Message {
+    await Task.detached(priority: .userInitiated) { ScreenStreaming.read(text) }.value
+  }
+
+  static func read(_ text: String) -> Message {
+    struct Msg: Decodable { var type: String; var image: String?; var width: Int?; var height: Int?; var message: String? }
+    guard let msg = try? JSONDecoder().decode(Msg.self, from: Data(text.utf8)) else { return .other }
+    if msg.type == "error" { return .error(msg.message) }
+    guard msg.type == "frame", let b64 = msg.image, let data = Data(base64Encoded: b64), let img = decode(data, maxPixels: nil) else { return .other }
+    return .frame(Frame(image: data, width: msg.width ?? Int(img.size.width), height: msg.height ?? Int(img.size.height)), img)
+  }
+
+  static func decode(_ data: Data, maxPixels: Int?) -> UIImage? {
+    guard let maxPixels else {
+      let img = UIImage(data: data)
+      return img?.preparingForDisplay() ?? img
+    }
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    let options: [CFString: Any] = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+    ]
+    guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+    return UIImage(cgImage: cg)
+  }
+}
+
+/**
+ * One slot for work that arrives faster than it can be done: the first item starts at once; while it runs,
+ * a newer item replaces any waiting one, and when the work finishes only the newest waiting item runs next.
+ */
+struct LatestOnly<Item> {
+  private(set) var busy = false
+  private(set) var waiting: Item?
+
+  /** true: start on `item` now. false: it waits (replacing an older waiting item) until the current work finishes. */
+  mutating func offer(_ item: Item) -> Bool {
+    if busy { waiting = item; return false }
+    busy = true
+    return true
+  }
+
+  /** The current work is done: the item to do next, or nil (and the slot is free). */
+  mutating func finished() -> Item? {
+    guard let next = waiting else { busy = false; return nil }
+    waiting = nil
+    return next
+  }
+}
+
+/** The live view's frame slot and its decoding task, shared between the socket loop and the decoder. */
+@MainActor private final class FrameGateBox {
+  var slot = LatestOnly<String>()
+  var worker: Task<Void, Never>?
+  var good = false
 }
 
 /** The box for a screen's code: six digits, or a password. Typed codes stay in memory only. */

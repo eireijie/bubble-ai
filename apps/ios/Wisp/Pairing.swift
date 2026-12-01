@@ -89,20 +89,30 @@ enum Pairing {
 
   /** The first of the QR code's addresses (in its order) that answers as a Bubble AI hub. */
   static func reachable(_ addresses: [URL]) async -> URL? {
-    let answered = await withTaskGroup(of: (Int, Bool).self) { group in
-      for (i, url) in addresses.enumerated() {
-        group.addTask {
-          var req = URLRequest(url: url.appending(path: "/api/setup"), timeoutInterval: 5)
-          req.httpMethod = "GET"
-          guard let (_, resp) = try? await URLSession.shared.data(for: req) else { return (i, false) }
-          return (i, (resp as? HTTPURLResponse)?.statusCode == 200)
-        }
+    await firstAnswering(addresses.count) { i in
+      var req = URLRequest(url: addresses[i].appending(path: "/api/setup"), timeoutInterval: 5)
+      req.httpMethod = "GET"
+      guard let (_, resp) = try? await URLSession.shared.data(for: req) else { return false }
+      return (resp as? HTTPURLResponse)?.statusCode == 200
+    }.map { addresses[$0] }
+  }
+
+  /**
+   * Asks every index at once and returns the lowest that answers yes, as soon as every index before it
+   * has said no; the questions still out are cancelled.
+   */
+  static func firstAnswering(_ count: Int, _ probe: @escaping @Sendable (Int) async -> Bool) async -> Int? {
+    await withTaskGroup(of: (Int, Bool).self) { group in
+      for i in 0..<count { group.addTask { (i, await probe(i)) } }
+      var answers = [Bool?](repeating: nil, count: count)
+      for await (i, up) in group {
+        answers[i] = up
+        // the first index still unanswered or answered yes decides it
+        guard let first = answers.firstIndex(where: { $0 != false }) else { return nil }
+        if answers[first] == true { group.cancelAll(); return first }
       }
-      var ok: [Int] = []
-      for await (i, up) in group where up { ok.append(i) }
-      return ok
+      return nil
     }
-    return answered.min().map { addresses[$0] }
   }
 
   static func claim(_ link: PairLink, at hub: URL) async throws -> Claimed {

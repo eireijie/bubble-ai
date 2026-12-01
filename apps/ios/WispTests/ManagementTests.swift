@@ -315,6 +315,24 @@ final class ManagementTests: XCTestCase {
     XCTAssertEqual(store.pushRegistrationError, "Couldn't register this phone")
   }
 
+  func testNotificationStatusIsActiveOnlyWhenTheHubCanSendAndNothingFails() async throws {
+    // iPhone allows notifications, but the hub has no Apple push key: not "Active"
+    XCTAssertEqual(NotificationSettingsView.status(available: false, authorization: .authorized, problem: nil), "Not set up")
+    XCTAssertEqual(NotificationSettingsView.status(available: true, authorization: .authorized, problem: nil), "Active")
+    XCTAssertEqual(NotificationSettingsView.status(available: true, authorization: .authorized, problem: "Apple turned down this Bubble AI's push key."), "Not arriving")
+    XCTAssertEqual(NotificationSettingsView.status(available: true, authorization: .denied, problem: nil), "Blocked")
+    XCTAssertEqual(NotificationSettingsView.status(available: true, authorization: .notDetermined, problem: nil), "Off")
+
+    let store = try makeStore()
+    reply("GET", "/api/me/push", #"{"available":true,"devices":1,"problem":"Apple turned down this Bubble AI's push key."}"#)
+    await store.setUpPush()
+    XCTAssertTrue(store.pushAvailable)
+    XCTAssertEqual(store.pushProblem, "Apple turned down this Bubble AI's push key.")
+    reply("GET", "/api/me/push", #"{"available":true,"devices":1,"problem":null}"#)
+    await store.setUpPush()
+    XCTAssertNil(store.pushProblem)
+  }
+
   func testManagementScreensRender() async throws {
     let store = try makeStore()
     try await store.refreshManagement()

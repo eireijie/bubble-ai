@@ -22,10 +22,10 @@ struct CircleLabel: View {
 }
 
 extension View {
-  /** Liquid Glass in a circle (a solid control with a hairline before iOS 26). */
-  @ViewBuilder func glassCircle() -> some View {
+  /** Liquid Glass in a circle (a solid control with a hairline before iOS 26). Inside a plain Button pass interactive: false, or the glass takes the tap. */
+  @ViewBuilder func glassCircle(interactive: Bool = true) -> some View {
     if #available(iOS 26, *) {
-      self.glassEffect(.regular.interactive(), in: .circle)
+      self.glassEffect(interactive ? .regular.interactive() : .regular, in: .circle)
     } else {
       self.background(Circle().fill(Palette.control)).overlay(Circle().strokeBorder(Palette.hairline))
     }
@@ -324,7 +324,9 @@ extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
   }
 
   public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-    viewControllers.count > 1 && !BackSwipe.paused
+    // never while a push or pop is still animating: a swipe back started mid-transition leaves the
+    // navigation controller stuck between screens, frozen until the app is killed
+    viewControllers.count > 1 && !BackSwipe.paused && transitionCoordinator == nil
   }
 }
 

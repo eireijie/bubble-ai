@@ -627,12 +627,18 @@ struct ChatsView: View {
   private func openEntry(_ entry: ChatEntry) {
     // the finger lifting after a press and hold isn't a tap
     guard lifted == nil else { return }
+    // the list only shows with nothing pushed: a second tap while a chat is sliding in (or its DM is
+    // being made) would push the same chat twice, and Back would land on it again
+    guard path.isEmpty, !action.busy else { return }
     // opening a chat you marked unread clears the mark
     let l = layout
     if (l.unread ?? []).contains(entry.key) { save(SideLayout.clearUnread(l, entry.key)) }
     if let channel = entry.channel { path.append(channel); return }
     if case .agent(let agent) = entry.kind {
-      action.run { path.append(try await store.dm(with: agent)) }
+      action.run {
+        let ch = try await store.dm(with: agent)
+        if path.isEmpty { path.append(ch) }
+      }
     }
   }
 

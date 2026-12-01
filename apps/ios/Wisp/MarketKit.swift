@@ -14,6 +14,15 @@ enum MarketColor {
   static let warn = Color(light: 0xB86E00, dark: 0xFBBF24)
 }
 
+/**
+ * What "connected" counts on the Marketplace: every app and every skill (the web's rule, whose
+ * Connected list holds both). The header's "N connected" and the "Nothing connected yet" note
+ * both read this one number, so they can't disagree.
+ */
+enum MarketConnected {
+  static func count(connectors: [AppConnector], skills: [HelperSkill]) -> Int { connectors.count + skills.count }
+}
+
 /** A neutral rounded square with a line icon: an app, a skill, a harness, a password manager. */
 struct MarketTile: View {
   var symbol: String
