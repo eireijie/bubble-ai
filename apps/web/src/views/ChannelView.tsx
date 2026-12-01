@@ -709,7 +709,7 @@ const ThreadRow = memo(function ThreadRow({ m, channelId, rootId, stamp, grouped
 
 function TimeDivider({ at }: { at: string }) {
   const { clock } = usePrefs();
-  return <div className="px-5 py-3 text-center text-[12px] font-medium text-muted">{stampLabel(at, (d) => clockTime(d, clock))}</div>;
+  return <div className="px-5 py-3 text-center text-[12px] font-medium text-muted"><span className="wall-pill">{stampLabel(at, (d) => clockTime(d, clock))}</span></div>;
 }
 
 /** The chat that's going on now in this list: a reply into an earlier one says when that was. */
@@ -741,20 +741,20 @@ function ChatDivider({ at, chat, messages }: { at: string; chat: string; message
       : [];
   return (
     <div className="flex items-center gap-3 px-5 pt-4 pb-2 text-[12px] font-medium text-muted" role={items.length ? undefined : "separator"} aria-label={items.length ? undefined : `New chat, ${label}`}>
-      <span className="h-px flex-1 bg-line" aria-hidden />
+      <span className="wall-rule h-px flex-1 bg-line" aria-hidden />
       {items.length ? (
         <Menu
           items={items}
           trigger={(open, toggle) => (
-            <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={`Chat from ${label}`} className={cx("-mx-2 rounded-md px-2 py-1 hover:text-ink", open && "text-ink")}>
+            <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={`Chat from ${label}`} className={cx("wall-pill -mx-2 rounded-md px-2 py-1 hover:text-ink", open && "text-ink")}>
               {label}
             </button>
           )}
         />
       ) : (
-        <span>{label}</span>
+        <span className="wall-pill">{label}</span>
       )}
-      <span className="h-px flex-1 bg-line" aria-hidden />
+      <span className="wall-rule h-px flex-1 bg-line" aria-hidden />
     </div>
   );
 }
@@ -1237,7 +1237,7 @@ function Parts({ parts, body = "", agentName, agentId }: { parts: MessagePart[];
       {parts.map((p) => p.type === "run_failed" && <RunFailed key={p.runId} part={p} agentId={agentId} detail={why} />)}
       {did > 0 && (
         <div className="mt-1 w-full max-w-md">
-          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
+          <button onClick={() => setOpen(!open)} aria-expanded={open} className="wall-pill flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
             {didThings(did)}
             <ChevronRight size={12} className={cx("shrink-0", open && "rotate-90")} aria-hidden />
           </button>
