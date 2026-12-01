@@ -94,6 +94,7 @@ class FakeDevice {
         this.got.push(m);
         if (m.type === "welcome") {
           this.send({ type: "hello", nodeName: "phone", agents: [] });
+          this.send({ type: "capabilities", capabilities: { platform: "linux", arch: "x64", screen: { ok: false, detail: "off" }, vm: { ok: false, detail: "none" }, paused: false } });
           this.send({ type: "catalog", catalog: [{ harness: "codex", version: "codex-cli 0.162.1", models: [], efforts: [] }] });
           resolve();
         }

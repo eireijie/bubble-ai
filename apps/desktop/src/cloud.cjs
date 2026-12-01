@@ -152,7 +152,7 @@ async function claim(url, key, { name, email, password }, { fetchImpl = fetch, t
   try {
     const res = await fetchImpl(new URL("/api/setup", url), {
       method: "POST",
-      headers: { "content-type": "application/json", "x-wisp-setup-key": key },
+      headers: { "content-type": "application/json", "x-bubble-setup-key": key },
       body: JSON.stringify({ name, email, password, workspaceName: "Bubble AI" }),
       signal: AbortSignal.timeout(timeoutMs),
     });

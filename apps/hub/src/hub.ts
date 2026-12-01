@@ -214,6 +214,20 @@ export class Hub {
     this.skills = new SkillStore(store.db);
     this.apns = new Apns(this);
     this.fcm = new Fcm(this);
+    this.rememberPaused();
+  }
+
+  /** Pause is part of the capabilities a device last reported, so a hub restart still knows. */
+  private rememberPaused() {
+    const rows = this.store.db.prepare("SELECT id, capabilities_json FROM nodes").all() as { id: string; capabilities_json: string | null }[];
+    for (const row of rows) {
+      if (!row.capabilities_json) continue;
+      try {
+        if (JSON.parse(row.capabilities_json).paused) this.pausedNodes.add(row.id);
+      } catch {
+        // a capabilities row that isn't JSON just isn't paused
+      }
+    }
   }
 
   /** An organization's memory vault (each organization has its own). */
@@ -685,7 +699,8 @@ export class Hub {
       // "last seen" is when it went away, not when it last said hello
       this.store.touchNode(nodeId);
       this.nodes.delete(nodeId);
-      this.pausedNodes.delete(nodeId);
+      // pause stays: the device is still paused while it's offline, and hello must not hand it work
+      // before the next capabilities message says otherwise
       for (const a of this.store.agentsOnNode(nodeId)) this.broadcast(workspaceId, { type: "agent_status", agentId: a.id, status: "offline" });
       this.computers.nodeGone(nodeId);
     this.terminals.nodeGone(nodeId);
@@ -699,10 +714,12 @@ export class Hub {
       case "hello": {
         store.touchNode(conn.nodeId, msg.nodeName);
         this.updates.deviceConnected(conn.nodeId, msg.version);
-        // agents made before any device could run them (first-run setup) get this one; their queued work goes below
-        if (placeWaitingAgents(this, conn.workspaceId, conn.nodeId).length && store.nodeCapabilities(conn.nodeId)?.vm.ok) adoptShared(this, conn.workspaceId);
+        // last report said paused: refuse work until this connection's capabilities say it resumed
+        if (store.nodeCapabilities(conn.nodeId)?.paused) this.pausedNodes.add(conn.nodeId);
+        // agents made before any device could run them (first-run setup) get this one. Their queued
+        // work waits for capabilities, which is what says whether it can run a computer and whether it's paused.
+        placeWaitingAgents(this, conn.workspaceId, conn.nodeId);
         for (const a of store.agentsOnNode(conn.nodeId)) this.broadcast(conn.workspaceId, { type: "agent_status", agentId: a.id, status: this.agentStatus(a) });
-        for (const r of store.queuedRunsForNode(conn.nodeId)) this.dispatchRun(r.id);
         this.computers.nodeBack(conn.nodeId);
         this.sendConnectionsKeep(conn);
         this.sendSharedSignins(conn.nodeId);
@@ -711,16 +728,16 @@ export class Hub {
         return;
       }
       case "capabilities": {
-        const couldRunVms = !!store.nodeCapabilities(conn.nodeId)?.vm.ok;
         store.setNodeCapabilities(conn.nodeId, msg.capabilities);
-        // a device that can now run computers: agents still waiting for the shared one get it
-        if (!couldRunVms && msg.capabilities.vm.ok) adoptShared(this, conn.workspaceId);
+        // fresh report only: a stored vm.ok from last time must not place the shared computer
+        // before this connection says it can still run one
+        if (msg.capabilities.vm.ok) adoptShared(this, conn.workspaceId);
         // the owner's own computer, its screen on: their agents may use it (once; Use my computers turns it off)
         defaultDeviceUse(this, conn.nodeId);
-        const was = this.pausedNodes.has(conn.nodeId);
         if (msg.capabilities.paused) this.pausedNodes.add(conn.nodeId);
         else this.pausedNodes.delete(conn.nodeId);
-        if (was && !msg.capabilities.paused) for (const r of store.queuedRunsForNode(conn.nodeId)) this.dispatchRun(r.id);
+        // hello does not hand work out: a paused device reconnects with hello first, then this
+        if (!msg.capabilities.paused) for (const r of store.queuedRunsForNode(conn.nodeId)) this.dispatchRun(r.id);
         for (const c of store.computersOnNode(conn.nodeId)) this.computers.changed(c.id);
         this.apple.macReported(conn.workspaceId, conn.nodeId);
         return;

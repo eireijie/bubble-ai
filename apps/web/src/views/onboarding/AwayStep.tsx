@@ -44,7 +44,7 @@ const platformName = (p: string | undefined) => (p === "darwin" ? "Mac" : p === 
  * Three rows tick themselves as each part finishes: installed, signed in (on Tailscale's own
  * page), address on. Signing in here turns the address on without another tap; someone already
  * signed in taps Turn on, so arriving on the page never changes anything by itself.
- * "Only at home for now" keeps it under Settings → Computers.
+ * "Only at home for now" keeps it under Settings → Devices.
  */
 export function AwayStep({ onDone }: { onDone: () => void }) {
   const info = useAccess(2500);

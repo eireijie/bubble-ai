@@ -64,6 +64,8 @@ class FakeNode {
         const msg = JSON.parse(raw.toString()) as HubToNode;
         if (msg.type === "welcome") {
           this.send({ type: "hello", nodeName: "test-node", agents: [] });
+          // the hub hands out queued runs only after capabilities, which a real device sends next
+          this.send({ type: "capabilities", capabilities: { platform: "linux", arch: "x64", screen: { ok: false, detail: "off" }, vm: { ok: false, detail: "none" }, paused: false } });
           resolve();
         }
         if (msg.type === "merge") {
@@ -964,6 +966,7 @@ describe("agents inside their computers", () => {
     await api("POST", `/api/channels/${general}/messages`, { body: "@atlas hi from sam" }, sam);
     await waitFor(async () => (await channelMessages()).find((m) => m.parts.some((p) => p.type === "status" && p.text.includes("only Alex can ask it"))));
 
+    node.send({ type: "capabilities", capabilities: { platform: "linux", arch: "x64", screen: { ok: false, detail: "off" }, vm: { ok: true, detail: "docker" }, paused: false } });
     const vm = (await api("POST", "/api/computers", { kind: "vm", nodeId: atlas.nodeId, name: "Atlas desk" })).data;
     await api("PATCH", `/api/agents/${atlas.id}`, { computerId: vm.id, settings: { runIn: "computer" } });
     const before = node.runs.length;

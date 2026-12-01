@@ -2,7 +2,7 @@
 
 Agents in Bubble AI work on computers of their own, the way people do. An agent opens apps and websites, signs in once and stays signed in, and keeps its files there. You can watch any computer live, take control whenever you like, and hand it back. Agents are only headless (no computer) when someone chooses that on the agent's **Computer** tab.
 
-The usual computer is a **VM on one of your devices**: its own Linux desktop, separate from everything else on the device. Setting one up is step 2 of **Get started**, right after connecting a device.
+The usual computer is a **VM on one of your devices**: its own Linux desktop, separate from everything else on the device. In Welcome, **Where should it work** picks the shared computer. A device is connected from **Settings → Devices → Add a device**. The **Computers** page is where that VM shows up.
 
 There are three kinds of computer:
 
@@ -10,18 +10,18 @@ There are three kinds of computer:
 | --- | --- | --- |
 | **VM on a device** | A Debian 13 desktop with a dock (Google Chrome, Terminal, Files) on one of your devices. Its own screen, files and sign-ins, so agents never touch yours. | Apple's `container` (Macs with Apple silicon), Docker (Docker Desktop, OrbStack, Colima, Docker Engine) or Podman. `bubble-ai setup` installs one. |
 | **Your own screen** | The screen of a device you connected, apps and all. Off unless you turn it on at that device; only you can see it, it opens with a code you pick there, and only agents that run on that device can use it. | macOS, Windows, or Linux with X11 (see below) |
-| **Orgo cloud computer** | A Linux desktop from [orgo.ai](https://orgo.ai) that keeps running when your devices are off. | An Orgo API key in **Settings → Computers** |
+| **Orgo cloud computer** | A Linux desktop from [orgo.ai](https://orgo.ai) that keeps running when your devices are off. | An Orgo API key in **Settings → Devices** |
 
 Several agents can share one computer. They share its files, browser and sign-ins, so they can hand work to each other.
 
 ## Setting one up
 
-- **Get started → Give your agents a computer**, **Computers → Add computer**, an agent's **Computer** tab, or when you add an agent.
+- Welcome's **Where should it work**, **Computers → Add a computer**, an agent's **Computer** tab, or when you add an agent.
 - `bubble-ai doctor` on a device says whether it can run VMs and offer its screen.
 
 ### VMs
 
-On the device, run `bubble-ai setup` once. It checks what's installed, offers to install a VM engine (asking first: Apple's `container` with Homebrew on a Mac with Apple silicon; on Linux it shows the commands for Docker or Podman), and gets the VM image. A device also starts getting the image as soon as `bubble-ai node start` connects, so the first VM starts in seconds.
+On the device, run `bubble-ai setup` once. It checks what's installed, offers to install a VM engine (asking first: Apple's `container` with Homebrew on a Mac with Apple silicon; on Linux it shows the commands for Docker or Podman), and gets the VM image. Connecting a device does not download that image on its own. The image is fetched when a computer is created, or earlier by `bubble-ai setup` after you agree.
 
 The image comes from `docker/computer`. Its tag is a hash of that recipe, so devices download the image CI published for exactly that recipe (`ghcr.io/<owner>/wisp-computer:<hash>`, from `.github/workflows/vm-image.yml`; make the package public so devices can pull it) and build it themselves when there isn't one (a few minutes, once).
 
@@ -92,7 +92,7 @@ Say a Windows POS app that exists only on the shop PC. Connect the shop PC as a 
 
 ### Orgo
 
-Add your key under **Settings → Computers** (owners only). Bubble AI checks it, then makes computers in an Orgo workspace called "Bubble AI", or connects one you already have by its ID. The key stays on the hub. Watching an Orgo computer gives your browser that computer's VNC password, which Orgo designed for exactly this; anyone who can watch can also control it.
+Add your key under **Settings → Devices** (owners only). Bubble AI checks it, then makes computers in an Orgo workspace called "Bubble AI", or connects one you already have by its ID. The key stays on the hub. Watching an Orgo computer gives your browser that computer's VNC password, which Orgo designed for exactly this; anyone who can watch can also control it.
 
 ## Reaching your devices: the Remote desktop mod
 
