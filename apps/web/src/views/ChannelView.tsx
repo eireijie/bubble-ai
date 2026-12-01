@@ -3,7 +3,7 @@ import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
 import { contextWords } from "../contextWords.ts";
-import { Monitor, Globe, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
+import { Monitor, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
 import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
 import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
@@ -445,15 +445,21 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
   const me = useStore((s) => s.me);
   const ref = useRef<HTMLDivElement>(null);
   const history = useMessageHistory(channel.id, undefined, messageId, ref, messages);
-  const fresh = useFreshIds(channel.id, messages);
+  // a reply whose words were already on screen as it streamed lands where it was, without popping in again
+  const wrote = useRef(new Map<string, number>());
+  const fresh = useFreshIds(channel.id, messages, (m) => m.author.kind === "agent" && Date.now() - (wrote.current.get(m.author.id) ?? 0) < 10_000);
   const dividerRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [newSince, setNewSince] = useState(0);
   const positioned = useRef<string | null>(null);
+  // whether the list follows the newest message; a ref, so content that grows later (a picture
+  // loading, a link card, a reply being written) keeps it at the bottom without waiting for a render
+  const pinned = useRef(true);
   const lastCount = useRef(0);
   // every run working at the top of this chat shows as a bubble, even before it has said anything
   // (only these re-render the list as they write; a run in a thread or another chat doesn't)
   const runs = useLiveRuns((r) => r.channelId === channel.id && !r.threadId);
+  for (const r of runs) if (r.text) wrote.current.set(r.agentId, Date.now());
   const working = useWorkingByThread(channel.id);
   // agents working on what you said: a small bubble each under your latest message (bubbleDirector.ts)
   const work = useChatWork(channel.id);
@@ -512,6 +518,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
     if (positioned.current !== channel.id) {
       positioned.current = channel.id;
       lastCount.current = messages.length;
+      pinned.current = !dividerRef.current;
       if (dividerRef.current) dividerRef.current.scrollIntoView({ block: "center" });
       else el.scrollTop = el.scrollHeight;
       return;
@@ -523,6 +530,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
     const newest = messages[messages.length - 1];
     const sentByMe = added > 0 && newest?.author.kind === "user" && newest.author.id === me?.user.id;
     if (atBottom || sentByMe) {
+      pinned.current = true;
       el.scrollTop = el.scrollHeight;
       if (!atBottom) {
         setAtBottom(true);
@@ -535,6 +543,19 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
     setNewSince(0);
     setAtBottom(true);
   }, [channel.id]);
+
+  // stay at the bottom while what's there grows after it's drawn
+  const loaded = !!messages;
+  useEffect(() => {
+    const el = ref.current;
+    const col = el?.firstElementChild;
+    if (!el || !col || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(col);
+    return () => ro.disconnect();
+  }, [channel.id, loaded]);
 
   if (!messages) return <div className="flex-1 grid place-items-center text-sm text-muted">{history.error ? history.controls : null}</div>;
 
@@ -550,6 +571,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
         onScroll={(e) => {
           const el = e.currentTarget;
           const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+          pinned.current = bottom;
           setAtBottom(bottom);
           if (bottom) setNewSince(0);
         }}
@@ -584,6 +606,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
       {!atBottom && (
         <button
           onClick={() => {
+            pinned.current = true;
             ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: "smooth" });
             setNewSince(0);
           }}
@@ -627,6 +650,8 @@ function WorkRows({ channelId, work, onDetails }: { channelId: string; work: Cha
         // only working in a thread: it shows there, not here
         if (!agent || (mine.length > 0 && mine.every((r) => r.threadId))) return null;
         const run = mine.filter((r) => !r.threadId).at(-1);
+        // once its words show, the reply itself is the sign it's writing: nothing above it to jump when it lands
+        if (run?.text) return null;
         const doing = run?.last ? runActivity(run, agents).replace(/^./, (c) => c.toUpperCase()) : "";
         const text = w.state === "typing" ? "Typing…" : doing;
         const said = w.state === "typing" ? "is typing" : doing ? `is ${doing.toLowerCase()}` : "is working";
@@ -709,7 +734,7 @@ const ThreadRow = memo(function ThreadRow({ m, channelId, rootId, stamp, grouped
 
 function TimeDivider({ at }: { at: string }) {
   const { clock } = usePrefs();
-  return <div className="px-5 py-3 text-center text-[12px] font-medium text-muted">{stampLabel(at, (d) => clockTime(d, clock))}</div>;
+  return <div className="px-5 py-3 text-center text-[12px] font-medium text-muted"><span className="wall-pill">{stampLabel(at, (d) => clockTime(d, clock))}</span></div>;
 }
 
 /** The chat that's going on now in this list: a reply into an earlier one says when that was. */
@@ -741,20 +766,20 @@ function ChatDivider({ at, chat, messages }: { at: string; chat: string; message
       : [];
   return (
     <div className="flex items-center gap-3 px-5 pt-4 pb-2 text-[12px] font-medium text-muted" role={items.length ? undefined : "separator"} aria-label={items.length ? undefined : `New chat, ${label}`}>
-      <span className="h-px flex-1 bg-line" aria-hidden />
+      <span className="wall-rule h-px flex-1 bg-line" aria-hidden />
       {items.length ? (
         <Menu
           items={items}
           trigger={(open, toggle) => (
-            <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={`Chat from ${label}`} className={cx("-mx-2 rounded-md px-2 py-1 hover:text-ink", open && "text-ink")}>
+            <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={`Chat from ${label}`} className={cx("wall-pill -mx-2 rounded-md px-2 py-1 hover:text-ink", open && "text-ink")}>
               {label}
             </button>
           )}
         />
       ) : (
-        <span>{label}</span>
+        <span className="wall-pill">{label}</span>
       )}
-      <span className="h-px flex-1 bg-line" aria-hidden />
+      <span className="wall-rule h-px flex-1 bg-line" aria-hidden />
     </div>
   );
 }
@@ -1170,13 +1195,8 @@ function LinkCard({ preview, mine }: { preview: LinkPreview; mine: boolean }) {
   const [broken, setBroken] = useState(false);
   return (
     <a href={preview.url} target="_blank" rel="noreferrer" className={cx("link-card mt-1 flex w-[320px] max-w-full flex-col overflow-hidden rounded-[18px] bg-[var(--bubble-them)] outline-none transition-[filter] duration-150 hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring dark:hover:brightness-110", mine && "self-end")}>
-      {preview.image && !broken ? (
-        <img src={preview.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="aspect-[16/10] w-full bg-chip object-cover" />
-      ) : (
-        <span aria-hidden className="grid aspect-[16/7] w-full place-items-center bg-chip text-muted">
-          <Globe size={30} strokeWidth={1.4} />
-        </span>
-      )}
+      {/* no picture, no empty grey box: just the title and the domain */}
+      {preview.image && !broken && <img src={preview.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="aspect-[16/10] w-full bg-chip object-cover" />}
       <span className="flex flex-col gap-0.5 px-3.5 pb-2.5 pt-2">
         <span className="line-clamp-2 text-[15px] font-semibold leading-5 text-ink">{preview.title}</span>
         <span className="truncate text-[13px] text-muted">{preview.domain}</span>
@@ -1237,7 +1257,7 @@ function Parts({ parts, body = "", agentName, agentId }: { parts: MessagePart[];
       {parts.map((p) => p.type === "run_failed" && <RunFailed key={p.runId} part={p} agentId={agentId} detail={why} />)}
       {did > 0 && (
         <div className="mt-1 w-full max-w-md">
-          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
+          <button onClick={() => setOpen(!open)} aria-expanded={open} className="wall-pill flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
             {didThings(did)}
             <ChevronRight size={12} className={cx("shrink-0", open && "rotate-90")} aria-hidden />
           </button>
@@ -1321,6 +1341,32 @@ function Remembered({ saved }: { saved: ReturnType<typeof savedMemories> }) {
   );
 }
 
+/** Pictures' sizes, kept between visits so a chat opens with room for them (see FileChip). */
+const IMAGE_SIZES = "bubble.imageSizes";
+let imageSizes: Record<string, { w: number; h: number }> | null = null;
+function imageSize(id: string): { w: number; h: number } | null {
+  if (!imageSizes) {
+    try {
+      imageSizes = JSON.parse(localStorage.getItem(IMAGE_SIZES) ?? "{}") ?? {};
+    } catch {
+      imageSizes = {};
+    }
+  }
+  return imageSizes![id] ?? null;
+}
+function rememberImageSize(id: string, w: number, h: number) {
+  if (!w || !h) return;
+  const had = imageSize(id);
+  if (had && had.w === w && had.h === h) return;
+  const all = { ...imageSizes, [id]: { w, h } };
+  // the newest few hundred are plenty
+  const keys = Object.keys(all);
+  imageSizes = Object.fromEntries(keys.slice(Math.max(0, keys.length - 500)).map((k) => [k, all[k]]));
+  try {
+    localStorage.setItem(IMAGE_SIZES, JSON.stringify(imageSizes));
+  } catch {}
+}
+
 /**
  * A file in a message. Text, images and PDFs open in a preview (with Download); anything else
  * downloads, and the chip says so while it does.
@@ -1355,13 +1401,24 @@ function FileChip({ id, name }: { id: string; name: string }) {
     }
   };
   const dialog = preview && <FilePreview id={id} name={name} onClose={() => setPreview(false)} />;
+  const size = kind === "image" ? imageSize(id) : null;
+  // its size from last time, so the picture takes its place before it loads and nothing below it moves
+  const box = size ? { width: Math.min(size.w, (256 * size.w) / size.h), aspectRatio: `${size.w} / ${size.h}` } : undefined;
   if (kind === "image" && url)
     return (
       <>
-        <img src={url} alt={name} onClick={() => setPreview(true)} className="max-h-64 max-w-full rounded-3xl cursor-pointer" />
+        <img
+          src={url}
+          alt={name}
+          onClick={() => setPreview(true)}
+          onLoad={(e) => rememberImageSize(id, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+          style={box}
+          className="max-h-64 max-w-full rounded-3xl cursor-pointer"
+        />
         {dialog}
       </>
     );
+  if (kind === "image" && box) return <div aria-hidden style={box} className="max-h-64 max-w-full rounded-3xl bg-chip" />;
   return (
     <>
       <button onClick={() => void open()} aria-busy={saving === "busy"} className="flex items-center gap-2.5 rounded-2xl bg-card px-3.5 py-2.5 text-sm hover:bg-hover">

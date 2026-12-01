@@ -130,7 +130,7 @@ struct ProfileSheet: View {
     }
   }
 
-  /** an agent from All agents opens on this stack; its chat opens in Chats */
+  /** an agent from Agents opens on this stack; its chat opens in Chats */
   private func push(_ item: any Hashable) {
     if let channel = item as? Channel {
       store.route = .chat(channelId: channel.id, threadId: nil)

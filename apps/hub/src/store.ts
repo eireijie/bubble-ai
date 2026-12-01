@@ -7,6 +7,13 @@ import type { Db } from "./db.ts";
 /** `triage` is a tiny tool-less run that sorts changes before a full check (triage.ts). */
 export type RunKind = "background" | "memory" | "greet" | "triage";
 
+/**
+ * What a reply run takes in besides its trigger: `folded`, earlier messages from the person that
+ * came in while the agent was still busy (oldest first), answered together with the trigger;
+ * `edited`, messages it answered before that were changed since, with their earlier wording.
+ */
+export type RunExtra = { folded?: string[]; edited?: Record<string, string> };
+
 export interface PushPrefs {
   dms?: boolean;
   replies?: boolean;
@@ -1049,22 +1056,49 @@ export class Store {
   /** `requestedBy`: the person this run is ultimately for (who asked, or who asked the agent that asked); null when nobody did. */
   /** `kind: "background"` is a check the agent does on its own: no trigger message, and nothing posted when it ends. */
   /** `kind: "memory"` is a pass that saves what recent work taught it (AutoMemory): also no trigger message, nothing posted. */
-  createRun(r: { agentId: string; channelId: string; threadId: string | null; triggerMessageId: string; hop: number; discussionId?: string; phase?: string; requestedBy?: string | null; kind?: RunKind }) {
+  createRun(r: { agentId: string; channelId: string; threadId: string | null; triggerMessageId: string; hop: number; discussionId?: string; phase?: string; requestedBy?: string | null; kind?: RunKind; extra?: RunExtra }) {
     const runId = id("run");
+    const extra = extraJson(r.extra);
     this.db
-      .prepare("INSERT INTO runs (id, agent_id, channel_id, thread_id, trigger_message_id, status, hop, discussion_id, phase, requested_by, kind, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)")
-      .run(runId, r.agentId, r.channelId, r.threadId, r.triggerMessageId, r.hop, r.discussionId ?? null, r.phase ?? null, r.requestedBy ?? null, r.kind ?? null, now());
+      .prepare("INSERT INTO runs (id, agent_id, channel_id, thread_id, trigger_message_id, status, hop, discussion_id, phase, requested_by, kind, extra_json, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)")
+      .run(runId, r.agentId, r.channelId, r.threadId, r.triggerMessageId, r.hop, r.discussionId ?? null, r.phase ?? null, r.requestedBy ?? null, r.kind ?? null, extra, now());
     return runId;
   }
 
   run(runId: string) {
-    return this.db
+    const row = this.db
       .prepare(
-        "SELECT id, agent_id AS agentId, channel_id AS channelId, thread_id AS threadId, trigger_message_id AS triggerMessageId, status, hop, discussion_id AS discussionId, phase, requested_by AS requestedBy, kind, created_at AS createdAt, finished_at AS finishedAt FROM runs WHERE id = ?",
+        "SELECT id, agent_id AS agentId, channel_id AS channelId, thread_id AS threadId, trigger_message_id AS triggerMessageId, status, hop, discussion_id AS discussionId, phase, requested_by AS requestedBy, kind, extra_json AS extraJson, created_at AS createdAt, finished_at AS finishedAt FROM runs WHERE id = ?",
       )
       .get(runId) as
-      | { id: string; agentId: string; channelId: string; threadId: string | null; triggerMessageId: string; status: string; hop: number; discussionId: string | null; phase: string | null; requestedBy: string | null; kind: RunKind | null; createdAt: string; finishedAt: string | null }
+      | { id: string; agentId: string; channelId: string; threadId: string | null; triggerMessageId: string; status: string; hop: number; discussionId: string | null; phase: string | null; requestedBy: string | null; kind: RunKind | null; extraJson?: string | null; createdAt: string; finishedAt: string | null }
       | undefined;
+    if (!row) return undefined;
+    const { extraJson, ...run } = row;
+    return { ...run, extra: (extraJson ? JSON.parse(extraJson) : {}) as RunExtra };
+  }
+
+  /**
+   * The reply to a person in one chat (agent, channel, thread) that hasn't gone to the device yet:
+   * a newer message from them joins it instead of starting a reply of its own.
+   */
+  waitingReply(agentId: string, channelId: string, threadId: string | null) {
+    const r = this.db
+      .prepare("SELECT id FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id IS ? AND status = 'queued' AND kind IS NULL AND discussion_id IS NULL ORDER BY created_at LIMIT 1")
+      .get(agentId, channelId, threadId) as { id: string } | undefined;
+    return r ? this.run(r.id) : undefined;
+  }
+
+  /** A waiting reply now answers `triggerMessageId`, with what it answered before folded in. */
+  foldIntoRun(runId: string, triggerMessageId: string, extra: RunExtra) {
+    this.db.prepare("UPDATE runs SET trigger_message_id = ?, extra_json = ? WHERE id = ? AND status = 'queued'").run(triggerMessageId, extraJson(extra), runId);
+  }
+
+  /** Reply runs that took this message in (as their trigger or folded in), newest first. */
+  runsAnswering(messageId: string) {
+    return this.db
+      .prepare("SELECT id, agent_id AS agentId, status FROM runs WHERE kind IS NULL AND discussion_id IS NULL AND (trigger_message_id = ? OR extra_json LIKE ?) ORDER BY created_at DESC")
+      .all(messageId, `%"${messageId}"%`) as { id: string; agentId: string; status: string }[];
   }
 
   /** Runs of one discussion phase, e.g. "round:2" or "summary". */
@@ -1860,4 +1894,13 @@ export interface Invite {
   usedBy: string | null;
   usedAt: string | null;
   revoked: number;
+}
+
+/** What a run took in besides its trigger, stored without empty parts (null when there's nothing). */
+function extraJson(extra?: RunExtra): string | null {
+  if (!extra) return null;
+  const out: RunExtra = {};
+  if (extra.folded?.length) out.folded = extra.folded;
+  if (extra.edited && Object.keys(extra.edited).length) out.edited = extra.edited;
+  return Object.keys(out).length ? JSON.stringify(out) : null;
 }

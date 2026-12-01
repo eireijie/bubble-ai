@@ -276,7 +276,7 @@ describe("typing", () => {
       expect(p.onClose).toHaveBeenCalled();
       expect(p.onAfter).toHaveBeenCalledWith(after);
     }
-    draw("team").row("Browse teams")!.click();
+    draw("team").row("Teams")!.click();
     expect(world.setState).toHaveBeenLastCalledWith({ channelBrowser: { sectionId: null } });
   });
 

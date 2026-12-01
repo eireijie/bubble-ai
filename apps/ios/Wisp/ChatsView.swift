@@ -179,7 +179,7 @@ struct ChatsView: View {
       .managementAlert(action)
     }
     .task(id: store.route) { await open(store.route) }
-    // the + on the bottom bar: New chat, New agent, New team or Browse teams
+    // the + on the bottom bar: New chat, New agent, New team or Teams
     .onChange(of: bar.newRequest, initial: true) { _, kind in
       guard let kind else { return }
       bar.newRequest = nil

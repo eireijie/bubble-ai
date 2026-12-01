@@ -268,13 +268,13 @@ struct MarketplaceView: View {
         Button { query = ""; chip = chip == "installed" ? "all" : "installed" } label: {
           HStack(spacing: 6) {
             LogoStack(logos: ConnectedLogos.of(store.connectors), size: 18)
-            Text("\(connectedCount) connected").font(.system(size: 13.5)).foregroundStyle(Palette.muted)
+            Text("\(connectedCount) added").font(.system(size: 13.5)).foregroundStyle(Palette.muted)
             Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Palette.faint)
           }
           .padding(.vertical, 6).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(connectedCount) connected").accessibilityIdentifier("market-connected")
+        .accessibilityLabel("\(connectedCount) added").accessibilityIdentifier("market-connected")
       }
       if inSheet { CircleButton(symbol: "xmark", label: "Close", size: 34) { dismiss() } }
     }

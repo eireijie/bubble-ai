@@ -42,7 +42,7 @@ import { greetingPrompt, greetingWritten, greetSignInFailed, recordSetupReply, s
 import { picksRunEnded, picksSection } from "./setup-picks.ts";
 import { foldTeams } from "./fold-teams.ts";
 import { TeamFlows } from "./team-flows.ts";
-import type { RunKind, Store } from "./store.ts";
+import type { RunExtra, RunKind, Store } from "./store.ts";
 import { guestEvent } from "./guest-computers.ts";
 import { adoptShared, mayShareOnDemand, placeWaitingAgents } from "./shared-computer.ts";
 import { defaultDeviceUse } from "./device-defaults.ts";
@@ -50,6 +50,8 @@ import { DeviceUse } from "./device-use.ts";
 import { ChatPlacements } from "./chat-placement.ts";
 
 const CONTEXT_MESSAGES = 20;
+/** How long a reply on a device holds back the next one in its chat before the chat is let go (a device that lost the run). */
+const REPLY_HOLD_MS = 60 * 60_000;
 /** How long after a run ends its device may still send back the sign-in it renewed. */
 export const RENEW_GRACE_MS = 10 * 60_000;
 /** How long a cancelled run keeps its connection when its device doesn't say it stopped. */
@@ -91,6 +93,11 @@ export class Hub {
   private clients = new Set<ClientConn>();
   private nodes = new Map<string, NodeConn>();
   private live = new Map<string, LiveRun>();
+  /**
+   * The reply each chat (agent, channel, thread) has on a device right now. Another reply there
+   * waits for it, so what the person adds meanwhile is answered once, together (see startReply).
+   */
+  private replying = new Map<string, { runId: string; nodeId: string; at: number }>();
   private taskReplies = new Map<string, { messageId: string; result: string }>();
   /** what each run posted with chat_send while it worked, so its final reply doesn't say it twice */
   private runPosts = new Map<string, string[]>();
@@ -540,6 +547,8 @@ export class Hub {
    */
   private releaseNodeConnections(nodeId: string) {
     for (const [runId, h] of [...this.handedOut]) if (h.nodeId === nodeId && h.endedAt === null) this.releaseConnection(runId);
+    // a reply on a device that went away holds nothing back: what waited goes out when a device is there
+    for (const [key, r] of [...this.replying]) if (r.nodeId === nodeId) this.replying.delete(key);
   }
 
   /**
@@ -971,7 +980,9 @@ export class Hub {
       const sentFiles = live.parts.some((p) => p.type === "file");
       // a team drawn by an agent: the draft is settled from its answer, which is not chat
       const drawing = !gone && settleDraftOfRun(this, run, body || (posted?.body ?? ""));
-      const reply = (body || sentFiles) && !gone && !repeated && !drawing ? this.postMessage({ channelId: run.channelId, threadId: run.threadId, author, body, parts, hop: run.hop + 1, route, onBehalfOf: run.requestedBy, conversationId: this.chatOfRun(run) }) : null;
+      // the answer to a changed message quotes it, since it lands below whatever came after
+      const answersEdit = !run.extra?.folded?.length && run.extra?.edited?.[run.triggerMessageId] !== undefined;
+      const reply = (body || sentFiles) && !gone && !repeated && !drawing ? this.postMessage({ channelId: run.channelId, threadId: run.threadId, author, body, parts, hop: run.hop + 1, route, onBehalfOf: run.requestedBy, conversationId: this.chatOfRun(run), ...(answersEdit ? { replyToId: run.triggerMessageId } : {}) }) : null;
       // follow-ups it set and how it left the chat show under its answer
       this.loops.runEnded(run, reply?.id ?? (repeated && posted ? posted.id : null));
       // the answer to the setup picks always has apps to connect under it
@@ -996,6 +1007,13 @@ export class Hub {
     if (agent) this.broadcast(workspaceId, { type: "agent_status", agentId: agent.id, status: this.agentStatus(agent) });
     if (run.discussionId) void this.discussions.onRunFinished(run, body);
     this.releaseConnection(run.id);
+    // what the person added while this reply was on its way is answered next, in one go
+    if (!run.kind && !run.discussionId) {
+      const key = this.replyKey(run);
+      if (this.replying.get(key)?.runId === run.id) this.replying.delete(key);
+      const next = this.store.waitingReply(run.agentId, run.channelId, run.threadId);
+      if (next) this.dispatchRun(next.id);
+    }
   }
 
   /** Set by the API: asks someone else to check a finished coding task. */
@@ -1110,7 +1128,8 @@ export class Hub {
       this.store.reopenTask(task.id);
       this.broadcast(task.workspaceId, { type: "tasks_changed" });
     }
-    const runId = this.store.createRun({ agentId: run.agentId, channelId: run.channelId, threadId: run.threadId, triggerMessageId: run.triggerMessageId, hop: run.hop, requestedBy });
+    // a reply that took in several messages tries all of them again
+    const runId = this.store.createRun({ agentId: run.agentId, channelId: run.channelId, threadId: run.threadId, triggerMessageId: run.triggerMessageId, hop: run.hop, requestedBy, extra: run.extra });
     this.dispatchRun(runId);
     return runId;
   }
@@ -1346,16 +1365,56 @@ export class Hub {
       this.answerCommand(agent, msg, threadId);
       return null;
     }
-    const runId = this.store.createRun({ agentId, channelId: msg.channelId, threadId, triggerMessageId: msg.id, hop: msg.hop, requestedBy });
+    const { runId, folded } = this.startReply(agentId, msg, threadId, requestedBy);
     if (msg.author.kind === "user") {
       this.background.heardFrom(agentId, msg.author.id);
       this.watches.personWrote(agentId, msg.author.id);
     }
+    // a message folded into a reply that's already waiting goes out with that reply
+    if (folded) return runId;
     if (!agent.nodeId) this.postSystem(msg, `${this.handleOf(agentId)} isn't connected to a device yet. The request is queued.`);
     else if (!this.isNodeOnline(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)} is offline. The request is queued until its device reconnects.`);
     else if (this.isNodePaused(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)}'s device is paused. The request is queued until it's resumed there.`);
     this.dispatchRun(runId);
     return runId;
+  }
+
+  /**
+   * A reply to `msg` from this agent. A person who writes again while the agent is still busy in
+   * the same chat gets one next answer to everything they added, not one answer per message: a
+   * reply that hasn't gone to the device yet takes the newest message as its trigger, with the
+   * earlier ones folded in (dispatchRun holds it back until the reply before it is done).
+   * `editedFrom`: the message was changed, and this was its wording when it was answered.
+   */
+  private startReply(agentId: string, msg: Message, threadId: string | null, requestedBy: string | null, editedFrom?: string): { runId: string; folded: boolean } {
+    const fromPerson = msg.author.kind === "user" && msg.author.id !== "system";
+    // a task's thread keeps its own trigger (the task), which its runs are matched by
+    const foldable = fromPerson && !(threadId && this.store.taskByThread(threadId));
+    const edited = editedFrom !== undefined ? { [msg.id]: editedFrom } : undefined;
+    const waiting = foldable ? this.store.waitingReply(agentId, msg.channelId, threadId) : undefined;
+    const waitingOn = waiting && this.store.message(waiting.triggerMessageId);
+    if (waiting && waitingOn && waitingOn.author.kind === "user" && waitingOn.author.id === msg.author.id) {
+      const folded = [...(waiting.extra.folded ?? []), waiting.triggerMessageId].filter((id, i, all) => id !== msg.id && all.indexOf(id) === i);
+      this.store.foldIntoRun(waiting.id, msg.id, { folded, edited: { ...waiting.extra.edited, ...edited } });
+      return { runId: waiting.id, folded: true };
+    }
+    const runId = this.store.createRun({ agentId, channelId: msg.channelId, threadId, triggerMessageId: msg.id, hop: msg.hop, requestedBy, ...(edited ? { extra: { edited } } : {}) });
+    return { runId, folded: false };
+  }
+
+  /** The key a chat's replies wait in turn under (see `replying`). */
+  private replyKey(run: { agentId: string; channelId: string; threadId: string | null }) {
+    return `${run.agentId}|${run.channelId}|${run.threadId ?? ""}`;
+  }
+
+  /** A reply waits while another in the same chat is on the device (for an hour at most: a device that lost it doesn't block the chat). */
+  private replyAhead(run: { id: string; agentId: string; channelId: string; threadId: string | null; kind: RunKind | null; discussionId: string | null }) {
+    if (run.kind || run.discussionId) return false;
+    const ahead = this.replying.get(this.replyKey(run));
+    if (!ahead || ahead.runId === run.id) return false;
+    if (Date.now() - ahead.at < REPLY_HOLD_MS && this.store.run(ahead.runId)?.status === "running") return true;
+    this.replying.delete(this.replyKey(run));
+    return false;
   }
 
   /** What follows "/" for this agent: its harness's commands on its device, its Bubble AI skills, and Bubble AI's own. */
@@ -1625,6 +1684,8 @@ export class Hub {
     if (!agent || !conn || this.pausedNodes.has(conn.nodeId)) return;
     // the owner has its keyboard: the run waits until they hand it back
     if (this.keyboard.has(agent.id)) return;
+    // the agent is still answering this chat: this reply (with whatever else comes meanwhile) goes next
+    if (this.replyAhead(run)) return;
     // a sign-in about to be renewed is used by one run at a time (renewing it kills the old one); this run waits its turn
     const cid = agent.settings.connectionId;
     if (cid && this.models.oneAtATime(cid) && [...this.connectionRuns.values()].includes(cid)) return;
@@ -1641,6 +1702,7 @@ export class Hub {
     }
     // mark it running before the (async) prompt build so it can't be dispatched twice
     this.store.setRunStatus(run.id, "running");
+    if (!run.kind && !run.discussionId) this.replying.set(this.replyKey(run), { runId: run.id, nodeId: conn.nodeId, at: Date.now() });
     this.broadcast(conn.workspaceId, { type: "agent_status", agentId: agent.id, status: "busy" });
     if (run.kind === "background") this.background.started(run);
     else if (!run.kind) this.dropWaitingNotice(run, agent);
@@ -1729,12 +1791,42 @@ export class Hub {
     return added;
   }
 
-  /** Change a message's text. Agents aren't asked again: an edit fixes what was said, it isn't a new request. */
+  /**
+   * Change a message's text. A person's latest message that an agent answered (or is answering)
+   * gets answered again as it now reads, so the chat never shows an answer to words that are gone.
+   */
   editMessage(msg: Message, body: string) {
     const channel = this.store.channel(msg.channelId)!;
     const updated = this.store.withReactions([this.store.editMessage(msg.id, body)!])[0];
     this.broadcast(channel.workspaceId, { type: "message_updated", message: updated }, this.audience(channel.id));
+    if (body.trim() !== msg.body.trim()) this.answerEdit(updated, msg.body);
     return updated;
+  }
+
+  /**
+   * Agents that answered `msg` before it was changed answer its new wording. Only while it's the
+   * person's latest message in that chat: changing something older fixes the record, it isn't a new question.
+   */
+  private answerEdit(msg: Message, before: string) {
+    if (msg.author.kind !== "user" || msg.author.id === "system" || msg.deletedAt) return;
+    const runs = this.store.runsAnswering(msg.id);
+    if (!runs.length) return;
+    const newer = this.store.db
+      .prepare("SELECT 1 FROM messages WHERE channel_id = ? AND thread_id IS ? AND author_kind = 'user' AND author_id = ? AND created_at > ? AND id != ? LIMIT 1")
+      .get(msg.channelId, msg.threadId, msg.author.id, msg.createdAt, msg.id);
+    if (newer) return;
+    const workspaceId = this.store.channel(msg.channelId)?.workspaceId;
+    if (!workspaceId) return;
+    for (const agentId of new Set(runs.map((r) => r.agentId))) {
+      // a reply still waiting to go out reads the message as it is now
+      if (runs.some((r) => r.agentId === agentId && r.status === "queued")) continue;
+      const agent = this.store.agent(agentId);
+      if (!agent || !this.answers(agent, msg.author.id) || this.whyNotAllowed(agent, msg.author.id)) continue;
+      const policy = agentPolicy(this, workspaceId);
+      if (!this.guard.allow(msg.channelId, msg.hop, Date.now(), { maxHops: policy.maxHops, maxRunsPerWindow: policy.maxRunsPerMinute }).ok) continue;
+      const { runId } = this.startReply(agentId, msg, msg.threadId, msg.author.id, before);
+      this.dispatchRun(runId);
+    }
   }
 
   /**
@@ -2191,7 +2283,7 @@ export class Hub {
     channelId: string,
     threadId: string | null,
     triggerId: string,
-    run?: { id?: string; discussionId: string | null; phase: string | null; kind?: RunKind | null; requestedBy?: string | null },
+    run?: { id?: string; discussionId: string | null; phase: string | null; kind?: RunKind | null; requestedBy?: string | null; extra?: RunExtra },
   ): Promise<string> {
     const p = await this.buildRunParts(agentId, channelId, threadId, triggerId, run);
     return [p.system, p.context, p.prompt].filter(Boolean).join("\n");
@@ -2211,7 +2303,7 @@ export class Hub {
     channelId: string,
     threadId: string | null,
     triggerId: string,
-    run?: { id?: string; discussionId: string | null; phase: string | null; kind?: RunKind | null; requestedBy?: string | null },
+    run?: { id?: string; discussionId: string | null; phase: string | null; kind?: RunKind | null; requestedBy?: string | null; extra?: RunExtra },
   ): Promise<{ system: string; context: string; prompt: string }> {
     const only = (prompt: string) => ({ system: "", context: "", prompt });
     const { store } = this;
@@ -2227,9 +2319,27 @@ export class Hub {
     // at the top of a DM or team, the agent sees only this chat: a new one starts after a quiet break
     const chat = !background && !threadId && !run?.discussionId ? found?.conversationId : undefined;
     const chatStart = chat ? store.chatStart(chat) : undefined;
+    // what the person wrote while it was busy with its last reply, answered now with the trigger
+    const folded = background ? [] : (run?.extra?.folded ?? []).map((id) => store.message(id)).filter((m): m is Message => !!m && !m.deletedAt);
+    const edits = run?.extra?.edited ?? {};
     const history = background
       ? []
-      : (chat ? store.conversationMessages(chat, CONTEXT_MESSAGES + 1) : store.messages(channelId, { threadId, limit: run?.discussionId ? 100 : CONTEXT_MESSAGES })).filter((m) => m.id !== triggerId && m.author.id !== "system");
+      : (chat ? store.conversationMessages(chat, CONTEXT_MESSAGES + 1) : store.messages(channelId, { threadId, limit: run?.discussionId ? 100 : CONTEXT_MESSAGES })).filter((m) => m.id !== triggerId && m.author.id !== "system" && !folded.some((f) => f.id === m.id));
+    // a thread started off the main chat: what was said there up to its first message, so the
+    // agent knows what "that" and "it" mean (a thread runs in a session of its own)
+    const root = threadId && !background && !run?.discussionId ? store.message(threadId) : undefined;
+    const beforeThread =
+      root && !root.threadId
+        ? store
+            .messages(channelId, { before: root.createdAt, limit: CONTEXT_MESSAGES })
+            .filter((m) => m.author.id !== "system" && (!root.conversationId || m.conversationId === root.conversationId))
+            .slice(-10)
+        : [];
+    // a line of the conversation, with the message it quoted when it was a reply
+    const line = (m: Message) => {
+      const q = store.withReplyQuote(m).replyTo;
+      return `${this.displayName(m.author)}: ${this.historyLine(m)}${q ? ` (replying to ${this.displayName(q.author)}${q.deleted ? "'s deleted message" : `: "${q.snippet}"`})` : ""}`;
+    };
     // earlier chats the person brought back: a reply into one, or the agent checking back on one
     const earlier = chat
       ? store
@@ -2334,7 +2444,8 @@ export class Hub {
     const context = [
       parentThread.length ? `\nThis is a sub-thread. Earlier, in the thread it branched off from:\n${parentThread.map((m) => `${this.displayName(m.author)}: ${this.historyLine(m)}`).join("\n")}` : "",
       hasOlder ? `\nThis chat started ${when(chatStart!)}, after a quiet break, so earlier chats here aren't shown. If they refer back to something from before, look with chat_read (before: "${chatStart}").` : "",
-      history.length ? `\nRecent conversation:\n${history.map((m) => `${this.displayName(m.author)}: ${this.historyLine(m)}`).join("\n")}` : "",
+      beforeThread.length ? `\nThis is a thread. In the main chat, before it started:\n${beforeThread.map(line).join("\n")}` : "",
+      history.length ? `\n${beforeThread.length ? "The thread so far:" : "Recent conversation:"}\n${history.map(line).join("\n")}` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -2352,13 +2463,30 @@ export class Hub {
       background,
       background ? "" : trigger.replyTo ? `\nThis message replies to ${this.displayName(trigger.replyTo.author)}'s earlier message${trigger.replyTo.deleted ? " (since deleted)" : `: "${trigger.replyTo.snippet}"`}.` : "",
       background || !isVoiceMessage(trigger) ? "" : `\n${VOICE_CALL_NOTE}`,
-      background ? "" : `\nNew message from ${this.displayName(trigger.author)}:\n${withFiles(trigger, command?.via === "prompt" ? skillRequest(command.name, command.args) : trigger.body)}${taskInstructions(store, agent.id, trigger)}${taskReportFor(this, agent.id, trigger)}`,
+      background ? "" : newMessages(this.displayName(trigger.author), folded, { ...trigger, body: command?.via === "prompt" && !folded.length ? skillRequest(command.name, command.args) : trigger.body }, edits) + taskInstructions(store, agent.id, trigger) + taskReportFor(this, agent.id, trigger),
     ]
       .filter(Boolean)
       .join("\n");
     return { system, context: context.trim(), prompt: prompt.trim() };
   }
 }
+
+/**
+ * The new part of a reply's prompt: the person's message, or several sent while the agent was busy
+ * (answered together, once), each with its earlier wording when it was changed after an answer.
+ */
+type Said = Pick<Message, "body" | "parts"> & { id?: string };
+export function newMessages(name: string, folded: Said[], trigger: Said, edits: Record<string, string>): string {
+  const was = (m: Said) => (m.id ? edits[m.id] : undefined);
+  const said = (m: Said) => withFiles(m, m.body) + (was(m) !== undefined && folded.length ? `\n(changed after you answered it; it used to say: "${clip(was(m)!)}")` : "");
+  if (folded.length)
+    return `\nNew messages from ${name}, sent one after another while you were busy with your last reply. Read them together as one request (later ones may change earlier ones) and answer once:\n${[...folded, trigger].map(said).join("\n\n")}`;
+  if (was(trigger) !== undefined)
+    return `\n${name} changed a message you already answered. It used to say: "${clip(was(trigger)!)}". It now says:\n${withFiles(trigger, trigger.body)}\nAnswer it as it reads now, briefly; don't repeat the parts of your earlier answer that still stand.`;
+  return `\nNew message from ${name}:\n${withFiles(trigger, trigger.body)}`;
+}
+
+const clip = (s: string, n = 600) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** A message spoken on a voice call; the hub marks it with a "Voice message" status. */
 export const isVoiceMessage = (m: { parts: Message["parts"] }) => m.parts.some((p) => p.type === "status" && p.text === "Voice message");

@@ -256,7 +256,7 @@ export function ChatList({ route, variant = "column" }: { route: Route; variant?
         { label: "New chat", icon: <MessageSquarePlus size={18} strokeWidth={1.8} />, onSelect: () => useStore.setState({ newChatOpen: true }) },
         ...(!isGuest ? [{ label: "New folder", icon: <FolderPlus size={18} strokeWidth={1.8} />, onSelect: newSideSection }] : []),
         "divider" as const,
-        { label: "Browse teams", icon: <Search size={18} strokeWidth={1.8} />, onSelect: () => useStore.setState({ channelBrowser: { sectionId: null } }) },
+        { label: "Teams", icon: <Search size={18} strokeWidth={1.8} />, onSelect: () => useStore.setState({ channelBrowser: { sectionId: null } }) },
       ]}
     />
   );
