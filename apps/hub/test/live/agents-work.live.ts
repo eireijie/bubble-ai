@@ -492,34 +492,43 @@ async function composioScenario(notes: string[]) {
     const quiet = runsSince(since).length;
     notes.push(`nothing new → ${quiet} model calls${w[0] && hub.watches.list(ws, { agentId: a.id, userId: me }).find((x) => x.id === w[0].id)?.lastError ? ` (watch error: ${hub.watches.list(ws, { agentId: a.id, userId: me }).find((x) => x.id === w[0].id)?.lastError})` : ""}`);
 
-    // 3. the person makes a change themselves
+    // 3. the person sends themselves an email ("Bubble test: confirm dinner Friday at 7"). A real inbox
+    // has other mail arriving too; it's sorted like everything else
     since = mark();
+    const about = (x: string) => /dinner/i.test(x);
     console.log("MAKE_CHANGE_NOW");
-    await waitFor("the change to be seen", async () => {
+    await waitFor("the agent to tell them about the email", async () => {
       await watchLooks();
-      if (runsSince(since).length) return true;
-      await sleep(20_000);
+      await sleep(5000);
+      if (!busy() && saidSince("scout", since).some(about)) return true;
+      await sleep(15_000);
       return false;
-    }, 30 * 60_000);
+    }, 20 * 60_000);
     await idle();
-    const said = saidSince("scout", since);
-    notes.push(`the change → ${runsSince(since).length} model calls, ${said.length} message${said.length === 1 ? "" : "s"}${said.length ? ` ("${said.map((x) => x.replace(/\s+/g, " ").slice(0, 200)).join(" | ")}")` : ""}; raised: ${hub.watches.mentions(me).map((m) => m.about).join(", ")}`);
-
-    // 4. the same again, and a later check it picked itself
-    since = mark();
-    await watchLooks();
-    await sleep(2000);
-    await idle();
-    const again = runsSince(since).length;
+    const told = runsSince(since).length;
+    // 4. the hub keeps looking until its own watch has the email too, and a check it picked itself runs:
+    // whatever key names it, the email isn't raised again
+    for (let i = 0; i < 3; i++) {
+      await watchLooks();
+      await sleep(20_000);
+      await idle();
+    }
     hub.store.markRead(me, dmOf("scout"));
+    const before = runsSince(since).length;
     hub.store.setBackground(a.id, me, { nextAt: new Date(Date.now() - 1000).toISOString(), nextReason: "see if that was dealt with", nextPicked: true });
     hub.background.tick();
-    await waitFor("the later check-in", () => runsSince(since).length > again, 60_000);
+    await waitFor("the later check-in", () => runsSince(since).length > before, 120_000);
     await idle();
-    const later = saidSince("scout", since);
-    notes.push(`same again → ${again} model calls; a later check it picked itself → ${later.length} messages${later.length ? ` ("${later.map((x) => x.replace(/\s+/g, " ").slice(0, 160)).join(" | ")}")` : ""}`);
+    const said = saidSince("scout", since);
+    const rows = db().prepare("SELECT m.id, m.body, p.about FROM messages m LEFT JOIN person_mentions p ON p.message_id = m.id OR p.reminder_message_id = m.id WHERE m.channel_id = ? AND m.author_kind = 'agent' AND m.created_at >= ? AND m.deleted_at IS NULL AND m.body != '' ORDER BY m.created_at").all(dmOf("scout"), since) as { id: string; body: string; about: string | null }[];
+    const emailMessages = said.filter(about).length;
+    const unkeyed = rows.filter((r) => !r.about).length;
+    const eventKeys = (db().prepare("SELECT DISTINCT service || ':' || item_id AS k FROM app_events WHERE user_id = ?").all(me) as { k: string }[]).map((r) => r.k);
+    notes.push(`the email → told after ${told} model calls; in all ${runsSince(since).length} model calls since, ${said.length} messages, ${emailMessages} about the dinner email`);
+    for (const r of rows) notes.push(`  message [${r.about ?? "no key"}]: "${r.body.replace(/\s+/g, " ").slice(0, 160)}"`);
+    notes.push(`items the watch delivered: ${eventKeys.join(", ") || "none"}; raised: ${hub.watches.mentions(me).map((m) => m.about).join(", ")}`);
     notes.push(`calls passed to Composio (all reading): ${log.passed.length}${log.passed.length ? ` (${[...new Set(log.passed.map((l) => l.split(" ")[0]))].join(", ")})` : ""}; refused as writing: ${log.refused.length}${log.refused.length ? ` (${log.refused.join("; ").slice(0, 400)})` : ""}`);
-    return intro.length === 1 && quiet === 0 && said.length === 1 && again === 0 && later.length === 0;
+    return intro.length === 1 && quiet === 0 && emailMessages === 1 && unkeyed === 0;
   } finally {
     await standIn?.stop();
     if (conn) hub.connectors.remove(conn.id);

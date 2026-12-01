@@ -8,6 +8,7 @@ import { NodeDaemon } from "../../node/src/daemon.ts";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
 import { migrateMentions } from "../src/db.ts";
+import { itemIds } from "../src/watches.ts";
 
 // these checks are about what a watch finds and delivers; sorting it first has its own suite (agents-work.test.ts)
 process.env.BUBBLE_TRIAGE = "off";
@@ -303,6 +304,16 @@ describe("one reminder at most", () => {
     await idle();
     backdate("car-service", 5 * 60);
     await expect(agent.messagePerson("Reminder: car service.", [], [], "car-service")).rejects.toThrow(/settled/);
+  });
+
+  it("knows an item by its id whatever key names it: the agent's own key and the watch's are one thing", async () => {
+    expect(itemIds("gmail:1a232c4433368d43")).toEqual(["1a232c4433368d43"]);
+    expect(itemIds("mcp:inbox/msg-2")).toEqual([]);
+    expect(itemIds("essay-due-friday")).toEqual([]);
+    await agent.messagePerson("Dana asks you to confirm dinner Friday at 7.", [], [], "gmail:1a232c4433368d43");
+    await expect(max.messagePerson("New email: confirm dinner Friday at 7?", [], [], "mcp:composio/1a232c4433368d43")).rejects.toThrow(/Dot already raised "gmail:1a232c4433368d43"/);
+    await expect(agent.messagePerson("About that dinner email…", [], [], "dinner-1a232c4433368d43")).rejects.toThrow(/already raised/);
+    expect(hub.watches.mention(me, "mcp:composio/1a232c4433368d43")?.about).toBe("gmail:1a232c4433368d43");
   });
 
   it("moves what agents raised to one list per person, keeping the first time anyone raised it", () => {
