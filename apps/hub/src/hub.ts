@@ -52,6 +52,8 @@ const CONTEXT_MESSAGES = 20;
 export const RENEW_GRACE_MS = 10 * 60_000;
 /** How long a cancelled run keeps its connection when its device doesn't say it stopped. */
 const CANCEL_HOLD_MS = 60_000;
+/** A reply this short, right after the agent asked with a card, only says it asked: it isn't posted. */
+export const ASKED_REPLY_MAX = 400;
 
 interface ClientConn {
   socket: WebSocket;
@@ -90,6 +92,10 @@ export class Hub {
   private nodes = new Map<string, NodeConn>();
   private live = new Map<string, LiveRun>();
   private taskReplies = new Map<string, { messageId: string; result: string }>();
+  /** a run that posted an approval card: the card's message, which its tool calls join when it ends */
+  private askedIn = new Map<string, string>();
+  /** a run that brings an agent a person's answer to its card: who answered and what it's told */
+  private approvalAnswers = new Map<string, { from: Actor; text: string }>();
   /** skills each run learned or read, shown under its reply */
   private runSkills = new Map<string, { learned: Set<string>; used: Set<string> }>();
   /** devices whose owner ran `bubble-ai node pause` there */
@@ -890,6 +896,9 @@ export class Hub {
     const skillParts = [...this.apple.readParts(run.id), ...this.skillParts(run.id)];
     const taskReply = this.taskReplies.get(run.id);
     this.taskReplies.delete(run.id);
+    const askedCard = this.askedIn.get(run.id);
+    this.askedIn.delete(run.id);
+    this.approvalAnswers.delete(run.id);
     const author: Actor = { kind: "agent", id: run.agentId };
     // in a discussion, replies don't wake anyone: the discussion moves on by itself
     const route = run.discussionId ? false : undefined;
@@ -952,11 +961,23 @@ export class Hub {
       const parts = [...live.parts, ...(screen ? [screen] : []), ...skillParts];
       // files it sent go out even when it said nothing with them
       const sentFiles = live.parts.some((p) => p.type === "file");
+      // it asked with a card and stopped there: the card already says so, so a short line about
+      // having asked ("sent you a request…") isn't posted, and what it did shows under the card instead
+      const card = askedCard && !gone && !repeated && !sentFiles && body.length <= ASKED_REPLY_MAX ? store.message(askedCard) : undefined;
+      const quiet = !!card && !card.deletedAt;
+      if (quiet && card) {
+        if (parts.length) {
+          const message = { ...card, parts: [...card.parts, ...parts] };
+          store.db.prepare("UPDATE messages SET parts_json = ? WHERE id = ?").run(JSON.stringify(message.parts), message.id);
+          this.broadcast(workspaceId, { type: "message_updated", message: store.withReactions([message])[0] }, this.audience(message.channelId));
+        }
+        body = "";
+      }
       // a team drawn by an agent: the draft is settled from its answer, which is not chat
       const drawing = !gone && settleDraftOfRun(this, run, body || (posted?.body ?? ""));
       const reply = (body || sentFiles) && !gone && !repeated && !drawing ? this.postMessage({ channelId: run.channelId, threadId: run.threadId, author, body, parts, hop: run.hop + 1, route, onBehalfOf: run.requestedBy, conversationId: this.chatOfRun(run) }) : null;
       // follow-ups it set and how it left the chat show under its answer
-      this.loops.runEnded(run, reply?.id ?? (repeated && posted ? posted.id : null));
+      this.loops.runEnded(run, reply?.id ?? (repeated && posted ? posted.id : quiet && card ? card.id : null));
       // the answer to the setup picks always has apps to connect under it
       if (!gone) picksRunEnded(this, run, reply?.id ?? null);
       // an agent that answered a task without calling task_update still finished it: its reply is the result
@@ -1141,9 +1162,47 @@ export class Hub {
       recordSetupReply(this, msg);
     }
     this.broadcast(channel.workspaceId, { type: "message", message: msg }, this.audience(channel.id));
+    // a card an agent put up while it works: that run stops at the card (see finishRun)
+    if (m.author.kind === "agent" && msg.parts.some((p) => p.type === "approval")) {
+      const run = this.store.db.prepare("SELECT id FROM runs WHERE agent_id = ? AND channel_id = ? AND status = 'running' AND kind IS NULL ORDER BY created_at DESC LIMIT 1").get(m.author.id, m.channelId) as { id: string } | undefined;
+      if (run) this.askedIn.set(run.id, msg.id);
+    }
     this.push.onMessage(msg, channel, m.onBehalfOf !== undefined ? m.onBehalfOf : this.requester(m.author));
     if (m.route !== false) this.route(msg, channel.workspaceId, m.replyInThread ?? false, m.onBehalfOf !== undefined ? m.onBehalfOf : this.requester(m.author));
     return msg;
+  }
+
+  /**
+   * The answer a run brings its agent, when it starts from that agent's own answered card: what
+   * answerApproval said, or (after a restart, or Try again) the card's own Approved / Denied.
+   */
+  private answerFor(runId: string | undefined, agentId: string, card: Message): { from: Actor; text: string } | undefined {
+    const said = runId ? this.approvalAnswers.get(runId) : undefined;
+    if (said) return said;
+    if (card.author.kind !== "agent" || card.author.id !== agentId) return undefined;
+    const part = card.parts.find((p) => p.type === "approval");
+    const a = part?.type === "approval" ? this.store.approval(part.approvalId) : undefined;
+    if (!a || a.status === "pending" || !a.decidedBy) return undefined;
+    const note = a.note?.trim() ? ` ${a.note.trim()}` : "";
+    return { from: { kind: "user", id: a.decidedBy }, text: `${a.status === "approved" ? `Approved: go ahead with "${a.summary}".` : `Don't do "${a.summary}".`}${note}` };
+  }
+
+  /**
+   * A person answered an agent's card. The card itself shows Allowed or Denied, so nothing new goes
+   * into the chat: the agent hears `text` in a run of its own that starts from its card. Without a
+   * card to start from, the answer is said in chat as before.
+   */
+  answerApproval(a: { id: string; agentId: string; channelId: string; threadId: string | null }, from: Actor, text: string, requestedBy?: string | null) {
+    const agent = this.store.agent(a.agentId);
+    if (!agent || !this.store.channel(a.channelId)) return;
+    const card = this.store.approvalCard(a);
+    if (!card || card.author.kind !== "agent" || card.author.id !== agent.id) {
+      this.postMessage({ channelId: a.channelId, threadId: a.threadId, author: from, body: `@${agent.handle} ${text}`, ...(requestedBy !== undefined ? { onBehalfOf: requestedBy } : {}) });
+      return;
+    }
+    const runId = this.store.createRun({ agentId: agent.id, channelId: card.channelId, threadId: card.threadId, triggerMessageId: card.id, hop: card.hop, requestedBy: requestedBy ?? (from.kind === "user" ? from.id : null) });
+    this.approvalAnswers.set(runId, { from, text });
+    this.dispatchRun(runId);
   }
 
   /**
@@ -2104,12 +2163,14 @@ export class Hub {
     const background = run?.kind === "background" && run.id ? await this.background.promptSection({ id: run.id, agentId, channelId, requestedBy: run.requestedBy ?? null }) : "";
     // a discussion thread is the whole conversation, so agents see all of it
     const found = store.message(triggerId);
+    // a person's answer to its card: the card stays in the conversation and the answer is the new message
+    const answer = !background && found ? this.answerFor(run?.id, agentId, found) : undefined;
     // at the top of a DM or team, the agent sees only this chat: a new one starts after a quiet break
     const chat = !background && !threadId && !run?.discussionId ? found?.conversationId : undefined;
     const chatStart = chat ? store.chatStart(chat) : undefined;
     const history = background
       ? []
-      : (chat ? store.conversationMessages(chat, CONTEXT_MESSAGES + 1) : store.messages(channelId, { threadId, limit: run?.discussionId ? 100 : CONTEXT_MESSAGES })).filter((m) => m.id !== triggerId && m.author.id !== "system");
+      : (chat ? store.conversationMessages(chat, CONTEXT_MESSAGES + 1) : store.messages(channelId, { threadId, limit: run?.discussionId ? 100 : CONTEXT_MESSAGES })).filter((m) => (answer || m.id !== triggerId) && m.author.id !== "system");
     // earlier chats the person brought back: a reply into one, or the agent checking back on one
     const earlier = chat
       ? store
@@ -2120,7 +2181,7 @@ export class Hub {
       : [];
     const hasOlder = !!chatStart && store.messages(channelId, { before: chatStart, limit: 1 }).length > 0;
     const discussion = run && !background ? this.discussions.promptSection(run) : "";
-    const trigger = found ? store.withReplyQuote(found) : { body: "", parts: [], author: { kind: "user" as const, id: "system" }, replyTo: undefined };
+    const trigger = found && answer ? { ...found, body: answer.text, parts: [], author: answer.from, replyTo: undefined } : found ? store.withReplyQuote(found) : { body: "", parts: [], author: { kind: "user" as const, id: "system" }, replyTo: undefined };
     // a harness's own command goes to it exactly as typed, into the same conversation
     const command = !background && trigger.author.kind === "user" ? this.commandFor(agent, trigger.body) : null;
     if (command?.via === "raw") return only(`/${command.name}${command.args ? ` ${command.args}` : ""}`);
@@ -2144,7 +2205,7 @@ export class Hub {
     // a sub-thread branched off another thread: what was said there, so the agent isn't lost
     const parentId = threadId ? store.message(threadId)?.threadId : null;
     const parentThread = parentId && !background ? store.messages(channelId, { threadId: parentId, limit: 10 }).filter((m) => m.author.id !== "system" && m.id !== threadId) : [];
-    const forUser = background && run?.requestedBy ? store.user(run.requestedBy) : undefined;
+    const forUser = background && run?.requestedBy ? store.user(run.requestedBy) : answer?.from.kind === "user" ? store.user(answer.from.id) : undefined;
     const person = forUser ? { id: forUser.id, name: forUser.name } : this.memory.personFor(agent.workspaceId, channelId, threadId, triggerId);
     // the person's own clock, so "tomorrow morning" means theirs
     const user = person ? store.user(person.id) : undefined;

@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, parseCron, runsInVm, soulPath, soulTemplate, type Computer, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
+import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, parseCron, runsInVm, soulPath, soulTemplate, type Computer, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { ComputerError } from "./computers.ts";
 import { decideModsApproval } from "./api-background.ts";
@@ -159,7 +159,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const owner = node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner";
       if (body.kind === "device") {
         if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: `${node.name} is ${owner}'s device; only ${owner} can use its screen` });
-        if (caps?.screen.off) return reply.code(400).send({ error: `${node.name}'s screen is off. Turn it on at the device itself: \`bubble-ai node screen on\`` });
+        if (caps?.screen.off) return reply.code(400).send({ error: `${node.name}'s screen is off. ${SCREEN_OFF_HOW}` });
         // one computer per device screen; asking again returns it
         const existing = store.computersOnNode(node.id).find((x) => x.kind === "device");
         if (existing) return computers.view(existing);
@@ -664,7 +664,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       // filling happens after answering, so the card doesn't wait on the computer
       void hub.logins.decide(a, body.approve, !!body.always).then((verdict) => {
-        if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}`, onBehalfOf: ask.requestedBy ?? c.actor.id });
+        if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`, ask.requestedBy ?? c.actor.id);
       });
       return decided;
     }
@@ -681,7 +681,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       }
       const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
-      if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}` });
+      if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`);
       return decided;
     }
     if (a.move) {
@@ -692,7 +692,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       const verdict = hub.placements.decide(a, body.approve);
-      if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}` });
+      if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`);
       return decided;
     }
     if (a.apple) {
@@ -704,7 +704,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       void hub.apple.decide(a, body.approve, body.approve ? body.text : undefined).then((verdict) => {
-        if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}`, onBehalfOf: a.apple!.requestedBy ?? c.actor.id });
+        if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`, a.apple!.requestedBy ?? c.actor.id);
       });
       return decided;
     }
@@ -714,7 +714,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       void hub.storage.decide(a, body.approve, !!body.always).then((verdict) => {
-        if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}`, onBehalfOf: a.storage!.requestedBy ?? c.actor.id });
+        if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`, a.storage!.requestedBy ?? c.actor.id);
       });
       return decided;
     }
@@ -724,7 +724,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       const verdict = decideModsApproval(hub, a, body.approve);
-      if (agent && store.channel(a.channelId)) hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}`, onBehalfOf: a.mods.requestedBy });
+      if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`, a.mods.requestedBy);
       return decided;
     }
     const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
@@ -736,7 +736,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     }
     if (agent && store.channel(a.channelId)) {
       const verdict = body.approve ? `Approved: go ahead with "${a.summary}".` : `Don't do "${a.summary}".`;
-      hub.postMessage({ channelId: a.channelId, threadId: a.threadId, author: c.actor, body: `@${agent.handle} ${verdict}${note}` });
+      hub.answerApproval(a, c.actor, `${verdict}${note}`);
     }
     return decided;
   });

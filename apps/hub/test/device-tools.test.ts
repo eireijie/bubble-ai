@@ -236,8 +236,10 @@ describe("Move this chat?", () => {
     // the handoff comes after the agent's standing instructions (this fake harness takes them at the top)
     expect(first.prompt).toMatch(/\nThis chat just moved to Mac mini from linux-server \(the person said yes\), so this is a fresh session here\. What happened in it so far:\nWe're building the invoice report/);
     expect(first.sessionId ?? null).toBeNull();
+    // the card shows the yes; the agent hears it, with nothing new said in chat
+    expect(first.prompt).toContain("New message from Me:\nMoved this chat to Mac mini");
     const msgs = (await owner.messages(dmId, { limit: 50 })).messages as Message[];
-    expect(msgs.some((m) => m.body.includes("@scout Moved this chat to Mac mini"))).toBe(true);
+    expect(msgs.some((m) => m.body.includes("Moved this chat to Mac mini"))).toBe(false);
     // from then on it stays there, in the same session there, without the handoff again
     const serverRuns = runsOn.server.length;
     await owner.send(dmId, "next step");
@@ -263,8 +265,10 @@ describe("Move this chat?", () => {
     const card = await waitFor(() => hub.store.approvals(hub.store.firstWorkspace()!.id, "pending").find((a) => a.move));
     await owner.request("POST", `/api/approvals/${card.id}/decide`, { approve: false });
     expect(hub.placements.nodeFor(hub.store.agent(agentId)!, { agentId, channelId: dmId })).toBe(mac);
+    const told = await waitFor(() => runsOn.mac.find((r) => r.prompt.includes("New message from Me:\nDon't move this chat to linux-server")));
+    expect(told).toBeTruthy();
     const msgs = (await owner.messages(dmId, { limit: 50 })).messages as Message[];
-    expect(msgs.some((m) => m.body.includes("@scout Don't move this chat to linux-server"))).toBe(true);
+    expect(msgs.some((m) => m.body.includes("Don't move this chat to linux-server"))).toBe(false);
   });
 
   it("refuses outside a chat, and to where it already runs", async () => {

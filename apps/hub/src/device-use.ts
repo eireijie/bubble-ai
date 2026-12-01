@@ -1,4 +1,4 @@
-import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction } from "@bubble-ai/core";
+import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, PAUSED_HOW, SCREEN_OFF_HOW, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
 
@@ -84,13 +84,13 @@ export class DeviceUse {
       const last = store.nodes(agent.workspaceId).find((n) => n.id === node.id)?.lastSeen;
       throw new ComputerError(`${node.name} is asleep or offline${last ? ` (last seen ${ago(last)})` : ""}. Try again later, or use another device (devices_list).`, 503);
     }
-    if (this.hub.isNodePaused(node.id)) throw new ComputerError(`${node.name} is paused at the device. Someone there has to run \`bubble-ai node resume\` first.`, 423);
-    if (caps?.screen.off) throw new ComputerError(`${node.name} is closed to agents: it's turned off at the device. Someone there can turn it on (Turn on in the app, or \`bubble-ai node screen on\`).`, 409);
+    if (this.hub.isNodePaused(node.id)) throw new ComputerError(`${node.name} is paused at the device, so agents can't use it. Only ${owner}, at ${node.name}, can resume it; tell them how in one line. ${PAUSED_HOW}.`, 423);
+    if (caps?.screen.off) throw new ComputerError(`${node.name}'s screen is off for agents. That's a Bubble AI setting, not the computer sleeping: waking it won't help, and nobody else can turn it on from here. Only ${owner}, at ${node.name}, can; tell them how in one line. ${SCREEN_OFF_HOW}.`, 409);
     let screen = store.computersOnNode(node.id).find((c) => c.kind === "device");
     if (!screen) screen = store.createComputer({ workspaceId: agent.workspaceId, name: node.name, kind: "device", nodeId: node.id, config: {}, status: "ready" });
     if (how === "ask" && (this.grants.get(`${agent.id}:${node.id}`) ?? 0) < Date.now()) {
       this.ask(agent, node, screen, reason);
-      throw new ComputerError(`Asked ${owner} whether you can use ${node.name} for this. End your turn now; you'll get a message once they answer.`, 409);
+      throw new ComputerError(`Asked ${owner} whether you can use ${node.name} for this. The card already asks them, so end your turn now without a reply; you'll get a message once they answer.`, 409);
     }
     return screen;
   }

@@ -181,6 +181,14 @@ export const ComputerAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("fs_search"), query: z.string().min(1).max(500), by: z.enum(["name", "content"]), path: z.string().max(4000).optional(), limit: z.number().int().min(1).max(500).optional() }),
 ]);
 
+/**
+ * How someone at a device turns its screen on for Bubble AI: the app's own switch first (most
+ * people never have the `bubble-ai` command), the command only for a device run without the app.
+ */
+export const SCREEN_OFF_HOW = "Turn it on at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Let Me Use This Screen from Bubble AI. Without the app: bubble-ai node screen on";
+/** The same for pausing: the app's switch first. */
+export const PAUSED_HOW = "Resume it at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and untick Pause Agents on This Computer. Without the app: bubble-ai node resume";
+
 /** Actions an agent takes on a person's own device that read, change or run, apart from its screen. */
 export const DEVICE_READ_ACTIONS = ["fs_list", "fs_read", "fs_search"] as const;
 export const DEVICE_WRITE_ACTIONS = ["fs_write", "fs_edit"] as const;
