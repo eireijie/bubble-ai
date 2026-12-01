@@ -71,15 +71,15 @@ describe("hash routing", () => {
   });
 
   it("opens most places as a pop-up over the last page that wasn't one", () => {
-    for (const hash of ["#/settings/voice", "#/agents/agt1/look", "#/agents", "#/dashboard", "#/vault", "#/vault/shared/a.md", "#/tasks", "#/marketplace", "#/marketplace/app/b:gmail", "#/connectors", "#/skills", "#/mods", "#/help", "#/about", "#/computers", "#/computers/d/node1"])
+    for (const hash of ["#/settings/voice", "#/agents/agt1/look", "#/agents", "#/dashboard", "#/tasks", "#/marketplace", "#/marketplace/app/b:gmail", "#/connectors", "#/skills", "#/mods", "#/help", "#/about", "#/computers", "#/computers/d/node1"])
       expect(router.isDialogRoute(router.parseRoute(hash)), hash).toBe(true);
-    // chats, Code, a computer's live screen and Teach, onboarding and the phone pages stay pages
+    // chats, Code, Memory, a computer's live screen and Teach, onboarding and the phone pages stay pages
     expect(router.isDialogRoute(router.parseRoute("#/computers/pc1")), "a computer's sheet").toBe(true);
-    for (const hash of ["#/", "#/c/ch1", "#/code", "#/computers/pc1/watch", "#/computers/pc1/teach/agt1", "#/welcome", "#/here", "#/chats", "#/buddy"])
+    for (const hash of ["#/", "#/c/ch1", "#/code", "#/computers/pc1/watch", "#/computers/pc1/teach/agt1", "#/welcome", "#/here", "#/chats", "#/buddy", "#/vault", "#/vault/shared/a.md"])
       expect(router.isDialogRoute(router.parseRoute(hash)), hash).toBe(false);
     router.go({ view: "chat", channelId: "ch1", threadId: null });
     router.go({ view: "computers", computerId: null });
-    router.go({ view: "vault", path: null });
+    router.go({ view: "tasks" });
     router.go({ view: "settings", page: "voice" });
     // moving between pop-ups keeps the page under them: closing lands back in the chat
     expect(router.appHashBeforeSettings()).toBe("#/c/ch1");
@@ -161,7 +161,11 @@ describe("device pages", () => {
     expect(router.parseRoute("#/marketplace/app/r%3Aio.github%2Fnotion")).toEqual({ view: "marketplace", section: null, app: "r:io.github/notion" });
     expect(router.href({ view: "marketplace", section: null, app: "b:gmail" })).toBe("#/marketplace/app/b%3Agmail");
     expect(router.href({ view: "marketplace", section: "apps" })).toBe("#/marketplace/apps");
-    expect(router.parseRoute("#/marketplace/mods")).toEqual({ view: "mods" });
+    expect(router.parseRoute("#/marketplace/mods")).toEqual({ view: "marketplace", section: null });
+    // a device's "Found on it": This computer, showing only that device
+    expect(router.parseRoute("#/marketplace/devices/node_1")).toEqual({ view: "marketplace", section: "devices", device: "node_1" });
+    expect(router.href({ view: "marketplace", section: "devices", device: "node_1" })).toBe("#/marketplace/devices/node_1");
+    expect(router.href({ view: "marketplace", section: "apps", device: "node_1" })).toBe("#/marketplace/apps");
     expect(router.parseRoute("#/more")).toEqual({ view: "more" });
   });
 });

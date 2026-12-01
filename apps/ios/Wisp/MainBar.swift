@@ -130,7 +130,7 @@ struct MemoryTab: View {
   }
 }
 
-/** The Marketplace tab: Connect apps, skills, mods and template agents, always one tap away. */
+/** The Marketplace tab: Connect apps, skills, items (Apple, Storage…) and template agents, always one tap away. */
 struct MarketplaceTab: View {
   var body: some View {
     NavigationStack {

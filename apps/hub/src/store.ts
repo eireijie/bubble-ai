@@ -332,6 +332,23 @@ export class Store {
     this.db.prepare("DELETE FROM agents WHERE id = ?").run(agentId);
   }
 
+  /** An agent opened a handoff note (memory_handoff): it stops being listed in its runs. Paths are kept lowercased. */
+  markHandoffRead(agentId: string, path: string) {
+    this.db.prepare("INSERT OR IGNORE INTO handoff_reads (agent_id, path, read_at) VALUES (?, ?, ?)").run(agentId, path.toLowerCase(), new Date().toISOString());
+  }
+
+  /** The handoff notes this agent has opened, lowercased. */
+  handoffsRead(agentId: string): Set<string> {
+    return new Set((this.db.prepare("SELECT path FROM handoff_reads WHERE agent_id = ?").all(agentId) as { path: string }[]).map((r) => r.path));
+  }
+
+  /** Who has opened each handoff note: lowercased path → agent ids. */
+  handoffReaders(): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    for (const r of this.db.prepare("SELECT agent_id, path FROM handoff_reads ORDER BY read_at").all() as { agent_id: string; path: string }[]) out.set(r.path, [...(out.get(r.path) ?? []), r.agent_id]);
+    return out;
+  }
+
   private agentRow(agentId: string) {
     return this.db.prepare("SELECT * FROM agents WHERE id = ?").get(agentId) as AgentRow | undefined;
   }
@@ -830,6 +847,7 @@ export class Store {
   deleteChannel(channelId: string) {
     this.db.transaction(() => {
       this.db.prepare("UPDATE tasks SET channel_id = NULL, thread_id = NULL WHERE channel_id = ?").run(channelId);
+      this.db.prepare("UPDATE tasks SET origin_channel_id = NULL, origin_thread_id = NULL WHERE origin_channel_id = ?").run(channelId);
       this.db.prepare("UPDATE files SET channel_id = NULL WHERE channel_id = ?").run(channelId);
       this.db.prepare("DELETE FROM channels WHERE id = ?").run(channelId);
     })();
@@ -955,6 +973,17 @@ export class Store {
       .prepare(`SELECT thread_id, COUNT(*) AS n FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) GROUP BY thread_id`)
       .all(...messageIds) as { thread_id: string; n: number }[];
     return Object.fromEntries(rows.map((r) => [r.thread_id, r.n]));
+  }
+
+  /** The last thing someone other than the system said in each of these threads (deleted ones skipped). */
+  latestReplies(messageIds: string[]): Record<string, Message> {
+    if (!messageIds.length) return {};
+    const rows = this.db
+      .prepare(
+        `SELECT m.* FROM messages m JOIN (SELECT thread_id, MAX(rowid) AS r FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) AND deleted_at IS NULL AND author_id != 'system' GROUP BY thread_id) last ON last.r = m.rowid`,
+      )
+      .all(...messageIds) as MessageRow[];
+    return Object.fromEntries(rows.map((r) => [r.thread_id!, toMessage(r)]));
   }
 
   // --- reactions ------------------------------------------------------------
@@ -1188,7 +1217,7 @@ export class Store {
 
   // --- tasks ----------------------------------------------------------------
 
-  createTask(t: { workspaceId: string; from: Actor; toAgentId: string; title: string; brief: string; channelId: string | null; threadId: string | null; teamId?: string | null; branch?: string | null; reviewOf?: string | null; parentId?: string | null }) {
+  createTask(t: { workspaceId: string; from: Actor; toAgentId: string | null; title: string; brief: string; channelId: string | null; threadId: string | null; teamId?: string | null; branch?: string | null; reviewOf?: string | null; parentId?: string | null }) {
     const taskId = id("task");
     const ts = now();
     this.db
@@ -1227,6 +1256,16 @@ export class Store {
   taskByThread(threadId: string) {
     const r = this.db.prepare("SELECT * FROM tasks WHERE thread_id = ? ORDER BY created_at DESC LIMIT 1").get(threadId) as TaskRow | undefined;
     return r && toTask(r);
+  }
+
+  /** Where the agent that handed this task out was working when it did: the result is brought back there. */
+  setTaskOrigin(taskId: string, origin: { channelId: string; threadId: string | null }) {
+    this.db.prepare("UPDATE tasks SET origin_channel_id = ?, origin_thread_id = ? WHERE id = ?").run(origin.channelId, origin.threadId, taskId);
+  }
+
+  taskOrigin(taskId: string): { channelId: string; threadId: string | null } | null {
+    const r = this.db.prepare("SELECT origin_channel_id AS c, origin_thread_id AS t FROM tasks WHERE id = ?").get(taskId) as { c: string | null; t: string | null } | undefined;
+    return r?.c ? { channelId: r.c, threadId: r.t } : null;
   }
 
   setTaskBranch(taskId: string, branch: string | null) {
@@ -1325,10 +1364,10 @@ export class Store {
   // --- background work and follow-ups ---------------------------------------------------------
 
   private backgroundSql = `SELECT b.agent_id AS agentId, b.user_id AS userId, b.enabled, b.every_minutes AS everyMinutes, b.focus, b.quiet_start AS quietStart, b.quiet_end AS quietEnd,
-    b.next_at AS nextAt, b.next_reason AS nextReason, b.last_at AS lastAt, b.last_note AS lastNote, b.model, b.effort, b.daily_cap AS dailyCap, b.daily_tokens AS dailyTokens, b.quiet_streak AS quietStreak, b.next_picked AS nextPicked, b.looked_at AS lookedAt,
+    b.next_at AS nextAt, b.next_reason AS nextReason, b.last_at AS lastAt, b.last_note AS lastNote, b.model, b.effort, b.daily_cap AS dailyCap, b.daily_tokens AS dailyTokens, b.quiet_streak AS quietStreak, b.next_picked AS nextPicked, b.looked_at AS lookedAt, b.chosen,
     EXISTS (SELECT 1 FROM runs r WHERE r.agent_id = b.agent_id AND r.kind = 'background' AND r.requested_by = b.user_id AND r.status IN ('queued','running')) AS checking
     FROM background b`;
-  private toBackground = (r: Record<string, unknown>): BackgroundWork => ({ ...(r as unknown as BackgroundWork), enabled: !!r.enabled, checking: !!r.checking, nextPicked: !!r.nextPicked });
+  private toBackground = (r: Record<string, unknown>): BackgroundWork => ({ ...(r as unknown as BackgroundWork), enabled: !!r.enabled, checking: !!r.checking, nextPicked: !!r.nextPicked, chosen: !!r.chosen });
 
   background(agentId: string, userId: string): BackgroundWork | undefined {
     const r = this.db.prepare(`${this.backgroundSql} WHERE b.agent_id = ? AND b.user_id = ?`).get(agentId, userId) as Record<string, unknown> | undefined;
@@ -1340,8 +1379,13 @@ export class Store {
     return (this.db.prepare(`${this.backgroundSql} WHERE b.enabled = 1`).all() as Record<string, unknown>[]).map(this.toBackground);
   }
 
-  setBackground(agentId: string, userId: string, patch: Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd" | "nextAt" | "nextReason" | "lastAt" | "lastNote" | "model" | "effort" | "dailyCap" | "dailyTokens" | "quietStreak" | "nextPicked" | "lookedAt">>): BackgroundWork {
-    this.db.prepare("INSERT OR IGNORE INTO background (agent_id, user_id, created_at) VALUES (?, ?, ?)").run(agentId, userId, now());
+  /**
+   * Change background work for an agent and person (a row is made if there's none). Setting `enabled` counts as
+   * someone's choice unless `chosen: false` says it's Bubble AI's own default.
+   */
+  setBackground(agentId: string, userId: string, patch: Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd" | "nextAt" | "nextReason" | "lastAt" | "lastNote" | "model" | "effort" | "dailyCap" | "dailyTokens" | "quietStreak" | "nextPicked" | "lookedAt" | "chosen">>): BackgroundWork {
+    this.db.prepare("INSERT OR IGNORE INTO background (agent_id, user_id, created_at, chosen) VALUES (?, ?, ?, 0)").run(agentId, userId, now());
+    if (patch.enabled !== undefined || patch.chosen !== undefined) this.db.prepare("UPDATE background SET chosen = ? WHERE agent_id = ? AND user_id = ?").run(patch.chosen === false ? 0 : 1, agentId, userId);
     // a new time for the next look is the hub's own unless the caller says the agent picked it
     const v = { ...this.background(agentId, userId)!, ...(patch.nextAt !== undefined && patch.nextPicked === undefined ? { nextPicked: false } : {}), ...patch };
     this.db

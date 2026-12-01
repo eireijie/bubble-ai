@@ -1,7 +1,7 @@
 import Foundation
 
 /**
- * The optional features an organization switches on in Settings → Mods (packages/core/src/features.ts).
+ * The optional features an organization adds from the Marketplace, each an ordinary item in its section (packages/core/src/features.ts).
  * A hub that doesn't send features (older hubs, older organizations) means everything is on.
  */
 struct Features: Codable, Hashable {
@@ -73,7 +73,7 @@ struct Features: Codable, Hashable {
 enum FeatureKey: String, CaseIterable, CodingKey, Identifiable {
   case background, routines, teach, tasks, buddy, invite, remoteDesktop, storage, apple
   var id: String { rawValue }
-  /** mods that need setting up first, so they are off until someone adds them (OFF_UNTIL_ADDED in features.ts) */
+  /** items that need setting up first, so they are off until someone adds them (OFF_UNTIL_ADDED in features.ts) */
   static let offUntilAdded: Set<FeatureKey> = [.storage, .apple]
 
   enum Group: String, CaseIterable {
@@ -112,7 +112,47 @@ enum FeatureKey: String, CaseIterable, CodingKey, Identifiable {
     case .invite: "Let other people into this workspace. Adds a People page and lets agents answer more than just you."
     case .remoteDesktop: "Reach your devices from anywhere with RustDesk, from each device's page."
     case .storage: "Let agents use files on your Nextcloud, NAS, Google Drive or Dropbox."
-    case .apple: "Let agents use Messages, Contacts, Calendar, Reminders and Location through your Mac and iPhone."
+    case .apple: "Let agents use Messages (iMessage and SMS), Contacts, Calendar, Reminders and Location through your Mac and iPhone."
+    }
+  }
+
+  /** a few words for its Marketplace row (FEATURE_INFO.words) */
+  var words: String {
+    switch self {
+    case .background: "They check in first"
+    case .routines: "Work on a timer"
+    case .teach: "Show it once"
+    case .tasks: "Hand out work"
+    case .buddy: "Bubble on your desktop"
+    case .invite: "Bring people in"
+    case .remoteDesktop: "Reach your computers"
+    case .storage: "Nextcloud, NAS, Google Drive, Dropbox"
+    case .apple: "iMessage, Contacts, Calendar, Reminders, Location"
+    }
+  }
+
+  /** The Marketplace section an item sits in (FEATURE_SECTIONS in features.ts). */
+  enum Section: String, CaseIterable {
+    case apple, computer, files, own, people
+    var title: String {
+      switch self {
+      case .apple: "Apple"
+      case .computer: "This computer"
+      case .files: "Files"
+      case .own: "Working on their own"
+      case .people: "People and work"
+      }
+    }
+    var keys: [FeatureKey] { FeatureKey.allCases.filter { $0.section == self } }
+  }
+
+  var section: Section {
+    switch self {
+    case .background, .routines: .own
+    case .teach, .buddy, .remoteDesktop: .computer
+    case .tasks, .invite: .people
+    case .storage: .files
+    case .apple: .apple
     }
   }
 

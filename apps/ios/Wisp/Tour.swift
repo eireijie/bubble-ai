@@ -28,8 +28,6 @@ enum Tour {
     case memory
     /** the Marketplace tab */
     case marketplace
-    /** Profile › Settings › Mods */
-    case mods
     /** your profile, the sheet from your initials */
     case settings
     /** Profile › Today (usage) */
@@ -48,11 +46,11 @@ enum Tour {
       case .memory: .memory
       case .marketplace: .marketplace
       // your profile is a sheet over Chats
-      case .settings, .usage, .ai, .inbox, .mods: .chats
+      case .settings, .usage, .ai, .inbox: .chats
       }
     }
     /** a place in your profile */
-    var inSettings: Bool { [.settings, .usage, .ai, .inbox, .mods].contains(self) }
+    var inSettings: Bool { [.settings, .usage, .ai, .inbox].contains(self) }
   }
 
   /** What finishes a stop: sending a message, typing /, opening Your turn, or a tap on the control. */
@@ -73,7 +71,7 @@ enum Tour {
     /** said instead of `body` in the phone app, where the web's words point at something it doesn't have */
     var phoneBody: String? = nil
     var doIt: DoIt
-    /** a mod this stop belongs to; when it's off the card offers a switch (never turned on for you) */
+    /** an item this stop belongs to; until it's added the card offers it (never added for you) */
     var mod: FeatureKey? = nil
     /** guests can't use it, so they skip it */
     var noGuests = false

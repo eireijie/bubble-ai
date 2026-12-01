@@ -201,7 +201,7 @@ export class Storage {
       return new WebdavProvider(r.url!, async () => {
         if (r.sign_in === "password-manager") return this.hub.logins.credentials(r.workspace_id, r.login_item_id!);
         const s = this.unseal<Secret>(r.secret_enc);
-        if (!s?.password) throw new StorageError("This storage has no password saved. Connect it again from Settings → Storage.", 412);
+        if (!s?.password) throw new StorageError("This storage has no password saved. Connect it again from Storage's page in the Marketplace.", 412);
         return { username: s.username ?? r.account, password: s.password };
       }, this.fetch);
     }
@@ -213,9 +213,9 @@ export class Storage {
   private async accessToken(connectionId: string): Promise<string> {
     const r = this.row(connectionId);
     const s = r && this.unseal<Secret>(r.secret_enc);
-    if (!r || !s?.accessToken) throw new StorageError("This storage isn't signed in. Sign in again from Settings → Storage.", 412);
+    if (!r || !s?.accessToken) throw new StorageError("This storage isn't signed in. Sign in again from Storage's page in the Marketplace.", 412);
     if (!s.expiresAt || s.expiresAt - Date.now() > 60_000) return s.accessToken;
-    if (!s.refreshToken || !s.clientId) throw new StorageError("The sign-in ran out. Sign in again from Settings → Storage.", 412);
+    if (!s.refreshToken || !s.clientId) throw new StorageError("The sign-in ran out. Sign in again from Storage's page in the Marketplace.", 412);
     const tokens = await this.exchange(r.service as "gdrive" | "dropbox", { grant_type: "refresh_token", refresh_token: s.refreshToken }, { clientId: s.clientId, clientSecret: s.clientSecret });
     const next: Secret = { ...s, accessToken: tokens.access_token, expiresAt: tokens.expires_in ? Date.now() + tokens.expires_in * 1000 : undefined, refreshToken: tokens.refresh_token ?? s.refreshToken };
     this.db.prepare("UPDATE storage_connections SET secret_enc = ? WHERE id = ?").run(this.seal(next), connectionId);
@@ -341,7 +341,7 @@ export class Storage {
   /** The service sent the person back with a code: swap it for tokens and save the connection. */
   async oauthFinish(state: string, code: string): Promise<StorageConnection> {
     const p = this.pending.get(state);
-    if (!p || p.kind !== "oauth") throw new StorageError("That sign-in ran out. Start again from Settings → Storage.", 410);
+    if (!p || p.kind !== "oauth") throw new StorageError("That sign-in ran out. Start again from Storage's page in the Marketplace.", 410);
     this.pending.delete(state);
     const t = await this.exchange(p.service, { grant_type: "authorization_code", code, redirect_uri: p.redirect, code_verifier: p.verifier }, p.app);
     const secret: Secret = { accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: t.expires_in ? Date.now() + t.expires_in * 1000 : undefined, clientId: p.app.clientId, clientSecret: p.app.clientSecret };
@@ -401,7 +401,7 @@ export class Storage {
     const c = this.forAgent(agent).find((x) => x.id === ref || x.name.toLowerCase() === ref.trim().toLowerCase());
     if (!c) {
       const names = this.forAgent(agent).map((x) => x.name);
-      throw new StorageError(names.length ? `You have no storage called "${ref}". You have: ${names.join(", ")}.` : "You don't have any storage. A person adds it in Settings → Storage.", 404);
+      throw new StorageError(names.length ? `You have no storage called "${ref}". You have: ${names.join(", ")}.` : "You don't have any storage. A person adds it on Storage's page in the Marketplace.", 404);
     }
     return this.row(c.id)!;
   }
@@ -420,7 +420,7 @@ export class Storage {
     const folders = JSON.parse(r.folders_json) as StorageFolder[];
     const folder = folderFor(p, folders);
     if (!folder) throw new StorageError(`${p} is outside the folders you can use on ${r.name}: ${folders.map((f) => f.path).join(", ")}.`, 403);
-    if (need === "write" && folder.access !== "write") throw new StorageError(`${folder.path} on ${r.name} is read only for agents. Ask the person to allow changes there in Settings → Storage.`, 403);
+    if (need === "write" && folder.access !== "write") throw new StorageError(`${folder.path} on ${r.name} is read only for agents. Ask the person to allow changes there on Storage's page in the Marketplace.`, 403);
     return { path: p, folder };
   }
 

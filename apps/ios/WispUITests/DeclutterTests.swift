@@ -1,6 +1,6 @@
 import XCTest
 
-/** Screenshots of the change card, Usage, Background and Mods, against WispUITests/Fixtures/hub.py. */
+/** Screenshots of the change card, Usage and Background, against WispUITests/Fixtures/hub.py. */
 @MainActor
 final class DeclutterTests: XCTestCase {
   private let app = XCUIApplication()
@@ -53,10 +53,6 @@ final class DeclutterTests: XCTestCase {
     XCTAssertTrue(app.buttons["allowance-Medium"].waitForExistence(timeout: 10))
     settle()
     shot("usage")
-    tap("settings-back")
-    tap("profile-settings-mods")
-    settle()
-    shot("mods")
   }
 
   private func tap(_ id: String) {

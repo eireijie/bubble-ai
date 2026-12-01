@@ -61,7 +61,8 @@ import {
 } from "@bubble-ai/core";
 import { HOOK_MAX_BODY, newHookToken } from "./team-starts.ts";
 import { HOOK_PATH } from "./reach.ts";
-import { VaultError, notePath } from "@bubble-ai/vault";
+import { VaultError, mentions as namesIn, notePath } from "@bubble-ai/vault";
+import { handedTo } from "./memory.ts";
 import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
 import { bearer, hashPassword, issueToken, resolveToken, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
@@ -89,6 +90,7 @@ import { registerStorageApi } from "./api-storage.ts";
 import { registerAppleApi } from "./api-apple.ts";
 import { registerDeviceAppsApi } from "./api-device-apps.ts";
 import { DRAFT_TITLE, registerTeamDraftApi } from "./team-drafts.ts";
+import { reportTask } from "./task-report.ts";
 import { registerRemoteMcp } from "./remote-mcp.ts";
 import { agentPolicy } from "./policy.ts";
 import { FEATURE_PRESET, createOrganization, registerOrgApi } from "./api-orgs.ts";
@@ -1234,10 +1236,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const ch = channelVisible(c, (req.params as { id: string }).id);
     if (!ch) return reply.code(404).send({ error: "channel not found" });
-    const q = req.query as { thread?: string; before?: string; limit?: string };
+    const q = req.query as { thread?: string; before?: string; limit?: string; latest?: string };
     const messages = store.withReactions(store.messages(ch.id, { threadId: q.thread, before: q.before, limit: limitParam(q.limit, 50, 200) }));
     // replies in a thread can have sub-threads of their own
-    return { messages: messages.map((m) => messageView(c, m)), replyCounts: store.replyCounts(messages.filter((m) => m.id !== q.thread).map((m) => m.id)) };
+    const roots = messages.filter((m) => m.id !== q.thread).map((m) => m.id);
+    // ?latest=1: each thread's last reply too, so an agent reading the chat sees the answers in its threads
+    const latest = q.latest ? Object.fromEntries(Object.entries(store.latestReplies(roots)).map(([k, m]) => [k, messageView(c, m)])) : undefined;
+    return { messages: messages.map((m) => messageView(c, m)), replyCounts: store.replyCounts(roots), ...(latest ? { latestReplies: latest } : {}) };
   });
 
   app.post("/api/channels/:id/messages", async (req, reply) => {
@@ -1246,12 +1251,16 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const ch = channelVisible(c, (req.params as { id: string }).id);
     if (!ch) return reply.code(404).send({ error: "channel not found" });
     if (ch.archivedAt) return reply.code(409).send({ error: `#${ch.name} is archived; unarchive it to post here` });
-    const body = parse(z.object({ body: z.string().max(40_000), voice: z.boolean().optional(), threadId: z.string().nullable().optional(), replyToId: z.string().nullable().optional(), fileIds: z.array(z.string()).max(20).default([]) }), req.body, reply);
+    const body = parse(z.object({ body: z.string().max(40_000), voice: z.boolean().optional(), threadId: z.string().nullable().optional(), topLevel: z.boolean().optional(), replyToId: z.string().nullable().optional(), fileIds: z.array(z.string()).max(20).default([]) }), req.body, reply);
     if (!body) return;
     const files = body.fileIds.map((fid) => store.file(fid)).filter((f) => f && f.workspaceId === c.workspaceId);
     if (!body.body.trim() && !files.length) return reply.code(400).send({ error: "empty message" });
+    // the run an agent posts from: an agent working in a thread of this chat talks in that thread
+    // unless it asks for the top, so whoever it asks sees what it's about (and answers there)
+    const from = c.actor.kind === "agent" ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
+    const inRunThread = from && !from.kind && from.channelId === ch.id && from.threadId && !body.topLevel && body.threadId === undefined ? from.threadId : null;
     // any message can start a thread, a reply in a thread too (a sub-thread)
-    const threadId = body.threadId ?? null;
+    const threadId = body.threadId ?? inRunThread ?? null;
     if (threadId) {
       const root = store.message(threadId);
       if (!root || root.channelId !== ch.id) return reply.code(400).send({ error: "thread not in channel" });
@@ -1272,7 +1281,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     store.addChannelMember(ch.id, c.actor);
     // a file it posts here itself isn't attached to its reply again
     if (c.actor.kind === "agent" && files.length) hub.detachFromRun(c.actor.id, files.map((f) => f!.id));
-    return hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: requesterOf(c) });
+    const posted = hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: requesterOf(c) });
+    if (from && from.status === "running") hub.runPosted(from.id, posted.id);
+    return posted;
   });
 
   /** Ask again after a failed run. Goes through the same "who can ask it" rules as a new message. */
@@ -1953,10 +1964,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       body: `@${o.target.handle} New task **${task.title}**${task.brief.trim() && task.brief.trim() !== task.title.trim() ? `\n\n${task.brief}` : ""}`,
       parts: [{ type: "task" as const, taskId: task.id }, ...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name }))],
       hop: o.hop,
-      replyInThread: true,
+      // the one it's for is woken here, in the task's own thread; other names in the brief are talk
+      route: false,
       onBehalfOf: o.onBehalfOf,
     });
     db.prepare("UPDATE tasks SET thread_id = ? WHERE id = ?").run(msg.id, task.id);
+    hub.wake(o.target.id, msg, o.workspaceId, msg.id, o.onBehalfOf);
     hub.broadcast(o.workspaceId, { type: "tasks_changed" });
     return store.task(task.id)!;
   }
@@ -1987,6 +2000,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // "auto": the workspace's lead, who splits it up; "team:<channel>" or "#channel": that channel team's lead
     const toTeam = body.to.startsWith("team:") ? body.to.slice(5) : body.to.startsWith("#") ? body.to : null;
     const teamTo = toTeam !== null ? store.teamByName(c.workspaceId, toTeam) : undefined;
+    // a team that works in steps takes the work through its steps, not as a task for its lead
+    const stepped = teamTo && !body.channelId ? channelVisible(c, teamTo.channelId) : undefined;
+    if (stepped && hub.flows.runsSteps(stepped)) {
+      const r = runTeam(c, stepped, body.title, body.brief, running);
+      return "error" in r ? reply.code(r.status).send({ error: r.error }) : r.task;
+    }
     if (toTeam !== null && !teamTo?.leadId) return reply.code(404).send({ error: teamTo ? `#${teamTo.name} has no lead yet` : "no channel with a team called that" });
     const target = body.to === "auto" ? workspaceLead(store, c.workspaceId) : teamTo ? store.agent(teamTo.leadId!) : (store.agentByHandle(c.workspaceId, body.to.replace(/^@/, "")) ?? store.agent(body.to));
     if (!target || target.workspaceId !== c.workspaceId) return reply.code(404).send({ error: body.to === "auto" ? "add an agent first" : "agent not found" });
@@ -2015,7 +2034,51 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
             : requesterDm(c, target.id);
     if (!ch) return reply.code(404).send({ error: "channel not found" });
     const threadId = onChart && running?.threadId && store.message(running.threadId)?.channelId === ch.id ? running.threadId : null;
-    return delegate({ workspaceId: c.workspaceId, author: c.actor, from: c.actor, target, title: body.title, brief: body.brief, channelId: ch.id, fileIds: body.fileIds, hop: running ? running.hop + 1 : 0, parentId: parent?.id ?? null, threadId, onBehalfOf: requesterOf(c) });
+    const task = delegate({ workspaceId: c.workspaceId, author: c.actor, from: c.actor, target, title: body.title, brief: body.brief, channelId: ch.id, fileIds: body.fileIds, hop: running ? running.hop + 1 : 0, parentId: parent?.id ?? null, threadId, onBehalfOf: requesterOf(c) });
+    // the result comes back where the agent handed the work out (the person's chat with it, its thread), not where the work happens
+    if (c.actor.kind === "agent" && running) store.setTaskOrigin(task.id, { channelId: running.channelId, threadId: running.threadId });
+    return task;
+  });
+
+  /**
+   * Take a request through a team's steps, as a person's new message in its chat does. An agent
+   * that runs a team gets a task for it, which finishes with the team's result: the result comes
+   * back to that agent where it was working, as any task's does.
+   */
+  function runTeam(c: Caller, channel: NonNullable<ReturnType<typeof store.channel>>, title: string, request: string, running: ReturnType<typeof hub.currentRun>): { task: NonNullable<ReturnType<typeof store.task>>; flowId: string } | { status: number; error: string } {
+    if (!hub.flows.runsSteps(channel)) return { status: 409, error: `#${channel.name} has no steps to run. Hand it work with task_delegate instead.` };
+    const policy = agentPolicy(hub, c.workspaceId);
+    const hop = running ? running.hop + 1 : 0;
+    if (hop > policy.maxHops) return { status: 429, error: `Not starting #${channel.name}: too many hand-offs in a row (${policy.maxHops}).` };
+    const text = [title.trim(), request.trim() && request.trim() !== title.trim() ? request.trim() : ""].filter(Boolean).join("\n\n");
+    if (c.actor.kind === "agent") store.addChannelMember(channel.id, c.actor);
+    const msg = hub.postMessage({ channelId: channel.id, author: c.actor, body: text, hop, route: false, onBehalfOf: requesterOf(c) });
+    const task = store.createTask({ workspaceId: c.workspaceId, from: c.actor, toAgentId: null, title: `#${channel.name}: ${title.trim()}`.slice(0, 200), brief: request, channelId: channel.id, threadId: msg.id, teamId: store.team(channel.id)?.id ?? null });
+    if (c.actor.kind === "agent" && running) store.setTaskOrigin(task.id, { channelId: running.channelId, threadId: running.threadId });
+    const flow = hub.flows.start(msg, c.workspaceId, requesterOf(c), 0, undefined, task.id);
+    if (!flow) {
+      store.updateTask(task.id, "failed", `#${channel.name} couldn't start its steps.`);
+      return { status: 409, error: `#${channel.name} couldn't start its steps.` };
+    }
+    hub.broadcast(c.workspaceId, { type: "tasks_changed" });
+    return { task: store.task(task.id)!, flowId: flow.id };
+  }
+
+  /** team_run: an agent (or a person, from the API) takes a request through a team's steps. */
+  app.post("/api/teams/run", async (req, reply) => {
+    const c = need(req, reply, { notGuest: true });
+    if (!c) return;
+    const body = parse(z.object({ team: z.string().min(1), request: z.string().min(1).max(20_000), title: z.string().max(200).optional() }), req.body, reply);
+    if (!body) return;
+    const name = body.team.replace(/^(team:|#)/, "");
+    const t = store.teamByName(c.workspaceId, name);
+    const channel = t ? channelVisible(c, t.channelId) : store.channels(c.workspaceId).find((x) => x.kind === "channel" && (x.name === name || x.id === name) && channelVisible(c, x.id));
+    if (!channel) return reply.code(404).send({ error: `There's no team called #${name}. See teams_list.` });
+    const running = c.actor.kind === "agent" ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
+    const title = body.title?.trim() || body.request.trim().split("\n")[0].slice(0, 120);
+    const r = runTeam(c, channel, title, body.request === title ? "" : body.request, running);
+    if ("error" in r) return reply.code(r.status).send({ error: r.error });
+    return { taskId: r.task.id, flowId: r.flowId, channel: channel.name, threadId: r.task.threadId };
   });
 
   /**
@@ -2042,7 +2105,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (store.tasks(task.workspaceId).some((t) => t.reviewOf === task.id && (t.status === "open" || t.status === "in_progress"))) return;
     const author = task.toAgentId ? store.agent(task.toAgentId) : undefined;
     if (!author) return;
-    delegate({
+    const review = delegate({
       workspaceId: task.workspaceId,
       author: { kind: "agent", id: author.id },
       from: task.from,
@@ -2056,6 +2119,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       reviewOf: task.id,
       onBehalfOf,
     });
+    // the review's verdict goes back where the work was handed out
+    const origin = store.taskOrigin(task.id);
+    if (origin) store.setTaskOrigin(review.id, origin);
   }
 
   app.patch("/api/tasks/:id", async (req, reply) => {
@@ -2067,33 +2133,22 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // verdict: a review step (or a review of a piece) approves the work or sends it back
     const body = parse(z.object({ status: z.enum(["open", "in_progress", "done", "failed"]), result: z.string().max(40_000).optional(), verdict: z.enum(["approved", "changes"]).optional() }), req.body, reply);
     if (!body) return;
+    // a task that was already finished says nothing new: no second report, nobody woken again
+    const wasFinished = task.status === "done" || task.status === "failed";
+    const finishing = (body.status === "done" || body.status === "failed") && !wasFinished;
+    if (wasFinished && body.status === task.status) {
+      if (body.result && body.result !== task.result) store.updateTask(task.id, task.status, body.result);
+      return { ...store.task(task.id)!, note: `This task was already ${task.status}; nothing was posted again and nobody was woken.` };
+    }
     const updated = store.updateTask(task.id, body.status, body.result)!;
     hub.broadcast(c.workspaceId, { type: "tasks_changed" });
     // a drawn team's answer is JSON for the draft, not something to post in the person's chat
-    if ((body.status === "done" || body.status === "failed") && task.channelId && task.title !== DRAFT_TITLE) {
-      const requester = task.from.kind === "agent" ? `@${store.agent(task.from.id)?.handle} ` : "";
-      // a subtask says how far along its parent is, so whoever planned it knows when to wrap up
-      const parent = task.parentId ? store.task(task.parentId) : undefined;
-      const siblings = parent ? store.subtasks(parent.id) : [];
-      const progress = parent ? `\n\nPart of **${parent.title}** (\`${parent.id}\`): ${siblings.filter((t) => t.status === "done").length}/${siblings.length} subtasks done.` : "";
-      // a hand-off in a sub-thread reports back in the thread it came from, where the lead and the person are
-      const above = task.threadId ? (store.message(task.threadId)?.threadId ?? null) : null;
-      // Mentioning the requesting agent hands the result back to it.
-      const message = hub.postMessage({
-        channelId: task.channelId,
-        threadId: above ?? task.threadId,
-        author: c.actor,
-        body: `${requester}Task **${task.title}** ${body.status === "done" ? "is done" : "failed"}.${body.result ? `\n\n${body.result}` : ""}${progress}`,
-        ...(above ? { parts: [{ type: "task" as const, taskId: task.id }] } : {}),
-        hop: 1,
-        route: task.from.kind === "agent",
-        onBehalfOf: requesterOf(c),
-      });
-      if (body.result) hub.taskReplyPosted(task, message, body.result);
+    if (finishing && task.channelId && task.title !== DRAFT_TITLE) {
+      // said once in the task's thread; the agent that handed it out gets it where it was working
+      const message = reportTask(hub, updated, { author: c.actor, onBehalfOf: requesterOf(c) });
+      if (message && body.result) hub.taskReplyPosted(task, message, body.result);
     }
-    // a task that was already finished doesn't move a team's request on again
-    const wasFinished = task.status === "done" || task.status === "failed";
-    const flowReviews = (body.status === "done" || body.status === "failed") && !wasFinished ? hub.flows.taskFinished(updated, body.verdict ?? null) : false;
+    const flowReviews = finishing ? hub.flows.taskFinished(updated, body.verdict ?? null) : false;
     if (body.status === "done" && !flowReviews && !hub.flows.inFlow(updated)) requestReview(updated, requesterOf(c));
     return updated;
   });
@@ -2606,7 +2661,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const [note, [last]] = await Promise.all([vaultOf(c).read(p), vaultOf(c).history(p, 1).catch(() => [])]);
     // an agent reading one of its skills during a run is using it
     if (c.actor.kind === "agent") hub.skillRead(c.actor.id, note.path, req.headers["x-wisp-run"]);
-    return { ...note, access: memory(c)(p).level, backlinks: vaultOf(c).backlinks(note.path, readable(c)), editedBy: last?.author ?? null, editedAt: last?.date ?? null };
+    // a handoff (memory_handoff) leaves the reader's "Handed to you" list once it's opened
+    if (c.actor.kind === "agent" && note.frontmatter.type === "handoff") store.markHandoffRead(c.actor.id, note.path);
+    const canRead = readable(c);
+    return { ...note, access: memory(c)(p).level, backlinks: vaultOf(c).backlinks(note.path, canRead), outgoing: vaultOf(c).linksOut(note.path, canRead), editedBy: last?.author ?? null, editedAt: last?.date ?? null };
   });
 
   app.put("/api/vault/note", async (req, reply) => {
@@ -2647,7 +2705,114 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const from = body && noteFor(c, body.from, "edit", reply);
     const to = from && noteFor(c, body.to, "edit", reply);
     if (!from || !to) return;
-    return vaultOf(c).move(from, to, commitAuthor(c));
+    // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
+    const check = memory(c);
+    const moved = await vaultOf(c).move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
+    const canRead = readable(c);
+    return { ...moved, notRelinked: moved.notRelinked.filter(canRead) };
+  });
+
+  /**
+   * memory_handoff: an agent passes something on to another agent, a team or all agents. It becomes
+   * a note in the sender's own folder (agents/<id>/handoffs/), so only the people and the agents
+   * it's for can read it, shared read-only with them (as memory_share does), along with any of the
+   * sender's own notes it links to. Until they open it with memory_read, it's listed under
+   * "Handed to you" when they start working (AgentMemory).
+   */
+  app.post("/api/vault/handoff", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(400).send({ error: "agents only; people can share a note from Memory" });
+    const body = parse(z.object({ to: z.string().trim().min(1).max(100), title: z.string().trim().min(1).max(120), text: z.string().max(50_000), links: z.array(z.string().max(300)).max(20).optional() }), req.body, reply);
+    if (!body) return;
+    if (holdsSecret(`${body.title}\n${body.text}`)) return reply.code(400).send({ error: NO_SECRETS });
+    const subject = shareSubject(c, body.to);
+    if (!subject) return reply.code(404).send({ error: `no agent or team called "${body.to}"` });
+    if (subject.kind === "agent" && subject.id === c.actor.id) return reply.code(400).send({ error: "that's you; hand it to another agent" });
+    const me = store.agent(c.actor.id)!;
+    const to = subject.kind === "agent" ? `@${store.agent(subject.id)!.handle}` : subject.kind === "team" ? `#${subject.name}` : "all agents";
+    const vault = vaultOf(c);
+    const today = new Date().toISOString().slice(0, 10);
+    const slug = body.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "") || "handoff";
+    const dir = `agents/${me.id}/handoffs`;
+    const taken = new Set(vault.list((p) => p.startsWith(dir + "/")).map((n) => n.path.toLowerCase()));
+    let p = `${dir}/${today}-${slug}.md`;
+    for (let i = 2; taken.has(p.toLowerCase()); i++) p = `${dir}/${today}-${slug}-${i}.md`;
+    const canRead = readable(c);
+    const links = (body.links ?? []).map((l) => l.trim().replace(/^\[\[|\]\]$/g, "").replace(/\.md$/i, "")).filter(Boolean);
+    const content = [
+      `---\ntype: handoff\nfrom: "@${me.handle}"\nto: "${to.replace(/"/g, "'")}"\ncreated: ${today}\n---`,
+      `# ${body.title.replace(/\s+/g, " ")}`,
+      body.text.trim(),
+      links.length ? `Links: ${links.map((l) => `[[${l}]]`).join(", ")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
+    const saved = await vault.write(p, content + "\n", commitAuthor(c), `Hand "${body.title.slice(0, 80)}" to ${to}`);
+    hub.autoMemory.saved(run?.id, saved.path);
+    const shared = shareWith(c, saved.path, to);
+    if ("error" in shared) return reply.code(shared.status).send({ error: shared.error });
+    // the sender's own notes it links to would be out of their reach: share those too
+    const alsoShared: string[] = [];
+    for (const l of links) {
+      const hit = vault.resolveLink(l, saved.path, canRead);
+      if (hit && hit !== saved.path && hit.toLowerCase().startsWith(`agents/${me.id}/`.toLowerCase()) && !("error" in shareWith(c, hit, to))) alsoShared.push(hit);
+    }
+    return { path: saved.path, to, alsoShared };
+  });
+
+  /** Obsidian's linked and unlinked mentions of a note, among the notes the caller can read. */
+  app.get("/api/vault/mentions", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
+    if (!p) return;
+    return vaultOf(c).mentions(p, readable(c));
+  });
+
+  /** Turn the first unlinked mention of `target` in the note at `path` into a [[link]]. */
+  app.post("/api/vault/link-mention", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const body = parse(z.object({ path: z.string().min(1), target: z.string().min(1) }), req.body, reply);
+    const p = body && noteFor(c, body.path, "edit", reply);
+    const target = p && noteFor(c, body.target, "read", reply);
+    if (!p || !target) return;
+    const saved = await vaultOf(c).linkMention(p, target, commitAuthor(c));
+    return { ok: true, path: saved.path };
+  });
+
+  /**
+   * Every handoff (memory_handoff) the caller can read, newest first: who it's from and for, which
+   * agents have opened it, and whether it's waiting on the caller (an agent it's for that hasn't
+   * opened it, or a person its `to:` names).
+   */
+  app.get("/api/vault/handoffs", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    const vault = vaultOf(c);
+    const readers = store.handoffReaders();
+    const me = c.actor.kind === "agent" ? store.agent(c.actor.id) : undefined;
+    const teams = me ? store.teams(c.workspaceId) : [];
+    const person = c.actor.kind === "user" ? store.user(c.actor.id) : undefined;
+    const out: { path: string; title: string; from: string; to: string; created: string; updatedAt: number; excerpt: string; readBy: string[]; forYou: boolean }[] = [];
+    for (const h of vault.ofType("handoff", readable(c))) {
+      const note = await vault.read(h.path).catch(() => null);
+      if (!note) continue;
+      const field = (k: string) => (typeof note.frontmatter[k] === "string" ? (note.frontmatter[k] as string) : "");
+      const [from, to] = [field("from"), field("to")];
+      const readBy = (readers.get(h.path.toLowerCase()) ?? [])
+        .map((id) => store.agent(id))
+        .filter((a) => a && a.workspaceId === c.workspaceId)
+        .map((a) => `@${a!.handle}`);
+      const gist = note.content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").replace(/^\s*#\s+.*$/m, "").replace(/\s+/g, " ").trim();
+      const forYou = me
+        ? handedTo(to, me, teams) && from.replace(/^@/, "").toLowerCase() !== me.handle.toLowerCase() && !readBy.includes(`@${me.handle}`)
+        : !!person?.name.trim() && namesIn(to.toLowerCase(), person.name.trim().toLowerCase().replace(/\s+/g, " "));
+      out.push({ path: h.path, title: h.title, from, to, created: field("created"), updatedAt: h.updatedAt, excerpt: gist.length > 200 ? gist.slice(0, 200) + "…" : gist, readBy, forYou });
+    }
+    return out.sort((a, b) => b.created.localeCompare(a.created) || b.updatedAt - a.updatedAt);
   });
 
   app.delete("/api/vault/note", async (req, reply) => {
@@ -2670,8 +2835,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply);
     if (!c) return;
     const q = req.query as { target?: string; from?: string };
-    const p = vaultOf(c).resolveLink(q.target ?? "", q.from);
-    return { path: p && readable(c)(p) ? p : null };
+    // resolved among the notes the caller can read, so a hidden note never shadows one it can open
+    return { path: vaultOf(c).resolveLink(q.target ?? "", q.from, readable(c)) };
   });
 
   app.get("/api/vault/history", async (req, reply) => {
@@ -2713,11 +2878,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/vault/changes", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const q = req.query as { limit?: string; author?: string; path?: string };
+    const q = req.query as { limit?: string; author?: string; path?: string; since?: string };
     const canRead = readable(c);
     const prefix = q.path ? cleanRulePath(q.path).toLowerCase() : "";
     const limit = limitParam(q.limit, 50, 200);
-    return (await vaultOf(c).changes(limit * 4))
+    const since = q.since ? new Date(q.since) : undefined;
+    if (since && Number.isNaN(since.getTime())) return reply.code(400).send({ error: "since: use a date like 2026-11-30 or 2026-11-30T09:00:00Z" });
+    return (await vaultOf(c).changes(limit * 4, { since }))
       .map((ch) => ({ ...ch, files: ch.files.filter((f) => canRead(f.path) && (!prefix || f.path.toLowerCase() === prefix || f.path.toLowerCase().startsWith(prefix + "/"))) }))
       .filter((ch) => ch.files.length && (!q.author || ch.author === q.author))
       .slice(0, limit);
@@ -2896,22 +3063,30 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!body) return;
     const path = rulePathFor(body.path, reply);
     if (path === null) return;
-    if (!path || !atLeast(memory(c)(path).level, "edit")) return reply.code(403).send({ error: "you can only share notes and folders you can edit" });
-    const w = body.with.replace(/^@/, "");
-    const agent = store.agentByHandle(c.workspaceId, w.toLowerCase());
-    const subject: Subject | null = /^all[ _-]?agents$/i.test(w)
-      ? { kind: "all_agents" }
-      : agent
-        ? { kind: "agent", id: agent.id }
-        : store.teamByName(c.workspaceId, w.replace(/^team\s+/i, ""))
-          ? { kind: "team", name: store.teamByName(c.workspaceId, w.replace(/^team\s+/i, ""))!.name }
-          : null;
-    if (!subject) return reply.code(404).send({ error: `no agent or team called "${body.with}"` });
-    const existing = store.accessRuleAt(c.workspaceId, path, subject);
-    if (existing?.createdBy?.kind === "user") return reply.code(409).send({ error: "a person already set access for them here; ask them to change it" });
-    if (existing && atLeast(existing.level, "read")) return existing;
-    return store.setAccessRule(c.workspaceId, { path, subject, level: "read", createdBy: c.actor });
+    const shared = shareWith(c, path, body.with);
+    return "error" in shared ? reply.code(shared.status).send({ error: shared.error }) : shared.rule;
   });
+
+  /** Who "@nova", "#web", "team web" or "all agents" is, as an access subject. */
+  function shareSubject(c: Caller, who: string): Subject | null {
+    const w = who.trim().replace(/^@/, "");
+    if (/^all[ _-]?agents$/i.test(w)) return { kind: "all_agents" };
+    const agent = store.agentByHandle(c.workspaceId, w.toLowerCase());
+    if (agent) return { kind: "agent", id: agent.id };
+    const team = store.teamByName(c.workspaceId, w.replace(/^team\s+/i, ""));
+    return team ? { kind: "team", name: team.name } : null;
+  }
+
+  /** Give an agent, a team or all agents read access to a note or folder the caller can edit (memory_share, memory_handoff). */
+  function shareWith(c: Caller, path: string, who: string): { rule: AccessRule } | { status: number; error: string } {
+    if (!path || !atLeast(memory(c)(path).level, "edit")) return { status: 403, error: "you can only share notes and folders you can edit" };
+    const subject = shareSubject(c, who);
+    if (!subject) return { status: 404, error: `no agent or team called "${who}"` };
+    const existing = store.accessRuleAt(c.workspaceId, path, subject);
+    if (existing?.createdBy?.kind === "user") return { status: 409, error: "a person already set access for them here; ask them to change it" };
+    if (existing && atLeast(existing.level, "read")) return { rule: existing };
+    return { rule: store.setAccessRule(c.workspaceId, { path, subject, level: "read", createdBy: c.actor }) };
+  }
 
   /** Everything an agent's memory access comes from, and who its own folder is shared with. */
   app.get("/api/access/agents/:id", async (req, reply) => {

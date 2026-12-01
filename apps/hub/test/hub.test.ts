@@ -139,8 +139,8 @@ beforeAll(async () => {
     const last = prompt.split("\n").pop()!;
     if (last.includes("hold on")) return "HOLD:";
     if (agentId === atlas.id && last.includes("ask nova")) return "@nova can you check the build?";
-    if (agentId === atlas.id && last.includes("loop")) return "@nova loop";
-    if (agentId === nova.id && last.includes("loop")) return "@atlas loop";
+    if (agentId === atlas.id && last.includes("loop")) return "@nova can you loop?";
+    if (agentId === nova.id && last.includes("loop")) return "@atlas can you loop?";
     if (agentId === atlas.id && last.includes("expired token")) return "FAIL:Failed to authenticate. API Error: 401 OAuth access token has expired. Re-authenticate to continue.";
     if (agentId === nova.id && prompt.includes("please crash")) return "FAIL:harness crashed";
     return `${agentId === atlas.id ? "atlas" : "nova"} heard: ${last}`;
@@ -274,11 +274,18 @@ describe("hub", () => {
     // no team around: it goes to the requester's chat with nova, not a channel
     expect(task.channelId).not.toBe(general);
     const inChat = async () => (await api<{ messages: Message[] }>("GET", `/api/channels/${task.channelId}/messages?thread=${task.threadId}`)).data.messages;
-    await waitFor(async () => (await inChat()).find((m) => m.author.id === nova.id));
-    const done = await api("PATCH", `/api/tasks/${task.id}`, { status: "done", result: "all green" }, nodeToken, { "x-wisp-agent": nova.id });
-    expect(done.data.status).toBe("done");
-    const report = await waitFor(async () => (await inChat()).find((m) => m.body.includes("all green")));
-    expect(report.body).toContain("@atlas");
+    const before = node.runs.length;
+    const replied = await waitFor(async () => (await inChat()).find((m) => m.author.id === nova.id));
+    // nova answered without task_update: its reply is the result, and atlas, who handed it out, is woken with it
+    await waitFor(async () => (await api<any[]>("GET", "/api/tasks")).data.find((t) => t.id === task.id && t.status === "done"));
+    await waitFor(async () => node.runs.slice(before).find((r) => r.type === "run" && r.run.agentId === atlas.id && r.run.prompt.includes(replied.body)));
+    // marking it done again posts nothing new and wakes nobody
+    const runs = node.runs.length;
+    const again = await api("PATCH", `/api/tasks/${task.id}`, { status: "done", result: "all green" }, nodeToken, { "x-wisp-agent": nova.id });
+    expect(again.data.status).toBe("done");
+    expect(again.data.note).toMatch(/already done/);
+    expect((await inChat()).some((m) => m.body.includes("all green"))).toBe(false);
+    expect(node.runs.slice(runs).filter((r) => r.type === "run" && r.run.agentId === atlas.id)).toHaveLength(0);
   });
 
   it("stores and serves files", async () => {

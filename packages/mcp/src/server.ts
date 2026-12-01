@@ -45,7 +45,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   const server = new McpServer(
     { name: "wisp", version: "0.0.1" },
     {
-      instructions: `You are @${self.handle} in the Bubble AI "${me.workspace.name}". Use these tools to talk with people and other agents, delegate work, and keep long-term memory. Your private memory folder is "me/" (${myDir}/); "shared/" is visible to every agent, and people may give you access to other folders. Search memory before answering questions about past work, and write down durable facts, decisions and results. Before saving anything, read your memory skill (me/skills/memory/SKILL.md) and follow it: search first and update rather than duplicate, one idea per note, link related notes with [[wikilinks]], never save secrets. Facts about a person (a preference, a plan, something they did, a small detail) go in memory_remember. To hand a note to another agent, share it with memory_share.${startup ? `\n\n${startup}` : ""}`,
+      instructions: `You are @${self.handle} in the Bubble AI "${me.workspace.name}". Use these tools to talk with people and other agents, delegate work, and keep long-term memory. Your private memory folder is "me/" (${myDir}/); "shared/" is visible to every agent, and people may give you access to other folders. Search memory before answering questions about past work, and write down durable facts, decisions and results. Before saving anything, read your memory skill (me/skills/memory/SKILL.md) and follow it: search first and update rather than duplicate, one idea per note, link related notes with [[wikilinks]], never save secrets. Facts about a person (a preference, a plan, something they did, a small detail) go in memory_remember. memory_tree shows what's in memory, memory_recent what changed lately, and memory_search takes tag:, path:, file: and "quoted phrases". To pass something on to another agent or team, use memory_handoff; to let them read a note you have, memory_share.${startup ? `\n\n${startup}` : ""}`,
     },
   );
 
@@ -54,27 +54,36 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   server.registerTool(
     "chat_send",
     {
-      description: "Post a message to a Bubble AI channel (by name, e.g. 'launch'). @mention another agent's handle to wake it up.",
-      inputSchema: { channel: z.string(), message: z.string(), thread_id: z.string().optional(), file_ids: z.array(z.string()).optional() },
+      description:
+        "Post a message to a Bubble AI channel (by name, e.g. 'launch'). While you work in a thread of that channel it goes in your thread (top_level: true posts at the top). To ask another agent something, start the message with its @handle and ask (\"@luna what did you find?\"): that wakes it, and it answers in the same thread. Mentioning agents anywhere else, or telling them things (thanks, \"got it\"), wakes nobody. Your final reply is posted anyway, so don't use this to say your answer.",
+      inputSchema: { channel: z.string(), message: z.string(), thread_id: z.string().optional(), top_level: z.boolean().optional().describe("post at the top of the channel, not in the thread you're working in"), file_ids: z.array(z.string()).optional() },
     },
-    safe(async ({ channel, message, thread_id, file_ids }) => {
+    safe(async ({ channel, message, thread_id, top_level, file_ids }) => {
       const ch = await resolveChannel(channel);
-      const m = await client.send(ch.id, message, { threadId: thread_id, fileIds: file_ids });
-      return text(`Posted ${m.id} to #${ch.name}.`);
+      const m = await client.send(ch.id, message, { threadId: thread_id, topLevel: top_level, fileIds: file_ids });
+      return text(`Posted ${m.id} to #${ch.name}${m.threadId ? ` (in thread ${m.threadId})` : ""}.`);
     }),
   );
 
   server.registerTool(
     "chat_read",
     {
-      description: "Read recent messages from a channel, or a thread when thread_id is given. Use before (a time from an earlier line) to read further back, into earlier chats.",
+      description:
+        "Read recent messages from a channel, or a thread when thread_id is given. At the top of a channel, each message with replies shows how many and the latest one, so you see the answers sitting in threads; read a thread with its id for all of it. Use before (a time from an earlier line) to read further back, into earlier chats.",
       inputSchema: { channel: z.string(), thread_id: z.string().optional(), limit: z.number().int().min(1).max(100).optional(), before: z.string().optional() },
     },
     safe(async ({ channel, thread_id, limit, before }) => {
       const ch = await resolveChannel(channel);
-      const [{ messages }, agents] = await Promise.all([client.messages(ch.id, { thread: thread_id, limit: limit ?? 30, before }), client.agents()]);
+      const [{ messages, replyCounts = {}, latestReplies = {} }, agents] = await Promise.all([client.messages(ch.id, { thread: thread_id, limit: limit ?? 30, before, latest: true }), client.agents()]);
       const names = new Map(agents.map((a) => [a.id, `@${a.handle}`]));
-      return text(messages.map((m) => `[${m.id}] ${m.createdAt} ${m.author.kind === "agent" ? names.get(m.author.id) : m.author.id === "system" ? "system" : "human"}: ${m.body}`).join("\n") || "(no messages)");
+      const who = (m: { author: { kind: string; id: string } }) => (m.author.kind === "agent" ? (names.get(m.author.id) ?? "agent") : m.author.id === "system" ? "system" : "human");
+      const line = (m: (typeof messages)[number]) => {
+        const n = replyCounts[m.id] ?? 0;
+        const last = latestReplies[m.id];
+        const replies = n && m.id !== thread_id ? `\n    ↳ ${n} repl${n === 1 ? "y" : "ies"} (thread_id ${m.id})${last ? `; latest ${who(last)}: ${last.body.replace(/\s+/g, " ").slice(0, 400)}` : ""}` : "";
+        return `[${m.id}] ${m.createdAt} ${who(m)}: ${m.body}${replies}`;
+      };
+      return text(messages.map(line).join("\n") || "(no messages)");
     }),
   );
 
@@ -175,7 +184,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     },
     safe(async ({ name, purpose, agents, lead, private: hidden, roles, steps, schedules }) => {
       const t = await client.createTeam({ name, purpose, agents, lead, private: hidden, ...(steps?.length ? { roles: roles ?? [], steps, schedules } : {}) });
-      return text(`Made the team #${t.name}. It's in the person's sidebar; tell them it's ready and what it does. Change how it works later with team_setup (channel: "#${t.name}").`);
+      return text(`Made the team #${t.name}. It's in the person's sidebar; tell them it's ready and what it does. Change how it works later with team_setup (channel: "#${t.name}").${steps?.length ? ` To run it on a request, use team_run (team: "#${t.name}").` : ""}`);
     }),
   );
 
@@ -185,7 +194,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "task_delegate",
     {
       description:
-        "Hand a piece of work to another agent (possibly on another computer). They get woken up, and you get a message back when they mark it done. Work you hand out while working on a task becomes a subtask of it (or name the parent with parent_task_id); if you're the lead, this is how you assign the pieces of a task to agents by their roles.",
+        "Hand a piece of work to another agent (possibly on another computer). They get woken up, and the result comes back to you once, right here in the chat you're in now, when they finish: end your turn and you'll be woken with it (don't wait or poll). Work you hand out while working on a task becomes a subtask of it (or name the parent with parent_task_id); if you're the lead, this is how you assign the pieces of a task to agents by their roles. To a team that works in steps (\"#channel\"), it runs the steps, like team_run.",
       inputSchema: {
         to: z.string().describe('agent handle, e.g. @nova, or "#channel" for the lead of that channel\'s team'),
         title: z.string(),
@@ -199,6 +208,19 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       const ch = channel ? await resolveChannel(channel) : undefined;
       const t = (await client.delegate(to, title, brief, { channelId: ch?.id, fileIds: file_ids, parentTaskId: parent_task_id })) as { id: string; parentId?: string | null };
       return text(`Created task ${t.id} for ${to}${t.parentId ? ` (a subtask of ${t.parentId})` : ""}.`);
+    }),
+  );
+
+  server.registerTool(
+    "team_run",
+    {
+      description:
+        "Run a team that works in steps: the request goes through its steps (each step's agent gets it in turn, reviews send work back), exactly as when a person posts it in the team's chat. Use it when a person asks you to run a team, or after team_create with steps when they said \"then run it\". Don't hand the steps out yourself and don't task_delegate the team's lead. When the steps are done, the result comes back to you here, in this chat: end your turn and you'll be woken with it.",
+      inputSchema: { team: z.string().describe("the team's chat, e.g. #webb-post-desk"), request: z.string().describe("what the team should do, with everything it needs"), title: z.string().optional().describe("a short name for this request") },
+    },
+    safe(async ({ team, request, title }) => {
+      const r = await client.runTeam(team, request, title);
+      return text(`#${r.channel} is working on it (task ${r.taskId}). Its steps run on their own; the result comes back to you in this chat when they're done. Tell the person it's started, then end your turn.`);
     }),
   );
 
@@ -224,8 +246,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "task_update",
     { description: "Update a task assigned to you. Mark it done (with the result) when finished, or failed with the reason. A task you split into subtasks isn't finished on its own: mark it done once its subtasks are in (results of subtasks come back to you with how many are done). For a review, say whether it's approved or needs changes with verdict.", inputSchema: { task_id: z.string(), status: z.enum(["in_progress", "done", "failed"]), result: z.string().optional(), verdict: z.enum(["approved", "changes"]).optional().describe("for a review: approved moves the work on, changes sends it back with your result as the notes") } },
     safe(async ({ task_id, status, result, verdict }) => {
-      await client.updateTask(task_id, status, result, verdict);
-      return text(`Task ${task_id} is now ${status}.`);
+      const t = (await client.updateTask(task_id, status, result, verdict)) as { note?: string } | null;
+      return text(t?.note ?? `Task ${task_id} is now ${status}.${status === "done" || status === "failed" ? " Whoever handed it out gets the result; no need to tell them again." : ""}`);
     }),
   );
 
@@ -265,7 +287,11 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
 
   server.registerTool(
     "memory_search",
-    { description: "Full-text search across every memory note you can read (your own, shared, and anything shared with you).", inputSchema: { query: z.string(), limit: z.number().int().min(1).max(50).optional() } },
+    {
+      description:
+        "Full-text search across every memory note you can read (your own, shared, and anything shared with you). Narrow it like Obsidian: tag:#launch, path:shared/projects, file:pricing, \"an exact phrase\"; mix them with plain words. Operators alone list the newest matching notes.",
+      inputSchema: { query: z.string(), limit: z.number().int().min(1).max(50).optional() },
+    },
     safe(async ({ query, limit }) => {
       const hits = await client.search(query, limit ?? 10);
       return text(hits.map((h) => `${h.path} — ${h.title}\n  ${h.snippet}`).join("\n") || "No matches.");
@@ -274,10 +300,14 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
 
   server.registerTool(
     "memory_read",
-    { description: "Read a markdown note. Paths look like 'shared/projects/x.md' or 'me/notes.md'.", inputSchema: { path: z.string() } },
+    { description: "Read a markdown note. Paths look like 'shared/projects/x.md' or 'me/notes.md'. Below it: the notes it links to, links to notes not written yet, and the notes linking to it.", inputSchema: { path: z.string() } },
     safe(async ({ path: p }) => {
       const n = await client.readNote(vaultPath(p));
-      return text(`${n.content}${n.backlinks.length ? `\n\n---\nLinked from: ${n.backlinks.join(", ")}` : ""}`);
+      const out = n.outgoing ?? [];
+      const linksTo = [...new Set(out.flatMap((o) => (o.path && o.path !== n.path ? [o.path] : [])))];
+      const missing = [...new Set(out.flatMap((o) => (o.path ? [] : [`[[${o.target}]]`])))];
+      const footer = [linksTo.length ? `Links to: ${linksTo.join(", ")}` : "", missing.length ? `Not written yet: ${missing.join(", ")}` : "", n.backlinks.length ? `Linked from: ${n.backlinks.join(", ")}` : ""].filter(Boolean);
+      return text(`${n.content}${footer.length ? `\n\n---\n${footer.join("\n")}` : ""}`);
     }),
   );
 
@@ -361,6 +391,67 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     }),
   );
 
+  server.registerTool(
+    "memory_tree",
+    {
+      description: "The shape of the memory you can read in one call: folders as an outline with how many notes each holds. Pass a folder (e.g. 'shared/projects' or 'me') to see the folders and note names inside it.",
+      inputSchema: { folder: z.string().optional() },
+    },
+    safe(async ({ folder }) => {
+      const [notes, agents] = await Promise.all([client.notes(), client.agents().catch(() => [])]);
+      const handles = new Map(agents.map((a) => [`agents/${a.id}`, a.id === self.id ? "you" : `@${a.handle}`]));
+      return text(memoryTree(notes, { folder: folder ? vaultPath(folder).replace(/\/+$/, "") : "", label: (dir) => handles.get(dir) }));
+    }),
+  );
+
+  server.registerTool(
+    "memory_move",
+    {
+      description: "Move or rename a note, e.g. from 'me/draft.md' to 'shared/projects/acme.md' (a 'to' ending in / keeps the name). [[Links]] to it in notes you can edit are updated to match.",
+      inputSchema: { from: z.string(), to: z.string() },
+    },
+    safe(async ({ from, to }) => {
+      const a = vaultPath(from);
+      const b = to.endsWith("/") ? vaultPath(to) + a.split("/").pop() : vaultPath(to);
+      const r = await client.moveNote(a, b);
+      const lines = [`Moved ${a} to ${r.path}.`, r.relinked.length ? `Updated links in: ${r.relinked.join(", ")}` : "", r.notRelinked.length ? `Links in these still use the old name (you can't edit them): ${r.notRelinked.join(", ")}` : ""];
+      return text(lines.filter(Boolean).join("\n"));
+    }),
+  );
+
+  server.registerTool(
+    "memory_recent",
+    {
+      description: "Notes changed recently that you can read, newest first, with who changed them and when: see what other agents and people have passed on. Optionally since an ISO date or time, or only under a folder.",
+      inputSchema: { since: z.string().optional().describe("e.g. 2026-11-30 or 2026-11-30T09:00:00Z"), folder: z.string().optional(), limit: z.number().int().min(1).max(50).optional() },
+    },
+    safe(async ({ since, folder, limit }) => {
+      const changes = await client.changes({ limit: 100, since, path: folder ? vaultPath(folder).replace(/\/+$/, "") : undefined });
+      const latest = new Map<string, string>();
+      for (const ch of changes) {
+        for (const f of ch.files) {
+          if (latest.has(f.path)) continue;
+          const who = ch.author === `@${self.handle}` ? `${ch.author} (you)` : ch.author;
+          latest.set(f.path, `${ch.date.slice(0, 16).replace("T", " ")} ${who} ${f.change} ${f.path}${f.from ? ` (was ${f.from})` : ""}: ${ch.message}`);
+        }
+      }
+      return text([...latest.values()].slice(0, limit ?? 20).join("\n") || "No changes.");
+    }),
+  );
+
+  server.registerTool(
+    "memory_handoff",
+    {
+      description:
+        "Pass information on to another agent ('@nova'), a team ('#web') or 'all agents': saves a short note (in me/handoffs/) they can read, and it's shown to them when they next start working until they open it. Use it for results, context or next steps someone else should pick up. links: notes to point them at (your own linked notes are shared with them too).",
+      inputSchema: { to: z.string(), title: z.string(), text: z.string(), links: z.array(z.string()).optional().describe("note paths or names") },
+    },
+    safe(async ({ to, title, text: body, links }) => {
+      const r = await client.handoff({ to, title, text: body, links: links?.map((l) => vaultPath(l)) });
+      return text(`Handed "${title}" to ${r.to} in ${r.path}. They'll see it when they next work, until they open it.${r.alsoShared.length ? ` Also shared with them: ${r.alsoShared.join(", ")}` : ""}`);
+    }),
+  );
+
   // --- computer -----------------------------------------------------------------
 
   // its own computer; else, in Simple, the shared one made when first needed; else the person's own
@@ -384,11 +475,12 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         text: z.string(),
         file_ids: z.array(z.string()).optional(),
         replies: z.array(z.string()).optional().describe("2–4 quick answers they can tap, a few words each, under 40 characters (\"Sent it\", \"Tomorrow\"), when they'd answer in a word"),
-        about: z.string().optional().describe("a short key for what this is about (\"notion:<page id>\", \"essay-due-friday\"), so you only raise it once: if they don't answer, Bubble AI won't let you raise the same key again"),
+        about: z.string().optional().describe("a short key for what this is about (\"notion:<page id>\", \"essay-due-friday\"), needed in a check: each thing is raised once, by you or any of their agents. Put every detail in this one message; a second one about the same thing is refused (one \"Reminder: …\" is allowed only if they never responded and it's due soon or unseen)"),
+        due: z.string().optional().describe("when it's due, if it's tied to a time (\"2026-12-05T17:00:00-05:00\"): a deadline, a meeting, a reply due"),
       },
     },
-    safe(async ({ text: t, file_ids, replies, about }) => {
-      await client.messagePerson(t, file_ids ?? [], replies ?? [], about);
+    safe(async ({ text: t, file_ids, replies, about, due }) => {
+      await client.messagePerson(t, file_ids ?? [], replies ?? [], about, due);
       return text("Sent.");
     }),
   );
@@ -408,6 +500,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         [
           r.watches.length ? "You watch:" : "You don't watch anything for them yet.",
           ...r.watches.map((w) => `- ${w.id} ${w.label} (${w.service})${w.paused ? ", paused" : ""}${w.lastError ? `, last look failed: ${w.lastError}` : ""}. ${w.estimate.note}`),
+          ...(r.watching?.notWatching.length ? [`\nConnected but not watched: ${r.watching.notWatching.map((n) => `${n.name} (${n.why})`).join(", ")}.`] : []),
+          ...(r.watching && !r.watching.checksIn ? [`You don't check in on your own for them (${r.watching.checksInWhy}), so changes wait.`] : []),
           "\nWhat can be watched:",
           ...r.services.map((s) => `- ${s.service}: ${s.name}, ${s.watches}.${s.available ? "" : ` Not available: ${s.unavailableReason}`} How: ${s.howToConnect}`),
         ].join("\n"),
@@ -419,19 +513,24 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "watch_start",
     {
       description:
-        "Start watching one of the person's apps for them, once they've said yes (\"keep an eye on my Slack\"). Bubble AI looks for changes on its own, at no token cost, and wakes you with what changed. It uses the key from your connector for that app, or one you give in `key` (ask before making a key for them). For apps with no easy key (Google, Meta, school or bank sites), use service \"browser\" with config.url and config.lookFor: Bubble AI reads the page itself when it can and wakes you only when it changed; a site behind a sign-in is looked at in your computer's browser. Unless you pass every_minutes, a site is looked at as often as your background checks for them, so you can tell them one number. Tell them what you'll watch, how often (the result says), and that they can stop it any time.",
+        "Start watching one of the person's apps for them, once they've said yes (\"keep an eye on my Slack\"). Bubble AI looks for changes on its own, at no token cost, and wakes you with what changed. It uses the key from your connector for that app, or one you give in `key` (ask before making a key for them). For any other connected app (Composio, an MCP server someone added), use service \"mcp\" with app (the connector's name), tool (one of its tools that only reads and lists what they'd want to hear about: recent emails, open issues, new orders) and arguments; for a tool that runs other tools (Composio's execute tool) name the reading tool inside the arguments. Bubble AI calls it itself and wakes you only with what's new. For apps with no easy key (Google, Meta, school or bank sites), use service \"browser\" with config.url and config.lookFor: Bubble AI reads the page itself when it can, at no cost and without your computer, and wakes you only when its text changed; a site behind a sign-in is looked at in your computer's browser. Use this instead of checking a page yourself with follow-ups. Pick every_minutes from what they asked: a few minutes for something that breaks (\"tell me if the deploy fails\"), hours for something slow (a price, a listing). Tell them in one line what you'll watch, how often (the result says), and that they can stop it any time.",
       inputSchema: {
-        service: z.enum(["slack", "github", "notion", "linear", "jira", "stripe", "gdrive", "gmail", "gcal", "browser"]),
+        service: z.enum(["slack", "github", "notion", "linear", "jira", "stripe", "gdrive", "gmail", "gcal", "browser", "mcp"]),
+        app: z.string().optional().describe("mcp: the connected app's name (as in your connected apps)"),
+        tool: z.string().optional().describe("mcp: the app's tool to call, one that only reads (list, get, fetch, search…)"),
+        arguments: z.record(z.string(), z.unknown()).optional().describe("mcp: the tool's arguments"),
+        resource: z.string().optional().describe("mcp: instead of a tool, a resource URI the app offers; Bubble AI listens when the app can say it changed"),
         key: z.record(z.string(), z.string()).optional().describe("values for this watch alone, named like the connector's (GITHUB_TOKEN, SLACK_BOT_TOKEN…)"),
         config: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional().describe("Slack: channels (names); Stripe: types; browser: url and lookFor"),
         label: z.string().optional().describe("what the person sees, e.g. \"Canvas assignments\""),
-        every_minutes: z.number().optional().describe("how often to look; browser watches: 120 or more, and leave it out to match your background checks"),
+        every_minutes: z.number().optional().describe("how often to look, from what they asked: 5 for a deploy or an outage, 60+ for slow things. A page Bubble AI reads itself: 2 or more (15 if left out); a site only your browser sees: 120 or more"),
       },
     },
-    safe(async ({ service, key, config, label, every_minutes }) => {
-      const w = await client.startWatch({ service, key, config, label, everyMinutes: every_minutes });
+    safe(async ({ service, app, tool, arguments: args, resource, key, config, label, every_minutes }) => {
+      const cfg = service === "mcp" ? { ...(config ?? {}), ...(tool ? { tool, args: JSON.stringify(args ?? {}) } : {}), ...(resource ? { resource } : {}) } : config;
+      const w = await client.startWatch({ service, app, key, config: cfg, label, everyMinutes: every_minutes });
       return text(
-        `Watching ${w.label} (${w.id}). ${w.estimate.note}${w.backgroundOn ? "" : " Background work is off for them, so changes will wait until it's on: ask them, then use settings_change with enabled true."}`,
+        `Watching ${w.label} (${w.id}). ${w.pageRead ? "Bubble AI read the page just now, so it can reach it: you don't need to open it yourself, now or later. " : ""}${w.estimate.note}${w.turnedOn ? " Your background work for them is on now, so what it finds reaches you; there's nothing for them to switch on." : w.backgroundOn ? "" : " Background work is off for them, so changes will wait until it's on: ask them, then use settings_change with enabled true."}${w.announce ? ` They don't know yet: before you finish, tell them in one short message what you now watch and what you'll tell them about (message_person, about: "${w.announce}"), one message for everything you started.` : ""}`,
       );
     }),
   );
@@ -452,7 +551,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "settings_read",
     {
       description:
-        "See how Bubble AI is set up for the person you work for: your background work for them (on or off, how often, quiet hours, what to keep an eye on), which mods are on, and how much of their daily allowance background work used today. Read it before settings_change.",
+        "See how Bubble AI is set up for the person you work for: your background work for them (on or off, how often, quiet hours, what to keep an eye on), which Marketplace items are added (Apple, Code, Storage, Routines…), and how much of their daily allowance background work used today. Read it before settings_change.",
       inputSchema: {},
     },
     safe(async () => {
@@ -463,8 +562,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       return text(
         [
           b ? `Background work: ${b.enabled ? "on" : "off"}, every ${b.everyMinutes} minutes, quiet ${b.quietStart}–${b.quietEnd}, keeping an eye on: ${b.focus || "everything you can reach"}.` : "Background work: never turned on for them.",
-          `Mods (${s.canChangeMods ? "you can change these for them" : "only an owner can change these"}):`,
-          ...s.mods.map((m) => `- ${m.key}: ${m.name} (${m.on ? "on" : "off"}): ${m.description}`),
+          `Marketplace items (${s.canChangeMods ? "you can add or remove these for them" : "only an owner can add or remove these"}):`,
+          ...s.mods.map((m) => `- ${m.key}: ${m.name} (${m.on ? "added" : "not added"}): ${m.description}`),
           `Allowance: ${a.dailyTokens ? `${k(a.todayTokens)} of ${k(a.dailyTokens)} tokens used today` : `no limit, ${k(a.todayTokens)} tokens used today`}. They change it themselves in Settings → Agents → Usage and daily limit.`,
         ].join("\n"),
       );
@@ -475,14 +574,14 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     "settings_change",
     {
       description:
-        "Change how Bubble AI works for the person you work for, when they ask in plain words (\"check less often\", \"don't message me after 10pm\", \"turn on routines\"). Background fields change your own background work for them; mods switch optional parts of Bubble AI on or off (owners only); turning on a mod that widens your reach (like Apple, Storage or Background agents) posts a card and waits for their OK. Only change what they asked for. They see what changed in your DM with an Undo button, so just confirm in a few words.",
+        "Change how Bubble AI works for the person you work for, when they ask in plain words (\"check less often\", \"don't message me after 10pm\", \"add routines\"). Background fields change your own background work for them; `mods` adds or removes Marketplace items like Apple, Code or Routines (owners only); adding one that widens your reach (like Apple, Storage or Background agents) posts a card and waits for their OK. Only change what they asked for. They see what changed in your DM with an Undo button, so just confirm in a few words.",
       inputSchema: {
         enabled: z.boolean().optional().describe("background work on or off"),
         every_minutes: z.number().int().min(10).max(1440).optional().describe("how often to check, 10–1440 minutes"),
         quiet_start: z.string().optional().describe("quiet hours start, 'HH:MM' 24-hour on their clock"),
         quiet_end: z.string().optional().describe("quiet hours end, 'HH:MM'; same as start = no quiet hours"),
         focus: z.string().optional().describe("what to keep an eye on, in their words; empty = everything you can reach"),
-        mods: z.record(z.string(), z.boolean()).optional().describe("mod key → on/off, keys from settings_read"),
+        mods: z.record(z.string(), z.boolean()).optional().describe("Marketplace item key → true to add, false to remove; keys from settings_read"),
       },
     },
     safe(async ({ enabled, every_minutes, quiet_start, quiet_end, focus, mods }) => {
@@ -575,14 +674,14 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         role: z.string().optional().describe("for step role, once they agree: \"Business manager\""),
         accounts: z.array(z.string()).optional().describe("for step accounts: [\"Google Ads\", \"Instagram\"]"),
         watch: z
-          .array(z.object({ service: z.enum(WATCH_SERVICES).refine((s) => s !== "apple", "Apple apps are set up in Settings → Apple"), label: z.string().optional(), url: z.string().optional().describe("browser: the site"), lookFor: z.string().optional().describe("browser: what to look for there") }))
+          .array(z.object({ service: z.enum(WATCH_SERVICES).refine((s) => s !== "apple", "Apple apps are set up on Apple's page in the Marketplace"), label: z.string().optional(), url: z.string().optional().describe("browser: the site"), lookFor: z.string().optional().describe("browser: what to look for there"), app: z.string().optional().describe("mcp: the connected app's name"), tool: z.string().optional().describe("mcp: its tool that only reads"), arguments: z.record(z.string(), z.unknown()).optional().describe("mcp: the tool's arguments") }))
           .optional()
-          .describe("after they said yes: [{service: \"gmail\"}, {service: \"browser\", label: \"Google Ads\", url: \"https://ads.google.com\", lookFor: \"campaigns paused or over budget\"}]"),
+          .describe("after they said yes: [{service: \"gmail\"}, {service: \"browser\", label: \"Google Ads\", url: \"https://ads.google.com\", lookFor: \"campaigns paused or over budget\"}, {service: \"mcp\", app: \"Composio\", tool: \"COMPOSIO_MULTI_EXECUTE_TOOL\", arguments: {…the reading tool and its arguments}}]"),
         done: z.boolean().optional(),
       },
     },
     safe(async ({ step, summary, role, accounts, watch, done }) => {
-      const r = await client.setupStep({ step, summary, role, accounts, watch, done });
+      const r = await client.setupStep({ step, summary, role, accounts, watch: watch?.map(({ arguments: args, ...w }) => ({ ...w, ...(args ? { args: JSON.stringify(args) } : {}) })), done });
       const watched = r.watched.map((w) => (w.watching ? `Watching ${w.label}.` : `Couldn't watch ${w.label}: ${w.why}`)).join(" ");
       return text([watched, r.done ? "Setup finished. Wrap up with a concrete offer." : `Noted.${r.left.length ? ` Still to do: ${r.left.join(", ")}.` : " That's every step: call setup_step with done: true and wrap up."}`].filter(Boolean).join(" "));
     }),
@@ -930,23 +1029,23 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   if (appleLv.messages) {
     server.registerTool(
       "apple_messages_recent",
-      { description: "The person's latest iMessage/SMS conversations on their Mac, newest first: who, the last message and when.", inputSchema: { limit: z.number().int().min(1).max(50).optional() } },
+      { description: "The person's latest iMessage and SMS texts (their Messages app on their Mac), newest conversations first: who, the last message and when. This is how you read their iMessages; there is no separate iMessage plugin.", inputSchema: { limit: z.number().int().min(1).max(50).optional() } },
       safe(async ({ limit }) => appleRead({ op: "messages_recent", limit: limit ?? 20 })),
     );
     server.registerTool(
       "apple_messages_read",
-      { description: "Read one conversation's latest messages. `chat` is a chat id from apple_messages_recent, a phone number, an email, or a contact's name.", inputSchema: { chat: z.string(), limit: z.number().int().min(1).max(200).optional() } },
+      { description: "Read one iMessage or SMS conversation's latest messages. `chat` is a chat id from apple_messages_recent, a phone number, an email, or a contact's name.", inputSchema: { chat: z.string(), limit: z.number().int().min(1).max(200).optional() } },
       safe(async ({ chat, limit }) => appleRead({ op: "messages_read", chat, limit: limit ?? 30 })),
     );
     server.registerTool(
       "apple_messages_search",
-      { description: "Search the person's messages for some text.", inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() } },
+      { description: "Search the person's iMessage and SMS texts for some text.", inputSchema: { query: z.string(), limit: z.number().int().min(1).max(100).optional() } },
       safe(async ({ query, limit }) => appleRead({ op: "messages_search", query, limit: limit ?? 30 })),
     );
     if (appleLv.messages >= 2)
       server.registerTool(
         "apple_messages_send",
-        { description: "Send a text from the person's Messages. `to` is a phone number or email (look the person up with apple_contacts_search first). The person sees a card and can edit or stop it; end your turn after and you'll get their answer.", inputSchema: { to: z.string(), text: z.string() } },
+        { description: "Send an iMessage or SMS text from the person's Messages. `to` is a phone number or email (look the person up with apple_contacts_search first). The person sees a card and can edit or stop it; end your turn after and you'll get their answer.", inputSchema: { to: z.string(), text: z.string() } },
         safe(async ({ to, text: body }) => appleAsk({ op: "messages_send", to, text: body })),
       );
   }
@@ -1288,3 +1387,44 @@ export function saveHints(r: { similar?: { path: string; title: string }[]; link
   if (r?.linkable?.length) out.push(`Mentions you could link: ${r.linkable.join(", ")}`);
   return out.length ? `\n${out.join("\n")}` : "";
 }
+
+/**
+ * Notes as a folder outline with how many notes each folder holds (all levels below it). With
+ * `folder`, only what's inside it, with note names; without, folders down to three levels.
+ * `label` adds a word after a folder (who an agents/<id> folder belongs to). Kept under MAX_TREE characters.
+ */
+export function memoryTree(notes: { path: string; title: string }[], opts: { folder?: string; label?: (dir: string) => string | undefined } = {}): string {
+  const root = (opts.folder ?? "").replace(/^\/+|\/+$/g, "");
+  const inside = notes.filter((n) => !root || n.path.toLowerCase().startsWith(root.toLowerCase() + "/"));
+  if (!inside.length) return root ? `Nothing you can read in ${root}/.` : "No notes.";
+  const strip = root ? root.split("/").length : 0;
+  const counts = new Map<string, number>();
+  const notesIn = new Map<string, { path: string; title: string }[]>();
+  for (const n of inside) {
+    const dirs = n.path.split("/").slice(0, -1);
+    for (let i = strip + 1; i <= dirs.length; i++) counts.set(dirs.slice(0, i).join("/"), (counts.get(dirs.slice(0, i).join("/")) ?? 0) + 1);
+    const dir = dirs.join("/");
+    notesIn.set(dir, [...(notesIn.get(dir) ?? []), n]);
+  }
+  const maxDepth = root ? Infinity : 3;
+  const lines: string[] = [root ? `${root}/ (${inside.length} note${inside.length === 1 ? "" : "s"})` : `${inside.length} note${inside.length === 1 ? "" : "s"} you can read:`];
+  const noteLines = (dir: string, indent: string) => (root ? (notesIn.get(dir) ?? []).map((n) => `${indent}- ${n.path.split("/").pop()}${n.title && n.title !== n.path.split("/").pop()!.replace(/\.md$/i, "") ? ` (${n.title})` : ""}`) : []);
+  lines.push(...noteLines(root, "  "));
+  if (!root && notesIn.get("")?.length) lines.push(`  (${notesIn.get("")!.length} at the top level)`);
+  for (const dir of [...counts.keys()].sort()) {
+    const depth = dir.split("/").length - strip;
+    if (depth > maxDepth) continue;
+    const indent = "  ".repeat(depth);
+    const label = opts.label?.(dir);
+    const n = counts.get(dir)!;
+    lines.push(`${indent}${dir.split("/").pop()}/ (${n} note${n === 1 ? "" : "s"}${label ? `, ${label}` : ""})`);
+    lines.push(...noteLines(dir, indent + "  "));
+  }
+  let out = "";
+  for (const [i, l] of lines.entries()) {
+    if (out.length + l.length + 1 > MAX_TREE) return `${out}…and ${lines.length - i} more lines. Pass a folder to look inside one.`;
+    out += l + "\n";
+  }
+  return out.trimEnd();
+}
+const MAX_TREE = 6000;

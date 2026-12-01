@@ -457,7 +457,7 @@ function Running({ run }: { run: TourRun }) {
   );
 }
 
-/** A mod that starts off: the card offers it, and only the person turns it on. */
+/** A Marketplace item that starts off: the card offers it, and only the person adds it. */
 function ModSwitch({ k, owner, on }: { k: NonNullable<Stop["mod"]>; owner: boolean; on: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -465,14 +465,14 @@ function ModSwitch({ k, owner, on }: { k: NonNullable<Stop["mod"]>; owner: boole
   return (
     <div className="mt-1 flex items-center gap-2.5 rounded-xl bg-card px-3 py-2">
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-semibold">{name} mod</span>
-        <span className="block text-[12px] leading-4 text-muted">{error ?? (on ? "On" : owner ? "Off. Turn it on to use it." : "Off. Only the owner can turn it on.")}</span>
+        <span className="block truncate text-[13px] font-semibold">{name}</span>
+        <span className="block text-[12px] leading-4 text-muted">{error ?? (on ? "Added" : owner ? "Not added. Add it to use it." : "Not added. Only the owner can add it.")}</span>
       </span>
       <button
         type="button"
         role="switch"
         aria-checked={on}
-        aria-label={`${name} mod`}
+        aria-label={name}
         disabled={!owner || busy}
         onClick={() => {
           setBusy(true);

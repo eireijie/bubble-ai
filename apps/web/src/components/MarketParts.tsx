@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import { brandLogo, isDarkMark, type BrandLogo } from "../brandLogos.ts";
 import { entryLogos, logoUrl, type AppCategory, type MarketplaceEntry, type TrustLabel } from "@bubble-ai/core";
-import { Modal, cx } from "./ui.tsx";
+import { Button, Modal, cx } from "./ui.tsx";
 
 /*
  * The shapes the marketplace, harnesses and logins share, drawn from the approved market-*.dc.html
@@ -364,12 +364,12 @@ export function fewWords(text: string | null | undefined, max = 4): string {
 }
 
 /** The sections of the Add page, top to bottom. */
-export const ADD_SECTIONS = ["added", "found", "apps", "skills", "mods"] as const;
+export const ADD_SECTIONS = ["added", "found", "apps", "skills", "apple"] as const;
 export type AddSection = (typeof ADD_SECTIONS)[number];
 
-const SECTION_WORDS: Record<string, AddSection> = { app: "apps", apps: "apps", skill: "skills", skills: "skills", mod: "mods", mods: "mods", added: "added", installed: "added", found: "found", computers: "found", devices: "found" };
+const SECTION_WORDS: Record<string, AddSection> = { app: "apps", apps: "apps", skill: "skills", skills: "skills", apple: "apple", imessage: "apple", added: "added", installed: "added", found: "found", computers: "found", devices: "found" };
 
-/** What was typed, when it names a whole section ("skills", "mods", "added"): that section shows alone, in full. */
+/** What was typed, when it names a whole section ("skills", "apple", "added"): that section shows alone, in full. */
 export function sectionWord(q: string): AddSection | null {
   return SECTION_WORDS[q.trim().toLowerCase()] ?? null;
 }
@@ -491,4 +491,24 @@ export function FactRow({ label, value, onClick, href, need, open, wrap }: { lab
 /** "Remove", set apart at the bottom of an item's page. */
 export function RemoveBtn({ className, ...p }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return <button type="button" {...p} className={cx("inline-flex h-9 items-center rounded-[8px] px-3.5 text-[14px] text-bad outline-none hover:bg-hover focus-visible:ring-3 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50", className)} />;
+}
+
+/** "Remove Apple?": what stops, that it comes back as it was, and Cancel / Remove. */
+export function RemoveConfirm({ name, body, onCancel, onRemove }: { name: string; body: string; onCancel: () => void; onRemove: () => void }) {
+  return (
+    <Dlg
+      title={`Remove ${name}?`}
+      onClose={onCancel}
+      footer={
+        <>
+          <Button onClick={onCancel}>Cancel</Button>
+          <Button variant="danger" onClick={onRemove}>
+            Remove
+          </Button>
+        </>
+      }
+    >
+      <p className="text-[14px] leading-5 text-muted">{body}</p>
+    </Dlg>
+  );
 }

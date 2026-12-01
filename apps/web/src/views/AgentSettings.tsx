@@ -14,7 +14,7 @@ import { effortName, prettyModel } from "../components/EffortSlider.tsx";
 import { SaveBar } from "./SettingsParts.tsx";
 import { useFeatures } from "../features.ts";
 import { AccessPanel, CARD, CanUse, HandleLine, InPlace, Knows, Line, RemoveConfirm, SELECT, TAB_TITLES, Toggle } from "./AgentSections.tsx";
-import { AgentWatches } from "./AgentWatches.tsx";
+import { WatchingPage } from "./AgentWatches.tsx";
 import { Button, CopyBlock, Field, harnessLabel, Input, Textarea, cx, timeAgo } from "../components/ui.tsx";
 import { RoutinesPanel, runsOnDevice, type RoutineDraft } from "./AgentComputer.tsx";
 import { RunsOn } from "./AgentRunsOn.tsx";
@@ -22,7 +22,7 @@ import { BackgroundPanel } from "./AgentBackground.tsx";
 import { agentReadiness, isSharedComputer, useDevices, type DeviceInfo } from "../devices.ts";
 import { useComputerMode } from "../computerMode.ts";
 import { setupNextStep } from "../components/AgentPanel.tsx";
-import { BackgroundTab, LibraryTab, MemoryTab, MoreTab, PART_PARENT, RecentRuns, RolePart, VoiceTab, WatchSomething, profilePlace } from "./AgentProfile.tsx";
+import { BackgroundTab, LibraryTab, MemoryTab, MoreTab, PART_PARENT, RecentRuns, RolePart, VoiceTab, profilePlace } from "./AgentProfile.tsx";
 import { BubbleLook, ComputerStage, EditAgent, ShortProfile } from "./AgentShort.tsx";
 
 export type NodeInfo = DeviceInfo;
@@ -39,7 +39,7 @@ export { runStatusLabel, runTitle, tookFor } from "./AgentProfile.tsx";
  */
 export function AgentDetail({ agent, nodes, tab }: { agent: FullAgent; nodes: NodeInfo[]; tab: AgentTab | null }) {
   const features = useFeatures();
-  // a part for a mod that's off isn't there; its old address lands on the profile
+  // a part for an item that isn't added isn't there; its old address lands on the profile
   const offTabs: AgentTab[] = [...(features.routines ? [] : ["routines" as const]), ...(features.background ? [] : ["background" as const])];
   const active = tab && offTabs.includes(tab) ? "overview" : (tab ?? "overview");
   const part = profilePlace(active).part;
@@ -133,17 +133,7 @@ export function AgentDetail({ agent, nodes, tab }: { agent: FullAgent; nodes: No
                 <NameAndTeams agent={agent} />
               </>
             )}
-            {part === "watches" && (
-              <>
-                <AgentWatches agent={agent} bare />
-                <WatchSomething agent={agent} />
-                {features.background && (
-                  <div className={CARD}>
-                    <Line label="Background checks" to={to("background")} />
-                  </div>
-                )}
-              </>
-            )}
+            {part === "watches" && <WatchingPage agent={agent} backgroundOn={features.background} />}
             {part === "connect" && <ConnectPanel agent={agent} />}
             <Panel show={part === "soul"}>
               <SoulPanel agent={agent} onDirty={markDirty("soul")} active={part === "soul"} />

@@ -128,7 +128,7 @@ struct StorageLogo: View {
 }
 
 /**
- * Storage (the Storage mod): owners connect Nextcloud, a NAS, Google Drive or Dropbox, and pick
+ * Storage (a Marketplace item): owners connect Nextcloud, a NAS, Google Drive or Dropbox, and pick
  * the folders agents may use and which agents. Members can look.
  */
 struct StorageView: View {

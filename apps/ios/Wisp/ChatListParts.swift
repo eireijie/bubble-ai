@@ -93,7 +93,7 @@ struct LogoStack: View {
   }
 }
 
-/** A plain line icon on the same white square as a logo's (skills, mods, things on your computers). */
+/** A plain line icon on the same white square as a logo's (skills, items, things on your computers). */
 struct LineTile: View {
   var symbol: String
   var size: CGFloat = 42

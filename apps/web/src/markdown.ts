@@ -67,7 +67,17 @@ const BOT_ICON =
  * `handles` maps agent handles to display names; mentions of them become chips, tinted with the
  * agent's own color when `colors` has one.
  */
-export function renderMarkdown(src: string, opts: { known?: (target: string) => boolean; handles?: Set<string> | Map<string, string>; colors?: Map<string, string>; stripFrontmatter?: boolean } = {}): string {
+export function renderMarkdown(
+  src: string,
+  opts: {
+    known?: (target: string) => boolean;
+    handles?: Set<string> | Map<string, string>;
+    colors?: Map<string, string>;
+    stripFrontmatter?: boolean;
+    /** a memory note: callouts, ticking tasks, and ![[embeds]] as blocks to fill in */
+    note?: boolean;
+  } = {},
+): string {
   let text = src;
   if (opts.stripFrontmatter) text = text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "");
 
@@ -75,9 +85,12 @@ export function renderMarkdown(src: string, opts: { known?: (target: string) => 
   const stash: string[] = [];
   text = text.replace(/```[\s\S]*?```|`[^`\n]*`/g, (m) => `\u0000${stash.push(m) - 1}\u0000`);
 
-  text = text.replace(/(!?)\[\[([^\]|#]+)(#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_m, _embed, target: string, _h, alias?: string) => {
+  text = text.replace(/(!?)\[\[([^\]|#]+)(#[^\]|]*)?(?:\|([^\]]*))?\]\]/g, (_m, embed: string, target: string, _h, alias?: string) => {
     const t = target.trim();
     const cls = opts.known && !opts.known(t) ? "wikilink missing" : "wikilink";
+    // a note embedded in a note: a box the page fills with that note's text
+    if (opts.note && embed && !/\.(png|jpe?g|gif|webp|svg|pdf)$/i.test(t) && cls === "wikilink")
+      return `<span class="note-embed" data-embed="${escape(t)}"><a class="wikilink" data-wikilink="${escape(t)}">${escape(alias?.trim() || t)}</a></span>`;
     return `<a class="${cls}" data-wikilink="${escape(t)}">${escape(alias?.trim() || t)}</a>`;
   });
   if (opts.handles) {
@@ -95,8 +108,58 @@ export function renderMarkdown(src: string, opts: { known?: (target: string) => 
   text = text.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => stash[Number(i)]);
 
   hookImages();
-  const html = marked.parse(text, { async: false }) as string;
-  return DOMPurify.sanitize(html, { ADD_ATTR: ["data-wikilink", "target"], ADD_TAGS: ["svg", "path", "rect"] });
+  let html = opts.note ? noteBlocks(text) : (marked.parse(text, { async: false }) as string);
+  // tasks tick from the page: each box knows which task in the note it is
+  if (opts.note) {
+    let n = 0;
+    html = html.replace(/<input([^>]*?)type="checkbox"([^>]*)>/g, (_m, a: string, b: string) => `<input${a.replace(/\sdisabled(="")?/, "")}type="checkbox"${b.replace(/\sdisabled(="")?/, "")} data-task="${n++}">`);
+  }
+  return DOMPurify.sanitize(html, { ADD_ATTR: ["data-wikilink", "target", "data-embed", "data-task", "data-callout"], ADD_TAGS: ["svg", "path", "rect", "circle"] });
+}
+
+const CALLOUT_ICONS: Record<string, string> = {
+  note: '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  tip: '<path d="M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/>',
+  warning: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/>',
+  danger: '<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
+  success: '<path d="M20 6 9 17l-5-5"/>',
+  question: '<circle cx="12" cy="12" r="9"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3M12 17h.01"/>',
+  quote: '<path d="M3 21c3 0 7-1 7-8V5H3v8h4M14 21c3 0 7-1 7-8V5h-7v8h4"/>',
+  handoff: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+  todo: '<circle cx="12" cy="12" r="9"/><path d="m9 12 2 2 4-4"/>',
+};
+const CALLOUT_ALIASES: Record<string, string> = { abstract: "info", summary: "info", tldr: "info", hint: "tip", important: "tip", caution: "warning", attention: "warning", error: "danger", bug: "danger", failure: "danger", check: "success", done: "success", help: "question", faq: "question", cite: "quote", example: "info" };
+
+/** Obsidian callouts (`> [!note] Title`) as boxes; everything else as ordinary Markdown. */
+function noteBlocks(text: string): string {
+  const lines = text.split("\n");
+  const parts: string[] = [];
+  let plain: string[] = [];
+  const flush = () => {
+    if (plain.length) parts.push(marked.parse(plain.join("\n"), { async: false }) as string);
+    plain = [];
+  };
+  let fence = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(```|~~~)/.test(lines[i]!)) fence = !fence;
+    const head = fence ? null : lines[i]!.match(/^>\s*\[!([\w-]+)\]([+-]?)\s*(.*)$/);
+    if (!head) {
+      plain.push(lines[i]!);
+      continue;
+    }
+    flush();
+    const body: string[] = [];
+    while (i + 1 < lines.length && /^>/.test(lines[i + 1]!)) body.push(lines[++i]!.replace(/^>\s?/, ""));
+    const raw = head[1]!.toLowerCase();
+    const kind = CALLOUT_ICONS[raw] ? raw : (CALLOUT_ALIASES[raw] ?? "note");
+    const title = head[3]!.trim() || raw[0]!.toUpperCase() + raw.slice(1);
+    const icon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${CALLOUT_ICONS[kind]}</svg>`;
+    const inner = body.join("\n").trim() ? (marked.parse(body.join("\n"), { async: false }) as string) : "";
+    parts.push(`<div class="callout" data-callout="${kind}"><div class="callout-title">${icon}<span>${marked.parseInline(title, { async: false }) as string}</span></div>${inner ? `<div class="callout-body">${inner}</div>` : ""}</div>\n`);
+  }
+  flush();
+  return parts.join("");
 }
 
 /**

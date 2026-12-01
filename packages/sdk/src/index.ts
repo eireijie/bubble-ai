@@ -1,4 +1,4 @@
-import type { Agent, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
+import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
 
 export interface WispClientOptions {
   url: string; // hub base URL, e.g. http://localhost:4747
@@ -59,15 +59,21 @@ export class WispClient {
     const all = await this.channels();
     return all.find((c) => c.name === n || c.id === n);
   }
-  messages(channelId: string, opts: { thread?: string; limit?: number; before?: string } = {}) {
+  messages(channelId: string, opts: { thread?: string; limit?: number; before?: string; latest?: boolean } = {}) {
     const q = new URLSearchParams();
     if (opts.thread) q.set("thread", opts.thread);
     if (opts.before) q.set("before", opts.before);
     if (opts.limit) q.set("limit", String(opts.limit));
-    return this.request<{ messages: Message[] }>("GET", `/api/channels/${channelId}/messages?${q}`);
+    if (opts.latest) q.set("latest", "1");
+    return this.request<{ messages: Message[]; replyCounts?: Record<string, number>; latestReplies?: Record<string, Message> }>("GET", `/api/channels/${channelId}/messages?${q}`);
   }
-  send(channelId: string, body: string, opts: { threadId?: string; replyToId?: string; fileIds?: string[] } = {}) {
-    return this.request<Message>("POST", `/api/channels/${channelId}/messages`, { body, threadId: opts.threadId, replyToId: opts.replyToId, fileIds: opts.fileIds ?? [] });
+  /** Without threadId, an agent working in a thread of this channel posts in that thread; `topLevel` posts at the top instead. */
+  send(channelId: string, body: string, opts: { threadId?: string; topLevel?: boolean; replyToId?: string; fileIds?: string[] } = {}) {
+    return this.request<Message>("POST", `/api/channels/${channelId}/messages`, { body, threadId: opts.threadId, ...(opts.topLevel ? { topLevel: true } : {}), replyToId: opts.replyToId, fileIds: opts.fileIds ?? [] });
+  }
+  /** Take a request through a team's steps; the result comes back to the agent that ran it. */
+  runTeam(team: string, request: string, title?: string) {
+    return this.request<{ taskId: string; flowId: string; channel: string; threadId: string }>("POST", "/api/teams/run", { team, request, ...(title ? { title } : {}) });
   }
   react(messageId: string, emoji: string, on?: boolean) {
     return this.request("POST", `/api/messages/${messageId}/reactions`, { emoji, on });
@@ -88,8 +94,22 @@ export class WispClient {
   notes() {
     return this.request<{ path: string; title: string; tags: string[]; links: string[] }[]>("GET", "/api/vault/notes");
   }
+  /** A note, the readable notes linking to it, and where its own [[links]] go (`path` null: not written yet). */
   readNote(path: string) {
-    return this.request<{ path: string; content: string; backlinks: string[] }>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`);
+    return this.request<{ path: string; content: string; backlinks: string[]; outgoing?: { target: string; path: string | null }[] }>("GET", `/api/vault/note?path=${encodeURIComponent(path)}`);
+  }
+  /** Move or rename a note; links to it in notes you can edit are updated in the same commit. */
+  moveNote(from: string, to: string) {
+    return this.request<{ path: string; relinked: string[]; notRelinked: string[] }>("POST", "/api/vault/move", { from, to });
+  }
+  /** Recent changes to notes you can read, newest first: `since` an ISO date, `path` a folder. */
+  changes(opts: { limit?: number; since?: string; path?: string; author?: string } = {}) {
+    const q = new URLSearchParams(Object.entries(opts).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => [k, String(v)]));
+    return this.request<{ hash: string; author: string; date: string; message: string; files: { path: string; change: "added" | "modified" | "deleted" | "renamed"; from?: string }[] }[]>("GET", `/api/vault/changes?${q}`);
+  }
+  /** Pass something on to another agent, a team or "all agents": a note shared with them and listed in their next run until they read it. */
+  handoff(h: { to: string; title: string; text: string; links?: string[] }) {
+    return this.request<{ path: string; to: string; alsoShared: string[] }>("POST", "/api/vault/handoff", h);
   }
   writeNote(path: string, content: string, message?: string) {
     return this.request<SavedNote>("PUT", "/api/vault/note", { path, content, message });
@@ -273,16 +293,20 @@ export class WispClient {
     return this.request<Approval>("POST", "/api/approvals", { summary, details });
   }
   /** Write to the person this agent works for, in their DM; it reaches their phone by push. */
-  messagePerson(text: string, fileIds: string[] = [], replies: string[] = [], about?: string) {
-    return this.request<{ messageId: string; channelId: string }>("POST", "/api/message-person", { text, fileIds, replies, ...(about ? { about } : {}) });
+  messagePerson(text: string, fileIds: string[] = [], replies: string[] = [], about?: string, due?: string) {
+    return this.request<{ messageId: string; channelId: string }>("POST", "/api/message-person", { text, fileIds, replies, ...(about ? { about } : {}), ...(due ? { due } : {}) });
   }
   /** Watches on people's apps: an agent sees the ones it's on; a person sees theirs. Both get what can be watched. */
   watches() {
-    return this.request<{ watches: (Watch & { estimate: { checksPerDay: number; tokensPerDay: number; shareOfAllowance: number | null; note: string } })[]; services: WatchServiceInfo[] }>("GET", "/api/watches");
+    return this.request<{ watches: (Watch & { estimate: { checksPerDay: number; tokensPerDay: number; shareOfAllowance: number | null; note: string } })[]; services: WatchServiceInfo[]; watching?: AgentWatching }>("GET", "/api/watches");
   }
   /** Start watching an app for the person (an agent watches for itself; a person names agentIds). The first look happens now, so a bad key fails here. */
-  startWatch(w: { service: WatchService; connectorId?: string; key?: Record<string, string>; config?: Record<string, string | string[]>; label?: string; everyMinutes?: number; agentIds?: string[] }) {
-    return this.request<Watch & { backgroundOn: boolean; estimate: { note: string } }>("POST", "/api/watches", w);
+  startWatch(w: { service: WatchService; connectorId?: string; app?: string; key?: Record<string, string>; config?: Record<string, string | string[]>; label?: string; everyMinutes?: number; agentIds?: string[] }) {
+    return this.request<Watch & { backgroundOn: boolean; turnedOn?: boolean; pageRead?: boolean; estimate: { note: string }; announce?: string | null }>("POST", "/api/watches", w);
+  }
+  /** What an agent watches for you, and the apps it's connected to that nothing watches, with why. */
+  agentWatching(agentId: string) {
+    return this.request<AgentWatching>("GET", `/api/agents/${agentId}/watching`);
   }
   /** An agent takes itself off a watch; a person stops it altogether. */
   stopWatch(watchId: string) {
@@ -319,7 +343,7 @@ export class WispClient {
   chatStatus(s: { status: ChatLoop["status"]; summary?: string; did?: string; saved?: string; next?: string; checkBackInMinutes?: number }) {
     return this.request<ChatLoop>("POST", "/api/chat-status", s);
   }
-  setupStep(s: { step?: string; summary?: string; role?: string; accounts?: string[]; watch?: { service: string; label?: string; url?: string; lookFor?: string }[]; done?: boolean }) {
+  setupStep(s: { step?: string; summary?: string; role?: string; accounts?: string[]; watch?: { service: string; label?: string; url?: string; lookFor?: string; app?: string; tool?: string; args?: string }[]; done?: boolean }) {
     return this.request<{ done: boolean; left: string[]; watched: ({ label: string; watching: true; watchId: string } | { label: string; watching: false; why: string })[] }>("POST", "/api/setup-step", s);
   }
   /** Suggest apps to connect: a card with a one-tap Connect on each goes under this reply. */

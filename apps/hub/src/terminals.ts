@@ -70,7 +70,7 @@ export class Terminals {
 
   /** Why this person can't open a terminal on it, or null when they can. */
   refusal(c: Computer, userId: string): { status: number; error: string } | null {
-    if (!featureOn(this.hub.store, c.workspaceId, "code")) return { status: 403, error: "Code is turned off (More → Mods)." };
+    if (!featureOn(this.hub.store, c.workspaceId, "code")) return { status: 403, error: "Code isn't added. Add it in the Marketplace." };
     if (c.kind === "orgo") return { status: 400, error: "Terminals on cloud computers aren't ready yet." };
     if (!this.hub.computers.canUseShell(c, userId)) {
       const node = c.nodeId ? this.hub.store.node(c.nodeId) : undefined;

@@ -519,7 +519,7 @@ struct MarkdownText: View {
   }
 }
 
-/** What an agent changed for you (a setting, a mod, a note), one line each, with Undo. */
+/** What an agent changed for you (a setting, an item, a note), one line each, with Undo. */
 struct ChangeCard: View {
   @Environment(Store.self) private var store
   var changeId: String
@@ -660,7 +660,7 @@ struct ApprovalBox: View {
   }
 
   /**
-   * A file on the workspace's storage (the Storage mod): which file and where, then Allow /
+   * A file on the workspace's storage (a Marketplace item): which file and where, then Allow /
    * Always in this folder / No. Replacing says Replace; deleting says Delete in red and never
    * offers Always. Only owners answer.
    */

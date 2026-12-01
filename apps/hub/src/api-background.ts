@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { FEATURE_INFO, FEATURE_KEYS, MODS_NEED_OK, UNLISTED_FEATURES, type Agent, type Approval, type BackgroundWork, type FeatureKey, type MessagePart } from "@bubble-ai/core";
+import { aboutKey, FEATURE_INFO, FEATURE_KEYS, MODS_NEED_OK, UNLISTED_FEATURES, type Agent, type Approval, type BackgroundWork, type FeatureKey, type MessagePart } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { DEFAULT_DAILY_CAP, DEFAULT_AGENT_DAILY_TOKENS, parseWhen } from "./background.ts";
 import { setWorkspaceFeatures, workspaceFeatures } from "./features.ts";
@@ -15,7 +15,7 @@ interface Helpers {
 const HHMM = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "a time like 22:00");
 
 /** What an agent may change about its own background work for someone. */
-type BackgroundPatch = Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd">>;
+type BackgroundPatch = Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd" | "chosen">>;
 /** How to put things back the way they were before an agent changed them. */
 interface Undo {
   /** `patch` puts things back; `after` is what the change set, so undo leaves alone anything changed since */
@@ -52,11 +52,12 @@ function backgroundLines(was: BackgroundPatch, now: BackgroundPatch): string[] {
 export function decideModsApproval(hub: Hub, a: Approval, approve: boolean): string {
   const keys = Object.keys(a.mods?.mods ?? {}).filter((k): k is FeatureKey => (FEATURE_KEYS as readonly string[]).includes(k));
   const names = keys.map((k) => FEATURE_INFO[k].name).join(", ");
-  if (!approve) return `Not approved: leave ${names} off.`;
+  if (!approve) return `Not approved: ${names} stays out.`;
   const patch = Object.fromEntries(keys.map((k) => [k, true])) as Partial<Record<FeatureKey, boolean>>;
+  const appleWas = workspaceFeatures(hub.store, a.workspaceId).apple;
   hub.broadcast(a.workspaceId, { type: "features", features: setWorkspaceFeatures(hub.store, a.workspaceId, patch) });
-  hub.apple.syncWatch(a.workspaceId);
-  return `Approved: ${names} ${keys.length === 1 ? "is" : "are"} on now.`;
+  hub.apple.featuresChanged(a.workspaceId, appleWas);
+  return `Approved: ${names} ${keys.length === 1 ? "is" : "are"} added now.`;
 }
 
 /**
@@ -74,15 +75,15 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
   const askForMods = (agent: Agent, userId: string, keys: FeatureKey[]): string => {
     const names = keys.map((k) => FEATURE_INFO[k].name).join(", ");
     const open = store.approvals(agent.workspaceId, "pending").find((a) => a.agentId === agent.id && a.mods);
-    if (open) return "You already asked to turn on mods; wait for the answer before asking again.";
+    if (open) return "You already asked to add something; wait for the answer before asking again.";
     const where = hub.whereIs(agent.id);
-    if (!where) return `Nobody to ask, so ${names} stayed off.`;
+    if (!where) return `Nobody to ask, so ${names} wasn't added.`;
     const mods = Object.fromEntries(keys.map((k) => [k, true])) as Partial<Record<FeatureKey, boolean>>;
     const details = keys.map((k) => `${FEATURE_INFO[k].name}: ${FEATURE_INFO[k].description}`).join("\n");
-    const approval = store.createApproval({ workspaceId: agent.workspaceId, agentId: agent.id, ...where, summary: `Turn on ${names}`, details, mods: { mods, requestedBy: userId } });
-    hub.postMessage({ ...where, author: { kind: "agent", id: agent.id }, body: `Can I turn on ${names}?`, parts: [{ type: "approval", approvalId: approval.id }], route: false, onBehalfOf: userId });
+    const approval = store.createApproval({ workspaceId: agent.workspaceId, agentId: agent.id, ...where, summary: `Add ${names}`, details, mods: { mods, requestedBy: userId } });
+    hub.postMessage({ ...where, author: { kind: "agent", id: agent.id }, body: `Can I add ${names}?`, parts: [{ type: "approval", approvalId: approval.id }], route: false, onBehalfOf: userId });
     hub.broadcast(agent.workspaceId, { type: "approval", approval }, hub.audience(approval.channelId));
-    return `Asked to turn on ${names}. ${keys.length === 1 ? "It stays" : "They stay"} off until the person approves; end your turn now, you'll get a message once they answer.`;
+    return `Asked to add ${names}. Nothing changes until the person approves; end your turn now, you'll get a message once they answer.`;
   };
 
   const agentFor = (c: Caller, agentId: string, reply: FastifyReply) => {
@@ -132,7 +133,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     const patch = { ...body, ...(body.model !== undefined ? { model: body.model || null } : {}), ...(body.effort !== undefined ? { effort: body.effort || null } : {}) };
     const b = store.setBackground(agent.id, c.actor.id, { ...patch, ...((body.enabled && !was?.enabled) || (raised && was?.nextReason === "daily limit reached") ? { nextAt: null, nextReason: "" } : {}) });
     hub.broadcast(c.workspaceId, { type: "background_changed", agentId: agent.id });
-    if (body.everyMinutes !== undefined) hub.watches.followPace(agent.id, c.actor.id, body.everyMinutes);
+    if (body.everyMinutes !== undefined) hub.watches.followPace(agent.id, c.actor.id, body.everyMinutes, was?.everyMinutes);
     // even in quiet hours: they just turned it on, so they expect to see it work
     if (body.enabled && !was?.enabled) hub.background.wake(agent.id, c.actor.id);
     // they changed what to keep an eye on, and no regular check is coming (nothing wakes it just to look around): one look
@@ -261,6 +262,12 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     return { ...f, timezone: tz };
   });
 
+  /** The keys of the app changes a check carries ("mcp:inbox/msg-2"); none when it also looks at a site, whose notes have keys of the agent's own. */
+  const changeKeys = (runId: string) => {
+    const events = hub.watches.eventsForRun(runId);
+    return events.some((e) => e.kind === "browser_check") ? [] : [...new Set(events.map((e) => aboutKey(`${e.service}:${e.itemId}`)))];
+  };
+
   app.post("/api/message-person", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
@@ -272,6 +279,8 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
         replies: z.array(z.string()).default([]).transform((r) => r.map((x) => x.trim().slice(0, 40)).filter(Boolean).slice(0, 4)),
         // what it's about ("notion:<page id>"), so it's only ever raised once
         about: z.string().trim().max(200).optional(),
+        // when it's due, if it's tied to a time: the one reminder may come in time for it
+        due: z.string().trim().max(60).refine((d) => !Number.isNaN(Date.parse(d)), "due: a date or time like 2026-12-05 or 2026-12-05T17:00:00Z").optional(),
       }),
       req.body,
       reply,
@@ -279,15 +288,30 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     if (!body) return;
     const userId = personFor(c);
     if (!userId) return reply.code(409).send({ error: "nobody to message" });
-    if (body.about) {
-      const may = hub.watches.mayRaise(c.actor.id, userId, body.about);
-      if (!may.ok) return reply.code(409).send({ error: `You already raised "${body.about}" on ${new Date(may.saidAt).toUTCString()} and they didn't answer, so it's dropped. Don't bring it up again unless they do.` });
+    const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
+    // on its own (a check, not checking back on something it promised), it says what it's about: each thing is raised once
+    const own = run?.kind === "background" && !hub.background.carriesFollowups(run.id);
+    let about = body.about ? aboutKey(body.about) : "";
+    const changes = own ? changeKeys(run.id) : [];
+    if (own && !about) {
+      // a check woken by one change is about that change, whatever the agent says
+      if (changes.length === 1) about = changes[0];
+      else
+        return reply.code(409).send({
+          error: changes.length
+            ? `Say what this is about: pass one of these keys as \`about\`: ${changes.join(", ")}. One message per change, with everything about it.`
+            : `Say what this is about: pass a short key as \`about\` ("essay-due-friday"), so it's raised once.`,
+        });
     }
+    // a check woken by changes writes about those changes (or reminds of something raised before), not under new names
+    if (changes.length && !changes.includes(about) && !hub.watches.announces(run!.id).has(about) && !hub.watches.mention(userId, about))
+      return reply.code(409).send({ error: `This check is about these changes: ${changes.join(", ")}. Write one message per change, with everything about it (dates, amounts, what you suggest) in that message, and pass its key as \`about\`.` });
+    const may = about ? hub.watches.mayRaise(userId, about, body.text) : { ok: true as const, reminder: false };
+    if (!may.ok) return reply.code(409).send({ error: may.error });
     const channel = store.dmChannel(c.workspaceId, userId, c.actor.id);
     const files = body.fileIds.map((f) => store.file(f)).filter((f) => f?.workspaceId === c.workspaceId);
     // written because something came due: the person sees the agent checking back, with its quick replies;
     // not the line where it lets a chat go (that one shows "Closed")
-    const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
     const checkingBack = run?.kind === "background" && hub.background.carriesFollowups(run.id) && !hub.loops.closing(run.id);
     const parts: MessagePart[] = files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name }));
     if (checkingBack || body.replies.length) parts.push({ type: "checkback", replies: body.replies });
@@ -297,7 +321,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     const contextId = due.length ? ((from && store.message(from)?.conversationId) || store.latestWritten(channel.id)?.conversationId || null) : null;
     const msg = hub.postMessage({ channelId: channel.id, author: c.actor, body: body.text, parts, route: false, onBehalfOf: userId, contextId });
     if (run?.kind === "background") hub.loops.wrote(run.id, msg.id);
-    if (body.about) hub.watches.raised(c.actor.id, userId, body.about, msg.id);
+    if (about) hub.watches.raised(c.actor.id, userId, about, msg.id, { reminder: may.reminder, dueAt: body.due ? new Date(body.due).toISOString() : null });
     return { messageId: msg.id, channelId: channel.id };
   });
 
@@ -359,7 +383,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     const was = store.background(agentId, userId);
     store.setBackground(agentId, userId, { ...patch, ...(patch.enabled && !was?.enabled ? { nextAt: null, nextReason: "" } : {}) });
     hub.broadcast(workspaceId, { type: "background_changed", agentId });
-    if (patch.everyMinutes !== undefined) hub.watches.followPace(agentId, userId, patch.everyMinutes);
+    if (patch.everyMinutes !== undefined) hub.watches.followPace(agentId, userId, patch.everyMinutes, was?.everyMinutes);
     // the agent turned it on while talking with them: it looks right away only if there's something only a model can look at
     if (patch.enabled && !was?.enabled && hub.background.hasSomethingToWatch(agentId, null, userId)) hub.background.wake(agentId, userId);
     if (patch.enabled === false && was?.enabled) hub.background.turnedOff(agentId, userId);
@@ -410,13 +434,14 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
       const before: BackgroundPatch = was ? { enabled: was.enabled, everyMinutes: was.everyMinutes, focus: was.focus, quietStart: was.quietStart, quietEnd: was.quietEnd } : { enabled: false };
       lines.push(...backgroundLines(before, body.background));
       // background work that didn't exist yet goes back to off
-      // changing how often or what to watch for someone who never turned it on keeps it off
-      const patch: BackgroundPatch = !was && body.background.enabled === undefined ? { ...body.background, enabled: false } : body.background;
+      // changing how often or what to watch for someone who never turned it on keeps it off, as Bubble AI's own default:
+      // once the agent has an app connected it turns on by itself (Background.autoStart)
+      const patch: BackgroundPatch = !was && body.background.enabled === undefined ? { ...body.background, enabled: false, chosen: false } : body.background;
       undo.background = { agentId: agent.id, after: patch, patch: Object.fromEntries(Object.keys(patch).map((k) => [k, before[k as keyof BackgroundPatch] ?? (k === "enabled" ? false : undefined)]).filter(([, v]) => v !== undefined)) };
       applyBackground(agent.id, userId, c.workspaceId, patch);
     }
     if (body.mods && Object.keys(body.mods).length) {
-      if (!store.members(c.workspaceId).some((m) => m.id === userId && m.role === "owner")) return reply.code(403).send({ error: "only an owner can turn mods on or off; ask them to" });
+      if (!store.members(c.workspaceId).some((m) => m.id === userId && m.role === "owner")) return reply.code(403).send({ error: "only an owner can add or remove these; ask them to" });
       const was = workspaceFeatures(store, c.workspaceId);
       const differs = (Object.keys(body.mods) as FeatureKey[]).filter((k) => was[k] !== body.mods![k]);
       // turning on a mod that widens an agent's reach waits for the person's OK on a card
@@ -426,9 +451,9 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
       if (changed.length) {
         const patch = Object.fromEntries(changed.map((k) => [k, body.mods![k]])) as Partial<Record<FeatureKey, boolean>>;
         undo.mods = Object.fromEntries(changed.map((k) => [k, was[k]]));
-        lines.push(...changed.map((k) => `Mod ${FEATURE_INFO[k].name}: ${patch[k] ? "on" : "off"}`));
+        lines.push(...changed.map((k) => `${FEATURE_INFO[k].name}: ${patch[k] ? "added" : "removed"}`));
         hub.broadcast(c.workspaceId, { type: "features", features: setWorkspaceFeatures(store, c.workspaceId, patch) });
-        hub.apple.syncWatch(c.workspaceId);
+        hub.apple.featuresChanged(c.workspaceId, was.apple);
       }
     }
     if (!lines.length) return asked ? { changed: [], asked } : { changed: [], note: "Nothing was different, so nothing changed." };
@@ -453,7 +478,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     if (!ch || ch.userId !== c.actor.id || store.agent(ch.agentId)?.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "change not found" });
     if (ch.undoneAt) return reply.code(409).send({ error: "already undone" });
     const undo = ch.undo as Undo;
-    if (undo.mods && c.viewer.role !== "owner") return reply.code(403).send({ error: "only an owner can turn mods on or off" });
+    if (undo.mods && c.viewer.role !== "owner") return reply.code(403).send({ error: "only an owner can add or remove these" });
     // only what still is as the change left it goes back; anything changed since stays
     if (undo.background) {
       const { agentId, patch, after } = undo.background;
@@ -466,7 +491,7 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
       const keep = Object.fromEntries((Object.keys(undo.mods) as FeatureKey[]).filter((k) => now[k] !== undo.mods![k]).map((k) => [k, undo.mods![k]]));
       if (Object.keys(keep).length) {
         hub.broadcast(c.workspaceId, { type: "features", features: setWorkspaceFeatures(store, c.workspaceId, keep) });
-        hub.apple.syncWatch(c.workspaceId);
+        hub.apple.featuresChanged(c.workspaceId, now.apple);
       }
     }
     store.markChangeUndone(ch.id);
