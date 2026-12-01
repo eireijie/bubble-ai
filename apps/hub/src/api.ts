@@ -449,8 +449,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       reply,
     );
     if (!body) return;
-    // a cloud server's app sends its key as a header (docker/cloud-init.yaml)
-    const attempt = body.setupCode ?? req.headers["x-wisp-setup-code"] ?? req.headers["x-wisp-setup-key"] ?? req.headers["x-warren-setup-key"];
+    // a cloud server's app sends its key as a header (docker/cloud-init.yaml). X-Bubble-Setup-Key is the
+    // name that header uses; the Wisp and Warren names stay so an older app can still claim a hub.
+    const header = (name: string) => {
+      const value = req.headers[name];
+      return Array.isArray(value) ? value[0] : value;
+    };
+    const attempt = body.setupCode ?? header("x-bubble-setup-key") ?? header("x-wisp-setup-code") ?? header("x-wisp-setup-key") ?? header("x-warren-setup-key");
     if (opts.setupCode && !opts.setupCode.matches(attempt))
       return reply.code(403).send({ error: attempt ? "That setup code isn't right. Check it on the computer Bubble AI runs on." : "Enter the setup code from the computer Bubble AI runs on." });
     const user = store.createUser(body.email, body.name, hashPassword(body.password));

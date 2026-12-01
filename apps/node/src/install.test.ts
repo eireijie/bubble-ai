@@ -53,10 +53,47 @@ describe.skipIf(process.platform === "win32")("POSIX installer", () => {
     const f = fixture();
     const output = run(f, ["--no-open"]);
     expect(output).toContain("✓ Started Bubble AI (starts again when you log in)");
+    expect(output).not.toContain("Getting computers ready");
     expect(output).toContain("Opening Bubble AI in your browser… http://localhost:");
     const log = fs.readFileSync(path.join(f.home, ".bubble-ai/install.log"), "utf8");
     expect(log).toContain('["service","install","hub"]');
     expect(log).toContain('["service","install","node","--local"]');
+  }, 30_000);
+  it("opens the setup link that already contains the code", () => {
+    const f = fixture();
+    f.script("git", `if [ "$1" = clone ]; then
+    mkdir -p "$3/.git" "$3/bin"
+    cat > "$3/bin/bubble-ai.mjs" <<'JS'
+const args = process.argv.slice(2);
+if (args[0] === "setup-code") {
+  console.log("Make your account at http://localhost:" + (process.env.PORT || "4747") + "/#/setup/k7qm-29xd-hp4c");
+} else console.log(JSON.stringify(args));
+JS
+  fi`);
+    const output = run(f, ["--no-open", "--no-device"]);
+    expect(output).toContain("Opening Bubble AI in your browser… http://localhost:4747/#/setup/k7qm-29xd-hp4c");
+  }, 30_000);
+  it("exits non-zero when this computer does not connect", () => {
+    const f = fixture();
+    f.script("git", `if [ "$1" = clone ]; then
+    mkdir -p "$3/.git" "$3/bin"
+    cat > "$3/bin/bubble-ai.mjs" <<'JS'
+const args = process.argv.slice(2);
+console.log(JSON.stringify(args));
+if (args[0] === "service" && args[2] === "node") process.exit(1);
+JS
+  fi`);
+    try {
+      run(f, ["--no-open"]);
+      throw new Error("expected failure");
+    } catch (error) {
+      const err = error as { status?: number; stdout?: string; message: string };
+      if (err.message === "expected failure") throw error;
+      expect(err.status).not.toBe(0);
+      expect(String(err.stdout)).toContain("This computer needs a check");
+      expect(String(err.stdout)).not.toContain("Getting computers ready");
+      expect(String(err.stdout)).not.toContain("Opening Bubble AI");
+    }
   }, 30_000);
   it("passes join, invite and legacy flags without building the web app", () => {
     const f = fixture();
