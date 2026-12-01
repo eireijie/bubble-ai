@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import WebSocket from "ws";
-import { ComputerAction, TRANSFER_ACTIONS, envVar, isTransientError, tunnelFrame, type Actor, type Computer, type ComputerController, type ComputerSpec, type NodeToHub, type OrgoConfig, type Screenshot } from "@bubble-ai/core";
+import { ComputerAction, PAUSED_HOW, TRANSFER_ACTIONS, envVar, isTransientError, tunnelFrame, type Actor, type Computer, type ComputerController, type ComputerSpec, type NodeToHub, type OrgoConfig, type Screenshot } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import { OrgoClient } from "./orgo.ts";
 import { relayVnc } from "./vnc-relay.ts";
@@ -420,7 +420,7 @@ export class Computers {
     const input = !transfer && !["screenshot", "status", "start", "stop", "destroy", "harness_status", "signin", "inspect", "fs_list", "fs_read", "fs_search", "fs_write", "fs_edit", "fs_get", "fs_put", "fs_delete"].includes(action.action);
     if (c.kind === "device") this.checkScreenUse(c, by, opts.requester !== undefined ? opts.requester : by.kind === "agent" ? (this.hub.currentRun(by.id)?.requestedBy ?? null) : null, action, !!opts.borrowed);
     if (by.kind === "user" && by.id !== "system" && (input || transfer) && !this.canUse(c, by.id)) throw new ComputerError(this.notYours(c), 403);
-    if (this.hub.isNodePaused(c.nodeId)) throw new ComputerError(`${c.name} is paused at its device. Someone there has to run \`bubble-ai node resume\` first.`, 423);
+    if (this.hub.isNodePaused(c.nodeId)) throw new ComputerError(`${c.name} is paused at its device. ${PAUSED_HOW}.`, 423);
     // with a screen each, a person in control only holds up the agent whose screen they took
     if (by.kind === "agent" && ctl && input && (!this.ownScreens(c) || ctl.screen === by.id)) {
       // a person who's stopped using it doesn't keep the agent waiting: it takes the computer back

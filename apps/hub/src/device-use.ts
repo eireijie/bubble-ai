@@ -1,4 +1,4 @@
-import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, isFileAction, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction, type DeviceCapabilities, type DeviceDeleted } from "@bubble-ai/core";
+import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, PAUSED_HOW, SCREEN_OFF_HOW, isFileAction, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction, type DeviceCapabilities, type DeviceDeleted } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
 
@@ -100,12 +100,12 @@ export class DeviceUse {
       const last = store.nodes(agent.workspaceId).find((n) => n.id === node.id)?.lastSeen;
       throw new ComputerError(`${node.name} is asleep or offline${last ? ` (last seen ${ago(last)})` : ""}. Try again later, or use another device (devices_list).`, 503);
     }
-    if (this.hub.isNodePaused(node.id)) throw new ComputerError(`${node.name} is paused at the device. Someone there has to run \`bubble-ai node resume\` first.`, 423);
+    if (this.hub.isNodePaused(node.id)) throw new ComputerError(`${node.name} is paused at the device, so agents can't use it. Only ${owner}, at ${node.name}, can resume it; tell them how in one line. ${PAUSED_HOW}.`, 423);
     // its files (and commands) are one switch at the device, its screen another
     const files = !action || isFileAction(action) || action.action === "run";
     if (files && !filesOpen(caps))
-      throw new ComputerError(caps?.files === false ? `${node.name} doesn't share its files with agents: that's turned off at the device. Someone there can turn it on (\`bubble-ai node files on\`).` : `${node.name} is closed to agents: it's turned off at the device. Someone there can turn it on (Turn on in the app, or \`bubble-ai node screen on\`).`, 409);
-    if (!files && caps?.screen.off) throw new ComputerError(`${node.name}'s screen is off at the device, so only its files can be used (device_search, device_read, device_copy…). Someone there can turn the screen on (Turn on in the app, or \`bubble-ai node screen on\`).`, 409);
+      throw new ComputerError(caps?.files === false ? `${node.name} doesn't share its files with agents: that's turned off at the device. Only ${owner}, at ${node.name}, can turn it on (\`bubble-ai node files on\`); tell them how in one line.` : `${node.name} is closed to agents: its screen is off, a Bubble AI setting, not the computer sleeping. Only ${owner}, at ${node.name}, can turn it on; tell them how in one line. ${SCREEN_OFF_HOW}.`, 409);
+    if (!files && caps?.screen.off) throw new ComputerError(`${node.name}'s screen is off for agents, so only its files can be used (device_search, device_read, device_copy…). That's a Bubble AI setting, not the computer sleeping: waking it won't help, and nobody else can turn it on from here. Only ${owner}, at ${node.name}, can; tell them how in one line. ${SCREEN_OFF_HOW}.`, 409);
     let screen = store.computersOnNode(node.id).find((c) => c.kind === "device");
     if (!screen) screen = store.createComputer({ workspaceId: agent.workspaceId, name: node.name, kind: "device", nodeId: node.id, config: {}, status: "ready" });
     // deleting is never covered by a general yes: a card lists the files, and a yes deletes exactly those
@@ -115,7 +115,7 @@ export class DeviceUse {
     }
     if (how === "ask" && !opts.approvedStep && !this.granted(agent.id, node.id)) {
       this.ask(agent, node, screen, reason);
-      throw new ComputerError(`Asked ${owner} whether you can use ${node.name}. End your turn now; you'll get a message once they answer.`, 409);
+      throw new ComputerError(`Asked ${owner} whether you can use ${node.name}. The card already asks them, so end your turn now without a reply; you'll get a message once they answer.`, 409);
     }
     return screen;
   }

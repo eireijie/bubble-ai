@@ -240,8 +240,10 @@ describe("the person's devices, as if the agent ran on them", () => {
     expect((await fs.readdir(path.join(macHome, "Downloads"))).sort()).toEqual(["keep-folder", "new.txt"]);
     // the Mac stands in as Linux here: the freedesktop Trash, so they can be put back
     expect((await fs.readdir(path.join(macHome, ".local/share/Trash/files"))).sort()).toEqual(["old-1.pdf", "old-2.txt"]);
+    // the agent hears what was done in a run of its own; nothing new is said in chat
+    await waitFor(() => [...runsOn.server, ...runsOn.mac].find((r) => r.prompt.includes("New message from Me:\nDone, as approved. Moved to the Trash on Mac mini: ~/Downloads/old-1.pdf, ~/Downloads/old-2.txt.")));
     const said = (await owner.messages(card.channelId, { limit: 50 })).messages as Message[];
-    expect(said.some((m) => m.body.startsWith("@scout Done, as approved. Moved to the Trash on Mac mini: ~/Downloads/old-1.pdf, ~/Downloads/old-2.txt."))).toBe(true);
+    expect(said.some((m) => m.body.includes("Done, as approved"))).toBe(false);
     expect(ran).toEqual(["uname -a"]);
     // a no deletes nothing
     await call("device_delete", { device: "Mac mini", paths: ["~/Downloads/new.txt"] });
@@ -259,7 +261,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     expect((await call("device_read", { device: "Mac mini", path: "~/Documents/invoice-march.txt" })).text).toContain("Invoice 42");
     expect((await call("devices_list")).text).toMatch(/^Mac mini \(macOS\): online; allowed; deleting still asks first; you may look, change$/m);
     const shot = (await asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "Mac mini" }).then(() => "", (e: Error) => e.message))) as string;
-    expect(shot).toMatch(/Mac mini's screen is off at the device, so only its files can be used/);
+    expect(shot).toMatch(/Mac mini's screen is off for agents, so only its files can be used.*Let Me Use This Screen from Bubble AI/);
     // and files off: said plainly, at the hub and at the device
     await fs.writeFile(path.join(dir, "mac", "node.json"), JSON.stringify({ shareScreen: false, shareFiles: false }));
     (macDaemon as unknown as { onLocalChange: () => void }).onLocalChange();
@@ -279,7 +281,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "ask" } } });
     const ws = hub.store.firstWorkspace()!.id;
     const asked = await call("device_read", { device: "Mac mini", path: "~/Documents/invoice-march.txt", why: "To total the invoice." });
-    expect(asked.text).toMatch(/Asked Me whether you can use Mac mini\. End your turn now/);
+    expect(asked.text).toMatch(/Asked Me whether you can use Mac mini\. The card already asks them, so end your turn now/);
     const card = hub.store.approvals(ws, "pending").find((a) => a.device && !a.device.step)!;
     const msgs = (await owner.messages(card.channelId, { limit: 80 })).messages as Message[];
     expect(msgs.some((m) => m.body === "Can I use your Mac mini? To total the invoice. I'll only ask this once; I'll still ask before deleting anything.")).toBe(true);
@@ -287,7 +289,8 @@ describe("the person's devices, as if the agent ran on them", () => {
     expect(hub.store.agent(agentId)!.settings.useDevices).toEqual({ [mac]: "tell" });
     const after = (await owner.messages(card.channelId, { limit: 80 })).messages as Message[];
     // it's pointed at the device tools, never the screen tool for files
-    expect(after.some((m) => m.body.startsWith('@scout Go ahead: you can use Mac mini from now on, without asking again. Use the device tools with device "Mac mini": device_search'))).toBe(true);
+    expect(after.some((m) => m.body.includes("Go ahead"))).toBe(false);
+    await waitFor(() => [...runsOn.server, ...runsOn.mac].find((r) => r.prompt.includes('New message from Me:\nGo ahead: you can use Mac mini from now on, without asking again. Use the device tools with device "Mac mini": device_search')));
     expect((await call("device_read", { device: "Mac mini", path: "~/Documents/invoice-march.txt" })).text).toContain("Invoice 42");
     // the owner puts it back to asking by hand: a yes then lasts the task only
     await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "ask" } } });
@@ -358,8 +361,10 @@ describe("Move this chat?", () => {
     // the handoff comes after the agent's standing instructions (this fake harness takes them at the top)
     expect(first.prompt).toMatch(/\nThis chat just moved to Mac mini from linux-server \(the person said yes\), so this is a fresh session here\. What happened in it so far:\nWe're building the invoice report/);
     expect(first.sessionId ?? null).toBeNull();
+    // the card shows the yes; the agent hears it, with nothing new said in chat
+    expect(first.prompt).toContain("New message from Me:\nMoved this chat to Mac mini");
     const msgs = (await owner.messages(dmId, { limit: 50 })).messages as Message[];
-    expect(msgs.some((m) => m.body.includes("@scout Moved this chat to Mac mini"))).toBe(true);
+    expect(msgs.some((m) => m.body.includes("Moved this chat to Mac mini"))).toBe(false);
     // from then on it stays there, in the same session there, without the handoff again
     const serverRuns = runsOn.server.length;
     await owner.send(dmId, "next step");
@@ -385,8 +390,10 @@ describe("Move this chat?", () => {
     const card = await waitFor(() => hub.store.approvals(hub.store.firstWorkspace()!.id, "pending").find((a) => a.move));
     await owner.request("POST", `/api/approvals/${card.id}/decide`, { approve: false });
     expect(hub.placements.nodeFor(hub.store.agent(agentId)!, { agentId, channelId: dmId })).toBe(mac);
+    const told = await waitFor(() => runsOn.mac.find((r) => r.prompt.includes("New message from Me:\nDon't move this chat to linux-server")));
+    expect(told).toBeTruthy();
     const msgs = (await owner.messages(dmId, { limit: 50 })).messages as Message[];
-    expect(msgs.some((m) => m.body.includes("@scout Don't move this chat to linux-server"))).toBe(true);
+    expect(msgs.some((m) => m.body.includes("Don't move this chat to linux-server"))).toBe(false);
   });
 
   it("refuses outside a chat, and to where it already runs", async () => {

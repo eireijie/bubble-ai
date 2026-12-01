@@ -713,7 +713,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     },
     safe(async ({ summary, details }) => {
       await client.requestApproval(summary, details ?? "");
-      return text("Asked. End your turn now; you'll get a message with the decision.");
+      return text("Asked. The card already asks them, so end your turn now without a reply; you'll get a message with the decision.");
     }),
   );
 
@@ -1259,7 +1259,7 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
     },
     safe(async ({ request }) => {
       await client.computerHelp(request);
-      return text("Asked. End your turn now; you'll get a message when they hand the computer back.");
+      return text("Asked. The card already asks them, so end your turn now without a reply; you'll get a message when they hand the computer back.");
     }),
   );
 }

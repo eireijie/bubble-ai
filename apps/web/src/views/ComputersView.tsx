@@ -153,7 +153,7 @@ export function AddComputer({ devices, onClose, onCreated, nodeId: preferNode, d
 
   // what stands in the way, only when something does
   const caps = kind && kind !== "orgo" ? device?.capabilities : undefined;
-  const problem = !caps ? (only === "linux" && !usable.length ? "Add a computer that can run it first." : null) : kind === "vm" ? (caps.vm.ok ? null : caps.vm.detail) : caps.screen.off ? `${device!.name}'s screen is off. Turn it on at that computer.` : caps.screen.ok ? null : caps.screen.detail;
+  const problem = !caps ? (only === "linux" && !usable.length ? "Add a computer that can run it first." : null) : kind === "vm" ? (caps.vm.ok ? null : caps.vm.detail) : caps.screen.off ? `${device!.name}'s screen is off. Turn it on at that computer from Bubble AI in the menu bar.` : caps.screen.ok ? null : caps.screen.detail;
   const sized = (kind === "vm" || kind === "orgo") && !existing.trim();
   const summary = !kind ? null : kind === "orgo" ? [name || fallbackName, existing.trim() ? "One you have" : SIZE_LABEL[size], "Orgo"].join(" · ") : device ? [kind === "vm" ? name || fallbackName : null, kind === "vm" ? SIZE_LABEL[size] : null, `On ${device.name}`].filter(Boolean).join(" · ") : null;
 

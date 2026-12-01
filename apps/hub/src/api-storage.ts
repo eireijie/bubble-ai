@@ -233,7 +233,7 @@ export function registerStorageApi(app: FastifyInstance, hub: Hub, h: Helpers) {
 
   agentRoute("/api/storage/agent/change", z.object({ storage: REF, action: z.enum(["put", "delete", "mkdir"]), path: PATH, fileId: z.string().optional() }), async (agent, b, c) => {
     const r = await storage.agentChange(agent, b.storage, b.action, b.path, b.fileId ?? null, h.requesterOf(c));
-    if ("asked" in r) return { status: "asked", approvalId: r.asked, message: `Asked the person: "${r.summary}". End your turn now; you'll get a message with their answer.` };
+    if ("asked" in r) return { status: "asked", approvalId: r.asked, message: `Asked the person: "${r.summary}". The card already asks them, so end your turn now without a reply; you'll get a message with their answer.` };
     return { status: "done", message: r.done };
   });
 }

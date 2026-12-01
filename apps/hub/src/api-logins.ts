@@ -75,7 +75,7 @@ export function registerLoginsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!body) return;
     try {
       const r = await hub.logins.request(agent, body.site, body.account || undefined, h.requesterOf(c));
-      if ("asked" in r) return { status: "asked", approvalId: r.asked, message: `Asked the person whether you may use the ${r.login.title} login. End your turn now; you'll get a message with their answer.` };
+      if ("asked" in r) return { status: "asked", approvalId: r.asked, message: `Asked the person whether you may use the ${r.login.title} login. The card already asks them, so end your turn now without a reply; you'll get a message with their answer.` };
       return { status: r.filled.filled.length ? "filled" : "not_filled", message: hub.logins.say(r.login, r.filled) };
     } catch (err) {
       return fail(reply, err);

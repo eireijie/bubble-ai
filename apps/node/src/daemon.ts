@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, HARNESSES, HubToNode, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
 import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent } from "@bubble-ai/adapters";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
@@ -422,7 +422,7 @@ export class NodeDaemon {
 
   private async sendCapabilities() {
     const caps = await this.computers.capabilities();
-    if (!this.local.shareScreen && caps.screen.ok) caps.screen = { ok: false, off: true, detail: "Off. Only someone at this device can turn it on: `bubble-ai node screen on`" };
+    if (!this.local.shareScreen && caps.screen.ok) caps.screen = { ok: false, off: true, detail: `Off. ${SCREEN_OFF_HOW}` };
     else if (caps.screen.ok) {
       if (this.local.remote) caps.screen.remote = true;
       if (this.local.code) caps.screen.code = this.local.code.kind;
@@ -600,11 +600,11 @@ export class NodeDaemon {
         this.appleTimer.unref?.();
       }
     } else if (msg.type === "computer") {
-      if (this.local.paused) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name} is paused; someone at the device has to run \`bubble-ai node resume\`` });
+      if (this.local.paused) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name} is paused. ${PAUSED_HOW}` });
       // its files (and, with full access here, commands) are one switch; its screen is another, with its code
       const files = isFileAction(msg.action) || msg.action.action === "run";
       if (msg.computer.kind === "device" && files && !this.local.shareFiles) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name} doesn't share its files with agents; only someone at the device can turn that on (\`bubble-ai node files on\`)` });
-      if (msg.computer.kind === "device" && !files && !this.local.shareScreen) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name}'s screen is off; only someone at the device can turn it on (\`bubble-ai node screen on\`)` });
+      if (msg.computer.kind === "device" && !files && !this.local.shareScreen) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name}'s screen is off for agents (a Bubble AI setting, not the computer sleeping). ${SCREEN_OFF_HOW}` });
       // an agent running on this device uses its screen without the code, which guards it from Bubble AI, not from what runs here
       const here = !!msg.agentId && this.runningHere.has(msg.agentId);
       if (msg.computer.kind === "device" && !files && msg.action.action !== "status" && !here && !this.lock.open()) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name}'s screen is locked with its code. Its owner opens it by entering the code in Bubble AI to watch it; agents that run on this device can use it while they work.` });

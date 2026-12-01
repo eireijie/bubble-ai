@@ -34,7 +34,7 @@ describe("saveBlob in the Android app", () => {
       saveEnd: vi.fn(),
       saveFailed: vi.fn(),
     };
-    return { b, received: () => Uint8Array.from(chunks.flatMap((c) => [...atob(c)].map((ch) => ch.charCodeAt(0)))) };
+    return { b, received: () => Buffer.concat(chunks.map((c) => Buffer.from(c, "base64"))) };
   }
 
   it("streams the bytes over the bridge in pieces and finishes the file", async () => {
@@ -44,7 +44,8 @@ describe("saveBlob in the Android app", () => {
     expect(await saveBlob(new Blob([data], { type: "application/zip" }), "site files.zip")).toBe("saved");
     expect(b.saveBegin).toHaveBeenCalledWith("site files.zip", "application/zip");
     expect(b.saveChunk.mock.calls.length).toBeGreaterThan(1);
-    expect(received()).toEqual(data);
+    // byte-for-byte, without a deep compare of two million entries (slow enough to time out in CI)
+    expect(Buffer.compare(received(), Buffer.from(data))).toBe(0);
     expect(b.saveEnd).toHaveBeenCalledWith("save-1");
     expect(b.saveFailed).not.toHaveBeenCalled();
   });

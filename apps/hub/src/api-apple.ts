@@ -200,7 +200,7 @@ export function registerAppleApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     try {
       if (!isChange(op)) return { status: "done", result: await apple.agentRead(agent, op, req.headers["x-wisp-run"]) };
       const r = await apple.agentChange(agent, op, h.requesterOf(c));
-      return { status: "asked", approvalId: r.asked, message: `Asked the person: "${r.summary}". End your turn now; you'll get a message with their answer.` };
+      return { status: "asked", approvalId: r.asked, message: `Asked the person: "${r.summary}". The card already asks them, so end your turn now without a reply; you'll get a message with their answer.` };
     } catch (e) {
       return fail(reply, e);
     }
