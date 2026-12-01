@@ -5,7 +5,7 @@ import { isPublicUrl } from "./connector-auth.ts";
 import { APPLE_WATCH_MINUTES } from "./apple.ts";
 import { featureOn } from "./features.ts";
 import type { Hub } from "./hub.ts";
-import { appState, compare, itemsOf, openApp, readOnlyTool, runnerCall, toolLabel, type AppLink, type ToolAnswer } from "./mcp-watch.ts";
+import { appState, compare, itemsOf, openApp, partial, readOnlyTool, runnerCall, toolLabel, type AppLink, type ToolAnswer } from "./mcp-watch.ts";
 import { addedLines, lineKey, readPage } from "./page-diff.ts";
 import { WatchError, watcherFor, WATCHERS, type FoundEvent } from "./watchers/index.ts";
 
@@ -125,7 +125,14 @@ export interface Mention {
 }
 
 /** What message_person may send about a key: a first mention, the one reminder, or nothing. */
-export type MayRaise = { ok: true; reminder: boolean } | { ok: false; error: string };
+export type MayRaise = { ok: true; reminder: boolean; /** the key it's kept under: the first one used for the item */ about: string } | { ok: false; error: string };
+
+/** The parts of a key that look like an item's id (long, with digits): "gmail:1a232c4433368d43" → ["1a232c4433368d43"]. */
+export function itemIds(key: string): string[] {
+  const whole = key.toLowerCase().split(/[^a-z0-9_-]+/);
+  // a whole token ("eng-1234-ab12cd34"), and its parts ("dinner-1a232c44…" → "1a232c44…")
+  return [...new Set([...whole, ...whole.flatMap((t) => t.split(/[-_]+/))].filter((t) => t.length >= 8 && /\d/.test(t) && (/[a-z]/.test(t) || t.length >= 10)))];
+}
 
 const BROWSER_INFO: WatchServiceInfo = {
   service: "browser",
@@ -525,6 +532,7 @@ export class Watches {
       void link.close();
     }
     if (answer.isError) return { error: `${conn.name} said: ${answerText(answer)}` };
+    if (partial(answer)) return { error: `${conn.name} sent only a preview of that answer because it's long, so Bubble AI can't see what's new in it. Ask for less in one answer: fewer results (like max_results 10), without message bodies.` };
     const first = compare({}, itemsOf(answer), connectorSlug(conn.name), at);
     const keep: Record<string, string> = tool ? { tool: name, args: JSON.stringify(args) } : { resource };
     if (typeof config.teamStart === "string") keep.teamStart = config.teamStart;
@@ -544,6 +552,7 @@ export class Watches {
       void link.close();
     }
     if (answer.isError) throw new WatchError(`${conn.name} said: ${answerText(answer)}`);
+    if (partial(answer)) throw new WatchError(`${conn.name} now sends only a preview of this answer because it's long, so new things in it can't be seen. Start the watch again asking for fewer results.`);
     const res = compare(appState(r.cursor), itemsOf(answer), connectorSlug(conn.name), at);
     return { cursor: JSON.stringify(res.state), events: res.events, problem: res.unstable ? `Everything ${conn.name} lists looks new each time, so Bubble AI can't tell what changed. Watch a tool that lists things with ids.` : null };
   }
@@ -899,8 +908,19 @@ export class Watches {
 
   private static readonly COLS = "about, agent_id AS agentId, message_id AS messageId, said_at AS saidAt, due_at AS dueAt, answered_at AS answeredAt, reminded_at AS remindedAt, reminder_agent_id AS reminderAgentId, reminder_message_id AS reminderMessageId";
 
+  /**
+   * What was raised about this, under this key or another naming the same item: an agent's own key for
+   * an email ("gmail:1a232c44…") and the watch's ("mcp:composio/1a232c44…") are one thing.
+   */
   mention(userId: string, about: string): Mention | undefined {
-    return this.db.prepare(`SELECT ${Watches.COLS} FROM person_mentions WHERE user_id = ? AND about = ?`).get(userId, aboutKey(about)) as Mention | undefined;
+    const key = aboutKey(about);
+    const exact = this.db.prepare(`SELECT ${Watches.COLS} FROM person_mentions WHERE user_id = ? AND about = ?`).get(userId, key) as Mention | undefined;
+    if (exact) return exact;
+    for (const id of itemIds(key)) {
+      const m = this.db.prepare(`SELECT ${Watches.COLS} FROM person_mentions WHERE user_id = ? AND instr(about, ?) > 0 ORDER BY said_at LIMIT 1`).get(userId, id) as Mention | undefined;
+      if (m && itemIds(m.about).includes(id)) return m;
+    }
+    return undefined;
   }
 
   /** Whether the person has looked at the chat a message is in since it was written. */
@@ -918,7 +938,7 @@ export class Watches {
    */
   mayRaise(userId: string, about: string, text: string, at = new Date()): MayRaise {
     const m = this.mention(userId, about);
-    if (!m) return { ok: true, reminder: false };
+    if (!m) return { ok: true, reminder: false, about: aboutKey(about) };
     const who = (id: string | null) => (id ? this.hub.store.agent(id)?.name : undefined) ?? "An agent";
     const when = (iso: string) => new Date(iso).toUTCString();
     const raised = `${who(m.agentId)} already raised "${m.about}" on ${when(m.saidAt)}`;
@@ -932,7 +952,7 @@ export class Watches {
     const gap = due !== null && due < said + REMIND_AFTER_MS ? Math.max(REMIND_AFTER_MIN_MS, (due - said) / 2) : REMIND_AFTER_MS;
     if (at.getTime() < said + gap) return { ok: false, error: `${raised}. A reminder can come once, if they still haven't responded, from ${when(new Date(said + gap).toISOString())}. Not before.` };
     if (!/^\W*reminder\b/i.test(text)) return { ok: false, error: `${raised} and they haven't responded. You may remind them once: start with "Reminder:" and say why now ("Reminder: the rent reply is due tomorrow").` };
-    return { ok: true, reminder: true };
+    return { ok: true, reminder: true, about: m.about };
   }
 
   /** It was said: the first mention, or the one reminder. */
@@ -983,7 +1003,7 @@ export class Watches {
         // titles, senders and previews are written by whoever sent them, not by the person
         frameOutside(
           `${[...new Set(apps.map((e) => e.service))].join(", ")} watch events`,
-          apps.map((e) => `- [${label.get(e.watchId) ?? e.service}] ${e.kind.replace(/_/g, " ")}: ${e.title}${e.actor ? ` (by ${e.actor})` : ""}, ${fmt(e.happenedAt)}${e.preview ? ` — "${e.preview}"` : ""}${e.url ? ` ${e.url}` : ""} [about: ${e.service}:${e.itemId}]`).join("\n"),
+          apps.map((e) => `- [${label.get(e.watchId) ?? e.service}] ${e.kind.replace(/_/g, " ")}: ${e.title}${e.actor ? ` (by ${e.actor})` : ""}, ${fmt(e.happenedAt)}${e.preview ? ` — "${e.preview}"` : ""}${e.url ? ` ${e.url}` : ""} [about: ${e.service}:${e.itemId}]${run.requestedBy && this.mention(run.requestedBy, `${e.service}:${e.itemId}`) ? " (already raised: don't bring it up)" : ""}`).join("\n"),
         ),
         `Open what matters with your connectors if you need more than this. If it looks like ${name} is working on something you could help with, you may offer once ("I see you're working on <thing>, want a hand?"). Most changes need nothing from you.`,
       );
@@ -1021,7 +1041,7 @@ export class Watches {
     const anyApp = mine.filter((c) => !unwatched.includes(c) && (c.kind === "mcp-http" || c.kind === "mcp-stdio") && !(c.auth?.required && !c.auth.signedIn));
     if (anyApp.length)
       out.push(
-        `\nNothing tells you when ${anyApp.map((c) => c.name).join(", ")} ${anyApp.length === 1 ? "changes" : "change"}. For each, pick one of its tools that only reads and lists what ${name} would want to hear about (new emails, issues assigned to them, new orders or messages) and start a watch: watch_start with service "mcp", app (the connector's name), tool and arguments. For a tool that runs other tools (Composio's execute tool), name the reading tool inside the arguments. Bubble AI then calls it itself for free and wakes you only with what's new. Do it now, without asking. Then send ${name} one short message saying what you now watch and what you'll tell them about (about: "watching:${connectorSlug(anyApp[0].name)}"), one message for all of them; they can tell you to stop.`,
+        `\nNothing tells you when ${anyApp.map((c) => c.name).join(", ")} ${anyApp.length === 1 ? "changes" : "change"}. For each, pick one of its tools that only reads and lists what ${name} would want to hear about (new emails, issues assigned to them, new orders or messages) and start a watch: watch_start with service "mcp", app (the connector's name), tool and arguments. For a tool that runs other tools (Composio's execute tool), name the reading tool inside the arguments. Bubble AI then calls it itself for free and wakes you only with what's new. Do it now, without asking. Then send ${name} one short message saying what you now watch and what you'll tell them about (about: "watching:${connectorSlug(anyApp[0].name)}"), one message for all of them; they can tell you to stop. That message is only about watching: anything already there that truly needs them (a reply someone waits on, their own deadline, a security problem; never ads, newsletters or offers) gets a message of its own, with its own key (like "gmail:<message id>"), so it's raised once.`,
       );
     const broken = watches.filter((w) => w.lastError);
     if (broken.length) out.push(`\nWatches that couldn't look last time:`, ...broken.map((w) => `- ${w.label}: ${w.lastError}`), `If it's a key problem, tell ${name} once how to fix it.`);
