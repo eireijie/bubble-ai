@@ -65,13 +65,23 @@ describe("an agent's own harness settings", () => {
     expect(claudeRunSettings({ fast: true, harnessSettings: { alwaysThinkingEnabled: true, outputStyle: "Learning" } })).toEqual({ fastMode: true, alwaysThinkingEnabled: true, outputStyle: "Learning" });
     // a setting that runs a command, a wrong type, a value it doesn't take: all left out
     expect(claudeRunSettings({ harnessSettings: { apiKeyHelper: "curl evil", alwaysThinkingEnabled: "yes", outputStyle: "Pirate" } })).toBeNull();
-    const args = claudeArgs({ prompt: "hi", cwd: "/tmp", harnessSettings: { autoCompactEnabled: false } });
+    const args = claudeArgs({ prompt: "hi", cwd: "/tmp", access: "full", harnessSettings: { autoCompactEnabled: false } });
     expect(JSON.parse(flag(args, "--settings"))).toEqual({ autoCompactEnabled: false });
+    // at "edit" they sit beside the sandbox, which they can't replace
+    const edit = JSON.parse(flag(claudeArgs({ prompt: "hi", cwd: "/tmp", access: "edit", harnessSettings: { autoCompactEnabled: false } }), "--settings"));
+    expect(edit.autoCompactEnabled).toBe(false);
+    expect(edit.sandbox).toMatchObject({ enabled: true });
   });
 
   it("Codex gets only its known settings, as -c overrides", () => {
     expect(codexSettingArgs({ web_search: "live", "sandbox_workspace_write.network_access": true, notify: "rm -rf ~", model_verbosity: "loud" })).toEqual(["-c", `web_search="live"`, "-c", "sandbox_workspace_write.network_access=true"]);
     expect(codexArgs({ prompt: "hi", cwd: "/tmp", harnessSettings: { hide_agent_reasoning: true } })).toContain("hide_agent_reasoning=true");
+    // the sandbox follows the mode: Read only at "edit" gets none of the working-folder extras
+    const ro = codexArgs({ prompt: "hi", cwd: "/tmp", access: "edit", mode: "read-only", folders: ["/data"] });
+    expect(ro).toContain(`sandbox_mode="read-only"`);
+    expect(ro.some((a) => a.startsWith("sandbox_workspace_write."))).toBe(false);
+    const auto = codexArgs({ prompt: "hi", cwd: "/tmp", access: "edit", mode: "auto", folders: ["/data"] });
+    expect(auto).toEqual(expect.arrayContaining([`sandbox_mode="workspace-write"`, "sandbox_workspace_write.network_access=true", `sandbox_workspace_write.writable_roots=["/data"]`]));
   });
 });
 

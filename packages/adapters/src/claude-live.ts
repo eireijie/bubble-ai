@@ -40,6 +40,7 @@ export function claudeLiveFingerprint(input: RunInput): string {
     model: input.model ?? null,
     effort: input.effort ?? null,
     access: input.access ?? "edit",
+    folders: input.folders ?? [],
     fast: !!input.fast,
     mode: input.mode ?? null,
     harnessSettings: input.harnessSettings ?? null,

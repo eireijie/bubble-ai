@@ -80,11 +80,29 @@ export function claudeMcpConfig(input: RunInput): { mcpServers: Record<string, u
 
 /**
  * Claude Code's own tools an agent may use without anyone there to say yes, by access level. A run
- * has nobody to answer a permission prompt, so anything not listed is refused: at "edit" it runs
- * commands and reads the web like Claude Code in a terminal; "read-only" stays in plan mode;
- * "full" bypasses prompts altogether.
+ * has nobody to answer a permission prompt, so anything not listed is refused. At "edit" it reads
+ * the web; it changes files in its working folder and the folders it was given (acceptEdits with
+ * --add-dir), and runs commands only inside Claude Code's sandbox (claudeSandbox), which allows them
+ * on its own. "read-only" stays in plan mode; "full" bypasses prompts altogether.
  */
-const OWN_TOOLS: Record<AccessLevel, string[]> = { "read-only": ["WebSearch", "WebFetch"], edit: ["Bash", "WebSearch", "WebFetch", "Edit", "Write", "NotebookEdit"], full: [] };
+const OWN_TOOLS: Record<AccessLevel, string[]> = { "read-only": ["WebSearch", "WebFetch"], edit: ["WebSearch", "WebFetch"], full: [] };
+
+/**
+ * "Can edit files" means the same on every harness: commands reach the network (local servers too)
+ * but write only in the working folder and `input.folders` (plus the sandbox's own temp folder). A
+ * command can't step outside the sandbox, and where the sandbox can't run, commands are refused
+ * rather than run without it. Exported for tests.
+ */
+export function claudeSandbox(input: RunInput): Record<string, unknown> | null {
+  if ((input.access ?? "edit") !== "edit") return null;
+  return {
+    enabled: true,
+    autoAllowBashIfSandboxed: true,
+    allowUnsandboxedCommands: false,
+    filesystem: { allowWrite: [...new Set(input.folders ?? [])] },
+    network: { allowedDomains: ["*"], allowLocalBinding: true },
+  };
+}
 
 /**
  * CLI arguments for one run. Bubble AI's standing instructions (`system`) go in as Claude Code's own
@@ -100,9 +118,12 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; syst
   if (input.model) args.push("--model", input.model);
   if (input.effort) args.push("--effort", input.effort);
   args.push("--permission-mode", claudeMode(input));
-  // fast mode and the agent's own settings, layered on for this run only (the person's settings.json stays as it is)
-  const settings = claudeRunSettings(input);
-  if (settings) args.push("--settings", JSON.stringify(settings));
+  // fast mode, the agent's own settings and, at "edit", the sandbox, layered on for this run only (the person's settings.json stays as it is)
+  const settings: Record<string, unknown> = claudeRunSettings(input) ?? {};
+  const sandbox = claudeSandbox(input);
+  if (sandbox) settings.sandbox = sandbox;
+  if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
+  if (sandbox) for (const dir of new Set(input.folders ?? [])) args.push("--add-dir", dir);
   // not the person's own plugins, hooks, MCP servers or browser link: only what Bubble AI passes in below
   if (input.ownPlugins !== true) args.push("--strict-mcp-config", "--setting-sources", input.ownMemory ? "user,project,local" : "project,local", "--no-chrome");
   if (input.system?.trim()) {

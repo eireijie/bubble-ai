@@ -11,9 +11,9 @@ export { HarnessAccounts, SIGN_IN_STATUS, loginCommand, modelLoginCommand, setup
 export { applyConfigSets, CONFIG_OPTIONS, readConfigOptions } from "./harness-config-options.ts";
 export { changeHarnessSettings, editClaude, editCodex, editHermes, HARNESS_SPECS, harnessConfigPath, harnessConfigured, harnessDir, parseToml, readHarnessSettings, readHarnessSkill, type HarnessHomes } from "./harness-config.ts";
 export { RunFiles, commandVersion, execCommand, execFileTree, killProcessTree, runJsonl, spawnCommand, stopProcess, type KillOptions } from "./process.ts";
-export { claudeCode, claudeArgs, claudeMode, claudeRunSettings, CLAUDE_MODES, CLAUDE_OPTIONS, claudeEnv, claudeMcpConfig, claudePlan, claudeUsage, parseClaudeLine, ClaudeTurn } from "./claude-code.ts";
+export { claudeCode, claudeArgs, claudeEnv, claudeMcpConfig, claudeSandbox, claudePlan, claudeUsage, parseClaudeLine, ClaudeTurn, claudeMode, claudeRunSettings, CLAUDE_MODES, CLAUDE_OPTIONS } from "./claude-code.ts";
 export { ClaudeLiveSession, LiveSessionError, claudeLiveFingerprint, type ClaudeLiveOptions } from "./claude-live.ts";
-export { codex, codexAppServerArgs, codexArgs, codexServerAnswer, codexServerEvent, newServerRunState, withoutImages, codexConfiguredServers, codexConnectionArgs, codexIsolation, codexDefaults, codexEnv, codexMcpConfig, codexPlan, codexTokens, codexUsageFromRollout, parseCodexCatalog, parseCodexLine, runCodexHome, codexSandbox, codexSettingArgs, CODEX_MODES, CODEX_OPTIONS } from "./codex.ts";
+export { codex, codexAppServerArgs, codexArgs, codexEditSandbox, codexServerAnswer, codexServerEvent, newServerRunState, withoutImages, codexConfiguredServers, codexConnectionArgs, codexIsolation, codexDefaults, codexEnv, codexMcpConfig, codexPlan, codexTokens, codexUsageFromRollout, parseCodexCatalog, parseCodexLine, runCodexHome, codexSandbox, codexSettingArgs, CODEX_MODES, CODEX_OPTIONS } from "./codex.ts";
 export { codexAuthFromHermes, connectHermesHome, hermesEntryFromCodex, hermesHasModel, localCredentialFs, prepareCredential, type CredentialFs, type CredentialPlaces, type PreparedCredential } from "./credentials.ts";
 export { AcpConnection, acpAdapter, acpIsolationArgs, acpCommands, acpUsage, acpMcpServers, acpModels, acpModes, acpOptions, modeAccess, parseAcpUpdate, permissionOutcome } from "./acp.ts";
 

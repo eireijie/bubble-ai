@@ -2054,10 +2054,10 @@ export class Hub {
     if (!devices.length) return [];
     const owners = [...new Set(devices.map((d) => this.store.node(d.id)?.ownerId).filter((id): id is string => !!id))].map((id) => this.store.user(id)?.name ?? "its owner");
     const whose = owners.length === 1 ? owners[0] : "their owners";
-    const list = devices.map((d) => `"${d.name}"${d.how === "ask" ? " (asks first)" : ""}${d.online ? "" : " (offline now)"}${d.online && !d.screenOn ? " (screen off at the device)" : ""}`).join(", ");
+    const list = devices.map((d) => `"${d.name}"${d.how === "ask" ? " (asks once)" : ""}${d.online ? "" : " (offline now)"}${d.online && !d.files ? " (files off at the device)" : ""}${d.online && d.screenOn ? " (screen on too)" : ""}`).join(", ");
     return [
       `\n## Other computers you can use`,
-      `${whose}'s own ${devices.length === 1 ? "computer" : "computers"} ${list} ${devices.length === 1 ? "is" : "are"} yours to use for things ${whose} asked for, when a task needs an app, file or sign-in that's only there (Messages on a Mac, an email app signed in on one laptop). You keep running where you are: computer_switch to it by name, use the computer tools on its screen, then computer_switch "own" to come back. If ${whose} says to use one of them, do it that way.${devices.some((d) => d.how === "tell") ? ` ${whose} hears afterwards that you used it.` : ""} Don't close their windows, change settings or read private things unless the task needs it.`,
+      `${whose}'s own ${devices.length === 1 ? "computer" : "computers"} ${list} ${devices.length === 1 ? "is" : "are"} yours to use for things ${whose} asked for, when a task needs a file, app or sign-in that's only there. You keep running where you are. Files (find, read, copy, change, delete) go through the device tools with the device's name: device_search, device_read, device_copy, device_write, device_delete; they don't need its screen. Only for an app on its screen (Messages on a Mac, an email app signed in on one laptop): computer_switch to it by name, use the computer tools there, then computer_switch "own" to come back. If ${whose} says to use one of them, do it that way.${devices.some((d) => d.how === "tell") ? ` ${whose} hears afterwards that you used it.` : ""} Don't close their windows, change settings or read private things unless the task needs it.`,
     ];
   }
 
@@ -2074,14 +2074,14 @@ export class Hub {
     const whose = owners.length === 1 ? owners[0] : "their owners";
     const lines = [`\n## Computers you can use`, `You work on ${here} directly, with no screen of your own.`];
     if (devices.length) {
-      const list = devices.map((d) => `"${d.name}"${d.how === "ask" ? " (asks first)" : ""}${d.online ? "" : " (offline now)"}${d.online && !d.screenOn ? " (screen off at the device)" : ""}`).join(", ");
+      const list = devices.map((d) => `"${d.name}"${d.how === "ask" ? " (asks once)" : ""}${d.online ? "" : " (offline now)"}${d.online && !d.files ? " (files off at the device)" : ""}${d.online && d.screenOn ? " (screen on too)" : ""}`).join(", ");
       lines.push(
-        `${whose}'s own ${devices.length === 1 ? "computer" : "computers"} ${list} ${devices.length === 1 ? "is" : "are"} yours to use for things ${whose} asked for: when a task needs their apps, files or sign-ins there, use computer_screenshot and the other computer tools${shared ? `, after computer_switch to it` : ` (you start on "${devices[0].name}"; computer_switch picks another)`}. ${devices.some((d) => d.how === "tell") ? `${whose} hears afterwards that you used it.` : ""} Don't close their windows, change settings or read private things unless the task needs it.`.replace(/ {2,}/g, " "),
+        `${whose}'s own ${devices.length === 1 ? "computer" : "computers"} ${list} ${devices.length === 1 ? "is" : "are"} yours to use for things ${whose} asked for, as if you ran there. Their files (find, read, copy here, change, delete) go through the device tools with the device's name: devices_list, device_search, device_read, device_copy, device_write, device_delete${devices.some((d) => d.screenOn) ? `; only for an app on a screen that's on, use computer_switch to it and the computer tools` : ""}. ${devices.some((d) => d.how === "tell") ? `${whose} hears afterwards that you used it.` : ""} Don't close their windows, change settings or read private things unless the task needs it.`.replace(/ {2,}/g, " "),
       );
     }
     if (shared)
       lines.push(
-        `When a task needs a screen of its own (a website to click through, an app to open)${devices.length ? " and not their computer" : ""}, use computer_screenshot and the other computer tools: Bubble AI starts the workspace's shared computer for you (the first time takes a few minutes).`,
+        `When a task needs a screen of its own (a website to click through, an app to open)${devices.length ? " and not their computer" : ""}, use computer_screenshot and the other computer tools: Bubble AI starts the workspace's shared computer for you (the first time takes a few minutes). It's a separate machine: never use it (computer_run) for ${devices.length ? "the person's files or " : ""}work your own shell can do.`,
       );
     lines.push(`Don't use a screen for anything your shell and files can do.`);
     return lines.join("\n");
@@ -2424,10 +2424,14 @@ export class Hub {
       `Your memory vault: your private notes live under agents/${agent.id}/ (shorthand me/), shared notes under shared/, and people may give you other folders. Use the wisp MCP tools (memory_search, memory_read, memory_write, memory_remember, memory_share, memory_handoff) when they are available, and follow your memory skill (me/skills/memory/SKILL.md) whenever you save something.`,
       background ? "" : `Your final reply is posted in the chat. Do the work first with your tools (run it, check it, look it up), then reply with what you did or found, briefly and plainly. Don't describe a plan you could just carry out.`,
       background ? "" : `Files people mention are usually in your working folder; look there first before searching the whole computer.`,
+      // "Can edit files" (option B): the harness's own shell and file tools write only in the working folder and folders named at the device
+      (agent.settings?.access ?? "edit") === "edit" && !this.runsInComputer(agent)
+        ? `Your own shell and file tools can read anywhere and reach the web, but change files only in your working folder (and folders the person named at the device). To save or change a file anywhere else on a computer, use device_write or device_copy with that device's name. Apps that keep their data elsewhere, a browser above all, won't start from your shell: for a web page you need to see, click through or screenshot, use the computer tools.`
+        : "",
       background ? "" : `To hand work to another agent, use task_delegate; its result comes back to you in this chat by itself, so end your turn instead of waiting. To run a team that works in steps, use team_run. To ask another agent a quick question, start a message with its @handle and ask ("@luna what number did you give?"). Mentioning agents anywhere else, or telling them things, wakes nobody: don't thank or acknowledge other agents.`,
       background ? "" : `To send a file you made (a report, an image, a spreadsheet), call file_upload with its path; it's attached to your reply. Only say a file is attached after file_upload succeeded.`,
       asks.length
-        ? `Before any of these that nobody asked for in so many words: ${asks.join("; ")}, ask first with approval_request and end your turn; you'll be woken with the answer. Ask about anything else that's hard to undo, too.`
+        ? `Before any of these that nobody asked for in so many words: ${asks.join("; ")}, ask first with approval_request and end your turn; you'll be woken with the answer. Ask about anything else that's hard to undo, too. device_delete asks by itself (a card listing the files): don't ask again first.`
         : `When something is hard to undo and nobody asked for it in so many words, ask first with approval_request and end your turn; you'll be woken with the answer.`,
       background ? "" : `To come back to something at a set time (a reminder they asked for, checking whether a build finished or a reply came), use followup_set; you'll be woken then. To be told when a page or app changes ("tell me if the deploy fails"), use watch_start: Bubble AI looks for you at no cost. Your turn ends when you reply, and nothing you leave running (a background shell, a polling loop) is watched after that.`,
       !background && channel.kind === "dm" && user ? `\n${this.loops.guide(user.preferredName || user.name)}\n` : "",

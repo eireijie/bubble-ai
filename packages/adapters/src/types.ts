@@ -61,6 +61,12 @@ export interface RunInput {
    * only the settings it lists, so nothing else in the harness's config can be set this way.
    */
   harnessSettings?: Record<string, HarnessSettingValue> | null;
+  /**
+   * At "edit": folders besides `cwd` the harness's own tools may change (the ones the person named
+   * on this device, and its package cache). Everything else stays read-only to them, while the
+   * network is open; the person's other files go through Bubble AI's device tools, which ask first.
+   */
+  folders?: string[];
   /** use the faster tier, where the harness and model offer one */
   fast?: boolean;
   /**

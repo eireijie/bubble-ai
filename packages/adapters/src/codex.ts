@@ -43,7 +43,7 @@ export const CODEX_OPTIONS: HarnessOption[] = [
     type: "enum",
     choices: [{ value: "disabled", label: "Off" }, { value: "cached", label: "Cached" }, { value: "indexed", label: "Indexed" }, { value: "live", label: "Live" }],
   },
-  { id: "sandbox_workspace_write.network_access", label: "Network in Auto", description: "Let commands reach the internet in Auto mode", type: "bool", default: false },
+  { id: "sandbox_workspace_write.network_access", label: "Network in Auto", description: "Let commands reach the internet in Auto mode", type: "bool", default: true },
   { id: "hide_agent_reasoning", label: "Hide reasoning", description: "Leave its thinking out of what it reports", type: "bool", default: false },
   {
     id: "shell_environment_policy.inherit",
@@ -167,10 +167,23 @@ export function codexIsolation(personal: string[]): string[] {
   return out;
 }
 
+/**
+ * "Can edit files" means the same on every harness: the network is open, and the shell writes only
+ * in the working folder and the folders in `input.folders` (Codex adds its temp folders). Exported for tests.
+ */
+export function codexEditSandbox(input: RunInput): string[] {
+  if ((input.access ?? "edit") !== "edit") return [];
+  const out = ["-c", "sandbox_workspace_write.network_access=true"];
+  const folders = [...new Set(input.folders ?? [])];
+  if (folders.length) out.push("-c", `sandbox_workspace_write.writable_roots=[${folders.map(tomlString).join(",")}]`);
+  return out;
+}
+
 /** CLI arguments for one run. `personalServers` are the MCP servers in the person's own config (see codexIsolation). Exported for tests. */
 export function codexArgs(input: RunInput, personalServers: string[] = []): string[] {
   // `exec resume` has no -s flag, so the sandbox is set through config for both forms
-  const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${tomlString(codexSandbox(input))}`];
+  const sandbox = codexSandbox(input);
+  const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${tomlString(sandbox)}`, ...(sandbox === "workspace-write" ? codexEditSandbox({ ...input, access: "edit" }) : [])];
   if (input.model) common.push("-m", input.model);
   if (input.effort) common.push("-c", `model_reasoning_effort=${tomlString(input.effort)}`);
   // Codex's fast mode is the "priority" service tier (models advertise it in their catalog)

@@ -125,7 +125,8 @@ export interface AgentSettings {
   /**
    * Its people's own computers it may use, by device id: "ask" asks the device's owner first, each
    * task; "tell" goes ahead and says so after. Only a device's owner sets its entry, and only for
-   * work they asked for. Left out: it can't.
+   * work they asked for. Left out: it can't. A yes to "ask" moves it to "tell" (asked once per
+   * device), unless the owner set it back to "ask" by hand (DeviceUse.decide).
    */
   useDevices?: Record<string, "ask" | "tell">;
   /** made before any device could run the shared computer: it gets it once one can (set by the hub) */
@@ -598,6 +599,11 @@ export interface DeviceUseRequest {
   ownerId: string;
   /** the device's screen opens with a code picked there: the answer comes with it */
   code: "pin" | "password" | null;
+  /**
+   * Not using the device in general but one step on it, built by the hub from the agent's call: a
+   * yes runs exactly this once (nothing else, and not again). `paths`: what a delete removes.
+   */
+  step?: { action: "fs_delete"; paths: string[]; runId?: string | null } | null;
 }
 
 /**
