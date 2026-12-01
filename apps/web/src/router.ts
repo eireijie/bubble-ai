@@ -255,7 +255,7 @@ export type PopupSize = "large" | "medium" | "profile" | "apps" | "account";
 
 /**
  * How big a pop-up is (both as tall as what they hold, up to min(680, window - 96)): large 960 wide for Settings, Computers,
- * Tasks and Memory; medium 640 for All agents, Help, Templates, What agents know and Needs you (its
+ * Tasks and Memory; medium 640 for Agents, Help, Templates, What agents know and Needs you (its
  * sidebar row went in round 4: blue dots on the chats say what waits). One agent's profile is 760 wide.
  */
 export function popupSize(r: Route): PopupSize {

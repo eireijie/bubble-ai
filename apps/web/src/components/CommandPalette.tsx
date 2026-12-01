@@ -333,7 +333,7 @@ function Palette({ onClose, onAfter }: { onClose: () => void; onAfter: (after: A
     const actions = [
       ...(!guest ? [act("agent", Plus, "New agent", "add create make hire", startNewAgent)] : []),
       ...(!guest ? [act("team", Users, "New team", "add create make group channel", () => useStore.setState({ channelBrowser: { sectionId: null, create: true } }))] : []),
-      act("browse-teams", Users, "Browse teams", "find join leave public archived channels", () => useStore.setState({ channelBrowser: { sectionId: null } })),
+      act("browse-teams", Users, "Teams", "browse find join leave public archived channels", () => useStore.setState({ channelBrowser: { sectionId: null } })),
       ...(!guest ? [act("section", FolderPlus, "New section", "add create make folder group sidebar", () => onAfter("section"))] : []),
       ...(!guest && features.tasks ? [act("task", SquarePen, "New task", "add create make assign work", () => useStore.setState({ newTaskOpen: true }))] : []),
       ...(media("(min-width: 768px)") ? [act("sidebar", PanelLeft, sidebar, "collapse expand hide show rail", toggleSidebar)] : []),
