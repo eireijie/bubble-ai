@@ -104,6 +104,7 @@ describe("wisp-mcp", () => {
       "task_list",
       "task_update",
       "team_create",
+      "team_run",
       "team_setup",
       "teams_list",
       "watch_list",

@@ -376,6 +376,9 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["users", "photo", "TEXT"],
   ["discussions", "requested_by", "TEXT"],
   ["tasks", "parent_id", "TEXT"],
+  // where the agent that handed a task out was working (its chat or thread), so the result comes back there
+  ["tasks", "origin_channel_id", "TEXT"],
+  ["tasks", "origin_thread_id", "TEXT"],
   ["runs", "kind", "TEXT"],
   ["background", "focus", "TEXT NOT NULL DEFAULT ''"],
   ["background", "model", "TEXT"],
@@ -576,7 +579,8 @@ function migrateTaskAssignee(db: Database.Database) {
       from_kind TEXT NOT NULL, from_id TEXT NOT NULL, to_agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
       title TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('open','in_progress','done','failed')),
       result TEXT, channel_id TEXT, thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      team_id TEXT, branch TEXT, review_of TEXT, merged_at TEXT, parent_id TEXT
+      team_id TEXT, branch TEXT, review_of TEXT, merged_at TEXT, parent_id TEXT,
+      origin_channel_id TEXT, origin_thread_id TEXT
     )`);
     db.exec(`INSERT INTO tasks_new (${columns}) SELECT ${columns} FROM tasks`);
     db.exec("DROP TABLE tasks");

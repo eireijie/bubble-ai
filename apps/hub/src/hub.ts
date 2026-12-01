@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, type Agent, parseMentions, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST } from "@bubble-ai/core";
+import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, type Agent, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST } from "@bubble-ai/core";
 import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
 import { Terminals } from "./terminals.ts";
@@ -35,6 +35,7 @@ import { ASK_BEFORE_TEXT, agentPolicy } from "./policy.ts";
 import { AgentMemory } from "./memory.ts";
 import { settleDraftOfRun } from "./team-drafts.ts";
 import { failTaskOfRun, leadSection, taskInstructions } from "./lead.ts";
+import { reportTask, taskReportFor } from "./task-report.ts";
 import { spawnSection } from "./spawn.ts";
 import { greetingPrompt, greetingWritten, greetSignInFailed, recordSetupReply, setupChat, setupSection } from "./greeting.ts";
 import { picksRunEnded, picksSection } from "./setup-picks.ts";
@@ -90,6 +91,8 @@ export class Hub {
   private nodes = new Map<string, NodeConn>();
   private live = new Map<string, LiveRun>();
   private taskReplies = new Map<string, { messageId: string; result: string }>();
+  /** what each run posted with chat_send while it worked, so its final reply doesn't say it twice */
+  private runPosts = new Map<string, string[]>();
   /** skills each run learned or read, shown under its reply */
   private runSkills = new Map<string, { learned: Set<string>; used: Set<string> }>();
   /** devices whose owner ran `bubble-ai node pause` there */
@@ -891,8 +894,12 @@ export class Hub {
     const taskReply = this.taskReplies.get(run.id);
     this.taskReplies.delete(run.id);
     const author: Actor = { kind: "agent", id: run.agentId };
-    // in a discussion, replies don't wake anyone: the discussion moves on by itself
-    const route = run.discussionId ? false : undefined;
+    const sentIds = this.runPosts.get(run.id) ?? [];
+    this.runPosts.delete(run.id);
+    // in a discussion, replies don't wake anyone: the discussion moves on by itself. Nor does the
+    // reply to a task (a team's step too): its result goes back to whoever handed it out on its own
+    const onTask = run.threadId ? store.taskByThread(run.threadId) : undefined;
+    const route = run.discussionId || (onTask && onTask.toAgentId === run.agentId) ? false : undefined;
     // the channel may have been deleted while the agent worked; then there's nowhere to reply
     const gone = !store.channel(run.channelId);
     const agent = store.agent(run.agentId);
@@ -938,10 +945,19 @@ export class Hub {
         this.postSystem({ ...trigger, threadId: run.threadId }, `Compacted${was ? `: ${was} → a fresh conversation that starts from a summary` : ": started a fresh conversation from a summary"}.`);
         body = "";
       }
-      const posted = taskReply ? store.message(taskReply.messageId) : undefined;
-      // the answer task_update already posted, repeated as the final reply (as-is, or wrapped in a line or two)
+      const reported = taskReply ? store.message(taskReply.messageId) : undefined;
+      // the answer task_update already posted, repeated as the final reply (as-is, wrapped in a line
+      // or two, or said again in other words)
       const same = (a: string, b: string) => !!a.trim() && !!b.trim() && a.includes(b.trim());
-      const repeated = taskReply && posted && !posted.deletedAt && (same(taskReply.result, body) || (same(body, taskReply.result) && body.length <= taskReply.result.length + 300));
+      // a team's step that reported with task_update is finished: the next step has the work, and
+      // what it says after that ("sent it back to Luna") is narration nobody needs
+      const stepReported = !!onTask && onTask.from.kind === "user" && onTask.from.id === "system" && onTask.toAgentId === run.agentId && (onTask.status === "done" || onTask.status === "failed");
+      const repeatsTask = !!taskReply && !!reported && !reported.deletedAt && (stepReported || same(taskReply.result, body) || (same(body, taskReply.result) && body.length <= taskReply.result.length + 300) || echoes(body, [taskReply.result]));
+      // or what it already posted in this chat with chat_send while it worked
+      const sent = sentIds.map((id) => store.message(id)).filter((m): m is Message => !!m && !m.deletedAt && m.channelId === run.channelId);
+      const echoed = !repeatsTask && body && !live.parts.some((p) => p.type === "file") ? sent.reverse().find((m) => echoes(body, [m.body])) : undefined;
+      const posted = repeatsTask ? reported : echoed;
+      const repeated = !!posted;
       if (repeated && posted && (live.parts.length || skillParts.length)) {
         const message = { ...posted, parts: [...posted.parts, ...live.parts, ...skillParts] };
         store.db.prepare("UPDATE messages SET parts_json = ? WHERE id = ?").run(JSON.stringify(message.parts), message.id);
@@ -960,7 +976,7 @@ export class Hub {
       // the answer to the setup picks always has apps to connect under it
       if (!gone) picksRunEnded(this, run, reply?.id ?? null);
       // an agent that answered a task without calling task_update still finished it: its reply is the result
-      if (!drawing && !gone && body) this.finishTaskOfRun(run, body);
+      if (!drawing && !gone && body) this.finishTaskOfRun(run, body, reply ?? posted ?? null);
       // work worth remembering that it didn't save gets a memory pass once the chat goes quiet
       this.autoMemory.runFinished(run, { reply: body || (posted?.body ?? ""), tools: live.parts.flatMap((p) => (p.type === "tool_call" ? [p.name] : [])), usedSkill: skillParts.some((p) => p.type === "skill") });
     } else {
@@ -988,7 +1004,7 @@ export class Hub {
    * The run that was handed a task ended with a reply but the task is still open (the agent never
    * called task_update): the reply is the result, so the team's next step (or the lead) isn't left waiting.
    */
-  private finishTaskOfRun(run: { agentId: string; threadId: string | null; triggerMessageId: string; requestedBy: string | null }, result: string) {
+  private finishTaskOfRun(run: { agentId: string; threadId: string | null; triggerMessageId: string; requestedBy: string | null }, result: string, reply: Message | null) {
     const { store } = this;
     const task = run.threadId ? store.taskByThread(run.threadId) : undefined;
     if (!task || task.toAgentId !== run.agentId || run.triggerMessageId !== task.threadId || (task.status !== "open" && task.status !== "in_progress")) return;
@@ -997,6 +1013,8 @@ export class Hub {
     store.updateTask(task.id, "done", result.slice(0, 40_000));
     this.broadcast(task.workspaceId, { type: "tasks_changed" });
     const updated = store.task(task.id)!;
+    // the reply in the thread says it; whoever handed it out gets it where it was working
+    reportTask(this, updated, { author: { kind: "agent", id: run.agentId }, posted: reply, onBehalfOf: run.requestedBy });
     const flowReviews = this.flows.taskFinished(updated, null);
     if (!flowReviews && !this.flows.inFlow(updated)) this.reviewTask?.(updated, run.requestedBy);
   }
@@ -1177,20 +1195,30 @@ export class Hub {
   }
 
   /**
-   * Decide which agents should respond to a message: anyone @mentioned; in a DM, its agent unless the
-   * person @mentioned another agent (asking someone else, as in a channel, goes to them only); for a
-   * person's plain reply in a thread, the agent already talking there; otherwise the channel's
-   * default agent, if it has one. An agent wakes another only by asking it alone: a reply that names
-   * several agents (a plan listing who does what) wakes none of them, since that's talk about them,
-   * not a hand-off; real hand-offs go through task_delegate. So agents can't loop or pile on.
+   * Decide which agents should respond to a message: the agents a person's message opens with
+   * ("@kai what's the plan? (@ana and @ben are here too)" is for Kai), else anyone it @mentions; in
+   * a DM, its agent unless the person @mentioned another agent (asking someone else, as in a channel,
+   * goes to them only); for a person's plain reply in a thread, the agent already talking there;
+   * otherwise the channel's default agent, if it has one. An agent wakes another only by asking it
+   * something directly, alone ("@luna what number did you give?"): thanks, acknowledgements, "it's
+   * gone to @luna" and notes naming several agents wake nobody; real hand-offs go through
+   * task_delegate, and their results come back on their own. So agents can't loop or pile on.
    */
   targets(msg: Message, workspaceId: string): string[] {
     const { store } = this;
     const out = new Set<string>();
     const channel = store.channel(msg.channelId);
     if (channel?.archivedAt) return [];
-    const named = [...new Set(parseMentions(msg.body).map((h) => store.agentByHandle(workspaceId, h)?.id).filter((id): id is string => !!id && id !== msg.author.id))];
-    if (msg.author.kind !== "agent" || named.length === 1) for (const id of named) out.add(id);
+    const ids = (handles: string[]) => [...new Set(handles.map((h) => store.agentByHandle(workspaceId, h)?.id).filter((id): id is string => !!id && id !== msg.author.id))];
+    const named = ids(parseMentions(msg.body));
+    // the agents a message opens with are the ones it's for; names later on are talk about them
+    const addressed = ids(addressedMentions(msg.body));
+    const fromPerson = msg.author.kind === "user" && msg.author.id !== "system";
+    if (fromPerson) for (const id of addressed.length ? addressed : named) out.add(id);
+    else if (msg.author.kind !== "agent") for (const id of named) out.add(id);
+    // an agent wakes another only by asking it something directly: "@luna what number did you say?"
+    // Thanks, "understood", "it's gone to @luna" and notes about several agents wake nobody
+    else if (named.length === 1 && asksAgent(msg.body, store.agent(named[0])?.handle ?? "")) out.add(named[0]);
     if (channel?.kind === "dm" && msg.author.kind === "user" && !out.size) {
       for (const m of store.channelMembers(channel.id)) if (m.kind === "agent") out.add(m.id);
     }
@@ -1278,46 +1306,55 @@ export class Hub {
       if (solo && here.length > 1) this.postSystem({ ...msg, threadId }, `${here.filter((l) => l !== solo).map((l) => this.handleOf(l)).join(" and ")} ${here.length > 2 ? "are" : "is"} away, so ${this.handleOf(solo)} plans this on its own.`);
       targets = solo ? [solo] : [];
     }
-    for (const agentId of targets) {
-      // where it answers this chat: its own device, or the one the chat moved to
-      const agent = this.placements.agentFor(this.store.agent(agentId)!, { agentId, channelId: msg.channelId });
-      // an agent that only answers certain people stays quiet for everyone else
-      // (a routine or team step posts as the system, on someone's behalf: it's them who's asking)
-      if (!this.answers(agent, msg.author.kind === "user" && msg.author.id !== "system" ? msg.author.id : requestedBy)) continue;
-      const notAllowed = this.whyNotAllowed(agent, requestedBy);
-      if (notAllowed) {
-        this.postSystem(msg, `Not waking ${this.handleOf(agentId)}: ${notAllowed}.`);
-        continue;
-      }
-      // /compact on a harness that isn't signed in has nothing to compact, and would start a run that never answers
-      if (msg.author.kind === "user" && parseCommand(msg.body, agent.handle)?.name === "compact" && this.commandFor(agent, msg.body)) {
-        const needs = this.signInNeeded(agent);
-        if (needs) {
-          this.postSystem({ ...msg, threadId }, `${harnessLabel(agent.harness)} on ${needs.where} isn't signed in. Open Settings → Harnesses, sign in to ${harnessLabel(agent.harness)} on ${needs.where}, then ask again.`);
-          continue;
-        }
-      }
-      const policy = agentPolicy(this, workspaceId);
-      const verdict = this.guard.allow(msg.channelId, msg.hop, Date.now(), { maxHops: policy.maxHops, maxRunsPerWindow: policy.maxRunsPerMinute });
-      if (!verdict.ok) {
-        this.postSystem(msg, `Not waking ${this.handleOf(agentId)}: ${verdict.reason}.`);
-        continue;
-      }
-      // commands Bubble AI answers itself don't wake the agent
-      if (msg.author.kind === "user" && this.commandFor(agent, msg.body)?.via === "wisp" && !this.isSummaryCompact(agent, msg.body)) {
-        this.answerCommand(agent, msg, threadId);
-        continue;
-      }
-      const runId = this.store.createRun({ agentId, channelId: msg.channelId, threadId, triggerMessageId: msg.id, hop: msg.hop, requestedBy });
-      if (msg.author.kind === "user") {
-        this.background.heardFrom(agentId, msg.author.id);
-        this.watches.personWrote(agentId, msg.author.id);
-      }
-      if (!agent.nodeId) this.postSystem(msg, `${this.handleOf(agentId)} isn't connected to a device yet. The request is queued.`);
-      else if (!this.isNodeOnline(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)} is offline. The request is queued until its device reconnects.`);
-      else if (this.isNodePaused(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)}'s device is paused. The request is queued until it's resumed there.`);
-      this.dispatchRun(runId);
+    for (const agentId of targets) this.wake(agentId, msg, workspaceId, threadId, requestedBy);
+  }
+
+  /**
+   * Wake one agent for a message, in `threadId` (the checks route() makes for each agent it picked).
+   * Also how the hub hands a task's result back to the agent that handed it out. The run's id, or
+   * null when it may not run (a note says why where that helps).
+   */
+  wake(agentId: string, msg: Message, workspaceId: string, threadId: string | null, requestedBy: string | null): string | null {
+    if (!this.store.agent(agentId)) return null;
+    // where it answers this chat: its own device, or the one the chat moved to
+    const agent = this.placements.agentFor(this.store.agent(agentId)!, { agentId, channelId: msg.channelId });
+    // an agent that only answers certain people stays quiet for everyone else
+    // (a routine or team step posts as the system, on someone's behalf: it's them who's asking)
+    if (!this.answers(agent, msg.author.kind === "user" && msg.author.id !== "system" ? msg.author.id : requestedBy)) return null;
+    const notAllowed = this.whyNotAllowed(agent, requestedBy);
+    if (notAllowed) {
+      this.postSystem(msg, `Not waking ${this.handleOf(agentId)}: ${notAllowed}.`);
+      return null;
     }
+    // /compact on a harness that isn't signed in has nothing to compact, and would start a run that never answers
+    if (msg.author.kind === "user" && parseCommand(msg.body, agent.handle)?.name === "compact" && this.commandFor(agent, msg.body)) {
+      const needs = this.signInNeeded(agent);
+      if (needs) {
+        this.postSystem({ ...msg, threadId }, `${harnessLabel(agent.harness)} on ${needs.where} isn't signed in. Open Settings → Harnesses, sign in to ${harnessLabel(agent.harness)} on ${needs.where}, then ask again.`);
+        return null;
+      }
+    }
+    const policy = agentPolicy(this, workspaceId);
+    const verdict = this.guard.allow(msg.channelId, msg.hop, Date.now(), { maxHops: policy.maxHops, maxRunsPerWindow: policy.maxRunsPerMinute });
+    if (!verdict.ok) {
+      this.postSystem(msg, `Not waking ${this.handleOf(agentId)}: ${verdict.reason}.`);
+      return null;
+    }
+    // commands Bubble AI answers itself don't wake the agent
+    if (msg.author.kind === "user" && this.commandFor(agent, msg.body)?.via === "wisp" && !this.isSummaryCompact(agent, msg.body)) {
+      this.answerCommand(agent, msg, threadId);
+      return null;
+    }
+    const runId = this.store.createRun({ agentId, channelId: msg.channelId, threadId, triggerMessageId: msg.id, hop: msg.hop, requestedBy });
+    if (msg.author.kind === "user") {
+      this.background.heardFrom(agentId, msg.author.id);
+      this.watches.personWrote(agentId, msg.author.id);
+    }
+    if (!agent.nodeId) this.postSystem(msg, `${this.handleOf(agentId)} isn't connected to a device yet. The request is queued.`);
+    else if (!this.isNodeOnline(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)} is offline. The request is queued until its device reconnects.`);
+    else if (this.isNodePaused(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)}'s device is paused. The request is queued until it's resumed there.`);
+    this.dispatchRun(runId);
+    return runId;
   }
 
   /** What follows "/" for this agent: its harness's commands on its device, its Bubble AI skills, and Bubble AI's own. */
@@ -1725,6 +1762,13 @@ export class Hub {
     return r ? this.store.run(r.id) : undefined;
   }
 
+  /** An agent posted with chat_send while working on a run: its final reply won't repeat it. */
+  runPosted(runId: string, messageId: string) {
+    const list = this.runPosts.get(runId) ?? [];
+    list.push(messageId);
+    this.runPosts.set(runId, list.slice(-20));
+  }
+
   /** Remember the answer already posted by task_update, only for runs working on that task. */
   taskReplyPosted(task: { toAgentId: string | null; channelId: string | null; threadId: string | null }, message: Message, result: string) {
     if (message.author.kind !== "agent" || message.author.id !== task.toAgentId || !result.trim()) return;
@@ -1745,6 +1789,7 @@ export class Hub {
     if (conn && this.connectionRuns.has(runId)) setTimeout(() => !this.closed && this.releaseConnection(runId), CANCEL_HOLD_MS).unref?.();
     else this.releaseConnection(runId);
     this.taskReplies.delete(runId);
+    this.runPosts.delete(runId);
     this.loops.forget(runId);
     // the device's late report is ignored, so clients hear from here that the agent is free again
     if (agent) this.broadcast(agent.workspaceId, { type: "agent_status", agentId: agent.id, status: this.agentStatus(agent) });
@@ -1905,6 +1950,26 @@ export class Hub {
     return `${m.body}${a.details ? `\n${a.details}` : ""}\n(${a.status === "pending" ? "not answered yet" : a.status}${a.note ? `: ${a.note}` : ""})`;
   }
 
+  /**
+   * The channel's last few messages at the top, each with the latest reply in its thread, leaving
+   * out the thread `own` (the one the agent is in). Empty when there's nothing else.
+   */
+  latelyInChannel(channelId: string, own: string, limit = 10): string {
+    const roots = this.store.messages(channelId, { limit: limit + 1 }).filter((m) => m.id !== own && m.author.id !== "system" && !m.deletedAt).slice(-limit);
+    if (!roots.length) return "";
+    const latest = this.store.latestReplies(roots.map((m) => m.id));
+    const cut = (t: string, n: number) => {
+      const one = t.replace(/\s+/g, " ").trim();
+      return one.length > n ? `${one.slice(0, n)}…` : one;
+    };
+    const channel = this.store.channel(channelId);
+    const lines = roots.map((m) => {
+      const last = latest[m.id];
+      return `- ${this.displayName(m.author)}: ${cut(m.body, 200)}${last ? `\n  ↳ ${this.displayName(last.author)}: ${cut(last.body, 300)}` : ""}`;
+    });
+    return `Lately in #${channel?.name ?? "this chat"}, in other threads (read one in full with chat_read and its thread_id):\n${lines.join("\n")}`;
+  }
+
   handleOf(agentId: string): string {
     return `@${this.store.agent(agentId)?.handle ?? "unknown"}`;
   }
@@ -2057,7 +2122,7 @@ export class Hub {
       ...own.map((s) => `Your instructions for step ${num(s.id)} (${s.action.trim() || "no title"}): ${(s.prompt ?? "").trim()}`),
       `How this team works. A new message in the channel starts every step nothing comes before, all at once; a step with several inputs waits for all of them. Bubble AI hands each step to its agent as a task, with what the steps before produced. When you're handed a step, do it and finish the task with task_update; the next steps start on their own.\n${steps.join("\n")}`,
       `Who is on the team:\n${[...people, ...extra].join("\n")}`,
-      "Ask a teammate something with an @mention in the thread. Don't hand the steps themselves to anyone: Bubble AI does that. Use task_delegate only when your step tells you to hand out pieces.",
+      "Ask a teammate a question by starting a message with its @handle. Don't hand the steps themselves to anyone, and don't @mention who gets the work next: Bubble AI hands each step on. Use task_delegate only when your step tells you to hand out pieces. Another agent or a person can run these steps with team_run.",
       this.otherTeamsLine(channel, agentId),
     ]
       .filter(Boolean)
@@ -2146,6 +2211,9 @@ export class Hub {
     // a sub-thread branched off another thread: what was said there, so the agent isn't lost
     const parentId = threadId ? store.message(threadId)?.threadId : null;
     const parentThread = parentId && !background ? store.messages(channelId, { threadId: parentId, limit: 10 }).filter((m) => m.author.id !== "system" && m.id !== threadId) : [];
+    // a team chat answers each message in its own thread: what was said in the others lately, so
+    // an agent asked about another's answer (or its own, a minute ago) can see it
+    const lately = threadId && !background && !run?.discussionId && channel.kind === "channel" && (channel.settings.team || channel.settings.replyInThread) ? this.latelyInChannel(channelId, this.threadPath(threadId)[0] ?? threadId) : "";
     const forUser = background && run?.requestedBy ? store.user(run.requestedBy) : undefined;
     const person = forUser ? { id: forUser.id, name: forUser.name } : this.memory.personFor(agent.workspaceId, channelId, threadId, triggerId);
     // the person's own clock, so "tomorrow morning" means theirs
@@ -2193,7 +2261,7 @@ export class Hub {
       `Your memory vault: your private notes live under agents/${agent.id}/ (shorthand me/), shared notes under shared/, and people may give you other folders. Use the wisp MCP tools (memory_search, memory_read, memory_write, memory_remember, memory_share, memory_handoff) when they are available, and follow your memory skill (me/skills/memory/SKILL.md) whenever you save something.`,
       background ? "" : `Your final reply is posted in the chat. Do the work first with your tools (run it, check it, look it up), then reply with what you did or found, briefly and plainly. Don't describe a plan you could just carry out.`,
       background ? "" : `Files people mention are usually in your working folder; look there first before searching the whole computer.`,
-      background ? "" : `To hand work to another agent, use task_delegate. @mentioning one agent alone also wakes it; naming several in one reply wakes none of them.`,
+      background ? "" : `To hand work to another agent, use task_delegate; its result comes back to you in this chat by itself, so end your turn instead of waiting. To run a team that works in steps, use team_run. To ask another agent a quick question, start a message with its @handle and ask ("@luna what number did you give?"). Mentioning agents anywhere else, or telling them things, wakes nobody: don't thank or acknowledge other agents.`,
       background ? "" : `To send a file you made (a report, an image, a spreadsheet), call file_upload with its path; it's attached to your reply. Only say a file is attached after file_upload succeeded.`,
       asks.length
         ? `Before any of these that nobody asked for in so many words: ${asks.join("; ")}, ask first with approval_request and end your turn; you'll be woken with the answer. Ask about anything else that's hard to undo, too.`
@@ -2226,11 +2294,12 @@ export class Hub {
       localTime,
       recent.line ? `\n${recent.line} Mention it if it helps with what they asked.` : "",
       routines ? `\n${routines}` : "",
+      lately ? `\n${lately}` : "",
       discussion ? `\n${discussion}` : "",
       background,
       background ? "" : trigger.replyTo ? `\nThis message replies to ${this.displayName(trigger.replyTo.author)}'s earlier message${trigger.replyTo.deleted ? " (since deleted)" : `: "${trigger.replyTo.snippet}"`}.` : "",
       background || !isVoiceMessage(trigger) ? "" : `\n${VOICE_CALL_NOTE}`,
-      background ? "" : `\nNew message from ${this.displayName(trigger.author)}:\n${withFiles(trigger, command?.via === "prompt" ? skillRequest(command.name, command.args) : trigger.body)}${taskInstructions(store, agent.id, trigger)}`,
+      background ? "" : `\nNew message from ${this.displayName(trigger.author)}:\n${withFiles(trigger, command?.via === "prompt" ? skillRequest(command.name, command.args) : trigger.body)}${taskInstructions(store, agent.id, trigger)}${taskReportFor(this, agent.id, trigger)}`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -2261,6 +2330,23 @@ export function asksForHand(body: string): string | null {
   const sentences = body.replace(/\s+/g, " ").split(/(?<=[.!?])\s+/);
   const hit = sentences.find((s) => thing.test(s) && ask.test(s));
   return hit ? hit.trim().slice(0, 300) : null;
+}
+
+const COMMON_WORDS = new Set("the and for are but not you your yours with this that these those have has had was were will would can could should from into onto about then than them they their there here what when where which who how all any some its it's i've i'm let just also only very more most much been being our out did does done".split(" "));
+const wordsOf = (s: string) => new Set((s.toLowerCase().match(/[a-z0-9]+(?:['’][a-z]+)?/g) ?? []).filter((w) => w.length >= 3 && !COMMON_WORDS.has(w)));
+
+/**
+ * Does a final reply say again what the agent already said (with task_update or chat_send), in
+ * other words or with a line around it? Most of what it says is already there. A reply that adds
+ * something of its own ("One more thing to check tomorrow.") is not an echo.
+ */
+export function echoes(reply: string, earlier: string[]): boolean {
+  const mine = wordsOf(reply);
+  if (mine.size < 3) return false;
+  const before = wordsOf(earlier.join("\n"));
+  let shared = 0;
+  for (const w of mine) if (before.has(w)) shared++;
+  return shared / mine.size >= 0.6;
 }
 
 function collect(live: LiveRun, e: AgentEvent) {

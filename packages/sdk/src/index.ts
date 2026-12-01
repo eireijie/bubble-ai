@@ -59,15 +59,21 @@ export class WispClient {
     const all = await this.channels();
     return all.find((c) => c.name === n || c.id === n);
   }
-  messages(channelId: string, opts: { thread?: string; limit?: number; before?: string } = {}) {
+  messages(channelId: string, opts: { thread?: string; limit?: number; before?: string; latest?: boolean } = {}) {
     const q = new URLSearchParams();
     if (opts.thread) q.set("thread", opts.thread);
     if (opts.before) q.set("before", opts.before);
     if (opts.limit) q.set("limit", String(opts.limit));
-    return this.request<{ messages: Message[] }>("GET", `/api/channels/${channelId}/messages?${q}`);
+    if (opts.latest) q.set("latest", "1");
+    return this.request<{ messages: Message[]; replyCounts?: Record<string, number>; latestReplies?: Record<string, Message> }>("GET", `/api/channels/${channelId}/messages?${q}`);
   }
-  send(channelId: string, body: string, opts: { threadId?: string; replyToId?: string; fileIds?: string[] } = {}) {
-    return this.request<Message>("POST", `/api/channels/${channelId}/messages`, { body, threadId: opts.threadId, replyToId: opts.replyToId, fileIds: opts.fileIds ?? [] });
+  /** Without threadId, an agent working in a thread of this channel posts in that thread; `topLevel` posts at the top instead. */
+  send(channelId: string, body: string, opts: { threadId?: string; topLevel?: boolean; replyToId?: string; fileIds?: string[] } = {}) {
+    return this.request<Message>("POST", `/api/channels/${channelId}/messages`, { body, threadId: opts.threadId, ...(opts.topLevel ? { topLevel: true } : {}), replyToId: opts.replyToId, fileIds: opts.fileIds ?? [] });
+  }
+  /** Take a request through a team's steps; the result comes back to the agent that ran it. */
+  runTeam(team: string, request: string, title?: string) {
+    return this.request<{ taskId: string; flowId: string; channel: string; threadId: string }>("POST", "/api/teams/run", { team, request, ...(title ? { title } : {}) });
   }
   react(messageId: string, emoji: string, on?: boolean) {
     return this.request("POST", `/api/messages/${messageId}/reactions`, { emoji, on });
