@@ -31,14 +31,15 @@ describe("device files", () => {
   it("lists, reads by lines, writes and edits inside the home folder", async () => {
     const f = deviceFiles(home, { has: noTools });
     const top = await f.list();
-    expect(top.path).toBe(home);
+    // paths go back from the home folder (~/…), never the device's real one
+    expect(top.path).toBe("~");
     expect(top.entries.map((e) => e.name)).toEqual(["Documents", "node_modules", "photo.bin"]);
     const r = await f.read("~/Documents/plan.md", 2, 1);
     expect(r).toMatchObject({ text: "ship the device tools", from: 2, lines: 4, truncated: true });
     // relative paths are from the home folder, not wherever the device runs
     expect((await f.read("Documents/plan.md")).text).toContain("# Plan");
     const w = await f.write("~/notes/new/today.txt", "hello\nworld\n");
-    expect(w).toEqual({ path: path.join(home, "notes", "new", "today.txt"), bytes: 12 });
+    expect(w).toEqual({ path: "~/notes/new/today.txt", bytes: 12 });
     expect(await f.edit("notes/new/today.txt", "world", "there")).toMatchObject({ replaced: 1 });
     expect(await fs.readFile(path.join(home, "notes", "new", "today.txt"), "utf8")).toBe("hello\nthere\n");
     await f.write("notes/twice.txt", "a a a");
@@ -65,17 +66,52 @@ describe("device files", () => {
       const f = deviceFiles(home, { has: noTools, platform });
       const byName = await f.search("return", "name");
       expect(byName.via).toBe(platform === "linux" ? "find" : "walk");
-      expect(byName.matches.map((m) => m.path)).toEqual([path.join(home, "Documents", "taxes", "Return-2025.pdf")]);
+      expect(byName.root).toBe("~");
+      expect(byName.matches.map((m) => m.path)).toEqual(["~/Documents/taxes/Return-2025.pdf"]);
       const glob = await f.search("*.md", "name");
       // node_modules is never searched
-      expect(glob.matches.map((m) => m.path)).toEqual([path.join(home, "Documents", "plan.md")]);
+      expect(glob.matches.map((m) => m.path)).toEqual(["~/Documents/plan.md"]);
       const byText = await f.search("DEVICE TOOLS", "content");
       expect(byText.via).toBe(platform === "linux" ? "grep" : "walk");
-      expect(byText.matches).toEqual([{ path: path.join(home, "Documents", "plan.md"), line: 2, text: "ship the device tools" }]);
+      expect(byText.matches).toEqual([{ path: "~/Documents/plan.md", line: 2, text: "ship the device tools" }]);
       // in one folder only
       expect((await f.search("ship", "content", "~/Documents/taxes")).matches).toEqual([]);
     });
   }
+
+  it("copies whole files exactly, never over one that's there", async () => {
+    const f = deviceFiles(home, { has: noTools });
+    const got = await f.get("~/photo.bin");
+    expect(got).toMatchObject({ path: "~/photo.bin", name: "photo.bin" });
+    expect([...got.data]).toEqual([1, 0, 2, 3]);
+    expect(await f.put("~/Copies/photo.bin", got.data)).toEqual({ path: "~/Copies/photo.bin", bytes: 4 });
+    expect(await f.put("~/Copies/photo.bin", Buffer.from("x"))).toEqual({ path: "~/Copies/photo (1).bin", bytes: 1 });
+    expect([...(await fs.readFile(path.join(home, "Copies", "photo.bin")))]).toEqual([1, 0, 2, 3]);
+    await expect(f.get("Documents")).rejects.toThrow(/is a folder/);
+    await expect(f.put(path.join(outside, "x.bin"), Buffer.from("x"))).rejects.toThrow(/home folder/);
+  });
+
+  it("deletes to the Trash where there is one, else for good; never the home folder or outside it", async () => {
+    for (const n of ["a.txt", "b.txt", "c.txt"]) await fs.writeFile(path.join(home, n), n);
+    await fs.mkdir(path.join(home, "old-dir"));
+    const mac = deviceFiles(home, { has: noTools, platform: "darwin" });
+    expect(await mac.remove(["~/a.txt", "old-dir", "~/missing.txt"])).toEqual({ deleted: ["~/a.txt", "~/old-dir"], missing: ["~/missing.txt"], trash: true });
+    expect((await fs.readdir(path.join(home, ".Trash"))).sort()).toEqual(["a.txt", "old-dir"]);
+    // the same name again in the Trash: kept apart
+    await fs.writeFile(path.join(home, "a.txt"), "again");
+    await mac.remove(["a.txt"]);
+    expect((await fs.readdir(path.join(home, ".Trash"))).sort()).toEqual(["a 1.txt", "a.txt", "old-dir"]);
+    const linux = deviceFiles(home, { has: noTools, platform: "linux" });
+    await linux.remove(["b.txt"]);
+    expect(await fs.readdir(path.join(home, ".local/share/Trash/files"))).toEqual(["b.txt"]);
+    expect(await fs.readFile(path.join(home, ".local/share/Trash/info/b.txt.trashinfo"), "utf8")).toMatch(/^\[Trash Info\]\nPath=.*b\.txt\nDeletionDate=/);
+    const win = deviceFiles(home, { has: noTools, platform: "win32" });
+    expect(await win.remove(["c.txt"])).toEqual({ deleted: ["~/c.txt"], missing: [], trash: false });
+    await expect(fs.stat(path.join(home, "c.txt"))).rejects.toThrow();
+    await expect(win.remove(["~"])).rejects.toThrow(/whole home folder/);
+    expect(await win.remove([path.join(outside, "secret.txt")])).toMatchObject({ deleted: [], missing: [path.join(outside, "secret.txt")] });
+    expect(await fs.readFile(path.join(outside, "secret.txt"), "utf8")).toBe("nope");
+  });
 
   it("stops at the limit and says there may be more", async () => {
     for (let i = 0; i < 5; i++) await fs.writeFile(path.join(home, `many-${i}.log`), "x");

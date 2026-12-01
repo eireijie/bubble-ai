@@ -1562,11 +1562,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       if (why) return reply.code(400).send({ error: why });
     }
     // whether it may use someone's own computer is that person's call, device by device
+    const devicesSet: [string, "ask" | "tell" | undefined, "ask" | "tell" | undefined][] = [];
     if (body.settings?.useDevices) {
       const before = agent.settings.useDevices ?? {};
       const next = body.settings.useDevices;
       for (const nodeId of new Set([...Object.keys(before), ...Object.keys(next)])) {
         if (before[nodeId] === next[nodeId]) continue;
+        devicesSet.push([nodeId, before[nodeId], next[nodeId]]);
         const node = store.node(nodeId);
         if (!node || node.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "useDevices: unknown device" });
         if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: `Only ${node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner"} decides whether agents use ${node.name}` });
@@ -1629,6 +1631,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // giving an agent a computer means it isn't headless anymore
     if (body.computerId) body.settings = { ...body.settings, headless: false };
     const updated = store.updateAgent(agent.id, body)!;
+    // set by hand: back to "ask" keeps asking after a yes (asked once per device otherwise)
+    if (c.actor.kind === "user") for (const [nodeId, was, how] of devicesSet) hub.deviceUse.ownerSet(agent.id, nodeId, was, how);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     // work that waited for a device goes now that it has one
     if (moved && updated.nodeId) hub.dispatchQueued(updated.id);

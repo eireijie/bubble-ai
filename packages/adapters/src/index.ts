@@ -10,9 +10,9 @@ export { scanShelf, serverItem } from "./shelf.ts";
 export { HarnessAccounts, SIGN_IN_STATUS, loginCommand, modelLoginCommand, setupTokenFrom } from "./harness-accounts.ts";
 export { changeHarnessSettings, editClaude, editCodex, editHermes, HARNESS_SPECS, harnessConfigPath, harnessConfigured, harnessDir, parseToml, readHarnessSettings, readHarnessSkill, type HarnessHomes } from "./harness-config.ts";
 export { RunFiles, commandVersion, execCommand, execFileTree, killProcessTree, runJsonl, spawnCommand, stopProcess, type KillOptions } from "./process.ts";
-export { claudeCode, claudeArgs, claudeEnv, claudeMcpConfig, claudePlan, claudeUsage, parseClaudeLine, ClaudeTurn } from "./claude-code.ts";
+export { claudeCode, claudeArgs, claudeEnv, claudeMcpConfig, claudeSandbox, claudePlan, claudeUsage, parseClaudeLine, ClaudeTurn } from "./claude-code.ts";
 export { ClaudeLiveSession, LiveSessionError, claudeLiveFingerprint, type ClaudeLiveOptions } from "./claude-live.ts";
-export { codex, codexAppServerArgs, codexArgs, codexServerAnswer, codexServerEvent, newServerRunState, withoutImages, codexConfiguredServers, codexConnectionArgs, codexIsolation, codexDefaults, codexEnv, codexMcpConfig, codexPlan, codexTokens, codexUsageFromRollout, parseCodexCatalog, parseCodexLine, runCodexHome } from "./codex.ts";
+export { codex, codexAppServerArgs, codexArgs, codexEditSandbox, codexServerAnswer, codexServerEvent, newServerRunState, withoutImages, codexConfiguredServers, codexConnectionArgs, codexIsolation, codexDefaults, codexEnv, codexMcpConfig, codexPlan, codexTokens, codexUsageFromRollout, parseCodexCatalog, parseCodexLine, runCodexHome } from "./codex.ts";
 export { codexAuthFromHermes, connectHermesHome, hermesEntryFromCodex, hermesHasModel, localCredentialFs, prepareCredential, type CredentialFs, type CredentialPlaces, type PreparedCredential } from "./credentials.ts";
 export { AcpConnection, acpAdapter, acpIsolationArgs, acpCommands, acpUsage, acpMcpServers, acpModels, parseAcpUpdate, permissionOutcome } from "./acp.ts";
 

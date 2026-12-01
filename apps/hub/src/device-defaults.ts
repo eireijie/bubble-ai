@@ -1,10 +1,11 @@
 import type { Agent } from "@bubble-ai/core";
+import { filesOpen } from "./device-use.ts";
 import type { Hub } from "./hub.ts";
 
 /**
- * "Use my computers" on by default for the owner's own devices: once an owner's computer turns its
- * screen on (the desktop app does that after its first run), the agents that owner made may use it
- * and ask first ("ask": Allow for this task / Not now), and so does every agent they make later. Only the owner's own
+ * "Use my computers" on by default for the owner's own devices: once an owner's computer shares its
+ * files (on unless turned off at the device) or its screen, the agents that owner made may use it
+ * and ask first ("ask": asked once, Allow / Not now), and so does every agent they make later. Only the owner's own
  * agents, only the owner's own devices, and only once per device: turning it off for an agent on
  * its Computer page (Use my computers) stays off.
  */
@@ -21,9 +22,10 @@ function ownerDevices(hub: Hub, workspaceId: string, personId: string): string[]
     .map((n) => n.id);
 }
 
+/** Agents could use it now: its files or its screen are on at the device. */
 function screenOn(hub: Hub, nodeId: string): boolean {
-  const screen = hub.store.nodeCapabilities(nodeId)?.screen;
-  return !!screen?.ok && !screen.off;
+  const caps = hub.store.nodeCapabilities(nodeId);
+  return filesOpen(caps) || (!!caps?.screen.ok && !caps.screen.off);
 }
 
 /**
@@ -44,7 +46,7 @@ export function newAgentDeviceUse(hub: Hub, workspaceId: string, personId: strin
 }
 
 /**
- * A device reported its screen on: the first time, the owner's agents get it ("ask"). Returns the
+ * A device reported its files or screen on: the first time, the owner's agents get it ("ask"). Returns the
  * agents it changed. Safe to call on every capabilities report.
  */
 export function defaultDeviceUse(hub: Hub, nodeId: string): string[] {
