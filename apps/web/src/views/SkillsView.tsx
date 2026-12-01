@@ -10,6 +10,7 @@ import { Button, Loader, Menu } from "../components/ui.tsx";
 import { AreaBox, Chip, Dlg, FactRow, Item, Label, Labeled, ItemHead, Panel, Prim, RemoveBtn, Rows, Sec, Seg, TextBox, Tile } from "../components/MarketParts.tsx";
 import { AgentPicker, CatalogIcon, WhoCanUse } from "../components/ShopParts.tsx";
 import { copyText } from "../clipboard.ts";
+import { saveBlob } from "../save.ts";
 
 export const SOURCE: Record<Skill["source"], string> = { catalog: "From the library", custom: "Made here", taught: "Taught", learned: "Learned" };
 
@@ -605,14 +606,7 @@ export function SkillEditor({ skill, agents, onClose, onSaved, onShare }: { skil
   );
 }
 
-const download = (fileName: string, text: string) => {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = fileName;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
+const download = (fileName: string, text: string) => void saveBlob(new Blob([text], { type: "text/markdown" }), fileName).catch(() => {});
 
 /**
  * Share a skill (a link, a file, or a copy for another helper) and bring one in (a pasted link, a
