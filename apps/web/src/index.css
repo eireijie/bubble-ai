@@ -1138,7 +1138,9 @@ body.side-resizing iframe { pointer-events: none; }
 .chat-walled .bubble.them pre, .chat-walled .bubble.them :not(pre) > code { background: rgb(0 0 0 / 0.06); }
 :root[data-mode="dark"] .chat-walled .bubble.them pre, :root[data-mode="dark"] .chat-walled .bubble.them :not(pre) > code { background: rgb(255 255 255 / 0.08); }
 /* messages fade out as they scroll up under the floating header */
-.chat-scroll { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); }
+/* overflow-anchor off: Safari otherwise re-anchors while a tall message or a tool list changes height, and the list flickers between two messages */
+.chat-scroll { overflow-anchor: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); }
+.thread-scroll { overflow-anchor: none; }
 
 /* the composer over the background: a glass + , a glass pill for the text, and the round call/send button */
 .chat-walled .composer-box { background: var(--lg-bg); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); border-color: var(--lg-rim); box-shadow: inset 0 1px 0 var(--lg-edge), var(--lg-shadow); }
