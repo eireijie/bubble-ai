@@ -1237,7 +1237,7 @@ function Parts({ parts, body = "", agentName, agentId }: { parts: MessagePart[];
       {parts.map((p) => p.type === "run_failed" && <RunFailed key={p.runId} part={p} agentId={agentId} detail={why} />)}
       {did > 0 && (
         <div className="mt-1 w-full max-w-md">
-          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
+          <button onClick={() => setOpen(!open)} aria-expanded={open} className="wall-pill flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
             {didThings(did)}
             <ChevronRight size={12} className={cx("shrink-0", open && "rotate-90")} aria-hidden />
           </button>
