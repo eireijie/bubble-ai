@@ -5,7 +5,7 @@ import { isPublicUrl } from "./connector-auth.ts";
 import { APPLE_WATCH_MINUTES } from "./apple.ts";
 import { featureOn } from "./features.ts";
 import type { Hub } from "./hub.ts";
-import { appState, compare, itemsOf, openApp, readOnlyTool, runnerCall, toolLabel, type AppLink, type ToolAnswer } from "./mcp-watch.ts";
+import { appState, compare, itemsOf, openApp, partial, readOnlyTool, runnerCall, toolLabel, type AppLink, type ToolAnswer } from "./mcp-watch.ts";
 import { addedLines, lineKey, readPage } from "./page-diff.ts";
 import { WatchError, watcherFor, WATCHERS, type FoundEvent } from "./watchers/index.ts";
 
@@ -516,6 +516,7 @@ export class Watches {
       void link.close();
     }
     if (answer.isError) return { error: `${conn.name} said: ${answerText(answer)}` };
+    if (partial(answer)) return { error: `${conn.name} sent only a preview of that answer because it's long, so Bubble AI can't see what's new in it. Ask for less in one answer: fewer results (like max_results 10), without message bodies.` };
     const first = compare({}, itemsOf(answer), connectorSlug(conn.name), at);
     const keep: Record<string, string> = tool ? { tool: name, args: JSON.stringify(args) } : { resource };
     if (typeof config.teamStart === "string") keep.teamStart = config.teamStart;
@@ -535,6 +536,7 @@ export class Watches {
       void link.close();
     }
     if (answer.isError) throw new WatchError(`${conn.name} said: ${answerText(answer)}`);
+    if (partial(answer)) throw new WatchError(`${conn.name} now sends only a preview of this answer because it's long, so new things in it can't be seen. Start the watch again asking for fewer results.`);
     const res = compare(appState(r.cursor), itemsOf(answer), connectorSlug(conn.name), at);
     return { cursor: JSON.stringify(res.state), events: res.events, problem: res.unstable ? `Everything ${conn.name} lists looks new each time, so Bubble AI can't tell what changed. Watch a tool that lists things with ids.` : null };
   }
