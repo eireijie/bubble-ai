@@ -41,6 +41,12 @@ describe("Codex through its app server", () => {
     expect(pairs).toEqual(expect.arrayContaining([`sandbox_mode="read-only"`, `model="gpt-6.1-sol"`, `developer_instructions="Be brief."`, `approval_policy="never"`]));
   });
 
+  it("keeps the agent's own Codex mode and settings", () => {
+    const args = codexAppServerArgs({ prompt: "hi", cwd: "/w", access: "full", mode: "read-only", harnessSettings: { web_search: "live", hide_agent_reasoning: true } });
+    const pairs = args.filter((_, i) => args[i - 1] === "-c");
+    expect(pairs).toEqual(expect.arrayContaining([`sandbox_mode="read-only"`, `web_search="live"`, "hide_agent_reasoning=true"]));
+  });
+
   it("a message that arrives whole (no deltas) still shows, on its own paragraph", () => {
     const st = newServerRunState();
     const out = [

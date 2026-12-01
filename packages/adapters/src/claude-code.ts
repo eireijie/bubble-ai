@@ -1,12 +1,66 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
+import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type HarnessMode, type HarnessOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunPlace, RunResult } from "./types.ts";
 import { CLAUDE_BUILTINS, claudeCommands, claudeInitCommands, commandsIn, skillsIn } from "./commands.ts";
 import { RunFiles, commandVersion, launched, runJsonl } from "./process.ts";
 
 const PERMISSION_MODE: Record<AccessLevel, string> = { "read-only": "plan", edit: "acceptEdits", full: "bypassPermissions" };
+
+/**
+ * Claude Code's permission modes (its --permission-mode ids). A run has nobody to answer a prompt,
+ * so in the asking modes only what Bubble AI allows for the agent's access runs. Exported for tests.
+ */
+export const CLAUDE_MODES: HarnessMode[] = [
+  { id: "plan", label: "Plan", description: "Looks around and plans; changes nothing", access: "read-only" },
+  { id: "manual", label: "Ask first", description: "Asks before anything not already allowed", access: "edit" },
+  { id: "acceptEdits", label: "Accept edits", description: "Edits files without asking", access: "edit" },
+  { id: "auto", label: "Auto", description: "Claude checks each action and blocks risky ones", access: "edit" },
+  { id: "dontAsk", label: "Don't ask", description: "Runs only what's already allowed, never asks", access: "edit" },
+  { id: "bypassPermissions", label: "Bypass permissions", description: "No checks at all", access: "full" },
+];
+
+/**
+ * Claude Code settings an agent can have its own value for, passed with --settings for its runs only.
+ * Only these: other keys (hooks, apiKeyHelper) run commands. Exported for tests.
+ */
+export const CLAUDE_OPTIONS: HarnessOption[] = [
+  { id: "alwaysThinkingEnabled", label: "Always think", description: "Think before every answer", type: "bool", default: false },
+  {
+    id: "outputStyle",
+    label: "Output style",
+    description: "How it writes its answers",
+    type: "enum",
+    choices: [{ value: "default", label: "Default" }, { value: "Explanatory", label: "Explanatory" }, { value: "Learning", label: "Learning" }],
+    default: "default",
+  },
+  { id: "autoCompactEnabled", label: "Auto-compact", description: "Shrink the conversation when it gets full", type: "bool", default: true },
+  { id: "includeCoAuthoredBy", label: "Co-author commits", description: "Add Claude as co-author on its commits", type: "bool", default: true },
+];
+
+const RANK: Record<AccessLevel, number> = { "read-only": 0, edit: 1, full: 2 };
+
+/** The --permission-mode for a run: the agent's own pick when it is one of Claude Code's and within its access, else its access's. Exported for tests. */
+export function claudeMode(input: Pick<RunInput, "mode" | "access">): string {
+  const access = input.access ?? "edit";
+  const mine = CLAUDE_MODES.find((m) => m.id === input.mode);
+  return mine && RANK[mine.access] <= RANK[access] ? mine.id : PERMISSION_MODE[access];
+}
+
+/** The settings layered on for a run (--settings): fast mode and the agent's own values for CLAUDE_OPTIONS. Exported for tests. */
+export function claudeRunSettings(input: Pick<RunInput, "fast" | "harnessSettings">): Record<string, unknown> | null {
+  const out: Record<string, unknown> = {};
+  // Claude Code's fast mode is a setting (what /fast toggles)
+  if (input.fast) out.fastMode = true;
+  for (const opt of CLAUDE_OPTIONS) {
+    const v = input.harnessSettings?.[opt.id];
+    if (v === undefined || v === null) continue;
+    if (opt.type === "bool" && typeof v === "boolean") out[opt.id] = v;
+    else if (opt.type === "enum" && opt.choices?.some((c) => c.value === v)) out[opt.id] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** How long Claude Code waits for an MCP server to start (its MCP_TIMEOUT), in milliseconds. */
 export const MCP_STARTUP_MS = 180_000;
@@ -63,10 +117,9 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; syst
   if (input.sessionId) args.push("--resume", input.sessionId);
   if (input.model) args.push("--model", input.model);
   if (input.effort) args.push("--effort", input.effort);
-  args.push("--permission-mode", PERMISSION_MODE[input.access ?? "edit"]);
-  // Claude Code's fast mode is a setting (what /fast toggles), and so is its sandbox; --settings layers them on for this run
-  const settings: Record<string, unknown> = {};
-  if (input.fast) settings.fastMode = true;
+  args.push("--permission-mode", claudeMode(input));
+  // fast mode, the agent's own settings and, at "edit", the sandbox, layered on for this run only (the person's settings.json stays as it is)
+  const settings: Record<string, unknown> = claudeRunSettings(input) ?? {};
   const sandbox = claudeSandbox(input);
   if (sandbox) settings.sandbox = sandbox;
   if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
@@ -119,6 +172,9 @@ export const claudeCode: HarnessAdapter = {
       version,
       defaultModel: typeof settings.model === "string" ? settings.model : undefined,
       efforts: EFFORTS,
+      modes: CLAUDE_MODES,
+      defaultMode: PERMISSION_MODE.edit,
+      options: CLAUDE_OPTIONS,
       // in a VM: its built-in commands (its own skill folders there aren't read from here)
       commands: place ? CLAUDE_BUILTINS : await claudeCommands(),
       models: [

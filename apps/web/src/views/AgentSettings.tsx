@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, GitCommitHorizontal, ShieldAlert, X } from "lucide-react";
-import { HARNESSES, VM_HARNESSES, runsInVm, type AccessLevel, type Agent, type HarnessCatalog } from "@bubble-ai/core";
+import { HARNESSES, VM_HARNESSES, currentHarnessMode, runsInVm, type AccessLevel, type Agent, type HarnessCatalog, type HarnessSettingValue } from "@bubble-ai/core";
+import { HarnessOptionControl } from "../components/HarnessOption.tsx";
 import { HarnessLogo } from "../components/HarnessLogo.tsx";
 import { soulPath, soulTemplate } from "@bubble-ai/core/src/soul.ts";
 import { ConnectionInstructions } from "../components/ConnectionInstructions.tsx";
@@ -589,7 +590,22 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
   const canOwnPlugins = OWN_PLUGINS_HARNESSES.includes(agent.harness);
   const [error, setError] = useState<string | null>(null);
 
-  const patch = async (settings: { access?: AccessLevel; ownPlugins?: boolean; soulLocked?: boolean }) => {
+  // its harness's own modes and settings, as its device reports them
+  const [catalog, setCatalog] = useState<HarnessCatalog | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<{ catalog: HarnessCatalog | null }>("GET", `/api/agents/${agent.id}/models`).then((r) => live && setCatalog(r.catalog), () => live && setCatalog(null));
+    return () => {
+      live = false;
+    };
+  }, [agent.id, agent.harness, agent.nodeId, agent.computerId]);
+  const modes = catalog?.modes ?? [];
+  const mode = currentHarnessMode(agent.settings, catalog);
+  const options = catalog?.options ?? [];
+  const mine = agent.settings.harnessSettings ?? {};
+  const device = nodes.find((n) => n.id === agent.nodeId);
+
+  const patch = async (settings: { access?: AccessLevel; mode?: string | null; harnessSettings?: Record<string, HarnessSettingValue | null>; ownPlugins?: boolean; soulLocked?: boolean }) => {
     setError(null);
     try {
       await api("PATCH", `/api/agents/${agent.id}`, { settings });
@@ -602,15 +618,35 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
   return (
     <>
       <div className={CARD}>
-        <Line label="Files and commands">
-          <select aria-label="Files and commands" title={accessScope(access, agent.name, place)} value={access} onChange={(e) => void patch({ access: e.target.value as AccessLevel })} className={SELECT}>
-            {(Object.keys(ACCESS) as AccessLevel[]).map((a) => (
-              <option key={a} value={a}>
-                {ACCESS[a]}
-              </option>
-            ))}
-          </select>
-        </Line>
+        {modes.length ? (
+          <Line
+            label={
+              <span className="flex min-w-0 flex-col">
+                <span>Mode</span>
+                {mode?.description && <span className="truncate text-[12px] text-muted">{mode.description}</span>}
+              </span>
+            }
+          >
+            <select aria-label="Mode" title={accessScope(access, agent.name, place)} value={mode?.id ?? ""} onChange={(e) => void patch({ mode: e.target.value })} className={SELECT}>
+              {!mode && <option value="">Default</option>}
+              {modes.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+          </Line>
+        ) : (
+          <Line label="Files and commands">
+            <select aria-label="Files and commands" title={accessScope(access, agent.name, place)} value={access} onChange={(e) => void patch({ access: e.target.value as AccessLevel })} className={SELECT}>
+              {(Object.keys(ACCESS) as AccessLevel[]).map((a) => (
+                <option key={a} value={a}>
+                  {ACCESS[a]}
+                </option>
+              ))}
+            </select>
+          </Line>
+        )}
         <Line label="Edits its personality">
           <Toggle label={`Let @${agent.handle} refine its own personality`} on={!agent.settings.soulLocked} onChange={(v) => void patch({ soulLocked: !v })} />
         </Line>
@@ -623,6 +659,26 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
         )}
         <Line label="Edits its instructions" value="Only people" />
       </div>
+      {options.length > 0 && (
+        <>
+          <h3 className="px-1 pt-2 text-[12px] font-semibold text-muted">{harnessLabel(agent.harness)} settings</h3>
+          <div className={CARD}>
+            {options.map((o) => (
+              <Line key={o.id} label={<span title={o.description}>{o.label}</span>}>
+                <HarnessOptionControl option={o} value={mine[o.id]} onSet={(v) => void patch({ harnessSettings: { [o.id]: v } })} Switch={Toggle} selectClass={SELECT} />
+              </Line>
+            ))}
+          </div>
+          <p className="px-1 text-[12px] text-muted">
+            Only for @{agent.handle}.{" "}
+            {device && (
+              <a className="text-accent-text hover:underline" href={href({ view: "settings", page: "harnesses", item: `${device.id}/${agent.harness}` })}>
+                All {harnessLabel(agent.harness)} settings on {device.name} ›
+              </a>
+            )}
+          </p>
+        </>
+      )}
       {access === "full" && (
         <p className="flex gap-2 px-1 text-[13px] text-bad">
           <ShieldAlert size={15} className="shrink-0 mt-0.5" />

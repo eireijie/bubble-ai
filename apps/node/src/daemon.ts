@@ -964,6 +964,9 @@ export class NodeDaemon {
           // off unless the device owner turned it on: the person's own plugins skip Bubble AI's screen switch and approvals
           ownPlugins: agent.settings?.ownPlugins === true,
           access,
+          // the harness's own mode and settings the agent picked; each adapter applies only what it knows, never past `access`
+          mode: run.bare ? null : (agent.settings?.mode ?? null),
+          harnessSettings: run.bare ? null : (agent.settings?.harnessSettings ?? null),
           folders,
           sessionId,
           mcp,

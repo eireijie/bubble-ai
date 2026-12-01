@@ -1,5 +1,6 @@
 import type { WebSocket } from "ws";
-import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, type Agent, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST } from "@bubble-ai/core";
+import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue } from "@bubble-ai/core";
+import { currentMode, describeSettings, findMode, findSetting, parseSettingValue, settleHarnessChoices } from "./harness-choices.ts";
 import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
 import { Terminals } from "./terminals.ts";
@@ -1580,6 +1581,55 @@ export class Hub {
     this.postSystem(near, `${handle} will think at ${level ?? "its default effort"} from the next message.`);
   }
 
+  /** /mode: say which of its harness's own permission modes the agent runs in, or switch it. */
+  private answerMode(agent: Agent, msg: Message, threadId: string | null, ask: string) {
+    const near = { ...msg, threadId };
+    const handle = this.handleOf(agent.id);
+    const catalog = this.catalogFor(agent);
+    const modes = catalog?.modes ?? [];
+    const harness = harnessLabel(agent.harness);
+    if (!modes.length) return void this.postSystem(near, catalog ? `${harness} has no permission modes to pick from. ${handle} can still be set to read only, edit or full access in its settings.` : `${handle}'s device hasn't said which modes ${harness} has yet. Try again once it's online.`);
+    const list = ` ${harness} has ${modes.map((m) => m.label).join(", ")}.`;
+    const now = currentMode(agent.settings, catalog);
+    if (!ask) return void this.postSystem(near, `${handle} runs in ${now ? `${now.label}${now.description ? ` (${now.description.toLowerCase()})` : ""}` : "its default mode"}${agent.settings.mode ? "" : ", the default"}.${list} Switch with /mode <name>, or /mode default.`);
+    const why = this.whyCantChange(agent, msg.author.id, "mode");
+    if (why) return void this.postSystem(near, why);
+    const reset = /^(default|reset)$/i.test(ask.trim());
+    const pick = reset ? null : findMode(catalog, ask);
+    if (!reset && !pick) return void this.postSystem(near, `${harness} has no "${ask}" mode.${list}`);
+    const settled = settleHarnessChoices(agent.settings, { mode: pick?.id ?? null }, catalog);
+    if ("error" in settled) return void this.postSystem(near, settled.error);
+    this.store.updateAgent(agent.id, { settings: settled.settings });
+    this.broadcast(agent.workspaceId, { type: "agents_changed" });
+    const node = agent.nodeId ? this.store.node(agent.nodeId) : undefined;
+    const full = pick?.access === "full" ? ` It only skips checks on ${node?.name ?? "its device"} if that device allows full access.` : "";
+    this.postSystem(near, pick ? `${handle} will run in ${pick.label} from the next message.${full}` : `${handle} is back to ${harness}'s default mode for its access.`);
+  }
+
+  /** /config: list the agent's harness settings with its own values, or set one ("/config web search live", "/config outputStyle default"). */
+  private answerConfig(agent: Agent, msg: Message, threadId: string | null, ask: string) {
+    const near = { ...msg, threadId };
+    const handle = this.handleOf(agent.id);
+    const catalog = this.catalogFor(agent);
+    const harness = harnessLabel(agent.harness);
+    if (!catalog?.options?.length) return void this.postSystem(near, catalog ? `${harness} has no settings Bubble AI can change for ${handle} alone. Its own settings on the device are under Settings → Harnesses.` : `${handle}'s device hasn't said which settings ${harness} has yet. Try again once it's online.`);
+    if (!ask.trim()) return void this.postSystem(near, `${handle}'s ${harness} settings:\n${describeSettings(catalog, agent.settings)}\nChange one with /config <setting> <value>, or /config <setting> default.`);
+    const found = findSetting(catalog, ask);
+    if (!found) return void this.postSystem(near, `${harness} has no setting "${ask.split(/\s+/)[0]}". It has ${catalog.options.map((o) => o.label).join(", ")}.`);
+    const { option, rest } = found;
+    if (!rest) return void this.postSystem(near, `${option.label}: ${showSettingValue(agent.settings.harnessSettings?.[option.id] ?? option.default)}${option.description ? ` (${option.description.toLowerCase()})` : ""}.`);
+    const why = this.whyCantChange(agent, msg.author.id, "settings");
+    if (why) return void this.postSystem(near, why);
+    const reset = /^(default|reset|unset)$/i.test(rest);
+    const parsed = reset ? null : parseSettingValue(option, rest);
+    if (parsed && "error" in parsed) return void this.postSystem(near, parsed.error);
+    const settled = settleHarnessChoices(agent.settings, { harnessSettings: { [option.id]: parsed ? parsed.value : null } }, catalog);
+    if ("error" in settled) return void this.postSystem(near, settled.error);
+    this.store.updateAgent(agent.id, { settings: settled.settings });
+    this.broadcast(agent.workspaceId, { type: "agents_changed" });
+    this.postSystem(near, parsed ? `${handle}'s ${option.label} is ${showSettingValue(parsed.value)} from the next message.` : `${handle}'s ${option.label} is back to ${harness}'s own.`);
+  }
+
   /**
    * /harness: say which harness the agent runs in and which it could, or switch it. It keeps its
    * memory, skills and chats; its model too, when the new harness has it (or runs its connection).
@@ -1601,7 +1651,8 @@ export class Hub {
     // a model the new harness can't run (from its connection, or its own list) goes back to its default
     const offered = conn ? modelsForHarness(pick.harness, conn.provider, await this.models.models(conn.id, pick).catch(() => [])) : pick.models;
     const keepModel = !agent.model || offered.some((m) => m.id === agent.model);
-    this.store.updateAgent(agent.id, { harness: pick.harness, ...(keepModel ? {} : { model: null }) });
+    // its old harness's mode and settings mean nothing to the new one
+    this.store.updateAgent(agent.id, { harness: pick.harness, ...(keepModel ? {} : { model: null }), ...(agent.settings.mode || agent.settings.harnessSettings ? { settings: { mode: null, harnessSettings: null } } : {}) });
     this.broadcast(agent.workspaceId, { type: "agents_changed" });
     this.postSystem(near, `${handle} will run in ${harnessLabel(pick.harness)} from the next message${keepModel ? "" : `, on its default model (it doesn't have ${agent.model})`}. Its memory, skills and chats stay.`);
   }
@@ -1630,12 +1681,14 @@ export class Hub {
     this.postSystem(near, mine.length ? `Stopped ${this.handleOf(agent.id)}.` : `${this.handleOf(agent.id)} isn't working on anything here.`);
   }
 
-  /** Commands Bubble AI answers itself: /context (how full the conversation is), /model, /effort and /harness. */
+  /** Commands Bubble AI answers itself: /context (how full the conversation is), /model, /effort, /mode, /config and /harness. */
   private answerCommand(agent: Agent, msg: Message, threadId: string | null) {
     const parsed = parseCommand(msg.body, agent.handle);
     if (parsed?.name === "model") return void this.answerModel(agent, msg, threadId, parsed.args);
     if (parsed?.name === "effort") return void this.answerEffort(agent, msg, threadId, parsed.args);
     if (parsed?.name === "harness") return void this.answerHarness(agent, msg, threadId, parsed.args);
+    if (parsed?.name === "mode") return void this.answerMode(agent, msg, threadId, parsed.args);
+    if (parsed?.name === "config") return void this.answerConfig(agent, msg, threadId, parsed.args);
     if (parsed?.name === "new") return void this.answerNew(agent, msg, threadId);
     if (parsed?.name === "stop") return void this.answerStop(agent, msg, threadId);
     const usage = this.store.latestUsage(agent.id, msg.channelId, threadId);
@@ -2436,7 +2489,7 @@ export class Hub {
     const system = [
       `You are @${agent.handle} ("${agent.name}"), an agent in the Bubble AI workspace "${store.workspace(agent.workspaceId)?.name}".`,
       // models often don't know their exact version, so say what this agent actually runs on
-      `You run in ${harnessLabel(agent.harness)} with ${agent.model ? `the model "${agent.model}"` : "its default model"}${agent.settings.effort ? ` at ${agent.settings.effort} reasoning effort` : ""}. If asked what model you are, say exactly that.`,
+      `You run in ${harnessLabel(agent.harness)} with ${agent.model ? `the model "${agent.model}"` : "its default model"}${agent.settings.effort ? ` at ${agent.settings.effort} reasoning effort` : ""}${agent.settings.mode ? `, in its "${this.catalogFor(agent)?.modes?.find((m) => m.id === agent.settings.mode)?.label ?? agent.settings.mode}" permission mode` : ""}. If asked what model you are, say exactly that.`,
       soul ? `\n## Your soul (me/SOUL.md): who you are\n${soul}\n\n${soulNote}` : "",
       agent.settings.role?.trim() ? `\n## Your role\nYou are the workspace's ${agent.settings.role.trim()}.${agent.settings.roleNotes?.trim() ? ` ${agent.settings.roleNotes.trim()}` : ""}` : "",
       agent.instructions ? `\n## Your instructions (from your owner): your job\n${agent.instructions}` : "",

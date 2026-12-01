@@ -13,6 +13,8 @@ export const BUBBLE_COMMANDS: { name: string; description: string }[] = [
   { name: "stop", description: "Stop what it's working on" },
   { name: "model", description: "See or change the model, like /model gpt-6.1-sol (or /model default)" },
   { name: "effort", description: "See or change how hard it thinks, like /effort high (or /effort default)" },
+  { name: "mode", description: "See or change its permission mode, like /mode plan (or /mode default)" },
+  { name: "config", description: "See or change its harness's settings, like /config web search live" },
   { name: "harness", description: "See or change the harness it runs in, like /harness codex" },
 ];
 

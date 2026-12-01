@@ -4,7 +4,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
-import type { HarnessAdapter, RunInput } from "@bubble-ai/adapters";
+import { CODEX_MODES, CODEX_OPTIONS, type HarnessAdapter, type RunInput } from "@bubble-ai/adapters";
 import type { HubToNode, NodeToHub } from "@bubble-ai/core";
 import { WispClient } from "@bubble-ai/sdk";
 import { NodeDaemon } from "../../node/src/daemon.ts";
@@ -41,7 +41,7 @@ const fakeCodex: HarnessAdapter = {
   label: "Codex",
   binary: "codex",
   async catalog() {
-    return { harness: "codex", version: "codex-cli 0.162.1", models: [{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", efforts: ["low", "medium", "high"], contextWindow: 258_000 }], efforts: ["low", "medium", "high"] };
+    return { harness: "codex", version: "codex-cli 0.162.1", models: [{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", efforts: ["low", "medium", "high"], contextWindow: 258_000 }], efforts: ["low", "medium", "high"], modes: CODEX_MODES, defaultMode: "auto", options: CODEX_OPTIONS };
   },
   async run(input, onEvent) {
     calls.push(input);
@@ -167,7 +167,7 @@ afterAll(async () => {
   await daemon?.stop(1000);
   device?.ws.close();
   await close();
-  await fsp.rm(dir, { recursive: true, force: true });
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("connecting keys", () => {
@@ -719,5 +719,51 @@ describe("what others see of my connection", () => {
     } finally {
       hub.fetchImpl = real;
     }
+  });
+});
+
+describe("/mode and /config: the harness's own permission modes and settings", () => {
+  it("lists, changes and passes them to runs, keeping access in step", async () => {
+    const answered = new Set<string>();
+    const vega = await owner.request("POST", "/api/agents", { handle: "vega", name: "Vega", harness: "codex", nodeId: box.id, model: "gpt-6.1-sol" });
+    // its own chat: #general has used up its messages for the minute by now
+    const general = hub.store.dmChannel(ws, me, vega.id);
+    const said = async (text: string) => {
+      const sent = await owner.send(general.id, text);
+      const m = await waitFor(() => hub.store.systemNotices(general.id, null, sent.createdAt).find((m) => m.id !== sent.id && !answered.has(m.id) && m.parts.some((p) => p.type === "status")));
+      answered.add(m.id);
+      return (m.parts.find((p) => p.type === "status") as any).text as string;
+    };
+    expect(await said("@vega /mode")).toContain("Codex has Read only, Auto, Full access");
+    expect(await said("@vega /mode yolo")).toContain(`has no "yolo" mode`);
+    expect(await said("@vega /mode read only")).toContain("will run in Read only");
+    expect(hub.store.agent(vega.id)!.settings).toMatchObject({ mode: "read-only", access: "read-only" });
+
+    expect(await said("@vega /config")).toContain("Web search (web_search): default");
+    expect(await said("@vega /config web search live")).toContain("Web search is live");
+    expect(await said("@vega /config network in auto on")).toContain("Network in Auto is on");
+    expect(await said("@vega /config web search turbo")).toContain("Web search is one of disabled, cached, indexed, live");
+    expect(hub.store.agent(vega.id)!.settings.harnessSettings).toEqual({ web_search: "live", "sandbox_workspace_write.network_access": true });
+
+    const run = await message(general.id, "@vega go");
+    expect(run).toMatchObject({ mode: "read-only", access: "read-only", harnessSettings: { web_search: "live", "sandbox_workspace_write.network_access": true } });
+
+    // the agent's own context view shows them
+    const ctx = await owner.request("GET", `/api/agents/${vega.id}/context?channel=${general.id}`);
+    expect(ctx).toMatchObject({ mode: "read-only", modeIsDefault: false, harnessSettings: { web_search: "live" } });
+    expect(ctx.modes.map((m: any) => m.id)).toEqual(["read-only", "auto", "full-access"]);
+
+    // settings: a mode sets access; another access level drops a mode that no longer fits; one setting clears alone
+    expect((await owner.request("PATCH", `/api/agents/${vega.id}`, { settings: { mode: "full-access" } })).settings).toMatchObject({ mode: "full-access", access: "full" });
+    expect((await owner.request("PATCH", `/api/agents/${vega.id}`, { settings: { access: "edit" } })).settings).toMatchObject({ mode: null, access: "edit" });
+    expect((await owner.request("PATCH", `/api/agents/${vega.id}`, { settings: { harnessSettings: { web_search: null } } })).settings.harnessSettings).toEqual({ "sandbox_workspace_write.network_access": true });
+    await expect(owner.request("PATCH", `/api/agents/${vega.id}`, { settings: { harnessSettings: { notify: "rm -rf ~" } } })).rejects.toThrow(/no setting "notify"/);
+    await expect(owner.request("PATCH", `/api/agents/${vega.id}`, { settings: { harnessSettings: { hide_agent_reasoning: "yes" } } })).rejects.toThrow(/on or off/);
+    await expect(owner.request("PATCH", `/api/agents/${vega.id}`, { settings: { mode: "plan" } })).rejects.toThrow(/no "plan" mode/);
+
+    // another harness starts from its own defaults
+    await owner.request("PATCH", `/api/agents/${vega.id}`, { settings: { mode: "auto" } });
+    expect((await owner.request("PATCH", `/api/agents/${vega.id}`, { harness: "claude-code" })).settings).toMatchObject({ mode: null, harnessSettings: null });
+    await owner.request("DELETE", `/api/agents/${vega.id}`);
   });
 });

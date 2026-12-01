@@ -64,6 +64,19 @@ struct AgentModels: Decodable {
     var efforts: [String]
     var defaultModel: String?
     var defaultEffort: String?
+    /** its harness's own permission modes and the settings an agent can have its own value for */
+    var modes: [HarnessModeOption]?
+    var defaultMode: String?
+    var options: [HarnessOptionItem]?
+
+    /** The mode an agent runs in: its pick, else the one its access picks (the harness's default at "edit"). */
+    func mode(for settings: Agent.Settings?) -> HarnessModeOption? {
+      let modes = modes ?? []
+      if let picked = settings?.mode { return modes.first { $0.id == picked } }
+      let access = settings?.access ?? "edit"
+      if let byDefault = modes.first(where: { $0.id == defaultMode }), byDefault.access == access { return byDefault }
+      return modes.first { $0.access == access }
+    }
   }
   var catalog: Catalog?
   /** the model connection it runs on, and that connection's models as its harness runs them */

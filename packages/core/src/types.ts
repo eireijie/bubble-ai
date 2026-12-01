@@ -80,6 +80,17 @@ export interface AgentSettings {
   /** reasoning effort, e.g. "low" | "medium" | "high"; null = the harness default */
   effort?: string | null;
   /**
+   * The harness's own permission mode, by its own id (Claude Code's "plan" or "acceptEdits", Codex's
+   * "full-access", Gemini's "yolo"); null = the one its access level picks. Choosing one also sets
+   * `access` to what that mode allows, so the device's full-access switch still applies.
+   */
+  mode?: string | null;
+  /**
+   * The agent's own values for its harness's settings (HarnessCatalog.options, by id), for its runs
+   * only: the device's config file stays as it is. Unset ones are the harness's own.
+   */
+  harnessSettings?: Record<string, HarnessSettingValue> | null;
+  /**
    * The model connection (models.ts) it runs on: a sign-in or API key kept on the hub and handed to
    * its device or VM with each run. Unset (or null) = the harness's own login where it runs, as before.
    */
@@ -215,6 +226,37 @@ export interface HarnessCatalog {
   defaultEffort?: string;
   /** what can follow a "/" in chat for this harness on this device */
   commands?: CommandOption[];
+  /** its own permission modes, as it names them; missing when it has none Bubble AI can pick */
+  modes?: HarnessMode[];
+  /** the mode it starts in when the agent doesn't pick one */
+  defaultMode?: string;
+  /** its other settings an agent can have its own value for */
+  options?: HarnessOption[];
+}
+
+/** One of a harness's own permission modes. */
+export interface HarnessMode {
+  /** the harness's own id ("plan", "acceptEdits", "yolo") */
+  id: string;
+  label: string;
+  description?: string;
+  /** what Bubble AI counts it as: the device's full-access switch and device tools go by this */
+  access: AccessLevel;
+}
+
+export type HarnessSettingValue = string | number | boolean;
+
+/** One of a harness's own settings ("Output style", "Web search", "Verbosity"). */
+export interface HarnessOption {
+  /** its key in the harness's config ("outputStyle", "model_verbosity"), or an ACP config option id */
+  id: string;
+  label: string;
+  description?: string;
+  type: "bool" | "enum" | "string" | "number";
+  /** for "enum": the values it takes */
+  choices?: { value: string; label?: string }[];
+  /** what it is when the agent doesn't set it, where known */
+  default?: HarnessSettingValue;
 }
 
 /**
