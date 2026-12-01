@@ -39,7 +39,7 @@ jobs:
       - run: npx electron-builder --win --x64 "-c.extraMetadata.name=Bubble AI" --publish never
         shell: bash
         working-directory: apps/desktop
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Bubble-AI-win-x64-installer
           path: apps/desktop/dist/Bubble-AI-win-x64.exe
@@ -111,7 +111,7 @@ jobs:
           Copy-Item -ErrorAction SilentlyContinue "$env:USERPROFILE\.bubble-ai\*.log" logs\
           Copy-Item -ErrorAction SilentlyContinue "$env:RUNNER_TEMP\hub.out","$env:RUNNER_TEMP\hub.err" logs\
           Get-ChildItem -Recurse logs | ForEach-Object { "== $($_.FullName)"; if (-not $_.PSIsContainer) { Get-Content $_.FullName -Tail 80 } }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: first-run-screens-and-logs
