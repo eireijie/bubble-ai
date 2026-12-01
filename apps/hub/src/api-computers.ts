@@ -854,7 +854,13 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const name = body.name ?? r!.name;
     await hub.vault(c.workspaceId).write(notePath, body.steps.trim().startsWith("#") ? body.steps : `# ${name}\n\n${body.steps}\n`, { name: `@${agent.handle}`, email: `${agent.handle}@agents.wisp` }, `Routine "${name}"`);
     if (r) r = store.updateRoutine(r.id, { name, status: "ready", ...(body.schedule !== undefined ? { schedule: body.schedule } : {}), ...(body.timezone ? { timezone: body.timezone } : {}) })!;
-    else r = store.createRoutine({ workspaceId: c.workspaceId, agentId: agent.id, name, notePath, schedule: body.schedule ?? null, timezone: body.timezone ?? "UTC", channelId: null, status: "ready", createdBy: c.actor });
+    else {
+      // a routine an agent keeps is for the person who asked for it: on schedule it runs on their behalf, as if they'd
+      // asked again, and its runs go to their chat with the agent
+      const asker = h.requesterOf(c);
+      const person = asker && store.role(c.workspaceId, asker) ? asker : null;
+      r = store.createRoutine({ workspaceId: c.workspaceId, agentId: agent.id, name, notePath, schedule: body.schedule ?? null, timezone: body.timezone ?? "UTC", channelId: null, status: "ready", createdBy: person ? { kind: "user", id: person } : c.actor });
+    }
     hub.broadcast(c.workspaceId, { type: "routines_changed" });
     return r;
   });

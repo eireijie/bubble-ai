@@ -217,7 +217,7 @@ describe("watches", () => {
   });
 
   it("checks a site in the agent's browser on a slow schedule, saying what it costs", async () => {
-    await expect(agent.startWatch({ service: "browser", config: { url: "https://canvas.example.edu", lookFor: "new assignments and grades" } })).rejects.toThrow(/needs its own computer/);
+    await expect(agent.startWatch({ service: "browser", config: { url: "https://canvas.example.edu", lookFor: "new assignments and grades" } })).rejects.toThrow(/no computer of its own to look at it in a browser/);
     hub.store.db.prepare("UPDATE agents SET computer_id = 'comp_test' WHERE id = ?").run(agentId);
     const w = await agent.startWatch({ service: "browser", config: { url: "https://canvas.example.edu", lookFor: "new assignments and grades" }, everyMinutes: 30 });
     expect(w).toMatchObject({ label: "canvas.example.edu (browser)", everyMinutes: 120 });

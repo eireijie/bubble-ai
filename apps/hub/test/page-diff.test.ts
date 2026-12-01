@@ -22,6 +22,15 @@ describe("reading a page without a model", () => {
     expect(addedLines(before, pageLines(issues(["Crash when saving a draft", "Login button broken on Safari"], "a day ago")))).toEqual(["Crash when saving a draft opened by mona"]);
   });
 
+  it("ignores dates and clock times that tick on every look, but not the words around them", () => {
+    const status = (stamp: string, deploy = "Deploy #4412 to production: ok") => `<h1>Acme deploy status</h1><p>${deploy}</p><p>Last refreshed at ${stamp}</p><p>Region us-east-1: healthy, 12 instances</p><p>Released v2.10.1 to Marathon 5 region</p>`;
+    const before = pageLines(status("2026-11-30 20:15:02 UTC")).map(lineKey);
+    for (const stamp of ["2026-11-30 20:20:02 UTC", "2026-11-30T20:25:02.123Z", "Mon, 30 Nov 2026 20:30:00 GMT", "Nov 30, 2026 3:35 PM EST", "30 November 2026 at 15:40", "11/30/2026, 3:45 pm", "15:50:02", "1764535802"])
+      expect(addedLines(before, pageLines(status(stamp))), stamp).toEqual([]);
+    expect(pageLines(status("x"))).toContain("Released v2.10.1 to Marathon 5 region");
+    expect(addedLines(before, pageLines(status("2026-11-30 21:00:00 UTC", "Deploy #4412 to production: failed, migration 0042 timed out")))).toEqual(["Deploy #4412 to production: failed, migration 0042 timed out"]);
+  });
+
   it("hands sign-in pages, empty app shells and errors to the agent's browser", async () => {
     const reply = (body: string, init?: ResponseInit) => (async () => new Response(body, { headers: { "content-type": "text/html" }, ...init })) as unknown as typeof fetch;
     expect(asksToSignIn(`<form><input name=p type="password"></form>`)).toBe(true);
