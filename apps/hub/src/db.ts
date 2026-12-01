@@ -309,11 +309,14 @@ CREATE TABLE IF NOT EXISTS app_events (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS app_events_once ON app_events(watch_id, agent_id, item_id, happened_at);
 CREATE INDEX IF NOT EXISTS app_events_waiting ON app_events(run_id, agent_id);
-CREATE TABLE IF NOT EXISTS mentions (
-  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  about TEXT NOT NULL, message_id TEXT, said_at TEXT NOT NULL, answered_at TEXT,
-  PRIMARY KEY (agent_id, user_id, about)
+-- what agents raised with a person on their own, one row per thing across all agents: raised once, reminded at most once
+CREATE TABLE IF NOT EXISTS person_mentions (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, about TEXT NOT NULL,
+  agent_id TEXT, message_id TEXT, said_at TEXT NOT NULL, due_at TEXT, answered_at TEXT,
+  reminded_at TEXT, reminder_agent_id TEXT, reminder_message_id TEXT,
+  PRIMARY KEY (user_id, about)
 );
+CREATE INDEX IF NOT EXISTS person_mentions_messages ON person_mentions(message_id);
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   keys_json TEXT NOT NULL, created_at TEXT NOT NULL
@@ -373,6 +376,9 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["users", "photo", "TEXT"],
   ["discussions", "requested_by", "TEXT"],
   ["tasks", "parent_id", "TEXT"],
+  // where the agent that handed a task out was working (its chat or thread), so the result comes back there
+  ["tasks", "origin_channel_id", "TEXT"],
+  ["tasks", "origin_thread_id", "TEXT"],
   ["runs", "kind", "TEXT"],
   ["background", "focus", "TEXT NOT NULL DEFAULT ''"],
   ["background", "model", "TEXT"],
@@ -387,8 +393,13 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   // its first look that worked since "nothing wakes an agent just to look around": where it starts watches for what
   // matters on its computer. NULL on rows from before, so those agents get that look once too
   ["background", "looked_at", "TEXT"],
+  // someone (the person, or the agent for them) set it on or off; 0 = Bubble AI's own default, so once the agent has an
+  // app connected it may turn on by itself. Rows from before count as chosen: nobody's off is turned on behind their back
+  ["background", "chosen", "INTEGER NOT NULL DEFAULT 1"],
   // what a sort decided, in a few words ("no: a small edit")
   ["runs", "note", "TEXT"],
+  // a reply that takes in more than its trigger: follow-ups folded in while the agent was busy, edits to answer again (RunExtra)
+  ["runs", "extra_json", "TEXT"],
   // a sort (triage.ts) already said these changes are worth a check, so they aren't sorted again
   ["app_events", "sorted", "INTEGER NOT NULL DEFAULT 0"],
   // from when agents could borrow a device's screen; only migrateLoans reads it now
@@ -465,6 +476,7 @@ export function openDb(file: string): Database.Database {
   migrateTaskAssignee(db);
   migrateSkillSources(db);
   migrateLoans(db);
+  migrateMentions(db);
   dropOrphanChannelMembers(db);
   expireOldAgentTokens(db);
   reusePrepared(db);
@@ -492,6 +504,21 @@ function reusePrepared(db: Database.Database, max = 500) {
     if (kept.size > max) kept.delete(kept.keys().next().value!);
     return made;
   }) as typeof db.prepare;
+}
+
+/**
+ * Things agents raised used to be kept per agent, so a second agent could raise the same thing again.
+ * Now they're kept per person: the first time anyone raised it wins, and an answer to any of them settles it.
+ */
+export function migrateMentions(db: Database.Database) {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'mentions'").get()) return;
+  db.transaction(() => {
+    // MIN(said_at) makes SQLite take agent_id and message_id from that earliest row
+    db.exec(`INSERT OR IGNORE INTO person_mentions (user_id, about, agent_id, message_id, said_at, answered_at)
+      SELECT user_id, about, agent_id, message_id, MIN(said_at), (SELECT MAX(o.answered_at) FROM mentions o WHERE o.user_id = m.user_id AND o.about = m.about)
+      FROM mentions m WHERE user_id IN (SELECT id FROM users) GROUP BY user_id, about`);
+    db.exec("DROP TABLE mentions");
+  })();
 }
 
 /** Messages from before chats split after a quiet break: each top-level run of them is split the same way. */
@@ -554,7 +581,8 @@ function migrateTaskAssignee(db: Database.Database) {
       from_kind TEXT NOT NULL, from_id TEXT NOT NULL, to_agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
       title TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('open','in_progress','done','failed')),
       result TEXT, channel_id TEXT, thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      team_id TEXT, branch TEXT, review_of TEXT, merged_at TEXT, parent_id TEXT
+      team_id TEXT, branch TEXT, review_of TEXT, merged_at TEXT, parent_id TEXT,
+      origin_channel_id TEXT, origin_thread_id TEXT
     )`);
     db.exec(`INSERT INTO tasks_new (${columns}) SELECT ${columns} FROM tasks`);
     db.exec("DROP TABLE tasks");

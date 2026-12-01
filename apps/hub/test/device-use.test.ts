@@ -99,7 +99,7 @@ describe("Use my computers", () => {
     expect(said.some((m) => m.body.includes("Go ahead"))).toBe(false);
     const card = said.find((m) => m.parts.some((p) => p.type === "approval" && p.approvalId === pending[0].id))!;
     const woke = hub.store.run(hub.store.activeRuns(agentId).find((r) => r.triggerMessageId === card.id)!.id)!;
-    expect(await hub.buildPrompt(agentId, woke.channelId, woke.threadId, woke.triggerMessageId, { id: woke.id, discussionId: null, phase: null })).toContain("New message from Me:\nGo ahead: you can use MacBook Air for this task");
+    expect(await hub.buildPrompt(agentId, woke.channelId, woke.threadId, woke.triggerMessageId, { id: woke.id, discussionId: null, phase: null })).toContain("New message from Me:\nGo ahead: you can use MacBook Air from now on, without asking again.");
     // allowed now: it gets past Bubble AI's checks to the device (offline in this test)
     await expect(asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "MacBook Air" }))).rejects.toThrow(/offline/);
   });

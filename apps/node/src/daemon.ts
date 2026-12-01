@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
 import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent } from "@bubble-ai/adapters";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
@@ -33,6 +33,7 @@ import { GOOSE_RELEASE, installRelease, type PinnedRelease } from "./release-ins
 const RELEASES: Record<string, PinnedRelease> = { goose: GOOSE_RELEASE };
 import { discoverAgents, readDiscovered } from "./discover.ts";
 import { agentFolder } from "./agent-dir.ts";
+import { cacheEnv, namedFolders } from "./agent-folders.ts";
 import { runFailed, withReason } from "./run-failure.ts";
 import { bringBack, mergeBranch, prepareCheckout, prepareClone } from "./git.ts";
 import { AppleBridge } from "./apple/index.ts";
@@ -73,6 +74,17 @@ export interface NodeConfig {
   shareScreen?: boolean;
   /** never offer this device's own screen, whatever shareScreen says (older setting) */
   noScreen?: boolean;
+  /**
+   * Let agents its owner allowed use the files in this device's home folder (find, read, copy,
+   * change, delete), with or without the screen. On unless set to false here (`bubble-ai node files off`).
+   */
+  shareFiles?: boolean;
+  /**
+   * Folders besides each agent's working folder that agents may change with their own tools at
+   * "Can edit files" (`bubble-ai node folders add <path>`). Their shells reach the network but
+   * write nowhere else; the person's other files go through Bubble AI's device tools, which ask first.
+   */
+  agentFolders?: string[];
   /** the code (hashed) that opens this screen from Bubble AI; set at the device, never sent to the hub */
   screenCode?: ScreenCode;
   /** Remote Desktop: this device's own VNC server for its screen (`bubble-ai node screen remote`) */
@@ -124,7 +136,7 @@ export class NodeDaemon {
   /** which version of Bubble AI's tools each VM has (by container name) */
   private vmTools = new Map<string, string>();
   /** the switches people flip at the device, as last read from node.json (people change them there with the CLI) */
-  private local: { shareScreen: boolean; paused: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig };
+  private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig };
   /** the screen's code: checked here, with its own count of wrong tries */
   private lock: ScreenLock;
   private remoteServer: RemoteDesktopServer;
@@ -234,6 +246,7 @@ export class NodeDaemon {
     const file = readJson<Partial<NodeConfig>>(this.configFile, {});
     return {
       shareScreen: !!(file.shareScreen ?? this.cfg.shareScreen) && !(file.noScreen ?? this.cfg.noScreen),
+      shareFiles: (file.shareFiles ?? this.cfg.shareFiles) !== false,
       paused: !!(file.paused ?? this.cfg.paused),
       code: file.screenCode ?? this.cfg.screenCode,
       // these are removed from the file to turn them off, so once there's a file, it alone decides
@@ -388,7 +401,7 @@ export class NodeDaemon {
     }
     this.applyRemoteServer();
     if (before.shareScreen === this.local.shareScreen && before.paused === this.local.paused) {
-      if (codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id) void this.sendCapabilities();
+      if (codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id || before.shareFiles !== this.local.shareFiles) void this.sendCapabilities();
       return;
     }
     if (this.local.paused && !before.paused) {
@@ -421,6 +434,8 @@ export class NodeDaemon {
     caps.runParts = true;
     // agents using this device from elsewhere may run commands on it only with full access here
     caps.fullAccess = !!this.cfg.allowFullAccess;
+    // its files, apart from its screen: on unless someone here turned them off
+    caps.files = this.local.shareFiles;
     caps.commands = this.commandsHere();
     if (this.apple) {
       caps.apple = await this.apple.status().catch(() => undefined);
@@ -586,10 +601,13 @@ export class NodeDaemon {
       }
     } else if (msg.type === "computer") {
       if (this.local.paused) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name} is paused. ${PAUSED_HOW}` });
-      if (msg.computer.kind === "device" && !this.local.shareScreen) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name}'s screen is off for agents (a Bubble AI setting, not the computer sleeping). ${SCREEN_OFF_HOW}` });
+      // its files (and, with full access here, commands) are one switch; its screen is another, with its code
+      const files = isFileAction(msg.action) || msg.action.action === "run";
+      if (msg.computer.kind === "device" && files && !this.local.shareFiles) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name} doesn't share its files with agents; only someone at the device can turn that on (\`bubble-ai node files on\`)` });
+      if (msg.computer.kind === "device" && !files && !this.local.shareScreen) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name}'s screen is off for agents (a Bubble AI setting, not the computer sleeping). ${SCREEN_OFF_HOW}` });
       // an agent running on this device uses its screen without the code, which guards it from Bubble AI, not from what runs here
       const here = !!msg.agentId && this.runningHere.has(msg.agentId);
-      if (msg.computer.kind === "device" && msg.action.action !== "status" && !here && !this.lock.open()) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name}'s screen is locked with its code. Its owner opens it by entering the code in Bubble AI to watch it; agents that run on this device can use it while they work.` });
+      if (msg.computer.kind === "device" && !files && msg.action.action !== "status" && !here && !this.lock.open()) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name}'s screen is locked with its code. Its owner opens it by entering the code in Bubble AI to watch it; agents that run on this device can use it while they work.` });
       // on the shared computer each agent works on its own screen
       this.computers.act(msg.computer, msg.action, msg.computer.kind === "vm" ? msg.screen : undefined).then(
         (result) => {
@@ -921,6 +939,10 @@ export class NodeDaemon {
     // did the harness get going (text, a tool call)? A resumed session that failed after that isn't rerun from scratch
     let progressed = false;
     // the agent's own account of its harness here (its folder), unless it runs inside its VM; then its connection, which wins
+    // "Can edit files": the harness's own tools change only the working folder, the folders named at this device, and a package cache
+    const cacheDir = path.join(this.cfg.dir, "cache");
+    const folders = access === "edit" && !inside ? [...namedFolders(readJson<Partial<NodeConfig>>(this.configFile, {}).agentFolders ?? this.cfg.agentFolders), cacheDir] : undefined;
+    if (folders) fs.mkdirSync(cacheDir, { recursive: true });
     const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
     if (!inside && !run.fresh && TAKEOVER_HARNESSES.has(agent.harness)) this.takeovers.set(`${agent.id}:${run.channelId}:${run.threadId ?? "main"}`, { sessionKey, harness: agent.harness, cwd, env: runEnv });
@@ -942,12 +964,13 @@ export class NodeDaemon {
           // off unless the device owner turned it on: the person's own plugins skip Bubble AI's screen switch and approvals
           ownPlugins: agent.settings?.ownPlugins === true,
           access,
+          folders,
           sessionId,
           mcp,
           browser,
           // MCP connectors go to the harness's own config; secrets go in its environment
           connectors: connectors.filter((c: ConnectorSpec) => c.kind !== "secret"),
-          env: runEnv,
+          env: folders ? { ...cacheEnv(cacheDir), ...runEnv } : runEnv,
           launch: inside ? vm!.launcher(run.runId, agent.id) : undefined,
           place: inside ? vmPlace(vm!) : undefined,
           connection: credential && run.credential ? { provider: run.credential.provider, kind: run.credential.kind } : undefined,

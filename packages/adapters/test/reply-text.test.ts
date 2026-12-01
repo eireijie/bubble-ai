@@ -36,7 +36,9 @@ describe("reply text holds only the agent's words", () => {
     const bin = path.join(dir, "codex");
     await fs.writeFile(bin, `#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' ${lines.map((l) => `'${JSON.stringify(l).replace(/'/g, "'\\''")}'`).join(" ")}\n`, { mode: 0o755 });
     const events: AdapterEvent[] = [];
-    const res = await { ...codex, binary: bin }.run({ prompt: "hi", cwd: dir }, (e) => events.push(e));
+    // exec itself (an app server streams instead: codex-app-server.test.ts)
+    process.env.BUBBLE_CODEX_EXEC = "1";
+    const res = await { ...codex, binary: bin }.run({ prompt: "hi", cwd: dir }, (e) => events.push(e)).finally(() => delete process.env.BUBBLE_CODEX_EXEC);
     expectClean(events, "I can be your GitHub issue coordinator.");
     // messages before the answer stay apart from it while streaming; the reply is the answer
     expect(leaked(events)).toBe("I'm using the memory skill.\n\nI can be your GitHub issue coordinator.");

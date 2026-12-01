@@ -97,6 +97,12 @@ export const DeviceCapabilities = z.object({
   paused: z.boolean().optional(),
   /** someone at the device allowed full access (`--allow-full-access`): agents may run commands on it */
   fullAccess: z.boolean().optional(),
+  /**
+   * Agents its owner allowed may use the files in its home folder (find, read, copy, change, delete),
+   * with or without its screen on. On unless someone at the device turned it off (`bubble-ai node
+   * files off`). Unset: an older device, where files open only with the screen.
+   */
+  files: z.boolean().optional(),
   /** which commands connectors need are on the device's PATH (npx, uvx, docker…), so a connector that can't start is caught before it's enabled */
   commands: z.record(z.string().max(100), z.boolean()).optional(),
   /** a Mac: what the Apple mod's bridge can reach (Messages, Contacts, Calendar, Reminders) */
@@ -114,6 +120,28 @@ export const ScrollDirection = z.enum(["up", "down", "left", "right"]);
 
 /** The biggest file moved to or from a computer in one go. */
 export const MAX_TRANSFER_BYTES = 50 * 1024 * 1024;
+
+/**
+ * A URL that only means something on the machine it's opened on: localhost, 127.x, [::1], 0.0.0.0,
+ * *.localhost ("localhost:3000" without a scheme too). Its host, or null.
+ */
+export function loopbackHost(target: string): string | null {
+  // "view-source:http://localhost:3000/" is the same page
+  const t = target.trim().replace(/^view-source:/i, "");
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(t) && !/^(localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(t)) return null;
+  let u: URL;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(t) ? t : `http://${t}`);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const h = u.hostname.toLowerCase();
+  return h === "localhost" || h.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(h) || h === "[::1]" || h === "0.0.0.0" ? h : null;
+}
+
+/** The most files or folders one delete removes. */
+export const DEVICE_DELETE_MAX = 200;
 
 /** The most text a device tool reads or writes in one go. */
 export const DEVICE_TEXT_MAX = 400_000;
@@ -139,7 +167,8 @@ export const ComputerAction = z.discriminatedUnion("action", [
   /** a shell command on the computer (VMs and cloud computers) */
   z.object({ action: z.literal("run"), command: z.string().min(1).max(20_000), timeout: z.number().int().min(1).max(600).optional() }),
   /** open a URL, file or app the way double-clicking it would */
-  z.object({ action: z.literal("open"), target: z.string().min(1).max(4000) }),
+  /** `viaHost` (set by the hub, never an agent): a localhost URL means the device this VM runs on, so open it through that device */
+  z.object({ action: z.literal("open"), target: z.string().min(1).max(4000), viaHost: z.boolean().optional() }),
   z.object({ action: z.literal("start") }),
   z.object({ action: z.literal("stop") }),
   z.object({ action: z.literal("status") }),
@@ -179,6 +208,15 @@ export const ComputerAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("fs_edit"), path: z.string().min(1).max(4000), find: z.string().min(1).max(100_000), replace: z.string().max(100_000), all: z.boolean().optional() }),
   /** files by name (a glob like "*.pdf", or part of the name) or by what's in them → DeviceSearch */
   z.object({ action: z.literal("fs_search"), query: z.string().min(1).max(500), by: z.enum(["name", "content"]), path: z.string().max(4000).optional(), limit: z.number().int().min(1).max(500).optional() }),
+  /** a whole file, any kind, exactly as it is (for copying it to another device) → FileData */
+  z.object({ action: z.literal("fs_get"), path: z.string().min(1).max(4000) }),
+  /** put a whole file (base64) at `path`, folders made as needed; an existing file is kept and the copy gets " (1)" → { path, bytes } */
+  z.object({ action: z.literal("fs_put"), path: z.string().min(1).max(4000), data: z.string().max(Math.ceil(MAX_TRANSFER_BYTES / 3) * 4) }),
+  /**
+   * remove files or folders: to the Trash where the device has one (Mac, Linux), else for good. The
+   * hub sends it only after the device's owner approved this exact list → DeviceDeleted
+   */
+  z.object({ action: z.literal("fs_delete"), paths: z.array(z.string().min(1).max(4000)).min(1).max(DEVICE_DELETE_MAX) }),
 ]);
 
 /**
@@ -190,8 +228,13 @@ export const SCREEN_OFF_HOW = "Turn it on at that computer: click the Bubble AI 
 export const PAUSED_HOW = "Resume it at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and untick Pause Agents on This Computer. Without the app: bubble-ai node resume";
 
 /** Actions an agent takes on a person's own device that read, change or run, apart from its screen. */
-export const DEVICE_READ_ACTIONS = ["fs_list", "fs_read", "fs_search"] as const;
-export const DEVICE_WRITE_ACTIONS = ["fs_write", "fs_edit"] as const;
+export const DEVICE_READ_ACTIONS = ["fs_list", "fs_read", "fs_search", "fs_get"] as const;
+export const DEVICE_WRITE_ACTIONS = ["fs_write", "fs_edit", "fs_put", "fs_delete"] as const;
+/** The device's files, apart from its screen: they need the device's files permission, not its screen. */
+export const DEVICE_FILE_ACTIONS: readonly string[] = [...DEVICE_READ_ACTIONS, ...DEVICE_WRITE_ACTIONS];
+export function isFileAction(action: { action: string }): boolean {
+  return DEVICE_FILE_ACTIONS.includes(action.action);
+}
 export type ComputerAction = z.infer<typeof ComputerAction>;
 
 /** What filling a login did: which boxes it filled and whether it pressed sign in. */
@@ -253,6 +296,13 @@ export interface DeviceText {
   lines: number;
   /** there's more after what was returned */
   truncated: boolean;
+}
+
+/** What a delete on a person's device did. `trash`: moved there (it can be put back); else removed for good. */
+export interface DeviceDeleted {
+  deleted: string[];
+  missing: string[];
+  trash: boolean;
 }
 
 /** What a search on a person's device found. */

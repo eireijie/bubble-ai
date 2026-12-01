@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, parseCron, runsInVm, soulPath, soulTemplate, type Computer, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
+import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, loopbackHost, parseCron, runsInVm, soulPath, soulTemplate, type Agent, type Computer, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { ComputerError } from "./computers.ts";
 import { decideModsApproval } from "./api-background.ts";
@@ -528,6 +528,8 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!borrowing && !comp) return;
     const action = parse(ComputerAction, (req.body as { action?: unknown })?.action, reply);
     if (!action) return;
+    // only the hub decides that a localhost page means the device the VM runs on
+    if (action.action === "open") delete action.viaHost;
     if (["destroy", "stop", "signin", "fill_login"].includes(action.action))
       return reply.code(403).send({ error: action.action === "signin" ? "people sign harnesses in; use computer_ask_human" : action.action === "fill_login" ? "use login_fill: Bubble AI fills logins from the password manager" : "only people can stop or remove a computer" });
     const extra = parse(z.object({ on: z.string().trim().min(1).max(100).optional(), why: z.string().max(2000).optional() }), { on: (req.body as { on?: unknown })?.on, why: (req.body as { why?: unknown })?.why }, reply);
@@ -537,10 +539,16 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       if (extra.on) {
         const agent = store.agent(c.actor.id)!;
         const requester = h.requesterOf(c);
-        const screen = hub.deviceUse.use(agent, extra.on, requester, extra.why ?? "", action);
+        const run = hub.runFor(agent.id, req.headers["x-wisp-run"]);
+        const screen = hub.deviceUse.use(agent, extra.on, requester, extra.why ?? "", action, { runId: run?.id ?? null });
         const result = await computers.act(screen, action, c.actor, { requester, borrowed: true });
-        hub.deviceUse.noteUse(hub.runFor(agent.id, req.headers["x-wisp-run"])?.id, screen.nodeId!);
+        hub.deviceUse.noteUse(run?.id, screen.nodeId!);
         return result;
+      }
+      if (action.action === "open") {
+        const local = localPage(store.agent(c.actor.id)!, comp!, action.target);
+        if (local === "unreachable") return reply.code(409).send({ error: unreachableLocal(store, store.agent(c.actor.id)!, comp!, action.target) });
+        if (local === "via-host") return await computers.act(comp!, { ...action, viaHost: true }, c.actor, { requester: h.requesterOf(c) });
       }
       return await computers.act(comp!, action, c.actor, { requester: h.requesterOf(c) });
     } catch (err) {
@@ -854,7 +862,13 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const name = body.name ?? r!.name;
     await hub.vault(c.workspaceId).write(notePath, body.steps.trim().startsWith("#") ? body.steps : `# ${name}\n\n${body.steps}\n`, { name: `@${agent.handle}`, email: `${agent.handle}@agents.wisp` }, `Routine "${name}"`);
     if (r) r = store.updateRoutine(r.id, { name, status: "ready", ...(body.schedule !== undefined ? { schedule: body.schedule } : {}), ...(body.timezone ? { timezone: body.timezone } : {}) })!;
-    else r = store.createRoutine({ workspaceId: c.workspaceId, agentId: agent.id, name, notePath, schedule: body.schedule ?? null, timezone: body.timezone ?? "UTC", channelId: null, status: "ready", createdBy: c.actor });
+    else {
+      // a routine an agent keeps is for the person who asked for it: on schedule it runs on their behalf, as if they'd
+      // asked again, and its runs go to their chat with the agent
+      const asker = h.requesterOf(c);
+      const person = asker && store.role(c.workspaceId, asker) ? asker : null;
+      r = store.createRoutine({ workspaceId: c.workspaceId, agentId: agent.id, name, notePath, schedule: body.schedule ?? null, timezone: body.timezone ?? "UTC", channelId: null, status: "ready", createdBy: person ? { kind: "user", id: person } : c.actor });
+    }
     hub.broadcast(c.workspaceId, { type: "routines_changed" });
     return r;
   });
@@ -989,4 +1003,24 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     greetNewAgent(hub, store.agent(agent.id)!, c.actor.id);
     return h.agentView(store.agent(agent.id)!);
   });
+}
+
+/**
+ * An agent opening a localhost page (127.0.0.1:4812, localhost:3000) on a computer that isn't the
+ * machine its harness runs on: that address means the person's computer where it runs, not the
+ * VM. "via-host": the VM is on that same device, so it opens through it; "unreachable": it's
+ * elsewhere and can't; null: not a localhost page, or the agent runs inside this computer (its
+ * own localhost, a server it started there).
+ */
+export function localPage(agent: Agent, comp: Computer, target: string): "via-host" | "unreachable" | null {
+  if (comp.kind === "device" || !loopbackHost(target)) return null;
+  const runsInside = agent.computerId === comp.id && agent.settings.runIn === "computer";
+  if (runsInside || !agent.nodeId) return null;
+  return comp.kind === "vm" && comp.nodeId === agent.nodeId ? "via-host" : "unreachable";
+}
+
+/** What an agent hears when a localhost page can't be opened on its computer: why, and what to do instead. */
+export function unreachableLocal(store: { node(id: string): { name: string } | undefined }, agent: Agent, comp: Computer, target: string): string {
+  const here = (agent.nodeId && store.node(agent.nodeId)?.name) || "the person's computer";
+  return `${target} is a page on ${here} (localhost means the machine you run on), and ${comp.name} is a separate machine, so its browser can't reach it. Open it with your own tools on ${here}, where you run, or ask the person for its address on their network (like http://192.168.1.20:${new URL(/^[a-z]+:\/\//i.test(target) ? target : `http://${target}`).port || "80"}) and open that. Tell them which in a line.`;
 }

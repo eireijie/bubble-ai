@@ -1,7 +1,7 @@
 // Bubble AI desktop: the workspace in its own window, plus what only an app on this computer can do:
 // run a hub here, connect this computer as a device for agents (one click, no token to copy), and
 // keep both going from the menu bar after the window closes.
-const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, shell, Notification, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, session, shell, Notification, systemPreferences } = require("electron");
 const permissions = require("./permissions.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -23,6 +23,7 @@ const { reachableAddresses } = require("./addresses.cjs");
 const { Discovery, JoinClient } = require("./join.cjs");
 const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
 const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = require("./trust.cjs");
+const downloads = require("./downloads.cjs");
 
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
@@ -1259,7 +1260,28 @@ ipcMain.handle("desktop:connect-device", (e, claim) => (fromHub(e) ? startDevice
 
 // ---------------------------------------------------------------- lifecycle
 
+/** A file saved into Downloads: the Dock's Downloads stack bounces (macOS); a failure says so. */
+function downloaded(file, ok) {
+  if (ok) app.dock?.downloadFinished?.(file);
+  else notify("Couldn’t save the file", path.basename(file));
+}
+
+// the web app's Download: the bytes come over, get a free name in Downloads, and the page hears the name it got (or null)
+ipcMain.handle("file:save", async (e, name, bytes) => {
+  const data = fromHub(e) ? downloads.toBuffer(bytes) : null;
+  if (!data) return null;
+  try {
+    const file = await downloads.saveFile(app.getPath("downloads"), name, data);
+    downloaded(file, true);
+    return path.basename(file);
+  } catch {
+    return null;
+  }
+});
+
 app.whenReady().then(async () => {
+  // any other download a page starts (a link with `download`) goes straight to Downloads too, never Electron's own panel
+  downloads.handleDownloads(session.defaultSession, () => app.getPath("downloads"), downloaded);
   // Do not start or connect while old services are still using the migrated data.
   await migration.migrateServices(() => engine.runtime(config.wispDir));
   if (process.platform === "darwin" && fs.existsSync(ICON)) app.dock?.setIcon(nativeImage.createFromPath(ICON));

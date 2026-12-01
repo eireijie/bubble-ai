@@ -165,7 +165,16 @@ export interface JsonlProcess {
 export function runJsonl(
   command: string,
   args: string[],
-  opts: { cwd: string; env?: Record<string, string>; stdin?: string; signal?: AbortSignal; killAfterMs?: number; kill?: KillOptions },
+  opts: {
+    cwd: string;
+    env?: Record<string, string>;
+    stdin?: string;
+    signal?: AbortSignal;
+    killAfterMs?: number;
+    kill?: KillOptions;
+    /** keep stdin open and talk to the process (JSON lines both ways) instead of sending `stdin` and closing it */
+    talk?: (io: { send(obj: unknown): void; end(): void; stop(): void }) => void;
+  },
   onLine: (obj: any) => void,
 ): Promise<JsonlProcess> {
   return new Promise((resolve, reject) => {
@@ -211,7 +220,15 @@ export function runJsonl(
       }
       resolve({ exitCode: code, stderr });
     });
-    if (opts.stdin !== undefined) child.stdin.end(opts.stdin);
+    if (opts.talk) {
+      // a write after the process is gone is dropped, not thrown
+      child.stdin.on("error", () => {});
+      opts.talk({
+        send: (obj) => void (child.stdin.writable && child.stdin.write(JSON.stringify(obj) + "\n")),
+        end: () => child.stdin.end(),
+        stop: () => void (forget = stopProcess(child, opts.killAfterMs, opts.kill)),
+      });
+    } else if (opts.stdin !== undefined) child.stdin.end(opts.stdin);
     else child.stdin.end();
   });
 }

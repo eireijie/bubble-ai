@@ -27,12 +27,12 @@ export class DeviceMcp {
     r.lastUsed = Date.now();
     if (op === "list") {
       const { tools } = await r.client.listTools();
-      return { tools: tools.map((t) => ({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema })) };
+      return { tools: tools.map((t) => ({ name: t.name, description: t.description ?? "", inputSchema: t.inputSchema, ...(t.annotations ? { annotations: t.annotations } : {}) })) };
     }
     if (!tool) throw new Error("which tool?");
     const out = await r.client.callTool({ name: tool, arguments: args ?? {} });
     r.lastUsed = Date.now();
-    return { content: (out.content as unknown[]) ?? [], ...(out.isError ? { isError: true } : {}) };
+    return { content: (out.content as unknown[]) ?? [], ...(out.structuredContent !== undefined ? { structuredContent: out.structuredContent } : {}), ...(out.isError ? { isError: true } : {}) };
   }
 
   private async start(connectorId: string, spec: ConnectorSpec): Promise<Running> {

@@ -6,6 +6,7 @@ import type { ComputerInfo } from "../store.ts";
 import type { DeviceInfo } from "../devices.ts";
 import { Button, Textarea, cx } from "./ui.tsx";
 import { copyText, readText } from "../clipboard.ts";
+import { saveBlob } from "../save.ts";
 
 /**
  * Keeping a computer in step with the device you're on: its clipboard, its files, and what you
@@ -47,17 +48,6 @@ export async function sendFiles(computerId: string, folder: string, files: File[
   return out;
 }
 
-/** Save a blob on this device under `name`. */
-function saveBlob(blob: Blob, name: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 async function authedBlob(url: string): Promise<Blob> {
   const res = await fetch(url, { headers: { authorization: `Bearer ${getToken()}` } });
@@ -71,7 +61,7 @@ async function authedBlob(url: string): Promise<Blob> {
 /** Download a file from the computer to this device. */
 export async function downloadFile(computerId: string, path: string) {
   const name = path.split(/[/\\]/).pop() || "file";
-  saveBlob(await authedBlob(`/api/computers/${computerId}/files/download?path=${encodeURIComponent(path)}`), name);
+  return saveBlob(await authedBlob(`/api/computers/${computerId}/files/download?path=${encodeURIComponent(path)}`), name);
 }
 
 /** Save what the screen shows right now to this device. */
@@ -79,7 +69,7 @@ export async function saveScreenshot(c: ComputerInfo) {
   const blob = await authedBlob(`/api/computers/${c.id}/screen?maxAge=1000`);
   const d = new Date();
   const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}.${String(d.getMinutes()).padStart(2, "0")}`;
-  saveBlob(blob, `${c.name} ${stamp}.jpg`);
+  return saveBlob(blob, `${c.name} ${stamp}.jpg`);
 }
 
 // --- copy and paste while you're in control ------------------------------------------------------------

@@ -101,10 +101,22 @@ export function codexIsolation(personal: string[]): string[] {
   return out;
 }
 
+/**
+ * "Can edit files" means the same on every harness: the network is open, and the shell writes only
+ * in the working folder and the folders in `input.folders` (Codex adds its temp folders). Exported for tests.
+ */
+export function codexEditSandbox(input: RunInput): string[] {
+  if ((input.access ?? "edit") !== "edit") return [];
+  const out = ["-c", "sandbox_workspace_write.network_access=true"];
+  const folders = [...new Set(input.folders ?? [])];
+  if (folders.length) out.push("-c", `sandbox_workspace_write.writable_roots=[${folders.map(tomlString).join(",")}]`);
+  return out;
+}
+
 /** CLI arguments for one run. `personalServers` are the MCP servers in the person's own config (see codexIsolation). Exported for tests. */
 export function codexArgs(input: RunInput, personalServers: string[] = []): string[] {
   // `exec resume` has no -s flag, so the sandbox is set through config for both forms
-  const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${tomlString(SANDBOX[input.access ?? "edit"])}`];
+  const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${tomlString(SANDBOX[input.access ?? "edit"])}`, ...codexEditSandbox(input)];
   if (input.model) common.push("-m", input.model);
   if (input.effort) common.push("-c", `model_reasoning_effort=${tomlString(input.effort)}`);
   // Codex's fast mode is the "priority" service tier (models advertise it in their catalog)
@@ -299,6 +311,18 @@ export const codex: HarnessAdapter = {
       const text = input.place ? await input.place.readFile(file).catch(() => null) : await fs.readFile(file, "utf8").catch(() => null);
       personal = text ? codexConfiguredServers(text) : [];
     }
+    // the app server streams the reply as it's written; `codex exec` only says each message once it's done.
+    // A Codex without a working app server (older, or it won't start) gets exec, as before.
+    if (process.env.BUBBLE_CODEX_EXEC !== "1") {
+      const served = await runAppServer(this.binary, input, personal, onEvent);
+      if (served) return served;
+    }
+    return runExec(this.binary, input, personal, onEvent);
+  },
+};
+
+async function runExec(binary: string, input: RunInput, personal: string[], onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
+  {
     const args = codexArgs(input, personal);
 
     let finalText = "";
@@ -306,7 +330,7 @@ export const codex: HarnessAdapter = {
     let error: string | null = null;
     let tokens = null as ReturnType<typeof codexTokens>;
 
-    const l = await launched(input, this.binary, args, codexEnv(input));
+    const l = await launched(input, binary, args, codexEnv(input));
     const proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: input.prompt, signal: input.signal }, (m) => {
       const t = codexTokens(m);
       // a run can take several turns: add them up
@@ -324,17 +348,234 @@ export const codex: HarnessAdapter = {
     });
 
     if (input.signal?.aborted) throw new Error("cancelled");
-    if (sessionId) {
-      const text = await readRollout(sessionId, input).catch(() => null);
-      const usage = text ? codexUsageFromRollout(text) : null;
-      if (usage) onEvent({ ...usage, ...tokens });
-      else if (tokens) onEvent({ type: "usage", ...tokens });
-    } else if (tokens) onEvent({ type: "usage", ...tokens });
+    await reportUsage(input, sessionId, tokens, onEvent);
     if (error && !finalText) throw new Error(error);
     if (proc.exitCode !== 0 && !finalText) throw new Error(proc.stderr.trim().split("\n").pop() || `codex exited with code ${proc.exitCode}`);
     return { finalText, sessionId };
-  },
-};
+  }
+}
+
+/** The run's usage once it's over: from its session file when it can be read, else the token counts it reported. */
+async function reportUsage(input: RunInput, sessionId: string | null, tokens: ReturnType<typeof codexTokens>, onEvent: (e: AdapterEvent) => void) {
+  if (sessionId) {
+    const text = await readRollout(sessionId, input).catch(() => null);
+    const usage = text ? codexUsageFromRollout(text) : null;
+    if (usage) return onEvent({ ...usage, ...tokens });
+  }
+  if (tokens) onEvent({ type: "usage", ...tokens });
+}
+
+/**
+ * `codex app-server` arguments for one run: the same config as `codex exec` (sandbox, model, effort,
+ * isolation, MCP servers, instructions), as `-c` overrides, minus exec's own flags. It never asks
+ * for approval, as exec doesn't. Exported for tests.
+ */
+export function codexAppServerArgs(input: RunInput, personalServers: string[] = []): string[] {
+  const exec = codexArgs({ ...input, sessionId: undefined }, personalServers);
+  const common = exec.slice(1, -1).filter((a) => a !== "--json" && a !== "--skip-git-repo-check");
+  const out: string[] = ["app-server"];
+  for (let i = 0; i < common.length; i++) {
+    if (common[i] === "-m") out.push("-c", `model=${tomlString(common[++i])}`);
+    else out.push(common[i]);
+  }
+  out.push("-c", `approval_policy="never"`);
+  return out;
+}
+
+/** What one app-server run has seen so far (codexServerEvent keeps it). */
+export interface ServerRunState {
+  sessionId: string | null;
+  finalText: string;
+  /** some reply text has gone out, so the next message starts on a new paragraph */
+  wrote: boolean;
+  /** agent messages that streamed (their whole text isn't sent again when they finish) */
+  streamed: Set<string>;
+  tokens: ReturnType<typeof codexTokens>;
+  error: string | null;
+  done: boolean;
+}
+
+export const newServerRunState = (sessionId: string | null = null): ServerRunState => ({ sessionId, finalText: "", wrote: false, streamed: new Set(), tokens: null, error: null, done: false });
+
+/**
+ * One `codex app-server` notification as Bubble AI events: reply text as it streams (each message
+ * after the first on a new paragraph; the last one is the reply), tools as they start and finish,
+ * token counts, and how the turn ended. Exported for tests.
+ */
+export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
+  const p = m?.params ?? {};
+  switch (m?.method) {
+    case "thread/started":
+      if (p.thread?.id && !st.sessionId) {
+        st.sessionId = p.thread.id;
+        return [{ type: "session", id: p.thread.id }];
+      }
+      return [];
+    case "item/agentMessage/delta": {
+      if (typeof p.delta !== "string" || !p.delta) return [];
+      const first = !st.streamed.has(p.itemId);
+      st.streamed.add(p.itemId);
+      const text = first && st.wrote ? `\n\n${p.delta}` : p.delta;
+      st.wrote = true;
+      return [{ type: "text", text }];
+    }
+    case "item/started":
+    case "item/completed": {
+      const it = p.item ?? {};
+      const done = m.method === "item/completed";
+      if (it.type === "agentMessage") {
+        if (!done) return [];
+        st.finalText = it.text ?? "";
+        // a message that came whole (no deltas) still shows
+        if (st.streamed.has(it.id) || !st.finalText) return [];
+        const text = st.wrote ? `\n\n${st.finalText}` : st.finalText;
+        st.wrote = true;
+        return [{ type: "text", text }];
+      }
+      if (it.type === "commandExecution")
+        return done ? [{ type: "tool_result", name: "shell", output: { command: it.command, exit_code: it.exitCode, output: String(it.aggregatedOutput ?? "").slice(0, 4000) } }] : [{ type: "tool_call", name: "shell", input: { command: it.command } }];
+      if (it.type === "mcpToolCall") {
+        const name = `${it.server}.${it.tool}`;
+        return done ? [{ type: "tool_result", name, output: withoutImages(it.result ?? it.error) }] : [{ type: "tool_call", name, input: it.arguments }];
+      }
+      if (it.type === "fileChange" && done) return [{ type: "tool_call", name: "edit_files", input: it.changes }];
+      if (it.type === "webSearch" && done) return [{ type: "tool_call", name: "web_search", input: { query: it.query } }];
+      return [];
+    }
+    case "thread/tokenUsage/updated": {
+      // `last` is one model call; a turn's are added up (as exec's turn totals were)
+      const u = p.tokenUsage?.last;
+      if (u) st.tokens = { inputTokens: (st.tokens?.inputTokens ?? 0) + (u.inputTokens ?? 0), outputTokens: (st.tokens?.outputTokens ?? 0) + (u.outputTokens ?? 0) + (u.reasoningOutputTokens ?? 0), cachedInputTokens: (st.tokens?.cachedInputTokens ?? 0) + (u.cachedInputTokens ?? 0) };
+      return [];
+    }
+    case "error":
+      if (p.willRetry) return [];
+      st.error = p.error?.message ?? "error";
+      return [{ type: "error", message: st.error! }];
+    case "turn/completed": {
+      st.done = true;
+      const t = p.turn ?? {};
+      if (t.status === "failed") {
+        st.error = t.error?.message ?? st.error ?? "turn failed";
+        return [{ type: "error", message: st.error! }];
+      }
+      if (t.status === "interrupted") st.error ??= "cancelled";
+      return [];
+    }
+    default:
+      return [];
+  }
+}
+
+/** Answers to what the app server asks mid-turn: nothing is approved here (the hub decides), so every ask is declined. Exported for tests. */
+export function codexServerAnswer(method: string): unknown {
+  if (method === "mcpServer/elicitation/request") return { action: "decline", content: null, _meta: null };
+  if (method === "item/tool/requestUserInput") return { answers: {} };
+  return { decision: "decline" };
+}
+
+/**
+ * A tool result with its pictures left out: a screenshot or an attached photo would otherwise be
+ * kept, as base64, in the message every screen loads. Exported for tests.
+ */
+export function withoutImages(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutImages);
+  if (!v || typeof v !== "object") return v;
+  const o = v as Record<string, unknown>;
+  if ((o.type === "image" || o.type === "input_image") && (typeof o.data === "string" || typeof o.image_url === "string")) return { type: "text", text: "[image]" };
+  return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, withoutImages(x)]));
+}
+
+/** How long the app server gets to answer `initialize` and open the thread before the run falls back to exec. */
+const SERVER_START_MS = 60_000;
+
+/**
+ * One run through `codex app-server` (JSON-RPC on stdin/stdout), so the reply streams. Null when the
+ * app server couldn't start the turn at all, so the caller runs `codex exec` instead.
+ */
+async function runAppServer(binary: string, input: RunInput, personal: string[], onEvent: (e: AdapterEvent) => void): Promise<RunResult | null> {
+  const st = newServerRunState(input.sessionId ?? null);
+  const l = await launched(input, binary, codexAppServerArgs(input, personal), codexEnv(input));
+  let started = false;
+  let ended = false;
+  let nextId = 0;
+  const waiting = new Map<number, (m: any) => void>();
+  let io: { send(obj: unknown): void; end(): void; stop(): void } | null = null;
+  const call = (method: string, params: unknown) =>
+    new Promise<any>((resolve) => {
+      const id = ++nextId;
+      waiting.set(id, resolve);
+      io?.send({ jsonrpc: "2.0", id, method, params });
+    });
+  const finish = () => {
+    io?.end();
+    // it should leave once its input closes; if it doesn't, it's stopped
+    setTimeout(() => io?.stop(), 3000).unref?.();
+  };
+  const giveUp = () => io?.stop();
+  let ran: Promise<void> = Promise.resolve();
+  const proc = runJsonl(
+    l.command,
+    l.args,
+    {
+      cwd: l.cwd,
+      env: l.env,
+      signal: input.signal,
+      talk: (x) => {
+        io = x;
+        ran = (async () => {
+          const timer = setTimeout(giveUp, SERVER_START_MS);
+          try {
+            const init = await call("initialize", { clientInfo: { name: "bubble-ai", title: "Bubble AI", version: "1" } });
+            if (init.error) return giveUp();
+            io?.send({ jsonrpc: "2.0", method: "initialized" });
+            const common = { approvalPolicy: "never", ...(input.system?.trim() ? { developerInstructions: input.system } : {}) };
+            const thread = input.sessionId ? await call("thread/resume", { threadId: input.sessionId, excludeTurns: true, ...common }) : await call("thread/start", common);
+            const threadId = thread.result?.thread?.id;
+            if (thread.error || !threadId) return giveUp();
+            if (st.sessionId !== threadId) {
+              st.sessionId = threadId;
+              onEvent({ type: "session", id: threadId });
+            }
+            const turn = await call("turn/start", { threadId, input: [{ type: "text", text: input.prompt, text_elements: [] }] });
+            if (turn.error) return giveUp();
+            started = true;
+          } finally {
+            clearTimeout(timer);
+          }
+        })().catch(giveUp);
+      },
+    },
+    (m) => {
+      // its answers to our calls
+      if (m.id !== undefined && !m.method) {
+        const resolve = waiting.get(m.id);
+        waiting.delete(m.id);
+        resolve?.(m);
+        return;
+      }
+      // its questions to us (approvals, sign-in prompts): declined, since nobody is there to answer
+      if (m.id !== undefined && m.method) return io?.send({ jsonrpc: "2.0", id: m.id, result: codexServerAnswer(m.method) });
+      for (const e of codexServerEvent(m, st)) onEvent(e);
+      if (st.done && !ended) {
+        ended = true;
+        finish();
+      }
+    },
+  ).catch(() => null);
+  const result = await proc;
+  // gone (no app server in this Codex, or it stopped): whatever we asked gets no answer
+  for (const resolve of waiting.values()) resolve({ error: { message: "the app server stopped" } });
+  waiting.clear();
+  await ran;
+  if (input.signal?.aborted) throw new Error("cancelled");
+  // it never got as far as a turn (no app server, or it wouldn't open the thread): exec runs it
+  if (!started && !st.wrote) return null;
+  await reportUsage(input, st.sessionId, st.tokens, onEvent);
+  if (!st.done && !st.finalText) throw new Error(result?.stderr.trim().split("\n").pop() || "Codex stopped before it finished");
+  if (st.error && !st.finalText) throw new Error(st.error);
+  return { finalText: st.finalText, sessionId: st.sessionId };
+}
 
 /** Translate one `codex exec --json` event into Bubble AI events. Exported for tests. */
 export function parseCodexLine(m: any): AdapterEvent[] {
@@ -354,7 +595,7 @@ export function parseCodexLine(m: any): AdapterEvent[] {
         return done ? [{ type: "tool_result", name: "shell", output: { command: it.command, exit_code: it.exit_code, output: String(it.aggregated_output ?? "").slice(0, 4000) } }] : [{ type: "tool_call", name: "shell", input: { command: it.command } }];
       if (it.type === "mcp_tool_call") {
         const name = `${it.server}.${it.tool}`;
-        return done ? [{ type: "tool_result", name, output: it.result ?? it.error }] : [{ type: "tool_call", name, input: it.arguments }];
+        return done ? [{ type: "tool_result", name, output: withoutImages(it.result ?? it.error) }] : [{ type: "tool_call", name, input: it.arguments }];
       }
       if (it.type === "file_change" && done) return [{ type: "tool_call", name: "edit_files", input: it.changes }];
       if (it.type === "web_search" && done) return [{ type: "tool_call", name: "web_search", input: { query: it.query } }];

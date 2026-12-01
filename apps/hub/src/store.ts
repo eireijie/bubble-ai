@@ -7,6 +7,13 @@ import type { Db } from "./db.ts";
 /** `triage` is a tiny tool-less run that sorts changes before a full check (triage.ts). */
 export type RunKind = "background" | "memory" | "greet" | "triage";
 
+/**
+ * What a reply run takes in besides its trigger: `folded`, earlier messages from the person that
+ * came in while the agent was still busy (oldest first), answered together with the trigger;
+ * `edited`, messages it answered before that were changed since, with their earlier wording.
+ */
+export type RunExtra = { folded?: string[]; edited?: Record<string, string> };
+
 export interface PushPrefs {
   dms?: boolean;
   replies?: boolean;
@@ -847,6 +854,7 @@ export class Store {
   deleteChannel(channelId: string) {
     this.db.transaction(() => {
       this.db.prepare("UPDATE tasks SET channel_id = NULL, thread_id = NULL WHERE channel_id = ?").run(channelId);
+      this.db.prepare("UPDATE tasks SET origin_channel_id = NULL, origin_thread_id = NULL WHERE origin_channel_id = ?").run(channelId);
       this.db.prepare("UPDATE files SET channel_id = NULL WHERE channel_id = ?").run(channelId);
       this.db.prepare("DELETE FROM channels WHERE id = ?").run(channelId);
     })();
@@ -980,6 +988,17 @@ export class Store {
     return Object.fromEntries(rows.map((r) => [r.thread_id, r.n]));
   }
 
+  /** The last thing someone other than the system said in each of these threads (deleted ones skipped). */
+  latestReplies(messageIds: string[]): Record<string, Message> {
+    if (!messageIds.length) return {};
+    const rows = this.db
+      .prepare(
+        `SELECT m.* FROM messages m JOIN (SELECT thread_id, MAX(rowid) AS r FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) AND deleted_at IS NULL AND author_id != 'system' GROUP BY thread_id) last ON last.r = m.rowid`,
+      )
+      .all(...messageIds) as MessageRow[];
+    return Object.fromEntries(rows.map((r) => [r.thread_id!, toMessage(r)]));
+  }
+
   // --- reactions ------------------------------------------------------------
 
   /** Toggle one actor's emoji on a message. Returns true when it was added. */
@@ -1043,22 +1062,49 @@ export class Store {
   /** `requestedBy`: the person this run is ultimately for (who asked, or who asked the agent that asked); null when nobody did. */
   /** `kind: "background"` is a check the agent does on its own: no trigger message, and nothing posted when it ends. */
   /** `kind: "memory"` is a pass that saves what recent work taught it (AutoMemory): also no trigger message, nothing posted. */
-  createRun(r: { agentId: string; channelId: string; threadId: string | null; triggerMessageId: string; hop: number; discussionId?: string; phase?: string; requestedBy?: string | null; kind?: RunKind }) {
+  createRun(r: { agentId: string; channelId: string; threadId: string | null; triggerMessageId: string; hop: number; discussionId?: string; phase?: string; requestedBy?: string | null; kind?: RunKind; extra?: RunExtra }) {
     const runId = id("run");
+    const extra = extraJson(r.extra);
     this.db
-      .prepare("INSERT INTO runs (id, agent_id, channel_id, thread_id, trigger_message_id, status, hop, discussion_id, phase, requested_by, kind, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)")
-      .run(runId, r.agentId, r.channelId, r.threadId, r.triggerMessageId, r.hop, r.discussionId ?? null, r.phase ?? null, r.requestedBy ?? null, r.kind ?? null, now());
+      .prepare("INSERT INTO runs (id, agent_id, channel_id, thread_id, trigger_message_id, status, hop, discussion_id, phase, requested_by, kind, extra_json, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)")
+      .run(runId, r.agentId, r.channelId, r.threadId, r.triggerMessageId, r.hop, r.discussionId ?? null, r.phase ?? null, r.requestedBy ?? null, r.kind ?? null, extra, now());
     return runId;
   }
 
   run(runId: string) {
-    return this.db
+    const row = this.db
       .prepare(
-        "SELECT id, agent_id AS agentId, channel_id AS channelId, thread_id AS threadId, trigger_message_id AS triggerMessageId, status, hop, discussion_id AS discussionId, phase, requested_by AS requestedBy, kind, created_at AS createdAt, finished_at AS finishedAt FROM runs WHERE id = ?",
+        "SELECT id, agent_id AS agentId, channel_id AS channelId, thread_id AS threadId, trigger_message_id AS triggerMessageId, status, hop, discussion_id AS discussionId, phase, requested_by AS requestedBy, kind, extra_json AS extraJson, created_at AS createdAt, finished_at AS finishedAt FROM runs WHERE id = ?",
       )
       .get(runId) as
-      | { id: string; agentId: string; channelId: string; threadId: string | null; triggerMessageId: string; status: string; hop: number; discussionId: string | null; phase: string | null; requestedBy: string | null; kind: RunKind | null; createdAt: string; finishedAt: string | null }
+      | { id: string; agentId: string; channelId: string; threadId: string | null; triggerMessageId: string; status: string; hop: number; discussionId: string | null; phase: string | null; requestedBy: string | null; kind: RunKind | null; extraJson?: string | null; createdAt: string; finishedAt: string | null }
       | undefined;
+    if (!row) return undefined;
+    const { extraJson, ...run } = row;
+    return { ...run, extra: (extraJson ? JSON.parse(extraJson) : {}) as RunExtra };
+  }
+
+  /**
+   * The reply to a person in one chat (agent, channel, thread) that hasn't gone to the device yet:
+   * a newer message from them joins it instead of starting a reply of its own.
+   */
+  waitingReply(agentId: string, channelId: string, threadId: string | null) {
+    const r = this.db
+      .prepare("SELECT id FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id IS ? AND status = 'queued' AND kind IS NULL AND discussion_id IS NULL ORDER BY created_at LIMIT 1")
+      .get(agentId, channelId, threadId) as { id: string } | undefined;
+    return r ? this.run(r.id) : undefined;
+  }
+
+  /** A waiting reply now answers `triggerMessageId`, with what it answered before folded in. */
+  foldIntoRun(runId: string, triggerMessageId: string, extra: RunExtra) {
+    this.db.prepare("UPDATE runs SET trigger_message_id = ?, extra_json = ? WHERE id = ? AND status = 'queued'").run(triggerMessageId, extraJson(extra), runId);
+  }
+
+  /** Reply runs that took this message in (as their trigger or folded in), newest first. */
+  runsAnswering(messageId: string) {
+    return this.db
+      .prepare("SELECT id, agent_id AS agentId, status FROM runs WHERE kind IS NULL AND discussion_id IS NULL AND (trigger_message_id = ? OR extra_json LIKE ?) ORDER BY created_at DESC")
+      .all(messageId, `%"${messageId}"%`) as { id: string; agentId: string; status: string }[];
   }
 
   /** Runs of one discussion phase, e.g. "round:2" or "summary". */
@@ -1211,7 +1257,7 @@ export class Store {
 
   // --- tasks ----------------------------------------------------------------
 
-  createTask(t: { workspaceId: string; from: Actor; toAgentId: string; title: string; brief: string; channelId: string | null; threadId: string | null; teamId?: string | null; branch?: string | null; reviewOf?: string | null; parentId?: string | null }) {
+  createTask(t: { workspaceId: string; from: Actor; toAgentId: string | null; title: string; brief: string; channelId: string | null; threadId: string | null; teamId?: string | null; branch?: string | null; reviewOf?: string | null; parentId?: string | null }) {
     const taskId = id("task");
     const ts = now();
     this.db
@@ -1250,6 +1296,16 @@ export class Store {
   taskByThread(threadId: string) {
     const r = this.db.prepare("SELECT * FROM tasks WHERE thread_id = ? ORDER BY created_at DESC LIMIT 1").get(threadId) as TaskRow | undefined;
     return r && toTask(r);
+  }
+
+  /** Where the agent that handed this task out was working when it did: the result is brought back there. */
+  setTaskOrigin(taskId: string, origin: { channelId: string; threadId: string | null }) {
+    this.db.prepare("UPDATE tasks SET origin_channel_id = ?, origin_thread_id = ? WHERE id = ?").run(origin.channelId, origin.threadId, taskId);
+  }
+
+  taskOrigin(taskId: string): { channelId: string; threadId: string | null } | null {
+    const r = this.db.prepare("SELECT origin_channel_id AS c, origin_thread_id AS t FROM tasks WHERE id = ?").get(taskId) as { c: string | null; t: string | null } | undefined;
+    return r?.c ? { channelId: r.c, threadId: r.t } : null;
   }
 
   setTaskBranch(taskId: string, branch: string | null) {
@@ -1348,10 +1404,10 @@ export class Store {
   // --- background work and follow-ups ---------------------------------------------------------
 
   private backgroundSql = `SELECT b.agent_id AS agentId, b.user_id AS userId, b.enabled, b.every_minutes AS everyMinutes, b.focus, b.quiet_start AS quietStart, b.quiet_end AS quietEnd,
-    b.next_at AS nextAt, b.next_reason AS nextReason, b.last_at AS lastAt, b.last_note AS lastNote, b.model, b.effort, b.daily_cap AS dailyCap, b.daily_tokens AS dailyTokens, b.quiet_streak AS quietStreak, b.next_picked AS nextPicked, b.looked_at AS lookedAt,
+    b.next_at AS nextAt, b.next_reason AS nextReason, b.last_at AS lastAt, b.last_note AS lastNote, b.model, b.effort, b.daily_cap AS dailyCap, b.daily_tokens AS dailyTokens, b.quiet_streak AS quietStreak, b.next_picked AS nextPicked, b.looked_at AS lookedAt, b.chosen,
     EXISTS (SELECT 1 FROM runs r WHERE r.agent_id = b.agent_id AND r.kind = 'background' AND r.requested_by = b.user_id AND r.status IN ('queued','running')) AS checking
     FROM background b`;
-  private toBackground = (r: Record<string, unknown>): BackgroundWork => ({ ...(r as unknown as BackgroundWork), enabled: !!r.enabled, checking: !!r.checking, nextPicked: !!r.nextPicked });
+  private toBackground = (r: Record<string, unknown>): BackgroundWork => ({ ...(r as unknown as BackgroundWork), enabled: !!r.enabled, checking: !!r.checking, nextPicked: !!r.nextPicked, chosen: !!r.chosen });
 
   background(agentId: string, userId: string): BackgroundWork | undefined {
     const r = this.db.prepare(`${this.backgroundSql} WHERE b.agent_id = ? AND b.user_id = ?`).get(agentId, userId) as Record<string, unknown> | undefined;
@@ -1363,8 +1419,13 @@ export class Store {
     return (this.db.prepare(`${this.backgroundSql} WHERE b.enabled = 1`).all() as Record<string, unknown>[]).map(this.toBackground);
   }
 
-  setBackground(agentId: string, userId: string, patch: Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd" | "nextAt" | "nextReason" | "lastAt" | "lastNote" | "model" | "effort" | "dailyCap" | "dailyTokens" | "quietStreak" | "nextPicked" | "lookedAt">>): BackgroundWork {
-    this.db.prepare("INSERT OR IGNORE INTO background (agent_id, user_id, created_at) VALUES (?, ?, ?)").run(agentId, userId, now());
+  /**
+   * Change background work for an agent and person (a row is made if there's none). Setting `enabled` counts as
+   * someone's choice unless `chosen: false` says it's Bubble AI's own default.
+   */
+  setBackground(agentId: string, userId: string, patch: Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd" | "nextAt" | "nextReason" | "lastAt" | "lastNote" | "model" | "effort" | "dailyCap" | "dailyTokens" | "quietStreak" | "nextPicked" | "lookedAt" | "chosen">>): BackgroundWork {
+    this.db.prepare("INSERT OR IGNORE INTO background (agent_id, user_id, created_at, chosen) VALUES (?, ?, ?, 0)").run(agentId, userId, now());
+    if (patch.enabled !== undefined || patch.chosen !== undefined) this.db.prepare("UPDATE background SET chosen = ? WHERE agent_id = ? AND user_id = ?").run(patch.chosen === false ? 0 : 1, agentId, userId);
     // a new time for the next look is the hub's own unless the caller says the agent picked it
     const v = { ...this.background(agentId, userId)!, ...(patch.nextAt !== undefined && patch.nextPicked === undefined ? { nextPicked: false } : {}), ...patch };
     this.db
@@ -1839,4 +1900,13 @@ export interface Invite {
   usedBy: string | null;
   usedAt: string | null;
   revoked: number;
+}
+
+/** What a run took in besides its trigger, stored without empty parts (null when there's nothing). */
+function extraJson(extra?: RunExtra): string | null {
+  if (!extra) return null;
+  const out: RunExtra = {};
+  if (extra.folded?.length) out.folded = extra.folded;
+  if (extra.edited && Object.keys(extra.edited).length) out.edited = extra.edited;
+  return Object.keys(out).length ? JSON.stringify(out) : null;
 }
