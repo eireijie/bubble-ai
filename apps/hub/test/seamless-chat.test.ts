@@ -123,7 +123,7 @@ describe("follow-ups sent while it's answering", () => {
 
 describe("an edited message", () => {
   it("is answered again as it now reads, and the answer quotes it", async () => {
-    reply = (input) => (input.prompt.includes("24") ? "408" : "391");
+    reply = (input) => (input.prompt.includes("17 times 24") ? "408" : "391");
     const asked = await send("What's 17 times 23? Just the number.");
     await idle();
     expect(agentReplies().at(-1)!.body).toBe("391");
