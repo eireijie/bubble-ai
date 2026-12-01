@@ -372,7 +372,7 @@ describe("computers", () => {
   });
 
   it("keeps a device's own screen to its owner and agents that run on it, only for the owner's work", async () => {
-    await expect(owner.request("POST", "/api/computers", { kind: "device", nodeId })).rejects.toThrow(/bubble-ai node screen on/);
+    await expect(owner.request("POST", "/api/computers", { kind: "device", nodeId })).rejects.toThrow(/Let Me Use This Screen from Bubble AI/);
     // `bubble-ai node screen on`, at the device
     await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true }));
     await waitFor(async () => (await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities?.screen.ok);
@@ -470,8 +470,36 @@ describe("approvals", () => {
     const decided = await owner.request("POST", `/api/approvals/${a.id}/decide`, { approve: true, note: "Use the short version." });
     expect(decided).toMatchObject({ status: "approved", note: "Use the short version." });
     await waitFor(() => calls.length > before);
-    expect(calls.at(-1)!.prompt).toContain('Approved: go ahead with "Send 3 intros to the Acme team". Use the short version.');
+    expect(calls.at(-1)!.prompt).toContain('New message from Me:\nApproved: go ahead with "Send 3 intros to the Acme team". Use the short version.');
+    // the card shows the answer; it isn't also said in chat as if the person wrote it
+    expect((await allMessages()).some((m) => m.author.kind === "user" && m.body.includes("Approved: go ahead"))).toBe(false);
     await expect(owner.request("POST", `/api/approvals/${a.id}/decide`, { approve: false })).rejects.toThrow(/already approved/);
+  });
+
+  it("shows only the card: no line about having asked, and the card stays in what the agent sees", async () => {
+    const general = (await owner.channels()).find((c) => c.name === "general")!;
+    let askedId = "";
+    duringRun = async (input) => {
+      const harness = new WispClient({ url, token: input.mcp!.env.BUBBLE_TOKEN });
+      askedId = (await harness.requestApproval("Book the venue for Friday", "")).id;
+      return "Sent you a quick approval request; once you confirm I'll book it.";
+    };
+    const before = calls.length;
+    await owner.send(general.id, "@nova book the venue for Friday");
+    await waitFor(() => calls.length > before && askedId);
+    await waitFor(async () => !(await owner.agents()).find((a) => a.id === agentId && a.status === "busy"));
+    duringRun = null;
+    const said = await allMessages();
+    expect(said.some((m) => m.parts.some((p) => p.type === "approval" && p.approvalId === askedId))).toBe(true);
+    expect(said.some((m) => m.body.includes("Sent you a quick approval request"))).toBe(false);
+    const n = calls.length;
+    await owner.request("POST", `/api/approvals/${askedId}/decide`, { approve: false, note: "Saturday instead." });
+    await waitFor(() => calls.length > n);
+    const prompt = calls.at(-1)!.prompt;
+    expect(prompt).toContain('New message from Me:\nDon\'t do "Book the venue for Friday". Saturday instead.');
+    expect(prompt).toContain("Book the venue for Friday");
+    expect(prompt.indexOf("Book the venue for Friday")).toBeLessThan(prompt.indexOf("New message from Me"));
+    await waitFor(async () => !(await owner.agents()).find((a) => a.id === agentId && a.status === "busy"));
   });
 
   it("keeps an approval between the people in the conversation it was asked in", async () => {

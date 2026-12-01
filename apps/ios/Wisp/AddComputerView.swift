@@ -145,7 +145,7 @@ struct AddComputerView: View {
   private var deviceNote: (String, Bool)? {
     guard let caps = device?.capabilities else { return nil }
     if kind == .device {
-      if caps.screen?.off == true { return ("\(device?.name ?? "That device")'s screen is off. Only you can turn it on, at that computer: bubble-ai node screen on", false) }
+      if caps.screen?.off == true { return ("\(device?.name ?? "That device")'s screen is off. Turn it on at that computer: Bubble AI in the menu bar (the system tray on Windows) → Let Me Use This Screen from Bubble AI.", false) }
       guard let s = caps.screen, let detail = s.detail, !detail.isEmpty else { return nil }
       return (detail, s.ok)
     }

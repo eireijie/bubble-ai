@@ -956,6 +956,12 @@ export class Store {
     return r && toMessage(r);
   }
 
+  /** The message in chat that shows an approval's card (its Approve / Deny), if one was posted. */
+  approvalCard(approval: { id: string; channelId: string }): Message | undefined {
+    const rows = this.db.prepare("SELECT * FROM messages WHERE channel_id = ? AND deleted_at IS NULL AND parts_json LIKE ? ORDER BY created_at DESC LIMIT 5").all(approval.channelId, `%${approval.id}%`) as MessageRow[];
+    return rows.map(toMessage).find((m) => m.parts.some((p) => p.type === "approval" && p.approvalId === approval.id));
+  }
+
   /** Top-level messages of a channel (newest last), or replies in a thread when threadId is given. */
   messages(channelId: string, opts: { threadId?: string | null; before?: string; limit?: number } = {}): Message[] {
     const limit = Math.min(opts.limit ?? 50, 200);

@@ -21,7 +21,7 @@ import { DiscussionCard } from "../components/Discussion.tsx";
 import { ApprovalCard, ChangeCard, ChatCard, ComputerPart, RoutineChip } from "../components/AgentCards.tsx";
 import { AppleReadLines } from "../components/AppleParts.tsx";
 import { ConnectCard } from "../components/ConnectCard.tsx";
-import { downloadFile, FilePreview } from "../components/FilePreview.tsx";
+import { FilePreview, SAVE_WORDS, useSave } from "../components/FilePreview.tsx";
 import { fileKind } from "../components/fileKind.ts";
 import { AgentAvatar, Menu, Pill, Popover, StatusDot, UserAvatar, agentColor, clockTime, cx } from "../components/ui.tsx";
 import { AgentHead, ChatHead } from "../components/AgentPill.tsx";
@@ -1374,7 +1374,7 @@ function rememberImageSize(id: string, w: number, h: number) {
 function FileChip({ id, name }: { id: string; name: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
-  const [saving, setSaving] = useState<"busy" | "done" | "failed" | null>(null);
+  const [saving, save] = useSave(id, name);
   const kind = fileKind(name);
   useEffect(() => {
     if (kind !== "image") return;
@@ -1384,22 +1384,7 @@ function FileChip({ id, name }: { id: string; name: string }) {
       if (u) URL.revokeObjectURL(u);
     };
   }, [id, kind]);
-  useEffect(() => {
-    if (saving !== "done" && saving !== "failed") return;
-    const t = setTimeout(() => setSaving(null), 2500);
-    return () => clearTimeout(t);
-  }, [saving]);
-  const open = async () => {
-    if (kind !== "other") return setPreview(true);
-    if (saving === "busy") return;
-    setSaving("busy");
-    try {
-      await downloadFile(id, name);
-      setSaving("done");
-    } catch {
-      setSaving("failed");
-    }
-  };
+  const open = () => (kind !== "other" ? setPreview(true) : void save());
   const dialog = preview && <FilePreview id={id} name={name} onClose={() => setPreview(false)} />;
   const size = kind === "image" ? imageSize(id) : null;
   // its size from last time, so the picture takes its place before it loads and nothing below it moves
@@ -1422,8 +1407,8 @@ function FileChip({ id, name }: { id: string; name: string }) {
   return (
     <>
       <button onClick={() => void open()} aria-busy={saving === "busy"} className="flex items-center gap-2.5 rounded-2xl bg-card px-3.5 py-2.5 text-sm hover:bg-hover">
-        {saving === "busy" ? <Loader2 size={16} className="text-muted animate-spin" /> : saving === "done" ? <Check size={16} className="text-ok" /> : <FileText size={16} className="text-muted" />} {name}
-        {saving && saving !== "busy" && <span className="text-muted" role="status">{saving === "done" ? "· Downloaded" : "· Couldn't download"}</span>}
+        {saving === "busy" ? <Loader2 size={16} className="text-muted animate-spin" /> : saving === "saved" || saving === "started" ? <Check size={16} className="text-ok" /> : <FileText size={16} className="text-muted" />} {name}
+        {saving && saving !== "busy" && <span className="text-muted" role="status">· {SAVE_WORDS[saving]}</span>}
       </button>
       {dialog}
     </>
