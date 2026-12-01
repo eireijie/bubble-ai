@@ -129,8 +129,53 @@ export class Background {
   constructor(private hub: Hub) {}
 
   start() {
-    this.timer = setInterval(() => this.tick(), 30_000);
+    this.timer = setInterval(() => {
+      this.autoStart();
+      this.tick();
+    }, 30_000);
     this.timer.unref();
+  }
+
+  /**
+   * Who an agent works for when nobody asked it anything: the person who made it, if they're still
+   * here, or else the organization's owner.
+   */
+  personOf(agentId: string): string | null {
+    const agent = this.hub.store.agent(agentId);
+    if (!agent) return null;
+    const by = agent.settings.createdBy;
+    return by && this.hub.store.role(agent.workspaceId, by) ? by : this.ownerOf(agentId);
+  }
+
+  /**
+   * An agent with an app connected works in the background for the person it works for, like an
+   * employee who keeps an eye on things, without anyone switching it on: its check-ins turn on (within
+   * the daily allowance, quiet hours and back-off as usual), and apps Bubble AI already knows how to ask
+   * get a watch. Its first check is where it sets up watches on the rest. Off stays off: background work
+   * someone turned off, or the Background agents mod, is left alone.
+   */
+  autoStart(at = new Date()) {
+    const { store } = this.hub;
+    const ids = store.db
+      .prepare("SELECT a.id FROM agents a WHERE EXISTS (SELECT 1 FROM agent_connectors ac JOIN connectors c ON c.id = ac.connector_id WHERE ac.agent_id = a.id AND c.enabled = 1) OR EXISTS (SELECT 1 FROM connectors c WHERE c.workspace_id = a.workspace_id AND c.all_agents = 1 AND c.enabled = 1)")
+      .all() as { id: string }[];
+    const started: string[] = [];
+    for (const { id: agentId } of ids) {
+      const agent = store.agent(agentId);
+      if (!agent || !featureOn(store, agent.workspaceId, "background") || !this.hub.connectors.forAgent(agentId).length) continue;
+      const userId = this.personOf(agentId);
+      if (!userId || this.hub.whyNotAllowed(agent, userId) || !this.hub.answers(agent, userId)) continue;
+      const b = store.background(agentId, userId);
+      if (b && (b.enabled || b.chosen)) {
+        if (b.enabled) void this.hub.watches.autoWatch(agentId, userId).catch(() => {});
+        continue;
+      }
+      store.setBackground(agentId, userId, { enabled: true, chosen: false, nextAt: at.toISOString(), nextReason: "" });
+      this.hub.broadcast(agent.workspaceId, { type: "background_changed", agentId });
+      void this.hub.watches.autoWatch(agentId, userId).catch(() => {});
+      started.push(agentId);
+    }
+    return started;
   }
 
   stop() {
@@ -854,7 +899,7 @@ export class Background {
         : "",
       `- If something does, tell them with message_person: short, specific, and readable on a phone's lock screen; when they'd answer in a few words, add 2–4 quick replies. If you can do the work, do it first (write the draft, find the answer), then show it. Before sending, buying or deleting anything for them, ask with approval_request and include the draft.`,
       `- Requests in teams and chats are for the agents in them: don't answer them or post there from a check. Only ${name} hears from you, through message_person.`,
-      `- If nothing does, don't message. Saying nothing is usually right. Never message just to say you checked, and don't repeat what you already told them unless it's become urgent.`,
+      `- If nothing does, don't message. Saying nothing is usually right. Never message just to say you checked, and never repeat what you or their other agents already told them, even if it feels urgent: Bubble AI allows one reminder per thing, on its terms (see what's already raised).`,
       user && this.allowanceShare(agent.workspaceId, user.id) >= SLOW_DOWN_AT ? `- Most of ${name}'s daily allowance for background work is used. Keep this check short: look only at what matters most.` : "",
       quiet ? `- It's quiet hours for ${name} (${b!.quietStart}–${b!.quietEnd}). Only message for something that can't wait until morning.` : "",
       `- If you need to look again at a particular time, call next_check with when and why: soon (10–30 minutes) while something is moving, like waiting on a reply. If it's calm, don't call it: checks slow down by themselves while nothing's happening. For a set time ("8am tomorrow, before the assignment is due"), use followup_set.`,

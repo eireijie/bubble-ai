@@ -5,8 +5,11 @@
  * browser, on a slow schedule.
  */
 
-/** Apps the hub can ask what changed, plus "browser" for the ones the agent checks itself. */
-export const WATCH_SERVICES = ["slack", "github", "notion", "linear", "jira", "stripe", "gdrive", "gmail", "gcal", "browser", "apple"] as const;
+/**
+ * Apps the hub can ask what changed, plus "browser" for the ones the agent checks itself, and "mcp":
+ * any connected app (Composio, an MCP server someone added) through one of its tools that only reads.
+ */
+export const WATCH_SERVICES = ["slack", "github", "notion", "linear", "jira", "stripe", "gdrive", "gmail", "gcal", "browser", "apple", "mcp"] as const;
 export type WatchService = (typeof WATCH_SERVICES)[number];
 
 /** A watch as the API returns it. Secrets are never included. */
@@ -68,6 +71,22 @@ export interface WatchServiceInfo {
   /** false while it needs something Bubble AI doesn't have yet (Google needs Bubble AI's own sign-in) */
   available: boolean;
   unavailableReason: string | null;
+}
+
+/** What an agent watches for one person, and what it's connected to but can't watch, with why: so an agent watching nothing is knowable. */
+export interface AgentWatching {
+  agentId: string;
+  userId: string;
+  /** checks on its own for this person (background work on, and the Background agents mod on) */
+  checksIn: boolean;
+  /** why it doesn't, in a few words, when it doesn't */
+  checksInWhy: string | null;
+  /** how often it checks in, in minutes */
+  everyMinutes: number;
+  /** `app` is the app's name and `what` what it tells about ("New email", "Messages change"), for screens */
+  watching: { watchId: string; label: string; app: string; what: string; service: WatchService; connectorId: string | null; paused: boolean; lastError: string | null }[];
+  /** connected apps nothing watches, with why ("no watch yet", "only a key") and the same in a word or two for screens */
+  notWatching: { connectorId: string; name: string; why: string; word: string }[];
 }
 
 /** About how many tokens one browser check uses: screenshots and reading the page. */

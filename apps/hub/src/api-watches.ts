@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { WATCH_SERVICES, type Watch } from "@bubble-ai/core";
+import { connectorSlug, WATCH_SERVICES, type Watch } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import type { Hub } from "./hub.ts";
 
@@ -10,7 +10,7 @@ interface Helpers {
   requesterOf(c: Caller): string | null;
 }
 
-const Config = z.record(z.union([z.string().max(2000), z.array(z.string().max(200)).max(100)])).refine((c) => Object.keys(c).length <= 20, "too many options");
+const Config = z.record(z.union([z.string().max(8000), z.array(z.string().max(200)).max(100)])).refine((c) => Object.keys(c).length <= 20, "too many options");
 
 /**
  * Watches on people's apps (watches.ts). People see and stop theirs; agents start them while
@@ -32,8 +32,18 @@ export function registerWatchesApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   app.get("/api/watches", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const list = c.actor.kind === "agent" ? watches.list(c.workspaceId, { agentId: c.actor.id, userId: personFor(c) ?? undefined }) : watches.list(c.workspaceId, { userId: c.actor.id });
-    return { watches: list.map(withEstimate), services: watches.services() };
+    const person = c.actor.kind === "agent" ? personFor(c) : null;
+    const list = c.actor.kind === "agent" ? watches.list(c.workspaceId, { agentId: c.actor.id, userId: person ?? undefined }) : watches.list(c.workspaceId, { userId: c.actor.id });
+    return { watches: list.map(withEstimate), services: watches.services(), ...(c.actor.kind === "agent" && person ? { watching: watches.watching(c.actor.id, person) } : {}) };
+  });
+
+  /** What an agent watches for the person asking, and the apps it's connected to that nothing watches, with why. */
+  app.get("/api/agents/:id/watching", async (req, reply) => {
+    const c = need(req, reply, { user: true });
+    if (!c) return;
+    const agent = store.agent((req.params as { id: string }).id);
+    if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
+    return watches.watching(agent.id, c.actor.id);
   });
 
   app.get("/api/watches/:id/recent", async (req, reply) => {
@@ -51,6 +61,8 @@ export function registerWatchesApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       z.object({
         service: z.enum(WATCH_SERVICES),
         connectorId: z.string().max(100).nullish(),
+        /** service "mcp": the connected app by name (or id), as agents call it */
+        app: z.string().max(200).optional(),
         /** a key for this watch alone: { GITHUB_TOKEN: "…" } */
         key: z.record(z.string().max(8000)).optional(),
         config: Config.optional(),
@@ -66,10 +78,16 @@ export function registerWatchesApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const userId = c.actor.kind === "agent" ? personFor(c) : c.actor.id;
     if (!userId) return reply.code(409).send({ error: "nobody to watch for" });
     const agentIds = c.actor.kind === "agent" ? [c.actor.id] : body.agentIds ?? [];
-    const w = await watches.create({ workspaceId: c.workspaceId, userId, agentIds, service: body.service, connectorId: body.connectorId ?? null, secrets: body.key, config: body.config, label: body.label, everyMinutes: body.everyMinutes, createdBy: c.actor.id });
+    const config = body.app ? { ...(body.config ?? {}), app: body.app } : body.config;
+    const w = await watches.create({ workspaceId: c.workspaceId, userId, agentIds, service: body.service, connectorId: body.connectorId ?? null, secrets: body.key, config, label: body.label, everyMinutes: body.everyMinutes, createdBy: c.actor.id });
     if ("error" in w) return reply.code(400).send(w);
     const b = store.background(agentIds[0], userId);
-    return { ...withEstimate(w), backgroundOn: !!b?.enabled };
+    // started on its own, in a check: the person hears about it from the agent, once
+    const run = c.actor.kind === "agent" ? hub.runFor(c.actor.id, req.headers["x-wisp-run"]) : undefined;
+    const app = w.connectorId ? hub.connectors.get(w.connectorId)?.name : undefined;
+    const announce = run?.kind === "background" ? `watching:${connectorSlug(app ?? w.service)}` : null;
+    if (announce) hub.watches.announce(run!.id, announce);
+    return { ...withEstimate(w), backgroundOn: !!b?.enabled, announce };
   });
 
   app.patch("/api/watches/:id", async (req, reply) => {

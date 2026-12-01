@@ -139,7 +139,9 @@ describe("background work", () => {
     await owner.request("POST", "/api/push/subscribe", { endpoint: "https://push.example.com/abc", keys: { p256dh: "BNcR", auth: "tBHI" } });
     onCheck = async (agent, input) => {
       expect(input.prompt).toContain("Your note to yourself from last time: checked Notion");
-      await agent.messagePerson("Your essay is due tomorrow at noon.");
+      // on its own, it says what it's about, so it's raised once
+      await expect(agent.messagePerson("Your essay is due tomorrow at noon.")).rejects.toThrow(/Say what this is about/);
+      await agent.messagePerson("Your essay is due tomorrow at noon.", [], [], "essay-due");
       return "told them about the essay";
     };
     await owner.request("POST", `/api/agents/${agentId}/background/check`);
@@ -264,7 +266,7 @@ describe("background work", () => {
     expect((new Date(b.nextAt!).getTime() - Date.now()) / 60_000).toBeLessThanOrEqual(61);
     // and a check that writes to someone isn't quiet
     onCheck = async (agent) => {
-      await agent.messagePerson("Your package shipped.");
+      await agent.messagePerson("Your package shipped.", [], [], "package-shipped");
       return "told them";
     };
     hub.store.setBackground(agentId, me, { quietStreak: 3 });

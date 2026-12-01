@@ -1,10 +1,11 @@
-import { aboutKey, frameOutside, watchEstimate, WATCH_SERVICES, type AppEvent, type Watch, type WatchService, type WatchServiceInfo } from "@bubble-ai/core";
+import { aboutKey, connectorSlug, frameOutside, watchEstimate, WATCH_SERVICES, type AgentWatching, type AppEvent, type Connector, type Watch, type WatchService, type WatchServiceInfo } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import { inQuietHours, SLOW_DOWN_AT } from "./background.ts";
 import { isPublicUrl } from "./connector-auth.ts";
 import { APPLE_WATCH_MINUTES } from "./apple.ts";
 import { featureOn } from "./features.ts";
 import type { Hub } from "./hub.ts";
+import { appState, compare, itemsOf, openApp, readOnlyTool, runnerCall, toolLabel, type AppLink, type ToolAnswer } from "./mcp-watch.ts";
 import { addedLines, lineKey, readPage } from "./page-diff.ts";
 import { WatchError, watcherFor, WATCHERS, type FoundEvent } from "./watchers/index.ts";
 
@@ -24,8 +25,12 @@ const KEEP_HELD_MS = 14 * 24 * 60 * 60_000;
 const KEEP_PREVIEW_MS = 24 * 60 * 60_000;
 /** A key that was refused is tried again this much later. */
 const BAD_KEY_RETRY_MIN = 6 * 60;
-/** A person writing to the agent within this long of something it raised counts as an answer. */
-const ANSWER_WINDOW_MS = 3 * 24 * 60 * 60_000;
+/** A reminder never comes sooner than this after the first mention… */
+export const REMIND_AFTER_MS = 4 * 60 * 60_000;
+/** …unless what it's about is due before then: then halfway to the due time, and not sooner than this. */
+const REMIND_AFTER_MIN_MS = 15 * 60_000;
+/** Something due within this long is urgent enough for a reminder. */
+export const URGENT_WITHIN_MS = 24 * 60 * 60_000;
 /** Things it raised are listed in its checks for this long. */
 const MENTIONS_SHOWN_MS = 30 * 24 * 60 * 60_000;
 export const BROWSER_EVERY_MINUTES = 6 * 60;
@@ -36,6 +41,14 @@ const PAGE_FAILS_BEFORE_AGENT = 3;
 const MAX_QUIET_LOOKS = 4;
 /** New lines from the page, at most, passed to the agent. */
 const MAX_NEW_LINES = 15;
+/** Any connected app (service "mcp"): how often Bubble AI calls its reading tool, and at the most. */
+export const APP_EVERY_MINUTES = 10;
+export const APP_MIN_MINUTES = 2;
+/** An app that says itself when its resource changes is still looked at this often, in case a word was missed. */
+const LISTENING_EVERY_MINUTES = 60;
+/** After failing to listen to an app, try again this much later (a day when it can't say at all). */
+const LISTEN_RETRY_MS = 10 * 60_000;
+const CANT_LISTEN_RETRY_MS = 24 * 60 * 60_000;
 /** In a browser check's preview: what to look for, then this, then the lines Bubble AI saw added. */
 const NEW_ON_PAGE = "\n[new on the page]\n";
 
@@ -91,11 +104,24 @@ export interface WatchInput {
   keyFrom?: string[];
 }
 
+/** Something an agent raised with a person on its own. Per person, across all their agents. */
 export interface Mention {
   about: string;
+  /** the agent that raised it first */
+  agentId: string | null;
+  messageId: string | null;
   saidAt: string;
+  /** when it's due, if it's tied to a time: a reminder may come sooner when this is close */
+  dueAt: string | null;
+  /** they answered, reacted or tapped a quick reply: settled for good */
   answeredAt: string | null;
+  remindedAt: string | null;
+  reminderAgentId: string | null;
+  reminderMessageId: string | null;
 }
+
+/** What message_person may send about a key: a first mention, the one reminder, or nothing. */
+export type MayRaise = { ok: true; reminder: boolean } | { ok: false; error: string };
 
 const BROWSER_INFO: WatchServiceInfo = {
   service: "browser",
@@ -110,6 +136,58 @@ const BROWSER_INFO: WatchServiceInfo = {
   unavailableReason: null,
 };
 
+const APP_INFO: WatchServiceInfo = {
+  service: "mcp",
+  name: "Any connected app",
+  catalogIds: [],
+  howToConnect:
+    'For any app you reach through a connector (Composio, an MCP server someone added): pick one of its tools that only reads and lists what you\'d want to hear about (recent emails, open issues, new orders), and the arguments to call it with. Pass `app` (the connector\'s name), config.tool and config.args (JSON). For a tool that runs other tools, like Composio\'s execute tool, name the reading tool inside the arguments. Bubble AI calls it itself, at no token cost, and wakes you only with what\'s new. An app\'s resource works too (config.resource): Bubble AI listens when the app can say it changed.',
+  watches: "whatever a reading tool of the app lists: new or changed items",
+  everyMinutes: APP_EVERY_MINUTES,
+  minMinutes: APP_MIN_MINUTES,
+  available: true,
+  unavailableReason: null,
+};
+
+/** What each built-in watch tells about, in a few words, for screens. */
+const WATCH_WHAT: Partial<Record<WatchService, string>> = {
+  gmail: "New email",
+  gcal: "Calendar changes",
+  gdrive: "Files change",
+  github: "Reviews and mentions",
+  slack: "New messages",
+  notion: "Pages change",
+  linear: "Issues change",
+  jira: "Issues change",
+  stripe: "Payments change",
+  browser: "The page changes",
+  apple: "Messages and reminders",
+};
+const READ_WORDS = new Set("list get fetch search find read query retrieve lookup show browse view recent latest all my".split(" "));
+
+/**
+ * A watch as a screen names it: the app ("Gmail", "Inbox") and what it tells about ("New email",
+ * "Messages change"). An app watch's label is "<app>: <tool in words>"; its reading verbs go.
+ */
+export function watchWords(w: Pick<Watch, "service" | "label">, connectorName?: string): { app: string; what: string } {
+  if (w.service !== "mcp") return { app: connectorName ?? watcherFor(w.service)?.name ?? w.label, what: WATCH_WHAT[w.service] ?? "Changes" };
+  const cut = w.label.indexOf(": ");
+  const app = connectorName ?? (cut > 0 ? w.label.slice(0, cut) : w.label);
+  const rest = cut > 0 ? w.label.slice(cut + 2) : "";
+  const appWords = new Set(app.toLowerCase().split(/\W+/));
+  const noun = rest.split(/\s+/).filter((x) => x && !READ_WORDS.has(x.toLowerCase()) && !appWords.has(x.toLowerCase())).join(" ");
+  return { app, what: noun ? `${noun[0]!.toUpperCase()}${noun.slice(1)} change` : "Changes" };
+}
+
+/** The text of an app's error answer, a line at most. */
+const answerText = (a: ToolAnswer) =>
+  (a.content ?? [])
+    .map((c) => (c && typeof c === "object" && "text" in c && typeof (c as { text: unknown }).text === "string" ? (c as { text: string }).text : ""))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300) || "an error";
+
 /**
  * Watches on people's apps. Every so often the hub asks each app what changed since it last
  * looked (a cursor per watch, no model involved), keeps one short line per change for each agent
@@ -120,6 +198,10 @@ const BROWSER_INFO: WatchServiceInfo = {
 export class Watches {
   private timer: ReturnType<typeof setInterval> | null = null;
   private busy = false;
+  /** apps listened to for a watch (MCP resource subscriptions), by watch */
+  private listening = new Map<string, { link: AppLink; uri: string }>();
+  /** when listening for a watch last failed, and how long to wait before trying again */
+  private listenFailed = new Map<string, number>();
 
   /** Only public addresses, so a watch can't be pointed inside the hub's network. Tests replace it. */
   fetch: typeof fetch = async (input, init) => {
@@ -137,6 +219,8 @@ export class Watches {
 
   stop() {
     if (this.timer) clearInterval(this.timer);
+    for (const l of this.listening.values()) void l.link.close();
+    this.listening.clear();
   }
 
   private get db() {
@@ -152,6 +236,7 @@ export class Watches {
         return { service: w.service, name: w.name, catalogIds: w.catalogIds, howToConnect: w.howToConnect, watches: w.watches, everyMinutes: w.everyMinutes, minMinutes: w.minMinutes, available: !why, unavailableReason: why };
       }),
       BROWSER_INFO,
+      APP_INFO,
     ];
   }
 
@@ -251,7 +336,7 @@ export class Watches {
     const team = input.teamStart ?? null;
     if (!agentIds.length && !team) return { error: "pick at least one agent" };
     if (team && service === "browser") return { error: "A team can't start from a website yet." };
-    const config = team ? { ...(input.config ?? {}), teamStart: team } : (input.config ?? {});
+    const config: Record<string, string | string[]> = team ? { ...(input.config ?? {}), teamStart: team } : { ...(input.config ?? {}) };
     let connectorId = input.connectorId ?? null;
     const secrets = Object.fromEntries(Object.entries(input.secrets ?? {}).map(([k, v]) => [k, String(v).trim()]).filter(([, v]) => v));
     let cursor: string | null = null;
@@ -259,7 +344,15 @@ export class Watches {
     let every: number;
     const at = new Date();
 
-    if (service === "browser") {
+    if (service === "mcp") {
+      const made = await this.prepareApp(input, agentIds, config, at);
+      if ("error" in made) return made;
+      ({ connectorId, cursor } = made);
+      Object.keys(config).forEach((k) => delete config[k]);
+      Object.assign(config, made.config);
+      label ||= made.label;
+      every = Math.min(24 * 60, Math.max(APP_MIN_MINUTES, Math.round(input.everyMinutes ?? APP_EVERY_MINUTES)));
+    } else if (service === "browser") {
       const url = String(config.url ?? "");
       if (!/^https?:\/\/[^\s]+$/i.test(url)) return { error: "a browser watch needs the site's address (config.url)" };
       if (!String(config.lookFor ?? "").trim()) return { error: "say what to look for on the site (config.lookFor)" };
@@ -323,7 +416,9 @@ export class Watches {
       // agents taken off it don't get what was waiting for them
       this.db.prepare(`DELETE FROM app_events WHERE watch_id = ? AND run_id IS NULL AND agent_id NOT IN (${patch.agentIds.map(() => "?").join(",") || "''"})`).run(watchId, ...patch.agentIds);
     }
-    const min = r.service === "browser" ? BROWSER_MIN_MINUTES : r.service === "apple" ? APPLE_WATCH_MINUTES : watcherFor(r.service)!.minMinutes;
+    // what an app watch calls was checked to only read when it started: a different call is a new watch
+    if (r.service === "mcp" && patch.config) return { error: "To watch something else in this app, start a new watch." };
+    const min = r.service === "browser" ? BROWSER_MIN_MINUTES : r.service === "apple" ? APPLE_WATCH_MINUTES : r.service === "mcp" ? APP_MIN_MINUTES : watcherFor(r.service)!.minMinutes;
     if (patch.everyMinutes !== undefined) this.db.prepare("UPDATE watches SET every_minutes = ? WHERE id = ?").run(Math.min(24 * 60, Math.max(min, Math.round(patch.everyMinutes))), watchId);
     if (patch.config) this.db.prepare("UPDATE watches SET config_json = ? WHERE id = ?").run(JSON.stringify(patch.config), watchId);
     if (patch.label?.trim()) this.db.prepare("UPDATE watches SET label = ? WHERE id = ?").run(patch.label.trim().slice(0, 80), watchId);
@@ -344,6 +439,205 @@ export class Watches {
     this.db.prepare("DELETE FROM watches WHERE id = ?").run(watchId);
     this.changed(r.workspace_id, agents);
     return true;
+  }
+
+  // --- any connected app (service "mcp") -------------------------------------------------------------
+
+  /** The agents' connector named `app` (its id, name, or the name agents call its tools by). */
+  appFor(agentIds: string[], app: string): Connector | undefined {
+    const want = app.trim().toLowerCase();
+    const mine = agentIds.flatMap((a) => this.hub.connectors.forAgent(a));
+    return mine.find((c) => c.id === app.trim()) ?? mine.find((c) => c.name.toLowerCase() === want) ?? mine.find((c) => connectorSlug(c.name) === want);
+  }
+
+  /**
+   * Check an app watch before it starts: the app is one the agents have, the tool exists and only
+   * reads, and calling it works. The answer is the first look, which only learns what's there.
+   */
+  private async prepareApp(input: WatchInput, agentIds: string[], config: Record<string, string | string[]>, at: Date): Promise<{ connectorId: string; cursor: string; label: string; config: Record<string, string> } | { error: string }> {
+    const from = [...agentIds, ...(input.keyFrom ?? [])];
+    const app = typeof config.app === "string" ? config.app : "";
+    const conn = input.connectorId ? this.hub.connectors.get(input.connectorId) : app ? this.appFor(from, app) : undefined;
+    if (!conn || conn.workspaceId !== input.workspaceId) return { error: app || input.connectorId ? `There's no connected app "${app || input.connectorId}"${from.length ? `. Connected: ${[...new Set(from.flatMap((a) => this.hub.connectors.forAgent(a)).map((c) => c.name))].join(", ") || "none"}` : ""}.` : "Say which app to watch (app: the connector's name)." };
+    if (conn.kind === "secret") return { error: `${conn.name} is only a key, with no tools Bubble AI can ask.` };
+    const tool = typeof config.tool === "string" ? config.tool.trim() : "";
+    const resource = typeof config.resource === "string" ? config.resource.trim() : "";
+    if (!tool && !resource) return { error: `Say which of ${conn.name}'s tools to call (config.tool, one that only reads, like a list or search tool) and its arguments (config.args), or a resource (config.resource).` };
+    let args: Record<string, unknown> = {};
+    if (tool) {
+      try {
+        const raw = config.args;
+        args = typeof raw === "string" && raw.trim() ? JSON.parse(raw) : {};
+        if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error();
+      } catch {
+        return { error: "config.args must be the tool's arguments as a JSON object." };
+      }
+    }
+    let link: AppLink;
+    try {
+      link = await openApp(this.hub, conn, from[0] ?? null, input.userId);
+    } catch (e) {
+      return { error: (e as Error).message };
+    }
+    let answer: ToolAnswer;
+    let name = tool;
+    try {
+      if (tool) {
+        const tools = await link.listTools();
+        let t = tools.find((x) => x.name === tool) ?? tools.find((x) => x.name.toLowerCase() === tool.toLowerCase());
+        let wrapped = false;
+        if (!t) {
+          // a tool the app runs for you (Composio's GMAIL_FETCH_EMAILS): through its runner
+          const via = runnerCall(tools, tool, args);
+          t = via ? tools.find((x) => x.name === via.tool) : undefined;
+          if (!t || !via) {
+            const reading = tools.filter((x) => readOnlyTool(x).ok).map((x) => x.name);
+            return { error: `${conn.name} has no tool "${tool}".${reading.length ? ` Ones that only read: ${reading.slice(0, 30).join(", ")}.` : ""}` };
+          }
+          args = via.args;
+          wrapped = true;
+        }
+        const ok = readOnlyTool(t, args);
+        if (!ok.ok) return { error: `Bubble AI only watches with tools that only read: ${ok.why}.` };
+        name = t.name;
+        answer = await link.callTool(t.name, args);
+        if (wrapped && answer.isError) return { error: `${conn.name} said: ${answerText(answer)}. Start the watch with its runner yourself: tool "${t.name}" and arguments ${JSON.stringify(args)}, adding anything else it needs.` };
+      } else answer = await link.readResource(resource);
+    } catch (e) {
+      return { error: (e as Error).message };
+    } finally {
+      void link.close();
+    }
+    if (answer.isError) return { error: `${conn.name} said: ${answerText(answer)}` };
+    const first = compare({}, itemsOf(answer), connectorSlug(conn.name), at);
+    const keep: Record<string, string> = tool ? { tool: name, args: JSON.stringify(args) } : { resource };
+    if (typeof config.teamStart === "string") keep.teamStart = config.teamStart;
+    return { connectorId: conn.id, cursor: JSON.stringify(first.state), label: `${conn.name}: ${tool ? toolLabel(name, args) : resource}`.slice(0, 80), config: keep };
+  }
+
+  /** An app watch's look: call its tool (or read its resource) and keep what's new. No model. */
+  private async lookAtApp(r: WatchRow, at: Date): Promise<{ cursor: string; events: FoundEvent[]; problem: string | null }> {
+    const c = JSON.parse(r.config_json) as Record<string, string>;
+    const conn = r.connector_id ? this.hub.connectors.get(r.connector_id) : undefined;
+    if (!conn) throw new WatchError("The app was removed from Bubble AI.", true);
+    const link = await openApp(this.hub, conn, this.agentIds(r.id)[0] ?? null, r.user_id);
+    let answer: ToolAnswer;
+    try {
+      answer = c.tool ? await link.callTool(c.tool, JSON.parse(c.args || "{}")) : await link.readResource(c.resource);
+    } finally {
+      void link.close();
+    }
+    if (answer.isError) throw new WatchError(`${conn.name} said: ${answerText(answer)}`);
+    const res = compare(appState(r.cursor), itemsOf(answer), connectorSlug(conn.name), at);
+    return { cursor: JSON.stringify(res.state), events: res.events, problem: res.unstable ? `Everything ${conn.name} lists looks new each time, so Bubble AI can't tell what changed. Watch a tool that lists things with ids.` : null };
+  }
+
+  /**
+   * Listen to apps that can say themselves when a watched resource changes (MCP resource
+   * subscriptions): a word from the app makes the watch look now. Apps that can't are looked at on
+   * their schedule as before; listening that drops is picked up again on a later tick.
+   */
+  private async listen(at: Date) {
+    const rows = this.db.prepare("SELECT * FROM watches WHERE service = 'mcp' AND paused = 0 AND json_extract(config_json, '$.resource') IS NOT NULL").all() as WatchRow[];
+    for (const [wid, l] of this.listening)
+      if (!rows.some((r) => r.id === wid)) {
+        this.listening.delete(wid);
+        void l.link.close();
+      }
+    for (const r of rows) {
+      if (this.listening.has(r.id) || (this.listenFailed.get(r.id) ?? 0) > at.getTime()) continue;
+      const conn = r.connector_id ? this.hub.connectors.get(r.connector_id) : undefined;
+      if (conn?.kind !== "mcp-http") continue;
+      const uri = (JSON.parse(r.config_json) as { resource: string }).resource;
+      let link: AppLink | null = null;
+      try {
+        link = await openApp(this.hub, conn, this.agentIds(r.id)[0] ?? null, r.user_id);
+        const entry = { link, uri };
+        const ok = await link.subscribe?.(
+          uri,
+          () => this.heard(r.id),
+          () => {
+            if (this.listening.get(r.id) === entry) this.listening.delete(r.id);
+          },
+        );
+        if (!ok) {
+          this.listenFailed.set(r.id, at.getTime() + CANT_LISTEN_RETRY_MS);
+          void link.close();
+          continue;
+        }
+        this.listening.set(r.id, entry);
+      } catch {
+        this.listenFailed.set(r.id, at.getTime() + LISTEN_RETRY_MS);
+        if (link) void link.close();
+      }
+    }
+  }
+
+  /** Whether Bubble AI is listening to this watch's app (it says itself when it changes). */
+  listensTo(watchId: string) {
+    return this.listening.has(watchId);
+  }
+
+  /** An app said a watched resource changed: look now. */
+  private heard(watchId: string) {
+    this.db.prepare("UPDATE watches SET next_poll_at = ? WHERE id = ? AND paused = 0").run(new Date().toISOString(), watchId);
+    void this.tick();
+  }
+
+  /**
+   * Apps with a watch Bubble AI can start on its own, without a model: an app it already knows how to
+   * ask (watchers/), with its key on the agent's connector. Each app is tried once per agent and person,
+   * so one the person stopped isn't started again.
+   */
+  async autoWatch(agentId: string, userId: string): Promise<string[]> {
+    const agent = this.hub.store.agent(agentId);
+    if (!agent) return [];
+    const started: string[] = [];
+    const have = this.list(agent.workspaceId, { agentId, userId });
+    for (const c of this.hub.connectors.forAgent(agentId)) {
+      const w = WATCHERS.find((x) => !!c.catalogId && x.catalogIds.includes(c.catalogId) && !x.unavailable?.());
+      if (!w || have.some((h) => h.connectorId === c.id || h.service === w.service)) continue;
+      const key = `auto-watch:${agentId}:${userId}:${c.id}`;
+      if (this.hub.store.setting(agent.workspaceId, key)) continue;
+      const vals = this.hub.connectors.values(c.id) ?? {};
+      if (!w.needs.every((any) => any.some((k) => vals[k]?.trim()))) continue;
+      this.hub.store.setSetting(agent.workspaceId, key, new Date().toISOString());
+      const made = await this.create({ workspaceId: agent.workspaceId, userId, agentIds: [agentId], service: w.service, connectorId: c.id, createdBy: null });
+      if (!("error" in made)) started.push(made.label);
+    }
+    return started;
+  }
+
+  /** What an agent watches for a person, and the apps it's connected to that nothing watches, with why. */
+  watching(agentId: string, userId: string): AgentWatching {
+    const { store } = this.hub;
+    const agent = store.agent(agentId);
+    const b = store.background(agentId, userId);
+    const watches = agent ? this.list(agent.workspaceId, { agentId, userId }) : [];
+    const connectors = agent ? this.hub.connectors.forAgent(agentId) : [];
+    const modOn = !!agent && featureOn(store, agent.workspaceId, "background");
+    const checksIn = modOn && !!b?.enabled;
+    const checksInWhy = checksIn ? null : !modOn ? "Background agents is off" : b ? "turned off" : connectors.length ? "starting soon" : "no apps connected yet";
+    const notWatching = connectors
+      .filter((c) => !watches.some((w) => w.connectorId === c.id || (!!c.catalogId && watcherFor(w.service)?.catalogIds.includes(c.catalogId))))
+      .map((c) => {
+        const builtIn = WATCHERS.find((x) => !!c.catalogId && x.catalogIds.includes(c.catalogId));
+        const why = builtIn?.unavailable?.() ?? (c.kind === "secret" && !builtIn ? "only a key, with nothing Bubble AI can ask" : c.auth?.required && !c.auth.signedIn ? "not signed in" : "not watched yet");
+        const word = !checksIn ? "Check-ins off" : why === "not signed in" ? "Not signed in" : why.startsWith("only a key") ? "Only a key" : why === "not watched yet" ? "Not yet" : "Can't watch yet";
+        return { connectorId: c.id, name: c.name, why, word };
+      });
+    return {
+      agentId,
+      userId,
+      checksIn,
+      checksInWhy,
+      everyMinutes: b?.everyMinutes ?? 60,
+      watching: watches.map((w) => {
+        const conn = w.connectorId ? connectors.find((c) => c.id === w.connectorId) : undefined;
+        return { watchId: w.id, label: w.label, ...watchWords(w, conn?.name), service: w.service, connectorId: w.connectorId, paused: w.paused, lastError: w.lastError };
+      }),
+      notWatching,
+    };
   }
 
   // --- the Apple mod's watch (kept by Settings → Apple, not made through the watch API) ------------
@@ -402,6 +696,7 @@ export class Watches {
     if (this.busy) return;
     this.busy = true;
     try {
+      await this.listen(at);
       const due = this.db.prepare("SELECT * FROM watches WHERE paused = 0 AND (next_poll_at IS NULL OR next_poll_at <= ?) ORDER BY next_poll_at LIMIT 20").all(at.toISOString()) as WatchRow[];
       for (const r of due) await this.look(r, at);
       this.deliver(at);
@@ -414,13 +709,20 @@ export class Watches {
   private async look(r: WatchRow, at: Date) {
     const after = (minutes: number) => new Date(at.getTime() + minutes * 60_000).toISOString();
     if (r.service === "browser") return this.lookAtSite(r, at);
-    const w = r.service === "apple" ? null : watcherFor(r.service);
-    if (!w && r.service !== "apple") return;
+    const w = r.service === "apple" || r.service === "mcp" ? null : watcherFor(r.service);
+    if (!w && r.service !== "apple" && r.service !== "mcp") return;
     try {
-      const res = w ? await w.poll({ creds: this.creds(r), config: JSON.parse(r.config_json), cursor: r.cursor, fetch: this.fetch, now: at }) : await this.hub.apple.look(r.workspace_id, r.cursor, at);
+      const res: { cursor: string; events: FoundEvent[]; problem?: string | null } = w
+        ? await w.poll({ creds: this.creds(r), config: JSON.parse(r.config_json), cursor: r.cursor, fetch: this.fetch, now: at })
+        : r.service === "mcp"
+          ? await this.lookAtApp(r, at)
+          : await this.hub.apple.look(r.workspace_id, r.cursor, at);
       this.record(r, res.events, at);
-      this.db.prepare("UPDATE watches SET cursor = ?, last_polled_at = ?, next_poll_at = ?, last_error = NULL WHERE id = ?").run(res.cursor, at.toISOString(), after(r.every_minutes), r.id);
-      if (r.last_error) this.changed(r.workspace_id, this.agentIds(r.id));
+      // an app that says itself when it changes is only looked at now and then, in case a word was missed
+      const every = this.listening.has(r.id) ? Math.max(r.every_minutes, LISTENING_EVERY_MINUTES) : r.every_minutes;
+      const problem = res.problem ?? null;
+      this.db.prepare("UPDATE watches SET cursor = ?, last_polled_at = ?, next_poll_at = ?, last_error = ? WHERE id = ?").run(res.cursor, at.toISOString(), after(every), problem, r.id);
+      if (r.last_error !== problem) this.changed(r.workspace_id, this.agentIds(r.id));
     } catch (e) {
       const bad = e instanceof WatchError && e.badKey;
       const msg = (e instanceof Error ? e.message : String(e)).slice(0, 300);
@@ -577,27 +879,73 @@ export class Watches {
 
   // --- saying each thing once ------------------------------------------------------------
 
-  mention(agentId: string, userId: string, about: string): Mention | undefined {
-    return this.db.prepare("SELECT about, said_at AS saidAt, answered_at AS answeredAt FROM mentions WHERE agent_id = ? AND user_id = ? AND about = ?").get(agentId, userId, aboutKey(about)) as Mention | undefined;
+  private static readonly COLS = "about, agent_id AS agentId, message_id AS messageId, said_at AS saidAt, due_at AS dueAt, answered_at AS answeredAt, reminded_at AS remindedAt, reminder_agent_id AS reminderAgentId, reminder_message_id AS reminderMessageId";
+
+  mention(userId: string, about: string): Mention | undefined {
+    return this.db.prepare(`SELECT ${Watches.COLS} FROM person_mentions WHERE user_id = ? AND about = ?`).get(userId, aboutKey(about)) as Mention | undefined;
   }
 
-  /** Whether the agent may raise this: never raised, or raised and answered. Unanswered means dropped for good. */
-  mayRaise(agentId: string, userId: string, about: string): { ok: true } | { ok: false; saidAt: string } {
-    const m = this.mention(agentId, userId, about);
-    return !m || m.answeredAt ? { ok: true } : { ok: false, saidAt: m.saidAt };
+  /** Whether the person has looked at the chat a message is in since it was written. */
+  private seen(userId: string, messageId: string | null, saidAt: string): boolean {
+    const msg = messageId ? this.hub.store.message(messageId) : undefined;
+    if (!msg) return true;
+    const r = this.db.prepare("SELECT last_read_at AS at FROM channel_reads WHERE user_id = ? AND channel_id = ?").get(userId, msg.channelId) as { at: string } | undefined;
+    return !!r && r.at >= saidAt;
   }
 
-  raised(agentId: string, userId: string, about: string, messageId: string) {
-    this.db.prepare("INSERT INTO mentions (agent_id, user_id, about, message_id, said_at, answered_at) VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(agent_id, user_id, about) DO UPDATE SET message_id = excluded.message_id, said_at = excluded.said_at, answered_at = NULL").run(agentId, userId, aboutKey(about), messageId, now());
+  /**
+   * Each thing is raised with a person once, by any of their agents. The one exception is a single
+   * reminder, when they haven't responded at all and either it's due soon or they haven't seen it,
+   * spaced well after the first mention and saying it's a reminder. Never a third time.
+   */
+  mayRaise(userId: string, about: string, text: string, at = new Date()): MayRaise {
+    const m = this.mention(userId, about);
+    if (!m) return { ok: true, reminder: false };
+    const who = (id: string | null) => (id ? this.hub.store.agent(id)?.name : undefined) ?? "An agent";
+    const when = (iso: string) => new Date(iso).toUTCString();
+    const raised = `${who(m.agentId)} already raised "${m.about}" on ${when(m.saidAt)}`;
+    if (m.answeredAt) return { ok: false, error: `${raised} and they responded, so it's settled. Don't bring it up again; if they write about it, answer them there.` };
+    if (m.remindedAt) return { ok: false, error: `${raised}, and ${who(m.reminderAgentId)} reminded them on ${when(m.remindedAt)}. Never a third time: leave it.` };
+    const due = m.dueAt ? new Date(m.dueAt).getTime() : null;
+    const urgent = due !== null && due > at.getTime() && due - at.getTime() <= URGENT_WITHIN_MS;
+    const missed = !this.seen(userId, m.messageId, m.saidAt);
+    if (!urgent && !missed) return { ok: false, error: `${raised}. They've seen it${due ? " and it isn't due within a day" : ""}, so it isn't repeated: one message per thing.` };
+    const said = new Date(m.saidAt).getTime();
+    const gap = due !== null && due < said + REMIND_AFTER_MS ? Math.max(REMIND_AFTER_MIN_MS, (due - said) / 2) : REMIND_AFTER_MS;
+    if (at.getTime() < said + gap) return { ok: false, error: `${raised}. A reminder can come once, if they still haven't responded, from ${when(new Date(said + gap).toISOString())}. Not before.` };
+    if (!/^\W*reminder\b/i.test(text)) return { ok: false, error: `${raised} and they haven't responded. You may remind them once: start with "Reminder:" and say why now ("Reminder: the rent reply is due tomorrow").` };
+    return { ok: true, reminder: true };
   }
 
-  /** The person wrote to the agent: what it raised lately was answered. */
+  /** It was said: the first mention, or the one reminder. */
+  raised(agentId: string, userId: string, about: string, messageId: string, opts: { reminder?: boolean; dueAt?: string | null } = {}) {
+    if (opts.reminder) this.db.prepare("UPDATE person_mentions SET reminded_at = ?, reminder_agent_id = ?, reminder_message_id = ? WHERE user_id = ? AND about = ?").run(now(), agentId, messageId, userId, aboutKey(about));
+    else this.db.prepare("INSERT OR IGNORE INTO person_mentions (user_id, about, agent_id, message_id, said_at, due_at) VALUES (?, ?, ?, ?, ?, ?)").run(userId, aboutKey(about), agentId, messageId, now(), opts.dueAt ?? null);
+  }
+
+  /** The person wrote to the agent: what it raised or reminded them of is answered, settled for good. */
   personWrote(agentId: string, userId: string, at = new Date()) {
-    this.db.prepare("UPDATE mentions SET answered_at = ? WHERE agent_id = ? AND user_id = ? AND answered_at IS NULL AND said_at > ?").run(at.toISOString(), agentId, userId, new Date(at.getTime() - ANSWER_WINDOW_MS).toISOString());
+    this.db.prepare("UPDATE person_mentions SET answered_at = ? WHERE user_id = ? AND answered_at IS NULL AND (agent_id = ? OR reminder_agent_id = ?) AND said_at <= ?").run(at.toISOString(), userId, agentId, agentId, at.toISOString());
   }
 
-  mentions(agentId: string, userId: string, at = new Date()): Mention[] {
-    return this.db.prepare("SELECT about, said_at AS saidAt, answered_at AS answeredAt FROM mentions WHERE agent_id = ? AND user_id = ? AND said_at > ? ORDER BY said_at DESC LIMIT 40").all(agentId, userId, new Date(at.getTime() - MENTIONS_SHOWN_MS).toISOString()) as Mention[];
+  /** The person reacted to a message (or tapped one of its quick replies): what it raised is settled. */
+  personReacted(userId: string, messageId: string, at = new Date()) {
+    this.db.prepare("UPDATE person_mentions SET answered_at = ? WHERE user_id = ? AND answered_at IS NULL AND (message_id = ? OR reminder_message_id = ?)").run(at.toISOString(), userId, messageId, messageId);
+  }
+
+  /** What any of the person's agents raised lately. */
+  mentions(userId: string, at = new Date()): Mention[] {
+    return this.db.prepare(`SELECT ${Watches.COLS} FROM person_mentions WHERE user_id = ? AND said_at > ? ORDER BY said_at DESC LIMIT 40`).all(userId, new Date(at.getTime() - MENTIONS_SHOWN_MS).toISOString()) as Mention[];
+  }
+
+  /** watch_start's "tell them what you now watch" keys, which a check may use besides its changes. */
+  private announced = new Map<string, Set<string>>();
+  announce(runId: string, key: string) {
+    if (this.announced.size > 200) this.announced.delete(this.announced.keys().next().value!);
+    this.announced.set(runId, (this.announced.get(runId) ?? new Set()).add(aboutKey(key)));
+  }
+  announces(runId: string): Set<string> {
+    return this.announced.get(runId) ?? new Set();
   }
 
   // --- what a check is told ------------------------------------------------------------------
@@ -605,7 +953,7 @@ export class Watches {
   /** The changes a check carries and what the agent already raised, for its prompt. */
   promptLines(run: { id: string; agentId: string; requestedBy: string | null }, name: string, fmt: (iso: string) => string): string[] {
     const events = this.eventsForRun(run.id);
-    const mentions = run.requestedBy ? this.mentions(run.agentId, run.requestedBy) : [];
+    const mentions = run.requestedBy ? this.mentions(run.requestedBy) : [];
     const watches = run.requestedBy ? this.list(this.hub.store.agent(run.agentId)?.workspaceId ?? "", { agentId: run.agentId, userId: run.requestedBy }) : [];
     const out: string[] = [];
     const apps = events.filter((e) => e.kind !== "browser_check");
@@ -635,13 +983,28 @@ export class Watches {
       out.push(`\nWisp watches ${watchedSites.map((w) => w.config.url ?? w.label).join(", ")} for you and wakes you when ${watchedSites.length === 1 ? "it changes" : "they change"}, so don't open ${watchedSites.length === 1 ? "it" : "them"} on this check.`);
     if (events.length || mentions.length)
       out.push(
-        `\nSay each thing once. When you message ${name} about something, pass \`about\` to message_person with its key (the [about: …] above, or your own short one like "essay-due-friday"). If they don't answer, it's dropped for good: Bubble AI won't let you raise the same key again unless they wrote back.`,
+        apps.length && !sites.length
+          ? `\nOne message per change, at most: put everything about it (what happened, dates, amounts, what you suggest) in that one message, and pass its [about: …] key to message_person. Extra details go in that message or nowhere: a second message about the same change is refused, and so is one without a key from the list above.`
+          : `\nSay each thing once. When you message ${name} about something, pass \`about\` to message_person with its key (the [about: …] above, or your own short one like "essay-due-friday"), and put everything about it in that one message: extra details go there or nowhere.`,
+        `If it's tied to a time (a deadline, a meeting, a reply due), pass that as \`due\` too.`,
       );
-    if (mentions.length) out.push(`Already raised (don't raise these again unless they answered and something new happened):`, ...mentions.map((m) => `- ${m.about}: ${fmt(m.saidAt)}, ${m.answeredAt ? "they answered" : "no answer, so dropped"}`));
+    if (mentions.length) {
+      const who = (id: string | null) => (id === run.agentId ? "you" : ((id && this.hub.store.agent(id)?.name) ?? "another agent"));
+      out.push(
+        `Already raised with ${name}, by you or their other agents. Each is spent: another message about it is refused, and don't give the same thing a new key. The only exception is one reminder per thing, ever: only if they haven't responded at all, and it's due within a day or they haven't seen the message; at least ${REMIND_AFTER_MS / 3_600_000} hours after it was raised (sooner only when it's due sooner); starting with "Reminder:" and why.`,
+        ...mentions.map((m) => `- ${m.about}: ${fmt(m.saidAt)} by ${who(m.agentId)}${m.dueAt ? `, due ${fmt(m.dueAt)}` : ""}, ${m.answeredAt ? "they responded (settled)" : m.remindedAt ? `reminded ${fmt(m.remindedAt)} (done, never again)` : "no response yet"}`),
+      );
+    }
     // apps it's connected to that could tell it about changes, but don't yet
-    const unwatched = this.hub.connectors.forAgent(run.agentId).filter((c) => !watches.some((w) => w.connectorId === c.id) && WATCHERS.some((w) => !!c.catalogId && w.catalogIds.includes(c.catalogId) && !w.unavailable?.()));
+    const mine = this.hub.connectors.forAgent(run.agentId).filter((c) => !watches.some((w) => w.connectorId === c.id || (!!c.catalogId && watcherFor(w.service)?.catalogIds.includes(c.catalogId))));
+    const unwatched = mine.filter((c) => WATCHERS.some((w) => !!c.catalogId && w.catalogIds.includes(c.catalogId) && !w.unavailable?.()));
     if (unwatched.length)
-      out.push(`\nYou're connected to ${unwatched.map((c) => c.name).join(", ")}, but Bubble AI doesn't tell you when ${unwatched.length === 1 ? "it changes" : "they change"}. If ${name} would want that, ask once (about: "watch:${unwatched[0].catalogId}") and start it with watch_start.`);
+      out.push(`\nYou're connected to ${unwatched.map((c) => c.name).join(", ")}, but Bubble AI doesn't tell you when ${unwatched.length === 1 ? "it changes" : "they change"}. Start ${unwatched.length === 1 ? "a watch" : "watches"} with watch_start (service "${WATCHERS.find((w) => w.catalogIds.includes(unwatched[0].catalogId!))!.service}"…): it costs nothing until something changes.`);
+    const anyApp = mine.filter((c) => !unwatched.includes(c) && (c.kind === "mcp-http" || c.kind === "mcp-stdio") && !(c.auth?.required && !c.auth.signedIn));
+    if (anyApp.length)
+      out.push(
+        `\nNothing tells you when ${anyApp.map((c) => c.name).join(", ")} ${anyApp.length === 1 ? "changes" : "change"}. For each, pick one of its tools that only reads and lists what ${name} would want to hear about (new emails, issues assigned to them, new orders or messages) and start a watch: watch_start with service "mcp", app (the connector's name), tool and arguments. For a tool that runs other tools (Composio's execute tool), name the reading tool inside the arguments. Bubble AI then calls it itself for free and wakes you only with what's new. Do it now, without asking. Then send ${name} one short message saying what you now watch and what you'll tell them about (about: "watching:${connectorSlug(anyApp[0].name)}"), one message for all of them; they can tell you to stop.`,
+      );
     const broken = watches.filter((w) => w.lastError);
     if (broken.length) out.push(`\nWatches that couldn't look last time:`, ...broken.map((w) => `- ${w.label}: ${w.lastError}`), `If it's a key problem, tell ${name} once how to fix it.`);
     return out;
@@ -649,7 +1012,7 @@ export class Watches {
 
   /** What a watch may cost, against the person's allowance. */
   estimate(workspaceId: string, userId: string, service: WatchService, everyMinutes?: number, watchId?: string) {
-    const every = everyMinutes ?? (service === "browser" ? BROWSER_EVERY_MINUTES : watcherFor(service)?.everyMinutes ?? 5);
+    const every = everyMinutes ?? (service === "browser" ? BROWSER_EVERY_MINUTES : service === "mcp" ? APP_EVERY_MINUTES : watcherFor(service)?.everyMinutes ?? 5);
     return watchEstimate(service, every, this.hub.background.dailyTokens(workspaceId, userId), !!watchId && this.readsPage(watchId));
   }
 }

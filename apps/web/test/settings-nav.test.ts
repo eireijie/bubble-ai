@@ -48,7 +48,7 @@ describe("agent page", () => {
 
   it("goes back from a part to where its row is: the list's rows to the list, Edit's rows to Edit, the rest to Full profile", async () => {
     const { PART_PARENT } = await import("../src/views/AgentProfile.tsx");
-    expect(PART_PARENT).toMatchObject({ settings: "overview", library: "overview", screen: "overview", apps: "overview", routines: "overview", notes: "overview", more: "overview", look: "settings", wallpaper: "settings", voice: "settings", model: "settings", harness: "settings", soul: "more", instructions: "more", memory: "more", watches: "more", access: "more", connect: "more", runs: "more", permissions: "more", effort: "more" });
+    expect(PART_PARENT).toMatchObject({ settings: "overview", library: "overview", screen: "overview", apps: "overview", routines: "overview", notes: "overview", more: "overview", look: "settings", wallpaper: "settings", voice: "settings", model: "settings", harness: "settings", soul: "more", instructions: "more", memory: "more", watches: "overview", access: "more", connect: "more", runs: "more", permissions: "more", effort: "more" });
   });
 
   it("opens the chat's old panel tabs on the matching place in the profile", async () => {

@@ -1342,10 +1342,10 @@ export class Store {
   // --- background work and follow-ups ---------------------------------------------------------
 
   private backgroundSql = `SELECT b.agent_id AS agentId, b.user_id AS userId, b.enabled, b.every_minutes AS everyMinutes, b.focus, b.quiet_start AS quietStart, b.quiet_end AS quietEnd,
-    b.next_at AS nextAt, b.next_reason AS nextReason, b.last_at AS lastAt, b.last_note AS lastNote, b.model, b.effort, b.daily_cap AS dailyCap, b.daily_tokens AS dailyTokens, b.quiet_streak AS quietStreak, b.next_picked AS nextPicked, b.looked_at AS lookedAt,
+    b.next_at AS nextAt, b.next_reason AS nextReason, b.last_at AS lastAt, b.last_note AS lastNote, b.model, b.effort, b.daily_cap AS dailyCap, b.daily_tokens AS dailyTokens, b.quiet_streak AS quietStreak, b.next_picked AS nextPicked, b.looked_at AS lookedAt, b.chosen,
     EXISTS (SELECT 1 FROM runs r WHERE r.agent_id = b.agent_id AND r.kind = 'background' AND r.requested_by = b.user_id AND r.status IN ('queued','running')) AS checking
     FROM background b`;
-  private toBackground = (r: Record<string, unknown>): BackgroundWork => ({ ...(r as unknown as BackgroundWork), enabled: !!r.enabled, checking: !!r.checking, nextPicked: !!r.nextPicked });
+  private toBackground = (r: Record<string, unknown>): BackgroundWork => ({ ...(r as unknown as BackgroundWork), enabled: !!r.enabled, checking: !!r.checking, nextPicked: !!r.nextPicked, chosen: !!r.chosen });
 
   background(agentId: string, userId: string): BackgroundWork | undefined {
     const r = this.db.prepare(`${this.backgroundSql} WHERE b.agent_id = ? AND b.user_id = ?`).get(agentId, userId) as Record<string, unknown> | undefined;
@@ -1357,8 +1357,13 @@ export class Store {
     return (this.db.prepare(`${this.backgroundSql} WHERE b.enabled = 1`).all() as Record<string, unknown>[]).map(this.toBackground);
   }
 
-  setBackground(agentId: string, userId: string, patch: Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd" | "nextAt" | "nextReason" | "lastAt" | "lastNote" | "model" | "effort" | "dailyCap" | "dailyTokens" | "quietStreak" | "nextPicked" | "lookedAt">>): BackgroundWork {
-    this.db.prepare("INSERT OR IGNORE INTO background (agent_id, user_id, created_at) VALUES (?, ?, ?)").run(agentId, userId, now());
+  /**
+   * Change background work for an agent and person (a row is made if there's none). Setting `enabled` counts as
+   * someone's choice unless `chosen: false` says it's Bubble AI's own default.
+   */
+  setBackground(agentId: string, userId: string, patch: Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd" | "nextAt" | "nextReason" | "lastAt" | "lastNote" | "model" | "effort" | "dailyCap" | "dailyTokens" | "quietStreak" | "nextPicked" | "lookedAt" | "chosen">>): BackgroundWork {
+    this.db.prepare("INSERT OR IGNORE INTO background (agent_id, user_id, created_at, chosen) VALUES (?, ?, ?, 0)").run(agentId, userId, now());
+    if (patch.enabled !== undefined || patch.chosen !== undefined) this.db.prepare("UPDATE background SET chosen = ? WHERE agent_id = ? AND user_id = ?").run(patch.chosen === false ? 0 : 1, agentId, userId);
     // a new time for the next look is the hub's own unless the caller says the agent picked it
     const v = { ...this.background(agentId, userId)!, ...(patch.nextAt !== undefined && patch.nextPicked === undefined ? { nextPicked: false } : {}), ...patch };
     this.db

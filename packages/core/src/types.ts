@@ -622,6 +622,8 @@ export interface BackgroundWork {
   lookedAt?: string | null;
   /** checks in a row that found nothing to say: each one doubles the wait, up to a day */
   quietStreak: number;
+  /** someone set it on or off; false while it's Bubble AI's own default (it turns on by itself once an app is connected) */
+  chosen?: boolean;
 }
 
 /** How much of a person's AI usage background checks may use each day, across all their agents. */

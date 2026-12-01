@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, FileText, Image as ImageIcon, Loader2, MessageSquarePlus, Plus } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Image as ImageIcon, Loader2, Plus } from "lucide-react";
 import type { AccessLevel, Agent } from "@bubble-ai/core";
 import { api, fileUrl } from "../api.ts";
 import { colorGradient, setAgentBackground, shownColor, useAgentBackground, usePhotoSrc, type ChatBackground } from "../chatBackground.ts";
@@ -53,7 +53,7 @@ export const PART_PARENT: Partial<Record<AgentTab, AgentTab>> = {
   memory: "more",
   soul: "more",
   instructions: "more",
-  watches: "more",
+  watches: "overview",
   access: "more",
   connect: "more",
   background: "more",
@@ -549,7 +549,6 @@ export function BackgroundTab({ agent }: { agent: Agent }) {
   );
 }
 
-const listNames = (names: string[]) => (names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`);
 
 /**
  * More: every setting the short list leaves out, one row each, each opening its part. Nothing that
@@ -563,10 +562,6 @@ export function MoreTab({ agent }: { agent: Agent }) {
   const me = useStore((s) => s.me);
   const members = useStore((s) => s.members);
   const dm = useStore((s) => s.channels.find((c) => c.kind === "dm" && c.name.endsWith(`:${agent.id}`)));
-  const [watching, setWatching] = useState<string[] | null>(null);
-  useEffect(() => {
-    api<{ watches: { label: string; agentIds: string[] }[] }>("GET", "/api/watches").then((r) => setWatching(r.watches.filter((w) => w.agentIds.includes(agent.id)).map((w) => w.label)), () => setWatching([]));
-  }, [agent.id]);
   const to = (t: AgentTab) => href({ view: "agents", agentId: agent.id, tab: t });
   const device = devices?.find((d) => d.id === agent.nodeId);
   const headless = runsOnDevice(agent.harness);
@@ -587,7 +582,6 @@ export function MoreTab({ agent }: { agent: Agent }) {
         {headless && <Line label="Effort" value={agent.settings.effort ? effortName(agent.settings.effort) : "Default"} to={to("effort")} />}
       </div>
       <div className={CARD}>
-        <Line label="Watches" value={watching && watching.length > 0 ? listNames(watching) : undefined} to={to("watches")} />
         {features.background && <Line label="Background checks" to={to("background")} />}
         <Line label="Who can message" value={who} to={to("access")} />
         <Line label="Notifications" grow>
@@ -628,15 +622,6 @@ export function RolePart({ agent }: { agent: Agent }) {
       ) : (
         <p className="py-1.5 text-[14px]">{agent.settings.role || "Nothing written yet"}</p>
       )}
-    </div>
-  );
-}
-
-/** In Watches: ask it, in its chat, to keep an eye on something new. */
-export function WatchSomething({ agent }: { agent: Agent }) {
-  return (
-    <div className={CARD}>
-      <Line label="Watch something new" icon={<MessageSquarePlus size={16} />} onClick={() => void openDm(agent.id, "Keep an eye on ")} />
     </div>
   );
 }
