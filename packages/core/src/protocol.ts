@@ -79,6 +79,24 @@ export const HarnessCatalogSchema = z.object({
     )
     .max(500)
     .optional(),
+  modes: z
+    .array(z.object({ id: z.string().max(64), label: z.string().max(80), description: z.string().max(300).optional(), access: z.enum(["read-only", "edit", "full"]) }))
+    .max(30)
+    .optional(),
+  defaultMode: z.string().max(64).optional(),
+  options: z
+    .array(
+      z.object({
+        id: z.string().max(120),
+        label: z.string().max(120),
+        description: z.string().max(300).optional(),
+        type: z.enum(["bool", "enum", "string", "number"]),
+        choices: z.array(z.object({ value: z.string().max(200), label: z.string().max(120).optional() })).max(100).optional(),
+        default: z.union([z.string().max(500), z.number(), z.boolean()]).optional(),
+      }),
+    )
+    .max(100)
+    .optional(),
 });
 
 /** Where a coding run works: its own checkout of a team repo, on the task's branch. */
@@ -378,6 +396,8 @@ export type ClientEvent =
   /** a deleted message, or a system notice that no longer applies (the "queued until its device reconnects" line once the run starts) */
   | { type: "message_removed"; messageId: string; channelId: string; threadId: string | null }
   | { type: "agent_status"; agentId: string; status: "online" | "busy" | "offline" }
+  /** you read a channel on another screen: its unread count is 0 up to `lastReadAt` (sent only to you) */
+  | { type: "read"; channelId: string; lastReadAt: string }
   /** someone took an agent's keyboard (its runs wait), or handed it back (userId null) */
   | { type: "keyboard"; agentId: string; userId: string | null }
   /**

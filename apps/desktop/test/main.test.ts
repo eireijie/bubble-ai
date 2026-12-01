@@ -58,6 +58,10 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   };
   const server = { id: 42, name: "pending", ip: "203.0.113.7", type: "cx23", location: "fsn1" };
   const cloud = { deleteServer: vi.fn().mockResolvedValue(undefined) };
+  const defaultSession = new EventEmitter();
+  const downloads = { ...createRequire(import.meta.url)("../src/downloads.cjs"), saveFile: vi.fn(async (dir: string, name: string) => `${dir}/${name}`), handleDownloads: vi.fn() };
+  const downloadFinished = vi.fn();
+  Object.assign(app, { dock: { downloadFinished } });
   const config = { ...(pending ? { cloudPending: { server, key: "secret-key" } } : {}), ...saved };
   const filename = fileURLToPath(new URL("../src/main.cjs", import.meta.url));
   const require = createRequire(filename);
@@ -78,6 +82,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
         dialog: { showMessageBox }, Menu: { buildFromTemplate: (items: unknown[]) => items, setApplicationMenu: vi.fn() },
         nativeImage: { createFromPath: () => ({ resize: vi.fn() }) }, Tray: class { on = vi.fn(); },
         Notification: class { static isSupported = () => true; show = showNotification; },
+        session: { defaultSession },
       };
       if (name === "node:fs") return { readFileSync: () => JSON.stringify(config), mkdirSync: vi.fn(), writeFileSync, existsSync: () => false };
       if (name === "./migration.cjs") return { createMigration: () => ({ prepare: () => ({ userData: "/desktop-test" }), migrateServices: () => migrationDone }) };
@@ -85,10 +90,11 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       if (name === "./cloud.cjs") return cloud;
       if (name === "./buddy.cjs") return () => buddy;
       if (name === "./updater.cjs") return { createUpdater: () => updater };
+      if (name === "./downloads.cjs") return downloads;
       return require(name);
     },
   });
-  return { main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
+  return { main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
     savedConfig: () => JSON.parse(writeFileSync.mock.calls.at(-1)![1]),
     setupEvent: () => {
       const window = windows.at(-1)!;
@@ -542,5 +548,46 @@ describe("this computer's screen for agents", () => {
     item.click!({ checked: true });
     expect(f.cfg.shareScreen).toBe(true);
     expect(f.windows).toHaveLength(1);
+  });
+});
+
+describe("Download in the desktop app", () => {
+  const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
+
+  it("saves the hub page's file into Downloads and answers with the name it got", async () => {
+    const f = fixture();
+    f.main.init();
+    const bytes = new Uint8Array([80, 75, 3, 4]).buffer;
+    expect(await f.handlers.get("file:save")!(hubEvent(f), "site files.zip", bytes)).toBe("site files.zip");
+    expect(f.downloads.saveFile).toHaveBeenCalledWith("/desktop-test", "site files.zip", Buffer.from([80, 75, 3, 4]));
+    expect(f.downloadFinished).toHaveBeenCalledWith("/desktop-test/site files.zip");
+  });
+
+  it("says so when the file couldn't be written", async () => {
+    const f = fixture();
+    f.main.init();
+    f.downloads.saveFile.mockRejectedValueOnce(new Error("EACCES"));
+    expect(await f.handlers.get("file:save")!(hubEvent(f), "a.zip", new Uint8Array([1]).buffer)).toBeNull();
+  });
+
+  it("refuses pages other than the hub, and anything that isn't bytes", async () => {
+    const f = fixture();
+    f.main.init();
+    const window = f.windows[0];
+    window.webContents.mainFrame.url = "https://elsewhere.example/";
+    expect(await f.handlers.get("file:save")!(hubEvent(f), "a.zip", new Uint8Array([1]).buffer)).toBeNull();
+    window.webContents.mainFrame.url = "https://hub/";
+    expect(await f.handlers.get("file:save")!(hubEvent(f), "a.zip", "not bytes")).toBeNull();
+    expect(f.downloads.saveFile).not.toHaveBeenCalled();
+  });
+
+  it("sends every other download straight to Downloads once the app is ready", async () => {
+    const f = fixture();
+    await f.ready();
+    expect(f.downloads.handleDownloads).toHaveBeenCalledWith(f.defaultSession, expect.any(Function), expect.any(Function));
+    const [, dir, done] = f.downloads.handleDownloads.mock.calls[0] as unknown as [unknown, () => string, (file: string, ok: boolean) => void];
+    expect(dir()).toBe("/desktop-test");
+    done("/desktop-test/x.zip", false);
+    expect(f.showNotification).toHaveBeenCalled();
   });
 });

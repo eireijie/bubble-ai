@@ -193,19 +193,25 @@ try {
     }
     if (-not $Up) { Fail "Bubble AI did not start; run bubble-ai doctor." }
     Write-Host "$Check Started Bubble AI (starts again when you log in)"
-    try { & $Node $Cli "setup-code" 2>$null | Where-Object { $_ -notmatch "already has an owner" } | ForEach-Object { Write-Host $_ } } catch {}
+    $Link = ""
+    try {
+      $env:PORT = "$Port"
+      $Link = (& $Node $Cli "setup-code" 2>$null | Where-Object { $_ -notmatch "already has an owner" }) -join "`n"
+    } catch {}
+    if ($Link) { Write-Host $Link }
     if (-not $NoDevice) {
       $LocalArgs = @($Cli, "service", "install", "node", "--local")
       if ($Name) { $LocalArgs += @("--name", $Name) }
       Quiet $Node $LocalArgs
-      Write-Host "$Work Getting computers ready for agents..."
     }
     $Apps = @("claude", "codex", "gemini", "hermes", "kimi", "qwen") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
     if ($Apps) { Write-Host "$Check Found agent apps: $($Apps -join ', ')" }
     else { Write-Host "$Work Agent apps can be added in Bubble AI" }
     if ((Get-Command tailscale -ErrorAction SilentlyContinue) -or (Test-Path "$env:ProgramFiles\Tailscale\tailscale.exe")) { Write-Host "$Check Found Tailscale" }
-    Write-Host "Opening Bubble AI in your browser... http://localhost:$Port"
-    if (-not $NoOpen) { Start-Process "http://localhost:$Port" }
+    $Url = "http://localhost:$Port"
+    if ($Link -match 'http://localhost:[0-9]+/#/setup/\S+') { $Url = $Matches[0] }
+    Write-Host "Opening Bubble AI in your browser... $Url"
+    if (-not $NoOpen) { Start-Process $Url }
   }
   Write-Host "Other computers $Arrow Install Bubble AI there, then run bubble-ai join"
   Write-Host "Phones $Arrow Open Add a device in Bubble AI and scan the code"

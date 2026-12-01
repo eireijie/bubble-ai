@@ -59,15 +59,21 @@ export class WispClient {
     const all = await this.channels();
     return all.find((c) => c.name === n || c.id === n);
   }
-  messages(channelId: string, opts: { thread?: string; limit?: number; before?: string } = {}) {
+  messages(channelId: string, opts: { thread?: string; limit?: number; before?: string; latest?: boolean } = {}) {
     const q = new URLSearchParams();
     if (opts.thread) q.set("thread", opts.thread);
     if (opts.before) q.set("before", opts.before);
     if (opts.limit) q.set("limit", String(opts.limit));
-    return this.request<{ messages: Message[] }>("GET", `/api/channels/${channelId}/messages?${q}`);
+    if (opts.latest) q.set("latest", "1");
+    return this.request<{ messages: Message[]; replyCounts?: Record<string, number>; latestReplies?: Record<string, Message> }>("GET", `/api/channels/${channelId}/messages?${q}`);
   }
-  send(channelId: string, body: string, opts: { threadId?: string; replyToId?: string; fileIds?: string[] } = {}) {
-    return this.request<Message>("POST", `/api/channels/${channelId}/messages`, { body, threadId: opts.threadId, replyToId: opts.replyToId, fileIds: opts.fileIds ?? [] });
+  /** Without threadId, an agent working in a thread of this channel posts in that thread; `topLevel` posts at the top instead. */
+  send(channelId: string, body: string, opts: { threadId?: string; topLevel?: boolean; replyToId?: string; fileIds?: string[] } = {}) {
+    return this.request<Message>("POST", `/api/channels/${channelId}/messages`, { body, threadId: opts.threadId, ...(opts.topLevel ? { topLevel: true } : {}), replyToId: opts.replyToId, fileIds: opts.fileIds ?? [] });
+  }
+  /** Take a request through a team's steps; the result comes back to the agent that ran it. */
+  runTeam(team: string, request: string, title?: string) {
+    return this.request<{ taskId: string; flowId: string; channel: string; threadId: string }>("POST", "/api/teams/run", { team, request, ...(title ? { title } : {}) });
   }
   react(messageId: string, emoji: string, on?: boolean) {
     return this.request("POST", `/api/messages/${messageId}/reactions`, { emoji, on });
@@ -167,7 +173,7 @@ export class WispClient {
   }
   /** Its person's devices this agent may use: on or asleep, OS, how it asks, and what it may do there (look, change, run). */
   devices() {
-    return this.request<{ runsOn: string | null; devices: { name: string; os: string; state: string; lastSeen?: string; asks: string; can: ("look" | "change" | "run")[]; youRunHere?: boolean }[] }>("GET", "/api/devices/mine");
+    return this.request<{ runsOn: string | null; devices: { name: string; os: string; state: string; lastSeen?: string; asks: string; can: ("look" | "change" | "run")[]; screen?: boolean; youRunHere?: boolean }[] }>("GET", "/api/devices/mine");
   }
   /** Ask to move the chat it's answering in to another device; a person says yes first. */
   suggestChatMove(device: string, handoff: string, why = "") {
@@ -296,7 +302,7 @@ export class WispClient {
   }
   /** Start watching an app for the person (an agent watches for itself; a person names agentIds). The first look happens now, so a bad key fails here. */
   startWatch(w: { service: WatchService; connectorId?: string; app?: string; key?: Record<string, string>; config?: Record<string, string | string[]>; label?: string; everyMinutes?: number; agentIds?: string[] }) {
-    return this.request<Watch & { backgroundOn: boolean; estimate: { note: string }; announce?: string | null }>("POST", "/api/watches", w);
+    return this.request<Watch & { backgroundOn: boolean; turnedOn?: boolean; pageRead?: boolean; estimate: { note: string }; announce?: string | null }>("POST", "/api/watches", w);
   }
   /** What an agent watches for you, and the apps it's connected to that nothing watches, with why. */
   agentWatching(agentId: string) {

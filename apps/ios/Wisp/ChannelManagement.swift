@@ -119,7 +119,7 @@ struct BrowseChannels: View {
         if list.isEmpty { Text("No teams match.").foregroundStyle(.secondary) }
       }
       .searchable(text: $search, prompt: "Search teams")
-      .navigationTitle("Browse teams")
+      .navigationTitle("Teams")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
       .bubbleRefresh { await store.refreshChannels() }
@@ -281,7 +281,7 @@ struct ChannelDetails: View {
         }
       }
     } message: {
-      Text(confirm == "delete" ? "Every message and thread is deleted for everyone. This can't be undone." : confirm == "archive" ? "It leaves everyone's sidebar and becomes read-only. Agents working here are stopped." : "You can find public teams again in Browse teams.")
+      Text(confirm == "delete" ? "Every message and thread is deleted for everyone. This can't be undone." : confirm == "archive" ? "It leaves everyone's sidebar and becomes read-only. Agents working here are stopped." : "You can find public teams again in Teams.")
     }
   }
 

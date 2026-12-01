@@ -57,7 +57,7 @@ function mockCloud({ hubAfter = 2, ipCert = false, token = "good-token", readOnl
       return json({ needsSetup: true });
     }
     if (url.pathname === "/api/setup" && method === "POST") {
-      if (headers["x-wisp-setup-key"] !== setupKey) return json("This Bubble AI is being set up by the app that created it.", 403);
+      if (headers["x-bubble-setup-key"] !== setupKey) return json("This Bubble AI is being set up by the app that created it.", 403);
       return json({ token: "session-token", user: { name: body.name } });
     }
     if (url.pathname === "/api/me") return json({ ok: true });
@@ -120,7 +120,7 @@ describe("creating a Bubble AI in the person's Hetzner project", () => {
     expect(hubGets.slice(0, 2)).toEqual(["203.0.113.7", "203-0-113-7.sslip.io"]);
 
     const setup = mock.calls.find((c) => c.method === "POST" && c.url.endsWith("/api/setup"))!;
-    expect(setup.headers["x-wisp-setup-key"]).toBe(mock.key());
+    expect(setup.headers["x-bubble-setup-key"]).toBe(mock.key());
     expect(setup.body).toEqual({ ...account, workspaceName: "Bubble AI" });
     // the Hetzner token never goes to the new server
     expect(mock.calls.filter((c) => !c.url.includes("api.hetzner.cloud")).some((c) => JSON.stringify(c).includes("good-token"))).toBe(false);

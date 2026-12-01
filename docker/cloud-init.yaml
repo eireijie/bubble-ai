@@ -116,7 +116,7 @@ write_files:
         @claim {
           method POST
           path /api/setup
-          not header X-Bubble AI-Setup-Key \"$key\"
+          not header X-Bubble-Setup-Key \"$key\"
         }
         respond @claim \"This Bubble AI is being set up by the app that created it.\" 403" ;;
       esac

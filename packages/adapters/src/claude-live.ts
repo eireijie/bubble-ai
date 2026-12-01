@@ -40,7 +40,10 @@ export function claudeLiveFingerprint(input: RunInput): string {
     model: input.model ?? null,
     effort: input.effort ?? null,
     access: input.access ?? "edit",
+    folders: input.folders ?? [],
     fast: !!input.fast,
+    mode: input.mode ?? null,
+    harnessSettings: input.harnessSettings ?? null,
     ownPlugins: input.ownPlugins === true,
     ownMemory: !!input.ownMemory,
     mcp: withoutRun(input.mcp) ?? null,
@@ -69,12 +72,16 @@ function userLine(prompt: string, sessionId: string | null) {
  * doesn't fit this process (see `compatible`) and the pool restarts it with --resume; with the
  * snapshot off, the resumed process renders the new instructions.
  */
+let usedOrder = 0;
+const noteUsed = () => ++usedOrder;
+
 export class ClaudeLiveSession {
   readonly fingerprint: string;
   /** the instructions it started with ("" for none) */
   readonly system: string;
   sessionId: string | null;
-  lastUsed = Date.now();
+  /** Later uses are always greater, even when two turns share one millisecond. */
+  lastUsed = noteUsed();
   private exited = false;
   private stderr = "";
   private current: { turn: ClaudeTurn; done: (err: Error | null) => void } | null = null;
@@ -185,7 +192,7 @@ export class ClaudeLiveSession {
     let finished!: (err: Error | null) => void;
     const ended = new Promise<Error | null>((r) => (finished = r));
     this.current = { turn, done: (err) => finished(err) };
-    this.lastUsed = Date.now();
+    this.lastUsed = noteUsed();
     const signal = input.signal;
     let killTimer: NodeJS.Timeout | undefined;
     const onAbort = () => {
@@ -210,7 +217,7 @@ export class ClaudeLiveSession {
       signal?.removeEventListener("abort", onAbort);
       if (killTimer) clearTimeout(killTimer);
       if (this.current?.turn === turn) this.current = null;
-      this.lastUsed = Date.now();
+      this.lastUsed = noteUsed();
       if (this.runFile && this.alive) await fsp.writeFile(this.runFile, "", { mode: 0o600 }).catch(() => {});
     }
   }

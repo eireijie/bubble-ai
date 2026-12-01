@@ -3,7 +3,7 @@ import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
 import { contextWords } from "../contextWords.ts";
-import { Monitor, Globe, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
+import { Monitor, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
 import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
 import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
@@ -21,7 +21,7 @@ import { DiscussionCard } from "../components/Discussion.tsx";
 import { ApprovalCard, ChangeCard, ChatCard, ComputerPart, RoutineChip } from "../components/AgentCards.tsx";
 import { AppleReadLines } from "../components/AppleParts.tsx";
 import { ConnectCard } from "../components/ConnectCard.tsx";
-import { downloadFile, FilePreview } from "../components/FilePreview.tsx";
+import { FilePreview, SAVE_WORDS, useSave } from "../components/FilePreview.tsx";
 import { fileKind } from "../components/fileKind.ts";
 import { AgentAvatar, Menu, Pill, Popover, StatusDot, UserAvatar, agentColor, clockTime, cx } from "../components/ui.tsx";
 import { AgentHead, ChatHead } from "../components/AgentPill.tsx";
@@ -41,6 +41,7 @@ import { useMotionReduced } from "../theme.ts";
 import { RightPane } from "../components/RightPane.tsx";
 import { workSummary } from "../components/agentActivity.ts";
 import { DeleteMessageDialog, EditMessageDialog, MessageMenu, SWIPE_ARM, useLongPress, useMessageActionList, useSwipeToThread } from "../components/MessageActions.tsx";
+import { isNearBottom, openUnreadScrollTop, scrollTopForTarget, shouldFollowLatest } from "../chatScroll.ts";
 import { useChangedSinceMount, useFreshIds } from "../motion.ts";
 import { TeamInfo, type InfoTab } from "../components/TeamInfo.tsx";
 import { chatName, isGrouped, needsStamp, snippetOf, stampLabel, startsChat, toolLine } from "../chatFormat.ts";
@@ -445,15 +446,24 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
   const me = useStore((s) => s.me);
   const ref = useRef<HTMLDivElement>(null);
   const history = useMessageHistory(channel.id, undefined, messageId, ref, messages);
-  const fresh = useFreshIds(channel.id, messages);
+  // a reply whose words were already on screen as it streamed lands where it was, without popping in again
+  const wrote = useRef(new Map<string, number>());
+  const fresh = useFreshIds(channel.id, messages, (m) => m.author.kind === "agent" && Date.now() - (wrote.current.get(m.author.id) ?? 0) < 10_000);
   const dividerRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [newSince, setNewSince] = useState(0);
   const positioned = useRef<string | null>(null);
+  // whether the list follows the newest message; a ref, so content that grows later (a picture
+  // loading, a link card, a reply being written) keeps it at the bottom without waiting for a render
+  const pinned = useRef(true);
+  // a finger, wheel or the momentum after it owns the scroll position; nothing may yank it
+  const interacting = useRef(false);
+  const settle = useRef(0);
   const lastCount = useRef(0);
   // every run working at the top of this chat shows as a bubble, even before it has said anything
   // (only these re-render the list as they write; a run in a thread or another chat doesn't)
   const runs = useLiveRuns((r) => r.channelId === channel.id && !r.threadId);
+  for (const r of runs) if (r.text) wrote.current.set(r.agentId, Date.now());
   const working = useWorkingByThread(channel.id);
   // agents working on what you said: a small bubble each under your latest message (bubbleDirector.ts)
   const work = useChatWork(channel.id);
@@ -505,15 +515,51 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
     [shown, firstNew],
   );
 
-  // on open: jump to the NEW divider (or the bottom); afterwards stick to the bottom if you're there
+  const stick = () => {
+    const el = ref.current;
+    if (!el) return;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (gap < 2) return;
+    el.scrollTop = el.scrollHeight;
+  };
+  // a finger is down, or the list is still coasting after it: leave scrollTop alone
+  const hold = () => {
+    interacting.current = true;
+    pinned.current = false;
+    window.clearTimeout(settle.current);
+  };
+  const release = () => {
+    window.clearTimeout(settle.current);
+    settle.current = window.setTimeout(() => {
+      interacting.current = false;
+      const el = ref.current;
+      if (!el) return;
+      const near = isNearBottom(el);
+      pinned.current = near;
+      setAtBottom(near);
+      if (near) setNewSince(0);
+    }, 180);
+  };
+
+  // on open: the first unread line (where you left off), or the bottom when it's all read.
+  // afterwards follow the bottom only when you're already there, and never while a finger is down.
+  // streaming text is not a dependency: a growing bubble is handled by the resize observer, so a
+  // token can't yank the list back down mid-scroll.
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || !messages) return;
     if (positioned.current !== channel.id) {
       positioned.current = channel.id;
       lastCount.current = messages.length;
-      if (dividerRef.current) dividerRef.current.scrollIntoView({ block: "center" });
-      else el.scrollTop = el.scrollHeight;
+      const divider = dividerRef.current;
+      pinned.current = !divider;
+      setAtBottom(!divider);
+      if (divider) {
+        const inset = Number.parseFloat(getComputedStyle(el).paddingTop) || 0;
+        const box = el.getBoundingClientRect();
+        const aligned = scrollTopForTarget(el.scrollTop, box.top, divider.getBoundingClientRect().top, inset);
+        el.scrollTop = openUnreadScrollTop(aligned, el.clientHeight);
+      } else el.scrollTop = el.scrollHeight;
       return;
     }
     if (history.prepended.current) { history.prepended.current = false; lastCount.current = messages.length; return; }
@@ -522,19 +568,33 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
     // something you just sent always comes into view, wherever you'd scrolled to
     const newest = messages[messages.length - 1];
     const sentByMe = added > 0 && newest?.author.kind === "user" && newest.author.id === me?.user.id;
-    if (atBottom || sentByMe) {
-      el.scrollTop = el.scrollHeight;
+    if (shouldFollowLatest({ pinned: pinned.current, interacting: interacting.current, sentByMe })) {
+      if (sentByMe) { pinned.current = true; interacting.current = false; }
+      stick();
       if (!atBottom) {
         setAtBottom(true);
         setNewSince(0);
       }
     } else if (added > 0) setNewSince((n) => n + added);
-  }, [messages, runs.map((r) => `${r.runId}${r.text.length}${r.last?.name ?? ""}`).join(), work.map((w) => w.agentId + w.state).join(), channel.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [messages, channel.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setNewSince(0);
-    setAtBottom(true);
   }, [channel.id]);
+
+  // stay at the bottom while what's there grows after it's drawn (a picture, a tool list, a reply)
+  const loaded = !!messages;
+  useEffect(() => {
+    const el = ref.current;
+    const col = el?.firstElementChild;
+    if (!el || !col || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (!shouldFollowLatest({ pinned: pinned.current, interacting: interacting.current })) return;
+      stick();
+    });
+    ro.observe(col);
+    return () => { ro.disconnect(); window.clearTimeout(settle.current); };
+  }, [channel.id, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!messages) return <div className="flex-1 grid place-items-center text-sm text-muted">{history.error ? history.controls : null}</div>;
 
@@ -547,11 +607,18 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
         className="chat-scroll h-full overflow-y-auto overscroll-x-none pb-2"
         // the header floats over the top of the list (and a call's bar under it): the first message starts below them
         style={{ paddingTop: `calc(var(--chat-top) + ${calling ? 76 : topRoom + 8}px)` }}
+        onTouchStart={hold}
+        onTouchMove={hold}
+        onTouchEnd={release}
+        onTouchCancel={release}
+        onWheel={() => { hold(); release(); }}
         onScroll={(e) => {
           const el = e.currentTarget;
-          const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-          setAtBottom(bottom);
-          if (bottom) setNewSince(0);
+          if (interacting.current) release();
+          const bottom = isNearBottom(el);
+          if (!interacting.current) pinned.current = bottom;
+          if (bottom !== atBottom) setAtBottom(bottom);
+          if (bottom && newSince) setNewSince(0);
         }}
       >
         {/* one centred column on wider screens (round 11, board 10): yours at its right edge, theirs at its left */}
@@ -584,15 +651,19 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
       {!atBottom && (
         <button
           onClick={() => {
-            ref.current?.scrollTo({ top: ref.current.scrollHeight, behavior: "smooth" });
+            interacting.current = false;
+            pinned.current = true;
+            const el = ref.current;
+            if (el) el.scrollTop = el.scrollHeight;
+            setAtBottom(true);
             setNewSince(0);
           }}
-          aria-label={newSince > 0 ? `${newSince} new ${newSince === 1 ? "message" : "messages"}` : "Jump to latest"}
-          title="Jump to latest"
-          className="gl absolute bottom-2 left-1/2 -translate-x-1/2 z-10 grid size-[34px] place-items-center rounded-full active:scale-95"
+          aria-label={newSince > 0 ? `${newSince} new ${newSince === 1 ? "message" : "messages"}` : "Scroll to latest"}
+          className="gl absolute bottom-3 left-1/2 z-10 flex h-[34px] -translate-x-1/2 items-center gap-1 rounded-full px-3 text-[13px] font-medium active:scale-95"
         >
           <ChevronDown size={16} strokeWidth={2.2} />
-          {newSince > 0 && <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#0a84ff] px-1 text-[10px] font-bold text-white">{newSince > 99 ? "99+" : newSince}</span>}
+          Latest
+          {newSince > 0 && <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#0a84ff] px-1 text-[10px] font-bold text-white">{newSince > 99 ? "99+" : newSince}</span>}
         </button>
       )}
     </div>
@@ -627,6 +698,8 @@ function WorkRows({ channelId, work, onDetails }: { channelId: string; work: Cha
         // only working in a thread: it shows there, not here
         if (!agent || (mine.length > 0 && mine.every((r) => r.threadId))) return null;
         const run = mine.filter((r) => !r.threadId).at(-1);
+        // once its words show, the reply itself is the sign it's writing: nothing above it to jump when it lands
+        if (run?.text) return null;
         const doing = run?.last ? runActivity(run, agents).replace(/^./, (c) => c.toUpperCase()) : "";
         const text = w.state === "typing" ? "Typing…" : doing;
         const said = w.state === "typing" ? "is typing" : doing ? `is ${doing.toLowerCase()}` : "is working";
@@ -709,7 +782,7 @@ const ThreadRow = memo(function ThreadRow({ m, channelId, rootId, stamp, grouped
 
 function TimeDivider({ at }: { at: string }) {
   const { clock } = usePrefs();
-  return <div className="px-5 py-3 text-center text-[12px] font-medium text-muted">{stampLabel(at, (d) => clockTime(d, clock))}</div>;
+  return <div className="px-5 py-3 text-center text-[12px] font-medium text-muted"><span className="wall-pill">{stampLabel(at, (d) => clockTime(d, clock))}</span></div>;
 }
 
 /** The chat that's going on now in this list: a reply into an earlier one says when that was. */
@@ -741,20 +814,20 @@ function ChatDivider({ at, chat, messages }: { at: string; chat: string; message
       : [];
   return (
     <div className="flex items-center gap-3 px-5 pt-4 pb-2 text-[12px] font-medium text-muted" role={items.length ? undefined : "separator"} aria-label={items.length ? undefined : `New chat, ${label}`}>
-      <span className="h-px flex-1 bg-line" aria-hidden />
+      <span className="wall-rule h-px flex-1 bg-line" aria-hidden />
       {items.length ? (
         <Menu
           items={items}
           trigger={(open, toggle) => (
-            <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={`Chat from ${label}`} className={cx("-mx-2 rounded-md px-2 py-1 hover:text-ink", open && "text-ink")}>
+            <button type="button" onClick={toggle} aria-haspopup="menu" aria-expanded={open} aria-label={`Chat from ${label}`} className={cx("wall-pill -mx-2 rounded-md px-2 py-1 hover:text-ink", open && "text-ink")}>
               {label}
             </button>
           )}
         />
       ) : (
-        <span>{label}</span>
+        <span className="wall-pill">{label}</span>
       )}
-      <span className="h-px flex-1 bg-line" aria-hidden />
+      <span className="wall-rule h-px flex-1 bg-line" aria-hidden />
     </div>
   );
 }
@@ -1170,13 +1243,8 @@ function LinkCard({ preview, mine }: { preview: LinkPreview; mine: boolean }) {
   const [broken, setBroken] = useState(false);
   return (
     <a href={preview.url} target="_blank" rel="noreferrer" className={cx("link-card mt-1 flex w-[320px] max-w-full flex-col overflow-hidden rounded-[18px] bg-[var(--bubble-them)] outline-none transition-[filter] duration-150 hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring dark:hover:brightness-110", mine && "self-end")}>
-      {preview.image && !broken ? (
-        <img src={preview.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="aspect-[16/10] w-full bg-chip object-cover" />
-      ) : (
-        <span aria-hidden className="grid aspect-[16/7] w-full place-items-center bg-chip text-muted">
-          <Globe size={30} strokeWidth={1.4} />
-        </span>
-      )}
+      {/* no picture, no empty grey box: just the title and the domain */}
+      {preview.image && !broken && <img src={preview.image} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} className="aspect-[16/10] w-full bg-chip object-cover" />}
       <span className="flex flex-col gap-0.5 px-3.5 pb-2.5 pt-2">
         <span className="line-clamp-2 text-[15px] font-semibold leading-5 text-ink">{preview.title}</span>
         <span className="truncate text-[13px] text-muted">{preview.domain}</span>
@@ -1237,7 +1305,7 @@ function Parts({ parts, body = "", agentName, agentId }: { parts: MessagePart[];
       {parts.map((p) => p.type === "run_failed" && <RunFailed key={p.runId} part={p} agentId={agentId} detail={why} />)}
       {did > 0 && (
         <div className="mt-1 w-full max-w-md">
-          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
+          <button onClick={() => setOpen(!open)} aria-expanded={open} className="wall-pill flex items-center gap-1 rounded-md px-1 text-xs leading-5 text-muted hover:text-ink">
             {didThings(did)}
             <ChevronRight size={12} className={cx("shrink-0", open && "rotate-90")} aria-hidden />
           </button>
@@ -1321,6 +1389,32 @@ function Remembered({ saved }: { saved: ReturnType<typeof savedMemories> }) {
   );
 }
 
+/** Pictures' sizes, kept between visits so a chat opens with room for them (see FileChip). */
+const IMAGE_SIZES = "bubble.imageSizes";
+let imageSizes: Record<string, { w: number; h: number }> | null = null;
+function imageSize(id: string): { w: number; h: number } | null {
+  if (!imageSizes) {
+    try {
+      imageSizes = JSON.parse(localStorage.getItem(IMAGE_SIZES) ?? "{}") ?? {};
+    } catch {
+      imageSizes = {};
+    }
+  }
+  return imageSizes![id] ?? null;
+}
+function rememberImageSize(id: string, w: number, h: number) {
+  if (!w || !h) return;
+  const had = imageSize(id);
+  if (had && had.w === w && had.h === h) return;
+  const all = { ...imageSizes, [id]: { w, h } };
+  // the newest few hundred are plenty
+  const keys = Object.keys(all);
+  imageSizes = Object.fromEntries(keys.slice(Math.max(0, keys.length - 500)).map((k) => [k, all[k]]));
+  try {
+    localStorage.setItem(IMAGE_SIZES, JSON.stringify(imageSizes));
+  } catch {}
+}
+
 /**
  * A file in a message. Text, images and PDFs open in a preview (with Download); anything else
  * downloads, and the chip says so while it does.
@@ -1328,7 +1422,7 @@ function Remembered({ saved }: { saved: ReturnType<typeof savedMemories> }) {
 function FileChip({ id, name }: { id: string; name: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
-  const [saving, setSaving] = useState<"busy" | "done" | "failed" | null>(null);
+  const [saving, save] = useSave(id, name);
   const kind = fileKind(name);
   useEffect(() => {
     if (kind !== "image") return;
@@ -1338,35 +1432,31 @@ function FileChip({ id, name }: { id: string; name: string }) {
       if (u) URL.revokeObjectURL(u);
     };
   }, [id, kind]);
-  useEffect(() => {
-    if (saving !== "done" && saving !== "failed") return;
-    const t = setTimeout(() => setSaving(null), 2500);
-    return () => clearTimeout(t);
-  }, [saving]);
-  const open = async () => {
-    if (kind !== "other") return setPreview(true);
-    if (saving === "busy") return;
-    setSaving("busy");
-    try {
-      await downloadFile(id, name);
-      setSaving("done");
-    } catch {
-      setSaving("failed");
-    }
-  };
+  const open = () => (kind !== "other" ? setPreview(true) : void save());
   const dialog = preview && <FilePreview id={id} name={name} onClose={() => setPreview(false)} />;
+  const size = kind === "image" ? imageSize(id) : null;
+  // its size from last time, so the picture takes its place before it loads and nothing below it moves
+  const box = size ? { width: Math.min(size.w, (256 * size.w) / size.h), aspectRatio: `${size.w} / ${size.h}` } : undefined;
   if (kind === "image" && url)
     return (
       <>
-        <img src={url} alt={name} onClick={() => setPreview(true)} className="max-h-64 max-w-full rounded-3xl cursor-pointer" />
+        <img
+          src={url}
+          alt={name}
+          onClick={() => setPreview(true)}
+          onLoad={(e) => rememberImageSize(id, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
+          style={box}
+          className="max-h-64 max-w-full rounded-3xl cursor-pointer"
+        />
         {dialog}
       </>
     );
+  if (kind === "image" && box) return <div aria-hidden style={box} className="max-h-64 max-w-full rounded-3xl bg-chip" />;
   return (
     <>
       <button onClick={() => void open()} aria-busy={saving === "busy"} className="flex items-center gap-2.5 rounded-2xl bg-card px-3.5 py-2.5 text-sm hover:bg-hover">
-        {saving === "busy" ? <Loader2 size={16} className="text-muted animate-spin" /> : saving === "done" ? <Check size={16} className="text-ok" /> : <FileText size={16} className="text-muted" />} {name}
-        {saving && saving !== "busy" && <span className="text-muted" role="status">{saving === "done" ? "· Downloaded" : "· Couldn't download"}</span>}
+        {saving === "busy" ? <Loader2 size={16} className="text-muted animate-spin" /> : saving === "saved" || saving === "started" ? <Check size={16} className="text-ok" /> : <FileText size={16} className="text-muted" />} {name}
+        {saving && saving !== "busy" && <span className="text-muted" role="status">· {SAVE_WORDS[saving]}</span>}
       </button>
       {dialog}
     </>
@@ -1437,10 +1527,19 @@ function ThreadPanel({ channelId, rootId, agentId, messageId }: { channelId: str
   useEffect(() => {
     void loadThread(channelId, rootId).catch(() => {});
   }, [channelId, rootId, loadThread]);
+  const threadPinned = useRef(true);
+  const threadHold = useRef(false);
   useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
     if (history.prepended.current) { history.prepended.current = false; return; }
-    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, [replies?.length, streaming.map((r) => `${r.runId}${r.text.length}${r.last?.name ?? ""}`).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+    // follow the latest reply only when the reader is already there; a growing reply must not
+    // pull them back down while they scroll up through older ones
+    if (!shouldFollowLatest({ pinned: threadPinned.current, interacting: threadHold.current })) return;
+    const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (gap < 2) return;
+    el.scrollTop = el.scrollHeight;
+  }, [replies?.length, streaming.map((r) => `${r.runId}${r.text.length}`).join()]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = () => go({ view: "chat", channelId, threadId: null });
   // a sub-thread goes back to the thread it branched off from
@@ -1455,7 +1554,14 @@ function ThreadPanel({ channelId, rootId, agentId, messageId }: { channelId: str
         <ThreadHeader channelId={channelId} parent={parent} onBack={parent ? () => open(parent) : close} onClose={close} />
       )}
       {!parent && <FlowStrip channelId={channelId} threadId={rootId} />}
-      <div ref={ref} className="flex-1 overflow-y-auto overscroll-x-none py-3">
+      <div
+        ref={ref}
+        className="thread-scroll flex-1 overflow-y-auto overscroll-x-none py-3"
+        onTouchStart={() => { threadHold.current = true; threadPinned.current = false; }}
+        onTouchEnd={() => { threadHold.current = false; const el = ref.current; if (el) threadPinned.current = isNearBottom(el); }}
+        onWheel={() => { threadHold.current = true; threadPinned.current = false; window.setTimeout(() => { threadHold.current = false; const el = ref.current; if (el) threadPinned.current = isNearBottom(el); }, 180); }}
+        onScroll={(e) => { if (!threadHold.current) threadPinned.current = isNearBottom(e.currentTarget); }}
+      >
         {history.controls}
         {removed && <p role="status" className="px-5 py-2 text-xs text-muted">This message was deleted.</p>}
         {gone && <p role="status" className="px-5 py-6 text-sm text-muted text-center">This thread isn't here any more.</p>}

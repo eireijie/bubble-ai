@@ -208,10 +208,10 @@ describe("a new agent speaks first", () => {
     expect(await recordSetupStep(hub, hub.store.agent(id)!, { watch: [ads] }, bot)).toEqual({ error: expect.stringMatching(/ask them first/) });
     expect(hub.watches.list(ws, { agentId: id })).toEqual([]);
 
-    // a browser watch needs a computer: Bubble AI says why instead of pretending
+    // a site Bubble AI can't read itself needs a computer: Bubble AI says why instead of pretending
     const yes = hub.postMessage({ channelId: dmOf(id).id, author: { kind: "user", id: me }, body: "Yes, watch them", route: false });
     let r = await recordSetupStep(hub, hub.store.agent(id)!, { watch: [ads] }, yes);
-    expect(r).toMatchObject({ watched: [{ label: "Google Ads", watching: false, why: expect.stringMatching(/needs its own computer/) }] });
+    expect(r).toMatchObject({ watched: [{ label: "Google Ads", watching: false, why: expect.stringMatching(/has no computer of its own to look at it in a browser/) }] });
 
     // with one, the yes starts the watch, once
     hub.watches.stop();

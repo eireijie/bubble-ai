@@ -216,14 +216,13 @@ elif [ -n "$SERVICE" ]; then
   done
   [ -n "$up" ] || fail 'Bubble AI did not start; run bubble-ai doctor.'
   printf '%s\n' '✓ Started Bubble AI (starts again when you log in)'
-  bubble-ai setup-code 2>/dev/null | grep -v 'already has an owner' || true
+  LINK=$(PORT="$P" bubble-ai setup-code 2>/dev/null | grep -v 'already has an owner' || true)
+  [ -z "$LINK" ] || printf '%s\n' "$LINK"
   if [ -n "$DEVICE" ]; then
     set -- --local
     [ -z "$NAME" ] || set -- "$@" --name "$NAME"
     if bubble-ai service install node "$@" >>"$LOG" 2>&1; then printf '%s\n' '✓ This computer is ready to join when you finish getting ready'
-    else printf '%s\n' '✗ This computer needs a check; run bubble-ai doctor'; fi
-    # A connected computer also prepares its VM image in the background.
-    printf '%s\n' '◌ Getting computers ready for agents…'
+    else printf '%s\n' '✗ This computer needs a check; run bubble-ai doctor'; exit 1; fi
   fi
   apps=
   for app in claude codex gemini hermes kimi qwen; do
@@ -232,6 +231,9 @@ elif [ -n "$SERVICE" ]; then
   if [ -n "$apps" ]; then printf '%s\n' "✓ Found agent apps: $apps"; else printf '%s\n' '◌ Agent apps can be added in Bubble AI'; fi
   if command -v tailscale >/dev/null 2>&1 || [ -e /Applications/Tailscale.app ]; then printf '%s\n' '✓ Found Tailscale'; fi
   URL="http://localhost:$P"
+  # setup-code prints "Make your account at http://localhost:<port>/#/setup/<code>"
+  found=$(printf '%s\n' "$LINK" | sed -n 's|.*\(http://localhost:[0-9][0-9]*/#/setup/[^[:space:]]*\).*|\1|p' | head -n 1)
+  [ -n "$found" ] && URL=$found
   printf '%s\n' "Opening Bubble AI in your browser… $URL"
   if [ -n "$OPEN" ] && [ -z "${SSH_CONNECTION:-}" ]; then
     if [ "$(uname -s)" = Darwin ]; then open "$URL" >/dev/null 2>&1 || true

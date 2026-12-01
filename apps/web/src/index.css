@@ -472,11 +472,11 @@ body {
 .bubble.tail.me::after { right: -5px; background: var(--bubble-me); border-bottom-left-radius: 14px 12px; clip-path: polygon(0 0, 100% 100%, 0 100%); }
 .bubble.me { background: var(--bubble-me); color: var(--bubble-me-ink); margin-left: auto; }
 .bubble.me a, .bubble.me .wikilink { color: inherit; background: none; }
-.bubble.me code, .bubble.me pre { background: rgb(0 0 0 / 0.1); }
+.bubble.me :not(pre) > code, .bubble.me pre { background: rgb(0 0 0 / 0.1); }
 .bubble.me .mention, .bubble.me .mention.user, .bubble.me .mention.agent,
 :root .bubble.me .prose-w .mention.agent, :root[data-mode="dark"] .bubble.me .prose-w .mention.agent { background: rgb(0 0 0 / 0.1); color: inherit; }
 .bubble.me blockquote { color: inherit; opacity: 0.85; border-color: rgb(0 0 0 / 0.3); }
-.bubble.them pre, .bubble.them code { background: var(--panel); }
+.bubble.them pre, .bubble.them :not(pre) > code { background: var(--panel); }
 /* the quoted message above a reply, inside its bubble */
 .bubble .quote { display: block; text-align: left; border-left: 2px solid currentColor; padding-left: 0.6rem; margin-bottom: 0.35rem; font-size: 0.8125rem; line-height: 1.3; opacity: 0.8; cursor: pointer; }
 .bubble.them .quote { border-color: var(--faint); }
@@ -1132,10 +1132,15 @@ body.side-resizing iframe { pointer-events: none; }
 /* the glass over a background (the name at the top, the composer) is as solid as the agent's bubbles, so it never fades into a bright photo */
 :root[data-chat-wall] .chat-walled { --lg-bg: rgb(255 255 255 / 0.88); --lg-bg-strong: rgb(255 255 255 / 0.94); }
 :root[data-mode="dark"][data-chat-wall] .chat-walled { --lg-bg: rgb(26 26 28 / 0.86); --lg-bg-strong: rgb(38 38 40 / 0.9); }
-.chat-walled .bubble.them pre, .chat-walled .bubble.them code { background: rgb(0 0 0 / 0.06); }
-:root[data-mode="dark"] .chat-walled .bubble.them pre, :root[data-mode="dark"] .chat-walled .bubble.them code { background: rgb(255 255 255 / 0.08); }
+/* the small time and "new chat" lines sit on a solid pill over a background; the hairlines go */
+:root[data-chat-wall] .chat-walled .wall-pill { background: var(--lg-bg-strong); border-radius: 9999px; padding: 2px 8px; }
+:root[data-chat-wall] .chat-walled .wall-rule { visibility: hidden; }
+.chat-walled .bubble.them pre, .chat-walled .bubble.them :not(pre) > code { background: rgb(0 0 0 / 0.06); }
+:root[data-mode="dark"] .chat-walled .bubble.them pre, :root[data-mode="dark"] .chat-walled .bubble.them :not(pre) > code { background: rgb(255 255 255 / 0.08); }
 /* messages fade out as they scroll up under the floating header */
-.chat-scroll { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); }
+/* overflow-anchor off: Safari otherwise re-anchors while a tall message or a tool list changes height, and the list flickers between two messages */
+.chat-scroll { overflow-anchor: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); }
+.thread-scroll { overflow-anchor: none; }
 
 /* the composer over the background: a glass + , a glass pill for the text, and the round call/send button */
 .chat-walled .composer-box { background: var(--lg-bg); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); border-color: var(--lg-rim); box-shadow: inset 0 1px 0 var(--lg-edge), var(--lg-shadow); }
