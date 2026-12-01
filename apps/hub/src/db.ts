@@ -398,6 +398,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["background", "chosen", "INTEGER NOT NULL DEFAULT 1"],
   // what a sort decided, in a few words ("no: a small edit")
   ["runs", "note", "TEXT"],
+  // a reply that takes in more than its trigger: follow-ups folded in while the agent was busy, edits to answer again (RunExtra)
+  ["runs", "extra_json", "TEXT"],
   // a sort (triage.ts) already said these changes are worth a check, so they aren't sorted again
   ["app_events", "sorted", "INTEGER NOT NULL DEFAULT 0"],
   // from when agents could borrow a device's screen; only migrateLoans reads it now

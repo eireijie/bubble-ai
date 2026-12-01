@@ -24,6 +24,14 @@ function hookImages() {
   if (hooked) return;
   hooked = true;
   DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+    // a web link opens beside Bubble AI (a new tab, or the browser from the desktop app), never in place of it
+    if (node.nodeName === "A") {
+      if (/^https?:\/\//i.test(node.getAttribute("href") ?? "")) {
+        node.setAttribute("target", "_blank");
+        node.setAttribute("rel", "noopener noreferrer");
+      }
+      return;
+    }
     if (node.nodeName !== "IMG") return;
     const src = node.getAttribute("src") ?? "";
     const srcset = node.getAttribute("srcset");
