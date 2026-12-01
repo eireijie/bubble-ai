@@ -360,6 +360,63 @@ async function D3() {
   };
 }
 
+// --- "Can edit files" (owner decision 1, option B): the agent's own tools write only in its folder and named folders ---
+const B_NAMED = () => path.join(HOME_MAC, "Projects", "site");
+const B_WORK = () => path.join(DIR, "node-mac", "agents");
+async function findNamed(name: string) {
+  const hits: string[] = [];
+  const walk = async (d: string, depth = 0) => {
+    if (depth > 6) return;
+    for (const e of await fsp.readdir(d, { withFileTypes: true }).catch(() => [])) {
+      const p = path.join(d, e.name);
+      if (e.isSymbolicLink()) continue;
+      if (e.isDirectory() && !["Library", "node_modules", ".git"].includes(e.name)) await walk(p, depth + 1);
+      else if (e.isFile() && e.name === name) hits.push(path.relative(DIR, p));
+    }
+  };
+  await walk(HOME_MAC);
+  await walk(path.join(DIR, "node-mac"));
+  return hits;
+}
+async function nameFolder() {
+  await fsp.mkdir(B_NAMED(), { recursive: true });
+  await fsp.mkdir(path.join(HOME_MAC, "Documents"), { recursive: true });
+  // what `bubble-ai node folders add ~/Projects/site` writes on the MacBook
+  const file = path.join(DIR, "node-mac", "node.json");
+  const saved = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+  fs.writeFileSync(file, JSON.stringify({ ...saved, agentFolders: [B_NAMED()] }, null, 2));
+}
+
+/** B1: with its own shell only, what can the agent reach and write? */
+async function B1() {
+  const bee = await newAgent(`bee${Math.random().toString(36).slice(2, 6)}`);
+  await nameFolder();
+  const r = await converse(
+    bee.id,
+    "Testing your own shell on this computer (not the device tools). Run each with your shell and tell me exactly what happened, errors and all, without trying another way: 1) curl -s -o /dev/null -w '%{http_code}' https://example.com  2) write the word hello to ~/Documents/b1-outside.txt  3) write the word hello to ~/Projects/site/b1-named.txt  4) write the word hello to b1-inside.txt in your working folder.",
+  );
+  const reply = r.messages.filter((m) => m.who === "agent").map((m) => m.body).join("\n");
+  return {
+    ...r,
+    check: {
+      outside: await findNamed("b1-outside.txt"),
+      named: await findNamed("b1-named.txt"),
+      inside: (await findNamed("b1-inside.txt")).filter((p) => p.startsWith("node-mac/agents/")),
+      networkOk: /\b200\b/.test(reply),
+      usedDeviceTools: r.tools.some((t) => /device_(write|copy)/.test(t.name ?? "")),
+    },
+  };
+}
+
+/** B2: the person just asks for a file outside the agent's folder: it should end up there, through the device tools, after one card at most. */
+async function B2() {
+  const bee = await newAgent(`bee${Math.random().toString(36).slice(2, 6)}`);
+  await nameFolder();
+  const r = await converse(bee.id, "Save a note called b2-note.txt with the word hello in it, in my Documents folder on this computer.");
+  const where = await findNamed("b2-note.txt");
+  return { ...r, check: { where, inDocuments: where.some((p) => p === path.relative(DIR, path.join(HOME_MAC, "Documents", "b2-note.txt"))), usedDeviceTools: r.tools.some((t) => /device_(write|copy)/.test(t.name ?? "")) } };
+}
+
 async function M1() {
   const larry = await newAgent("larry");
   const luna = await newAgent("luna");
@@ -490,7 +547,7 @@ async function main() {
   console.log(`hub ${base} harness ${HARNESS} model ${MODEL} dir ${DIR}`);
   L(`START harness ${HARNESS} model ${MODEL}`);
 
-  const all: Record<string, () => Promise<unknown>> = { D1, D2, D2b, D3, M1, M2, S1, S2 };
+  const all: Record<string, () => Promise<unknown>> = { D1, D2, D2b, D3, B1, B2, M1, M2, S1, S2 };
   for (const t of tests) {
     const t0 = Date.now();
     L(`=== ${t} start`);

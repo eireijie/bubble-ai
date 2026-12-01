@@ -33,6 +33,7 @@ import { GOOSE_RELEASE, installRelease, type PinnedRelease } from "./release-ins
 const RELEASES: Record<string, PinnedRelease> = { goose: GOOSE_RELEASE };
 import { discoverAgents, readDiscovered } from "./discover.ts";
 import { agentFolder } from "./agent-dir.ts";
+import { cacheEnv, namedFolders } from "./agent-folders.ts";
 import { runFailed, withReason } from "./run-failure.ts";
 import { bringBack, mergeBranch, prepareCheckout, prepareClone } from "./git.ts";
 import { AppleBridge } from "./apple/index.ts";
@@ -78,6 +79,12 @@ export interface NodeConfig {
    * change, delete), with or without the screen. On unless set to false here (`bubble-ai node files off`).
    */
   shareFiles?: boolean;
+  /**
+   * Folders besides each agent's working folder that agents may change with their own tools at
+   * "Can edit files" (`bubble-ai node folders add <path>`). Their shells reach the network but
+   * write nowhere else; the person's other files go through Bubble AI's device tools, which ask first.
+   */
+  agentFolders?: string[];
   /** the code (hashed) that opens this screen from Bubble AI; set at the device, never sent to the hub */
   screenCode?: ScreenCode;
   /** Remote Desktop: this device's own VNC server for its screen (`bubble-ai node screen remote`) */
@@ -932,6 +939,10 @@ export class NodeDaemon {
     // did the harness get going (text, a tool call)? A resumed session that failed after that isn't rerun from scratch
     let progressed = false;
     // the agent's own account of its harness here (its folder), unless it runs inside its VM; then its connection, which wins
+    // "Can edit files": the harness's own tools change only the working folder, the folders named at this device, and a package cache
+    const cacheDir = path.join(this.cfg.dir, "cache");
+    const folders = access === "edit" && !inside ? [...namedFolders(readJson<Partial<NodeConfig>>(this.configFile, {}).agentFolders ?? this.cfg.agentFolders), cacheDir] : undefined;
+    if (folders) fs.mkdirSync(cacheDir, { recursive: true });
     const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
     if (!inside && !run.fresh && TAKEOVER_HARNESSES.has(agent.harness)) this.takeovers.set(`${agent.id}:${run.channelId}:${run.threadId ?? "main"}`, { sessionKey, harness: agent.harness, cwd, env: runEnv });
@@ -953,12 +964,13 @@ export class NodeDaemon {
           // off unless the device owner turned it on: the person's own plugins skip Bubble AI's screen switch and approvals
           ownPlugins: agent.settings?.ownPlugins === true,
           access,
+          folders,
           sessionId,
           mcp,
           browser,
           // MCP connectors go to the harness's own config; secrets go in its environment
           connectors: connectors.filter((c: ConnectorSpec) => c.kind !== "secret"),
-          env: runEnv,
+          env: folders ? { ...cacheEnv(cacheDir), ...runEnv } : runEnv,
           launch: inside ? vm!.launcher(run.runId, agent.id) : undefined,
           place: inside ? vmPlace(vm!) : undefined,
           connection: credential && run.credential ? { provider: run.credential.provider, kind: run.credential.kind } : undefined,

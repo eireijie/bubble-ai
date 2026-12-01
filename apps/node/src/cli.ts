@@ -16,6 +16,7 @@ import { rustdeskId, rustdeskInstalled, setUpRustdesk } from "./rustdesk.ts";
 import { codeProblem, hashCode, type CodeKind } from "./screen-lock.ts";
 import { installService, isService, serviceStatus, servicePort, uninstallService, type ServiceKind } from "./service.ts";
 import { NodeDaemon, normalizeHubUrl, type NodeConfig } from "./daemon.ts";
+import { expandHome, folderProblem } from "./agent-folders.ts";
 import { REPO_ROOT, RESTART_CODE, checkForUpdate, runUpdate, underKeeper, version, watchForUpdates } from "@bubble-ai/update";
 
 import { migrateHomes, defaultHubDataDir } from "./migrate-home.ts";
@@ -48,6 +49,8 @@ Usage:
       Control screen sharing and its code on this computer.
   bubble-ai node files on|off
       Let agents you allowed use files in your home folder here (on unless turned off).
+  bubble-ai node folders [add|remove <folder>]
+      Folders agents may change with their own tools at "Can edit files", besides their working folders.
   bubble-ai node rustdesk [off]
       Set up RustDesk to reach this computer from anywhere; its ID shows on this device's page.
   bubble-ai node pause | bubble-ai node resume
@@ -65,6 +68,7 @@ Settings in DIR/node.json (all optional):
   "shareScreen": true      what \`bubble-ai node screen on\` sets
   "noScreen": true         never offer this device's own screen, even if shareScreen is on
   "shareFiles": false      what \`bubble-ai node files off\` sets
+  "agentFolders": ["~/Projects/site"]   what \`bubble-ai node folders add\` sets
 `;
 
 const { values, positionals } = parseArgs({
@@ -181,6 +185,33 @@ if (values.help || !cmd) {
       : "Files are on. Agents you allowed (in Bubble AI, on each agent's page) can find, read, copy and change files in your home folder here, and ask you before deleting any. `bubble-ai node files off` to stop it.",
   );
   if (what && what !== "on" && what !== "off") process.exit(1);
+} else if (cmd === "node" && sub === "folders") {
+  // which folders agents' own tools may change here besides their working folders is decided at the device too
+  const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
+  const [what, target] = [positionals[2], positionals[3]];
+  const list = Array.isArray(saved.agentFolders) ? saved.agentFolders : [];
+  if ((what === "add" || what === "remove") && target) {
+    const full = path.resolve(expandHome(target));
+    if (what === "add") {
+      const problem = folderProblem(full);
+      if (problem) {
+        console.error(problem);
+        process.exit(1);
+      }
+    }
+    saved.agentFolders = what === "add" ? [...new Set([...list, full])] : list.filter((f) => path.resolve(expandHome(f)) !== full);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
+  } else if (what) {
+    console.error("usage: bubble-ai node folders [add|remove <folder>]");
+    process.exit(1);
+  }
+  const now = saved.agentFolders ?? [];
+  console.log(
+    now.length
+      ? `Agents at "Can edit files" can change files in their own working folders and in:\n${now.map((f) => `  ${f}`).join("\n")}\nEverything else here they can only read, or change through Bubble AI after asking you.`
+      : "Agents at \"Can edit files\" can change files only in their own working folders here; anything else they change through Bubble AI after asking you. `bubble-ai node folders add <folder>` to give them another folder.",
+  );
 } else if (cmd === "node" && sub === "rustdesk") {
   await rustdesk(positionals[2]);
 } else if (cmd === "node" && (sub === "pause" || sub === "resume")) {

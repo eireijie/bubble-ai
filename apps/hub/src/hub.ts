@@ -2371,6 +2371,10 @@ export class Hub {
       `Your memory vault: your private notes live under agents/${agent.id}/ (shorthand me/), shared notes under shared/, and people may give you other folders. Use the wisp MCP tools (memory_search, memory_read, memory_write, memory_remember, memory_share, memory_handoff) when they are available, and follow your memory skill (me/skills/memory/SKILL.md) whenever you save something.`,
       background ? "" : `Your final reply is posted in the chat. Do the work first with your tools (run it, check it, look it up), then reply with what you did or found, briefly and plainly. Don't describe a plan you could just carry out.`,
       background ? "" : `Files people mention are usually in your working folder; look there first before searching the whole computer.`,
+      // "Can edit files" (option B): the harness's own shell and file tools write only in the working folder and folders named at the device
+      (agent.settings?.access ?? "edit") === "edit" && !this.runsInComputer(agent)
+        ? `Your own shell and file tools can read anywhere and reach the web, but change files only in your working folder (and folders the person named at the device). To save or change a file anywhere else on a computer, use device_write or device_copy with that device's name. Apps that keep their data elsewhere, a browser above all, won't start from your shell: for a web page you need to see, click through or screenshot, use the computer tools.`
+        : "",
       background ? "" : `To hand work to another agent, use task_delegate; its result comes back to you in this chat by itself, so end your turn instead of waiting. To run a team that works in steps, use team_run. To ask another agent a quick question, start a message with its @handle and ask ("@luna what number did you give?"). Mentioning agents anywhere else, or telling them things, wakes nobody: don't thank or acknowledge other agents.`,
       background ? "" : `To send a file you made (a report, an image, a spreadsheet), call file_upload with its path; it's attached to your reply. Only say a file is attached after file_upload succeeded.`,
       asks.length
