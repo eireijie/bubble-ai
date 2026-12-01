@@ -42,6 +42,8 @@ struct ChannelView: View {
   @State private var justSent = false
   /** the chat holds its end: rows measured late can't push it away, until you scroll up yourself */
   @State private var stuckToEnd = true
+  /** stops the hold above from chasing a height that flips back and forth (ChatScroll.EndHold) */
+  @State private var endHold = ChatScroll.EndHoldBox()
   /** the scroll geometry as last seen, kept out of the view's state so scrolling doesn't redraw the chat */
   @State private var lastFrame = ChatScroll.LastFrame()
   /** "Show earlier messages" is loading: the message you were reading, to keep in its place on screen */
@@ -130,8 +132,8 @@ struct ChannelView: View {
     }
     // a lazy stack measures tall rows (a long reply, a code block) only as they come into view, so the content
     // keeps growing after the jump to the end and the end slides away; until you scroll yourself, keep it in view
-    .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in
-      if stuckToEnd { Bottom.follow(&position) }
+    .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in
+      if stuckToEnd, endHold.value.follows(height) { Bottom.follow(&position) }
     }
     .onScrollPhaseChange { _, phase, context in
       if phase == .interacting { stuckToEnd = false; keepPlace = nil }
@@ -289,6 +291,7 @@ struct ChannelView: View {
   /** To the end, and hold it there while late-measured rows settle. */
   private func followEnd() {
     stuckToEnd = true
+    endHold.value.reset()
     Bottom.follow(&position)
   }
 
@@ -845,6 +848,36 @@ enum ChatScroll {
   /** A box for the latest Frame: writing it on every scrolled point doesn't make SwiftUI redraw the chat. */
   final class LastFrame {
     var value = Frame(content: 0, visibleBottom: 0, bottomBar: 0)
+  }
+
+  /**
+   * Whether a change in the content's height should pull a chat that holds its end back to the end.
+   *
+   * Going to the end makes the lazy stack lay out other rows, which can change the height it reports, which
+   * asks for the end again. Usually that settles in a few steps. Sometimes it doesn't: the stack reports one
+   * height at one offset and another at the next (3594, 3649, 3594, ...), each scroll causing the next change
+   * inside the same frame, and the app hangs on opening the chat. A height that comes back is that loop:
+   * stop following until something real happens (a message, a send, the down button), which resets this.
+   */
+  struct EndHold: Equatable {
+    static let remembered = 6
+    private(set) var recent: [CGFloat] = []
+    private(set) var looping = false
+
+    mutating func follows(_ height: CGFloat) -> Bool {
+      if looping { return false }
+      if recent.contains(height) { looping = true; return false }
+      recent.append(height)
+      if recent.count > Self.remembered { recent.removeFirst() }
+      return true
+    }
+
+    mutating func reset() { recent = []; looping = false }
+  }
+
+  /** A box for the EndHold: changing it while the chat scrolls doesn't make SwiftUI redraw the chat. */
+  final class EndHoldBox {
+    var value = EndHold()
   }
 
   /** how close to the end still counts as at it (a scroll can settle a fraction of a point short) */

@@ -671,6 +671,25 @@ final class ChatTests: XCTestCase {
     XCTAssertEqual(store.backgroundVersion, 1)
   }
 
+
+  /** Opening a long chat hung the app: the content's height flipped between two values and each flip asked for the end again. */
+  func testEndHoldStopsWhenAHeightComesBack() {
+    var hold = ChatScroll.EndHold()
+    // rows being measured: the height keeps changing to new values, and the end is followed each time
+    for h: CGFloat in [3172, 19487, 20797, 21644, 3594, 3649] { XCTAssertTrue(hold.follows(h), "new height \(h)") }
+    XCTAssertFalse(hold.follows(3594), "a height that comes back is the loop")
+    XCTAssertFalse(hold.follows(3649), "and it stays stopped")
+    XCTAssertFalse(hold.follows(9999), "even for a new height, until something real happens")
+    hold.reset()
+    XCTAssertTrue(hold.follows(3594), "a new message or the down button starts it again")
+  }
+
+  func testEndHoldForgetsOldHeights() {
+    var hold = ChatScroll.EndHold()
+    XCTAssertTrue(hold.follows(100))
+    for h in 1...ChatScroll.EndHold.remembered { XCTAssertTrue(hold.follows(CGFloat(1000 + h))) }
+    XCTAssertTrue(hold.follows(100), "a height from long ago is not a loop")
+  }
 }
 
 
