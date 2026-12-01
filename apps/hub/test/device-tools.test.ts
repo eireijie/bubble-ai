@@ -120,8 +120,10 @@ beforeAll(async () => {
   macDaemon = new NodeDaemon({ hub: url, token: m.token, name: "Mac mini", dir: path.join(dir, "mac"), discoverHome: path.join(dir, "nohome"), shareScreen: true, allowFullAccess: true, noPrepare: true }, () => {}, { custom: adapter("mac") }, new MacHost({ dir: path.join(dir, "mac") }));
   serverDaemon.start();
   macDaemon.start();
-  await waitFor(() => hub.isNodeOnline(server) && hub.isNodeOnline(mac) && hub.store.nodeCapabilities(mac)?.fullAccess);
-  await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "tell" } } });
+  // both devices share files, so each gives the agent its "ask" default once it reports in; wait for
+  // both, or a late one would land after the PATCH below (it replaces the whole list)
+  await waitFor(() => hub.isNodeOnline(server) && hub.isNodeOnline(mac) && hub.store.nodeCapabilities(mac)?.fullAccess && !!hub.store.agent(agentId)?.settings.useDevices?.[server] && !!hub.store.agent(agentId)?.settings.useDevices?.[mac]);
+  await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [mac]: "tell", [server]: "ask" } } });
   // the agent's tools, as its harness gets them (the device tools only show up once it may use a device)
   const tools = await createWispMcp(agentApi);
   const [a, b] = InMemoryTransport.createLinkedPair();
@@ -143,7 +145,10 @@ describe("the person's devices, as if the agent ran on them", () => {
     const names = (await mcp.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(["devices_list", "device_run", "device_search", "device_read", "device_list", "device_write", "device_copy", "device_delete", "chat_move_suggest"]));
     const r = await call("devices_list");
-    expect(r.text).toBe("You run on linux-server.\nMac mini (macOS): online; allowed; deleting still asks first; you may look, change; its screen is on too (computer_switch)");
+    // its own device too: it asks once like any other (owner decision 2 is still open); that one
+    // reports the OS of the machine running this test
+    const here = process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
+    expect(r.text).toBe(`You run on linux-server.\nMac mini (macOS): online; allowed; deleting still asks first; you may look, change; its screen is on too (computer_switch)\nlinux-server (${here}): online; asks the person once, the first time; you may look, change; you run here`);
   });
 
   it("finds, reads and edits files there with Can edit files, but runs no commands", async () => {
