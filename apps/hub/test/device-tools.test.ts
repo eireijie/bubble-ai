@@ -312,7 +312,7 @@ describe("localhost pages on a computer that isn't where the agent runs", () => 
   const vm = (nodeId: string) => ({ id: "vm1", kind: "vm", name: "Shared computer", nodeId }) as unknown as Computer;
 
   it("knows a localhost address", () => {
-    for (const t of ["http://127.0.0.1:4812/", "localhost:3000", "https://localhost/a", "http://app.localhost:5173", "http://[::1]:8080", "http://0.0.0.0:80", "127.0.0.1:4812/cart"]) expect(loopbackHost(t)).not.toBeNull();
+    for (const t of ["http://127.0.0.1:4812/", "localhost:3000", "https://localhost/a", "http://app.localhost:5173", "http://[::1]:8080", "http://0.0.0.0:80", "127.0.0.1:4812/cart", "view-source:http://127.0.0.1:4812/"]) expect(loopbackHost(t)).not.toBeNull();
     for (const t of ["https://example.com", "http://10.0.0.5:4812", "file:///tmp/x", "~/Documents/a.pdf", "Safari", "http://localhost.example.com"]) expect(loopbackHost(t)).toBeNull();
   });
 

@@ -115,7 +115,8 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
         return { ok: true };
       }
       if (!driver.hostUrl) throw new ActionError(`${driver.label} can't reach this device's own localhost pages`);
-      const target = await driver.hostUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(a.target) ? a.target : `http://${a.target}`);
+      const [, prefix = "", url] = /^(view-source:)?(.*)$/is.exec(a.target.trim())!;
+      const target = prefix + (await driver.hostUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `http://${url}`));
       await driver.open(target);
       return { ok: true, opened: target };
     }

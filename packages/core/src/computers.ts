@@ -126,7 +126,8 @@ export const MAX_TRANSFER_BYTES = 50 * 1024 * 1024;
  * *.localhost ("localhost:3000" without a scheme too). Its host, or null.
  */
 export function loopbackHost(target: string): string | null {
-  const t = target.trim();
+  // "view-source:http://localhost:3000/" is the same page
+  const t = target.trim().replace(/^view-source:/i, "");
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(t) && !/^(localhost|127\.|\[::1\]|0\.0\.0\.0)/i.test(t)) return null;
   let u: URL;
   try {
