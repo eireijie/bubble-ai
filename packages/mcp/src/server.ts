@@ -508,7 +508,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       const cfg = service === "mcp" ? { ...(config ?? {}), ...(tool ? { tool, args: JSON.stringify(args ?? {}) } : {}), ...(resource ? { resource } : {}) } : config;
       const w = await client.startWatch({ service, app, key, config: cfg, label, everyMinutes: every_minutes });
       return text(
-        `Watching ${w.label} (${w.id}). ${w.estimate.note}${w.backgroundOn ? "" : " Background work is off for them, so changes will wait until it's on: ask them, then use settings_change with enabled true."}${w.announce ? ` They don't know yet: before you finish, tell them in one short message what you now watch and what you'll tell them about (message_person, about: "${w.announce}"), one message for everything you started.` : ""}`,
+        `Watching ${w.label} (${w.id}). ${w.estimate.note}${w.backgroundOn ? "" : " Background work is off for them, so changes will wait until it's on: ask them, then use settings_change with enabled true."}${w.announce ? ` They don't know yet: before you finish, tell them in one short message what you now watch and what you'll tell them about (message_person, about: "${w.announce}"), one message for everything you started. Only that: anything already there that needs them gets its own message with its own key.` : ""}`,
       );
     }),
   );
