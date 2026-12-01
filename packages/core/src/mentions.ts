@@ -38,7 +38,21 @@ export function asksSomething(body: string): boolean {
   if (/\?/.test(text)) return true;
   if (/\b(please|pls|can you|could you|would you|will you|i need you|need you to|let me know|tell me|send me|give me)\b/i.test(text)) return true;
   // an order at the start of a sentence: "Check the dates.", "Review this draft."
-  return /(^|[.!;:\n]\s*)(check|review|look at|look into|confirm|verify|find|draft|write|fix|make|run|try|update|answer|send|give|share|add|remove|explain|summarize|go ahead)\b/i.test(text.trim());
+  return /(^|[.!;:\n]\s*)(check|review|look at|look into|confirm|verify|find|draft|write|fix|make|run|try|update|answer|send|give|share|add|remove|explain|summarize|go ahead|ping)\b/i.test(text.trim());
+}
+
+/**
+ * Does an agent's message ask the agent `handle` something directly? It speaks to it (the message
+ * or one of its sentences opens with "@handle", or calls it "@handle, …") and asks for something
+ * from there on. "It's gone to @luna", "Thanks, @luna." and "@luna Understood." don't.
+ */
+export function asksAgent(body: string, handle: string): boolean {
+  const text = body.replace(/```[\s\S]*?```/g, "").replace(/`[^`]*`/g, "");
+  const h = handle.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const vocative = new RegExp(`(^|[.!?;\\n]\\s*|^\\s*(?:hey|hi|ok|okay|so|and)\\s+)@${h}(?![\\w-])|@${h}(?![\\w-])\\s*[,:]`, "i");
+  const m = vocative.exec(text);
+  if (!m) return false;
+  return asksSomething(text.slice(m.index + m[0].length));
 }
 
 export interface LoopGuardOptions {

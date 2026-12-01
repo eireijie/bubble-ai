@@ -557,7 +557,8 @@ function migrateTaskAssignee(db: Database.Database) {
       from_kind TEXT NOT NULL, from_id TEXT NOT NULL, to_agent_id TEXT REFERENCES agents(id) ON DELETE SET NULL,
       title TEXT NOT NULL, brief TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('open','in_progress','done','failed')),
       result TEXT, channel_id TEXT, thread_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      team_id TEXT, branch TEXT, review_of TEXT, merged_at TEXT, parent_id TEXT
+      team_id TEXT, branch TEXT, review_of TEXT, merged_at TEXT, parent_id TEXT,
+      origin_channel_id TEXT, origin_thread_id TEXT
     )`);
     db.exec(`INSERT INTO tasks_new (${columns}) SELECT ${columns} FROM tasks`);
     db.exec("DROP TABLE tasks");

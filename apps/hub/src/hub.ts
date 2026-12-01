@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, type Agent, parseMentions, addressedMentions, asksSomething, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST } from "@bubble-ai/core";
+import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, type Agent, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST } from "@bubble-ai/core";
 import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
 import { Terminals } from "./terminals.ts";
@@ -949,7 +949,10 @@ export class Hub {
       // the answer task_update already posted, repeated as the final reply (as-is, wrapped in a line
       // or two, or said again in other words)
       const same = (a: string, b: string) => !!a.trim() && !!b.trim() && a.includes(b.trim());
-      const repeatsTask = !!taskReply && !!reported && !reported.deletedAt && (same(taskReply.result, body) || (same(body, taskReply.result) && body.length <= taskReply.result.length + 300) || echoes(body, [taskReply.result]));
+      // a team's step that reported with task_update is finished: the next step has the work, and
+      // what it says after that ("sent it back to Luna") is narration nobody needs
+      const stepReported = !!onTask && onTask.from.kind === "user" && onTask.from.id === "system" && onTask.toAgentId === run.agentId && (onTask.status === "done" || onTask.status === "failed");
+      const repeatsTask = !!taskReply && !!reported && !reported.deletedAt && (stepReported || same(taskReply.result, body) || (same(body, taskReply.result) && body.length <= taskReply.result.length + 300) || echoes(body, [taskReply.result]));
       // or what it already posted in this chat with chat_send while it worked
       const sent = sentIds.map((id) => store.message(id)).filter((m): m is Message => !!m && !m.deletedAt && m.channelId === run.channelId);
       const echoed = !repeatsTask && body && !live.parts.some((p) => p.type === "file") ? sent.reverse().find((m) => echoes(body, [m.body])) : undefined;
@@ -1215,7 +1218,7 @@ export class Hub {
     else if (msg.author.kind !== "agent") for (const id of named) out.add(id);
     // an agent wakes another only by asking it something directly: "@luna what number did you say?"
     // Thanks, "understood", "it's gone to @luna" and notes about several agents wake nobody
-    else if (addressed.length === 1 && named.length === 1 && asksSomething(msg.body)) out.add(addressed[0]);
+    else if (named.length === 1 && asksAgent(msg.body, store.agent(named[0])?.handle ?? "")) out.add(named[0]);
     if (channel?.kind === "dm" && msg.author.kind === "user" && !out.size) {
       for (const m of store.channelMembers(channel.id)) if (m.kind === "agent") out.add(m.id);
     }

@@ -1937,10 +1937,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       body: `@${o.target.handle} New task **${task.title}**${task.brief.trim() && task.brief.trim() !== task.title.trim() ? `\n\n${task.brief}` : ""}`,
       parts: [{ type: "task" as const, taskId: task.id }, ...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name }))],
       hop: o.hop,
-      replyInThread: true,
+      // the one it's for is woken here, in the task's own thread; other names in the brief are talk
+      route: false,
       onBehalfOf: o.onBehalfOf,
     });
     db.prepare("UPDATE tasks SET thread_id = ? WHERE id = ?").run(msg.id, task.id);
+    hub.wake(o.target.id, msg, o.workspaceId, msg.id, o.onBehalfOf);
     hub.broadcast(o.workspaceId, { type: "tasks_changed" });
     return store.task(task.id)!;
   }

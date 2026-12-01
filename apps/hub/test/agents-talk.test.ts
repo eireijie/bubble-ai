@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { addressedMentions, asksSomething } from "@bubble-ai/core";
+import { addressedMentions, asksAgent, asksSomething } from "@bubble-ai/core";
 import { buildHub } from "../src/app.ts";
 import { echoes, type Hub } from "../src/hub.ts";
 
@@ -97,6 +97,13 @@ describe("who a message is addressed to", () => {
     expect(asksSomething("@scout Thanks!")).toBe(false);
     expect(asksSomething("@scout Understood. Marked it done with verdict approved again.")).toBe(false);
     expect(asksSomething("@hermy I haven't given Alex a number yet.")).toBe(false);
+    // to the agent named: at the start of a sentence, or called by name ("@sol, …")
+    expect(asksAgent("I'm @atlas; @sol, can you send it?", "sol")).toBe(true);
+    expect(asksAgent("Draft is in. @quill please fix paragraph 2.", "quill")).toBe(true);
+    expect(asksAgent("It's gone to @luna for fact-checking.", "luna")).toBe(false);
+    expect(asksAgent("Thanks, @luna.", "luna")).toBe(false);
+    expect(asksAgent("Thanks @luna, great work.", "luna")).toBe(false);
+    expect(asksAgent("@luna Understood.", "luna")).toBe(false);
   });
 
   it("wakes only the agent a person's message is for, not the ones named in passing", async () => {
@@ -251,8 +258,13 @@ describe("agents running a stepped team", () => {
     const after = (await api("GET", `/api/channels/${ch.id}/flows`)).data[0];
     const step2Id = Object.values(after.lanes as Record<string, { taskId: string | null; status: string }>).find((l) => l.status === "running")!.taskId!;
     clearRuns();
+    const step2 = hub.store.task(step2Id)!;
+    const quill = working("quill", step2.channelId!, step2.threadId, step2.threadId!);
     const since = mark();
-    await api("PATCH", `/api/tasks/${step2Id}`, { status: "done", result: "Webb launched on Dec 25, 2021 …" }, tokens.quill);
+    await api("PATCH", `/api/tasks/${step2Id}`, { status: "done", result: "Webb launched on Dec 25, 2021 …" }, tokens.quill, quill.headers);
+    // what a step's agent says after reporting is narration: it isn't posted
+    (hub as any).finishRun(hub.store.agent(agents.quill.id)!.workspaceId, hub.store.run(quill.runId)!, { finalText: "I made the fix and sent the post on to the next step for review." });
+    expect(hub.store.messages(step2.channelId!, { threadId: step2.threadId }).filter((m) => m.author.id === agents.quill.id && m.body.includes("sent the post on"))).toEqual([]);
     expect((await api("GET", `/api/channels/${ch.id}/flows`)).data[0].status).toBe("done");
     // Larry hears it in his DM, with the post
     const runs = runsSince(since);
