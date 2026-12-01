@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeArgs, claudeLiveFingerprint, claudeSandbox, codexArgs, codexEditSandbox } from "../src/index.ts";
+import { claudeArgs, claudeLiveFingerprint, claudeSandbox, codexAppServerArgs, codexArgs, codexEditSandbox } from "../src/index.ts";
 
 // "Can edit files" means the same on both harnesses (owner decision on PR 215, option B):
 // the network is open, and the harness's own tools write only in the working folder and the named folders.
@@ -61,6 +61,13 @@ describe("Codex at Can edit files", () => {
     expect(a.slice(0, 3)).toEqual(["exec", "resume", "t1"]);
     expect(a).toContain("sandbox_workspace_write.network_access=true");
     expect(a.join(" ")).not.toContain("writable_roots");
+  });
+
+  it("does the same through codex app-server", () => {
+    const a = codexAppServerArgs({ prompt: "", cwd: "/w", folders: ["/Users/p/site"] });
+    expect(a[0]).toBe("app-server");
+    expect(a).toContain("sandbox_workspace_write.network_access=true");
+    expect(a).toContain('sandbox_workspace_write.writable_roots=["/Users/p/site"]');
   });
 
   it("changes nothing at read-only or full", () => {
