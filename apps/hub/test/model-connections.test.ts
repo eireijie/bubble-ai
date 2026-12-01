@@ -166,7 +166,7 @@ afterAll(async () => {
   await daemon?.stop(1000);
   device?.ws.close();
   await close();
-  await fsp.rm(dir, { recursive: true, force: true });
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 describe("connecting keys", () => {
