@@ -1055,6 +1055,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const body = parse(z.object({ at: z.string().datetime().optional() }), req.body ?? {}, reply);
     if (!body) return;
     store.markRead(c.actor.id, ch.id, body.at);
+    // your other screens (another browser, the phone) drop the unread dot too
+    const lastReadAt = store.readState(c.actor.id, [ch.id])[ch.id]?.lastReadAt;
+    const me = c.actor.id;
+    if (lastReadAt) hub.broadcast(c.workspaceId, { type: "read", channelId: ch.id, lastReadAt }, (userId) => userId === me);
     return { ok: true };
   });
 
@@ -1111,7 +1115,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return { added: hub.react(msg.id, c.actor, body.emoji, body.on), reactions: store.reactions([msg.id])[msg.id] ?? [] };
   });
 
-  /** Fix your own message. Agents that were asked aren't asked again. */
+  /** Fix your own message. Agents that answered your latest message answer it again as it now reads (Hub.editMessage). */
   app.patch("/api/messages/:id", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;

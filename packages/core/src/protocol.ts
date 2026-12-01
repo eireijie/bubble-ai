@@ -378,6 +378,8 @@ export type ClientEvent =
   /** a deleted message, or a system notice that no longer applies (the "queued until its device reconnects" line once the run starts) */
   | { type: "message_removed"; messageId: string; channelId: string; threadId: string | null }
   | { type: "agent_status"; agentId: string; status: "online" | "busy" | "offline" }
+  /** you read a channel on another screen: its unread count is 0 up to `lastReadAt` (sent only to you) */
+  | { type: "read"; channelId: string; lastReadAt: string }
   /** someone took an agent's keyboard (its runs wait), or handed it back (userId null) */
   | { type: "keyboard"; agentId: string; userId: string | null }
   /**

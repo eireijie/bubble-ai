@@ -481,6 +481,13 @@ export const useStore = create<State>((set, get) => ({
         agents: s.agents.map((a) => (a.id === e.agentId ? { ...a, status: e.status } : a)),
         live: e.status === "busy" ? s.live : Object.fromEntries(Object.entries(s.live).filter(([, r]) => r.agentId !== e.agentId)),
       }));
+    } else if (e.type === "read") {
+      // read on another screen: nothing up to then is unread here either
+      set((s) => ({
+        channels: s.channels.map((c) =>
+          c.id === e.channelId && (!c.lastReadAt || c.lastReadAt < e.lastReadAt) ? { ...c, unread: c.last && c.last.at > e.lastReadAt ? c.unread : 0, lastReadAt: e.lastReadAt } : c,
+        ),
+      }));
     } else if (e.type === "keyboard") {
       set((s) => {
         const keyboard = { ...s.keyboard };
