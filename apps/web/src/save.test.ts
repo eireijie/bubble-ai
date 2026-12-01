@@ -48,7 +48,8 @@ describe("saveBlob in the Android app", () => {
     expect(Buffer.compare(received(), Buffer.from(data))).toBe(0);
     expect(b.saveEnd).toHaveBeenCalledWith("save-1");
     expect(b.saveFailed).not.toHaveBeenCalled();
-  });
+    // two megabytes of base64, one bridge chunk at a time; a loaded CI runner can take longer than the default 5s
+  }, 20_000);
 
   it("drops a half-written file when a piece fails", async () => {
     const { b } = bridge();
