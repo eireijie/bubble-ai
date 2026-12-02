@@ -12,7 +12,7 @@ settings:
     SWIFT_STRICT_CONCURRENCY: minimal
     # Bubble AI and its tests do not declare App Intents.
     LM_SKIP_METADATA_EXTRACTION: YES
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.1.15"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Wisp:
