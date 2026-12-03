@@ -41,6 +41,8 @@ import { DeviceMcp } from "./device-mcp.ts";
 
 /** How often a device looks again at whether its harnesses are signed in (someone may do it in a terminal). */
 const SIGN_IN_CHECK_MS = 20_000;
+/** How often the hub hears which runs are still here, so one lost on the way doesn't hold its chat. */
+const RUNS_HELD_MS = 2 * 60_000;
 /** How often a Mac looks again at its Apple permissions (someone may change them in System Settings). */
 const APPLE_CHECK_MS = 60_000;
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
@@ -118,6 +120,9 @@ export class NodeDaemon {
   private backoff = 1000;
   private queues = new Map<string, Promise<void>>();
   private aborts = new Map<string, AbortController>();
+  /** runs the hub sent that haven't reported back yet (working, or waiting behind another of the same agent) */
+  private held = new Set<string>();
+  private heldTimer: ReturnType<typeof setInterval> | null = null;
   /** Claude Code processes kept per chat between messages, when that's on */
   private live: LiveSessions | null;
   /** agents whose harness is running right here (not in a VM), with how many runs each: they may use this screen */
@@ -467,6 +472,7 @@ export class NodeDaemon {
   async stop(wait = 5000) {
     this.stopped = true;
     if (this.signInTimer) clearInterval(this.signInTimer);
+    if (this.heldTimer) clearInterval(this.heldTimer);
     if (this.appleTimer) clearInterval(this.appleTimer);
     fs.unwatchFile(this.configFile, this.onLocalChange);
     for (const a of this.aborts.values()) a.abort();
@@ -584,6 +590,9 @@ export class NodeDaemon {
       this.log(`connected to ${this.cfg.hub} as "${this.cfg.name}" hosting ${agents.map((a) => "@" + a.handle).join(", ") || "no agents yet"}`);
       this.send({ type: "hello", nodeName: this.cfg.name, agents: agents.map((a) => a.id), version: await version() });
       this.flushOutbox();
+      this.sendHeld();
+      this.heldTimer ??= setInterval(() => this.sendHeld(), RUNS_HELD_MS);
+      this.heldTimer.unref?.();
       await this.sendCapabilities();
       // the hub may have restarted: say again which agents have their own screen on the shared computer
       void this.computers.resendAgentScreens?.().catch(() => {});
@@ -788,7 +797,9 @@ export class NodeDaemon {
       if (this.local.paused) return this.send({ type: "run_failed", runId: msg.run.runId, error: `${this.cfg.name} is paused; ask again once someone resumes it there` });
       // one run at a time per agent so its harness session stays consistent
       const prev = this.queues.get(msg.run.agentId) ?? Promise.resolve();
-      const next = prev.then(() => this.execute(msg.run));
+      const runId = msg.run.runId;
+      this.held.add(runId);
+      const next = prev.then(() => this.execute(msg.run)).finally(() => this.held.delete(runId));
       this.queues.set(msg.run.agentId, next.catch(() => undefined));
     } else if (msg.type === "cancel") {
       this.aborts.get(msg.runId)?.abort();
@@ -813,6 +824,11 @@ export class NodeDaemon {
         (err) => this.send({ type: "git_done", requestId: msg.requestId, ok: false, output: (err as Error).message }),
       );
     }
+  }
+
+  /** Tell the hub which runs are here (only while connected: on reconnect it hears it again first thing). */
+  private sendHeld() {
+    if (this.ws?.readyState === WebSocket.OPEN) this.send({ type: "runs_held", runIds: [...this.held] });
   }
 
   private async execute(run: RunRequest) {

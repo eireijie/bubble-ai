@@ -235,6 +235,12 @@ export const NodeToHub = z.discriminatedUnion("type", [
   z.object({ type: z.literal("shared_signin_renewed"), connectionId: z.string().max(64), secret: ConnectionSecret }),
   z.object({ type: z.literal("run_event"), runId: z.string(), event: AgentEvent }),
   z.object({ type: z.literal("run_done"), runId: z.string(), finalText: z.string() }),
+  /**
+   * The runs this device holds right now (working on, or waiting their turn behind another), sent on
+   * connect and every few minutes: a run the hub thinks is running here that isn't in the list was
+   * lost on the way (a dropped connection, a crash), and would otherwise hold its chat forever.
+   */
+  z.object({ type: z.literal("runs_held"), runIds: z.array(z.string().max(64)).max(1000) }),
   /** `reason` is why, as a code (see runFailureReason); devices from before it send none and the hub works it out */
   z.object({ type: z.literal("run_failed"), runId: z.string(), error: z.string(), reason: z.enum(RUN_FAILURE_REASONS).optional() }),
   z.object({ type: z.literal("git_done"), requestId: z.string(), ok: z.boolean(), output: z.string() }),
