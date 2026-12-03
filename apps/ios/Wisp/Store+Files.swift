@@ -39,7 +39,9 @@ extension Store {
     let dir = URL.cachesDirectory.appending(path: "files/\(id)", directoryHint: .isDirectory)
     let url = dir.appending(path: safe.isEmpty ? "file" : safe)
     if FileManager.default.fileExists(atPath: url.path()) { return url }
-    let data = try await fetch { try await $0.raw("GET", "/api/files/\(id)", body: Optional<Empty>.none) }
+    // a file is one long request, often over a slower path than chat (a relayed Tailscale link on
+    // cellular, say): it gets the same allowance as an upload instead of the 30 seconds a chat call gets
+    let data = try await fetch { try await $0.withTimeout(120).raw("GET", "/api/files/\(id)", body: Optional<Empty>.none) }
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     try data.write(to: url, options: .atomic)
     return url
