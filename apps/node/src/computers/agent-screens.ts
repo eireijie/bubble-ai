@@ -49,7 +49,7 @@ export interface ScreenHost {
   /** run argv in the VM as its user, on this display */
   inVm(display: number, argv: string[], opts?: { input?: string; timeoutMs?: number; env?: Record<string, string> }): ReturnType<Runner>;
   sh(display: number): ShRunner;
-  shell(command: string, timeoutSec: number, display: number): Promise<RunOutput>;
+  shell(command: string, timeoutSec: number, display: number, secretEnv?: Record<string, string>): Promise<RunOutput>;
   inspectAt(x: number, y: number, cdpPort?: number): Promise<PageElement | null>;
   fillLogin(login: { site: string; username: string; password: string; otp?: string }, cdpPort?: number): Promise<LoginFillResult>;
   vncPort(port: number): Promise<Duplex>;
@@ -95,7 +95,7 @@ export class AgentScreen implements Driver {
     if (r.code !== 0) throw new Error(r.stderr.trim() || "couldn't open it");
   };
   hostUrl = (url: string) => (this.host.vm.hostUrl ? this.host.vm.hostUrl(url) : Promise.reject(new Error(`${this.label} can't reach this device's own localhost pages`)));
-  run = async (command: string, timeoutSec: number) => this.host.shell(command, timeoutSec, (await this.host.screen(this.agentId)).display);
+  run = async (command: string, timeoutSec: number, secretEnv?: Record<string, string>) => this.host.shell(command, timeoutSec, (await this.host.screen(this.agentId)).display, secretEnv);
 
   start = () => this.host.vm.start!();
   stop = () => this.host.vm.stop!();

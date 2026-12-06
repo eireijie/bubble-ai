@@ -165,7 +165,8 @@ export const ComputerAction = z.discriminatedUnion("action", [
   /** a key or combination, e.g. "Enter", "ctrl+l", "cmd+shift+t" */
   z.object({ action: z.literal("key"), keys: z.string().min(1).max(100) }),
   /** a shell command on the computer (VMs and cloud computers) */
-  z.object({ action: z.literal("run"), command: z.string().min(1).max(20_000), timeout: z.number().int().min(1).max(600).optional() }),
+  /** `secretEnv` (set by the hub from the Vault, never an agent): variables for this one command, sent on stdin, never in arguments */
+  z.object({ action: z.literal("run"), command: z.string().min(1).max(20_000), timeout: z.number().int().min(1).max(600).optional(), secretEnv: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/), z.string().max(20_000)).optional() }),
   /** open a URL, file or app the way double-clicking it would */
   /** `viaHost` (set by the hub, never an agent): a localhost URL means the device this VM runs on, so open it through that device */
   z.object({ action: z.literal("open"), target: z.string().min(1).max(4000), viaHost: z.boolean().optional() }),

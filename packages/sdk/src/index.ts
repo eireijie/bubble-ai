@@ -1,4 +1,4 @@
-import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
+import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
 
 export interface WispClientOptions {
   url: string; // hub base URL, e.g. http://localhost:4747
@@ -203,6 +203,22 @@ export class WispClient {
   /** Sign in to a website on this agent's own computer with a login from the person's password manager; may ask them first. */
   fillLogin(site: string, account?: string) {
     return this.request<{ status: "filled" | "not_filled" | "asked"; message: string; approvalId?: string }>("POST", "/api/logins/fill", { site, ...(account ? { account } : {}) });
+  }
+  /** The Vault items this agent could use (names, types, sites) and whether it may now or must ask. Never a value. */
+  vaultMine() {
+    return this.request<VaultListing[]>("GET", "/api/vault/mine");
+  }
+  /** One HTTP request made by Bubble AI with a Vault item's values put into its {{KEY}}s. */
+  vaultFetch(req: { item: string; url: string; method?: string; headers?: Record<string, string>; body?: string }) {
+    return this.request<{ status: "done" | "asked"; message: string; approvalId?: string; response?: { status: number; contentType: string | null; body: string } }>("POST", "/api/vault/fetch", req);
+  }
+  /** One command on this agent's computer with a Vault item's values in its environment. */
+  vaultRun(item: string, command: string, timeout?: number) {
+    return this.request<{ status: "done" | "asked"; message: string; approvalId?: string; exitCode?: number; output?: string }>("POST", "/api/vault/run", { item, command, ...(timeout ? { timeout } : {}) });
+  }
+  /** A Vault note's text. */
+  vaultRead(item: string) {
+    return this.request<{ status: "done" | "asked"; message: string; approvalId?: string; text?: string }>("POST", "/api/vault/read", { item });
   }
   /** Which Apple apps this agent may use and how far (1 read, 2 read and change); empty when none. */
   appleMine() {

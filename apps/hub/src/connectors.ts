@@ -77,21 +77,21 @@ export class ConnectorStore {
   /** A remote connector's address with its values filled in, as agents reach it. */
   serverUrl(connectorId: string): string | null {
     const r = this.row(connectorId);
-    return r?.kind === "mcp-http" && r.url ? fillTemplate(r.url, JSON.parse(r.env_json)) : null;
+    return r?.kind === "mcp-http" && r.url ? fillTemplate(r.url, this.envOf(r)) : null;
   }
 
   /** A connector's own values, secrets in the clear: for the hub itself (watches), never for an API answer. */
   values(connectorId: string): Record<string, string> | null {
     const r = this.row(connectorId);
-    return r?.enabled ? (JSON.parse(r.env_json) as Record<string, string>) : null;
+    return r?.enabled ? this.envOf(r) : null;
   }
 
   /** The headers a remote connector sends, values filled in (no sign-in token). */
   serverHeaders(connectorId: string): Record<string, string> {
     const r = this.row(connectorId);
     if (!r) return {};
-    const env = JSON.parse(r.env_json) as Record<string, string>;
-    return Object.fromEntries(Object.entries(JSON.parse(r.headers_json) as Record<string, string>).map(([k, v]) => [k, fillTemplate(v, env)]).filter(([, v]) => !/\{\{/.test(v)));
+    const env = this.envOf(r);
+    return Object.fromEntries(Object.entries(this.headersOf(r)).map(([k, v]) => [k, fillTemplate(v, env)]).filter(([, v]) => !/\{\{/.test(v)));
   }
 
   /** Before a run: refresh sign-ins to the agent's remote connectors that are about to expire. */
@@ -112,8 +112,8 @@ export class ConnectorStore {
 
   /** As people see it: secret values masked. */
   private view(r: ConnectorRow): Connector {
-    const env = JSON.parse(r.env_json) as Record<string, string>;
-    const headers = JSON.parse(r.headers_json) as Record<string, string>;
+    const env = this.envOf(r);
+    const headers = this.headersOf(r);
     const plain = plainFields(r.catalog_id);
     return {
       id: r.id,
@@ -166,8 +166,8 @@ export class ConnectorStore {
         c.kind === "mcp-stdio" ? (c.command ?? null) : null,
         JSON.stringify(c.kind === "mcp-stdio" ? (c.args ?? []) : []),
         c.kind === "mcp-http" ? (c.url ?? null) : null,
-        JSON.stringify(c.kind === "mcp-http" ? dropBlank(c.headers ?? {}) : {}),
-        JSON.stringify(dropBlank(c.env ?? {})),
+        this.secrets.pack(c.kind === "mcp-http" ? dropBlank(c.headers ?? {}) : {}),
+        this.secrets.pack(dropBlank(c.env ?? {})),
         c.enabled === false ? 0 : 1,
         c.allAgents ? 1 : 0,
         c.allAgents ? now() : null,
@@ -175,6 +175,7 @@ export class ConnectorStore {
         by,
         now(),
       );
+    this.version++;
     return this.get(cid)!;
   }
 
@@ -189,8 +190,8 @@ export class ConnectorStore {
     if (!r) return undefined;
     const keep = (next: Record<string, string> | undefined, prev: Record<string, string>) =>
       next === undefined ? prev : dropBlank(Object.fromEntries(Object.entries(next).map(([k, v]) => [k, isMasked(v) ? (prev[k] ?? "") : v])));
-    const savedEnv = JSON.parse(r.env_json) as Record<string, string>;
-    const savedHeaders = JSON.parse(r.headers_json) as Record<string, string>;
+    const savedEnv = this.envOf(r);
+    const savedHeaders = this.headersOf(r);
     let env = keep(patch.env, savedEnv);
     let headers = keep(patch.headers, savedHeaders);
     // a `{{KEY}}` in the URL means a new value can move it too, so compare where it really goes
@@ -211,8 +212,8 @@ export class ConnectorStore {
         r.kind === "mcp-stdio" ? (patch.command ?? r.command) : null,
         r.kind === "mcp-stdio" && patch.args ? JSON.stringify(patch.args) : r.args_json,
         r.kind === "mcp-http" ? (patch.url ?? r.url) : null,
-        JSON.stringify(r.kind === "mcp-http" ? headers : {}),
-        JSON.stringify(env),
+        this.secrets.pack(r.kind === "mcp-http" ? headers : {}),
+        this.secrets.pack(env),
         patch.enabled === undefined ? r.enabled : patch.enabled ? 1 : 0,
         patch.allAgents === undefined ? r.all_agents : patch.allAgents ? 1 : 0,
         // turning "every agent" on is when they all got it
@@ -221,11 +222,56 @@ export class ConnectorStore {
         connectorId,
       );
     if (r.kind === "mcp-stdio" && patch.nodeId !== undefined && patch.nodeId !== r.node_id) this.db.prepare("DELETE FROM device_tools WHERE connector_id = ?").run(connectorId);
+    this.version++;
     return this.get(connectorId);
   }
 
   remove(connectorId: string) {
     this.db.prepare("DELETE FROM connectors WHERE id = ?").run(connectorId);
+    this.version++;
+  }
+
+  /**
+   * A connector's values and headers are sealed with the hub's key (secret-box.ts) like every other
+   * secret it keeps; a row saved before that was plain JSON and still reads.
+   */
+  private envOf(r: ConnectorRow): Record<string, string> {
+    return this.secrets.open<Record<string, string>>(r.env_json) ?? {};
+  }
+
+  private headersOf(r: ConnectorRow): Record<string, string> {
+    return this.secrets.open<Record<string, string>>(r.headers_json) ?? {};
+  }
+
+  /** Startup: seal values and headers an earlier version saved as plain JSON. Returns how many rows changed. */
+  sealSaved(): number {
+    let n = 0;
+    for (const r of this.db.prepare("SELECT id, env_json, headers_json FROM connectors").all() as { id: string; env_json: string; headers_json: string }[]) {
+      const env = this.secrets.sealPlain(r.env_json);
+      const headers = this.secrets.sealPlain(r.headers_json);
+      if (!env && !headers) continue;
+      this.db.prepare("UPDATE connectors SET env_json = ?, headers_json = ? WHERE id = ?").run(env ?? r.env_json, headers ?? r.headers_json, r.id);
+      n++;
+    }
+    if (n) this.version++;
+    return n;
+  }
+
+  /** Bumped on every change, so the hub knows when to re-read the secret values it hides from chat. */
+  version = 0;
+
+  /**
+   * The secret values a workspace's connectors hold (not the ones a catalog entry calls plain, nor
+   * `{{KEY}}`-only headers), for the hub to hide wherever they'd otherwise be shown or saved.
+   */
+  secretValues(workspaceId: string): string[] {
+    const out: string[] = [];
+    for (const r of this.db.prepare("SELECT * FROM connectors WHERE workspace_id = ?").all(workspaceId) as ConnectorRow[]) {
+      const plain = plainFields(r.catalog_id);
+      for (const [k, v] of Object.entries(this.envOf(r))) if (!plain.has(k)) out.push(v);
+      for (const [k, v] of Object.entries(this.headersOf(r))) if (literalHeader(v) && !plainHeader(r.catalog_id, k, v)) out.push(v.replace(/^(Bearer|Basic|Token)\s+/i, ""));
+    }
+    return out;
   }
 
   /**
@@ -290,8 +336,8 @@ export class ConnectorStore {
   }
 
   private rowHoldsSecrets(r: ConnectorRow): boolean {
-    if (Object.keys(JSON.parse(r.env_json)).length) return true;
-    if (Object.values(JSON.parse(r.headers_json) as Record<string, string>).some(literalHeader)) return true;
+    if (Object.keys(this.envOf(r)).length) return true;
+    if (Object.values(this.headersOf(r)).some(literalHeader)) return true;
     // any saved sign-in counts, even one this hub can't open (storage.key replaced): erring towards
     // "holds secrets" keeps the connector on its creator's devices until it's signed in again
     return !!this.db.prepare("SELECT 1 FROM connector_auth WHERE connector_id = ? AND tokens_json IS NOT NULL").get(r.id);
@@ -353,11 +399,11 @@ export class ConnectorStore {
   }
 
   private specOf(r: ConnectorRow, name: string): ConnectorSpec {
-    const env = JSON.parse(r.env_json) as Record<string, string>;
+    const env = this.envOf(r);
       if (r.kind === "mcp-stdio") return { name, kind: r.kind, command: fillTemplate(r.command ?? "", env), args: (JSON.parse(r.args_json) as string[]).map((a) => fillTemplate(a, env)), env };
       if (r.kind === "mcp-http") {
         const headers = Object.fromEntries(
-          Object.entries(JSON.parse(r.headers_json) as Record<string, string>)
+          Object.entries(this.headersOf(r))
             .map(([k, v]) => [k, fillTemplate(v, env)] as const)
             // a header whose only value was optional and left empty isn't sent
             .filter(([, v]) => !/\{\{\s*[A-Za-z_]\w*\s*\}\}/.test(v) && v.replace(/^Bearer\s*/i, "").trim() !== ""),
@@ -380,7 +426,7 @@ export class ConnectorStore {
       const name = slugs.get(r.id)!;
       const does = connectorDoes(r.catalog_id);
       const label = oneLine(r.name) === name ? name : `${oneLine(r.name)} (${name})`;
-      if (r.kind === "secret") return `- ${label}: ${does ? `${does} ` : ""}A key in your environment: ${Object.keys(JSON.parse(r.env_json)).join(", ")}.`;
+      if (r.kind === "secret") return `- ${label}: ${does ? `${does} ` : ""}A key in your environment: ${Object.keys(this.envOf(r)).join(", ")}.`;
       const linked = this.linked.get(r.id);
       const hub = linked?.picked === false ? ` No apps are picked inside ${oneLine(r.name)} yet; if a task needs one, ask them to pick it on ${oneLine(r.name)}'s page.` : linked?.picked && linked.names.length ? ` Apps picked there: ${linked.names.slice(0, 12).join(", ")}.` : "";
       return `- ${label}: ${does ?? "Tools from an MCP server your owner added."}${hub} Its tools are named mcp__${name}__… (or ${name}.…, depending on your harness).`;

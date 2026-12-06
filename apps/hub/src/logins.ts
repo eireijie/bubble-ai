@@ -1,11 +1,13 @@
 import { LOGIN_SOURCE_LABEL, siteMatches, siteOf, type Agent, type Approval, type LoginFillResult, type LoginRequest, type LoginSourceKind, type LoginSummary } from "@bubble-ai/core";
 import type { Hub } from "./hub.ts";
+import { shareOnDemand } from "./shared-computer.ts";
 
 /**
- * Agents signing in to websites with logins from the person's password manager (Settings →
- * Logins). Bubble AI keeps only the manager's access token: each password is read at the moment it's
- * filled, goes straight to the agent's computer, and is put into the page there only if the page
- * is on the login's site. The agent hears "filled", never the password.
+ * Agents signing in to websites with a login from Bubble AI's own Vault (vault-items.ts) or the
+ * person's password manager (Settings → Logins). For a password manager Bubble AI keeps only its
+ * access token: each password is read at the moment it's filled, goes straight to the agent's
+ * computer, and is put into the page there only if the page is on the login's site. The agent hears
+ * "filled", never the password. Who may use which login lives in the Vault's grants (`op:<id>`).
  */
 
 /** A login as the password manager has it, without its secrets. */
@@ -45,11 +47,11 @@ interface Connection {
 }
 
 const SOURCE_KEY = "logins.source";
-const ALWAYS_KEY = "logins.always";
 /** how long the list from the password manager is reused */
 const LIST_TTL_MS = 60_000;
 /** after a yes, more fills of the same login (a sign-in spread over two pages) don't ask again */
 const PASS_MS = 10 * 60_000;
+const opRef = (itemId: string) => `op:${itemId}`;
 
 /** 1Password, through a service account that can see a vault named "Agents" (or only one vault). */
 export const openOnePassword: LoginSourceOpener = async (_kind, token) => {
@@ -96,7 +98,6 @@ export class Logins {
   open: LoginSourceOpener = openOnePassword;
   private sources = new Map<string, { token: string; source: Promise<LoginSource> }>();
   private lists = new Map<string, { at: number; logins: Promise<SourceLogin[]> }>();
-  private passes = new Map<string, number>();
 
   constructor(private hub: Hub) {}
 
@@ -133,36 +134,35 @@ export class Logins {
 
   disconnect(workspaceId: string) {
     this.hub.store.setSetting(workspaceId, SOURCE_KEY, null);
-    this.hub.store.setSetting(workspaceId, ALWAYS_KEY, null);
+    this.hub.store.db.prepare("DELETE FROM vault_grants WHERE workspace_id = ? AND item_ref LIKE 'op:%'").run(workspaceId);
     this.sources.delete(workspaceId);
     this.lists.delete(workspaceId);
   }
 
   /** The logins agents can use, with who may use each without asking. */
   async list(workspaceId: string, fresh = false): Promise<LoginSummary[]> {
-    const always = this.always(workspaceId);
-    return (await this.sourceLogins(workspaceId, fresh)).map((l) => ({ ...l, always: always[l.id] ?? [] }));
+    return (await this.sourceLogins(workspaceId, fresh)).map((l) => ({ ...l, always: this.hub.vaultItems.grants(workspaceId, opRef(l.id)).filter((g) => !g.until).map((g) => g.agentId) }));
   }
 
-  /** Stop letting an agent use a login without asking. */
-  forget(workspaceId: string, itemId: string, agentId: string) {
-    const always = this.always(workspaceId);
-    always[itemId] = (always[itemId] ?? []).filter((a) => a !== agentId);
-    if (!always[itemId].length) delete always[itemId];
-    this.hub.store.setSetting(workspaceId, ALWAYS_KEY, JSON.stringify(always));
-    for (const k of this.passes.keys()) if (k === `${agentId}:${itemId}`) this.passes.delete(k);
+  /** Stop letting an agent use a login (for good or for the moment). */
+  forget(workspaceId: string, itemId: string, agentId: string, by: string | null = null) {
+    this.hub.vaultItems.revoke(workspaceId, opRef(itemId), itemId, agentId, { kind: by ? "user" : "system", id: by });
   }
 
   /**
    * An agent wants to sign in to `site` on its computer: fill it now if it may, else ask the
    * person who connected the password manager.
    */
-  async request(agent: Agent, site: string, account: string | undefined, requestedBy: string | null): Promise<{ filled: LoginFillResult; login: LoginSummary } | { asked: string; login: LoginSummary }> {
-    const c = this.connection(agent.workspaceId);
-    if (!c) throw new LoginError("No password manager is connected (Settings → Logins). Use computer_ask_human so the person signs in themselves.", 412);
+  async request(agent: Agent, site: string, account: string | undefined, requestedBy: string | null): Promise<{ filled: LoginFillResult; login: LoginSummary } | { asked: string; login: LoginSummary } | { vault: { status: "filled" | "not_filled" | "asked"; message: string; approvalId?: string } }> {
     this.computerOf(agent);
     const want = siteOf(site);
     if (!want) throw new LoginError(`"${site}" isn't a website address`);
+    // the Vault's own logins come first
+    const own = this.hub.vaultItems.loginsFor(agent.workspaceId, want, account);
+    if (own.length > 1) throw new LoginError(`There are ${own.length} logins for ${want}: ${own.map((l) => l.username || l.name).join(", ")}. Call again with account set to one of them.`, 409);
+    if (own.length === 1) return { vault: await this.hub.vaultItems.fillLogin(agent, own[0].id, requestedBy) };
+    const c = this.connection(agent.workspaceId);
+    if (!c) throw new LoginError(`There's no saved login for ${want}${account ? ` as ${account}` : ""}. Use computer_ask_human so the person signs in themselves, or ask them to add it to the Vault.`, 404);
     const all = await this.list(agent.workspaceId);
     let matches = all.filter((l) => siteMatches(want, l.site));
     if (account) matches = matches.filter((l) => l.username.toLowerCase() === account.trim().toLowerCase() || l.title.toLowerCase() === account.trim().toLowerCase());
@@ -173,7 +173,10 @@ export class Logins {
     const where = this.hub.whereIs(agent.id);
     if (!where) throw new LoginError("nobody to ask: this workspace has no owner", 409);
     const ask: LoginRequest = { itemId: login.id, title: login.title, site: login.site, username: login.username, source: c.kind, ownerId: c.connectedBy, requestedBy };
+    const waiting = this.hub.store.db.prepare("SELECT id FROM approvals WHERE agent_id = ? AND status = 'pending' AND json_extract(login_json, '$.itemId') = ?").get(agent.id, login.id) as { id: string } | undefined;
+    if (waiting) return { asked: waiting.id, login };
     const approval = this.hub.store.createApproval({ workspaceId: agent.workspaceId, agentId: agent.id, ...where, summary: `Use your ${login.title} login`, details: "", login: ask });
+    this.hub.vaultItems.audit(agent.workspaceId, opRef(login.id), login.title, "asked", agent.id, { kind: "agent", id: agent.id }, `sign in to ${login.site}`);
     this.hub.postMessage({ ...where, author: { kind: "agent", id: agent.id }, body: `Can I use your ${login.title} login?`, parts: [{ type: "approval", approvalId: approval.id }], route: false });
     this.hub.broadcast(agent.workspaceId, { type: "approval", approval }, this.hub.audience(approval.channelId));
     return { asked: approval.id, login };
@@ -183,16 +186,17 @@ export class Logins {
    * The person answered: on yes, fill it right away (and remember "always"); either way the agent
    * hears about it where it asked. Returns the message for the agent.
    */
-  async decide(a: Approval, approve: boolean, always: boolean): Promise<string> {
+  async decide(a: Approval, approve: boolean, always: boolean, by: string | null = null): Promise<string> {
     const ask = a.login!;
+    if (ask.source === "bubble") return this.hub.vaultItems.decide(a, approve, always, by ?? ask.ownerId);
     const agent = this.hub.store.agent(a.agentId);
-    if (!approve || !agent) return `Not allowed: don't use the ${ask.title} login. If you still need to sign in, use computer_ask_human so the person does it.`;
-    if (always) {
-      const list = this.always(a.workspaceId);
-      list[ask.itemId] = [...new Set([...(list[ask.itemId] ?? []), agent.id])];
-      this.hub.store.setSetting(a.workspaceId, ALWAYS_KEY, JSON.stringify(list));
+    const who = { kind: by ? ("user" as const) : ("system" as const), id: by ?? ask.ownerId };
+    if (!approve || !agent) {
+      this.hub.vaultItems.audit(a.workspaceId, opRef(ask.itemId), ask.title, "denied", a.agentId, who);
+      return `Not allowed: don't use the ${ask.title} login. If you still need to sign in, use computer_ask_human so the person does it.`;
     }
-    this.passes.set(`${agent.id}:${ask.itemId}`, Date.now() + PASS_MS);
+    // "always" is a standing grant; a plain yes lasts PASS_MS, kept in the database so a restart doesn't lose it
+    this.hub.vaultItems.grant(a.workspaceId, opRef(ask.itemId), ask.title, agent.id, who, always ? undefined : PASS_MS);
     const login = (await this.list(a.workspaceId).catch(() => [])).find((l) => l.id === ask.itemId);
     if (!login) return `Allowed, but the ${ask.title} login is gone from the password manager now.`;
     try {
@@ -208,17 +212,23 @@ export class Logins {
   async fill(agent: Agent, login: LoginSummary): Promise<LoginFillResult> {
     const comp = this.computerOf(agent);
     const secret = await (await this.source(agent.workspaceId)).secret(login.id);
+    // hidden from chat, logs and memory from here on, should it turn up anywhere
+    this.hub.vaultItems.passingThrough(agent.workspaceId, secret.password);
     const result = (await this.hub.computers.act(comp, { action: "fill_login", site: login.site, username: secret.username, password: secret.password, ...(secret.otp ? { otp: secret.otp } : {}) }, { kind: "agent", id: agent.id })) as LoginFillResult;
     if (result.filled.length) this.hub.computers.log(comp, { kind: "agent", id: agent.id }, `Used the ${login.title} login`);
+    this.hub.vaultItems.audit(agent.workspaceId, opRef(login.id), login.title, "use", agent.id, { kind: "agent", id: agent.id }, result.filled.length ? `filled on ${login.site}` : "nothing filled");
     return result;
   }
 
   /**
    * A login's username and password, read from the password manager now and not kept: the Storage
-   * mod signs in to a file server with it.
+   * mod signs in to a file server with it. `agentId`: the agent it's for, which must be allowed to
+   * use that login (a person setting it up passes null).
    */
-  async credentials(workspaceId: string, itemId: string): Promise<{ username: string; password: string }> {
+  async credentials(workspaceId: string, itemId: string, agentId: string | null): Promise<{ username: string; password: string }> {
+    if (agentId && !this.hub.vaultItems.allowed(workspaceId, opRef(itemId), agentId)) throw new LoginError("That agent isn't allowed to use this login. Give it the login in the Vault first.", 403);
     const { username, password } = await (await this.source(workspaceId)).secret(itemId);
+    this.hub.vaultItems.passingThrough(workspaceId, password);
     return { username, password };
   }
 
@@ -226,13 +236,12 @@ export class Logins {
   say = say;
 
   private allowed(agent: Agent, login: LoginSummary) {
-    if (login.always.includes(agent.id)) return true;
-    const until = this.passes.get(`${agent.id}:${login.id}`);
-    return !!until && until > Date.now();
+    return this.hub.vaultItems.allowed(agent.workspaceId, opRef(login.id), agent.id);
   }
 
   private computerOf(agent: Agent) {
-    const comp = agent.computerId ? this.hub.store.computer(agent.computerId) : null;
+    // its own VM, or the shared one it works on when it has none
+    const comp = (agent.computerId ? this.hub.store.computer(agent.computerId) : null) ?? shareOnDemand(this.hub, agent.id);
     if (!comp || comp.kind !== "vm") throw new LoginError("Logins are filled in the browser on your own VM, and you don't have one. Use computer_ask_human so the person signs in.", 409);
     return comp;
   }
@@ -240,14 +249,6 @@ export class Logins {
   private connection(workspaceId: string): Connection | null {
     // sealed with the hub's key; a value saved before that was plain JSON and still reads
     return this.hub.secrets.open<Connection>(this.hub.store.setting(workspaceId, SOURCE_KEY));
-  }
-
-  private always(workspaceId: string): Record<string, string[]> {
-    try {
-      return JSON.parse(this.hub.store.setting(workspaceId, ALWAYS_KEY) ?? "{}");
-    } catch {
-      return {};
-    }
   }
 
   private source(workspaceId: string): Promise<LoginSource> {

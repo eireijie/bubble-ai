@@ -199,7 +199,8 @@ export class Storage {
     const kind = STORAGE_SERVICES[r.service].kind;
     if (kind === "webdav") {
       return new WebdavProvider(r.url!, async () => {
-        if (r.sign_in === "password-manager") return this.hub.logins.credentials(r.workspace_id, r.login_item_id!);
+        // the person who connected this storage picked the login; which agents reach the storage is its own access list
+        if (r.sign_in === "password-manager") return this.hub.logins.credentials(r.workspace_id, r.login_item_id!, null);
         const s = this.unseal<Secret>(r.secret_enc);
         if (!s?.password) throw new StorageError("This storage has no password saved. Connect it again from Storage's page in the Marketplace.", 412);
         return { username: s.username ?? r.account, password: s.password };
@@ -246,8 +247,11 @@ export class Storage {
     let signIn: StorageSignIn;
     if (c.loginItemId) {
       signIn = "password-manager";
-      if (!this.hub.logins.status(workspaceId)) throw new StorageError("No password manager is connected. Connect one in Settings → Logins, or use an app password.", 412);
-      username = (await this.hub.logins.credentials(workspaceId, c.loginItemId)).username;
+      const source = this.hub.logins.status(workspaceId);
+      if (!source) throw new StorageError("No password manager is connected. Connect one in Settings → Logins, or use an app password.", 412);
+      // a login is the call of whoever connected the password manager, or an owner
+      if (source.connectedBy !== userId && this.hub.store.role(workspaceId, userId) !== "owner") throw new StorageError("Only whoever connected the password manager, or an owner, can use its logins for storage.", 403);
+      username = (await this.hub.logins.credentials(workspaceId, c.loginItemId, null)).username;
     } else {
       if (!c.password) throw new StorageError("Give an app password, or pick a login from your password manager.");
       if (!username) throw new StorageError("Give the user name to sign in as.");
