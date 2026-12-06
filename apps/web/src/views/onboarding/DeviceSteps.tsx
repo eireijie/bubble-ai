@@ -46,7 +46,7 @@ const Cursor = ({ className }: { className: string }) => (
   </svg>
 );
 
-/** Each one a tiny working computer, so it reads at a glance. A 4.5s loop each. */
+/** Each one a tiny working computer, so it reads at a glance. A 3s loop each. */
 const CAN: { id: string; text: string; perm?: MacPermission; demo: ReactNode }[] = [
   {
     id: "see",
@@ -180,7 +180,7 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
   const [held, setHeld] = useState<number | null>(null);
   useEffect(() => {
     if (held !== null) return;
-    const t = setInterval(() => setPlaying((i) => (i + 1) % CAN.length), 4500);
+    const t = setInterval(() => setPlaying((i) => (i + 1) % CAN.length), 3000);
     return () => clearInterval(t);
   }, [held]);
   const on = held ?? playing;
@@ -195,8 +195,13 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
   };
   return (
     <div className="flex w-full max-w-[560px] flex-col items-center">
-      <BubbleSlot size={80} />
-      <h1 className="ob-title mt-4 text-center">Let {name} use this computer?</h1>
+      {/* one computer on top, showing each thing in turn (four tiles at once felt crowded) */}
+      <div className="dv-stage" aria-hidden>
+        <div key={CAN[on].id} className={`dv-tile dv-${CAN[on].id}`}>
+          {CAN[on].demo}
+        </div>
+      </div>
+      <h1 className="ob-title mt-8 text-center">Let {name} use this computer?</h1>
       <div className="group relative mt-4 w-full max-w-[260px] border-b border-line focus-within:border-ink">
         <input
           aria-label="This computer's name"
@@ -209,13 +214,7 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
         />
         <Pencil size={12} aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-faint group-focus-within:text-ink" />
       </div>
-      {/* one computer, showing each thing in turn (four tiles at once felt crowded) */}
-      <div className="dv-stage mt-6" aria-hidden>
-        <div key={CAN[on].id} className={`dv-tile dv-${CAN[on].id}`}>
-          {CAN[on].demo}
-        </div>
-      </div>
-      <ul className="mt-4 grid w-full max-w-[420px] grid-cols-2 gap-x-6 gap-y-1" aria-label={`What ${name} can do`}>
+      <ul className="mt-6 grid w-full max-w-[420px] grid-cols-2 gap-x-6 gap-y-1" aria-label={`What ${name} can do`}>
         {CAN.map((d, i) => (
           <li key={d.id} className="flex min-h-8 items-center justify-between gap-2">
             <button
