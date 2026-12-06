@@ -139,25 +139,26 @@ export function AppleAppsStep({ name, device, onDone, busy }: { name: string; de
       <h1 className="ob-title mt-4 text-center">
         Use Apple apps on {device}?
       </h1>
-      <ul className="mt-6 flex w-full flex-col gap-2" aria-label="Apple apps">
+      {/* the apps themselves, big, tap to leave one out (owner, 2026-12-06: the list looked ugly) */}
+      <ul className="mt-8 grid w-full grid-cols-4 gap-2" aria-label="Apple apps">
         {MAC_APPLE_APPS.map((a) => {
           const picked = on.includes(a);
           return (
             <li key={a}>
-              <button type="button" role="switch" aria-checked={picked} onClick={() => flip(a)} className="ob-tile flex h-14 w-full items-center gap-3 px-3 text-left">
-                <AppleIcon app={a} size={32} />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[14.5px] font-medium">{APPLE_APP_INFO[a].name}</span>
-                  <span className="block truncate text-[12.5px] text-muted">{APPLE_APP_INFO[a].words}</span>
+              <button type="button" role="switch" aria-checked={picked} onClick={() => flip(a)} className="ap-app group flex w-full flex-col items-center gap-2 rounded-2xl py-2 outline-none focus-visible:bg-ink/[0.05]">
+                <span className={cx("relative transition-[opacity,transform,filter] duration-200", picked ? "opacity-100" : "scale-90 opacity-40 grayscale")}>
+                  <AppleIcon app={a} size={68} />
+                  <span aria-hidden className={cx("absolute -right-1.5 -top-1.5 grid size-6 place-items-center rounded-full border-2 border-panel transition-transform duration-200", picked ? "scale-100 bg-wisp text-white" : "scale-0")}>
+                    <Check size={12} strokeWidth={3.2} />
+                  </span>
                 </span>
-                <span aria-hidden className={cx("grid size-5 shrink-0 place-items-center rounded-full border transition-colors duration-150", picked ? "border-transparent bg-wisp text-white" : "border-line2")}>
-                  {picked ? <Check size={12} strokeWidth={3} /> : null}
-                </span>
+                <span className={cx("text-[13.5px] transition-colors duration-200", picked ? "font-medium text-ink" : "text-muted")}>{APPLE_APP_INFO[a].name}</span>
               </button>
             </li>
           );
         })}
       </ul>
+      <p className="mt-4 text-center text-[13px] text-muted">Tap one to leave it out.</p>
       <button type="button" onClick={() => onDone(on)} disabled={busy} data-testid="ob-apple-add" className="ob-primary mt-8 w-full max-w-[280px]">
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
         {on.length ? `Add for ${name}` : "Continue"}
