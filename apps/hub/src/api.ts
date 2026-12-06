@@ -208,6 +208,18 @@ export function limitParam(raw: unknown, fallback: number, max: number): number 
   return Number.isFinite(n) && n >= 1 ? Math.min(n, max) : fallback;
 }
 
+/**
+ * A Content-Disposition for a download or a preview. `filename*` carries the real name; the plain
+ * `filename` beside it is for clients that skip `filename*` (older iOS and in-app browsers fall back
+ * to a nameless "download" file, which no app can open). RFC 5987 leaves ' ( ) * out of what
+ * encodeURIComponent keeps, so those are escaped too.
+ */
+export function contentDisposition(kind: "inline" | "attachment", name: string): string {
+  const star = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  const plain = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  return `${kind}; filename="${plain}"; filename*=UTF-8''${star}`;
+}
+
 /** Uploaded files the browser may show itself; anything else downloads as plain bytes. */
 export const INLINE_FILE = /^(image\/(png|jpeg|gif|webp|avif|bmp)|text\/(plain|csv|markdown)|video\/(mp4|webm|ogg|quicktime)|audio\/(mpeg|mp4|ogg|wav|webm|aac|flac|x-m4a)|application\/pdf)$/;
 
@@ -3165,7 +3177,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const inline = INLINE_FILE.test(f.mime);
     reply
       .header("content-type", inline ? f.mime : "application/octet-stream")
-      .header("content-disposition", `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}`)
+      .header("content-disposition", contentDisposition(inline ? "inline" : "attachment", f.name))
       .header("x-content-type-options", "nosniff");
     if (f.mime !== "application/pdf") reply.header("content-security-policy", "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self'");
     return reply.send(fs.createReadStream(path.join(opts.filesDir, f.sha256.slice(0, 2), f.sha256)));
