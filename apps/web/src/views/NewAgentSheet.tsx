@@ -5,7 +5,7 @@ import { newBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appeara
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import { openDm } from "../openDm.ts";
-import { defaultRunsOn, runsOnChoices, runsOnCreate, useDevices, type RunsOnChoice } from "../devices.ts";
+import { computerPick, defaultRunsOn, runsOnChoices, useDevices, type RunsOnChoice } from "../devices.ts";
 import { Ghost } from "../components/Ghost.tsx";
 import { Modal, cx } from "../components/ui.tsx";
 import { autoHandle, defaultsNeedPicking, nameProblem, suggestName, type AgentDefaults } from "./CreateAgent.tsx";
@@ -58,9 +58,11 @@ export function NewAgentSheet({ onClose, onMore }: { onClose: () => void; onMore
     setBusy(true);
     setError(null);
     try {
-      // a device picked here goes with it; left alone, the defaults place it as they always did
-      const where = runsOn && picked && runsOn.key !== fallback?.key ? runsOnCreate(runsOn.to) : {};
-      const a = await api<Agent>("POST", "/api/agents", { name: finalName, handle: autoHandle(finalName, agents.map((x) => x.handle)), instructions: "", useDefaults: true, ...where, settings: { appearance: look } });
+      // its AI goes where the defaults put it (the Bubble server); a computer picked here is set after
+      const pick = runsOn && picked && runsOn.key !== fallback?.key ? runsOn.to : null;
+      const a = await api<Agent>("POST", "/api/agents", { name: finalName, handle: autoHandle(finalName, agents.map((x) => x.handle)), instructions: "", useDefaults: true, settings: { appearance: look } });
+      // can't be used (someone else's device, say): it keeps the default, and its Computer status says so
+      if (pick) await api("PUT", `/api/agents/${a.id}/computer`, computerPick(pick)).catch(() => {});
       await Promise.all([refreshAgents(), useStore.getState().refreshComputers()]);
       onClose();
       // straight to its chat, where it has already said hello

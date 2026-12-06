@@ -15,6 +15,8 @@ export interface DeviceInfo {
   mine?: boolean;
   /** its owner lets others put agents and VMs on it */
   shared?: boolean;
+  /** the Bubble server's own device: agents' AI and the shared computer run here */
+  home?: boolean;
   /** what it does for agents: runs their VMs, lets agents that run on it use its screen, or neither (headless); null until chosen */
   role?: DeviceRole | null;
   /** paused at the device (`bubble-ai node pause`) */
@@ -265,28 +267,28 @@ export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInf
   return out;
 }
 
-/** Where an agent runs now, as a choice key: "shared" on the shared computer, else its device; null with neither. */
-export function agentRunsOn(agent: Pick<Agent, "nodeId" | "computerId">, computers: Pick<ComputerInfo, "id" | "config">[]): string | null {
+/** Where an agent works now, as a choice key: "shared" on the shared computer, a device whose screen is its computer, else its device; null with neither. */
+export function agentRunsOn(agent: Pick<Agent, "nodeId" | "computerId"> & { settings?: { waitsForShared?: boolean } | null }, computers: (Pick<ComputerInfo, "id" | "config"> & Partial<Pick<ComputerInfo, "kind" | "nodeId">>)[]): string | null {
   const comp = agent.computerId ? computers.find((c) => c.id === agent.computerId) : undefined;
   if (comp && isSharedComputer(comp)) return "shared";
+  if (comp?.kind === "device" && comp.nodeId) return `d:${comp.nodeId}`;
+  // the shared computer was picked but isn't ready yet
+  if (!agent.computerId && agent.settings?.waitsForShared) return "shared";
   return agent.nodeId ? `d:${agent.nodeId}` : null;
+}
+
+/**
+ * What switching an agent's computer sends (PUT /api/agents/:id/computer): the shared computer, or a
+ * device's screen. Only its computer changes; its AI stays where it runs (hub agent-computer.ts).
+ */
+export function computerPick(r: RunsOn): { kind: "shared" } | { kind: "device"; nodeId: string } | { kind: "none" } {
+  if (r.kind === "shared") return { kind: "shared" };
+  return r.nodeId ? { kind: "device", nodeId: r.nodeId } : { kind: "none" };
 }
 
 /** What New agent sends for a choice: the device, and the shared computer when that's the pick. */
 export function runsOnCreate(r: RunsOn): { nodeId: string | null; computerId?: string } {
   return r.kind === "shared" ? { nodeId: r.nodeId, computerId: r.computerId } : { nodeId: r.nodeId };
-}
-
-/**
- * What moving an agent sends (PATCH /api/agents/:id). Onto the shared computer: its device and that
- * computer. Onto a device: that device; a computer it had elsewhere (the shared one, or a VM or
- * screen on the old device) stays behind and it runs on the device itself.
- */
-export function runsOnMove(agent: Pick<Agent, "nodeId" | "computerId">, r: RunsOn, computers: Pick<ComputerInfo, "id" | "nodeId" | "config">[]): { nodeId: string | null; computerId?: string | null; settings?: { runIn: "device" } } {
-  if (r.kind === "shared") return { nodeId: r.nodeId, computerId: r.computerId };
-  const comp = agent.computerId ? computers.find((c) => c.id === agent.computerId) : undefined;
-  if (comp && (isSharedComputer(comp) || comp.nodeId !== r.nodeId)) return { nodeId: r.nodeId, computerId: null, settings: { runIn: "device" } };
-  return { nodeId: r.nodeId };
 }
 
 /** The pick New agent starts on: what the defaults would do (the shared computer for an owner when that's the default, else the default device), else the first device that's on. */

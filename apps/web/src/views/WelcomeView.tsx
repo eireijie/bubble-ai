@@ -68,9 +68,12 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const devices = useDevices(3000);
   const ws = me.workspace.id;
   const usable = usableDevices(devices ?? []).filter((d) => d.online && !d.paused);
-  const device = usable.find((d) => d.mine) ?? usable[0];
   const [agentId, setAgentId] = useState<string | null>(() => loadAnswers(ws).agentId ?? null);
   const agent = firstRunAgent(agentId, agents, me.user.id);
+  // where its AI runs: the device it's on, else the Bubble server's own (an owner's agents run there);
+  // the computer someone sets up from is only a fallback when there's no server device at all
+  const home = me.role === "owner" ? devices?.find((d) => d.home) : undefined;
+  const device = devices?.find((d) => !!agent?.nodeId && d.id === agent.nodeId) ?? home ?? usable.find((d) => d.mine) ?? usable[0];
   const [wanted, setWanted] = useState<WelcomeScreen | null>(null);
   // only an owner's first run on their Mac; done once per workspace in this app
   const [mac] = useState(() => me.role === "owner" && macStepWanted(typeof window !== "undefined" ? window.wispDesktop : undefined, loadAnswers(ws).macReady));
@@ -121,18 +124,20 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
     if (me.role === "owner") void setFeatures(featuresForExperience(path)).catch(() => {});
     goTo(owner ? "where" : "ai");
   };
-  // where it works: an owner's choice; the shared desktop only once a device can run one
+  // where it works: an owner's choice. The shared desktop goes on the Bubble server; when the server
+  // can't run it yet the agent waits for it there (its Computer status says why)
   const owner = me.role === "owner";
-  const sharedOk = usable.some((d) => d.role !== "headless" && d.role !== "screen" && !!d.capabilities?.vm.ok);
+  const sharedOk = !!home || usable.some((d) => d.role !== "headless" && d.role !== "screen" && !!d.capabilities?.vm.ok);
   const [whereState, setWhere] = useState<SetupWhere | null>(null);
   const where: SetupWhere = whereState ?? (sharedOk ? "shared" : "device");
   /** Puts the agent where it was picked (the default for every agent after it), then on to its AI; never blocks the first run. */
   const whereNext = async () => {
     if (agent) {
       setBusy(true);
-      const place = (w: SetupWhere) => api("POST", `/api/agents/${agent.id}/where`, { where: w });
-      // the shared desktop can't be made after all (no device runs one): its own computer instead
-      await place(where).catch((e: { status?: number }) => (e?.status === 409 && where === "shared" ? place("device") : null)).catch(() => {});
+      // "My computer" is the one this is set up from: the device that's yours and online, not the server
+      const mine = usable.find((d) => d.mine && !d.home);
+      // never swapped for another pick: the shared desktop that can't run yet waits for the server
+      await api("POST", `/api/agents/${agent.id}/where`, { where, ...(where === "device" && mine ? { nodeId: mine.id } : {}) }).catch(() => {});
       setBusy(false);
     }
     goTo("ai");

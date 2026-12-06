@@ -69,13 +69,25 @@ describe("which harness a new agent starts on", () => {
 });
 
 describe("where a new agent works", () => {
-  it("works on its device directly once one is connected, else without a computer; never the shared one unasked", () => {
+  it("uses the shared computer unless an owner picked otherwise, with or without a device yet", () => {
     const { store, ws } = setup();
-    expect(agentDefaults(store, ws).computer).toBe("device");
+    expect(agentDefaults(store, ws).computer).toBe("shared");
     const empty = new Store(openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "wisp-defaults-")), "hub.sqlite")));
     const lone = empty.createWorkspace("Org");
-    expect(agentDefaults(empty, lone.id).computer).toBe("none");
-    saveAgentDefaults(store, ws, { computer: "shared" });
-    expect(agentDefaults(store, ws).computer).toBe("shared");
+    expect(agentDefaults(empty, lone.id).computer).toBe("shared");
+    saveAgentDefaults(store, ws, { computer: "device" });
+    expect(agentDefaults(store, ws).computer).toBe("device");
+  });
+
+  it("runs a new agent's AI on the Bubble server, not on the device the last agent was made from", () => {
+    const { store, ws, node } = setup();
+    const owner = store.members(ws)[0].id;
+    const laptop = store.createNode(ws, "Laptop", owner);
+    store.setSetting(ws, "devices.home", node);
+    store.createAgent({ workspaceId: ws, handle: "old", name: "Old", harness: "codex", nodeId: laptop.id });
+    expect(agentDefaults(store, ws).nodeId).toBe(node);
+    // an owner's own pick in Settings still wins
+    saveAgentDefaults(store, ws, { nodeId: laptop.id });
+    expect(agentDefaults(store, ws).nodeId).toBe(laptop.id);
   });
 });
