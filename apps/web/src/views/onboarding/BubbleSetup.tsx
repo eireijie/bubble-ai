@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { cx } from "../../components/ui.tsx";
 import { agentInstructions } from "../../onboardingV3.ts";
@@ -69,91 +68,6 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
 
 /** The hub's names for where an agent works (POST /api/agents/:id/where). Every agent gets the shared desktop now. */
 export type SetupWhere = "shared" | "device" | "none";
-
-/**
- * What an agent can do on your computer once you allow it, each shown as a small loop (like the
- * old Where tiles) rather than described: they play one after another, the way it'd work.
- */
-const ON_YOUR_COMPUTER: { id: string; text: string; demo: ReactNode }[] = [
-  {
-    id: "see",
-    text: "See your screen",
-    demo: (
-      <span className="mon">
-        <span className="bar" />
-        <span className="win" />
-        <span className="scan" />
-      </span>
-    ),
-  },
-  {
-    id: "do",
-    text: "Do tasks for you",
-    demo: (
-      <span className="mon">
-        <span className="bar" />
-        <span className="btn">Send</span>
-        <svg className="cur" viewBox="0 0 14 18">
-          <path d="M1 1l11 9H7l3 6-2 1-3-6-4 4z" fill="var(--ink)" stroke="var(--panel)" strokeWidth="1" />
-        </svg>
-      </span>
-    ),
-  },
-  {
-    id: "files",
-    text: "Read and use your files",
-    demo: (
-      <span className="doc">
-        <i className="l1" />
-        <i className="l2" />
-        <i className="l3" />
-        <i className="l4" />
-      </span>
-    ),
-  },
-  {
-    id: "code",
-    text: "Run code",
-    demo: (
-      <span className="sh">
-        <span className="cmd">$ npm test</span>
-        <span className="ok">✓ 12 passed</span>
-      </span>
-    ),
-  },
-];
-
-/**
- * 2026-12-06 (owner, live walkthrough): every agent gets its own shared desktop without asking, so
- * this page only asks for the person's own computer, like a permission prompt: Allow, or Skip.
- */
-export function DeviceAccessStep({ name, device, onAnswer, busy }: { name: string; device: string; onAnswer: (allow: boolean) => void; busy?: boolean }) {
-  return (
-    <div className="flex w-full max-w-[520px] flex-col items-center">
-      <BubbleSlot size={96} />
-      <h1 className="ob-title mt-5 text-center">
-        Let {name} use {device}?
-      </h1>
-      <ul className="mt-7 grid w-full grid-cols-2 gap-3" aria-label={`What ${name} can do`}>
-        {ON_YOUR_COMPUTER.map((d) => (
-          <li key={d.id} className="ob-tile flex flex-col gap-2.5 p-2.5">
-            <div className={`ob-demo ob-demo-can ob-can-${d.id}`} aria-hidden>
-              {d.demo}
-            </div>
-            <span className="px-1 pb-0.5 text-[14px] font-medium">{d.text}</span>
-          </li>
-        ))}
-      </ul>
-      <button type="button" onClick={() => onAnswer(true)} disabled={busy} data-testid="ob-device-allow" className="ob-primary mt-8 w-full max-w-[280px]">
-        {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
-        Allow
-      </button>
-      <button type="button" onClick={() => onAnswer(false)} disabled={busy} data-testid="ob-device-skip" className="mt-3 h-9 px-4 text-[14px] text-muted outline-none hover:text-ink focus-visible:underline">
-        Skip
-      </button>
-    </div>
-  );
-}
 
 // --- Introduce yourself -------------------------------------------------------------------------------
 

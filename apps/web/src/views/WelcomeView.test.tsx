@@ -7,7 +7,8 @@ import { api } from "../api.ts";
 import { askableOn, finishedSteps, firstRunAgent, makeFirstAgent, NO_NODE, welcomeScreen } from "./WelcomeView.tsx";
 import { AgentStep, JOBS, nextLook, saveNamedAgent, shapeOf, suggestedName } from "./onboarding/AgentStep.tsx";
 import { AIStep, checkAI, foundOn } from "./onboarding/AIStep.tsx";
-import { introMessage, picksMessage, DeviceAccessStep, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
+import { introMessage, picksMessage, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
+import { AddDeviceStep, AppleAppsStep, DeviceAccessStep } from "./onboarding/DeviceSteps.tsx";
 import { AwayStep, awayStepWanted, awayTicks } from "./onboarding/AwayStep.tsx";
 import { lookOf, pointAgentAt } from "./onboarding/firstAgent.ts";
 import { TRACK } from "../components/SetupShell.tsx";
@@ -76,11 +77,22 @@ describe("the first run is three screens", () => {
     expect(html).not.toMatch(/Advanced|Simple/);
   });
   it("This computer: a permission ask with what it allows, Allow and Skip", () => {
-    const html = renderToStaticMarkup(createElement(DeviceAccessStep, { name: "Juno", device: "Sam's MacBook", onAnswer: () => {} }));
+    const html = renderToStaticMarkup(createElement(DeviceAccessStep, { name: "Juno", device: "Sam's MacBook", here: false, onAnswer: () => {} }));
     expect(html).toContain("Let Juno use Sam&#x27;s MacBook?");
     for (const t of ["See your screen", "Do tasks for you", "Read and use your files", "Run code", "Allow", "Skip"]) expect(html).toContain(t);
-    expect((html.match(/ob-demo-can/g) ?? []).length).toBe(4);
+    expect((html.match(/class="dv-tile/g) ?? []).length).toBe(4);
     expect(html).not.toMatch(/Shared desktop|No screen/);
+  });
+  it("Add this device: a question, its name to edit, Yes and Not now", () => {
+    const html = renderToStaticMarkup(createElement(AddDeviceStep, { device: "Sam's MacBook", onAnswer: () => {} }));
+    expect(html).toContain("Add this device as a computer for agents to use?");
+    expect(html).toContain('value="Sam&#x27;s MacBook"');
+    for (const t of ["Yes, add it", "Not now"]) expect(html).toContain(t);
+  });
+  it("Apple apps on a Mac: Messages, Calendar, Reminders, Contacts, all picked", () => {
+    const html = renderToStaticMarkup(createElement(AppleAppsStep, { name: "Juno", device: "Sam's MacBook", onDone: () => {} }));
+    for (const t of ["Messages", "Calendar", "Reminders", "Contacts", "Add for Juno", "Skip"]) expect(html).toContain(t);
+    expect((html.match(/aria-checked="true"/g) ?? []).length).toBe(4);
   });
   it("Which AI app: every harness Bubble AI can set up, each with its logo, and the three big ones first", () => {
     useStore.setState({ agents: [juno] });

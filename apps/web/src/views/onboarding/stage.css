@@ -103,25 +103,3 @@
 .ob-demo-none .sh { position: absolute; left: 12px; right: 12px; top: 72px; height: 40px; border-radius: 6px; background: #1c1c1c; color: #d9d9d9; font: 11px/14px ui-monospace, Menlo, monospace; padding: 6px 8px; box-sizing: border-box; animation: ob-d-msg 6s 1.8s infinite both; }
 
 
-/* This computer (2026-12-06): four small loops, played one after another on an 8s cycle */
-.ob-demo-can { height: 92px; }
-.ob-demo-can .mon { position: absolute; inset: 10px 12px; border-radius: 6px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2); overflow: hidden; }
-.ob-demo-can .bar { position: absolute; left: 0; right: 0; top: 0; height: 9px; background: var(--hover); }
-.ob-demo-can .win { position: absolute; left: 12%; top: 18px; width: 56%; height: 38px; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
-.ob-can-see .scan { position: absolute; left: 0; right: 0; top: 9px; height: 2px; background: var(--wisp); box-shadow: 0 0 10px 2px color-mix(in srgb, var(--wisp) 55%, transparent); opacity: 0; animation: ob-c-scan 8s infinite both; }
-@keyframes ob-c-scan { 0% { opacity: 0; transform: translateY(0); } 3% { opacity: 1; } 22% { opacity: 1; transform: translateY(58px); } 25%, 100% { opacity: 0; transform: translateY(58px); } }
-.ob-can-do .btn { position: absolute; right: 14%; bottom: 12px; height: 20px; padding: 0 10px; border-radius: 5px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line2); font-size: 10.5px; line-height: 20px; color: var(--ink); animation: ob-c-press 8s infinite both; }
-.ob-can-do .cur { position: absolute; left: 18%; top: 22px; width: 13px; height: 17px; animation: ob-c-cur 8s infinite both; }
-@keyframes ob-c-cur { 0%, 25% { transform: none; } 40%, 46% { transform: translate(var(--c-x, 120px), 26px); } 47% { transform: translate(var(--c-x, 120px), 26px) scale(.85); } 49%, 60% { transform: translate(var(--c-x, 120px), 26px); } 72%, 100% { transform: none; } }
-@keyframes ob-c-press { 0%, 46% { background: var(--card); color: var(--ink); } 47%, 60% { background: var(--wisp); color: #fff; } 66%, 100% { background: var(--card); color: var(--ink); } }
-.ob-can-files .doc { position: absolute; left: 50%; top: 10px; bottom: 10px; width: 58px; margin-left: -29px; border-radius: 5px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line2), 6px -5px 0 -1px var(--card), 6px -5px 0 0 var(--line); }
-.ob-can-files .doc i { position: absolute; left: 9px; right: 9px; height: 4px; border-radius: 2px; background: var(--line2); animation: ob-c-line 8s infinite both; }
-.ob-can-files .l1 { top: 12px; animation-delay: 4s !important; } .ob-can-files .l2 { top: 22px; right: 16px !important; animation-delay: 4.25s !important; }
-.ob-can-files .l3 { top: 32px; animation-delay: 4.5s !important; } .ob-can-files .l4 { top: 42px; right: 22px !important; animation-delay: 4.75s !important; }
-@keyframes ob-c-line { 0% { background: var(--line2); } 3%, 18% { background: var(--wisp); } 24%, 100% { background: var(--line2); } }
-.ob-can-code .sh { position: absolute; inset: 10px 12px; border-radius: 6px; background: #1c1c1c; color: #d9d9d9; font: 11px/16px ui-monospace, Menlo, monospace; padding: 8px 10px; display: flex; flex-direction: column; }
-.ob-can-code .cmd { overflow: hidden; white-space: nowrap; width: 0; animation: ob-c-type 8s infinite steps(10, end) both; }
-.ob-can-code .ok { color: #7fc4a8; opacity: 0; animation: ob-c-ok 8s infinite both; }
-@keyframes ob-c-type { 0%, 74% { width: 0; } 84%, 100% { width: 10ch; } }
-@keyframes ob-c-ok { 0%, 87% { opacity: 0; } 90%, 98% { opacity: 1; } 100% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .ob-demo-can * { animation: none !important; } .ob-can-code .cmd { width: auto; } .ob-can-code .ok { opacity: 1; } }
