@@ -79,6 +79,7 @@ describe("the first run is three screens", () => {
     const html = renderToStaticMarkup(createElement(DeviceAccessStep, { name: "Juno", device: "Sam's MacBook", onAnswer: () => {} }));
     expect(html).toContain("Let Juno use Sam&#x27;s MacBook?");
     for (const t of ["See your screen", "Do tasks for you", "Read and use your files", "Run code", "Allow", "Skip"]) expect(html).toContain(t);
+    expect((html.match(/ob-demo-can/g) ?? []).length).toBe(4);
     expect(html).not.toMatch(/Shared desktop|No screen/);
   });
   it("Which AI app: every harness Bubble AI can set up, each with its logo, and the three big ones first", () => {
