@@ -57,8 +57,6 @@ enum LookWords {
     (#"\bdrop\b|\bdroplet\b|\btear\b"#, [(\.bubble, "drop")], false),
     (#"\bblob\b|\bwobbly\b"#, [(\.bubble, "blob")], false),
     (#"\bcapsule\b|\bpill\b"#, [(\.bubble, "capsule")], false),
-    (#"\bdouble\b|\btwins?\b"#, [(\.bubble, "double")], false),
-    (#"\bcluster\b|\bbubbly\b"#, [(\.bubble, "cluster")], false),
   ]
 
   private static let shapes = ["round", "squircle", "blob", "egg"]

@@ -34,7 +34,7 @@ export interface ShapeDef {
 const P = (l: number, t: number, w: number, h: number, r: string, rot?: number): Part => ({ l, t, w, h, r, rot });
 
 /**
- * The eight shapes of board 6 ("Bubble shapes, in each agent's Look"). Each one's visible extent
+ * The six shapes of board 6 (double and cluster removed 2026-12-06) ("Bubble shapes, in each agent's Look"). Each one's visible extent
  * fills the box (round 4, 2026-11-27): a capsule, drop, double or cluster beside a round bubble
  * reads as the same size in the sidebar, a chat header or the shape picker.
  */
@@ -46,8 +46,6 @@ export const BUBBLE_DEFS: Record<BubbleShape, ShapeDef> = {
   drop: { name: "Drop", parts: [P(9, 17, 82, 82, "50% 0 50% 50%", -45)], face: [0, 12], top: [50, 12], bottom: [50, 99], width: 76 },
   blob: { name: "Blob", parts: [P(0, 2, 100, 96, "58% 42% 54% 46% / 46% 58% 42% 54%")], face: [0, 1], top: [50, 2], bottom: [50, 98], width: 100 },
   capsule: { name: "Capsule", parts: [P(0, 11, 100, 78, "999px")], face: [0, 0], top: [50, 11], bottom: [50, 89], width: 92 },
-  double: { name: "Double", parts: [P(0, 12, 88, 88, "50%"), P(64, 0, 36, 36, "50%")], face: [-6, 6], top: [44, 12], bottom: [44, 100], width: 88 },
-  cluster: { name: "Cluster", parts: [P(0, 20, 80, 80, "50%"), P(56, 0, 40, 40, "50%"), P(70, 58, 30, 30, "50%")], face: [-10, 10], top: [40, 20], bottom: [40, 100], width: 80 },
 };
 
 /** What a bubble can wear, as saved in a look. */

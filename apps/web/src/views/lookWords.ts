@@ -69,8 +69,6 @@ const PART_WORDS: [RegExp, Patch][] = [
   [/\bdrop\b|\bdroplet\b|\btear\b/, { bubble: "drop" }],
   [/\bblob\b|\bwobbly\b/, { bubble: "blob" }],
   [/\bcapsule\b|\bpill\b/, { bubble: "capsule" }],
-  [/\bdouble\b|\btwins?\b/, { bubble: "double" }],
-  [/\bcluster\b|\bbubbly\b/, { bubble: "cluster" }],
 ];
 
 const SHAPES = ["round", "squircle", "blob", "egg"] as const;

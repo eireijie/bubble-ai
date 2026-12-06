@@ -14,7 +14,7 @@ export const GHOST_MOTIONS = ["float", "bounce", "sway", "still"] as const;
  * Agents are drawn as bubbles (2026-11-25). The shape is picked in the agent's Look; a look saved
  * before bubbles has none and shows as "round" in its own colour.
  */
-export const BUBBLE_SHAPES = ["round", "squircle", "egg", "drop", "blob", "capsule", "double", "cluster"] as const;
+export const BUBBLE_SHAPES = ["round", "squircle", "egg", "drop", "blob", "capsule"] as const;
 export type BubbleShape = (typeof BUBBLE_SHAPES)[number];
 
 /** The bubble colours offered in Look (any #rrggbb is allowed too). */

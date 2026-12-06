@@ -10,7 +10,7 @@ import UIKit
  * bubbles, needs you hops with an orange dot, offline is drowsy. Reduce Motion stills everything.
  */
 enum BubbleForm: String, CaseIterable, Identifiable {
-  case round, squircle, egg, drop, blob, capsule, double, cluster
+  case round, squircle, egg, drop, blob, capsule
   var id: String { rawValue }
   var name: String { rawValue.capitalized }
 
@@ -47,8 +47,6 @@ enum BubbleForm: String, CaseIterable, Identifiable {
     case .drop: [Self.P(10, 14, 80, 80, Radii(x: [0.5, 0, 0.5, 0.5], y: [0.5, 0, 0.5, 0.5]), -45)]
     case .blob: [Self.P(0, 4, 100, 92, Self.blobRadii)]
     case .capsule: [Self.P(0, 16, 100, 70, .pill)]
-    case .double: [Self.P(0, 18, 82, 82, .all(0.5)), Self.P(60, 0, 40, 40, .all(0.5))]
-    case .cluster: [Self.P(2, 26, 72, 72, .all(0.5)), Self.P(50, 6, 44, 44, .all(0.5)), Self.P(64, 54, 34, 34, .all(0.5))]
     }
   }
 
@@ -58,8 +56,6 @@ enum BubbleForm: String, CaseIterable, Identifiable {
     case .egg: CGPoint(x: 0, y: 0.04)
     case .drop: CGPoint(x: 0, y: 0.09)
     case .blob, .capsule: CGPoint(x: 0, y: 0.02)
-    case .double: CGPoint(x: -0.09, y: 0.10)
-    case .cluster: CGPoint(x: -0.12, y: 0.15)
     default: .zero
     }
   }
@@ -554,8 +550,6 @@ extension BubbleForm {
     case .drop: (CGPoint(x: 50, y: 10), CGPoint(x: 50, y: 94), 72)
     case .blob: (CGPoint(x: 50, y: 4), CGPoint(x: 50, y: 96), 100)
     case .capsule: (CGPoint(x: 50, y: 16), CGPoint(x: 50, y: 86), 90)
-    case .double: (CGPoint(x: 41, y: 18), CGPoint(x: 41, y: 100), 82)
-    case .cluster: (CGPoint(x: 38, y: 26), CGPoint(x: 38, y: 98), 72)
     }
   }
 }
