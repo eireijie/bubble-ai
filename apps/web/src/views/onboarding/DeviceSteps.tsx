@@ -69,7 +69,9 @@ export function DeviceStep({ name, device, onAnswer, busy }: { name: string; dev
   return (
     <div className="flex w-full max-w-[560px] flex-col items-center">
       {/* one computer on top, showing each thing in turn (four tiles at once felt crowded) */}
-      <div className="dv-laptop mb-10" aria-hidden>
+      {/* the bubble stays through the whole first run: here it sits on the laptop's lid */}
+      <BubbleSlot size={56} />
+      <div className="dv-laptop -mt-3 mb-8" aria-hidden>
         <div className="dv-lid">
           <div className="dv-stage">
             <div key={CAN[on].id} className="dv-tile">
@@ -83,7 +85,7 @@ export function DeviceStep({ name, device, onAnswer, busy }: { name: string; dev
         <div className="dv-base" />
       </div>
       <h1 className="ob-title text-center">Let {name} use this computer?</h1>
-      <div className="group relative mt-4 w-full max-w-[260px] border-b border-line focus-within:border-ink">
+      <div className="group relative mt-3 w-full max-w-[260px] border-b border-line focus-within:border-ink">
         <input
           aria-label="This computer's name"
           value={called}
@@ -95,7 +97,7 @@ export function DeviceStep({ name, device, onAnswer, busy }: { name: string; dev
         />
         <Pencil size={12} aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-faint group-focus-within:text-ink" />
       </div>
-      <ul className="mt-6 grid w-full max-w-[420px] grid-cols-2 gap-x-6 gap-y-1" aria-label={`What ${name} can do`}>
+      <ul className="mt-5 grid w-full max-w-[420px] grid-cols-2 gap-x-6 gap-y-1" aria-label={`What ${name} can do`}>
         {CAN.map((d, i) => (
           <li key={d.id} className="flex min-h-8 items-center justify-between gap-2">
             <button
@@ -111,7 +113,7 @@ export function DeviceStep({ name, device, onAnswer, busy }: { name: string; dev
           </li>
         ))}
       </ul>
-      <button type="button" onClick={() => onAnswer(true, deviceName)} disabled={busy} data-testid="ob-device-allow" className="ob-primary mt-7 w-full max-w-[280px]">
+      <button type="button" onClick={() => onAnswer(true, deviceName)} disabled={busy} data-testid="ob-device-allow" className="ob-primary mt-6 w-full max-w-[280px]">
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
         Allow
       </button>

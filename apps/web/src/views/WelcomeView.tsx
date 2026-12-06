@@ -14,6 +14,7 @@ import { AgentStep } from "./onboarding/AgentStep.tsx";
 import { AIStep } from "./onboarding/AIStep.tsx";
 import { AppleAppsStep, DeviceStep } from "./onboarding/DeviceSteps.tsx";
 import { MacAccessStep } from "./onboarding/MacAccess.tsx";
+import type { MacPermission } from "../desktop.ts";
 import type { AppleApp } from "@bubble-ai/core";
 import { introMessage, SETUP_GOALS, StartStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type Talk } from "./onboarding/BubbleSetup.tsx";
 import { lookOf } from "./onboarding/firstAgent.ts";
@@ -83,7 +84,9 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const mac = false;
   const screen = welcomeScreen(wanted, { intro, hasAgent: !!agent, mac });
   const [dir, setDir] = useState<1 | -1>(1);
-  const goTo = (s: WelcomeScreen) => (setDir(ORDER.indexOf(s) >= ORDER.indexOf(screen) ? 1 : -1), setWanted(s));
+  const goTo = (s: WelcomeScreen) => (setDir(ORDER.indexOf(s) >= ORDER.indexOf(screen) ? 1 : -1), s === "access" && setAccessAt(null), setWanted(s));
+  // the macOS permission pages are one step, a slide each: which one is showing
+  const [accessAt, setAccessAt] = useState<MacPermission | null>(null);
   const [look, setLook] = useState<GhostAppearance>(() => agent?.settings.appearance ?? { ...lookOf(FAMILY_COLORS[0], "classic"), bubble: "round" });
   const [name, setName] = useState(agent?.name ?? "");
   const called = agent?.name ?? (name || "your agent");
@@ -203,7 +206,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
     page = <YoursStep name={called} person={person} goals={goals} onGoals={setGoals} about={about} onAbout={setAbout} talk={talk} onTalk={setTalk} when={when} onWhen={setWhen} onNext={() => void saveYours()} busy={busy} />;
   else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} />;
   else if (screen === "device" && agent && mine) page = <DeviceStep name={called} device={deviceLabel} onAnswer={(allow, name) => void deviceDone(allow, name)} busy={busy} />;
-  else if (screen === "access" && agent) page = <MacAccessStep name={called} onDone={() => goTo(macHere ? "apple" : "ai")} busy={busy} />;
+  else if (screen === "access" && agent) page = <MacAccessStep name={called} id={accessAt} onPage={(p) => (setDir(1), setAccessAt(p))} onDone={() => goTo(macHere ? "apple" : "ai")} busy={busy} />;
   else if (screen === "apple" && agent) page = <AppleAppsStep name={called} device={deviceLabel} onDone={(apps) => void appleDone(apps)} busy={busy} />;
   else if (screen === "ai" && agent)
     page = (
@@ -244,7 +247,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
 
   return (
     <Stage
-      page={screen}
+      page={screen === "access" ? `access-${accessAt ?? "first"}` : screen}
       dir={dir}
       look={screen === "agent" ? look : (agent?.settings.appearance ?? look)}
       seed={agent?.id}

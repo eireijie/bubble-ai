@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Check, Loader2 } from "lucide-react";
 import type { MacPermission } from "../../desktop.ts";
 import { useMacPermissions } from "./DeviceSteps.tsx";
+import { BubbleSlot } from "./Stage.tsx";
 import { cx } from "../../components/ui.tsx";
 import "./access.css";
 
@@ -10,6 +11,7 @@ import "./access.css";
  * what it's for (2026-12-06, owner, after a checklist: "make each of these settings its own page, and
  * do some sort of animation for it"). Allow asks macOS itself (its prompt, else the real System
  * Settings pane); the page moves on by itself once macOS says yes. Ones already on are skipped.
+ * Each is its own slide in the Stage (WelcomeView keeps which), so the bubble travels between them.
  */
 
 const Pointer = () => (
@@ -101,21 +103,21 @@ const PAGES: { id: MacPermission; title: (n: string) => string; words: (n: strin
   },
 ];
 
-export function MacAccessStep({ name, onDone, busy }: { name: string; onDone: () => void; busy?: boolean }) {
+export function MacAccessStep({ name, id, onPage, onDone, busy }: { name: string; id: MacPermission | null; onPage: (id: MacPermission) => void; onDone: () => void; busy?: boolean }) {
   const mac = useMacPermissions(true);
-  const granted = (id: MacPermission) => mac?.state?.statuses[id] === "granted";
-  // the pages still to ask, fixed once macOS first answers (so a yes doesn't reshuffle them)
-  const [todo, setTodo] = useState<MacPermission[] | null>(null);
-  const [at, setAt] = useState(0);
+  const granted = (p: MacPermission) => mac?.state?.statuses[p] === "granted";
   const [asking, setAsking] = useState(false);
+  /** The next page still off after this one (each is its own slide, so the bubble travels), else done. */
+  const next = () => {
+    const from = id ? PAGES.findIndex((p) => p.id === id) + 1 : 0;
+    const n = PAGES.slice(from).find((p) => !granted(p.id));
+    if (n) onPage(n.id);
+    else onDone();
+  };
+  // first: straight to the first one still off (none: on to the next step)
   useEffect(() => {
-    if (todo || !mac?.state) return;
-    const left = PAGES.map((p) => p.id).filter((id) => !granted(id));
-    if (!left.length) onDone();
-    else setTodo(left);
-  }, [mac?.state]);
-  const next = () => (todo && at + 1 < todo.length ? setAt(at + 1) : onDone());
-  const id = todo?.[at];
+    if (!id && mac?.state) next();
+  }, [id, mac?.state]);
   const ok = !!id && granted(id);
   // macOS said yes: a moment to see the tick, then on
   useEffect(() => {
@@ -124,10 +126,11 @@ export function MacAccessStep({ name, onDone, busy }: { name: string; onDone: ()
     return () => clearTimeout(t);
   }, [ok, id]);
   const page = PAGES.find((p) => p.id === id);
-  if (!page || !todo)
+  if (!page)
     return (
-      <div className="grid h-40 place-items-center">
-        <Loader2 size={18} className="animate-spin text-muted" aria-hidden />
+      <div className="flex flex-col items-center">
+        <BubbleSlot size={64} />
+        <Loader2 size={18} className="mt-10 animate-spin text-muted" aria-hidden />
       </div>
     );
   const allow = async () => {
@@ -136,8 +139,9 @@ export function MacAccessStep({ name, onDone, busy }: { name: string; onDone: ()
     setAsking(false);
   };
   return (
-    <div key={page.id} className="pa-page flex w-full max-w-[400px] flex-col items-center">
-      <div className={`pa-art pa-${page.id}`} aria-hidden>
+    <div className="flex w-full max-w-[400px] flex-col items-center">
+      <BubbleSlot size={64} />
+      <div className={`pa-art mt-4 pa-${page.id}`} aria-hidden>
         {page.art(name)}
         {ok ? (
           <span className="pa-done">
@@ -145,7 +149,7 @@ export function MacAccessStep({ name, onDone, busy }: { name: string; onDone: ()
           </span>
         ) : null}
       </div>
-      <h1 className="ob-title mt-9 text-center">{page.title(name)}</h1>
+      <h1 className="ob-title mt-8 text-center">{page.title(name)}</h1>
       <p className="mt-2 text-center text-[15px] text-muted">{page.words(name)}</p>
       <span className="mt-6 flex items-center gap-1.5" aria-hidden>
         {PAGES.map((p) => (
