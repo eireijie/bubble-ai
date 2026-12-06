@@ -8,7 +8,8 @@ import { askableOn, finishedSteps, firstRunAgent, makeFirstAgent, NO_NODE, welco
 import { AgentStep, JOBS, nextLook, saveNamedAgent, shapeOf, suggestedName } from "./onboarding/AgentStep.tsx";
 import { AIStep, checkAI, foundOn } from "./onboarding/AIStep.tsx";
 import { introMessage, picksMessage, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
-import { AppleAppsStep, DeviceStep, MacAccessStep } from "./onboarding/DeviceSteps.tsx";
+import { AppleAppsStep, DeviceStep } from "./onboarding/DeviceSteps.tsx";
+import { MAC_ACCESS_PAGES } from "./onboarding/MacAccess.tsx";
 import { AwayStep, awayStepWanted, awayTicks } from "./onboarding/AwayStep.tsx";
 import { lookOf, pointAgentAt } from "./onboarding/firstAgent.ts";
 import { TRACK } from "../components/SetupShell.tsx";
@@ -84,11 +85,9 @@ describe("the first run is three screens", () => {
     expect((html.match(/class="dv-tile/g) ?? []).length).toBe(1);
     expect(html).not.toMatch(/Add this device|Shared desktop|No screen/);
   });
-  it("macOS access: a checklist to click, Allow for all: Screen Recording, Accessibility, Microphone, Notifications", () => {
-    const html = renderToStaticMarkup(createElement(MacAccessStep, { name: "Juno", onDone: () => {} }));
-    expect(html).toContain("Turn these on for Juno");
-    for (const t of ["Screen Recording", "Accessibility", "Microphone", "Notifications", "Optional", "Allow", "Skip for now"]) expect(html).toContain(t);
-    expect((html.match(/data-testid="ob-access-(screen|accessibility|microphone|notifications)"/g) ?? []).length).toBe(4);
+  it("macOS access: a page each, in order: screen, click and type, microphone, notifications", () => {
+    expect(MAC_ACCESS_PAGES.map((p) => p.id)).toEqual(["screen", "accessibility", "microphone", "notifications"]);
+    expect(MAC_ACCESS_PAGES.map((p) => p.title("Juno"))).toEqual(["Let Juno see your screen", "Let Juno click and type", "Turn on your microphone", "Get notified"]);
   });
   it("Apple apps on a Mac: Messages, Calendar, Reminders, Contacts, all picked", () => {
     const html = renderToStaticMarkup(createElement(AppleAppsStep, { name: "Juno", device: "Sam's MacBook", onDone: () => {} }));

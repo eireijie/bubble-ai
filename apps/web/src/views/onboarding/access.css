@@ -1,0 +1,71 @@
+/* MacAccess.tsx: one page per macOS permission, each with a small working picture. 3s loops. */
+
+.pa-page { animation: pa-in 0.3s ease-out both; }
+@keyframes pa-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.pa-art { position: relative; width: 260px; height: 170px; display: grid; place-items: center; }
+.pa-done { position: absolute; right: 18px; top: 6px; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #22a05a; color: #fff; box-shadow: 0 6px 18px rgb(34 160 90 / 0.35); animation: pa-pop 0.35s cubic-bezier(0.3, 1.5, 0.5, 1) both; }
+@keyframes pa-pop { from { transform: scale(0); } to { transform: none; } }
+
+/* Screen Recording: a screen being read, top to bottom, a recording dot on */
+.pa-mon { display: flex; flex-direction: column; align-items: center; }
+.pa-scr { position: relative; width: 210px; height: 132px; border-radius: 10px; overflow: hidden; background: var(--card); box-shadow: inset 0 0 0 1.5px var(--line2); padding: 26px 22px; display: flex; flex-direction: column; gap: 11px; }
+.pa-stand { width: 54px; height: 14px; background: linear-gradient(var(--line2), transparent); clip-path: polygon(30% 0, 70% 0, 85% 100%, 15% 100%); }
+.pa-rec { position: absolute; right: 12px; top: 11px; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; animation: pa-blink 1.5s ease-in-out infinite; }
+@keyframes pa-blink { 50% { opacity: 0.25; } }
+.pa-ln { display: block; height: 7px; border-radius: 4px; background: var(--line2); }
+.pa-ln.l1 { width: 55%; height: 10px; } .pa-ln.l2 { width: 90%; } .pa-ln.l3 { width: 75%; } .pa-ln.l4 { width: 82%; }
+.pa-scan { position: absolute; left: 0; right: 0; top: 0; height: 26px; background: linear-gradient(transparent, color-mix(in srgb, var(--wisp) 30%, transparent) 70%, var(--wisp) 70%, var(--wisp) 72%, transparent 72%); animation: pa-scan 3s cubic-bezier(0.5, 0, 0.5, 1) infinite; }
+@keyframes pa-scan { 0% { transform: translateY(-26px); } 70%, 100% { transform: translateY(132px); } }
+
+/* Accessibility: the pointer clicks the field, it's typed, it clicks Send, done */
+.pa-card { position: relative; width: 240px; height: 120px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1.5px var(--line2); }
+.pa-input { position: absolute; left: 16px; right: 16px; top: 22px; height: 30px; display: flex; align-items: center; padding: 0 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line2); font-size: 12.5px; color: var(--ink); animation: pa-focus 3s infinite both; }
+@keyframes pa-focus { 0%, 17% { box-shadow: inset 0 0 0 1px var(--line2); } 20%, 58% { box-shadow: inset 0 0 0 1.5px var(--wisp), 0 0 0 3px color-mix(in srgb, var(--wisp) 20%, transparent); } 62%, 100% { box-shadow: inset 0 0 0 1px var(--line2); } }
+.pa-typed { display: inline-block; overflow: hidden; white-space: nowrap; width: 0; animation: pa-type 3s steps(20, end) infinite both; }
+@keyframes pa-type { 0%, 22% { width: 0; } 52%, 100% { width: 20ch; } }
+.pa-go { position: absolute; right: 16px; bottom: 18px; height: 30px; min-width: 70px; display: grid; place-items: center; padding: 0 14px; border-radius: 8px; background: var(--ink); color: var(--panel); font-size: 12.5px; font-weight: 600; animation: pa-go 3s infinite both; }
+.pa-go > * { grid-area: 1 / 1; }
+.pa-go-ok { opacity: 0; animation: pa-show 3s infinite both; }
+.pa-go-t { animation: pa-hide 3s infinite both; }
+@keyframes pa-go { 0%, 66% { background: var(--ink); transform: none; } 68% { transform: scale(0.93); } 71%, 92% { background: #22a05a; transform: none; } 100% { background: var(--ink); } }
+@keyframes pa-show { 0%, 69% { opacity: 0; } 72%, 92% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes pa-hide { 0%, 69% { opacity: 1; } 72%, 92% { opacity: 0; } 100% { opacity: 1; } }
+.pa-move { position: absolute; left: 0; top: 0; animation: pa-move 3s cubic-bezier(0.45, 0, 0.25, 1) infinite both; }
+.pa-ptr { width: 15px; height: 21px; display: block; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.4)); }
+@keyframes pa-move {
+  0% { transform: translate(210px, 128px); }
+  15%, 17% { transform: translate(60px, 34px); }
+  18% { transform: translate(60px, 34px) scale(0.85); }
+  20%, 52% { transform: translate(60px, 34px); }
+  63%, 65% { transform: translate(196px, 80px); }
+  67% { transform: translate(196px, 80px) scale(0.85); }
+  69%, 88% { transform: translate(196px, 80px); }
+  100% { transform: translate(210px, 128px); }
+}
+
+/* Microphone: it hears you */
+.pa-mic { position: relative; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+.pa-mic-i { position: relative; z-index: 1; width: 84px; height: 84px; padding: 22px; border-radius: 50%; background: var(--wisp); color: #fff; }
+.pa-ring { position: absolute; left: 50%; top: 42px; width: 84px; height: 84px; margin: -42px 0 0 -42px; border-radius: 50%; border: 2px solid var(--wisp); opacity: 0; animation: pa-ring 2.4s ease-out infinite; }
+.pa-ring.r2 { animation-delay: 1.2s; }
+@keyframes pa-ring { 0% { transform: scale(1); opacity: 0.6; } 100% { transform: scale(1.8); opacity: 0; } }
+.pa-bars { display: flex; align-items: center; gap: 4px; height: 26px; }
+.pa-bars i { width: 4px; height: 26px; border-radius: 2px; background: var(--ink); transform: scaleY(0.25); animation: pa-bar 0.9s ease-in-out infinite alternate; }
+@keyframes pa-bar { to { transform: scaleY(1); } }
+
+/* Notifications: two arrive, one after the other */
+.pa-notes { position: relative; width: 250px; height: 140px; }
+.pa-note { position: absolute; left: 0; right: 0; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line2), 0 8px 20px rgb(0 0 0 / 0.18); font-size: 12px; color: var(--muted); text-align: left; opacity: 0; }
+.pa-note img { width: 28px; height: 28px; flex: none; border-radius: 7px; }
+.pa-note b { display: block; font-size: 12.5px; color: var(--ink); }
+.pa-note.n1 { top: 14px; animation: pa-n1 3s cubic-bezier(0.2, 1.1, 0.4, 1) infinite both; }
+.pa-note.n2 { top: 76px; animation: pa-n2 3s cubic-bezier(0.2, 1.1, 0.4, 1) infinite both; }
+@keyframes pa-n1 { 0%, 5% { opacity: 0; transform: translateY(-18px); } 15%, 90% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+@keyframes pa-n2 { 0%, 38% { opacity: 0; transform: translateY(-18px); } 48%, 90% { opacity: 1; transform: none; } 100% { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .pa-art *, .pa-page { animation: none !important; }
+  .pa-typed { width: auto !important; }
+  .pa-note { opacity: 1 !important; }
+  .pa-move, .pa-scan, .pa-ring { display: none; }
+}
