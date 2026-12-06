@@ -1140,7 +1140,7 @@ function registerVaultTools(server: McpServer, client: WispClient, safe: Safe, o
       if (!items.length) return text("The Vault is empty. If a task needs a login or key, ask the person to add it to the Vault.");
       return text(
         items
-          .map((i) => `- ${i.name} [${i.type}${i.source !== "vault" ? `, ${i.source === "app" ? "connected app: already in your environment" : "1Password"}` : ""}] ${i.site ? `${i.site} ` : ""}item=${i.ref} access=${i.access}${i.keys?.length && i.source !== "app" ? ` fills {{${i.keys.join("}}, {{")}}}` : ""}${i.hosts?.length && i.type === "credential" ? ` sends only to ${i.hosts.join(", ")}` : ""}`)
+          .map((i) => `- ${i.name} [${i.type}${i.source !== "vault" ? `, ${i.source === "app" ? (i.visible ? "connected app: also in your environment" : "connected app") : "1Password"}` : ""}] ${i.site ? `${i.site} ` : ""}item=${i.ref} access=${i.access}${i.keys?.length ? ` fills {{${i.keys.join("}}, {{")}}}` : ""}${i.hosts?.length && i.type === "credential" ? ` sends only to ${i.hosts.join(", ")}` : ""}`)
           .join("\n") + "\naccess=ask: using it puts a card up for the person; then end your turn and you'll hear back.",
       );
     }),

@@ -27,14 +27,17 @@ const NAME = z.string().trim().min(1).max(60);
 /** How long what an app hub said about its apps is trusted before the list asks again. */
 const LINKED_FRESH_MS = 3 * 60_000;
 
+/** a key's hosts for vault_fetch */
+const HOSTS = z.array(z.string().trim().min(1).max(300)).max(20);
+
 const CONNECTOR = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("mcp-stdio"), name: NAME, catalogId: z.string().max(300).nullish(), command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(100).default([]), env: ENV.default({}), enabled: z.boolean().optional(), agentIds: AGENT_IDS.optional(), allAgents: z.boolean().optional(), nodeId: z.string().max(100).nullish() }),
   z.object({ kind: z.literal("mcp-http"), name: NAME, catalogId: z.string().max(300).nullish(), url: URL_, headers: HEADERS.default({}), env: ENV.default({}), enabled: z.boolean().optional(), agentIds: AGENT_IDS.optional(), allAgents: z.boolean().optional() }),
-  z.object({ kind: z.literal("secret"), name: NAME, catalogId: z.string().max(300).nullish(), env: ENV.refine((o) => Object.values(o).some(Boolean), "add at least one value"), enabled: z.boolean().optional(), agentIds: AGENT_IDS.optional(), allAgents: z.boolean().optional() }),
+  z.object({ kind: z.literal("secret"), name: NAME, catalogId: z.string().max(300).nullish(), env: ENV.refine((o) => Object.values(o).some(Boolean), "add at least one value"), hosts: HOSTS.optional(), enabled: z.boolean().optional(), agentIds: AGENT_IDS.optional(), allAgents: z.boolean().optional() }),
 ]);
 
 const CONNECTOR_PATCH = z
-  .object({ name: NAME, command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(100), url: URL_, headers: HEADERS, env: ENV, enabled: z.boolean(), agentIds: AGENT_IDS, allAgents: z.boolean(), nodeId: z.string().max(100).nullable() })
+  .object({ name: NAME, command: z.string().trim().min(1).max(1000), args: z.array(z.string().max(4000)).max(100), url: URL_, headers: HEADERS, env: ENV, hosts: HOSTS, enabled: z.boolean(), agentIds: AGENT_IDS, allAgents: z.boolean(), nodeId: z.string().max(100).nullable() })
   .partial()
   .strict();
 

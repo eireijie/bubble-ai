@@ -215,6 +215,13 @@ export class Hub {
     this.publicSkills = new PublicSkills(this);
     this.updates = new Updates(this);
     this.connectors = new ConnectorStore(store.db, this.secrets);
+    // a key goes into an agent's environment only when it has no VM to use it with vault_run (connectors.ts)
+    this.connectors.hasVm = (agentId) => {
+      const a = this.store.agent(agentId);
+      if (!a) return false;
+      const own = a.computerId ? this.store.computer(a.computerId) : null;
+      return own ? own.kind === "vm" : mayShareOnDemand(this, agentId);
+    };
     // a command living on a device starts for an agent whose harness runs on that device itself (not in a VM there)
     this.connectors.runsOn = (agentId, nodeId) => {
       const a = store.agent(agentId);

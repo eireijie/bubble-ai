@@ -65,6 +65,8 @@ export interface VaultListing {
   /** credential: the names it fills, e.g. {{API_KEY}} */
   keys?: string[];
   hosts?: string[];
+  /** a connected key in your environment as plain text (no computer for vault_run, no host for vault_fetch) */
+  visible?: boolean;
 }
 
 /** A login as people and agents see it: never the password. */

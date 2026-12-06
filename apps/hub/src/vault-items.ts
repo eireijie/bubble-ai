@@ -2,7 +2,7 @@ import { siteMatches, siteOf, type Agent, type Approval, type Computer, type Log
 import { id, now } from "./auth.ts";
 import type { Hub } from "./hub.ts";
 import { LoginError } from "./logins.ts";
-import { Redactor, totpCode, totpSecretOf } from "./redact.ts";
+import { Redactor, hostAllowed, hostOf, totpCode, totpSecretOf } from "./redact.ts";
 import { shareOnDemand } from "./shared-computer.ts";
 
 /**
@@ -319,9 +319,8 @@ export class VaultItems {
     // the password manager's logins, when one is connected (a token that stopped working lists none)
     const op = await this.hub.logins.list(ws).catch(() => []);
     for (const l of op) out.push({ ref: `op:${l.id}`, type: "login", name: l.title, site: l.site, source: "1password", access: this.allowed(ws, `op:${l.id}`, agent.id) ? "granted" : "ask" });
-    // keys an owner connected as apps for this agent are already in its environment
-    for (const c of this.hub.connectors.forAgent(agent.id).filter((c) => c.kind === "secret"))
-      out.push({ ref: `app:${c.id}`, type: "credential", name: c.name, site: null, source: "app", access: "granted", keys: Object.keys(c.env) });
+    // keys an owner connected as apps for this agent: used through these tools, unless nothing else works (visible)
+    for (const k of this.hub.connectors.keysFor(agent.id)) out.push({ ref: `app:${k.id}`, type: "credential", name: k.name, site: k.hosts[0] ?? null, source: "app", access: "granted", keys: k.keys, hosts: k.hosts, visible: k.visible });
     return out;
   }
 
@@ -416,23 +415,22 @@ export class VaultItems {
    * back with the values hidden.
    */
   async fetch(agent: Agent, item: string, req: { url: string; method?: string; headers?: Record<string, string>; body?: string }, requestedBy: string | null): Promise<{ status: "done" | "asked"; message: string; approvalId?: string; response?: { status: number; contentType: string | null; body: string } }> {
-    const r = this.find(agent.workspaceId, item);
-    if (r.type === "note") throw new VaultError(`${r.name} is a note: read it with vault_read.`);
+    const r = this.usable(agent, item);
     let url: URL;
     try {
       url = new URL(req.url);
     } catch {
       throw new VaultError(`"${req.url}" isn't a full address (https://…)`);
     }
-    const hosts: string[] = JSON.parse(r.hosts_json);
+    const hosts = r.hosts;
     const host = url.hostname.toLowerCase().replace(/^www\./, "");
     if (!hosts.some((h) => hostAllowed(host, h)))
       throw new VaultError(hosts.length ? `${r.name} can only be sent to ${hosts.join(", ")}, not ${url.hostname}.` : `${r.name} isn't set up for requests: it names no website to send it to. Ask the person to add one in the Vault, or use vault_run.`, 403);
     if (url.protocol !== "https:" && !(url.protocol === "http:" && LOCAL.has(host))) throw new VaultError(`Only https:// addresses get ${r.name}.`, 403);
     if (/\{\{/.test(req.url)) throw new VaultError("Put {{KEY}}s in headers or the body, not the address (addresses end up in logs).");
-    const got = this.use(agent, r, requestedBy, `send it to ${url.hostname}`);
+    const got = r.get(requestedBy, `send it to ${url.hostname}`);
     if (!got.ok) return { status: "asked", approvalId: got.asked, message: got.message };
-    const values = valuesOf(r, got.secret);
+    const values = got.values;
     const fill = (t: string) =>
       t.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (m, k: string) => {
         if (!(k in values)) throw new VaultError(`${r.name} has no ${k}: it has ${Object.keys(values).join(", ")}.`);
@@ -446,11 +444,11 @@ export class VaultItems {
     try {
       res = await this.hub.fetchImpl(url.toString(), { method, headers, body, redirect: "manual", signal: AbortSignal.timeout(30_000) });
     } catch (err) {
-      this.audit(agent.workspaceId, vaultRef(r.id), r.name, "use", agent.id, { kind: "agent", id: agent.id }, `${method} ${url.host} failed`);
+      this.audit(agent.workspaceId, r.ref, r.name, "use", agent.id, { kind: "agent", id: agent.id }, `${method} ${url.host} failed`);
       throw new VaultError(`The request to ${url.host} failed: ${this.redactor(agent.workspaceId).redact((err as Error).message)}`, 502);
     }
     const text = await res.text().catch(() => "");
-    this.audit(agent.workspaceId, vaultRef(r.id), r.name, "use", agent.id, { kind: "agent", id: agent.id }, `${method} ${url.host}${url.pathname} → ${res.status}`);
+    this.audit(agent.workspaceId, r.ref, r.name, "use", agent.id, { kind: "agent", id: agent.id }, `${method} ${url.host}${url.pathname} → ${res.status}`);
     const red = this.redactor(agent.workspaceId);
     const shown = red.redact(text.length > MAX_FETCH_BODY ? text.slice(0, MAX_FETCH_BODY) + "\n…(cut)" : text);
     const where = res.status >= 300 && res.status < 400 ? ` It redirects to ${red.redact(res.headers.get("location") ?? "?")}; redirects aren't followed with a key.` : "";
@@ -463,16 +461,41 @@ export class VaultItems {
    * command line, and the output comes back with them hidden.
    */
   async run(agent: Agent, item: string, command: string, timeout: number | undefined, requestedBy: string | null): Promise<{ status: "done" | "asked"; message: string; approvalId?: string; exitCode?: number; output?: string }> {
-    const r = this.find(agent.workspaceId, item);
-    if (r.type === "note") throw new VaultError(`${r.name} is a note: read it with vault_read.`);
+    const r = this.usable(agent, item);
     const comp = this.vmOf(agent, "vault_run");
-    const got = this.use(agent, r, requestedBy, `run \`${command.slice(0, 200)}\``);
+    const got = r.get(requestedBy, `run \`${command.slice(0, 200)}\``);
     if (!got.ok) return { status: "asked", approvalId: got.asked, message: got.message };
-    const values = valuesOf(r, got.secret);
+    const values = got.values;
     const env = r.type === "login" ? { USERNAME: values.username, PASSWORD: values.password } : values;
     const out = (await this.hub.computers.act(comp, { action: "run", command, ...(timeout ? { timeout } : {}), secretEnv: env }, { kind: "agent", id: agent.id })) as { exitCode: number; output: string };
-    this.audit(agent.workspaceId, vaultRef(r.id), r.name, "use", agent.id, { kind: "agent", id: agent.id }, `ran ${command.split(/\s+/)[0]} → exit ${out.exitCode}`);
+    this.audit(agent.workspaceId, r.ref, r.name, "use", agent.id, { kind: "agent", id: agent.id }, `ran ${command.split(/\s+/)[0]} → exit ${out.exitCode}`);
     return { status: "done", message: `exit ${out.exitCode}`, exitCode: out.exitCode, output: this.redactor(agent.workspaceId).redact(out.output ?? "") };
+  }
+
+  /**
+   * What vault_fetch and vault_run use: a Vault login or key (checked against its grants), or a key
+   * connected as an app for this agent (`app:<id>`, its own access list), by reference or name.
+   */
+  private usable(agent: Agent, item: string): { ref: string; name: string; type: VaultItemType; hosts: string[]; get: (requestedBy: string | null, why: string) => { ok: true; values: Record<string, string> } | { ok: false; asked: string; message: string } } {
+    const q = item.trim();
+    const appId = q.startsWith("app:") ? q.slice(4) : this.hub.connectors.keysFor(agent.id).find((k) => k.name.toLowerCase() === q.toLowerCase())?.id;
+    if (appId) {
+      const key = this.hub.connectors.keyFor(agent.id, appId);
+      if (!key) throw new VaultError(`You don't have the key "${q}". Ask the person to give it to you on its page in Apps, or to add it to the Vault.`, 404);
+      return { ref: `app:${key.id}`, name: key.name, type: "credential", hosts: key.hosts, get: () => ({ ok: true, values: key.values }) };
+    }
+    const r = this.find(agent.workspaceId, q);
+    if (r.type === "note") throw new VaultError(`${r.name} is a note: read it with vault_read.`);
+    return {
+      ref: vaultRef(r.id),
+      name: r.name,
+      type: r.type,
+      hosts: JSON.parse(r.hosts_json),
+      get: (requestedBy, why) => {
+        const got = this.use(agent, r, requestedBy, why);
+        return got.ok ? { ok: true, values: valuesOf(r, got.secret) } : got;
+      },
+    };
   }
 
   /** vault_read: a note's text, for an agent with access. */
@@ -511,18 +534,6 @@ export class VaultItems {
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
-/** "https://api.example.com/v1" or "api.example.com" → "api.example.com"; "*.example.com" stays a pattern. */
-function hostOf(h: string): string | null {
-  const t = h.trim().toLowerCase();
-  if (!t) return null;
-  if (/^\*\.[a-z0-9.-]+\.[a-z]+$/.test(t)) return t;
-  return siteOf(t);
-}
-
-function hostAllowed(host: string, allowed: string): boolean {
-  if (allowed.startsWith("*.")) return host.endsWith(allowed.slice(1)) && host.length > allowed.length - 1;
-  return siteMatches(host, allowed);
-}
 
 function valuesOf(r: Row, s: Secret): Record<string, string> {
   if (r.type === "login") return { username: r.username ?? "", password: s.password ?? "" };

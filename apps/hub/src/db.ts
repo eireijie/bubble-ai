@@ -356,6 +356,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["model_connections", "shared_node_id", "TEXT"],
   // the message a reply quotes (an inline quote, not a thread)
   ["messages", "reply_to_id", "TEXT"],
+  // a key's hosts for vault_fetch (secret connectors)
+  ["connectors", "hosts_json", "TEXT NOT NULL DEFAULT '[]'"],
   // the chat a top-level message is part of (chats split after a quiet break), and an earlier one it brings back
   ["messages", "conversation_id", "TEXT"],
   ["messages", "context_id", "TEXT"],

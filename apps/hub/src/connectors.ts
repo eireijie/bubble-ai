@@ -3,6 +3,7 @@ import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 import { ConnectorAuth } from "./connector-auth.ts";
 import { SecretBox } from "./secret-box.ts";
+import { hostOf } from "./redact.ts";
 
 /**
  * Connectors (MCP servers and secrets agents can use) and skills (SKILL.md instructions agents
@@ -26,6 +27,7 @@ type ConnectorRow = {
   node_id: string | null;
   created_by: string | null;
   created_at: string;
+  hosts_json?: string;
 };
 
 export interface ConnectorInput {
@@ -41,6 +43,8 @@ export interface ConnectorInput {
   allAgents?: boolean;
   /** a command that lives on this device (see Connector.nodeId) */
   nodeId?: string | null;
+  /** a key: hosts agents may send it to with vault_fetch, besides its catalog entry's */
+  hosts?: string[];
 }
 
 /** How long a new app counts as just connected, for the one-time "You can now use …" line. */
@@ -69,6 +73,44 @@ export class ConnectorStore {
    */
   runsOn: (agentId: string, nodeId: string) => boolean = (agentId, nodeId) =>
     (this.db.prepare("SELECT node_id FROM agents WHERE id = ?").get(agentId) as { node_id: string | null } | undefined)?.node_id === nodeId;
+  /** Whether this agent has a VM for vault_run (its own, or the shared one). The hub sets this. */
+  hasVm: (agentId: string) => boolean = () => false;
+
+  /** A key's hosts for vault_fetch: its catalog entry's plus the ones people added. */
+  private hostsOf(r: ConnectorRow): string[] {
+    if (r.kind !== "secret") return [];
+    const extra = JSON.parse(r.hosts_json ?? "[]") as string[];
+    return [...new Set([...(catalogConnector(r.catalog_id ?? "")?.apiHosts ?? []), ...extra])];
+  }
+
+  /**
+   * Whether an agent gets a key as plain text in its environment. Only when nothing else works: it
+   * has no VM to run a command with it (vault_run) and the key names no host to send it to
+   * (vault_fetch). Otherwise the key stays on the hub and the agent uses it through those tools.
+   */
+  private envVisible(agentId: string, r: ConnectorRow): boolean {
+    return r.kind === "secret" && !this.hasVm(agentId) && !this.hostsOf(r).length;
+  }
+
+  /** A key the agent has, with its values: for vault_run and vault_fetch (`app:<id>`). Undefined when it doesn't have it. */
+  keyFor(agentId: string, connectorId: string): { id: string; name: string; values: Record<string, string>; hosts: string[] } | undefined {
+    const r = this.forAgentRows(agentId).find((x) => x.id === connectorId && x.enabled && x.kind === "secret");
+    return r ? { id: r.id, name: r.name, values: this.envOf(r), hosts: this.hostsOf(r) } : undefined;
+  }
+
+  /** The agent's keys, each with whether it's in its environment as plain text. */
+  keysFor(agentId: string): { id: string; name: string; keys: string[]; hosts: string[]; visible: boolean }[] {
+    return this.forAgentRows(agentId)
+      .filter((r) => r.enabled && r.kind === "secret")
+      .map((r) => ({ id: r.id, name: r.name, keys: Object.keys(this.envOf(r)), hosts: this.hostsOf(r), visible: this.envVisible(agentId, r) }));
+  }
+
+  /** The agents that get a key as plain text (see envVisible). */
+  private visibleTo(r: ConnectorRow): string[] {
+    if (r.kind !== "secret" || !r.enabled) return [];
+    const ids = r.all_agents ? (this.db.prepare("SELECT id FROM agents WHERE workspace_id = ? ORDER BY id").all(r.workspace_id) as { id: string }[]).map((a) => a.id) : this.agentIds(r.id);
+    return ids.filter((a) => this.forAgentRows(a).some((x) => x.id === r.id) && this.envVisible(a, r));
+  }
 
   constructor(readonly db: Db, readonly secrets: SecretBox = new SecretBox()) {
     this.auth = new ConnectorAuth(db, secrets);
@@ -134,6 +176,7 @@ export class ConnectorStore {
       createdBy: r.created_by,
       createdAt: r.created_at,
       nodeId: r.node_id ?? null,
+      ...(r.kind === "secret" ? { hosts: this.hostsOf(r), visibleTo: this.visibleTo(r) } : {}),
       ...(catalogConnector(r.catalog_id ?? "")?.appsPage ? { linkedApps: this.linked.get(r.id) ?? null } : {}),
     };
   }
@@ -175,6 +218,7 @@ export class ConnectorStore {
         by,
         now(),
       );
+    if (c.kind === "secret" && c.hosts) this.setHosts(cid, c.hosts);
     this.version++;
     return this.get(cid)!;
   }
@@ -222,6 +266,7 @@ export class ConnectorStore {
         connectorId,
       );
     if (r.kind === "mcp-stdio" && patch.nodeId !== undefined && patch.nodeId !== r.node_id) this.db.prepare("DELETE FROM device_tools WHERE connector_id = ?").run(connectorId);
+    if (r.kind === "secret" && patch.hosts !== undefined) this.setHosts(connectorId, patch.hosts);
     this.version++;
     return this.get(connectorId);
   }
@@ -255,6 +300,11 @@ export class ConnectorStore {
     }
     if (n) this.version++;
     return n;
+  }
+
+  /** A key's own hosts for vault_fetch ("api.example.com", "https://x.dev/v1", "*.example.com"); bad ones are dropped. */
+  private setHosts(connectorId: string, hosts: string[]) {
+    this.db.prepare("UPDATE connectors SET hosts_json = ? WHERE id = ?").run(JSON.stringify([...new Set(hosts.map(hostOf).filter((h): h is string => !!h))]), connectorId);
   }
 
   /** Bumped on every change, so the hub knows when to re-read the secret values it hides from chat. */
@@ -356,7 +406,10 @@ export class ConnectorStore {
    */
   specsFor(agentId: string): ConnectorSpec[] {
     const slugs = this.slugs(agentId);
-    return this.localRows(agentId).map((r) => this.specOf(r, slugs.get(r.id)!));
+    // a key only goes along as plain text when the agent has no other way to use it
+    return this.localRows(agentId)
+      .filter((r) => r.kind !== "secret" || this.envVisible(agentId, r))
+      .map((r) => this.specOf(r, slugs.get(r.id)!));
   }
 
   private localRows(agentId: string): ConnectorRow[] {
@@ -426,7 +479,13 @@ export class ConnectorStore {
       const name = slugs.get(r.id)!;
       const does = connectorDoes(r.catalog_id);
       const label = oneLine(r.name) === name ? name : `${oneLine(r.name)} (${name})`;
-      if (r.kind === "secret") return `- ${label}: ${does ? `${does} ` : ""}A key in your environment: ${Object.keys(this.envOf(r)).join(", ")}.`;
+      if (r.kind === "secret") {
+        const keys = Object.keys(this.envOf(r));
+        if (this.envVisible(agentId, r)) return `- ${label}: ${does ? `${does} ` : ""}A key in your environment: ${keys.join(", ")}.`;
+        const hosts = this.hostsOf(r);
+        const ways = [this.hasVm(agentId) ? `vault_run (item "app:${r.id}", as ${keys.map((k) => "$" + k).join(", ")})` : "", hosts.length ? `vault_fetch (item "app:${r.id}", ${keys.map((k) => "{{" + k + "}}").join(", ")} in a header, only to ${hosts.join(", ")})` : ""].filter(Boolean);
+        return `- ${label}: ${does ? `${does} ` : ""}A key kept in the Vault, not in your environment: use it with ${ways.join(" or ")}.`;
+      }
       const linked = this.linked.get(r.id);
       const hub = linked?.picked === false ? ` No apps are picked inside ${oneLine(r.name)} yet; if a task needs one, ask them to pick it on ${oneLine(r.name)}'s page.` : linked?.picked && linked.names.length ? ` Apps picked there: ${linked.names.slice(0, 12).join(", ")}.` : "";
       return `- ${label}: ${does ?? "Tools from an MCP server your owner added."}${hub} Its tools are named mcp__${name}__… (or ${name}.…, depending on your harness).`;

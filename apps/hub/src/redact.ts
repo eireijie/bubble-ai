@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { siteMatches, siteOf } from "@bubble-ai/core";
 
 /**
  * Hiding known secret values (Vault items, connector keys, a password just filled) wherever text is
@@ -109,4 +110,18 @@ export function totpCode(secret: string, at = Date.now(), step = 30, digits = 6)
   const o = h[h.length - 1] & 0x0f;
   const n = ((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
   return String(n % 10 ** digits).padStart(digits, "0");
+}
+
+/** "https://api.example.com/v1" or "api.example.com" → "api.example.com"; "*.example.com" stays a pattern. */
+export function hostOf(h: string): string | null {
+  const t = h.trim().toLowerCase();
+  if (!t) return null;
+  if (/^\*\.[a-z0-9.-]+\.[a-z]+$/.test(t)) return t;
+  return siteOf(t);
+}
+
+/** Whether a request to `host` may carry a key meant for `allowed` (a host, or a "*.example.com" pattern). */
+export function hostAllowed(host: string, allowed: string): boolean {
+  if (allowed.startsWith("*.")) return host.endsWith(allowed.slice(1)) && host.length > allowed.length - 1;
+  return siteMatches(host, allowed);
 }

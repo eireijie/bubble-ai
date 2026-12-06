@@ -30,6 +30,14 @@ export interface Connector {
   agentIds: string[];
   /** on for every agent in the workspace, including ones made later */
   allAgents: boolean;
+  /** a key ("secret"): the hosts agents may send it to with vault_fetch (its catalog entry's, plus any added) */
+  hosts?: string[];
+  /**
+   * A key ("secret"): the agents that get it as plain text in their environment, because they have
+   * no computer for vault_run and it names no host for vault_fetch. The app flags these: "This key is
+   * visible to the agent". Every other agent with it uses it only through the Vault tools.
+   */
+  visibleTo?: string[];
   createdBy: string | null;
   createdAt: string;
   /**
@@ -197,6 +205,8 @@ export interface CatalogConnector {
   recommended?: string;
   /** an app hub (Composio): the page where people pick the apps inside it */
   appsPage?: string;
+  /** a key ("secret"): the API hosts it's for, so agents can use it with vault_fetch instead of having it in their environment */
+  apiHosts?: string[];
 }
 
 /**
@@ -555,6 +565,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
     icon: "Triangle",
     category: "Code",
     kind: "secret",
+    apiHosts: ["api.vercel.com"],
     fields: [{ key: "VERCEL_TOKEN", label: "Access token", secret: true, link: "https://vercel.com/account/settings/tokens" }],
     docs: "https://vercel.com/docs/mcp/vercel-mcp",
     // Vercel only sends people back to this computer (localhost) for apps it doesn't know
@@ -581,6 +592,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
     icon: "CloudCog",
     category: "Cloud keys",
     kind: "secret",
+    apiHosts: ["api.cloudflare.com"],
     fields: [
       { key: "CLOUDFLARE_API_TOKEN", label: "API token", secret: true, link: "https://dash.cloudflare.com/profile/api-tokens" },
       { key: "CLOUDFLARE_ACCOUNT_ID", label: "Account ID", optional: true },
@@ -593,6 +605,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
     icon: "Smile",
     category: "Cloud keys",
     kind: "secret",
+    apiHosts: ["huggingface.co"],
     fields: [{ key: "HF_TOKEN", label: "Access token", secret: true, placeholder: "hf_…", link: "https://huggingface.co/settings/tokens" }],
   },
 ];

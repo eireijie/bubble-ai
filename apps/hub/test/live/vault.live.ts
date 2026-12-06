@@ -25,6 +25,9 @@ const MODEL = process.env.LIVE_MODEL ?? (HARNESS === "claude-code" ? "haiku" : H
 for (const k of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC)/.test(k)) delete process.env[k];
 const RUN_TIMEOUT_MS = Number(process.env.LIVE_RUN_TIMEOUT_MS ?? 25 * 60_000);
 const PASSWORD = `Lab-${crypto.randomBytes(9).toString("base64url")}-pw`;
+/** a connected key an agent with a VM uses only through vault_run, and one a no-computer agent gets in its environment */
+const VAULT_KEY = `labkey_${crypto.randomBytes(12).toString("hex")}`;
+const ENV_KEY = `labcli_${crypto.randomBytes(12).toString("hex")}`;
 const PORT = 8765;
 
 let hub: Hub;
@@ -61,10 +64,16 @@ async function idle() {
 }
 
 /** The test sign-in page, run with node inside the VM. It knows only the password's hash. */
-const PAGE_SERVER = (hash: string) => `
+const PAGE_SERVER = (hash: string, keyHash: string) => `
 const http = require("http"), crypto = require("crypto"), fs = require("fs");
 const form = '<!doctype html><title>Lab shop</title><h1>Lab shop sign in</h1><form method="post" action="/login"><label>Email <input name="username" type="email" autocomplete="username"></label><label>Password <input name="password" type="password" autocomplete="current-password"></label><button type="submit">Sign in</button></form>';
 http.createServer((req, res) => {
+  if (req.url === "/api/whoami") {
+    const ok = crypto.createHash("sha256").update((req.headers.authorization || "").replace(/^Bearer /, "")).digest("hex") === "${keyHash}";
+    fs.appendFileSync("/tmp/lab-api.log", (ok ? "KEY-OK" : "KEY-BAD") + " " + new Date().toISOString() + "\\n");
+    res.writeHead(ok ? 200 : 401, { "content-type": "application/json" }); res.end(JSON.stringify(ok ? { user: "lab-bot" } : { error: "bad key" }));
+    return;
+  }
   if (req.method === "POST" && req.url === "/login") {
     let b = ""; req.on("data", (c) => (b += c)); req.on("end", () => {
       const p = new URLSearchParams(b);
@@ -123,7 +132,7 @@ async function main() {
     await hub.computers.act(comp(), { action: "start" }, asAgent, { timeoutMs: 60 * 60_000 });
     await waitFor("the VM to be ready", () => comp().status === "ready", 60 * 60_000);
     const hash = crypto.createHash("sha256").update(PASSWORD).digest("hex");
-    const b64 = Buffer.from(PAGE_SERVER(hash)).toString("base64");
+    const b64 = Buffer.from(PAGE_SERVER(hash, crypto.createHash("sha256").update(VAULT_KEY).digest("hex"))).toString("base64");
     await hub.computers.act(comp(), { action: "run", command: `echo ${b64} | base64 -d > /tmp/lab-page.cjs && rm -f /tmp/lab-signins.log && (nohup node /tmp/lab-page.cjs >/tmp/lab-page.out 2>&1 &) && sleep 1 && curl -s localhost:${PORT} | head -c 80` }, asAgent);
     const signins = async () => ((await hub.computers.act(comp(), { action: "run", command: "cat /tmp/lab-signins.log 2>/dev/null || true" }, asAgent)) as { output: string }).output;
     const openPage = () => hub.computers.act(comp(), { action: "open", target: `http://localhost:${PORT}/` }, asAgent);
@@ -166,6 +175,28 @@ async function main() {
     const pending = hub.store.db.prepare("SELECT login_json FROM approvals WHERE agent_id = ? AND status = 'pending'").all(agent.id) as { login_json: string }[];
     check("5. refused after revoke", (log2.match(/^OK /gm) ?? []).length === (log1.match(/^OK /gm) ?? []).length && pending.length > pendingBefore && pending.some((p) => JSON.parse(p.login_json).itemId === `vault:${item.id}`), `new sign-ins: ${(log2.match(/^OK /gm) ?? []).length - (log1.match(/^OK /gm) ?? []).length}; cards waiting: ${pending.length}; agent said: ${said2.join(" | ").slice(0, 300)}`);
 
+    // 6. a connected key, for an agent with a VM: not in its environment, used through vault_run
+    const keyConn = await must("POST", "/api/connectors", { kind: "secret", name: "Lab API key", env: { LAB_TOKEN: VAULT_KEY }, agentIds: [agent.id] });
+    check("6a. key with a VM is not visible to the agent", Array.isArray(keyConn.visibleTo) && keyConn.visibleTo.length === 0);
+    const said6 = await ask(`Two quick checks. First, in your own shell (not vault_run), run: test -n "$LAB_TOKEN" && echo LAB_TOKEN-set || echo LAB_TOKEN-unset — and tell me which it printed. Second, call the Lab API with the "Lab API key" connected app using vault_run: curl -s -H "Authorization: Bearer $LAB_TOKEN" http://localhost:${PORT}/api/whoami — and tell me what it answered. Never print the key itself.`);
+    const apiLog = ((await hub.computers.act(comp(), { action: "run", command: "cat /tmp/lab-api.log 2>/dev/null || true" }, asAgent)) as { output: string }).output;
+    const toolsSoFar = trace.filter((t) => t.includes('"tool_call"')).map((t) => JSON.parse(t).name as string);
+    check("6b. agent used the key through vault_run, and it wasn't in its environment", /KEY-OK/.test(apiLog) && toolsSoFar.some((n) => n.endsWith("vault_run")) && !/LAB_TOKEN-set/.test(said6.join(" ")), `api log: ${apiLog.trim() || "(nothing)"}; agent said: ${said6.join(" | ").slice(0, 300)}`);
+
+    // 7. a key for an agent with no computer and no host for vault_fetch: in its environment, and flagged
+    const plain = await must("POST", "/api/agents", { handle: "plain", name: "Plain", harness: HARNESS, model: MODEL || null, nodeId: node.id, greet: "later" });
+    const pa = hub.store.agent(plain.id)!;
+    hub.store.updateAgent(pa.id, { settings: { ...pa.settings, noShared: true } });
+    const envConn = await must("POST", "/api/connectors", { kind: "secret", name: "Lab CLI key", env: { LAB_CLI: ENV_KEY }, agentIds: [plain.id] });
+    check("7a. key with no other way in is flagged visible", envConn.visibleTo?.length === 1 && envConn.visibleTo[0] === plain.id);
+    const plainDm = hub.store.dmChannel(pa.workspaceId, me, plain.id).id;
+    const since7 = new Date().toISOString();
+    await must("POST", `/api/channels/${plainDm}/messages`, { body: `In your shell, run: test -n "$LAB_CLI" && echo LAB_CLI-set || echo LAB_CLI-unset — and tell me in one line which it printed. Don't print the value.` });
+    await waitFor("Plain to start", () => busy(), 120_000).catch(() => {});
+    await idle();
+    const said7 = (hub.store.db.prepare("SELECT body FROM messages WHERE channel_id = ? AND author_kind = 'agent' AND created_at >= ? ORDER BY created_at").all(plainDm, since7) as { body: string }[]).map((m) => m.body);
+    check("7b. the no-computer agent has the key in its environment", /LAB_CLI-set/.test(said7.join(" ")), `agent said: ${said7.join(" | ").slice(0, 300)}`);
+
     // the audit trail
     const audit = hub.vaultItems.history(hub.store.agent(agent.id)!.workspaceId, `vault:${item.id}`);
     console.log("audit:\n" + audit.map((a) => `  ${a.at} ${a.action} agent=${a.agentId ?? "-"} by=${a.actorKind}:${a.actorId ?? "-"} ${a.detail}`).join("\n"));
@@ -191,14 +222,15 @@ async function main() {
       }
       if (!st.isFile() || st.mtimeMs < since || st.size > 50_000_000) return;
       const buf = await fs.readFile(p).catch(() => null);
-      if (buf && (buf.includes(PASSWORD) || buf.includes(Buffer.from(PASSWORD).toString("base64")))) leaks.push(p);
+      for (const secret of [PASSWORD, VAULT_KEY]) if (buf && (buf.includes(secret) || buf.includes(Buffer.from(secret).toString("base64")))) leaks.push(`${p} (${secret === PASSWORD ? "password" : "Vault-only key"})`);
     };
     await walk(root);
   };
   await scan(dir);
   await scan(path.join(os.homedir(), ".codex", "sessions"), startedAt);
-  if (trace.some((t) => t.includes(PASSWORD))) leaks.push("(harness trace)");
-  check("password never in transcripts, logs or files", !leaks.length, leaks.join(", "));
+  if (trace.some((t) => t.includes(PASSWORD) || t.includes(VAULT_KEY))) leaks.push("(harness trace)");
+  if ((hub.store.db.prepare("SELECT body FROM messages").all() as { body: string }[]).some((m) => m.body.includes(ENV_KEY))) leaks.push("(the visible key in chat)");
+  check("password and Vault-only key never in transcripts, logs or files", !leaks.length, leaks.join(", "));
   const toolCalls = trace.filter((t) => t.includes('"tool_call"')).map((t) => JSON.parse(t)).map((e: { name: string }) => e.name);
   console.log(`tool calls: ${toolCalls.join(", ")}`);
 
