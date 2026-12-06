@@ -5,139 +5,26 @@ import { AppleIcon } from "../../components/AppleParts.tsx";
 import { cx } from "../../components/ui.tsx";
 import type { MacPermission, MacPermissions } from "../../desktop.ts";
 import { BubbleSlot } from "./Stage.tsx";
+import { CodeDemo, DoDemo, FilesDemo, SeeDemo } from "./DeviceDemos.tsx";
 import "./devices.css";
 
 /**
  * The first run's device pages (2026-12-06, owner, live walkthrough). Every agent gets its own
  * shared desktop without asking; these pages are only about the computer the person is on:
- *   1. Let the agent use this computer? Its name, what an agent can do on it (each a tiny working
- *      computer), Allow adds it as a computer for agents (and, in the Mac app, asks for the macOS
+ *   1. Let the agent use this computer? Its name, what an agent can do on it (shown on a laptop as
+ *      the real thing, one at a time), Allow adds it as a computer for agents (and, in the Mac app, asks for the macOS
  *      permissions those need). One page: adding it and allowing it were the same question.
  *   2. A Mac: the Apple apps on it (Messages, Calendar…)
  */
 
 // --- 1. Let the agent use this computer -------------------------------------------------------------------------
 
-const MenuBar = () => (
-  <span className="dv-menu">
-    <i />
-    <i />
-    <i />
-  </span>
-);
-const WinBar = () => (
-  <span className="dv-wbar">
-    <b />
-    <b />
-    <b />
-  </span>
-);
-const Dock = () => (
-  <span className="dv-dock">
-    <i />
-    <i />
-    <i />
-    <i />
-  </span>
-);
-const Cursor = ({ className }: { className: string }) => (
-  <svg className={cx("dv-cur", className)} viewBox="0 0 14 18" aria-hidden>
-    <path d="M1 1l11 9H7l3 6-2 1-3-6-4 4z" fill="#fff" stroke="#111" strokeWidth="1.2" strokeLinejoin="round" />
-  </svg>
-);
-
-/** Each one a tiny working computer, so it reads at a glance. A 3s loop each. */
-const CAN: { id: string; text: string; perm?: MacPermission; demo: ReactNode }[] = [
-  {
-    id: "see",
-    text: "See your screen",
-    perm: "screen",
-    demo: (
-      <span className="dv-screen">
-        <MenuBar />
-        <span className="dv-win dv-see-win">
-          <WinBar />
-          <span className="dv-lines">
-            <i />
-            <i />
-            <i />
-          </span>
-        </span>
-        <span className="dv-see-frame" />
-        <Dock />
-      </span>
-    ),
-  },
-  {
-    id: "do",
-    text: "Do tasks for you",
-    perm: "accessibility",
-    demo: (
-      <span className="dv-screen">
-        <MenuBar />
-        <span className="dv-win dv-do-win">
-          <WinBar />
-          <span className="dv-field">
-            <span className="dv-typed">Table for 2, 7pm</span>
-          </span>
-          <span className="dv-btn">
-            <span className="dv-btn-t">Book</span>
-            <Check className="dv-btn-ok" size={10} strokeWidth={3} />
-          </span>
-        </span>
-        <Cursor className="dv-do-cur" />
-        <Dock />
-      </span>
-    ),
-  },
-  {
-    id: "files",
-    text: "Read and use your files",
-    demo: (
-      <span className="dv-screen">
-        <MenuBar />
-        <span className="dv-win dv-files-win">
-          <WinBar />
-          <span className="dv-icons">
-            <i />
-            <i className="dv-pick" />
-            <i />
-            <i />
-          </span>
-        </span>
-        <span className="dv-win dv-doc">
-          <WinBar />
-          <span className="dv-lines">
-            <i />
-            <i />
-            <i />
-            <i />
-          </span>
-        </span>
-        <Cursor className="dv-files-cur" />
-        <Dock />
-      </span>
-    ),
-  },
-  {
-    id: "code",
-    text: "Run code",
-    demo: (
-      <span className="dv-screen">
-        <MenuBar />
-        <span className="dv-win dv-term">
-          <WinBar />
-          <span className="dv-tx">
-            <span className="dv-cmd">$ npm test</span>
-            <span className="dv-out o1">auth.test.ts ✓</span>
-            <span className="dv-out o2">chat.test.ts ✓</span>
-            <span className="dv-out o3 dv-pass">12 passed</span>
-          </span>
-        </span>
-        <Dock />
-      </span>
-    ),
-  },
+/** What it can do, each shown on the laptop as the real thing (DeviceDemos.tsx). */
+const CAN: { id: string; text: string; perm?: MacPermission; Demo: (p: { name: string }) => ReactNode }[] = [
+  { id: "see", text: "See your screen", perm: "screen", Demo: SeeDemo },
+  { id: "do", text: "Do tasks for you", perm: "accessibility", Demo: DoDemo },
+  { id: "files", text: "Read and use your files", Demo: FilesDemo },
+  { id: "code", text: "Run code", Demo: CodeDemo },
 ];
 
 /** macOS permissions, read live: macOS answers in its own dialog or in System Settings. Mac app only. */
@@ -180,7 +67,7 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
   const [held, setHeld] = useState<number | null>(null);
   useEffect(() => {
     if (held !== null) return;
-    const t = setInterval(() => setPlaying((i) => (i + 1) % CAN.length), 3000);
+    const t = setInterval(() => setPlaying((i) => (i + 1) % CAN.length), 3500);
     return () => clearInterval(t);
   }, [held]);
   const on = held ?? playing;
@@ -199,8 +86,11 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
       <div className="dv-laptop" aria-hidden>
         <div className="dv-lid">
           <div className="dv-stage">
-            <div key={CAN[on].id} className={`dv-tile dv-${CAN[on].id}`}>
-              {CAN[on].demo}
+            <div key={CAN[on].id} className="dv-tile">
+              {(() => {
+                const { Demo } = CAN[on];
+                return <Demo name={name} />;
+              })()}
             </div>
           </div>
         </div>

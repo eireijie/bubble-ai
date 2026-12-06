@@ -1,84 +1,16 @@
-/* The first run's device pages (DeviceSteps.tsx): tiny working computers, 3s loops. */
+/* The first run's device page (DeviceSteps.tsx): a laptop, its screen showing DeviceDemos.tsx. */
 
-.dv-tile { position: relative; height: 118px; border-radius: 8px; overflow: hidden; background: var(--card); }
-.dv-screen { position: absolute; inset: 8px 10px; border-radius: 7px; overflow: hidden; background: linear-gradient(160deg, color-mix(in srgb, var(--wisp) 38%, #1d2333), #2a2036 60%, #1b1b22); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08); }
-.dv-menu { position: absolute; left: 0; right: 0; top: 0; height: 8px; background: rgb(255 255 255 / 0.14); display: flex; gap: 4px; align-items: center; padding: 0 6px; }
-.dv-menu i { display: block; width: 10px; height: 2px; border-radius: 1px; background: rgb(255 255 255 / 0.55); }
-.dv-menu i:first-child { width: 4px; }
-.dv-dock { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); display: flex; gap: 3px; padding: 2px 4px; border-radius: 5px; background: rgb(255 255 255 / 0.16); }
-.dv-dock i { display: block; width: 7px; height: 7px; border-radius: 2px; background: rgb(255 255 255 / 0.6); }
-.dv-dock i:nth-child(2) { background: #7fb8f2; } .dv-dock i:nth-child(3) { background: #8fd19e; } .dv-dock i:nth-child(4) { background: #f2b880; }
-.dv-win { position: absolute; border-radius: 4px; background: #f4f4f5; box-shadow: 0 3px 10px rgb(0 0 0 / 0.35); overflow: hidden; }
-.dv-wbar { display: flex; gap: 2px; height: 7px; align-items: center; padding: 0 3px; background: #e4e4e7; }
-.dv-wbar b { width: 3px; height: 3px; border-radius: 50%; background: #ef6b5e; } .dv-wbar b:nth-child(2) { background: #f4bf4f; } .dv-wbar b:nth-child(3) { background: #61c454; }
-.dv-lines { position: absolute; left: 6px; right: 6px; top: 12px; display: flex; flex-direction: column; gap: 4px; }
-.dv-lines i { display: block; height: 3px; border-radius: 2px; background: #c9c9cf; }
-.dv-lines i:nth-child(2) { width: 70%; } .dv-lines i:nth-child(3) { width: 85%; } .dv-lines i:nth-child(4) { width: 55%; }
-.dv-cur { position: absolute; width: 11px; height: 14px; z-index: 3; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.4)); }
-
-/* See your screen: a frame moves over what's on it, like an eye reading */
-.dv-see-win { left: 10%; top: 16px; width: 70%; height: 54px; }
-.dv-see-frame { position: absolute; left: 12%; top: 26px; width: 42%; height: 14px; border-radius: 3px; box-shadow: 0 0 0 1.5px var(--wisp), 0 0 12px 1px color-mix(in srgb, var(--wisp) 70%, transparent); animation: dv-see 3s cubic-bezier(.6,0,.3,1) infinite both; }
-@keyframes dv-see { 0% { transform: translate(0, 0); width: 42%; } 25% { transform: translate(0, 9px); width: 30%; } 50% { transform: translate(40%, 18px); width: 36%; } 75% { transform: translate(10%, 2px); width: 60%; } 100% { transform: translate(0, 0); width: 42%; } }
-
-/* Do tasks for you: click a field, type, click Book, it's booked */
-.dv-do-win { left: 10%; top: 14px; width: 80%; height: 58px; }
-.dv-field { position: absolute; left: 6px; right: 6px; top: 13px; height: 13px; border-radius: 3px; background: #fff; box-shadow: inset 0 0 0 1px #c9c9cf; padding: 0 4px; font: 600 7.5px/13px system-ui, sans-serif; color: #222; overflow: hidden; }
-.dv-typed { display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: top; width: 0; animation: dv-type 3s steps(16, end) infinite both; }
-@keyframes dv-type { 0%, 22% { width: 0; } 50%, 100% { width: 16ch; } }
-.dv-btn { position: absolute; right: 6px; bottom: 6px; height: 13px; min-width: 32px; padding: 0 6px; border-radius: 3px; background: #2563eb; color: #fff; font: 700 7.5px/13px system-ui, sans-serif; display: grid; place-items: center; animation: dv-press 3s infinite both; }
-.dv-btn > * { grid-area: 1 / 1; }
-.dv-btn-ok { opacity: 0; animation: dv-ok 3s infinite both; }
-.dv-btn-t { animation: dv-label 3s infinite both; }
-@keyframes dv-press { 0%, 66% { background: #2563eb; transform: none; } 68% { transform: scale(.9); } 71%, 92% { background: #22a05a; transform: none; } 100% { background: #2563eb; } }
-@keyframes dv-ok { 0%, 69% { opacity: 0; } 72%, 92% { opacity: 1; } 100% { opacity: 0; } }
-@keyframes dv-label { 0%, 69% { opacity: 1; } 72%, 92% { opacity: 0; } 100% { opacity: 1; } }
-.dv-do-cur { left: 70%; top: 70%; animation: dv-do-cur 3s cubic-bezier(.5,0,.3,1) infinite both; }
-@keyframes dv-do-cur { 0% { transform: none; } 16%, 20% { transform: translate(-80px, -42px); } 21% { transform: translate(-80px, -42px) scale(.85); } 23%, 52% { transform: translate(-80px, -42px); } 64%, 67% { transform: translate(4px, -16px); } 68% { transform: translate(4px, -16px) scale(.85); } 70%, 90% { transform: translate(4px, -16px); } 100% { transform: none; } }
-
-/* Read and use your files: double-click a file, it opens, it's read line by line */
-.dv-files-win { left: 6%; top: 14px; width: 56%; height: 58px; }
-.dv-icons { position: absolute; left: 6px; top: 13px; display: grid; grid-template-columns: repeat(2, 14px); gap: 6px 10px; }
-.dv-icons i { display: block; width: 12px; height: 15px; border-radius: 2px; background: #9aa4b2; clip-path: polygon(0 0, 70% 0, 100% 25%, 100% 100%, 0 100%); }
-.dv-icons .dv-pick { background: #4b8bf5; animation: dv-pick 3s infinite both; }
-@keyframes dv-pick { 0%, 18% { outline: 0 solid transparent; } 20%, 30% { outline: 2px solid color-mix(in srgb, #4b8bf5 45%, transparent); } 34%, 100% { outline: 0 solid transparent; } }
-.dv-doc { left: 46%; top: 22px; width: 46%; height: 56px; opacity: 0; transform: scale(.6); transform-origin: 0 30%; animation: dv-open 3s cubic-bezier(.3,1.3,.5,1) infinite both; }
-@keyframes dv-open { 0%, 30% { opacity: 0; transform: scale(.6); } 38%, 92% { opacity: 1; transform: none; } 100% { opacity: 0; transform: scale(.9); } }
-.dv-doc .dv-lines i { animation: dv-read 3s infinite both; }
-.dv-doc .dv-lines i:nth-child(1) { animation-delay: .1s; } .dv-doc .dv-lines i:nth-child(2) { animation-delay: .35s; } .dv-doc .dv-lines i:nth-child(3) { animation-delay: .6s; } .dv-doc .dv-lines i:nth-child(4) { animation-delay: .85s; }
-@keyframes dv-read { 0%, 38% { background: #c9c9cf; } 44%, 70% { background: var(--wisp); } 80%, 100% { background: #c9c9cf; } }
-.dv-files-cur { left: 75%; top: 75%; animation: dv-files-cur 3s cubic-bezier(.5,0,.3,1) infinite both; }
-@keyframes dv-files-cur { 0% { transform: none; } 16%, 19% { transform: translate(-108px, -46px); } 20% { transform: translate(-108px, -46px) scale(.85); } 22% { transform: translate(-108px, -46px); } 23% { transform: translate(-108px, -46px) scale(.85); } 25%, 40% { transform: translate(-108px, -46px); } 60%, 100% { transform: none; } }
-
-/* Run code: a terminal runs the tests, lines scroll in, green */
-.dv-term { left: 8%; top: 14px; width: 84%; height: 62px; background: #16161a; }
-.dv-term .dv-wbar { background: #2a2a30; }
-.dv-tx { position: absolute; left: 6px; right: 6px; top: 11px; display: flex; flex-direction: column; gap: 1px; font: 7.5px/10px ui-monospace, Menlo, monospace; color: #d9d9d9; }
-.dv-cmd { overflow: hidden; white-space: nowrap; width: 0; animation: dv-cmd 3s steps(10, end) infinite both; }
-@keyframes dv-cmd { 0%, 6% { width: 0; } 28%, 100% { width: 10ch; } }
-.dv-out { opacity: 0; animation: dv-out 3s infinite both; color: #a1a1aa; }
-.dv-out.o1 { animation-delay: .1s; } .dv-out.o2 { animation-delay: .4s; } .dv-out.o3 { animation-delay: .75s; }
-.dv-pass { color: #4ade80 !important; font-weight: 700; }
-@keyframes dv-out { 0%, 32% { opacity: 0; transform: translateY(3px); } 36%, 90% { opacity: 1; transform: none; } 96%, 100% { opacity: 0; } }
-
-/* the one big computer: a tile drawn at its own size, scaled up */
 /* the one big computer: a laptop, its screen a tile drawn at its own size and scaled up */
 .dv-laptop { display: flex; flex-direction: column; align-items: center; }
 .dv-lid { padding: 9px 9px 11px; border-radius: 14px 14px 4px 4px; background: #0d0d10; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.12), 0 18px 40px -18px rgb(0 0 0 / 0.6); }
 .dv-base { width: 112%; height: 9px; margin-top: -1px; border-radius: 2px 2px 10px 10px; background: linear-gradient(#b9bac0, #8c8d94 60%, #6d6e75); position: relative; }
 .dv-base::before { content: ""; position: absolute; left: 50%; top: 0; width: 64px; height: 4px; transform: translateX(-50%); border-radius: 0 0 5px 5px; background: #74757c; }
-.dv-stage { position: relative; width: 360px; height: 190px; border-radius: 4px; overflow: hidden; background: #1b1b22; }
-.dv-stage > .dv-tile { position: absolute; left: 0; top: 0; width: 258px; height: 136px; transform: scale(1.395); transform-origin: 0 0; border-radius: 0; background: transparent; animation: dv-in 0.25s ease-out both; }
-.dv-stage .dv-screen { inset: 0; border-radius: 0; box-shadow: none; }
-@media (max-width: 460px) { .dv-stage { width: 300px; height: 158px; } .dv-stage > .dv-tile { transform: scale(1.163); } }
+.dv-stage { position: relative; width: 440px; height: 250px; border-radius: 4px; overflow: hidden; background: #1b1b22; }
+.dv-stage > .dv-tile { position: absolute; inset: 0; animation: dv-in 0.25s ease-out both; }
+@media (max-width: 500px) { .dv-laptop { zoom: 0.72; } }
 @keyframes dv-in { from { opacity: 0; } to { opacity: 1; } }
 
 /* the macOS permission each one needs, in the Mac app */
 .dv-perm { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: var(--ink); color: var(--panel); }
 .dv-perm-ok { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
 
-@media (prefers-reduced-motion: reduce) {
-  .dv-tile * { animation: none !important; }
-  .dv-typed, .dv-cmd { width: auto !important; }
-  .dv-out, .dv-doc { opacity: 1 !important; transform: none !important; }
-}
