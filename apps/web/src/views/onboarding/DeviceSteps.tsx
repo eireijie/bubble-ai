@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, Check, Loader2, Mic, Monitor, Pencil } from "lucide-react";
+import { Bell, Check, Loader2, Mic, Monitor, MousePointerClick, Pencil } from "lucide-react";
 import { APPLE_APP_INFO, type AppleApp } from "@bubble-ai/core";
 import { AppleIcon } from "../../components/AppleParts.tsx";
 import { cx } from "../../components/ui.tsx";
@@ -14,15 +14,16 @@ import "./devices.css";
  *   1. Let the agent use this computer? Its name, what an agent can do on it (shown on a laptop as
  *      the real thing, one at a time), Allow adds it as a computer for agents (and, in the Mac app, asks for the macOS
  *      permissions those need). One page: adding it and allowing it were the same question.
- *   2. A Mac: the Apple apps on it (Messages, Calendar…)
+ *   2. In the Mac app, after Allow: macOS's own permissions (Screen Recording, Accessibility…), live
+ *   3. A Mac: the Apple apps on it (Messages, Calendar…)
  */
 
 // --- 1. Let the agent use this computer -------------------------------------------------------------------------
 
 /** What it can do, each shown on the laptop as the real thing (DeviceDemos.tsx). */
-const CAN: { id: string; text: string; perm?: MacPermission; Demo: (p: { name: string }) => ReactNode }[] = [
-  { id: "see", text: "See your screen", perm: "screen", Demo: SeeDemo },
-  { id: "do", text: "Do tasks for you", perm: "accessibility", Demo: DoDemo },
+const CAN: { id: string; text: string; Demo: (p: { name: string }) => ReactNode }[] = [
+  { id: "see", text: "See your screen", Demo: SeeDemo },
+  { id: "do", text: "Do tasks for you", Demo: DoDemo },
   { id: "files", text: "Read and use your files", Demo: FilesDemo },
   { id: "code", text: "Run code", Demo: CodeDemo },
 ];
@@ -53,13 +54,7 @@ function useMacPermissions(on: boolean) {
   return perms ? { state, ask } : null;
 }
 
-const EXTRA: { id: MacPermission; name: string; Icon: typeof Monitor }[] = [
-  { id: "microphone", name: "Microphone, for calls", Icon: Mic },
-  { id: "notifications", name: "Notifications", Icon: Bell },
-];
-
-export function DeviceStep({ name, device, here, onAnswer, busy }: { name: string; device: string; here: boolean; onAnswer: (allow: boolean, deviceName: string) => void; busy?: boolean }) {
-  const mac = useMacPermissions(here);
+export function DeviceStep({ name, device, onAnswer, busy }: { name: string; device: string; onAnswer: (allow: boolean, deviceName: string) => void; busy?: boolean }) {
   const [called, setCalled] = useState(device);
   const deviceName = called.trim() || device;
   // one at a time, in turn; pointing at (or clicking) a line shows that one
@@ -71,19 +66,10 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
     return () => clearInterval(t);
   }, [held]);
   const on = held ?? playing;
-  const allowRow = (id: MacPermission, label: ReactNode) => {
-    const ok = mac?.state?.statuses[id] === "granted";
-    return (
-      <button type="button" disabled={ok} onClick={() => void mac?.ask(id)} className={cx("dv-perm", ok && "dv-perm-ok")}>
-        {ok ? <Check size={12} strokeWidth={3} aria-hidden /> : null}
-        {label}
-      </button>
-    );
-  };
   return (
     <div className="flex w-full max-w-[560px] flex-col items-center">
       {/* one computer on top, showing each thing in turn (four tiles at once felt crowded) */}
-      <div className="dv-laptop" aria-hidden>
+      <div className="dv-laptop mb-10" aria-hidden>
         <div className="dv-lid">
           <div className="dv-stage">
             <div key={CAN[on].id} className="dv-tile">
@@ -96,7 +82,7 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
         </div>
         <div className="dv-base" />
       </div>
-      <h1 className="ob-title mt-10 text-center">Let {name} use this computer?</h1>
+      <h1 className="ob-title text-center">Let {name} use this computer?</h1>
       <div className="group relative mt-4 w-full max-w-[260px] border-b border-line focus-within:border-ink">
         <input
           aria-label="This computer's name"
@@ -122,20 +108,9 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
               <span aria-hidden className={cx("size-1.5 rounded-full transition-colors duration-200", i === on ? "bg-wisp" : "bg-line2")} />
               {d.text}
             </button>
-            {mac && d.perm ? allowRow(d.perm, mac.state?.statuses[d.perm] === "granted" ? "On" : "Allow") : null}
           </li>
         ))}
       </ul>
-      {mac ? (
-        <div className="mt-3 flex w-full flex-wrap justify-center gap-2">
-          {EXTRA.map(({ id, name: n, Icon }) => (
-            <span key={id} className="inline-flex items-center gap-2 text-[13px] text-muted">
-              <Icon size={14} aria-hidden />
-              {allowRow(id, n)}
-            </span>
-          ))}
-        </div>
-      ) : null}
       <button type="button" onClick={() => onAnswer(true, deviceName)} disabled={busy} data-testid="ob-device-allow" className="ob-primary mt-7 w-full max-w-[280px]">
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
         Allow
@@ -147,7 +122,52 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
   );
 }
 
-// --- 2. Apple apps on a Mac --------------------------------------------------------------------
+// --- 2. macOS's own permissions (the Mac app) ------------------------------------------------------
+
+const ACCESS: { id: MacPermission; title: string; words: (name: string) => string; Icon: typeof Monitor }[] = [
+  { id: "screen", title: "Screen Recording", words: (n) => `So ${n} can see your screen`, Icon: Monitor },
+  { id: "accessibility", title: "Accessibility", words: (n) => `So ${n} can click and type`, Icon: MousePointerClick },
+  { id: "microphone", title: "Microphone", words: () => "For calls", Icon: Mic },
+  { id: "notifications", title: "Notifications", words: (n) => `When ${n} needs you`, Icon: Bell },
+];
+
+/** After Allow in the Mac app: macOS asks for each itself (its prompt, else System Settings); the rows follow live. */
+export function MacAccessStep({ name, onDone, busy }: { name: string; onDone: () => void; busy?: boolean }) {
+  const mac = useMacPermissions(true);
+  const granted = (id: MacPermission) => mac?.state?.statuses[id] === "granted";
+  const ready = granted("screen") && granted("accessibility");
+  return (
+    <div className="flex w-full max-w-[440px] flex-col items-center">
+      <BubbleSlot size={80} />
+      <h1 className="ob-title mt-4 text-center">Turn on access in macOS</h1>
+      <ul className="mt-6 flex w-full flex-col gap-2" aria-label="macOS permissions">
+        {ACCESS.map(({ id, title, words, Icon }) => {
+          const ok = granted(id);
+          return (
+            <li key={id} className="ob-tile flex h-14 w-full items-center gap-3 px-3">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-ink/5 text-ink">
+                <Icon size={17} aria-hidden />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[14.5px] font-medium">{title}</span>
+                <span className="block truncate text-[12.5px] text-muted">{words(name)}</span>
+              </span>
+              <button type="button" disabled={ok || !mac} onClick={() => void mac?.ask(id)} data-testid={`ob-access-${id}`} className={cx("dv-perm", ok && "dv-perm-ok")}>
+                {ok ? <Check size={12} strokeWidth={3} aria-hidden /> : null}
+                {ok ? "On" : "Turn on"}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <button type="button" onClick={onDone} disabled={busy} data-testid="ob-access-next" className="ob-primary mt-8 w-full max-w-[280px]">
+        {ready ? "Continue" : "Skip for now"}
+      </button>
+    </div>
+  );
+}
+
+// --- 3. Apple apps on a Mac --------------------------------------------------------------------
 
 /** The Mac's own apps (Location is the iPhone's, so not here). */
 export const MAC_APPLE_APPS: AppleApp[] = ["messages", "calendar", "reminders", "contacts"];
