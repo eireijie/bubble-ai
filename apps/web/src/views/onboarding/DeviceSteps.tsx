@@ -175,7 +175,7 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
   const mac = useMacPermissions(here);
   const [called, setCalled] = useState(device);
   const deviceName = called.trim() || device;
-  // one at a time, in turn (all four at once felt crowded); pointing at one plays that one
+  // one at a time, in turn; pointing at (or clicking) a line shows that one
   const [playing, setPlaying] = useState(0);
   const [held, setHeld] = useState<number | null>(null);
   useEffect(() => {
@@ -209,16 +209,26 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
         />
         <Pencil size={12} aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-faint group-focus-within:text-ink" />
       </div>
-      <ul className="mt-6 grid w-full grid-cols-2 gap-3" aria-label={`What ${name} can do`}>
+      {/* one computer, showing each thing in turn (four tiles at once felt crowded) */}
+      <div className="dv-stage mt-6" aria-hidden>
+        <div key={CAN[on].id} className={`dv-tile dv-${CAN[on].id}`}>
+          {CAN[on].demo}
+        </div>
+      </div>
+      <ul className="mt-4 grid w-full max-w-[420px] grid-cols-2 gap-x-6 gap-y-1" aria-label={`What ${name} can do`}>
         {CAN.map((d, i) => (
-          <li key={d.id} className={cx("ob-tile flex flex-col gap-2 p-2", i === on && "dv-on")} onMouseEnter={() => setHeld(i)} onMouseLeave={() => (setPlaying(i), setHeld(null))}>
-            <div className={`dv-tile dv-${d.id}`} aria-hidden>
-              {d.demo}
-            </div>
-            <span className="flex min-h-7 items-center justify-between gap-2 px-1">
-              <span className="text-[14px] font-medium">{d.text}</span>
-              {mac && d.perm ? allowRow(d.perm, mac.state?.statuses[d.perm] === "granted" ? "On" : "Allow") : null}
-            </span>
+          <li key={d.id} className="flex min-h-8 items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => (setPlaying(i), setHeld(null))}
+              onMouseEnter={() => setHeld(i)}
+              onMouseLeave={() => (setPlaying(i), setHeld(null))}
+              className={cx("flex items-center gap-2 text-left text-[14px] outline-none transition-colors duration-200", i === on ? "font-medium text-ink" : "text-muted hover:text-ink")}
+            >
+              <span aria-hidden className={cx("size-1.5 rounded-full transition-colors duration-200", i === on ? "bg-wisp" : "bg-line2")} />
+              {d.text}
+            </button>
+            {mac && d.perm ? allowRow(d.perm, mac.state?.statuses[d.perm] === "granted" ? "On" : "Allow") : null}
           </li>
         ))}
       </ul>

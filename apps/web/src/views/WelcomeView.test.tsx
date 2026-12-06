@@ -81,7 +81,7 @@ describe("the first run is three screens", () => {
     expect(html).toContain("Let Juno use this computer?");
     expect(html).toContain('value="Sam&#x27;s MacBook"');
     for (const t of ["See your screen", "Do tasks for you", "Read and use your files", "Run code", "Allow", "Not now"]) expect(html).toContain(t);
-    expect((html.match(/class="dv-tile/g) ?? []).length).toBe(4);
+    expect((html.match(/class="dv-tile/g) ?? []).length).toBe(1);
     expect(html).not.toMatch(/Add this device|Shared desktop|No screen/);
   });
   it("Apple apps on a Mac: Messages, Calendar, Reminders, Contacts, all picked", () => {
