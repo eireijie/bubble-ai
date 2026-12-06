@@ -32,14 +32,16 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
       <h1 className="ob-title mt-5">How should {name} start?</h1>
       <div role="radiogroup" aria-label="How it starts" className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
         <button type="button" role="radio" aria-checked={path === "simple"} onClick={() => onPath("simple")} className="ob-tile flex flex-col gap-3 p-3">
-          <div className="ob-demo ob-demo-simple" aria-hidden>
-            <span className="msg m1" />
-            <span className="msg me m2" />
-            <span className="msg m3" />
+          <div className="ob-demo ob-demo-adv" aria-hidden>
+            <span className="chip c1">My days</span>
+            <span className="chip c2">Messages</span>
+            <span className="chip c3">Trips</span>
+            <span className="chip r1">Calendar ✓</span>
+            <span className="chip r2">Gmail ✓</span>
           </div>
           <span className="px-1 pb-1">
             <span className="block text-[15px] font-semibold">Simple</span>
-            <span className="block text-[13px] text-muted">Chat now</span>
+            <span className="block text-[13px] text-muted">Say what you need, then chat</span>
           </span>
         </button>
         <button type="button" role="radio" aria-checked={path === "advanced"} onClick={() => onPath("advanced")} className="ob-tile flex flex-col gap-3 p-3">

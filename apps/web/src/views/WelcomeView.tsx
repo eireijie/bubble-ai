@@ -151,19 +151,14 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
       await api("POST", `/api/agents/${agent.id}/setup-picks`, { text: introMessage(called, person, goals, about, talk, when), goals }).catch(() => {});
     }
     setBusy(false);
-    toChat({ path: "advanced", on: [], off: [] });
+    toChat({ path, on: [], off: [] });
   };
 
   /** After the AI (and away from home): Advanced introduces itself; Simple goes to the chat. */
-  const afterAway = (channelId: string | null) => {
-    if (path === "advanced") goTo("goals");
-    else {
-      if (agent) startSetupTour({ agentId: agent.id, path: "simple", on: [], off: [] });
-      finish(channelId);
-    }
-  };
+  // 2026-12-06: Simple now introduces itself too (what was Advanced); Advanced will go deeper
+  const afterAway = (_channelId: string | null) => goTo("goals");
 
-  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (path === "advanced" || s !== "goals") && (owner || s !== "where"));
+  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (owner || s !== "where"));
   const at = Math.max(0, steps.indexOf(screen));
   const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", where: "start", ai: owner ? "where" : "start", away: "ai", goals: away ? "away" : "ai" };
   // the first screen goes back to the page it was opened from (the chats list, Settings), when it was opened from one

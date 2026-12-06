@@ -233,7 +233,7 @@ export function Stage({
                 <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero interactive="spin" />
               </button>
             ) : (
-              <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" follow={false} />
+              <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero />
             )}
           </div>
         </div>
