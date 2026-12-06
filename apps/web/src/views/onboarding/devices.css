@@ -16,13 +16,6 @@
 .dv-lines i:nth-child(2) { width: 70%; } .dv-lines i:nth-child(3) { width: 85%; } .dv-lines i:nth-child(4) { width: 55%; }
 .dv-cur { position: absolute; width: 11px; height: 14px; z-index: 3; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.4)); }
 
-/* the Add page's desk */
-.dv-hero { position: relative; width: 220px; height: 140px; }
-.dv-desk { inset: 0; border-radius: 10px; }
-.dv-desk .dv-w1 { left: 12%; top: 18%; width: 48%; height: 50%; animation: dv-float 4.5s ease-in-out infinite; }
-.dv-desk .dv-w2 { left: 44%; top: 34%; width: 44%; height: 42%; animation: dv-float 4.5s 1.2s ease-in-out infinite; }
-@keyframes dv-float { 0%, 100% { transform: none; } 50% { transform: translateY(-3px); } }
-
 /* See your screen: a frame moves over what's on it, like an eye reading */
 .dv-see-win { left: 10%; top: 16px; width: 70%; height: 54px; }
 .dv-see-frame { position: absolute; left: 12%; top: 26px; width: 42%; height: 14px; border-radius: 3px; box-shadow: 0 0 0 1.5px var(--wisp), 0 0 12px 1px color-mix(in srgb, var(--wisp) 70%, transparent); animation: dv-see 4.5s cubic-bezier(.6,0,.3,1) infinite both; }
@@ -73,7 +66,7 @@
 .dv-perm-ok { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1px var(--line); }
 
 @media (prefers-reduced-motion: reduce) {
-  .dv-tile *, .dv-hero * { animation: none !important; }
+  .dv-tile * { animation: none !important; }
   .dv-typed, .dv-cmd { width: auto !important; }
   .dv-out, .dv-doc { opacity: 1 !important; transform: none !important; }
 }

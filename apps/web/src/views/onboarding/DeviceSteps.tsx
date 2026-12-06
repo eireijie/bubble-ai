@@ -10,72 +10,13 @@ import "./devices.css";
 /**
  * The first run's device pages (2026-12-06, owner, live walkthrough). Every agent gets its own
  * shared desktop without asking; these pages are only about the computer the person is on:
- *   1. Add this device as a computer for agents? (and its name)
- *   2. Yes: what an agent can do on it, shown as a tiny working computer, then Allow (and, in the
- *      Mac app, the macOS permissions those need)
- *   3. A Mac: the Apple apps on it (Messages, Calendar…)
+ *   1. Let the agent use this computer? Its name, what an agent can do on it (each a tiny working
+ *      computer), Allow adds it as a computer for agents (and, in the Mac app, asks for the macOS
+ *      permissions those need). One page: adding it and allowing it were the same question.
+ *   2. A Mac: the Apple apps on it (Messages, Calendar…)
  */
 
-// --- 1. Add this device ------------------------------------------------------------------------
-
-export function AddDeviceStep({ device, onAnswer, busy }: { device: string; onAnswer: (add: boolean, name: string) => void; busy?: boolean }) {
-  const [name, setName] = useState(device);
-  const called = name.trim() || device;
-  return (
-    <form
-      className="flex w-full max-w-[440px] flex-col items-center"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onAnswer(true, called);
-      }}
-    >
-      <div className="dv-hero" aria-hidden>
-        <Desk />
-      </div>
-      <h1 className="ob-title mt-6 text-center">Add this device as a computer for agents to use?</h1>
-      <label htmlFor="ob-device-name" className="mt-6 text-[13px] text-muted">
-        Name it
-      </label>
-      <div className="group relative mt-1 w-full max-w-[260px] border-b border-line focus-within:border-ink">
-        <input
-          id="ob-device-name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          maxLength={60}
-          autoComplete="off"
-          placeholder={device}
-          className="w-full bg-transparent px-7 pb-1.5 text-center text-[20px]! font-semibold leading-8 text-ink outline-none placeholder:text-muted/60"
-        />
-        <Pencil size={13} aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-faint group-focus-within:text-ink" />
-      </div>
-      <button type="submit" disabled={busy} data-testid="ob-device-yes" className="ob-primary mt-9 w-full max-w-[280px]">
-        {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
-        Yes, add it
-      </button>
-      <button type="button" onClick={() => onAnswer(false, called)} disabled={busy} data-testid="ob-device-no" className="mt-3 h-9 px-4 text-[14px] text-muted outline-none hover:text-ink focus-visible:underline">
-        Not now
-      </button>
-    </form>
-  );
-}
-
-/** A little desk computer, the same one the tiles on the next page use. */
-function Desk() {
-  return (
-    <span className="dv-screen dv-desk">
-      <MenuBar />
-      <span className="dv-win dv-w1">
-        <WinBar />
-      </span>
-      <span className="dv-win dv-w2">
-        <WinBar />
-      </span>
-      <Dock />
-    </span>
-  );
-}
-
-// --- 2. What it can do -------------------------------------------------------------------------
+// --- 1. Let the agent use this computer -------------------------------------------------------------------------
 
 const MenuBar = () => (
   <span className="dv-menu">
@@ -230,8 +171,10 @@ const EXTRA: { id: MacPermission; name: string; Icon: typeof Monitor }[] = [
   { id: "notifications", name: "Notifications", Icon: Bell },
 ];
 
-export function DeviceAccessStep({ name, device, here, onAnswer, busy }: { name: string; device: string; here: boolean; onAnswer: (allow: boolean) => void; busy?: boolean }) {
+export function DeviceStep({ name, device, here, onAnswer, busy }: { name: string; device: string; here: boolean; onAnswer: (allow: boolean, deviceName: string) => void; busy?: boolean }) {
   const mac = useMacPermissions(here);
+  const [called, setCalled] = useState(device);
+  const deviceName = called.trim() || device;
   const allowRow = (id: MacPermission, label: ReactNode) => {
     const ok = mac?.state?.statuses[id] === "granted";
     return (
@@ -244,9 +187,19 @@ export function DeviceAccessStep({ name, device, here, onAnswer, busy }: { name:
   return (
     <div className="flex w-full max-w-[560px] flex-col items-center">
       <BubbleSlot size={80} />
-      <h1 className="ob-title mt-4 text-center">
-        Let {name} use {device}?
-      </h1>
+      <h1 className="ob-title mt-4 text-center">Let {name} use this computer?</h1>
+      <div className="group relative mt-4 w-full max-w-[260px] border-b border-line focus-within:border-ink">
+        <input
+          aria-label="This computer's name"
+          value={called}
+          onChange={(e) => setCalled(e.target.value)}
+          maxLength={60}
+          autoComplete="off"
+          placeholder={device}
+          className="w-full bg-transparent px-7 pb-1 text-center text-[17px]! font-medium leading-7 text-ink outline-none placeholder:text-muted/60"
+        />
+        <Pencil size={12} aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-faint group-focus-within:text-ink" />
+      </div>
       <ul className="mt-6 grid w-full grid-cols-2 gap-3" aria-label={`What ${name} can do`}>
         {CAN.map((d) => (
           <li key={d.id} className="ob-tile flex flex-col gap-2 p-2">
@@ -270,18 +223,18 @@ export function DeviceAccessStep({ name, device, here, onAnswer, busy }: { name:
           ))}
         </div>
       ) : null}
-      <button type="button" onClick={() => onAnswer(true)} disabled={busy} data-testid="ob-device-allow" className="ob-primary mt-7 w-full max-w-[280px]">
+      <button type="button" onClick={() => onAnswer(true, deviceName)} disabled={busy} data-testid="ob-device-allow" className="ob-primary mt-7 w-full max-w-[280px]">
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
         Allow
       </button>
-      <button type="button" onClick={() => onAnswer(false)} disabled={busy} data-testid="ob-device-skip" className="mt-3 h-9 px-4 text-[14px] text-muted outline-none hover:text-ink focus-visible:underline">
-        Skip
+      <button type="button" onClick={() => onAnswer(false, deviceName)} disabled={busy} data-testid="ob-device-skip" className="mt-3 h-9 px-4 text-[14px] text-muted outline-none hover:text-ink focus-visible:underline">
+        Not now
       </button>
     </div>
   );
 }
 
-// --- 3. Apple apps on a Mac --------------------------------------------------------------------
+// --- 2. Apple apps on a Mac --------------------------------------------------------------------
 
 /** The Mac's own apps (Location is the iPhone's, so not here). */
 export const MAC_APPLE_APPS: AppleApp[] = ["messages", "calendar", "reminders", "contacts"];

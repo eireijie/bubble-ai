@@ -12,7 +12,7 @@ import { setFeatures } from "../features.ts";
 import { FAMILY_COLORS } from "../ghostFamily.ts";
 import { AgentStep } from "./onboarding/AgentStep.tsx";
 import { AIStep } from "./onboarding/AIStep.tsx";
-import { AddDeviceStep, AppleAppsStep, DeviceAccessStep } from "./onboarding/DeviceSteps.tsx";
+import { AppleAppsStep, DeviceStep } from "./onboarding/DeviceSteps.tsx";
 import type { AppleApp } from "@bubble-ai/core";
 import { introMessage, SETUP_GOALS, StartStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type Talk } from "./onboarding/BubbleSetup.tsx";
 import { lookOf } from "./onboarding/firstAgent.ts";
@@ -24,7 +24,7 @@ import { startSetupTour, type SetupTourState } from "../components/onboarding/Se
 export { askableOn, makeFirstAgent, NO_NODE } from "./onboarding/firstAgent.ts";
 
 /** The first run's screens after the account ("You", which AuthScreen shows before anyone is signed in). */
-export type WelcomeScreen = "mac" | "agent" | "start" | "device" | "where" | "apple" | "ai" | "away" | "goals";
+export type WelcomeScreen = "mac" | "agent" | "start" | "device" | "apple" | "ai" | "away" | "goals";
 
 /**
  * The agent this first run is about: the one it made (remembered in this browser), else, coming
@@ -56,7 +56,7 @@ export function finishedSteps(hasAgent: boolean): StepId[] {
 }
 
 /** The pages in order, for the progress line and which way a page slides. */
-const ORDER: WelcomeScreen[] = ["mac", "agent", "start", "device", "where", "apple", "ai", "away", "goals"];
+const ORDER: WelcomeScreen[] = ["mac", "agent", "start", "device", "apple", "ai", "away", "goals"];
 
 /**
  * The first run after the account, all on one stage (Stage.tsx) that never unmounts: Your agent →
@@ -137,25 +137,18 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const [deviceName, setDeviceName] = useState<string | null>(null);
   const deviceLabel = deviceName ?? mine?.name ?? "this computer";
   const macHere = !!mine && owner && mine.capabilities?.platform === "darwin";
-  /** Add this device (and its name), or not now: the shared desktop is set either way. */
-  const addDevice = async (add: boolean, name: string) => {
-    if (agent && owner) {
-      setBusy(true);
-      await api("POST", `/api/agents/${agent.id}/where`, { where: "shared" }).catch(() => {});
-      setBusy(false);
-    }
-    if (add && mine && name !== mine.name) void api("PATCH", `/api/nodes/${mine.id}`, { name }).catch(() => {});
-    if (add) setDeviceName(name);
-    if (add) goTo("where");
-    else goTo("ai");
-  };
-  /** Allow lets the agent use this computer (it tells you as it goes); a Mac then offers its Apple apps. */
-  const deviceDone = async (allow: boolean) => {
+  /** Allow adds this computer for agents (under the name given) and lets the agent use it, telling you
+   *  as it goes; a Mac then offers its Apple apps. Not now: the shared desktop only. */
+  const deviceDone = async (allow: boolean, name?: string) => {
     if (agent) {
       setBusy(true);
-      if (!mine && owner) await api("POST", `/api/agents/${agent.id}/where`, { where: "shared" }).catch(() => {});
+      if (owner) await api("POST", `/api/agents/${agent.id}/where`, { where: "shared" }).catch(() => {});
       if (allow && mine) await api("PATCH", `/api/agents/${agent.id}`, { settings: { useDevices: { [mine.id]: "tell" } } }).catch(() => {});
       setBusy(false);
+    }
+    if (allow && mine && name) {
+      if (name !== mine.name) void api("PATCH", `/api/nodes/${mine.id}`, { name }).catch(() => {});
+      setDeviceName(name);
     }
     goTo(allow && macHere ? "apple" : "ai");
   };
@@ -185,9 +178,9 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   // 2026-12-06: Simple now introduces itself too (what was Advanced); Advanced will go deeper
   const afterAway = (_channelId: string | null) => goTo("goals");
 
-  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (!!mine || (s !== "device" && s !== "where")) && (macHere || s !== "apple"));
+  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (!!mine || s !== "device") && (macHere || s !== "apple"));
   const at = Math.max(0, steps.indexOf(screen));
-  const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", device: "start", where: "device", apple: "where", ai: mine ? "device" : "start", away: "ai", goals: away ? "away" : "ai" };
+  const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", device: "start", apple: "device", ai: mine ? "device" : "start", away: "ai", goals: away ? "away" : "ai" };
   // the first screen goes back to the page it was opened from (the chats list, Settings), when it was opened from one
   const from = welcomeReturn();
   const leave = screen === "agent" && from ? () => void (location.hash = from) : null;
@@ -206,8 +199,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   else if (screen === "goals" && agent)
     page = <YoursStep name={called} person={person} goals={goals} onGoals={setGoals} about={about} onAbout={setAbout} talk={talk} onTalk={setTalk} when={when} onWhen={setWhen} onNext={() => void saveYours()} busy={busy} />;
   else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} />;
-  else if (screen === "device" && agent && mine) page = <AddDeviceStep device={mine.name} onAnswer={(add, name) => void addDevice(add, name)} busy={busy} />;
-  else if (screen === "where" && agent) page = <DeviceAccessStep name={called} device={deviceLabel} here={typeof window !== "undefined" && !!window.wispDesktop?.permissions} onAnswer={(allow) => void deviceDone(allow)} busy={busy} />;
+  else if (screen === "device" && agent && mine) page = <DeviceStep name={called} device={deviceLabel} here={typeof window !== "undefined" && !!window.wispDesktop?.permissions} onAnswer={(allow, name) => void deviceDone(allow, name)} busy={busy} />;
   else if (screen === "apple" && agent) page = <AppleAppsStep name={called} device={deviceLabel} onDone={(apps) => void appleDone(apps)} busy={busy} />;
   else if (screen === "ai" && agent)
     page = (
