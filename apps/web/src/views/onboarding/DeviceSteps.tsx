@@ -196,12 +196,17 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
   return (
     <div className="flex w-full max-w-[560px] flex-col items-center">
       {/* one computer on top, showing each thing in turn (four tiles at once felt crowded) */}
-      <div className="dv-stage" aria-hidden>
-        <div key={CAN[on].id} className={`dv-tile dv-${CAN[on].id}`}>
-          {CAN[on].demo}
+      <div className="dv-laptop" aria-hidden>
+        <div className="dv-lid">
+          <div className="dv-stage">
+            <div key={CAN[on].id} className={`dv-tile dv-${CAN[on].id}`}>
+              {CAN[on].demo}
+            </div>
+          </div>
         </div>
+        <div className="dv-base" />
       </div>
-      <h1 className="ob-title mt-8 text-center">Let {name} use this computer?</h1>
+      <h1 className="ob-title mt-10 text-center">Let {name} use this computer?</h1>
       <div className="group relative mt-4 w-full max-w-[260px] border-b border-line focus-within:border-ink">
         <input
           aria-label="This computer's name"
