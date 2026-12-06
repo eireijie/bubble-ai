@@ -10,7 +10,7 @@ import type { GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
 import { setFeatures } from "../features.ts";
 import { FAMILY_COLORS } from "../ghostFamily.ts";
-import { AgentStep, nextLook } from "./onboarding/AgentStep.tsx";
+import { AgentStep } from "./onboarding/AgentStep.tsx";
 import { AIStep } from "./onboarding/AIStep.tsx";
 import { introMessage, SETUP_GOALS, StartStep, WhereStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type SetupWhere, type Talk } from "./onboarding/BubbleSetup.tsx";
 import { lookOf } from "./onboarding/firstAgent.ts";
@@ -231,7 +231,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
       mood={busy ? "working" : "awake"}
       progress={(at + 1) / (steps.length + 1)}
       onBack={onBack}
-      onBubble={screen === "agent" ? () => setLook((l) => nextLook(l)) : undefined}
+      onBubble={screen === "agent" ? () => {} : undefined}
     >
       {page}
     </Stage>

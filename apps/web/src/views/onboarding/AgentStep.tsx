@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Pencil } from "lucide-react";
+import { BUBBLE_SHAPES } from "@bubble-ai/core/src/appearance.ts";
+import { BUBBLE_DEFS, BubbleBody, bubbleShape } from "../../components/Bubble.tsx";
 import type { Agent, GhostShape } from "@bubble-ai/core";
 import type { GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { FAMILY_COLORS } from "../../ghostFamily.ts";
@@ -69,7 +71,10 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
   const { connections } = useConnections();
   // the agent Continue made, kept even if the list of agents hasn't caught up: pressing Continue again never makes a second one
   const made = useRef<Pick<Agent, "id" | "name" | "handle" | "settings"> | null>(null);
-  const [name, setName] = useState(() => existing?.name ?? suggestedName(person, useStore.getState().agents.map((a) => a.name)));
+  // the name starts empty so it's plain that it's yours to pick; the suggestion is the placeholder, and is used if left blank
+  const [suggested] = useState(() => suggestedName(person, useStore.getState().agents.map((a) => a.name)));
+  const [typed, setName] = useState(() => existing?.name ?? "");
+  const name = typed.trim() ? typed : suggested;
   const [role] = useState(() => existing?.settings.role ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,18 +107,49 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
         void save();
       }}
     >
-      <h1 className="sr-only">Your agent</h1>
+      <h1 className="ob-title sr-only">Make your agent</h1>
       <BubbleSlot size={176} />
-      <input
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        maxLength={40}
-        autoComplete="off"
-        aria-label="Name"
-        placeholder="Name"
-        className="mt-6 w-full bg-transparent text-center text-[32px] font-bold leading-10 tracking-[-0.02em] text-ink outline-none placeholder:text-faint"
-      />
-      <div role="radiogroup" aria-label="Colour" className="mt-4 flex gap-3">
+      <label htmlFor="ob-agent-name" className="mt-5 text-[13px] text-muted">
+        Name your agent
+      </label>
+      <div className="group mt-1.5 flex w-full max-w-[300px] items-center gap-2 border-b border-line px-2 pb-1 focus-within:border-ink">
+        <input
+          id="ob-agent-name"
+          value={typed}
+          onChange={(e) => setName(e.target.value)}
+          maxLength={40}
+          autoComplete="off"
+          autoFocus
+          placeholder={suggested}
+          className="min-w-0 flex-1 bg-transparent text-center text-[28px] font-bold leading-10 tracking-[-0.02em] text-ink outline-none placeholder:text-faint"
+        />
+        <Pencil size={16} aria-hidden className="shrink-0 text-faint group-focus-within:text-ink" />
+      </div>
+      <div className="mt-6 text-[13px] text-muted" id="ob-shape">
+        Shape
+      </div>
+      <div role="radiogroup" aria-labelledby="ob-shape" className="mt-2 flex flex-wrap justify-center gap-2">
+        {BUBBLE_SHAPES.map((sh) => (
+          <button
+            key={sh}
+            type="button"
+            role="radio"
+            aria-checked={bubbleShape(look) === sh}
+            aria-label={BUBBLE_DEFS[sh].name}
+            title={BUBBLE_DEFS[sh].name}
+            onClick={() => onLook({ ...look, bubble: sh })}
+            className="ob-tile grid size-11 place-items-center p-2"
+          >
+            <span className={`bub bub-small bub-${sh} size-6`}>
+              <BubbleBody shape={sh} color={look.color} />
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="mt-5 text-[13px] text-muted" id="ob-colour">
+        Colour
+      </div>
+      <div role="radiogroup" aria-labelledby="ob-colour" className="mt-2 flex gap-3">
         {FAMILY_COLORS.map((c) => (
           <button key={c} type="button" role="radio" aria-checked={look.color === c} aria-label={c} className="ob-swatch" style={{ background: c }} onClick={() => onLook({ ...look, color: c, color2: undefined })} />
         ))}
