@@ -7,7 +7,6 @@ import type { MacPermission, MacPermissions } from "../../desktop.ts";
 import { BubbleSlot } from "./Stage.tsx";
 import { CodeDemo, DoDemo, FilesDemo, SeeDemo } from "./DeviceDemos.tsx";
 import "./devices.css";
-import "./demos.css";
 
 /**
  * The first run's device pages (2026-12-06, owner, live walkthrough). Every agent gets its own
@@ -125,74 +124,49 @@ export function DeviceStep({ name, device, onAnswer, busy }: { name: string; dev
 
 // --- 2. macOS's own permissions (the Mac app) ------------------------------------------------------
 
-const ACCESS: { id: MacPermission; title: string }[] = [
+const ACCESS: { id: MacPermission; title: string; optional?: boolean }[] = [
   { id: "screen", title: "Screen Recording" },
   { id: "accessibility", title: "Accessibility" },
-  { id: "microphone", title: "Microphone" },
-  { id: "notifications", title: "Notifications" },
+  { id: "microphone", title: "Microphone", optional: true },
+  { id: "notifications", title: "Notifications", optional: true },
 ];
 
 /**
- * After Allow in the Mac app: macOS's own switches, drawn as its System Settings on the same laptop
- * (2026-12-06, owner: a list of rows looked "ugly and AI like"). Each switch asks macOS itself (its
- * prompt, else the real System Settings pane) and follows what macOS says, live.
+ * After Allow in the Mac app: a plain checklist of macOS's own permissions (2026-12-06, owner, after
+ * an icon list and a drawn System Settings both looked wrong). Turn on asks macOS itself (its prompt,
+ * else the real System Settings pane); each line ticks when macOS says yes, live.
  */
 export function MacAccessStep({ name, onDone, busy }: { name: string; onDone: () => void; busy?: boolean }) {
   const mac = useMacPermissions(true);
   const granted = (id: MacPermission) => mac?.state?.statuses[id] === "granted";
   const ready = granted("screen") && granted("accessibility");
   return (
-    <div className="flex w-full max-w-[560px] flex-col items-center">
-      <div className="dv-laptop ms-big mb-10">
-        <div className="dv-lid">
-          <div className="dv-stage">
-            <span className="dx-screen">
-              <span className="dx-menu">
-                <b>System Settings</b>
-                <span>Edit</span>
-                <span>View</span>
-                <span>Window</span>
-                <span className="dx-clock">Fri 6:41 PM</span>
+    <div className="flex w-full max-w-[400px] flex-col items-center">
+      <BubbleSlot size={80} />
+      <h1 className="ob-title mt-4 text-center">Turn these on for {name}</h1>
+      <ul className="mt-7 w-full overflow-hidden rounded-xl border border-line" aria-label="macOS permissions">
+        {ACCESS.map(({ id, title, optional }) => {
+          const ok = granted(id);
+          return (
+            <li key={id} className="flex h-13 items-center gap-3 border-line px-4 not-first:border-t">
+              <span aria-hidden className={cx("grid size-5 shrink-0 place-items-center rounded-full border transition-colors duration-200", ok ? "border-transparent bg-wisp text-white" : "border-line2")}>
+                {ok ? <Check size={12} strokeWidth={3} /> : null}
               </span>
-              <span className="dx-win ms-win">
-                <span className="ms-side">
-                  <span className="dx-lights">
-                    <b />
-                    <b />
-                    <b />
-                  </span>
-                  <span className="ms-search">Search</span>
-                  {["Wi-Fi", "Bluetooth", "Network", "General", "Appearance", "Privacy & Security", "Notifications"].map((x) => (
-                    <span key={x} className={x === "Privacy & Security" ? "ms-item on" : "ms-item"}>
-                      {x}
-                    </span>
-                  ))}
-                </span>
-                <span className="ms-main">
-                  <span className="ms-head">
-                    <span className="ms-nav">‹ ›</span>
-                    <b>Privacy &amp; Security</b>
-                  </span>
-                  <span className="ms-sub">Allow Bubble AI to use:</span>
-                  <span className="ms-group" role="group" aria-label="macOS permissions">
-                    {ACCESS.map(({ id, title }) => {
-                      const ok = granted(id);
-                      return (
-                        <button key={id} type="button" role="switch" aria-checked={ok} disabled={!mac} onClick={() => !ok && void mac?.ask(id)} data-testid={`ob-access-${id}`} className="ms-row">
-                          {title}
-                          <span className={cx("ms-switch", ok && "on")} aria-hidden />
-                        </button>
-                      );
-                    })}
-                  </span>
-                </span>
+              <span className={cx("flex-1 text-[15px]", ok ? "text-muted" : "font-medium text-ink")}>
+                {title}
+                {optional ? <span className="ml-2 text-[12.5px] font-normal text-faint">Optional</span> : null}
               </span>
-            </span>
-          </div>
-        </div>
-        <div className="dv-base" />
-      </div>
-      <h1 className="ob-title text-center">Turn these on for {name}</h1>
+              {ok ? (
+                <span className="text-[13px] text-muted">On</span>
+              ) : (
+                <button type="button" disabled={!mac} onClick={() => void mac?.ask(id)} data-testid={`ob-access-${id}`} className="h-8 rounded-full px-3 text-[13px] font-semibold text-wisp outline-none hover:bg-wisp/10 focus-visible:bg-wisp/10">
+                  Turn on
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
       <button type="button" onClick={onDone} disabled={busy} data-testid="ob-access-next" className="ob-primary mt-8 w-full max-w-[280px]">
         {ready ? "Continue" : "Skip for now"}
       </button>
