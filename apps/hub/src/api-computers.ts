@@ -530,6 +530,8 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!action) return;
     // only the hub decides that a localhost page means the device the VM runs on
     if (action.action === "open") delete action.viaHost;
+    // a command's Vault values come from vault_run, never from the agent itself
+    if (action.action === "run") delete action.secretEnv;
     if (["destroy", "stop", "signin", "fill_login"].includes(action.action))
       return reply.code(403).send({ error: action.action === "signin" ? "people sign harnesses in; use computer_ask_human" : action.action === "fill_login" ? "use login_fill: Bubble AI fills logins from the password manager" : "only people can stop or remove a computer" });
     const extra = parse(z.object({ on: z.string().trim().min(1).max(100).optional(), why: z.string().max(2000).optional() }), { on: (req.body as { on?: unknown })?.on, why: (req.body as { why?: unknown })?.why }, reply);
@@ -671,7 +673,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       // filling happens after answering, so the card doesn't wait on the computer
-      void hub.logins.decide(a, body.approve, !!body.always).then((verdict) => {
+      void hub.logins.decide(a, body.approve, !!body.always, c.actor.id).then((verdict) => {
         if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`, ask.requestedBy ?? c.actor.id);
       });
       return decided;
