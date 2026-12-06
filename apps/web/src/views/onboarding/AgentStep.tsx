@@ -112,7 +112,8 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
       <label htmlFor="ob-agent-name" className="mt-5 text-[13px] text-muted">
         Name your agent
       </label>
-      <div className="group mt-1.5 flex w-full max-w-[300px] items-center gap-2 border-b border-line px-2 pb-1 focus-within:border-ink">
+      {/* the pencil sits outside the text's box so the name stays centred under the bubble */}
+      <div className="group relative mt-1 w-full max-w-[240px] border-b border-line focus-within:border-ink">
         <input
           id="ob-agent-name"
           value={typed}
@@ -121,9 +122,9 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
           autoComplete="off"
           autoFocus
           placeholder={suggested}
-          className="min-w-0 flex-1 bg-transparent text-center text-[28px] font-bold leading-10 tracking-[-0.02em] text-ink outline-none placeholder:text-faint"
+          className="w-full bg-transparent px-7 pb-1.5 text-center text-[26px]! font-semibold leading-9 tracking-[-0.01em] text-ink outline-none placeholder:font-semibold placeholder:text-muted/60"
         />
-        <Pencil size={16} aria-hidden className="shrink-0 text-faint group-focus-within:text-ink" />
+        <Pencil size={14} aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-faint group-focus-within:text-ink" />
       </div>
       <div className="mt-6 text-[13px] text-muted" id="ob-shape">
         Shape
