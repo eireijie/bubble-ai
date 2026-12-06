@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, Check, Loader2, Mic, Monitor, MousePointerClick, Pencil } from "lucide-react";
+import { Check, Loader2, Pencil } from "lucide-react";
 import { APPLE_APP_INFO, type AppleApp } from "@bubble-ai/core";
 import { AppleIcon } from "../../components/AppleParts.tsx";
 import { cx } from "../../components/ui.tsx";
@@ -7,6 +7,7 @@ import type { MacPermission, MacPermissions } from "../../desktop.ts";
 import { BubbleSlot } from "./Stage.tsx";
 import { CodeDemo, DoDemo, FilesDemo, SeeDemo } from "./DeviceDemos.tsx";
 import "./devices.css";
+import "./demos.css";
 
 /**
  * The first run's device pages (2026-12-06, owner, live walkthrough). Every agent gets its own
@@ -124,42 +125,74 @@ export function DeviceStep({ name, device, onAnswer, busy }: { name: string; dev
 
 // --- 2. macOS's own permissions (the Mac app) ------------------------------------------------------
 
-const ACCESS: { id: MacPermission; title: string; words: (name: string) => string; Icon: typeof Monitor }[] = [
-  { id: "screen", title: "Screen Recording", words: (n) => `So ${n} can see your screen`, Icon: Monitor },
-  { id: "accessibility", title: "Accessibility", words: (n) => `So ${n} can click and type`, Icon: MousePointerClick },
-  { id: "microphone", title: "Microphone", words: () => "For calls", Icon: Mic },
-  { id: "notifications", title: "Notifications", words: (n) => `When ${n} needs you`, Icon: Bell },
+const ACCESS: { id: MacPermission; title: string }[] = [
+  { id: "screen", title: "Screen Recording" },
+  { id: "accessibility", title: "Accessibility" },
+  { id: "microphone", title: "Microphone" },
+  { id: "notifications", title: "Notifications" },
 ];
 
-/** After Allow in the Mac app: macOS asks for each itself (its prompt, else System Settings); the rows follow live. */
+/**
+ * After Allow in the Mac app: macOS's own switches, drawn as its System Settings on the same laptop
+ * (2026-12-06, owner: a list of rows looked "ugly and AI like"). Each switch asks macOS itself (its
+ * prompt, else the real System Settings pane) and follows what macOS says, live.
+ */
 export function MacAccessStep({ name, onDone, busy }: { name: string; onDone: () => void; busy?: boolean }) {
   const mac = useMacPermissions(true);
   const granted = (id: MacPermission) => mac?.state?.statuses[id] === "granted";
   const ready = granted("screen") && granted("accessibility");
   return (
-    <div className="flex w-full max-w-[440px] flex-col items-center">
-      <BubbleSlot size={80} />
-      <h1 className="ob-title mt-4 text-center">Turn on access in macOS</h1>
-      <ul className="mt-6 flex w-full flex-col gap-2" aria-label="macOS permissions">
-        {ACCESS.map(({ id, title, words, Icon }) => {
-          const ok = granted(id);
-          return (
-            <li key={id} className="ob-tile flex h-14 w-full items-center gap-3 px-3">
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-ink/5 text-ink">
-                <Icon size={17} aria-hidden />
+    <div className="flex w-full max-w-[560px] flex-col items-center">
+      <div className="dv-laptop ms-big mb-10">
+        <div className="dv-lid">
+          <div className="dv-stage">
+            <span className="dx-screen">
+              <span className="dx-menu">
+                <b>System Settings</b>
+                <span>Edit</span>
+                <span>View</span>
+                <span>Window</span>
+                <span className="dx-clock">Fri 6:41 PM</span>
               </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-[14.5px] font-medium">{title}</span>
-                <span className="block truncate text-[12.5px] text-muted">{words(name)}</span>
+              <span className="dx-win ms-win">
+                <span className="ms-side">
+                  <span className="dx-lights">
+                    <b />
+                    <b />
+                    <b />
+                  </span>
+                  <span className="ms-search">Search</span>
+                  {["Wi-Fi", "Bluetooth", "Network", "General", "Appearance", "Privacy & Security", "Notifications"].map((x) => (
+                    <span key={x} className={x === "Privacy & Security" ? "ms-item on" : "ms-item"}>
+                      {x}
+                    </span>
+                  ))}
+                </span>
+                <span className="ms-main">
+                  <span className="ms-head">
+                    <span className="ms-nav">‹ ›</span>
+                    <b>Privacy &amp; Security</b>
+                  </span>
+                  <span className="ms-sub">Allow Bubble AI to use:</span>
+                  <span className="ms-group" role="group" aria-label="macOS permissions">
+                    {ACCESS.map(({ id, title }) => {
+                      const ok = granted(id);
+                      return (
+                        <button key={id} type="button" role="switch" aria-checked={ok} disabled={!mac} onClick={() => !ok && void mac?.ask(id)} data-testid={`ob-access-${id}`} className="ms-row">
+                          {title}
+                          <span className={cx("ms-switch", ok && "on")} aria-hidden />
+                        </button>
+                      );
+                    })}
+                  </span>
+                </span>
               </span>
-              <button type="button" disabled={ok || !mac} onClick={() => void mac?.ask(id)} data-testid={`ob-access-${id}`} className={cx("dv-perm", ok && "dv-perm-ok")}>
-                {ok ? <Check size={12} strokeWidth={3} aria-hidden /> : null}
-                {ok ? "On" : "Turn on"}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+            </span>
+          </div>
+        </div>
+        <div className="dv-base" />
+      </div>
+      <h1 className="ob-title text-center">Turn these on for {name}</h1>
       <button type="button" onClick={onDone} disabled={busy} data-testid="ob-access-next" className="ob-primary mt-8 w-full max-w-[280px]">
         {ready ? "Continue" : "Skip for now"}
       </button>

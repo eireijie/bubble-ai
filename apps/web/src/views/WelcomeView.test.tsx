@@ -84,10 +84,10 @@ describe("the first run is three screens", () => {
     expect((html.match(/class="dv-tile/g) ?? []).length).toBe(1);
     expect(html).not.toMatch(/Add this device|Shared desktop|No screen/);
   });
-  it("macOS access: Screen Recording, Accessibility, Microphone, Notifications, each to turn on", () => {
+  it("macOS access: its System Settings on the laptop, a switch each for Screen Recording, Accessibility, Microphone, Notifications", () => {
     const html = renderToStaticMarkup(createElement(MacAccessStep, { name: "Juno", onDone: () => {} }));
-    expect(html).toContain("Turn on access in macOS");
-    for (const t of ["Screen Recording", "So Juno can see your screen", "Accessibility", "So Juno can click and type", "Microphone", "Notifications"]) expect(html).toContain(t);
+    expect(html).toContain("Turn these on for Juno");
+    for (const t of ["Privacy &amp; Security", "Screen Recording", "Accessibility", "Microphone", "Notifications", "Skip for now"]) expect(html).toContain(t);
     expect((html.match(/data-testid="ob-access-(screen|accessibility|microphone|notifications)"/g) ?? []).length).toBe(4);
   });
   it("Apple apps on a Mac: Messages, Calendar, Reminders, Contacts, all picked", () => {
