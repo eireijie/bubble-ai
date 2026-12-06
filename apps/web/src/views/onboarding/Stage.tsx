@@ -91,7 +91,6 @@ export function Stage({
   const body = useRef<HTMLDivElement>(null);
   const placed = useRef<{ x: number; y: number; s: number } | null>(null);
   const [hidden, setHidden] = useState(true);
-  const [spins, setSpins] = useState(0);
 
   const measure = useCallback(() => {
     const root = box.current;
@@ -229,19 +228,9 @@ export function Stage({
         <div ref={bub} className="ob-bubble" style={{ width: DRAWN, height: DRAWN, opacity: hidden ? 0 : 1 }} data-bub-main="">
           <div ref={body} className="ob-bubble-body">
             {onBubble ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setSpins((n) => n + 1);
-                  onBubble();
-                }}
-                aria-label={bubbleLabel ?? "Spin"}
-                className="block rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring/40"
-              >
-                {/* a new key restarts the spin on every click */}
-                <span key={spins} className={spins ? "ob-spin block" : "block"}>
-                  <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" follow={false} interactive />
-                </span>
+              <button type="button" onClick={onBubble} aria-label={bubbleLabel ?? "Spin"} className="block rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring/40">
+                {/* follows the pointer anywhere on the page; a click turns it all the way round, like a sphere */}
+                <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero interactive="spin" />
               </button>
             ) : (
               <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" follow={false} />

@@ -122,8 +122,8 @@ type BubbleProps = {
   animate?: boolean;
   tile?: boolean;
   label?: string;
-  /** a click pokes it: a spin, then a bounce, then a nod */
-  interactive?: boolean;
+  /** a click pokes it: a spin, then a bounce, then a nod; "spin" turns it all the way round every time */
+  interactive?: boolean | "spin";
   /** speaking (calls): little nods; bubbles have no mouth */
   talking?: boolean;
   speakingLevel?: number;

@@ -59,8 +59,8 @@ export interface BubbleOpts {
   moving: boolean;
   /** turns toward the pointer while hovered */
   follow: boolean;
-  /** a click pokes it */
-  interactive: boolean;
+  /** a click pokes it ("spin": every click is a full turn) */
+  interactive: boolean | "spin";
   /** the agent's sequences in a chat ("agentId|channelId") */
   seq: string | null;
   /** working with no sequence of its own: the three dots */
@@ -227,7 +227,7 @@ function still(l: Live) {
 function startPoke(l: Live, t: number) {
   if (!l.o.moving || motionReduced() || seqFor(l.o.seq)) return;
   l.pk = (l.pk + 1) % POKES.length;
-  l.poke = { kind: POKES[l.pk], at: t };
+  l.poke = { kind: l.o.interactive === "spin" ? "spin" : POKES[l.pk], at: t };
   wakeLoop();
 }
 
