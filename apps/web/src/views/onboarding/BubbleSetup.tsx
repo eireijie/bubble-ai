@@ -1,5 +1,4 @@
-import type { ReactNode } from "react";
-import { Check, Loader2 } from "lucide-react";
+import { Check, FileText, Loader2, Monitor, MousePointerClick, SquareTerminal } from "lucide-react";
 import { cx } from "../../components/ui.tsx";
 import { agentInstructions } from "../../onboardingV3.ts";
 import { BubbleSlot } from "./Stage.tsx";
@@ -65,85 +64,44 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
   );
 }
 
-// --- Where it works -------------------------------------------------------------------------------
+// --- This computer ------------------------------------------------------------------------------
 
-/** The hub's names for the three picks (POST /api/agents/:id/where). */
+/** The hub's names for where an agent works (POST /api/agents/:id/where). Every agent gets the shared desktop now. */
 export type SetupWhere = "shared" | "device" | "none";
 
+/** What an agent can do on your computer once you allow it: the same four the device permission covers. */
+const ON_YOUR_COMPUTER: { icon: typeof Monitor; text: string }[] = [
+  { icon: Monitor, text: "See your screen" },
+  { icon: MousePointerClick, text: "Do tasks for you" },
+  { icon: FileText, text: "Read and use your files" },
+  { icon: SquareTerminal, text: "Run code" },
+];
+
 /**
- * Where should it work? (2026-11-28 canvas): the shared desktop (one computer, a screen for each
- * agent), the person's own computer (asks first), or no screen. Each shown as a small loop. The
- * shared desktop can't be picked while no device can run one.
+ * 2026-12-06 (owner, live walkthrough): every agent gets its own shared desktop without asking, so
+ * this page only asks for the person's own computer, like a permission prompt: Allow, or Skip.
  */
-export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { name: string; where: SetupWhere; onWhere: (w: SetupWhere) => void; sharedOk: boolean; onNext: () => void; busy?: boolean }) {
-  const tile = (id: SetupWhere, title: string, sub: string, demo: ReactNode, disabled = false) => (
-    <button key={id} type="button" role="radio" aria-checked={where === id} disabled={disabled} onClick={() => onWhere(id)} data-testid={`ob-where-${id}`} className={cx("ob-tile flex flex-col gap-3 p-3", disabled && "opacity-45")}>
-      <div className="ob-demo" aria-hidden>
-        {demo}
-      </div>
-      <span className="px-1 pb-1">
-        <span className="block text-[15px] font-semibold">{title}</span>
-        <span className="block text-[13px] text-muted">{sub}</span>
-      </span>
-    </button>
-  );
+export function DeviceAccessStep({ name, device, onAnswer, busy }: { name: string; device: string; onAnswer: (allow: boolean) => void; busy?: boolean }) {
   return (
-    <div className="flex w-full max-w-[780px] flex-col items-center">
+    <div className="flex w-full max-w-[400px] flex-col items-center">
       <BubbleSlot size={96} />
-      <h1 className="ob-title mt-5">Where should {name} work?</h1>
-      <div role="radiogroup" aria-label="Where it works" className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-3">
-        {tile(
-          "shared",
-          "Shared desktop",
-          sharedOk ? "A screen for each agent" : "Needs Docker on a computer",
-          <div className="ob-demo-shared">
-            <span className="box" />
-            {[1, 2, 3].map((i) => (
-              <span key={i} className={`scr s${i}`}>
-                <i className="l1" />
-                <i className="l2" />
-                <i className="l3" />
-              </span>
-            ))}
-            {[1, 2, 3].map((i) => (
-              <span key={i} className={`ag a${i}`} />
-            ))}
-          </div>,
-          !sharedOk,
-        )}
-        {tile(
-          "device",
-          "My computer",
-          "Asks before using it",
-          <div className="ob-demo-mine">
-            <span className="mon">
-              <span className="bar" />
-              <span className="win" />
-              <svg className="cur" viewBox="0 0 14 18">
-                <path d="M1 1l11 9H7l3 6-2 1-3-6-4 4z" fill="var(--ink)" stroke="var(--panel)" strokeWidth="1" />
-              </svg>
-              <span className="ask">Use your computer?</span>
-            </span>
-          </div>,
-        )}
-        {tile(
-          "none",
-          "No screen",
-          "Chat and files only",
-          <div className="ob-demo-none">
-            <span className="msg m1" />
-            <span className="msg me m2" />
-            <span className="sh">
-              $ ls notes/
-              <br />
-              today.md plans.md
-            </span>
-          </div>,
-        )}
-      </div>
-      <button type="button" onClick={onNext} disabled={busy} data-testid="ob-where-next" className="ob-primary mt-9 w-full max-w-[280px]">
+      <h1 className="ob-title mt-5 text-center">
+        Let {name} use {device}?
+      </h1>
+      <ul className="mt-7 flex w-full flex-col gap-1 rounded-[14px] border border-line p-2" aria-label={`What ${name} can do`}>
+        {ON_YOUR_COMPUTER.map(({ icon: Icon, text }) => (
+          <li key={text} className="flex h-11 items-center gap-3 px-3 text-[14.5px]">
+            <Icon size={18} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
+            {text}
+          </li>
+        ))}
+      </ul>
+      <button type="button" onClick={() => onAnswer(true)} disabled={busy} data-testid="ob-device-allow" className="ob-primary mt-8 w-full max-w-[280px]">
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
-        Continue
+        Allow
+      </button>
+      <button type="button" onClick={() => onAnswer(false)} disabled={busy} data-testid="ob-device-skip" className="mt-3 h-9 px-4 text-[14px] text-muted outline-none hover:text-ink focus-visible:underline">
+        Skip
       </button>
     </div>
   );

@@ -12,7 +12,7 @@ import { setFeatures } from "../features.ts";
 import { FAMILY_COLORS } from "../ghostFamily.ts";
 import { AgentStep } from "./onboarding/AgentStep.tsx";
 import { AIStep } from "./onboarding/AIStep.tsx";
-import { introMessage, SETUP_GOALS, StartStep, WhereStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type SetupWhere, type Talk } from "./onboarding/BubbleSetup.tsx";
+import { introMessage, SETUP_GOALS, StartStep, DeviceAccessStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type Talk } from "./onboarding/BubbleSetup.tsx";
 import { lookOf } from "./onboarding/firstAgent.ts";
 import { Stage } from "./onboarding/Stage.tsx";
 import { macStepWanted, ThisMacStep } from "./onboarding/ThisMacStep.tsx";
@@ -122,22 +122,21 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   /** Simple or Advanced also sets the organization's features (an owner's choice; it changes nothing for a member). */
   const startNext = () => {
     if (me.role === "owner") void setFeatures(featuresForExperience(path)).catch(() => {});
-    goTo(owner ? "where" : "ai");
+    // no computer of yours here (the web, a phone): nothing to ask, the shared desktop is set and on to its AI
+    if (mine) goTo("where");
+    else void whereNext(false);
   };
-  // where it works: an owner's choice. The shared desktop goes on the Bubble server; when the server
-  // can't run it yet the agent waits for it there (its Computer status says why)
+  // where it works: every agent gets the shared desktop, without a question (an owner's agent; the hub
+  // keeps it waiting with a reason when the server can't run it yet). This page only asks about
+  // the person's own computer, as a permission.
   const owner = me.role === "owner";
-  const sharedOk = !!home || usable.some((d) => d.role !== "headless" && d.role !== "screen" && !!d.capabilities?.vm.ok);
-  const [whereState, setWhere] = useState<SetupWhere | null>(null);
-  const where: SetupWhere = whereState ?? (sharedOk ? "shared" : "device");
-  /** Puts the agent where it was picked (the default for every agent after it), then on to its AI; never blocks the first run. */
-  const whereNext = async () => {
+  const mine = usable.find((d) => d.mine);
+  /** Shared desktop always; Allow also lets the agent use this computer (it tells you as it goes). Never blocks the first run. */
+  const whereNext = async (allow: boolean) => {
     if (agent) {
       setBusy(true);
-      // "My computer" is the one this is set up from: the device that's yours and online, not the server
-      const mine = usable.find((d) => d.mine && !d.home);
-      // never swapped for another pick: the shared desktop that can't run yet waits for the server
-      await api("POST", `/api/agents/${agent.id}/where`, { where, ...(where === "device" && mine ? { nodeId: mine.id } : {}) }).catch(() => {});
+      if (owner) await api("POST", `/api/agents/${agent.id}/where`, { where: "shared" }).catch(() => {});
+      if (allow && mine) await api("PATCH", `/api/agents/${agent.id}`, { settings: { useDevices: { [mine.id]: "tell" } } }).catch(() => {});
       setBusy(false);
     }
     goTo("ai");
@@ -158,9 +157,9 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   // 2026-12-06: Simple now introduces itself too (what was Advanced); Advanced will go deeper
   const afterAway = (_channelId: string | null) => goTo("goals");
 
-  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (owner || s !== "where"));
+  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (!!mine || s !== "where"));
   const at = Math.max(0, steps.indexOf(screen));
-  const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", where: "start", ai: owner ? "where" : "start", away: "ai", goals: away ? "away" : "ai" };
+  const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", where: "start", ai: mine ? "where" : "start", away: "ai", goals: away ? "away" : "ai" };
   // the first screen goes back to the page it was opened from (the chats list, Settings), when it was opened from one
   const from = welcomeReturn();
   const leave = screen === "agent" && from ? () => void (location.hash = from) : null;
@@ -179,7 +178,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   else if (screen === "goals" && agent)
     page = <YoursStep name={called} person={person} goals={goals} onGoals={setGoals} about={about} onAbout={setAbout} talk={talk} onTalk={setTalk} when={when} onWhen={setWhen} onNext={() => void saveYours()} busy={busy} />;
   else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} />;
-  else if (screen === "where" && agent) page = <WhereStep name={called} where={where} onWhere={setWhere} sharedOk={sharedOk} onNext={() => void whereNext()} busy={busy} />;
+  else if (screen === "where" && agent) page = <DeviceAccessStep name={called} device={mine?.name ?? "this computer"} onAnswer={(allow) => void whereNext(allow)} busy={busy} />;
   else if (screen === "ai" && agent)
     page = (
       <AIStep

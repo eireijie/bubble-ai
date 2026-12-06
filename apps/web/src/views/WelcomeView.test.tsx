@@ -7,7 +7,7 @@ import { api } from "../api.ts";
 import { askableOn, finishedSteps, firstRunAgent, makeFirstAgent, NO_NODE, welcomeScreen } from "./WelcomeView.tsx";
 import { AgentStep, JOBS, nextLook, saveNamedAgent, shapeOf, suggestedName } from "./onboarding/AgentStep.tsx";
 import { AIStep, checkAI, foundOn } from "./onboarding/AIStep.tsx";
-import { introMessage, picksMessage, WhereStep, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
+import { introMessage, picksMessage, DeviceAccessStep, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
 import { AwayStep, awayStepWanted, awayTicks } from "./onboarding/AwayStep.tsx";
 import { lookOf, pointAgentAt } from "./onboarding/firstAgent.ts";
 import { TRACK } from "../components/SetupShell.tsx";
@@ -64,28 +64,22 @@ describe("the first run is three screens", () => {
     expect(devicesLine(null)).not.toMatch(/Say hi/);
     expect(devicesLine("Juno")).toBe("Say hi to Juno from your phone too.");
   });
-  it("Your agent: a name already filled in, six colours, one button", () => {
+  it("Your agent: a blank name with a suggestion, six shapes, six colours, one button", () => {
     const look = lookOf("#a59bff", "classic");
     const html = renderToStaticMarkup(createElement(AgentStep, { workspaceId: "w1", person: "Sam Rivera", device, look, onLook: () => {}, onContinue: () => {} }));
-    expect(html).toContain('value="Juno"');
+    expect(html).toContain('placeholder="Juno"');
+    expect(html).toContain("Name your agent");
+    expect((html.match(/class="bub bub-small/g) ?? []).length).toBe(6);
     expect(html).toContain('data-ob-slot="176"');
     expect((html.match(/class="ob-swatch"/g) ?? []).length).toBe(6);
     expect(html).toContain("Continue");
     expect(html).not.toMatch(/Advanced|Simple/);
   });
-  it("Where it works: shared desktop (picked), my computer, no screen, one button", () => {
-    const html = renderToStaticMarkup(createElement(WhereStep, { name: "Juno", where: "shared", onWhere: () => {}, sharedOk: true, onNext: () => {} }));
-    expect(html).toContain("Where should Juno work?");
-    expect((html.match(/role="radio"/g) ?? []).length).toBe(3);
-    for (const t of ["Shared desktop", "A screen for each agent", "My computer", "Asks before using it", "No screen", "Chat and files only"]) expect(html).toContain(t);
-    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-shared"/);
-    expect(html).not.toMatch(/Mac\b/);
-  });
-  it("Where it works: no shared desktop until a device can run one", () => {
-    const html = renderToStaticMarkup(createElement(WhereStep, { name: "Juno", where: "device", onWhere: () => {}, sharedOk: false, onNext: () => {} }));
-    expect(html).toMatch(/disabled=""[^>]*data-testid="ob-where-shared"/);
-    expect(html).toContain("Needs Docker on a computer");
-    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-device"/);
+  it("This computer: a permission ask with what it allows, Allow and Skip", () => {
+    const html = renderToStaticMarkup(createElement(DeviceAccessStep, { name: "Juno", device: "Sam's MacBook", onAnswer: () => {} }));
+    expect(html).toContain("Let Juno use Sam&#x27;s MacBook?");
+    for (const t of ["See your screen", "Do tasks for you", "Read and use your files", "Run code", "Allow", "Skip"]) expect(html).toContain(t);
+    expect(html).not.toMatch(/Shared desktop|No screen/);
   });
   it("Which AI app: every harness Bubble AI can set up, each with its logo, and the three big ones first", () => {
     useStore.setState({ agents: [juno] });
