@@ -151,6 +151,8 @@ struct Agent: Codable, Identifiable, Hashable {
     var roleNotes: String?
     var runIn: String?
     var headless: Bool?
+    /** picked the shared computer, which isn't ready yet (GET /api/agents/:id/computer says why) */
+    var waitsForShared: Bool?
     /** what it may do on its device: "read-only", "edit" (the default) or "full" */
     var access: String?
     /** its harness's own permission mode (Claude Code's plan, acceptEdits…); nil runs the one its access picks */

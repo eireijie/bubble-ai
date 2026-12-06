@@ -589,6 +589,8 @@ export class Computers {
     const agent = agentId ? this.hub.store.agent(agentId) : undefined;
     const runsOn = nodeId !== undefined ? nodeId : agent?.nodeId;
     if (runsOn && runsOn === c.nodeId) return null;
+    // or its owner let this agent use it (Use my computers): it works there from where its AI runs
+    if (agent && c.nodeId && agent.settings.useDevices?.[c.nodeId]) return null;
     return `${c.name} is a person's own computer. Only agents that run on it can use its screen; to have an agent work there, run the agent on ${c.name}, or let it use ${c.name} (Use my computers, on its Computer page).`;
   }
 

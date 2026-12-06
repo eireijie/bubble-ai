@@ -105,13 +105,11 @@ struct OnboardingAgentStep: View {
                               "harness": AnyEncodable(harness), "greet": AnyEncodable("later"), "useDefaults": AnyEncodable(true),
                               "instructions": AnyEncodable(draft.instructions),
                               "settings": AnyEncodable(["appearance": AnyEncodable(look)] as Fields)]
-        if let device { fields["nodeId"] = AnyEncodable(device.id) }
-        if case .device(let id) = runsOn, let patch = RunsOn.patch(runsOn, sharedComputerId: nil, computers: store.computers, nodes: store.nodes) {
-          // right on the picked device (its screen when it has one), not the shared computer
-          fields.merge(patch) { _, new in new }
-          fields["harness"] = AnyEncodable(AddAgent.preferredHarness(store, node: id) ?? harness)
-        }
+        // the Bubble server's device is left to the hub (useDefaults puts its AI there)
+        if let device, device.home != true { fields["nodeId"] = AnyEncodable(device.id) }
         agent = try await store.createAgent(fields)
+        // a device picked here is its computer; its AI stays on the server
+        if case .device = runsOn { try? await store.setComputer(agent.id, runsOn) }
       }
       OnboardingAnswers.save(workspaceId) { $0.agentId = agent.id }
       try? await store.refreshAgents()

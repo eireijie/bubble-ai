@@ -58,10 +58,14 @@ afterAll(async () => {
 const agent = (handle: string, nodeId = server) => owner.request("POST", "/api/agents", { handle, name: handle, harness: "custom", nodeId, useDefaults: true });
 
 describe("where the first agent works", () => {
-  it("can't put it on the shared desktop while no device can run one", async () => {
+  it("waits for the shared desktop while the server can't run one, never swapped for another computer", async () => {
     hub.store.setNodeCapabilities(server, caps("linux", false, false));
     const a = await agent("early");
-    await expect(owner.request("POST", `/api/agents/${a.id}/where`, { where: "shared" })).rejects.toThrow(/409|shared desktop/);
+    const res = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "shared" });
+    expect(res.agent).toMatchObject({ nodeId: server, computerId: null });
+    expect(res.agent.settings.waitsForShared).toBe(true);
+    expect(res.state.current).toMatchObject({ kind: "shared", status: "pending", retry: true });
+    expect(res.state.current.why).toMatch(/Linux server/);
     expect(hub.store.setting(ws, SHARED_KEY)).toBeNull();
   });
 
@@ -89,10 +93,11 @@ describe("where the first agent works", () => {
     started.mockRestore();
   });
 
-  it("my computer: works on its device, asking before each use", async () => {
-    const a = await agent("local", mac);
-    const res = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "device" });
-    expect(res.agent.computerId).toBeNull();
+  it("my computer: its screen is the agent's computer, asking first; its AI stays on the server", async () => {
+    const a = await agent("local");
+    const res = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "device", nodeId: mac });
+    expect(res.agent.nodeId).toBe(server);
+    expect(hub.store.computer(res.agent.computerId)).toMatchObject({ kind: "device", nodeId: mac });
     expect(res.agent.settings.useDevices[mac]).toBe("ask");
     expect(res.agent.settings.headless).toBeUndefined();
     expect(agentDefaults(hub.store, ws).computer).toBe("device");
@@ -139,15 +144,18 @@ describe("an agent on the shared desktop and the person's other computers", () =
 });
 
 describe("review fixes", () => {
-  it("my computer on a device that could run the shared desktop: never moved onto it, nor are the agents after it", async () => {
+  it("my computer on a server that could run the shared desktop: never moved onto it, nor are the agents after it", async () => {
     hub.store.setNodeCapabilities(server, caps("linux", true, false));
     const a = await agent("stays");
-    const res = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "device" });
+    const res = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "device", nodeId: mac });
     expect(res.agent.settings.noShared).toBe(true);
     expect(mayShareOnDemand(hub, a.id)).toBe(false);
     expect(adoptShared(hub, ws)).not.toContain(a.id);
+    // the agents after it work on the chooser's own computer too, their AI still on the server
     const next = await agent("next");
+    expect(next.nodeId).toBe(server);
     expect(next.settings.noShared).toBe(true);
+    expect(hub.store.computer(next.computerId)?.kind).toBe("device");
     expect(mayShareOnDemand(hub, next.id)).toBe(false);
     // choosing the shared desktop again clears it
     const started = vi.spyOn(hub.computers, "startInBackground").mockImplementation(() => {});
@@ -156,22 +164,24 @@ describe("review fixes", () => {
     started.mockRestore();
   });
 
-  it("my computer only asks to use a device that is the chooser's own", async () => {
+  it("my computer only uses a device the agent was allowed, never someone else's on its own", async () => {
     const theirs = (await member.request("POST", "/api/nodes", { name: "Mem's laptop" })).node.id;
     const a = await member.request("POST", "/api/agents", { handle: "visitor", name: "visitor", harness: "custom", nodeId: theirs });
-    const res = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "device" });
-    expect(res.agent.settings.useDevices?.[theirs]).toBeUndefined();
+    await expect(owner.request("POST", `/api/agents/${a.id}/where`, { where: "device", nodeId: theirs })).rejects.toThrow(/403|Only Mem/);
+    expect(hub.store.agent(a.id)!.settings.useDevices?.[theirs]).toBeUndefined();
   });
 
-  it("won't put the shared desktop on a different device from the agent's AI tool", async () => {
+  it("won't split the shared desktop from the agent's AI: it waits, saying why", async () => {
     const a = await agent("elsewhere", mac);
-    await expect(owner.request("POST", `/api/agents/${a.id}/where`, { where: "shared" })).rejects.toThrow(/409|different device/);
+    const res = await owner.request("POST", `/api/agents/${a.id}/where`, { where: "shared" });
     expect(hub.store.agent(a.id)!.computerId).toBeNull();
+    expect(res.state.current).toMatchObject({ kind: "shared", status: "pending" });
+    expect(res.state.current.why).toMatch(/runs on Mac mini/);
   });
 
   it("won't put a member's agent on the owner's shared desktop", async () => {
     const a = await member.request("POST", "/api/agents", { handle: "memsbot", name: "memsbot", harness: "custom" });
-    await expect(owner.request("POST", `/api/agents/${a.id}/where`, { where: "shared" })).rejects.toThrow(/409|owner/);
+    await expect(owner.request("POST", `/api/agents/${a.id}/where`, { where: "shared" })).rejects.toThrow(/403|owner/);
     expect(hub.store.agent(a.id)!.computerId).toBeNull();
   });
 });

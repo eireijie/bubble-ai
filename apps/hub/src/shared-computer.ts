@@ -1,16 +1,17 @@
 import { harnessInfo, type Agent, type Computer } from "@bubble-ai/core";
 import { saveAgentDefaults } from "./agent-defaults.ts";
+import { setAgentComputer } from "./agent-computer.ts";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
 import type { Store } from "./store.ts";
 
 /**
  * One Linux computer the workspace's agents can share, so a site signed into once is signed in for
- * all of them and a file one saves the others can open. New agents don't get it by default: they
- * work on their device directly (agent-defaults.ts). Its record is made only when an agent is put on
- * it (a person picks it, or the defaults say so) or an agent's task needs a screen (shareOnDemand);
- * the computer itself is only built the first time it's used, and it stops when idle (computers.ts).
- * Agents' AI tools run on the same device, beside it.
+ * all of them and a file one saves the others can open. It lives on the Bubble server (the home
+ * device) beside the agents' AI, and it's where new agents work unless someone picks otherwise
+ * (agent-defaults.ts, agent-computer.ts). Its record is made when an agent is put on it or a task
+ * needs a screen (shareOnDemand); the computer itself is only built the first time it's used, and
+ * it stops when idle (computers.ts).
  */
 
 /** The workspace's shared computer. */
@@ -52,15 +53,13 @@ export function homeDevice(store: Store, workspaceId: string): string | null {
 }
 
 /**
- * Where the shared computer goes: the home device if it can run VMs, else the oldest owner's
- * device that can. Null while no device can (an engine still installing, say).
+ * Where the shared computer goes: the home device (the Bubble server), where agents' AI runs, so the
+ * two are always side by side. Null while it can't run one (an engine still installing, say): agents
+ * wait for it there rather than having it put on someone's own computer.
  */
-function sharedHost(store: Store, workspaceId: string): string | null {
+export function sharedHost(store: Store, workspaceId: string): string | null {
   const home = homeDevice(store, workspaceId);
-  if (home && canRunVms(store, home)) return home;
-  const owners = new Set(store.members(workspaceId).filter((m) => m.role === "owner").map((m) => m.id));
-  const nodes = [...store.nodes(workspaceId)].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return nodes.find((n) => (!n.ownerId || owners.has(n.ownerId)) && canRunVms(store, n.id))?.id ?? null;
+  return home && canRunVms(store, home) ? home : null;
 }
 
 /** The shared computer, made (as a record only, off) when `create` and a device can run it. */
@@ -92,21 +91,22 @@ export function simplePlacement(hub: Hub, workspaceId: string): { nodeId: string
 }
 
 /**
- * A device connected: agents made before there was any device to run them (first-run setup makes
- * one before the person's computer joins) get it, when it's their maker's or open to them. Only
- * agents still waiting (waitsForShared, no device), not headless ones or ones that connect from
- * outside (MCP). Returns the agents it placed; their queued work can go now.
+ * A device connected: agents made before the Bubble server's own device was there (first-run setup
+ * can make one before it joins) run on it now, when it's the home device and theirs or open to them.
+ * Any other device (the person's laptop, a phone's computer) never gets them on its own. Only agents
+ * still waiting (waitsForDevice, or waitsForShared with no device), not headless ones or ones that
+ * connect from outside (MCP). Returns the agents it placed; their queued work can go now.
  */
 export function placeWaitingAgents(hub: Hub, workspaceId: string, nodeId: string): string[] {
   const { store } = hub;
   const node = store.node(nodeId);
-  if (!node || node.workspaceId !== workspaceId) return [];
+  if (!node || node.workspaceId !== workspaceId || homeDevice(store, workspaceId) !== nodeId) return [];
   const placed: string[] = [];
   for (const a of store.agents(workspaceId)) {
     if (a.nodeId || !(a.settings.waitsForDevice || (a.settings.waitsForShared && !a.settings.headless))) continue;
     if (harnessInfo(a.harness)?.protocol === "mcp") continue;
     const maker = a.settings.createdBy ?? null;
-    if (node.ownerId && !node.shared && node.ownerId !== maker) continue;
+    if (node.ownerId && !node.shared && node.ownerId !== maker && store.role(workspaceId, maker ?? "") !== "owner") continue;
     store.updateAgent(a.id, { nodeId, ...(a.settings.waitsForDevice ? { settings: { ...a.settings, waitsForDevice: undefined } } : {}) });
     placed.push(a.id);
   }
@@ -126,8 +126,8 @@ const ADOPTED_KEY = "computers.sharedAdopted";
  */
 export function adoptShared(hub: Hub, workspaceId: string): string[] {
   const { store } = hub;
-  if (advancedOn(store, workspaceId)) return [];
-  const upgrading = store.setting(workspaceId, ADOPTED_KEY) !== "true";
+  // in Advanced only agents someone put on it wait for it; nobody else is moved
+  const upgrading = !advancedOn(store, workspaceId) && store.setting(workspaceId, ADOPTED_KEY) !== "true";
   const owners = new Set(store.members(workspaceId).filter((m) => m.role === "owner").map((m) => m.id));
   const waiting = store.agents(workspaceId).filter((a) => !a.computerId && !a.settings.headless && !a.settings.noShared && (a.settings.waitsForShared || (upgrading && (!a.settings.createdBy || owners.has(a.settings.createdBy)))));
   if (!waiting.length) {
@@ -136,7 +136,7 @@ export function adoptShared(hub: Hub, workspaceId: string): string[] {
   }
   const shared = sharedComputer(hub, workspaceId);
   if (!shared) return [];
-  store.setSetting(workspaceId, ADOPTED_KEY, "true");
+  if (upgrading) store.setSetting(workspaceId, ADOPTED_KEY, "true");
   const moved: string[] = [];
   for (const a of waiting) {
     // an agent's AI tool stays where it was signed in; it only gets the computer when that's the same
@@ -198,45 +198,17 @@ export function mayShareOnDemand(hub: Hub, agentId: string): boolean {
 export type AgentWhere = "shared" | "device" | "none";
 
 /**
- * The first run's "Where should it work?": puts the agent there and makes that the default for every
- * agent made after it (Settings can change it). Shared desktop: its own screen on the one shared
- * computer, which starts building now so its first task doesn't wait. My computer: the device it runs
- * on, asking first each time. No screen: chat, shell and files only. An agent whose AI runs inside a
- * computer of its own keeps it. Throws (409) for the shared desktop when no device can run it, when it
- * would be on a different device from the agent's AI tool, or for an agent a member made (the shared
- * desktop holds the owner's sign-ins); the apps then fall back to My computer. `actorId` is the person
- * choosing: My computer only allows a device that is theirs.
+ * The first run's "Where should it work?": sets the agent's computer (setAgentComputer: its AI stays on
+ * the Bubble server) and makes that the default for every agent made after it (Settings can change it).
+ * Shared desktop: the shared computer, starting now, or waiting for it with the reason on the agent's
+ * Computer status when it can't run yet; never swapped for the person's own computer. My computer:
+ * `nodeId`, else the chooser's own connected computer, asking first each time. No screen: chat only.
+ * `actorId` is the person choosing.
  */
-export function placeAgent(hub: Hub, agentId: string, where: AgentWhere, actorId: string): Agent {
-  const { store } = hub;
-  const a = store.agent(agentId);
+export function placeAgent(hub: Hub, agentId: string, where: AgentWhere, actorId: string, nodeId?: string): Agent {
+  const a = hub.store.agent(agentId);
   if (!a) throw new ComputerError("agent not found", 404);
-  const ws = a.workspaceId;
-  // settings are merged when saved: a key set to undefined is what removes it
-  const settings = { ...a.settings, headless: undefined, waitsForShared: undefined, noShared: undefined };
-  if (a.settings.runIn !== "computer") {
-    if (where === "shared") {
-      const maker = a.settings.createdBy;
-      if (maker && store.role(ws, maker) !== "owner") throw new ComputerError("Only an owner's agents can use the shared desktop.", 409);
-      const host = sharedComputer(hub, ws, false)?.nodeId ?? sharedHost(store, ws);
-      if (!host) throw new ComputerError("None of your devices can run a shared desktop yet (it needs Docker, or Apple's container on a Mac).", 409);
-      // its AI tool stays where it was signed in, so the computer has to be on that same device
-      if (a.nodeId && a.nodeId !== host) throw new ComputerError("The shared desktop is on a different device from this agent.", 409);
-      const shared = sharedComputer(hub, ws);
-      if (!shared) throw new ComputerError("None of your devices can run a shared desktop yet (it needs Docker, or Apple's container on a Mac).", 409);
-      store.updateAgent(a.id, { nodeId: a.nodeId ?? shared.nodeId, computerId: shared.id, settings });
-      if (shared.status === "stopped" || shared.status === "error") hub.computers.startInBackground(shared);
-    } else if (where === "device") {
-      const node = a.nodeId ? store.node(a.nodeId) : undefined;
-      // its own device's screen, asking each time; only when the device is the chooser's own
-      const mine = !!node && node.ownerId === actorId;
-      const useDevices = { ...(settings.useDevices ?? {}), ...(mine ? { [node!.id]: "ask" as const } : {}) };
-      store.updateAgent(a.id, { computerId: null, settings: { ...settings, useDevices, noShared: true } });
-    } else {
-      store.updateAgent(a.id, { computerId: null, settings: { ...settings, useDevices: undefined, headless: true } });
-    }
-  }
-  saveAgentDefaults(store, ws, { computer: where });
-  hub.broadcast(ws, { type: "agents_changed" });
-  return store.agent(a.id)!;
+  const placed = setAgentComputer(hub, a.id, where === "device" ? { kind: "device", ...(nodeId ? { nodeId } : {}) } : { kind: where }, actorId);
+  saveAgentDefaults(hub.store, a.workspaceId, { computer: where });
+  return placed;
 }
