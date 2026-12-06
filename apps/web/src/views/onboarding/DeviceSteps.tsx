@@ -175,6 +175,15 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
   const mac = useMacPermissions(here);
   const [called, setCalled] = useState(device);
   const deviceName = called.trim() || device;
+  // one at a time, in turn (all four at once felt crowded); pointing at one plays that one
+  const [playing, setPlaying] = useState(0);
+  const [held, setHeld] = useState<number | null>(null);
+  useEffect(() => {
+    if (held !== null) return;
+    const t = setInterval(() => setPlaying((i) => (i + 1) % CAN.length), 4500);
+    return () => clearInterval(t);
+  }, [held]);
+  const on = held ?? playing;
   const allowRow = (id: MacPermission, label: ReactNode) => {
     const ok = mac?.state?.statuses[id] === "granted";
     return (
@@ -201,8 +210,8 @@ export function DeviceStep({ name, device, here, onAnswer, busy }: { name: strin
         <Pencil size={12} aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-faint group-focus-within:text-ink" />
       </div>
       <ul className="mt-6 grid w-full grid-cols-2 gap-3" aria-label={`What ${name} can do`}>
-        {CAN.map((d) => (
-          <li key={d.id} className="ob-tile flex flex-col gap-2 p-2">
+        {CAN.map((d, i) => (
+          <li key={d.id} className={cx("ob-tile flex flex-col gap-2 p-2", i === on && "dv-on")} onMouseEnter={() => setHeld(i)} onMouseLeave={() => (setPlaying(i), setHeld(null))}>
             <div className={`dv-tile dv-${d.id}`} aria-hidden>
               {d.demo}
             </div>
