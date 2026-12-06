@@ -69,9 +69,8 @@ export function DeviceStep({ name, device, onAnswer, busy }: { name: string; dev
   return (
     <div className="flex w-full max-w-[560px] flex-col items-center">
       {/* one computer on top, showing each thing in turn (four tiles at once felt crowded) */}
-      {/* the bubble stays through the whole first run: here it sits on the laptop's lid */}
-      <BubbleSlot size={56} />
-      <div className="dv-laptop -mt-3 mb-8" aria-hidden>
+      {/* no bubble here (owner, 2026-12-06): the laptop is the picture */}
+      <div className="dv-laptop mb-8" aria-hidden>
         <div className="dv-lid">
           <div className="dv-stage">
             <div key={CAN[on].id} className="dv-tile">

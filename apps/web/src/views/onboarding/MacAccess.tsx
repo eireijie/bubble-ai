@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Check, Loader2 } from "lucide-react";
 import type { MacPermission } from "../../desktop.ts";
 import { useMacPermissions } from "./DeviceSteps.tsx";
-import { BubbleSlot } from "./Stage.tsx";
 import { cx } from "../../components/ui.tsx";
 import "./access.css";
 
@@ -129,7 +128,6 @@ export function MacAccessStep({ name, id, onPage, onDone, busy }: { name: string
   if (!page)
     return (
       <div className="flex flex-col items-center">
-        <BubbleSlot size={64} />
         <Loader2 size={18} className="mt-10 animate-spin text-muted" aria-hidden />
       </div>
     );
@@ -140,8 +138,8 @@ export function MacAccessStep({ name, id, onPage, onDone, busy }: { name: string
   };
   return (
     <div className="flex w-full max-w-[400px] flex-col items-center">
-      <BubbleSlot size={64} />
-      <div className={`pa-art mt-4 pa-${page.id}`} aria-hidden>
+      {/* no bubble on these (owner, 2026-12-06): the picture is the hero */}
+      <div className={`pa-art pa-${page.id}`} aria-hidden>
         {page.art(name)}
         {ok ? (
           <span className="pa-done">
