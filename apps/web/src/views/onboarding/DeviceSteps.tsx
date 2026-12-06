@@ -156,10 +156,8 @@ export function MacAccessStep({ name, onDone, busy }: { name: string; onDone: ()
                 {title}
                 {optional ? <span className="ml-2 text-[12.5px] font-normal text-faint">Optional</span> : null}
               </span>
-              {ok ? (
-                <span className="text-[13px] text-muted">On</span>
-              ) : (
-                <button type="button" disabled={!mac} onClick={() => void mac?.ask(id)} data-testid={`ob-access-${id}`} className="h-8 rounded-full px-3 text-[13px] font-semibold text-wisp outline-none hover:bg-wisp/10 focus-visible:bg-wisp/10">
+              {ok ? null : (
+                <button type="button" disabled={!mac} onClick={() => void mac?.ask(id)} data-testid={`ob-access-${id}`} className="h-7 rounded-full bg-ink/[0.08] px-3.5 text-[13px] font-medium text-ink outline-none transition-colors duration-150 hover:bg-ink/[0.14] focus-visible:bg-ink/[0.14]">
                   Turn on
                 </button>
               )}
