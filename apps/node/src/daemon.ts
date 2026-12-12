@@ -43,6 +43,11 @@ import { DeviceMcp } from "./device-mcp.ts";
 const SIGN_IN_CHECK_MS = 20_000;
 /** How often a Mac looks again at its Apple permissions (someone may change them in System Settings). */
 const APPLE_CHECK_MS = 60_000;
+/**
+ * A run that has produced no output of any kind (text, tool call, status) for this long is taken to be hung:
+ * it's cancelled so the agent's queue moves on. Long enough for a quiet build or test run; BUBBLE_RUN_STALL_MS overrides.
+ */
+const RUN_STALL_MS = 20 * 60_000;
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
 const BROWSER_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-browser.mjs", import.meta.url));
 
@@ -951,8 +956,25 @@ export class NodeDaemon {
     const live = this.live && adapter === claudeCode && !run.fresh && !run.bare && !inside ? this.live : null;
     const runOnce = (input: RunInput, onEvent: (e: AdapterEvent) => void) =>
       live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
+    const stallMs = Number(process.env.BUBBLE_RUN_STALL_MS) > 0 ? Number(process.env.BUBBLE_RUN_STALL_MS) : RUN_STALL_MS;
+    let lastActivity = Date.now();
+    let stalled = false;
+    // Race the harness against silence: a harness that hangs (and may ignore the abort) must not hold this agent's queue.
+    const watched = <T,>(work: Promise<T>): Promise<T> =>
+      new Promise<T>((resolve, reject) => {
+        lastActivity = Date.now();
+        const tick = setInterval(() => {
+          if (Date.now() - lastActivity < stallMs) return;
+          clearInterval(tick);
+          stalled = true;
+          abort.abort("stalled");
+          reject(new Error("stalled"));
+        }, Math.min(30_000, Math.max(20, Math.floor(stallMs / 4))));
+        tick.unref?.();
+        work.then(resolve, reject).finally(() => clearInterval(tick));
+      });
     const attempt = async (sessionId: string | null) =>
-      runOnce(
+      watched(runOnce(
         {
           ...runPrompt(run, sessionId, adapter.systemPrompt === true),
           cwd,
@@ -981,6 +1003,7 @@ export class NodeDaemon {
           options: this.cfg.harnessOptions?.[agent.harness],
         },
         (e) => {
+          lastActivity = Date.now();
           if (e.type === "commands") return void this.learnCommands(agent.harness, inside ? run.computer!.id : null, e.commands);
           if (e.type === "session") {
             // a fresh run is never continued, so there's nothing to remember
@@ -1002,7 +1025,7 @@ export class NodeDaemon {
             this.send({ type: "run_event", runId: run.runId, event: e });
           }
         },
-      );
+      ));
 
     // a sign-in the harness renewed during the run goes back to the hub, or the next run anywhere uses a dead one.
     // Before the run's outcome: the outcome is what lets the hub hand the sign-in to the next run waiting.
@@ -1036,7 +1059,7 @@ export class NodeDaemon {
       this.send({ type: "run_done", runId: run.runId, finalText: result.finalText });
       this.log(`@${agent.handle} finished ${run.runId}`);
     } catch (err) {
-      const message = abort.signal.aborted ? (abort.signal.reason === "paused" ? `stopped: ${this.cfg.name} was paused` : "cancelled") : (err as Error).message;
+      const message = stalled ? `${agent.name} stopped responding. Try again.` : abort.signal.aborted ? (abort.signal.reason === "paused" ? `stopped: ${this.cfg.name} was paused` : "cancelled") : (err as Error).message;
       await reportRenewal();
       // turned away for its own sign-in (not a Models connection's): show it as signed out from now on
       if (!credential && !abort.signal.aborted && signInProblem(agent.harness, message)) this.signInFailed(agent, inside ? run.computer!.id : null);
