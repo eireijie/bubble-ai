@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compare, itemsOf, readOnlyTool, runnerCall, textLines, toolLabel } from "../src/mcp-watch.ts";
+import { compare, itemsOf, partial, readOnlyTool, runnerCall, textLines, toolLabel } from "../src/mcp-watch.ts";
 
 /**
  * Watching any connected app (mcp-watch.ts), the parts with no app in them: which tools Bubble AI
@@ -85,6 +85,17 @@ describe("reading items out of an answer", () => {
     // an answer that only says it worked has nothing in it
     expect(itemsOf(text({ successful: true, error: null, log_id: "y" }))).toEqual([]);
     expect(textLines("a\nhello there\nhello there")).toEqual(["hello there"]);
+  });
+});
+
+describe("a cut-down answer", () => {
+  it("knows Composio's preview of a long answer from a whole one", () => {
+    const preview = text({ successful: true, data: { results: [{ tool_slug: "GMAIL_FETCH_EMAILS", response: { successful: true, data_preview: { messages: [{ messageId: "m1", subject: "Hi", labelIds: ["UNREAD", "...2 more items"] }, "...49 more items"] } } }] } });
+    expect(partial(preview)).toBe(true);
+    expect(partial(text({ messages: [{ id: "a", tags: ["x", "...3 more items"] }] }))).toBe(true);
+    expect(partial(text({ data: { results: [{ response: { data: { messages: [{ messageId: "m1", subject: "...and 2 more things to do" }] } } }] } }))).toBe(false);
+    expect(partial(text("...49 more items"))).toBe(false);
+    expect(partial({ structuredContent: { issues: [{ id: 1 }] } })).toBe(false);
   });
 });
 
