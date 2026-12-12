@@ -118,3 +118,45 @@ describe("connected-app sign-ins", () => {
     }
   });
 });
+
+describe("connector keys and headers", () => {
+  it("are saved sealed, still reach the device, and old plain rows are sealed at startup", () => {
+    const key = "ghp_SEALED_connector_value_1";
+    const c = hub.connectors.create(ws, ownerId, { name: "GitHub key", kind: "secret", env: { GH_TOKEN: key } });
+    const row = raw("SELECT env_json, headers_json FROM connectors WHERE id = ?", c.id);
+    expect(row.env_json!.startsWith("v1:")).toBe(true);
+    expect(row.env_json).not.toContain(key);
+    expect(hub.connectors.values(c.id)).toEqual({ GH_TOKEN: key });
+    expect(hub.connectors.specFor(c.id)).toMatchObject({ env: { GH_TOKEN: key } });
+    // people see it masked
+    expect(JSON.stringify(hub.connectors.get(c.id))).not.toContain(key);
+    // a row an earlier version kept in plain text
+    const h = hub.connectors.create(ws, ownerId, { name: "Docs", kind: "mcp-http", url: "https://docs.example.com/mcp", headers: { "X-Api-Key": "plain-header-SECRET" } } as any);
+    hub.store.db.prepare("UPDATE connectors SET headers_json = ?, env_json = '{}' WHERE id = ?").run(JSON.stringify({ "X-Api-Key": "plain-header-SECRET" }), h.id);
+    expect(hub.connectors.serverHeaders(h.id)).toEqual({ "X-Api-Key": "plain-header-SECRET" });
+    expect(hub.connectors.sealSaved()).toBe(1);
+    expect(raw("SELECT headers_json FROM connectors WHERE id = ?", h.id).headers_json).not.toContain("plain-header-SECRET");
+    expect(hub.connectors.serverHeaders(h.id)).toEqual({ "X-Api-Key": "plain-header-SECRET" });
+    expect(hub.connectors.sealSaved()).toBe(0);
+    // and both are hidden wherever they'd be shown
+    expect(hub.redact(ws, `token ${key} and plain-header-SECRET`)).toBe("token [hidden] and [hidden]");
+  });
+});
+
+describe("Vault items", () => {
+  it("are sealed with the same key, and old 'always' login lists become grants", () => {
+    const item = hub.vaultItems.create(ws, ownerId, { type: "credential", name: "Stripe", values: { STRIPE_KEY: "sk_test_STRIPE_secret_9" }, hosts: ["api.stripe.com"] });
+    const sealed = raw("SELECT sealed FROM vault_items WHERE id = ?", item.id).sealed!;
+    expect(sealed.startsWith("v1:")).toBe(true);
+    expect(sealed).not.toContain("sk_test_STRIPE_secret_9");
+    expect(hub.redact(ws, "key=sk_test_STRIPE_secret_9")).toBe("key=[hidden]");
+    // values sent back masked keep what was saved
+    hub.vaultItems.update(ws, ownerId, item.id, { values: { STRIPE_KEY: "••••" } });
+    expect(hub.redact(ws, "sk_test_STRIPE_secret_9")).toBe("[hidden]");
+    const agent = hub.store.createAgent({ workspaceId: ws, handle: "keeper", name: "Keeper", harness: "custom" } as any);
+    hub.store.setSetting(ws, "logins.always", JSON.stringify({ "op-item": [agent.id, "agt_gone"] }));
+    expect(hub.vaultItems.adoptOldGrants()).toBe(1);
+    expect(hub.vaultItems.allowed(ws, "op:op-item", agent.id)).toBe(true);
+    expect(hub.store.setting(ws, "logins.always")).toBeNull();
+  });
+});

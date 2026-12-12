@@ -1,12 +1,73 @@
 /**
- * Logins agents use from the person's own password manager. Bubble AI never stores a password: it
- * reads one at the moment of filling and hands it straight to the agent's computer.
+ * Logins and keys agents use without seeing them: from Bubble AI's own Vault (sealed on the server)
+ * or the person's password manager. A secret is read at the moment it's used and goes straight into
+ * the action (a page on the right site, one command, one request), never to the agent.
  */
 
-/** The password managers Bubble AI can read logins from. */
-export type LoginSourceKind = "1password";
+/** Where a login comes from: Bubble AI's own Vault, or a password manager. */
+export type LoginSourceKind = "1password" | "bubble";
 
-export const LOGIN_SOURCE_LABEL: Record<LoginSourceKind, string> = { "1password": "1Password" };
+export const LOGIN_SOURCE_LABEL: Record<LoginSourceKind, string> = { "1password": "1Password", bubble: "Vault" };
+
+/** What a Vault item holds: a website login, an app key or setting, or a private note. */
+export type VaultItemType = "login" | "credential" | "note";
+
+/** A Vault item as people see it: never a secret value. */
+export interface VaultItemSummary {
+  id: string;
+  type: VaultItemType;
+  name: string;
+  /** login: the website it's for, e.g. "zendesk.com" */
+  site: string | null;
+  username: string | null;
+  /** login: whether it has a one-time-code (TOTP) secret */
+  hasTotp: boolean;
+  /** credential: the names of its values (e.g. API_KEY), never the values */
+  keys: string[];
+  /** credential: the only hosts vault_fetch may send it to */
+  hosts: string[];
+  /** agents that may use it without asking, with who said so and when */
+  grants: VaultGrant[];
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** One agent's access to one item. `until` set: a one-time yes that runs out. */
+export interface VaultGrant {
+  agentId: string;
+  grantedBy: string | null;
+  grantedAt: string;
+  until: string | null;
+}
+
+/** One line of a Vault item's history: who did what, when (never a value). */
+export interface VaultAuditLine {
+  id: string;
+  itemRef: string;
+  itemName: string;
+  action: "create" | "update" | "delete" | "grant" | "revoke" | "use" | "denied" | "asked";
+  agentId: string | null;
+  actorKind: "user" | "agent" | "system";
+  actorId: string | null;
+  detail: string;
+  at: string;
+}
+
+/** What vault_list shows an agent: names, types and sites, and whether it may use each. */
+export interface VaultListing {
+  ref: string;
+  type: VaultItemType | "skill";
+  name: string;
+  site: string | null;
+  source: "vault" | "1password" | "app";
+  access: "granted" | "ask";
+  /** credential: the names it fills, e.g. {{API_KEY}} */
+  keys?: string[];
+  hosts?: string[];
+  /** a connected key in your environment as plain text (no computer for vault_run, no host for vault_fetch) */
+  visible?: boolean;
+}
 
 /** A login as people and agents see it: never the password. */
 export interface LoginSummary {
@@ -21,7 +82,10 @@ export interface LoginSummary {
 
 /** What an agent asks for when it wants to use a login (an approval's `login`). */
 export interface LoginRequest {
+  /** a password manager's item id, or `vault:<id>` for a Vault item */
   itemId: string;
+  /** a Vault item that isn't a login (an app key, a note); absent means a login */
+  kind?: VaultItemType;
   title: string;
   site: string;
   username: string;

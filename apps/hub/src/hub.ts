@@ -5,6 +5,7 @@ import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
 import { Terminals } from "./terminals.ts";
 import { Logins } from "./logins.ts";
+import { VaultItems } from "./vault-items.ts";
 import { Storage } from "./storage.ts";
 import { Apple } from "./apple.ts";
 import { Discussions } from "./discussions.ts";
@@ -123,8 +124,10 @@ export class Hub {
   readonly deviceUse: DeviceUse;
   /** chats moved to another device ("Move this chat?") */
   readonly placements: ChatPlacements;
-  /** logins agents fill from the person's password manager */
+  /** logins agents fill from the Vault or the person's password manager */
   readonly logins: Logins;
+  /** the Vault's sealed logins, keys and notes, with who may use each */
+  readonly vaultItems: VaultItems;
   /** files on the person's own storage (Storage, a Marketplace item) */
   readonly storage: Storage;
   /** Messages, Contacts, Calendar, Reminders and Location (Apple, a Marketplace item) */
@@ -194,6 +197,7 @@ export class Hub {
     this.deviceUse = new DeviceUse(this);
     this.placements = new ChatPlacements(this);
     this.logins = new Logins(this);
+    this.vaultItems = new VaultItems(this);
     this.storage = new Storage(this);
     this.apple = new Apple(this);
     this.routines = new Routines(this);
@@ -211,6 +215,13 @@ export class Hub {
     this.publicSkills = new PublicSkills(this);
     this.updates = new Updates(this);
     this.connectors = new ConnectorStore(store.db, this.secrets);
+    // a key goes into an agent's environment only when it has no VM to use it with vault_run (connectors.ts)
+    this.connectors.hasVm = (agentId) => {
+      const a = this.store.agent(agentId);
+      if (!a) return false;
+      const own = a.computerId ? this.store.computer(a.computerId) : null;
+      return own ? own.kind === "vm" : mayShareOnDemand(this, agentId);
+    };
     // a command living on a device starts for an agent whose harness runs on that device itself (not in a VM there)
     this.connectors.runsOn = (agentId, nodeId) => {
       const a = store.agent(agentId);
@@ -853,6 +864,8 @@ export class Hub {
       case "run_event": {
         const run = this.ownedRun(conn, msg.runId);
         if (!run) return;
+        // what a run shows as it goes (tool calls, their output, text) never carries a known secret
+        if (msg.event.type !== "usage") msg.event = this.vaultItems.redactor(conn.workspaceId).deep(msg.event);
         if (msg.event.type === "usage") {
           const { type: _t, ...usage } = msg.event;
           // a subscription's limits belong to the connection the run used
@@ -883,7 +896,8 @@ export class Hub {
         // but a cancelled run's harness has stopped now, so its connection is free
         if (!run) return;
         if (run.status !== "running") return this.releaseConnection(run.id);
-        this.finishRun(conn.workspaceId, run, msg.type === "run_done" ? { finalText: msg.finalText } : { error: msg.error, ...(msg.reason ? { reason: msg.reason } : {}) });
+        const red = this.vaultItems.redactor(conn.workspaceId);
+        this.finishRun(conn.workspaceId, run, msg.type === "run_done" ? { finalText: red.redact(msg.finalText) } : { error: red.redact(msg.error), ...(msg.reason ? { reason: msg.reason } : {}) });
         return;
       }
       case "git_done": {
@@ -1205,9 +1219,19 @@ export class Hub {
    * the person the message ultimately serves; by default the person who wrote it, or for an
    * agent, whoever asked it for the work it's doing now.
    */
+  /** `text` with every secret value this workspace holds hidden (vault-items.ts, redact.ts). */
+  redact(workspaceId: string, text: string): string {
+    return this.vaultItems.redactor(workspaceId).redact(text);
+  }
+
   postMessage(m: { channelId: string; threadId?: string | null; author: Actor; body: string; parts?: MessagePart[]; hop?: number; replyToId?: string | null; route?: boolean; replyInThread?: boolean; onBehalfOf?: string | null; conversationId?: string | null; contextId?: string | null; startsChat?: boolean }): Message {
     const channel = this.store.channel(m.channelId);
     if (!channel) throw new Error("channel not found");
+    // a secret pasted or echoed into chat is never kept or shown: people and agents alike
+    {
+      const red = this.vaultItems.redactor(channel.workspaceId);
+      if (red.size) m = { ...m, body: red.redact(m.body), ...(m.parts ? { parts: red.deep(m.parts) } : {}) };
+    }
     // a person's "/new" is the first message of a new chat, so no harness session is carried into it
     const startsChat = m.startsChat ?? (m.author.kind === "user" && m.author.id !== "system" && !m.threadId && startsNewChat(m.body));
     const msg = this.store.insertMessage({ ...m, startsChat, conversationId: m.conversationId ?? this.workingChat(m) ?? setupChat(this, m), contextId: m.contextId ?? this.repliedChat(m) });
@@ -1873,6 +1897,7 @@ export class Hub {
    */
   editMessage(msg: Message, body: string) {
     const channel = this.store.channel(msg.channelId)!;
+    body = this.redact(channel.workspaceId, body);
     const updated = this.store.withReactions([this.store.editMessage(msg.id, body)!])[0];
     this.broadcast(channel.workspaceId, { type: "message_updated", message: updated }, this.audience(channel.id));
     if (body.trim() !== msg.body.trim()) this.answerEdit(updated, msg.body);
@@ -1949,6 +1974,8 @@ export class Hub {
   runStatus(runId: string, text: string) {
     const run = this.store.run(runId);
     if (!run || run.status !== "running" || run.kind) return;
+    const wsOf = this.store.agent(run.agentId)?.workspaceId;
+    if (wsOf) text = this.redact(wsOf, text);
     const event = { type: "status" as const, text };
     const live = this.live.get(run.id) ?? { parts: [], text: "" };
     collect(live, event);

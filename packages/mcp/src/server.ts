@@ -464,6 +464,10 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   // the person's own devices, used as if the agent ran on them: commands, files, moving a chat there
   if (choices?.devices.length) registerDeviceTools(server, client, safe, { localFiles: opts.localFiles !== false, readOnly: self.settings?.access === "read-only" });
 
+  // --- the Vault: logins, keys and notes, used without seeing them --------------------------------
+
+  registerVaultTools(server, client, safe, { vm: computer?.kind === "vm" || (!computer && !!choices?.onDemand) });
+
   // --- reaching the person, and coming back to things -------------------------------------------
 
   server.registerTool(
@@ -1114,6 +1118,76 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
 
 type Safe = <A>(fn: (a: A) => Promise<{ content: Content[] }>) => (a: A) => Promise<{ content: Content[] } & { isError?: boolean }>;
 
+/**
+ * The Vault for agents: see what logins, keys and notes there are (never a value), and use one
+ * through an action Bubble AI carries out with the value put in: a request to the item's own
+ * website, or (with a VM) one command with the values in its environment. Without access, the
+ * person is asked with a card and the agent is told what it needs from them.
+ */
+function registerVaultTools(server: McpServer, client: WispClient, safe: Safe, opts: { vm: boolean }) {
+  const asked = (r: { status: string; message: string }) => r.status === "asked";
+  server.registerTool(
+    "vault_list",
+    {
+      description:
+        "List the Vault: logins, app keys and private notes the person keeps for agents, by name, type and website, and whether you may use each now (granted) or must ask. Values are never shown to you. Use a login with login_fill, a key with vault_fetch" +
+        (opts.vm ? " or vault_run" : "") +
+        ", a note with vault_read. Never ask anyone to paste a password or key into chat.",
+      inputSchema: {},
+    },
+    safe(async () => {
+      const items = await client.vaultMine();
+      if (!items.length) return text("The Vault is empty. If a task needs a login or key, ask the person to add it to the Vault.");
+      return text(
+        items
+          .map((i) => `- ${i.name} [${i.type}${i.source !== "vault" ? `, ${i.source === "app" ? (i.visible ? "connected app: also in your environment" : "connected app") : "1Password"}` : ""}] ${i.site ? `${i.site} ` : ""}item=${i.ref} access=${i.access}${i.keys?.length ? ` fills {{${i.keys.join("}}, {{")}}}` : ""}${i.hosts?.length && i.type === "credential" ? ` sends only to ${i.hosts.join(", ")}` : ""}`)
+          .join("\n") + "\naccess=ask: using it puts a card up for the person; then end your turn and you'll hear back.",
+      );
+    }),
+  );
+  server.registerTool(
+    "vault_fetch",
+    {
+      description:
+        "Make one HTTP request with a Vault key or login filled in, without seeing it: write {{KEY}} (a name vault_list shows, e.g. {{API_KEY}}, or {{username}}/{{password}} for a login) where it goes in a header or the body, e.g. headers {\"Authorization\": \"Bearer {{API_KEY}}\"}. Bubble AI sends it only to the website the item names, over https, and doesn't follow redirects. The answer comes back with any secret hidden.",
+      inputSchema: {
+        item: z.string().describe("the item=… from vault_list, or its name"),
+        url: z.string().describe("the full https:// address"),
+        method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]).optional(),
+        headers: z.record(z.string(), z.string()).optional(),
+        body: z.string().optional(),
+      },
+    },
+    safe(async (a) => {
+      const r = await client.vaultFetch(a);
+      if (asked(r) || !r.response) return text(r.message);
+      return text(`${r.message}${r.response.contentType ? ` (${r.response.contentType})` : ""}\n${r.response.body || "(empty)"}`);
+    }),
+  );
+  if (opts.vm)
+    server.registerTool(
+      "vault_run",
+      {
+        description:
+          "Run one shell command on your computer with a Vault key's values in its environment, named as vault_list shows (a login gives $USERNAME and $PASSWORD), e.g. `gh repo list` with GH_TOKEN, or `curl -u \"$USERNAME:$PASSWORD\" …`. Only this command gets them; they're never printed back (output has them hidden). Don't echo, save or send them anywhere else.",
+        inputSchema: { item: z.string().describe("the item=… from vault_list, or its name"), command: z.string(), timeout_s: z.number().int().min(1).max(600).optional() },
+      },
+      safe(async ({ item, command, timeout_s }) => {
+        const r = await client.vaultRun(item, command, timeout_s);
+        if (asked(r)) return text(r.message);
+        return text(`exit ${r.exitCode}\n${r.output || "(no output)"}`);
+      }),
+    );
+  server.registerTool(
+    "vault_read",
+    { description: "Read a private note from the Vault (type note in vault_list). Keys and passwords aren't readable: use them with vault_fetch, vault_run or login_fill.", inputSchema: { item: z.string() } },
+    safe(async ({ item }) => {
+      const r = await client.vaultRead(item);
+      return text(asked(r) ? r.message : `${r.message}\n\n${r.text ?? ""}`);
+    }),
+  );
+}
+
 /** Where an agent with no computer of its own starts: the first of its person's computers that's on. */
 export function startingDevice(devices: readonly { name: string; online: boolean; screenOn: boolean }[]): string | undefined {
   return (devices.find((d) => d.online && d.screenOn) ?? devices.find((d) => d.online) ?? devices[0])?.name;
@@ -1252,7 +1326,7 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
       "login_fill",
       {
         description:
-          "Sign in to a website in your computer's browser with a login from the person's password manager. Open the site's sign-in page first, then call this with the site. Bubble AI fills the boxes and presses sign in; the password isn't given to you, and don't try to read it from the page. The first time, the person may be asked: then end your turn and you'll get a message once they answer. If there's no saved login, use computer_ask_human instead. Never ask for passwords in chat.",
+          "Sign in to a website in your computer's browser with a login from the Vault (or the person's password manager). Open the site's sign-in page first, then call this with the site. Bubble AI fills the boxes (and a one-time code when the login has one) and presses sign in; the password isn't given to you, and don't try to read it from the page. Without access, the person is asked: then end your turn and you'll get a message once they answer. If there's no saved login, use computer_ask_human instead. Never ask for passwords in chat.",
         inputSchema: {
           site: z.string().describe('the website, e.g. "zendesk.com"'),
           account: z.string().optional().describe("which account, when there's more than one login for the site"),
