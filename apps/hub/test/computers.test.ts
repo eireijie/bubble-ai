@@ -611,10 +611,16 @@ describe("a device's own screen, for agents", () => {
     const screen = await screenOf();
     // an agent that runs nowhere (or anywhere else) can't be given it
     await expect(owner.request("POST", "/api/agents", { handle: "far", name: "Far", harness: "custom", computerId: screen.id })).rejects.toThrow(/Only agents that run on it can use its screen/);
-    const far = await owner.request("POST", "/api/agents", { handle: "far", name: "Far", harness: "custom" });
+    // an agent elsewhere only with its owner's OK for it (Use my computers): new agents get "ask" on
+    // the owner's own computers, so take that away first
+    const far = await owner.request("POST", "/api/agents", { handle: "far", name: "Far", harness: "custom", settings: { useDevices: {} } });
+    await owner.request("PATCH", `/api/agents/${far.id}`, { settings: { useDevices: {} } });
     await expect(owner.request("PATCH", `/api/agents/${far.id}`, { computerId: screen.id })).rejects.toThrow(/run the agent on box/);
-    // nor can one that has it move away and keep it
-    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: screen.id });
+    // with it, it may: its AI stays where it is
+    await owner.request("PATCH", `/api/agents/${far.id}`, { settings: { useDevices: { [nodeId]: "ask" } } });
+    expect((await owner.request("PATCH", `/api/agents/${far.id}`, { computerId: screen.id })).computerId).toBe(screen.id);
+    // nor can one that has it move away and keep it, without that OK
+    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: screen.id, settings: { useDevices: {} } });
     await expect(owner.request("PATCH", `/api/agents/${agentId}`, { nodeId: null })).rejects.toThrow(/Only agents that run on it/);
     // the old ways in are gone
     await expect(owner.request("POST", `/api/computers/${screen.id}/lend`, { minutes: 60 })).rejects.toThrow();

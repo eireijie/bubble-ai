@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { agentRunsOn, defaultRunsOn, runsOnChoices, runsOnCreate, runsOnMove, type DeviceInfo } from "./devices.ts";
+import { agentRunsOn, computerPick, defaultRunsOn, runsOnChoices, runsOnCreate, type DeviceInfo } from "./devices.ts";
 
 const dev = (id: string, o: Partial<DeviceInfo> = {}): DeviceInfo => ({ id, name: id, online: true, agents: [], mine: true, ...o });
 const shared = { id: "vm1", nodeId: "mac", config: { shared: true } } as never;
-const ownVm = { id: "vm2", nodeId: "mac", config: {} } as never;
 
 describe("Runs on (round 16, board 16c)", () => {
   const devices = [dev("mac", { name: "Sam's MacBook", capabilities: { platform: "darwin" } as never }), dev("mini", { name: "Living room Mac mini", online: false }), dev("pc", { name: "Office PC", capabilities: { platform: "win32" } as never }), dev("theirs", { mine: false, shared: false })];
@@ -35,13 +34,15 @@ describe("Runs on (round 16, board 16c)", () => {
     expect(agentRunsOn({ nodeId: "mac", computerId: "vm1" }, [shared])).toBe("shared");
     expect(agentRunsOn({ nodeId: "pc", computerId: null }, [shared])).toBe("d:pc");
     expect(agentRunsOn({ nodeId: null, computerId: null }, [])).toBeNull();
+    // picked the shared computer, still being set up
+    expect(agentRunsOn({ nodeId: "mac", computerId: null, settings: { waitsForShared: true } }, [])).toBe("shared");
     const [toShared, , toPc] = runsOnChoices(devices, [shared]);
     expect(runsOnCreate(toShared.to)).toEqual({ nodeId: "mac", computerId: "vm1" });
     expect(runsOnCreate(toPc.to)).toEqual({ nodeId: "pc" });
-    // off the shared computer, or away from its own computer's device: it runs on the device itself
-    expect(runsOnMove({ nodeId: "mac", computerId: "vm1" }, toPc.to, [shared])).toEqual({ nodeId: "pc", computerId: null, settings: { runIn: "device" } });
-    expect(runsOnMove({ nodeId: "mac", computerId: "vm2" }, toPc.to, [ownVm])).toEqual({ nodeId: "pc", computerId: null, settings: { runIn: "device" } });
-    expect(runsOnMove({ nodeId: "mac", computerId: null }, toPc.to, [])).toEqual({ nodeId: "pc" });
-    expect(runsOnMove({ nodeId: "pc", computerId: null }, toShared.to, [shared])).toEqual({ nodeId: "mac", computerId: "vm1" });
+    // switching only changes its computer: its AI stays where it runs
+    expect(computerPick(toPc.to)).toEqual({ kind: "device", nodeId: "pc" });
+    expect(computerPick(toShared.to)).toEqual({ kind: "shared" });
+    // a person's computer as its computer shows as that device
+    expect(agentRunsOn({ nodeId: "mac", computerId: "scr" }, [{ id: "scr", kind: "device", nodeId: "pc", config: {} }])).toBe("d:pc");
   });
 });

@@ -43,8 +43,12 @@ enum OnboardingAI {
     return nil
   }
 
-  /** The computer the first agent goes on: one of yours first, connected and not paused. */
+  /**
+   * Where the first agent's AI goes: the Bubble server's own device; with none, one of yours,
+   * connected and not paused.
+   */
   static func device(_ nodes: [AgentNode]) -> AgentNode? {
+    if let home = nodes.first(where: { $0.home == true }) { return home }
     let usable = ComputerAdd.usable(nodes).filter { $0.online && $0.paused != true }
     return usable.first { $0.mine == true } ?? usable.first
   }
@@ -110,7 +114,8 @@ struct OnboardingAIStep: View {
 
   private var agent: Agent? { store.agent(agentId) }
   private var name: String { agent?.name ?? "your agent" }
-  private var device: AgentNode? { OnboardingAI.device(store.nodes) }
+  /** where its AI runs: the device it's on, else the Bubble server's own */
+  private var device: AgentNode? { store.nodes.first { $0.id == agent?.nodeId } ?? OnboardingAI.device(store.nodes) }
   private var working: Bool { if case .working = phase { true } else { false } }
   private func signedIn(_ h: String) -> Bool { OnboardingAI.found(on: device, connections: connections, support: support, only: h) != nil }
   private func installed(_ h: String) -> Bool { justInstalled.contains(h) || device?.harnesses?.contains { $0.id == h } == true }

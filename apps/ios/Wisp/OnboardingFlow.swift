@@ -47,8 +47,8 @@ struct OnboardingFlow: View {
     let pages: [Step] = path == .advanced ? [.agent, .start, .whereTo, .ai, .yours] : [.agent, .start, .whereTo, .ai]
     return pages.filter { $0 != .whereTo || store.isOwner } + (needsAway ? [.away] : [])
   }
-  /** no device in the workspace can run a shared desktop */
-  private var sharedAvailable: Bool { store.nodes.contains { $0.capabilities?.vm?.ok == true } }
+  /** the shared desktop can be picked: it goes on the Bubble server, and waits there while the server can't run it yet */
+  private var sharedAvailable: Bool { store.nodes.contains { $0.home == true || $0.capabilities?.vm?.ok == true } }
   private var progress: Double { Double((steps.firstIndex(of: step) ?? 0) + 1) / Double(steps.count + 1) }
   private var backTo: Step? {
     guard !busy else { return nil }

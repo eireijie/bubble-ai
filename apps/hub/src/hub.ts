@@ -2112,8 +2112,12 @@ export class Hub {
     if (c.kind === "device") {
       const owner = node?.ownerId ? (this.store.user(node.ownerId)?.name ?? "its owner") : "its owner";
       const away = this.computers.whyNotOnDevice(c, agent.id);
+      const here = c.nodeId === agent.nodeId;
       lines.push(
-        away ?? `This is ${owner}'s own computer, and you run on it. Use it only for things ${owner} asked for. Don't close their windows, change settings or read private things unless the task needs it.`,
+        away ??
+          (here
+            ? `This is ${owner}'s own computer, and you run on it. Use it only for things ${owner} asked for. Don't close their windows, change settings or read private things unless the task needs it.`
+            : `This is ${owner}'s own computer. You don't run on it: your actions reach it from where you run${agent.settings.useDevices?.[c.nodeId ?? ""] === "ask" ? `, and ${owner} is asked once before the first one` : ""}. Use it only for things ${owner} asked for. Don't close their windows, change settings or read private things unless the task needs it.`),
       );
     }
     lines.push(...this.otherComputersLines(agent, c.kind === "device" ? c.nodeId : null));

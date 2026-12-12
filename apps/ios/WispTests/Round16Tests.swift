@@ -62,17 +62,13 @@ final class Round16Tests: XCTestCase {
   func testRunsOnMovesAnAgent() throws {
     let n = try nodes()
     let screen = try decode(Computer.self, ##"{"id":"c9","name":"Office PC","kind":"device","nodeId":"n2","status":"ready","statusText":"Ready"}"##)
-    let toShared = try XCTUnwrap(RunsOn.patch(.shared, sharedComputerId: "c1", computers: [], nodes: n))
-    XCTAssertEqual(json(toShared["computerId"]), "\"c1\"")
-    XCTAssertNil(RunsOn.patch(.shared, sharedComputerId: nil, computers: [], nodes: n))
-    let toPC = try XCTUnwrap(RunsOn.patch(.device("n2"), sharedComputerId: "c1", computers: [screen], nodes: n))
-    XCTAssertEqual(json(toPC["nodeId"]), "\"n2\""); XCTAssertEqual(json(toPC["computerId"]), "\"c9\"")
-    let toMac = try XCTUnwrap(RunsOn.patch(.device("n1"), sharedComputerId: "c1", computers: [screen], nodes: n))
-    XCTAssertEqual(json(toMac["computerId"]), "null")
 
     let agent = try decode(Agent.self, ##"{"id":"a1","handle":"juno","name":"Juno","harness":"codex","nodeId":"n2","computerId":"c1","status":"online"}"##)
     XCTAssertEqual(RunsOn.current(agent, sharedComputerId: "c1"), .shared)
     XCTAssertEqual(RunsOn.current(agent, sharedComputerId: "c2"), .device("n2"))
+    // a person's computer as its computer shows as that device, wherever its AI runs
+    let onPC = try decode(Agent.self, ##"{"id":"a2","handle":"ivy","name":"Ivy","harness":"codex","nodeId":"n1","computerId":"c9","status":"online"}"##)
+    XCTAssertEqual(RunsOn.current(onPC, sharedComputerId: "c1", computers: [screen]), .device("n2"))
     XCTAssertEqual(RunsOn.title(.device("n2"), nodes: n), "Office PC")
   }
 

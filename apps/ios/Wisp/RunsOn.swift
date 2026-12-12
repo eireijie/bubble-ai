@@ -37,9 +37,11 @@ enum RunsOn: Hashable {
     return out
   }
 
-  /** Where an agent runs now: the shared computer when it works there, else its device. */
-  static func current(_ agent: Agent, sharedComputerId: String?) -> RunsOn? {
+  /** Where an agent works now: the shared computer, a device whose screen is its computer, else its device. */
+  static func current(_ agent: Agent, sharedComputerId: String?, computers: [Computer] = []) -> RunsOn? {
     if let shared = sharedComputerId, agent.computerId == shared { return .shared }
+    if agent.computerId == nil, agent.settings?.waitsForShared == true { return .shared }
+    if let screen = computers.first(where: { $0.id == agent.computerId && $0.kind == "device" }), let node = screen.nodeId { return .device(node) }
     return agent.nodeId.map { .device($0) }
   }
 
@@ -48,22 +50,6 @@ enum RunsOn: Hashable {
     case .none: nil
     case .shared: "Shared computer"
     case .device(let id): nodes.first { $0.id == id }?.name ?? "A device"
-    }
-  }
-
-  /**
-   * What moving it sends (PATCH /api/agents/:id). The shared computer: it works there. A device: its
-   * AI runs there, on that device's own screen when it has one you can use, else with no computer.
-   */
-  static func patch(_ c: RunsOn, sharedComputerId: String?, computers: [Computer], nodes: [AgentNode]) -> Fields? {
-    switch c {
-    case .shared:
-      guard let shared = sharedComputerId else { return nil }
-      return ["computerId": AnyEncodable(shared)]
-    case .device(let id):
-      let node = nodes.first { $0.id == id }
-      let screen = node?.mine == true ? computers.first { $0.kind == "device" && $0.nodeId == id }?.id : nil
-      return ["nodeId": AnyEncodable(id), "computerId": screen.map { AnyEncodable($0) } ?? .null]
     }
   }
 }
@@ -106,18 +92,11 @@ struct AgentRunsOnRow: View {
   @State private var sharedId: String?
 
   var body: some View {
-    RunsOnRow(selection: RunsOn.current(agent, sharedComputerId: sharedId), id: "agent-runs-on", icon: icon) { choice in
+    RunsOnRow(selection: RunsOn.current(agent, sharedComputerId: sharedId, computers: store.computers), id: "agent-runs-on", icon: icon) { choice in
       action.run {
-        var shared = sharedId
-        if choice == .shared, shared == nil, store.isOwner {
-          let made: Computer? = try? await store.fetch { try await $0.post("/api/computers/shared", Empty()) }
-          shared = made?.id; sharedId = shared
-          await store.refreshComputers()
-        }
-        guard let fields = RunsOn.patch(choice, sharedComputerId: shared, computers: store.computers, nodes: store.nodes) else {
-          throw API.Failure(status: 0, message: "There's no shared computer yet. Your Bubble AI's owner can make one.")
-        }
-        _ = try await store.updateAgent(agent.id, fields)
+        // only its computer changes; its AI stays on the Bubble server
+        try await store.setComputer(agent.id, choice)
+        sharedId = (try? await store.computerSettings())?.sharedComputerId
       }
     }
     .disabled(action.busy)

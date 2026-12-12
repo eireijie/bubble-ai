@@ -11,6 +11,7 @@ import { sessionName } from "./terminals.ts";
 import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
 import { greetNewAgent } from "./greeting.ts";
+import { computerState, currentComputer, mayChangeComputer, setAgentComputer, type ComputerPick } from "./agent-computer.ts";
 import { ADVANCED_KEY, adoptShared, advancedOn, mayShareOnDemand, placeAgent, shareOnDemand, sharedComputer } from "./shared-computer.ts";
 
 export const HARNESS = z.union([z.enum(HARNESS_IDS as [string, ...string[]]), z.string().regex(DEVICE_HARNESS, 'a known harness, or "acp:<name>" declared on a device')]);
@@ -535,12 +536,15 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const extra = parse(z.object({ on: z.string().trim().min(1).max(100).optional(), why: z.string().max(2000).optional() }), { on: (req.body as { on?: unknown })?.on, why: (req.body as { why?: unknown })?.why }, reply);
     if (!extra) return;
     try {
+      // its computer is a person's own computer its AI doesn't run on: that's using it with their OK too
+      const away = !extra.on && comp?.kind === "device" && comp.nodeId && comp.nodeId !== store.agent(c.actor.id)?.nodeId ? comp.nodeId : undefined;
       // one of the person's own computers, when they allowed it (Use my computers)
-      if (extra.on) {
+      const on = extra.on ?? away;
+      if (on) {
         const agent = store.agent(c.actor.id)!;
         const requester = h.requesterOf(c);
         const run = hub.runFor(agent.id, req.headers["x-wisp-run"]);
-        const screen = hub.deviceUse.use(agent, extra.on, requester, extra.why ?? "", action, { runId: run?.id ?? null });
+        const screen = hub.deviceUse.use(agent, on, requester, extra.why ?? "", action, { runId: run?.id ?? null });
         const result = await computers.act(screen, action, c.actor, { requester, borrowed: true });
         hub.deviceUse.noteUse(run?.id, screen.nodeId!);
         return result;
@@ -891,18 +895,70 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.post("/api/agents/:id/where", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const body = parse(z.object({ where: z.enum(["shared", "device", "none"]) }), req.body, reply);
+    const body = parse(z.object({ where: z.enum(["shared", "device", "none"]), nodeId: z.string().min(1).max(64).optional() }), req.body, reply);
     if (!body) return;
     const agent = store.agent((req.params as { id: string }).id);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     try {
-      const placed = placeAgent(hub, agent.id, body.where, c.actor.id);
+      const placed = placeAgent(hub, agent.id, body.where, c.actor.id, body.nodeId);
       const comp = placed.computerId ? store.computer(placed.computerId) : undefined;
-      return { agent: placed, computer: comp ? computers.view(comp) : null };
+      return { agent: placed, computer: comp ? computers.view(comp) : null, state: computerState(hub, placed.id, c.actor.id) };
     } catch (err) {
       return fail(reply, err);
     }
   });
+
+  /**
+   * An agent's computer: what it is now, whether it can be used (and if not, why, and whether trying
+   * again may help), where its AI runs, and what it could switch to. One answer for every app.
+   */
+  app.get("/api/agents/:id/computer", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const agent = store.agent((req.params as { id: string }).id);
+    if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
+    return computerState(hub, agent.id, c.actor.id);
+  });
+
+  /**
+   * Switch an agent's computer: { kind: "shared" } | { kind: "device", nodeId? } | { kind: "none" }.
+   * Only where its desktop, terminal and file actions run changes; its AI, chats and settings stay.
+   * Sending the same pick again tries again (the shared computer that couldn't start, say).
+   */
+  const putComputer = async (req: FastifyRequest, reply: FastifyReply, retry: boolean) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const agent = store.agent((req.params as { id: string }).id);
+    if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
+    if (!mayChangeComputer(hub, agent, c.actor.id)) return reply.code(403).send({ error: `Only an owner, or whoever made @${agent.handle}, can change its computer.` });
+    const owner = h.deviceOwnerOf(agent);
+    if (owner && owner !== c.actor.id) return reply.code(403).send({ error: `@${agent.handle} runs directly on ${store.user(owner)?.name ?? "its owner"}'s device, so only they can change it.` });
+    let pick: ComputerPick | null;
+    if (retry) {
+      const now = currentComputer(hub, agent);
+      pick = now.kind === "shared" ? { kind: "shared" } : now.kind === "device" && now.nodeId ? { kind: "device", nodeId: now.nodeId } : null;
+      if (!pick) {
+        // its own VM that failed: start it again
+        const comp = agent.computerId ? store.computer(agent.computerId) : undefined;
+        if (comp && (comp.status === "error" || comp.status === "stopped")) computers.startInBackground(comp);
+        return computerState(hub, agent.id, c.actor.id);
+      }
+    } else {
+      pick = parse(z.discriminatedUnion("kind", [z.object({ kind: z.literal("shared") }), z.object({ kind: z.literal("device"), nodeId: z.string().min(1).max(64).optional() }), z.object({ kind: z.literal("none") })]), req.body, reply) ?? null;
+      if (!pick) return;
+    }
+    try {
+      const before = agent.computerId;
+      const after = setAgentComputer(hub, agent.id, pick, c.actor.id);
+      // a device that's back, or a pick made again: work that waited for a computer can go
+      if (after.computerId !== before || retry) hub.dispatchQueued(after.id);
+      return computerState(hub, agent.id, c.actor.id);
+    } catch (err) {
+      return fail(reply, err);
+    }
+  };
+  app.put("/api/agents/:id/computer", (req, reply) => putComputer(req, reply, false));
+  app.post("/api/agents/:id/computer/retry", (req, reply) => putComputer(req, reply, true));
 
   app.get("/api/settings/computers", async (req, reply) => {
     const c = need(req, reply, { member: true });
