@@ -294,6 +294,11 @@ export class Store {
     return r ? JSON.parse(r.discovered_json) : [];
   }
 
+  /** When a device last connected or, once it's gone, when it went away. */
+  nodeLastSeen(nodeId: string): string | null {
+    return (this.db.prepare("SELECT last_seen AS lastSeen FROM nodes WHERE id = ?").get(nodeId) as { lastSeen: string | null } | undefined)?.lastSeen ?? null;
+  }
+
   touchNode(nodeId: string, name?: string) {
     if (name) this.db.prepare("UPDATE nodes SET last_seen = ?, name = ? WHERE id = ?").run(now(), name, nodeId);
     else this.db.prepare("UPDATE nodes SET last_seen = ? WHERE id = ?").run(now(), nodeId);
