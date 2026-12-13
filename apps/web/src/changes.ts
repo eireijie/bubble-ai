@@ -6,7 +6,7 @@ import { useStore } from "./store.ts";
 /** One fetch per version, shared by every change card on screen. */
 const cache = new Map<number, Promise<Change[]>>();
 
-/** What agents changed for you (settings, mods), newest first; stays current through "changes_changed". */
+/** What agents changed for you (settings, Marketplace items), newest first; stays current through "changes_changed". */
 export function useChanges(): Change[] | null {
   const version = useStore((s) => s.changesVersion);
   const [list, setList] = useState<Change[] | null>(null);

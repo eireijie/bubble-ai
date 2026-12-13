@@ -51,7 +51,7 @@ export const CLAUDE_BUILTINS: CommandOption[] = [
 const CLAUDE_SKIP = new Set([
   "clear", "color", "config", "fast", "focus", "heapdump", "rename", "output-style", "doctor", "reload-plugins", "reload-skills", "agents", "mcp", "import",
   "auto-mode-setup", "autocompact", "design-consent", "design-revoke", "list-agents", "team-onboarding", "workflow-launch-exec", "model", "effort", "context",
-  "usage", "advisor", "goal", "insights", "recap", "skill-doctor",
+  "usage", "permissions", "advisor", "goal", "insights", "recap", "skill-doctor",
 ]);
 
 /** What well-known Claude Code commands do, for the ones its start-up list names without saying. */

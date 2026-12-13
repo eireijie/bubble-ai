@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { DEVICE_TEXT_MAX, type DeviceListing, type DeviceSearch, type DeviceText } from "@bubble-ai/core";
+import { DEVICE_TEXT_MAX, MAX_TRANSFER_BYTES, type DeviceDeleted, type DeviceListing, type DeviceSearch, type DeviceText } from "@bubble-ai/core";
 import { ActionError, has } from "./driver.ts";
 import { insideHome } from "./transfer.ts";
 
@@ -16,6 +16,12 @@ export interface DeviceFiles {
   write(file: string, content: string): Promise<{ path: string; bytes: number }>;
   edit(file: string, find: string, replace: string, all?: boolean): Promise<{ path: string; replaced: number }>;
   search(query: string, by: "name" | "content", folder?: string, limit?: number): Promise<DeviceSearch>;
+  /** to the Trash where there is one (Mac, Linux desktops), else for good */
+  remove(paths: string[]): Promise<DeviceDeleted>;
+  /** a whole file, any kind, for copying */
+  get(file: string): Promise<{ path: string; name: string; data: Buffer }>;
+  /** a whole file at `file`; one already there is kept and this one gets " (1)" */
+  put(file: string, data: Buffer): Promise<{ path: string; bytes: number }>;
 }
 
 /** The most entries a listing returns. */
@@ -32,6 +38,8 @@ const SKIP_DIRS = new Set([".git", "node_modules", ".Trash", ".cache", ...(proce
 export interface DeviceFilesOptions {
   /** is this program on the PATH? (tests turn tools off to reach the fallbacks) */
   has?: (bin: string) => Promise<boolean>;
+  /** where deleted files go; null: removed for good. Default: the platform's own Trash (none on Windows) */
+  trash?: string | null;
   platform?: NodeJS.Platform;
   searchMs?: number;
 }
@@ -41,6 +49,14 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
   const tool = opts.has ?? has;
   const platform = opts.platform ?? process.platform;
   const searchMs = opts.searchMs ?? SEARCH_MS;
+  const trash = opts.trash !== undefined ? opts.trash : platform === "darwin" ? path.join(home, ".Trash") : platform === "linux" ? path.join(home, ".local/share/Trash") : null;
+  // paths go back as ~/…: the device's real home folder (its user name, a test's scratch folder) is its own business
+  let homeReal: Promise<string> | null = null;
+  const tilde = async (p: string) => {
+    homeReal ??= fs.realpath(home).catch(() => home);
+    const rel = path.relative(await homeReal, p);
+    return !rel ? "~" : rel.startsWith("..") || path.isAbsolute(rel) ? p : `~/${rel.split(path.sep).join("/")}`;
+  };
 
   const readText = async (p: string): Promise<string> => {
     const st = await fs.stat(p).catch(() => null);
@@ -65,7 +81,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
         entries.push({ name, dir: st.isDirectory(), size: st.isDirectory() ? 0 : st.size, modified: st.mtime.toISOString() });
       }
       entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name));
-      return { path: dir, entries, more: Math.max(0, names.length - LIST_MAX) };
+      return { path: await tilde(dir), entries, more: Math.max(0, names.length - LIST_MAX) };
     },
 
     async read(file, offset = 1, limit = READ_LINES) {
@@ -81,7 +97,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
         picked = picked.slice(0, Math.max(1, keep));
         text = picked.join("\n").slice(0, DEVICE_TEXT_MAX);
       }
-      return { path: p, text, from, lines: all.length, truncated: from - 1 + picked.length < all.length };
+      return { path: await tilde(p), text, from, lines: all.length, truncated: from - 1 + picked.length < all.length };
     },
 
     async write(file, content) {
@@ -90,7 +106,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       if (st?.isDirectory()) throw new ActionError(`${p} is a folder`);
       await fs.mkdir(path.dirname(p), { recursive: true });
       await fs.writeFile(p, content, "utf8");
-      return { path: p, bytes: Buffer.byteLength(content) };
+      return { path: await tilde(p), bytes: Buffer.byteLength(content) };
     },
 
     async edit(file, find, replace, all = false) {
@@ -100,14 +116,58 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       if (!count) throw new ActionError(`That text isn't in ${p}. Read the file again and copy it exactly`);
       if (count > 1 && !all) throw new ActionError(`That text is in ${p} ${count} times. Give more of the text around it, or set all to replace every one`);
       await fs.writeFile(p, all ? text.split(find).join(replace) : text.replace(find, () => replace), "utf8");
-      return { path: p, replaced: all ? count : 1 };
+      return { path: await tilde(p), replaced: all ? count : 1 };
+    },
+
+    async get(file) {
+      const p = await inside(file);
+      const st = await fs.stat(p);
+      if (!st.isFile()) throw new ActionError(`${await tilde(p)} is a folder; copy the files in it one by one`);
+      if (st.size > MAX_TRANSFER_BYTES) throw new ActionError(`${path.basename(p)} is ${Math.round(st.size / 1024 / 1024)} MB; files over ${MAX_TRANSFER_BYTES / 1024 / 1024} MB can't be copied this way`);
+      return { path: await tilde(p), name: path.basename(p), data: await fs.readFile(p) };
+    },
+
+    async put(file, data) {
+      if (data.length > MAX_TRANSFER_BYTES) throw new ActionError(`files over ${MAX_TRANSFER_BYTES / 1024 / 1024} MB can't be copied this way`);
+      const want = await inside(file, false);
+      const st = await fs.stat(want).catch(() => null);
+      // a folder: the file goes in it under its own name is the caller's job; here a folder is a mistake
+      if (st?.isDirectory()) throw new ActionError(`${await tilde(want)} is a folder; give the file's full path in it`);
+      await fs.mkdir(path.dirname(want), { recursive: true });
+      const ext = path.extname(want);
+      const base = want.slice(0, want.length - ext.length);
+      let target = want;
+      for (let i = 1; await fs.lstat(target).then(() => true, () => false); i++) target = `${base} (${i})${ext}`;
+      await fs.writeFile(target, data, { flag: "wx" });
+      return { path: await tilde(target), bytes: data.length };
+    },
+
+    async remove(paths) {
+      const deleted: string[] = [];
+      const missing: string[] = [];
+      const real = await (homeReal ??= fs.realpath(home).catch(() => home));
+      for (const want of paths) {
+        const p = await inside(want).catch(() => null);
+        if (!p) {
+          missing.push(want);
+          continue;
+        }
+        if (p === real) throw new ActionError("That's the whole home folder; name the files in it instead");
+        if (trash) await toTrash(p, trash, platform);
+        else await fs.rm(p, { recursive: true, force: true });
+        deleted.push(await tilde(p));
+      }
+      return { deleted, missing, trash: !!trash };
     },
 
     async search(query, by, folder, limit = 100) {
       const root = await inside(folder ?? "~");
       const glob = /[*?[]/.test(query);
       const skip = [...SKIP_DIRS];
-      const found = (matches: DeviceSearch["matches"], truncated: boolean, via: string): DeviceSearch => ({ root, matches: matches.slice(0, limit), truncated: truncated || matches.length > limit, via });
+      const shown = await tilde(root);
+      // rg and find print paths under `root` as given; mdfind gives real paths: both shown as ~/…
+      const found = (matches: DeviceSearch["matches"], truncated: boolean, via: string): Promise<DeviceSearch> =>
+        Promise.all(matches.slice(0, limit).map(async (m) => ({ ...m, path: m.path === root || m.path.startsWith(root + path.sep) ? shown + m.path.slice(root.length).split(path.sep).join("/") : await tilde(m.path) }))).then((ms) => ({ root: shown, matches: ms, truncated: truncated || matches.length > limit, via }));
 
       if (by === "name") {
         if (await tool("rg")) {
@@ -156,6 +216,28 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       return found(r.matches, r.cut, "walk");
     },
   };
+}
+
+/**
+ * Move a file or folder to the Trash: macOS's ~/.Trash, or the freedesktop Trash on Linux (with the
+ * .trashinfo file that lets a file manager put it back). A name already there gets a suffix.
+ */
+async function toTrash(p: string, trash: string, platform: NodeJS.Platform) {
+  const files = platform === "linux" ? path.join(trash, "files") : trash;
+  await fs.mkdir(files, { recursive: true });
+  const ext = path.extname(p);
+  const base = path.basename(p, ext);
+  let name = path.basename(p);
+  for (let i = 1; await fs.lstat(path.join(files, name)).then(() => true, () => false); i++) name = `${base} ${i}${ext}`;
+  if (platform === "linux") {
+    await fs.mkdir(path.join(trash, "info"), { recursive: true });
+    await fs.writeFile(path.join(trash, "info", `${name}.trashinfo`), `[Trash Info]\nPath=${encodeURI(p)}\nDeletionDate=${new Date().toISOString().slice(0, 19)}\n`);
+  }
+  await fs.rename(p, path.join(files, name)).catch(async (e: NodeJS.ErrnoException) => {
+    if (e.code !== "EXDEV") throw new ActionError(`Couldn't remove ${path.basename(p)}: ${e.message}`);
+    await fs.cp(p, path.join(files, name), { recursive: true });
+    await fs.rm(p, { recursive: true, force: true });
+  });
 }
 
 /** "path\0line:text" from rg or grep with --null. */

@@ -123,9 +123,11 @@ struct HarnessSettings: Decodable, Equatable {
   /** the reasoning effort it thinks with by default; only harnesses whose config has one Bubble AI can change send it */
   var effort: String?
   var hasEffort = false
+  /** the rest of its settings Bubble AI can change in its config file, each with its value there */
+  var config: [HarnessOptionItem]?
   var error: String?
 
-  enum CodingKeys: String, CodingKey { case harness, account, accounts, multiAccount, agentAccounts, configPath, model, provider, providers, apps, plugins, skills, fixed, modelChoices, effort, error }
+  enum CodingKeys: String, CodingKey { case harness, account, accounts, multiAccount, agentAccounts, configPath, model, provider, providers, apps, plugins, skills, fixed, modelChoices, effort, config, error }
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     harness = try c.decode(String.self, forKey: .harness)
@@ -144,6 +146,7 @@ struct HarnessSettings: Decodable, Equatable {
     modelChoices = try c.decodeIfPresent([String].self, forKey: .modelChoices)
     hasEffort = c.contains(.effort)
     effort = try c.decodeIfPresent(String.self, forKey: .effort)
+    config = try c.decodeIfPresent([HarnessOptionItem].self, forKey: .config)
     error = try c.decodeIfPresent(String.self, forKey: .error)
   }
   var currentAccount: HarnessAccount? { accounts.first { $0.id == account } ?? accounts.first }
@@ -170,6 +173,31 @@ struct HarnessChange: Encodable {
   var kind: String?
   var id: String?
   var enabled: Bool?
+  /** "set": one of its config settings (HarnessSettings.config) and its new value */
+  var key: String?
+  var value: JSONAny?
+}
+
+/** One of a harness's own permission modes (Claude Code's plan, acceptEdits…) and the access it counts as. */
+struct HarnessModeOption: Decodable, Hashable, Identifiable {
+  var id: String
+  var label: String
+  var description: String?
+  var access: String
+}
+
+/** One of a harness's own settings Bubble AI can change: on/off, one of a list, a number or text. */
+struct HarnessOptionItem: Decodable, Hashable, Identifiable {
+  struct Choice: Decodable, Hashable { var value: String; var label: String? }
+  var id: String
+  var label: String
+  var description: String?
+  /** "bool", "enum", "number" or "string" */
+  var type: String
+  var choices: [Choice]?
+  var `default`: JSONAny?
+  /** in a device's list: its value there (nil: the harness's own default) */
+  var value: JSONAny?
 }
 
 /** A harness sign-in running on the device, or the command to run there instead. */

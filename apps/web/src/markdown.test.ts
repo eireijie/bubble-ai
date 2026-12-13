@@ -33,3 +33,21 @@ describe("markdown remote images", () => {
     expect(isRemoteImage("data:image/gif;base64,R0lG")).toBe(false);
   });
 });
+
+describe("memory notes", () => {
+  it("draws callouts, ticking tasks and embeds; chats stay as before", async () => {
+    const { renderMarkdown } = await import("./markdown.ts");
+    const src = "> [!warning] Careful\n> body **bold**\n\n- [ ] one\n- [x] two\n\n![[Brand voice]]\n\n```\n> [!note] code\n```";
+    const html = renderMarkdown(src, { note: true, known: () => true });
+    expect(html).toContain('class="callout" data-callout="warning"');
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain('data-task="0"');
+    expect(html).toContain('data-task="1"');
+    expect(html).not.toMatch(/disabled/);
+    expect(html).toContain('data-embed="Brand voice"');
+    expect((html.match(/class="callout"/g) ?? []).length).toBe(1);
+    const chat = renderMarkdown(src);
+    expect(chat).not.toContain("callout");
+    expect(chat).not.toContain("data-embed");
+  });
+});

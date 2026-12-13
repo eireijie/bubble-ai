@@ -75,7 +75,7 @@ afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 describe("Hermes settings", () => {
   beforeEach(() => {
     write(".hermes/config.yaml", HERMES);
-    write(".hermes/auth.json", JSON.stringify({ providers: { "openai-codex": { token: "secret" } }, credential_pool: { copilot: [] } }));
+    write(".hermes/auth.json", JSON.stringify({ providers: { "openai-codex": { token: "tok-hermes-9f2" } }, credential_pool: { copilot: [] } }));
     write(".hermes/hermes-agent/plugins/disk-cleanup/plugin.yaml", "name: disk-cleanup\ndescription: Cleans up temp files\n");
     write(".hermes/hermes-agent/plugins/image_gen/plugin.yaml", "name: image_gen\nkind: backend\n");
     write(".hermes/plugins/homelab/plugin.yaml", "name: homelab\ndescription: Homelab ops\n");
@@ -105,7 +105,7 @@ describe("Hermes settings", () => {
       ["arxiv", true],
     ]);
     // no secrets from auth.json travel
-    expect(JSON.stringify(s)).not.toContain("secret");
+    expect(JSON.stringify(s)).not.toContain("tok-hermes-9f2");
   });
 
   it("changes only the lines that change, keeping comments, and backs the file up", async () => {

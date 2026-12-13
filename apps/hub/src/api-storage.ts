@@ -37,7 +37,7 @@ export function registerStorageApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const c = need(req, reply, opts);
     if (!c) return null;
     if (!storage.on(c.workspaceId)) {
-      reply.code(404).send({ error: "The Storage mod is off. Turn it on in Mods." });
+      reply.code(404).send({ error: "Storage isn't added. Add it in the Marketplace." });
       return null;
     }
     return c;
@@ -132,12 +132,12 @@ export function registerStorageApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   /** Where Google or Dropbox sends the browser back. No Bubble AI token here: the state ties it to the sign-in that started it. */
   app.get(STORAGE_CALLBACK, async (req, reply) => {
     const q = req.query as { state?: string; code?: string; error?: string; error_description?: string };
-    const back = (msg?: string) => reply.redirect(`/?storage=${msg ? encodeURIComponent(msg) : "ok"}#/settings/storage`);
+    const back = (msg?: string) => reply.redirect(`/?storage=${msg ? encodeURIComponent(msg) : "ok"}#/marketplace/app/m:storage`);
     if (q.error) return back(q.error_description || q.error);
     if (!q.state || !q.code) return back("the sign-in page didn't send a code back");
     try {
-      const conn = await storage.oauthFinish(q.state, q.code);
-      return reply.redirect(`/?storage=ok#/settings/storage/${encodeURIComponent(conn.id)}`);
+      await storage.oauthFinish(q.state, q.code);
+      return back();
     } catch (e) {
       return back((e as Error).message);
     }
@@ -233,7 +233,7 @@ export function registerStorageApi(app: FastifyInstance, hub: Hub, h: Helpers) {
 
   agentRoute("/api/storage/agent/change", z.object({ storage: REF, action: z.enum(["put", "delete", "mkdir"]), path: PATH, fileId: z.string().optional() }), async (agent, b, c) => {
     const r = await storage.agentChange(agent, b.storage, b.action, b.path, b.fileId ?? null, h.requesterOf(c));
-    if ("asked" in r) return { status: "asked", approvalId: r.asked, message: `Asked the person: "${r.summary}". End your turn now; you'll get a message with their answer.` };
+    if ("asked" in r) return { status: "asked", approvalId: r.asked, message: `Asked the person: "${r.summary}". The card already asks them, so end your turn now without a reply; you'll get a message with their answer.` };
     return { status: "done", message: r.done };
   });
 }

@@ -1,4 +1,5 @@
 import { migrateMcpConfig } from "./mcp-migration.ts";
+import { applyConfigSets, checkConfigSets, readConfigOptions } from "./harness-config-options.ts";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -112,7 +113,13 @@ export async function readHarnessSettings(harness: string, h?: HarnessHomes): Pr
   const file = await configFileFor(harness, d.dir, path.join(d.dir, spec.config));
   const empty: HarnessSettings = { harness, account: "default", accounts: [], multiAccount: false, agentAccounts: {}, configPath: file, model: null, provider: null, providers: null, apps: [], plugins: [], skills: [] };
   try {
-    return { ...empty, ...(await spec.read(d)) };
+    const summary = await spec.read(d);
+    // the rest of its settings Bubble AI can change, as the file has them (a file it can't read for them just leaves them out)
+    let config: HarnessSettings["config"];
+    try {
+      config = readConfigOptions(harness, file, await fs.readFile(await fs.realpath(file).catch(() => file), "utf8").catch(() => ""));
+    } catch {}
+    return { ...empty, ...summary, ...(config ? { config } : {}) };
   } catch (err) {
     // installed but never set up: nothing to show yet, which isn't an error
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return empty;
@@ -128,7 +135,9 @@ export async function changeHarnessSettings(harness: string, changes: HarnessSet
   // the reasoning effort is a top-level key of the config, set after the harness's own editor ran
   const effort = changes.find((c) => c.op === "effort")?.effort;
   if (effort !== undefined && !/^[a-z]{2,16}$/.test(effort)) throw new Error("a reasoning effort is a level like low, medium or high");
-  const rest = changes.filter((c): c is HarnessConfigChange => c.op !== "effort");
+  const sets = changes.flatMap((c) => (c.op === "set" ? [{ key: c.key, value: c.value }] : []));
+  checkConfigSets(harness, sets);
+  const rest = changes.filter((c): c is HarnessConfigChange => c.op !== "effort" && c.op !== "set");
   const d = specDirs(harness, h);
   const file = await configFileFor(harness, d.dir, path.join(d.dir, spec.config));
   const real = await fs.realpath(file).catch(() => file);
@@ -153,6 +162,7 @@ export async function changeHarnessSettings(harness: string, changes: HarnessSet
   const edits = harness === "hermes" ? hermesModelChoices(rest, current) : rest;
   let after = migrateMcpConfig(await spec.edit(before, edits, d), harness);
   if (effort !== undefined) after = setCodexEffort(after, effort);
+  after = applyConfigSets(file, after, sets);
   if (after !== before) await safeWrite(real, before, after);
   return readHarnessSettings(harness, h);
 }

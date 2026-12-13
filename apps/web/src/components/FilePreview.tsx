@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Download, Loader2 } from "lucide-react";
+import { Check, Download, Loader2, TriangleAlert } from "lucide-react";
 import { fileBlob } from "../api.ts";
+import { saveBlob, type Saved } from "../save.ts";
 import { Modal } from "./ui.tsx";
 import { fileKind } from "./fileKind.ts";
 import { renderMarkdown } from "../markdown.ts";
@@ -13,18 +14,34 @@ const MIME: Record<"image" | "pdf", (name: string) => string> = {
   pdf: () => "application/pdf",
 };
 
-/** Save a file the browser's way. */
-export async function downloadFile(id: string, name: string, blob?: Blob) {
-  const b = blob ?? (await fileBlob(id));
-  // plain bytes, so nothing in it can run as part of Bubble AI's page
-  const url = URL.createObjectURL(new Blob([b], { type: "application/octet-stream" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+/** Save a chat file on this device (see saveBlob). */
+export async function downloadFile(id: string, name: string, blob?: Blob): Promise<Saved> {
+  return saveBlob(blob ?? (await fileBlob(id)), name);
+}
+
+export type SaveState = "busy" | Saved | "failed" | null;
+
+/** What a Download says after it's clicked: busy, then how it went for a moment. */
+export const SAVE_WORDS: Record<Exclude<SaveState, "busy" | null>, string> = { saved: "Saved", started: "Downloaded", failed: "Couldn't save" };
+
+/** A Download's state: `run` saves, and the result shows for a moment before it goes back. */
+export function useSave(id: string, name: string) {
+  const [state, setState] = useState<SaveState>(null);
+  useEffect(() => {
+    if (state === null || state === "busy") return;
+    const t = setTimeout(() => setState(null), 2500);
+    return () => clearTimeout(t);
+  }, [state]);
+  const run = async (blob?: Blob) => {
+    if (state === "busy") return;
+    setState("busy");
+    try {
+      setState(await downloadFile(id, name, blob));
+    } catch {
+      setState("failed");
+    }
+  };
+  return [state, run] as const;
 }
 
 /**
@@ -64,7 +81,7 @@ type Loaded ={ kind: "image" | "pdf"; url: string; blob: Blob } | { kind: "text"
 export function FilePreview({ id, name, onClose }: { id: string; name: string; onClose: () => void }) {
   const [file, setFile] = useState<Loaded | null>(null);
   const [failed, setFailed] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const [saving, save] = useSave(id, name);
   useBackCloses(onClose);
 
   useEffect(() => {
@@ -90,15 +107,6 @@ export function FilePreview({ id, name, onClose }: { id: string; name: string; o
     };
   }, [id, name]);
 
-  const save = async () => {
-    setSaving(true);
-    try {
-      await downloadFile(id, name, file?.blob);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <Modal title={<span className="block truncate pr-3">{name}</span>} label={name} onClose={onClose} wide>
       <div className="min-h-40 rounded-2xl bg-card overflow-hidden">
@@ -123,8 +131,9 @@ export function FilePreview({ id, name, onClose }: { id: string; name: string; o
         )}
       </div>
       <div className="mt-4 flex justify-end">
-        <button onClick={() => void save()} disabled={saving || failed} className="h-10 px-4 rounded-[8px] border border-control-line bg-control font-medium hover:bg-hover inline-flex items-center gap-2 disabled:opacity-50">
-          {saving ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />} Download
+        <button onClick={() => void save(file?.blob)} disabled={saving === "busy" || failed} aria-busy={saving === "busy"} className="h-10 px-4 rounded-[8px] border border-control-line bg-control font-medium hover:bg-hover inline-flex items-center gap-2 disabled:opacity-50">
+          {saving === "busy" ? <Loader2 size={16} className="animate-spin" /> : saving === "failed" ? <TriangleAlert size={16} className="text-muted" /> : saving ? <Check size={16} className="text-ok" /> : <Download size={16} />}
+          <span role="status">{saving && saving !== "busy" ? SAVE_WORDS[saving] : "Download"}</span>
         </button>
       </div>
     </Modal>

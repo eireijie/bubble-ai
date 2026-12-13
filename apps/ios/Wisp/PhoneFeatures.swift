@@ -3,7 +3,7 @@ import UIKit
 
 /**
  * Connect apps → This iPhone (round 11, board 14): the phone features agents can use, each with its
- * own Allow. They're the Apple mod's apps (Calendar, Reminders, Contacts, Location); the full Apple
+ * own Allow. They're Apple's apps (Calendar, Reminders, Contacts, Location); the full Apple
  * page (places, Messages, which agents) is one row below. Nothing is shared until you tap Allow.
  */
 struct ThisIPhoneList: View {
@@ -38,9 +38,9 @@ struct ThisIPhoneList: View {
     }
     .task { await store.refreshApple() }
     // an alert, not a confirmation dialog: the Marketplace around this list already has one, and only one shows
-    .alert("Turn on Apple?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { app in
+    .alert("Add Apple?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }), presenting: asking) { app in
       Button("Cancel", role: .cancel) {}
-      Button("Turn on and allow \(app.name)") { allow(app) }
+      Button("Add and allow \(app.name)") { allow(app) }
     } message: { _ in Text(FeatureKey.apple.detail) }
   }
 
@@ -74,16 +74,11 @@ struct ThisIPhoneList: View {
     .accessibilityElement(children: .combine)
   }
 
-  /** Turns the Apple mod on first if it's off (you tapped Allow and said yes), then lets agents use the app. */
+  /** Adds Apple with this app (you tapped Allow and said yes), or turns the app on if Apple is added. */
   private func allow(_ app: AppleApp) {
     action.run {
-      if !store.features.apple {
-        var next = store.features
-        next.apple = true
-        try await store.setFeatures(next)
-        await store.refreshApple()
-      }
-      try await store.saveApple(AppleSettingsPatch(levels: [app.rawValue: 1]))
+      if store.features.apple { try await store.saveApple(AppleSettingsPatch(levels: [app.rawValue: 1])) }
+      else { try await store.addApple([app]) }
       if app == .location, AppleLocation.shared.authorization == .notDetermined { AppleLocation.shared.askWhenInUse() }
     }
   }

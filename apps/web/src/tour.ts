@@ -51,7 +51,7 @@ export interface Stop {
   doIt: DoIt;
   /** @deprecated: every stop is hands-on now (doIt) */
   tryIt?: DoIt;
-  /** a mod this stop belongs to; when it's off the card offers a switch (it is never turned on for you) */
+  /** the Marketplace item this stop belongs to; until it's added the card offers a switch (it is never added for you) */
   mod?: FeatureKey;
   /** guests can't use it, so they skip it */
   noGuests?: boolean;

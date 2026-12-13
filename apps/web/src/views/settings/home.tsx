@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, Blocks, Building2, ChevronRight, Compass, Info, LifeBuoy, ListChecks, ListTodo, LogOut, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, Users, X } from "lucide-react";
+import { Bell, Building2, ChevronRight, Compass, Info, LifeBuoy, ListChecks, ListTodo, LogOut, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, Users, X } from "lucide-react";
 import "../../round11-settings.css";
-import { FEATURE_KEYS } from "@bubble-ai/core";
+import { FEATURE_KEYS, FEATURE_PRESETS } from "@bubble-ai/core";
 import { api } from "../../api.ts";
 import { useInboxCount, useStore } from "../../store.ts";
 import { liveShape } from "../../liveShape.ts";
@@ -11,7 +11,6 @@ import { machinesOn, useDevices } from "../../devices.ts";
 import { useNoteStatus } from "../../noteStatus.ts";
 import { useReadyChecklist } from "../../onboarding.ts";
 import { STOPS, TOTAL, seenCount } from "../../tour.ts";
-import { modNav } from "../../components/Rail.tsx";
 import { YourPhotoButton } from "../../components/personFace.tsx";
 import { isOn, useConnectors } from "../../components/ConnectParts.tsx";
 import { BubbleIcon } from "../../components/icons.tsx";
@@ -32,7 +31,6 @@ export const FIVE_ICON: Record<Five, ReactNode> = {
   privacy: <ShieldCheck {...IC} />,
   about: <Info {...IC} />,
   learn: <Compass {...IC} />,
-  mods: <Blocks {...IC} />,
 };
 
 interface Usage {
@@ -58,7 +56,7 @@ function useWeekUsage(on: boolean): { pct: number | null; tokens: number } | nul
 
 const compact = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
 
-/** Tasks still open (not done or failed), while the Tasks mod is on; null while loading or off. */
+/** Tasks still open (not done or failed), while Tasks board is added; null while loading or off. */
 function useOpenTasks(on: boolean): number | null {
   const [n, setN] = useState<number | null>(null);
   useEffect(() => {
@@ -158,7 +156,7 @@ function Tile({ place, label, line, dot, to, "data-tour": tour }: { place: Place
  * home, and this is where the way to it is. Your photo (a click changes it), name, email and Edit
  * profile at the top; no titles over the groups and no second lines under the rows. Then, on the
  * left, your three places (Computers, Memory, Marketplace) with what's going on in each, your agents
- * and their work, the pages mods add, and this week's usage; on the right, the settings search, the
+ * and their work, this week's usage; on the right, the settings search, the
  * six settings pages, Help, your workspace and Sign out. Desktops show it as a two-column pop-up
  * (`wide`); phones as one column in the same order. Guests get only what they can use.
  */
@@ -188,13 +186,11 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
 
   const onCount = machinesOn(guest ? [] : devices, computers);
   const working = [...new Set(Object.values(live).map((r) => r.agentId))].map((id) => agents.find((a) => a.id === id)?.name).filter((n): n is string => !!n);
-  const connected = connectors?.filter(isOn).length ?? null;
+  // what the Marketplace says at its top: apps that are on, and the items added beyond the simple start (Apple, Storage…)
+  const added = connectors == null ? null : connectors.filter(isOn).length + FEATURE_KEYS.filter((k) => features[k] && !FEATURE_PRESETS.simple[k]).length;
   const deviceCount = devices?.filter((d) => d.mine || d.shared).length ?? 0;
-  const modsOn = FEATURE_KEYS.filter((k) => features[k]).length;
-  const mods = guest ? [] : modNav(features);
   const pageValue: Partial<Record<Five, ReactNode>> = {
     computers: deviceCount > 0 ? deviceCount : undefined,
-    mods: `${modsOn} on`,
     about: version ?? undefined,
   };
 
@@ -225,7 +221,7 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
     <div className="grid grid-cols-3 gap-2">
       {!guest && <Tile place="computers" label="Computers" line={computersLine(onCount, working)} dot={onCount > 0 ? "#30d158" : null} to={to({ view: "computers", computerId: null })} data-tour="computers" />}
       <Tile place="memory" label="Memory" line={notesLine(notes, fresh)} dot={fresh > 0 ? "var(--wisp)" : null} to={to({ view: "vault", path: null })} data-tour="vault" />
-      {!guest && <Tile place="marketplace" label="Marketplace" line={connected == null ? "" : `${connected} added`} to={to({ view: "marketplace" })} data-tour="apps" />}
+      {!guest && <Tile place="marketplace" label="Marketplace" line={added == null ? "" : `${added} added`} to={to({ view: "marketplace" })} data-tour="apps" />}
     </div>
   );
 
@@ -236,14 +232,6 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
       {!guest && features.tasks && <PRow icon={<ListTodo {...IC} />} label="Tasks" value={openTasks ? `${openTasks} open` : undefined} to={to({ view: "tasks" })} />}
       <PRow icon={<Users {...IC} />} label="Teams" onClick={() => useStore.setState({ channelBrowser: { sectionId: null } })} />
       {!guest && ready.started && ready.left > 0 && <PRow icon={<ListChecks {...IC} />} label="Finish setup" value={`${ready.left} left`} to={to({ view: "settings", page: "learn" })} />}
-    </Card>
-  );
-
-  const fromMods = mods.length > 0 && (
-    <Card label="From your mods">
-      {mods.map((m) => (
-        <PRow key={m.feature} icon={m.icon(18)} label={m.label} to={to(m.to)} />
-      ))}
     </Card>
   );
 
@@ -307,7 +295,6 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
           <div className="flex min-w-0 flex-col gap-4">
             {places}
             {work}
-            {fromMods}
             {week}
           </div>
           <div className="flex min-w-0 flex-col gap-4">
@@ -324,7 +311,6 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
       {header}
       {places}
       {work}
-      {fromMods}
       {week}
       {searchBox}
       {settings}

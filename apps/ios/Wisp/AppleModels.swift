@@ -1,6 +1,6 @@
 import SwiftUI
 
-// The Apple mod (packages/core/src/apple.ts): agents use Messages, Contacts, Calendar and Reminders
+// Apple, a Marketplace item (packages/core/src/apple.ts): agents use Messages, Contacts, Calendar and Reminders
 // through a Mac that joined the hub, and Location through this app.
 
 enum AppleApp: String, CaseIterable, Codable, Identifiable {
@@ -32,6 +32,17 @@ enum AppleApp: String, CaseIterable, Codable, Identifiable {
   func level(_ n: Int) -> String { levels[max(0, min(2, n))] }
 
   /** a plain line icon, until the Mac has sent the real one */
+  /** a few words for its Marketplace row (APPLE_APP_INFO.words) */
+  var words: String {
+    switch self {
+    case .messages: "iMessage and SMS"
+    case .contacts: "Names, numbers, emails"
+    case .calendar: "Your events, clashes, invites"
+    case .reminders: "Lists and what's due"
+    case .location: "Where you are, from your iPhone"
+    }
+  }
+
   var symbol: String {
     switch self {
     case .messages: "message"
@@ -117,12 +128,19 @@ struct AppleSettings: Codable, Hashable {
   /** the Mac that answers for Messages, Contacts, Calendar and Reminders; nil: none picked */
   var macNodeId: String?
   var levels = Levels()
+  /** every agent, new ones too (the default once added), apart from offAgentIds */
   var allAgents = true
+  /** the agents picked while allAgents is off (from before Apple was for every agent) */
   var agentIds: [String] = []
+  /** agents switched off from their own profile, while allAgents is on (older hubs don't send it) */
+  var offAgentIds: [String]?
   var speakUp = SpeakUp()
   /** the iPhone that answers for Location; nil: the most recent one that reported */
   var iphoneId: String?
   var places: [ApplePlace] = []
+
+  /** May this agent use Apple (appleAgentAllowed in apple.ts)? */
+  func allows(_ agentId: String) -> Bool { allAgents ? !(offAgentIds ?? []).contains(agentId) : agentIds.contains(agentId) }
 }
 
 /** A partial change for PUT /api/apple/settings: only what's set is sent. */
@@ -161,7 +179,7 @@ struct AppleMacStatus: Codable, Hashable {
   }
 }
 
-/** What Settings → Apple shows (GET /api/apple). */
+/** What Apple's page shows (GET /api/apple), added or not. */
 struct AppleInfo: Codable, Hashable {
   struct Mac: Codable, Hashable, Identifiable {
     var nodeId: String
@@ -182,6 +200,8 @@ struct AppleInfo: Codable, Hashable {
     var role: String?
   }
 
+  /** added (older hubs only answer once it is, so a missing value means yes) */
+  var on: Bool?
   var settings: AppleSettings
   var macs: [Mac]
   var iphones: [Phone]
@@ -220,18 +240,37 @@ struct AppleRequest: Codable, Hashable {
 }
 
 extension Store {
+  /** Apple's page shows before it's added too (which Mac it would use); location only runs once it is. */
   func refreshApple() async {
-    guard features.apple else { apple = nil; AppleLocation.shared.sync(nil); return }
     do {
       let info: AppleInfo = try await fetch { try await $0.get("/api/apple") }
       apple = info
-      AppleLocation.shared.sync(info)
+      AppleLocation.shared.sync(info.on ?? features.apple ? info : nil)
     } catch is Stale {
     } catch let e as API.Failure where e.status == 404 {
-      // the hub hasn't caught up with the mod being switched on: not an error to show
+      // an older hub answers only once Apple is added
+      apple = nil
+      AppleLocation.shared.sync(nil)
     } catch {
       recordSyncError(error)
     }
+  }
+
+  /** Add Apple, or some of its apps (owners): every agent can use it right away. */
+  @discardableResult
+  func addApple(_ apps: [AppleApp]? = nil) async throws -> AppleInfo {
+    struct Body: Encodable { var apps: [String]? }
+    let info: AppleInfo = try await fetch { try await $0.post("/api/apple/add", Body(apps: apps?.map(\.rawValue))) }
+    apple = info
+    features.apple = true
+    AppleLocation.shared.sync(info)
+    return info
+  }
+
+  /** One agent's Apple switch, from its Apps and skills (owners). */
+  func setAppleAgent(_ agentId: String, on: Bool) async throws {
+    let info: AppleInfo = try await fetch { try await $0.send(on ? "PUT" : "DELETE", "/api/apple/agents/\(agentId)", body: Optional<Empty>.none) }
+    apple = info
   }
 
   /** Owners only. Saves the change and keeps what the hub sends back. */
@@ -270,6 +309,20 @@ extension Wire {
 }
 
 // --- the real app icons ---------------------------------------------------------------------
+
+/** Apple's own logo (the system's apple.logo) on a plain tile: Apple's row and page in the Marketplace. */
+struct AppleLogoTile: View {
+  var size: CGFloat = 42
+  var body: some View {
+    Image(systemName: "apple.logo")
+      .font(.system(size: size * 0.46, weight: .regular))
+      .foregroundStyle(Palette.text)
+      .frame(width: size, height: size)
+      .background(Color(light: 0xFFFFFF, dark: 0x2C2C2E), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(Color(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.09)))
+      .accessibilityHidden(true)
+  }
+}
 
 /**
  * An Apple app's icon. Bubble AI ships no Apple artwork: the real icon comes from the Mac through the

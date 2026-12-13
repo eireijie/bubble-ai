@@ -81,7 +81,8 @@ describe("searching the Add page", () => {
   it("shows one whole section when the word names it, as the old tabs did", () => {
     expect(sectionWord("apps")).toBe("apps");
     expect(sectionWord(" Skills ")).toBe("skills");
-    expect(sectionWord("mod")).toBe("mods");
+    expect(sectionWord("iMessage")).toBe("apple");
+    expect(sectionWord("mods")).toBeNull();
     expect(sectionWord("installed")).toBe("added");
     expect(sectionWord("devices")).toBe("found");
     expect(sectionWord("github")).toBeNull();

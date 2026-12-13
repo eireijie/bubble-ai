@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bell, BookOpen, ChevronLeft, ChevronRight, Ellipsis, Hand, LayoutGrid, Library, Loader2, Maximize2, MessageCircle, Monitor, Pencil, Plug, Settings2, Clock, Video, X } from "lucide-react";
+import { Bell, BookOpen, ChevronLeft, ChevronRight, Ellipsis, Hand, LayoutGrid, Library, Loader2, Maximize2, MessageCircle, Monitor, Pencil, Plug, Settings2, Clock, Eye, Video, X } from "lucide-react";
 import { harnessInfo, harnessLabel, type Agent, type Connector, type Routine, type Skill } from "@bubble-ai/core";
 import { defaultAppearance, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
@@ -25,6 +25,7 @@ import { BOARD_COLORS, looksFromWords } from "./lookWords.ts";
 import { mergeLook, uploadFace } from "../components/lookPhoto.tsx";
 import { agentRunsOn, runsOnChoices, runsOnMove, useDevices } from "../devices.ts";
 import { RunsOnList } from "./NewAgentSheet.tsx";
+import { useWatching, watchingWord } from "./AgentWatches.tsx";
 import "../round11-agent.css";
 
 const to = (agent: Agent, t: AgentTab) => href({ view: "agents", agentId: agent.id, tab: t });
@@ -99,6 +100,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
   const [usable, setUsable] = useState<number | null>(null);
   const [routines, setRoutines] = useState<Routine[] | null>(null);
   const [notes, setNotes] = useState<number | null>(null);
+  const [watching] = useWatching(agent.id);
   useEffect(() => {
     let on = true;
     const has = (i: { agentIds: string[]; allAgents?: boolean }) => !!i.allAgents || i.agentIds.includes(agent.id);
@@ -163,6 +165,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
       <div className="r11-grp">
         <Row icon={<Library size={18} strokeWidth={1.8} />} label="Library" href={to(agent, "library")} />
         <Row icon={<Monitor size={18} strokeWidth={1.8} />} label="Computer" value={computerWord(computer, working)} href={to(agent, computer ? "screen" : "computer")} />
+        <Row icon={<Eye size={18} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
       </div>
       <div className="r11-sec">Set up</div>
       <div className="r11-grp">

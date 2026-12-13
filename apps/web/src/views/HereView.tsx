@@ -17,7 +17,7 @@ import { copyText } from "../clipboard.ts";
 /**
  * Setup (#/here[/<agentId>], "Finish setup" in the account menu): the four things the first run no
  * longer asks, each one line and one button, then what setup turned on, each with Undo (routines
- * and watches pause, mods turn off).
+ * and watches pause, items are removed).
  */
 
 interface Row {
@@ -56,7 +56,7 @@ export function HereView({ agentId }: { agentId?: string | null }) {
 
   const [routines, setRoutines] = useState<Routine[] | null>(null);
   const [watches, setWatches] = useState<WatchRow[] | null>(null);
-  // mods that were on when the page opened: undoing one keeps its row, as "Undone"
+  // Marketplace items that were added when the page opened: undoing one keeps its row, as "Undone"
   const [mods] = useState<FeatureKey[]>(() => FEATURE_KEYS.filter((k) => features[k] && !FEATURE_PRESETS.simple[k]));
 
   const load = useCallback(() => {
@@ -100,7 +100,7 @@ export function HereView({ agentId }: { agentId?: string | null }) {
       },
     });
   }
-  if (owner) for (const k of mods) rows.push({ id: `m:${k}`, icon: <Blocks {...ICON} />, title: `${FEATURE_INFO[k].name} mod`, toggle: { off: !features[k], run: async (off: boolean) => void (await setFeatures({ [k]: !off })) } });
+  if (owner) for (const k of mods) rows.push({ id: `m:${k}`, icon: <Blocks {...ICON} />, title: FEATURE_INFO[k].name, toggle: { off: !features[k], run: async (off: boolean) => void (await setFeatures({ [k]: !off })) } });
 
   // the one thing setup offers to turn on: a morning plan, when there is something to build it from
   const plan = agent && !guest && routines && !routines.some((r) => r.name === "Morning plan") ? morningPlan(me.workspace.id, me.user.name, agent.settings.role ?? "") : null;

@@ -91,7 +91,7 @@ export class ChatPlacements {
     const approval = store.createApproval({ workspaceId: agent.workspaceId, agentId: agent.id, channelId: run.channelId, threadId: run.threadId, summary: `Move this chat to ${node.name}?`, details: [why.trim(), `What I'd take along:\n${move.handoff}`].filter(Boolean).join("\n\n"), move });
     this.hub.postMessage({ channelId: run.channelId, threadId: run.threadId, author: { kind: "agent", id: agent.id }, body: `Move this chat to ${node.name}? ${why.trim()}`.trim(), parts: [{ type: "approval", approvalId: approval.id }], route: false });
     this.hub.broadcast(agent.workspaceId, { type: "approval", approval }, this.hub.audience(run.channelId));
-    return { status: "asked", message: `Asked ${owner} whether to move this chat to ${node.name}. End your turn now; if they say yes, your next reply runs there.` };
+    return { status: "asked", message: `Asked ${owner} whether to move this chat to ${node.name}. The card already asks them, so end your turn now without a reply; if they say yes, your next reply runs there.` };
   }
 
   /** Its owner answered: a yes moves the chat; the agent hears either way (the returned line). */

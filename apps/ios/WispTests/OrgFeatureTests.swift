@@ -138,7 +138,8 @@ final class OrgFeatureTests: XCTestCase {
     store.agents = [Agent(id: "a1", handle: "nova", name: "Nova", harness: "claude-code", status: .busy)]
     store.activitySteps["a1"] = ["Opened the site repo", "Editing the pricing page"]
     let screens: [(String, AnyView)] = [
-      ("Mods", AnyView(NavigationStack { FeaturesView() }.environment(store))),
+      ("Item page", AnyView(NavigationStack { MarketItemPage(key: .tasks) }.environment(store))),
+      ("Apple", AnyView(NavigationStack { AppleView() }.environment(store))),
       ("Agent defaults", AnyView(NavigationStack { AgentDefaultsView() }.environment(store))),
       ("New workspace", AnyView(NewOrgSheet().environment(store))),
       ("Agent work", AnyView(AgentWorkSheet(agentId: "a1").environment(store))),

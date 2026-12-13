@@ -48,9 +48,9 @@ describe("model, effort and access flags", () => {
     expect(d).not.toContain("--effort");
     expect(d[d.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
     expect(claudeArgs({ prompt: "", cwd: "/", access: "full" })).toContain("bypassPermissions");
-    const fast = claudeArgs({ prompt: "", cwd: "/", fast: true });
+    const fast = claudeArgs({ prompt: "", cwd: "/", fast: true, access: "full" });
     expect(JSON.parse(fast[fast.indexOf("--settings") + 1])).toEqual({ fastMode: true });
-    expect(d).not.toContain("--settings");
+    expect(claudeArgs({ prompt: "", cwd: "/", access: "full" })).not.toContain("--settings");
   });
 
   it("codex, including resume (which has no -s flag)", () => {

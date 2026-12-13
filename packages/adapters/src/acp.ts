@@ -3,7 +3,7 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type ModelOption } from "@bubble-ai/core";
+import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunResult } from "./types.ts";
 import { commandVersion, killProcessTree, launched, spawnCommand, stopProcess, versionLine, type KillOptions } from "./process.ts";
 
@@ -273,12 +273,45 @@ async function chooseEffort(conn: AcpConnection, sessionId: string, session: Jso
   if (opt && value) await conn.request("session/set_config_option", { sessionId, configId: opt.id, value: value.value ?? value.id }, 15_000).catch(() => {});
 }
 
-/** Full access turns on a mode that skips the agent's own approvals, when it has one ("yolo", "bypassPermissions"). */
-async function chooseMode(conn: AcpConnection, sessionId: string, session: Json, access: AccessLevel) {
-  const modes: Json[] = session?.modes?.availableModes ?? [];
+/**
+ * The agent's own pick of the harness's permission modes when it has one there; otherwise full
+ * access turns on a mode that skips the agent's own approvals ("yolo", "bypassPermissions") and
+ * read-only a planning one. A mode that counts as more than the run's access (the device turned
+ * full access off) is never set.
+ */
+async function chooseMode(conn: AcpConnection, sessionId: string, session: Json, access: AccessLevel, picked?: string | null) {
+  const { modes = [] } = acpModes(session);
+  const allowed = (m: HarnessMode) => RANK[m.access] <= RANK[access];
+  const mine = picked ? modes.find((m) => m.id === picked && allowed(m)) : undefined;
   const want = access === "full" ? /yolo|bypass|full|auto/i : access === "read-only" ? /plan|read|ask/i : null;
-  const mode = want && modes.find((m) => want.test(`${m.id} ${m.name ?? ""}`));
-  if (mode) await conn.request("session/set_mode", { sessionId, modeId: mode.id }, 15_000).catch(() => {});
+  const mode = mine ?? (want ? modes.find((m) => want.test(`${m.id} ${m.label}`) && allowed(m)) : undefined);
+  if (!mode) return;
+  const opt = (session?.configOptions ?? []).find((o: Json) => o?.category === "mode");
+  if (!session?.modes && opt) await conn.request("session/set_config_option", { sessionId, configId: opt.id, value: mode.id }, 15_000).catch(() => {});
+  else await conn.request("session/set_mode", { sessionId, modeId: mode.id }, 15_000).catch(() => {});
+}
+
+const RANK: Record<AccessLevel, number> = { "read-only": 0, edit: 1, full: 2 };
+
+/** What a mode counts as, from its id and name: skipping approvals is full access, planning or reading is read-only. Exported for tests. */
+export function modeAccess(text: string): AccessLevel {
+  if (/yolo|bypass|full|danger|unrestricted/i.test(text)) return "full";
+  if (/plan|read[-_ ]?only|readonly|\bread\b|view/i.test(text)) return "read-only";
+  return "edit";
+}
+
+/** Categories Bubble AI picks itself (model, effort, mode); the rest of an agent's config options are its other settings. */
+const OWN_CATEGORIES = new Set(["model", "thought_level", "mode"]);
+
+/** The agent's own values for its other config options, where the session has them and the value is one it offers. */
+async function chooseSettings(conn: AcpConnection, sessionId: string, session: Json, settings: RunInput["harnessSettings"]) {
+  if (!settings) return;
+  for (const opt of acpOptions(session).options ?? []) {
+    const v = settings[opt.id];
+    if (v === undefined || v === null) continue;
+    const value = opt.choices?.find((c) => c.value === String(v))?.value;
+    if (value !== undefined) await conn.request("session/set_config_option", { sessionId, configId: opt.id, value }, 15_000).catch(() => {});
+  }
 }
 
 function lastLine(s: string) {
@@ -356,9 +389,10 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
           if (!sessionId) throw new Error(`${info.label} didn't start a session`);
           onEvent({ type: "session", id: sessionId });
         }
-        await chooseMode(conn, sessionId!, session, input.access ?? "edit");
+        await chooseMode(conn, sessionId!, session, input.access ?? "edit", input.mode);
         await chooseModel(conn, sessionId!, session, input.model);
         await chooseEffort(conn, sessionId!, session, input.effort);
+        await chooseSettings(conn, sessionId!, session, input.harnessSettings);
 
         prompting = true;
         const res = await conn.request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] });
@@ -406,7 +440,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         await conn.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } }, 20_000);
         const session = await conn.request("session/new", { cwd: dir ?? `${place!.home}/files`, mcpServers: [] }, place ? 60_000 : 20_000);
         const listed = await Promise.race([commands, new Promise((r) => setTimeout(() => r(null), 3000).unref())]);
-        return { ...base, ...acpModels(session), commands: acpCommands(listed) };
+        return { ...base, ...acpModels(session), ...acpModes(session), ...acpOptions(session), commands: acpCommands(listed) };
       } catch {
         return base;
       } finally {
@@ -427,7 +461,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
  * Commands that make no sense in a chat run one message at a time: Bubble AI has its own (/new, /compact,
  * /stop, /model, /context), or they act on a running turn that Bubble AI's runs never leave open.
  */
-const ACP_CHAT_SKIP = new Set(["new", "reset", "clear", "compact", "compress", "model", "context", "steer", "queue", "stop"]);
+const ACP_CHAT_SKIP = new Set(["new", "reset", "clear", "compact", "compress", "model", "mode", "config", "context", "steer", "queue", "stop"]);
 
 /** The commands from an available_commands_update; an agent runs them when a prompt starts with "/name". Exported for tests. */
 export function acpCommands(list: Json): CommandOption[] {
@@ -452,6 +486,33 @@ export function acpModels(session: Json): Pick<HarnessCatalog, "models" | "effor
   }
   const efforts = flat(effortOpt).map((o) => String(o.value ?? o.id));
   return { models: models.slice(0, 200), efforts, defaultModel, defaultEffort: effortOpt?.currentValue ?? undefined };
+}
+
+/** The permission modes a session/new response offers (its `modes`, or a "mode" config option). Exported for tests. */
+export function acpModes(session: Json): Pick<HarnessCatalog, "modes" | "defaultMode"> {
+  const listed: Json[] = Array.isArray(session?.modes?.availableModes) ? session.modes.availableModes : [];
+  const opt = (session?.configOptions ?? []).find((o: Json) => o?.category === "mode");
+  const raw = listed.length ? listed.map((m) => ({ id: m.id, name: m.name, description: m.description })) : (opt?.options ?? []).flatMap((o: Json) => (Array.isArray(o.options) ? o.options : [o])).map((o: Json) => ({ id: o.value ?? o.id, name: o.name, description: o.description }));
+  const modes = raw
+    .filter((m: Json) => typeof m.id === "string" && m.id.trim())
+    .slice(0, 30)
+    .map((m: Json) => ({ id: String(m.id).slice(0, 64), label: String(m.name ?? m.id).slice(0, 80), ...(m.description ? { description: shortDescription(m.description) } : {}), access: modeAccess(`${m.id} ${m.name ?? ""}`) }));
+  if (!modes.length) return {};
+  const current = listed.length ? session.modes.currentModeId : opt?.currentValue;
+  return { modes, ...(typeof current === "string" ? { defaultMode: current } : {}) };
+}
+
+/** A session's other config options (not its model, effort or mode), as settings an agent can pick for itself. Exported for tests. */
+export function acpOptions(session: Json): Pick<HarnessCatalog, "options"> {
+  const options = ((session?.configOptions ?? []) as Json[])
+    .filter((o) => typeof o?.id === "string" && !OWN_CATEGORIES.has(o.category) && o.id !== "model" && (o.type === "select" || Array.isArray(o.options)))
+    .slice(0, 100)
+    .map((o) => {
+      const choices = (o.options ?? []).flatMap((c: Json) => (Array.isArray(c.options) ? c.options : [c])).filter((c: Json) => (c.value ?? c.id) !== undefined).slice(0, 100).map((c: Json) => ({ value: String(c.value ?? c.id), ...(c.name ? { label: String(c.name).slice(0, 120) } : {}) }));
+      return { id: String(o.id).slice(0, 120), label: String(o.name ?? o.id).slice(0, 120), ...(o.description ? { description: shortDescription(o.description) } : {}), type: "enum" as const, choices, ...(o.currentValue !== undefined ? { default: String(o.currentValue) } : {}) };
+    })
+    .filter((o) => o.choices.length);
+  return options.length ? { options } : {};
 }
 
 /**

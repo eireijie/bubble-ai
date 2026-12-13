@@ -301,8 +301,10 @@ describe("Google Drive and Dropbox", () => {
     expect(u.searchParams.get("redirect_uri")).toBe(`${base}/api/storage/oauth/callback`);
     const back = (await api("GET", `/api/storage/oauth/callback?state=${u.searchParams.get("state")}&code=${code}`, undefined, "")) as any;
     expect(back.status).toBe(302);
-    expect(back.location).toMatch(/storage=ok#\/settings\/storage\/stor_/);
-    return decodeURIComponent(back.location.split("/").pop());
+    // back to Storage's page in the Marketplace, where the new connection is listed
+    expect(back.location).toBe("/?storage=ok#/marketplace/app/m:storage");
+    const conns = (await api("GET", "/api/storage")).data.connections.filter((c: any) => c.service === service);
+    return conns[conns.length - 1].id as string;
   };
 
   it("signs in to Drive through the workspace's own Google app and works by path", async () => {

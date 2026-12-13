@@ -16,11 +16,11 @@ Every machine gets its own git checkout of Bubble AI and runs it from there. Upd
 ```bash
 # the hub, on macOS or Linux (Windows: irm https://raw.githubusercontent.com/eireijie/bubble-ai/main/install.ps1 | iex)
 curl -fsSL https://raw.githubusercontent.com/eireijie/bubble-ai/main/install.sh | bash -s -- --hub-server
-# a device, with the token the person got from Devices → Add device
+# a device, with the token the person got from Settings → Devices → Add a device
 curl -fsSL <hub URL>/install.sh | bash -s -- --hub <hub URL> --token <token> --name "<device name>"
 ```
 
-It clones to `~/bubble-ai` (`--dir` to change it; an existing `~/wisp` from before the rename is reused), installs dependencies, links `bubble-ai` (and the older name `wisp`) into `~/.local/bin`, and runs `bubble-ai service install hub|node`, which starts it at login. With `--hub-server` it also runs `bubble-ai service install node --local`, so the hub's own computer becomes the owner's device as soon as they make their account (no token; `--no-device` skips it), prints the computer's Wi-Fi address and opens the browser (`--no-open` skips it). Setup in the browser then starts with Tailscale, so Bubble AI works from anywhere: a LaunchAgent on macOS, a systemd user service on Linux (or a system service when run as root), a task at sign-in on Windows. On a dedicated Linux server, follow the steps below instead so the hub runs as its own user.
+It clones to `~/bubble-ai` (`--dir` to change it; an existing `~/wisp` from before the rename is reused), installs dependencies, links `bubble-ai` (and the older name `wisp`) into `~/.local/bin`, and runs `bubble-ai service install hub|node`, which starts it at login. With `--hub-server` it also runs `bubble-ai service install node --local`, so the hub's own computer becomes the owner's device as soon as they make their account (no token; `--no-device` skips it), prints the setup link and opens it (`--no-open` skips opening it). The browser then walks through Welcome, below. The service is a LaunchAgent on macOS, a systemd user service on Linux (or a system service when run as root), or a task at sign-in on Windows. On a dedicated Linux server, follow the steps below instead so the hub runs as its own user.
 
 ## Ground rules
 
@@ -88,13 +88,24 @@ Run it as a service. On Linux, use the [hub systemd unit in Deploying](docs/depl
 
 **HTTPS (needed to install the app on a phone):** if the person uses Tailscale, install it (`curl -fsSL https://tailscale.com/install.sh | sh`) and run `tailscale up --hostname wisp`. That prints a login link: give it to the person to approve. Then run `tailscale serve --bg 4747`; the hub is at `https://wisp.<tailnet>.ts.net`. The first visit takes up to a minute while the certificate is issued. Other options are in [docs/deploy.md](docs/deploy.md#reaching-it-from-your-phone).
 
-**Then hand over to the person:** give them the hub's URL and ask them to:
-1. Create the workspace and their account.
-2. Go to **Devices → Add device** for each device, which gives a token.
+**Then hand over to the person:** give them the hub's URL (the setup link, `http://<hub>:4747/#/setup/<code>`, until the first account exists) and ask them to finish Welcome, below. Another computer joins from **Settings → Devices → Add a device**, which gives a token.
+
+### Welcome, the first run in the browser
+
+After **Make your Bubble AI** (the account), Welcome is one stage:
+
+1. **Your agent.** Name it.
+2. **How should it start?** Simple or Advanced.
+3. **Where should it work?** The shared computer, this computer, or none. Owners see this. The shared computer is the usual choice.
+4. **Which AI app?** Sign in, or **Set up later**. If no computer is connected, this step offers **Add a device** (Settings → Devices) instead of waiting.
+5. **Use Bubble AI away from home.** Tailscale, or **Only at home for now**. A hub that already has a public address skips this.
+6. **Introduce yourself.** Advanced only. Simple goes straight to the chat.
+
+The **Computers** page is where you add a Linux computer for an agent (**Add a computer**). **Settings → Devices** is the connected machines: **Add a device**, **Phone**, and **Away from home**.
 
 ## 4. Install a device
 
-You need the hub's URL and a device token from **Devices → Add device**.
+You need the hub's URL and a device token from **Settings → Devices → Add a device**.
 
 ```bash
 npm link                      # optional: puts `bubble-ai` on PATH; otherwise use `node bin/bubble-ai.mjs`
@@ -107,13 +118,13 @@ The last command saves the hub, token and name to `~/.bubble-ai/node.json`, star
 - **New harness later:** run `bubble-ai service install node` again so its folder is on the saved `PATH`.
 - **Screen access:** a device's own screen is off by default. Only if the person wants to use it from Bubble AI (and lend it to agents) do they run `bubble-ai node screen on`, and macOS then needs **Screen Recording** and **Accessibility** for whatever runs `bubble-ai node`. `bubble-ai doctor` prints exactly what to add. Tell the person; don't run it or change it yourself.
 
-**VMs:** agents work on VMs on the device, so `bubble-ai setup` matters. It asks before installing a VM engine: ask the person and pass their answer on (or run `bubble-ai setup --yes` once they've agreed). On a Mac with Apple silicon it installs Apple's `container` with Homebrew; on Linux it prints the commands for Docker or Podman, which need `sudo`, so leave those to the person. It then gets the VM image (a download, or a build of a few minutes). In the app, **Get started → Give your agents a computer** creates the first VM.
+**VMs:** agents work on VMs on the device, so `bubble-ai setup` matters. It asks before installing a VM engine: ask the person and pass their answer on (or run `bubble-ai setup --yes` once they've agreed). On a Mac with Apple silicon it installs Apple's `container` with Homebrew; on Linux it prints the commands for Docker or Podman, which need `sudo`, so leave those to the person. It then gets the VM image (a download, or a build of a few minutes). In the app, Welcome's **Where should it work**, or later **Computers → Add a computer**, creates the first one. The image is fetched then, or earlier by `bubble-ai setup` after the person agrees. It is not downloaded just because the device connected.
 
 ## 5. Check and report
 
 - **Hub:** the service is active, `/healthz` answers, and the URL loads in a browser.
-- **Device:** the device shows **online** in **Devices**, with its version, and `bubble-ai doctor` lists the harnesses you expect.
-- **Report:** tell the person what's left for them, such as creating the workspace, creating their agents' computer and first agent in **Get started**, and signing the harness in inside the VM (the agent's **Computer** tab → **Sign in**).
+- **Device:** the device shows **online** in **Settings → Devices**, with its version, and `bubble-ai doctor` lists the harnesses you expect.
+- **Report:** tell the person what's left for them, such as creating the account and finishing Welcome (the agent, where it works, and its AI), and signing the harness in inside the VM (the agent's **Computer** tab → **Sign in**).
 
 ## Starting over
 

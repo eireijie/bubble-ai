@@ -4,7 +4,7 @@ import PhotosUI
 
 /**
  * An agent's profile (round 11, board 12): its bubble, name and what it does, Edit and Message, then
- * one short list (Library, Computer; Apps and skills, Routines, Memory; Notifications). Edit holds the
+ * one short list (Library, Computer, Watching; Apps and skills, Routines, Memory; Notifications). Edit holds the
  * name, look, background, voice and brain; the rarer pages (recent runs, who can message, background
  * checks, connections, permissions, remove) are under ⋯.
  */
@@ -106,7 +106,7 @@ enum AgentMorePage: Hashable, Identifiable { case runs, who, background, connect
 
 /**
  * The agent's one short list (boards 10 and 12), the same in the chat's swipe-in panel and on its
- * profile: Library and Computer; under Set up, Apps and skills, Routines and Memory; then Notifications.
+ * profile: Library, Computer and Watching; under Set up, Apps and skills, Routines and Memory; then Notifications.
  */
 struct AgentShortList: View {
   @Environment(Store.self) private var store
@@ -114,6 +114,7 @@ struct AgentShortList: View {
   /** the panel says less under the switch */
   var compact = false
   @State private var action = FormAction()
+  @State private var watching: WatchingInfo?
 
   private var current: Agent { store.agent(agent.id) ?? agent }
   private var device: AgentNode? { store.nodes.first { $0.id == current.nodeId } }
@@ -137,6 +138,7 @@ struct AgentShortList: View {
         if store.canViewComputers {
           link("Computer", id: "agent-computer", icon: "desktopcomputer", value: computerValue) { AgentComputerView(agent: current) }
         }
+        link("Watching", id: "agent-watching", icon: "eye", value: watching?.word) { AgentWatchingPage(agent: current) }
       }
       VStack(alignment: .leading, spacing: 6) {
         Text("Set up").font(.system(size: 13)).foregroundStyle(Palette.faint).padding(.horizontal, 14)
@@ -171,6 +173,8 @@ struct AgentShortList: View {
       }
       AgentError(text: action.error)
     }
+    .task(id: store.backgroundVersion) { watching = await store.watchingInfo(current.id) ?? watching }
+    .onAppear { Task { watching = await store.watchingInfo(current.id) ?? watching } }
   }
 
   private var computerValue: String? {

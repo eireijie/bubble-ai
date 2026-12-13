@@ -95,7 +95,7 @@ struct UsageReport: Decodable, Equatable {
   var background: Background
 }
 
-/** A setting or mod an agent changed for someone, kept so they can see it and undo it. */
+/** A setting or item an agent changed for someone, kept so they can see it and undo it. */
 struct Change: Decodable, Identifiable {
   var id: String
   var agentId: String

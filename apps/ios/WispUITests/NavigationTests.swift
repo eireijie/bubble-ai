@@ -30,7 +30,7 @@ final class NavigationTests: XCTestCase {
     app.buttons["new-menu"].tap()
     XCTAssertTrue(app.buttons["New chat"].waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["New team"].exists)
-    XCTAssertTrue(app.buttons["New agent"].exists || app.buttons["Browse teams"].exists)
+    XCTAssertTrue(app.buttons["New agent"].exists || app.buttons["Teams"].exists)
     settle(); shot("new-menu")
     app.buttons["New chat"].tap()
     settle(); shot("new-chat")

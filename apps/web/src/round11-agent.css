@@ -6,7 +6,7 @@
 :root { --r11-page: #f2f2f5; }
 :root[data-mode="dark"] { --r11-page: #0e0e11; }
 .r11-page { background: var(--r11-page); }
-.r11-grp { margin-inline: 14px; border-radius: 16px; background: var(--r11-card); overflow: hidden; }
+.r11-grp { margin-inline: 14px; border-radius: 16px; background: var(--r11-card); overflow: hidden; flex-shrink: 0; }
 .r11-li { display: flex; align-items: center; gap: 12px; min-height: 48px; width: 100%; padding: 0 14px; font-size: 15px; text-align: left; color: var(--ink); border-bottom: 1px solid var(--line); outline: none; }
 .r11-li:last-child { border-bottom: 0; }
 a.r11-li:hover, button.r11-li:hover, a.r11-li:focus-visible, button.r11-li:focus-visible { background: var(--hover); }

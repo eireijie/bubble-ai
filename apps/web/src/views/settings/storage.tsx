@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, Folder, Plus, Server, X } from "lucide-react";
 import { STORAGE_SERVICES, type LoginSummary, type StorageAccess, type StorageConnection, type StorageEntry, type StorageFolder, type StorageService } from "@bubble-ai/core";
 import { api } from "../../api.ts";
-import { go, useRoute } from "../../router.ts";
 import { useStore } from "../../store.ts";
 import { AppTile, Dlg, Item, Label, Labeled, Note, Panel, Prim, Sec, Seg, TextBox, Tile } from "../../components/MarketParts.tsx";
 import { cx } from "../../components/ui.tsx";
@@ -32,12 +31,12 @@ const hostOf = (url: string | null) => {
 };
 
 /**
- * Settings → Storage (the Storage mod): owners connect Nextcloud, a NAS, Google Drive or
- * Dropbox, and choose which folders agents may use and which agents. Members can look.
+ * Storage, a Marketplace item (its page there, once added): owners connect Nextcloud, a NAS,
+ * Google Drive or Dropbox, and choose which folders agents may use and which agents. Members can look.
  */
 export function StoragePage() {
-  const route = useRoute();
-  const item = route.view === "settings" ? (route.item ?? null) : null;
+  // one connection's page, in place
+  const [item, setItem] = useState<string | null>(null);
   const isOwner = useStore((s) => s.me)?.role === "owner";
   const agents = useStore((s) => s.agents);
   const [view, setView] = useState<StorageView | null>(null);
@@ -53,7 +52,7 @@ export function StoragePage() {
       history.replaceState(null, "", location.pathname + location.hash);
     }
   }, []);
-  const open = (id: string | null) => go({ view: "settings", page: "storage", item: id });
+  const open = (id: string | null) => setItem(id);
 
   const conn = item ? view?.connections.find((c) => c.id === item) : undefined;
   if (item && view) {

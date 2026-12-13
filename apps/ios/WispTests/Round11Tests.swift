@@ -19,8 +19,8 @@ final class Round11Tests: XCTestCase {
   func testTourPlacesLandOnTheRightTab() {
     XCTAssertEqual(Tour.Place.memory.tab, .memory)
     XCTAssertEqual(Tour.Place.marketplace.tab, .marketplace)
-    // your profile is a sheet over Chats, opened from your initials; the Inbox and Mods are in it
-    for p in [Tour.Place.settings, .usage, .ai, .inbox, .mods] {
+    // your profile is a sheet over Chats, opened from your initials; the Inbox is in it
+    for p in [Tour.Place.settings, .usage, .ai, .inbox] {
       XCTAssertEqual(p.tab, .chats)
       XCTAssertTrue(p.inSettings)
     }

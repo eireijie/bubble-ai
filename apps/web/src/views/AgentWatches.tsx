@@ -1,11 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Eye } from "lucide-react";
-import type { Agent, Watch } from "@bubble-ai/core";
+import { useCallback, useEffect, useState } from "react";
+import type { Agent, AgentWatching } from "@bubble-ai/core";
 import { api } from "../api.ts";
-import { CARD, Toggle } from "./AgentSections.tsx";
-import { cx, timeAgo } from "../components/ui.tsx";
-
-type WatchRow = Pick<Watch, "id" | "label" | "agentIds" | "paused" | "everyMinutes" | "lastPolledAt" | "lastError">;
+import { useStore } from "../store.ts";
+import { Toggle } from "./AgentSections.tsx";
+import "../round11-agent.css";
 
 /** "Every 15 min", "Every hour", "Every 3 hours". */
 export function everyLine(minutes: number): string {
@@ -14,75 +12,103 @@ export function everyLine(minutes: number): string {
   return h === 1 ? "Every hour" : `Every ${h} hours`;
 }
 
+/** What one agent watches for the person signed in (GET /api/agents/:id/watching), and a way to load it again. */
+export function useWatching(agentId: string) {
+  const version = useStore((s) => s.backgroundVersion + s.skillsVersion);
+  const [watching, setWatching] = useState<AgentWatching | null>(null);
+  const load = useCallback(() => api<AgentWatching>("GET", `/api/agents/${agentId}/watching`).then(setWatching, () => setWatching(null)), [agentId]);
+  useEffect(() => {
+    void load();
+  }, [load, version]);
+  return [watching, load, setWatching] as const;
+}
+
+/** The profile's Watching row value: the apps it watches, or "Nothing". */
+export function watchingWord(w: AgentWatching | null): string | undefined {
+  if (!w) return undefined;
+  const apps = [...new Set(w.watching.filter((x) => !x.paused).map((x) => x.app))];
+  if (!apps.length) return "Nothing";
+  return apps.length <= 2 ? apps.join(", ") : `${apps.slice(0, 2).join(", ")} +${apps.length - 2}`;
+}
+
 /**
- * What it watches: each of your apps this agent keeps an eye on, with a switch to pause it and Stop.
- * Stop takes this agent off the watch; a watch nobody else is on goes away with it.
+ * Watching: whether it checks in on its own (the switch), what it tells you about, each with Stop,
+ * and the connected apps it doesn't watch, with why in a word or two.
  */
-export function AgentWatches({ agent, bare = false }: { agent: Pick<Agent, "id" | "name">; /** no heading: it is the page's own (the profile's Watches) */ bare?: boolean }) {
-  const [watches, setWatches] = useState<WatchRow[] | null>(null);
+export function WatchingPage({ agent, backgroundOn }: { agent: Pick<Agent, "id" | "name">; /** the Background agents item is added */ backgroundOn: boolean }) {
+  const [w, load, setW] = useWatching(agent.id);
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
 
-  const load = useCallback(() => {
-    api<{ watches: WatchRow[] }>("GET", "/api/watches").then(
-      (r) => setWatches(r.watches.filter((w) => w.agentIds.includes(agent.id))),
-      () => setWatches([]),
-    );
-  }, [agent.id]);
-  useEffect(load, [load]);
-
-  const pause = async (w: WatchRow, paused: boolean) => {
+  const checkIns = async (enabled: boolean) => {
     setError(null);
-    setWatches((list) => list?.map((x) => (x.id === w.id ? { ...x, paused } : x)) ?? null);
+    setW((cur) => (cur ? { ...cur, checksIn: enabled } : cur));
     try {
-      await api("PATCH", `/api/watches/${w.id}`, { paused });
-    } catch (e) {
-      setError((e as Error).message);
-      load();
-    }
-  };
-  const stop = async (w: WatchRow) => {
-    if (confirm !== w.id) {
-      setConfirm(w.id);
-      clearTimeout(timer.current);
-      timer.current = setTimeout(() => setConfirm(null), 3500);
-      return;
-    }
-    setConfirm(null);
-    setError(null);
-    try {
-      const rest = w.agentIds.filter((id) => id !== agent.id);
-      if (rest.length) await api("PATCH", `/api/watches/${w.id}`, { agentIds: rest });
-      else await api("DELETE", `/api/watches/${w.id}`);
-      setWatches((list) => list?.filter((x) => x.id !== w.id) ?? null);
+      await api("PUT", `/api/agents/${agent.id}/background`, { enabled });
     } catch (e) {
       setError((e as Error).message);
     }
+    await load();
+  };
+  const stop = async (watchId: string) => {
+    setError(null);
+    setW((cur) => (cur ? { ...cur, watching: cur.watching.filter((x) => x.watchId !== watchId) } : cur));
+    try {
+      const all = await api<{ watches: { id: string; agentIds: string[] }[] }>("GET", "/api/watches");
+      const rest = all.watches.find((x) => x.id === watchId)?.agentIds.filter((id) => id !== agent.id) ?? [];
+      if (rest.length) await api("PATCH", `/api/watches/${watchId}`, { agentIds: rest });
+      else await api("DELETE", `/api/watches/${watchId}`);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    await load();
   };
 
+  if (!w) return null;
   return (
-    <section aria-label="What it watches" data-watches className="scroll-mt-3 space-y-2">
-      {!bare && <h3 className="px-1 text-[13px] font-medium text-muted">What it watches</h3>}
-      <div className={CARD}>
-        {watches === null && <div className="flex min-h-[46px] items-center px-3.5 text-[13px] text-muted">Loading…</div>}
-        {watches?.length === 0 && <div className="flex min-h-[46px] items-center px-3.5 text-[13px] text-muted">Nothing yet. Ask {agent.name} in chat to keep an eye on an app.</div>}
-        {watches?.map((w) => (
-          <div key={w.id} className="flex min-h-[54px] items-center gap-3 px-3.5 py-1.5">
-            <Eye size={17} strokeWidth={1.8} className={cx("shrink-0 text-muted transition-opacity", w.paused && "opacity-50")} aria-hidden />
-            <div className={cx("min-w-0 flex-1 transition-opacity", w.paused && "opacity-60")}>
-              <div className="truncate text-[14px] font-medium">{w.label}</div>
-              <div className={cx("truncate text-[12px]", w.lastError ? "text-st-needs" : "text-muted")}>{w.paused ? "Paused" : w.lastError ? w.lastError : `${everyLine(w.everyMinutes)}${w.lastPolledAt ? ` · looked ${timeAgo(w.lastPolledAt)}` : ""}`}</div>
-            </div>
-            <Toggle label={`Watch ${w.label}`} on={!w.paused} onChange={(on) => void pause(w, !on)} />
-            <button type="button" onClick={() => void stop(w)} className={cx("h-8 shrink-0 rounded-full px-3 text-[13px] font-medium transition-colors", confirm === w.id ? "bg-bad text-white" : "text-bad hover:bg-hover")}>
-              {confirm === w.id ? "Stop it" : "Stop"}
-            </button>
-          </div>
-        ))}
+    <div className="space-y-4.5" data-watching>
+      <div className="r11-grp mx-0!">
+        <div className="r11-li">
+          <span className="min-w-0 truncate">Checks in on its own</span>
+          <span className="r11-r">
+            {w.checksIn && <span className="truncate">{everyLine(w.everyMinutes)}</span>}
+            <Toggle label={`${agent.name} checks in on its own`} on={w.checksIn} disabled={!backgroundOn} onChange={(v) => void checkIns(v)} />
+          </span>
+        </div>
       </div>
+      {w.watching.length > 0 && (
+        <section aria-label="Tells you when">
+          <div className="r11-sec px-1!">Tells you when</div>
+          <div className="r11-grp mx-0!">
+            {w.watching.map((x) => (
+              <div key={x.watchId} className="r11-li min-h-14! py-2">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate">{x.app}</span>
+                  <span className={x.lastError ? "truncate text-[13px] text-st-needs" : "truncate text-[13px] text-muted"}>{x.lastError ?? (x.paused ? "Paused" : x.what)}</span>
+                </div>
+                <button type="button" onClick={() => void stop(x.watchId)} className="r11-pill" aria-label={`Stop watching ${x.app}`}>
+                  Stop
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+      {w.notWatching.length > 0 && (
+        <section aria-label="Not watched">
+          <div className="r11-sec px-1!">Not watched</div>
+          <div className="r11-grp mx-0!">
+            {w.notWatching.map((x) => (
+              <div key={x.connectorId} className="r11-li">
+                <span className="min-w-0 truncate">{x.name}</span>
+                <span className="r11-r">
+                  <span className="truncate">{x.word}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
       {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
-    </section>
+    </div>
   );
 }

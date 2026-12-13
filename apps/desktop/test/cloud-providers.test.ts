@@ -28,7 +28,7 @@ function mock(host: string, routes: (c: Call) => unknown) {
     }
     if (url.host === "203.0.113.9") throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ERR_TLS_CERT_ALTNAME_INVALID" } });
     if (url.pathname === "/api/setup" && method === "GET") return json({ needsSetup: true });
-    if (url.pathname === "/api/setup" && method === "POST") return headers["x-wisp-setup-key"] === key ? json({ token: "session" }) : json({}, 403);
+    if (url.pathname === "/api/setup" && method === "POST") return headers["x-bubble-setup-key"] === key ? json({ token: "session" }) : json({}, 403);
     if (url.pathname === "/api/me") return json({});
     throw new Error(`unexpected ${method} ${url.href}`);
   };

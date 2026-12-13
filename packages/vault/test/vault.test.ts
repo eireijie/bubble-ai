@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { OUTSIDE_AUTHOR, Vault, fillFrontmatter, guessType, parseNote } from "../src/index.ts";
+import { OUTSIDE_AUTHOR, Vault, fillFrontmatter, guessType, linkResolver, parseNote, parseSearch, rewriteLinks } from "../src/index.ts";
 
 const me = { name: "Tester", email: "t@example.com" };
 let dir: string;
@@ -169,6 +169,138 @@ describe("Vault", () => {
     expect((await vault.read("agents/a/log")).content).toBe("first\nsecond\n");
     await vault.move("agents/a/log", "agents/a/archive/log", me);
     expect(vault.list().map((n) => n.path)).toEqual(["agents/a/archive/log.md"]);
+  });
+});
+
+describe("links people type", () => {
+  const notes = [
+    { path: "shared/topics/cloudflare-pages.md", title: "Cloudflare Pages" },
+    { path: "shared/topics/Deploy_Guide.md", title: "How we deploy" },
+    { path: "shared/plan.md", title: "Plan" },
+    { path: "agents/a/plan.md", title: "My plan" },
+    { path: "shared/Cloudflare Pages.md", title: "Exact name wins" },
+  ];
+
+  it("match file names ignoring case, spaces, dashes and underscores, then titles", () => {
+    const r = linkResolver(notes.filter((n) => n.path !== "shared/Cloudflare Pages.md"));
+    expect(r("Cloudflare Pages")).toBe("shared/topics/cloudflare-pages.md");
+    expect(r("cloudflare_pages")).toBe("shared/topics/cloudflare-pages.md");
+    expect(r("deploy guide")).toBe("shared/topics/Deploy_Guide.md");
+    expect(r("How we deploy")).toBe("shared/topics/Deploy_Guide.md");
+    expect(r("topics/Cloudflare Pages")).toBe("shared/topics/cloudflare-pages.md");
+    expect(r("shared/topics/cloudflare pages.md")).toBe("shared/topics/cloudflare-pages.md");
+    expect(r("Nowhere")).toBeNull();
+    expect(r("")).toBeNull();
+  });
+
+  it("let the exact path and the exact file name win over looser matches", () => {
+    const r = linkResolver(notes);
+    expect(r("Cloudflare Pages")).toBe("shared/Cloudflare Pages.md");
+    expect(r("cloudflare-pages")).toBe("shared/topics/cloudflare-pages.md");
+    expect(r("agents/a/plan")).toBe("agents/a/plan.md");
+    // the same name in several places: the linking note's own folder wins
+    expect(r("Plan", "agents/a/notes.md")).toBe("agents/a/plan.md");
+    expect(r("Plan", "shared/x.md")).toBe("shared/plan.md");
+    // a title never beats a file name
+    expect(linkResolver([{ path: "a/x.md", title: "Plan" }, { path: "b/plan.md", title: "Other" }])("Plan")).toBe("b/plan.md");
+  });
+
+  it("resolve in the vault, its backlinks and its graph", async () => {
+    await vault.write("shared/topics/cloudflare-pages.md", "# Cloudflare Pages\nWhere the site lives.", me);
+    await vault.write("shared/launch.md", "# Launch\nDeploy to [[Cloudflare Pages]] after [[Missing note]].", me);
+    expect(vault.resolveLink("Cloudflare Pages", "shared/launch.md")).toBe("shared/topics/cloudflare-pages.md");
+    expect(vault.backlinks("shared/topics/cloudflare-pages.md")).toEqual(["shared/launch.md"]);
+    expect(vault.linksOut("shared/launch.md").sort((a, b) => a.target.localeCompare(b.target))).toEqual([
+      { target: "cloudflare pages", path: "shared/topics/cloudflare-pages.md" },
+      { target: "missing note", path: null },
+    ]);
+    // only among notes the caller can read
+    expect(vault.linksOut("shared/launch.md", (p) => p !== "shared/topics/cloudflare-pages.md").find((l) => l.target === "cloudflare pages")!.path).toBeNull();
+    expect(vault.graph().edges).toContainEqual({ source: "shared/launch.md", target: "shared/topics/cloudflare-pages.md" });
+  });
+});
+
+describe("moving a note", () => {
+  it("rewrites links to it in the same commit, keeping headings and aliases", async () => {
+    await vault.write("shared/topics/cf.md", "# CF\nSee [[cf#Setup]] here.", me);
+    await vault.write("shared/launch.md", "Go to [[cf]], [[cf#Setup|the setup]], ![[cf]] and [[shared/topics/cf]].\nNot `[[cf]]` in code, nor [[other]].\n```\n[[cf]]\n```\n", me);
+    await vault.write("shared/other.md", "# Other\n[[launch]]", me);
+    const before = gitOut(dir, "rev-list", "--count", "HEAD");
+    const moved = await vault.move("shared/topics/cf.md", "shared/topics/cloudflare-pages.md", me);
+    expect(moved.relinked).toEqual(["shared/launch.md"]);
+    expect((await vault.read("shared/launch.md")).content).toBe(
+      "Go to [[cloudflare-pages]], [[cloudflare-pages#Setup|the setup]], ![[cloudflare-pages]] and [[shared/topics/cloudflare-pages]].\nNot `[[cf]]` in code, nor [[other]].\n```\n[[cf]]\n```\n",
+    );
+    // its own link to itself follows it too
+    expect((await vault.read("shared/topics/cloudflare-pages.md")).content).toBe("# CF\nSee [[cloudflare-pages#Setup]] here.");
+    expect(Number(gitOut(dir, "rev-list", "--count", "HEAD"))).toBe(Number(before) + 1);
+    expect(gitOut(dir, "log", "-1", "--format=%s")).toBe("Move shared/topics/cf.md -> shared/topics/cloudflare-pages.md and update links in 1 note");
+    expect(vault.backlinks("shared/topics/cloudflare-pages.md")).toEqual(["shared/launch.md"]);
+  });
+
+  it("leaves links that still land on it, and links that went elsewhere", async () => {
+    await vault.write("shared/plan.md", "# Plan", me);
+    await vault.write("agents/a/plan.md", "# Mine", me);
+    await vault.write("agents/a/notes.md", "[[plan]] is mine", me);
+    await vault.write("shared/index.md", "[[plan]] and [[Plan]]", me);
+    // a move to another folder keeps the name: [[plan]] still finds it, so nothing changes
+    const r = await vault.move("shared/plan.md", "shared/projects/plan.md", me);
+    expect(r.relinked).toEqual([]);
+    expect((await vault.read("shared/index.md")).content).toBe("[[plan]] and [[Plan]]");
+    expect((await vault.read("agents/a/notes.md")).content).toBe("[[plan]] is mine");
+  });
+
+  it("uses the full path when the new name is taken, skips notes the mover can't change, and won't overwrite", async () => {
+    await vault.write("shared/a.md", "# A", me);
+    await vault.write("shared/b.md", "# Other B", me);
+    await vault.write("shared/links.md", "[[a]] and [[A|the A note]]", me);
+    await vault.write("agents/y/links.md", "[[shared/a]]", me);
+    const r = await vault.move("shared/a.md", "shared/deep/b.md", me, { relink: (p) => !p.startsWith("agents/y/") });
+    expect((await vault.read("shared/links.md")).content).toBe("[[shared/deep/b]] and [[shared/deep/b|the A note]]");
+    expect(r.notRelinked).toEqual(["agents/y/links.md"]);
+    expect((await vault.read("agents/y/links.md")).content).toBe("[[shared/a]]");
+    await expect(vault.move("shared/links.md", "shared/b.md", me)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("rewrites only real links", () => {
+    expect(rewriteLinks("[[a]] `[[a]]` [[b|x]] ![[a#h|y]]", (t) => (t === "a" ? "z" : null))).toBe("[[z]] `[[a]]` [[b|x]] ![[z#h|y]]");
+  });
+});
+
+describe("search operators", () => {
+  it("are read like Obsidian's", () => {
+    expect(parseSearch('tag:#Launch path:shared/projects file:"Cloudflare Pages" "exact words" plain')).toEqual({
+      words: ["plain"],
+      phrases: ["exact words"],
+      tags: ["launch"],
+      paths: ["shared/projects"],
+      files: ["cloudflare pages"],
+    });
+    expect(parseSearch("just words here")).toEqual({ words: ["just", "words", "here"], phrases: [], tags: [], paths: [], files: [] });
+  });
+
+  it("narrow a search by tag, folder, file name and phrase", async () => {
+    await vault.write("shared/projects/apollo.md", "# Apollo\nThe launch went fine. #launch/q4", me);
+    await vault.write("shared/projects/zeus.md", "# Zeus\nWe fine-tuned the launch plan. #ops", me);
+    await vault.write("shared/topics/launch-notes.md", "# Launch notes\nThe launch went fine. #launch", me);
+    const paths = (q: string) => vault.search(q).map((h) => h.path).sort();
+    expect(paths("launch")).toEqual(["shared/projects/apollo.md", "shared/projects/zeus.md", "shared/topics/launch-notes.md"]);
+    expect(paths("launch tag:#launch")).toEqual(["shared/projects/apollo.md", "shared/topics/launch-notes.md"]);
+    expect(paths("tag:launch path:shared/projects")).toEqual(["shared/projects/apollo.md"]);
+    expect(paths("file:launch notes")).toEqual(["shared/topics/launch-notes.md"]);
+    expect(paths('"went fine"')).toEqual(["shared/projects/apollo.md", "shared/topics/launch-notes.md"]);
+    expect(paths('"launch plan" path:shared')).toEqual(["shared/projects/zeus.md"]);
+    // operators alone list matching notes, still filtered by access
+    expect(vault.search("path:shared/projects", (p) => !p.includes("zeus")).map((h) => h.path)).toEqual(["shared/projects/apollo.md"]);
+    expect(vault.search("tag:ops")[0]).toMatchObject({ path: "shared/projects/zeus.md", snippet: "We fine-tuned the launch plan. #ops" });
+  });
+});
+
+describe("recent changes", () => {
+  it("can start from a date", async () => {
+    await vault.write("shared/a.md", "# A", me);
+    expect((await vault.changes(10, { since: new Date(Date.now() + 3_600_000) })).length).toBe(0);
+    expect((await vault.changes(10, { since: new Date(Date.now() - 3_600_000) }))[0].files).toEqual([{ path: "shared/a.md", change: "added" }]);
   });
 });
 

@@ -173,6 +173,7 @@ private struct HarnessDetailView: View {
         modelBlock
         appsBlock
         pluginsBlock
+        settingsBlock
         if !users.isEmpty { HarnessAskBox(agents: store.agents.filter { agent in users.contains { $0.id == agent.id } }, prefix: "In \(label)'s settings on \(device.name): ") }
         if let note { Text(note).font(.system(size: 13)).foregroundStyle(Palette.muted).padding(.horizontal, 4) }
       }
@@ -293,6 +294,26 @@ private struct HarnessDetailView: View {
       Toggle(item.name, isOn: Binding(get: { item.enabled }, set: { on in toggle(kind, item, on) })).labelsHidden().tint(Palette.accent)
         .disabled(busy == "\(kind):\(item.id)" || !item.canToggle)
     }.padding(.horizontal, 16).padding(.vertical, 10).frame(minHeight: 64)
+  }
+
+  // MARK: the rest of its settings
+
+  @ViewBuilder private var settingsBlock: some View {
+    if let config = settings.config, !config.isEmpty {
+      VStack(alignment: .leading, spacing: 8) {
+        MarketLabel("Settings")
+        CardGroup {
+          ForEach(config) { option in
+            HarnessOptionRow(option: option, value: option.value, subtitle: option.description, disabled: busy == "set:\(option.id)" || settings.fixed?.contains("file") == true) { value in
+              var next = settings
+              if let i = next.config?.firstIndex(where: { $0.id == option.id }) { next.config?[i].value = value }
+              change("set:\(option.id)", [HarnessChange(op: "set", key: option.id, value: value)], optimistic: next)
+            }
+          }
+        }
+        Text("On \(device.name), for every use of \(label).").font(.system(size: 13)).foregroundStyle(Palette.faint).padding(.horizontal, 4)
+      }
+    }
   }
 
   // MARK: changes

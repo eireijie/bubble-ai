@@ -53,10 +53,12 @@ describe("making the first account", () => {
     expect(again.setupCode.code).toBe(code);
   });
 
-  it("takes a cloud server's key as a header", async () => {
-    const b = await hub(temp(), "cloud-key-from-the-desktop-app");
-    expect((await setup(b, owner)).statusCode).toBe(403);
-    expect((await setup(b, owner, { "x-warren-setup-key": "cloud-key-from-the-desktop-app" })).statusCode).toBe(200);
+  it("takes a cloud server's key as X-Bubble-Setup-Key, and still the older header names", async () => {
+    for (const name of ["x-bubble-setup-key", "x-wisp-setup-key", "x-wisp-setup-code", "x-warren-setup-key"]) {
+      const b = await hub(temp(), "cloud-key-from-the-desktop-app");
+      expect((await setup(b, owner)).statusCode, name).toBe(403);
+      expect((await setup(b, owner, { [name]: "cloud-key-from-the-desktop-app" })).statusCode, name).toBe(200);
+    }
   });
 
   it("forgets the code on a Bubble AI that already has an owner", async () => {

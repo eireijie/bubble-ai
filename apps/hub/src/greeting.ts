@@ -59,7 +59,7 @@ const GUIDE: Record<SetupStep, StepGuide> = {
   checkins: {
     ask: "How often should I check in with you, and are there hours I should stay quiet?",
     how: () =>
-      `Ask how often to check in and when to stay quiet, and offer to keep an eye on the accounts they named ("Want me to keep an eye on Google Ads and Instagram?"). Apply the check-ins with settings_read then settings_change (background work on, how often, quiet hours). Only after they say yes to watching, in the reply to that yes, list the accounts in setup_step watch: the app's service (${WATCH_SERVICES.filter((s) => s !== "browser" && s !== "apple").join(", ")}), or "browser" with the site's url and what to look for (Google Ads, Instagram and other sites). Bubble AI starts the watches and tells you which worked; say so in a line. Don't watch anything they didn't say yes to. If they'd rather you only answer when asked, turn background work off. Save it as a preference.`,
+      `Ask how often to check in and when to stay quiet, and offer to keep an eye on the accounts they named ("Want me to keep an eye on Google Ads and Instagram?"). Apply the check-ins with settings_read then settings_change (background work on, how often, quiet hours). Only after they say yes to watching, in the reply to that yes, list the accounts in setup_step watch: the app's service (${WATCH_SERVICES.filter((s) => s !== "browser" && s !== "apple" && s !== "mcp").join(", ")}); "mcp" with app, tool and arguments for any other connected app (Composio, an MCP server they added: a tool of it that only reads and lists what they'd want to hear about); or "browser" with the site's url and what to look for (Google Ads, Instagram and other sites). Bubble AI starts the watches and tells you which worked; say so in a line. Don't watch anything they didn't say yes to. If they'd rather you only answer when asked, turn background work off. Save it as a preference.`,
   },
   boundaries: {
     ask: "Is there anything I should never do without asking you first?",
@@ -393,6 +393,10 @@ export interface SetupWatch {
   /** browser watches: the site, and what to look for there */
   url?: string;
   lookFor?: string;
+  /** any connected app ("mcp"): the app, its tool that only reads, and the arguments as JSON */
+  app?: string;
+  tool?: string;
+  args?: string;
 }
 
 export type WatchResult = { label: string; watching: true; watchId: string } | { label: string; watching: false; why: string };
@@ -406,13 +410,13 @@ export async function watchSetupAccounts(hub: Hub, agent: Agent, userId: string,
   const have = hub.watches.list(agent.workspaceId, { agentId: agent.id, userId });
   const out: WatchResult[] = [];
   for (const w of wanted.slice(0, 10)) {
-    const label = (w.label?.trim() || (w.service === "browser" ? w.url ?? "a site" : w.service)).slice(0, 80);
-    const same = have.find((h) => h.service === w.service && (w.service !== "browser" || h.config.url === w.url));
+    const label = (w.label?.trim() || (w.service === "browser" ? w.url ?? "a site" : w.service === "mcp" ? w.app ?? "an app" : w.service)).slice(0, 80);
+    const same = have.find((h) => h.service === w.service && (w.service !== "browser" || h.config.url === w.url) && (w.service !== "mcp" || (h.config.tool === w.tool && h.connectorId === hub.watches.appFor([agent.id], w.app ?? "")?.id)));
     if (same) {
       out.push({ label, watching: true, watchId: same.id });
       continue;
     }
-    const config = w.service === "browser" ? { url: w.url?.trim() ?? "", lookFor: w.lookFor?.trim() ?? "" } : undefined;
+    const config: Record<string, string> | undefined = w.service === "browser" ? { url: w.url?.trim() ?? "", lookFor: w.lookFor?.trim() ?? "" } : w.service === "mcp" ? { app: w.app ?? "", tool: w.tool ?? "", args: w.args ?? "{}" } : undefined;
     const made = await hub.watches.create({ workspaceId: agent.workspaceId, userId, agentIds: [agent.id], service: w.service, config, label: w.label?.trim() || undefined, createdBy: agent.id });
     out.push("error" in made ? { label, watching: false, why: made.error } : { label: made.label, watching: true, watchId: made.id });
     if (!("error" in made)) have.push(made);
@@ -511,7 +515,7 @@ export function registerSetupApi(app: FastifyInstance, hub: Hub, h: Helpers) {
         summary: z.string().max(2000).optional(),
         role: z.string().max(200).optional(),
         accounts: z.array(z.string().max(200)).max(50).optional(),
-        watch: z.array(z.object({ service: z.enum(WATCH_SERVICES), label: z.string().max(80).optional(), url: z.string().max(2000).optional(), lookFor: z.string().max(500).optional() })).max(10).optional(),
+        watch: z.array(z.object({ service: z.enum(WATCH_SERVICES), label: z.string().max(80).optional(), url: z.string().max(2000).optional(), lookFor: z.string().max(500).optional(), app: z.string().max(200).optional(), tool: z.string().max(200).optional(), args: z.string().max(8000).optional() })).max(10).optional(),
         done: z.boolean().optional(),
       }),
       req.body,

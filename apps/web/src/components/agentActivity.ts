@@ -47,7 +47,7 @@ export function workKind(name: string): WorkKind {
   if (t.startsWith("memory_") || t.startsWith("vault_")) return "memory-read";
   if (t === "approval_request") return "approval";
   if (t === "routine_save" || t.startsWith("routine_")) return "routine";
-  if (t === "task_delegate") return "delegate";
+  if (t === "task_delegate" || t === "team_run") return "delegate";
   if (t.startsWith("task_")) return "tasks";
   if (t === "chat_send") return "post";
   if (t === "discussion_start" || t.startsWith("discussion_")) return "discuss";

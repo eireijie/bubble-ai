@@ -41,11 +41,11 @@ describe("Setup (#/here)", () => {
     expect(html.match(/aria-label="Done"/g)).toHaveLength(1);
     expect(html.match(/<button/g)).toHaveLength(4);
   });
-  it("lists a mod that was turned on, with Undo, for an owner only", () => {
+  it("lists an item that was added, with Undo, for an owner only", () => {
     useStore.setState({ me: { ...me, features: { ...FEATURE_PRESETS.simple, tasks: true } } as never });
     const html = renderToStaticMarkup(createElement(HereView, {}));
     expect(html).toContain("Turned on");
-    expect(html).toContain("Tasks board mod");
+    expect(html).toContain("Tasks board</div>");
     expect(html).toContain(">Undo</button>");
     useStore.setState({ me: { ...me, role: "member", features: { ...FEATURE_PRESETS.simple, tasks: true } } as never });
     expect(renderToStaticMarkup(createElement(HereView, {}))).not.toContain("Undo");

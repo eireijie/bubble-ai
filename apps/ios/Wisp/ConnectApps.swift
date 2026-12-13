@@ -137,7 +137,7 @@ struct RecommendedMark: View {
   }
 }
 
-/** One app, skill or mod: a 42pt tile, its name (with a Recommended mark), one line of what it does, and at the right what to do or that it's in. */
+/** One app, skill or item: a 42pt tile, its name (with a Recommended mark), one line of what it does, and at the right what to do or that it's in. */
 struct ConnectRowView<Tile: View, Trailing: View>: View {
   var name: String
   var recommended = false
@@ -168,7 +168,7 @@ struct ConnectRowView<Tile: View, Trailing: View>: View {
 // MARK: topics (appTopics in ConnectParts.tsx)
 
 enum AppTopic: String, CaseIterable {
-  case productivity, communication, passwords, developer, design, money, mods
+  case productivity, communication, passwords, developer, design, money
 
   var label: String {
     switch self {
@@ -178,11 +178,10 @@ enum AppTopic: String, CaseIterable {
     case .developer: "Developer tools"
     case .design: "Design and media"
     case .money: "Money"
-    case .mods: "Mods"
     }
   }
   /** the ones under More */
-  static let more: [AppTopic] = [.passwords, .developer, .design, .money, .mods]
+  static let more: [AppTopic] = [.passwords, .developer, .design, .money]
 
   /** A shelf for an app from its name, then what it says it does (appCategory in packages/core/src/shop.ts). */
   static func category(_ name: String, _ description: String?) -> String? {

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Check } from "lucide-react";
-import type { AppCategory, Connector, ConnectSuggestion, Message } from "@bubble-ai/core";
+import { skillSlug, type AppCategory, type Connector, type ConnectSuggestion, type DeviceShelf, type Message, type ShelfItem, type Skill } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { brandLogo, isDarkMark, type BrandLogo } from "../brandLogos.ts";
 import { useStore } from "../store.ts";
@@ -11,21 +11,20 @@ import { cx } from "./ui.tsx";
  * apps" pill share. The pop-up itself is MarketplaceView.
  */
 
-/** The filter chips that pick a topic an app is about, and Mods. */
-export type Topic = "productivity" | "communication" | "passwords" | "developer" | "design" | "money" | "mods";
+/** The filter chips that pick a topic an app is about. */
+export type Topic = "productivity" | "communication" | "passwords" | "developer" | "design" | "money";
 
-/** The chips in the row (round 12, board 15): [key, label]. All, Apps, Skills, Agents and Teams are the page's own sections (the address); Mods is a topic. */
+/** The chips in the row (round 12, board 15): [key, label]. All, Apps, Skills, Agents and Teams are the page's own sections (the address). */
 export const MAIN_CHIPS: readonly [string, string][] = [
   ["all", "All"],
   ["apps", "Apps"],
   ["skills", "Skills"],
   ["agents", "Agents"],
   ["teams", "Teams"],
-  ["mods", "Mods"],
 ];
-/** The rest, under More: This Mac (a section, on the Mac app) and the app topics. */
+/** The rest, under More: This computer (a section) and the app topics. */
 export const MORE_CHIPS: readonly [string, string][] = [
-  ["devices", "This Mac"],
+  ["devices", "This computer"],
   ["productivity", "Productivity"],
   ["communication", "Communication"],
   ["passwords", "Password managers"],
@@ -33,7 +32,7 @@ export const MORE_CHIPS: readonly [string, string][] = [
   ["design", "Design and media"],
   ["money", "Money"],
 ];
-export const TOPICS = new Set<string>(["productivity", "communication", "passwords", "developer", "design", "money", "mods"]);
+export const TOPICS = new Set<string>(["productivity", "communication", "passwords", "developer", "design", "money"]);
 
 /** What "This Mac" is called on the computer this runs on: Mac, PC or computer. */
 export function thisComputer(platform = typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent): string {
@@ -127,6 +126,37 @@ export function connectedLogos(list: Connector[], max = 3): BrandLogo[] {
   return out;
 }
 
+/** The id a skill brought in from a device is saved under. */
+export const deviceSkillId = (nodeId: string, i: ShelfItem) => `device:${nodeId}:${i.harness}:${i.key.split(":skill:")[1] ?? i.name}`;
+
+/** Something a device's AI tools have that Bubble AI already has: the skill brought in, or an app by the same name. */
+export function inBubble(nodeId: string, i: ShelfItem, skills: readonly Skill[] | null, connectors: readonly Connector[] | null): boolean {
+  return i.kind === "skill" ? (skills ?? []).some((s) => s.catalogId === deviceSkillId(nodeId, i) || s.slug === skillSlug(i.name)) : (connectors ?? []).some((c) => c.name.toLowerCase() === i.name.toLowerCase());
+}
+
+/**
+ * What one device's AI tools have that Bubble AI doesn't yet (its "Found on it" row): null while
+ * loading, or when the device hasn't reported. Not for guests (they can't bring anything in).
+ */
+export function useFoundOn(nodeId: string, on = true): ShelfItem[] | null {
+  const connectors = useConnectors();
+  const version = useStore((s) => s.skillsVersion);
+  const [found, setFound] = useState<{ shelf: DeviceShelf | null; skills: Skill[] } | null>(null);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    Promise.all([api<DeviceShelf[]>("GET", "/api/shelf"), api<Skill[]>("GET", "/api/skills")]).then(
+      ([shelves, skills]) => live && setFound({ shelf: shelves.find((d) => d.nodeId === nodeId) ?? null, skills }),
+      () => live && setFound({ shelf: null, skills: [] }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [nodeId, on, version]);
+  if (!on || !found?.shelf || connectors === null) return null;
+  return found.shelf.items.filter((i) => !inBubble(nodeId, i, found.skills, connectors));
+}
+
 /** The person's added apps, kept fresh: loaded once, again when the hub says they changed and when the page moves on (back from a sign-in, the pop-up closing). */
 export function useConnectors(): Connector[] | null {
   const version = useStore((s) => s.skillsVersion);
@@ -191,7 +221,7 @@ export function FilterChip({ on, onClick, children, ...rest }: { on: boolean; on
 }
 
 /**
- * One app, skill or mod: a 42 px tile, its name (with a Recommended mark), one line of what it does,
+ * One app, skill or item: a 42 px tile, its name (with a Recommended mark), one line of what it does,
  * and at the right Connect / Add or ✓ Connected / ✓ Added. The name opens its page inside the pop-up.
  */
 export function ConnectRow({ tile, name, mark, desc, status, action, onOpen }: { tile: ReactNode; name: string; mark?: string; desc?: string; status?: ReactNode; action?: ReactNode; onOpen?: () => void }) {
@@ -222,7 +252,7 @@ export function ConnectRow({ tile, name, mark, desc, status, action, onOpen }: {
   );
 }
 
-/** The 42 px tile for a line icon (skills, mods, things on this computer): the same white square as a logo's. */
+/** The 42 px tile for a line icon (skills, items, things on this computer): the same white square as a logo's. */
 export function LineTile({ children }: { children: ReactNode }) {
   return (
     <span className="grid size-[42px] shrink-0 place-items-center rounded-[11px] bg-white text-ink ring-1 ring-black/[0.08] dark:bg-[#2c2c2e] dark:ring-white/[0.09]" aria-hidden>

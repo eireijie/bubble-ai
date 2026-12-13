@@ -82,11 +82,15 @@ describe("wisp-mcp", () => {
       "memory_append",
       "memory_context",
       "memory_forget",
+      "memory_handoff",
       "memory_list",
+      "memory_move",
       "memory_read",
+      "memory_recent",
       "memory_remember",
       "memory_search",
       "memory_share",
+      "memory_tree",
       "memory_write",
       "message_person",
       "next_check",
@@ -100,6 +104,7 @@ describe("wisp-mcp", () => {
       "task_list",
       "task_update",
       "team_create",
+      "team_run",
       "team_setup",
       "teams_list",
       "watch_list",
@@ -175,5 +180,89 @@ describe("wisp-mcp", () => {
     const down = await call("file_download", { file_id: fileId, dest_dir: path.join(dir, "dl") });
     expect(await fs.readFile(path.join(dir, "dl", "report.txt"), "utf8")).toBe("report body");
     expect(down.text).toContain("Saved");
+  });
+
+  it("reads a note's links both ways, and finds [[Name With Spaces]] by its file name", async () => {
+    await owner.writeNote("shared/topics/cloudflare-pages.md", "# Cloudflare Pages\nWhere the site is hosted.");
+    await call("memory_write", { path: "me/deploy.md", content: "# Deploy\nShip to [[Cloudflare Pages]], then tell [[Ops Rota]]. #deploy" });
+    const read = (await call("memory_read", { path: "me/deploy.md" })).text;
+    expect(read).toContain("Links to: shared/topics/cloudflare-pages.md");
+    expect(read).toContain("Not written yet: [[ops rota]]");
+    expect((await call("memory_read", { path: "shared/topics/cloudflare-pages.md" })).text).toContain(`Linked from: agents/${agentId}/deploy.md`);
+  });
+
+  it("searches with Obsidian's operators", async () => {
+    expect((await call("memory_search", { query: "tag:#deploy" })).text).toContain(`agents/${agentId}/deploy.md`);
+    expect((await call("memory_search", { query: "ship path:shared" })).text).toBe("No matches.");
+    expect((await call("memory_search", { query: '"where the site" file:cloudflare pages' })).text).toContain("shared/topics/cloudflare-pages.md");
+  });
+
+  it("moves a note and fixes the links to it", async () => {
+    await call("memory_write", { path: "shared/topics/cdn.md", content: "# CDN\nCaching in front of the site." });
+    await call("memory_write", { path: "me/caching.md", content: "# Caching\nSee [[cdn#Rules|the CDN rules]] and [[cloudflare-pages]]." });
+    const moved = await call("memory_move", { from: "shared/topics/cdn.md", to: "shared/topics/content-delivery.md" });
+    expect(moved.text).toBe(`Moved shared/topics/cdn.md to shared/topics/content-delivery.md.\nUpdated links in: agents/${agentId}/caching.md`);
+    expect((await call("memory_read", { path: "me/caching.md" })).text).toContain("See [[content-delivery#Rules|the CDN rules]] and [[cloudflare-pages]].");
+    // a "to" folder keeps the name
+    expect((await call("memory_move", { from: "me/caching.md", to: "me/archive/" })).text).toBe(`Moved agents/${agentId}/caching.md to agents/${agentId}/archive/caching.md.`);
+  });
+
+  it("shows the shape of memory and what changed lately", async () => {
+    const tree = (await call("memory_tree")).text;
+    expect(tree).toMatch(/^\d+ notes you can read:/);
+    expect(tree).toMatch(new RegExp(`\\n  agents/ \\(\\d+ notes\\)\\n    ${agentId}/ \\(\\d+ notes, you\\)`));
+    expect(tree).toMatch(/\n    topics\/ \(\d+ notes\)/);
+    const inside = (await call("memory_tree", { folder: "shared/topics" })).text;
+    expect(inside).toContain("shared/topics/ (2 notes)");
+    expect(inside).toContain("  - content-delivery.md (CDN)");
+    expect((await call("memory_tree", { folder: "nowhere" })).text).toBe("Nothing you can read in nowhere/.");
+
+    const recent = (await call("memory_recent", { folder: "shared/topics" })).text;
+    expect(recent.split("\n")[0]).toMatch(/^\d{4}-\d\d-\d\d \d\d:\d\d @scout \(you\) renamed shared\/topics\/content-delivery\.md \(was shared\/topics\/cdn\.md\): Move /);
+    expect(recent).toMatch(/Me added shared\/topics\/cloudflare-pages\.md/);
+    expect((await call("memory_recent", { since: "2999-01-01" })).text).toBe("No changes.");
+    expect((await call("memory_recent", { since: "not a date" })).isError).toBe(true);
+  });
+
+  it("hands information to another agent until it has read it", async () => {
+    const helper = (await owner.agents()).find((a) => a.handle === "helper")!;
+    const { token } = await owner.request("POST", `/api/agents/${helper.id}/token`);
+    const asHelper = new WispClient({ url: owner.url, token });
+    await call("memory_write", { path: "me/research/pricing.md", content: "# Pricing research\nCompetitors charge 20 a seat. [[cloudflare-pages]]" });
+    expect((await asHelper.readNote(`agents/${agentId}/research/pricing.md`).catch((e) => e.status))).toBe(403);
+
+    const r = await call("memory_handoff", { to: "@helper", title: "Pricing is ready", text: "Use the per-seat numbers for the deck.", links: ["me/research/pricing.md"] });
+    const p = r.text.match(/ in (\S+)\. /)![1];
+    expect(p).toMatch(new RegExp(`^agents/${agentId}/handoffs/\\d{4}-\\d\\d-\\d\\d-pricing-is-ready\\.md$`));
+    expect(r.text).toContain(`Also shared with them: agents/${agentId}/research/pricing.md`);
+    const note = await asHelper.readNote(p).then((n) => n.content);
+    expect(note).toMatch(/^---\ntype: handoff\nfrom: "@scout"\nto: "@helper"\ncreated: \d{4}-\d\d-\d\d\n---\n\n# Pricing is ready\n\nUse the per-seat numbers for the deck\.\n\nLinks: \[\[agents\/.+\/research\/pricing\]\]\n$/);
+    // the linked private note came along
+    expect((await asHelper.readNote(`agents/${agentId}/research/pricing.md`)).content).toContain("20 a seat");
+  });
+
+  it("lists a handoff in the recipient's context until it opens it", async () => {
+    const helper = (await owner.agents()).find((a) => a.handle === "helper")!;
+    const { token } = await owner.request("POST", `/api/agents/${helper.id}/token`);
+    const asHelper = new WispClient({ url: owner.url, token });
+    const r = await call("memory_handoff", { to: "@helper", title: "Deploy notes", text: "The site deploys from main." });
+    const p = r.text.match(/ in (\S+)\. /)![1];
+    const before = (await asHelper.memoryContext()).text;
+    expect(before).toContain("## Handed to you");
+    expect(before).toContain(`- ${p}: Deploy notes (from @scout, `);
+    expect(before).toContain("— The site deploys from main.");
+    // not in the sender's own context, and not for agents it wasn't handed to
+    expect((await call("memory_context")).text).not.toContain("Handed to you");
+    await asHelper.readNote(p);
+    const after = (await asHelper.memoryContext()).text;
+    expect(after).not.toContain(p);
+
+    // to a team: every member sees it, the sender doesn't; to yourself or nobody: refused
+    const team = await call("memory_handoff", { to: "#scouts", title: "Team heads-up", text: "Standup moves to 10." });
+    expect(team.text).toContain("to #scouts in ");
+    expect((await asHelper.memoryContext()).text).toContain("Team heads-up");
+    expect((await call("memory_context")).text).not.toContain("Team heads-up");
+    expect((await call("memory_handoff", { to: "@scout", title: "x", text: "y" })).isError).toBe(true);
+    expect((await call("memory_handoff", { to: "@nobody", title: "x", text: "y" })).isError).toBe(true);
   });
 });

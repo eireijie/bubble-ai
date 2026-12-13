@@ -36,6 +36,8 @@ declare global {
       info(): Promise<{ version: string; platform: string; device: boolean }>;
       /** with a claim, this computer becomes that waiting device; without one, a new device */
       connectDevice(claim?: { token: string; name: string }): Promise<void>;
+      /** save a file into this computer's Downloads; the name it got there, or null (older apps don't have it) */
+      saveFile?(name: string, bytes: ArrayBuffer): Promise<string | null>;
       /** open the system's own notifications switch for Bubble AI (System Settings › Notifications › Bubble AI) */
       notifications?: { openSettings(): Promise<void> };
       /** process.platform of the computer the app runs on */

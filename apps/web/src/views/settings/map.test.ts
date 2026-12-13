@@ -13,18 +13,14 @@ describe("where the settings routes land", () => {
     ["notifications", "you", "notifications", true],
     ["appearance", "you", "appearance", false],
     ["voice", "you", "voice", true],
-    ["buddy", "mods", "mod-buddy", false],
     ["agents", "agents", null, false],
     ["agent-defaults", "agents", "thinks", true],
     ["harnesses", "agents", "tools", true],
     ["usage", "agents", "usage", true],
     ["logins", "agents", "logins", true],
-    ["storage", "mods", "storage", true],
-    ["apple", "mods", "apple", true],
     ["apps", "agents", "apps", true],
     ["skills", "agents", "skills", true],
     ["connections", "agents", "outside", true],
-    ["mods", "mods", null, false],
     ["devices", "computers", null, false],
     ["access", "computers", "away", false],
     ["security", "privacy", null, false],
@@ -56,9 +52,15 @@ describe("where the settings routes land", () => {
     expect(settingsLanding("appearance", "theme")).toEqual({ page: "you", row: "theme", sheet: false });
   });
 
-  it("leaves anything else after the route to the sheet (a skill, a storage connection)", () => {
+  it("leaves anything else after the route to the sheet (a skill)", () => {
     expect(settingsLanding("skills", "s1")).toEqual({ page: "agents", row: "skills", sheet: true });
-    expect(settingsLanding("storage", "conn-9")).toMatchObject({ row: "storage", sheet: true });
+  });
+
+  it("sends the old Mods, Apple, Storage and Desk buddy links to the Marketplace", () => {
+    for (const old of ["#/mods", "#/settings/mods", "#/marketplace/mods"]) expect(parseRoute(old), old).toMatchObject({ view: "marketplace" });
+    expect(parseRoute("#/settings/apple")).toEqual({ view: "marketplace", section: null, app: "m:apple" });
+    expect(parseRoute("#/settings/storage")).toEqual({ view: "marketplace", section: null, app: "m:storage" });
+    expect(parseRoute("#/settings/buddy")).toEqual({ view: "marketplace", section: null, app: "m:buddy" });
   });
 });
 
@@ -76,16 +78,15 @@ describe("settings rows", () => {
   it("puts every row on its page, within two clicks: nothing behind Show all", () => {
     const simple = { ...FEATURE_PRESETS.simple };
     for (const r of ROWS) {
-      // a row only an off mod has (People) is reached by turning the mod on, on the Mods page
+      // a row only an item not yet added has (People) shows once it's added from the Marketplace
       if (r.feature && !simple[r.feature]) continue;
       expect(pageRows(r.page, false, simple).map((x) => x.id), r.id).toContain(r.id);
     }
   });
 
-  it("lists every mod on the Mods page, Storage and Apple included, even while they're off", () => {
-    const ids = pageRows("mods", false, FEATURE_PRESETS.simple).map((r) => r.id);
-    expect(ids).toEqual(["mod-background", "mod-routines", "mod-teach", "mod-tasks", "storage", "apple", "mod-invite", "mod-remote", "mod-code", "mod-buddy"]);
-    expect(searchableRows(false, FEATURE_PRESETS.simple).map((r) => r.id)).toEqual(expect.arrayContaining(["storage", "apple", "mod-background", "mod-tasks"]));
+  it("has no Mods page: added items live in the Marketplace", () => {
+    expect(FIVE).not.toContain("mods" as Five);
+    expect(ROWS.some((r) => /^mod-/.test(r.id) || /\bmods?\b/i.test(r.label))).toBe(false);
   });
 
   it("opens each page at its top by a route of its own", () => {
@@ -98,7 +99,7 @@ describe("settings rows", () => {
     expect(fivePages(false, everything)).toEqual([...FIVE]);
   });
 
-  it("leaves out rows whose mod is off", () => {
+  it("leaves out rows whose item isn't added", () => {
     const off = { ...everything, invite: false };
     expect(pageRows("privacy", false, off).map((r) => r.id)).not.toContain("people");
     expect(searchableRows(false, off).map((r) => r.id)).not.toContain("people");
@@ -107,7 +108,7 @@ describe("settings rows", () => {
 
   it("lets search reach every row", () => {
     const ids = searchableRows(false, everything).map((r) => r.id);
-    for (const id of ["clock", "text-size", "hops", "cloud", "obsidian", "hub", "storage", "apple"]) expect(ids).toContain(id);
+    for (const id of ["clock", "text-size", "hops", "cloud", "obsidian", "hub"]) expect(ids).toContain(id);
   });
 });
 
@@ -127,9 +128,8 @@ describe("one home each (2026-11-28 \"Profile holds everything\")", () => {
     expect(pageRows("computers", false, everything).map((r) => r.id)).not.toContain("works-on");
   });
 
-  it("has Desk buddy's switch on the Mods page only", () => {
-    expect(ROWS.filter((r) => /buddy/i.test(r.label + r.id)).map((r) => [r.page, r.id])).toEqual([["mods", "mod-buddy"]]);
-    expect(href({ view: "settings", ...rowTarget(rowById("mod-buddy")) })).toBe("#/settings/buddy");
+  it("keeps Desk buddy out of Settings: it's a Marketplace item", () => {
+    expect(ROWS.filter((r) => /buddy/i.test(r.label + r.id))).toEqual([]);
   });
 
   it("sends the sheets opened from outside their page back there", () => {

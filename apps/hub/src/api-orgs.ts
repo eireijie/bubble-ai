@@ -155,7 +155,7 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     return { token: moveSession(req, c.actor.id, usable.workspaceId) };
   });
 
-  // --- optional features (Settings → General → Mods) ----------------------------------------------------
+  // --- optional features (Marketplace items: Apple, Code, Storage…) ----------------------------------------------------
 
   app.get("/api/features", async (req, reply) => {
     const c = need(req, reply);
@@ -168,9 +168,10 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!c) return;
     const body = parse(z.object(Object.fromEntries(FEATURE_KEYS.map((k) => [k, z.boolean()])) as Record<keyof Features, z.ZodBoolean>).partial().strict(), req.body, reply);
     if (!body) return;
+    const appleWas = workspaceFeatures(store, c.workspaceId).apple;
     const features = setWorkspaceFeatures(store, c.workspaceId, body);
     hub.broadcast(c.workspaceId, { type: "features", features });
-    hub.apple.syncWatch(c.workspaceId);
+    hub.apple.featuresChanged(c.workspaceId, appleWas);
     return { features };
   });
 

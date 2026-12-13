@@ -18,7 +18,6 @@ export function phoneTab(r: Route): PlaceKey | null {
       return r.app ? null : "marketplace";
     case "connectors":
     case "skills":
-    case "mods":
       return "marketplace";
     default:
       return null;

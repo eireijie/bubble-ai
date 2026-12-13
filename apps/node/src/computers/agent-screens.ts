@@ -94,6 +94,7 @@ export class AgentScreen implements Driver {
     const r = await this.host.inVm(s.display, ["sh", "-c", 'nohup google-chrome "$1" </dev/null >/dev/null 2>&1 &', "open", target], { env: { WISP_AGENT: screenSlug(this.agentId), WISP_CDP_PORT: String(s.cdpPort) } });
     if (r.code !== 0) throw new Error(r.stderr.trim() || "couldn't open it");
   };
+  hostUrl = (url: string) => (this.host.vm.hostUrl ? this.host.vm.hostUrl(url) : Promise.reject(new Error(`${this.label} can't reach this device's own localhost pages`)));
   run = async (command: string, timeoutSec: number) => this.host.shell(command, timeoutSec, (await this.host.screen(this.agentId)).display);
 
   start = () => this.host.vm.start!();

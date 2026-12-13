@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
-const { shortcutTarget, youStatus, modNav, homeChat, rememberChat } = await import("./Rail.tsx");
+const { shortcutTarget, youStatus, homeChat, rememberChat } = await import("./Rail.tsx");
 
 describe("the sidebar's foot and keys (2026-11-28 \"Profile holds everything\")", () => {
   it("says what's on and what waits under your name, leaving out what's zero", () => {
@@ -20,19 +20,13 @@ describe("the sidebar's foot and keys (2026-11-28 \"Profile holds everything\")"
     expect(shortcutTarget(6, flags)).toBeNull();
   });
 
-  it("sends ⌘4 to the Tasks mod's page while it is off", () => {
+  it("sends ⌘4 to Tasks' Marketplace page until it's added", () => {
     expect(shortcutTarget(4, { guest: false, tasks: false, code: false })).toBe("#/marketplace/app/m%3Atasks");
   });
 
   it("gives guests Memory alone", () => {
     const guest = { guest: true, tasks: true, code: true };
     expect([1, 2, 3, 4, 5].map((n) => shortcutTarget(n, guest))).toEqual([null, "#/vault", null, null, null]);
-  });
-
-  it("lists only the mods that are on under From your mods", () => {
-    expect(modNav({}).map((m) => m.label)).toEqual([]);
-    expect(modNav({ code: true, apple: true }).map((m) => m.label)).toEqual(["Code", "Apple"]);
-    expect(modNav({ code: true, storage: true, apple: true }).map((m) => m.label)).toEqual(["Code", "Storage", "Apple"]);
   });
 });
 

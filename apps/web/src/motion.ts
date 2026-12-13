@@ -120,7 +120,7 @@ const NO_IDS: ReadonlySet<string> = new Set();
  * A message is new when it wasn't in the list before, is newer than everything that was, and was
  * written in the last minute.
  */
-export function useFreshIds(key: string, list: { id: string; createdAt: string }[] | undefined): ReadonlySet<string> {
+export function useFreshIds<M extends { id: string; createdAt: string }>(key: string, list: M[] | undefined, still?: (m: M) => boolean): ReadonlySet<string> {
   const st = useRef<{ key: string; known: Set<string>; fresh: Set<string>; newest: string } | null>(null);
   if (list) {
     const s = st.current;
@@ -131,7 +131,7 @@ export function useFreshIds(key: string, list: { id: string; createdAt: string }
       for (const m of list) {
         if (!s.known.has(m.id)) {
           s.known.add(m.id);
-          if (m.createdAt > s.newest && Date.now() - Date.parse(m.createdAt) < 60_000) s.fresh.add(m.id);
+          if (m.createdAt > s.newest && Date.now() - Date.parse(m.createdAt) < 60_000 && !still?.(m)) s.fresh.add(m.id);
         }
         if (m.createdAt > newest) newest = m.createdAt;
       }

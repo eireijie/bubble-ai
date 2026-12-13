@@ -12,11 +12,11 @@ In Docker, switch the image to `ghcr.io/eireijie/bubble-ai` and keep your existi
 
 ## The installer
 
-For installer commands and options, see [Get started](../README.md#1-install) or the [installation guide](../INSTALL.md). The hub serves the same scripts at `/install.sh` and `/install.ps1` for **Devices → Add device**.
+For installer commands and options, see the [installation guide](../INSTALL.md). The hub serves the same scripts at `/install.sh` and `/install.ps1` for **Settings → Devices → Add a device**.
 
 ## Docker
 
-Use the [Docker command in Get started](../README.md#1-install) for a container with a persistent data volume.
+Use the [Docker command in the README](../README.md#run-it-on-a-server) for a container with a persistent data volume.
 
 Or, in a checkout, `docker compose up -d` (add `--build` to build the image from source).
 
@@ -67,16 +67,16 @@ The device can use the server's Docker to start agents' computers, which gives a
 
 The address is in `/opt/wisp/url` and in the login message. The hub image is pulled again every night (`/etc/cron.daily/wisp-update`), so the server keeps itself up to date. To use your own domain, point it at the server and add it as another site in `/opt/wisp/Caddyfile`, then run `docker compose restart caddy`.
 
-**Nobody else can claim it.** A brand-new hub lets the first visitor make the owner account, and a public IP is found by scanners within minutes. So the app puts a random setup key in the script. Until the first account exists, Caddy refuses `POST /api/setup` without that key, and only the app has it. If the app is closed before it finishes, the key is in `/opt/wisp/setup-key` on the server:
+**Nobody else can claim it.** A brand-new hub lets the first visitor make the owner account, and a public IP is found by scanners within minutes. So the app puts a random setup key in the script. Until the first account exists, Caddy refuses `POST /api/setup` without the header `X-Bubble-Setup-Key`, and the hub checks that same header. Older apps may still send `X-Wisp-Setup-Key` or `X-Warren-Setup-Key`; the hub accepts those too. Only the app has the key. If the app is closed before it finishes, the key is in `/opt/wisp/setup-key` on the server:
 
 ```bash
-curl -X POST https://<server IP>/api/setup -H "X-Bubble AI-Setup-Key: $(cat /opt/wisp/setup-key)" \
+curl -X POST https://<server IP>/api/setup -H "X-Bubble-Setup-Key: $(cat /opt/wisp/setup-key)" \
   -H "content-type: application/json" -d '{"name":"You","email":"you@example.com","password":"at least 8 characters"}'
 ```
 
 ### By hand, at any provider
 
-Paste [`docker/cloud-init.yaml`](../docker/cloud-init.yaml) into the "user data" or "cloud config" box when you create an Ubuntu 24.04 or Debian server: Hetzner, DigitalOcean, Vultr, Linode, OVH and so on. Left as it is, with the placeholder key, there's no setup key, so open `https://<server IP>` and make your account straight away.
+Paste [`docker/cloud-init.yaml`](../docker/cloud-init.yaml) into the "user data" or "cloud config" box when you create an Ubuntu 24.04 or Debian server: Hetzner, DigitalOcean, Vultr, Linode, OVH and so on. Left as it is, with the placeholder key, the script sets no key. The hub still writes its own setup code to `/opt/wisp/data/setup-code`. Open `https://<server IP>` and enter that code. Don't leave a new server sitting there unclaimed.
 
 ### Why these providers and not others
 
@@ -91,7 +91,7 @@ Checked on 2 November 2026, for 4 GB, per month, IPv4 included:
 
 Linode costs the same as DigitalOcean but its OAuth needs an app the project registers. Hostinger, Contabo and OVH are only cheap on 12–24 month prepaid terms, without hourly billing or cloud-init, which doesn't suit servers an app creates and deletes.
 
-Both give you a whole virtual machine, so Docker runs normally. That's all agent computers need: on a Linux device they're Docker containers from `docker/computer`, with no nested virtualization. To run agents on the cloud server itself, [connect it as a device](../INSTALL.md#4-install-a-device) using the hub URL and token from **Devices → Add device**, then sign in to your agent CLIs.
+Both give you a whole virtual machine, so Docker runs normally. That's all agent computers need: on a Linux device they're Docker containers from `docker/computer`, with no nested virtualization. To run agents on the cloud server itself, [connect it as a device](../INSTALL.md#4-install-a-device) using the hub URL and token from **Settings → Devices → Add a device**, then sign in to your agent CLIs.
 
 Platforms like Railway or Render run *your container* but not Docker *inside* it, so the hub would run there but agent computers couldn't. They also need a paid volume for the database and vault. A plain VPS is simpler and cheaper.
 
@@ -225,7 +225,7 @@ Stop it with `Stop-ScheduledTask -TaskName "Wisp node"`, and remove it with `Unr
 
 ## Updating
 
-For source installs, the hub and devices run from a git checkout of Bubble AI, so updating means getting the latest commits. Built desktop apps carry a staged runtime and update through the desktop app's **Check for Updates…** menu. Use **Settings → Advanced → About** and the **Update** button on each device in **Devices**, or run `bubble-ai update` (or `node bin/bubble-ai.mjs update`) inside the checkout. It fast-forwards to what's on GitHub, runs `npm install` only if dependencies changed, rebuilds the web app if the checkout serves one, and then the hub and devices running from that folder restart themselves. Devices wait until no agent is running.
+For source installs, the hub and devices run from a git checkout of Bubble AI, so updating means getting the latest commits. Built desktop apps carry a staged runtime and update through the desktop app's **Check for Updates…** menu. Use **Settings → About** and the **Update** button on each device in **Settings → Devices**, or run `bubble-ai update` (or `node bin/bubble-ai.mjs update`) inside the checkout. It fast-forwards to what's on GitHub, runs `npm install` only if dependencies changed, rebuilds the web app if the checkout serves one, and then the hub and devices running from that folder restart themselves. Devices wait until no agent is running.
 
 The restart works the same under systemd, launchd, Task Scheduler or a plain terminal: `wisp-hub` and `bubble-ai node start` run the real process as a child and start it again after an update, so the services above need no changes. The user that runs Bubble AI needs to be able to write to the checkout and to `git pull` from where it was cloned (for a private repository, a read-only deploy key works).
 
@@ -233,13 +233,13 @@ A hub in Docker can't update itself: pull the new image and recreate the contain
 
 ## Reaching it from your phone
 
-**Tailscale is built in.** First-run setup has a step right after the agent's AI is picked, **Use Bubble AI away from home**, and **Settings → Computers → Away from home** has the same: install Tailscale on the computer running Bubble AI, sign in on Tailscale's own page, and the address turns on by itself (each part ticks off as it finishes). **Only at home for now** skips it. A cloud server, or a hub already opened at a public or Tailscale address, skips the step, since it already has an address. Turning the address on runs `tailscale serve` for the hub and gives it `https://<computer>.<tailnet>.ts.net`. From then on every link Bubble AI hands out (invites, devices joining, install commands, phone pairing) uses that address. **Let people without Tailscale in** turns on Tailscale Funnel for the same address, for a friend who isn't on your tailnet. On Linux, if Tailscale refuses Bubble AI's changes, run `sudo tailscale set --operator=$USER` once. A hub in Docker can't see Tailscale on its host; use one of the other ways below.
+**Tailscale is built in.** First-run setup has a step right after the agent's AI is picked, **Use Bubble AI away from home**, and **Settings → Devices → Away from home** has the same: install Tailscale on the computer running Bubble AI, sign in on Tailscale's own page, and the address turns on by itself (each part ticks off as it finishes). **Only at home for now** skips it. A cloud server, or a hub already opened at a public or Tailscale address, skips the step, since it already has an address. Turning the address on runs `tailscale serve` for the hub and gives it `https://<computer>.<tailnet>.ts.net`. From then on every link Bubble AI hands out (invites, devices joining, install commands, phone pairing) uses that address. **Let people without Tailscale in** turns on Tailscale Funnel for the same address, for a friend who isn't on your tailnet. On Linux, if Tailscale refuses Bubble AI's changes, run `sudo tailscale set --operator=$USER` once. A hub in Docker can't see Tailscale on its host; use one of the other ways below.
 
-The Bubble AI apps for iPhone and Android pair with your hub by QR code: in Bubble AI on a computer, open **Settings → Computers → Phone → Start pairing** and scan the code with the app. The code carries Bubble AI's Tailscale address when it's on, then the address you opened Bubble AI at plus the hub machine's Wi-Fi and Tailscale addresses, and the phone uses the first one it can reach.
+The Bubble AI apps for iPhone and Android pair with your hub by QR code: in Bubble AI on a computer, open **Settings → Devices → Phone → Start pairing** and scan the code with the app. The code carries Bubble AI's Tailscale address when it's on, then the address you opened Bubble AI at plus the hub machine's Wi-Fi and Tailscale addresses, and the phone uses the first one it can reach.
 
 The PWA needs HTTPS to install on iPhone and to use notifications. Pick one:
 
-- **Tailscale (private, easiest):** use Settings → Computers → Away from home (above), or by hand: install Tailscale on the hub, then run `tailscale serve --bg 4747`. Open `https://<hub>.<tailnet>.ts.net` on any device in your tailnet.
+- **Tailscale (private, easiest):** use Settings → Devices → Away from home (above), or by hand: install Tailscale on the hub, then run `tailscale serve --bg 4747`. Open `https://<hub>.<tailnet>.ts.net` on any device in your tailnet.
 - **Your own domain:** put Caddy or nginx in front of port 4747. Caddy example: `wisp.example.com { reverse_proxy localhost:4747 }`. WebSockets (`/ws`, `/ws/node`) must be proxied too; Caddy does that automatically.
 - **Cloudflare Tunnel:** `cloudflared tunnel --url http://localhost:4747`.
 

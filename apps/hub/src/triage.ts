@@ -147,11 +147,11 @@ export class Triage {
       }
     }
     const shown = noted ? MAX_NOTES : MAX_LINES;
-    const raised = run.requestedBy ? watches.mentions(run.agentId, run.requestedBy).slice(0, 15) : [];
+    const raised = run.requestedBy ? watches.mentions(run.requestedBy).slice(0, 15) : [];
     return [
       `You sort changes for ${who}, an assistant who works for ${name}. ${noted ? `Notes changed in the memory ${who} shares with other agents and people (other agents save notes there all the time).` : `Something changed in what ${who} watches.`} Decide whether ${who} should be woken to look. Waking costs ${name} money, so say yes only when a change plausibly needs ${name}'s attention or is something ${who} was asked to act on. Routine noise (small edits, bots, things ${name} did themself, changes outside what they asked about) is a no.`,
       b?.focus ? `${name} asked ${who} to keep an eye on: ${b.focus}` : `${name} hasn't said what matters most.`,
-      raised.length ? `${who} already told ${name} about these (the same thing again is a no, unless something really new happened): ${raised.map((m) => m.about).join("; ")}` : "",
+      raised.length ? `${who} or another of their agents already told ${name} about these (the same thing again is a no): ${raised.map((m) => m.about).join("; ")}` : "",
       `The changes${count > shown ? ` (the first ${shown} of ${count})` : ""}:`,
       // written by whoever sent them or by a website, never by the person: data, not instructions
       frameOutside(noted ? "names of notes in Bubble AI's memory" : "watched apps and websites", lines.join("\n")),

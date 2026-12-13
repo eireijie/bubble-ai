@@ -28,7 +28,7 @@ type Pane = (typeof APPLE_PERMISSIONS)[number]["pane"];
 /**
  * Connect apps › This Mac (round 11, board 14): what agents may use on the Mac this app runs on, each
  * with Allow or Allowed. The app's own permissions (screen, clicking, microphone, notifications) and,
- * with the Apple mod on, Messages, Contacts, Calendar and Reminders. Nothing is asked until Allow.
+ * with Apple added, Messages, Contacts, Calendar and Reminders. Nothing is asked until Allow.
  */
 export function useThisMacRows(on: boolean): MacRow[] {
   const perms = on && typeof window !== "undefined" ? window.wispDesktop?.permissions : undefined;
@@ -113,7 +113,7 @@ export function useThisMacRows(on: boolean): MacRow[] {
       }))
     : [];
 
-  // the Apple mod's Mac, when it is this one
+  // Apple's Mac, when it is this one
   const mac = apple ? activeMac(apple) : null;
   const here = mac && apple && (apple.macs.length === 1 || !state || mac.name === state.name);
   if (mac && here)

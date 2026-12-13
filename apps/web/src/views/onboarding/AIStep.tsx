@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ComponentType } from "react";
 import { Check, Loader2 } from "lucide-react";
 import { HARNESSES, MODEL_PROVIDER_INFO, harnessLabel, offerToSetUp, type HarnessSettings, type ModelConnection, type ModelProvider } from "@bubble-ai/core";
 import { api } from "../../api.ts";
+import { go } from "../../router.ts";
 import { useStore } from "../../store.ts";
 import { unavailable } from "../../join.ts";
 import { ConnectModel } from "../../components/ConnectModel.tsx";
@@ -150,7 +151,7 @@ export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; d
 
   /** Point the agent at this AI, then wait until it has answered; only then does its chat open. */
   const tryIt = async (h: string, connectionId: string | null) => {
-    if (!device) return fail("Waiting for a computer to connect.");
+    if (!device) return fail("Add a device first. No computer is connected.");
     const n = ++run.current;
     const live = () => alive.current && run.current === n;
     setHarness(h);
@@ -204,7 +205,7 @@ export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; d
     run.current++;
     setProblem(null);
     setLast(() => () => void deviceHarness(id));
-    if (!device) return fail("Waiting for a computer to connect.");
+    if (!device) return fail("Add a device first. No computer is connected.");
     const signedIn = device.harnesses?.find((x) => x.id === id)?.accounts?.default === true;
     if (signedIn) return void tryIt(id, null);
     try {
@@ -231,7 +232,7 @@ export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; d
     run.current++;
     setProblem(null);
     setLast(() => () => void install(id));
-    if (!device) return fail("Waiting for a computer to connect.");
+    if (!device) return fail("Add a device first. No computer is connected.");
     setPhase("checking");
     setStage("install");
     setHarness(id);
@@ -362,9 +363,12 @@ export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; d
       </div>
 
       {!device && !checking && (
-        <p className="mt-3 text-[13px] text-muted" role="status">
-          Waiting for a computer to connect
-        </p>
+        <div className="mt-3 flex flex-col items-center gap-2 text-center" role="status">
+          <p className="text-[13px] text-muted">No computer is connected yet.</p>
+          <button type="button" className="ob-primary h-9 px-4" onClick={() => go({ view: "settings", page: "devices" })}>
+            Add a device
+          </button>
+        </div>
       )}
       {!leaving && (
         <button type="button" onClick={() => void later()} className="ob-quiet mt-6">

@@ -54,12 +54,12 @@ final class Store {
   @ObservationIgnored var hubCommit: String?
   /** the optional features this organization has on (all on when the hub doesn't say) */
   var features: Features = .everything {
-    // not while setFeatures is still saving: the hub would answer "Apple mod is off" until the change lands
+    // not while setFeatures is still saving: the hub would answer "Apple isn't added" until the change lands
     didSet { if features.apple != oldValue.apple && !savingFeatures { Task { await refreshApple() } } }
   }
   /** setFeatures has shown a change but the hub hasn't saved it yet */
   var savingFeatures = false
-  /** the Apple mod's settings, Macs and iPhones (GET /api/apple), while the mod is on */
+  /** Apple's settings, Macs and iPhones (GET /api/apple), added or not */
   var apple: AppleInfo?
   /** bumps when the hub says Apple changed, so icons a Mac just sent are fetched again */
   var appleIconsVersion = 0
@@ -736,6 +736,7 @@ final class Store {
   private struct MessageRemovedEvent: Decodable { var messageId: String; var channelId: String; var threadId: String? }
   private struct DiscussionEvent: Decodable { struct D: Decodable { var id: String }; var discussion: D }
   private struct StatusEvent: Decodable { var agentId: String; var status: Agent.Status }
+  private struct ReadEvent: Decodable { var channelId: String; var lastReadAt: String }
   private struct RunEvent: Decodable {
     struct E: Decodable {
       var type: String; var text: String?; var name: String?; var message: String?
@@ -821,6 +822,13 @@ final class Store {
       // the event has the discussion; who has answered comes with a fetch
       guard let e = try? d.decode(DiscussionEvent.self, from: data), discussions[e.discussion.id] != nil else { return }
       Task { await loadDiscussion(e.discussion.id) }
+    case "read":
+      // read on another screen (the web app, another phone): not unread here either
+      guard let e = try? d.decode(ReadEvent.self, from: data), let i = channels.firstIndex(where: { $0.id == e.channelId }) else { return }
+      if (channels[i].lastReadAt ?? "") < e.lastReadAt {
+        channels[i].unread = 0
+        channels[i].lastReadAt = e.lastReadAt
+      }
     case "agent_status":
       guard let e = try? d.decode(StatusEvent.self, from: data) else { return }
       guard let i = agents.firstIndex(where: { $0.id == e.agentId }) else {

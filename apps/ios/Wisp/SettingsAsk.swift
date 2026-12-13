@@ -1,6 +1,6 @@
 import SwiftUI
 
-/** "Ask {agent} to change anything": a message to one of your agents, in a settings card (the design's Workspace and Mods pages). */
+/** "Ask {agent} to change anything": a message to one of your agents, in a settings card (the design's Workspace page). */
 struct AskAgentCard: View {
   @Environment(Store.self) private var store
   var placeholder = "Ask {name} to change anything"

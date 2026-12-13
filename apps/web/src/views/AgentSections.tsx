@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Check, ChevronDown, ChevronRight, Pencil, Plug, Plus, Wand2 } from "lucide-react";
-import type { AccessRule, Agent, Connector, Skill } from "@bubble-ai/core";
-import { api } from "../api.ts";
+import { appleAgentAllowed, type AccessRule, type Agent, type AppleView, type Connector, type Skill } from "@bubble-ai/core";
+import { api, observeEvents } from "../api.ts";
+import { useFeature } from "../features.ts";
+import { AppleLogo } from "../components/AppleParts.tsx";
 import { useStore } from "../store.ts";
 import { ConfirmDialog } from "../components/InboxParts.tsx";
 import { go, href, type AgentTab } from "../router.ts";
@@ -34,7 +36,7 @@ export const TAB_TITLES: Record<AgentTab, string> = {
   permissions: "Permissions",
   connect: "Connections",
   runs: "Recent runs",
-  watches: "Watches",
+  watches: "Watching",
   look: "Look",
   soul: "Personality",
   instructions: "Instructions",
@@ -250,12 +252,59 @@ export function CanUse({ agent }: { agent: Agent }) {
   return (
     <>
       <div className={CARD}>
+        <AppleForAgent agent={agent} />
         {appRows.map(row)}
         {skillRows.map(row)}
         <Line label="Add an app or skill" icon={<Plus size={16} />} to={href({ view: "marketplace", forAgent: agent.id })} />
       </div>
       {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
     </>
+  );
+}
+
+/**
+ * Apple, once it's added: every agent has it unless switched off here (the Marketplace's Apple page
+ * says "All but …" and links to this row). Owners flip it; it's one set of Mac permissions for everyone.
+ */
+function AppleForAgent({ agent }: { agent: Agent }) {
+  const added = useFeature("apple");
+  const owner = useStore((s) => s.me?.role) === "owner";
+  const [view, setView] = useState<AppleView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!added) return;
+    let live = true;
+    const load = () => api<AppleView>("GET", "/api/apple").then((v) => void (live && setView(v)), () => {});
+    void load();
+    const stop = observeEvents((e) => e.type === "apple_changed" && void load());
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [added]);
+  if (!added || !view) return null;
+  const on = appleAgentAllowed(view.settings, agent.id);
+  const flip = async (next: boolean) => {
+    setError(null);
+    try {
+      setView(await api<AppleView>(next ? "PUT" : "DELETE", `/api/apple/agents/${agent.id}`));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  return (
+    <Line
+      grow
+      icon={<AppleLogo size={16} />}
+      label={
+        <span className="block min-w-0">
+          <span className="block truncate">Apple</span>
+          <span className="block truncate text-[13px] font-normal text-muted">{error ?? "iMessage, Contacts, Calendar, Reminders, Location"}</span>
+        </span>
+      }
+    >
+      <Toggle label={`Apple for ${agent.name}`} on={on} disabled={!owner} onChange={(v) => void flip(v)} />
+    </Line>
   );
 }
 

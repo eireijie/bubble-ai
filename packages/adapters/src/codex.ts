@@ -1,12 +1,79 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type ModelOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
+import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type HarnessMode, type HarnessOption, type ModelOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunResult } from "./types.ts";
 import { codexCommands } from "./commands.ts";
+import { findSkills } from "./harness-formats.ts";
 import { commandVersion, execCommand, launched, runJsonl } from "./process.ts";
 
 const SANDBOX: Record<AccessLevel, string> = { "read-only": "read-only", edit: "workspace-write", full: "danger-full-access" };
+
+/** Codex's /approvals presets: each is a sandbox (`codex exec` never stops to ask). Exported for tests. */
+export const CODEX_MODES: HarnessMode[] = [
+  { id: "read-only", label: "Read only", description: "Reads files and runs safe commands; changes nothing", access: "read-only" },
+  { id: "auto", label: "Auto", description: "Edits files and runs commands in its working folder", access: "edit" },
+  { id: "full-access", label: "Full access", description: "No sandbox: any file, any command, the network", access: "full" },
+];
+const MODE_SANDBOX: Record<string, string> = { "read-only": "read-only", auto: "workspace-write", "full-access": "danger-full-access" };
+const RANK: Record<AccessLevel, number> = { "read-only": 0, edit: 1, full: 2 };
+
+/**
+ * Codex config.toml settings an agent can have its own value for, passed with -c for its runs only.
+ * Only these: other keys (notify, model providers) run commands or send its key elsewhere. Exported for tests.
+ */
+export const CODEX_OPTIONS: HarnessOption[] = [
+  {
+    id: "model_verbosity",
+    label: "Answer length",
+    description: "How much it writes",
+    type: "enum",
+    choices: [{ value: "low", label: "Short" }, { value: "medium", label: "Medium" }, { value: "high", label: "Long" }],
+  },
+  {
+    id: "model_reasoning_summary",
+    label: "Reasoning summary",
+    description: "How much of its thinking it sums up",
+    type: "enum",
+    choices: [{ value: "auto", label: "Auto" }, { value: "concise", label: "Concise" }, { value: "detailed", label: "Detailed" }, { value: "none", label: "None" }],
+  },
+  {
+    id: "web_search",
+    label: "Web search",
+    description: "Whether it searches the web, and how fresh",
+    type: "enum",
+    choices: [{ value: "disabled", label: "Off" }, { value: "cached", label: "Cached" }, { value: "indexed", label: "Indexed" }, { value: "live", label: "Live" }],
+  },
+  { id: "sandbox_workspace_write.network_access", label: "Network in Auto", description: "Let commands reach the internet in Auto mode", type: "bool", default: true },
+  { id: "hide_agent_reasoning", label: "Hide reasoning", description: "Leave its thinking out of what it reports", type: "bool", default: false },
+  {
+    id: "shell_environment_policy.inherit",
+    label: "Command environment",
+    description: "Which environment variables its commands get",
+    type: "enum",
+    choices: [{ value: "all", label: "All" }, { value: "core", label: "Core only" }, { value: "none", label: "None" }],
+    default: "all",
+  },
+];
+
+/** The sandbox for a run: the agent's own mode when it's one of Codex's and within its access, else its access's. Exported for tests. */
+export function codexSandbox(input: Pick<RunInput, "mode" | "access">): string {
+  const access = input.access ?? "edit";
+  const mine = CODEX_MODES.find((m) => m.id === input.mode);
+  return mine && RANK[mine.access] <= RANK[access] ? MODE_SANDBOX[mine.id] : SANDBOX[access];
+}
+
+/** -c overrides for the agent's own values of CODEX_OPTIONS (nothing else). Exported for tests. */
+export function codexSettingArgs(settings: RunInput["harnessSettings"]): string[] {
+  const out: string[] = [];
+  for (const opt of CODEX_OPTIONS) {
+    const v = settings?.[opt.id];
+    if (v === undefined || v === null) continue;
+    if (opt.type === "bool" && typeof v === "boolean") out.push("-c", `${opt.id}=${v}`);
+    else if (opt.type === "enum" && opt.choices?.some((c) => c.value === v)) out.push("-c", `${opt.id}=${tomlString(String(v))}`);
+  }
+  return out;
+}
 
 /**
  * The MCP servers a run gets, as `-c` overrides, and the environment they take their secrets
@@ -87,29 +154,67 @@ export function codexConfiguredServers(toml: string): string[] {
   return [...names];
 }
 
+/** A skill of the person's own that a run switches off: its name and its SKILL.md (real path). */
+export type CodexSkill = { name: string; file: string };
+
 /**
- * What keeps the person's own Codex plugins, connected apps, MCP servers, Computer Use helper and
- * turn-end notifier out of a run: overrides that turn them off. Bubble AI's own servers and the run's
- * connectors are set after these, so they still load. `personal` is the server names in the
- * config the run reads. Exported for tests.
+ * What keeps the person's own Codex plugins, connected apps, MCP servers, skills, Computer Use helper
+ * and turn-end notifier out of a run: overrides that turn them off. Bubble AI's own servers and the
+ * run's connectors are set after these, so they still load. `personal` is the server names in the
+ * config the run reads; `skills` the person's own skills (see codexPersonalSkills), each switched off
+ * by name and by path. Codex's built-in skills (skills/.system) stay. Exported for tests.
  */
-export function codexIsolation(personal: string[]): string[] {
+export function codexIsolation(personal: string[], skills: CodexSkill[] = []): string[] {
   const out: string[] = [];
   for (const f of CODEX_PERSONAL_FEATURES) out.push("-c", `features.${f}=false`);
   out.push("-c", "notify=[]");
   for (const name of personal) out.push("-c", `mcp_servers.${tomlKey(name)}.enabled=false`);
+  if (skills.length) {
+    const off = skills.flatMap((s) => [`{name=${tomlString(s.name)},enabled=false}`, `{path=${tomlString(s.file)},enabled=false}`]);
+    out.push("-c", `skills.config=[${off.join(",")}]`);
+  }
   return out;
 }
 
-/** CLI arguments for one run. `personalServers` are the MCP servers in the person's own config (see codexIsolation). Exported for tests. */
-export function codexArgs(input: RunInput, personalServers: string[] = []): string[] {
+/**
+ * The person's own skills a Codex run on this device would load: those in the run's CODEX_HOME/skills
+ * and in ~/.agents/skills, minus Codex's built-in ones (skills/.system). Paths are real ones (a linked
+ * skill folder is followed), since Codex matches a skill's path after following links.
+ */
+export async function codexPersonalSkills(codexHomeDir: string, home = os.homedir()): Promise<CodexSkill[]> {
+  const out: CodexSkill[] = [];
+  for (const root of [path.join(codexHomeDir, "skills"), path.join(home, ".agents", "skills")]) {
+    for (const s of await findSkills(root)) {
+      const file = await fs.realpath(s.file).catch(() => s.file);
+      if (!out.some((o) => o.name === s.id && o.file === file)) out.push({ name: s.id, file });
+    }
+  }
+  return out;
+}
+
+/**
+ * "Can edit files" means the same on every harness: the network is open, and the shell writes only
+ * in the working folder and the folders in `input.folders` (Codex adds its temp folders). Exported for tests.
+ */
+export function codexEditSandbox(input: RunInput): string[] {
+  if ((input.access ?? "edit") !== "edit") return [];
+  const out = ["-c", "sandbox_workspace_write.network_access=true"];
+  const folders = [...new Set(input.folders ?? [])];
+  if (folders.length) out.push("-c", `sandbox_workspace_write.writable_roots=[${folders.map(tomlString).join(",")}]`);
+  return out;
+}
+
+/** CLI arguments for one run. `personalServers` and `personalSkills` are the person's own (see codexIsolation). Exported for tests. */
+export function codexArgs(input: RunInput, personalServers: string[] = [], personalSkills: CodexSkill[] = []): string[] {
   // `exec resume` has no -s flag, so the sandbox is set through config for both forms
-  const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${tomlString(SANDBOX[input.access ?? "edit"])}`];
+  const sandbox = codexSandbox(input);
+  const common = ["--json", "--skip-git-repo-check", "-c", `sandbox_mode=${tomlString(sandbox)}`, ...(sandbox === "workspace-write" ? codexEditSandbox({ ...input, access: "edit" }) : [])];
   if (input.model) common.push("-m", input.model);
   if (input.effort) common.push("-c", `model_reasoning_effort=${tomlString(input.effort)}`);
   // Codex's fast mode is the "priority" service tier (models advertise it in their catalog)
   if (input.fast) common.push("-c", `service_tier="priority"`);
-  if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers));
+  common.push(...codexSettingArgs(input.harnessSettings));
+  if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers, personalSkills));
   common.push(...codexConnectionArgs(input.connection));
   common.push(...codexMcpConfig(input).overrides);
   // Bubble AI's standing instructions as Codex's own developer instructions, not part of the message
@@ -288,25 +393,40 @@ export const codex: HarnessAdapter = {
     const defaults = configText ? codexDefaults(configText) : {};
     const version = place ? await run(["--version"]).then((o) => o.trim().split("\n")[0] || null, () => null) : await commandVersion(this.binary);
     // in a VM: no skills listed (its folders there aren't read from here)
-    return { harness: this.id, version, efforts: ["low", "medium", "high"], models, ...defaults, commands: place ? [] : await codexCommands(codexHome()) };
+    return { harness: this.id, version, efforts: ["low", "medium", "high"], models, modes: CODEX_MODES, defaultMode: "auto", options: CODEX_OPTIONS, ...defaults, commands: place ? [] : await codexCommands(codexHome()) };
   },
 
   async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
     // the servers in the config this run reads (the VM's own, or this device's), so they can be switched off by name
+    // and the person's own skills on this device (a VM has none of theirs; its folders aren't read from here)
     let personal: string[] = [];
+    let skills: CodexSkill[] = [];
     if (input.ownPlugins !== true) {
       const file = input.place ? `${runCodexHome(input)}/config.toml` : path.join(runCodexHome(input), "config.toml");
       const text = input.place ? await input.place.readFile(file).catch(() => null) : await fs.readFile(file, "utf8").catch(() => null);
       personal = text ? codexConfiguredServers(text) : [];
+      if (!input.place) skills = await codexPersonalSkills(runCodexHome(input), input.env?.HOME);
     }
-    const args = codexArgs(input, personal);
+    // the app server streams the reply as it's written; `codex exec` only says each message once it's done.
+    // A Codex without a working app server (older, or it won't start) gets exec, as before.
+    if (process.env.BUBBLE_CODEX_EXEC !== "1") {
+      const served = await runAppServer(this.binary, input, personal, skills, onEvent);
+      if (served) return served;
+    }
+    return runExec(this.binary, input, personal, skills, onEvent);
+  },
+};
+
+async function runExec(binary: string, input: RunInput, personal: string[], skills: CodexSkill[], onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
+  {
+    const args = codexArgs(input, personal, skills);
 
     let finalText = "";
     let sessionId: string | null = input.sessionId ?? null;
     let error: string | null = null;
     let tokens = null as ReturnType<typeof codexTokens>;
 
-    const l = await launched(input, this.binary, args, codexEnv(input));
+    const l = await launched(input, binary, args, codexEnv(input));
     const proc = await runJsonl(l.command, l.args, { cwd: l.cwd, env: l.env, stdin: input.prompt, signal: input.signal }, (m) => {
       const t = codexTokens(m);
       // a run can take several turns: add them up
@@ -324,17 +444,234 @@ export const codex: HarnessAdapter = {
     });
 
     if (input.signal?.aborted) throw new Error("cancelled");
-    if (sessionId) {
-      const text = await readRollout(sessionId, input).catch(() => null);
-      const usage = text ? codexUsageFromRollout(text) : null;
-      if (usage) onEvent({ ...usage, ...tokens });
-      else if (tokens) onEvent({ type: "usage", ...tokens });
-    } else if (tokens) onEvent({ type: "usage", ...tokens });
+    await reportUsage(input, sessionId, tokens, onEvent);
     if (error && !finalText) throw new Error(error);
     if (proc.exitCode !== 0 && !finalText) throw new Error(proc.stderr.trim().split("\n").pop() || `codex exited with code ${proc.exitCode}`);
     return { finalText, sessionId };
-  },
-};
+  }
+}
+
+/** The run's usage once it's over: from its session file when it can be read, else the token counts it reported. */
+async function reportUsage(input: RunInput, sessionId: string | null, tokens: ReturnType<typeof codexTokens>, onEvent: (e: AdapterEvent) => void) {
+  if (sessionId) {
+    const text = await readRollout(sessionId, input).catch(() => null);
+    const usage = text ? codexUsageFromRollout(text) : null;
+    if (usage) return onEvent({ ...usage, ...tokens });
+  }
+  if (tokens) onEvent({ type: "usage", ...tokens });
+}
+
+/**
+ * `codex app-server` arguments for one run: the same config as `codex exec` (sandbox, model, effort,
+ * isolation, MCP servers, instructions), as `-c` overrides, minus exec's own flags. It never asks
+ * for approval, as exec doesn't. Exported for tests.
+ */
+export function codexAppServerArgs(input: RunInput, personalServers: string[] = [], personalSkills: CodexSkill[] = []): string[] {
+  const exec = codexArgs({ ...input, sessionId: undefined }, personalServers, personalSkills);
+  const common = exec.slice(1, -1).filter((a) => a !== "--json" && a !== "--skip-git-repo-check");
+  const out: string[] = ["app-server"];
+  for (let i = 0; i < common.length; i++) {
+    if (common[i] === "-m") out.push("-c", `model=${tomlString(common[++i])}`);
+    else out.push(common[i]);
+  }
+  out.push("-c", `approval_policy="never"`);
+  return out;
+}
+
+/** What one app-server run has seen so far (codexServerEvent keeps it). */
+export interface ServerRunState {
+  sessionId: string | null;
+  finalText: string;
+  /** some reply text has gone out, so the next message starts on a new paragraph */
+  wrote: boolean;
+  /** agent messages that streamed (their whole text isn't sent again when they finish) */
+  streamed: Set<string>;
+  tokens: ReturnType<typeof codexTokens>;
+  error: string | null;
+  done: boolean;
+}
+
+export const newServerRunState = (sessionId: string | null = null): ServerRunState => ({ sessionId, finalText: "", wrote: false, streamed: new Set(), tokens: null, error: null, done: false });
+
+/**
+ * One `codex app-server` notification as Bubble AI events: reply text as it streams (each message
+ * after the first on a new paragraph; the last one is the reply), tools as they start and finish,
+ * token counts, and how the turn ended. Exported for tests.
+ */
+export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
+  const p = m?.params ?? {};
+  switch (m?.method) {
+    case "thread/started":
+      if (p.thread?.id && !st.sessionId) {
+        st.sessionId = p.thread.id;
+        return [{ type: "session", id: p.thread.id }];
+      }
+      return [];
+    case "item/agentMessage/delta": {
+      if (typeof p.delta !== "string" || !p.delta) return [];
+      const first = !st.streamed.has(p.itemId);
+      st.streamed.add(p.itemId);
+      const text = first && st.wrote ? `\n\n${p.delta}` : p.delta;
+      st.wrote = true;
+      return [{ type: "text", text }];
+    }
+    case "item/started":
+    case "item/completed": {
+      const it = p.item ?? {};
+      const done = m.method === "item/completed";
+      if (it.type === "agentMessage") {
+        if (!done) return [];
+        st.finalText = it.text ?? "";
+        // a message that came whole (no deltas) still shows
+        if (st.streamed.has(it.id) || !st.finalText) return [];
+        const text = st.wrote ? `\n\n${st.finalText}` : st.finalText;
+        st.wrote = true;
+        return [{ type: "text", text }];
+      }
+      if (it.type === "commandExecution")
+        return done ? [{ type: "tool_result", name: "shell", output: { command: it.command, exit_code: it.exitCode, output: String(it.aggregatedOutput ?? "").slice(0, 4000) } }] : [{ type: "tool_call", name: "shell", input: { command: it.command } }];
+      if (it.type === "mcpToolCall") {
+        const name = `${it.server}.${it.tool}`;
+        return done ? [{ type: "tool_result", name, output: withoutImages(it.result ?? it.error) }] : [{ type: "tool_call", name, input: it.arguments }];
+      }
+      if (it.type === "fileChange" && done) return [{ type: "tool_call", name: "edit_files", input: it.changes }];
+      if (it.type === "webSearch" && done) return [{ type: "tool_call", name: "web_search", input: { query: it.query } }];
+      return [];
+    }
+    case "thread/tokenUsage/updated": {
+      // `last` is one model call; a turn's are added up (as exec's turn totals were)
+      const u = p.tokenUsage?.last;
+      if (u) st.tokens = { inputTokens: (st.tokens?.inputTokens ?? 0) + (u.inputTokens ?? 0), outputTokens: (st.tokens?.outputTokens ?? 0) + (u.outputTokens ?? 0) + (u.reasoningOutputTokens ?? 0), cachedInputTokens: (st.tokens?.cachedInputTokens ?? 0) + (u.cachedInputTokens ?? 0) };
+      return [];
+    }
+    case "error":
+      if (p.willRetry) return [];
+      st.error = p.error?.message ?? "error";
+      return [{ type: "error", message: st.error! }];
+    case "turn/completed": {
+      st.done = true;
+      const t = p.turn ?? {};
+      if (t.status === "failed") {
+        st.error = t.error?.message ?? st.error ?? "turn failed";
+        return [{ type: "error", message: st.error! }];
+      }
+      if (t.status === "interrupted") st.error ??= "cancelled";
+      return [];
+    }
+    default:
+      return [];
+  }
+}
+
+/** Answers to what the app server asks mid-turn: nothing is approved here (the hub decides), so every ask is declined. Exported for tests. */
+export function codexServerAnswer(method: string): unknown {
+  if (method === "mcpServer/elicitation/request") return { action: "decline", content: null, _meta: null };
+  if (method === "item/tool/requestUserInput") return { answers: {} };
+  return { decision: "decline" };
+}
+
+/**
+ * A tool result with its pictures left out: a screenshot or an attached photo would otherwise be
+ * kept, as base64, in the message every screen loads. Exported for tests.
+ */
+export function withoutImages(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutImages);
+  if (!v || typeof v !== "object") return v;
+  const o = v as Record<string, unknown>;
+  if ((o.type === "image" || o.type === "input_image") && (typeof o.data === "string" || typeof o.image_url === "string")) return { type: "text", text: "[image]" };
+  return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, withoutImages(x)]));
+}
+
+/** How long the app server gets to answer `initialize` and open the thread before the run falls back to exec. */
+const SERVER_START_MS = 60_000;
+
+/**
+ * One run through `codex app-server` (JSON-RPC on stdin/stdout), so the reply streams. Null when the
+ * app server couldn't start the turn at all, so the caller runs `codex exec` instead.
+ */
+async function runAppServer(binary: string, input: RunInput, personal: string[], skills: CodexSkill[], onEvent: (e: AdapterEvent) => void): Promise<RunResult | null> {
+  const st = newServerRunState(input.sessionId ?? null);
+  const l = await launched(input, binary, codexAppServerArgs(input, personal, skills), codexEnv(input));
+  let started = false;
+  let ended = false;
+  let nextId = 0;
+  const waiting = new Map<number, (m: any) => void>();
+  let io: { send(obj: unknown): void; end(): void; stop(): void } | null = null;
+  const call = (method: string, params: unknown) =>
+    new Promise<any>((resolve) => {
+      const id = ++nextId;
+      waiting.set(id, resolve);
+      io?.send({ jsonrpc: "2.0", id, method, params });
+    });
+  const finish = () => {
+    io?.end();
+    // it should leave once its input closes; if it doesn't, it's stopped
+    setTimeout(() => io?.stop(), 3000).unref?.();
+  };
+  const giveUp = () => io?.stop();
+  let ran: Promise<void> = Promise.resolve();
+  const proc = runJsonl(
+    l.command,
+    l.args,
+    {
+      cwd: l.cwd,
+      env: l.env,
+      signal: input.signal,
+      talk: (x) => {
+        io = x;
+        ran = (async () => {
+          const timer = setTimeout(giveUp, SERVER_START_MS);
+          try {
+            const init = await call("initialize", { clientInfo: { name: "bubble-ai", title: "Bubble AI", version: "1" } });
+            if (init.error) return giveUp();
+            io?.send({ jsonrpc: "2.0", method: "initialized" });
+            const common = { approvalPolicy: "never", ...(input.system?.trim() ? { developerInstructions: input.system } : {}) };
+            const thread = input.sessionId ? await call("thread/resume", { threadId: input.sessionId, excludeTurns: true, ...common }) : await call("thread/start", common);
+            const threadId = thread.result?.thread?.id;
+            if (thread.error || !threadId) return giveUp();
+            if (st.sessionId !== threadId) {
+              st.sessionId = threadId;
+              onEvent({ type: "session", id: threadId });
+            }
+            const turn = await call("turn/start", { threadId, input: [{ type: "text", text: input.prompt, text_elements: [] }] });
+            if (turn.error) return giveUp();
+            started = true;
+          } finally {
+            clearTimeout(timer);
+          }
+        })().catch(giveUp);
+      },
+    },
+    (m) => {
+      // its answers to our calls
+      if (m.id !== undefined && !m.method) {
+        const resolve = waiting.get(m.id);
+        waiting.delete(m.id);
+        resolve?.(m);
+        return;
+      }
+      // its questions to us (approvals, sign-in prompts): declined, since nobody is there to answer
+      if (m.id !== undefined && m.method) return io?.send({ jsonrpc: "2.0", id: m.id, result: codexServerAnswer(m.method) });
+      for (const e of codexServerEvent(m, st)) onEvent(e);
+      if (st.done && !ended) {
+        ended = true;
+        finish();
+      }
+    },
+  ).catch(() => null);
+  const result = await proc;
+  // gone (no app server in this Codex, or it stopped): whatever we asked gets no answer
+  for (const resolve of waiting.values()) resolve({ error: { message: "the app server stopped" } });
+  waiting.clear();
+  await ran;
+  if (input.signal?.aborted) throw new Error("cancelled");
+  // it never got as far as a turn (no app server, or it wouldn't open the thread): exec runs it
+  if (!started && !st.wrote) return null;
+  await reportUsage(input, st.sessionId, st.tokens, onEvent);
+  if (!st.done && !st.finalText) throw new Error(result?.stderr.trim().split("\n").pop() || "Codex stopped before it finished");
+  if (st.error && !st.finalText) throw new Error(st.error);
+  return { finalText: st.finalText, sessionId: st.sessionId };
+}
 
 /** Translate one `codex exec --json` event into Bubble AI events. Exported for tests. */
 export function parseCodexLine(m: any): AdapterEvent[] {
@@ -354,7 +691,7 @@ export function parseCodexLine(m: any): AdapterEvent[] {
         return done ? [{ type: "tool_result", name: "shell", output: { command: it.command, exit_code: it.exit_code, output: String(it.aggregated_output ?? "").slice(0, 4000) } }] : [{ type: "tool_call", name: "shell", input: { command: it.command } }];
       if (it.type === "mcp_tool_call") {
         const name = `${it.server}.${it.tool}`;
-        return done ? [{ type: "tool_result", name, output: it.result ?? it.error }] : [{ type: "tool_call", name, input: it.arguments }];
+        return done ? [{ type: "tool_result", name, output: withoutImages(it.result ?? it.error) }] : [{ type: "tool_call", name, input: it.arguments }];
       }
       if (it.type === "file_change" && done) return [{ type: "tool_call", name: "edit_files", input: it.changes }];
       if (it.type === "web_search" && done) return [{ type: "tool_call", name: "web_search", input: { query: it.query } }];

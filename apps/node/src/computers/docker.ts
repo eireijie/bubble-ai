@@ -920,6 +920,17 @@ export class DockerVm implements Driver {
     );
   }
 
+  /** A page on this device's localhost, as the VM's browser reaches it (the same way it reaches a local hub). */
+  async hostUrl(url: string): Promise<string> {
+    const u = new URL(url);
+    const port = u.port || (u.protocol === "https:" ? "443" : "80");
+    // the same mapping as the hub's address (a relay where the VM needs one), keeping the page's path
+    const to = new URL(await this.hubUrl(`${u.protocol}//127.0.0.1:${port}`));
+    u.hostname = to.hostname;
+    u.port = to.port;
+    return u.toString();
+  }
+
   /**
    * The hub's address as the VM reaches it: the same, unless the hub runs on this device under
    * localhost, which inside the VM means the VM itself.

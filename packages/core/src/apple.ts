@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * The Apple mod: agents use Messages, Contacts, Calendar and Reminders through a Mac that joined
+ * Apple, a Marketplace item: agents use Messages (iMessage and SMS), Contacts, Calendar and Reminders through a Mac that joined
  * the hub, and Location through the iPhone app. Reading never asks; sending a text or adding,
  * moving or deleting an event or reminder always shows an approval card first.
  */
@@ -12,12 +12,13 @@ export type AppleApp = (typeof APPLE_APPS)[number];
 /** 0 off · 1 read (Location: when asked) · 2 read and change (Location: asked and places) */
 export type AppleLevel = 0 | 1 | 2;
 
-export const APPLE_APP_INFO: Record<AppleApp, { name: string; levels: [string, string, string]; where: "mac" | "iphone" }> = {
-  messages: { name: "Messages", levels: ["Off", "Read", "Read and send"], where: "mac" },
-  contacts: { name: "Contacts", levels: ["Off", "Read", "Read and change"], where: "mac" },
-  calendar: { name: "Calendar", levels: ["Off", "Read", "Read and change"], where: "mac" },
-  reminders: { name: "Reminders", levels: ["Off", "Read", "Read and change"], where: "mac" },
-  location: { name: "Location", levels: ["Off", "When asked", "Asked and places"], where: "iphone" },
+/** Each app: its name, a few words for its Marketplace row, its three levels, and which device answers. */
+export const APPLE_APP_INFO: Record<AppleApp, { name: string; words: string; levels: [string, string, string]; where: "mac" | "iphone" }> = {
+  messages: { name: "Messages", words: "iMessage and SMS", levels: ["Off", "Read", "Read and send"], where: "mac" },
+  contacts: { name: "Contacts", words: "Names, numbers, emails", levels: ["Off", "Read", "Read and change"], where: "mac" },
+  calendar: { name: "Calendar", words: "Your events, clashes, invites", levels: ["Off", "Read", "Read and change"], where: "mac" },
+  reminders: { name: "Reminders", words: "Lists and what's due", levels: ["Off", "Read", "Read and change"], where: "mac" },
+  location: { name: "Location", words: "Where you are, from your iPhone", levels: ["Off", "When asked", "Asked and places"], where: "iphone" },
 };
 
 /** A place the iPhone watches: agents hear when you arrive or leave, never where you are in between. */
@@ -43,9 +44,10 @@ export const AppleSettings = z.object({
     reminders: z.union([z.literal(0), z.literal(1), z.literal(2)]),
     location: z.union([z.literal(0), z.literal(1), z.literal(2)]),
   }),
-  /** every agent may use it, or only `agentIds` */
+  /** every agent may use it (but `offAgentIds`, switched off on their own profile), or only `agentIds` */
   allAgents: z.boolean(),
   agentIds: z.array(z.string().max(100)).max(500),
+  offAgentIds: z.array(z.string().max(100)).max(500),
   /** what agents bring up on their own (needs Background agents for the agent to wake) */
   speakUp: z.object({
     /** texts you haven't answered; `from`: only these handles or contact names (empty: anyone in Contacts) */
@@ -63,10 +65,12 @@ export type AppleSettings = z.infer<typeof AppleSettings>;
 
 export const APPLE_DEFAULTS: AppleSettings = {
   macNodeId: null,
-  // nothing until the person turns an app on and picks agents: macOS asks for each app as it's turned on
+  // nothing until the person adds an app: macOS asks for each app as it's turned on
   levels: { messages: 0, contacts: 0, calendar: 0, reminders: 0, location: 0 },
-  allAgents: false,
+  // added means every agent can use it; one is switched off from its own profile
+  allAgents: true,
   agentIds: [],
+  offAgentIds: [],
   // off until the person turns it on: it puts the last words of other people's texts in front of agents
   speakUp: { unanswered: false, unansweredFrom: [], calendar: true, reminders: true, places: true },
   iphoneId: null,
@@ -233,8 +237,15 @@ export type AppleLocationReport = z.infer<typeof AppleLocationReport>;
 export const ApplePlaceEvent = z.object({ placeId: z.string().min(1).max(40), kind: z.enum(["arrive", "leave"]), at: iso });
 export type ApplePlaceEvent = z.infer<typeof ApplePlaceEvent>;
 
-/** What the iPhone / web see on Settings → Apple. */
+/** Whether this agent may use Apple apps: every agent but those switched off, or only the ones picked. */
+export function appleAgentAllowed(s: Pick<AppleSettings, "allAgents" | "agentIds" | "offAgentIds">, agentId: string): boolean {
+  return s.allAgents ? !s.offAgentIds.includes(agentId) : s.agentIds.includes(agentId);
+}
+
+/** What the iPhone / web see on Apple's page. */
 export interface AppleView {
+  /** Apple is added (its feature is on) */
+  on: boolean;
   settings: AppleSettings;
   /** Macs that joined this hub and can be the bridge; `status` when connected */
   macs: { nodeId: string; name: string; online: boolean; status: AppleMacStatus | null }[];

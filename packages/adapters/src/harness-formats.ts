@@ -111,7 +111,7 @@ export function yamlParents(lines: string[], parents: string[]): { from: number;
 }
 
 /** Set a scalar at `path` (null removes the key's value, leaving "key:"). */
-export function yamlSetScalar(text: string, keyPath: string[], value: string | boolean | null): string {
+export function yamlSetScalar(text: string, keyPath: string[], value: string | boolean | number | null): string {
   const lines = splitLines(text);
   const scope = yamlParents(lines, keyPath.slice(0, -1));
   const key = keyPath.at(-1)!;
@@ -143,8 +143,8 @@ export function yamlKey(k: string) {
   return /^[A-Za-z0-9_][\w.-]*$/.test(k) ? k : JSON.stringify(k);
 }
 
-export function yamlScalar(v: string | boolean) {
-  if (typeof v === "boolean") return String(v);
+export function yamlScalar(v: string | boolean | number) {
+  if (typeof v !== "string") return String(v);
   const plain = /^[A-Za-z_./][\w./+@-]*$/.test(v) && !/^(true|false|yes|no|on|off|null|~)$/i.test(v);
   return plain ? v : JSON.stringify(v);
 }
@@ -301,12 +301,12 @@ export function tomlString(s: string) {
   return JSON.stringify(s);
 }
 
-export function tomlLiteral(v: string | boolean) {
-  return typeof v === "boolean" ? String(v) : tomlString(v);
+export function tomlLiteral(v: string | boolean | number) {
+  return typeof v === "string" ? tomlString(v) : String(v);
 }
 
 /** Set `key` in `[table]` (the top when empty; the `arrayIndex`th [[table]] entry for arrays), adding the table if it's missing. */
-export function tomlSet(text: string, table: string[], key: string, value: string | boolean, arrayIndex = 0): string {
+export function tomlSet(text: string, table: string[], key: string, value: string | boolean | number, arrayIndex = 0): string {
   const doc = parseToml(text);
   const lines = splitLines(text);
   const line = `${/^[A-Za-z0-9_-]+$/.test(key) ? key : tomlString(key)} = ${tomlLiteral(value)}`;
@@ -470,7 +470,7 @@ export function toggleInList(o: Record<string, unknown>, keyPath: string[], name
  * YAML edits by line (see yamlSetScalar/yamlSetList), checked: the file must read back as before
  * plus exactly these values.
  */
-export function editYaml(text: string, name: string, sets: { path: string[]; value: string | boolean | string[] }[], load: (t: string) => unknown): string {
+export function editYaml(text: string, name: string, sets: { path: string[]; value: string | boolean | number | string[] }[], load: (t: string) => unknown): string {
   const expected = structuredClone(asObject(load(text)));
   let out = text;
   for (const s of sets) {

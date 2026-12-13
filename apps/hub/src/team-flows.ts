@@ -22,6 +22,7 @@ import {
 } from "@bubble-ai/core";
 import { id } from "./auth.ts";
 import type { Hub } from "./hub.ts";
+import { reportTask } from "./task-report.ts";
 
 type Task = NonNullable<ReturnType<Hub["store"]["task"]>>;
 type Agent = NonNullable<ReturnType<Hub["store"]["agent"]>>;
@@ -189,7 +190,7 @@ export class TeamFlows {
    * With `scheduleId` a start (a schedule, an app start, a web link) started it: only what its arrows lead to runs, and a step
    * that also waits for something this run won't reach goes on with what it gets.
    */
-  start(msg: Message, workspaceId: string, requestedBy: string | null, depth = 0, scheduleId?: string): TeamFlow | null {
+  start(msg: Message, workspaceId: string, requestedBy: string | null, depth = 0, scheduleId?: string, reportTaskId?: string): TeamFlow | null {
     const channel = this.hub.store.channel(msg.channelId);
     const team = channel?.settings.team?.steps?.length ? (migrateTeam(channel.settings.team) as ChannelTeam & { steps: TeamStep[] }) : null;
     const starters = team && !scheduleId ? startSteps(team.steps) : [];
@@ -212,6 +213,7 @@ export class TeamFlows {
       waitingFor: null,
       lanes: {},
       depth,
+      ...(reportTaskId ? { reportTaskId } : {}),
       createdAt: now,
       updatedAt: now,
     };
@@ -399,8 +401,15 @@ export class TeamFlows {
     }
     f.waitingFor = null;
     this.save(f);
-    this.hub.postMessage({ channelId: f.channelId, threadId: f.threadId, author: SYSTEM, body: "", parts: [{ type: "status", text: note }], route: false });
+    const said = this.hub.postMessage({ channelId: f.channelId, threadId: f.threadId, author: SYSTEM, body: "", parts: [{ type: "status", text: note }], route: false });
     this.handOffDone(f);
+    // an agent ran this team: the result goes back to it, where it was working, to finish what it was asked
+    const asked = f.reportTaskId ? this.hub.store.task(f.reportTaskId) : undefined;
+    if (asked && (asked.status === "open" || asked.status === "in_progress")) {
+      const done = this.hub.store.updateTask(asked.id, status, (status === "done" ? f.result : note) || note)!;
+      this.hub.broadcast(f.workspaceId, { type: "tasks_changed" });
+      reportTask(this.hub, done, { author: SYSTEM, posted: said, onBehalfOf: f.requestedBy });
+    }
   }
 
   /** Another team's request finished: the hand-off step waiting for it goes on with its answer. */

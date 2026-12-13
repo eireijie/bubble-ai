@@ -6,9 +6,10 @@ import { runPrompt } from "../../../apps/node/src/daemon.ts";
 const allowed = (a: string[]) => a[a.indexOf("--allowedTools") + 1]?.split(",") ?? [];
 
 describe("Claude Code runs with its own tools", () => {
-  it("at edit access it may run commands and read the web, with nobody there to say yes", () => {
+  it("at edit access it may run commands (in its sandbox) and read the web, with nobody there to say yes", () => {
     const a = claudeArgs({ prompt: "", cwd: "/", access: "edit" });
-    expect(allowed(a)).toEqual(expect.arrayContaining(["Bash", "WebSearch", "WebFetch", "Edit", "Write"]));
+    expect(allowed(a)).toEqual(expect.arrayContaining(["WebSearch", "WebFetch"]));
+    expect(JSON.parse(a[a.indexOf("--settings") + 1]).sandbox).toMatchObject({ enabled: true, autoAllowBashIfSandboxed: true });
     expect(a[a.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
   });
 

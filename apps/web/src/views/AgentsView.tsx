@@ -32,7 +32,7 @@ export function agentListLine(a: Pick<ListAgent, "id" | "status" | "harness" | "
   return { text: a.settings.role || harnessLabel(a.harness), warn: false, working: false };
 }
 
-/** All agents: one row each (ghost, name, one line). The row opens its chat; the "…" at its end opens its page. */
+/** Agents: one row each (ghost, name, one line). The row opens its chat; the "…" at its end opens its page. */
 export function AgentsView({ agentId, tab }: { agentId: string | null; tab: AgentTab | null }) {
   const agents = useStore((s) => s.agents);
   const live = useStore(liveShape);
@@ -88,7 +88,7 @@ export function AgentsView({ agentId, tab }: { agentId: string | null; tab: Agen
       <div className="flex-1 overflow-y-auto">
         {/* phones: the top room the back bar over this page takes back (App's PhoneBack) */}
         <div className="mx-auto max-w-[640px] px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))] md:px-6 md:pt-7">
-          <h1 className="t-title mb-4 px-1">All agents</h1>
+          <h1 className="t-title mb-4 px-1">Agents</h1>
           <div className="mb-3 flex items-center gap-2">
             <label className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[10px] bg-card px-3 text-faint">
               <Search size={15} strokeWidth={2} className="shrink-0" />

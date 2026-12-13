@@ -161,9 +161,9 @@ describe("what background work costs", () => {
   it("a site follows when the person changes how often the agent checks", async () => {
     await agent.changeSettings({ background: { everyMinutes: 240 } });
     expect(hub.watches.get(site)!.everyMinutes).toBe(240);
-    // two hours is the least for a site
+    // a page Bubble AI reads itself costs nothing to look at, so it may be looked at more often than a site behind a sign-in
     await agent.changeSettings({ background: { everyMinutes: 30 } });
-    expect(hub.watches.get(site)!.everyMinutes).toBe(120);
+    expect(hub.watches.get(site)!.everyMinutes).toBe(30);
     expect(hub.store.background(agentId, me)!.everyMinutes).toBe(30);
   });
 

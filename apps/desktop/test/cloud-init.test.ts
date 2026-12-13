@@ -28,6 +28,13 @@ function runStart(key: string) {
 }
 
 describe("a Cloud server's first boot", () => {
+  it("guards the first account with a header name HTTP allows", () => {
+    const s = runStart("a-key");
+    const caddy = s.read("Caddyfile");
+    expect(caddy).toContain('header X-Bubble-Setup-Key "a-key"');
+    expect(caddy).not.toMatch(/X-Bubble AI/);
+    fs.rmSync(s.dir, { recursive: true });
+  });
   it("keeps the image's name, with or without a setup key (compose can't pull without it)", () => {
     for (const key of ["a-key", "__BUBBLE_SETUP_KEY__"]) {
       const s = runStart(key);

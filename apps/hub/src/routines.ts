@@ -77,18 +77,30 @@ export class Routines {
       if (agent && reached) {
         this.hub.store.updateRoutine(r.id, { lastRunAt: minute.toISOString() });
         const channelId = this.channelFor(r);
-        if (channelId) this.hub.limits.saySkipped(agent, channelId, `routine:${r.id}`, r.createdBy.kind === "user" ? r.createdBy.id : null, reached, `the routine "${r.name}"`, at);
+        if (channelId) this.hub.limits.saySkipped(agent, channelId, `routine:${r.id}`, this.personFor(r), reached, `the routine "${r.name}"`, at);
         continue;
       }
       this.run(r, null, minute);
     }
   }
 
-  /** Where a routine's runs are posted: its channel, or a DM between the agent and whoever made it. */
+  /**
+   * The person a routine works for: whoever set it up, or, for one an agent saved before routines recorded who
+   * asked, the person the agent works for (who made it, else the organization's owner).
+   */
+  personFor(r: Routine): string | null {
+    const { store } = this.hub;
+    if (r.createdBy.kind === "user") return r.createdBy.id;
+    const agent = store.agent(r.createdBy.id) ?? store.agent(r.agentId);
+    const by = agent?.settings.createdBy;
+    return by && store.role(r.workspaceId, by) ? by : (store.members(r.workspaceId).find((m) => m.role === "owner")?.id ?? null);
+  }
+
+  /** Where a routine's runs are posted: its channel, or a DM between the agent and the person it works for. */
   channelFor(r: Routine): string | null {
     if (r.channelId && this.hub.store.channel(r.channelId)) return r.channelId;
-    const owner = r.createdBy.kind === "user" ? r.createdBy.id : this.hub.store.members(r.workspaceId).find((m) => m.role === "owner")?.id;
-    return owner ? this.hub.store.dmChannel(r.workspaceId, owner, r.agentId).id : null;
+    const person = this.personFor(r);
+    return person ? this.hub.store.dmChannel(r.workspaceId, person, r.agentId).id : null;
   }
 
   /** Wake the agent to do the routine. `by` is the person who pressed Run; null for the schedule (due at `at`). */
@@ -103,8 +115,8 @@ export class Routines {
       author: by ?? { kind: "user", id: "system" },
       body: `@${agent.handle} Run the routine **${r.name}**${why}.`,
       parts: [{ type: "routine", routineId: r.id }],
-      // on a schedule, the routine works for whoever set it up
-      onBehalfOf: by ? undefined : r.createdBy.kind === "user" ? r.createdBy.id : null,
+      // on a schedule, the routine works for the person it was set up for
+      onBehalfOf: by ? undefined : this.personFor(r),
     });
     this.hub.broadcast(r.workspaceId, { type: "routines_changed" });
     return msg;

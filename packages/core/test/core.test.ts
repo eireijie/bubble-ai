@@ -258,7 +258,7 @@ describe("/ commands", () => {
     expect(parseCommand("@nova /review 42", "poopy")).toBeNull();
     expect(parseCommand("@poopyx /review", "poopy")).toBeNull();
     expect(parseCommand("look at /etc")).toBeNull();
-    expect(agentCommands([{ name: "context", kind: "command", via: "raw" }], [{ slug: "pdf", description: "PDFs" }]).map((c) => c.kind)).toEqual(["wisp", "wisp", "wisp", "wisp", "wisp", "wisp", "wisp", "wisp-skill"]);
+    expect(agentCommands([{ name: "context", kind: "command", via: "raw" }], [{ slug: "pdf", description: "PDFs" }]).map((c) => c.kind)).toEqual(["wisp", "wisp", "wisp", "wisp", "wisp", "wisp", "wisp", "wisp", "wisp", "wisp-skill"]);
   });
 
   it("groups the menu: Bubble AI's, learned skills, the harness's own, then other skills", async () => {
@@ -279,10 +279,10 @@ describe("/ commands", () => {
       ],
       now,
     );
-    expect(list.map((c) => `${c.name}:${c.group}`)).toEqual(["context:wisp", "compact:wisp", "new:wisp", "stop:wisp", "model:wisp", "effort:wisp", "harness:wisp", "review:learned", "pizza:learned", "pdf:harness", "notes:skill"]);
-    expect(list[7]).toEqual({ name: "review", description: "My way", kind: "wisp-skill", via: "prompt", group: "learned", learnedBy: "Ghosty", isNew: true });
-    expect(list[8].isNew).toBeUndefined();
-    expect(list[9]).toEqual({ name: "pdf", description: "Harness PDFs", kind: "skill", via: "raw", group: "harness" });
+    expect(list.map((c) => `${c.name}:${c.group}`)).toEqual(["context:wisp", "compact:wisp", "new:wisp", "stop:wisp", "model:wisp", "effort:wisp", "mode:wisp", "config:wisp", "harness:wisp", "review:learned", "pizza:learned", "pdf:harness", "notes:skill"]);
+    expect(list[9]).toEqual({ name: "review", description: "My way", kind: "wisp-skill", via: "prompt", group: "learned", learnedBy: "Ghosty", isNew: true });
+    expect(list[10].isNew).toBeUndefined();
+    expect(list[11]).toEqual({ name: "pdf", description: "Harness PDFs", kind: "skill", via: "raw", group: "harness" });
     // the person's own harness skills stay out unless the agent's switch is on
     const own = [{ name: "anki", kind: "skill" as const, via: "raw" as const }, { name: "pdf", kind: "skill" as const, via: "raw" as const, builtIn: true }];
     expect(agentCommands(own, []).filter((c) => c.group === "harness").map((c) => c.name)).toEqual(["pdf"]);

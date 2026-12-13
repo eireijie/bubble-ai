@@ -6,7 +6,7 @@ import { AgentAvatar, cx } from "./ui.tsx";
 
 /**
  * "Ask an agent to change anything": a message box that sends to one of your agents in your DM
- * with it. Agents change settings and mods with settings_change, and you see what changed there.
+ * with it. Agents change settings and Marketplace items with settings_change, and you see what changed there.
  */
 export function AskAgent({ placeholder, className }: { placeholder: string; className?: string }) {
   const agents = useStore((s) => s.agents);

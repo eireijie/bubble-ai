@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld("wispDesktop", {
   focus: () => ipcRenderer.send("desktop:focus"),
   info: () => ipcRenderer.invoke("desktop:info"),
   connectDevice: (claim) => ipcRenderer.invoke("desktop:connect-device", claim),
+  /** save a file into Downloads; resolves to the name it got there, or null */
+  saveFile: (name, bytes) => ipcRenderer.invoke("file:save", name, bytes),
   notifications: {
     openSettings: () => ipcRenderer.invoke("notifications:open-settings"),
   },

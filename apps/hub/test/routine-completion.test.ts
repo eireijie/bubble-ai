@@ -42,6 +42,7 @@ async function deviceOnline() {
       const msg = JSON.parse(raw.toString()) as HubToNode;
       if (msg.type === "welcome") {
         ws!.send(JSON.stringify({ type: "hello", nodeName: "box", agents: [] }));
+        ws!.send(JSON.stringify({ type: "capabilities", capabilities: { platform: "linux", arch: "x64", screen: { ok: false, detail: "off" }, vm: { ok: false, detail: "none" }, paused: false } }));
         resolve();
       }
       if (msg.type === "run") {

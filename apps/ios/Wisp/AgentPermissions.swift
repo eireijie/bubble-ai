@@ -13,6 +13,9 @@ struct AgentPermissions: View {
   @State private var memory: AgentMemoryAccess?
   @State private var memoryError: String?
   @State private var action = FormAction()
+  /** its harness's own modes and settings, as its device reports them */
+  @State private var catalog: AgentModels.Catalog?
+  @State private var pendingMode: String?
 
   static let askBefore: [(key: String, title: String)] = [
     ("send", "Sending email or messages outside Bubble AI"), ("spend", "Buying or paying for anything"), ("delete", "Deleting files, data or accounts"),
@@ -26,9 +29,17 @@ struct AgentPermissions: View {
   var body: some View {
     AgentFrame(title: "Permissions", subtitle: current.name) {
       CardCaption("On its device")
-      Segments(options: AgentAccess.allCases.map { ($0, AgentLine.accessChip($0)) }, selection: Binding(get: { access }, set: { choose($0) }), id: "permissions-access")
-        .disabled(!store.canManage || action.busy)
-      CardCaption(access == .full ? "Full access lets it change anything on the computer." : "\(access.label). \(access.body)")
+      if let modes = catalog?.modes, !modes.isEmpty {
+        // its harness's own modes (Claude Code's Plan, Accept edits…) stand in for the three levels
+        let mode = pendingMode.flatMap { id in modes.first { $0.id == id } } ?? catalog?.mode(for: current.settings)
+        CardGroup {
+          PickerRow(title: "Mode", subtitle: mode?.description, options: modes.map { ($0.id, $0.label) }, selection: Binding(get: { mode?.id ?? "" }, set: { chooseMode($0) }), id: "permissions-mode")
+        }.disabled(!store.canManage || action.busy)
+      } else {
+        Segments(options: AgentAccess.allCases.map { ($0, AgentLine.accessChip($0)) }, selection: Binding(get: { access }, set: { choose($0) }), id: "permissions-access")
+          .disabled(!store.canManage || action.busy)
+        CardCaption(access == .full ? "Full access lets it change anything on the computer." : "\(access.label). \(access.body)")
+      }
       CardCaption(access.scope(name: current.name, handle: current.handle, device: device?.name))
       if access == .full {
         AgentCard {
@@ -37,6 +48,16 @@ struct AgentPermissions: View {
         }
       }
       AgentError(text: action.error)
+
+      if let options = catalog?.options, !options.isEmpty {
+        CardCaption("\(HarnessChoice.label(current.harness)) settings")
+        CardGroup {
+          ForEach(options) { option in
+            HarnessOptionRow(option: option, value: current.settings?.harnessSettings?[option.id], disabled: !store.canManage || action.busy) { setSetting(option.id, $0) }
+          }
+        }
+        CardCaption("Only for @\(current.handle).")
+      }
 
       CardCaption("Ask me before")
       if let policy = store.agentPolicy {
@@ -69,6 +90,7 @@ struct AgentPermissions: View {
     }
     .task {
       if !loaded { access = saved; loaded = true }
+      catalog = try? await store.agentModels(agent.id).catalog
       try? await store.refreshAgentPolicy()
       await loadMemory()
     }
@@ -86,6 +108,21 @@ struct AgentPermissions: View {
       do { _ = try await store.updateAgent(current.id, ["settings": AnyEncodable(["access": level.rawValue])]) }
       catch { access = before; throw error }
     }
+  }
+
+  /** A mode sets the access it counts as; the hub keeps the two together. */
+  private func chooseMode(_ id: String) {
+    guard !id.isEmpty, id != catalog?.mode(for: current.settings)?.id else { return }
+    pendingMode = id
+    action.run {
+      defer { pendingMode = nil }
+      let agent = try await store.updateAgent(current.id, ["settings": AnyEncodable(["mode": id])])
+      access = AgentAccess.from(agent.settings?.access)
+    }
+  }
+
+  private func setSetting(_ id: String, _ value: JSONAny) {
+    action.run { _ = try await store.updateAgent(current.id, ["settings": AnyEncodable(["harnessSettings": [id: value]])]) }
   }
 
   private func setAsk(_ key: String, _ on: Bool) {
@@ -129,5 +166,85 @@ struct AgentPermissions: View {
   private func loadMemory() async {
     do { memory = try await store.agentMemoryAccess(agent.id); memoryError = nil }
     catch { memoryError = error.localizedDescription }
+  }
+}
+
+/**
+ * One of a harness's own settings: a switch for on/off, a menu for a list, a small box for a number
+ * or text (saved on Return or leaving it). `value` nil shows the harness's own default.
+ */
+struct HarnessOptionRow: View {
+  var option: HarnessOptionItem
+  var value: JSONAny?
+  var subtitle: String? = nil
+  var disabled = false
+  var onSet: (JSONAny) -> Void
+
+  var body: some View {
+    let shown = value ?? option.default
+    switch option.type {
+    case "bool":
+      SwitchRow(title: option.label, subtitle: subtitle, isOn: Binding(get: { shown == .bool(true) }, set: { onSet(.bool($0)) }), id: "setting-\(option.id)")
+        .disabled(disabled)
+    case "enum":
+      let choices = (option.choices ?? []).map { ($0.value, $0.label ?? $0.value) }
+      PickerRow(title: option.label, subtitle: subtitle, options: (option.default == nil ? [("", "Default")] : []) + choices, selection: Binding(get: { shown?.settingText ?? "" }, set: { if !$0.isEmpty { onSet(.string($0)) } }), id: "setting-\(option.id)")
+        .disabled(disabled)
+    default:
+      HarnessValueRow(option: option, text: shown?.settingText ?? "", subtitle: subtitle, onSet: onSet).disabled(disabled)
+    }
+  }
+}
+
+private struct HarnessValueRow: View {
+  var option: HarnessOptionItem
+  var text: String
+  var subtitle: String?
+  var onSet: (JSONAny) -> Void
+  @State private var draft = ""
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(option.label).font(.system(size: 15)).foregroundStyle(Palette.text)
+        if let subtitle { Text(subtitle).font(.system(size: 13)).foregroundStyle(Palette.faint) }
+      }
+      Spacer(minLength: 8)
+      TextField("Default", text: $draft)
+        .multilineTextAlignment(.trailing).font(.system(size: 15)).foregroundStyle(Palette.muted)
+        .keyboardType(option.type == "number" ? .numbersAndPunctuation : .default)
+        .textInputAutocapitalization(.never).autocorrectionDisabled()
+        .frame(maxWidth: option.type == "number" ? 90 : 160)
+        .focused($focused).submitLabel(.done).onSubmit(save)
+        .accessibilityLabel(option.label).accessibilityIdentifier("setting-\(option.id)")
+    }
+    .padding(.horizontal, 14).frame(minHeight: subtitle == nil ? 48 : 56)
+    .onAppear { draft = text }
+    .onChange(of: text) { _, new in draft = new }
+    .onChange(of: focused) { _, on in if !on { save() } }
+  }
+
+  private func save() {
+    let t = draft.trimmingCharacters(in: .whitespaces)
+    guard t != text, !t.isEmpty else { draft = text; return }
+    if option.type == "number" {
+      guard let n = Double(t), n.isFinite else { draft = text; return }
+      onSet(.number(n))
+    } else {
+      onSet(.string(t))
+    }
+  }
+}
+
+extension JSONAny {
+  /** A setting's value as it reads: text as is, whole numbers without ".0", on/off as true/false. */
+  var settingText: String? {
+    switch self {
+    case .string(let v): v
+    case .number(let v): v == v.rounded() && abs(v) < 1e15 ? String(Int(v)) : String(v)
+    case .bool(let v): v ? "true" : "false"
+    default: nil
+    }
   }
 }

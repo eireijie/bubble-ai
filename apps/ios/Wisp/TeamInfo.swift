@@ -115,7 +115,7 @@ struct TeamInfoPage: View {
     } message: {
       Text(confirm == "delete" ? "The messages and threads are deleted for everyone. Notes agents saved in memory stay."
         : confirm == "archive" ? "Nobody can post while it is archived. Its messages and notes stay, and you can unarchive any time."
-        : "You will stop getting its messages. You can join again from Browse teams.")
+        : "You will stop getting its messages. You can join again from Teams.")
     }
   }
 

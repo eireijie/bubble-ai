@@ -104,7 +104,7 @@ extension View {
   }
 }
 
-/** The "New…" menu's items (the + at the top of Chats): New chat, agent, team, or Browse teams for members. */
+/** The "New…" menu's items (the + at the top of Chats): New chat, agent, team, or Teams for members. */
 struct NewMenuItems: View {
   @Environment(Store.self) private var store
   var pick: (String) -> Void
@@ -113,7 +113,7 @@ struct NewMenuItems: View {
       Button("New agent", systemImage: "person.crop.circle.badge.plus") { pick("agent") }
       Button("New team", systemImage: "person.2") { pick("team") }
     } else {
-      Button("Browse teams", systemImage: "magnifyingglass") { pick("browse") }
+      Button("Teams", systemImage: "magnifyingglass") { pick("browse") }
     }
     Button("New chat", systemImage: "square.and.pencil") { pick("chat") }
   }
@@ -130,7 +130,7 @@ struct MemoryTab: View {
   }
 }
 
-/** The Marketplace tab: Connect apps, skills, mods and template agents, always one tap away. */
+/** The Marketplace tab: Connect apps, skills, items (Apple, Storage…) and template agents, always one tap away. */
 struct MarketplaceTab: View {
   var body: some View {
     NavigationStack {

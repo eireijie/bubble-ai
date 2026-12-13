@@ -15,7 +15,7 @@ describe("onboarding v3 goals", () => {
 
   it("turns on each thing once, routines with a schedule", () => {
     const t = turnOnFor(["code", "research"]);
-    expect(t.map((x) => x.label)).toEqual(["Shared computer", "GitHub", "Code mod", "Memory notes"]);
+    expect(t.map((x) => x.label)).toEqual(["Shared computer", "GitHub", "Code", "Memory notes"]);
     expect(turnOnFor(["email"])).toContainEqual({ kind: "routine", title: "Inbox check", time: "08:00", every: "day", label: "Inbox check, 8:00 daily" });
   });
 

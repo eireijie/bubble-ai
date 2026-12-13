@@ -29,7 +29,7 @@ struct AgentComputerView: View {
       CardGroup {
         if let device, device.mine == true {
           let blocked = device.capabilities?.screen?.ok == false && place != .screen
-          option("screen", "Your own screen", device.capabilities?.screen?.off == true ? "Off. Turn it on at \(device.name) with: bubble-ai node screen on" : "\(device.name) · this computer",
+          option("screen", "Your own screen", device.capabilities?.screen?.off == true ? "Off. Turn it on at \(device.name) from Bubble AI in its menu bar" : "\(device.name) · this computer",
                  icon: "lock.display", on: place == .screen, disabled: blocked || !store.canManage) {
             if let screen = store.computers.first(where: { $0.kind == "device" && $0.nodeId == device.id }) { try await assign(screen) } else { try await quickScreen(device) }
           }
