@@ -419,7 +419,8 @@ export function Workspace({
   );
 
   const author = info?.note.editedBy ? whoIs(info.note.editedBy, agents, members, 14) : null;
-  const status = (
+  const hasStatus = Boolean(seeAs) || (current !== GRAPH_TAB && Boolean(info));
+  const status = !hasStatus ? null : (
     <footer className="flex h-7 shrink-0 items-center gap-4 border-t border-line px-3.5 text-[12px] text-muted">
       {seeAs ? (
         <span className="flex items-center gap-1.5 text-ink">
