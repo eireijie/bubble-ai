@@ -42,8 +42,9 @@ function Row({ icon, label, value, href: link, onClick, children }: { icon?: Rea
       </span>
     </>
   );
-  if (link) return <a href={link} className="r11-li">{inner}</a>;
-  if (onClick) return <button type="button" onClick={onClick} className="r11-li">{inner}</button>;
+  const name = typeof label === "string" ? label : undefined;
+  if (link) return <a href={link} className="r11-li" aria-label={name}>{inner}</a>;
+  if (onClick) return <button type="button" onClick={onClick} className="r11-li" aria-label={name}>{inner}</button>;
   return <div className="r11-li">{inner}</div>;
 }
 

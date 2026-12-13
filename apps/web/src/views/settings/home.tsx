@@ -114,12 +114,12 @@ function PRow({ icon, label, value, to, onClick, danger, chevron = true }: { ico
   const cls = cx("pf-row", danger && "text-bad!");
   if (to)
     return (
-      <a href={to} className={cls}>
+      <a href={to} className={cls} aria-label={label}>
         {inner}
       </a>
     );
   return (
-    <button type="button" onClick={onClick} className={cls}>
+    <button type="button" onClick={onClick} className={cls} aria-label={label}>
       {inner}
     </button>
   );
@@ -236,7 +236,7 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
   );
 
   const week = !guest && (
-    <a href={to({ view: "settings", page: "usage" })} className="pf-usage">
+    <a href={to({ view: "settings", page: "usage" })} className="pf-usage" aria-label="This week">
       <span className="flex justify-between gap-3 text-[14px]">
         <span>This week</span>
         <span className="text-[13px] text-muted">{usage == null ? "" : !usage.tokens ? "None yet" : usage.pct != null ? `${usage.pct}%` : `${compact(usage.tokens)} tokens`}</span>
