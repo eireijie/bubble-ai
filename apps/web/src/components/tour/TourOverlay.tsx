@@ -269,9 +269,16 @@ function Running({ run }: { run: TourRun }) {
     if (!landed || !shown?.el || !stop) return;
     const el = shown.el;
     let queued = 0;
+    let lost = 0;
     const measure = () => {
       queued = 0;
-      if (!el.isConnected) return;
+      if (!el.isConnected) {
+        // the page was drawn again under the ring (a window resize swaps the desktop and phone layouts): follow the new element
+        const hit = findTarget(stop);
+        if (hit) setShown((s) => (s && s.el === el ? { ...s, el: hit.el, fallback: hit.fallback } : s));
+        else if (++lost < 30) later();
+        return;
+      }
       const box = shownBox(stop, el);
       const v = { w: window.innerWidth, h: window.innerHeight };
       setView(v);
