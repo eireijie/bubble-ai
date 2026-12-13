@@ -162,7 +162,8 @@ struct AgentShortList: View {
               try await store.setChannelPrefs(channel.id, ["notify": AnyEncodable(on ? "default" : "mute")])
             }
           })) {
-            Label { Text("Notifications").font(.system(size: 15)).foregroundStyle(Palette.text) } icon: { rowIcon("bell") }
+            // same icon slot and 12pt gap as RowLabel, so the label sits on the other rows' label line
+            HStack(spacing: 12) { rowIcon("bell"); Text("Notifications").font(.system(size: 15)).foregroundStyle(Palette.text) }
           }
           .tint(Palette.statusOnline)
           .padding(.horizontal, 14).frame(minHeight: 50)
