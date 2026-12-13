@@ -96,7 +96,7 @@ function Chev() {
 }
 
 /** One row of a Profile card: a line icon, the name, a value, a chevron. */
-function PRow({ icon, label, value, to, onClick, danger, chevron = true }: { icon: ReactNode; label: string; value?: ReactNode; to?: string; onClick?: () => void; danger?: boolean; chevron?: boolean }) {
+function PRow({ icon, label, value, hint, to, onClick, danger, chevron = true }: { icon: ReactNode; label: string; value?: ReactNode; hint?: string; to?: string; onClick?: () => void; danger?: boolean; chevron?: boolean }) {
   const inner = (
     <>
       <span className="pf-ic" aria-hidden>
@@ -112,14 +112,17 @@ function PRow({ icon, label, value, to, onClick, danger, chevron = true }: { ico
     </>
   );
   const cls = cx("pf-row", danger && "text-bad!");
+  // the name keeps what the row shows on its right ("Needs you, 4"); `hint` says it for values that aren't plain text
+  const extra = hint ?? (typeof value === "string" || typeof value === "number" ? String(value) : "");
+  const name = extra ? `${label}, ${extra}` : label;
   if (to)
     return (
-      <a href={to} className={cls} aria-label={label}>
+      <a href={to} className={cls} aria-label={name}>
         {inner}
       </a>
     );
   return (
-    <button type="button" onClick={onClick} className={cls} aria-label={label}>
+    <button type="button" onClick={onClick} className={cls} aria-label={name}>
       {inner}
     </button>
   );
@@ -228,18 +231,19 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
   const work = (
     <Card label="Agents and work">
       <PRow icon={<BubbleIcon {...IC} />} label="Agents" value={agents.length} to={to({ view: "agents", agentId: null })} />
-      {!guest && <PRow icon={<Bell {...IC} />} label="Needs you" value={inbox > 0 ? <span className="pf-count">{inbox > 99 ? "99+" : inbox}</span> : undefined} to={to({ view: "dashboard" })} />}
+      {!guest && <PRow icon={<Bell {...IC} />} label="Needs you" hint={inbox > 0 ? String(inbox) : undefined} value={inbox > 0 ? <span className="pf-count">{inbox > 99 ? "99+" : inbox}</span> : undefined} to={to({ view: "dashboard" })} />}
       {!guest && features.tasks && <PRow icon={<ListTodo {...IC} />} label="Tasks" value={openTasks ? `${openTasks} open` : undefined} to={to({ view: "tasks" })} />}
       <PRow icon={<Users {...IC} />} label="Teams" onClick={() => useStore.setState({ channelBrowser: { sectionId: null } })} />
       {!guest && ready.started && ready.left > 0 && <PRow icon={<ListChecks {...IC} />} label="Finish setup" value={`${ready.left} left`} to={to({ view: "settings", page: "learn" })} />}
     </Card>
   );
 
+  const weekValue = usage == null ? "" : !usage.tokens ? "None yet" : usage.pct != null ? `${usage.pct}%` : `${compact(usage.tokens)} tokens`;
   const week = !guest && (
-    <a href={to({ view: "settings", page: "usage" })} className="pf-usage" aria-label="This week">
+    <a href={to({ view: "settings", page: "usage" })} className="pf-usage" aria-label={weekValue ? `This week, ${weekValue}` : "This week"}>
       <span className="flex justify-between gap-3 text-[14px]">
         <span>This week</span>
-        <span className="text-[13px] text-muted">{usage == null ? "" : !usage.tokens ? "None yet" : usage.pct != null ? `${usage.pct}%` : `${compact(usage.tokens)} tokens`}</span>
+        <span className="text-[13px] text-muted">{weekValue}</span>
       </span>
       <span className="pf-bar" aria-hidden>
         <span style={{ width: `${usage?.pct ?? 0}%` }} />
@@ -268,6 +272,7 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
       <PRow
         icon={<Building2 {...IC} />}
         label="Workspace"
+        hint={elsewhere ? `${orgName}, new messages in another workspace` : orgName}
         value={
           <span className="flex min-w-0 items-center gap-1.5">
             {elsewhere && <span className="size-2 shrink-0 rounded-full bg-badge" role="img" aria-label="New messages in another workspace" />}
