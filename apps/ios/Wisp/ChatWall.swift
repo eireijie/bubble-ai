@@ -4,7 +4,7 @@ import UIKit
 /**
  * Chat backgrounds, as on the web (apps/web/src/chatBackground.ts): none, one colour, or a photo.
  * A chat with an agent shows the agent's own (`settings.background`), else the person's default
- * (their prefs' `background`), else Mist. Both live on the hub, so a pick on the computer shows here.
+ * (their prefs' `background`), else the plain window background (Mist and Slate stay as choices). Both live on the hub, so a pick on the computer shows here.
  *
  * Round 9 (0.1.6 on the phone): a colour is a soft gradient derived from it (the web's
  * colorGradient, same stops), the open chat's background fills the whole screen, and the chat list
@@ -67,7 +67,7 @@ enum ChatWall {
   static let mist = "#dfe4f3"
   static let slate = "#262f45"
   /** what every chat shows until the person picks */
-  static let fallback = ChatBackground.color(mist)
+  static let fallback = ChatBackground.none
 
   // MARK: colour maths (the web's, step for step)
 
@@ -180,7 +180,7 @@ struct ChatWallView: View {
   /** frosted (the list over a photo) */
   var frosted = false
   /** how much a frosted photo is blurred */
-  var blur: CGFloat = 28
+  var blur: CGFloat = 40
 
   var body: some View {
     GeometryReader { g in
@@ -228,7 +228,7 @@ struct WallTint: View {
   var background: ChatBackground
   var body: some View {
     (background.kind == "photo"
-      ? Color(light: 0xF6F6F8, lightAlpha: 0.6, dark: 0x000000, darkAlpha: 0.46)
+      ? Color(light: 0xFFFFFF, lightAlpha: 0.62, dark: 0x000000, darkAlpha: 0.50)
       : Color(light: 0x000000, lightAlpha: 0.06, dark: 0x000000, darkAlpha: 0.32))
       .ignoresSafeArea()
       .allowsHitTesting(false)

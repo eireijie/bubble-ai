@@ -484,26 +484,72 @@ struct MarkdownText: View {
   init(_ s: String, edited: Bool = false, selectable: Bool = true) { source = s; self.edited = edited; self.selectable = selectable }
 
   var body: some View {
-    Group {
-      if edited {
-        Text(attributed) + Text(" (edited)").font(.caption).foregroundStyle(.tertiary)
-      } else {
-        Text(attributed)
+    let pieces = Self.pieces(source)
+    if pieces.count == 1 {
+      MarkdownPiece(source: source, edited: edited, selectable: selectable)
+    } else {
+      // One Text is painted into one image as tall as the message: hundreds of MB for a long reply,
+      // repainted on every streamed word, and iOS kills the app. Paragraph-sized pieces keep each
+      // image small, and while a reply streams in only its last piece repaints.
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
+          MarkdownPiece(source: piece.text, edited: edited && i == pieces.count - 1, selectable: selectable)
+            .padding(.top, piece.gap ? Self.paragraphGap : 0)
+        }
       }
     }
-      .font(.system(size: 15))
-      .modifier(Selectable(on: selectable))
-      .fixedSize(horizontal: false, vertical: true)
   }
 
-  private struct Selectable: ViewModifier {
-    var on: Bool
-    func body(content: Content) -> some View {
-      if on { content.textSelection(.enabled) } else { content }
+  struct Piece: Equatable {
+    var text: String
+    /** cut at a blank line: one empty line's space above it */
+    var gap = false
+  }
+
+  /** the blank line between two pieces: one line of the 15pt text */
+  static let paragraphGap = UIFont.systemFont(ofSize: 15).lineHeight
+
+  /** about this many characters to a piece */
+  static let pieceSize = 1500
+
+  /**
+   * A long message cut into pieces of about `pieceSize` characters: at its blank lines (never inside
+   * a ``` block), where the blank lines become the gap between pieces; a paragraph or block far
+   * longer than that is also cut at a line break. A short message is one piece.
+   */
+  static func pieces(_ source: String) -> [Piece] {
+    guard source.utf8.count > pieceSize else { return [Piece(text: source)] }
+    var pieces: [Piece] = []
+    var lines: [Substring] = []
+    var size = 0
+    var fenced = false
+    var blankRun = 0
+    var gap = false
+    func cut(dropping blanks: Int, nextGap: Bool) {
+      pieces.append(Piece(text: lines.dropLast(blanks).joined(separator: "\n"), gap: gap))
+      lines = []
+      size = 0
+      gap = nextGap
     }
+    for line in source.split(separator: "\n", omittingEmptySubsequences: false) {
+      let trimmed = line.trimmingCharacters(in: .whitespaces)
+      if trimmed.isEmpty {
+        blankRun += 1
+      } else {
+        if !lines.isEmpty && blankRun > 0 && !fenced && size >= pieceSize {
+          cut(dropping: blankRun, nextGap: true)
+        } else if !lines.isEmpty && blankRun == 0 && size >= pieceSize * 3 {
+          cut(dropping: 0, nextGap: false)
+        }
+        blankRun = 0
+        if trimmed.hasPrefix("```") { fenced.toggle() }
+      }
+      lines.append(line)
+      size += line.utf8.count + 1
+    }
+    if !lines.isEmpty || pieces.isEmpty { cut(dropping: 0, nextGap: false) }
+    return pieces
   }
-
-  private var attributed: AttributedString { Self.attributed(source) }
 
   /** The message's words with its inline Markdown applied. */
   static func attributed(_ source: String) -> AttributedString {
@@ -516,6 +562,33 @@ struct MarkdownText: View {
       s[run.range].backgroundColor = Color(.secondarySystemFill)
     }
     return s
+  }
+}
+
+/** One piece of a message's text (all of a short one): its words, styled, as one Text. */
+private struct MarkdownPiece: View, Equatable {
+  var source: String
+  var edited: Bool
+  var selectable: Bool
+
+  var body: some View {
+    Group {
+      if edited {
+        Text(MarkdownText.attributed(source)) + Text(" (edited)").font(.caption).foregroundStyle(.tertiary)
+      } else {
+        Text(MarkdownText.attributed(source))
+      }
+    }
+      .font(.system(size: 15))
+      .modifier(Selectable(on: selectable))
+      .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private struct Selectable: ViewModifier {
+    var on: Bool
+    func body(content: Content) -> some View {
+      if on { content.textSelection(.enabled) } else { content }
+    }
   }
 }
 
