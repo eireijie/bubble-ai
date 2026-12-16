@@ -295,6 +295,35 @@ export function itemsOf(answer: ToolAnswer): FoundItem[] {
   return dedupe(texts.flatMap(textLines).map(lineItem));
 }
 
+/** A list entry that stands for what was cut ("...49 more items"), as Composio writes in a preview. */
+const CUT = /^\.{3}\s*\d+ more (items?|characters?|chars?|keys?|entries)\b/i;
+
+/**
+ * Whether the app sent only part of its answer. Composio does this when an answer is long: a
+ * `data_preview` with each list cut to its first entries ("...49 more items") and the whole answer in
+ * a file of its own. A preview can't show what's new, so a watch must ask for less instead.
+ */
+export function partial(answer: ToolAnswer): boolean {
+  const values: unknown[] = [];
+  if (answer.structuredContent !== undefined) values.push(answer.structuredContent);
+  for (const c of answer.content ?? []) {
+    if (!isObj(c) || c.type !== "text" || typeof c.text !== "string" || c.text.length > MAX_TEXT) continue;
+    try {
+      values.push(JSON.parse(c.text));
+    } catch {
+      // plain text is whole as far as anyone can tell
+    }
+  }
+  let budget = 20_000;
+  const cut = (v: unknown, depth: number): boolean => {
+    if (depth > 10 || --budget < 0) return false;
+    if (Array.isArray(v)) return v.some((x) => (typeof x === "string" ? CUT.test(x) : cut(x, depth + 1)));
+    if (isObj(v)) return "data_preview" in v || Object.values(v).some((x) => !!x && typeof x === "object" && cut(x, depth + 1));
+    return false;
+  };
+  return values.some((v) => cut(v, 0));
+}
+
 const lineItem = (l: string): FoundItem => ({ id: hash(l.toLowerCase()), version: "", title: line(l, 200) ?? l.slice(0, 200), url: null, actor: null, preview: null, happenedAt: null });
 
 function dedupe(items: FoundItem[]): FoundItem[] {
