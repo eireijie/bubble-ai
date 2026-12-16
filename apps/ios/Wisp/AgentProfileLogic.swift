@@ -44,6 +44,21 @@ enum AgentLine {
     return device.online == true ? "Idle" : "Offline"
   }
 
+  /** The state, in a word: working, needs sign-in, asleep (its device is off) or idle. */
+  static func state(_ agent: Agent) -> String {
+    if agent.status == .busy { return "working" }
+    if agent.needsSignIn { return "needs sign-in" }
+    if agent.status == .offline { return "asleep" }
+    return "idle"
+  }
+
+  /** The line under the name: "Researcher · Codex" and, fainter, "asleep". An empty part is left out. */
+  static func profile(_ agent: Agent) -> (lead: String, state: String) {
+    let role = AgentShortList.does(agent)
+    let harness = agent.harness.trimmed.isEmpty ? nil : HarnessChoice.label(agent.harness)
+    return ([role, harness].compactMap { $0 }.joined(separator: " · "), state(agent))
+  }
+
   /** The Routines row: how many are on. */
   static func routines(_ routines: [Routine]) -> String {
     let on = routines.filter { $0.enabled != false }.count

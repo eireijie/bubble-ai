@@ -7,7 +7,7 @@ struct MessageRow: View {
   var message: Message
   /** the same author a moment ago: no name again */
   var compact: Bool
-  /** the last bubble of its group: the avatar sits beside it */
+  /** the last bubble of its group: it gets the tail */
   var last = true
   var replies: Int
   /** the thread this message starts (or would start): any message can have one, a reply too */
@@ -83,8 +83,7 @@ struct MessageRow: View {
     }
     .font(.caption)
     .foregroundStyle(Palette.faint)
-    .padding(.horizontal, 16)
-    .padding(.leading, 38)
+    .padding(.horizontal, 24)
     .padding(.vertical, 6)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -111,17 +110,8 @@ struct MessageRow: View {
   private var row: some View {
     VStack(spacing: 0) {
       HStack(alignment: .bottom, spacing: 8) {
-        if mine {
-          Spacer(minLength: 36)
-        } else if !home {
-          Group {
-            if last {
-              if message.author.kind == .agent { AgentAvatar(agent: store.agent(message.author.id), size: 24, showStatus: false) }
-              else { PersonAvatar(name: store.name(of: message.author), size: 24, photo: store.photo(ofUser: message.author.id)) }
-            } else { Color.clear }
-          }
-          .frame(width: 24, height: 24)
-        }
+        // no avatar beside messages: the name above a group says who wrote it
+        if mine { Spacer(minLength: 36) }
         column
         if !mine { Spacer(minLength: 36) }
       }
@@ -130,7 +120,7 @@ struct MessageRow: View {
     }
     .padding(.horizontal, 12)
     .padding(.top, compact ? 0 : 4)
-    .padding(.bottom, last ? 4 : 1)
+    .padding(.bottom, 4)
     .background {
       if flashed == message.id { Palette.accent.opacity(0.14) }
     }
@@ -172,8 +162,8 @@ struct MessageRow: View {
         }
         if !mine && message.deletedAt == nil && Loops.isCheckback(message) { CheckbackLabel(message: message) }
         if message.deletedAt != nil {
-          Text("This message was deleted.").font(.system(size: 15)).italic().foregroundStyle(Palette.muted)
-            .padding(.horizontal, 13).padding(.vertical, 9)
+          Text("This message was deleted.").font(.system(size: 14.5)).italic().foregroundStyle(Palette.muted)
+            .padding(.horizontal, 12).padding(.vertical, 7)
             .background(BubbleShape(mine: mine, tail: last).fill(Palette.bubble))
         } else if showsBubble {
           Bubble(side: mine ? .mine : .theirs, tail: last) {
@@ -671,6 +661,10 @@ private struct MarkdownPiece: View, Equatable {
   var source: String
   var edited: Bool
   var selectable: Bool
+  /** in a message bubble: 14.5pt on a 20pt line (board "Chat bubbles: smaller"), else 15pt */
+  @Environment(\.inBubble) private var inBubble
+
+  nonisolated static func == (a: MarkdownPiece, b: MarkdownPiece) -> Bool { a.source == b.source && a.edited == b.edited && a.selectable == b.selectable }
 
   var body: some View {
     Group {
@@ -680,7 +674,8 @@ private struct MarkdownPiece: View, Equatable {
         Text(MarkdownText.attributed(source))
       }
     }
-      .font(.system(size: 15))
+      .font(.system(size: inBubble ? 14.5 : 15))
+      .lineSpacing(inBubble ? 20 - UIFont.systemFont(ofSize: 14.5).lineHeight : 0)
       .modifier(Selectable(on: selectable))
       .fixedSize(horizontal: false, vertical: true)
   }

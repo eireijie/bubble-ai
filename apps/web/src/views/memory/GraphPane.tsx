@@ -52,7 +52,7 @@ export function GraphPane({ graph, around, where, onOpen, onWrite }: { graph: Gr
 
   return (
     <div className="flex h-full min-h-0">
-      <div className="relative min-w-0 flex-1 bg-bg/40">
+      <div className="relative min-w-0 flex-1">
         {graph && shown.nodes.length > 0 && (
           <MemoryGraph
             graph={shown}

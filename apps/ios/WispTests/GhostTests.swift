@@ -242,7 +242,7 @@ final class GhostTests: XCTestCase {
       for shape in BubbleForm.allCases {
         let view = Canvas { context, _ in
           BubblePainter(shape: shape, color: "#ff7d8f", mood: .working, size: size, dark: false, time: 1, animated: true,
-            frame: BubbleFrame(pose: .tumble, morph: 0.5, wave: 1), ground: .white).draw(context)
+            frame: BubbleFrame(pose: .front, fx: BubbleFx.split(0.5, 1)), ground: .white).draw(context)
         }.frame(width: size, height: size)
         XCTAssertNotNil(ImageRenderer(content: view).uiImage)
       }
@@ -256,8 +256,8 @@ final class GhostTests: XCTestCase {
     let window = UIWindow(windowScene: scene)
     let grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(76)), count: 4), spacing: 8) {
       ForEach(0..<36) { i in
-        // big bubbles idle on their own (small ones sit still until something happens)
-        GhostView(look: nil, seed: "agent-\(i)", size: 68, mood: GhostMood.allCases[i % GhostMood.allCases.count], hero: true)
+        // bubbles at rest only draw when they glance or blink; working ones keep moving (the three dots)
+        GhostView(look: nil, seed: "agent-\(i)", size: 68, mood: i % 2 == 0 ? .working : .thinking)
       }
     }.environment(\.scenePhase, .active)
       .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)

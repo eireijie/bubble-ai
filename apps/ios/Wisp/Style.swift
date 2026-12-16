@@ -30,29 +30,29 @@ extension Color {
 /** The design's colors. Dark is the design; light is its matching twin. */
 enum Palette {
   /** the page behind everything (chat list, chat) */
-  static let ground = Color(light: 0xF2F2F6, dark: 0x161618)
+  static let ground = Color(light: 0xFFFFFF, dark: 0x15151B)
   /** sheets and settings pages */
-  static let sheet = Color(light: 0xF7F7FA, dark: 0x1C1C1F)
+  static let sheet = Color(light: 0xFFFFFF, dark: 0x15151B)
   /** grouped rows and tiles */
-  static let card = Color(light: 0xFFFFFF, dark: 0x1E1E21)
+  static let card = Color(light: 0xECECF5, dark: 0x26262D)
   /** glass circle buttons, pills, the tab bar */
-  static let control = Color(light: 0xFFFFFF, dark: 0x2A2A2E)
+  static let control = Color(light: 0xECECF5, dark: 0x26262D)
   /** search fields */
-  static let field = Color(light: 0xE6E6EC, dark: 0x222225)
+  static let field = Color(light: 0xDFDFEC, dark: 0x2A2A34)
   /** an agent's chat bubble */
-  static let bubble = Color(light: 0xE8E8EE, dark: 0x262629)
-  static let text = Color(light: 0x111113, dark: 0xF2F2F4)
-  static let muted = Color(light: 0x5F5F68, dark: 0xA1A1AA)
-  static let faint = Color(light: 0x7C7C86, dark: 0x8E8E96)
-  static let separator = Color(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.08)
-  static let hairline = Color(light: 0x000000, lightAlpha: 0.09, dark: 0xFFFFFF, darkAlpha: 0.10)
+  static let bubble = Color(light: 0xECECF5, dark: 0x26262D)
+  static let text = Color(light: 0x0D0D0F, dark: 0xEFEFF2)
+  static let muted = Color(light: 0x424246, dark: 0xB0B1B4)
+  static let faint = Color(light: 0x696A6D, dark: 0x808084)
+  static let separator = Color(light: 0xC3C3CC, dark: 0x3C3C43)
+  static let hairline = Color(light: 0xC3C3CC, dark: 0x3C3C43)
   /** the 1px edge on cards and panels */
-  static let cardBorder = Color(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.08)
+  static let cardBorder = Color(light: 0xC3C3CC, dark: 0x3C3C43)
   /** the Bubble AI accent: checkmarks, switches, links and highlights (web --wisp-strong / --wisp) */
-  static let accent = Color(light: 0x7A5BDC, dark: 0xA98BF5)
+  static let accent = Color(light: 0x6D53C5, dark: 0xB2A0FF)
   /** your own message bubbles: Bubble AI violet with dark words (web --bubble-me) */
-  static let mine = Color(hex: 0xA98BF5)
-  static let mineInk = Color(hex: 0x161616)
+  static let mine = Color(light: 0x6D53C5, dark: 0xB2A0FF)
+  static let mineInk = Color(light: 0xFCFCFC, dark: 0x16112B)
   static let red = Color(light: 0xD92D3A, dark: 0xFF6B6B)
 
   // MARK: small pops of color (pop-Palette). A pop is a solid icon or dot, usually on a 16% tint of itself; never a fill behind text.
@@ -67,7 +67,7 @@ enum Palette {
   /** working: pulsing dots and the working line */
   static let statusWorking = Color(light: 0x0A6FE0, dark: 0x0A84FF)
   /** needs you: approvals, help requests, "took control" */
-  static let statusNeeds = Color(light: 0xC77700, dark: 0xFF9F0A)
+  static let statusNeeds = Color(light: 0xC47300, dark: 0xFEA92F)
   /** a problem, or recording */
   static let statusProblem = Color(light: 0xD92D3A, dark: 0xFF453A)
   /** offline and idle stay gray on purpose */

@@ -731,3 +731,12 @@ private final class ChatHTTPGate: URLProtocol, @unchecked Sendable {
   }
   override func stopLoading() {}
 }
+
+/// Linear pass, item 6: people who never picked a background get the plain window colour; Mist and Slate stay as choices.
+final class ChatWallDefaultTests: XCTestCase {
+  func testNoPickShowsThePlainBackground() {
+    XCTAssertEqual(ChatWall.fallback, ChatBackground.none)
+    XCTAssertEqual(ChatWall.pairs.first?.light, ChatWall.mist)
+    XCTAssertEqual(ChatWall.pairs.first?.dark, ChatWall.slate)
+  }
+}

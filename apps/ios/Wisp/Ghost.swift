@@ -4,12 +4,12 @@ import SwiftUI
  * An agent's avatar: a bubble (Bubble.swift) in its own shape and colour. The name stays from the
  * ghost days so every screen that drew a ghost now draws a bubble.
  *
- * How it moves (2026-11-30, BubbleMotion.swift): small bubbles sit still, face turned up and to the
- * right, until something happens: you send this agent a message, it works (three tiny bubbles), its
- * reply lands (a happy spin and hop), or it messages you. Big ones (96pt and up, or `hero`) idle on
- * their own, blink, and look toward your finger. A tap spins, bounces or nods it. Reduce Motion (the
- * system's or Bubble AI's) stills everything, facing you. It also holds still while its tab is
- * hidden or the app isn't in front.
+ * How it moves (BubbleMotion.swift): every bubble rests with its face turned up and to the right (two
+ * pills on its own sphere, BubbleFace), glances a little every 3-6 s and blinks every 4-7 s. A tap on
+ * it faces the screen, blinks, and goes back. Things that happen play on top: you send this agent a
+ * message, it works (three tiny bubbles), its reply lands (a happy spin and hop), or it messages you.
+ * Reduce Motion (the system's or Bubble AI's) stills everything in the rest pose. It also holds still
+ * while its tab is hidden or the app isn't in front.
  */
 struct GhostView: View {
   var look: GhostLook?
@@ -26,6 +26,8 @@ struct GhostView: View {
   var chat: String? = nil
   /** moves like a big bubble at any size (the empty chat's bubble) */
   var hero = false
+  /** the active avatar under your message: it pops in when it appears (BubbleFx) */
+  var pop = false
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @AppStorage(ThemeSettings.motionKey, store: WispPreferences.standard) private var motionSetting = false
   private var reduceMotion: Bool { systemReduceMotion || motionSetting }
@@ -38,6 +40,10 @@ struct GhostView: View {
   @State private var poke: BubblePoke?
   @State private var pokeAt = 0.0
   @State private var merging = false
+  /** the face is turning or blinking right now (it draws only then; otherwise a timer wakes it for the next glance) */
+  @State private var awake = false
+  /** bumped by a tap on it: restarts the face's own loop */
+  @State private var tapped = 0
 
   private var big: Bool { hero || size >= BubbleMath.bigAt }
   private var key: String? {
@@ -52,13 +58,35 @@ struct GhostView: View {
   var body: some View {
     let playing = key.map { BubbleDirector.shared.playing($0) } ?? false
     // only what is moving redraws: big bubbles, a message's steps, a poke, the working dots
-    let ticking = moving && (big || playing || poke != nil || workingMood || merging)
+    let scripted = playing || workingMood || merging
+    let ticking = moving && (scripted || poke != nil || awake)
     Group {
       if let id = LookPhoto.fileId(look?.photo) {
         photo(id, ticking: ticking)
       } else {
         bubble(ticking: ticking)
       }
+    }
+    // the face's own life: rest, glance, blink; it only draws while it moves
+    .task(id: FaceKey(moving: moving && LookPhoto.fileId(look?.photo) == nil, scripted: scripted, tapped: tapped)) {
+      guard moving, !scripted, LookPhoto.fileId(look?.photo) == nil else { awake = false; return }
+      while !Task.isCancelled {
+        let n = Date().timeIntervalSinceReferenceDate * 1000
+        if live.seed { let c = BubbleMath.poseNow(live.pose); live.face.from(n, lx: c.lx, ly: c.ly, tw: c.tw); live.seed = false }
+        live.face.step(n)
+        if live.face.moving(n) {
+          awake = true
+          try? await Task.sleep(for: .milliseconds(30))
+        } else {
+          awake = false
+          try? await Task.sleep(for: .milliseconds(max(16, live.face.nextEvent(n) - n)))
+        }
+      }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: BubbleTouch.began)) { note in
+      guard moving, !scripted, let p = note.object as? NSValue, live.frame.insetBy(dx: -4, dy: -4).contains(p.cgPointValue) else { return }
+      live.face.tap(Date().timeIntervalSinceReferenceDate * 1000)
+      tapped += 1
     }
     .onChange(of: workingMood, initial: true) { old, now in
       let t = Date().timeIntervalSinceReferenceDate
@@ -75,14 +103,13 @@ struct GhostView: View {
     let color = BubbleColors.color(look, seed: seed)
     return TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !ticking)) { tl in
       let f = frameAt(tl.date.timeIntervalSinceReferenceDate, ticking: ticking)
-      let shrink = 1 - 0.65 * f.morph
       LookPhoto(id: id, size: size, dim: asleep || offline)
-        .scaleEffect(x: f.scaleX * shrink, y: f.scaleY * shrink, anchor: UnitPoint(x: 0.5, y: 0.6))
+        .scaleEffect(x: f.scaleX * CGFloat(f.fx?.sx ?? 1), y: f.scaleY * CGFloat(f.fx?.sy ?? 1), anchor: UnitPoint(x: 0.5, y: f.fx == nil ? 0.6 : 0.5))
         .offset(y: -f.lift)
-        .opacity(1 - f.morph)
+        .opacity(f.fx?.body ?? 1)
         .overlay {
-          if f.morph > 0.001 {
-            Canvas { ctx, _ in GlassDot.drawDots(ctx, size: size, color: color, morph: f.morph, wave: f.wave) }
+          if let dots = f.fx?.dots {
+            Canvas { ctx, _ in GlassDot.drawDots(ctx, size: size, color: color, dots: dots) }
               .frame(width: size, height: size)
               .allowsHitTesting(false)
           }
@@ -125,72 +152,50 @@ struct GhostView: View {
 
   /** How it looks at `now`: a message's steps, the working dots, its idle and the finger (big), a poke. */
   private func frameAt(_ now: Double, ticking: Bool) -> BubbleFrame {
-    guard moving else { return .still(reduceMotion ? .front : .rest) }
+    // Reduce Motion: still, in the rest pose; working shows the three dots standing still
+    guard moving else {
+      var f = BubbleFrame.still(.rest)
+      if workingMood { f.fx = BubbleFx.split(1, nil) }
+      return f
+    }
     let dt = live.last == 0 ? 1.0 / 60 : min(0.1, max(0, now - live.last))
     live.last = now
     let ss = BubbleMath.ss
     var f = BubbleFrame()
-    var pop = 0.0, bob = 0.0
+    var bob = 0.0
     var bounceU: Double?
     let seq = key.flatMap { BubbleDirector.shared.current($0, now) }
     if let seq {
+      live.seed = true
       let l = seq.lookAt(now)
       f.pose = l.pose
-      f.yawAdd = l.yawAdd
-      f.morph = l.morph
-      f.wave = l.wave
       f.happy = l.happy
       f.blink = l.blink
-      pop = l.pop
+      // big bubbles have no dots; the pop is the avatar's own
+      if let k = l.fx, !big, k.kind != .pop || pop { f.fx = BubbleFx.at(k.kind, k.q) }
       bob = l.bob
       bounceU = l.bounce
-    } else if big {
-      // its own idle (clips B, D, B, B from a random start), blinks, and your finger
-      if let p = BubbleTouch.point { live.touch = p; live.touchAt = now }
-      let fr = live.frame
-      let w = fr.width > 0 ? fr.width : size
-      let fresh = now - live.touchAt < BubbleMath.holdSeconds
-      let onIt = BubbleTouch.point.map { fr.contains($0) } ?? false
-      var tx = 0.0, ty = 0.0, want = 0.0
-      if fresh {
-        let reach = Double(onIt ? max(w * 0.75, 40) : max(2 * w, 260))
-        tx = BubbleMath.clamp1(Double(live.touch.x - fr.midX) / reach)
-        ty = BubbleMath.clamp1(-Double(live.touch.y - fr.midY) / reach)
-        want = 1
-      }
-      let k = BubbleMath.ease(0.86, dt)
-      live.cx += (tx - live.cx) * k
-      live.cy += (ty - live.cy) * k
-      live.hold += (want - live.hold) * k
-      live.grow += ((onIt ? 1 : 0) - live.grow) * k
-      let (clip, t) = BubbleMath.idleAt(now + live.idleOffset)
-      if live.nextBlink < 1000 { live.nextBlink = now + live.nextBlink }
-      if now > live.nextBlink { live.lastBlink = now; live.nextBlink = now + BubbleMath.nextBlinkIn() }
-      f.blink = max(BubbleMath.blinkAt(clip.blinks, t), BubbleMath.blinkS(now - live.lastBlink))
-      let im = 1 - 0.45 * live.hold
-      f.pose = BubblePose(
-        yaw: BubbleMath.keyed(clip.yaw, t) * im + live.cx * BubbleMath.followYaw * live.hold,
-        pitch: BubbleMath.keyed(clip.pitch, t) * im + live.cy * BubbleMath.followPitch * live.hold,
-        roll: BubbleMath.keyed(clip.roll, t) * im * (1 - 0.6 * live.hold))
-      let sc = CGFloat(BubbleMath.keyed(clip.s, t))
-      f.scaleX = sc; f.scaleY = sc
-      f.grow = live.grow
-      let shift = size * 0.02
-      f.shift = CGPoint(x: CGFloat(live.cx * live.hold) * shift, y: -CGFloat(live.cy * live.hold) * shift)
     } else if workingMood || now - live.workingUntil < 0.75 {
+      live.seed = true
       // working with no message of yours to answer: shrink into the dots, float, pop back when done
       if workingMood {
         let u = now - live.workingSince
-        f.morph = ss(u / 0.2)
-        f.pose = BubblePose.rest.mix(.tumble, ss(u / 0.3))
-        f.wave = u
+        f.fx = BubbleFx.split(ss(u / 0.2), u)
+        f.pose = BubblePose.rest.mix(.front, ss(u / 0.3))
       } else {
         let u = now - live.workingUntil
-        f.morph = 1 - ss(u / 0.25)
-        f.pose = BubblePose.tumble.mix(.rest, ss(u / 0.45))
-        f.wave = u
+        f.fx = BubbleFx.split(1 - ss(u / 0.25), u)
+        f.pose = BubblePose.front.mix(.rest, ss(u / 0.45))
       }
+    } else {
+      // its own face: rest, a glance now and then, a blink (stepped by the task above)
+      let ms = now * 1000
+      let c = live.face.cur(ms)
+      let p = BubbleFace.lookToPose(lx: c.lx, ly: c.ly, tw: c.tw)
+      f.pose = BubblePose(yaw: p.yaw, pitch: p.pitch, roll: p.roll)
+      f.blink = live.face.blinkClosed(ms)
     }
+    live.pose = f.pose
     // a poke: spin, bounce or nod (not while it's in the middle of a message)
     if seq == nil, let poke {
       let u = (now - pokeAt) / poke.duration
@@ -203,7 +208,6 @@ struct GhostView: View {
       }
     }
     var sc: CGFloat = 1, sx: CGFloat = 1, sy: CGFloat = 1
-    if pop > 0 { sc = 1 + 0.08 * CGFloat(pop) }
     if bob > 0 { f.lift = 0.07 * (size / 2) * CGFloat(bob); sc *= 1 + 0.03 * CGFloat(bob) }
     if let bu = bounceU {
       let b = BubbleMath.bounce(bu)
@@ -228,6 +232,8 @@ struct GhostView: View {
   }
 }
 
+private struct FaceKey: Hashable { var moving: Bool; var scripted: Bool; var tapped: Int }
+
 struct AgentAvatar: View {
   @Environment(Store.self) private var store
   var agent: Agent?
@@ -237,11 +243,13 @@ struct AgentAvatar: View {
   /** the chat it stands for here: it plays this agent's steps in that chat */
   var chat: String? = nil
   var hero = false
+  /** the active avatar under your message: it pops in when it appears */
+  var pop = false
 
   var body: some View {
     let current = agent.flatMap { store.agent($0.id) } ?? agent
     GhostView(look: current?.settings?.appearance, seed: current?.handle ?? "agent", size: size,
-      mood: store.mood(for: current), interactive: interactive, agentId: current?.id, chat: chat, hero: hero)
+      mood: store.mood(for: current), interactive: interactive, agentId: current?.id, chat: chat, hero: hero, pop: pop)
       .overlay(alignment: .bottomTrailing) {
         if showStatus, let s = current?.status, s != .offline {
           StatusDot(status: s).offset(x: 2, y: 1)

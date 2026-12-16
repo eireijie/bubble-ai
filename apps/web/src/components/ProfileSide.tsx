@@ -4,8 +4,8 @@ import { topOverlay } from "../overlays.ts";
 import { escapeCloses } from "./SettingsDialog.tsx";
 
 /**
- * An agent's profile on desktops (board ProfileSide): a glass panel on the right of the chat that
- * pushes the chat narrower. It slides open and shut; Escape closes it when nothing sits on top of
+ * An agent's profile on desktops (board ProfileSide): a panel docked to the right edge, in the
+ * sidebar's tint, that pushes the chat narrower. It slides open and shut; Escape closes it when nothing sits on top of
  * it and you aren't typing in the chat. Narrow windows lay it over the chat instead (index.css).
  */
 export function ProfileSide({ closing, label, children }: { closing: boolean; label: string; children: ReactNode }) {
@@ -27,7 +27,7 @@ export function ProfileSide({ closing, label, children }: { closing: boolean; la
   }, [closing]);
   return (
     <aside ref={panel} aria-label={label} data-closing={closing || undefined} inert={closing} className="profile-side">
-      <div className="profile-side-inner lg-glass">{children}</div>
+      <div className="profile-side-inner">{children}</div>
     </aside>
   );
 }

@@ -220,7 +220,7 @@ struct ChatsView: View {
       .accessibilityIdentifier("new-menu")
       .tourTarget("new")
     }
-    .padding(.horizontal, 18).padding(.top, 6).padding(.bottom, 6)
+    .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 6)
   }
 
   // MARK: the list
@@ -242,7 +242,7 @@ struct ChatsView: View {
     }
     .padding(.horizontal, 14).frame(height: 40)
     .background(Capsule().fill(Palette.field))
-    .padding(.horizontal, 4).padding(.top, 4).padding(.bottom, 8)
+    .padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 8)
   }
 
   /** about how tall the list is under the search field, so a short list still scrolls the field out of sight */
@@ -341,14 +341,20 @@ struct ChatsView: View {
               .font(.system(size: 13)).foregroundStyle(Palette.muted)
               .frame(maxWidth: .infinity).frame(height: 52)
               .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Palette.hairline, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
-              .padding(.horizontal, 4).padding(.bottom, 6))
+              .padding(.horizontal, 8).padding(.bottom, 6))
           }
         }
       }
       if !guest {
         plain(Button { newSection() } label: {
-          Label("New folder", systemImage: "plus").font(.system(size: 14)).foregroundStyle(Palette.muted)
-            .frame(maxWidth: .infinity, alignment: .leading).frame(height: 40).padding(.horizontal, 6).contentShape(Rectangle())
+          // the + on the avatar line (x = 20), the label on the names line (x = 80)
+          HStack(spacing: 0) {
+            Image(systemName: "plus").frame(width: 60, alignment: .leading)
+            Text("New folder")
+          }
+          .font(.system(size: 14)).foregroundStyle(Palette.muted)
+          .frame(maxWidth: .infinity, alignment: .leading).frame(height: 40).padding(.horizontal, 8).contentShape(Rectangle())
+          .accessibilityElement(children: .combine)
         }.buttonStyle(.plain).accessibilityIdentifier("new-section").tourTarget("new-section"))
       }
     }
@@ -364,8 +370,9 @@ struct ChatsView: View {
       ChatAvatar(entry: e, size: Self.pinSize)
         .dotOnEdge(dotColor(e, layout: l), size: 14, glass: glassDot(e))
       Text(e.name).font(.system(size: 14, weight: isUnread(e, l) ? .semibold : .regular))
-        .foregroundStyle(isUnread(e, l) ? Palette.text : Palette.muted).lineLimit(1).frame(maxWidth: 96)
+        .foregroundStyle(isUnread(e, l) ? Palette.text : Palette.muted).lineLimit(1).frame(maxWidth: Self.pinSize)
     }
+    .frame(width: Self.pinSize)
   }
 
   private func pinGrid(_ pins: [ChatEntry], layout l: SidebarLayout) -> some View {
@@ -374,7 +381,7 @@ struct ChatsView: View {
         // tap opens the chat; press and hold lifts it with its menu (board 11)
         Button { openEntry(e) } label: {
           pinCell(e, layout: l)
-            .frame(maxWidth: .infinity).frame(height: 122)
+            .frame(maxWidth: .infinity, alignment: .leading).frame(height: 122)
             .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.press)
@@ -383,7 +390,7 @@ struct ChatsView: View {
         .accessibilityIdentifier("pin")
       }
     }
-    .padding(.bottom, 6)
+    .padding(.horizontal, 8).padding(.bottom, 6)
     .accessibilityElement(children: .contain).accessibilityLabel("Agents")
   }
 
@@ -419,7 +426,7 @@ struct ChatsView: View {
         Spacer()
       }
       .foregroundStyle(Palette.muted)
-      .padding(.horizontal, 6).frame(height: 36)
+      .padding(.horizontal, 8).frame(height: 36)
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -708,7 +715,7 @@ struct ChatAvatar: View {
   var body: some View {
     switch entry.kind {
     case .agent(let a): AgentAvatar(agent: store.agent(a.id) ?? a, size: size, showStatus: false, chat: entry.channel?.id)
-    case .team(let c): TeamGhosts(agents: c.iconAgents(store.agents), seed: c.name, size: size, iconFileId: c.settings?.iconFileId).frame(width: size, height: size)
+    case .team(let c): TeamGhosts(agents: c.iconAgents(store.agents), seed: c.name, size: size, iconFileId: c.settings?.iconFileId).frame(width: size, height: size, alignment: .leading)
     }
   }
 }
@@ -752,7 +759,8 @@ struct ChatRow: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.separator).frame(height: 0.5) }
         .opacity(muted ? 0.6 : 1)
       }
-      .padding(.leading, 4)
+      // avatars on x = 20, names on x = 80 (today's 12 pt gap after the 48 pt avatar), times and badges end 20 in from the screen edge
+      .padding(.leading, 8).padding(.trailing, 8)
       .frame(height: 80)
       .contentShape(Rectangle())
     }

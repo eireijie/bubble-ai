@@ -137,7 +137,7 @@ export const anySequence = () => seqs.size > 0;
 /** Agents working in a chat right now, for the small avatars under your message. */
 export interface ChatWork {
   agentId: string;
-  state: "working" | "typing";
+  state: "working";
 }
 let workCache: { version: number; channelId: string; list: ChatWork[] } | null = null;
 const NONE: ChatWork[] = [];

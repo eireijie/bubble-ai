@@ -58,11 +58,11 @@
   right: 0;
   bottom: 0;
   z-index: 5;
-  height: 66px;
-  padding: 0 18px;
+  height: 52px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   color: var(--ink);
   outline: none;
   background: linear-gradient(to bottom, rgb(245 245 245 / 0.3), rgb(245 245 245 / 0.66));
@@ -156,8 +156,8 @@
 
 /* Round 11 sidebar spacing (boards 9 and 9b). Web: 16px from the top. The Mac app: the +
    sits level with the traffic lights (main.cjs puts them at x 20, y 32), and the rail's + sits 18px under them. */
-.side.r11-side { padding-top: 16px; }
-.r11-toprow { height: 32px; }
+.side.r11-side { padding-top: 0; }
+.r11-toprow { height: 44px; }
 .r11-railtop { height: 0; }
 :root[data-titlebar="inset"] .side.r11-side[data-wide], :root[data-titlebar="inset"] .side.r11-side:not([data-wide]) { padding-top: var(--r11-tl-top, 23px); }
 :root[data-titlebar="inset"] .r11-railtop { height: var(--r11-tl-rail, 41px); }

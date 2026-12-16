@@ -25,7 +25,7 @@ function hitHtml(s: string) {
 
 export function PaneHead({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div className={cx("flex h-12 shrink-0 items-center gap-0.5 pl-3.5 pr-2", !children && "max-md:hidden")}>
+    <div className={cx("flex h-11 shrink-0 items-center gap-0.5 pl-3.5 pr-2", !children && "max-md:hidden")}>
       <h2 className="flex-1 truncate text-[13px] font-semibold max-md:sr-only">{title}</h2>
       {children}
     </div>
