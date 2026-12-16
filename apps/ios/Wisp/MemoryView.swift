@@ -371,7 +371,7 @@ struct NoteEditor: View {
   }
 
   private func tool(_ symbol: String, _ label: String, _ run: @escaping () -> Void) -> some View {
-    Button(action: run) { Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.text).frame(width: 44, height: 44).glassCircle() }
+    Button(action: run) { Image(systemName: symbol).font(.system(size: 16, weight: .semibold)).foregroundStyle(Palette.text).frame(width: 44, height: 44).glassCircle(interactive: false).contentShape(Circle()) }
       .buttonStyle(.plain).accessibilityLabel(label)
   }
 

@@ -272,6 +272,8 @@ private struct SkillPage: View {
   @State private var forgetting = false
   @State private var trying = false
   @State private var sharing = false
+  /** Share was tapped in the editor: the share sheet opens once the editor has finished closing */
+  @State private var shareAfterEdit = false
   @State private var chat: ChatTarget?
   /** the choice just made, shown until the hub answers */
   @State private var pendingAll: Bool?
@@ -323,7 +325,7 @@ private struct SkillPage: View {
       }
       InlineError(error: action.error)
     }
-    .sheet(isPresented: $editing) { SkillEditor(skill: current, onShare: { sharing = true }) }
+    .sheet(isPresented: $editing, onDismiss: { if shareAfterEdit { shareAfterEdit = false; sharing = true } }) { SkillEditor(skill: current, onShare: { shareAfterEdit = true }) }
     .sheet(isPresented: $trying) { TryItSheet(name: current.name, description: current.description ?? "", agentIds: current.forAll ? store.agents.map(\.id) : current.agentIds ?? [], onOpenChat: { chat = $0 }) }
     .sheet(isPresented: $sharing) { SkillShareSheet(skill: current, onBrought: { _ in }, onDevices: nil) }
     .navigationDestination(item: $chat) { ChannelView(channel: $0.channel, draft: $0.draft) }
@@ -544,7 +546,7 @@ struct SkillEditor: View {
       AgentAccessPicker(allAgents: $allAgents, isOn: { agent in Binding(get: { agents.contains(agent.id) }, set: { if $0 { agents.insert(agent.id) } else { agents.remove(agent.id) } }) })
       InlineError(error: action.error)
       HStack(spacing: 10) {
-        if skill != nil, let onShare { Button { dismiss(); onShare() } label: { Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }.secondaryButton() }
+        if skill != nil, let onShare { Button { onShare(); dismiss() } label: { Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }.secondaryButton() }
         Button { save() } label: { Text("Save skill").frame(maxWidth: .infinity) }.primaryButton().disabled(!valid || action.busy)
       }
     }

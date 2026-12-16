@@ -193,7 +193,7 @@ struct MarketplaceView: View {
       builtIn.first { $0.id == p.id }.map { (MarketApp(id: "b:" + $0.id, name: $0.name, detail: $0.description ?? "", builtIn: $0), p.why) }
     }
   }
-  private var connectedCount: Int { store.connectors.count + store.skills.count }
+  private var connectedCount: Int { MarketConnected.count(connectors: store.connectors, skills: store.skills) }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -458,7 +458,7 @@ struct MarketplaceView: View {
     let connected = connectors.filter { $0.catalogId != nil }
     let own = connectors.filter { $0.catalogId == nil }
     let skills = store.skills.filter { match($0.name, $0.description) }
-    if store.connectors.isEmpty {
+    if connectedCount == 0 {
       MarketNote(text: "Nothing connected yet")
     }
     if !connected.isEmpty {

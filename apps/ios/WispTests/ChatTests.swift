@@ -25,6 +25,146 @@ final class ChatTests: XCTestCase {
     try! Wire.decoder.decode(Message.self, from: Data(message(id, thread: thread, author: author).utf8))
   }
 
+  func testChatFollowsNewMessagesOnlyAtTheEndOrWhenYours() {
+    XCTAssertTrue(ChatScroll.follows(away: false, mine: false), "at the end: an agent's reply comes into view")
+    XCTAssertFalse(ChatScroll.follows(away: true, mine: false), "scrolled up to read: an incoming reply doesn't pull you down")
+    XCTAssertTrue(ChatScroll.follows(away: true, mine: true), "your own message always brings you to the end")
+  }
+
+  func testJumpButtonDistanceIsMeasuredAboveTheMessageBar() {
+    // the visible rect runs down behind the message bar: at rest at the end its bottom is the content's end plus the bar
+    XCTAssertEqual(ChatScroll.distanceFromEnd(content: 5000, visibleBottom: 5000 + 120, bottomBar: 120), 0)
+    XCTAssertFalse(ChatScroll.isAway(0))
+    // the ↓ makes the bar taller; resting at the end it's still 0, so showing it can't flip it
+    XCTAssertEqual(ChatScroll.distanceFromEnd(content: 5000, visibleBottom: 5000 + 170, bottomBar: 170), 0)
+    // a chat too short to scroll, or a bounce past the end, is never "away"
+    XCTAssertEqual(ChatScroll.distanceFromEnd(content: 200, visibleBottom: 874, bottomBar: 120), 0)
+    XCTAssertEqual(ChatScroll.distanceFromEnd(content: 5000, visibleBottom: 5200, bottomBar: 120), 0)
+    // scrolled up 320 pt: the true distance is 320, not 320 minus the bar
+    XCTAssertEqual(ChatScroll.distanceFromEnd(content: 5000, visibleBottom: 5000 + 120 - 320, bottomBar: 120), 320)
+    XCTAssertTrue(ChatScroll.isAway(ChatScroll.awayThreshold + 1))
+    XCTAssertFalse(ChatScroll.isAway(ChatScroll.awayThreshold))
+  }
+
+  func testJumpButtonCannotFlipItselfAtTheThreshold() {
+    // just past the threshold: the ↓ shows and the bar grows 44 pt. If the view holds its offset the distance grows,
+    // if it holds its bottom the distance is unchanged; either way it stays away
+    let before = ChatScroll.Frame(content: 5000, visibleBottom: 5000 + 120 - 321, bottomBar: 120)
+    XCTAssertTrue(ChatScroll.isAway(before.distance))
+    let heldOffset = ChatScroll.Frame(content: 5000, visibleBottom: before.visibleBottom, bottomBar: 164)
+    let heldBottom = ChatScroll.Frame(content: 5000, visibleBottom: before.visibleBottom + 44, bottomBar: 164)
+    XCTAssertTrue(ChatScroll.isAway(heldOffset.distance))
+    XCTAssertTrue(ChatScroll.isAway(heldBottom.distance))
+    // and coming back under it: the ↓ goes and the bar shrinks; it stays gone
+    let under = ChatScroll.Frame(content: 5000, visibleBottom: 5000 + 164 - 319, bottomBar: 164)
+    XCTAssertFalse(ChatScroll.isAway(under.distance))
+    XCTAssertFalse(ChatScroll.isAway(ChatScroll.Frame(content: 5000, visibleBottom: under.visibleBottom, bottomBar: 120).distance))
+    XCTAssertFalse(ChatScroll.isAway(ChatScroll.Frame(content: 5000, visibleBottom: under.visibleBottom - 44, bottomBar: 120).distance))
+  }
+
+  func testMidLayoutFramesDecideNothing() {
+    // measured live: as the ↓ appeared the bar grew and, for a frame, the lazy stack reported 10722 pt of a 15660 pt chat;
+    // read as "at the end" it pinned the chat back to the end. Such a frame leaves the ↓ and the end-holding alone
+    let bogus = ChatScroll.Frame(content: 10722, visibleBottom: 15345, bottomBar: 181, container: 541)
+    XCTAssertFalse(bogus.settled)
+    XCTAssertNil(bogus.away)
+    XCTAssertFalse(bogus.atEnd && bogus.settled)
+    let real = ChatScroll.Frame(content: 15660, visibleBottom: 15345, bottomBar: 181, container: 541)
+    XCTAssertTrue(real.settled)
+    XCTAssertEqual(real.away, true)
+    // at the end, and a short chat: settled, not away
+    XCTAssertEqual(ChatScroll.Frame(content: 15660, visibleBottom: 15660 + 138, bottomBar: 138, container: 584).away, false)
+    let short = ChatScroll.Frame(content: 300, visibleBottom: 722, bottomBar: 138, container: 584)
+    XCTAssertTrue(short.settled && short.atEnd)
+    XCTAssertEqual(short.away, false)
+  }
+
+  func testKeyboardKeepsTheEndInViewOnlyWhenYouWereAtIt() {
+    let atEnd = ChatScroll.Frame(content: 5000, visibleBottom: 5120, bottomBar: 120)
+    let keyboardUp = ChatScroll.Frame(content: 5000, visibleBottom: 5120, bottomBar: 456)
+    XCTAssertTrue(ChatScroll.keepsEnd(old: atEnd, new: keyboardUp), "at the end: the end moves up above the keyboard")
+    let atEndOverKeyboard = ChatScroll.Frame(content: 5000, visibleBottom: 5456, bottomBar: 456)
+    XCTAssertTrue(ChatScroll.keepsEnd(old: atEndOverKeyboard, new: ChatScroll.Frame(content: 5000, visibleBottom: 5456, bottomBar: 120)), "closing it at the end keeps the end too")
+    // a frame caught mid-layout (content reported thousands of points short) isn't "at the end"
+    let midLayout = ChatScroll.Frame(content: 2000, visibleBottom: 4500, bottomBar: 120, container: 584)
+    XCTAssertFalse(midLayout.settled)
+    XCTAssertFalse(ChatScroll.keepsEnd(old: midLayout, new: keyboardUp))
+    // a short chat counts as at its end
+    XCTAssertTrue(ChatScroll.keepsEnd(old: ChatScroll.Frame(content: 200, visibleBottom: 722, bottomBar: 138, container: 584),
+                                       new: ChatScroll.Frame(content: 200, visibleBottom: 722, bottomBar: 456, container: 266)))
+    let up = ChatScroll.Frame(content: 5000, visibleBottom: 4500, bottomBar: 120)
+    XCTAssertFalse(ChatScroll.keepsEnd(old: up, new: ChatScroll.Frame(content: 5000, visibleBottom: 4500, bottomBar: 456)), "scrolled up: stays put")
+    XCTAssertFalse(ChatScroll.keepsEnd(old: atEnd, new: ChatScroll.Frame(content: 5000, visibleBottom: 4800, bottomBar: 120)), "plain scrolling isn't a bar change")
+  }
+
+  func testEarlierMessagesKeepYourPlace() {
+    // measured live: at the top (offset -152, under the top bar) the first message's top was 75 pt into the content,
+    // so it sat 227 pt below the visible top. 60 earlier messages pushed it to 2073 pt: the offset that shows it
+    // 227 pt down again is 1846
+    let below: CGFloat = 75 - (-152)
+    XCTAssertEqual(ChatScroll.keptOffset(rowTop: 2073, below: below), 1846)
+    // as the lazy stack measures the earlier rows its top moves again; so does the offset, by the same amount
+    XCTAssertEqual(ChatScroll.keptOffset(rowTop: 2173, below: below) - ChatScroll.keptOffset(rowTop: 2073, below: below), 100)
+    // nothing came in: it stays where it is
+    XCTAssertEqual(ChatScroll.keptOffset(rowTop: 75, below: below), -152)
+  }
+
+  func testKeptMessageIsPlacedOnlyFromWhereItReallyIs() {
+    // measured live in a thread: reply 43 sat 438.67 pt below the visible top; the earlier replies came in at offset -122
+    let keep = ChatScroll.Keep(anchorId: "r43", below: 438.67, found: -122)
+    let before = ChatScroll.Frame(content: 4634, visibleBottom: 752, bottomBar: 138, offset: -122, topBar: 122)
+    // still at the offset the batch came in at: the top reported then (318.67) is the old layout's, scrolling there
+    // put the thread back at its top
+    XCTAssertNil(ChatScroll.keptScroll(keep: keep, top: 318.67, frame: before))
+    // the chat went to reply 43 (now on screen at 2509.15): back down 438.67 under the visible top
+    let there = ChatScroll.Frame(content: 9000, visibleBottom: 3261, bottomBar: 138, offset: 2387, topBar: 122)
+    XCTAssertEqual(ChatScroll.keptScroll(keep: keep, top: 2509.15, frame: there)!, 2070.48, accuracy: 0.01)
+    // off screen its top is a guess from unmeasured rows: leave the chat be
+    XCTAssertNil(ChatScroll.keptScroll(keep: keep, top: 6000, frame: there))
+    // before the batch is in, and once it's in place, nothing moves
+    XCTAssertNil(ChatScroll.keptScroll(keep: ChatScroll.Keep(anchorId: "r43", below: 438.67), top: 2509.15, frame: there))
+    let placed = ChatScroll.Frame(content: 9000, visibleBottom: 2944.48, bottomBar: 138, offset: 2070.48, topBar: 122)
+    XCTAssertNil(ChatScroll.keptScroll(keep: keep, top: 2509.15, frame: placed))
+  }
+
+  func testFencedCodeBlocksKeepTheirLines() {
+    let body = "Here is the fix:\n\n```swift\nfunc greet() {\n    let a = 1\n}\n```\n\nAnd `inline` stays."
+    XCTAssertEqual(ChatMarkdown.segments(body), [
+      .text("Here is the fix:\n"),
+      .code(language: "swift", "func greet() {\n    let a = 1\n}"),
+      .text("\nAnd `inline` stays."),
+    ])
+    let text = String(MarkdownText.attributed(body).characters)
+    XCTAssertEqual(text, "Here is the fix:\n\nfunc greet() {\n    let a = 1\n}\n\nAnd inline stays.", "lines kept, no fences, no language tag")
+  }
+
+  func testCodeBlockFenceEdgeCases() {
+    // no language, tildes, a longer closing fence, CRLF line ends
+    XCTAssertEqual(ChatMarkdown.segments("```\na\nb\n```"), [.code(language: nil, "a\nb")])
+    XCTAssertEqual(ChatMarkdown.segments("~~~py title\nx = 1\n~~~~"), [.code(language: "py", "x = 1")])
+    XCTAssertEqual(ChatMarkdown.segments("```js\r\nlet a\r\nlet b\r\n```"), [.code(language: "js", "let a\nlet b")])
+    // a ``` inside a block doesn't close a ~~~ fence; a shorter run doesn't close a longer one
+    XCTAssertEqual(ChatMarkdown.segments("~~~\n```\n~~~"), [.code(language: nil, "```")])
+    XCTAssertEqual(ChatMarkdown.segments("````\n```\n````"), [.code(language: nil, "```")])
+    // still being written: the block runs to the end
+    XCTAssertEqual(ChatMarkdown.segments("Look:\n```swift\nlet a"), [.text("Look:"), .code(language: "swift", "let a")])
+    // the fence's indent comes off its lines
+    XCTAssertEqual(ChatMarkdown.segments("  ```\n  a\n    b\n  ```"), [.code(language: nil, "a\n  b")])
+    // ```x``` on one line is inline code, not a fence; four spaces in is not a fence
+    XCTAssertEqual(ChatMarkdown.segments("say ```x``` now"), [.text("say ```x``` now")])
+    XCTAssertEqual(ChatMarkdown.segments("```x```"), [.text("```x```")])
+    XCTAssertEqual(ChatMarkdown.segments("    ```\n    a"), [.text("    ```\n    a")])
+    // plain prose is one segment, untouched
+    XCTAssertEqual(ChatMarkdown.segments("one\n\ntwo `code`"), [.text("one\n\ntwo `code`")])
+    XCTAssertEqual(ChatMarkdown.segments(""), [.text("")])
+  }
+
+  func testInlineCodeStillRendersInline() {
+    let s = MarkdownText.attributed("Use `let` and **bold**")
+    XCTAssertEqual(String(s.characters), "Use let and bold")
+    XCTAssertTrue(s.runs.contains { $0.inlinePresentationIntent?.contains(.code) == true })
+  }
+
   func testEditedAndRemovedMessagesUpdateChannelAndThread() {
     let store = makeStore()
     store.messages["c1"] = [msg("m1"), msg("m2")]
@@ -531,6 +671,25 @@ final class ChatTests: XCTestCase {
     XCTAssertEqual(store.backgroundVersion, 1)
   }
 
+
+  /** Opening a long chat hung the app: the content's height flipped between two values and each flip asked for the end again. */
+  func testEndHoldStopsWhenAHeightComesBack() {
+    var hold = ChatScroll.EndHold()
+    // rows being measured: the height keeps changing to new values, and the end is followed each time
+    for h: CGFloat in [3172, 19487, 20797, 21644, 3594, 3649] { XCTAssertTrue(hold.follows(h), "new height \(h)") }
+    XCTAssertFalse(hold.follows(3594), "a height that comes back is the loop")
+    XCTAssertFalse(hold.follows(3649), "and it stays stopped")
+    XCTAssertFalse(hold.follows(9999), "even for a new height, until something real happens")
+    hold.reset()
+    XCTAssertTrue(hold.follows(3594), "a new message or the down button starts it again")
+  }
+
+  func testEndHoldForgetsOldHeights() {
+    var hold = ChatScroll.EndHold()
+    XCTAssertTrue(hold.follows(100))
+    for h in 1...ChatScroll.EndHold.remembered { XCTAssertTrue(hold.follows(CGFloat(1000 + h))) }
+    XCTAssertTrue(hold.follows(100), "a height from long ago is not a loop")
+  }
 }
 
 

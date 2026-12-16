@@ -32,6 +32,7 @@ struct RootView: View {
   /** the launch bubble stays over the app until it has hopped and stopped */
   @State private var splash = false
   @ReduceMotion private var reduceMotion
+  @Environment(\.scenePhase) private var scenePhase
 
   var body: some View {
     ZStack {
@@ -48,6 +49,8 @@ struct RootView: View {
     .onChange(of: store.phase, initial: true) { _, phase in
       if phase == .loading { splash = true }
     }
+    // polling, live screens and avatar motion stop while the app isn't in front; MainTabs narrows it to the shown tab
+    .environment(\.paneActive, PaneActivity.active(scene: scenePhase))
   }
 
   @ViewBuilder private var phaseView: some View {
@@ -135,8 +138,30 @@ enum MainTab: Int, CaseIterable {
   static func shown(guest: Bool) -> [MainTab] { guest ? [.chats, .memory] : allCases }
 }
 
+/**
+ * Whether the screen a view is on can be seen right now: the app is in front and, inside the tab bar, its tab
+ * is the one shown. Hidden tabs stay built (so they keep their place), and their polling, live screens and
+ * avatar motion key on this to stop until the tab is shown again.
+ */
+enum PaneActivity {
+  static func active(scene: ScenePhase, selected: Bool = true, parent: Bool = true) -> Bool {
+    parent && selected && scene == .active
+  }
+}
+
+private struct PaneActiveKey: EnvironmentKey { static let defaultValue = true }
+extension EnvironmentValues {
+  /** this screen can be seen: the app is in front and its tab is shown (PaneActivity) */
+  var paneActive: Bool {
+    get { self[PaneActiveKey.self] }
+    set { self[PaneActiveKey.self] = newValue }
+  }
+}
+
 struct MainTabs: View {
   @Environment(Store.self) private var store
+  @Environment(\.paneActive) private var paneActive
+  @Environment(\.scenePhase) private var scenePhase
   @State private var bar = MainBarModel()
   /** your profile: a sheet from your initials at the top of Chats */
   @State private var settings = false
@@ -154,6 +179,7 @@ struct MainTabs: View {
             .opacity(bar.tab == t ? 1 : 0)
             .allowsHitTesting(bar.tab == t)
             .accessibilityHidden(bar.tab != t)
+            .environment(\.paneActive, PaneActivity.active(scene: scenePhase, selected: bar.tab == t, parent: paneActive))
         }
       }
     }

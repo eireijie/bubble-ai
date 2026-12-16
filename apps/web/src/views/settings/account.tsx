@@ -195,7 +195,8 @@ export function NotifyValue() {
 }
 function AndroidNotifyValue() {
   const android = useAndroidPush();
-  return <>{android.allowed && android.registered ? "On" : "Off"}</>;
+  // "On" only when this Bubble AI can send to Android too, the same rule as the Notifications page
+  return <>{android.hubReady === false ? "Not set up" : android.hubReady && android.allowed && android.registered ? "On" : "Off"}</>;
 }
 function BrowserNotifyValue() {
   const prefs = useNotifyPrefs();

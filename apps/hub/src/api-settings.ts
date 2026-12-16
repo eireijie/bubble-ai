@@ -144,7 +144,8 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     // `android` is what the Android app starts Firebase with (null when this hub has no Firebase set up)
     const firebase = hub.fcm.client(c.workspaceId);
-    return { available: !!hub.apns.config(c.workspaceId), devices: hub.apns.devices(c.actor.id).length, android: { available: !!firebase, firebase } };
+    // `problem`: why the last push to you didn't arrive (Apple refused the key, say), so the app doesn't just say "on"
+    return { available: !!hub.apns.config(c.workspaceId), devices: hub.apns.devices(c.actor.id).length, problem: hub.apns.problem(c.workspaceId, c.actor.id), android: { available: !!firebase, firebase } };
   });
 
   /** The iOS app sends its APNs device token here after you allow notifications; the Android app its FCM token (platform "android"). */

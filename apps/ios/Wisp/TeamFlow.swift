@@ -223,7 +223,7 @@ extension ChannelTeam {
   static func stepGraph(_ steps: [Step]) -> StepGraph {
     let ids = steps.map(\.id)
     let known = Set(ids)
-    var outs = Dictionary(uniqueKeysWithValues: ids.map { ($0, [String]()) })
+    var outs = Dictionary(ids.map { ($0, [String]()) }, uniquingKeysWith: { a, _ in a })
     var ins = outs, back = outs
     let byId = Dictionary(steps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     func add(_ a: String, _ b: String) {
@@ -304,7 +304,7 @@ extension ChannelTeam {
   /** The steps in the order they'd happen: nothing before the steps it waits for; ties keep the order listed. */
   static func stepOrder(_ steps: [Step]) -> [Step] {
     let g = stepGraph(steps)
-    var left = Dictionary(uniqueKeysWithValues: steps.map { ($0.id, (g.ins[$0.id] ?? []).count) })
+    var left = Dictionary(steps.map { ($0.id, (g.ins[$0.id] ?? []).count) }, uniquingKeysWith: { a, _ in a })
     var out: [Step] = []
     var done = Set<String>()
     while out.count < steps.count {
@@ -464,7 +464,7 @@ extension ChannelTeam {
     let kinds = Dictionary(steps.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a })
     if steps.contains(where: { (g.back[$0.id] ?? []).contains { kinds[$0]?.isStart == true } }) { return "Work can't go back to a start." }
     // forward arrows never go round: loops go through a repeat, ask-me or if/else step
-    var left = Dictionary(uniqueKeysWithValues: steps.map { ($0.id, (g.ins[$0.id] ?? []).count) })
+    var left = Dictionary(steps.map { ($0.id, (g.ins[$0.id] ?? []).count) }, uniquingKeysWith: { a, _ in a })
     var queue = steps.filter { left[$0.id] == 0 }.map(\.id)
     var seen = 0
     while let x = queue.popLast() {
@@ -860,8 +860,8 @@ extension ChannelTeam {
     new.inputs = []; new.nexts = []; new.next = nil
     var team = appending(new)
     if let after, let anchor = self.step(after) {
-      let followers = (anchor.nexts ?? []).filter { id in self.step(id) != nil }
-      let arms = Dictionary(uniqueKeysWithValues: followers.map { ($0, anchor.arms(to: $0)) })
+      let followers = uniq((anchor.nexts ?? []).filter { id in self.step(id) != nil })
+      let arms = Dictionary(followers.map { ($0, anchor.arms(to: $0)) }, uniquingKeysWith: { a, _ in a })
       for f in followers { team = team.disconnecting(after, f) }
       team = team.connecting(after, new.id, arms: followers.flatMap { arms[$0] ?? [] })
       for f in followers where f != new.id { team = team.connecting(new.id, f) }

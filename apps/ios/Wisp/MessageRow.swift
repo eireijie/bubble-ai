@@ -505,7 +505,7 @@ struct MarkdownText: View {
   /**
    * A long message cut into pieces of about `pieceSize` characters: at its blank lines (never inside
    * a ``` block), where the blank lines become the gap between pieces; a paragraph or block far
-   * longer than that is also cut at a line break. A short message is one piece.
+   * longer than that is also cut at a line break (a ``` block is closed and opened again there). A short message is one piece.
    */
   static func pieces(_ source: String) -> [Piece] {
     guard source.utf8.count > pieceSize else { return [Piece(text: source)] }
@@ -513,6 +513,8 @@ struct MarkdownText: View {
     var lines: [Substring] = []
     var size = 0
     var fenced = false
+    /** the ``` run that opened the block being read */
+    var fence = "```"
     var blankRun = 0
     var gap = false
     func cut(dropping blanks: Int, nextGap: Bool) {
@@ -529,10 +531,20 @@ struct MarkdownText: View {
         if !lines.isEmpty && blankRun > 0 && !fenced && size >= pieceSize {
           cut(dropping: blankRun, nextGap: true)
         } else if !lines.isEmpty && blankRun == 0 && size >= pieceSize * 3 {
-          cut(dropping: 0, nextGap: false)
+          if !fenced {
+            cut(dropping: 0, nextGap: false)
+          } else if !trimmed.hasPrefix("```") {
+            // a cut inside a ``` block: close it here and open it again, so both halves still show as code
+            lines.append(Substring(fence))
+            cut(dropping: 0, nextGap: false)
+            lines.append(Substring(fence))
+          }
         }
         blankRun = 0
-        if trimmed.hasPrefix("```") { fenced.toggle() }
+        if trimmed.hasPrefix("```") {
+          fenced.toggle()
+          if fenced { fence = String(trimmed.prefix { $0 == "`" }) }
+        }
       }
       lines.append(line)
       size += line.utf8.count + 1
@@ -541,17 +553,106 @@ struct MarkdownText: View {
     return pieces
   }
 
-  /** The message's words with its inline Markdown applied. */
+  /**
+   * The message's words with its inline Markdown applied. A fenced code block is cut out before that:
+   * inline-only parsing reads its ``` as a code span, which folds its lines into one and shows the
+   * language tag as code. The block keeps its lines, as written, in the same monospaced look.
+   */
   static func attributed(_ source: String) -> AttributedString {
+    var out = AttributedString()
+    for (i, segment) in ChatMarkdown.segments(source).enumerated() {
+      if i > 0 { out += AttributedString("\n") }
+      switch segment {
+      case .text(let text): out += inline(text)
+      case .code(_, let code): out += codeStyled(AttributedString(code))
+      }
+    }
+    return out
+  }
+
+  private static func inline(_ source: String) -> AttributedString {
     var opts = AttributedString.MarkdownParsingOptions()
     opts.interpretedSyntax = .inlineOnlyPreservingWhitespace
     opts.failurePolicy = .returnPartiallyParsedIfPossible
     var s = (try? AttributedString(markdown: source, options: opts)) ?? AttributedString(source)
     for run in s.runs where run.inlinePresentationIntent?.contains(.code) == true {
-      s[run.range].font = .system(size: 15, design: .monospaced)
-      s[run.range].backgroundColor = Color(.secondarySystemFill)
+      s[run.range].font = codeFont
+      s[run.range].backgroundColor = codeBackground
     }
     return s
+  }
+
+  private static let codeFont = Font.system(size: 15, design: .monospaced)
+  private static let codeBackground = Color(.secondarySystemFill)
+
+  private static func codeStyled(_ code: AttributedString) -> AttributedString {
+    var s = code
+    s.font = codeFont
+    s.backgroundColor = codeBackground
+    return s
+  }
+}
+
+/** A chat message split into its prose and its fenced code blocks (``` or ~~~, CommonMark rules). Pure, so it can be tested. */
+enum ChatMarkdown {
+  enum Segment: Equatable {
+    /** prose, still holding its inline Markdown */
+    case text(String)
+    /** a fenced block's lines exactly as written; the fence lines and the language tag are left out */
+    case code(language: String?, String)
+  }
+
+  static func segments(_ source: String) -> [Segment] {
+    var out: [Segment] = []
+    var prose: [Substring] = []
+    var code: [Substring] = []
+    var fence: (char: Character, count: Int, indent: Int, language: String?)?
+    // \.isNewline: "\r\n" is one Character in Swift, so splitting on "\n" alone would miss it
+    for line in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+      if let open = fence {
+        if isClosing(line, char: open.char, count: open.count) {
+          out.append(.code(language: open.language, code.joined(separator: "\n")))
+          code = []; fence = nil
+        } else {
+          code.append(dropIndent(line, upTo: open.indent))
+        }
+      } else if let opened = opening(line) {
+        if !prose.isEmpty { out.append(.text(prose.joined(separator: "\n"))); prose = [] }
+        fence = opened
+      } else {
+        prose.append(line)
+      }
+    }
+    // still being written (or never closed): the block runs to the end, as in CommonMark
+    if let open = fence { out.append(.code(language: open.language, code.joined(separator: "\n"))) }
+    if !prose.isEmpty { out.append(.text(prose.joined(separator: "\n"))) }
+    return out
+  }
+
+  /** ```lang or ~~~lang, indented at most 3 spaces; a ``` line with another ` in it is inline code, not a fence */
+  private static func opening(_ line: Substring) -> (char: Character, count: Int, indent: Int, language: String?)? {
+    let indent = line.prefix { $0 == " " }.count
+    guard indent <= 3 else { return nil }
+    let rest = line.dropFirst(indent)
+    guard let char = rest.first, char == "`" || char == "~" else { return nil }
+    let count = rest.prefix { $0 == char }.count
+    guard count >= 3 else { return nil }
+    let info = rest.dropFirst(count).trimmingCharacters(in: .whitespacesAndNewlines)
+    if char == "`" && info.contains("`") { return nil }
+    let language = info.split(separator: " ").first.map(String.init)
+    return (char, count, indent, language)
+  }
+
+  private static func isClosing(_ line: Substring, char: Character, count: Int) -> Bool {
+    let indent = line.prefix { $0 == " " }.count
+    guard indent <= 3 else { return false }
+    let rest = line.dropFirst(indent)
+    let run = rest.prefix { $0 == char }.count
+    return run >= count && rest.dropFirst(run).allSatisfy { $0 == " " || $0 == "\t" || $0 == "\r" }
+  }
+
+  private static func dropIndent(_ line: Substring, upTo n: Int) -> Substring {
+    line.dropFirst(min(n, line.prefix { $0 == " " }.count))
   }
 }
 

@@ -40,4 +40,18 @@ final class LongMessageTests: XCTestCase {
     XCTAssertTrue(pieces.allSatisfy { !$0.gap })
     XCTAssertEqual(pieces.map(\.text).joined(separator: "\n"), text)
   }
+
+  func testAHugeCodeBlockStaysCodeInEveryPiece() {
+    let code = (1...3000).map { "line \($0) of a long log" }
+    let pieces = MarkdownText.pieces("```sh\n" + code.joined(separator: "\n") + "\n```")
+    XCTAssertGreaterThan(pieces.count, 1)
+    var seen: [String] = []
+    for p in pieces {
+      let segments = ChatMarkdown.segments(p.text)
+      XCTAssertEqual(segments.count, 1)
+      guard case .code(_, let body)? = segments.first else { return XCTFail("not code: \(p.text.prefix(40))") }
+      seen += body.components(separatedBy: "\n")
+    }
+    XCTAssertEqual(seen, code)
+  }
 }
