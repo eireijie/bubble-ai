@@ -32,15 +32,24 @@ extension Store {
 
 enum BubbleSide { case mine, theirs }
 
+/** Words inside a message bubble are 14.5pt on a 20pt line (board "Chat bubbles: smaller"); elsewhere 15pt. */
+private struct InBubbleKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+  var inBubble: Bool {
+    get { self[InBubbleKey.self] }
+    set { self[InBubbleKey.self] = newValue }
+  }
+}
+
 /**
- * A message bubble: 18pt corners, and on the last bubble of a group a small curled tail at the
+ * A message bubble: 17pt corners, and on the last bubble of a group a small curled tail at the
  * bottom corner, like Messages (bottom right when it is yours, bottom left otherwise).
  */
 struct BubbleShape: Shape {
   var mine: Bool
   var tail = false
   func path(in rect: CGRect) -> Path {
-    let p = RoundedRectangle(cornerRadius: min(18, rect.height / 2), style: .continuous).path(in: rect)
+    let p = RoundedRectangle(cornerRadius: min(17, rect.height / 2), style: .continuous).path(in: rect)
     guard tail else { return p }
     var t = Path()
     let x = rect.maxX, y = rect.maxY
@@ -66,8 +75,9 @@ struct Bubble<Content: View>: View {
   var body: some View {
     let shape = BubbleShape(mine: side == .mine, tail: tail)
     content
-      .padding(.horizontal, 13)
-      .padding(.vertical, 8)
+      .environment(\.inBubble, true)
+      .padding(.horizontal, 12)
+      .padding(.vertical, 7)
       .foregroundStyle(side == .mine ? Palette.mineInk : Palette.text)
       .tint(side == .mine ? Palette.mineInk : Palette.accent)
       .background {
@@ -247,7 +257,6 @@ struct StreamingRow: View {
   var body: some View {
     if !run.text.isEmpty {
       HStack(alignment: .bottom, spacing: 8) {
-        if !home { AgentAvatar(agent: store.agent(run.agentId), size: 24, showStatus: false).frame(width: 24) }
         VStack(alignment: .leading, spacing: 3) {
           if !home { Text(store.agent(run.agentId)?.name ?? "Agent").font(.system(size: 12)).foregroundStyle(Palette.faint).padding(.leading, 14) }
           Bubble(side: .theirs, tail: true) { MarkdownText(run.text) }
@@ -290,8 +299,7 @@ struct HandoffRow: View {
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
-    .padding(.horizontal, 16)
-    .padding(.leading, 38)
+    .padding(.horizontal, 12)
     .padding(.vertical, 4)
     .frame(maxWidth: .infinity, alignment: .leading)
     .accessibilityLabel("Handed to \(agent?.name ?? "an agent")\(replies > 0 ? ", \(replies) replies" : "")\(state.map { ", \($0)" } ?? ""). Opens its thread")

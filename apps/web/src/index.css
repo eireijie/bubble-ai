@@ -464,8 +464,8 @@ body {
 /* chat bubbles, like Messages: yours blue on the right, everyone else's grey on the left */
 :root { --bubble-me: var(--wisp); --bubble-me-ink: var(--wisp-ink); --bubble-them: var(--raised); }
 :root[data-mode="dark"] { --bubble-them: var(--raised); }
-.bubble { padding: 9px 14px; border-radius: 18px; width: fit-content; max-width: 100%; line-height: 22px; }
-@media (min-width: 768px) { .bubble { padding: 11px 17px; border-radius: 22px; max-width: 100%; line-height: 25px; } }
+/* smaller (2026-12-15, board "Chat bubbles: smaller"): 14.5px text on a 20px line, 7×12 padding, 17px corners, the same on every screen */
+.bubble { padding: 7px 12px; border-radius: 17px; width: fit-content; max-width: 100%; line-height: 20px; }
 .bubble.them { background: var(--bubble-them); color: var(--ink); }
 /* the last bubble of a group gets a small tail at its bottom corner, like Messages: one curved
    shape cut by a clip path, so it works over any chat background (no cut-out in the panel colour) */

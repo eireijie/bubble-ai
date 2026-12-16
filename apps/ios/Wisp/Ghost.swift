@@ -25,6 +25,8 @@ struct GhostView: View {
   var chat: String? = nil
   /** moves like a big bubble at any size (the empty chat's bubble) */
   var hero = false
+  /** the active avatar under your message: it pops in when it appears (BubbleFx) */
+  var pop = false
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @AppStorage(ThemeSettings.motionKey, store: WispPreferences.standard) private var motionSetting = false
   private var reduceMotion: Bool { systemReduceMotion || motionSetting }
@@ -98,14 +100,13 @@ struct GhostView: View {
     let color = BubbleColors.color(look, seed: seed)
     return TimelineView(.animation(minimumInterval: 1.0 / 60, paused: !ticking)) { tl in
       let f = frameAt(tl.date.timeIntervalSinceReferenceDate, ticking: ticking)
-      let shrink = 1 - 0.65 * f.morph
       LookPhoto(id: id, size: size, dim: asleep || offline)
-        .scaleEffect(x: f.scaleX * shrink, y: f.scaleY * shrink, anchor: UnitPoint(x: 0.5, y: 0.6))
+        .scaleEffect(x: f.scaleX * CGFloat(f.fx?.sx ?? 1), y: f.scaleY * CGFloat(f.fx?.sy ?? 1), anchor: UnitPoint(x: 0.5, y: f.fx == nil ? 0.6 : 0.5))
         .offset(y: -f.lift)
-        .opacity(1 - f.morph)
+        .opacity(f.fx?.body ?? 1)
         .overlay {
-          if f.morph > 0.001 {
-            Canvas { ctx, _ in GlassDot.drawDots(ctx, size: size, color: color, morph: f.morph, wave: f.wave) }
+          if let dots = f.fx?.dots {
+            Canvas { ctx, _ in GlassDot.drawDots(ctx, size: size, color: color, dots: dots) }
               .frame(width: size, height: size)
               .allowsHitTesting(false)
           }
@@ -148,24 +149,27 @@ struct GhostView: View {
 
   /** How it looks at `now`: a message's steps, the working dots, its idle and the finger (big), a poke. */
   private func frameAt(_ now: Double, ticking: Bool) -> BubbleFrame {
-    guard moving else { return .still(.rest) }
+    // Reduce Motion: still, in the rest pose; working shows the three dots standing still
+    guard moving else {
+      var f = BubbleFrame.still(.rest)
+      if workingMood { f.fx = BubbleFx.split(1, nil) }
+      return f
+    }
     let dt = live.last == 0 ? 1.0 / 60 : min(0.1, max(0, now - live.last))
     live.last = now
     let ss = BubbleMath.ss
     var f = BubbleFrame()
-    var pop = 0.0, bob = 0.0
+    var bob = 0.0
     var bounceU: Double?
     let seq = key.flatMap { BubbleDirector.shared.current($0, now) }
     if let seq {
       live.seed = true
       let l = seq.lookAt(now)
       f.pose = l.pose
-      f.yawAdd = l.yawAdd
-      f.morph = l.morph
-      f.wave = l.wave
       f.happy = l.happy
       f.blink = l.blink
-      pop = l.pop
+      // big bubbles have no dots; the pop is the avatar's own
+      if let k = l.fx, !big, k.kind != .pop || pop { f.fx = BubbleFx.at(k.kind, k.q) }
       bob = l.bob
       bounceU = l.bounce
     } else if workingMood || now - live.workingUntil < 0.75 {
@@ -173,14 +177,12 @@ struct GhostView: View {
       // working with no message of yours to answer: shrink into the dots, float, pop back when done
       if workingMood {
         let u = now - live.workingSince
-        f.morph = ss(u / 0.2)
-        f.pose = BubblePose.rest.mix(.tumble, ss(u / 0.3))
-        f.wave = u
+        f.fx = BubbleFx.split(ss(u / 0.2), u)
+        f.pose = BubblePose.rest.mix(.front, ss(u / 0.3))
       } else {
         let u = now - live.workingUntil
-        f.morph = 1 - ss(u / 0.25)
-        f.pose = BubblePose.tumble.mix(.rest, ss(u / 0.45))
-        f.wave = u
+        f.fx = BubbleFx.split(1 - ss(u / 0.25), u)
+        f.pose = BubblePose.front.mix(.rest, ss(u / 0.45))
       }
     } else {
       // its own face: rest, a glance now and then, a blink (stepped by the task above)
@@ -203,7 +205,6 @@ struct GhostView: View {
       }
     }
     var sc: CGFloat = 1, sx: CGFloat = 1, sy: CGFloat = 1
-    if pop > 0 { sc = 1 + 0.08 * CGFloat(pop) }
     if bob > 0 { f.lift = 0.07 * (size / 2) * CGFloat(bob); sc *= 1 + 0.03 * CGFloat(bob) }
     if let bu = bounceU {
       let b = BubbleMath.bounce(bu)
@@ -239,11 +240,13 @@ struct AgentAvatar: View {
   /** the chat it stands for here: it plays this agent's steps in that chat */
   var chat: String? = nil
   var hero = false
+  /** the active avatar under your message: it pops in when it appears */
+  var pop = false
 
   var body: some View {
     let current = agent.flatMap { store.agent($0.id) } ?? agent
     GhostView(look: current?.settings?.appearance, seed: current?.handle ?? "agent", size: size,
-      mood: store.mood(for: current), interactive: interactive, agentId: current?.id, chat: chat, hero: hero)
+      mood: store.mood(for: current), interactive: interactive, agentId: current?.id, chat: chat, hero: hero, pop: pop)
       .overlay(alignment: .bottomTrailing) {
         if showStatus, let s = current?.status, s != .offline {
           StatusDot(status: s).offset(x: 2, y: 1)

@@ -680,9 +680,11 @@ function useChatWork(channelId: string): ChatWork[] {
 }
 
 /**
- * Under your latest message (2026-11-30): each agent working on it as a small bubble of its own,
- * which tumbles into three tiny bubbles while it works and says "Typing…" while it writes. What it's
- * doing (a tool) shows beside it; a click opens its panel, with Stop. Work in a thread shows there.
+ * Under your latest message (2026-12-15, board "Chat bubbles: smaller, and one avatar only while
+ * working"): the one active avatar. It pops in where the reply will land, faces you, splits into
+ * three small glass bubbles that bob in a wave while the agent works, and is gone when the reply
+ * takes its place (nothing stays beside messages). What it's doing shows in its tooltip; a click
+ * opens its panel, with Stop. Reduced motion: three still dots. Work in a thread shows there.
  */
 function WorkRows({ channelId, work, onDetails }: { channelId: string; work: ChatWork[]; onDetails?: (agentId: string) => void }) {
   const live = useStore(liveShape);
@@ -691,18 +693,17 @@ function WorkRows({ channelId, work, onDetails }: { channelId: string; work: Cha
   if (!work.length) return null;
   const runs = Object.values(live).filter((r) => r.channelId === channelId);
   return (
-    <div className="px-3 md:px-5 pt-1 pb-1.5 flex flex-col items-start gap-1">
+    <div className="px-(--chat-gutter) pt-1.5 pb-1.5 flex flex-col items-start gap-1">
       {work.map((w) => {
         const agent = agents.find((a) => a.id === w.agentId);
         const mine = runs.filter((r) => r.agentId === w.agentId);
         // only working in a thread: it shows there, not here
         if (!agent || (mine.length > 0 && mine.every((r) => r.threadId))) return null;
         const run = mine.filter((r) => !r.threadId).at(-1);
-        // once its words show, the reply itself is the sign it's writing: nothing above it to jump when it lands
+        // once its words show, the reply itself has taken its place
         if (run?.text) return null;
-        const doing = run?.last ? runActivity(run, agents).replace(/^./, (c) => c.toUpperCase()) : "";
-        const text = w.state === "typing" ? "Typing…" : doing;
-        const said = w.state === "typing" ? "is typing" : doing ? `is ${doing.toLowerCase()}` : "is working";
+        const doing = run?.last ? runActivity(run, agents) : "";
+        const said = doing ? `is ${doing.toLowerCase()}` : "is working";
         return (
           <button
             key={w.agentId}
@@ -710,11 +711,9 @@ function WorkRows({ channelId, work, onDetails }: { channelId: string; work: Cha
             onClick={() => (onDetails ? onDetails(w.agentId) : go({ view: "agents", agentId: w.agentId, tab: "overview" }))}
             aria-label={`${agent.name} ${said}. Open details`}
             title={`${agent.name} ${said}`}
-            className="flex h-[26px] min-w-0 max-w-full items-center gap-[9px] rounded-full pl-1 pr-2 text-[14px] text-muted outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AgentAvatar agent={agent} size={22} chat={channelId} interactive={false} badge={false} />
-            {reduced && w.state === "working" && <StillDots color={agentColor(agent)} size={22} />}
-            {text && <span className="min-w-0 truncate">{text}</span>}
+            {reduced ? <StillDots color={agentColor(agent)} size={24} /> : <AgentAvatar agent={agent} size={24} chat={channelId} interactive={false} badge={false} pop />}
           </button>
         );
       })}
@@ -996,7 +995,7 @@ function HandoffRow({ m, taskId, replies, working, onOpen }: { m: Message; taskI
   const busy = working.length > 0;
   const state = busy ? "Working" : st?.label;
   return (
-    <div className="pr-(--chat-gutter) pl-[3.25rem] md:pl-[4.25rem] py-1" data-message-id={m.id}>
+    <div className="px-(--chat-gutter) py-1" data-message-id={m.id}>
       <button
         onClick={onOpen}
         title={task?.title}
@@ -1066,7 +1065,6 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
   // a message that is only a link shows just its card, like Messages
   const onlyLink = previews.length === 1 && !quote && m.body.trim() === previews[0].url;
   const showBubble = !m.deletedAt && (!!html || !!quote) && !hasChange && !onlyLink;
-  const showAvatar = !mine && !home;
 
   return (
     <div
@@ -1083,20 +1081,8 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
         openMenu({ x: e.clientX, y: e.clientY });
       }}
       onWheel={swipe.handlers.onWheel}
-      className={cx("msg-press relative px-(--chat-gutter) flex items-end gap-2 rounded-lg transition-colors", mine ? "justify-end" : "justify-start", last ? "pb-1.5" : "pb-[3px]", !grouped && "pt-2.5", m.reactions?.some((r) => r.actors.length) && "pt-3.5")}
+      className={cx("msg-press relative px-(--chat-gutter) flex items-end gap-2 rounded-lg transition-colors", mine ? "justify-end" : "justify-start", last ? "pb-1.5" : "pb-1", !grouped && "pt-2.5", m.reactions?.some((r) => r.actors.length) && "pt-3.5")}
     >
-      {showAvatar && (
-        <div className="w-8 shrink-0 self-end">
-          {last &&
-            (agent ? (
-              <button onClick={() => go({ view: "agents", agentId: agent.id, tab: "overview" })} aria-label={`Open ${agent.name}`}>
-                <AgentAvatar agent={agent} size={32} />
-              </button>
-            ) : (
-              <UserAvatar name={name} id={m.author.id} size={32} />
-            ))}
-        </div>
-      )}
       <div
         ref={colRef}
         tabIndex={m.deletedAt ? undefined : 0}
@@ -1144,7 +1130,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
           <div className="bubble them text-body text-muted italic">This message was deleted.</div>
         ) : (
           showBubble && (
-            <div ref={bubbleRef} className={cx("bubble relative text-[15px] md:text-[16px]", mine ? "me" : "them", last && !previews.length && "tail", arrived && (mine ? "m-bubble-me" : "m-bubble-them"))} title={time}>
+            <div ref={bubbleRef} className={cx("bubble relative text-[14.5px]", mine ? "me" : "them", last && !previews.length && "tail", arrived && (mine ? "m-bubble-me" : "m-bubble-them"))} title={time}>
               {quote && (
                 <button
                   type="button"
@@ -1216,7 +1202,7 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
           source={bubbleRef.current ?? colRef.current}
           preview={
             bubbleRef.current ? (
-              <div className={cx("bubble !max-w-none text-[15px] md:text-[16px]", mine ? "me" : "them")}>
+              <div className={cx("bubble !max-w-none text-[14.5px]", mine ? "me" : "them")}>
                 <div className="prose-w line-clamp-[12]" dangerouslySetInnerHTML={{ __html: html || "&nbsp;" }} />
               </div>
             ) : undefined
@@ -1478,16 +1464,10 @@ function StreamingItem({ run }: { run: LiveRun }) {
   const screen = run.usedComputer && !!computerId;
   if (!html && !screen) return null;
   return (
-    <div className="px-(--chat-gutter) pt-1 pb-1.5 flex items-end gap-2">
-      {!home && (
-        <div className="w-8 shrink-0 self-end">
-          {/* it plays its reaction here too (leaning in as it types), never the working dots over its own words */}
-          <AgentAvatar agent={agent} size={32} chat={run.channelId} />
-        </div>
-      )}
+    <div className="px-(--chat-gutter) pt-1 pb-1.5 flex items-end">
       <div className="min-w-0 flex flex-col items-start gap-[3px] max-w-[90%] md:max-w-[82%]">
         {!home && <div className="px-3.5 pb-0.5 text-[12px] text-muted">{agent?.name ?? "Agent"}</div>}
-        {html && <div className="bubble them text-[15px] md:text-[16px]"><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
+        {html && <div className="bubble them text-[14.5px]"><div className="prose-w" dangerouslySetInnerHTML={{ __html: html }} /></div>}
         {screen && <ComputerPart computerId={computerId} agentId={run.agentId} />}
       </div>
     </div>

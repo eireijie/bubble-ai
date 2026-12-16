@@ -7,12 +7,10 @@ import {
   POSE_EASE,
   REST,
   TAU,
-  TUMBLE,
   TYPING_MS,
   blinkS,
   bounce,
   clamp1,
-  dotAt,
   easeK,
   nodPitch,
   projectFace,
@@ -41,6 +39,7 @@ import {
   type Face,
 } from "./bubbleFace.ts";
 import { seqLookAt, type SeqLook } from "./bubbleSequence.ts";
+import { dotPx, fxAt, splitFx, type Fx } from "./bubbleFx.ts";
 import { anySequence, hookDirector, onSequence, seqFor, tick as tickSequences } from "./bubbleDirector.ts";
 
 /*
@@ -82,6 +81,8 @@ export interface BubbleOpts {
   seq: string | null;
   /** working with no sequence of its own: the three dots */
   working: boolean;
+  /** the active avatar under a message: it pops in when it appears (bubbleFx.ts) */
+  pop?: boolean;
   /** talking on a call: little nods */
   talking: boolean;
 }
@@ -173,8 +174,8 @@ interface Frame {
   /** up, px */
   lift: number;
   blink: number;
-  morph: number;
-  wave: number | null;
+  /** the working look: pop, the dots, re-forming (null: the bubble as it is) */
+  fx: Fx | null;
 }
 
 function paint(l: Live, f: Frame) {
@@ -183,17 +184,22 @@ function paint(l: Live, f: Frame) {
   const R = S / 2;
   if (o.photo) {
     // a photo: it leans (no face), shrinks into the dots while it works, hops when it's glad
-    const shrink = 1 - 0.65 * f.morph;
-    write(l, p.body, "transform", `translate(${f2(l.lx)}px,${f2(l.ly - f.lift)}px) rotate(${f2(l.lr)}deg) scale(${f3(f.sx * shrink)},${f3(f.sy * shrink)})`);
-    write(l, p.body, "opacity", f3(1 - f.morph));
+    const sx = f.sx * (f.fx?.sx ?? 1);
+    const sy = f.sy * (f.fx?.sy ?? 1);
+    write(l, p.body, "transform-origin", f.fx ? "50% 50%" : "");
+    write(l, p.body, "transform", `translate(${f2(l.lx)}px,${f2(l.ly - f.lift)}px) rotate(${f2(l.lr)}deg) scale(${f3(sx)},${f3(sy)})`);
+    write(l, p.body, "opacity", f3(f.fx?.body ?? 1));
     paintDots(l, f, S);
     return;
   }
   const shift = 0.04 * R;
-  const shrink = 1 - 0.65 * f.morph;
+  const sx = f.sx * (f.fx?.sx ?? 1);
+  const sy = f.sy * (f.fx?.sy ?? 1);
   const bodyRoll = o.bodyRoll ? f.roll : 0;
-  write(l, p.body, "transform", `translate(${f2(l.cx * l.hold * shift)}px,${f2(-l.cy * l.hold * shift - f.lift)}px) rotate(${f2(bodyRoll)}deg) scale(${f3(f.sx * shrink)},${f3(f.sy * shrink)})`);
-  write(l, p.body, "opacity", f3(1 - f.morph));
+  // the working look scales about the bubble's middle, where the dots are
+  write(l, p.body, "transform-origin", f.fx ? "50% 50%" : "");
+  write(l, p.body, "transform", `translate(${f2(l.cx * l.hold * shift)}px,${f2(-l.cy * l.hold * shift - f.lift)}px) rotate(${f2(bodyRoll)}deg) scale(${f3(sx)},${f3(sy)})`);
+  write(l, p.body, "opacity", f3(f.fx?.body ?? 1));
   const roll = o.bodyRoll ? 0 : f.roll;
   const face = projectFace(f.yaw, f.pitch, roll);
   write(l, p.root, "--bub-gx", `${face.glassX.toFixed(1)}%`);
@@ -209,7 +215,7 @@ function paint(l: Live, f: Frame) {
   for (let i = 0; i < p.eyes.length && i < 2; i++) {
     const e = pills[i];
     write(l, p.eyes[i], "transform", `translate(${f2(e.x * o.fr * F)}px,${f2(e.y * o.fr * F)}px) matrix(${f3(e.a)},${f3(e.b)},${f3(e.c)},${f3(e.d)},0,0)`);
-    write(l, p.eyes[i], "opacity", f3(pillOpacity(e.z)));
+    write(l, p.eyes[i], "opacity", f3(pillOpacity(e.z) * (f.fx?.eye ?? 1)));
   }
   if (p.wear) {
     const [a, b, c, d, e, g] = face.wear;
@@ -222,13 +228,16 @@ function paint(l: Live, f: Frame) {
 function paintDots(l: Live, f: Frame, S: number) {
   const { p } = l;
   if (!p.dots) return;
-  write(l, p.dots, "opacity", f3(f.morph));
-  write(l, p.dots, "visibility", f.morph > 0.001 ? "visible" : "hidden");
-  if (f.morph <= 0.001) return;
-  const grow = 0.4 + 0.6 * f.morph;
-  for (let i = 0; i < p.dot.length; i++) {
-    const d = dotAt(i, f.wave, 1 - f.morph);
-    write(l, p.dot[i], "transform", `translate(${f2(d.x * S)}px,${f2(d.y * S)}px) scale(${f3(d.sx * grow)},${f3(d.sy * grow)})`);
+  const dots = f.fx?.dots ?? null;
+  write(l, p.dots, "opacity", dots ? "1" : "0");
+  write(l, p.dots, "visibility", dots ? "visible" : "hidden");
+  if (!dots) return;
+  // each dot is laid out at the bubble's middle (bubble.css); this moves it to its place and size
+  for (let i = 0; i < p.dot.length && i < dots.length; i++) {
+    const d = dots[i];
+    const k = (d.s * S) / dotPx(S);
+    write(l, p.dot[i], "transform", `translate(${f2((d.x - 0.5) * S)}px,${f2((d.y - 0.5) * S)}px) scale(${f3(k)})`);
+    write(l, p.dot[i], "opacity", f3(d.op));
   }
 }
 
@@ -242,8 +251,9 @@ function still(l: Live) {
   l.face = freshFace(performance.now());
   l.engine = true;
   l.hover = false;
-  const morph = l.o.working && !reduced && !l.o.big ? 1 : 0;
-  paint(l, { yaw: REST[0], pitch: REST[1], roll: REST[2], sx: 1, sy: 1, lift: 0, blink: 0, morph, wave: null });
+  // working: the three dots, side by side and still (reduced motion keeps them too)
+  const fx = l.o.working && !l.o.big ? splitFx(1, null) : null;
+  paint(l, { yaw: REST[0], pitch: REST[1], roll: REST[2], sx: 1, sy: 1, lift: 0, blink: 0, fx });
   l.painted = true;
 }
 
@@ -298,12 +308,17 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   if (l.morph > 0) l.wave += dt;
   else l.wave = 0;
 
-  if (o.photo) return photoFrame(l, t, dt, now, look);
+  // the working look: the avatar's pop, the dots, the bubble re-forming (bubbleFx.ts). Big bubbles have no dots.
+  let fx: Fx | null = null;
+  if (!o.big) {
+    if (look?.fx) fx = look.fx.kind === "pop" && !o.pop ? null : fxAt(look.fx.kind, look.fx.q);
+    else if (!look && l.morph > 0) fx = splitFx(l.morph, l.wave);
+  }
 
-  const seqMorph = look?.morph ?? 0;
-  const dotsMorph = Math.max(seqMorph, look ? 0 : l.morph);
-  const scripted = !!look || dotsMorph > 0 || (o.talking && !look);
-  if (scripted) return scriptedFrame(l, t, dt, kp, look, dotsMorph);
+  if (o.photo) return photoFrame(l, t, dt, now, look, fx);
+
+  const scripted = !!look || l.morph > 0 || (o.talking && !look);
+  if (scripted) return scriptedFrame(l, t, dt, kp, look, fx);
 
   // its own face: rest, glance, blink; turns to the pointer only while the pointer is over it
   let target: [number, number] | null = null;
@@ -335,7 +350,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
     l.eyeMode = "open";
     l.swapAt = 0;
   }
-  const f: Frame = { yaw: pose[0], pitch: pose[1], roll: pose[2], sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb)), morph: 0, wave: null };
+  const f: Frame = { yaw: pose[0], pitch: pose[1], roll: pose[2], sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb)), fx: null };
   poked(l, t, f);
   paint(l, f);
   l.painted = true;
@@ -343,7 +358,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
 }
 
 /** A sequence (or the dots, or talking) drives the pose: eased toward the target as before. */
-function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook | null, dotsMorph: number): boolean {
+function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook | null, fx: Fx | null): boolean {
   const o = l.o;
   const k = easeK(GAZE_EASE, dt);
   l.engine = false;
@@ -351,7 +366,7 @@ function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook
   l.cx += (0 - l.cx) * k;
   l.cy += (0 - l.cy) * k;
   l.hold += (0 - l.hold) * k;
-  let target: Pose = look ? look.pose : dotsMorph > 0 ? TUMBLE : REST;
+  let target: Pose = look ? look.pose : l.morph > 0 ? FRONT : REST;
   if (o.talking && !look) target = [0, 5 * Math.sin((TAU * t) / 0.6), 0, 1];
   for (let j = 0; j < 4; j++) l.pose[j] += (target[j] - l.pose[j]) * kp;
   const want = look?.eyes ?? "open";
@@ -369,11 +384,7 @@ function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook
     l.rb = t;
     l.blinked = seq.at;
   }
-  const f: Frame = { yaw: l.pose[0] + (look?.yawAdd ?? 0), pitch: l.pose[1], roll: l.pose[2], sx: 1, sy: 1, lift: 0, blink: blinkS(t - l.rb), morph: dotsMorph, wave: look?.wave ?? (l.morph > 0 ? l.wave : null) };
-  if (look?.pop) {
-    f.sx *= 1 + 0.08 * look.pop;
-    f.sy *= 1 + 0.08 * look.pop;
-  }
+  const f: Frame = { yaw: l.pose[0], pitch: l.pose[1], roll: l.pose[2], sx: 1, sy: 1, lift: 0, blink: blinkS(t - l.rb), fx };
   if (look?.bob) {
     f.lift = 0.07 * (o.size / 2) * look.bob;
     f.sx *= 1 + 0.03 * look.bob;
@@ -393,7 +404,7 @@ function aimAt(l: Live, x: number, y: number): [number, number] {
   return aimLook(x - (r.left + l.o.cx * s), y - (r.top + l.o.cy * s), l.o.size);
 }
 
-function photoFrame(l: Live, t: number, dt: number, now: number, look: SeqLook | null): boolean {
+function photoFrame(l: Live, t: number, dt: number, now: number, look: SeqLook | null, fx: Fx | null): boolean {
   const o = l.o;
   const fresh = now - pointer.t < 2000;
   let ax = 0;
@@ -403,13 +414,8 @@ function photoFrame(l: Live, t: number, dt: number, now: number, look: SeqLook |
   l.lx += (ax * 1.5 - l.lx) * k;
   l.ly += (-ay * 1.5 - l.ly) * k;
   l.lr += (ax * 6 - l.lr) * k;
-  const morph = Math.max(look?.morph ?? 0, look ? 0 : l.morph);
-  const f: Frame = { yaw: 0, pitch: 0, roll: 0, sx: 1, sy: 1, lift: 0, blink: 0, morph, wave: look?.wave ?? (l.morph > 0 ? l.wave : null) };
+  const f: Frame = { yaw: 0, pitch: 0, roll: 0, sx: 1, sy: 1, lift: 0, blink: 0, fx };
   if (look?.bounce != null) hop(l, f, look.bounce);
-  if (look?.pop) {
-    f.sx *= 1 + 0.08 * look.pop;
-    f.sy *= 1 + 0.08 * look.pop;
-  }
   if (look?.bob) f.lift = 0.07 * (o.size / 2) * look.bob;
   if (l.poke?.kind === "bounce") poked(l, t, f);
   else l.poke = null;
