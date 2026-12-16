@@ -289,7 +289,7 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
           data-bub-host=""
           className={cx(
             "press-row group/row flex w-full items-center text-left outline-none transition-[background-color] duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
-            phone ? "gap-3 rounded-[14px] px-[10px] py-2" : "h-[58px] gap-1 rounded-[12px] px-1",
+            phone ? "gap-3 rounded-[14px] px-[10px] py-2" : "h-[58px] gap-3 rounded-[12px] px-1",
             isActive ? "bg-side-active" : menu?.key === c.key && !menu.tile ? "bg-side-active" : "hover:bg-side-hover",
           )}
         >

@@ -62,7 +62,7 @@
   padding: 0 20px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 14px;
   color: var(--ink);
   outline: none;
   background: linear-gradient(to bottom, rgb(245 245 245 / 0.3), rgb(245 245 245 / 0.66));

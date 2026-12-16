@@ -347,9 +347,9 @@ struct ChatsView: View {
       }
       if !guest {
         plain(Button { newSection() } label: {
-          // the + on the avatar line (x = 20), the label on the names line (x = 78)
+          // the + on the avatar line (x = 20), the label on the names line (x = 80)
           HStack(spacing: 0) {
-            Image(systemName: "plus").frame(width: 58, alignment: .leading)
+            Image(systemName: "plus").frame(width: 60, alignment: .leading)
             Text("New folder")
           }
           .font(.system(size: 14)).foregroundStyle(Palette.muted)
@@ -732,7 +732,7 @@ struct ChatRow: View {
 
   var body: some View {
     Button(action: open) {
-      HStack(spacing: 10) {
+      HStack(spacing: 12) {
         // needs you, or unread without a count: one blue dot on the bubble's top-left edge (web round 6)
         ChatAvatar(entry: entry, size: 48)
           .dotOnEdge(needs || (unread && entry.badge == 0) ? ChatDot.blue : nil, size: 11, glass: ChatDot.glass(entry, store: store))
@@ -753,7 +753,7 @@ struct ChatRow: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Palette.separator).frame(height: 0.5) }
         .opacity(muted ? 0.6 : 1)
       }
-      // avatars on x = 20, names on x = 78, times and badges end 20 in from the screen edge
+      // avatars on x = 20, names on x = 80 (today's 12 pt gap after the 48 pt avatar), times and badges end 20 in from the screen edge
       .padding(.leading, 8).padding(.trailing, 8)
       .frame(height: 80)
       .contentShape(Rectangle())
