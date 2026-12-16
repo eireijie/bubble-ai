@@ -171,16 +171,14 @@ final class BubbleLive {
 /** What a bubble looks like this frame: its face's turn, the body's hop and squash, the dots, the eyes. */
 struct BubbleFrame {
   var pose = BubblePose.rest
-  /** extra spin on top of the pose (degrees) */
+  /** extra spin on top of the pose (degrees): a poke's spin */
   var yawAdd = 0.0
   var scaleX: CGFloat = 1, scaleY: CGFloat = 1
   /** how high it is off the ground, in points, and how far it leans toward the finger */
   var lift: CGFloat = 0
   var shift: CGPoint = .zero
-  /** 0 the bubble, 1 the three dots */
-  var morph = 0.0
-  /** seconds into the dots' float (nil: still) */
-  var wave: Double?
+  /** the working look: pop, the three dots, re-forming (BubbleFx); nil: the bubble as it is */
+  var fx: BubbleFx?
   var blink = 0.0
   var happy = false
   /** eyes a little bigger while a finger is on it */
@@ -243,20 +241,21 @@ struct BubblePainter {
       body.translateBy(x: s * 0.105, y: s * 0.21)
       body.scaleBy(x: 0.79, y: 0.79)
     }
-    // shrinking into the dots, it fades and gets smaller; it turns, hops and squashes about 50% across, 60% down
-    let shrink = 1 - 0.65 * CGFloat(frame.morph)
-    body.opacity = 1 - frame.morph
-    body.translateBy(x: s * 0.5 + frame.shift.x, y: s * 0.6 + frame.shift.y - frame.lift)
+    // the working look scales about the bubble's middle, where the dots are; otherwise it turns, hops and squashes about 50% across, 60% down
+    let fx = frame.fx
+    let oy: CGFloat = fx == nil ? 0.6 : 0.5
+    body.opacity = fx?.body ?? 1
+    body.translateBy(x: s * 0.5 + frame.shift.x, y: s * oy + frame.shift.y - frame.lift)
     if bodyRolls { body.rotate(by: .degrees(frame.pose.roll)) }
-    body.scaleBy(x: frame.scaleX * shrink, y: frame.scaleY * shrink)
-    body.translateBy(x: -s * 0.5, y: -s * 0.6)
-    if frame.morph < 0.999 {
+    body.scaleBy(x: frame.scaleX * CGFloat(fx?.sx ?? 1), y: frame.scaleY * CGFloat(fx?.sy ?? 1))
+    body.translateBy(x: -s * 0.5, y: -s * oy)
+    if (fx?.body ?? 1) > 0.001 {
       for part in shape.parts { drawPart(part, body, face: f) }
       drawEyes(body, face: f)
       // worn things are drawn in the body's own box, so they hop and turn with it
       drawWear(body, face: f)
     }
-    GlassDot.drawDots(ctx, size: s, color: color, morph: frame.morph, wave: frame.wave)
+    GlassDot.drawDots(ctx, size: s, color: color, dots: fx?.dots)
     drawFlag(ctx)
   }
 
@@ -382,13 +381,14 @@ struct BubblePainter {
     let fr = CGFloat(shape == .blob ? BubbleFace.radiusBlob : BubbleFace.radius)
     let blink = CGFloat(frame.blink)
     let grow = CGFloat(frame.grow)
+    let eyeFade = frame.fx?.eye ?? 1
     let look = BubbleFace.poseToLook(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: frame.pose.roll)
     // pills 12.7% wide and 27.6% tall of the bubble (0.259 and 0.564 of the glass's radius)
     let w0 = s * fr * CGFloat(BubbleFace.w), h0 = s * fr * CGFloat(BubbleFace.l) * ek
     let open = frame.happy || worn.eyes == "happy" ? 1 : BubbleFace.open(forBlink: Double(blink))
     let pills = BubbleFace.pillEyes(lx: look.lx, ly: look.ly, tw: look.tw, open: open, lz: look.lz)
     for (i, e) in pills.enumerated() {
-      let op = BubbleFace.opacity(e.z)
+      let op = BubbleFace.opacity(e.z) * eyeFade
       guard op > 0.001 else { continue }
       var c = ctx
       c.opacity *= op

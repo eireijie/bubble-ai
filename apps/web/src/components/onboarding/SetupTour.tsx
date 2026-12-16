@@ -105,7 +105,7 @@ export function SetupTour({ agent, channelId }: { agent: Agent; channelId: strin
     <div className="flex w-full flex-col items-start gap-[3px] px-(--chat-gutter) pb-3" aria-live="polite">
       <>
           {[...opening, ...(missing && state.bannerGone ? [missing] : [])].map((line, i, all) => (
-            <div key={line} className={cx("bubble them m-pop text-[15px] md:text-[16px]", i === all.length - 1 && "tail")}>
+            <div key={line} className={cx("bubble them m-pop text-[14.5px]", i === all.length - 1 && "tail")}>
               {line}
             </div>
           ))}
@@ -124,7 +124,7 @@ export function SetupTour({ agent, channelId }: { agent: Agent; channelId: strin
             />
           )}
       </>
-      {state.stage === "done" && <div className="bubble them tail m-pop mt-1.5 text-[15px] md:text-[16px]">What should I start on?</div>}
+      {state.stage === "done" && <div className="bubble them tail m-pop mt-1.5 text-[14.5px]">What should I start on?</div>}
     </div>
   );
 }

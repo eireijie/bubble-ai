@@ -6,6 +6,7 @@ import { familyColor } from "../ghostFamily.ts";
 import { BIG_AT } from "./bubbleMath.ts";
 import { FACE_R, FACE_R_BLOB } from "./bubbleFace.ts";
 import { hopBubble, mountBubble, type BubbleOpts } from "./bubbleLoop.ts";
+import { dotPx } from "./bubbleFx.ts";
 import "./bubble.css";
 import { LookPhoto, lookPhotoId } from "./lookPhoto.tsx";
 
@@ -136,6 +137,8 @@ type BubbleProps = {
   hero?: boolean;
   /** its agent's reactions in a chat: `seqKey(agentId, channelId)` */
   seq?: string | null;
+  /** the active avatar under your message: it pops in when it appears */
+  pop?: boolean;
   className?: string;
   style?: CSSProperties;
 };
@@ -172,11 +175,12 @@ function useBubbleLoop(opts: BubbleOpts, hop: boolean) {
 
 /** The three tiny bubbles it shrinks into while it works, in its own colour. */
 function WorkDots({ size, color }: { size: number; color: string }) {
-  const d = Math.max(5, size * 0.2);
+  const d = dotPx(size);
+  // laid out at the middle; the loop moves each to its place (bubbleFx.ts)
   return (
-    <span className="bub-dots" aria-hidden style={{ gap: size * 0.09 }}>
+    <span className="bub-dots" aria-hidden>
       {[0, 1, 2].map((i) => (
-        <span key={i} className="bub-dot" style={{ width: d, height: d, ["--bub-c" as string]: color }} />
+        <span key={i} className="bub-dot" style={{ width: d, height: d, margin: `${-d / 2}px 0 0 ${-d / 2}px`, ["--bub-c" as string]: color }} />
       ))}
     </span>
   );
@@ -189,9 +193,9 @@ export function GlassDot({ color, size = 14, className, style }: { color: string
 
 /** Three still glass dots, for working with reduced motion. */
 export function StillDots({ color, size = 22 }: { color: string; size?: number }) {
-  const d = Math.max(5, size * 0.2);
+  const d = dotPx(size);
   return (
-    <span className="bub-still-dots" aria-hidden style={{ gap: size * 0.09 }}>
+    <span className="bub-still-dots" aria-hidden style={{ gap: size * 0.1 }}>
       {[0, 1, 2].map((i) => (
         <GlassDot key={i} color={color} size={d} />
       ))}
@@ -199,12 +203,12 @@ export function StillDots({ color, size = 22 }: { color: string; size?: number }
   );
 }
 
-function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, hero = false, seq = null, hop = false, className, style }: BubbleProps & { photo: string }) {
+function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, hero = false, seq = null, hop = false, pop = false, className, style }: BubbleProps & { photo: string }) {
   const reduced = useMotionReduced();
   const color = bubbleColor(look, seed);
   const moving = animate && !reduced && size >= 12;
   const big = hero || size >= BIG_AT;
-  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false }, hop);
+  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false, pop }, hop);
   return (
     <span ref={el} className={["bub bub-photo", moving && "bub-move", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ...style }}>
       <span className="bub-w">
@@ -215,7 +219,7 @@ function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = t
   );
 }
 
-function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, hero = false, seq = null, className, style }: BubbleProps) {
+function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, hero = false, seq = null, pop = false, className, style }: BubbleProps) {
   const reduced = useMotionReduced();
   const moving = animate && !reduced && size >= 12;
   const shape = bubbleShape(look);
@@ -248,6 +252,7 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       seq: seq ?? null,
       working: moodClass === "bub-work",
       talking: speaking && mood !== "asleep",
+      pop,
     },
     hop,
   );

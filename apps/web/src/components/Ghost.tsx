@@ -25,6 +25,7 @@ export function Ghost({
   hop = false,
   hero = false,
   seq,
+  pop = false,
 }: {
   look: BubbleLook | undefined;
   happy?: boolean;
@@ -46,6 +47,8 @@ export function Ghost({
   hero?: boolean;
   /** its agent's reactions in a chat (bubbleDirector.ts seqKey) */
   seq?: string | null;
+  /** the active avatar under your message: it pops in when it appears */
+  pop?: boolean;
 }) {
-  return <Bubble look={look} seed={seed} size={size} mood={mood} animate={animate && (ambient || mood !== "awake" || !!seq)} tile={tile} label={label} interactive={interactive} talking={talking} speakingLevel={speakingLevel} hop={hop} follow={trackPointer} hero={hero} seq={seq} />;
+  return <Bubble look={look} seed={seed} size={size} mood={mood} animate={animate && (ambient || mood !== "awake" || !!seq)} tile={tile} label={label} interactive={interactive} talking={talking} speakingLevel={speakingLevel} hop={hop} follow={trackPointer} hero={hero} seq={seq} pop={pop} />;
 }

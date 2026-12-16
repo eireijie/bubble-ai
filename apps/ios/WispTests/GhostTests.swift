@@ -242,7 +242,7 @@ final class GhostTests: XCTestCase {
       for shape in BubbleForm.allCases {
         let view = Canvas { context, _ in
           BubblePainter(shape: shape, color: "#ff7d8f", mood: .working, size: size, dark: false, time: 1, animated: true,
-            frame: BubbleFrame(pose: .tumble, morph: 0.5, wave: 1), ground: .white).draw(context)
+            frame: BubbleFrame(pose: .front, fx: BubbleFx.split(0.5, 1)), ground: .white).draw(context)
         }.frame(width: size, height: size)
         XCTAssertNotNil(ImageRenderer(content: view).uiImage)
       }

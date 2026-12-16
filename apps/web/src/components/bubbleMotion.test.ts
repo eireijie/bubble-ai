@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BIG_AT, EYE_REST, FRONT, REST, blinkS, bounce, dotAt, idleAt, IDLE_TOTAL, keyed, projectFace, spinYaw } from "./bubbleMath.ts";
+import { DOT, FORM_S, MERGE_S, POP_S, dotPx, fxAt, splitFx } from "./bubbleFx.ts";
 import { PHASE_D, START_GRACE, chatState, land, sendAgain, seqLook, seqLookAt, startIncoming, startWork, step, type Seq, type Signals } from "./bubbleSequence.ts";
 
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
@@ -122,54 +123,69 @@ describe("what the bubble does around a message", () => {
     return [s, t];
   }
 
-  it("turns, rolls forward and shrinks into dots, which float for as long as it works", () => {
+  it("faces you and pops in, splits into the dots, which float for as long as it works", () => {
     let s: Seq | null = startWork(0);
     expect(seqLook("turn", 0, 0).pose).toEqual(REST);
-    [s] = run(s, 0, 0.05, busy);
+    expect(seqLookAt(s, 0).fx).toEqual({ kind: "pop", q: 0 });
+    [s] = run(s, 0, 0.05, idle);
     expect(s?.phase).toBe("turn");
-    [s] = run(s, 0.05, 0.4, busy);
-    expect(s?.phase).toBe("tumble");
-    [s] = run(s, 0.4, 0.75, busy);
-    expect(s?.phase).toBe("shrink");
-    [s] = run(s, 0.75, 30, busy);
+    // nothing shows yet that it works: the whole 0.9 s turn plays
+    [s] = run(s, 0.05, 0.85, idle);
+    expect(s?.phase).toBe("turn");
+    [s] = run(s, 0.85, 1, idle);
+    expect(s?.phase).toBe("dots");
+    [s] = run(s, 1, 30, busy);
     expect(s?.phase).toBe("dots");
     expect(chatState(s)).toBe("working");
-    expect(seqLookAt(s!, 30).morph).toBe(1);
+    expect(seqLookAt(s!, 30).fx?.kind).toBe("split");
+    expect(seqLookAt(s!, 30).pose).toEqual(FRONT);
   });
 
-  it("pops back and types while the reply is written, then celebrates when it lands", () => {
+  it("splits as soon as it is clearly working, without waiting out the turn", () => {
+    let s: Seq | null = startWork(0);
+    [s] = run(s, 0, 0.2, busy);
+    expect(s?.phase).toBe("turn");
+    [s] = run(s, 0.2, 0.7, busy);
+    expect(s?.phase).toBe("dots");
+  });
+
+  it("re-forms happy when the reply lands, holds the joy, blinks and rests; the avatar is gone at once", () => {
     let s: Seq | null = startWork(0);
     let t: number;
     [s, t] = run(s, 0, 5, busy);
-    [s, t] = run(s, t, t + 0.2, writing);
-    expect(s?.phase).toBe("merge");
+    // words streaming in is not the reply landing: the dots keep going
     [s, t] = run(s, t, t + 2, writing);
-    expect(s?.phase).toBe("typing");
-    expect(chatState(s)).toBe("typing");
+    expect(s?.phase).toBe("dots");
+    expect(chatState(s)).toBe("working");
     s = land(s, t);
-    [s, t] = run(s, t, t + 0.05, idle);
-    expect(s?.phase).toBe("spin");
-    expect(seqLookAt(s!, t).eyes).toBe("happy");
     expect(chatState(s)).toBeNull();
-    const rest = PHASE_D.work;
-    [s, t] = run(s, t, t + rest.spin! + rest.hop! + 0.1, idle);
+    [s, t] = run(s, t, t + 0.05, idle);
+    expect(s?.phase).toBe("form");
+    expect(seqLookAt(s!, t).eyes).toBe("happy");
+    expect(seqLookAt(s!, t).fx?.kind).toBe("form");
+    const d = PHASE_D.work;
+    [s, t] = run(s, t, t + d.form! + 0.05, idle);
     expect(s?.phase).toBe("happy");
-    [s, t] = run(s, t, t + rest.happy! + 0.1, idle);
+    expect(seqLookAt(s!, t).eyes).toBe("happy");
+    [s, t] = run(s, t, t + d.happy! + 0.05, idle);
     expect(s?.phase).toBe("neutral");
     expect(seqLookAt(s!, t).eyes).toBeUndefined();
-    [s, t] = run(s, t, t + rest.neutral! + rest.back! + 0.1, idle);
+    expect(seqLookAt(s!, t).blinkAt).toBe(0);
+    [s, t] = run(s, t, t + d.neutral! + d.back! + 0.1, idle);
     expect(s).toBeNull();
   });
 
-  it("a reply that lands without streaming skips Typing", () => {
+  it("a reply that lands before the dots had their moment still shows them briefly", () => {
     let s: Seq | null = startWork(0);
     let t: number;
-    [s, t] = run(s, 0, 3, busy);
+    [s, t] = run(s, 0, 0.1, idle);
     s = land(s, t);
-    [s, t] = run(s, t, t + 0.1, idle);
-    expect(s?.phase).toBe("merge");
-    [s, t] = run(s, t, t + 0.3, idle);
-    expect(s?.phase).toBe("spin");
+    [s, t] = run(s, t, t + 0.2, idle);
+    expect(s?.phase).toBe("turn");
+    [s, t] = run(s, t, t + 0.7, idle);
+    expect(s?.phase).toBe("dots");
+    [s, t] = run(s, t, t + 0.7, idle);
+    expect(s?.phase).toBe("form");
   });
 
   it("goes back to rest without celebrating when the work stops with no reply", () => {
@@ -178,6 +194,7 @@ describe("what the bubble does around a message", () => {
     [s, t] = run(s, 0, 3, busy);
     [s, t] = run(s, t, t + 1.5, idle);
     expect(s?.phase === "merge" || s?.phase === "back").toBe(true);
+    expect(seqLookAt(startWork(0), 0).eyes).toBeUndefined();
     [s, t] = run(s, t, t + 1, idle);
     expect(s).toBeNull();
   });
@@ -216,5 +233,78 @@ describe("what the bubble does around a message", () => {
   it("ends facing the rest pose", () => {
     expect(seqLook("back", 1, 0.45).pose).toEqual(REST);
     expect(seqLook("neutral", 0, 0).pose).toEqual(FRONT);
+  });
+});
+
+describe("the working look (bubbleFx.ts)", () => {
+  it("pops from half size in 180 ms", () => {
+    expect(fxAt("pop", 0)).toMatchObject({ sx: 0.5, sy: 0.5, body: 0, dots: null });
+    expect(fxAt("pop", POP_S)).toMatchObject({ sx: 1, sy: 1, body: 1, eye: 1 });
+    expect(fxAt("pop", 0.09).sx).toBeGreaterThan(0.5);
+    expect(fxAt("pop", 0.09).sx).toBeLessThan(1);
+  });
+
+  it("splits into three dots: the body shrinks to 0.4 and fades while the dots spread to 0.36 apart", () => {
+    const f = fxAt("split", 5);
+    expect(f.sx).toBeCloseTo(0.4, 9);
+    expect(f.body).toBeCloseTo(0, 9);
+    expect(f.eye).toBe(0);
+    expect(f.dots).toHaveLength(3);
+    expect(f.dots![1].x).toBeCloseTo(0.5, 9);
+    expect(f.dots![0].x).toBeCloseTo(0.5 - DOT.gap, 9);
+    expect(f.dots![2].x).toBeCloseTo(0.5 + DOT.gap, 9);
+    // at the start the dots are still on top of each other and the body is whole
+    const s0 = fxAt("split", 0);
+    expect(s0.body).toBe(1);
+    expect(s0.dots).toBeNull();
+  });
+
+  it("bobs the dots in a wave, one after another, within 0.08 of the bubble", () => {
+    const ys = [0, 1, 2].map((i) => fxAt("split", 1.1).dots![i].y);
+    expect(new Set(ys.map((y) => y.toFixed(3))).size).toBeGreaterThan(1);
+    for (let q = 0.3; q < 4; q += 0.05) for (const d of fxAt("split", q).dots!) {
+      expect(d.y).toBeGreaterThanOrEqual(0.5 - 0.08 - 1e-9);
+      expect(d.y).toBeLessThanOrEqual(0.5 + 1e-9);
+      expect(d.s).toBeLessThanOrEqual(DOT.d * 1.38 + 1e-9);
+      expect(d.op).toBeGreaterThanOrEqual(0.5 - 1e-9);
+    }
+    // one round takes 1.05 s
+    const a = fxAt("split", 1.0).dots![0];
+    const b = fxAt("split", 1.0 + DOT.wave).dots![0];
+    expect(a.y).toBeCloseTo(b.y, 9);
+  });
+
+  it("with no time (reduced motion) the dots sit still side by side", () => {
+    const d = splitFx(1, null).dots!;
+    expect(d.map((x) => x.y)).toEqual([0.5, 0.5, 0.5]);
+    expect(d.map((x) => x.op)).toEqual([1, 1, 1]);
+    expect(d[0].s).toBeCloseTo(DOT.d, 9);
+  });
+
+  it("re-forms in 650 ms with happy eyes and a squash and stretch that ends at rest", () => {
+    expect(FORM_S).toBe(0.65);
+    const f0 = fxAt("form", 0);
+    expect(f0).toMatchObject({ sx: 0.45, sy: 0.45, happy: true });
+    expect(f0.dots![0].op).toBe(1);
+    // taller than wide on the way up, wider than tall on the first stretch
+    const f1 = fxAt("form", 0.3 * FORM_S);
+    expect(f1.sx).toBeCloseTo(1.14, 9);
+    expect(f1.sy).toBeCloseTo(0.84, 9);
+    const f2 = fxAt("form", 0.55 * FORM_S);
+    expect(f2.sy).toBeGreaterThan(f2.sx);
+    const end = fxAt("form", FORM_S);
+    expect([end.sx, end.sy]).toEqual([1, 1]);
+    expect(end.body).toBe(1);
+    expect(end.eye).toBe(1);
+    expect(end.dots!.every((d) => d.op === 0)).toBe(true);
+  });
+
+  it("closing up with no reply has no joy and no bounce", () => {
+    const f = fxAt("merge", 0.1);
+    expect(f.happy).toBe(false);
+    const end = fxAt("merge", MERGE_S);
+    expect([end.sx, end.sy, end.body, end.eye]).toEqual([1, 1, 1, 1]);
+    expect(dotPx(24)).toBeCloseTo(24 * DOT.d, 9);
+    expect(dotPx(10)).toBe(5);
   });
 });

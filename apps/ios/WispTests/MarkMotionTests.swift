@@ -100,22 +100,73 @@ final class BubbleMotionTests: XCTestCase {
     return s
   }
 
-  func testYouSendItWorksTypesAndCelebrates() {
+  func testYouSendItPopsSplitsAndReFormsHappyWhenTheReplyLands() {
     let busy = BubbleSeq.Signals(working: true, streaming: false)
     let writing = BubbleSeq.Signals(working: true, streaming: true)
     let idle = BubbleSeq.Signals()
-    var s = run(.work(0), 0, 10, busy)
+    // nothing shows yet that it works: the whole 0.9 s turn plays, with the avatar's pop
+    var s = run(.work(0), 0, 0.5, idle)
+    XCTAssertEqual(s?.phase, .turn)
+    XCTAssertEqual(BubbleSeq.work(0).lookAt(0.05).fx?.kind, .pop)
+    s = run(s, 0.5, 1, idle)
+    XCTAssertEqual(s?.phase, .dots)
+    s = run(s, 1, 10, busy)
     XCTAssertEqual(s?.phase, .dots)
     XCTAssertEqual(s?.chatState, .working)
-    s = run(s, 10, 11, writing)
-    XCTAssertEqual(s?.phase, .typing)
-    XCTAssertEqual(s?.chatState, .typing)
-    s = BubbleSeq.land(s, 11)
-    s = run(s, 11, 11.2, idle)
-    XCTAssertEqual(s?.phase, .spin)
-    XCTAssertTrue(s!.lookAt(11.2).happy)
-    s = run(s, 11.2, 30, idle)
+    XCTAssertEqual(s?.lookAt(10).fx?.kind, .split)
+    // words streaming in is not the reply landing: the dots keep going
+    s = run(s, 10, 12, writing)
+    XCTAssertEqual(s?.phase, .dots)
+    s = BubbleSeq.land(s, 12)
+    XCTAssertNil(s?.chatState)
+    s = run(s, 12, 12.05, idle)
+    XCTAssertEqual(s?.phase, .form)
+    XCTAssertEqual(s?.lookAt(12.3).fx?.kind, .form)
+    XCTAssertTrue(s!.lookAt(12.3).happy)
+    s = run(s, 12.05, 12 + BubbleSeq.duration(.work, .form) + 0.1, idle)
+    XCTAssertEqual(s?.phase, .happy)
+    s = run(s, 12.8, 14, idle)
+    XCTAssertEqual(s?.phase, .neutral)
+    XCTAssertFalse(s!.lookAt(14).happy)
+    s = run(s, 14, 30, idle)
     XCTAssertNil(s)
+  }
+
+  func testClearlyWorkingSplitsWithoutWaitingOutTheTurn() {
+    let s = run(.work(0), 0, 0.7, .init(working: true, streaming: false))
+    XCTAssertEqual(s?.phase, .dots)
+  }
+
+  func testTheWorkingLookMatchesTheBoard() {
+    // pop: from half size in 180 ms
+    XCTAssertEqual(BubbleFx.at(.pop, 0).sx, 0.5, accuracy: 1e-9)
+    XCTAssertEqual(BubbleFx.at(.pop, 0.18).sx, 1, accuracy: 1e-9)
+    // split: the body shrinks to 0.4 and fades, the dots 0.36 apart
+    let f = BubbleFx.at(.split, 5)
+    XCTAssertEqual(f.sx, 0.4, accuracy: 1e-9)
+    XCTAssertEqual(f.body, 0, accuracy: 1e-9)
+    XCTAssertEqual(f.dots?.count, 3)
+    XCTAssertEqual(f.dots![0].x, 0.5 - 0.36, accuracy: 1e-9)
+    XCTAssertEqual(f.dots![2].x, 0.5 + 0.36, accuracy: 1e-9)
+    // the wave: one round in 1.05 s, never more than 0.08 up
+    XCTAssertEqual(BubbleFx.at(.split, 1.0).dots![0].y, BubbleFx.at(.split, 1.0 + 1.05).dots![0].y, accuracy: 1e-9)
+    for q in stride(from: 0.3, to: 4, by: 0.05) { for d in BubbleFx.at(.split, q).dots! { XCTAssertGreaterThanOrEqual(d.y, 0.5 - 0.08 - 1e-9); XCTAssertLessThanOrEqual(d.y, 0.5 + 1e-9) } }
+    // still dots (Reduce Motion): side by side, level, whole
+    let still = BubbleFx.splitDots(1, nil)
+    XCTAssertEqual(still.map(\.y), [0.5, 0.5, 0.5])
+    XCTAssertEqual(still.map(\.op), [1, 1, 1])
+    // form: 650 ms, happy, squash and stretch ending at rest
+    let f0 = BubbleFx.at(.form, 0)
+    XCTAssertTrue(f0.happy)
+    XCTAssertEqual(f0.sx, 0.45, accuracy: 1e-9)
+    XCTAssertEqual(BubbleFx.at(.form, 0.3 * BubbleFx.formS).sx, 1.14, accuracy: 1e-9)
+    XCTAssertEqual(BubbleFx.at(.form, 0.3 * BubbleFx.formS).sy, 0.84, accuracy: 1e-9)
+    let end = BubbleFx.at(.form, BubbleFx.formS)
+    XCTAssertEqual(end.sx, 1, accuracy: 1e-9)
+    XCTAssertEqual(end.sy, 1, accuracy: 1e-9)
+    XCTAssertEqual(end.body, 1, accuracy: 1e-9)
+    // merge: no joy
+    XCTAssertFalse(BubbleFx.at(.merge, 0.1).happy)
   }
 
   func testStoppingWithoutAReplyRestsAndAnIncomingMessageHops() {
