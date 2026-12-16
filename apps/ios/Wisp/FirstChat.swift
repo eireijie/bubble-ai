@@ -22,8 +22,8 @@ struct FirstChatExtras: View {
   private var agent: Agent? { store.dmAgent(channel) }
   private var messages: [Message] { store.messages[channel.id] ?? [] }
   private var workspaceId: String { store.workspace?.id ?? "" }
-  /** quick replies, until you've said something yourself */
-  private var quick: [String] { sent || messages.contains { $0.author.kind == .user } || store.messages[channel.id] == nil ? [] : FirstChat.quick }
+  /** quick replies, until you've said something yourself; a hello that asks an open question is answered by typing */
+  private var quick: [String] { sent || messages.contains { $0.author.kind == .user } || store.messages[channel.id] == nil || FirstChat.opensQuestion(FirstChat.hello(messages)) ? [] : FirstChat.quick }
   private var permission: FirstChat.Permission {
     guard store.pushAvailable else { return .unsupported }
     switch store.notificationStatus {
