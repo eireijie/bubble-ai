@@ -1395,3 +1395,72 @@ describe("connector prerequisites", () => {
     expect((await api("DELETE", `/api/connectors/${git.id}/agents/${nova.id}`)).data.warnings).toEqual([]);
   });
 });
+
+describe("a reply lost on its device", () => {
+  // nova's test device fails any prompt that mentions crashing, which earlier tests leave in its context: atlas it is
+  // straight from the store: the runs list leaves out replies that haven't gone to the device yet
+  const atlasRuns = async () => hub.store.db.prepare("SELECT id, channel_id AS channelId, status FROM runs WHERE agent_id = ? ORDER BY created_at DESC LIMIT 100").all(atlas.id) as { id: string; channelId: string; status: string }[];
+  const runOf = async (id: string) => (await atlasRuns()).find((r) => r.id === id);
+  /** A chat of its own, so the replies these tests hold back don't touch any other test's chat. */
+  const freshRoom = async (name: string) => {
+    room({ name });
+    return (await api<any[]>("GET", "/api/channels")).data.find((c) => c.name === name).id as string;
+  };
+  const say = (channel: string, body: string) => api("POST", `/api/channels/${channel}/messages`, { body });
+  const runFor = (text: string) => waitFor(async () => node.runs.find((r) => r.type === "run" && r.run.agentId === atlas.id && r.run.prompt.includes(text)));
+
+  it("ends a running reply the device no longer has, and the chat's waiting reply goes out", async () => {
+    const ch = await freshRoom("lost-run");
+    await say(ch, "@atlas hold on, lost one");
+    const lost = await runFor("hold on, lost one");
+    const lostId = lost.type === "run" ? lost.run.runId : "";
+    expect((await runOf(lostId))?.status).toBe("running");
+    // the person writes twice more while the hub still has that reply as running: both wait behind it, as one reply
+    await say(ch, "@atlas are you there?");
+    await say(ch, "@atlas hello??");
+    const waiting = await waitFor(async () => (await atlasRuns()).find((r) => r.channelId === ch && r.status === "queued"));
+    expect(waiting).toBeTruthy();
+    // a run just handed out isn't lost yet: it may not have reached the device's list
+    node.send({ type: "runs_held", runIds: [] });
+    await new Promise((r) => setTimeout(r, 150));
+    expect((await runOf(lostId))?.status).toBe("running");
+    // long enough ago, and the device says it doesn't have it: it's over, and the waiting reply goes
+    (hub as any).sentAt.set(lostId, Date.now() - 10 * 60_000);
+    node.send({ type: "runs_held", runIds: [] });
+    await waitFor(async () => (await runOf(lostId))?.status === "failed");
+    const failed = await waitFor(async () => (await channelMessagesIn(ch)).find((m) => m.parts.some((p) => p.type === "status" && p.text.includes("lost this request"))));
+    expect(failed.author.id).toBe(atlas.id);
+    const answer = await waitFor(async () => (await channelMessagesIn(ch)).find((m) => m.author.id === atlas.id && m.body.startsWith("atlas heard:")), 10_000);
+    expect(answer.body).toContain("hello??");
+  }, 30_000);
+
+  it("keeps a run the device still has", async () => {
+    const ch = await freshRoom("kept-run");
+    await say(ch, "@atlas hold on, still here");
+    const kept = await runFor("hold on, still here");
+    const keptId = kept.type === "run" ? kept.run.runId : "";
+    (hub as any).sentAt.set(keptId, Date.now() - 10 * 60_000);
+    node.send({ type: "runs_held", runIds: [keptId] });
+    await new Promise((r) => setTimeout(r, 150));
+    expect((await runOf(keptId))?.status).toBe("running");
+    node.send({ type: "run_done", runId: keptId, finalText: "done now" });
+    await waitFor(async () => (await runOf(keptId))?.status === "done");
+  }, 30_000);
+
+  it("sends a waiting reply on the next message once the reply ahead stops holding the chat", async () => {
+    const ch = await freshRoom("stale-hold");
+    await say(ch, "@atlas hold on, stuck one");
+    const stuck = await runFor("hold on, stuck one");
+    const stuckId = stuck.type === "run" ? stuck.run.runId : "";
+    await say(ch, "@atlas first");
+    await waitFor(async () => (await atlasRuns()).find((r) => r.channelId === ch && r.status === "queued"));
+    // an old device (no list of runs) lost it, and the hour it may hold the chat is up
+    const replying = (hub as any).replying as Map<string, { runId: string; at: number }>;
+    for (const r of replying.values()) if (r.runId === stuckId) r.at = Date.now() - 2 * 60 * 60_000;
+    // before, a message folded into the waiting reply and nothing ever sent it
+    await say(ch, "@atlas second");
+    const answer = await waitFor(async () => (await channelMessagesIn(ch)).find((m) => m.author.id === atlas.id && m.body.startsWith("atlas heard:")));
+    expect(answer.body).toContain("second");
+    node.send({ type: "run_done", runId: stuckId, finalText: "" });
+  }, 30_000);
+});

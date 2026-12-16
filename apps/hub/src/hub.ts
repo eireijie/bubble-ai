@@ -56,6 +56,11 @@ const REPLY_HOLD_MS = 60 * 60_000;
 export const RENEW_GRACE_MS = 10 * 60_000;
 /** How long a cancelled run keeps its connection when its device doesn't say it stopped. */
 const CANCEL_HOLD_MS = 60_000;
+/**
+ * A run handed to a device this recently may not be in the device's list of runs yet (its prompt is
+ * still being built, or the message is on its way), so it isn't counted as lost.
+ */
+const LOST_RUN_GRACE_MS = 2 * 60_000;
 /** A reply this short, right after the agent asked with a card, only says it asked: it isn't posted. */
 export const ASKED_REPLY_MAX = 400;
 
@@ -100,6 +105,10 @@ export class Hub {
    * waits for it, so what the person adds meanwhile is answered once, together (see startReply).
    */
   private replying = new Map<string, { runId: string; nodeId: string; at: number }>();
+  /** A held-back reply's next try, for when the reply ahead of it stops holding its chat (one per chat). */
+  private replyRetry = new Map<string, NodeJS.Timeout>();
+  /** When each run went to its device (this hub process only; runs from before a restart count as long ago). */
+  private sentAt = new Map<string, number>();
   private taskReplies = new Map<string, { messageId: string; result: string }>();
   /** a run that posted an approval card: the card's message, which its tool calls join when it ends */
   private askedIn = new Map<string, string>();
@@ -331,6 +340,8 @@ export class Hub {
   /** Stop handling events and drop every connection (before the database closes). */
   shutdown() {
     this.closed = true;
+    for (const t of this.replyRetry.values()) clearTimeout(t);
+    this.replyRetry.clear();
     void this.reach.cloudflare.close();
     this.computers.shutdown();
     this.routines.stop();
@@ -876,6 +887,10 @@ export class Hub {
         if (!run.kind || run.kind === "greet") this.broadcast(conn.workspaceId, { type: "run_event", runId: run.id, agentId: run.agentId, channelId: run.channelId, ...this.whereRuns(run), event: msg.event }, this.audience(run.channelId));
         return;
       }
+      case "runs_held": {
+        this.dropLostRuns(conn, new Set(msg.runIds));
+        return;
+      }
       case "run_done":
       case "run_failed": {
         const run = this.ownedRun(conn, msg.runId);
@@ -922,6 +937,7 @@ export class Hub {
     } else if (ranAs) this.limits.runWorked(ranAs, cid ?? null);
     const live = this.live.get(run.id) ?? { parts: [], text: "" };
     this.live.delete(run.id);
+    this.sentAt.delete(run.id);
     // skills it learned or followed show under its reply (nothing when there's no reply)
     const skillParts = [...this.apple.readParts(run.id), ...this.skillParts(run.id)];
     const taskReply = this.taskReplies.get(run.id);
@@ -1187,6 +1203,26 @@ export class Hub {
     return !run.finishedAt || Date.now() - Date.parse(run.finishedAt) <= RENEW_GRACE_MS;
   }
 
+  /**
+   * Runs the hub has as running on this device that the device doesn't have: lost on the way (the
+   * connection dropped as it was sent, the device restarted mid-run). They end as failed, so the
+   * person sees Try again and the chat's next reply isn't held behind them.
+   */
+  private dropLostRuns(conn: NodeConn, held: Set<string>) {
+    const now = Date.now();
+    const running = this.store.db.prepare("SELECT id FROM runs WHERE status = 'running'").all() as { id: string }[];
+    for (const { id } of running) {
+      if (held.has(id)) continue;
+      const sent = this.sentAt.get(id);
+      if (sent !== undefined && now - sent < LOST_RUN_GRACE_MS) continue;
+      const run = this.ownedRun(conn, id);
+      if (!run || run.status !== "running") continue;
+      const agent = this.store.agent(run.agentId);
+      const where = this.store.node(conn.nodeId)?.name ?? "its device";
+      this.finishRun(conn.workspaceId, run, { error: `${where} lost this request before it finished, so ${agent ? `@${agent.handle}` : "the agent"} never answered it. Try again.` });
+    }
+  }
+
   private ownedRun(conn: NodeConn, runId: string) {
     const run = this.store.run(runId);
     if (!run) return undefined;
@@ -1446,8 +1482,12 @@ export class Hub {
       this.background.heardFrom(agentId, msg.author.id);
       this.watches.personWrote(agentId, msg.author.id);
     }
-    // a message folded into a reply that's already waiting goes out with that reply
-    if (folded) return runId;
+    // a message folded into a reply that's already waiting goes out with that reply; it also tries
+    // to send that reply now, in case what held it back no longer does (dispatchRun checks again)
+    if (folded) {
+      this.dispatchRun(runId);
+      return runId;
+    }
     if (!agent.nodeId) this.postSystem(msg, `${this.handleOf(agentId)} isn't connected to a device yet. The request is queued.`);
     else if (!this.isNodeOnline(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)} is offline. The request is queued until its device reconnects.`);
     else if (this.isNodePaused(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)}'s device is paused. The request is queued until it's resumed there.`);
@@ -1488,7 +1528,22 @@ export class Hub {
     if (run.kind || run.discussionId) return false;
     const ahead = this.replying.get(this.replyKey(run));
     if (!ahead || ahead.runId === run.id) return false;
-    if (Date.now() - ahead.at < REPLY_HOLD_MS && this.store.run(ahead.runId)?.status === "running") return true;
+    const left = REPLY_HOLD_MS - (Date.now() - ahead.at);
+    if (left > 0 && this.store.run(ahead.runId)?.status === "running") {
+      // try again once the hold is over: when the reply ahead ends first, finishRun sends this one sooner
+      const key = this.replyKey(run);
+      if (!this.replyRetry.has(key)) {
+        const t = setTimeout(() => {
+          this.replyRetry.delete(key);
+          // whichever reply waits in this chat by then (this one may have gone out already, and another be waiting)
+          const next = this.closed ? undefined : this.store.waitingReply(run.agentId, run.channelId, run.threadId);
+          if (next) this.dispatchRun(next.id);
+        }, left + 1000);
+        t.unref?.();
+        this.replyRetry.set(key, t);
+      }
+      return true;
+    }
     this.replying.delete(this.replyKey(run));
     return false;
   }
@@ -1778,6 +1833,7 @@ export class Hub {
     }
     // mark it running before the (async) prompt build so it can't be dispatched twice
     this.store.setRunStatus(run.id, "running");
+    this.sentAt.set(run.id, Date.now());
     if (!run.kind && !run.discussionId) this.replying.set(this.replyKey(run), { runId: run.id, nodeId: conn.nodeId, at: Date.now() });
     this.broadcast(conn.workspaceId, { type: "agent_status", agentId: agent.id, status: "busy" });
     if (run.kind === "background") this.background.started(run);
