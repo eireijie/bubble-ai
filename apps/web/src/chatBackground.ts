@@ -31,10 +31,10 @@ export const BACKGROUND_PAIRS: readonly { light: string; dark: string; name: str
   { light: "#f6efd9", dark: "#3a2f1f", name: "Sand", darkName: "Umber" },
 ];
 
-/** Mist in light mode, Slate blue in dark: what every chat shows until the person picks (so the glass has something to sit on). */
+/** Mist and Slate blue stay in the picker. Until the person picks, every chat shows the plain window background (none). */
 export const MIST = "#dfe4f3";
 export const SLATE = "#262f45";
-export const DEFAULT_BACKGROUND: ChatBackground = { kind: "color", color: MIST };
+export const DEFAULT_BACKGROUND: ChatBackground = NO_BACKGROUND;
 
 /** The swatches a picker shows: the light set, or the dark set in dark mode. [colour, name] */
 export function swatchesFor(dark: boolean): [string, string][] {

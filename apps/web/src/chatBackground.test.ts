@@ -62,8 +62,8 @@ describe("chat backgrounds", () => {
   });
 
   it("saves the default in the person's prefs and the agent's own on the agent", async () => {
-    // never chosen: Mist (Night in dark mode), so the glass has something to sit on
-    expect(bg.backgroundFor("a1")).toEqual({ kind: "color", color: "#dfe4f3" });
+    // never chosen: the plain window background (none)
+    expect(bg.backgroundFor("a1")).toEqual({ kind: "none" });
     await bg.setDefaultBackground({ kind: "color", color: "#dfe4f3" });
     expect(state.calls.at(-1)).toEqual({ method: "PUT", path: "/api/me/prefs", body: { background: { kind: "color", color: "#dfe4f3" } } });
     expect(bg.backgroundFor("a1")).toEqual({ kind: "color", color: "#dfe4f3" });
