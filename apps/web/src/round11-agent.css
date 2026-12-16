@@ -53,3 +53,34 @@ a.r11-li:hover, button.r11-li:hover, a.r11-li:focus-visible, button.r11-li:focus
 .r11-grp:has(> .r11-li > [data-inplace-field]) { background: none; border-radius: 0; overflow: visible; }
 .r11-li:has(> [data-inplace-field]) { padding: 0; border: 0; }
 .r11-page [data-inplace-field] { background: var(--r11-card); }
+
+/* Linear pass, board Agent: the profile on desktops is a docked panel (ProfileSide), not a floating page.
+   A 44px top row, the bubble, name and one line, two buttons, then rows of 36px under small labels. */
+.r11-page:has(> .pf) { background: transparent; }
+.pf { color: var(--ink); }
+.pf-top { height: 44px; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+.pf-ib { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted); outline: none; }
+.pf-ib:hover, .pf-ib[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+.pf-ib:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
+.pf-head { display: flex; flex-direction: column; align-items: flex-start; padding: 24px 24px 0; }
+.pf-name { margin: 14px 0 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 26px; line-height: 32px; font-weight: 650; letter-spacing: -0.01em; }
+.pf-sub { max-width: 100%; font-size: 13px; line-height: 18px; color: var(--muted); }
+.pf-state { color: var(--faint); }
+.pf-btns { display: flex; gap: 8px; margin-top: 14px; }
+.pf-btn { height: 30px; padding: 0 14px; border-radius: 8px; display: inline-flex; align-items: center; font-size: 13px; font-weight: 500; color: var(--ink); border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); outline: none; }
+.pf-btn:hover { background: var(--hover); }
+.pf-btn:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
+.pf-btn-solid { background: var(--ink); color: var(--panel); border-color: transparent; }
+.pf-btn-solid:hover { background: var(--ink); opacity: 0.88; }
+.pf-lab { padding: 18px 24px 6px; font-size: 12px; font-weight: 500; color: var(--faint); }
+.pf .r11-li { height: 36px; min-height: 36px; gap: 12px; padding: 0 24px; border: 0; font-size: 14px; }
+.pf .r11-li > svg { color: var(--muted); }
+.pf .r11-li .r11-r { font-size: 13px; color: var(--muted); }
+/* no › on the panel's rows: the whole row opens */
+.pf .r11-r > svg[aria-hidden]:not(.animate-spin) { display: none; }
+.pf-n { color: var(--faint); }
+.pf-switch { position: relative; width: 34px; height: 20px; flex: none; border-radius: 10px; background: color-mix(in srgb, var(--ink) 20%, transparent); outline: none; }
+.pf-switch:disabled { opacity: 0.5; }
+.pf-switch:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
+.pf-switch > span { position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
+.pf-switch[data-on] > span { transform: translateX(14px); }
