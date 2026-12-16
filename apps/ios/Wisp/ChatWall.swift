@@ -179,6 +179,8 @@ struct ChatWallView: View {
   var background: ChatBackground
   /** frosted (the list over a photo) */
   var frosted = false
+  /** how much a frosted photo is blurred */
+  var blur: CGFloat = 40
 
   var body: some View {
     GeometryReader { g in
@@ -199,7 +201,7 @@ struct ChatWallView: View {
         if let img = WallPhotos.shared.image(url, store: store) {
           Image(uiImage: img).resizable().scaledToFill()
             .frame(width: g.size.width, height: g.size.height).clipped()
-            .blur(radius: frosted ? 40 : 0, opaque: true)
+            .blur(radius: frosted ? blur : 0, opaque: true)
         } else {
           Palette.ground
         }

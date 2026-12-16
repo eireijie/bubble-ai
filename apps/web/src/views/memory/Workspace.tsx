@@ -237,7 +237,7 @@ export function Workspace({
   };
 
   const ribbon = (
-    <nav aria-label="Memory tools" className="flex w-[52px] shrink-0 flex-col items-center gap-1 border-r border-line py-3">
+    <nav aria-label="Memory tools" className="flex w-[52px] shrink-0 flex-col items-center gap-1 border-r border-line pt-1">
       {sides.map((s) => {
         const on = showLeft && layout.side === s.side;
         return (
@@ -254,22 +254,24 @@ export function Workspace({
       <button className={ribbonBtn} aria-label="Open in Obsidian" title="Open in Obsidian" onClick={openObsidian}>
         <ExternalLink size={17} />
       </button>
-      <Menu
-        align="left"
-        up
-        trigger={(_o, t) => (
-          <button className={ribbonBtn} onClick={t} aria-haspopup="menu" aria-label="Memory settings" title="Memory settings">
-            <Settings2 size={17} />
-          </button>
-        )}
-        items={[
-          { label: "About you", onSelect: () => (location.hash = href({ view: "about" })) },
-          { label: "Import memory", onSelect: () => (location.hash = href({ view: "settings", page: "memory", item: "import" })) },
-          { label: "Where memory is kept", onSelect: onStorage },
-          { label: "Memory settings", onSelect: () => (location.hash = href({ view: "settings", page: "security", item: MEMORY_GROUP })) },
-          ...(onSeeAs ? [{ label: "See as an agent…", onSelect: onSeeAs }] : []),
-        ]}
-      />
+      <div className="grid h-[52px] shrink-0 place-items-center">
+        <Menu
+          align="left"
+          up
+          trigger={(_o, t) => (
+            <button className={ribbonBtn} onClick={t} aria-haspopup="menu" aria-label="Memory settings" title="Memory settings">
+              <Settings2 size={17} />
+            </button>
+          )}
+          items={[
+            { label: "About you", onSelect: () => (location.hash = href({ view: "about" })) },
+            { label: "Import memory", onSelect: () => (location.hash = href({ view: "settings", page: "memory", item: "import" })) },
+            { label: "Where memory is kept", onSelect: onStorage },
+            { label: "Memory settings", onSelect: () => (location.hash = href({ view: "settings", page: "security", item: MEMORY_GROUP })) },
+            ...(onSeeAs ? [{ label: "See as an agent…", onSelect: onSeeAs }] : []),
+          ]}
+        />
+      </div>
     </nav>
   );
 
@@ -279,7 +281,7 @@ export function Workspace({
     </PaneHead>
   );
   const left = showLeft && (
-    <aside aria-label="Files" className="flex w-[264px] shrink-0 flex-col border-r border-line bg-sidebar/40">
+    <aside aria-label="Files" className="flex w-[264px] shrink-0 flex-col border-r border-line">
       {layout.side === "files" && (
         <>
           <FileTree
@@ -312,7 +314,7 @@ export function Workspace({
               onDeleteFolder,
             }}
           />
-          <div className="flex h-10 shrink-0 items-center gap-2 border-t border-line px-3.5 text-[12px] text-muted">
+          <div className="flex h-[52px] shrink-0 items-center gap-2 border-t border-line px-3.5 text-[12px] text-muted">
             <span className="flex-1 truncate">{storage?.sync?.allowed ? "Syncs with Obsidian" : "Kept as Markdown files"}</span>
             <span className="tabular-nums">{notes.length} notes</span>
           </div>
@@ -328,21 +330,21 @@ export function Workspace({
   const tabTitle = (item: string) => (item === GRAPH_TAB ? "Graph" : (all.find((n) => n.path === item)?.title ?? item.split("/").pop()!.replace(/\.md$/i, "")));
   const toggleBtn = "grid size-7 shrink-0 place-items-center rounded-[6px] text-muted hover:bg-hover hover:text-ink";
   const tabBar = (
-    <div role="tablist" aria-label="Open notes" className="flex h-10 shrink-0 items-end gap-0.5 border-b border-line bg-sidebar/30 px-2">
-      <button className={cx(toggleBtn, "mb-1.5")} onClick={() => (showLeft ? setLayout({ left: false }) : openLeft())} aria-label={showLeft ? "Hide the side panel" : "Show the side panel"} title={showLeft ? "Hide the side panel" : "Show the side panel"}>
+    <div role="tablist" aria-label="Open notes" className="flex h-11 shrink-0 items-center gap-0.5 border-b border-line px-2">
+      <button className={toggleBtn} onClick={() => (showLeft ? setLayout({ left: false }) : openLeft())} aria-label={showLeft ? "Hide the side panel" : "Show the side panel"} title={showLeft ? "Hide the side panel" : "Show the side panel"}>
         <PanelLeft size={15} />
       </button>
-      <button className={cx(toggleBtn, "mb-1.5")} onClick={() => history.back()} aria-label="Back" title="Back">
+      <button className={toggleBtn} onClick={() => history.back()} aria-label="Back" title="Back">
         <ChevronLeft size={15} />
       </button>
-      <button className={cx(toggleBtn, "mb-1.5")} onClick={() => history.forward()} aria-label="Forward" title="Forward">
+      <button className={toggleBtn} onClick={() => history.forward()} aria-label="Forward" title="Forward">
         <ChevronRight size={15} />
       </button>
-      <div className="flex min-w-0 flex-1 items-end gap-0.5 overflow-x-auto pl-1.5 [scrollbar-width:none]">
+      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pl-1.5 [scrollbar-width:none]">
         {tabs.list.map((item, i) => {
           const on = i === tabs.active;
           return (
-            <div key={item} role="tab" aria-selected={on} className={cx("group flex h-8 min-w-[90px] max-w-[200px] shrink items-center gap-1.5 rounded-t-[8px] pl-3 pr-1.5 text-[13px]", on ? "bg-panel text-ink" : "text-muted hover:bg-hover/60 hover:text-ink")}>
+            <div key={item} role="tab" aria-selected={on} className={cx("group flex h-8 min-w-[90px] max-w-[200px] shrink items-center gap-1.5 rounded-[8px] pl-3 pr-1.5 text-[13px]", on ? "bg-chip text-ink" : "text-muted hover:bg-hover/60 hover:text-ink")}>
               <button className="min-w-0 flex-1 truncate text-left outline-none" onClick={() => activate(i)} onAuxClick={(e) => e.button === 1 && close(i)} title={item === GRAPH_TAB ? "Graph" : item}>
                 {item === GRAPH_TAB && <Share2 size={12} className="mr-1.5 inline -translate-y-px" />}
                 {tabTitle(item)}
@@ -353,12 +355,12 @@ export function Workspace({
             </div>
           );
         })}
-        <button className={cx(toggleBtn, "mb-1.5")} onClick={() => setSwitcher(true)} aria-label="Open a note in a new tab" title="Open a note (⌘O)">
+        <button className={toggleBtn} onClick={() => setSwitcher(true)} aria-label="Open a note in a new tab" title="Open a note (⌘O)">
           <Plus size={15} />
         </button>
       </div>
       {current !== GRAPH_TAB && (
-        <button className={cx(toggleBtn, "mb-1.5")} onClick={() => (showRight ? setLayout({ right: false }) : setLayout({ right: true, ...(bothFit ? {} : { left: false }) }))} aria-label={showRight ? "Hide links and outline" : "Show links and outline"} title={showRight ? "Hide links and outline" : "Show links and outline"}>
+        <button className={toggleBtn} onClick={() => (showRight ? setLayout({ right: false }) : setLayout({ right: true, ...(bothFit ? {} : { left: false }) }))} aria-label={showRight ? "Hide links and outline" : "Show links and outline"} title={showRight ? "Hide links and outline" : "Show links and outline"}>
           <PanelRight size={15} />
         </button>
       )}
@@ -452,17 +454,17 @@ export function Workspace({
   );
 
   return (
-    <section aria-label="Memory" className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-panel">
+    <section aria-label="Memory" className="mem-walled flex h-full min-h-0 min-w-0 flex-1 flex-col bg-panel md:bg-transparent">
       <div ref={measure} className="flex min-h-0 min-w-0 flex-1">
         {ribbon}
         {left}
         <main className="flex min-w-0 flex-1 flex-col">
           {tabBar}
           <div className="min-h-0 flex-1">{center}</div>
+          {status}
         </main>
         {showRight && <RightPanel info={info} graph={graph} tab={layout.rightTab} setTab={(t) => setLayout({ rightTab: t })} readOnly={readOnly} onOpen={open} onWrite={onWrite} onChanged={() => void refresh()} />}
       </div>
-      {status}
       {switcher && <Switcher notes={notes} onOpen={open} onCreate={readOnly ? undefined : makeNamed} onClose={() => setSwitcher(false)} />}
       {ask?.kind === "rename" && <RenameDialog path={ask.path} onClose={() => setAsk(null)} onDone={(to) => (setAsk(null), void moved(ask.path, to))} />}
       {ask?.kind === "move" && <MoveDialog path={ask.path} folders={folders} onClose={() => setAsk(null)} onDone={(to) => (setAsk(null), void moved(ask.path, to))} />}
