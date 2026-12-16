@@ -127,4 +127,97 @@ final class BubbleMotionTests: XCTestCase {
     XCTAssertEqual(run(hi, 0, 0.3, .init())?.phase, .hop)
     XCTAssertNil(run(hi, 0, 6, .init()))
   }
+
+  // MARK: the pill face (board B), the same numbers as the web's bubbleFace.test.ts
+
+  private func restPills() -> [BubbleFace.Pill] {
+    BubbleFace.pillEyes(lx: BubbleFace.restLook.lx, ly: BubbleFace.restLook.ly, tw: BubbleFace.restLook.tw)
+  }
+  private func fixed(_ v: Double) -> () -> Double { { v } }
+
+  func testPillsAtRestMatchTheApprovedBoard() {
+    let p = restPills()
+    // the board's own engine: the near eye's centre as a fraction of the glass's radius, and its matrix
+    XCTAssertEqual(p[0].x * BubbleFace.radius, 0.0504, accuracy: 0.001)
+    XCTAssertEqual(p[0].y * BubbleFace.radius, -0.1587, accuracy: 0.001)
+    XCTAssertEqual(p[0].a, 0.8375, accuracy: 0.0001)
+    XCTAssertEqual(p[0].b, -0.4818, accuracy: 0.0001)
+    XCTAssertEqual(p[0].c, 0.5366, accuracy: 0.0001)
+    XCTAssertEqual(p[0].d, 0.8142, accuracy: 0.0001)
+    // the far eye narrows to about 64%
+    XCTAssertEqual(hypot(p[1].a, p[1].b), 0.64, accuracy: 0.05)
+    XCTAssertGreaterThan(p[1].x, p[0].x)
+    XCTAssertLessThan(p[1].y, p[0].y)
+  }
+
+  func testRestPoseCarriesTheSameLookBothWays() {
+    let k = BubbleFace.poseToLook(yaw: BubblePose.rest.yaw, pitch: BubblePose.rest.pitch, roll: BubblePose.rest.roll)
+    XCTAssertEqual(k.lx, BubbleFace.restLook.lx, accuracy: 1e-9)
+    XCTAssertEqual(k.ly, BubbleFace.restLook.ly, accuracy: 1e-9)
+    XCTAssertEqual(k.tw, BubbleFace.restLook.tw, accuracy: 1e-9)
+    let via = BubbleFace.pillEyes(lx: k.lx, ly: k.ly, tw: k.tw, lz: k.lz)
+    XCTAssertEqual(via[0].x, restPills()[0].x, accuracy: 1e-9)
+    // a spin takes the pills round the back
+    let back = BubbleFace.poseToLook(yaw: 180, pitch: 0, roll: 0)
+    for e in BubbleFace.pillEyes(lx: back.lx, ly: back.ly, tw: back.tw, lz: back.lz) { XCTAssertLessThan(e.z, 0) }
+  }
+
+  func testBlinkSquashesThePills() {
+    let open = BubbleFace.pillEyes(lx: 0, ly: 0, tw: 0)[0]
+    let shut = BubbleFace.pillEyes(lx: 0, ly: 0, tw: 0, open: BubbleFace.open(forBlink: 1))[0]
+    XCTAssertEqual(hypot(shut.c, shut.d), 0.12 * hypot(open.c, open.d), accuracy: 1e-3)
+  }
+
+  func testNothingPointsAtAPhoneBubbleSoItRestsGlancesAndBlinks() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0))
+    XCTAssertEqual(f.nextGl, 1500)
+    f.step(1501, rand: fixed(1))
+    // a glance: the next one 3-6 s on, looking back 0.6-1.2 s on, and a blink 150 ms long
+    XCTAssertEqual(f.nextGl, 1501 + 6000, accuracy: 0.001)
+    XCTAssertEqual(f.glBack, 1501 + 1200, accuracy: 0.001)
+    XCTAssertEqual(f.nextBl, 1501 + 7000, accuracy: 0.001)
+    XCTAssertEqual(f.blinkClosed(1501 + 75), 1, accuracy: 1e-9)
+    XCTAssertEqual(f.blinkClosed(1501 + 151), 0)
+    XCTAssertEqual(f.mode, .rest)
+    // it looks back
+    f.step(1501 + 1300, rand: fixed(0.5))
+    XCTAssertEqual(f.cur(1501 + 1300 + 600).lx, BubbleFace.restLook.lx, accuracy: 1e-3)
+  }
+
+  func testTurnToFaceYouTakes290msAndBackToRest370ms() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0.5))
+    f.turnTo(100, 0, -0.02)
+    XCTAssertEqual(f.lx.value(100 + 290), 0, accuracy: 1e-9)
+    // ease-out: more than half the way after half the time
+    XCTAssertLessThan(f.lx.value(100 + 145), BubbleFace.restLook.lx / 2)
+    f.toRest(1000)
+    XCTAssertEqual(f.ly.value(1000 + 370), BubbleFace.restLook.ly, accuracy: 1e-9)
+    XCTAssertEqual(f.lx.value(1000 + 200), BubbleFace.restLook.lx, accuracy: 1e-9)
+    // the roll comes last
+    XCTAssertEqual(f.tw.value(1000 + 303), BubbleFace.restLook.tw, accuracy: 1e-9)
+  }
+
+  func testATapFacesTheScreenBlinksAndGoesBack() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0.5))
+    f.tap(5000)
+    XCTAssertEqual(f.mode, .script)
+    XCTAssertEqual(f.lx.value(5000 + 290), 0, accuracy: 1e-9)
+    XCTAssertEqual(f.blinkClosed(5160 + 75), 1, accuracy: 1e-9)
+    XCTAssertEqual(f.nextEvent(5500), 6600)
+    // held while it faces you
+    f.step(5500, rand: fixed(0.5))
+    XCTAssertEqual(f.mode, .script)
+    f.step(6700, rand: fixed(0.5))
+    XCTAssertEqual(f.mode, .rest)
+    XCTAssertEqual(f.ly.value(6700 + 370), BubbleFace.restLook.ly, accuracy: 1e-9)
+  }
+
+  func testItSleepsWhenNothingMovesAndSaysWhenToWake() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0.5))
+    XCTAssertFalse(f.moving(10))
+    XCTAssertEqual(f.nextEvent(10), min(f.nextBl, f.nextGl))
+    f.step(3600, look: (-0.1, 0.1), rand: fixed(0.5))
+    XCTAssertTrue(f.moving(3601))
+    XCTAssertFalse(f.moving(6000))
+  }
 }
