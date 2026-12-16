@@ -95,7 +95,8 @@ import { registerRemoteMcp } from "./remote-mcp.ts";
 import { agentPolicy } from "./policy.ts";
 import { FEATURE_PRESET, createOrganization, registerOrgApi } from "./api-orgs.ts";
 import { agentDefaults, newAgentComputer, savedAgentDefaults } from "./agent-defaults.ts";
-import { simplePlacement } from "./shared-computer.ts";
+import { homeDevice, simplePlacement } from "./shared-computer.ts";
+import { setAgentComputer } from "./agent-computer.ts";
 import { newAgentDeviceUse } from "./device-defaults.ts";
 import { spawnRight } from "./spawn.ts";
 import { greetNewAgent, registerSetupApi } from "./greeting.ts";
@@ -432,8 +433,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   };
 
   /** A device's own screen only goes to agents that run on that device. */
-  const screenProblem = (computerId: string | null | undefined, nodeId: string | null) => {
+  const screenProblem = (computerId: string | null | undefined, nodeId: string | null, useDevices?: Record<string, "ask" | "tell">) => {
     const comp = computerId ? store.computer(computerId) : undefined;
+    // a person's own computer the agent may use (Use my computers) works from anywhere
+    if (comp?.kind === "device" && comp.nodeId && useDevices?.[comp.nodeId]) return null;
     return comp ? hub.computers.whyNotOnDevice(comp, null, nodeId) : null;
   };
 
@@ -1381,7 +1384,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       if (placed.computerId) {
         nodeId = placed.nodeId;
         computerId = placed.computerId;
-      } else if (placed.waits && (nodeId ?? null) === placed.nodeId) settings = { ...settings, waitsForShared: true };
+      } else settings = { ...settings, waitsForShared: true };
     }
     const caps = nodeId ? store.nodeCapabilities(nodeId) : null;
     if (computerId) {
@@ -1494,8 +1497,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       const placed = simplePlacement(hub, c.workspaceId);
       if (body.nodeId === undefined && placed.nodeId && canUseDevice(c, placed.nodeId)) fields.nodeId = placed.nodeId;
       placedComputer = placed.computerId && fields.nodeId === placed.nodeId ? placed.computerId : null;
-      // no computer anywhere yet (or no device at all): it gets the shared one once a device can run it
-      if (placed.waits && (fields.nodeId ?? null) === placed.nodeId) body.settings = { ...body.settings, waitsForShared: true } as typeof body.settings;
+      // not beside it (yet): it keeps working where its AI is and gets the shared computer once it can
+      // run there; its Computer status says why (agent-computer.ts). Never someone's own screen instead.
+      if (!placedComputer) body.settings = { ...body.settings, waitsForShared: true } as typeof body.settings;
     }
     // "My computer" picked as the default (first run or Settings): it stays off the shared computer
     if (computerChoice === "device" && savedAgentDefaults(store, c.workspaceId).computer === "device" && fields.computerId === undefined) body.settings = { ...body.settings, noShared: true } as typeof body.settings;
@@ -1551,6 +1555,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // it speaks first: hello, then a few questions to get to know whoever made it
     if (greet !== "later") greetNewAgent(hub, agent, c.actor.kind === "user" ? c.actor.id : null);
     if (c.actor.kind === "user") pinFirstAgent(c.workspaceId, c.actor.id, agent.id);
+    // "My computer" as the default: its computer is the maker's own connected computer (asking first); its AI stays put
+    if (computerChoice === "device" && c.actor.kind === "user" && computerId === undefined && !askedHeadless) {
+      try {
+        setAgentComputer(hub, agent.id, { kind: "device" }, c.actor.id);
+      } catch {}
+    }
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return agentView(store.agent(agent.id)!);
   });
@@ -1629,8 +1639,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (body.nodeId && body.nodeId !== agent.nodeId && !canUseDevice(c, body.nodeId)) return reply.code(403).send({ error: "that's someone else's device; they can let others add agents there under Devices" });
     if (body.computerId && body.computerId !== agent.computerId && !canAssignComputer(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
     if (body.computerId !== undefined || body.nodeId !== undefined) {
-      const screenWhy = screenProblem(after.computerId, after.nodeId);
+      const screenWhy = screenProblem(after.computerId, after.nodeId, after.settings.useDevices);
       if (screenWhy) return reply.code(400).send({ error: screenWhy });
+      // a VM works beside the agent's AI (its files and local pages are shared): never split across devices
+      const vm = after.computerId ? store.computer(after.computerId) : undefined;
+      if (vm?.kind === "vm" && vm.nodeId && after.nodeId && vm.nodeId !== after.nodeId)
+        return reply.code(400).send({ error: `${vm.name} is on ${store.node(vm.nodeId)?.name ?? "another device"}, but @${agent.handle} runs on ${store.node(after.nodeId)?.name ?? "another device"}. Pick a computer on the same device (PUT /api/agents/${agent.id}/computer).` });
     }
     // who it answers is one choice: on the owner's own device it also opens the device up (or closes it)
     if (body.settings?.respondTo !== undefined && body.settings.anyoneCanAsk === undefined && store.node(after.nodeId ?? "")?.ownerId === c.actor.id) body.settings.anyoneCanAsk = body.settings.respondTo !== "me";
@@ -1813,6 +1827,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       ...n,
       ownerName: n.ownerId ? (store.user(n.ownerId)?.name ?? null) : null,
       mine: n.ownerId === c.actor.id,
+      // the Bubble server's own device: agents' AI and the shared computer live here
+      home: n.id === homeDevice(store, c.workspaceId),
       online: hub.isNodeOnline(n.id),
       paused: hub.isNodePaused(n.id),
       agents: store.agentsOnNode(n.id).map((a) => a.handle),

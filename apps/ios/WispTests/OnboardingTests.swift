@@ -245,6 +245,9 @@ final class OnboardingTests: XCTestCase {
     let paused = try node(##"{"id":"n4","name":"Paused","online":true,"mine":true,"paused":true}"##)
     XCTAssertEqual(OnboardingAI.device([other, paused, mac])?.id, "n1")
     XCTAssertNil(OnboardingAI.device([paused]))
+    // the Bubble server's own device comes first: its AI runs there, not on the computer you set up from
+    let server = try node(##"{"id":"n5","name":"Server","online":true,"mine":true,"home":true}"##)
+    XCTAssertEqual(OnboardingAI.device([mac, server])?.id, "n5")
   }
 
   // MARK: first chat
