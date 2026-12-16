@@ -598,7 +598,7 @@ export class Computers {
     const last = this.lastLog.get(c.id);
     if (last && last.who === who && last.text === text && Date.now() - last.at < LOG_COALESCE_MS) return;
     this.lastLog.set(c.id, { who, text, at: Date.now() });
-    this.hub.store.logComputer(c.id, by, text);
+    this.hub.store.logComputer(c.id, by, this.hub.redact(c.workspaceId, text));
   }
 
   /** An agent's own screen on the shared computer as it looks now; one that isn't up isn't started for a thumbnail. */
