@@ -213,7 +213,7 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
       data-tour="pins"
       aria-label="Pinned"
       role="list"
-      className={cx("side-tiles grid grid-cols-3 gap-x-1 gap-y-1 rounded-[14px]", phone ? "px-1 pb-1.5 pt-2.5" : "px-0.5 pb-2 pt-3", hot === "pins" && "bg-[var(--wisp-soft,rgba(122,91,220,.10))]")}
+      className={cx("side-tiles grid grid-cols-3 gap-x-1 gap-y-1 rounded-[14px]", phone ? "px-1 pb-1.5 pt-2.5" : "px-1 pb-2 pt-3", hot === "pins" && "bg-[var(--wisp-soft,rgba(122,91,220,.10))]")}
       {...dropProps("pins", (key) => {
         const c = byKey.get(key);
         if (!c || layout.pins.includes(key)) return;
@@ -288,8 +288,8 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
           data-needs={line?.needs ? "" : undefined}
           data-bub-host=""
           className={cx(
-            "press-row group/row flex w-full items-center gap-3 text-left outline-none transition-[background-color] duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
-            phone ? "rounded-[14px] px-[10px] py-2" : "h-[58px] rounded-[12px] px-3",
+            "press-row group/row flex w-full items-center text-left outline-none transition-[background-color] duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
+            phone ? "gap-3 rounded-[14px] px-[10px] py-2" : "h-[58px] gap-1 rounded-[12px] px-1",
             isActive ? "bg-side-active" : menu?.key === c.key && !menu.tile ? "bg-side-active" : "hover:bg-side-hover",
           )}
         >
@@ -347,9 +347,9 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
       <section key={s.id} aria-label={s.name} className={cx("flex flex-col rounded-[12px]", isHot && s.keys.length > 0 && "bg-[var(--wisp-soft,rgba(122,91,220,.10))]")} {...dropProps(`sec:${s.id}`, (key) => byKey.get(key) && doMove(byKey.get(key)!, s.id))}>
         {s.none && layout.sections.length === 0 ? (
           // no folders: the chats under the pins are just "Chats"
-          tiles.length > 0 && !phone ? <div className="px-3 pb-1.5 pt-4 text-[12.5px] font-medium text-muted">Chats</div> : null
+          tiles.length > 0 && !phone ? <div className="px-1 pb-1.5 pt-4 text-[12.5px] font-medium text-muted">Chats</div> : null
         ) : isEditing ? (
-          <div className={cx("flex items-center gap-1.5", phone ? "px-[10px] pb-1 pt-3.5" : "px-3 pb-1.5 pt-4")}>
+          <div className={cx("flex items-center gap-1.5", phone ? "px-[10px] pb-1 pt-3.5" : "px-1 pb-1.5 pt-4")}>
             <RenameField
               value={layout.sections.find((x) => x.id === s.id)?.name ?? s.name}
               onDone={(v) => {
@@ -395,7 +395,7 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
           </button>
         </div>
       )}
-      {tiles.length > 0 && !phone && <div className="px-3 pt-1 text-[12.5px] font-medium text-muted">Pinned</div>}
+      {tiles.length > 0 && !phone && <div className="px-1 pt-1 text-[12.5px] font-medium text-muted">Pinned</div>}
       {tileGrid}
       <div data-tour="sections" className="flex flex-col gap-0.5">
         {shownSections.map(sectionBlock)}
@@ -594,7 +594,7 @@ function SectionHeader({ name, folded, phone, canEdit, onToggle, onRename, onDel
         onDoubleClick={canEdit ? (e) => (e.preventDefault(), onRename()) : undefined}
         onContextMenu={canEdit ? (e) => (e.preventDefault(), setMenu({ x: e.clientX, y: e.clientY })) : undefined}
         aria-expanded={!folded}
-        className={cx("flex w-fit items-center gap-1.5 rounded-[8px] text-left font-medium text-muted outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "px-[10px] pb-1 pt-3.5 text-[14px]" : "px-3 pb-1.5 pt-4 text-[12.5px]")}
+        className={cx("flex w-fit items-center gap-1.5 rounded-[8px] text-left font-medium text-muted outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "px-[10px] pb-1 pt-3.5 text-[14px]" : "px-1 pb-1.5 pt-4 text-[12.5px]")}
       >
         <span className="truncate">{name}</span>
         <ChevronDown size={12} strokeWidth={2} aria-hidden className={cx("shrink-0", folded && "-rotate-90")} />

@@ -59,10 +59,10 @@
   bottom: 0;
   z-index: 5;
   height: 66px;
-  padding: 0 18px;
+  padding: 0 20px;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 6px;
   color: var(--ink);
   outline: none;
   background: linear-gradient(to bottom, rgb(245 245 245 / 0.3), rgb(245 245 245 / 0.66));
