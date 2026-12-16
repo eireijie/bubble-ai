@@ -52,17 +52,24 @@ enum BubbleForm: String, CaseIterable, Identifiable {
     }
   }
 
-  /** where the face sits, in fractions of the bubble, from the centre */
-  var face: CGPoint {
+  /**
+   * Where the face sits on this shape and how big its sphere is (web: bubbleFace.ts FACE_FIT), fitted
+   * from the outlines above so that at every pose both eyes stay inside the rainbow rim's inner edge
+   * with a gap of 8% of the bubble. Small bubbles (up to 80pt) have a wider rim, so their own fit.
+   */
+  var faceFits: (small: BubbleFace.Fit, big: BubbleFace.Fit) {
     switch self {
-    case .egg: CGPoint(x: 0, y: 0.04)
-    case .drop: CGPoint(x: 0, y: 0.09)
-    case .blob, .capsule: CGPoint(x: 0, y: 0.02)
-    case .double: CGPoint(x: -0.09, y: 0.10)
-    case .cluster: CGPoint(x: -0.12, y: 0.15)
-    default: .zero
+    case .round: (BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.315), BubbleFace.Fit(cx: 0.5, cy: 0.52, r: 0.4))
+    case .squircle: (BubbleFace.Fit(cx: 0.5, cy: 0.5, r: 0.34), BubbleFace.Fit(cx: 0.5, cy: 0.5, r: 0.425))
+    case .egg: (BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.285), BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.37))
+    case .drop: (BubbleFace.Fit(cx: 0.5, cy: 0.55, r: 0.235), BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.32))
+    case .blob: (BubbleFace.Fit(cx: 0.48, cy: 0.5, r: 0.325), BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.405))
+    case .capsule: (BubbleFace.Fit(cx: 0.48, cy: 0.51, r: 0.195), BubbleFace.Fit(cx: 0.47, cy: 0.51, r: 0.28))
+    case .double: (BubbleFace.Fit(cx: 0.41, cy: 0.6, r: 0.245), BubbleFace.Fit(cx: 0.39, cy: 0.61, r: 0.315))
+    case .cluster: (BubbleFace.Fit(cx: 0.38, cy: 0.63, r: 0.19), BubbleFace.Fit(cx: 0.35, cy: 0.66, r: 0.235))
     }
   }
+  func fit(size: CGFloat) -> BubbleFace.Fit { size <= BubbleFace.smallAt ? faceFits.small : faceFits.big }
 
   /** round and blob shapes breathe: their edge never sits still */
   var morphs: Bool { self == .round || self == .blob }
@@ -224,7 +231,7 @@ struct BubblePainter {
       return Color(red: v[0], green: v[1], blue: v[2])
     }
   }
-  private var small: Bool { size <= 80 }
+  private var small: Bool { size <= BubbleFace.smallAt }
   /** a round bubble with nothing worn on its body turns all of it when it tips (it looks the same); others tip just the face */
   /** (2026-12-15: the glass never rolls; the face's own roll is in its 3D turn, BubbleFace) */
   private var bodyRolls: Bool { false }
@@ -377,8 +384,11 @@ struct BubblePainter {
     default: ek = 1
     }
     let eye = ink
-    let fx = shape.face.x * s, fy = shape.face.y * s
-    let fr = CGFloat(shape == .blob ? BubbleFace.radiusBlob : BubbleFace.radius)
+    let fit = shape.fit(size: s)
+    let fx = CGFloat(fit.cx - 0.5) * s, fy = CGFloat(fit.cy - 0.5) * s
+    let fr = CGFloat(fit.r)
+    // happy eyes and arcs are drawn for the approved sphere: they shrink with the fitted one
+    let kf = fr / CGFloat(BubbleFace.radius)
     let blink = CGFloat(frame.blink)
     let grow = CGFloat(frame.grow)
     let eyeFade = frame.fx?.eye ?? 1
@@ -397,7 +407,7 @@ struct BubblePainter {
       c.rotate(by: .radians(atan2(e.b, e.a)))
       if frame.happy {
         // big happy eyes: a bold arch (∩), wider than an open eye, as thick as most of one
-        let base = s * 0.11 * (1 + 0.1 * grow)
+        let base = s * 0.11 * kf * (1 + 0.1 * grow)
         let ew = base * 1.9 * ws, eh = base * 1.15 * hs * (1 - 0.5 * blink)
         let t = max(1.5, base * 0.72)
         let oy = eh * 0.15 + eh / 2 // the arch's base line, below the eye's centre
@@ -411,7 +421,7 @@ struct BubblePainter {
       }
       if worn.eyes == "happy" || (worn.eyes == "wink" && i == 1) {
         // a closed, happy arc (web: 13% wide, 9% tall)
-        let k = s * 0.013
+        let k = s * 0.013 * kf
         var arc = Path()
         arc.move(to: CGPoint(x: -3.8 * k * ws, y: 2 * k * hs))
         arc.addQuadCurve(to: CGPoint(x: 3.8 * k * ws, y: 2 * k * hs), control: CGPoint(x: 0, y: -4.2 * k * hs))
@@ -606,7 +616,8 @@ extension BubblePainter {
     var u = body
     u.scaleBy(x: size / 100, y: size / 100)
     var face = u
-    face.translateBy(x: shape.face.x * 100, y: shape.face.y * 100)
+    let fit = shape.fit(size: size)
+    face.translateBy(x: (fit.cx - 0.5) * 100, y: (fit.cy - 0.5) * 100)
     // the mouth and face wear go where the eyes went (the same matrix as the web's .bub-fw)
     let m = f.wear
     face.concatenate(CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx * 100, ty: m.ty * 100))

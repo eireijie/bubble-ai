@@ -174,8 +174,12 @@ enum BubbleMath {
 enum BubbleFace {
   static let lon = 18.2, lat = -0.5, w = 0.259, l = 0.564
   static let restLook = (lx: 0.355, ly: 0.465, tw: 29.5)
-  /** the glass's radius in the bubble's box; the blob's is a touch smaller */
-  static let radius = 0.49, radiusBlob = 0.47
+  /** the approved glass radius in the bubble's box: the sphere the board's pills were measured on. Each shape's own, smaller radius is in BubbleForm.faceFits. */
+  static let radius = 0.49
+  /** where a shape's face sits (centre in fractions of the bubble's box) and the radius of its sphere: BubbleForm.faceFits */
+  struct Fit: Equatable { var cx, cy, r: Double }
+  /** bubbles up to this many points wide have the wider rim of a small bubble, and their own fit */
+  static let smallAt: CGFloat = 80
   private static let d2r = Double.pi / 180, r2d = 180 / Double.pi
 
   typealias M3 = [[Double]]

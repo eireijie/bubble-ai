@@ -10,6 +10,8 @@
  * little tangent patch it is: it narrows as it goes toward the rim.
  */
 
+import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
+
 export const D2R = Math.PI / 180;
 export const R2D = 180 / Math.PI;
 
@@ -17,9 +19,36 @@ export const R2D = 180 / Math.PI;
 export const FACE = { lon: 18.2, lat: -0.5, w: 0.259, l: 0.564 };
 /** at rest: turned up and to the right, the face rolled 29.5° */
 export const REST_LOOK = { lx: 0.355, ly: 0.465, tw: 29.5 };
-/** the glass's radius in the bubble's box (fraction of its size); the blob is a touch smaller */
+/** the approved glass radius in the bubble's box (fraction of its size): the sphere the board's pills were measured on. Each shape's own, smaller radius is in FACE_FIT below. */
 export const FACE_R = 0.49;
-export const FACE_R_BLOB = 0.47;
+
+/**
+ * Where the face sits on each shape (2026-12-16, "eyes fit every shape"): the sphere's centre
+ * (cx, cy, fractions of the bubble's box) and its radius r, fitted from the shape's real outline
+ * (Bubble.tsx BUBBLE_DEFS) so that at every pose (rest, facing you, and the full turn toward a
+ * pointer far left, right, up and down, with the lean) both eyes stay inside the rainbow rim's
+ * inner edge with a clear gap of 8% of the bubble. The rim is wider on small bubbles (up to 80px:
+ * bubble.css .bub-small), so they have their own, smaller fit. The pills are a fraction of r, so a
+ * smaller sphere is the same face, smaller. bubbleFit.test.ts holds the outlines and checks all of it.
+ */
+export interface FaceFit {
+  cx: number;
+  cy: number;
+  r: number;
+}
+/** bubbles up to this many px wide get the rim of a small bubble (and the `small` fit) */
+export const SMALL_AT = 80;
+export const FACE_FIT: Record<BubbleShape, { small: FaceFit; big: FaceFit }> = {
+  round: { small: { cx: 0.49, cy: 0.51, r: 0.315 }, big: { cx: 0.5, cy: 0.52, r: 0.4 } },
+  squircle: { small: { cx: 0.5, cy: 0.5, r: 0.42 }, big: { cx: 0.5, cy: 0.5, r: 0.45 } },
+  egg: { small: { cx: 0.5, cy: 0.56, r: 0.35 }, big: { cx: 0.5, cy: 0.56, r: 0.38 } },
+  drop: { small: { cx: 0.5, cy: 0.6, r: 0.3 }, big: { cx: 0.5, cy: 0.6, r: 0.33 } },
+  blob: { small: { cx: 0.49, cy: 0.51, r: 0.395 }, big: { cx: 0.49, cy: 0.51, r: 0.42 } },
+  capsule: { small: { cx: 0.47, cy: 0.5, r: 0.295 }, big: { cx: 0.49, cy: 0.51, r: 0.32 } },
+  double: { small: { cx: 0.43, cy: 0.57, r: 0.3 }, big: { cx: 0.41, cy: 0.59, r: 0.335 } },
+  cluster: { small: { cx: 0.4, cy: 0.61, r: 0.26 }, big: { cx: 0.37, cy: 0.61, r: 0.3 } },
+};
+export const faceFit = (shape: BubbleShape, size: number): FaceFit => FACE_FIT[shape][size <= SMALL_AT ? "small" : "big"];
 
 type V3 = [number, number, number];
 type M3 = [V3, V3, V3];

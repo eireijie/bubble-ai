@@ -39,12 +39,11 @@
 .bub-face { position: absolute; inset: 0; }
 /*
  * The eyes (2026-12-15, "board B"): near-black pills on the bubble's own sphere, 12.7% wide and 27.6%
- * tall of the bubble (0.259 and 0.564 of the glass's radius, --bub-fr). Both sit at the middle of the
+ * tall of the bubble (0.259 and 0.564 of the glass's radius, --bub-fr: set per shape and size from bubbleFace.ts FACE_FIT, so the eyes clear the rim). Both sit at the middle of the
  * face's box; the loop slides, squashes, tips and fades them (a transform) as the face turns.
  * --bub-ek: how open they are (sleepy, listening).
  */
 .bub { --bub-fr: 0.49; --bub-ek: 1; }
-.bub-blob { --bub-fr: 0.47; }
 .bub-e { position: absolute; left: calc(50% - var(--bub-fr) * 12.95%); top: calc(50% - var(--bub-fr) * 28.2% * var(--bub-ek)); width: calc(var(--bub-fr) * 25.9%); height: calc(var(--bub-fr) * 56.4% * var(--bub-ek)); border-radius: 999px; background: var(--bub-eye); box-sizing: border-box; transform-origin: 50% 50%; transition: height 0.2s, top 0.2s; }
 /* the mouth and face wear ride along with the eyes (a matrix from the loop) */
 .bub-fw { position: absolute; inset: 0; transform-origin: 0 0; }
@@ -124,7 +123,7 @@
  * Happy eyes, after every eye style so they win (a reply landed, an agent messaged you): each eye a bold arch (∩), 1.9× an eye's width,
  * as thick as most of one. The loop swaps them in mid-blink.
  */
-.bub.bub-joy .bub-e, .bub.bub-joy .bub-e.bub-arc { background: transparent; color: transparent; width: 20.9%; height: 12.65%; left: calc(50% - 10.45%); top: calc(50% - 5%); margin-left: 0; display: block; border: max(1.5px, calc(var(--bub-s, 40px) * 0.0792)) solid var(--bub-eye); border-bottom-width: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; transition: none; }
+.bub.bub-joy .bub-e, .bub.bub-joy .bub-e.bub-arc { background: transparent; color: transparent; --bub-k: calc(var(--bub-fr) / 0.49); width: calc(20.9% * var(--bub-k)); height: calc(12.65% * var(--bub-k)); left: calc(50% - 10.45% * var(--bub-k)); top: calc(50% - 5% * var(--bub-k)); margin-left: 0; display: block; border: max(1.5px, calc(var(--bub-s, 40px) * 0.0792 * var(--bub-k))) solid var(--bub-eye); border-bottom-width: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; transition: none; }
 .bub.bub-joy .bub-e svg { display: none; }
 
 @media (prefers-reduced-motion: reduce) {

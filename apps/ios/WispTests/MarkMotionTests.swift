@@ -272,3 +272,144 @@ final class BubbleMotionTests: XCTestCase {
     XCTAssertFalse(f.moving(6000))
   }
 }
+
+/**
+ * "The eyes fit every shape and stay clear of the rainbow rim" (web: bubbleFit.test.ts): each shape's
+ * real outline (BubbleForm.parts, with the same corner rules as the painter) against both pills'
+ * edges, at every pose the face can take. Distances are fractions of the bubble's size.
+ */
+@MainActor
+final class BubbleFitTests: XCTestCase {
+  private typealias Pt = (x: Double, y: Double)
+  private let gap = 0.08
+  private let sizes: [CGFloat] = [24, 52, 80, 96, 150, 400]
+
+  /** a part's outline as a polygon in the bubble's box (0...1) */
+  private func outline(_ part: BubbleForm.Part) -> [Pt] {
+    let r = part.rect
+    let w = Double(r.width), h = Double(r.height)
+    var rx = part.radii.x.map { $0 < 0 ? min(w, h) / 2 : Double($0) * w }
+    var ry = part.radii.y.map { $0 < 0 ? min(w, h) / 2 : Double($0) * h }
+    let f = min(1, w / max(rx[0] + rx[1], 1e-6), w / max(rx[3] + rx[2], 1e-6), h / max(ry[0] + ry[3], 1e-6), h / max(ry[1] + ry[2], 1e-6))
+    rx = rx.map { $0 * f }; ry = ry.map { $0 * f }
+    let l = Double(r.minX), t = Double(r.minY)
+    var pts: [Pt] = []
+    func arc(_ cx: Double, _ cy: Double, _ ax: Double, _ ay: Double, _ a0: Double, _ a1: Double) {
+      for i in 0...48 { let a = a0 + (a1 - a0) * Double(i) / 48; pts.append((cx + ax * cos(a), cy + ay * sin(a))) }
+    }
+    let pi = Double.pi
+    arc(l + rx[0], t + ry[0], rx[0], ry[0], pi, 1.5 * pi)
+    arc(l + w - rx[1], t + ry[1], rx[1], ry[1], 1.5 * pi, 2 * pi)
+    arc(l + w - rx[2], t + h - ry[2], rx[2], ry[2], 0, 0.5 * pi)
+    arc(l + rx[3], t + h - ry[3], rx[3], ry[3], 0.5 * pi, pi)
+    guard part.rotation != 0 else { return pts }
+    let mx = l + w / 2, my = t + h / 2, a = part.rotation * pi / 180
+    return pts.map { (mx + ($0.x - mx) * cos(a) - ($0.y - my) * sin(a), my + ($0.x - mx) * sin(a) + ($0.y - my) * cos(a)) }
+  }
+  private func inside(_ poly: [Pt], _ x: Double, _ y: Double) -> Bool {
+    var c = false
+    var j = poly.count - 1
+    for i in 0..<poly.count {
+      let a = poly[i], b = poly[j]
+      if (a.y > y) != (b.y > y), x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x { c.toggle() }
+      j = i
+    }
+    return c
+  }
+  private func edge(_ poly: [Pt], _ x: Double, _ y: Double) -> Double {
+    var m = Double.infinity
+    for i in 0..<poly.count {
+      let a = poly[i], b = poly[(i + 1) % poly.count]
+      let dx = b.x - a.x, dy = b.y - a.y
+      let k = max(0, min(1, ((x - a.x) * dx + (y - a.y) * dy) / max(dx * dx + dy * dy, 1e-12)))
+      m = min(m, hypot(x - a.x - k * dx, y - a.y - k * dy))
+    }
+    return m
+  }
+
+  /**
+   * How far a point is inside the rim's inner edge, as a fraction of the bubble (negative: in the rim or
+   * outside). Round has the soft rim (clear to 84% of the radius, full at 96%; small bubbles 62% and 86%),
+   * taken at the middle of the fade; every other body a hard ring (2.4pt on small bubbles, else 3% of the
+   * size between 1.2 and 2.4pt). The smaller balls of a double or cluster are kept out of altogether.
+   */
+  private func room(_ shape: BubbleForm, _ size: CGFloat, _ polys: [[Pt]], _ x: Double, _ y: Double) -> Double {
+    let small = size <= BubbleFace.smallAt
+    let rim = shape == .round ? 0.5 * (1 - (small ? 0.74 : 0.9)) : Double(small ? 2.4 : max(1.2, min(2.4, size * 0.03))) / Double(size)
+    let d = edge(polys[0], x, y)
+    var s = (inside(polys[0], x, y) ? d : -d) - rim
+    for other in polys.dropFirst() { s = min(s, inside(other, x, y) ? -edge(other, x, y) : edge(other, x, y)) }
+    return s
+  }
+
+  private func eyeEdges(_ shape: BubbleForm, _ size: CGFloat, lx: Double, ly: Double, tw: Double) -> [Pt] {
+    let fit = shape.fit(size: size)
+    var out: [Pt] = []
+    for e in BubbleFace.pillEyes(lx: lx, ly: ly, tw: tw) where BubbleFace.opacity(e.z) >= 0.05 {
+      let rr = BubbleFace.w * fit.r / 2, half = BubbleFace.l * fit.r / 2 - rr
+      for i in 0..<40 {
+        let a = Double(i) / 40 * 2 * .pi
+        let u = rr * cos(a), v = (sin(a) >= 0 ? half : -half) + rr * sin(a)
+        out.append((fit.cx + e.x * fit.r + e.a * u + e.c * v, fit.cy + e.y * fit.r + e.b * u + e.d * v))
+      }
+    }
+    return out
+  }
+
+  /** rest, facing you, the full turn each way (the web's pointer lean is 0.5 at most) and round the circle, the rest's twist on top, and the idle glance's reach */
+  private var poses: [(name: String, lx: Double, ly: Double, tw: Double)] {
+    let rest = BubbleFace.restLook
+    var p: [(String, Double, Double, Double)] = [("rest", rest.lx, rest.ly, rest.tw), ("facing you", 0, 0, 0),
+      ("glance", rest.lx + 0.06, rest.ly + 0.05, rest.tw), ("glance", rest.lx + 0.06, rest.ly - 0.05, rest.tw),
+      ("glance", rest.lx - 0.06, rest.ly + 0.05, rest.tw), ("glance", rest.lx - 0.06, rest.ly - 0.05, rest.tw)]
+    for (n, x, y) in [("left", -0.5, 0.0), ("right", 0.5, 0), ("up", 0, 0.5), ("down", 0, -0.5)] {
+      p.append(("full turn \(n)", x, y, 0))
+      p.append(("full turn \(n), rest twist", x, y, rest.tw))
+    }
+    for i in 0..<16 { let a = Double(i) * .pi / 8; p.append(("turn \(i * 22)", 0.5 * cos(a), 0.5 * sin(a), 0)) }
+    return p
+  }
+
+  func testEveryShapeIsListedAndFitted() {
+    XCTAssertEqual(BubbleForm.allCases.count, 8)
+    for shape in BubbleForm.allCases {
+      let polys = shape.parts.map(outline)
+      for size in [CGFloat(24), 150] {
+        let f = shape.fit(size: size)
+        XCTAssertGreaterThan(f.r, 0.15, "\(shape)")
+        XCTAssertLessThanOrEqual(f.r, BubbleFace.radius, "never bigger than the approved sphere: \(shape)")
+        XCTAssertTrue(inside(polys[0], f.cx, f.cy), "the face's middle is inside the body: \(shape)")
+      }
+      XCTAssertGreaterThanOrEqual(shape.fit(size: 150).r, shape.fit(size: 24).r, "\(shape)")
+    }
+  }
+
+  func testBothEyesStayClearOfTheRimOnEveryShapeSizeAndPose() {
+    for shape in BubbleForm.allCases {
+      let polys = shape.parts.map(outline)
+      for size in sizes {
+        var worst = Double.infinity
+        var where_ = ""
+        for p in poses {
+          for pt in eyeEdges(shape, size, lx: p.lx, ly: p.ly, tw: p.tw) {
+            let r = room(shape, size, polys, pt.x, pt.y)
+            if r < worst { worst = r; where_ = p.name }
+          }
+        }
+        XCTAssertGreaterThanOrEqual(worst, gap, "\(shape) at \(size)pt, worst at: \(where_)")
+      }
+    }
+  }
+
+  func testTheCheckCatchesTheOldFit() {
+    // the old fit: every shape's sphere at 0.49 of the box, round at the middle
+    var worst = Double.infinity
+    let polys = BubbleForm.round.parts.map(outline)
+    for p in poses {
+      for e in BubbleFace.pillEyes(lx: p.lx, ly: p.ly, tw: p.tw) where BubbleFace.opacity(e.z) >= 0.05 {
+        worst = min(worst, room(.round, 52, polys, 0.5 + e.x * BubbleFace.radius, 0.5 + e.y * BubbleFace.radius))
+      }
+    }
+    XCTAssertLessThan(worst, gap)
+  }
+}
