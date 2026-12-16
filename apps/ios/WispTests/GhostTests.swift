@@ -256,8 +256,8 @@ final class GhostTests: XCTestCase {
     let window = UIWindow(windowScene: scene)
     let grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(76)), count: 4), spacing: 8) {
       ForEach(0..<36) { i in
-        // big bubbles idle on their own (small ones sit still until something happens)
-        GhostView(look: nil, seed: "agent-\(i)", size: 68, mood: GhostMood.allCases[i % GhostMood.allCases.count], hero: true)
+        // bubbles at rest only draw when they glance or blink; working ones keep moving (the three dots)
+        GhostView(look: nil, seed: "agent-\(i)", size: 68, mood: i % 2 == 0 ? .working : .thinking)
       }
     }.environment(\.scenePhase, .active)
       .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)

@@ -16,7 +16,8 @@ struct BubblePose: Equatable {
   var pitch: Double
   var roll: Double
 
-  static let rest = BubblePose(yaw: 28, pitch: 14, roll: 16)
+  /** at rest: face turned up and to the right, rolled (BubbleFace.restLook) */
+  static let rest: BubblePose = { let p = BubbleFace.lookToPose(lx: BubbleFace.restLook.lx, ly: BubbleFace.restLook.ly, tw: BubbleFace.restLook.tw); return BubblePose(yaw: p.yaw, pitch: p.pitch, roll: p.roll) }()
   static let front = BubblePose(yaw: 0, pitch: 0, roll: 0)
   static let tumble = BubblePose(yaw: -30, pitch: -26, roll: -28)
   static let lean = BubblePose(yaw: 9, pitch: 7, roll: 3)
@@ -27,6 +28,11 @@ struct BubblePose: Equatable {
 }
 
 enum BubbleMath {
+  /** the look a pose means (for starting the face's own loop from where a sequence left it) */
+  static func poseNow(_ p: BubblePose) -> (lx: Double, ly: Double, tw: Double) {
+    let k = BubbleFace.poseToLook(yaw: p.yaw, pitch: p.pitch, roll: p.roll)
+    return (k.lx, k.ly, k.tw)
+  }
   static let d2r = Double.pi / 180
   static let r2d = 180 / Double.pi
   static let tau = Double.pi * 2
@@ -155,6 +161,197 @@ enum BubbleMath {
     let ph = tau * t / 1.2 - Double(i) * 0.95
     let v = cos(ph)
     return (off + sin(ph * 0.5 + Double(i)) * 0.015, -sin(ph) * 0.12, 1 - 0.07 * v, 1 + 0.07 * v)
+  }
+}
+
+// MARK: the face (board B)
+
+/**
+ * The bubble's face (2026-12-15, owner-approved "board B"): two near-black pills on the bubble's own
+ * sphere, turned up and to the right at rest. The same numbers as the web's bubbleFace.ts. A look is
+ * where the face points (lx, ly) and a twist `tw` (degrees) about its own axis; times are ms.
+ */
+enum BubbleFace {
+  static let lon = 18.2, lat = -0.5, w = 0.259, l = 0.564
+  static let restLook = (lx: 0.355, ly: 0.465, tw: 29.5)
+  /** the glass's radius in the bubble's box; the blob's is a touch smaller */
+  static let radius = 0.49, radiusBlob = 0.47
+  private static let d2r = Double.pi / 180, r2d = 180 / Double.pi
+
+  typealias M3 = [[Double]]
+
+  static func lookRot(_ lx: Double, _ ly: Double, _ twDeg: Double, lz: Double? = nil) -> M3 {
+    let c = lz ?? sqrt(max(0, 1 - lx * lx - ly * ly))
+    var ax = -ly, ay = lx
+    let s = hypot(ax, ay)
+    let t = twDeg * d2r, ct = cos(t), st = sin(t)
+    let T: M3 = [[ct, -st, 0], [st, ct, 0], [0, 0, 1]]
+    let A: M3
+    if s < 1e-9 { A = c < 0 ? [[-1, 0, 0], [0, 1, 0], [0, 0, -1]] : [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }
+    else {
+      ax /= s; ay /= s
+      let k = 1 - c
+      A = [[c + ax * ax * k, ax * ay * k, ay * s], [ax * ay * k, c + ay * ay * k, -ax * s], [-ay * s, ax * s, c]]
+    }
+    var M: M3 = Array(repeating: [0, 0, 0], count: 3)
+    for i in 0..<3 { for j in 0..<3 { for q in 0..<3 { M[i][j] += A[i][q] * T[q][j] } } }
+    return M
+  }
+  private static func mv(_ M: M3, _ v: (Double, Double, Double)) -> (Double, Double, Double) {
+    (M[0][0] * v.0 + M[0][1] * v.1 + M[0][2] * v.2, M[1][0] * v.0 + M[1][1] * v.1 + M[1][2] * v.2, M[2][0] * v.0 + M[2][1] * v.1 + M[2][2] * v.2)
+  }
+
+  struct Pill {
+    /** centre on the unit sphere, y down; z is how far it faces you */
+    var x, y, z: Double
+    /** the pill's own axes as a matrix(a, b, c, d); c and d carry the blink */
+    var a, b, c, d: Double
+  }
+  /** The two pills for a look; `open` (0...1) squashes them for a blink. */
+  static func pillEyes(lx: Double, ly: Double, tw: Double, open: Double = 1, lz: Double? = nil) -> [Pill] {
+    let M = lookRot(lx, ly, tw, lz: lz)
+    let ph = lat * d2r
+    return [-1.0, 1.0].map { sd in
+      let la = sd * lon * d2r
+      let E = mv(M, (cos(ph) * sin(la), sin(ph), cos(ph) * cos(la)))
+      let U = mv(M, (cos(la), 0, -sin(la)))
+      let V = mv(M, (-sin(ph) * sin(la), cos(ph), -sin(ph) * cos(la)))
+      return Pill(x: E.0, y: -E.1, z: E.2, a: U.0, b: -U.1, c: -V.0 * open, d: V.1 * open)
+    }
+  }
+  static func opacity(_ z: Double) -> Double { max(0, min(1, z / 0.12)) }
+  static func open(forBlink closed: Double) -> Double { 1 - 0.88 * closed }
+
+  /** the look a pose (yaw and pitch in degrees, roll clockwise +) means, and back; a spin keeps a look at its back (lz < 0) */
+  static func poseToLook(yaw: Double, pitch: Double, roll: Double) -> (lx: Double, ly: Double, lz: Double, tw: Double) {
+    let y = yaw * d2r, p = pitch * d2r
+    return (sin(y), cos(y) * sin(p), cos(y) * cos(p), -roll)
+  }
+  static func lookToPose(lx: Double, ly: Double, tw: Double) -> (yaw: Double, pitch: Double, roll: Double) {
+    let lz = sqrt(max(0, 1 - lx * lx - ly * ly))
+    return (atan2(lx, hypot(ly, lz)) * r2d, atan2(ly, lz) * r2d, -tw)
+  }
+
+  // turns: each of the three numbers has its own curve (the measured ones)
+  enum Curve {
+    case quad(from: Double, to: Double, t0: Double, dur: Double, delay: Double)
+    case expo(from: Double, to: Double, t0: Double, tau: Double)
+
+    func value(_ now: Double) -> Double {
+      switch self {
+      case let .quad(from, to, t0, dur, delay):
+        let p = max(0, min(1, (now - t0 - delay) / dur))
+        return from + (to - from) * (1 - (1 - p) * (1 - p))
+      case let .expo(from, to, t0, tau):
+        return to + (from - to) * exp(-max(0, now - t0) / tau)
+      }
+    }
+    func arrived(_ now: Double) -> Bool {
+      switch self {
+      case let .quad(_, _, t0, dur, delay): return now - t0 - delay >= dur
+      case let .expo(from, to, t0, tau): return abs(from - to) * exp(-max(0, now - t0) / tau) < 0.0015
+      }
+    }
+    var target: Double {
+      switch self { case let .quad(_, to, _, _, _): return to; case let .expo(_, to, _, _): return to }
+    }
+  }
+
+  enum Mode { case rest, follow, script }
+
+  struct State {
+    var lx: Curve, ly: Curve, tw: Curve
+    var mode = Mode.rest
+    var busy = 0.0
+    var nextGl: Double, glBack = 0.0, nextBl: Double, blT = -1e9
+
+    /** a face at rest; the first glance and blink come at their own random times so a screen of bubbles never moves together */
+    init(now: Double, rand: () -> Double = { Double.random(in: 0..<1) }) {
+      func still(_ v: Double) -> Curve { .expo(from: v, to: v, t0: 0, tau: 1) }
+      lx = still(BubbleFace.restLook.lx); ly = still(BubbleFace.restLook.ly); tw = still(BubbleFace.restLook.tw)
+      nextGl = now + 1500 + rand() * 4000
+      nextBl = now + 1500 + rand() * 5000
+    }
+
+    func cur(_ now: Double) -> (lx: Double, ly: Double, tw: Double) { (lx.value(now), ly.value(now), tw.value(now)) }
+
+    /** face you: sideways in 290 ms, up and the twist settle fast */
+    mutating func turnTo(_ now: Double, _ tx: Double, _ ty: Double) {
+      let c = cur(now)
+      lx = .quad(from: c.lx, to: tx, t0: now, dur: 290, delay: 0)
+      ly = .expo(from: c.ly, to: ty, t0: now, tau: 78)
+      tw = .expo(from: c.tw, to: 0, t0: now, tau: 72)
+    }
+    /** back to rest in 370 ms: sideways first, then up, the roll last */
+    mutating func toRest(_ now: Double) {
+      let c = cur(now)
+      lx = .quad(from: c.lx, to: BubbleFace.restLook.lx, t0: now, dur: 200, delay: 0)
+      ly = .quad(from: c.ly, to: BubbleFace.restLook.ly, t0: now, dur: 370, delay: 0)
+      tw = .quad(from: c.tw, to: BubbleFace.restLook.tw, t0: now, dur: 270, delay: 33)
+    }
+    /** start from where a sequence left it; it eases back to rest from there */
+    mutating func from(_ now: Double, lx x: Double, ly y: Double, tw t: Double) {
+      lx = .expo(from: x, to: x, t0: now, tau: 1); ly = .expo(from: y, to: y, t0: now, tau: 1); tw = .expo(from: t, to: t, t0: now, tau: 1)
+      mode = .script; busy = 0
+    }
+    mutating func follow(_ now: Double, _ tx: Double, _ ty: Double) {
+      let c = cur(now)
+      lx = .expo(from: c.lx, to: tx, t0: now, tau: 80)
+      ly = .expo(from: c.ly, to: ty, t0: now, tau: 80)
+      tw = .expo(from: c.tw, to: 0, t0: now, tau: 72)
+    }
+
+    /** one step of its own behaviour: `look` is where to look while something points at it (nothing on a phone), else it rests, glancing every 3-6 s; blinks every 4-7 s */
+    mutating func step(_ now: Double, look: (Double, Double)? = nil, rand: () -> Double = { Double.random(in: 0..<1) }) {
+      if now >= busy {
+        if let look {
+          if mode != .follow { turnTo(now, look.0, look.1); mode = .follow }
+          else if abs(look.0 - lx.target) > 0.01 || abs(look.1 - ly.target) > 0.01 { follow(now, look.0, look.1) }
+        } else {
+          if mode != .rest { toRest(now); mode = .rest; nextGl = now + 2500 }
+          if glBack != 0, now > glBack {
+            glBack = 0
+            let q = cur(now)
+            lx = .expo(from: q.lx, to: BubbleFace.restLook.lx, t0: now, tau: 60)
+            ly = .expo(from: q.ly, to: BubbleFace.restLook.ly, t0: now, tau: 60)
+          }
+          if now > nextGl {
+            nextGl = now + 3000 + rand() * 3000
+            glBack = now + 600 + rand() * 600
+            let q = cur(now)
+            lx = .expo(from: q.lx, to: BubbleFace.restLook.lx + (rand() * 2 - 1) * 0.06, t0: now, tau: 60)
+            ly = .expo(from: q.ly, to: BubbleFace.restLook.ly + (rand() * 2 - 1) * 0.05, t0: now, tau: 60)
+          }
+        }
+      }
+      if now > nextBl { blT = now; nextBl = now + 4000 + rand() * 3000 }
+    }
+
+    /** a tap: face the screen, blink, then go back (1.6 s) */
+    mutating func tap(_ now: Double) {
+      busy = now + 1600; mode = .script
+      turnTo(now, 0, -0.02)
+      blT = now + 160; nextBl = now + 5000
+    }
+
+    /** how shut the eyes are (0 open ... 1 shut): a 150 ms blink */
+    func blinkClosed(_ now: Double) -> Double {
+      let p = (now - blT) / 150
+      return p < 0 || p > 1 ? 0 : 1 - abs(2 * p - 1)
+    }
+
+    /** still turning or blinking (otherwise it can sleep until `nextEvent`) */
+    func moving(_ now: Double) -> Bool {
+      if !lx.arrived(now) || !ly.arrived(now) || !tw.arrived(now) { return true }
+      return now - blT < 160 && now >= blT - 1
+    }
+    func nextEvent(_ now: Double) -> Double {
+      if busy > now { return min(busy, nextBl) }
+      if mode == .script { return now }
+      var t = min(nextBl, nextGl)
+      if glBack != 0 { t = min(t, glBack) }
+      return t
+    }
   }
 }
 

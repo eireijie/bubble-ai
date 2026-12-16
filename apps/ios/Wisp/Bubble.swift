@@ -113,6 +113,8 @@ enum BubbleColors {
  */
 final class BubbleTouch: UIGestureRecognizer, UIGestureRecognizerDelegate {
   nonisolated(unsafe) static var point: CGPoint?
+  /** posted when a finger lands, with its window position: a tap on a bubble makes it face the screen and blink */
+  static let began = Notification.Name("BubbleTouchBegan")
   private static var installed = Set<ObjectIdentifier>()
 
   /** Adds the watcher to every window of the app once. */
@@ -130,7 +132,10 @@ final class BubbleTouch: UIGestureRecognizer, UIGestureRecognizerDelegate {
     }
   }
 
-  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { Self.point = touches.first?.location(in: nil) }
+  override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+    Self.point = touches.first?.location(in: nil)
+    if let p = Self.point { NotificationCenter.default.post(name: Self.began, object: NSValue(cgPoint: p)) }
+  }
   override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) { Self.point = touches.first?.location(in: nil) }
   override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { Self.point = nil; state = .failed }
   override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { Self.point = nil; state = .failed }
@@ -143,6 +148,10 @@ final class BubbleTouch: UIGestureRecognizer, UIGestureRecognizerDelegate {
  * Mutated while it draws, like the web's per-bubble state in bubbleLoop.ts.
  */
 final class BubbleLive {
+  /** its own face: rest, glance, blink (BubbleFace), and the last pose drawn */
+  var face = BubbleFace.State(now: Date().timeIntervalSinceReferenceDate * 1000)
+  /** a sequence or the dots drove the pose: the next idle frame starts from where it left off */
+  var seed = true
   var frame: CGRect = .zero
   var pose = BubblePose.rest
   var cx = 0.0, cy = 0.0, hold = 0.0, grow = 0.0
@@ -219,7 +228,8 @@ struct BubblePainter {
   }
   private var small: Bool { size <= 80 }
   /** a round bubble with nothing worn on its body turns all of it when it tips (it looks the same); others tip just the face */
-  private var bodyRolls: Bool { shape == .round && !worn.hatted && !["bowtie", "scarf", "tie"].contains(worn.accessory) }
+  /** (2026-12-15: the glass never rolls; the face's own roll is in its 3D turn, BubbleFace) */
+  private var bodyRolls: Bool { false }
   private var face: BubbleMath.Face {
     BubbleMath.projectFace(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: bodyRolls ? 0 : frame.pose.roll)
   }
@@ -359,29 +369,32 @@ struct BubblePainter {
    */
   private func drawEyes(_ ctx: GraphicsContext, face f: BubbleMath.Face) {
     let s = size
-    var top: CGFloat = 0.38, height: CGFloat = 0.17
+    // how open a mood's eyes are against plain ones (web --bub-ek)
+    let ek: CGFloat
     switch mood {
-    case .waiting: top = 0.35; height = 0.21
-    case .listening: top = 0.36; height = 0.20
-    case .asleep: top = 0.41; height = 0.12
-    default: break
+    case .waiting: ek = 1.2
+    case .listening: ek = 1.15
+    case .asleep: ek = 0.7
+    default: ek = 1
     }
-    var w0 = s * 0.11
-    if worn.eyes == "big" { top = 0.365; height = 0.20; w0 = s * 0.14 }
-    let h0 = s * height
-    // a mood's eyes sit a little higher or lower than plain ones
-    let moodDy = (top + height / 2 - 0.465) * s
     let eye = ink
     let fx = shape.face.x * s, fy = shape.face.y * s
+    let fr = CGFloat(shape == .blob ? BubbleFace.radiusBlob : BubbleFace.radius)
     let blink = CGFloat(frame.blink)
     let grow = CGFloat(frame.grow)
-    for (i, e) in f.eyes.enumerated() where e.opacity > 0.001 {
+    let look = BubbleFace.poseToLook(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: frame.pose.roll)
+    // pills 12.7% wide and 27.6% tall of the bubble (0.259 and 0.564 of the glass's radius)
+    let w0 = s * fr * CGFloat(BubbleFace.w), h0 = s * fr * CGFloat(BubbleFace.l) * ek
+    let open = frame.happy || worn.eyes == "happy" ? 1 : BubbleFace.open(forBlink: Double(blink))
+    let pills = BubbleFace.pillEyes(lx: look.lx, ly: look.ly, tw: look.tw, open: open, lz: look.lz)
+    for (i, e) in pills.enumerated() {
+      let op = BubbleFace.opacity(e.z)
+      guard op > 0.001 else { continue }
       var c = ctx
-      c.opacity *= e.opacity
-      let cx = CGFloat(e.x) * s + fx, cy = CGFloat(e.y) * s + fy + moodDy
-      c.translateBy(x: cx, y: cy)
-      c.rotate(by: .degrees(e.angle))
-      let ws = CGFloat(e.sx), hs = CGFloat(e.sy)
+      c.opacity *= op
+      c.translateBy(x: (0.5 + CGFloat(e.x) * fr) * s + fx, y: (0.5 + CGFloat(e.y) * fr) * s + fy)
+      let ws = CGFloat(hypot(e.a, e.b)), hs = CGFloat(hypot(e.c, e.d))
+      c.rotate(by: .radians(atan2(e.b, e.a)))
       if frame.happy {
         // big happy eyes: a bold arch (∩), wider than an open eye, as thick as most of one
         let base = s * 0.11 * (1 + 0.1 * grow)
@@ -405,21 +418,21 @@ struct BubblePainter {
         c.stroke(arc, with: .color(eye), style: StrokeStyle(lineWidth: 1.8 * k, lineCap: .round))
         continue
       }
-      // a blink closes it to a slit 0.42 of its width tall
-      let w = w0 * ws * (1 + 0.1 * grow)
-      let open = h0 * (1 + 0.15 * grow)
-      let eh = (open + (0.42 * w0 - open) * blink) * hs
-      let r = CGRect(x: -w / 2, y: -eh / 2, width: w, height: eh)
-      c.fill(Path(ellipseIn: r), with: .color(eye))
+      // the pill, drawn in its own axes and carried by the sphere's matrix (the blink is in c and d)
+      c.rotate(by: .radians(-atan2(e.b, e.a)))
+      c.concatenate(CGAffineTransform(a: e.a, b: e.b, c: e.c, d: e.d, tx: 0, ty: 0))
+      let r = CGRect(x: -w0 / 2, y: -h0 / 2, width: w0, height: h0)
+      let pill = Path(roundedRect: r, cornerRadius: w0 / 2)
+      c.fill(pill, with: .color(eye))
       // big and sparkly eyes catch the light (web: radial-gradient shines)
       var shines: [(CGFloat, CGFloat, CGFloat, Double)] = []
-      if worn.eyes == "big" { shines = [(0.64, 0.30, hypot(0.64 * w, 0.70 * eh) * 0.16, 1)] }
-      if worn.eyes == "sparkle" { shines = [(0.66, 0.27, hypot(0.66 * w, 0.73 * eh) * 0.18, 1), (0.34, 0.72, hypot(0.66 * w, 0.72 * eh) * 0.10, 0.8)] }
+      if worn.eyes == "big" { shines = [(0.64, 0.30, hypot(0.64 * w0, 0.70 * h0) * 0.16, 1)] }
+      if worn.eyes == "sparkle" { shines = [(0.66, 0.27, hypot(0.66 * w0, 0.73 * h0) * 0.18, 1), (0.34, 0.72, hypot(0.66 * w0, 0.72 * h0) * 0.10, 0.8)] }
       guard !shines.isEmpty else { continue }
       var lit = c
-      lit.clip(to: Path(ellipseIn: r))
+      lit.clip(to: pill)
       for (x, y, rad, a) in shines {
-        let p = CGPoint(x: r.minX + x * w, y: r.minY + y * eh)
+        let p = CGPoint(x: r.minX + x * w0, y: r.minY + y * h0)
         lit.fill(Path(ellipseIn: CGRect(x: p.x - rad, y: p.y - rad, width: rad * 2, height: rad * 2)), with: .color(.white.opacity(a)))
       }
     }

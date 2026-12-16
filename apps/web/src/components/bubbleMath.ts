@@ -8,6 +8,8 @@
  * reach the edge and fades them as they go round the back. Roll tips the face.
  */
 
+import { REST_POSE } from "./bubbleFace.ts";
+
 export const D2R = Math.PI / 180;
 export const R2D = 180 / Math.PI;
 export const TAU = Math.PI * 2;
@@ -15,8 +17,8 @@ export const TAU = Math.PI * 2;
 /** yaw, pitch, roll in degrees, and a scale (kept at 1; it rides along when poses are blended) */
 export type Pose = [number, number, number, number];
 
-/** at rest: still, face turned up and to the right, tipped a little */
-export const REST: Pose = [28, 14, 16, 1];
+/** at rest: face turned up and to the right, rolled (bubbleFace.ts REST_LOOK) */
+export const REST: Pose = [REST_POSE[0], REST_POSE[1], REST_POSE[2], 1];
 /** facing you */
 export const FRONT: Pose = [0, 0, 0, 1];
 /** rolled forward and down-left, as it shrinks into the three dots */
