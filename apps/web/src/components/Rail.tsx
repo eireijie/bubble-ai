@@ -401,7 +401,7 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
             {/* the window-button row: + sits beside the traffic lights */}
             <div className="r11-toprow flex shrink-0 items-center justify-end gap-2 px-1">{plus(32)}</div>
             {/* the chats run to the bottom and scroll under the glass strip; the padding lets the last one clear it */}
-            <div className="side-list -mx-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-[78px]">
+            <div className="side-list -mx-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-[64px]">
               <SideList chats={chats} lines={lines} active={active} />
             </div>
             <a href={profile} data-tour="you" aria-label={youLabel} title="Your profile and settings" aria-current={profileOn ? "page" : undefined} className="you-strip">
