@@ -213,7 +213,7 @@ describe("one loop for every bubble (2026-11-30)", () => {
     page();
     const b = fakeBubble();
     const h = mountBubble(b.el, opts({ working: true }));
-    expect(b.dots.props.get("opacity")).toBe("1.000");
+    expect(b.dots.props.get("opacity")).toBe("1");
     expect(b.body.props.get("opacity")).toBe("0.000");
     h.unmount();
   });
@@ -226,10 +226,11 @@ describe("one loop for every bubble (2026-11-30)", () => {
     motion.reduced = true;
     const b = fakeBubble();
     const h = mountBubble(b.el, opts({ moving: false, working: true }));
-    // the same rest pose a moving bubble starts in, and no dots
+    // the same rest pose a moving bubble starts in; working, it keeps the three dots, side by side and still
     expect(b.eyes[0].props.get("transform")).toBe(resting.eyes[0].props.get("transform"));
     expect(b.eyes[0].props.get("transform")).not.toContain("NaN");
-    expect(b.dots.props.get("opacity")).toBe("0.000");
+    expect(b.dots.props.get("opacity")).toBe("1");
+    expect(b.dots.props.get("visibility")).toBe("visible");
     expect(frames).toHaveLength(0);
     h.unmount();
   });
