@@ -31,8 +31,8 @@ function snippetHtml(s: string): string {
 export function RightPanel({ info, graph, tab, setTab, readOnly, onOpen, onWrite, onChanged, sheet }: { sheet?: boolean; info: NoteInfo | null; graph: GraphData | null; tab: RightTab; setTab: (t: RightTab) => void; readOnly?: boolean; onOpen: (path: string, fresh: boolean) => void; onWrite?: (title: string) => void; onChanged: () => void }) {
   const seg = "grid h-7 flex-1 place-items-center rounded-[6px] text-muted outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40 aria-pressed:bg-chip aria-pressed:text-ink";
   return (
-    <aside aria-label="About this note" className={cx("flex shrink-0 flex-col", sheet ? "h-full w-full" : "w-[300px] border-l border-line bg-sidebar/40")}>
-      <div className="flex h-12 shrink-0 items-center gap-1 px-2.5">
+    <aside aria-label="About this note" className={cx("flex shrink-0 flex-col", sheet ? "h-full w-full" : "w-[300px] border-l border-line")}>
+      <div className="flex h-11 shrink-0 items-center gap-1 px-2.5">
         <button className={seg} aria-pressed={tab === "links"} onClick={() => setTab("links")} aria-label="Links" title="Links">
           <Link2 size={16} />
         </button>
