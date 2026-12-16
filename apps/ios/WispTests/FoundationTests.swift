@@ -37,6 +37,21 @@ final class FoundationTests: XCTestCase {
     XCTAssertNotNil(list.first?.lastAt)
   }
 
+  func testTeamWithNoMessagesCountsFromWhenItWasMadeAndEmptyAgentChatsGoLast() {
+    let agents = [agent("a1")]
+    let dm = channel("d1", name: "dm:u:a1", kind: "dm")
+    var fresh = channel("c1", name: "Launch")
+    fresh.createdAt = "2026-10-21T10:00:00Z"
+    let messages = ["d1": [message("m1", "d1", at: "2026-10-20T10:00:00Z")]]
+    let find: (Channel) -> Agent? = { ch in agents.first { ch.name.hasSuffix($0.id) } }
+    let list = ChatList.entries(agents: agents, channels: [dm, fresh], messages: messages, dmAgent: find)
+    XCTAssertEqual(list.map(\.name), ["Launch", "A1"])
+    XCTAssertNotNil(list.first?.lastAt, "the row shows a time")
+    let empty = ChatList.entries(agents: agents, channels: [fresh], messages: [:], dmAgent: find)
+    XCTAssertEqual(empty.map(\.name), ["Launch", "A1"], "an agent with no chat yet has no time and goes below")
+    XCTAssertNil(empty.last?.lastAt)
+  }
+
   func testTimeText() {
     var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
     let now = Date(timeIntervalSince1970: 1_792_000_000)
