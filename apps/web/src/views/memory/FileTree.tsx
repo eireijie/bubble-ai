@@ -160,6 +160,7 @@ export function FileTree({ notes, active, reveal, readOnly, actions, header }: {
               setMenu({ x: e.clientX, y: e.clientY, path: dir, folder: true });
             }}
             aria-expanded={isOpen}
+            aria-label={depth === 0 ? label(n.name) : n.name}
             className={cx(row, depth === 0 ? "font-semibold text-ink" : "text-ink/80", "hover:bg-hover")}
             style={pad}
           >

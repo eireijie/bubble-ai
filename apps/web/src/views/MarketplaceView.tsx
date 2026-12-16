@@ -1161,7 +1161,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
         {searching && !shownSections.some((s) => s.rows.length || s.cards) && !stillLoading && <p className="py-[60px] text-center text-[14px] text-muted">Nothing matches. Ask your agent to find it.</p>}
         {canEdit && !searching && (chip === "all" || chip === "apps" || chip === "skills") && (
           <section aria-label="Make or bring your own" className="mx-3 mt-4 border-t border-[var(--pop-line)]">
-            <button type="button" aria-expanded={making} onClick={() => setMaking(!making)} className="flex h-[52px] w-full items-center text-left text-[14px] text-muted outline-none hover:text-ink focus-visible:ring-3 focus-visible:ring-ring/40">
+            <button type="button" aria-label="Make or bring your own" aria-expanded={making} onClick={() => setMaking(!making)} className="flex h-[52px] w-full items-center text-left text-[14px] text-muted outline-none hover:text-ink focus-visible:ring-3 focus-visible:ring-ring/40">
               <span className="flex-1">Make or bring your own</span>
               <ChevronRight size={14} aria-hidden className={cx(making && "rotate-90")} />
             </button>
