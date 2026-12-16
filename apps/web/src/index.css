@@ -23,42 +23,44 @@
      colour is each agent's own; Bubble AI violet marks app-level actions and your own bubbles. */
   --gc: 0;
   --gh: 0;
-  --app: #f5f5f5; /* window + sidebar */
-  --panel: #ffffff; /* content */
-  --bg: #f6f6f6; /* quiet surfaces inside content */
+  --app: oklch(1 0 285); /* the one background: window, chat, Memory (sidebar tints over it) */
+  --panel: oklch(1 0 285); /* content */
+  --raised: oklch(0.947 0.012 285); /* agent bubbles, cards, inputs */
+  --selected: oklch(0.908 0.017 285); /* selected row */
+  --bg: var(--raised); /* quiet surfaces inside content */
   --sidebar: var(--app);
-  --side-hover: rgb(28 28 28 / 0.05);
-  --side-active: rgb(28 28 28 / 0.06);
-  --ink: #1c1c1c;
-  --muted: rgb(28 28 28 / 0.68);
-  --faint: rgb(28 28 28 / 0.5);
-  --line: rgb(28 28 28 / 0.08);
-  --line2: rgb(28 28 28 / 0.14);
-  --edge: rgb(28 28 28 / 0.1);
-  --input: rgb(28 28 28 / 0.16);
-  --hover: rgb(28 28 28 / 0.05);
-  --chip: rgb(28 28 28 / 0.06);
-  --code: #f6f6f6;
+  --side-hover: oklch(0.947 0.012 285 / 0.6);
+  --side-active: var(--selected);
+  --ink: oklch(0.160 0.005 285);
+  --muted: oklch(0.382 0.006 285);
+  --faint: oklch(0.524 0.006 285);
+  --line: oklch(0.820 0.012 285);
+  --line2: oklch(0.820 0.012 285);
+  --edge: oklch(0.820 0.012 285);
+  --input: oklch(0.820 0.012 285);
+  --hover: oklch(0.947 0.012 285);
+  --chip: var(--raised);
+  --code: var(--raised);
   --ok: var(--st-online);
   --warn: var(--st-needs);
   --bad: var(--st-problem);
   --info: var(--st-working);
   /* Bubble AI violet: app-level actions (New agent), your bubbles, the call orb */
-  --wisp: #a98bf5;
-  --wisp-ink: #161616;
+  --wisp: oklch(0.528 0.170 290);
+  --wisp-ink: oklch(0.990 0 290);
   /* the same violet, deep enough for icons and words on white; and a faint wash of it */
-  --wisp-strong: #7a5bdc;
-  --wisp-soft: rgb(169 139 245 / 0.14);
-  --switch-on: #8466ea;
+  --wisp-strong: oklch(0.528 0.170 290);
+  --wisp-soft: oklch(0.528 0.170 290 / 0.12);
+  --switch-on: oklch(0.528 0.170 290);
   /* unread counts: ink, like the canvas sidebar */
   --badge: var(--ink);
   --badge-ink: var(--panel);
   /* cards inside a panel and controls (circle and pill buttons, search fields) */
-  --card: #f6f6f6;
-  --control: #ffffff;
-  --control-line: rgb(28 28 28 / 0.14);
-  --glass-bg: #ffffff;
-  --float: #ffffff; /* floating cards: the call, menus */
+  --card: var(--raised);
+  --control: var(--raised);
+  --control-line: oklch(0.820 0.012 285);
+  --glass-bg: oklch(1 0 285);
+  --float: oklch(1 0 285); /* floating cards: the call, menus */
   --shadow: 0 2px 8px rgb(0 0 0 / 0.06);
   --shadow-float: 0 18px 50px rgb(0 0 0 / 0.16);
   --ghost-shadow: oklch(0.2 0 0 / 0.14);
@@ -94,7 +96,7 @@
   --accent-more: var(--ink);
   --st-online: #1a7f37;
   --st-working: #0062cc;
-  --st-needs: #b25e00;
+  --st-needs: oklch(0.628 0.160 70);
   --st-problem: #c9271e;
   --tool-teach: #c9271e;
   --tool-clip: #8a6d00;
@@ -106,29 +108,33 @@
 
 :root[data-mode="dark"] {
   /* the greys Grok Bot uses in the dark: #121212 page, #0e0e0e sidebar, #1f1f1f bubbles */
-  --wisp-strong: #bba5fa;
-  --wisp-soft: rgb(169 139 245 / 0.16);
-  --switch-on: #8d70ee;
-  --app: #0e0e0e;
-  --panel: #121212;
-  --bg: #1b1b1b;
-  --card: #1b1b1b;
-  --control: #1f1f1f;
-  --control-line: rgb(255 255 255 / 0.14);
-  --side-hover: rgb(255 255 255 / 0.05);
-  --side-active: rgb(255 255 255 / 0.07);
-  --ink: #f5f5f5;
-  --muted: rgb(245 245 245 / 0.64);
-  --faint: rgb(245 245 245 / 0.48);
-  --line: rgb(255 255 255 / 0.07);
-  --line2: rgb(255 255 255 / 0.14);
-  --edge: rgb(255 255 255 / 0.08);
-  --input: rgb(255 255 255 / 0.14);
-  --hover: rgb(255 255 255 / 0.07);
-  --chip: #1f1f1f;
-  --code: #0e0e0e;
-  --glass-bg: #1f1f1f;
-  --float: #1f1f1f;
+  --wisp: oklch(0.764 0.150 290);
+  --wisp-ink: oklch(0.200 0.050 290);
+  --wisp-strong: oklch(0.764 0.150 290);
+  --wisp-soft: oklch(0.764 0.150 290 / 0.16);
+  --switch-on: oklch(0.764 0.150 290);
+  --app: oklch(0.199 0.012 285);
+  --panel: oklch(0.199 0.012 285);
+  --raised: oklch(0.270 0.014 285);
+  --selected: oklch(0.290 0.017 285);
+  --bg: var(--raised);
+  --card: var(--raised);
+  --control: var(--raised);
+  --control-line: oklch(0.360 0.012 285);
+  --side-hover: oklch(0.270 0.014 285 / 0.6);
+  --side-active: var(--selected);
+  --ink: oklch(0.954 0.004 285);
+  --muted: oklch(0.760 0.005 285);
+  --faint: oklch(0.600 0.006 285);
+  --line: oklch(0.360 0.012 285);
+  --line2: oklch(0.360 0.012 285);
+  --edge: oklch(0.360 0.012 285);
+  --input: oklch(0.360 0.012 285);
+  --hover: oklch(0.270 0.014 285);
+  --chip: var(--raised);
+  --code: var(--raised);
+  --glass-bg: var(--raised);
+  --float: var(--raised);
   --shadow: 0 2px 8px oklch(0 0 0 / 0.25);
   --shadow-float: 0 18px 50px rgb(0 0 0 / 0.55);
   --ghost-shadow: oklch(0 0 0 / 0.42);
@@ -152,7 +158,7 @@
   --accent-more: var(--ink);
   --st-online: #30d158;
   --st-working: #0a84ff;
-  --st-needs: #ff9f0a;
+  --st-needs: oklch(0.800 0.160 70);
   --st-problem: #ff453a;
   --tool-teach: #ff453a;
   --tool-clip: #ffd60a;
@@ -164,10 +170,6 @@
 
 /* phones: the ground is #161618 and pages sit straight on it; cards are a step lighter */
 @media (max-width: 767px) {
-  :root[data-mode="dark"] {
-    --app: #121212;
-    --panel: #121212;
-  }
 }
 
 /*
@@ -460,8 +462,8 @@ body {
 :root[data-mode="dark"] { --vault-link: #b9a2f8; }
 
 /* chat bubbles, like Messages: yours blue on the right, everyone else's grey on the left */
-:root { --bubble-me: var(--wisp); --bubble-me-ink: var(--wisp-ink); --bubble-them: rgb(28 28 28 / 0.055); }
-:root[data-mode="dark"] { --bubble-them: #1f1f1f; }
+:root { --bubble-me: var(--wisp); --bubble-me-ink: var(--wisp-ink); --bubble-them: var(--raised); }
+:root[data-mode="dark"] { --bubble-them: var(--raised); }
 .bubble { padding: 9px 14px; border-radius: 18px; width: fit-content; max-width: 100%; line-height: 22px; }
 @media (min-width: 768px) { .bubble { padding: 11px 17px; border-radius: 22px; max-width: 100%; line-height: 25px; } }
 .bubble.them { background: var(--bubble-them); color: var(--ink); }
@@ -1151,11 +1153,11 @@ body.side-resizing iframe { pointer-events: none; }
    painted behind everything; None is the plain app colour. The sidebar runs to the window's edges as
    a see-through tint over that same background, with one thin line down its right edge, and the chat
    has no box of its own. */
-:root { --wall: var(--chat-wall-light, var(--app)); --side-tint: rgb(0 0 0 / 0.06); --side-line: rgb(0 0 0 / 0.08); }
-:root[data-mode="dark"] { --wall: var(--chat-wall-dark, var(--app)); --side-tint: rgb(0 0 0 / 0.32); --side-line: rgb(255 255 255 / 0.09); }
+:root { --wall: var(--chat-wall-light, var(--app)); --side-tint: rgb(0 0 0 / 0.06); --side-line: oklch(0.820 0.012 285); }
+:root[data-mode="dark"] { --wall: var(--chat-wall-dark, var(--app)); --side-tint: rgb(0 0 0 / 0.32); --side-line: oklch(0.360 0.012 285); }
 /* a photo can be anything: a frosted veil keeps the sidebar's words readable on a bright one and a dark one */
-:root[data-chat-wall="photo"] { --side-tint: rgb(246 246 248 / 0.6); }
-:root[data-mode="dark"][data-chat-wall="photo"] { --side-tint: rgb(0 0 0 / 0.46); }
+:root[data-chat-wall="photo"] { --side-tint: rgb(255 255 255 / 0.72); --side-line: rgb(0 0 0 / 0.14); }
+:root[data-mode="dark"][data-chat-wall="photo"] { --side-tint: rgb(0 0 0 / 0.56); --side-line: rgb(255 255 255 / 0.14); }
 @media (min-width: 768px) {
   .app-shell { background: var(--wall); }
   .app-main { background: transparent; }
