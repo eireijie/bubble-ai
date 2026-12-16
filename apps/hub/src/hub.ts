@@ -56,6 +56,11 @@ const REPLY_HOLD_MS = 60 * 60_000;
 export const RENEW_GRACE_MS = 10 * 60_000;
 /** How long a cancelled run keeps its connection when its device doesn't say it stopped. */
 const CANCEL_HOLD_MS = 60_000;
+/**
+ * A device that stays offline this long won't report its runs' outcome any time soon: they end as failed.
+ * A shorter drop is a blip: the device finishes the run and reports it when it reconnects. BUBBLE_OFFLINE_FAIL_MS overrides.
+ */
+const OFFLINE_FAIL_MS = 10 * 60_000;
 /** A reply this short, right after the agent asked with a card, only says it asked: it isn't posted. */
 export const ASKED_REPLY_MAX = 400;
 
@@ -100,6 +105,8 @@ export class Hub {
    * waits for it, so what the person adds meanwhile is answered once, together (see startReply).
    */
   private replying = new Map<string, { runId: string; nodeId: string; at: number }>();
+  /** a device that went offline: when its still-running runs are given up on (cleared when it comes back) */
+  private offlineTimers = new Map<string, NodeJS.Timeout>();
   private taskReplies = new Map<string, { messageId: string; result: string }>();
   /** a run that posted an approval card: the card's message, which its tool calls join when it ends */
   private askedIn = new Map<string, string>();
@@ -331,6 +338,8 @@ export class Hub {
   /** Stop handling events and drop every connection (before the database closes). */
   shutdown() {
     this.closed = true;
+    for (const t of this.offlineTimers.values()) clearTimeout(t);
+    this.offlineTimers.clear();
     void this.reach.cloudflare.close();
     this.computers.shutdown();
     this.routines.stop();
@@ -681,6 +690,9 @@ export class Hub {
     this.nodes.get(nodeId)?.socket.close(4000, "replaced by a newer connection");
     const conn = { socket, nodeId, workspaceId };
     this.nodes.set(nodeId, conn);
+    const back = this.offlineTimers.get(nodeId);
+    if (back) clearTimeout(back);
+    this.offlineTimers.delete(nodeId);
     // how many VMs it hosts: with none, it doesn't fetch or build the VM image ahead of time
     this.send(conn, { type: "welcome", nodeId, vms: this.store.computersOnNode(nodeId).filter((c) => c.kind === "vm").length });
 
@@ -712,7 +724,27 @@ export class Hub {
       this.computers.nodeGone(nodeId);
     this.terminals.nodeGone(nodeId);
       this.releaseNodeConnections(nodeId);
+      this.failRunsLater(nodeId, workspaceId);
     });
+  }
+
+  /** Runs still "running" on a device that has stayed offline are ended, so the chat shows Try again instead of Working forever. */
+  private failRunsLater(nodeId: string, workspaceId: string) {
+    const wait = Number(process.env.BUBBLE_OFFLINE_FAIL_MS) > 0 ? Number(process.env.BUBBLE_OFFLINE_FAIL_MS) : OFFLINE_FAIL_MS;
+    const t = setTimeout(() => {
+      this.offlineTimers.delete(nodeId);
+      if (this.closed || this.nodes.has(nodeId)) return;
+      const running = this.store.db.prepare("SELECT id FROM runs WHERE status = 'running'").all() as { id: string }[];
+      for (const { id } of running) {
+        const run = this.store.run(id);
+        const agent = run && this.store.agent(run.agentId);
+        if (!run || run.status !== "running" || !agent || this.placements.nodeFor(agent, run) !== nodeId) continue;
+        const where = this.store.node(nodeId)?.name ?? "its device";
+        this.finishRun(workspaceId, run, { error: `${where} went offline while @${agent.handle} was working, so this request wasn't finished. Try again.`, reason: "no_device" });
+      }
+    }, wait);
+    t.unref?.();
+    this.offlineTimers.set(nodeId, t);
   }
 
   private onNodeMessage(conn: NodeConn, msg: NodeToHub) {
