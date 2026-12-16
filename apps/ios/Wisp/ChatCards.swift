@@ -13,6 +13,8 @@ struct FileChip: View {
   @State private var preview: URL?
   @State private var loading = false
   @State private var failed = false
+  /** why the last tap couldn't open it, said once in an alert (the triangle alone said nothing) */
+  @State private var problem: String?
 
   private var isImage: Bool { UploadedFile.isImage(name) }
 
@@ -39,6 +41,12 @@ struct FileChip: View {
     .buttonStyle(.plain)
     .accessibilityLabel(failed ? "\(name), couldn't open" : "Open \(name)")
     .quickLookPreview($preview)
+    .alert("Couldn't open \(name)", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+      Button("Try again") { open() }
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text(problem ?? "")
+    }
     .task(id: id) {
       guard isImage, image == nil, let url = try? await store.localFile(id, name: name) else { return }
       image = AttachmentThumbnail.image(at: url)
@@ -49,7 +57,14 @@ struct FileChip: View {
     loading = true
     failed = false
     Task {
-      do { preview = try await store.localFile(id, name: name) } catch { failed = true }
+      do {
+        preview = try await store.localFile(id, name: name)
+      } catch is CancellationError {
+      } catch {
+        failed = true
+        // a sign-out or a session that ended already says so elsewhere
+        if !(error is API.AuthenticationExpired), !(error is Store.Stale) { problem = error.localizedDescription }
+      }
       loading = false
     }
   }

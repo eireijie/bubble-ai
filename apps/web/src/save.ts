@@ -52,7 +52,9 @@ function saveInBrowser(blob: Blob, name: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  // iOS Safari asks "Do you want to download…?" first and only reads the blob once it's accepted, so
+  // a link revoked after a minute fails for anyone who took longer to tap Download
+  setTimeout(() => URL.revokeObjectURL(url), 10 * 60_000);
 }
 
 export async function saveBlob(blob: Blob, name: string): Promise<Saved> {
