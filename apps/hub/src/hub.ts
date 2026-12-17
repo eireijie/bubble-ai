@@ -400,6 +400,8 @@ export class Hub {
 
   /** Stop sending events to sign-ins whose tokens were revoked. */
   disconnectRevokedSessions(userId?: string) {
+    this.computers.disconnectRevokedSessions(userId);
+    this.terminals.disconnectRevokedSessions(userId);
     const session = this.store.db.prepare("SELECT 1 FROM tokens WHERE kind = 'session' AND hash = ?");
     for (const c of this.clients) {
       if ((userId && c.userId !== userId) || session.get(c.sessionHash)) continue;

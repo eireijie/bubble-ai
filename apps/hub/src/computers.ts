@@ -1,3 +1,4 @@
+import { sessionActive } from "./auth.ts";
 import crypto from "node:crypto";
 import WebSocket from "ws";
 import { ComputerAction, HOST_CONTROL_REMOVED, isFileAction, PAUSED_HOW, TRANSFER_ACTIONS, envVar, isTransientError, tunnelFrame, type Actor, type Computer, type ComputerController, type ComputerSpec, type NodeToHub, type OrgoConfig, type Screenshot } from "@bubble-ai/core";
@@ -81,6 +82,7 @@ interface Frame {
 }
 
 interface Ticket {
+  sessionHash?: string;
   id: string;
   computerId: string;
   /** the screen's code, for the device to check again when the viewer connects; kept for the ticket's minute only */
@@ -107,6 +109,7 @@ export class Computers {
   /** browser VNC sockets by tunnel id, for tunnels through a device */
   private tunnels = new Map<string, { socket: WebSocket; nodeId: string; computerId: string; ready: boolean; queue: Uint8Array[] }>();
   private tickets = new Map<string, Ticket>();
+  private sessionViews = new Map<WebSocket, Ticket>();
   private activity = new Map<string, { agentId: string; text: string; at: string }>();
   private lastBroadcast = new Map<string, number>();
   private lastLog = new Map<string, { who: string; text: string; at: number }>();
@@ -733,6 +736,7 @@ export class Computers {
   }
 
   private sweep() {
+    this.disconnectRevokedSessions();
     this.stopIdle();
     for (const [computerId, ctl] of this.control) {
       const ws = this.hub.store.computer(computerId)?.workspaceId;
@@ -759,7 +763,7 @@ export class Computers {
    * A one-time link to watch a computer. A device's own screen with a code opens with the code
    * first, while the viewer watches; the device checks it again when the viewer connects.
    */
-  async ticket(c: Computer, userId: string, code?: string, screen?: string): Promise<string> {
+  async ticket(c: Computer, userId: string, code?: string, screen?: string, sessionHash?: string): Promise<string> {
     if (c.kind === "device") throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     if (!this.canSee(c, userId)) throw new ComputerError("only its owner can watch this screen", 403);
     // a live VNC view carries keys and clicks whatever the page shows, so it's for people who can use it
@@ -770,7 +774,7 @@ export class Computers {
     this.log(c, { kind: "user", id: userId }, "Opened the live view");
     // an agent's own screen only on the shared computer (a VM's VNC, never a device's)
     const own = screen && c.kind === "vm" && (c.config as { shared?: boolean }).shared ? screen : undefined;
-    this.tickets.set(t, { id: t, computerId: c.id, userId, workspaceId: c.workspaceId, kind: this.transport(c), code: locked ? code : undefined, expires: Date.now() + TICKET_MS, ...(own ? { screen: own } : {}) });
+    this.tickets.set(t, { sessionHash, id: t, computerId: c.id, userId, workspaceId: c.workspaceId, kind: this.transport(c), code: locked ? code : undefined, expires: Date.now() + TICKET_MS, ...(own ? { screen: own } : {}) });
     return t;
   }
 
@@ -779,9 +783,28 @@ export class Computers {
     if (!t) return null;
     this.tickets.delete(ticket!);
     const c = this.hub.store.computer(computerId);
-    if (t.expires < Date.now() || t.computerId !== computerId || !c || c.kind === "device" || !this.canSee(c, t.userId)) return null;
+    if ((t.sessionHash && !sessionActive(this.hub.store.db, t.sessionHash, t.userId, t.workspaceId)) || t.expires < Date.now() || t.computerId !== computerId || !c || c.kind === "device" || !this.canSee(c, t.userId)) return null;
     if (t.kind === "vnc" && !this.canUse(c, t.userId)) return null;
     return t;
+  }
+
+  trackSession(socket: WebSocket, ticket: Ticket) {
+    this.sessionViews.set(socket, ticket);
+    socket.on("close", () => this.sessionViews.delete(socket));
+  }
+
+  disconnectRevokedSessions(userId?: string) {
+    for (const [socket, ticket] of this.sessionViews) {
+      if ((userId && userId !== ticket.userId) || !ticket.sessionHash || sessionActive(this.hub.store.db, ticket.sessionHash, ticket.userId, ticket.workspaceId)) continue;
+      this.sessionViews.delete(socket);
+      socket.close(4401, "session revoked");
+    }
+    for (const [key, ticket] of this.tickets) {
+      if (!ticket.sessionHash || sessionActive(this.hub.store.db, ticket.sessionHash, ticket.userId, ticket.workspaceId)) continue;
+      this.tickets.delete(key);
+      const c = this.hub.store.computer(ticket.computerId);
+      if (c) this.viewerGone(c, ticket);
+    }
   }
 
   /** The viewer a ticket was for left: what its code opened closes. */

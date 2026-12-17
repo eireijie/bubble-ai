@@ -68,3 +68,8 @@ export function bearer(header: string | undefined): string | undefined {
   const m = header?.match(/^Bearer\s+(\S+)$/i);
   return m?.[1];
 }
+
+/** Check a stored session hash without extending its activity. */
+export function sessionActive(db: Db, hash: string, userId: string, workspaceId: string): boolean {
+  return !!db.prepare("SELECT 1 FROM tokens WHERE hash = ? AND kind = 'session' AND subject_id = ? AND workspace_id = ? AND (expires_at IS NULL OR expires_at > ?)").get(hash, userId, workspaceId, now());
+}

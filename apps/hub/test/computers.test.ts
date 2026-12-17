@@ -1,3 +1,4 @@
+import { issueToken, resolveToken, revokeToken, sha } from "../src/auth.ts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import net from "node:net";
@@ -369,6 +370,29 @@ describe("computers", () => {
     const again = new WebSocket(url.replace("http", "ws") + view.url);
     const code = await new Promise((r) => again.once("close", (c) => r(c)));
     expect(code).toBe(4401);
+  });
+
+  it("revokes unused viewer tickets and active VM viewers with their issuing session", async () => {
+    const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm");
+    const identity = resolveToken(hub.store.db, (owner as any).opts.token)!;
+    const token = issueToken(hub.store.db, "session", identity.subjectId, identity.workspaceId, "temporary viewer");
+    const viewer = new WispClient({ url, token });
+    const unopened = await viewer.request("POST", `/api/computers/${vm.id}/view`);
+    const opened = await viewer.request("POST", `/api/computers/${vm.id}/view`);
+    const socket = new WebSocket(url.replace("http", "ws") + opened.url);
+    await new Promise((r) => socket.once("open", r));
+    await new Promise((r) => socket.once("message", r));
+    const closed = new Promise<number>((r) => socket.once("close", r));
+    revokeToken(hub.store.db, token);
+    hub.disconnectRevokedSessions(identity.subjectId);
+    expect(await closed).toBe(4401);
+    const again = new WebSocket(url.replace("http", "ws") + unopened.url);
+    expect(await new Promise((r) => again.once("close", r))).toBe(4401);
+    // Revocation is also checked at redemption, without depending on a UI callback.
+    const other = issueToken(hub.store.db, "session", identity.subjectId, identity.workspaceId);
+    const ticket = await hub.computers.ticket(hub.store.computer(vm.id)!, identity.subjectId, undefined, undefined, sha(other));
+    revokeToken(hub.store.db, other);
+    expect(hub.computers.redeem(ticket, vm.id)).toBeNull();
   });
 
   it("refuses host screen creation even for its owner", async () => {
