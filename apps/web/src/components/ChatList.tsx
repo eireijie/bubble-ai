@@ -588,6 +588,7 @@ function ContextMenu({ at, onClose, title, back, children }: { at: { x: number; 
 /** New chat: pick an agent to talk to. */
 export function NewChatPicker({ onClose }: { onClose: () => void }) {
   const agents = useStore((s) => s.agents);
+  const canGroup = useStore((s) => s.me?.role !== "guest");
   const [busy, setBusy] = useState(false);
   const [group, setGroup] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -632,7 +633,7 @@ export function NewChatPicker({ onClose }: { onClose: () => void }) {
             <X size={16} strokeWidth={2.2} />
           </button>
         </div>
-        {agents.length > 1 && <div className="mx-3 mb-2 flex gap-2" role="group" aria-label="Chat type">
+        {canGroup && agents.length > 1 && <div className="mx-3 mb-2 flex gap-2" role="group" aria-label="Chat type">
           <button className={cx("flex-1 rounded-lg p-2 text-sm", !group && "bg-chip")} aria-pressed={!group} onClick={() => setGroup(false)}>One agent</button>
           <button className={cx("flex-1 rounded-lg p-2 text-sm", group && "bg-chip")} aria-pressed={group} onClick={() => setGroup(true)}>Chat together</button>
         </div>}

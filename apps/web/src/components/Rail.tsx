@@ -388,12 +388,14 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
   const explore = (compact = false) => (
     <Menu align="left" items={[
       { label: "Memory", onSelect: () => go({ view: "vault", path: null }) },
-      { label: "Agent desktops", onSelect: () => go({ view: "computers", computerId: null }) },
+      ...(!isGuest ? [{ label: "Agent desktops", onSelect: () => go({ view: "computers" as const, computerId: null }) }] : []),
       { label: "Skills & apps", onSelect: () => go({ view: "marketplace", section: null }) },
-      { label: "Community mods", onSelect: () => go({ view: "marketplace", section: "mods" }) },
+      ...(!isGuest ? [{ label: "Community mods", onSelect: () => go({ view: "marketplace" as const, section: "mods" as const }) }] : []),
       "divider",
-      { label: "Tasks (optional)", onSelect: () => go({ view: "tasks" }) },
-      { label: "Terminals (advanced)", onSelect: () => go({ view: "code" }) },
+      ...(!isGuest ? [
+        { label: "Tasks (optional)", onSelect: () => go({ view: "tasks" as const }) },
+        { label: "Terminals (advanced)", onSelect: () => go({ view: "code" as const }) },
+      ] : []),
       { label: "Settings", onSelect: () => go({ view: "settings", page: null }) },
     ]} trigger={(isOpen, toggle) => (
       <button type="button" onClick={toggle} aria-expanded={isOpen} aria-haspopup="menu" aria-label="Explore Bubble" title="Explore Bubble" className={cx("lg flex shrink-0 items-center justify-center gap-1.5 rounded-full text-muted", compact ? "mt-2 size-10" : "mr-auto h-8 px-2 text-[12px]")}>
