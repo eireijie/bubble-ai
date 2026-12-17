@@ -113,7 +113,7 @@ export function ModsView() {
           <div className="flex flex-wrap gap-2">{output.actions.map(a => <button key={a.id} type="button" className={button} onClick={() => void run(selected, a.id)}>{a.label}</button>)}</div>
         </> : <button type="button" className={button} onClick={() => void run(selected)}>Try again</button>}
       </section>}
-      <p className="text-xs leading-5 text-muted">Publishing shares the package source with signed-in workspace members. Downloads contain code and metadata, never saved state or credentials. There is no public registry upload or automatic update. Uninstalling revokes execution and keeps saved state for reinstall.</p>
+      <p className="text-xs leading-5 text-muted">Workspace members can inspect installed package source. Publishing adds it to this workspace’s registry. Downloads contain code and metadata, never saved state or credentials. There is no public registry upload or automatic update. Uninstalling revokes execution and keeps saved state for reinstall.</p>
       {removing && <RemoveConfirm name={removing.package.name} body="Its code and agent access will be removed. Saved mod data stays available if you reinstall this package ID." onCancel={() => setRemoving(null)} onRemove={() => void change("DELETE", removing)} />}
     </div>
   </div>;

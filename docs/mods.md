@@ -13,3 +13,5 @@ State is separate for each person or agent. Uninstall removes executable code an
 The content fingerprint detects changes; it is not a verified publisher signature. Publisher names are unverified. Mod state and memory remain covered by the hub's normal backup and user-access model. Owners can inspect retained state in `community_mod_state`; uninstall never deletes the user's work. Reverting the runtime commits leaves these additive tables intact and inert.
 
 Agents use `mod_list` to discover assigned tools, then `mod_run` with a mod ID, event and field values. All harnesses see the same tools through Bubble MCP; mods do not create a separate memory store for agent knowledge.
+
+Installed package source is inspectable by signed-in workspace members. Publishing adds a package to the workspace registry; it is a discoverability action, not a source-privacy boundary. Per-actor saved state is never included in that source listing or source export.
