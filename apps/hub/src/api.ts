@@ -1219,7 +1219,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (store.channelByName(c.workspaceId, body.name)) return reply.code(409).send({ error: "channel exists" });
     if (body.sectionId && store.section(body.sectionId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown section" });
     if (body.settings?.team) body.settings.team = stampSchedules(c, withChart(body.settings.team));
-    const problem = teamSizeProblem(body.settings?.team) ?? settingsProblem(c, body.settings);
+    // Casual groups use channel members and a default responder; ordered teams retain chart validation.
+    const groupSize = new Set(body.members.filter(m => m.kind === "agent").map(m => m.id)).size;
+    const problem = (body.settings?.team || groupSize < 2 ? teamSizeProblem(body.settings?.team) : null) ?? settingsProblem(c, body.settings);
     if (problem) return reply.code(400).send({ error: problem });
     const members = body.members.filter((m) => (m.kind === "user" ? !!store.role(c.workspaceId, m.id) : store.agent(m.id)?.workspaceId === c.workspaceId));
     if (members.length !== body.members.length) return reply.code(400).send({ error: "someone to add isn't in this workspace" });

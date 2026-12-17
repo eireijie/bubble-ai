@@ -55,6 +55,18 @@ afterAll(async () => {
 });
 
 describe("channel members", () => {
+  it("creates a private casual group without an ordered workflow and routes only the intended responder", async () => {
+    const other = (await api("POST", "/api/agents", { handle: "group-companion", name: "Companion", harness: "custom" })).data;
+    const made = await api("POST", "/api/channels", { name: "Casual group", private: true, members: [{kind:"agent",id:atlas.id}, {kind:"agent",id:other.id}], settings: {defaultAgentId:atlas.id,replyInThread:false} });
+    expect(made.status).toBe(200);
+    expect(made.data.settings.team).toBeNull();
+    const msg = (await api("POST", `/api/channels/${made.data.id}/messages`, {body:"Hello everyone"})).data;
+    expect(hub.targets(msg, who.workspaceId)).toEqual([atlas.id]);
+    const asked = (await api("POST", `/api/channels/${made.data.id}/messages`, {body:"@group-companion can you help?"})).data;
+    expect(hub.targets(asked, who.workspaceId)).toEqual([other.id]);
+    expect((await api("GET", `/api/channels/${made.data.id}/messages`, undefined, guest)).status).toBe(404);
+  });
+
   it("lists, adds and removes people and agents", async () => {
     const ch = room({ name: "launch" }).data;
     expect((await api("GET", `/api/channels/${ch.id}/members`)).data).toEqual([{ kind: "user", id: me.id, name: "Alex", handle: null, role: "owner" }]);

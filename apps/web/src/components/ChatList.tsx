@@ -589,6 +589,27 @@ function ContextMenu({ at, onClose, title, back, children }: { at: { x: number; 
 export function NewChatPicker({ onClose }: { onClose: () => void }) {
   const agents = useStore((s) => s.agents);
   const [busy, setBusy] = useState(false);
+  const [group, setGroup] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [name, setName] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [lead, setLead] = useState("");
+  const createGroup = async () => {
+    if (selected.length < 2 || !name.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const channel = await api<ChannelInfo>("POST", "/api/channels", {
+        name: name.trim(), private: true,
+        members: selected.map((id) => ({ kind: "agent", id })),
+        settings: { defaultAgentId: selected.includes(lead) ? lead : selected[0], replyInThread: false },
+      });
+      await useStore.getState().refreshChannels();
+      onClose();
+      go({ view: "chat", channelId: channel.id, threadId: null });
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
   useEffect(() => {
     // one agent: no choice to make, straight to a fresh conversation with it
     if (agents.length === 1) {
@@ -611,6 +632,15 @@ export function NewChatPicker({ onClose }: { onClose: () => void }) {
             <X size={16} strokeWidth={2.2} />
           </button>
         </div>
+        {agents.length > 1 && <div className="mx-3 mb-2 flex gap-2" role="group" aria-label="Chat type">
+          <button className={cx("flex-1 rounded-lg p-2 text-sm", !group && "bg-chip")} aria-pressed={!group} onClick={() => setGroup(false)}>One agent</button>
+          <button className={cx("flex-1 rounded-lg p-2 text-sm", group && "bg-chip")} aria-pressed={group} onClick={() => setGroup(true)}>Chat together</button>
+        </div>}
+        {group && <div className="px-3.5 py-2 space-y-2">
+          <label className="block text-sm">Chat name<input className="mt-1 w-full rounded-lg border border-line bg-panel px-3 py-2" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} placeholder="Weekend plans" /></label>
+          <p className="text-xs text-muted">Choose at least two agents. Your default responder answers ordinary messages; @mention others to bring them in. Private to you and these agents.</p>
+        </div>}
+        {error && <p role="alert" className="px-3.5 py-2 text-sm text-bad">{error}</p>}
         {agents.length === 0 && (
           <p className="px-3.5 py-6 text-sm text-muted">
             No agents yet. Make one first.{" "}
@@ -623,7 +653,12 @@ export function NewChatPicker({ onClose }: { onClose: () => void }) {
           <button
             key={a.id}
             disabled={busy}
+            aria-pressed={group ? selected.includes(a.id) : undefined}
             onClick={() => {
+              if (group) {
+                setSelected((ids) => ids.includes(a.id) ? ids.filter((id) => id !== a.id) : [...ids, a.id]);
+                return;
+              }
               setBusy(true);
               onClose();
               void startNewChat(a.id);
@@ -631,9 +666,14 @@ export function NewChatPicker({ onClose }: { onClose: () => void }) {
             className="w-full flex items-center gap-3 px-3.5 min-h-[56px] rounded-2xl text-left hover:bg-hover"
           >
             <AgentAvatar agent={a} size={36} />
-            <span className="text-body font-medium">{a.name}</span>
+            <span className="flex-1 text-body font-medium">{a.name}</span>
+            {group && selected.includes(a.id) && <Check size={18} aria-label="Selected" />}
           </button>
         ))}
+        {group && <div className="px-3.5 py-3 space-y-3">
+          {selected.length > 0 && <label className="block text-sm">Default responder<select className="mt-1 w-full rounded-lg border border-line bg-panel p-2" value={selected.includes(lead) ? lead : selected[0]} onChange={(e) => setLead(e.target.value)}>{selected.map((id) => <option key={id} value={id}>{agents.find((a) => a.id === id)?.name}</option>)}</select></label>}
+          <button className="w-full rounded-lg bg-ink px-4 py-2 text-panel disabled:opacity-50" disabled={busy || selected.length < 2 || !name.trim()} onClick={() => void createGroup()}>{busy ? "Creating…" : "Create group chat"}</button>
+        </div>}
       </div>
     </div>,
     document.body,
