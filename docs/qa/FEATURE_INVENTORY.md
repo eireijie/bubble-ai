@@ -10,7 +10,7 @@ Status vocabulary: **working** means exercised locally or supported by passing t
 |---|---|---|
 | Several named bots, each with chat | **Working: local UI/API** | Created Claude Code and Codex agents and separate DMs; persisted in SQLite. `api.ts`, `greeting.ts`, `openDm.ts`. |
 | Persona and avatar per bot | **Working: local UI/storage** | `SOUL.md`, instructions, appearance, look editor, photo support. Advanced creation and compact editing offer inconsistent option sets. |
-| Durable memory bots genuinely use | **Partial** | Real git/markdown storage, prompt retrieval and MCP writes exist. No authenticated live-model behavioral proof in this clean profile. Native harness memory can compete with the shared vault. See MEMORY_AUDIT. |
+| Durable memory bots genuinely use | **Partial** | Real git/markdown storage, prompt retrieval and MCP writes exist. Real free OpenCode run wrote/read the vault; another fresh agent recalled it after restart. Generic personal-note retrieval and delayed automatic-memory durability fail independently. Native harness memory can compete with the shared vault. See MEMORY_AUDIT. |
 | Conversational first run | **Partial / below benchmark** | Scripted conversational greeting and `greeting.ts`/`api-onboarding.ts` are implemented, but account, permissions, name, Simple/Advanced, placement, AI and remote-access pages precede chat. Default path is Advanced. |
 | One persistent computer, separate desktop/browser per bot | **Partial: implemented, VM runtime untested here** | `shared-computer.ts`, `agent-screens.ts`, `docker/computer/screen.sh`, Chrome wrapper create per-agent display/VNC/CDP/profile inside a shared persistent home/filesystem. Some paths still default to the user's device directly. |
 | Skills | **Working: code/tests; local UI inspected** | Markdown SKILL.md storage/import/public catalogs, per-agent assignment and tools; learned/taught skills and shared libraries. Execution depends on a working harness. |
@@ -18,7 +18,7 @@ Status vocabulary: **working** means exercised locally or supported by passing t
 | Connectors/plugins (MCP) | **Partial** | Catalog, MCP Registry search, local stdio/remote HTTP/SSE/secret connectors, provider OAuth and per-agent grants. Real auth/integration and harness-specific capability gaps remain. |
 | Password vault | **Partial** | 1Password service-account connector and tools, encrypted service token, site matching/OTP/fill flow. Not a native Bubble vault; Bitwarden unavailable. Seven Chrome login-fill baseline tests timed out. |
 | Background subagents/tasks | **Partial** | Delegation, spawn, limits, unattended checks, watches, task state, code branches and reports implemented and tested with fixtures. No real model run in this clean profile. |
-| Bot-to-bot messaging/group chats | **Working: routing/tests; live inference unproven** | Shared channels, leads, flow steps, discussions, handoffs and explicit wake routing. Different harnesses share the same hub protocol. Created a two-harness team locally. |
+| Bot-to-bot messaging/group chats | **Working: routing/tests; live cross-provider inference unproven** | Shared channels, leads, flow steps, discussions, handoffs and explicit wake routing. Different harnesses share the same hub protocol. Created a two-harness team locally. |
 | Desktop/mobile experience and notifications | **Partial** | Electron/web, Android WebView+FCM, native SwiftUI+APNs; substantial mobile implementation. iOS distribution is TestFlight-only with no public link; native device parity/push untested. |
 | Self-hosted | **Working: isolated local server** | Local source desktop created hub/account, SQLite, vault. Installers/Docker/services exist; zero-runtime-dependency distribution packaging not rebuilt here. |
 | Harness agnostic / any model | **Partial** | Native Claude/Codex; ACP Hermes/Gemini/OpenCode/Goose/Kimi/Qwen/Cursor/OpenClaw/custom; MCP external agents. Model/account compatibility and installed CLI/protocol versions constrain “any.” |
@@ -38,7 +38,7 @@ Status vocabulary: **working** means exercised locally or supported by passing t
 | Phone QR pairing / confirmation | Working start state / protocol tests | `pairing.ts`, QR UI; no real phone paired. |
 | DM/group/team channels, sections/folders | Working | Created two DMs and team; channels, sidebar sections, pin/archive/delete APIs. |
 | Threads, reply context, message edits/deletes | Working (tests) | `hub.ts`, `ChannelView`, recent messaging fixes. |
-| Streaming, tool-call detail and loading | Working (protocol/tests); live provider untested | Adapter events → hub WebSocket → React/SwiftUI. |
+| Streaming, tool-call detail and loading | Working (protocol/tests and free OpenCode run) | Adapter events → hub WebSocket → React/SwiftUI. |
 | Batched followups, interruption/cancel/retry | Working (tests) | Routing/steering and harness cancellation. |
 | Slash commands, context/compact/model/effort controls | Partial | Per-harness command discovery/modes; not all CLI features have uniform semantics. |
 | Files/images, uploads/downloads and inline previews | Working (tests), UI inspected | Hub file storage, MCP upload/download; desktop save handler. |
@@ -133,3 +133,9 @@ Status vocabulary: **working** means exercised locally or supported by passing t
 - “First-run setup reaches a working device” in 0.1.15 does not cover declining device enrollment; the isolated first task remained queued with setup finished.
 
 These gaps should become tracked issues; there were no open GitHub issues at the start of the audit.
+
+## Changes and evidence added during this audit
+
+This inventory starts from the baseline implementation. On `qa/full-audit`, QA-001's built-in personal-device screen/input/shell paths and placements are disabled at hub, node and UI layers. Dedicated VM desktops remain. The optional external RD feature is a manual handoff to the user's own app, off by default; it is not a general downloadable mod runtime. QA-002's explicit harness-profile drift and missed login-completion cleanup are fixed. QA-003 now shows direct execution setup actions before optional onboarding prompts. See the security/sign-in reports and [SUMMARY.md](SUMMARY.md).
+
+The real free OpenCode build finished after a follow-up, and a completely fresh agent searched/read the first agent's durable memory after restart. Claude↔Codex messaging was exercised through the actual hub/node/MCP routing with synthetic adapters; live cross-provider calls remain untested. No paid keys or owner credentials were used.

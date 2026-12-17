@@ -8,6 +8,10 @@ The vault is durable Markdown, with Git history, per-agent folders, structured p
 
 Normal chat runs call `Hub.promptParts` to combine soul/persona, relevant memory and routines. `AgentMemory.sections` budgets about 16,000 characters, caps individual notes around 4,000, and adds up to five lexical related results. This is retrieval/prompt injection, not a semantic vector database or a mandatory model read operation. Agent MCP tools provide fresh memory context, search, read, remember, forget and note editing. ACLs apply at the hub independently of harness.
 
+## Real model behavior observed
+
+The isolated OpenCode/free-model exercise actually called `memory_remember` and read the saved central note back. After hub/node restart, a new agent with no prior conversation searched and read that attributed note and recalled the preference correctly. [Trace](CORE_FIXED_EVIDENCE.json), [full core-loop account](CORE_LOOP_AUDIT.md). This proves durable shared-vault use for that path. The write was explicitly requested; unprompted fact extraction and live cross-provider recall remain unproven. The generic-personal-note retrieval and volatile automatic-memory queue failures below were reproduced independently and remain open.
+
 ## Defects and limitations
 
 | Finding | Evidence / root cause | Impact / recommendation |

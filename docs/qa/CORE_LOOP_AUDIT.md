@@ -14,6 +14,14 @@ Restarted the hub, rotated only this synthetic node's token, reconnected the sam
 
 Evidence: [first run/tools/artifact](CORE_LOOP_EVIDENCE.json), [completed recall](CORE_RECALL_EVIDENCE.json).
 
+## Finished build and fresh-agent vault recall after the fixes
+
+Reconnected the persisted test workspace using the fixed node and asked Piper to finish verification. The run completed **done**, with no error, in about 46 seconds. It read the existing artifact, verified the inline JavaScript with Node's `vm.Script`, and returned its file path and an accurate explanation of the day/night CSS class, stars and button label. The artifact was not edited during this follow-up.
+
+Then created **Moss Fresh QA**, a new agent with a new native session and no prior chat history. Asked what object Core QA prefers, without supplying the answer. Its actual tool trace searched the central vault (first query missed), searched again, read Piper's attributed preference note, and answered **“Core QA prefers paper boats (blue ones, for QA demos).”** The run completed **done** in about 24 seconds. This rules out resumed conversation as the sole explanation for recall and demonstrates another real agent using the persisted shared vault. It uses the same free OpenCode harness, not a second live provider.
+
+[Completed build and fresh-agent read trace](CORE_FIXED_EVIDENCE.json). The initial four-minute cancellation remains recorded above; the later successful completion does not erase that first-turn experience.
+
 ## Different harnesses talking
 
 Created two agents with distinct `claude-code` and `codex` adapter IDs in another disposable hub, using synthetic adapters (no provider calls). The Claude adapter received a request, used its per-agent MCP credentials to send a direct question to the Codex agent in their shared channel, and the Codex adapter answered. Both runs finished `done`; both received the paper-boat context. [Evidence](CROSS_HARNESS_EVIDENCE.json).
@@ -22,7 +30,7 @@ This verifies the real hub→node→adapter→agent-token chat→other adapter r
 
 ## Readiness and remaining gaps
 
-- Native desktop creation, named identities, team creation and queued task/routine handoffs work before execution is ready. The initial greeting is scripted. Readiness needs direct setup actions before first-send/alongside the queue.
+- Native desktop creation, named identities, team creation and queued task/routine handoffs work before execution is ready. The initial greeting is scripted. The new setup banner now supplies direct connection/device actions before first-send/alongside the queue; see QA-003 and its screenshots.
 - The live memory task was explicitly asked to save the preference. This is not proof that every harness automatically saves unprompted durable facts. The delayed AutoMemory restart loss and generic-personal-note retrieval defect remain documented.
 - The model first tried reading `me/skills/memory/SKILL.md` as a local filesystem path; this failed because the shared vault is remote. It recovered with memory tools. Prompt examples should distinguish vault aliases from local paths.
 - Dedicated VM desktop/browser isolation, actual external RD login, mobile notifications, audio and paid connectors require their own disposable integration environments.

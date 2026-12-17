@@ -31,3 +31,24 @@ A complete final suite after all fixes is recorded below; baseline Chrome integr
 - Three node completion tests cover success without UI polling, failed login, and isolation from another account's rejected login.
 - Original directory-drift reproduction now passes for Claude, Codex and Hermes: [HARNESS_RETEST.json](HARNESS_RETEST.json). Missed UI completion cleanup is reproduced and repaired with synthetic workers: [HARNESS_COMPLETION_EVIDENCE.json](HARNESS_COMPLETION_EVIDENCE.json).
 - Actual OAuth/keychain credentials were not accessed; the owner's exact symptom still requires an authorized disposable-account follow-up.
+
+
+## Chat setup recovery
+
+- Build and typecheck passed; seven focused suites / **57 tests passed** cover missing/offline devices, sign-in, external MCP agents, guest restrictions, chat/history, optional Mac permissions and dedicated-computer UI.
+- Native click-through: Choose a device opens its panel; Close profile returns to the same DM. At 390px the settled banner fits with both actions visible.
+- Second isolated fresh profile: account creation, optional-permission Continue without granting notifications, six color buttons, agent creation, Simple/no-screen placement, nine harness choices and Set up later exercised. No real device or provider account enrolled.
+- Native execution enrollment itself remains excluded to avoid real harness/keychain probes; real hub/node/model execution was tested separately through the fixed OpenCode registry.
+
+## Final verification
+
+- `npm run typecheck`: **passed** after all source changes.
+- `npm run build`: **passed** after all source changes; the existing main-bundle size warning remains.
+- `vitest run --exclude apps/node/test/fill-login.test.ts` in the temporary HOME: **342/342 files passed; 3,146 tests passed, 2 skipped** (128.84 seconds). This command explicitly excludes the seven real-Chrome tests that timed out on the unchanged baseline; it is not a claim that an unrestricted `npm test` is green.
+- `git diff --check`: passed.
+- Safe security reproductions, subprocess-style profile restart tests, login completion without UI polling, native no-control UI, second fresh-profile setup, first queued send and 390px banner were rechecked.
+- Actual free OpenCode run completed the artifact verification; a new agent/session searched and read the persisted central preference after restart, also completing successfully. See [CORE_FIXED_EVIDENCE.json](CORE_FIXED_EVIDENCE.json).
+
+Baseline full-suite and final restricted-suite results are intentionally separate. No owner credential, real device control, cloud provisioning or paid model was required.
+
+Final instruction-only follow-up: removed two stale `device_run` recommendations and a matching comment. MCP and device-file suites: **2 files / 22 tests passed**; typecheck passed again. No execution behavior changed after the broad run.
