@@ -3,6 +3,7 @@
 // keep both going from the menu bar after the window closes.
 const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, session, shell, Notification, systemPreferences } = require("electron");
 const permissions = require("./permissions.cjs");
+const { desktopVersion } = require("./version.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -1139,7 +1140,7 @@ ipcMain.on("badge", (_e, n) => {
   app.setBadgeCount?.(count);
   if (process.platform === "darwin") app.dock?.setBadge(count ? String(count) : "");
 });
-ipcMain.handle("desktop:info", async () => ({ version: app.isPackaged ? app.getVersion() : require("../package.json").version, platform: process.platform, device: await readDeviceStatus() }));
+ipcMain.handle("desktop:info", async () => ({ version: desktopVersion(app), platform: process.platform, device: await readDeviceStatus() }));
 // Microphone for calls: macOS asks once, then only System Settings can change the answer.
 ipcMain.handle("microphone:status", (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "unknown"));
 ipcMain.handle("microphone:request", async (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.askForMediaAccess("microphone") : false));
