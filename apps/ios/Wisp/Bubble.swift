@@ -10,7 +10,7 @@ import UIKit
  * bubbles, needs you hops with an orange dot, offline is drowsy. Reduce Motion stills everything.
  */
 enum BubbleForm: String, CaseIterable, Identifiable {
-  case round, squircle, egg, drop, blob, capsule, double, cluster
+  case round, squircle, egg, drop, blob, capsule
   var id: String { rawValue }
   var name: String { rawValue.capitalized }
 
@@ -47,8 +47,6 @@ enum BubbleForm: String, CaseIterable, Identifiable {
     case .drop: [Self.P(10, 14, 80, 80, Radii(x: [0.5, 0, 0.5, 0.5], y: [0.5, 0, 0.5, 0.5]), -45)]
     case .blob: [Self.P(0, 4, 100, 92, Self.blobRadii)]
     case .capsule: [Self.P(0, 16, 100, 70, .pill)]
-    case .double: [Self.P(0, 18, 82, 82, .all(0.5)), Self.P(60, 0, 40, 40, .all(0.5))]
-    case .cluster: [Self.P(2, 26, 72, 72, .all(0.5)), Self.P(50, 6, 44, 44, .all(0.5)), Self.P(64, 54, 34, 34, .all(0.5))]
     }
   }
 
@@ -69,8 +67,6 @@ enum BubbleForm: String, CaseIterable, Identifiable {
     case .drop: [F(0.5, 0.55, 1, 0.25, 1, 0.05, 0.24), F(0.5, 0.55, 1, 0.25, 1, 0.07, 0.24), F(0.5, 0.55, 1, 0.4, 1, 0.04, 0.284)]
     case .blob: [F(0.48, 0.5, 1, 0.4, 1, 0.08, 0.284), F(0.48, 0.5, 1, 0.5, 1, 0.08, 0.312), F(0.48, 0.5, 1, 0.6, 1, 0.08, 0.339)]
     case .capsule: [F(0.5, 0.52, 1, 0.25, 0, 0.04, 0.223), F(0.5, 0.52, 1, 0.25, 0, 0.06, 0.223), F(0.5, 0.52, 1, 0.4, 0, 0.04, 0.263)]
-    case .double: [F(0.41, 0.6, 1, 0.25, 0, 0.06, 0.223), F(0.41, 0.62, 1, 0.25, 0, 0.07, 0.223), F(0.39, 0.62, 1, 0.4, 1, 0.04, 0.284)]
-    case .cluster: [F(0.36, 0.65, 0.84, 0.25, 1, 0.03, 0.24), F(0.34, 0.63, 0.88, 0.25, 1, 0.03, 0.24), F(0.36, 0.67, 0.92, 0.25, 0, 0.03, 0.223)]
     }
   }
   /** the layout at this size, eased between the fitted sizes (web: faceFit) */
@@ -214,13 +210,10 @@ struct BubblePainter {
   var mood: GhostMood
   var size: CGFloat
   var dark: Bool
-  /** the clock, for the propeller hat */
-  var time: Double = 0
-  var animated = false
   var frame = BubbleFrame.still(.rest)
   /** the colour behind the bubble, for the ring around the orange dot */
   var ground: Color
-  /** eyes, mouth, hat, wear and idle motion picked in Look (`BubbleWorn`); plain for looks saved before them */
+  /** eyes, mouth and idle motion picked in Look (`BubbleWorn`); plain for looks saved before them */
   var worn = BubbleWorn.plain
 
   /** One eye's width and height in points for a mood. */
@@ -244,7 +237,6 @@ struct BubblePainter {
       return Color(red: v[0], green: v[1], blue: v[2])
     }
   }
-  /** a round bubble with nothing worn on its body turns all of it when it tips (it looks the same); others tip just the face */
   /** (2026-12-15: the glass never rolls; the face's own roll is in its 3D turn, BubbleFace) */
   private var bodyRolls: Bool { false }
   private var face: BubbleMath.Face {
@@ -262,11 +254,6 @@ struct BubblePainter {
     let s = size
     let f = face
     var body = ctx
-    if worn.hatted {
-      // with a hat on, the body steps down and in so the hat fits inside the same square (web .bub-hatted)
-      body.translateBy(x: s * 0.105, y: s * 0.21)
-      body.scaleBy(x: 0.79, y: 0.79)
-    }
     // the working look scales about the bubble's middle, where the dots are; otherwise it turns, hops and squashes about 50% across, 60% down
     let fx = frame.fx
     let oy: CGFloat = fx == nil ? 0.6 : 0.5
@@ -278,7 +265,7 @@ struct BubblePainter {
     if (fx?.body ?? 1) > 0.001 {
       for part in shape.parts { drawPart(part, body, face: f) }
       drawEyes(body, face: f)
-      // worn things are drawn in the body's own box, so they hop and turn with it
+      // the mouth is drawn in the body's own box, so it hops and turns with it
       drawWear(body, face: wearFace)
     }
     GlassDot.drawDots(ctx, size: s, color: color, dots: fx?.dots)
@@ -455,17 +442,6 @@ struct BubblePainter {
       let r = CGRect(x: -w0 / 2, y: -h0 / 2, width: w0, height: h0)
       let pill = Path(roundedRect: r, cornerRadius: w0 / 2)
       c.fill(pill, with: .color(eye))
-      // big and sparkly eyes catch the light (web: radial-gradient shines)
-      var shines: [(CGFloat, CGFloat, CGFloat, Double)] = []
-      if worn.eyes == "big" { shines = [(0.64, 0.30, hypot(0.64 * w0, 0.70 * h0) * 0.16, 1)] }
-      if worn.eyes == "sparkle" { shines = [(0.66, 0.27, hypot(0.66 * w0, 0.73 * h0) * 0.18, 1), (0.34, 0.72, hypot(0.66 * w0, 0.72 * h0) * 0.10, 0.8)] }
-      guard !shines.isEmpty else { continue }
-      var lit = c
-      lit.clip(to: pill)
-      for (x, y, rad, a) in shines {
-        let p = CGPoint(x: r.minX + x * w0, y: r.minY + y * h0)
-        lit.fill(Path(ellipseIn: CGRect(x: p.x - rad, y: p.y - rad, width: rad * 2, height: rad * 2)), with: .color(.white.opacity(a)))
-      }
     }
   }
 
@@ -555,14 +531,12 @@ struct BubbleField: View {
 // MARK: what a bubble wears (web: BubbleParts.tsx, bubbleParts() in Bubble.tsx)
 
 /**
- * A look's eyes, mouth, hat, accessory and idle motion. Looks saved before these came back
- * (no `parts`) get plain eyes and nothing worn, so they draw exactly as before.
+ * A look's eyes, mouth and idle motion. Looks saved before these came back (no `parts`) get plain
+ * eyes and no mouth, so they draw exactly as before. Eye styles that are gone (Big, Sparkle) are plain.
  */
 struct BubbleWorn: Equatable {
   var eyes = "dots"
   var mouth = "none"
-  var hat = "none"
-  var accessory = "none"
   var motion = "float"
   static let plain = BubbleWorn()
 
@@ -570,37 +544,17 @@ struct BubbleWorn: Equatable {
   init(_ look: GhostLook?) {
     guard let look, look.parts == true else { return }
     func pick(_ v: String?, _ fallback: String) -> String { v.flatMap { $0.isEmpty ? nil : $0 } ?? fallback }
-    eyes = pick(look.eyes, "dots")
+    let style = pick(look.eyes, "dots")
+    eyes = GhostLook.eyeStyles.contains(style) ? style : "dots"
     mouth = pick(look.mouth, "none")
-    hat = pick(look.hat, "none")
-    accessory = pick(look.accessory, "none")
     motion = pick(look.motion, "float")
   }
 
-  /** A hat or something to wear needs some size to read; tiny bubbles keep just their eyes. */
+  /** A mouth needs some size to read; tiny bubbles keep just their eyes. */
   func sized(_ size: CGFloat) -> BubbleWorn {
     var w = self
-    if size < 20 { w.hat = "none"; w.accessory = "none" }
     if size < 24 { w.mouth = "none" }
     return w
-  }
-
-  var hatted: Bool { hat != "none" }
-}
-
-extension BubbleForm {
-  /** Where hats sit (top), neckwear hangs (bottom) and how wide the head is, in the bubble's 100×100 box (web ShapeDef). */
-  var anchor: (top: CGPoint, bottom: CGPoint, width: CGFloat) {
-    switch self {
-    case .round: (CGPoint(x: 50, y: 0), CGPoint(x: 50, y: 100), 100)
-    case .squircle: (CGPoint(x: 50, y: 2), CGPoint(x: 50, y: 98), 96)
-    case .egg: (CGPoint(x: 50, y: 0), CGPoint(x: 50, y: 100), 86)
-    case .drop: (CGPoint(x: 50, y: 10), CGPoint(x: 50, y: 94), 72)
-    case .blob: (CGPoint(x: 50, y: 4), CGPoint(x: 50, y: 96), 100)
-    case .capsule: (CGPoint(x: 50, y: 16), CGPoint(x: 50, y: 86), 90)
-    case .double: (CGPoint(x: 41, y: 18), CGPoint(x: 41, y: 100), 82)
-    case .cluster: (CGPoint(x: 38, y: 26), CGPoint(x: 38, y: 98), 72)
-    }
   }
 }
 
@@ -608,12 +562,8 @@ extension BubblePainter {
   /** the eyes' ink, also used for the mouth */
   var ink: Color { dark ? Color(hex: "#141414") : Color(hex: "#1c1c1c") }
 
-  private static let wearInk = Color(hex: "#262330")
   private static func E(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> Path {
     Path(ellipseIn: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))
-  }
-  private static func R(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: CGFloat = 0) -> Path {
-    Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: r, style: .circular)
   }
   private static func poly(_ pts: [(CGFloat, CGFloat)]) -> Path {
     var p = Path()
@@ -631,9 +581,9 @@ extension BubblePainter {
     StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round)
   }
 
-  /** Mouth and face wear in the face, neckwear and hats on the body; `body` is the body's context in points. */
+  /** The mouth, in the face; `body` is the body's context in points. */
   func drawWear(_ body: GraphicsContext, face f: BubbleMath.Face) {
-    guard worn.mouth != "none" || worn.accessory != "none" || worn.hatted else { return }
+    guard worn.mouth != "none" else { return }
     var u = body
     u.scaleBy(x: size / 100, y: size / 100)
     var face = u
@@ -641,14 +591,11 @@ extension BubblePainter {
     face.translateBy(x: (fit.cx - 0.5) * 100 + 50, y: (fit.cy - 0.5) * 100 + 50)
     face.scaleBy(x: CGFloat(fit.s), y: CGFloat(fit.s))
     face.translateBy(x: -50, y: -50)
-    // the mouth and face wear go where the eyes went (the same matrix as the web's .bub-fw)
+    // the mouth goes where the eyes went (the same matrix as the web's .bub-fw)
     let m = f.wear
     face.concatenate(CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx * 100, ty: m.ty * 100))
     face.opacity *= f.wearOpacity
     drawMouth(face)
-    drawFaceWear(face)
-    drawNeckwear(u)
-    drawHat(u)
   }
 
   private func drawMouth(_ c: GraphicsContext) {
@@ -678,202 +625,17 @@ extension BubblePainter {
     default: break
     }
   }
-
-  private func drawFaceWear(_ c: GraphicsContext) {
-    let a: CGFloat = 34.7, b: CGFloat = 65.3, y: CGFloat = 50.4
-    // lenses round the pill eyes (web BubbleParts LENS_RX, LENS_RY)
-    let lx: CGFloat = 11, ly: CGFloat = 18
-    switch worn.accessory {
-    case "glasses":
-      for x in [a, b] {
-        c.fill(Self.E(x, y, lx, ly), with: .color(.white.opacity(0.16)))
-        c.stroke(Self.E(x, y, lx, ly), with: .color(Self.wearInk), lineWidth: 2.2)
-      }
-      c.stroke(Self.quad(a + lx, y - 3, 50, y - 6, b - lx, y - 3), with: .color(Self.wearInk), lineWidth: 2.2)
-    case "sunglasses":
-      let lens = Color(hex: "#16141d")
-      c.fill(Self.R(a - 11, y - 16, 22, 32, 8), with: .color(lens))
-      c.fill(Self.R(b - 11, y - 16, 22, 32, 8), with: .color(lens))
-      var bridge = Path()
-      bridge.move(to: CGPoint(x: a + 10, y: y - 6))
-      bridge.addLine(to: CGPoint(x: b - 10, y: y - 6))
-      c.stroke(bridge, with: .color(lens), lineWidth: 2.4)
-      var glint = Path()
-      for x in [a, b] {
-        glint.move(to: CGPoint(x: x - 6, y: y - 8))
-        glint.addLine(to: CGPoint(x: x - 2, y: y - 10.5))
-      }
-      c.stroke(glint, with: .color(.white.opacity(0.7)), style: Self.line(1.5))
-    case "monocle":
-      let gold = Color(hex: "#c9a227")
-      c.fill(Self.E(b, y, lx, ly), with: .color(.white.opacity(0.18)))
-      c.stroke(Self.E(b, y, lx, ly), with: .color(gold), lineWidth: 2.4)
-      c.stroke(Self.quad(b + 8, y + 12, b + 15, y + 22, b + 10, y + 34), with: .color(gold), lineWidth: 1.3)
-    case "mustache":
-      let m: CGFloat = 59
-      let curves: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
-        (41, m - 5.5, 34, m - 1), (32, m + 4, 37, m + 3.4), (43.5, m + 1.8, 50, m + 2.5),
-        (56.5, m + 1.8, 63, m + 3.4), (68, m + 4, 66, m - 1), (59, m - 5.5, 50, m),
-      ]
-      var p = Path()
-      p.move(to: CGPoint(x: 50, y: m))
-      for (cx, cy, x, y) in curves { p.addQuadCurve(to: CGPoint(x: x, y: y), control: CGPoint(x: cx, y: cy)) }
-      p.closeSubpath()
-      c.fill(p, with: .color(Color(hex: "#3a2a20")))
-    default: break
-    }
-  }
-
-  private func drawNeckwear(_ c: GraphicsContext) {
-    let d = shape.anchor
-    let x = d.bottom.x, y = d.top.y + (d.bottom.y - d.top.y) * 0.79
-    let half = d.width / 2 * 0.78
-    var c = c
-    switch worn.accessory {
-    case "bowtie":
-      c.translateBy(x: x, y: y)
-      c.scaleBy(x: 1.25, y: 1.25)
-      var wings = Self.poly([(0, 0), (-11, -6.5), (-11, 6.5)])
-      wings.addPath(Self.poly([(0, 0), (11, -6.5), (11, 6.5)]))
-      c.fill(wings, with: .color(Color(hex: "#e5484d")))
-      c.fill(Self.R(-3, -3.2, 6, 6.4, 1.6), with: .color(Color(hex: "#c2333a")))
-    case "scarf":
-      let wool = Color(hex: "#ff8f5a")
-      c.fill(Self.R(x - half, y - 5, half * 2, 10, 5), with: .color(wool))
-      var stripes = Path()
-      for sx in [x - half + 9, x - half + 18, x + half - 11] {
-        stripes.move(to: CGPoint(x: sx, y: y - 5))
-        stripes.addLine(to: CGPoint(x: sx, y: y + 5))
-      }
-      c.stroke(stripes, with: .color(Color(hex: "#ffd166")), lineWidth: 2.4)
-      var tail = c
-      tail.translateBy(x: x + half * 0.3, y: y)
-      tail.rotate(by: .degrees(-10))
-      tail.fill(Self.R(0, 2, 9, max(8, min(14, d.bottom.y - y - 4)), 4), with: .color(wool))
-    case "tie":
-      let len = max(10, min(18, d.bottom.y - y - 3))
-      c.translateBy(x: x, y: y - 4)
-      c.fill(Self.poly([(-4, 0), (4, 0), (2.4, 5.5), (-2.4, 5.5)]), with: .color(Color(hex: "#2563eb")))
-      c.fill(Self.poly([(-2.4, 5.5), (2.4, 5.5), (5.2, len - 4), (0, len + 1), (-5.2, len - 4)]), with: .color(Color(hex: "#3b82f6")))
-    default: break
-    }
-  }
-
-  /** how far each hat sits down into the head, in the hat's own units */
-  private static let hatSink: [String: CGFloat] = ["tophat": 3, "party": 2, "beanie": 5, "crown": 2.5, "witch": 3, "propeller": 4]
-
-  private func drawHat(_ c: GraphicsContext) {
-    guard worn.hatted else { return }
-    let d = shape.anchor
-    let kind = worn.hat
-    let clipped = kind == "bow" || kind == "flower"
-    let k = (kind == "headphones" ? 1.62 : clipped ? 1.25 : 1.15) * (d.width / 100)
-    var c = c
-    if clipped {
-      c.translateBy(x: d.top.x + d.width * 0.31, y: d.top.y + d.width * 0.15)
-    } else {
-      c.translateBy(x: d.top.x, y: d.top.y + (Self.hatSink[kind] ?? 0) * k)
-    }
-    c.scaleBy(x: k, y: k)
-    let felt = Color(hex: "#2b2735"), gold = Color(hex: "#ffd166")
-    switch kind {
-    case "tophat":
-      c.fill(Self.R(-13, -25, 26, 25, 3), with: .color(felt))
-      c.fill(Self.R(-13, -9, 26, 5), with: .color(Color(hex: "#e5484d")))
-      c.fill(Self.R(-21, -2, 42, 5.5, 2.75), with: .color(felt))
-    case "party":
-      c.fill(Self.poly([(-12, 3), (12, 3), (0, -27)]), with: .color(Color(hex: "#ff8fab")))
-      var stripes = Path()
-      stripes.move(to: CGPoint(x: -8.4, y: -6))
-      stripes.addLine(to: CGPoint(x: 6.6, y: -6.4))
-      stripes.move(to: CGPoint(x: -4.5, y: -15.6))
-      stripes.addLine(to: CGPoint(x: 3.2, y: -15.8))
-      c.stroke(stripes, with: .color(gold), style: Self.line(3))
-      c.fill(Self.E(0, -28, 4, 4), with: .color(gold))
-    case "beanie":
-      var top = Self.quad(-21, 6, -21, -16, 0, -16)
-      top.addQuadCurve(to: CGPoint(x: 21, y: 6), control: CGPoint(x: 21, y: -16))
-      top.closeSubpath()
-      c.fill(top, with: .color(Color(hex: "#5b8def")))
-      c.fill(Self.R(-22.5, 0, 45, 8, 4), with: .color(Color(hex: "#3f6fd8")))
-      c.fill(Self.E(0, -17, 5, 5), with: .color(Color(hex: "#f8fafc")))
-    case "crown":
-      let crown = Self.poly([(-15, 3), (-15, -12), (-7.5, -4.5), (0, -17), (7.5, -4.5), (15, -12), (15, 3)])
-      c.fill(crown, with: .color(Color(hex: "#ffcf3f")))
-      c.stroke(crown, with: .color(Color(hex: "#e0a800")), style: Self.line(1.5))
-      c.fill(Self.E(0, -4, 2.4, 2.4), with: .color(Color(hex: "#ff5d73")))
-      c.fill(Self.E(-9, -1.5, 1.7, 1.7), with: .color(Color(hex: "#4dabf7")))
-      c.fill(Self.E(9, -1.5, 1.7, 1.7), with: .color(Color(hex: "#4dabf7")))
-    case "witch":
-      let purple = Color(hex: "#4b2e83")
-      var cone = Path()
-      cone.move(to: CGPoint(x: -13, y: 1))
-      cone.addLine(to: CGPoint(x: -2, y: -30))
-      cone.addQuadCurve(to: CGPoint(x: 13, y: -30), control: CGPoint(x: 4, y: -36))
-      cone.addQuadCurve(to: CGPoint(x: 3, y: -22), control: CGPoint(x: 5, y: -27))
-      cone.addLine(to: CGPoint(x: 13, y: 1))
-      cone.closeSubpath()
-      c.fill(cone, with: .color(purple))
-      c.fill(Self.R(-13, -5, 26, 4.5), with: .color(Color(hex: "#ffb703")))
-      c.fill(Self.E(0, 2, 27, 5), with: .color(purple))
-    case "headphones":
-      var band = Path()
-      band.move(to: CGPoint(x: -29, y: 24))
-      band.addCurve(to: CGPoint(x: 29, y: 24), control1: CGPoint(x: -31, y: -9), control2: CGPoint(x: 31, y: -9))
-      c.stroke(band, with: .color(felt), style: Self.line(4))
-      c.fill(Self.R(-35, 17, 10, 16, 4.5), with: .color(Color(hex: "#ff6b6b")))
-      c.fill(Self.R(25, 17, 10, 16, 4.5), with: .color(Color(hex: "#ff6b6b")))
-    case "bow":
-      c.rotate(by: .degrees(18))
-      var wings = Self.poly([(0, 0), (-10, -7), (-10, 7)])
-      wings.addPath(Self.poly([(0, 0), (10, -7), (10, 7)]))
-      c.fill(wings, with: .color(Color(hex: "#ff6fa3")))
-      c.fill(Self.E(0, 0, 3, 3), with: .color(Color(hex: "#ff3d7f")))
-    case "halo":
-      c.stroke(Self.E(0, -9, 16, 4.5), with: .color(Color(hex: "#ffd84d")), lineWidth: 3.4)
-    case "flower":
-      for a in stride(from: 0.0, to: 360.0, by: 72.0) {
-        let petal = Self.E(CGFloat(cos(a * .pi / 180)) * 4.2, CGFloat(sin(a * .pi / 180)) * 4.2, 3.6, 3.6)
-        c.fill(petal, with: .color(.white))
-        c.stroke(petal, with: .color(Color(hex: "#e9e1f7")), lineWidth: 0.6)
-      }
-      c.fill(Self.E(0, 0, 2.9, 2.9), with: .color(Color(hex: "#ffc83d")))
-    case "propeller":
-      var cap = Self.quad(-19, 6, -19, -13, 0, -13)
-      cap.addQuadCurve(to: CGPoint(x: 19, y: 6), control: CGPoint(x: 19, y: -13))
-      cap.closeSubpath()
-      c.fill(cap, with: .color(Color(hex: "#ff5d73")))
-      var side = Self.quad(-19, 6, -19, -13, 0, -13)
-      side.addLine(to: CGPoint(x: 0, y: 6))
-      side.closeSubpath()
-      c.fill(side, with: .color(gold))
-      c.fill(Self.R(-1.2, -21, 2.4, 9), with: .color(felt))
-      // the blades flip around the stem (web bub-prop, 1.2s linear)
-      var blades = c
-      blades.translateBy(x: 0, y: -21)
-      if animated {
-        let p = CGFloat(GhostAnimation.phase(time, 1.2))
-        blades.scaleBy(x: p < 0.5 ? 1 - 4 * p : -3 + 4 * p, y: 1)
-      }
-      blades.fill(Self.E(-7, 0, 7, 2.2), with: .color(Color(hex: "#4dabf7")))
-      blades.fill(Self.E(7, 0, 7, 2.2), with: .color(Color(hex: "#22c55e")))
-    default: break
-    }
-  }
 }
 
 #Preview("Worn") {
-  let looks: [(String, String, String, String, String)] = [
-    ("big", "smile", "tophat", "glasses", "bounce"), ("sparkle", "cat", "crown", "bowtie", "sway"),
-    ("happy", "open", "party", "scarf", "still"), ("wink", "tongue", "propeller", "tie", "float"),
-    ("dots", "fangs", "witch", "sunglasses", "float"), ("big", "smile", "headphones", "monocle", "float"),
-    ("sparkle", "none", "bow", "mustache", "float"), ("dots", "smile", "halo", "none", "float"),
-    ("big", "none", "flower", "none", "float"), ("dots", "none", "beanie", "none", "float"),
+  let looks: [(String, String, String)] = [
+    ("dots", "smile", "bounce"), ("dots", "cat", "sway"), ("happy", "open", "still"), ("wink", "tongue", "float"),
+    ("dots", "fangs", "float"), ("dots", "none", "float"),
   ]
   ScrollView {
     LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))]) {
       ForEach(Array(looks.enumerated()), id: \.offset) { i, l in
-        GhostView(look: GhostLook(color: "#6cc4ff", eyes: l.0, mouth: l.1, hat: l.2, accessory: l.3, motion: l.4,
+        GhostView(look: GhostLook(color: "#6cc4ff", eyes: l.0, mouth: l.1, motion: l.2,
                                   bubble: BubbleForm.allCases[i % BubbleForm.allCases.count].rawValue, parts: true),
                   seed: "w\(i)", size: 80)
       }

@@ -219,20 +219,41 @@ final class BubbleMotionTests: XCTestCase {
     XCTAssertEqual(hypot(shut.c, shut.d), 0.12 * hypot(open.c, open.d), accuracy: 1e-3)
   }
 
-  func testNothingPointsAtAPhoneBubbleSoItRestsGlancesAndBlinks() {
+  func testNothingPointsAtAPhoneBubbleSoItDriftsAndBlinks() {
     var f = BubbleFace.State(now: 0, rand: fixed(0))
-    XCTAssertEqual(f.nextGl, 1500)
-    f.step(1501, rand: fixed(1))
-    // a glance: the next one 3-6 s on, looking back 0.6-1.2 s on, and a blink 150 ms long
-    XCTAssertEqual(f.nextGl, 1501 + 6000, accuracy: 0.001)
-    XCTAssertEqual(f.glBack, 1501 + 1200, accuracy: 0.001)
-    XCTAssertEqual(f.nextBl, 1501 + 7000, accuracy: 0.001)
-    XCTAssertEqual(f.blinkClosed(1501 + 75), 1, accuracy: 1e-9)
-    XCTAssertEqual(f.blinkClosed(1501 + 151), 0)
+    // the first drift comes at 0.5 s at the earliest
+    XCTAssertEqual(f.nextGl, BubbleFace.drift.minMs)
+    var seed = 0.07
+    let rand = { () -> Double in seed = (seed * 7919 + 0.137).truncatingRemainder(dividingBy: 1); return seed }
+    var targets: [(Double, Double)] = []
+    for _ in 0..<60 {
+      let t = f.nextGl + 1
+      f.step(t, rand: rand)
+      let gap = f.nextGl - t
+      XCTAssertGreaterThanOrEqual(gap, BubbleFace.drift.minMs)
+      XCTAssertLessThanOrEqual(gap, BubbleFace.drift.maxMs)
+      targets.append((f.lx.target, f.ly.target))
+      XCTAssertLessThanOrEqual(abs(f.lx.target - BubbleFace.restLook.lx), BubbleFace.drift.x + 1e-9)
+      XCTAssertLessThanOrEqual(abs(f.ly.target - BubbleFace.restLook.ly), BubbleFace.drift.y + 1e-9)
+    }
+    // it wanders, both ways, and a drift is done in under 0.2 s
+    XCTAssertGreaterThan(Set(targets.map { String(format: "%.3f", $0.0) }).count, 20)
+    XCTAssertTrue(targets.contains { $0.0 > BubbleFace.restLook.lx } && targets.contains { $0.0 < BubbleFace.restLook.lx })
     XCTAssertEqual(f.mode, .rest)
-    // it looks back
-    f.step(1501 + 1300, rand: fixed(0.5))
-    XCTAssertEqual(f.cur(1501 + 1300 + 600).lx, BubbleFace.restLook.lx, accuracy: 1e-3)
+  }
+
+  func testABlinkIsOneSquareDipToDashesAboutTwoFramesLong() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0))
+    f.step(f.nextBl + 1, rand: fixed(1))
+    let t0 = f.blT
+    XCTAssertEqual(f.nextBl - t0, BubbleFace.blink.maxMs, accuracy: 0.001)
+    XCTAssertEqual(f.blinkClosed(t0 - 1), 0)
+    XCTAssertEqual(f.blinkClosed(t0), 1)
+    XCTAssertEqual(f.blinkClosed(t0 + BubbleFace.blink.ms - 1), 1)
+    XCTAssertEqual(f.blinkClosed(t0 + BubbleFace.blink.ms), 0)
+    XCTAssertLessThanOrEqual(BubbleFace.blink.ms, 40)
+    XCTAssertTrue(f.moving(t0 + 10))
+    XCTAssertFalse(f.moving(t0 + BubbleFace.blink.ms + 400))
   }
 
   func testTurnToFaceYouTakes290msAndBackToRest370ms() {
@@ -253,7 +274,7 @@ final class BubbleMotionTests: XCTestCase {
     f.tap(5000)
     XCTAssertEqual(f.mode, .script)
     XCTAssertEqual(f.lx.value(5000 + 290), 0, accuracy: 1e-9)
-    XCTAssertEqual(f.blinkClosed(5160 + 75), 1, accuracy: 1e-9)
+    XCTAssertEqual(f.blinkClosed(5160 + 10), 1, accuracy: 1e-9)
     XCTAssertEqual(f.nextEvent(5500), 6600)
     // held while it faces you
     f.step(5500, rand: fixed(0.5))
@@ -282,8 +303,8 @@ final class BubbleMotionTests: XCTestCase {
 final class BubbleFitTests: XCTestCase {
   private typealias Pt = (x: Double, y: Double)
   private let sizes: [CGFloat] = [24, 30, 40, 52, 60, 80, 96, 100, 150, 400]
-  /** the eyes at 24pt: the nominal (near, facing you) pill and the narrowest one in any pose, in pt. 3pt was the target; the cluster is the one that can't reach it */
-  private let minNominal = 2.5
+  /** the eyes at 24pt: the nominal (near, facing you) pill and the narrowest one in any pose, in pt. all six shapes reach 3pt */
+  private let minNominal = 3.0
   private let minNarrowest = 2.2
   private let slop = 0.004
 
@@ -386,7 +407,7 @@ final class BubbleFitTests: XCTestCase {
   }
 
   func testEveryShapeIsListedAndFitted() {
-    XCTAssertEqual(BubbleForm.allCases.count, 8)
+    XCTAssertEqual(BubbleForm.allCases.count, 6)
     for shape in BubbleForm.allCases {
       let polys = shape.parts.map(outline)
       for f in shape.faceFits {

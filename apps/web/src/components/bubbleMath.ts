@@ -152,7 +152,7 @@ export interface FaceProjection {
   wearOpacity: number;
 }
 
-/** the eyes' centres facing you: 34.7% and 65.3% across, 50.4% down (bubble.css .bub-e, BubbleParts EYE_L/EYE_R/EYE_Y) */
+/** the eyes' centres facing you: 34.7% and 65.3% across, 50.4% down (bubble.css .bub-e) */
 export const EYE_REST = (() => {
   const l = onSphere(-EYE_LON, EYE_LAT, 1, 0, 1, 0);
   const r = onSphere(EYE_LON, EYE_LAT, 1, 0, 1, 0);

@@ -19,8 +19,8 @@ type Pt = [number, number];
 const SLOP = 0.004;
 /** the sizes the app draws */
 const SIZES = [24, 30, 40, 52, 60, SMALL_AT, 96, 100, 150, 400];
-/** the eyes at 24px: the nominal (near, facing you) pill and the narrowest one in any pose, in px. 3px was the target; the cluster is the one that can't reach it */
-const MIN_NOMINAL = 2.8;
+/** the eyes at 24px: the nominal (near, facing you) pill and the narrowest one in any pose, in px. all six shapes reach 3px */
+const MIN_NOMINAL = 3;
 const MIN_NARROWEST = 2.2;
 
 /** CSS border-radius text ("50% 0 50% 50%", "50% 50% 50% 50% / 58% 58% 42% 42%", "999px") → [rx, ry] per corner TL, TR, BR, BL, as fractions of the box */
@@ -80,23 +80,14 @@ const edge = (poly: Pt[], x: number, y: number) => {
  * How far a point is inside the rim's inner edge, as a fraction of the bubble (negative: in the rim or outside).
  * The rim (bubble.css): round gets a soft rim whose fade scales with the size (softRim: 84% to 96% of the radius on
  * a big one, thinner in proportion down to a floor in px), so its inner edge is taken at the middle of that fade;
- * small double and cluster balls the same, by each ball's own radius; every other body a hard ring `--bub-rim` wide
- * (Bubble.tsx: 3% of the size, 1.2 to 2.4px). The smaller balls of a double or cluster are kept out of altogether.
+ * every other body a hard ring `--bub-rim` wide (Bubble.tsx: 3% of the size, 1.2 to 2.4px).
  */
 function room(shape: BubbleShape, size: number, polys: Pt[][], x: number, y: number): number {
-  const small = size <= SMALL_AT;
-  const main = polys[0];
-  const xs = main.map((p) => p[0]);
-  const ball = (Math.max(...xs) - Math.min(...xs)) / 2;
   const fade = (R: number) => 1 - (softRim(R).a + softRim(R).b) / 2;
-  let rim: number;
-  if (shape === "round") rim = 0.5 * fade(size / 2);
-  else if ((shape === "double" || shape === "cluster") && small) rim = ball * fade(ball * size);
-  else rim = Math.max(1.2, Math.min(2.4, size * 0.03)) / size;
+  const rim = shape === "round" ? 0.5 * fade(size / 2) : Math.max(1.2, Math.min(2.4, size * 0.03)) / size;
+  const main = polys[0];
   const d = edge(main, x, y);
-  let s = (inside(main, x, y) ? d : -d) - rim;
-  for (const other of polys.slice(1)) s = Math.min(s, inside(other, x, y) ? -edge(other, x, y) : edge(other, x, y));
-  return s;
+  return (inside(main, x, y) ? d : -d) - rim;
 }
 
 /** each eye's edge (a pill squeezed and tipped by the turn, this shape's lean and reach applied) in the bubble's box */
@@ -140,7 +131,7 @@ const outlines = Object.fromEntries(BUBBLE_SHAPES.map((s) => [s, BUBBLE_DEFS[s].
 describe("each shape has its own face, and the eyes stay clear of the rim", () => {
   it("knows every shape the app can draw", () => {
     expect(Object.keys(FACE_FIT).sort()).toEqual([...BUBBLE_SHAPES].sort());
-    expect(BUBBLE_SHAPES.length).toBe(8);
+    expect(BUBBLE_SHAPES.length).toBe(6);
   });
 
   it("far pointers turn the face 0.5 at most, each way", () => {
@@ -258,15 +249,14 @@ describe("each shape has its own face, and the eyes stay clear of the rim", () =
     });
   }
 
-  it("scales what a bubble wears with its face: the wear sits inside the face that carries the layout's scale", () => {
+  it("carries the mouth in the face, so it scales and turns with the eyes", () => {
     for (const shape of BUBBLE_SHAPES) {
       for (const size of [52, 150]) {
-        const html = renderToStaticMarkup(createElement(Bubble, { look: { color: "#a59bff", bubble: shape, parts: true, accessory: "glasses", mouth: "smile" }, size, seed: "x" }));
+        const html = renderToStaticMarkup(createElement(Bubble, { look: { color: "#a59bff", bubble: shape, parts: true, mouth: "smile" }, size, seed: "x" }));
         const f = faceFit(shape, size);
         const face = html.match(/class="bub-face" style="transform:([^"]*)"/);
         expect(face, `${shape} ${size}`).not.toBeNull();
         expect(face![1]).toContain(`scale(${f.s.toFixed(3)})`);
-        // the glasses and the mouth are inside that face, with the eyes
         const inner = html.slice(html.indexOf('class="bub-face"'), html.indexOf('class="bub-flag"'));
         expect(inner).toContain("bub-fw");
         expect(inner).toContain("bub-e1");

@@ -103,7 +103,7 @@ describe("chat backgrounds on the hub", () => {
   });
 
   describe("a photo as the agent's face (bubble look, board 12)", () => {
-    const look = (photo?: string) => ({ shape: "round", color: "#7fb0f0", eyes: "dots", mouth: "none", cheeks: false, hat: "none", accessory: "none", motion: "float", bubble: "round", parts: true, ...(photo ? { photo } : {}) });
+    const look = (photo?: string) => ({ shape: "round", color: "#7fb0f0", eyes: "dots", mouth: "none", cheeks: false, motion: "float", bubble: "round", parts: true, ...(photo ? { photo } : {}) });
 
     it("keeps an uploaded photo on the appearance and drops it again", async () => {
       const face = await upload("image/jpeg");

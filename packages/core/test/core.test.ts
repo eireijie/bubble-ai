@@ -111,7 +111,7 @@ describe("memory access", () => {
   });
 });
 
-import { GHOST_ACCESSORIES, GHOST_EYES, GHOST_HATS, GHOST_PALETTES, GHOST_SHAPES, defaultAppearance } from "../src/index.ts";
+import { BUBBLE_SHAPES, GHOST_EYES, GHOST_PALETTES, GHOST_SHAPES, cleanLook, defaultAppearance } from "../src/index.ts";
 
 describe("teamChain", () => {
   it("follows bosses up through the teams they lead, and stops at loops", () => {
@@ -175,12 +175,22 @@ describe("default ghost", () => {
       const g = defaultAppearance(seed);
       expect(GHOST_SHAPES).toContain(g.shape);
       expect(GHOST_EYES).toContain(g.eyes);
-      expect(GHOST_HATS).toContain(g.hat);
-      expect(GHOST_ACCESSORIES).toContain(g.accessory);
       expect(GHOST_PALETTES.map((p) => `${p.color}/${p.color2}`)).toContain(`${g.color}/${g.color2}`);
     }
     const shapes = new Set(Array.from({ length: 40 }, (_, i) => defaultAppearance(`agent-${i}`).shape));
     expect(shapes.size).toBeGreaterThan(2); // agents don't all look alike
+  });
+});
+
+describe("old saved looks", () => {
+  it("loses its hat and what it wore, and falls back to round and plain eyes", () => {
+    const old = { color: "#a59bff", eyes: "sparkle", mouth: "smile", hat: "crown", accessory: "glasses", bubble: "cluster", parts: true };
+    expect(cleanLook(old)).toEqual({ color: "#a59bff", eyes: "dots", mouth: "smile", bubble: "round", parts: true });
+    expect(cleanLook({ bubble: "double" }).bubble).toBe("round");
+    // what is still offered is kept as it was
+    const kept = { color: "#6cc4ff", eyes: "wink", bubble: "capsule" };
+    expect(cleanLook(kept)).toEqual(kept);
+    expect([...BUBBLE_SHAPES]).toEqual(["round", "squircle", "egg", "drop", "blob", "capsule"]);
   });
 });
 

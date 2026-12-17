@@ -174,6 +174,13 @@ enum BubbleMath {
 enum BubbleFace {
   static let lon = 18.2, lat = -0.5, w = 0.259, l = 0.564
   static let restLook = (lx: 0.355, ly: 0.465, tw: 29.5)
+  /**
+   * How a resting face stays alive (the Grok Bot's: small saccades every 0.5-2 s, a blink that squashes the eyes to dashes
+   * for about a frame every few seconds, at every size); web bubbleFace.ts DRIFT and BLINK. A drift moves the look up to
+   * `x` across and `y` up either side of rest in about 45 ms; a blink is one square dip `ms` long, two frames at 60 fps.
+   */
+  static let drift = (x: 0.06, y: 0.05, minMs: 500.0, maxMs: 2000.0, tau: 45.0)
+  static let blink = (ms: 33.0, minMs: 3000.0, maxMs: 6000.0)
   /** the approved glass radius in the bubble's box: the sphere the board's pills were measured on. Each shape's own, smaller radius is in BubbleForm.faceFits. */
   static let radius = 0.49
   /** where a shape's face sits (centre in fractions of the bubble's box) and the radius of its sphere: BubbleForm.faceFits */
@@ -303,14 +310,14 @@ enum BubbleFace {
     var lx: Curve, ly: Curve, tw: Curve
     var mode = Mode.rest
     var busy = 0.0
-    var nextGl: Double, glBack = 0.0, nextBl: Double, blT = -1e9
+    var nextGl: Double, nextBl: Double, blT = -1e9
 
-    /** a face at rest; the first glance and blink come at their own random times so a screen of bubbles never moves together */
+    /** a face at rest; the first drift and blink come at their own random times so a screen of bubbles never moves together */
     init(now: Double, rand: () -> Double = { Double.random(in: 0..<1) }) {
       func still(_ v: Double) -> Curve { .expo(from: v, to: v, t0: 0, tau: 1) }
       lx = still(BubbleFace.restLook.lx); ly = still(BubbleFace.restLook.ly); tw = still(BubbleFace.restLook.tw)
-      nextGl = now + 1500 + rand() * 4000
-      nextBl = now + 1500 + rand() * 5000
+      nextGl = now + BubbleFace.drift.minMs + rand() * (BubbleFace.drift.maxMs - BubbleFace.drift.minMs)
+      nextBl = now + 1000 + rand() * (BubbleFace.blink.maxMs - 1000)
     }
 
     func cur(_ now: Double) -> (lx: Double, ly: Double, tw: Double) { (lx.value(now), ly.value(now), tw.value(now)) }
@@ -341,30 +348,24 @@ enum BubbleFace {
       tw = .expo(from: c.tw, to: 0, t0: now, tau: 72)
     }
 
-    /** one step of its own behaviour: `look` is where to look while something points at it (nothing on a phone), else it rests, glancing every 3-6 s; blinks every 4-7 s */
+    /** one step of its own behaviour: `look` is where to look while something points at it (nothing on a phone), else it rests, drifting a little every 0.5-2 s; blinks every 3-6 s */
     mutating func step(_ now: Double, look: (Double, Double)? = nil, rand: () -> Double = { Double.random(in: 0..<1) }) {
       if now >= busy {
         if let look {
           if mode != .follow { turnTo(now, look.0, look.1); mode = .follow }
           else if abs(look.0 - lx.target) > 0.01 || abs(look.1 - ly.target) > 0.01 { follow(now, look.0, look.1) }
         } else {
-          if mode != .rest { toRest(now); mode = .rest; nextGl = now + 2500 }
-          if glBack != 0, now > glBack {
-            glBack = 0
-            let q = cur(now)
-            lx = .expo(from: q.lx, to: BubbleFace.restLook.lx, t0: now, tau: 60)
-            ly = .expo(from: q.ly, to: BubbleFace.restLook.ly, t0: now, tau: 60)
-          }
+          if mode != .rest { toRest(now); mode = .rest; nextGl = now + BubbleFace.drift.minMs }
+          // drift: every 0.5-2 s a small jump of where it looks, to somewhere near rest; it stays there until the next
           if now > nextGl {
-            nextGl = now + 3000 + rand() * 3000
-            glBack = now + 600 + rand() * 600
+            nextGl = now + BubbleFace.drift.minMs + rand() * (BubbleFace.drift.maxMs - BubbleFace.drift.minMs)
             let q = cur(now)
-            lx = .expo(from: q.lx, to: BubbleFace.restLook.lx + (rand() * 2 - 1) * 0.06, t0: now, tau: 60)
-            ly = .expo(from: q.ly, to: BubbleFace.restLook.ly + (rand() * 2 - 1) * 0.05, t0: now, tau: 60)
+            lx = .expo(from: q.lx, to: BubbleFace.restLook.lx + (rand() * 2 - 1) * BubbleFace.drift.x, t0: now, tau: BubbleFace.drift.tau)
+            ly = .expo(from: q.ly, to: BubbleFace.restLook.ly + (rand() * 2 - 1) * BubbleFace.drift.y, t0: now, tau: BubbleFace.drift.tau)
           }
         }
       }
-      if now > nextBl { blT = now; nextBl = now + 4000 + rand() * 3000 }
+      if now > nextBl { blT = now; nextBl = now + BubbleFace.blink.minMs + rand() * (BubbleFace.blink.maxMs - BubbleFace.blink.minMs) }
     }
 
     /** a tap: face the screen, blink, then go back (1.6 s) */
@@ -374,23 +375,21 @@ enum BubbleFace {
       blT = now + 160; nextBl = now + 5000
     }
 
-    /** how shut the eyes are (0 open ... 1 shut): a 150 ms blink */
+    /** how shut the eyes are (0 open, 1 shut): a blink is one square dip to dashes, `blink.ms` long */
     func blinkClosed(_ now: Double) -> Double {
-      let p = (now - blT) / 150
-      return p < 0 || p > 1 ? 0 : 1 - abs(2 * p - 1)
+      let p = (now - blT) / BubbleFace.blink.ms
+      return p < 0 || p >= 1 ? 0 : 1
     }
 
     /** still turning or blinking (otherwise it can sleep until `nextEvent`) */
     func moving(_ now: Double) -> Bool {
       if !lx.arrived(now) || !ly.arrived(now) || !tw.arrived(now) { return true }
-      return now - blT < 160 && now >= blT - 1
+      return now - blT < BubbleFace.blink.ms + 20 && now >= blT - 1
     }
     func nextEvent(_ now: Double) -> Double {
       if busy > now { return min(busy, nextBl) }
       if mode == .script { return now }
-      var t = min(nextBl, nextGl)
-      if glBack != 0 { t = min(t, glBack) }
-      return t
+      return min(nextBl, nextGl)
     }
   }
 }

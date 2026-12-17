@@ -3,12 +3,11 @@ import { BOARD_COLORS, looksFromWords } from "./lookWords.ts";
 
 describe("looksFromWords", () => {
   it("gives four looks that keep what the words said", () => {
-    const looks = looksFromWords("a calm green bubble with freckles and glasses");
+    const looks = looksFromWords("a calm green bubble with freckles");
     expect(looks).toHaveLength(4);
     for (const l of looks) {
       expect(l.color).toBe("#6cc4a1");
       expect(l.cheeks).toBe(true);
-      expect(l.accessory).toBe("glasses");
       expect(l.motion).toBe("still");
       expect(l.parts).toBe(true);
     }
@@ -25,9 +24,11 @@ describe("looksFromWords", () => {
     expect(BOARD_COLORS).toHaveLength(12);
   });
 
-  it("tells a bow tie from a bow", () => {
-    expect(looksFromWords("a bow tie")[0].accessory).toBe("bowtie");
-    expect(looksFromWords("a bow tie")[0].hat).toBe("none");
-    expect(looksFromWords("a pink bow")[1].hat).toBe("bow");
+  it("knows no hats, glasses or ties any more, and no Double or Cluster", () => {
+    for (const l of looksFromWords("a bow tie, a crown, glasses, a double cluster")) {
+      expect(l).not.toHaveProperty("hat");
+      expect(l).not.toHaveProperty("accessory");
+      expect(["round", "squircle", "blob", "egg"]).toContain(l.bubble);
+    }
   });
 });

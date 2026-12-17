@@ -96,8 +96,9 @@ describe("bubbles (2026-11-25)", () => {
     expect(html).toContain("--bub-c:#6cc4ff");
     expect(html).not.toContain("<svg");
   });
-  it("draws each of the eight shapes", () => {
-    for (const shape of ["round", "squircle", "egg", "drop", "blob", "capsule", "double", "cluster"] as const) expect(render({ look: { ...defaultAppearance("pip"), bubble: shape } })).toContain(`bub-${shape}`);
+  it("draws each of the six shapes, and a shape that is gone as round", () => {
+    expect(render({ look: { ...defaultAppearance("pip"), bubble: "double" } as never })).toContain("bub-round");
+    for (const shape of ["round", "squircle", "egg", "drop", "blob", "capsule"] as const) expect(render({ look: { ...defaultAppearance("pip"), bubble: shape } })).toContain(`bub-${shape}`);
   });
   it("shows its mood: working bobs, needs you gets the orange dot, asleep is greyed", () => {
     expect(render({ mood: "working" })).toContain("bub-work");
