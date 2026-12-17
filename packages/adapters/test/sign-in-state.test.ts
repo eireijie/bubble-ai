@@ -82,6 +82,18 @@ describe("a sign-in that expired", () => {
     a.forgetChecks();
     expect((await a.listChecked("claude-code", undefined, yes))[0].signedIn).toBe(true);
   });
+  it("recovers from a Keychain-only sign-in after the rejection cooldown", async () => {
+    const a = accounts();
+    const probe = vi.fn(async () => true);
+    a.markSignedOut("claude-code", "default");
+    expect((await a.listChecked("claude-code", undefined, probe))[0].signedIn).toBe(false);
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000);
+    try {
+      expect((await accounts().listChecked("claude-code", undefined, probe))[0].signedIn).toBe(true);
+      expect(probe).toHaveBeenCalledOnce();
+    } finally { clock.mockRestore(); }
+  });
+
   it("asks again once someone signs in, through Bubble AI or by changing its login files", async () => {
     expired("r");
     const a = accounts();

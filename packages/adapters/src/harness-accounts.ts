@@ -193,7 +193,7 @@ export class HarnessAccounts {
     return path.join(this.wispDir, "harness-signin-failed.json");
   }
 
-  private readFailed(): Record<string, string> {
+  private readFailed(): Record<string, string | { stamp: string; at: number }> {
     try {
       return JSON.parse(fs.readFileSync(this.failedFile, "utf8")) ?? {};
     } catch {
@@ -201,7 +201,7 @@ export class HarnessAccounts {
     }
   }
 
-  private writeFailed(v: Record<string, string>) {
+  private writeFailed(v: Record<string, string | { stamp: string; at: number }>) {
     if (!Object.keys(v).length) return void fs.rmSync(this.failedFile, { force: true });
     fs.mkdirSync(this.wispDir, { recursive: true });
     fs.writeFileSync(this.failedFile, JSON.stringify(v, null, 2), { mode: 0o600 });
@@ -215,7 +215,7 @@ export class HarnessAccounts {
    */
   markSignedOut(harness: string, account: string) {
     if (!harnessDir(harness, this.h)) return;
-    this.writeFailed({ ...this.readFailed(), [`${harness}\n${account}`]: this.stamp(harness, account) });
+    this.writeFailed({ ...this.readFailed(), [`${harness}\n${account}`]: { stamp: this.stamp(harness, account), at: Date.now() } });
   }
 
   /** A run worked: whatever turned the account away before is fixed. True when that changed something. */
@@ -233,7 +233,11 @@ export class HarnessAccounts {
     const all = this.readFailed();
     const key = `${harness}\n${account}`;
     if (!(key in all)) return false;
-    if (all[key] === this.stamp(harness, account)) return true;
+    const rejected = all[key];
+    // A Keychain-only login can change without any profile file changing. After five minutes,
+    // ask the CLI again. Older string-only markers are expired on first read.
+    if (typeof rejected === "object" && rejected.stamp === this.stamp(harness, account) && Date.now() - rejected.at < 5 * 60_000) return true;
+    this.probed.delete(key);
     // someone signed in again (here, in a terminal): ask the harness again
     delete all[key];
     this.writeFailed(all);
