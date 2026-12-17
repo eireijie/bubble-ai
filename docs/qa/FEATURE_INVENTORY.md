@@ -1,0 +1,135 @@
+# Feature inventory and benchmark parity
+
+Baseline: `31fbf5b2`, 2026-12-17. Sources: README; all text guides in `docs/`; release notes through 0.1.16; recent non-merge history (140 commits); route, API, daemon, adapter, MCP and native-client implementations; baseline automated tests; isolated desktop audit. `gh issue list --limit 100 --json number,title,body,labels,state,url` returned **[]**: no open issues were available to serve as a backlog on this repository/account.
+
+Status vocabulary: **working** means exercised locally or supported by passing targeted/baseline automated coverage, with the validation scope stated; **partial** means material implementation exists but integration/parity is incomplete or unproven; **stub** means primarily an unavailable placeholder; **missing** means no implementation was found. “Implemented” does not imply tested with a real paid provider. The supplied Grok Bot description is the benchmark; Grok itself was not operated in this audit.
+
+## Benchmark comparison
+
+| Intended capability | Status as built | Evidence and gap versus benchmark |
+|---|---|---|
+| Several named bots, each with chat | **Working: local UI/API** | Created Claude Code and Codex agents and separate DMs; persisted in SQLite. `api.ts`, `greeting.ts`, `openDm.ts`. |
+| Persona and avatar per bot | **Working: local UI/storage** | `SOUL.md`, instructions, appearance, look editor, photo support. Advanced creation and compact editing offer inconsistent option sets. |
+| Durable memory bots genuinely use | **Partial** | Real git/markdown storage, prompt retrieval and MCP writes exist. No authenticated live-model behavioral proof in this clean profile. Native harness memory can compete with the shared vault. See MEMORY_AUDIT. |
+| Conversational first run | **Partial / below benchmark** | Scripted conversational greeting and `greeting.ts`/`api-onboarding.ts` are implemented, but account, permissions, name, Simple/Advanced, placement, AI and remote-access pages precede chat. Default path is Advanced. |
+| One persistent computer, separate desktop/browser per bot | **Partial: implemented, VM runtime untested here** | `shared-computer.ts`, `agent-screens.ts`, `docker/computer/screen.sh`, Chrome wrapper create per-agent display/VNC/CDP/profile inside a shared persistent home/filesystem. Some paths still default to the user's device directly. |
+| Skills | **Working: code/tests; local UI inspected** | Markdown SKILL.md storage/import/public catalogs, per-agent assignment and tools; learned/taught skills and shared libraries. Execution depends on a working harness. |
+| Scheduled/event routines | **Partial** | Saved a manual routine and invoked it; scheduler, watches and event delivery code/tests exist. Live completion needs runnable AI and a configured source. |
+| Connectors/plugins (MCP) | **Partial** | Catalog, MCP Registry search, local stdio/remote HTTP/SSE/secret connectors, provider OAuth and per-agent grants. Real auth/integration and harness-specific capability gaps remain. |
+| Password vault | **Partial** | 1Password service-account connector and tools, encrypted service token, site matching/OTP/fill flow. Not a native Bubble vault; Bitwarden unavailable. Seven Chrome login-fill baseline tests timed out. |
+| Background subagents/tasks | **Partial** | Delegation, spawn, limits, unattended checks, watches, task state, code branches and reports implemented and tested with fixtures. No real model run in this clean profile. |
+| Bot-to-bot messaging/group chats | **Working: routing/tests; live inference unproven** | Shared channels, leads, flow steps, discussions, handoffs and explicit wake routing. Different harnesses share the same hub protocol. Created a two-harness team locally. |
+| Desktop/mobile experience and notifications | **Partial** | Electron/web, Android WebView+FCM, native SwiftUI+APNs; substantial mobile implementation. iOS distribution is TestFlight-only with no public link; native device parity/push untested. |
+| Self-hosted | **Working: isolated local server** | Local source desktop created hub/account, SQLite, vault. Installers/Docker/services exist; zero-runtime-dependency distribution packaging not rebuilt here. |
+| Harness agnostic / any model | **Partial** | Native Claude/Codex; ACP Hermes/Gemini/OpenCode/Goose/Kimi/Qwen/Cursor/OpenClaw/custom; MCP external agents. Model/account compatibility and installed CLI/protocol versions constrain “any.” |
+| User-published/downloadable MODS | **Missing as a general extension system** | “Mods” are hardcoded feature flags plus MCP apps and skills. No generic mod package manifest, runtime loader, public publish/install lifecycle, permission contract or mod sandbox was found. Release 0.1.15 explicitly says “Marketplace without Mods.” |
+| Easy by default, power out of the way | **Partial / below benchmark** | Compact new-agent flow and simple chat work well; infrastructure onboarding, nested settings, exposed shell/device concepts and readiness gaps undermine the starter loop. |
+| Personal-device remote control only through user's own signed-in RD integration | **Missing requirement at baseline** | Built-in OS screen/input drivers, frame streaming, VNC/tunnels and host terminals exist independently of the RustDesk feature. See SECURITY_AUDIT and fix record. |
+
+## Identity, workspace and chat
+
+| Feature | Status | Implementation / verification / limit |
+|---|---|---|
+| First-owner account, setup code | Working | `api.ts`, `setup-code.ts`; desktop passes setup code, browser asks for it; exercised. |
+| Password login/change and session list/revoke | Working (API/tests), UI inspected | `auth.ts`, account settings, session DB. No email-reset system found. |
+| Multiple workspaces, owner/member/guest | Working (API/tests), local UI | `api-orgs.ts`, access/roles; workspace isolation. |
+| Invites and role-managed membership | Working (tests), local unavailable state inspected | Invite feature opt-in; no invitation sent externally. |
+| Device join request / approval | Working (protocol/tests), live enrollment untested | `join.ts`, discovery, claim tokens; distinct from person membership. |
+| Phone QR pairing / confirmation | Working start state / protocol tests | `pairing.ts`, QR UI; no real phone paired. |
+| DM/group/team channels, sections/folders | Working | Created two DMs and team; channels, sidebar sections, pin/archive/delete APIs. |
+| Threads, reply context, message edits/deletes | Working (tests) | `hub.ts`, `ChannelView`, recent messaging fixes. |
+| Streaming, tool-call detail and loading | Working (protocol/tests); live provider untested | Adapter events → hub WebSocket → React/SwiftUI. |
+| Batched followups, interruption/cancel/retry | Working (tests) | Routing/steering and harness cancellation. |
+| Slash commands, context/compact/model/effort controls | Partial | Per-harness command discovery/modes; not all CLI features have uniform semantics. |
+| Files/images, uploads/downloads and inline previews | Working (tests), UI inspected | Hub file storage, MCP upload/download; desktop save handler. |
+| Search messages/notes/agents/teams | Working (tests), UI inspected | Indexed hub search/command UI; native search navigation differs. |
+| Notification preferences, unread, badges | Partial | UI toggles work; Web Push/Electron/APNs/FCM code exists; actual delivery/configuration unproven here. |
+| Voice calls/dictation/transcript/voices | Partial | Browser/device speech, OpenAI/ElevenLabs proxy and call state. Electron requires online listening credentials. |
+| Desk buddy / active avatars | Partial | Extensive implementation/tests; separate buddy window deliberately disabled in QA to avoid overlaying owner's apps. |
+| Theme, wallpaper, font, motion, clock | Working: UI | All basic selectors exercised, sampled responsive sizes have no document horizontal overflow. |
+
+## Agents, computers and execution
+
+| Feature | Status | Implementation / verification / limit |
+|---|---|---|
+| Agent CRUD, instructions, soul/history/lock | Working | Local UI creation and persisted metadata; git soul/history tests. |
+| Agent access and who may message | Working (tests), UI inspected | `policy.ts`, `api.ts`; ownership restrictions especially for direct host execution. |
+| Per-agent model/effort/mode/options | Working (tests), UI inspected | Settled against harness catalog; arbitrary models allowed within validation limits. |
+| Agent templates/team templates | Working (code/tests), UI inspected | Marketplace template data and builder flows. |
+| Bring in an existing agent | Partial | Device discovery/import includes soul/notes; requires installed source harness/profile. |
+| Dynamic agent creation/subagent limits | Working (tests), live AI untested | `spawn.ts`, max agents, author/requester propagation. |
+| Execution devices and server's local device | Working (protocol/tests) | Local hub may grant node ownership; node maintains execution/catalog/VMs. Profile intentionally had no real device. |
+| Read-only/edit/full access | Partial security boundary | Claude/Codex sandbox mappings and ACP permissions exist; ACP/harness native tools vary; personal plugins opt-in can bypass Bubble tools. |
+| Named workspace folders/package cache | Working (tests) | `agent-dir.ts`, `agent-folders.ts`, edit sandbox. |
+| VM creation/start/stop/destroy/idle sleep | Partial: implemented/tested with engine fixtures | Docker/Podman/Apple container, image pull/build retries, persistent volumes. No existing owner engine/container was altered. |
+| Per-agent shared-VM screens/browser profiles | Partial: implementation/tests | Independent display/browser profiles; OS user, filesystem and home credentials still shared. Visual desktop separation is not a security isolation boundary. |
+| VM harness execution | Partial | Claude/Codex/Hermes/Kimi built into image; persistent VM home; model connection injection. Actual image/runtime not exercised. |
+| Browser DOM tools inside VM | Partial | Lazy browser MCP proxy; native CDP/browser bridge; requires running VM. |
+| Built-in host screen/input/clipboard | Working code, **unwanted P0** | macOS AppleScript/capture, Windows PowerShell, Linux X11, JPEG frames and VNC. Requirement is to remove core control paths. |
+| Host shell / Code terminals | Working code/tests, security-sensitive | Native shell plus PTY relay; authenticated ownership/code gates; not acceptable as a substitute for external RD authentication. |
+| Device file read/write/copy/delete | Partial | On by default in node config, explicit per-device agent-use approval paths, own-device restriction. Broad owner-account compromise risk; document separately from RD. |
+| External RustDesk setup/link | Partial | Opt-in flag, daemon/install helpers and peer fields; currently broader than “user adds own and logs in.” No real RD installation performed. |
+| Orgo cloud computers | Partial | Client/API/UI; API key and paid cloud resource needed. |
+| Teach a task | Partial | Capture/replay, agent-produced routine/skill; no live screen/model demonstration. Native iPhone teaching limitations documented. |
+| Terminal takeover / resume | Partial | Code feature + one-time tickets + harness session metadata; requires matching device/account/session. |
+| Code tasks/branches/review/check/merge | Working (integration fixtures), live model untested | Agent checkout/clone, reviewers, artifact/check results and merge endpoint. Not exercised on real owner repos. |
+| Harness install/update/doctor | Partial | npm/pinned installers, bundled Node/Git, catalog and diagnostic code/tests. OS install/network changes excluded. |
+
+## Memory, autonomy and integrations
+
+| Feature | Status | Implementation / verification / limit |
+|---|---|---|
+| Markdown vault, SQLite index, git history | Working | Created/edited note; disk/git code/tests; survives hub restart. |
+| Links/backlinks/unlinked mentions, graph/tags | Working | Local graph/scope/fit/outline and UI views exercised; vault parsing tests. |
+| Search and per-agent read/write rules | Working (tests), UI inspected | `access.ts`, core checker, folder inheritance; My notes defaults readable/editable by all agents. |
+| Startup/pinned notes and relevant retrieval | Working injection (tests); behavioral proof pending | Per-run memory sections and MCP startup instructions. Five lexical hits; budgets/truncation. |
+| Person preferences/plans/activity/details | Working (API/tests) | `profile.ts`, memory_remember/forget/context; distinct from arbitrary personal note text. |
+| Automatic durable-memory pass | Partial | Triggers, quiet delay, batching, budgets and dedupe/secret guards; still depends on a model choosing/writing useful facts. |
+| Cross-agent sharing/handoffs | Working (tests), live-model proof pending | `memory_share`, `memory_handoff`, read marks, relevant prompt sections and optional startup pin. |
+| Cross-harness continuity | Partial | Central vault shared, session IDs scoped to harness; native local memory and connection homes may diverge. |
+| Obsidian folder adoption/live external edits | Working (tests) | Disk watch+scan, exclusions, migration and git sync; external Obsidian app was not opened. |
+| Remote git vault sync | Working (tests) | Hashed sync token, full-history access gate, staged validated pushes. No remote clone against real user data. |
+| Import memory from other AI | Partial | One-time ingress links/paste, extraction preview/commit; no real external AI conversation imported. |
+| Routines/schedules/timezone | Working save/invoke; completion unproven | Local manual routine; cron engine/tests; no paid inference. |
+| App/page/file/connector event watches | Partial | `watches.ts`, native app adapters, MCP polling/subscriptions, code-only diff → triage → check; sources need credentials/reachability. |
+| Background agent, quiet hours/checkbacks | Working scheduler/tests; live AI unproven | Limits, idle backoff, once-per-person dedupe, retries and followups. |
+| Usage budgets and plan reserves | Working code/tests | Token accounting/cache weight, soft/hard pauses, daily reset. Provider billing and reporting may differ. |
+| Team flows/parallel steps/loops/discussions | Working routing/tests; live inference pending | Lead/delegate/review/approve/loop/parallel, start events/schedules. |
+| Approval cards, undo and change log | Partial | Tool-level approval enforcement and recorded changes; native harness/plugin execution does not automatically flow through all Bubble approvals. |
+| MCP app catalog, Registry search | Working read-only UI/network | Official registry and curated entries; registry availability and trust/permissions remain third-party concerns. |
+| Connector local stdio / HTTP / SSE / env secret | Partial | Per-harness translation; ACP HTTP/OAuth/MCP support varies. Secrets delivered to authorized device/harness plaintext at execution time. |
+| Notion/Linear/Vercel OAuth | Partial | Dynamic registration/callback/token refresh tested with fixtures; real account completion excluded. |
+| GitHub/Slack/Google relay OAuth | Partial/stub deployment | Relay code exists; docs explicitly say owner OAuth apps/relay credentials are not all created. UI shows Google Coming soon. |
+| Outlook/personal Microsoft connector | Missing built-in verified integration | Registry third-party entries exist; no built-in personal Outlook integration. |
+| Composio/Zapier and custom connector | Partial | Remote tools and picked-app state; service login required. |
+| Password manager | Partial | 1Password service account, encrypted token and policy tools; no generic vault/Bitwarden backend. |
+| Cloud/NAS/storage providers | Partial | Nextcloud/WebDAV, SMB, Drive, Dropbox; credentials/mount/provider behavior needs integration environment. |
+| Apple Messages/Contacts/Calendar/Reminders/location | Partial | Native bridge/permissions/mod flag; no real OS permissions or data touched. |
+| External Grok/ChatGPT/Claude MCP agent | Partial | Remote MCP OAuth/scopes/consent and agent token paths; hub internet/HTTPS access required. |
+| Generic downloadable mod packages | Missing | Hardcoded `FEATURE_KEYS` is the feature mechanism. MCP connectors and SKILL.md bundles are separate extension forms. |
+| Mod publish registry/versioned permissions/sandbox | Missing | No generic publish protocol, dependency resolution, capability grant/revoke contract or isolated arbitrary mod runtime. |
+
+## Distribution, operations and remaining intent
+
+| Feature | Status | Evidence / gap |
+|---|---|---|
+| macOS/Windows/Linux desktop builds | Partial | Electron builder, artifact signing/hash/update and CI code; source app built/run; packaged distribution not rebuilt. |
+| Auto-update/download/digest/restart | Partial | Implementation and tests; running from source intentionally uses manual updates. No install/update was invoked. |
+| Bundled Node/npm/Git | Partial | Pinned binary staging and test smoke workflows; no fresh OS/no-Node machine run. |
+| Self-host installers/services/Docker | Partial integration | Linux/macOS/Windows scripts and tests; only local source hub tested. |
+| Local network discovery / remote access | Partial | Bonjour, Tailscale Serve/Funnel, Cloudflare; real OS VPN status detected, settings unchanged. |
+| Backup/export/restore | Partial | Folder-copy instructions and note/chat export; no one-click full verified backup+restore UI. |
+| iOS app | Partial | Extensive native screens/tests; not built on simulator/device in this audit. |
+| Android app | Partial | WebView reference UI with native pairing/save/FCM; not built/run on device in this audit. |
+| Native push notifications | Partial | APNs/FCM require project/cert/service credentials; none used. Platform doc says completed-task push is still absent. |
+| Security boundary around personally owned devices | **P0 gap** | Ownership and code gates reduce exposure, but core screen/control/file/shell machinery still grants the Bubble account authority the requirement forbids. |
+
+## History and documentation drift
+
+- `af3d81be` and release 0.1.15 removed the Mods shelf, replacing it with ordinary Marketplace items. This is a product divergence, not merely a hidden unfinished screen.
+- `b4f35d70`, `23230a1f`, `60673ffa` restored native harness behavior and live Claude sessions. `docs/memory.md` still says native Claude memory is disabled; current code/comments allow it. `docs/adapters.md` says not to pass standing instructions as a system prompt, but current native adapters do.
+- `docs/computers.md` contains older statements that agents share one browser/sign-in; the shared VM now gives agents separate Chrome profiles. Shared OS home/harness credentials still differ from browser profile isolation.
+- `docs/platform-parity.md` says screen lending was removed, while recent release notes and runtime explicitly guide people to turn it on.
+- “First-run setup reaches a working device” in 0.1.15 does not cover declining device enrollment; the isolated first task remained queued with setup finished.
+
+These gaps should become tracked issues; there were no open GitHub issues at the start of the audit.
