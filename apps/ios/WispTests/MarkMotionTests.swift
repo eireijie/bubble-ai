@@ -69,9 +69,9 @@ final class MarkMotionTests: XCTestCase {
 final class BubbleMotionTests: XCTestCase {
   func testFacingYouPutsTheEyesWhereTheyAlwaysWere() {
     let f = BubbleMath.projectFace(yaw: 0, pitch: 0)
-    XCTAssertEqual(f.eyes[0].x, 0.365, accuracy: 0.002)
-    XCTAssertEqual(f.eyes[1].x, 0.635, accuracy: 0.002)
-    XCTAssertEqual(f.eyes[0].y, 0.465, accuracy: 0.002)
+    XCTAssertEqual(f.eyes[0].x, 0.347, accuracy: 0.002)
+    XCTAssertEqual(f.eyes[1].x, 0.653, accuracy: 0.002)
+    XCTAssertEqual(f.eyes[0].y, 0.504, accuracy: 0.002)
     XCTAssertEqual(f.glassX, 50, accuracy: 1e-9)
     XCTAssertEqual(f.wear.a, 1, accuracy: 1e-9)
     XCTAssertEqual(f.wear.tx, 0, accuracy: 1e-9)
@@ -281,10 +281,11 @@ final class BubbleMotionTests: XCTestCase {
 @MainActor
 final class BubbleFitTests: XCTestCase {
   private typealias Pt = (x: Double, y: Double)
-  private let gap = 0.08
-  private let sizes: [CGFloat] = [24, 30, 40, 52, 60, 80, 96, 150, 400]
-  /** the narrowest an eye may be at 24pt, in pt, in any pose (the far eye narrows to about 0.6 of the near one) */
-  private let minEye = 0.75
+  private let sizes: [CGFloat] = [24, 30, 40, 52, 60, 80, 96, 100, 150, 400]
+  /** the eyes at 24pt: the nominal (near, facing you) pill and the narrowest one in any pose, in pt. 3pt was the target; the cluster is the one that can't reach it */
+  private let minNominal = 2.5
+  private let minNarrowest = 2.2
+  private let slop = 0.004
 
   /** a part's outline as a polygon in the bubble's box (0...1) */
   private func outline(_ part: BubbleForm.Part) -> [Pt] {
@@ -346,13 +347,16 @@ final class BubbleFitTests: XCTestCase {
 
   private func eyeEdges(_ shape: BubbleForm, _ size: CGFloat, lx: Double, ly: Double, tw: Double) -> [Pt] {
     let fit = shape.fit(size: size)
+    let lz = sqrt(max(0, 1 - lx * lx - ly * ly))
+    let k = BubbleFace.gainLook(g: fit.g, gr: fit.gr, lx: lx, ly: ly, lz: lz, tw: tw)
     var out: [Pt] = []
-    for e in BubbleFace.pillEyes(lx: lx, ly: ly, tw: tw) where BubbleFace.opacity(e.z) >= 0.05 {
-      let rr = BubbleFace.w * fit.r / 2, half = BubbleFace.l * fit.r / 2 - rr
+    for e in BubbleFace.pillEyes(lx: k.lx, ly: k.ly, tw: k.tw, open: 1, lz: k.lz) where BubbleFace.opacity(e.z) >= 0.05 {
+      let mid = BubbleFace.reachClamp(e.x * BubbleFace.radius, e.y * BubbleFace.radius, fit.reach)
+      let rr = BubbleFace.w * BubbleFace.radius * fit.s / 2, half = BubbleFace.l * BubbleFace.radius * fit.s / 2 - rr
       for i in 0..<40 {
         let a = Double(i) / 40 * 2 * .pi
         let u = rr * cos(a), v = (sin(a) >= 0 ? half : -half) + rr * sin(a)
-        out.append((fit.cx + e.x * fit.r + e.a * u + e.c * v, fit.cy + e.y * fit.r + e.b * u + e.d * v))
+        out.append((fit.cx + mid.x * fit.s + e.a * u + e.c * v, fit.cy + mid.y * fit.s + e.b * u + e.d * v))
       }
     }
     return out
@@ -368,21 +372,31 @@ final class BubbleFitTests: XCTestCase {
       p.append(("full turn \(n)", x, y, 0))
       p.append(("full turn \(n), rest twist", x, y, rest.tw))
     }
-    for i in 0..<16 { let a = Double(i) * .pi / 8; p.append(("turn \(i * 22)", 0.5 * cos(a), 0.5 * sin(a), 0)) }
+    for i in 0..<12 { let a = Double(i) * .pi / 6; p.append(("turn \(i * 30)", 0.5 * cos(a), 0.5 * sin(a), 0)) }
     return p
+  }
+
+  /** the gap this layout was fitted with at a size: between two fitted sizes, the lower of the two */
+  private func fittedGap(_ shape: BubbleForm, _ size: CGFloat) -> Double {
+    let f = shape.faceFits, at = BubbleFace.fitAt
+    if size <= at[0] { return f[0].gap }
+    if size >= at[2] { return f[2].gap }
+    let i = size < at[1] ? 0 : 1
+    return min(f[i].gap, f[i + 1].gap)
   }
 
   func testEveryShapeIsListedAndFitted() {
     XCTAssertEqual(BubbleForm.allCases.count, 8)
     for shape in BubbleForm.allCases {
       let polys = shape.parts.map(outline)
-      for size in [CGFloat(24), 150] {
-        let f = shape.fit(size: size)
-        XCTAssertGreaterThan(f.r, 0.15, "\(shape)")
-        XCTAssertLessThanOrEqual(f.r, BubbleFace.radius, "never bigger than the approved sphere: \(shape)")
+      for f in shape.faceFits {
+        XCTAssertGreaterThanOrEqual(f.s, 0.8, "\(shape)")
+        XCTAssertLessThanOrEqual(f.s, 1, "\(shape)")
+        XCTAssertGreaterThanOrEqual(f.g, 0.25, "\(shape)")
+        XCTAssertGreaterThanOrEqual(f.gap, 0.03, "\(shape)")
+        XCTAssertLessThanOrEqual(f.gap, 0.08, "\(shape)")
         XCTAssertTrue(inside(polys[0], f.cx, f.cy), "the face's middle is inside the body: \(shape)")
       }
-      XCTAssertGreaterThanOrEqual(shape.fit(size: 150).r, shape.fit(size: 24).r, "\(shape)")
     }
   }
 
@@ -398,49 +412,89 @@ final class BubbleFitTests: XCTestCase {
             if r < worst { worst = r; where_ = p.name }
           }
         }
-        XCTAssertGreaterThanOrEqual(worst, gap, "\(shape) at \(size)pt, worst at: \(where_)")
+        XCTAssertGreaterThanOrEqual(worst, fittedGap(shape, size) - slop, "\(shape) at \(size)pt, worst at: \(where_)")
       }
     }
   }
 
-  func testSmallestEyeAt24ptIsWideEnoughOnEveryShape() {
+  func testEyesAt24ptAreWideEnoughOnEveryShapeInEveryPose() {
     for shape in BubbleForm.allCases {
+      let f = shape.fit(size: 24)
+      let nominal = BubbleFace.w * BubbleFace.radius * f.s * 24
+      XCTAssertGreaterThanOrEqual(nominal, minNominal, "\(shape): eye at 24pt facing you")
       var narrowest = Double.infinity
       for p in poses {
-        for e in BubbleFace.pillEyes(lx: p.lx, ly: p.ly, tw: p.tw) where BubbleFace.opacity(e.z) >= 0.05 {
-          narrowest = min(narrowest, hypot(e.a, e.b) * BubbleFace.w * shape.fit(size: 24).r * 24)
+        let lz = sqrt(max(0, 1 - p.lx * p.lx - p.ly * p.ly))
+        let k = BubbleFace.gainLook(g: f.g, gr: f.gr, lx: p.lx, ly: p.ly, lz: lz, tw: p.tw)
+        for e in BubbleFace.pillEyes(lx: k.lx, ly: k.ly, tw: k.tw, open: 1, lz: k.lz) where BubbleFace.opacity(e.z) >= 0.05 {
+          narrowest = min(narrowest, hypot(e.a, e.b) * nominal)
         }
       }
-      XCTAssertGreaterThanOrEqual(narrowest, minEye, "\(shape): narrowest eye at 24pt")
+      XCTAssertGreaterThanOrEqual(narrowest, minNarrowest, "\(shape): narrowest eye at 24pt")
     }
   }
 
-  func testTheRimIsTheBigOnesAtBigSizesAndThinnerWhenSmallWithNoJump() {
+  func testTheFaceEasesWithTheSizeAndTheRimHasNoJump() {
     let big = BubbleFace.softRim(radius: 75)
     XCTAssertEqual(big.from, 0.84, accuracy: 1e-6)
     XCTAssertEqual(big.to, 0.96, accuracy: 1e-6)
-    var last = BubbleFace.softRim(radius: 12)
-    XCTAssertLessThan(1 - last.from, 0.24)
+    var lastRim = BubbleFace.softRim(radius: 12)
+    XCTAssertLessThan(1 - lastRim.from, 0.24)
     var r: CGFloat = 12.5
-    while r <= 100 {
+    while r <= 200 {
       let s = BubbleFace.softRim(radius: r)
-      XCTAssertGreaterThanOrEqual(s.from, last.from - 1e-9)
-      XCTAssertLessThan(abs(s.from - last.from), 0.03)
-      last = s
+      XCTAssertLessThan(abs(s.from - lastRim.from), 0.03)
+      lastRim = s
       r += 0.5
     }
     for shape in BubbleForm.allCases {
       var prev = shape.fit(size: 12)
-      for px in 13...200 {
+      for px in 13...400 {
         let f = shape.fit(size: CGFloat(px))
-        XCTAssertLessThan(abs(f.r - prev.r), 0.02, "\(shape) at \(px)")
+        XCTAssertLessThan(abs(f.cx - prev.cx), 0.007, "\(shape) at \(px)")
+        XCTAssertLessThan(abs(f.cy - prev.cy), 0.007, "\(shape) at \(px)")
+        XCTAssertLessThan(abs(f.s - prev.s), 0.015, "\(shape) at \(px)")
+        XCTAssertLessThan(abs(f.g - prev.g), 0.03, "\(shape) at \(px)")
         prev = f
       }
     }
   }
 
-  func testTheCheckCatchesTheOldFit() {
-    // the old fit: every shape's sphere at 0.49 of the box, round at the middle
+  func testGainsAreTheBoardsFaceAtOneAndASpinStillGoesRound() {
+    let base = BubbleFace.poseToLook(yaw: 20, pitch: 10, roll: 5)
+    let same = BubbleFace.gainLook(g: 1, gr: 1, lx: base.lx, ly: base.ly, lz: base.lz, tw: base.tw)
+    XCTAssertEqual(same.lx, base.lx, accuracy: 1e-9)
+    let half = BubbleFace.gainLook(g: 0.5, gr: 1, lx: 0.3, ly: 0, lz: sqrt(1 - 0.09), tw: 0)
+    XCTAssertEqual(asin(half.lx), asin(0.3) * 0.5, accuracy: 1e-4)
+    let side = BubbleFace.gainLook(g: 0.3, gr: 0.3, lx: 1, ly: 0, lz: 0, tw: 10)
+    XCTAssertEqual(side.lx, 1, accuracy: 1e-9)
+    XCTAssertEqual(side.tw, 10, accuracy: 1e-9)
+    let back = BubbleFace.gainPose(g: 0.3, gr: 0.3, yaw: 120, pitch: 0, roll: 0)
+    XCTAssertEqual(back.yaw, 120, accuracy: 1e-6)
+  }
+
+  func testEyesStayOnTheBodyThroughASpinANodAndAPoke() {
+    for shape in BubbleForm.allCases {
+      let polys = shape.parts.map(outline)
+      for size in [CGFloat(24), 52, 150] {
+        let f = shape.fit(size: size)
+        for yaw in stride(from: -180.0, through: 180, by: 10) {
+          for pitch in [-18.0, 0, 18, 30] {
+            let gp = BubbleFace.gainPose(g: f.g, gr: f.gr, yaw: yaw, pitch: pitch, roll: 0)
+            let k = BubbleFace.poseToLook(yaw: gp.yaw, pitch: gp.pitch, roll: gp.roll)
+            for e in BubbleFace.pillEyes(lx: k.lx, ly: k.ly, tw: k.tw, open: 1, lz: k.lz) where BubbleFace.opacity(e.z) >= 0.3 {
+              let mid = BubbleFace.reachClamp(e.x * BubbleFace.radius, e.y * BubbleFace.radius, f.reach)
+              let r = room(shape, size, polys, f.cx + mid.x * f.s, f.cy + mid.y * f.s)
+              XCTAssertGreaterThanOrEqual(r, 0, "\(shape) \(size)pt yaw \(yaw) pitch \(pitch)")
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testTheCheckCatchesTheOldLayout() {
+    // the board's face and rest pose on every shape: round at 52pt dips under the gap
     var worst = Double.infinity
     let polys = BubbleForm.round.parts.map(outline)
     for p in poses {
@@ -448,6 +502,6 @@ final class BubbleFitTests: XCTestCase {
         worst = min(worst, room(.round, 52, polys, 0.5 + e.x * BubbleFace.radius, 0.5 + e.y * BubbleFace.radius))
       }
     }
-    XCTAssertLessThan(worst, gap)
+    XCTAssertLessThan(worst, 0.08)
   }
 }

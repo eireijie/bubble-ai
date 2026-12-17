@@ -53,27 +53,35 @@ enum BubbleForm: String, CaseIterable, Identifiable {
   }
 
   /**
-   * Where the face sits on this shape and how big its sphere is (web: bubbleFace.ts FACE_FIT), fitted
-   * from the outlines above so that at every pose both eyes stay inside the rainbow rim's inner edge
-   * with a gap of 8% of the bubble. A small bubble's rim takes a bigger share of it, so its fit is smaller.
+   * This shape's own face layout at 24, 52 and 150pt (web: bubbleFace.ts FACE_FIT): where the face sits
+   * (cx, cy), how big it is against the approved one (s), how far it leans (g) and keeps its roll (gr),
+   * the gap in front of the rim's inner edge it was fitted with, and how far an eye's middle may go from the
+   * face's middle (reach). Fitted from the outlines above and eased between the sizes (`fit(size:)`).
    */
-  var faceFits: (small: BubbleFace.Fit, big: BubbleFace.Fit) {
-    switch self {
-    case .round: (BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.365), BubbleFace.Fit(cx: 0.5, cy: 0.52, r: 0.4))
-    case .squircle: (BubbleFace.Fit(cx: 0.5, cy: 0.5, r: 0.4), BubbleFace.Fit(cx: 0.5, cy: 0.5, r: 0.42))
-    case .egg: (BubbleFace.Fit(cx: 0.5, cy: 0.55, r: 0.34), BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.365))
-    case .drop: (BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.29), BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.315))
-    case .blob: (BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.38), BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.4))
-    case .capsule: (BubbleFace.Fit(cx: 0.48, cy: 0.51, r: 0.25), BubbleFace.Fit(cx: 0.47, cy: 0.51, r: 0.275))
-    case .double: (BubbleFace.Fit(cx: 0.4, cy: 0.6, r: 0.3), BubbleFace.Fit(cx: 0.39, cy: 0.61, r: 0.31))
-    case .cluster: (BubbleFace.Fit(cx: 0.36, cy: 0.65, r: 0.22), BubbleFace.Fit(cx: 0.36, cy: 0.66, r: 0.23))
+  var faceFits: [BubbleFace.Fit] {
+    func F(_ cx: Double, _ cy: Double, _ s: Double, _ g: Double, _ gr: Double, _ gap: Double, _ reach: Double) -> BubbleFace.Fit {
+      BubbleFace.Fit(cx: cx, cy: cy, s: s, g: g, gr: gr, gap: gap, reach: reach)
+    }
+    return switch self {
+    case .round: [F(0.5, 0.52, 1, 0.4, 1, 0.08, 0.284), F(0.5, 0.52, 1, 0.5, 1, 0.08, 0.312), F(0.5, 0.52, 1, 0.5, 1, 0.08, 0.312)]
+    case .squircle: [F(0.5, 0.52, 1, 0.6, 0, 0.08, 0.315), F(0.5, 0.54, 1, 0.7, 0, 0.08, 0.34), F(0.5, 0.52, 1, 0.7, 1, 0.08, 0.364)]
+    case .egg: [F(0.5, 0.56, 1, 0.4, 0.5, 0.06, 0.276), F(0.5, 0.56, 1, 0.4, 0.5, 0.08, 0.276), F(0.5, 0.56, 1, 0.4, 1, 0.08, 0.284)]
+    case .drop: [F(0.5, 0.55, 1, 0.25, 1, 0.05, 0.24), F(0.5, 0.55, 1, 0.25, 1, 0.07, 0.24), F(0.5, 0.55, 1, 0.4, 1, 0.04, 0.284)]
+    case .blob: [F(0.48, 0.5, 1, 0.4, 1, 0.08, 0.284), F(0.48, 0.5, 1, 0.5, 1, 0.08, 0.312), F(0.48, 0.5, 1, 0.6, 1, 0.08, 0.339)]
+    case .capsule: [F(0.5, 0.52, 1, 0.25, 0, 0.04, 0.223), F(0.5, 0.52, 1, 0.25, 0, 0.06, 0.223), F(0.5, 0.52, 1, 0.4, 0, 0.04, 0.263)]
+    case .double: [F(0.41, 0.6, 1, 0.25, 0, 0.06, 0.223), F(0.41, 0.62, 1, 0.25, 0, 0.07, 0.223), F(0.39, 0.62, 1, 0.4, 1, 0.04, 0.284)]
+    case .cluster: [F(0.36, 0.65, 0.84, 0.25, 1, 0.03, 0.24), F(0.34, 0.63, 0.88, 0.25, 1, 0.03, 0.24), F(0.36, 0.67, 0.92, 0.25, 0, 0.03, 0.223)]
     }
   }
-  /** the fit at this size: the small one at 24pt easing to the big one at 60pt (web: faceFit) */
+  /** the layout at this size, eased between the fitted sizes (web: faceFit) */
   func fit(size: CGFloat) -> BubbleFace.Fit {
-    let (a, b) = faceFits
-    let t = Double(max(0, min(1, (size - BubbleFace.fitFrom) / (BubbleFace.fitTo - BubbleFace.fitFrom))))
-    return BubbleFace.Fit(cx: a.cx + (b.cx - a.cx) * t, cy: a.cy + (b.cy - a.cy) * t, r: a.r + (b.r - a.r) * t)
+    let f = faceFits, at = BubbleFace.fitAt
+    if size <= at[0] { return f[0] }
+    if size >= at[2] { return f[2] }
+    let i = size < at[1] ? 0 : 1
+    let t = Double((size - at[i]) / (at[i + 1] - at[i]))
+    func m(_ k: KeyPath<BubbleFace.Fit, Double>) -> Double { f[i][keyPath: k] + (f[i + 1][keyPath: k] - f[i][keyPath: k]) * t }
+    return BubbleFace.Fit(cx: m(\.cx), cy: m(\.cy), s: m(\.s), g: m(\.g), gr: m(\.gr), gap: m(\.gap), reach: m(\.reach))
   }
 
   /** round and blob shapes breathe: their edge never sits still */
@@ -243,6 +251,13 @@ struct BubblePainter {
     BubbleMath.projectFace(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: bodyRolls ? 0 : frame.pose.roll)
   }
 
+  /** the face the wear follows: the pose leaned the way this shape's eyes are */
+  private var wearFace: BubbleMath.Face {
+    let fit = shape.fit(size: size)
+    let gp = BubbleFace.gainPose(g: fit.g, gr: fit.gr, yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: bodyRolls ? 0 : frame.pose.roll)
+    return BubbleMath.projectFace(yaw: gp.yaw, pitch: gp.pitch, roll: gp.roll)
+  }
+
   func draw(_ ctx: GraphicsContext) {
     let s = size
     let f = face
@@ -264,7 +279,7 @@ struct BubblePainter {
       for part in shape.parts { drawPart(part, body, face: f) }
       drawEyes(body, face: f)
       // worn things are drawn in the body's own box, so they hop and turn with it
-      drawWear(body, face: f)
+      drawWear(body, face: wearFace)
     }
     GlassDot.drawDots(ctx, size: s, color: color, dots: fx?.dots)
     drawFlag(ctx)
@@ -390,15 +405,16 @@ struct BubblePainter {
     let eye = ink
     let fit = shape.fit(size: s)
     let fx = CGFloat(fit.cx - 0.5) * s, fy = CGFloat(fit.cy - 0.5) * s
-    let fr = CGFloat(fit.r)
-    // happy eyes and arcs are drawn for the approved sphere: they shrink with the fitted one
-    let kf = fr / CGFloat(BubbleFace.radius)
+    let fr = CGFloat(BubbleFace.radius)
+    // the layout's own size: the pills, their spacing, happy eyes and arcs all scale together (the wear scales the same way)
+    let kf = CGFloat(fit.s)
     let blink = CGFloat(frame.blink)
     let grow = CGFloat(frame.grow)
     let eyeFade = frame.fx?.eye ?? 1
-    let look = BubbleFace.poseToLook(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: frame.pose.roll)
+    let gp = BubbleFace.gainPose(g: fit.g, gr: fit.gr, yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: frame.pose.roll)
+    let look = BubbleFace.poseToLook(yaw: gp.yaw, pitch: gp.pitch, roll: gp.roll)
     // pills 12.7% wide and 27.6% tall of the bubble (0.259 and 0.564 of the glass's radius)
-    let w0 = s * fr * CGFloat(BubbleFace.w), h0 = s * fr * CGFloat(BubbleFace.l) * ek
+    let w0 = s * fr * kf * CGFloat(BubbleFace.w), h0 = s * fr * kf * CGFloat(BubbleFace.l) * ek
     let open = frame.happy || worn.eyes == "happy" ? 1 : BubbleFace.open(forBlink: Double(blink))
     let pills = BubbleFace.pillEyes(lx: look.lx, ly: look.ly, tw: look.tw, open: open, lz: look.lz)
     for (i, e) in pills.enumerated() {
@@ -406,7 +422,8 @@ struct BubblePainter {
       guard op > 0.001 else { continue }
       var c = ctx
       c.opacity *= op
-      c.translateBy(x: (0.5 + CGFloat(e.x) * fr) * s + fx, y: (0.5 + CGFloat(e.y) * fr) * s + fy)
+      let mid = BubbleFace.reachClamp(e.x * BubbleFace.radius, e.y * BubbleFace.radius, fit.reach)
+      c.translateBy(x: 0.5 * s + CGFloat(mid.x) * kf * s + fx, y: 0.5 * s + CGFloat(mid.y) * kf * s + fy)
       let ws = CGFloat(hypot(e.a, e.b)), hs = CGFloat(hypot(e.c, e.d))
       c.rotate(by: .radians(atan2(e.b, e.a)))
       if frame.happy {
@@ -621,7 +638,9 @@ extension BubblePainter {
     u.scaleBy(x: size / 100, y: size / 100)
     var face = u
     let fit = shape.fit(size: size)
-    face.translateBy(x: (fit.cx - 0.5) * 100, y: (fit.cy - 0.5) * 100)
+    face.translateBy(x: (fit.cx - 0.5) * 100 + 50, y: (fit.cy - 0.5) * 100 + 50)
+    face.scaleBy(x: CGFloat(fit.s), y: CGFloat(fit.s))
+    face.translateBy(x: -50, y: -50)
     // the mouth and face wear go where the eyes went (the same matrix as the web's .bub-fw)
     let m = f.wear
     face.concatenate(CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx * 100, ty: m.ty * 100))
@@ -661,33 +680,35 @@ extension BubblePainter {
   }
 
   private func drawFaceWear(_ c: GraphicsContext) {
-    let a: CGFloat = 36.5, b: CGFloat = 63.5, y: CGFloat = 46.5
+    let a: CGFloat = 34.7, b: CGFloat = 65.3, y: CGFloat = 50.4
+    // lenses round the pill eyes (web BubbleParts LENS_RX, LENS_RY)
+    let lx: CGFloat = 11, ly: CGFloat = 18
     switch worn.accessory {
     case "glasses":
       for x in [a, b] {
-        c.fill(Self.E(x, y, 9, 9), with: .color(.white.opacity(0.16)))
-        c.stroke(Self.E(x, y, 9, 9), with: .color(Self.wearInk), lineWidth: 2.2)
+        c.fill(Self.E(x, y, lx, ly), with: .color(.white.opacity(0.16)))
+        c.stroke(Self.E(x, y, lx, ly), with: .color(Self.wearInk), lineWidth: 2.2)
       }
-      c.stroke(Self.quad(a + 9, y - 1, 50, y - 4, b - 9, y - 1), with: .color(Self.wearInk), lineWidth: 2.2)
+      c.stroke(Self.quad(a + lx, y - 3, 50, y - 6, b - lx, y - 3), with: .color(Self.wearInk), lineWidth: 2.2)
     case "sunglasses":
       let lens = Color(hex: "#16141d")
-      c.fill(Self.R(a - 10.5, y - 7, 21, 14, 5), with: .color(lens))
-      c.fill(Self.R(b - 10.5, y - 7, 21, 14, 5), with: .color(lens))
+      c.fill(Self.R(a - 11, y - 16, 22, 32, 8), with: .color(lens))
+      c.fill(Self.R(b - 11, y - 16, 22, 32, 8), with: .color(lens))
       var bridge = Path()
-      bridge.move(to: CGPoint(x: a + 10, y: y - 3))
-      bridge.addLine(to: CGPoint(x: b - 10, y: y - 3))
+      bridge.move(to: CGPoint(x: a + 10, y: y - 6))
+      bridge.addLine(to: CGPoint(x: b - 10, y: y - 6))
       c.stroke(bridge, with: .color(lens), lineWidth: 2.4)
       var glint = Path()
       for x in [a, b] {
-        glint.move(to: CGPoint(x: x - 6, y: y - 3.5))
-        glint.addLine(to: CGPoint(x: x - 2, y: y - 5.5))
+        glint.move(to: CGPoint(x: x - 6, y: y - 8))
+        glint.addLine(to: CGPoint(x: x - 2, y: y - 10.5))
       }
       c.stroke(glint, with: .color(.white.opacity(0.7)), style: Self.line(1.5))
     case "monocle":
       let gold = Color(hex: "#c9a227")
-      c.fill(Self.E(b, y, 9, 9), with: .color(.white.opacity(0.18)))
-      c.stroke(Self.E(b, y, 9, 9), with: .color(gold), lineWidth: 2.4)
-      c.stroke(Self.quad(b + 6.5, y + 6.5, b + 14, y + 15, b + 9, y + 27), with: .color(gold), lineWidth: 1.3)
+      c.fill(Self.E(b, y, lx, ly), with: .color(.white.opacity(0.18)))
+      c.stroke(Self.E(b, y, lx, ly), with: .color(gold), lineWidth: 2.4)
+      c.stroke(Self.quad(b + 8, y + 12, b + 15, y + 22, b + 10, y + 34), with: .color(gold), lineWidth: 1.3)
     case "mustache":
       let m: CGFloat = 59
       let curves: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [

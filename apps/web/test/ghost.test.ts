@@ -163,7 +163,7 @@ describe("one loop for every bubble (2026-11-30)", () => {
     const all = () => [root, body, ...eyes, dots, ...dot].reduce((n, x) => n + x.writes(), 0);
     return { el: el as unknown as HTMLElement, root, body, eyes, dots, all };
   }
-  const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
+  const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, lg: 1, lr: 1, reach: 1, moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
   function page() {
     const frames: FrameRequestCallback[] = [];
     const doc = { hidden: false, addEventListener: () => {} };

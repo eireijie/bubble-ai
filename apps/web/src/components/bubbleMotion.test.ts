@@ -9,9 +9,9 @@ describe("the face on a sphere", () => {
   it("facing you, puts the eyes where the CSS and the worn parts expect them", () => {
     const f = projectFace(0, 0);
     // bubble.css .bub-e: 31% + 11%/2 and 58% + 11%/2 across, 38% + 17%/2 down; BubbleParts EYE_L/EYE_R/EYE_Y
-    expect(f.eyes[0].x).toBeCloseTo(0.365, 2);
-    expect(f.eyes[1].x).toBeCloseTo(0.635, 2);
-    expect(f.eyes[0].y).toBeCloseTo(0.465, 2);
+    expect(f.eyes[0].x).toBeCloseTo(0.347, 2);
+    expect(f.eyes[1].x).toBeCloseTo(0.653, 2);
+    expect(f.eyes[0].y).toBeCloseTo(0.504, 2);
     expect(f.eyes[0].x).toBeCloseTo(EYE_REST[0].x, 9);
     for (const e of f.eyes) {
       expect(e.opacity).toBe(1);

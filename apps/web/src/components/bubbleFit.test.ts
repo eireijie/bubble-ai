@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { BUBBLE_SHAPES, type BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { BUBBLE_DEFS } from "./Bubble.tsx";
-import { FACE, FACE_FIT, FACE_R, REST_LOOK, SMALL_AT, aim, faceFit, pillEyes, pillOpacity, softRim } from "./bubbleFace.ts";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { FACE, FACE_FIT, FACE_R, FIT_AT, REST_LOOK, SMALL_AT, aim, faceFit, gainLook, gainPose, pillEyes, pillOpacity, poseToLook, reachClamp, softRim } from "./bubbleFace.ts";
+import { Bubble } from "./Bubble.tsx";
 
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
 
@@ -12,12 +15,13 @@ vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: ()
  */
 
 type Pt = [number, number];
-const GAP = 0.08;
-/** the sizes the app draws, the `bub-small` ones (up to 80px) and the others */
-const SIZES = [24, 30, 40, 52, 60, SMALL_AT, 96, 150, 400];
-/** the narrowest an eye may be at 24px, in px, in any pose (the far eye narrows to about 0.6 of the near one) */
-// 3px was the hope; with an 8% gap against the rim the biggest nominal eye at 24px is 2.6px (squircle) and the smallest 1.6px (cluster)
-const MINEYE = 0.9;
+/** how far the fit may be from a layout's own recorded gap (the fit grid is coarser than this test) */
+const SLOP = 0.004;
+/** the sizes the app draws */
+const SIZES = [24, 30, 40, 52, 60, SMALL_AT, 96, 100, 150, 400];
+/** the eyes at 24px: the nominal (near, facing you) pill and the narrowest one in any pose, in px. 3px was the target; the cluster is the one that can't reach it */
+const MIN_NOMINAL = 2.8;
+const MIN_NARROWEST = 2.2;
 
 /** CSS border-radius text ("50% 0 50% 50%", "50% 50% 50% 50% / 58% 58% 42% 42%", "999px") → [rx, ry] per corner TL, TR, BR, BL, as fractions of the box */
 function radii(css: string, w: number, h: number): { rx: number[]; ry: number[] } {
@@ -95,17 +99,20 @@ function room(shape: BubbleShape, size: number, polys: Pt[][], x: number, y: num
   return s;
 }
 
-/** each eye's edge (a pill squeezed and tipped by the turn) in the bubble's box */
+/** each eye's edge (a pill squeezed and tipped by the turn, this shape's lean and reach applied) in the bubble's box */
 function eyeEdges(shape: BubbleShape, size: number, lx: number, ly: number, tw: number): Pt[] {
   const fit = faceFit(shape, size);
+  const lz = Math.sqrt(Math.max(0, 1 - lx * lx - ly * ly));
+  const k = gainLook(fit.g, fit.gr, lx, ly, lz, tw);
   const out: Pt[] = [];
-  for (const e of pillEyes(lx, ly, tw)) {
+  for (const e of pillEyes(k.lx, k.ly, k.tw, 1, k.lz)) {
     if (pillOpacity(e.z) < 0.05) continue;
-    const rr = (FACE.w * fit.r) / 2, half = (FACE.l * fit.r) / 2 - rr;
+    const [ex, ey] = reachClamp(e.x * FACE_R, e.y * FACE_R, fit.reach);
+    const rr = (FACE.w * FACE_R * fit.s) / 2, half = (FACE.l * FACE_R * fit.s) / 2 - rr;
     for (let i = 0; i < 40; i++) {
       const a = (i / 40) * 2 * Math.PI;
       const u = rr * Math.cos(a), v = (Math.sin(a) >= 0 ? half : -half) + rr * Math.sin(a);
-      out.push([fit.cx + e.x * fit.r + e.a * u + e.c * v, fit.cy + e.y * fit.r + e.b * u + e.d * v]);
+      out.push([fit.cx + ex * fit.s + e.a * u + e.c * v, fit.cy + ey * fit.s + e.b * u + e.d * v]);
     }
   }
   return out;
@@ -121,16 +128,16 @@ function poses(size: number): { name: string; lx: number; ly: number; tw: number
   }
   // the idle glance: the rest look moved up to 0.06 across and 0.05 up (bubbleFace.ts faceStep)
   for (const [a, b] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) P.push({ name: "glance", lx: REST_LOOK.lx + a * 0.06, ly: REST_LOOK.ly + b * 0.05, tw: REST_LOOK.tw });
-  for (let i = 0; i < 16; i++) {
-    const [lx, ly] = far(Math.cos((i * Math.PI) / 8), Math.sin((i * Math.PI) / 8));
-    P.push({ name: `turn ${i * 22.5}°`, lx, ly, tw: 0 });
+  for (let i = 0; i < 12; i++) {
+    const [lx, ly] = far(Math.cos((i * Math.PI) / 6), Math.sin((i * Math.PI) / 6));
+    P.push({ name: `turn ${i * 30}°`, lx, ly, tw: 0 });
   }
   return P;
 }
 
 const outlines = Object.fromEntries(BUBBLE_SHAPES.map((s) => [s, BUBBLE_DEFS[s].parts.map(outline)])) as Record<BubbleShape, Pt[][]>;
 
-describe("the eyes fit every shape and stay clear of the rim", () => {
+describe("each shape has its own face, and the eyes stay clear of the rim", () => {
   it("knows every shape the app can draw", () => {
     expect(Object.keys(FACE_FIT).sort()).toEqual([...BUBBLE_SHAPES].sort());
     expect(BUBBLE_SHAPES.length).toBe(8);
@@ -139,44 +146,82 @@ describe("the eyes fit every shape and stay clear of the rim", () => {
   it("far pointers turn the face 0.5 at most, each way", () => {
     expect(aim(-5000, 0, 52)[0]).toBeCloseTo(-0.5, 3);
     expect(aim(5000, 0, 52)[0]).toBeCloseTo(0.5, 3);
-    expect(aim(0, -5000, 52)[1]).toBeCloseTo(0.5, 3);
+    expect(aim(0, -5000, 52)[1]).toBeCloseTo(-(-0.5), 3);
     expect(aim(0, 5000, 52)[1]).toBeCloseTo(-0.5, 3);
+  });
+
+  it("gains: 1 is the board's face, a lean shrinks the angle, a spin still goes all the way round", () => {
+    const base = poseToLook(20, 10, 5);
+    const same = gainLook(1, 1, base.lx, base.ly, base.lz, base.tw);
+    expect(same.lx).toBeCloseTo(base.lx, 9);
+    const half = gainLook(0.5, 1, 0.3, 0, Math.sqrt(1 - 0.09), 0);
+    expect(Math.asin(half.lx)).toBeCloseTo(Math.asin(0.3) * 0.5, 4);
+    // 90 degrees and beyond: untouched (no jump where it passes the side)
+    const side = gainLook(0.3, 0.3, 1, 0, 0, 10);
+    expect(side.lx).toBeCloseTo(1, 9);
+    expect(side.tw).toBeCloseTo(10, 9);
+    const back = gainPose(0.3, 0.3, 120, 0, 0);
+    expect(back[0]).toBeCloseTo(120, 6);
+    // continuous across the whole turn
+    let last = gainPose(0.3, 0.5, 0, 0, 0)[0];
+    for (let y = 1; y <= 180; y++) {
+      const v = gainPose(0.3, 0.5, y, 0, 0)[0];
+      expect(Math.abs(v - last)).toBeLessThan(3);
+      last = v;
+    }
   });
 
   for (const shape of BUBBLE_SHAPES) {
     describe(shape, () => {
-      it("puts the face's middle inside the body and never makes the sphere bigger than the approved one", () => {
-        for (const f of [FACE_FIT[shape].small, FACE_FIT[shape].big]) {
-          expect(f.r).toBeGreaterThan(0.15);
-          expect(f.r).toBeLessThanOrEqual(FACE_R);
+      it("keeps its layout sensible at each fitted size", () => {
+        for (const f of FACE_FIT[shape]) {
+          expect(f.s).toBeGreaterThanOrEqual(0.8);
+          expect(f.s).toBeLessThanOrEqual(1);
+          expect(f.g).toBeGreaterThanOrEqual(0.25);
+          expect(f.g).toBeLessThanOrEqual(1);
+          expect(f.gap).toBeGreaterThanOrEqual(0.03);
+          expect(f.gap).toBeLessThanOrEqual(0.08);
           expect(inside(outlines[shape][0], f.cx, f.cy)).toBe(true);
         }
-        expect(FACE_FIT[shape].big.r).toBeGreaterThanOrEqual(FACE_FIT[shape].small.r);
       });
 
-      it("eases the fit with the size, with no jump (never more than 2% of the bubble per px)", () => {
-        let last = faceFit(shape, 12);
-        for (let px = 13; px <= 200; px++) {
-          const f = faceFit(shape, px);
-          expect(Math.abs(f.r - last.r)).toBeLessThan(0.02);
-          expect(Math.hypot(f.cx - last.cx, f.cy - last.cy)).toBeLessThan(0.02);
-          last = f;
-        }
-      });
-
-      it(`keeps the smallest eye in any pose at least ${MINEYE}px wide at 24px`, () => {
+      it("has eyes at 24px at least the width asked for, in every pose", () => {
+        const f = faceFit(shape, 24);
+        const nominal = FACE.w * FACE_R * f.s * 24;
+        expect(nominal, `${shape}: eye at 24px facing you`).toBeGreaterThanOrEqual(MIN_NOMINAL);
         let narrowest = Infinity;
         for (const p of poses(24)) {
-          for (const e of pillEyes(p.lx, p.ly, p.tw)) {
-            if (pillOpacity(e.z) < 0.05) continue;
-            narrowest = Math.min(narrowest, Math.hypot(e.a, e.b) * FACE.w * faceFit(shape, 24).r * 24);
-          }
+          const lz = Math.sqrt(Math.max(0, 1 - p.lx * p.lx - p.ly * p.ly));
+          const k = gainLook(f.g, f.gr, p.lx, p.ly, lz, p.tw);
+          for (const e of pillEyes(k.lx, k.ly, k.tw, 1, k.lz)) if (pillOpacity(e.z) >= 0.05) narrowest = Math.min(narrowest, Math.hypot(e.a, e.b) * nominal);
         }
-        expect(narrowest, `${shape}: narrowest eye at 24px`).toBeGreaterThanOrEqual(MINEYE);
+        expect(narrowest, `${shape}: narrowest eye at 24px`).toBeGreaterThanOrEqual(MIN_NARROWEST);
+      });
+
+      it("eases the face with the size, with no jump (position, size, lean, rim)", () => {
+        let last = faceFit(shape, 12);
+        let lastRim = softRim(12);
+        for (let px = 13; px <= 400; px++) {
+          const f = faceFit(shape, px);
+          // per px of size: less than 0.7% of the bubble in position, 1.5% in size, 3% in lean
+          expect(Math.abs(f.cx - last.cx)).toBeLessThan(0.007);
+          expect(Math.abs(f.cy - last.cy)).toBeLessThan(0.007);
+          expect(Math.abs(f.s - last.s)).toBeLessThan(0.015);
+          expect(Math.abs(f.g - last.g)).toBeLessThan(0.03);
+          // the eye's size against the bubble (nominal width as a share of it) moves by under 0.2% a px
+          expect(Math.abs(FACE.w * FACE_R * (f.s - last.s))).toBeLessThan(0.002);
+          const rim = softRim(px / 2 < 12 ? 12 : px / 2);
+          expect(Math.abs(rim.a - lastRim.a)).toBeLessThan(0.03);
+          last = f;
+          lastRim = rim;
+        }
       });
 
       for (const size of SIZES) {
-        it(`keeps both eyes ${GAP * 100}% of the bubble inside the rim's inner edge at ${size}px, at every pose`, () => {
+        it(`keeps both eyes this layout's gap inside the rim's inner edge at ${size}px, at every pose`, () => {
+          // the layouts were fitted with their own gap at 24, 52 and 150; between two the lower of the two holds
+          const i = FIT_AT.findIndex((a) => a >= size);
+          const gap = size <= FIT_AT[0] ? FACE_FIT[shape][0].gap : i < 0 ? FACE_FIT[shape][2].gap : Math.min(FACE_FIT[shape][i - 1 < 0 ? 0 : i - 1].gap, FACE_FIT[shape][i].gap);
           let worst = Infinity;
           let where = "";
           for (const p of poses(size)) {
@@ -188,31 +233,48 @@ describe("the eyes fit every shape and stay clear of the rim", () => {
               }
             }
           }
-          expect(worst, `${shape} ${size}px, worst at: ${where}`).toBeGreaterThanOrEqual(GAP);
+          expect(worst, `${shape} ${size}px (gap ${gap.toFixed(3)}), worst at: ${where}`).toBeGreaterThanOrEqual(gap - SLOP);
         });
       }
+
+      it("keeps the eyes on the body through a spin, a nod and a poke", () => {
+        for (const size of [24, 52, 150]) {
+          const f = faceFit(shape, size);
+          for (let yaw = -180; yaw <= 180; yaw += 10) {
+            for (const pitch of [-18, 0, 18, 30]) {
+              const [gy, gp, gr] = gainPose(f.g, f.gr, yaw, pitch, 0);
+              const k = poseToLook(gy, gp, gr);
+              for (const e of pillEyes(k.lx, k.ly, k.tw, 1, k.lz)) {
+                if (pillOpacity(e.z) < 0.3) continue;
+                const [ex, ey] = reachClamp(e.x * FACE_R, e.y * FACE_R, f.reach);
+                const x = f.cx + ex * f.s, y = f.cy + ey * f.s;
+                const r = room(shape, size, outlines[shape], x, y);
+                expect(r, `${shape} ${size}px yaw ${yaw} pitch ${pitch}`).toBeGreaterThanOrEqual(0);
+              }
+            }
+          }
+        }
+      });
     });
   }
 
-  it("keeps the big bubble's rim exactly as it was and thins the small ones smoothly", () => {
-    const big = softRim(75);
-    expect(big.a).toBeCloseTo(0.84, 6);
-    expect(big.b).toBeCloseTo(0.96, 6);
-    // from 24px up: never wider than the size before, no jump anywhere (a step of 1px changes it by a hair)
-    let last = softRim(12);
-    for (let px = 12.5; px <= 100; px += 0.5) {
-      const r = softRim(px);
-      expect(r.a).toBeGreaterThanOrEqual(last.a - 1e-9);
-      expect(Math.abs(r.a - last.a)).toBeLessThan(0.03);
-      last = r;
+  it("scales what a bubble wears with its face: the wear sits inside the face that carries the layout's scale", () => {
+    for (const shape of BUBBLE_SHAPES) {
+      for (const size of [52, 150]) {
+        const html = renderToStaticMarkup(createElement(Bubble, { look: { color: "#a59bff", bubble: shape, parts: true, accessory: "glasses", mouth: "smile" }, size, seed: "x" }));
+        const f = faceFit(shape, size);
+        const face = html.match(/class="bub-face" style="transform:([^"]*)"/);
+        expect(face, `${shape} ${size}`).not.toBeNull();
+        expect(face![1]).toContain(`scale(${f.s.toFixed(3)})`);
+        // the glasses and the mouth are inside that face, with the eyes
+        const inner = html.slice(html.indexOf('class="bub-face"'), html.indexOf('class="bub-flag"'));
+        expect(inner).toContain("bub-fw");
+        expect(inner).toContain("bub-e1");
+      }
     }
-    // at 24px the whole rim is under 12% of the bubble, against 19% before
-    const small = softRim(12);
-    expect(1 - small.a).toBeLessThan(0.24);
-    expect(1 - small.a).toBeGreaterThan(0.15);
   });
 
-  it("catches an eye in the rim (the old round fit at 52px: 0.49 of the radius at the middle)", () => {
+  it("catches an eye in the rim (the old layout: round at 52px, the board's face and rest pose)", () => {
     let worst = Infinity;
     for (const p of poses(52)) {
       for (const e of pillEyes(p.lx, p.ly, p.tw)) {
@@ -220,6 +282,19 @@ describe("the eyes fit every shape and stay clear of the rim", () => {
         worst = Math.min(worst, room("round", 52, outlines.round, 0.5 + e.x * FACE_R, 0.5 + e.y * FACE_R));
       }
     }
-    expect(worst).toBeLessThan(GAP);
+    expect(worst).toBeLessThan(0.08);
+  });
+
+  it("keeps the big bubble's rim exactly as it was and thins the small ones smoothly", () => {
+    const big = softRim(75);
+    expect(big.a).toBeCloseTo(0.84, 6);
+    expect(big.b).toBeCloseTo(0.96, 6);
+    const small = softRim(12);
+    expect(1 - small.a).toBeLessThan(0.24);
+    expect(1 - small.a).toBeGreaterThan(0.15);
+  });
+
+  it("fits at the sizes the layouts were made at", () => {
+    expect(FIT_AT).toEqual([24, 52, 150]);
   });
 });

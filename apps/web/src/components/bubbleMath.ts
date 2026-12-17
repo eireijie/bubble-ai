@@ -36,9 +36,9 @@ export const HOLD_MS = 2500;
 /** after typing stops, a big bubble keeps looking at the box this long (ms) */
 export const TYPING_MS = 1200;
 
-/** the eyes: 16° either side of centre, 4° up, 11% wide and 17% tall of the bubble */
-export const EYE_LON = 16;
-export const EYE_LAT = 4;
+/** the eyes the wear is laid out for: where the pills are facing you (bubbleFace.ts FACE: 18.2° either side of centre, just under the equator), 11% wide and 17% tall of the bubble */
+export const EYE_LON = 18.2;
+export const EYE_LAT = -0.5;
 export const EYE_W = 0.11;
 export const EYE_H = 0.17;
 /** how far out on the sphere the eyes sit (a hair inside the rim) */
@@ -152,7 +152,7 @@ export interface FaceProjection {
   wearOpacity: number;
 }
 
-/** the eyes' centres facing you: 36.5% and 63.5% across, 46.5% down (bubble.css .bub-e, BubbleParts EYE_L/EYE_R/EYE_Y) */
+/** the eyes' centres facing you: 34.7% and 65.3% across, 50.4% down (bubble.css .bub-e, BubbleParts EYE_L/EYE_R/EYE_Y) */
 export const EYE_REST = (() => {
   const l = onSphere(-EYE_LON, EYE_LAT, 1, 0, 1, 0);
   const r = onSphere(EYE_LON, EYE_LAT, 1, 0, 1, 0);

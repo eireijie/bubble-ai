@@ -11,9 +11,12 @@ import type { ShapeDef } from "./Bubble.tsx";
 
 const INK = "#262330";
 /** The eyes' centres in the face box (bubble.css: .bub-e1 at 31%, .bub-e2 at 58%, 11% wide; 38% down, 17% tall). */
-const EYE_L = 36.5;
-const EYE_R = 63.5;
-const EYE_Y = 46.5;
+const EYE_L = 34.7;
+const EYE_R = 65.3;
+const EYE_Y = 50.4;
+/** the lenses are drawn round the pill eyes: as wide as the gap between the eyes lets them be and as tall as an eye (BubbleFace pills 12.7% x 27.6%) */
+const LENS_RX = 11;
+const LENS_RY = 18;
 const MOUTH_Y = 62;
 
 const svgProps = { viewBox: "0 0 100 100", "aria-hidden": true, focusable: false } as const;
@@ -68,27 +71,27 @@ export function BubbleFaceWear({ kind }: { kind: GhostAppearance["accessory"] })
     case "glasses":
       d = (
         <g fill="none" stroke={INK} strokeWidth="2.2">
-          <circle cx={a} cy={y} r="9" fill="rgb(255 255 255 / 0.16)" />
-          <circle cx={b} cy={y} r="9" fill="rgb(255 255 255 / 0.16)" />
-          <path d={`M${a + 9} ${y - 1} Q50 ${y - 4} ${b - 9} ${y - 1}`} />
+          <ellipse cx={a} cy={y} rx={LENS_RX} ry={LENS_RY} fill="rgb(255 255 255 / 0.16)" />
+          <ellipse cx={b} cy={y} rx={LENS_RX} ry={LENS_RY} fill="rgb(255 255 255 / 0.16)" />
+          <path d={`M${a + LENS_RX} ${y - 3} Q50 ${y - 6} ${b - LENS_RX} ${y - 3}`} />
         </g>
       );
       break;
     case "sunglasses":
       d = (
         <g>
-          <rect x={a - 10.5} y={y - 7} width="21" height="14" rx="5" fill="#16141d" />
-          <rect x={b - 10.5} y={y - 7} width="21" height="14" rx="5" fill="#16141d" />
-          <path d={`M${a + 10} ${y - 3} L${b - 10} ${y - 3}`} stroke="#16141d" strokeWidth="2.4" />
-          <path d={`M${a - 6} ${y - 3.5} l4 -2 M${b - 6} ${y - 3.5} l4 -2`} stroke="#fff" strokeWidth="1.5" strokeLinecap="round" opacity="0.7" />
+          <rect x={a - 11} y={y - 16} width="22" height="32" rx="8" fill="#16141d" />
+          <rect x={b - 11} y={y - 16} width="22" height="32" rx="8" fill="#16141d" />
+          <path d={`M${a + 10} ${y - 6} L${b - 10} ${y - 6}`} stroke="#16141d" strokeWidth="2.4" />
+          <path d={`M${a - 6} ${y - 8} l4 -2.5 M${b - 6} ${y - 8} l4 -2.5`} stroke="#fff" strokeWidth="1.5" strokeLinecap="round" opacity="0.7" />
         </g>
       );
       break;
     case "monocle":
       d = (
         <g fill="none" stroke="#c9a227">
-          <circle cx={b} cy={y} r="9" strokeWidth="2.4" fill="rgb(255 255 255 / 0.18)" />
-          <path d={`M${b + 6.5} ${y + 6.5} Q${b + 14} ${y + 15} ${b + 9} ${y + 27}`} strokeWidth="1.3" />
+          <ellipse cx={b} cy={y} rx={LENS_RX} ry={LENS_RY} strokeWidth="2.4" fill="rgb(255 255 255 / 0.18)" />
+          <path d={`M${b + 8} ${y + 12} Q${b + 15} ${y + 22} ${b + 10} ${y + 34}`} strokeWidth="1.3" />
         </g>
       );
       break;

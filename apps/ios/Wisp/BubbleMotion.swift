@@ -41,7 +41,7 @@ enum BubbleMath {
   static let bigAt: CGFloat = 96
   /** how far a big bubble turns toward the finger, and how long it holds after the finger lifts */
   static let followYaw = 24.0, followPitch = 18.0, holdSeconds = 2.5
-  static let eyeLon = 16.0, eyeLat = 4.0, eyeW: CGFloat = 0.11, eyeH: CGFloat = 0.17
+  static let eyeLon = 18.2, eyeLat = -0.5, eyeW: CGFloat = 0.11, eyeH: CGFloat = 0.17
   private static let surface = 0.98
   /** per-frame easing at 60 fps: gaze and hold 0.86, pose 0.6 (`1 − k^(dt·60)`) */
   static func ease(_ base: Double, _ dt: Double) -> Double { 1 - pow(base, dt * 60) }
@@ -177,9 +177,9 @@ enum BubbleFace {
   /** the approved glass radius in the bubble's box: the sphere the board's pills were measured on. Each shape's own, smaller radius is in BubbleForm.faceFits. */
   static let radius = 0.49
   /** where a shape's face sits (centre in fractions of the bubble's box) and the radius of its sphere: BubbleForm.faceFits */
-  struct Fit: Equatable { var cx, cy, r: Double }
-  /** the sizes between which a shape's fit eases from its small one to its big one (web: FIT_FROM, FIT_TO) */
-  static let fitFrom: CGFloat = 24, fitTo: CGFloat = 60
+  struct Fit: Equatable { var cx, cy, s, g, gr, gap, reach: Double }
+  /** the sizes each shape's layout is fitted at (web: FIT_AT) */
+  static let fitAt: [CGFloat] = [24, 52, 150]
   /**
    * The soft rainbow rim of a round bubble by its radius in points (web: bubbleFace.ts softRim): clear
    * inside, fading in from `from` to `to` of the radius, solid beyond. The fade is 12% of the radius and the
@@ -235,6 +235,32 @@ enum BubbleFace {
   }
   static func opacity(_ z: Double) -> Double { max(0, min(1, z / 0.12)) }
   static func open(forBlink closed: Double) -> Double { 1 - 0.88 * closed }
+
+  /** An eye's middle (x, y from the sphere times its radius) held within `reach` of the face's middle. */
+  static func reachClamp(_ x: Double, _ y: Double, _ reach: Double) -> (x: Double, y: Double) {
+    let d = hypot(x, y)
+    return d <= reach ? (x, y) : (x * reach / d, y * reach / d)
+  }
+  /**
+   * A shape's lean (web: gainLook): the look's angle from straight ahead is scaled by `g` (and the twist by
+   * `gr`), eased back to 1 as the angle goes from 52 to 90 degrees so a spin still goes all the way round.
+   */
+  static func gainLook(g: Double, gr: Double, lx: Double, ly: Double, lz: Double, tw: Double) -> (lx: Double, ly: Double, lz: Double, tw: Double) {
+    let th = acos(max(-1, min(1, lz)))
+    if th < 1e-6 { return (lx, ly, lz, tw * gr) }
+    let t = max(0, min(1, (th - 0.9) / (Double.pi / 2 - 0.9)))
+    let sm = t * t * (3 - 2 * t)
+    let th2 = th * (g + (1 - g) * sm)
+    let k = sin(th2) / sin(th)
+    return (lx * k, ly * k, cos(th2), tw * (gr + (1 - gr) * sm))
+  }
+  static func gainPose(g: Double, gr: Double, yaw: Double, pitch: Double, roll: Double) -> (yaw: Double, pitch: Double, roll: Double) {
+    if g == 1 && gr == 1 { return (yaw, pitch, roll) }
+    let k = poseToLook(yaw: yaw, pitch: pitch, roll: roll)
+    let o = gainLook(g: g, gr: gr, lx: k.lx, ly: k.ly, lz: k.lz, tw: k.tw)
+    if k.lz <= 0 { return (yaw, pitch, -o.tw) }
+    return (atan2(o.lx, hypot(o.ly, o.lz)) * r2d, atan2(o.ly, o.lz) * r2d, -o.tw)
+  }
 
   /** the look a pose (yaw and pitch in degrees, roll clockwise +) means, and back; a spin keeps a look at its back (lz < 0) */
   static func poseToLook(yaw: Double, pitch: Double, roll: Double) -> (lx: Double, ly: Double, lz: Double, tw: Double) {

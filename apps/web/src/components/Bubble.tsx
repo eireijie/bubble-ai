@@ -212,7 +212,7 @@ function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = t
   const color = bubbleColor(look, seed);
   const moving = animate && !reduced && size >= 12;
   const big = hero || size >= BIG_AT;
-  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false, pop }, hop);
+  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, lg: 1, lr: 1, reach: 1, moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false, pop }, hop);
   return (
     <span ref={el} className={["bub bub-photo", moving && "bub-move", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ...style }}>
       <span className="bub-w">
@@ -251,7 +251,10 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       faceScale: hat !== "none" && !small ? 0.79 : 1,
       cx: fit.cx,
       cy: fit.cy,
-      fr: fit.r,
+      fr: FACE_R,
+      lg: fit.g,
+      lr: fit.gr,
+      reach: fit.reach,
       moving,
       follow,
       interactive,
@@ -272,13 +275,13 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       role={label === "" ? undefined : "img"}
       aria-label={label === "" ? undefined : (label ?? "agent")}
       aria-hidden={label === "" ? true : undefined}
-      style={{ width: size, height: size, ["--bub-c" as string]: color, ["--bub-rim" as string]: `${rim}px`, ["--bub-s" as string]: `${size}px`, ["--bub-fr" as string]: fit.r, ...style }}
+      style={{ width: size, height: size, ["--bub-c" as string]: color, ["--bub-rim" as string]: `${rim}px`, ["--bub-s" as string]: `${size}px`, ...style }}
     >
       {tile && <span className="bub-tile" style={{ background: `color-mix(in srgb, ${color} 22%, transparent)` }} />}
       <span className="bub-ring" />
       <span className="bub-w">
         <BubbleBody shape={shape} color={color} size={size} />
-        <span className="bub-face" style={fit.cx !== 0.5 || fit.cy !== 0.5 ? { transform: `translate(${((fit.cx - 0.5) * 100).toFixed(1)}%, ${((fit.cy - 0.5) * 100).toFixed(1)}%)` } : undefined}>
+        <span className="bub-face" style={{ transform: `translate(${((fit.cx - 0.5) * 100).toFixed(2)}%, ${((fit.cy - 0.5) * 100).toFixed(2)}%) scale(${fit.s.toFixed(3)})` }}>
           <BubbleEyes eyes={worn.eyes} />
           {(mouth !== "none" || faceWear) && (
             <span className="bub-fw">

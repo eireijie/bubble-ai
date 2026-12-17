@@ -23,18 +23,24 @@ export const REST_LOOK = { lx: 0.355, ly: 0.465, tw: 29.5 };
 export const FACE_R = 0.49;
 
 /**
- * Where the face sits on each shape (2026-12-16, "eyes fit every shape"): the sphere's centre
- * (cx, cy, fractions of the bubble's box) and its radius r, fitted from the shape's real outline
- * (Bubble.tsx BUBBLE_DEFS) so that at every pose (rest, facing you, and the full turn toward a
- * pointer far left, right, up and down, with the lean) both eyes stay inside the rainbow rim's
- * inner edge with a clear gap of 8% of the bubble. A small bubble's rim takes a bigger share of it, so its
- * fit is smaller; the fit eases from the small one at 24px to the big one at 60px (faceFit). The pills are a fraction of r, so a
- * smaller sphere is the same face, smaller. bubbleFit.test.ts holds the outlines and checks all of it.
+ * Each shape's own face layout (2026-12-17, "adapt to the shape"): where the face sits on the body
+ * (cx, cy, fractions of the bubble's box), how big the face is against the approved one (s: 1 is
+ * the board's face, 0.9 the same face 10% smaller: the eyes, their spacing and the wear all scale
+ * together), how far the face may lean (g: 1 turns as far as the board's face; 0.4 turns 40% as
+ * far, so the rest pose sits nearer the middle and the pills have room), how much of the roll it
+ * keeps (gr), and the gap in front of the rim's inner edge (as a fraction of the bubble) that the
+ * fit was made with. Fitted per shape from its real outline at 24, 52 and 150px (FIT_AT) and
+ * eased between them (faceFit). bubbleFit.test.ts holds the outlines and checks every pose.
  */
 export interface FaceFit {
   cx: number;
   cy: number;
-  r: number;
+  s: number;
+  g: number;
+  gr: number;
+  gap: number;
+  /** the furthest an eye's middle may be from the face's middle (fraction of the bubble, before s), so a spin or a poke keeps the eyes on the body */
+  reach: number;
 }
 /**
  * The soft rainbow rim of a round bubble (and of the balls of a small Double or Cluster), by the ball's
@@ -48,25 +54,57 @@ export function softRim(R: number): { a: number; b: number } {
   const fade = Math.max(0.12 * R, 1.4);
   return { a: 1 - (solid + fade) / R, b: 1 - solid / R };
 }
-/** bubbles up to this many px wide get the rim of a small bubble (and the `small` fit) */
+/** bubbles up to this many px wide get the rim of a small bubble */
 export const SMALL_AT = 80;
-export const FACE_FIT: Record<BubbleShape, { small: FaceFit; big: FaceFit }> = {
-  round: { small: { cx: 0.49, cy: 0.51, r: 0.365 }, big: { cx: 0.5, cy: 0.52, r: 0.4 } },
-  squircle: { small: { cx: 0.5, cy: 0.5, r: 0.42 }, big: { cx: 0.5, cy: 0.51, r: 0.445 } },
-  egg: { small: { cx: 0.5, cy: 0.56, r: 0.35 }, big: { cx: 0.5, cy: 0.56, r: 0.375 } },
-  drop: { small: { cx: 0.5, cy: 0.6, r: 0.3 }, big: { cx: 0.5, cy: 0.6, r: 0.325 } },
-  blob: { small: { cx: 0.49, cy: 0.51, r: 0.395 }, big: { cx: 0.49, cy: 0.51, r: 0.415 } },
-  capsule: { small: { cx: 0.47, cy: 0.5, r: 0.295 }, big: { cx: 0.49, cy: 0.51, r: 0.315 } },
-  double: { small: { cx: 0.43, cy: 0.57, r: 0.305 }, big: { cx: 0.42, cy: 0.58, r: 0.32 } },
-  cluster: { small: { cx: 0.39, cy: 0.6, r: 0.255 }, big: { cx: 0.38, cy: 0.6, r: 0.285 } },
+/** the sizes each shape is fitted at; between them the layout eases, outside them it holds */
+export const FIT_AT = [24, 52, 150] as const;
+export const FACE_FIT: Record<BubbleShape, [FaceFit, FaceFit, FaceFit]> = {
+  round: [{ cx: 0.5, cy: 0.52, s: 1, g: 0.4, gr: 1, gap: 0.08, reach: 0.284 }, { cx: 0.5, cy: 0.52, s: 1, g: 0.5, gr: 1, gap: 0.08, reach: 0.312 }, { cx: 0.5, cy: 0.52, s: 1, g: 0.5, gr: 1, gap: 0.08, reach: 0.312 }],
+  squircle: [{ cx: 0.5, cy: 0.54, s: 1, g: 0.7, gr: 0, gap: 0.08, reach: 0.34 }, { cx: 0.5, cy: 0.54, s: 1, g: 0.85, gr: 0, gap: 0.08, reach: 0.375 }, { cx: 0.5, cy: 0.52, s: 1, g: 0.85, gr: 1, gap: 0.08, reach: 0.398 }],
+  egg: [{ cx: 0.5, cy: 0.56, s: 1, g: 0.4, gr: 0.5, gap: 0.07, reach: 0.276 }, { cx: 0.5, cy: 0.56, s: 1, g: 0.4, gr: 1, gap: 0.08, reach: 0.284 }, { cx: 0.5, cy: 0.56, s: 1, g: 0.5, gr: 1, gap: 0.08, reach: 0.312 }],
+  drop: [{ cx: 0.5, cy: 0.6, s: 1, g: 0.25, gr: 0.5, gap: 0.06, reach: 0.233 }, { cx: 0.5, cy: 0.6, s: 1, g: 0.4, gr: 1, gap: 0.04, reach: 0.284 }, { cx: 0.5, cy: 0.6, s: 1, g: 0.4, gr: 1, gap: 0.06, reach: 0.284 }],
+  blob: [{ cx: 0.5, cy: 0.51, s: 1, g: 0.5, gr: 1, gap: 0.08, reach: 0.312 }, { cx: 0.5, cy: 0.53, s: 1, g: 0.6, gr: 0.5, gap: 0.08, reach: 0.329 }, { cx: 0.5, cy: 0.53, s: 1, g: 0.7, gr: 0.5, gap: 0.08, reach: 0.354 }],
+  capsule: [{ cx: 0.48, cy: 0.5, s: 1, g: 0.4, gr: 0, gap: 0.04, reach: 0.263 }, { cx: 0.48, cy: 0.5, s: 1, g: 0.4, gr: 0, gap: 0.06, reach: 0.263 }, { cx: 0.48, cy: 0.5, s: 1, g: 0.4, gr: 0, gap: 0.07, reach: 0.263 }],
+  double: [{ cx: 0.44, cy: 0.58, s: 1, g: 0.25, gr: 0.5, gap: 0.06, reach: 0.233 }, { cx: 0.42, cy: 0.58, s: 1, g: 0.4, gr: 1, gap: 0.04, reach: 0.284 }, { cx: 0.44, cy: 0.62, s: 1, g: 0.4, gr: 0, gap: 0.06, reach: 0.263 }],
+  cluster: [{ cx: 0.4, cy: 0.62, s: 0.96, g: 0.25, gr: 1, gap: 0.03, reach: 0.24 }, { cx: 0.38, cy: 0.6, s: 1, g: 0.25, gr: 1, gap: 0.04, reach: 0.24 }, { cx: 0.36, cy: 0.6, s: 1, g: 0.25, gr: 1, gap: 0.05, reach: 0.24 }],
 };
-/** the sizes between which the fit eases from `small` (at FIT_FROM px) to `big` (from FIT_TO px): the rim's share of a bubble stops shrinking at about 40px, so nothing jumps */
-export const FIT_FROM = 24;
-export const FIT_TO = 60;
 export function faceFit(shape: BubbleShape, size: number): FaceFit {
-  const { small, big } = FACE_FIT[shape];
-  const t = Math.max(0, Math.min(1, (size - FIT_FROM) / (FIT_TO - FIT_FROM)));
-  return { cx: small.cx + (big.cx - small.cx) * t, cy: small.cy + (big.cy - small.cy) * t, r: small.r + (big.r - small.r) * t };
+  const f = FACE_FIT[shape];
+  if (size <= FIT_AT[0]) return f[0];
+  if (size >= FIT_AT[2]) return f[2];
+  const i = size < FIT_AT[1] ? 0 : 1;
+  const t = (size - FIT_AT[i]) / (FIT_AT[i + 1] - FIT_AT[i]);
+  const m = (k: keyof FaceFit) => f[i][k] + (f[i + 1][k] - f[i][k]) * t;
+  return { cx: m("cx"), cy: m("cy"), s: m("s"), g: m("g"), gr: m("gr"), gap: m("gap"), reach: m("reach") };
+}
+
+/**
+ * A shape's lean: the look's angle from straight ahead is scaled by `g` (and the twist by `gr`), eased back to
+ * 1 as the angle goes from 52° to 90° so a spin still goes all the way round, with no jump where it passes the
+ * side. g = gr = 1 is the board's face.
+ */
+export function gainLook(g: number, gr: number, lx: number, ly: number, lz: number, tw: number): { lx: number; ly: number; lz: number; tw: number } {
+  const th = Math.acos(Math.max(-1, Math.min(1, lz)));
+  if (th < 1e-6) return { lx, ly, lz, tw: tw * gr };
+  const t = Math.max(0, Math.min(1, (th - 0.9) / (Math.PI / 2 - 0.9)));
+  const sm = t * t * (3 - 2 * t);
+  const th2 = th * (g + (1 - g) * sm);
+  const k = Math.sin(th2) / Math.sin(th);
+  return { lx: lx * k, ly: ly * k, lz: Math.cos(th2), tw: tw * (gr + (1 - gr) * sm) };
+}
+/** An eye's middle (x, y from the sphere times its radius) held within `reach` of the face's middle. */
+export function reachClamp(x: number, y: number, reach: number): [number, number] {
+  const d = Math.hypot(x, y);
+  return d <= reach ? [x, y] : [(x * reach) / d, (y * reach) / d];
+}
+/** the same on a pose (yaw, pitch, roll in degrees) */
+export function gainPose(g: number, gr: number, yaw: number, pitch: number, roll: number): [number, number, number] {
+  if (g === 1 && gr === 1) return [yaw, pitch, roll];
+  const k = poseToLook(yaw, pitch, roll);
+  const o = gainLook(g, gr, k.lx, k.ly, k.lz, k.tw);
+  // at the side and round the back nothing is leaned: keep the pose as it is (only the roll's gain, which is 1 there)
+  if (k.lz <= 0) return [yaw, pitch, -o.tw];
+  return [Math.atan2(o.lx, Math.hypot(o.ly, o.lz)) * R2D, Math.atan2(o.ly, o.lz) * R2D, -o.tw];
 }
 
 type V3 = [number, number, number];
