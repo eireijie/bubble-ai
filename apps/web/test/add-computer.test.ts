@@ -39,10 +39,10 @@ describe("add computer choices", () => {
 
   const render = (devices: DeviceInfo[], only?: "here" | "linux" | "cloud") => renderToStaticMarkup(createElement(AddComputer, { devices, only, onClose: () => {}, onCreated: () => {} }));
 
-  it("offers its own desktop, your screen and a cloud computer, with no question to answer first", () => {
+  it("offers dedicated desktops and cloud computers without personal screen control", () => {
     const html = render([mac]);
     expect(html).toContain("Its own desktop");
-    expect(html).toContain("My screen");
+    expect(html).not.toContain("My screen");
     expect(html).toContain("A cloud computer");
     expect(html).not.toContain("What should the agent be able to do?");
     expect(html).not.toContain("Answer questions only");

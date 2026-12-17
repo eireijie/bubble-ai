@@ -1,3 +1,4 @@
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Copy, Download, ExternalLink, Link2, MoreHorizontal, Plus, RefreshCw, Smartphone } from "lucide-react";
 import { APPLE_APPS, HARNESSES, OwnRemoteDesktop, REMOTE_APPS, REMOTE_APP_IDS, formatRustdeskId, harnessLabel, oneTapInstall, remoteDesktopLink, runsInVm, skillTitle, type Actor, type Agent, type AppleView, type DeviceRole, type HarnessInfo, type RemoteApp } from "@bubble-ai/core";
@@ -114,37 +115,11 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
   // a device's screen becomes a computer the first time someone watches it
   const screenReady = (c ? c.online && !c.paused : !!n?.mine && n.online && !n.paused && !!n.capabilities?.screen.ok) && !(block && !block.start && !block.starting);
   const open = async (take: boolean) => {
-    const comp = c ?? (await api<ComputerInfo>("POST", "/api/computers", { kind: "device", nodeId: n!.id }));
-    if (!c) await useStore.getState().refreshComputers();
+    if (!c || c.kind === "device") throw new Error(HOST_CONTROL_REMOVED);
+    const comp = c;
     if (take && comp.controller?.id !== me.user.id) await api("POST", `/api/computers/${comp.id}/control`, { take: true });
     location.hash = watchHref(comp.id);
   };
-
-  /**
-   * The one switch the hub has for a device: may agents use it. On makes lending its screen the
-   * device's job (its role). Off is the same things undone, each a call that exists today: the
-   * role goes back to headless, agents allowed to use it lose that, and agents working on its
-   * screen lose the screen ("stop sharing this screen").
-   */
-  const setScreen = (on: boolean) =>
-    run(async () => {
-      if (!n) return;
-      if (on) await api("PATCH", `/api/nodes/${n.id}`, { role: "screen" satisfies DeviceRole });
-      else {
-        if (sw.users.length && !confirm(`Turn this off? ${sw.users.map((a) => a.name).join(", ")} won't be able to use ${n.name}.`)) return;
-        if (n.role === "screen") await api("PATCH", `/api/nodes/${n.id}`, { role: "headless" satisfies DeviceRole });
-        for (const a of sw.users) {
-          if (!a.settings.useDevices?.[n.id]) continue;
-          const { [n.id]: _gone, ...rest } = a.settings.useDevices;
-          await api("PATCH", `/api/agents/${a.id}`, { settings: { useDevices: rest } });
-        }
-        const shared = !!c && sw.users.some((a) => a.computerId === c.id);
-        if (shared) await api("DELETE", `/api/computers/${c!.id}`);
-        // its own screen had an address of its own: stay on the device
-        if (shared) go({ view: "computers", computerId: null, deviceId: n.id });
-      }
-      await Promise.all([refresh(), useStore.getState().refreshComputers(), useStore.getState().refreshAgents()]);
-    });
 
   const retry = () =>
     run(async () => {
@@ -353,7 +328,6 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
   // it can't be picked when the device can't do it; a device that has it keeps saying so
   const vmNo = n.role !== "vms" && n.capabilities?.vm && !n.capabilities.vm.ok ? n.capabilities.vm.detail || "This device can't run VMs yet." : null;
   const installed = (n.harnesses ?? []).map((h) => harnessLabel(h.id));
-  const code = n.capabilities?.screen.code;
   const way = n.capabilities?.rustdesk ? "RustDesk" : n.remoteDesktop ? (n.remoteDesktop.app === "other" && n.remoteDesktop.name ? n.remoteDesktop.name : REMOTE_APPS[n.remoteDesktop.app].label) : "Not set";
 
   const patch = async (body: object) => {
@@ -381,7 +355,7 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
       <div className={CARD}>
         <label className={ROW}>
           <span className="shrink-0 font-medium">Kind</span>
-          <select aria-label="Kind" value={n.role ?? ""} disabled={!n.mine} onChange={(e) => void patch({ role: e.target.value })} className="ml-auto min-w-0 max-w-[62%] cursor-pointer bg-transparent text-right text-[13px] text-muted outline-none disabled:cursor-default">
+          <select aria-label="Kind" value={n.role === "screen" ? "headless" : (n.role ?? "")} disabled={!n.mine} onChange={(e) => void patch({ role: e.target.value })} className="ml-auto min-w-0 max-w-[62%] cursor-pointer bg-transparent text-right text-[13px] text-muted outline-none disabled:cursor-default">
             {!n.role && (
               <option value="" disabled>
                 Not set
@@ -407,7 +381,6 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
       {n.mine && (
         <>
           <div className={CARD}>
-            <Fact label="Screen code" value={code ? (code === "pin" ? "PIN" : "Password") : "None"} />
             <Fact label="Pause" value={n.paused ? "On" : "Off"} />
           </div>
           <p className="px-1 text-[13px] text-muted">Set on this computer.</p>
@@ -625,10 +598,7 @@ function AgentsHere({ node: n }: { node: NodeInfo }) {
     setError(null);
     try {
       if (choice.kind === "none") await api("PATCH", `/api/agents/${a.id}`, { computerId: null, settings: { headless: true } });
-      else if (choice.kind === "screen") {
-        const c = screen ?? (await api<ComputerInfo>("POST", "/api/computers", { kind: "device", nodeId: n.id }));
-        await api("PATCH", `/api/agents/${a.id}`, { computerId: c.id });
-      } else if (choice.kind === "new-vm") {
+      else if (choice.kind === "screen") throw new Error(HOST_CONTROL_REMOVED); else if (choice.kind === "new-vm") {
         const c = await api<ComputerInfo>("POST", "/api/computers", { kind: "vm", nodeId: n.id, name: `${a.name}'s desk`, cpus: 2, memoryGb: 4 });
         // a harness that comes with the VM moves in with it, unless someone already chose where it runs
         await api("PATCH", `/api/agents/${a.id}`, { computerId: c.id, ...(runsInVm(a.harness) && !a.settings.runIn ? { settings: { runIn: "computer" } } : {}) });
