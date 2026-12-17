@@ -4,7 +4,7 @@ import { BubbleFaceWear, BubbleHat, BubbleMouth, BubbleNeckwear } from "./Bubble
 import { useMotionReduced } from "../theme.ts";
 import { familyColor } from "../ghostFamily.ts";
 import { BIG_AT } from "./bubbleMath.ts";
-import { FACE_R, SMALL_AT, faceFit } from "./bubbleFace.ts";
+import { FACE_R, SMALL_AT, faceFit, softRim } from "./bubbleFace.ts";
 import { hopBubble, mountBubble, type BubbleOpts } from "./bubbleLoop.ts";
 import { dotPx } from "./bubbleFx.ts";
 import "./bubble.css";
@@ -82,15 +82,21 @@ const MOOD_CLASS: Record<BubbleMood, string> = {
   done: "bub-done",
 };
 
+/** the soft rim's fade for a part this wide (% of the bubble) in a bubble this big (px) */
+function rimStyle(partW: number, size: number): CSSProperties {
+  const { a, b } = softRim((partW / 100) * (size / 2));
+  return { ["--bub-ra" as string]: `${(a * 100).toFixed(2)}%`, ["--bub-rb" as string]: `${(b * 100).toFixed(2)}%` };
+}
+
 /** The bubble's own parts, without the moods: also used for the shape picker in Look. */
-export function BubbleBody({ shape, color }: { shape: BubbleShape; color: string }) {
+export function BubbleBody({ shape, color, size }: { shape: BubbleShape; color: string; size?: number }) {
   const def = BUBBLE_DEFS[shape];
   return (
     <>
       {def.parts.map((p, i) => (
         <span key={i} className="bub-p" style={{ left: `${p.l}%`, top: `${p.t}%`, width: `${p.w}%`, height: `${p.h}%`, borderRadius: p.r, transform: p.rot ? `rotate(${p.rot}deg)` : undefined }}>
           <span className="bub-f" style={{ ["--bub-c" as string]: color }} />
-          <span className="bub-r" />
+          <span className="bub-r" style={size ? rimStyle(p.w, size) : undefined} />
           <span className="bub-h" style={p.rot ? { transform: `rotate(${-p.rot}deg)` } : undefined} />
         </span>
       ))}
@@ -271,7 +277,7 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       {tile && <span className="bub-tile" style={{ background: `color-mix(in srgb, ${color} 22%, transparent)` }} />}
       <span className="bub-ring" />
       <span className="bub-w">
-        <BubbleBody shape={shape} color={color} />
+        <BubbleBody shape={shape} color={color} size={size} />
         <span className="bub-face" style={fit.cx !== 0.5 || fit.cy !== 0.5 ? { transform: `translate(${((fit.cx - 0.5) * 100).toFixed(1)}%, ${((fit.cy - 0.5) * 100).toFixed(1)}%)` } : undefined}>
           <BubbleEyes eyes={worn.eyes} />
           {(mouth !== "none" || faceWear) && (

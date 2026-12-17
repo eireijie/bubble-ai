@@ -178,8 +178,18 @@ enum BubbleFace {
   static let radius = 0.49
   /** where a shape's face sits (centre in fractions of the bubble's box) and the radius of its sphere: BubbleForm.faceFits */
   struct Fit: Equatable { var cx, cy, r: Double }
-  /** bubbles up to this many points wide have the wider rim of a small bubble, and their own fit */
-  static let smallAt: CGFloat = 80
+  /** the sizes between which a shape's fit eases from its small one to its big one (web: FIT_FROM, FIT_TO) */
+  static let fitFrom: CGFloat = 24, fitTo: CGFloat = 60
+  /**
+   * The soft rainbow rim of a round bubble by its radius in points (web: bubbleFace.ts softRim): clear
+   * inside, fading in from `from` to `to` of the radius, solid beyond. The fade is 12% of the radius and the
+   * solid 4% of it (a big bubble keeps 84% and 96%), with a floor of 1.4pt of fade and 1.2pt of solid, so a
+   * 24pt bubble keeps a thin rim that still shows as a rainbow.
+   */
+  static func softRim(radius R: CGFloat) -> (from: CGFloat, to: CGFloat) {
+    let solid = max(0.04 * R, 1.2), fade = max(0.12 * R, 1.4)
+    return (1 - (solid + fade) / R, 1 - solid / R)
+  }
   private static let d2r = Double.pi / 180, r2d = 180 / Double.pi
 
   typealias M3 = [[Double]]

@@ -282,7 +282,9 @@ final class BubbleMotionTests: XCTestCase {
 final class BubbleFitTests: XCTestCase {
   private typealias Pt = (x: Double, y: Double)
   private let gap = 0.08
-  private let sizes: [CGFloat] = [24, 52, 80, 96, 150, 400]
+  private let sizes: [CGFloat] = [24, 30, 40, 52, 60, 80, 96, 150, 400]
+  /** the narrowest an eye may be at 24pt, in pt, in any pose (the far eye narrows to about 0.6 of the near one) */
+  private let minEye = 0.75
 
   /** a part's outline as a polygon in the bubble's box (0...1) */
   private func outline(_ part: BubbleForm.Part) -> [Pt] {
@@ -329,13 +331,13 @@ final class BubbleFitTests: XCTestCase {
 
   /**
    * How far a point is inside the rim's inner edge, as a fraction of the bubble (negative: in the rim or
-   * outside). Round has the soft rim (clear to 84% of the radius, full at 96%; small bubbles 62% and 86%),
-   * taken at the middle of the fade; every other body a hard ring (2.4pt on small bubbles, else 3% of the
-   * size between 1.2 and 2.4pt). The smaller balls of a double or cluster are kept out of altogether.
+   * outside). Round has the soft rim (BubbleFace.softRim: clear to 84% of the radius and full at 96% on a big
+   * bubble, thinner in proportion down to a floor in pt), taken at the middle of the fade; every other body a
+   * hard ring (3% of the size between 1.2 and 2.4pt). The smaller balls of a double or cluster are kept out of altogether.
    */
   private func room(_ shape: BubbleForm, _ size: CGFloat, _ polys: [[Pt]], _ x: Double, _ y: Double) -> Double {
-    let small = size <= BubbleFace.smallAt
-    let rim = shape == .round ? 0.5 * (1 - (small ? 0.74 : 0.9)) : Double(small ? 2.4 : max(1.2, min(2.4, size * 0.03))) / Double(size)
+    let soft = BubbleFace.softRim(radius: size / 2)
+    let rim = shape == .round ? 0.5 * (1 - Double(soft.from + soft.to) / 2) : Double(max(1.2, min(2.4, size * 0.03))) / Double(size)
     let d = edge(polys[0], x, y)
     var s = (inside(polys[0], x, y) ? d : -d) - rim
     for other in polys.dropFirst() { s = min(s, inside(other, x, y) ? -edge(other, x, y) : edge(other, x, y)) }
@@ -397,6 +399,42 @@ final class BubbleFitTests: XCTestCase {
           }
         }
         XCTAssertGreaterThanOrEqual(worst, gap, "\(shape) at \(size)pt, worst at: \(where_)")
+      }
+    }
+  }
+
+  func testSmallestEyeAt24ptIsWideEnoughOnEveryShape() {
+    for shape in BubbleForm.allCases {
+      var narrowest = Double.infinity
+      for p in poses {
+        for e in BubbleFace.pillEyes(lx: p.lx, ly: p.ly, tw: p.tw) where BubbleFace.opacity(e.z) >= 0.05 {
+          narrowest = min(narrowest, hypot(e.a, e.b) * BubbleFace.w * shape.fit(size: 24).r * 24)
+        }
+      }
+      XCTAssertGreaterThanOrEqual(narrowest, minEye, "\(shape): narrowest eye at 24pt")
+    }
+  }
+
+  func testTheRimIsTheBigOnesAtBigSizesAndThinnerWhenSmallWithNoJump() {
+    let big = BubbleFace.softRim(radius: 75)
+    XCTAssertEqual(big.from, 0.84, accuracy: 1e-6)
+    XCTAssertEqual(big.to, 0.96, accuracy: 1e-6)
+    var last = BubbleFace.softRim(radius: 12)
+    XCTAssertLessThan(1 - last.from, 0.24)
+    var r: CGFloat = 12.5
+    while r <= 100 {
+      let s = BubbleFace.softRim(radius: r)
+      XCTAssertGreaterThanOrEqual(s.from, last.from - 1e-9)
+      XCTAssertLessThan(abs(s.from - last.from), 0.03)
+      last = s
+      r += 0.5
+    }
+    for shape in BubbleForm.allCases {
+      var prev = shape.fit(size: 12)
+      for px in 13...200 {
+        let f = shape.fit(size: CGFloat(px))
+        XCTAssertLessThan(abs(f.r - prev.r), 0.02, "\(shape) at \(px)")
+        prev = f
       }
     }
   }

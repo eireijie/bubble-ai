@@ -27,8 +27,8 @@ export const FACE_R = 0.49;
  * (cx, cy, fractions of the bubble's box) and its radius r, fitted from the shape's real outline
  * (Bubble.tsx BUBBLE_DEFS) so that at every pose (rest, facing you, and the full turn toward a
  * pointer far left, right, up and down, with the lean) both eyes stay inside the rainbow rim's
- * inner edge with a clear gap of 8% of the bubble. The rim is wider on small bubbles (up to 80px:
- * bubble.css .bub-small), so they have their own, smaller fit. The pills are a fraction of r, so a
+ * inner edge with a clear gap of 8% of the bubble. A small bubble's rim takes a bigger share of it, so its
+ * fit is smaller; the fit eases from the small one at 24px to the big one at 60px (faceFit). The pills are a fraction of r, so a
  * smaller sphere is the same face, smaller. bubbleFit.test.ts holds the outlines and checks all of it.
  */
 export interface FaceFit {
@@ -36,19 +36,38 @@ export interface FaceFit {
   cy: number;
   r: number;
 }
+/**
+ * The soft rainbow rim of a round bubble (and of the balls of a small Double or Cluster), by the ball's
+ * radius in px: clear inside, fading in over `a`…`b` of the radius, solid from `b` to the edge. Its widths
+ * scale with the size (a fade 12% of the radius and a solid 4% of it, so a big bubble keeps the rim it
+ * always had: 84% and 96%) with a floor of 1.4px of fade and 1.2px of solid, so a 24px bubble keeps a thin
+ * rim that still shows as a rainbow, instead of a wide one that fills the bubble.
+ */
+export function softRim(R: number): { a: number; b: number } {
+  const solid = Math.max(0.04 * R, 1.2);
+  const fade = Math.max(0.12 * R, 1.4);
+  return { a: 1 - (solid + fade) / R, b: 1 - solid / R };
+}
 /** bubbles up to this many px wide get the rim of a small bubble (and the `small` fit) */
 export const SMALL_AT = 80;
 export const FACE_FIT: Record<BubbleShape, { small: FaceFit; big: FaceFit }> = {
-  round: { small: { cx: 0.49, cy: 0.51, r: 0.315 }, big: { cx: 0.5, cy: 0.52, r: 0.4 } },
-  squircle: { small: { cx: 0.5, cy: 0.5, r: 0.42 }, big: { cx: 0.5, cy: 0.5, r: 0.45 } },
-  egg: { small: { cx: 0.5, cy: 0.56, r: 0.35 }, big: { cx: 0.5, cy: 0.56, r: 0.38 } },
-  drop: { small: { cx: 0.5, cy: 0.6, r: 0.3 }, big: { cx: 0.5, cy: 0.6, r: 0.33 } },
-  blob: { small: { cx: 0.49, cy: 0.51, r: 0.395 }, big: { cx: 0.49, cy: 0.51, r: 0.42 } },
-  capsule: { small: { cx: 0.47, cy: 0.5, r: 0.295 }, big: { cx: 0.49, cy: 0.51, r: 0.32 } },
-  double: { small: { cx: 0.43, cy: 0.57, r: 0.3 }, big: { cx: 0.41, cy: 0.59, r: 0.335 } },
-  cluster: { small: { cx: 0.4, cy: 0.61, r: 0.26 }, big: { cx: 0.37, cy: 0.61, r: 0.3 } },
+  round: { small: { cx: 0.49, cy: 0.51, r: 0.365 }, big: { cx: 0.5, cy: 0.52, r: 0.4 } },
+  squircle: { small: { cx: 0.5, cy: 0.5, r: 0.42 }, big: { cx: 0.5, cy: 0.51, r: 0.445 } },
+  egg: { small: { cx: 0.5, cy: 0.56, r: 0.35 }, big: { cx: 0.5, cy: 0.56, r: 0.375 } },
+  drop: { small: { cx: 0.5, cy: 0.6, r: 0.3 }, big: { cx: 0.5, cy: 0.6, r: 0.325 } },
+  blob: { small: { cx: 0.49, cy: 0.51, r: 0.395 }, big: { cx: 0.49, cy: 0.51, r: 0.415 } },
+  capsule: { small: { cx: 0.47, cy: 0.5, r: 0.295 }, big: { cx: 0.49, cy: 0.51, r: 0.315 } },
+  double: { small: { cx: 0.43, cy: 0.57, r: 0.305 }, big: { cx: 0.42, cy: 0.58, r: 0.32 } },
+  cluster: { small: { cx: 0.39, cy: 0.6, r: 0.255 }, big: { cx: 0.38, cy: 0.6, r: 0.285 } },
 };
-export const faceFit = (shape: BubbleShape, size: number): FaceFit => FACE_FIT[shape][size <= SMALL_AT ? "small" : "big"];
+/** the sizes between which the fit eases from `small` (at FIT_FROM px) to `big` (from FIT_TO px): the rim's share of a bubble stops shrinking at about 40px, so nothing jumps */
+export const FIT_FROM = 24;
+export const FIT_TO = 60;
+export function faceFit(shape: BubbleShape, size: number): FaceFit {
+  const { small, big } = FACE_FIT[shape];
+  const t = Math.max(0, Math.min(1, (size - FIT_FROM) / (FIT_TO - FIT_FROM)));
+  return { cx: small.cx + (big.cx - small.cx) * t, cy: small.cy + (big.cy - small.cy) * t, r: small.r + (big.r - small.r) * t };
+}
 
 type V3 = [number, number, number];
 type M3 = [V3, V3, V3];

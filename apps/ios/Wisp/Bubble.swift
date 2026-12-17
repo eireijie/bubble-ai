@@ -55,21 +55,26 @@ enum BubbleForm: String, CaseIterable, Identifiable {
   /**
    * Where the face sits on this shape and how big its sphere is (web: bubbleFace.ts FACE_FIT), fitted
    * from the outlines above so that at every pose both eyes stay inside the rainbow rim's inner edge
-   * with a gap of 8% of the bubble. Small bubbles (up to 80pt) have a wider rim, so their own fit.
+   * with a gap of 8% of the bubble. A small bubble's rim takes a bigger share of it, so its fit is smaller.
    */
   var faceFits: (small: BubbleFace.Fit, big: BubbleFace.Fit) {
     switch self {
-    case .round: (BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.315), BubbleFace.Fit(cx: 0.5, cy: 0.52, r: 0.4))
-    case .squircle: (BubbleFace.Fit(cx: 0.5, cy: 0.5, r: 0.34), BubbleFace.Fit(cx: 0.5, cy: 0.5, r: 0.425))
-    case .egg: (BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.285), BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.37))
-    case .drop: (BubbleFace.Fit(cx: 0.5, cy: 0.55, r: 0.235), BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.32))
-    case .blob: (BubbleFace.Fit(cx: 0.48, cy: 0.5, r: 0.325), BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.405))
-    case .capsule: (BubbleFace.Fit(cx: 0.48, cy: 0.51, r: 0.195), BubbleFace.Fit(cx: 0.47, cy: 0.51, r: 0.28))
-    case .double: (BubbleFace.Fit(cx: 0.41, cy: 0.6, r: 0.245), BubbleFace.Fit(cx: 0.39, cy: 0.61, r: 0.315))
-    case .cluster: (BubbleFace.Fit(cx: 0.38, cy: 0.63, r: 0.19), BubbleFace.Fit(cx: 0.35, cy: 0.66, r: 0.235))
+    case .round: (BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.365), BubbleFace.Fit(cx: 0.5, cy: 0.52, r: 0.4))
+    case .squircle: (BubbleFace.Fit(cx: 0.5, cy: 0.5, r: 0.4), BubbleFace.Fit(cx: 0.5, cy: 0.5, r: 0.42))
+    case .egg: (BubbleFace.Fit(cx: 0.5, cy: 0.55, r: 0.34), BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.365))
+    case .drop: (BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.29), BubbleFace.Fit(cx: 0.5, cy: 0.56, r: 0.315))
+    case .blob: (BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.38), BubbleFace.Fit(cx: 0.49, cy: 0.51, r: 0.4))
+    case .capsule: (BubbleFace.Fit(cx: 0.48, cy: 0.51, r: 0.25), BubbleFace.Fit(cx: 0.47, cy: 0.51, r: 0.275))
+    case .double: (BubbleFace.Fit(cx: 0.4, cy: 0.6, r: 0.3), BubbleFace.Fit(cx: 0.39, cy: 0.61, r: 0.31))
+    case .cluster: (BubbleFace.Fit(cx: 0.36, cy: 0.65, r: 0.22), BubbleFace.Fit(cx: 0.36, cy: 0.66, r: 0.23))
     }
   }
-  func fit(size: CGFloat) -> BubbleFace.Fit { size <= BubbleFace.smallAt ? faceFits.small : faceFits.big }
+  /** the fit at this size: the small one at 24pt easing to the big one at 60pt (web: faceFit) */
+  func fit(size: CGFloat) -> BubbleFace.Fit {
+    let (a, b) = faceFits
+    let t = Double(max(0, min(1, (size - BubbleFace.fitFrom) / (BubbleFace.fitTo - BubbleFace.fitFrom))))
+    return BubbleFace.Fit(cx: a.cx + (b.cx - a.cx) * t, cy: a.cy + (b.cy - a.cy) * t, r: a.r + (b.r - a.r) * t)
+  }
 
   /** round and blob shapes breathe: their edge never sits still */
   var morphs: Bool { self == .round || self == .blob }
@@ -231,7 +236,6 @@ struct BubblePainter {
       return Color(red: v[0], green: v[1], blue: v[2])
     }
   }
-  private var small: Bool { size <= BubbleFace.smallAt }
   /** a round bubble with nothing worn on its body turns all of it when it tips (it looks the same); others tip just the face */
   /** (2026-12-15: the glass never rolls; the face's own roll is in its 3D turn, BubbleFace) */
   private var bodyRolls: Bool { false }
@@ -327,7 +331,7 @@ struct BubblePainter {
     let conic = GraphicsContext.Shading.conicGradient(Gradient(colors: rim), center: CGPoint(x: box.midX, y: box.midY), angle: angle)
     if shape == .round {
       // the soft, wide rim of a round bubble: transparent inside, fading in towards the edge
-      let (from, to): (CGFloat, CGFloat) = small ? (0.62, 0.86) : (0.84, 0.96)
+      let (from, to) = BubbleFace.softRim(radius: s / 2)
       local.drawLayer { layer in
         layer.opacity = asleep ? 0.8 : 1
         layer.fill(outline, with: conic)
@@ -336,7 +340,7 @@ struct BubblePainter {
           center: CGPoint(x: box.midX, y: box.midY), startRadius: 0, endRadius: min(box.width, box.height) / 2))
       }
     } else {
-      let rim = small ? 2.4 : max(1.2, min(2.4, s * 0.03))
+      let rim = max(1.2, min(2.4, s * 0.03))
       var ring = local
       ring.clip(to: outline)
       ring.opacity = asleep ? 0.8 : 1

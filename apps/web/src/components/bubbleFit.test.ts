@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { BUBBLE_SHAPES, type BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { BUBBLE_DEFS } from "./Bubble.tsx";
-import { FACE, FACE_FIT, FACE_R, REST_LOOK, SMALL_AT, aim, faceFit, pillEyes, pillOpacity } from "./bubbleFace.ts";
+import { FACE, FACE_FIT, FACE_R, REST_LOOK, SMALL_AT, aim, faceFit, pillEyes, pillOpacity, softRim } from "./bubbleFace.ts";
 
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
 
@@ -14,7 +14,10 @@ vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: ()
 type Pt = [number, number];
 const GAP = 0.08;
 /** the sizes the app draws, the `bub-small` ones (up to 80px) and the others */
-const SIZES = [24, 52, SMALL_AT, 96, 150, 400];
+const SIZES = [24, 30, 40, 52, 60, SMALL_AT, 96, 150, 400];
+/** the narrowest an eye may be at 24px, in px, in any pose (the far eye narrows to about 0.6 of the near one) */
+// 3px was the hope; with an 8% gap against the rim the biggest nominal eye at 24px is 2.6px (squircle) and the smallest 1.6px (cluster)
+const MINEYE = 0.9;
 
 /** CSS border-radius text ("50% 0 50% 50%", "50% 50% 50% 50% / 58% 58% 42% 42%", "999px") → [rx, ry] per corner TL, TR, BR, BL, as fractions of the box */
 function radii(css: string, w: number, h: number): { rx: number[]; ry: number[] } {
@@ -71,19 +74,20 @@ const edge = (poly: Pt[], x: number, y: number) => {
 
 /**
  * How far a point is inside the rim's inner edge, as a fraction of the bubble (negative: in the rim or outside).
- * The rim (bubble.css): round gets a soft rim, clear to 84% of the radius and full at 96% (small: 62% and 86%), so
- * its inner edge is taken at the middle of that fade; small double and cluster balls the same at 70%→92%; every
- * other body a hard ring `--bub-rim` wide (Bubble.tsx: 3% of the size, 1.2 to 2.4px). The smaller balls of a double
- * or cluster are kept out of altogether.
+ * The rim (bubble.css): round gets a soft rim whose fade scales with the size (softRim: 84% to 96% of the radius on
+ * a big one, thinner in proportion down to a floor in px), so its inner edge is taken at the middle of that fade;
+ * small double and cluster balls the same, by each ball's own radius; every other body a hard ring `--bub-rim` wide
+ * (Bubble.tsx: 3% of the size, 1.2 to 2.4px). The smaller balls of a double or cluster are kept out of altogether.
  */
 function room(shape: BubbleShape, size: number, polys: Pt[][], x: number, y: number): number {
   const small = size <= SMALL_AT;
   const main = polys[0];
   const xs = main.map((p) => p[0]);
   const ball = (Math.max(...xs) - Math.min(...xs)) / 2;
+  const fade = (R: number) => 1 - (softRim(R).a + softRim(R).b) / 2;
   let rim: number;
-  if (shape === "round") rim = 0.5 * (1 - (small ? 0.74 : 0.9));
-  else if ((shape === "double" || shape === "cluster") && small) rim = ball * (1 - 0.81);
+  if (shape === "round") rim = 0.5 * fade(size / 2);
+  else if ((shape === "double" || shape === "cluster") && small) rim = ball * fade(ball * size);
   else rim = Math.max(1.2, Math.min(2.4, size * 0.03)) / size;
   const d = edge(main, x, y);
   let s = (inside(main, x, y) ? d : -d) - rim;
@@ -150,6 +154,27 @@ describe("the eyes fit every shape and stay clear of the rim", () => {
         expect(FACE_FIT[shape].big.r).toBeGreaterThanOrEqual(FACE_FIT[shape].small.r);
       });
 
+      it("eases the fit with the size, with no jump (never more than 2% of the bubble per px)", () => {
+        let last = faceFit(shape, 12);
+        for (let px = 13; px <= 200; px++) {
+          const f = faceFit(shape, px);
+          expect(Math.abs(f.r - last.r)).toBeLessThan(0.02);
+          expect(Math.hypot(f.cx - last.cx, f.cy - last.cy)).toBeLessThan(0.02);
+          last = f;
+        }
+      });
+
+      it(`keeps the smallest eye in any pose at least ${MINEYE}px wide at 24px`, () => {
+        let narrowest = Infinity;
+        for (const p of poses(24)) {
+          for (const e of pillEyes(p.lx, p.ly, p.tw)) {
+            if (pillOpacity(e.z) < 0.05) continue;
+            narrowest = Math.min(narrowest, Math.hypot(e.a, e.b) * FACE.w * faceFit(shape, 24).r * 24);
+          }
+        }
+        expect(narrowest, `${shape}: narrowest eye at 24px`).toBeGreaterThanOrEqual(MINEYE);
+      });
+
       for (const size of SIZES) {
         it(`keeps both eyes ${GAP * 100}% of the bubble inside the rim's inner edge at ${size}px, at every pose`, () => {
           let worst = Infinity;
@@ -168,6 +193,24 @@ describe("the eyes fit every shape and stay clear of the rim", () => {
       }
     });
   }
+
+  it("keeps the big bubble's rim exactly as it was and thins the small ones smoothly", () => {
+    const big = softRim(75);
+    expect(big.a).toBeCloseTo(0.84, 6);
+    expect(big.b).toBeCloseTo(0.96, 6);
+    // from 24px up: never wider than the size before, no jump anywhere (a step of 1px changes it by a hair)
+    let last = softRim(12);
+    for (let px = 12.5; px <= 100; px += 0.5) {
+      const r = softRim(px);
+      expect(r.a).toBeGreaterThanOrEqual(last.a - 1e-9);
+      expect(Math.abs(r.a - last.a)).toBeLessThan(0.03);
+      last = r;
+    }
+    // at 24px the whole rim is under 12% of the bubble, against 19% before
+    const small = softRim(12);
+    expect(1 - small.a).toBeLessThan(0.24);
+    expect(1 - small.a).toBeGreaterThan(0.15);
+  });
 
   it("catches an eye in the rim (the old round fit at 52px: 0.49 of the radius at the middle)", () => {
     let worst = Infinity;
