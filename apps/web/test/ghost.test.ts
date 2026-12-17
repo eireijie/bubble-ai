@@ -96,8 +96,9 @@ describe("bubbles (2026-11-25)", () => {
     expect(html).toContain("--bub-c:#6cc4ff");
     expect(html).not.toContain("<svg");
   });
-  it("draws each of the eight shapes", () => {
-    for (const shape of ["round", "squircle", "egg", "drop", "blob", "capsule", "double", "cluster"] as const) expect(render({ look: { ...defaultAppearance("pip"), bubble: shape } })).toContain(`bub-${shape}`);
+  it("draws each of the six shapes, and a shape that is gone as round", () => {
+    expect(render({ look: { ...defaultAppearance("pip"), bubble: "double" } as never })).toContain("bub-round");
+    for (const shape of ["round", "squircle", "egg", "drop", "blob", "capsule"] as const) expect(render({ look: { ...defaultAppearance("pip"), bubble: shape } })).toContain(`bub-${shape}`);
   });
   it("shows its mood: working bobs, needs you gets the orange dot, asleep is greyed", () => {
     expect(render({ mood: "working" })).toContain("bub-work");
@@ -163,7 +164,7 @@ describe("one loop for every bubble (2026-11-30)", () => {
     const all = () => [root, body, ...eyes, dots, ...dot].reduce((n, x) => n + x.writes(), 0);
     return { el: el as unknown as HTMLElement, root, body, eyes, dots, all };
   }
-  const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
+  const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, lg: 1, lr: 1, reach: 1, moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
   function page() {
     const frames: FrameRequestCallback[] = [];
     const doc = { hidden: false, addEventListener: () => {} };

@@ -128,7 +128,7 @@ struct GhostView: View {
       Canvas { context, _ in
         var context = context
         context.translateBy(x: overflow, y: overflow)
-        BubblePainter(shape: shape, color: color, mood: mood, size: size, dark: dark, time: now, animated: ticking, frame: f,
+        BubblePainter(shape: shape, color: color, mood: mood, size: size, dark: dark, frame: f,
           ground: Palette.ground, worn: worn).draw(context)
       }
       .frame(width: size + overflow * 2, height: size + overflow * 2)

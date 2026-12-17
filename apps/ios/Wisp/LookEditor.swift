@@ -135,16 +135,15 @@ struct LookEditor: View {
 }
 
 enum GhostLabels {
-  /** A look option in words: "tophat" is Top hat, "bowtie" is Bow tie, "none" is None. */
+  /** A look option in words: "sheet" is Bedsheet, "none" is None. */
   static func label(_ value: String) -> String {
-    ["sheet": "Bedsheet", "tophat": "Top hat", "bowtie": "Bow tie", "sunglasses": "Shades"][value] ?? value.capitalized
+    ["sheet": "Bedsheet"][value] ?? value.capitalized
   }
 }
 
 extension GhostLook {
   /**
-   * Shuffle for bubbles (core shuffleBubbleLook): any shape and bubble colour, plain eyes and
-   * nothing worn. What the editor shows is exactly what's saved.
+   * Shuffle for bubbles (core shuffleBubbleLook): any shape and bubble colour, plain eyes. What the editor shows is exactly what's saved.
    */
   static func shuffled(keeping motion: String? = nil) -> GhostLook {
     var look = newAgent()
@@ -154,11 +153,11 @@ extension GhostLook {
   }
 
   /**
-   * A new agent's look (core newBubbleLook): round, one of the bubble colours, plain eyes, no mouth
-   * and nothing worn. The colour is set here, so typing its name never changes it.
+   * A new agent's look (core newBubbleLook): round, one of the bubble colours, plain eyes and no mouth.
+   * The colour is set here, so typing its name never changes it.
    */
   static func newAgent(color: String? = nil) -> GhostLook {
     GhostLook(color: color ?? BubbleColors.all.randomElement()?.hex ?? "#a59bff", color2: nil, eyes: "dots", mouth: "none", cheeks: false, shape: "round",
-              glow: false, hat: "none", accessory: "none", motion: "float", bubble: "round")
+              glow: false, motion: "float", bubble: "round")
   }
 }

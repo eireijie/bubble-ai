@@ -917,15 +917,23 @@ describe("workspace features", () => {
 });
 
 describe("ghost appearance", () => {
-  const look = { shape: "sheet", color: "#d6c8ff", glow: true, eyes: "sparkle", mouth: "fangs", cheeks: true, hat: "witch", accessory: "scarf", motion: "sway" };
+  const look = { shape: "sheet", color: "#d6c8ff", glow: true, eyes: "wink", mouth: "fangs", cheeks: true, motion: "sway" };
   it("saves a valid look and rejects anything off-menu", async () => {
     const r = await api("PATCH", `/api/agents/${nova.id}`, { settings: { appearance: look } });
     expect(r.status).toBe(200);
     expect(r.data.settings.appearance).toEqual(look);
     expect(r.data.settings.effort).toBe("high"); // other settings untouched
-    expect((await api("PATCH", `/api/agents/${nova.id}`, { settings: { appearance: { ...look, hat: "sombrero-of-doom" } } })).status).toBe(400);
+    expect((await api("PATCH", `/api/agents/${nova.id}`, { settings: { appearance: { ...look, mouth: "sombrero-of-doom" } } })).status).toBe(400);
     expect((await api("PATCH", `/api/agents/${nova.id}`, { settings: { appearance: { ...look, color: "red;background:url(x)" } } })).status).toBe(400);
     expect((await api("PATCH", `/api/agents/${nova.id}`, { settings: { appearance: { ...look, extra: 1 } } })).status).toBe(400);
+  });
+  it("takes a look saved long ago: its hat and what it wore are dropped, Double or Cluster is round, Big or Sparkle eyes are plain", async () => {
+    const old = { ...look, eyes: "sparkle", hat: "witch", accessory: "scarf", bubble: "cluster" };
+    const r = await api("PATCH", `/api/agents/${nova.id}`, { settings: { appearance: old } });
+    expect(r.status).toBe(200);
+    expect(r.data.settings.appearance).toEqual({ ...look, eyes: "dots", bubble: "round" });
+    expect(r.data.settings.appearance).not.toHaveProperty("hat");
+    expect((await api("PATCH", `/api/agents/${nova.id}`, { settings: { appearance: { ...look, bubble: "double" } } })).data.settings.appearance.bubble).toBe("round");
   });
   it("takes a second color for a gradient body", async () => {
     const r = await api("PATCH", `/api/agents/${nova.id}`, { settings: { appearance: { ...look, color2: "#ff51bf" } } });

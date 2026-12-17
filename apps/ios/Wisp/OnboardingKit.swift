@@ -89,7 +89,7 @@ extension EnvironmentValues {
 
 enum OnboardingLook {
   /** The host before it has a colour: the ghost's own pale default, so it reads on white pages too. */
-  static let host = GhostLook(color: "#f4f1ff", color2: nil, eyes: "dots", mouth: "smile", cheeks: false, shape: "classic", glow: false, hat: "none", accessory: "none", motion: "float")
+  static let host = GhostLook(color: "#f4f1ff", color2: nil, eyes: "dots", mouth: "smile", cheeks: false, shape: "classic", glow: false, motion: "float")
 
   /** The agent being made: the picked colour and shape, the host's plain face. */
   static func agent(color: String, shape: String) -> GhostLook {

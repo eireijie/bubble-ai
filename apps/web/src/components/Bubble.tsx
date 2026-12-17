@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
-import { BUBBLE_SHAPES, type BubbleShape, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
-import { BubbleFaceWear, BubbleHat, BubbleMouth, BubbleNeckwear } from "./BubbleParts.tsx";
+import { BUBBLE_SHAPES, GHOST_EYES, type BubbleShape, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
+import { BubbleMouth } from "./BubbleParts.tsx";
 import { useMotionReduced } from "../theme.ts";
 import { familyColor } from "../ghostFamily.ts";
 import { BIG_AT } from "./bubbleMath.ts";
-import { FACE_R, FACE_R_BLOB } from "./bubbleFace.ts";
+import { FACE_R, SMALL_AT, faceFit, softRim } from "./bubbleFace.ts";
 import { hopBubble, mountBubble, type BubbleOpts } from "./bubbleLoop.ts";
 import { dotPx } from "./bubbleFx.ts";
 import "./bubble.css";
@@ -25,44 +25,34 @@ interface Part {
 export interface ShapeDef {
   name: string;
   parts: Part[];
-  /** where the face sits, in % of the bubble, from the centre */
-  face: [number, number];
-  /** what's worn on it, in % of the bubble: the top of the head, the bottom, and how wide the head is */
-  top: [number, number];
-  bottom: [number, number];
-  width: number;
 }
 
 const P = (l: number, t: number, w: number, h: number, r: string, rot?: number): Part => ({ l, t, w, h, r, rot });
 
 /**
- * The eight shapes of board 6 ("Bubble shapes, in each agent's Look"). Each one's visible extent
- * fills the box (round 4, 2026-11-27): a capsule, drop, double or cluster beside a round bubble
- * reads as the same size in the sidebar, a chat header or the shape picker.
+ * The six shapes (board 6, "Bubble shapes, in each agent's Look"; Double and Cluster were taken out
+ * 2026-12-17). Each one's visible extent fills the box (round 4, 2026-11-27): a capsule or drop beside a
+ * round bubble reads as the same size in the sidebar, a chat header or the shape picker.
  */
 export const BUBBLE_DEFS: Record<BubbleShape, ShapeDef> = {
-  round: { name: "Round", parts: [P(0, 0, 100, 100, "50%")], face: [0, 0], top: [50, 0], bottom: [50, 100], width: 100 },
-  squircle: { name: "Squircle", parts: [P(0, 0, 100, 100, "40%")], face: [0, 0], top: [50, 0], bottom: [50, 100], width: 100 },
-  egg: { name: "Egg", parts: [P(6, 0, 88, 100, "50% 50% 50% 50% / 58% 58% 42% 42%")], face: [0, 4], top: [50, 0], bottom: [50, 100], width: 88 },
-  // a square turned 45°: its point reaches 0.707 of its side above the centre, its round side half a side below
-  drop: { name: "Drop", parts: [P(9, 17, 82, 82, "50% 0 50% 50%", -45)], face: [0, 12], top: [50, 12], bottom: [50, 99], width: 76 },
-  blob: { name: "Blob", parts: [P(0, 2, 100, 96, "58% 42% 54% 46% / 46% 58% 42% 54%")], face: [0, 1], top: [50, 2], bottom: [50, 98], width: 100 },
-  capsule: { name: "Capsule", parts: [P(0, 11, 100, 78, "999px")], face: [0, 0], top: [50, 11], bottom: [50, 89], width: 92 },
-  double: { name: "Double", parts: [P(0, 12, 88, 88, "50%"), P(64, 0, 36, 36, "50%")], face: [-6, 6], top: [44, 12], bottom: [44, 100], width: 88 },
-  cluster: { name: "Cluster", parts: [P(0, 20, 80, 80, "50%"), P(56, 0, 40, 40, "50%"), P(70, 58, 30, 30, "50%")], face: [-10, 10], top: [40, 20], bottom: [40, 100], width: 80 },
+  round: { name: "Round", parts: [P(0, 0, 100, 100, "50%")] },
+  squircle: { name: "Squircle", parts: [P(0, 0, 100, 100, "40%")] },
+  egg: { name: "Egg", parts: [P(6, 0, 88, 100, "50% 50% 50% 50% / 58% 58% 42% 42%")] },
+  // a square turned 45°
+  drop: { name: "Drop", parts: [P(9, 17, 82, 82, "50% 0 50% 50%", -45)] },
+  blob: { name: "Blob", parts: [P(0, 2, 100, 96, "58% 42% 54% 46% / 46% 58% 42% 54%")] },
+  capsule: { name: "Capsule", parts: [P(0, 11, 100, 78, "999px")] },
 };
 
-/** What a bubble can wear, as saved in a look. */
-export type BubbleLook = Pick<GhostAppearance, "color"> & Partial<Pick<GhostAppearance, "color2" | "bubble" | "eyes" | "mouth" | "hat" | "accessory" | "motion" | "parts" | "photo">>;
+/** What a bubble can show, as saved in a look. */
+export type BubbleLook = Pick<GhostAppearance, "color"> & Partial<Pick<GhostAppearance, "color2" | "bubble" | "eyes" | "mouth" | "motion" | "parts" | "photo">>;
 
-/** A look's eyes, mouth, hat, accessory and motion; looks saved before these came back get plain eyes and nothing else. */
-export function bubbleParts(look: BubbleLook | undefined): Required<Pick<GhostAppearance, "eyes" | "mouth" | "hat" | "accessory" | "motion">> {
+/** A look's eyes, mouth and motion; looks saved before these came back (and eye styles that are gone) get plain eyes and no mouth. */
+export function bubbleParts(look: BubbleLook | undefined): Required<Pick<GhostAppearance, "eyes" | "mouth" | "motion">> {
   const on = !!look?.parts;
   return {
-    eyes: (on && look?.eyes) || "dots",
+    eyes: on && look?.eyes && (GHOST_EYES as readonly string[]).includes(look.eyes) ? look.eyes : "dots",
     mouth: (on && look?.mouth) || "none",
-    hat: (on && look?.hat) || "none",
-    accessory: (on && look?.accessory) || "none",
     motion: (on && look?.motion) || "float",
   };
 }
@@ -84,15 +74,21 @@ const MOOD_CLASS: Record<BubbleMood, string> = {
   done: "bub-done",
 };
 
+/** the soft rim's fade for a part this wide (% of the bubble) in a bubble this big (px) */
+function rimStyle(partW: number, size: number): CSSProperties {
+  const { a, b } = softRim((partW / 100) * (size / 2));
+  return { ["--bub-ra" as string]: `${(a * 100).toFixed(2)}%`, ["--bub-rb" as string]: `${(b * 100).toFixed(2)}%` };
+}
+
 /** The bubble's own parts, without the moods: also used for the shape picker in Look. */
-export function BubbleBody({ shape, color }: { shape: BubbleShape; color: string }) {
+export function BubbleBody({ shape, color, size }: { shape: BubbleShape; color: string; size?: number }) {
   const def = BUBBLE_DEFS[shape];
   return (
     <>
       {def.parts.map((p, i) => (
         <span key={i} className="bub-p" style={{ left: `${p.l}%`, top: `${p.t}%`, width: `${p.w}%`, height: `${p.h}%`, borderRadius: p.r, transform: p.rot ? `rotate(${p.rot}deg)` : undefined }}>
           <span className="bub-f" style={{ ["--bub-c" as string]: color }} />
-          <span className="bub-r" />
+          <span className="bub-r" style={size ? rimStyle(p.w, size) : undefined} />
           <span className="bub-h" style={p.rot ? { transform: `rotate(${-p.rot}deg)` } : undefined} />
         </span>
       ))}
@@ -144,7 +140,6 @@ type BubbleProps = {
 };
 
 const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
-const NECKWEAR = new Set(["bowtie", "scarf", "tie"]);
 
 /** Hooks a bubble's element into the shared loop with these options, kept up to date. */
 function useBubbleLoop(opts: BubbleOpts, hop: boolean) {
@@ -208,7 +203,7 @@ function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = t
   const color = bubbleColor(look, seed);
   const moving = animate && !reduced && size >= 12;
   const big = hero || size >= BIG_AT;
-  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false, pop }, hop);
+  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, lg: 1, lr: 1, reach: 1, moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false, pop }, hop);
   return (
     <span ref={el} className={["bub bub-photo", moving && "bub-move", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ...style }}>
       <span className="bub-w">
@@ -224,17 +219,15 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
   const moving = animate && !reduced && size >= 12;
   const shape = bubbleShape(look);
   const color = bubbleColor(look, seed);
-  const def = BUBBLE_DEFS[shape];
   const worn = bubbleParts(look);
-  // a hat or something to wear needs some size to read; tiny bubbles keep just their eyes
-  const hat = size >= 20 ? worn.hat : "none";
-  const accessory = size >= 20 ? worn.accessory : "none";
+  // a mouth needs some size to read; tiny bubbles keep just their eyes
   const mouth = size >= 24 ? worn.mouth : "none";
   const speaking = talking || (speakingLevel !== undefined && speakingLevel > 0.05);
   const moodClass = speaking && mood !== "asleep" ? "bub-speak" : MOOD_CLASS[mood];
-  const small = size <= 80;
+  const small = size <= SMALL_AT;
   const big = hero || size >= BIG_AT;
-  const faceWear = accessory !== "none" && !NECKWEAR.has(accessory);
+  // where its face sits and how big the sphere is: fitted to this shape so the eyes stay clear of the rim (bubbleFace.ts)
+  const fit = faceFit(shape, size);
   const el = useBubbleLoop(
     {
       size,
@@ -242,10 +235,13 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       photo: false,
       // the glass never rolls; the face's own roll is in its 3D turn (bubbleFace.ts)
       bodyRoll: false,
-      faceScale: hat !== "none" && !small ? 0.79 : 1,
-      cx: 0.5 + def.face[0] / 100,
-      cy: 0.5 + def.face[1] / 100,
-      fr: shape === "blob" ? FACE_R_BLOB : FACE_R,
+      faceScale: 1,
+      cx: fit.cx,
+      cy: fit.cy,
+      fr: FACE_R,
+      lg: fit.g,
+      lr: fit.gr,
+      reach: fit.reach,
       moving,
       follow,
       interactive,
@@ -257,7 +253,7 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
     hop,
   );
   const rim = Math.max(1.2, Math.min(2.4, size * 0.03));
-  const cls = ["bub", `bub-${shape}`, small && "bub-small", big && "bub-big", `bub-eyes-${worn.eyes}`, `bub-m-${worn.motion}`, hat !== "none" && "bub-hatted", moodClass, moving && "bub-move", className].filter(Boolean).join(" ");
+  const cls = ["bub", `bub-${shape}`, small && "bub-small", big && "bub-big", `bub-eyes-${worn.eyes}`, `bub-m-${worn.motion}`, moodClass, moving && "bub-move", className].filter(Boolean).join(" ");
   return (
     <span
       ref={el}
@@ -271,19 +267,15 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       {tile && <span className="bub-tile" style={{ background: `color-mix(in srgb, ${color} 22%, transparent)` }} />}
       <span className="bub-ring" />
       <span className="bub-w">
-        <BubbleBody shape={shape} color={color} />
-        <span className="bub-face" style={def.face[0] || def.face[1] ? { transform: `translate(${def.face[0]}%, ${def.face[1]}%)` } : undefined}>
+        <BubbleBody shape={shape} color={color} size={size} />
+        <span className="bub-face" style={{ transform: `translate(${((fit.cx - 0.5) * 100).toFixed(2)}%, ${((fit.cy - 0.5) * 100).toFixed(2)}%) scale(${fit.s.toFixed(3)})` }}>
           <BubbleEyes eyes={worn.eyes} />
-          {(mouth !== "none" || faceWear) && (
+          {mouth !== "none" && (
             <span className="bub-fw">
-              {mouth !== "none" && <BubbleMouth kind={mouth} />}
-              {faceWear && <BubbleFaceWear kind={accessory} />}
+              <BubbleMouth kind={mouth} />
             </span>
           )}
         </span>
-        {/* worn things sit on the body, so they hop and spin with it and never slide on their own */}
-        {accessory !== "none" && <BubbleNeckwear kind={accessory} def={def} />}
-        {hat !== "none" && <BubbleHat kind={hat} def={def} animate={moving} />}
       </span>
       {!big && <WorkDots size={size} color={color} />}
       <span className="bub-flag" />
@@ -291,7 +283,7 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
   );
 }
 
-/** Two eyes in the look's style. Arcs (happy, a wink) are drawn; the others are round eyes with their own shine (bubble.css). */
+/** Two eyes in the look's style: plain pills, or arcs (happy, a wink). */
 export function BubbleEyes({ eyes }: { eyes: string }) {
   const arc = (
     <svg viewBox="0 0 10 6" aria-hidden>

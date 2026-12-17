@@ -5,7 +5,7 @@ import { Ghost } from "../Ghost.tsx";
 export const ONBOARDING_VIOLET = FAMILY_COLORS[0];
 
 /** Onboarding's wisp before one is picked: the classic ghost, violet. */
-const ONBOARDING_LOOK: GhostAppearance = { shape: "classic", color: ONBOARDING_VIOLET, eyes: "dots", mouth: "smile", cheeks: false, hat: "none", accessory: "none", motion: "float" };
+const ONBOARDING_LOOK: GhostAppearance = { shape: "classic", color: ONBOARDING_VIOLET, eyes: "dots", mouth: "smile", cheeks: false, motion: "float" };
 
 /**
  * The first wisp of onboarding: the app's own ghost (Ghost), so onboarding and the rest of Bubble AI

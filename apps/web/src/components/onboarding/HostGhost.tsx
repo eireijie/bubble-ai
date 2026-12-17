@@ -6,7 +6,7 @@ import { motionReduced } from "../../theme.ts";
 import { Ghost, type GhostMood } from "../Ghost.tsx";
 
 /** Bubble AI itself, before you've made an agent: plain white. */
-export const WHITE_WISP: GhostAppearance = { shape: "classic", ...GHOST_WHITE, eyes: "dots", mouth: "smile", cheeks: false, hat: "none", accessory: "none", motion: "float" };
+export const WHITE_WISP: GhostAppearance = { shape: "classic", ...GHOST_WHITE, eyes: "dots", mouth: "smile", cheeks: false, motion: "float" };
 
 /** The host before it has a colour: the old ghost's own pale default, so it reads on white pages too. */
 export const HOST_LOOK: GhostAppearance = { ...WHITE_WISP, color: "#f4f1ff", color2: undefined };

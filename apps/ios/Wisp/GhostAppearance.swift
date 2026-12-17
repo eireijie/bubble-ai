@@ -3,10 +3,8 @@ import SwiftUI
 /** Shared option order and seed arithmetic match core/appearance.ts. */
 extension GhostLook {
   static let shapes = ["classic", "round", "tall", "sheet", "wisp"]
-  static let eyeStyles = ["dots", "big", "happy", "sparkle", "wink"]
+  static let eyeStyles = ["dots", "happy", "wink"]
   static let mouths = ["smile", "open", "cat", "fangs", "tongue", "none"]
-  static let hats = ["none", "tophat", "party", "beanie", "crown", "witch", "headphones", "bow", "halo", "flower", "propeller"]
-  static let accessories = ["none", "glasses", "sunglasses", "monocle", "bowtie", "scarf", "tie", "mustache"]
   static let motions = ["float", "bounce", "sway", "still"]
 
   static func hash(_ seed: String) -> UInt32 {
@@ -32,10 +30,8 @@ extension GhostLook {
     let eyes = pick(Array(eyeStyles.dropLast()))
     let mouth = pick(["smile", "open", "cat", "smile"])
     let cheeks = roll() < 0.6
-    let hat = roll() < 0.35 ? pick(Array(hats.dropFirst())) : "none"
-    let accessory = roll() < 0.2 ? pick(Array(accessories.dropFirst())) : "none"
     return GhostLook(color: palette.top, color2: palette.bottom, eyes: eyes, mouth: mouth,
-      cheeks: cheeks, shape: shape, glow: false, hat: hat, accessory: accessory, motion: "float")
+      cheeks: cheeks, shape: shape, glow: false, motion: "float")
   }
 
   /** Fill missing fields from older hubs without changing a saved single-color gradient. */
@@ -44,8 +40,6 @@ extension GhostLook {
     look.shape = Self.shapes.contains(shape ?? "") ? shape : "classic"
     look.eyes = Self.eyeStyles.contains(eyes ?? "") ? eyes : "dots"
     look.mouth = Self.mouths.contains(mouth ?? "") ? mouth : "smile"
-    look.hat = Self.hats.contains(hat ?? "") ? hat : "none"
-    look.accessory = Self.accessories.contains(accessory ?? "") ? accessory : "none"
     look.motion = Self.motions.contains(motion ?? "") ? motion : "float"
     // glow was removed; a saved look that had it on draws without it
     look.glow = false

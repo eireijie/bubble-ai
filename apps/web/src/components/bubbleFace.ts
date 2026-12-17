@@ -10,6 +10,8 @@
  * little tangent patch it is: it narrows as it goes toward the rim.
  */
 
+import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
+
 export const D2R = Math.PI / 180;
 export const R2D = 180 / Math.PI;
 
@@ -17,9 +19,98 @@ export const R2D = 180 / Math.PI;
 export const FACE = { lon: 18.2, lat: -0.5, w: 0.259, l: 0.564 };
 /** at rest: turned up and to the right, the face rolled 29.5° */
 export const REST_LOOK = { lx: 0.355, ly: 0.465, tw: 29.5 };
-/** the glass's radius in the bubble's box (fraction of its size); the blob is a touch smaller */
+/**
+ * How a resting face stays alive (the Grok Bot's: small saccades every 0.5-2 s, a blink that squashes the eyes to dashes
+ * for about a frame every few seconds, at every size). A drift moves the look up to `x` across and `y` up either side
+ * of rest, in about 45 ms; a blink is one square dip `ms` long, which is two frames at 60 fps, so it still shows at 30.
+ */
+export const DRIFT = { x: 0.06, y: 0.05, minMs: 500, maxMs: 2000, tau: 45 };
+export const BLINK = { ms: 33, minMs: 3000, maxMs: 6000 };
+/** the approved glass radius in the bubble's box (fraction of its size): the sphere the board's pills were measured on. Each shape's own, smaller radius is in FACE_FIT below. */
 export const FACE_R = 0.49;
-export const FACE_R_BLOB = 0.47;
+
+/**
+ * Each shape's own face layout (2026-12-17, "adapt to the shape"): where the face sits on the body
+ * (cx, cy, fractions of the bubble's box), how big the face is against the approved one (s: 1 is
+ * the board's face, 0.9 the same face 10% smaller: the eyes, their spacing and the wear all scale
+ * together), how far the face may lean (g: 1 turns as far as the board's face; 0.4 turns 40% as
+ * far, so the rest pose sits nearer the middle and the pills have room), how much of the roll it
+ * keeps (gr), and the gap in front of the rim's inner edge (as a fraction of the bubble) that the
+ * fit was made with. Fitted per shape from its real outline at 24, 52 and 150px (FIT_AT) and
+ * eased between them (faceFit). bubbleFit.test.ts holds the outlines and checks every pose.
+ */
+export interface FaceFit {
+  cx: number;
+  cy: number;
+  s: number;
+  g: number;
+  gr: number;
+  gap: number;
+  /** the furthest an eye's middle may be from the face's middle (fraction of the bubble, before s), so a spin or a poke keeps the eyes on the body */
+  reach: number;
+}
+/**
+ * The soft rainbow rim of a round bubble (and of the balls of a small Double or Cluster), by the ball's
+ * radius in px: clear inside, fading in over `a`…`b` of the radius, solid from `b` to the edge. Its widths
+ * scale with the size (a fade 12% of the radius and a solid 4% of it, so a big bubble keeps the rim it
+ * always had: 84% and 96%) with a floor of 1.4px of fade and 1.2px of solid, so a 24px bubble keeps a thin
+ * rim that still shows as a rainbow, instead of a wide one that fills the bubble.
+ */
+export function softRim(R: number): { a: number; b: number } {
+  const solid = Math.max(0.04 * R, 1.2);
+  const fade = Math.max(0.12 * R, 1.4);
+  return { a: 1 - (solid + fade) / R, b: 1 - solid / R };
+}
+/** bubbles up to this many px wide get the rim of a small bubble */
+export const SMALL_AT = 80;
+/** the sizes each shape is fitted at; between them the layout eases, outside them it holds */
+export const FIT_AT = [24, 52, 150] as const;
+export const FACE_FIT: Record<BubbleShape, [FaceFit, FaceFit, FaceFit]> = {
+  round: [{ cx: 0.5, cy: 0.52, s: 1, g: 0.4, gr: 1, gap: 0.08, reach: 0.284 }, { cx: 0.5, cy: 0.52, s: 1, g: 0.5, gr: 1, gap: 0.08, reach: 0.312 }, { cx: 0.5, cy: 0.52, s: 1, g: 0.5, gr: 1, gap: 0.08, reach: 0.312 }],
+  squircle: [{ cx: 0.5, cy: 0.54, s: 1, g: 0.7, gr: 0, gap: 0.08, reach: 0.34 }, { cx: 0.5, cy: 0.54, s: 1, g: 0.85, gr: 0, gap: 0.08, reach: 0.375 }, { cx: 0.5, cy: 0.52, s: 1, g: 0.85, gr: 1, gap: 0.08, reach: 0.398 }],
+  egg: [{ cx: 0.5, cy: 0.56, s: 1, g: 0.4, gr: 0.5, gap: 0.07, reach: 0.276 }, { cx: 0.5, cy: 0.56, s: 1, g: 0.4, gr: 1, gap: 0.08, reach: 0.284 }, { cx: 0.5, cy: 0.56, s: 1, g: 0.5, gr: 1, gap: 0.08, reach: 0.312 }],
+  drop: [{ cx: 0.5, cy: 0.6, s: 1, g: 0.25, gr: 0.5, gap: 0.06, reach: 0.233 }, { cx: 0.5, cy: 0.6, s: 1, g: 0.4, gr: 1, gap: 0.04, reach: 0.284 }, { cx: 0.5, cy: 0.6, s: 1, g: 0.4, gr: 1, gap: 0.06, reach: 0.284 }],
+  blob: [{ cx: 0.5, cy: 0.51, s: 1, g: 0.5, gr: 1, gap: 0.08, reach: 0.312 }, { cx: 0.5, cy: 0.53, s: 1, g: 0.6, gr: 0.5, gap: 0.08, reach: 0.329 }, { cx: 0.5, cy: 0.53, s: 1, g: 0.7, gr: 0.5, gap: 0.08, reach: 0.354 }],
+  capsule: [{ cx: 0.48, cy: 0.5, s: 1, g: 0.4, gr: 0, gap: 0.04, reach: 0.263 }, { cx: 0.48, cy: 0.5, s: 1, g: 0.4, gr: 0, gap: 0.06, reach: 0.263 }, { cx: 0.48, cy: 0.5, s: 1, g: 0.4, gr: 0, gap: 0.07, reach: 0.263 }],
+};
+export function faceFit(shape: BubbleShape, size: number): FaceFit {
+  const f = FACE_FIT[shape];
+  if (size <= FIT_AT[0]) return f[0];
+  if (size >= FIT_AT[2]) return f[2];
+  const i = size < FIT_AT[1] ? 0 : 1;
+  const t = (size - FIT_AT[i]) / (FIT_AT[i + 1] - FIT_AT[i]);
+  const m = (k: keyof FaceFit) => f[i][k] + (f[i + 1][k] - f[i][k]) * t;
+  return { cx: m("cx"), cy: m("cy"), s: m("s"), g: m("g"), gr: m("gr"), gap: m("gap"), reach: m("reach") };
+}
+
+/**
+ * A shape's lean: the look's angle from straight ahead is scaled by `g` (and the twist by `gr`), eased back to
+ * 1 as the angle goes from 52° to 90° so a spin still goes all the way round, with no jump where it passes the
+ * side. g = gr = 1 is the board's face.
+ */
+export function gainLook(g: number, gr: number, lx: number, ly: number, lz: number, tw: number): { lx: number; ly: number; lz: number; tw: number } {
+  const th = Math.acos(Math.max(-1, Math.min(1, lz)));
+  if (th < 1e-6) return { lx, ly, lz, tw: tw * gr };
+  const t = Math.max(0, Math.min(1, (th - 0.9) / (Math.PI / 2 - 0.9)));
+  const sm = t * t * (3 - 2 * t);
+  const th2 = th * (g + (1 - g) * sm);
+  const k = Math.sin(th2) / Math.sin(th);
+  return { lx: lx * k, ly: ly * k, lz: Math.cos(th2), tw: tw * (gr + (1 - gr) * sm) };
+}
+/** An eye's middle (x, y from the sphere times its radius) held within `reach` of the face's middle. */
+export function reachClamp(x: number, y: number, reach: number): [number, number] {
+  const d = Math.hypot(x, y);
+  return d <= reach ? [x, y] : [(x * reach) / d, (y * reach) / d];
+}
+/** the same on a pose (yaw, pitch, roll in degrees) */
+export function gainPose(g: number, gr: number, yaw: number, pitch: number, roll: number): [number, number, number] {
+  if (g === 1 && gr === 1) return [yaw, pitch, roll];
+  const k = poseToLook(yaw, pitch, roll);
+  const o = gainLook(g, gr, k.lx, k.ly, k.lz, k.tw);
+  // at the side and round the back nothing is leaned: keep the pose as it is (only the roll's gain, which is 1 there)
+  if (k.lz <= 0) return [yaw, pitch, -o.tw];
+  return [Math.atan2(o.lx, Math.hypot(o.ly, o.lz)) * R2D, Math.atan2(o.ly, o.lz) * R2D, -o.tw];
+}
 
 type V3 = [number, number, number];
 type M3 = [V3, V3, V3];
@@ -136,9 +227,8 @@ export interface Face {
   mode: "rest" | "follow" | "script";
   /** a tap holds it facing you until then (ms) */
   busy: number;
-  /** the next glance, when it looks back, the next blink, and when the current blink started (ms) */
+  /** the next drift (a small jump of where it looks), the next blink, and when the current blink started (ms) */
   nextGl: number;
-  glBack: number;
   nextBl: number;
   blT: number;
 }
@@ -167,7 +257,7 @@ export function toRest(b: Face, now: number) {
   b.tw = tq(c[2], REST_LOOK.tw, now, 270, 33);
 }
 
-/** A face at rest. The first glance and blink come at their own random times so a row of bubbles never moves together. */
+/** A face at rest. The first drift and blink come at their own random times so a row of bubbles never moves together. */
 export function freshFace(now: number, rand: () => number = Math.random): Face {
   const still = (v: number) => te(v, v, 0, 1);
   return {
@@ -176,9 +266,8 @@ export function freshFace(now: number, rand: () => number = Math.random): Face {
     tw: still(REST_LOOK.tw),
     mode: "rest",
     busy: 0,
-    nextGl: now + 1500 + rand() * 4000,
-    glBack: 0,
-    nextBl: now + 1500 + rand() * 5000,
+    nextGl: now + DRIFT.minMs + rand() * (DRIFT.maxMs - DRIFT.minMs),
+    nextBl: now + 1000 + rand() * (BLINK.maxMs - 1000),
     blT: -1e9,
   };
 }
@@ -209,7 +298,7 @@ export function over(px: number, py: number, left: number, top: number, size: nu
 
 /**
  * One step of a bubble's own behaviour. `look` is where it should look right now (the pointer is
- * over it), or null: then it rests, glancing a little every 3–6 s. Blinks come every 4–7 s.
+ * over it), or null: then it rests, drifting a little every 0.5–2 s. Blinks come every 3–6 s.
  */
 export function faceStep(b: Face, now: number, look: [number, number] | null, rand: () => number = Math.random) {
   if (now >= b.busy) {
@@ -222,26 +311,20 @@ export function faceStep(b: Face, now: number, look: [number, number] | null, ra
       if (b.mode !== "rest") {
         toRest(b, now);
         b.mode = "rest";
-        b.nextGl = now + 2500;
+        b.nextGl = now + DRIFT.minMs;
       }
-      if (b.glBack && now > b.glBack) {
-        b.glBack = 0;
-        const q = faceCur(b, now);
-        b.lx = te(q[0], REST_LOOK.lx, now, 60);
-        b.ly = te(q[1], REST_LOOK.ly, now, 60);
-      }
+      // drift: every 0.5-2 s a small jump of where it looks, to somewhere near rest; it stays there until the next
       if (now > b.nextGl) {
-        b.nextGl = now + 3000 + rand() * 3000;
-        b.glBack = now + 600 + rand() * 600;
+        b.nextGl = now + DRIFT.minMs + rand() * (DRIFT.maxMs - DRIFT.minMs);
         const q = faceCur(b, now);
-        b.lx = te(q[0], REST_LOOK.lx + (rand() * 2 - 1) * 0.06, now, 60);
-        b.ly = te(q[1], REST_LOOK.ly + (rand() * 2 - 1) * 0.05, now, 60);
+        b.lx = te(q[0], REST_LOOK.lx + (rand() * 2 - 1) * DRIFT.x, now, DRIFT.tau);
+        b.ly = te(q[1], REST_LOOK.ly + (rand() * 2 - 1) * DRIFT.y, now, DRIFT.tau);
       }
     }
   }
   if (now > b.nextBl) {
     b.blT = now;
-    b.nextBl = now + 4000 + rand() * 3000;
+    b.nextBl = now + BLINK.minMs + rand() * (BLINK.maxMs - BLINK.minMs);
   }
 }
 
@@ -254,26 +337,24 @@ export function tapFace(b: Face, now: number) {
   b.nextBl = now + 5000;
 }
 
-/** How shut the eyes are (0 open … 1 shut): a 150 ms blink */
+/** How shut the eyes are (0 open, 1 shut): a blink is one square dip to dashes, `BLINK.ms` long */
 export function blinkClosed(b: Face, now: number): number {
-  const p = (now - b.blT) / 150;
-  return p < 0 || p > 1 ? 0 : 1 - Math.abs(2 * p - 1);
+  const p = (now - b.blT) / BLINK.ms;
+  return p < 0 || p >= 1 ? 0 : 1;
 }
-/** the pills' height factor for a blink: they squash to 12% */
+/** the pills' height factor for a blink: they squash to 12%, two dashes */
 export const openFactor = (closed: number) => 1 - 0.88 * closed;
 
 /** Is it still turning or blinking? (Otherwise the loop can sleep until `nextEventAt`.) */
 export function faceMoving(b: Face, now: number): boolean {
   if (!arrived(b.lx, now) || !arrived(b.ly, now) || !arrived(b.tw, now)) return true;
-  return now - b.blT < 160 && now >= b.blT - 1;
+  return now - b.blT < BLINK.ms + 20 && now >= b.blT - 1;
 }
 
-/** The next moment a resting face does something on its own (a glance, a look back, a blink, the end of a tap). */
+/** The next moment a resting face does something on its own (a drift, a blink, the end of a tap). */
 export function nextEventAt(b: Face, now: number): number {
   // held by a tap: only its blink and the end of the hold matter
   if (b.busy > now) return Math.min(b.busy, b.nextBl);
   if (b.mode === "script") return now;
-  let t = Math.min(b.nextBl, b.nextGl);
-  if (b.glBack) t = Math.min(t, b.glBack);
-  return t;
+  return Math.min(b.nextBl, b.nextGl);
 }

@@ -27,6 +27,7 @@ import {
   faceMoving,
   faceStep,
   freshFace,
+  gainPose,
   lookToPose,
   nextEventAt,
   openFactor,
@@ -34,6 +35,7 @@ import {
   pillEyes,
   pillOpacity,
   poseToLook,
+  reachClamp,
   tapFace,
   toRest,
   type Face,
@@ -71,6 +73,10 @@ export interface BubbleOpts {
   cx: number;
   cy: number;
   fr: number;
+  /** this shape's own face (FACE_FIT): how far it leans and keeps its roll, and the furthest an eye's middle may go from the face's middle */
+  lg: number;
+  lr: number;
+  reach: number;
   /** animate at all (off: painted once in the rest pose) */
   moving: boolean;
   /** turns toward the pointer while hovered */
@@ -209,18 +215,22 @@ function paint(l: Live, f: Frame) {
   toggle(p.root, "bub-joy", happy);
   const F = S * o.faceScale;
   // the pills sit at the middle of the face's box (bubble.css); the loop only slides, squashes and tips them
-  const lk = poseToLook(f.yaw, f.pitch, roll);
+  // this shape's own lean and roll (bubbleFace.ts FACE_FIT): the eyes and the wear follow the leaned pose, the glass the real one
+  const [gyaw, gpitch, groll] = gainPose(o.lg, o.lr, f.yaw, f.pitch, roll);
+  const lk = poseToLook(gyaw, gpitch, groll);
   const open = happy ? 1 - 0.5 * f.blink : openFactor(f.blink);
   const pills = pillEyes(lk.lx, lk.ly, lk.tw, open, lk.lz);
   for (let i = 0; i < p.eyes.length && i < 2; i++) {
     const e = pills[i];
-    write(l, p.eyes[i], "transform", `translate(${f2(e.x * o.fr * F)}px,${f2(e.y * o.fr * F)}px) matrix(${f3(e.a)},${f3(e.b)},${f3(e.c)},${f3(e.d)},0,0)`);
+    const [ex, ey] = reachClamp(e.x * o.fr, e.y * o.fr, o.reach);
+    write(l, p.eyes[i], "transform", `translate(${f2(ex * F)}px,${f2(ey * F)}px) matrix(${f3(e.a)},${f3(e.b)},${f3(e.c)},${f3(e.d)},0,0)`);
     write(l, p.eyes[i], "opacity", f3(pillOpacity(e.z) * (f.fx?.eye ?? 1)));
   }
   if (p.wear) {
-    const [a, b, c, d, e, g] = face.wear;
+    const wearFace = projectFace(gyaw, gpitch, groll);
+    const [a, b, c, d, e, g] = wearFace.wear;
     write(l, p.wear, "transform", `matrix(${f3(a)},${f3(b)},${f3(c)},${f3(d)},${f2(e * F)},${f2(g * F)})`);
-    write(l, p.wear, "opacity", f3(face.wearOpacity));
+    write(l, p.wear, "opacity", f3(wearFace.wearOpacity));
   }
   paintDots(l, f, S);
 }

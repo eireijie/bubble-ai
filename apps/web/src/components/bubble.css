@@ -27,24 +27,20 @@
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
 }
-/* round bubbles get the soft, wide rim of the hero bubble instead */
-.bub-round .bub-r { padding: 0; -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 96%); mask: radial-gradient(closest-side, transparent 84%, #000 96%); }
-/* small bubbles: a wider rim so the rainbow still reads at sidebar sizes */
-.bub-small { --bub-rim: 2.4px; }
-.bub-small.bub-round .bub-r { -webkit-mask: radial-gradient(closest-side, transparent 62%, #000 86%); mask: radial-gradient(closest-side, transparent 62%, #000 86%); }
+/* round bubbles get the soft rim of the hero bubble instead; its width scales with the size (--bub-ra and --bub-rb from softRim() in bubbleFace.ts, set on each part by Bubble.tsx) */
+.bub-round .bub-r { padding: 0; -webkit-mask: radial-gradient(closest-side, transparent var(--bub-ra, 84%), #000 var(--bub-rb, 96%)); mask: radial-gradient(closest-side, transparent var(--bub-ra, 84%), #000 var(--bub-rb, 96%)); }
 /* small Double and Cluster: every ball gets the soft round rim, sized to the ball, so the little ones
    stay bubbles instead of thick rainbow rings stuck on the big one */
-.bub-small.bub-double .bub-r, .bub-small.bub-cluster .bub-r { padding: 0; -webkit-mask: radial-gradient(closest-side, transparent 70%, #000 92%); mask: radial-gradient(closest-side, transparent 70%, #000 92%); }
+.bub-small.bub-double .bub-r, .bub-small.bub-cluster .bub-r { padding: 0; -webkit-mask: radial-gradient(closest-side, transparent var(--bub-ra, 84%), #000 var(--bub-rb, 96%)); mask: radial-gradient(closest-side, transparent var(--bub-ra, 84%), #000 var(--bub-rb, 96%)); }
 .bub-h { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(ellipse 21% 12% at 34% 23%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0)), radial-gradient(ellipse 7% 5% at 72% 78%, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0)); }
 .bub-face { position: absolute; inset: 0; }
 /*
  * The eyes (2026-12-15, "board B"): near-black pills on the bubble's own sphere, 12.7% wide and 27.6%
- * tall of the bubble (0.259 and 0.564 of the glass's radius, --bub-fr). Both sit at the middle of the
+ * tall of the bubble (0.259 and 0.564 of the glass's radius, --bub-fr: set per shape and size from bubbleFace.ts FACE_FIT, so the eyes clear the rim). Both sit at the middle of the
  * face's box; the loop slides, squashes, tips and fades them (a transform) as the face turns.
  * --bub-ek: how open they are (sleepy, listening).
  */
 .bub { --bub-fr: 0.49; --bub-ek: 1; }
-.bub-blob { --bub-fr: 0.47; }
 .bub-e { position: absolute; left: calc(50% - var(--bub-fr) * 12.95%); top: calc(50% - var(--bub-fr) * 28.2% * var(--bub-ek)); width: calc(var(--bub-fr) * 25.9%); height: calc(var(--bub-fr) * 56.4% * var(--bub-ek)); border-radius: 999px; background: var(--bub-eye); box-sizing: border-box; transform-origin: 50% 50%; transition: height 0.2s, top 0.2s; }
 /* the mouth and face wear ride along with the eyes (a matrix from the loop) */
 .bub-fw { position: absolute; inset: 0; transform-origin: 0 0; }
@@ -97,22 +93,14 @@
 @keyframes bub-sway { from { transform: translateX(-12px); } to { transform: translateX(12px); } }
 
 /*
- * What a bubble wears (2026-11-26): eye styles, a mouth, face wear, neckwear and hats (BubbleParts.tsx)
- * and how it moves while idle. Worn SVGs fill the body's box; hats spill over its top.
+ * What a bubble shows (2026-11-26): eye styles, a mouth (BubbleParts.tsx) and how it moves while idle.
+ * Worn SVGs fill the body's box.
  */
 .bub-wear { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .bub-ink-line { fill: none; stroke: var(--bub-eye); stroke-width: 2.6; stroke-linecap: round; }
 .bub-ink-fill { fill: var(--bub-eye); }
-/* with a hat on, the body steps down and in so the hat fits inside the same square */
-.bub-hatted .bub-w { inset: 21% 10.5% 0 10.5%; }
-/* small avatars (lists, pins, headers) keep the body at full size so every agent reads the same size (round 4); the hat sits above the box */
-.bub-small.bub-hatted .bub-w { inset: 0; }
-.bub-prop { transform-box: fill-box; transform-origin: center; animation: bub-prop 1.2s linear infinite; }
-@keyframes bub-prop { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(-1); } }
 
-/* eye styles; the plain round eye is .bub-e as it is */
-.bub.bub-eyes-big .bub-e { background: radial-gradient(circle at 64% 30%, #fff 0 15%, transparent 17%), var(--bub-eye); }
-.bub.bub-eyes-sparkle .bub-e { background: radial-gradient(circle at 66% 27%, #fff 0 17%, transparent 19%), radial-gradient(circle at 34% 72%, rgb(255 255 255 / 0.8) 0 9%, transparent 11%), var(--bub-eye); }
+/* eye styles: the plain eye is .bub-e as it is; happy and wink draw arcs */
 .bub .bub-e.bub-arc { background: none; color: var(--bub-eye); border-radius: 0; display: flex; align-items: center; }
 .bub .bub-e.bub-arc svg { display: block; width: 100%; height: auto; overflow: visible; }
 
@@ -124,7 +112,7 @@
  * Happy eyes, after every eye style so they win (a reply landed, an agent messaged you): each eye a bold arch (∩), 1.9× an eye's width,
  * as thick as most of one. The loop swaps them in mid-blink.
  */
-.bub.bub-joy .bub-e, .bub.bub-joy .bub-e.bub-arc { background: transparent; color: transparent; width: 20.9%; height: 12.65%; left: calc(50% - 10.45%); top: calc(50% - 5%); margin-left: 0; display: block; border: max(1.5px, calc(var(--bub-s, 40px) * 0.0792)) solid var(--bub-eye); border-bottom-width: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; transition: none; }
+.bub.bub-joy .bub-e, .bub.bub-joy .bub-e.bub-arc { background: transparent; color: transparent; --bub-k: calc(var(--bub-fr) / 0.49); width: calc(20.9% * var(--bub-k)); height: calc(12.65% * var(--bub-k)); left: calc(50% - 10.45% * var(--bub-k)); top: calc(50% - 5% * var(--bub-k)); margin-left: 0; display: block; border: max(1.5px, calc(var(--bub-s, 40px) * 0.0792 * var(--bub-k))) solid var(--bub-eye); border-bottom-width: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; transition: none; }
 .bub.bub-joy .bub-e svg { display: none; }
 
 @media (prefers-reduced-motion: reduce) {

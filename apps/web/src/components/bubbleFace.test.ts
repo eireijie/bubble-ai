@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FACE_R, REST_LOOK, REST_POSE, aim, blinkClosed, faceCur, faceMoving, faceStep, freshFace, lookToPose, nextEventAt, openFactor, over, pillEyes, poseToLook, tapFace, tv } from "./bubbleFace.ts";
+import { BLINK, DRIFT, FACE_R, REST_LOOK, REST_POSE, aim, blinkClosed, faceCur, faceMoving, faceStep, freshFace, lookToPose, nextEventAt, openFactor, over, pillEyes, poseToLook, tapFace, tv } from "./bubbleFace.ts";
 
 const seq = (...v: number[]) => {
   let i = 0;
@@ -113,29 +113,57 @@ describe("only the bubble under the pointer follows it", () => {
   });
 });
 
-describe("on its own", () => {
-  it("glances every 3-6 s a little off rest and looks back, and blinks every 4-7 s for 150 ms", () => {
+describe("on its own (the Grok Bot's way: small drifts, a blink that is one dip to dashes)", () => {
+  it("drifts every 0.5-2 s to somewhere within a small range of rest, and stays there", () => {
     const b = freshFace(0, seq(0));
-    expect(b.nextGl).toBe(1500);
-    expect(b.nextBl).toBe(1500);
-    faceStep(b, 1501, null, seq(1, 1, 1, 1, 1));
-    // a glance: next one 3-6 s on, looks back 0.6-1.2 s on, and a blink began
-    expect(b.nextGl).toBeGreaterThanOrEqual(1501 + 3000);
-    expect(b.nextGl).toBeLessThanOrEqual(1501 + 6000);
-    expect(b.glBack).toBeGreaterThanOrEqual(1501 + 600);
-    expect(b.glBack).toBeLessThanOrEqual(1501 + 1200);
-    expect(b.nextBl).toBeGreaterThanOrEqual(1501 + 4000);
-    expect(b.nextBl).toBeLessThanOrEqual(1501 + 7000);
-    expect(blinkClosed(b, 1501)).toBe(0);
-    expect(blinkClosed(b, 1501 + 75)).toBeCloseTo(1, 9);
-    expect(blinkClosed(b, 1501 + 151)).toBe(0);
-    // the glance stays a small move off rest
-    const g = faceCur(b, 1501 + 400);
-    expect(Math.abs(g[0] - REST_LOOK.lx)).toBeLessThanOrEqual(0.061);
-    expect(Math.abs(g[1] - REST_LOOK.ly)).toBeLessThanOrEqual(0.051);
-    // and then looks back
-    faceStep(b, 1501 + 1300, null, seq(0.5));
-    expect(faceCur(b, 1501 + 1300 + 600)[0]).toBeCloseTo(REST_LOOK.lx, 3);
+    // the first drift and blink come at their own random times: the earliest is 0.5 s
+    expect(b.nextGl).toBe(DRIFT.minMs);
+    let t = 0;
+    const gaps: number[] = [];
+    const targets: [number, number][] = [];
+    let rnd = 0.07;
+    const rand = () => (rnd = (rnd * 7919 + 0.137) % 1);
+    for (let i = 0; i < 60; i++) {
+      const before = b.nextGl;
+      t = before + 1;
+      faceStep(b, t, null, rand);
+      gaps.push(b.nextGl - t);
+      targets.push([b.lx.to, b.ly.to]);
+    }
+    for (const g of gaps) {
+      expect(g).toBeGreaterThanOrEqual(DRIFT.minMs);
+      expect(g).toBeLessThanOrEqual(DRIFT.maxMs);
+    }
+    for (const [x, y] of targets) {
+      expect(Math.abs(x - REST_LOOK.lx)).toBeLessThanOrEqual(DRIFT.x + 1e-9);
+      expect(Math.abs(y - REST_LOOK.ly)).toBeLessThanOrEqual(DRIFT.y + 1e-9);
+    }
+    // it does wander: the targets are not all the same, and both signs show up
+    expect(new Set(targets.map((p) => p[0].toFixed(3))).size).toBeGreaterThan(20);
+    expect(targets.some((p) => p[0] > REST_LOOK.lx) && targets.some((p) => p[0] < REST_LOOK.lx)).toBe(true);
+    // and a drift is a quick jump (done in under 0.2 s), with no look back to rest in between
+    const c = faceCur(b, t + 200);
+    expect(Math.abs(c[0] - b.lx.to)).toBeLessThan(0.002);
+  });
+
+  it("blinks every 3-6 s, one square dip to dashes about two frames long", () => {
+    const b = freshFace(0, seq(0));
+    faceStep(b, b.nextBl + 1, null, seq(1, 1, 1, 1, 1));
+    const t0 = b.blT;
+    expect(b.nextBl - t0).toBeGreaterThanOrEqual(BLINK.minMs);
+    expect(b.nextBl - t0).toBeLessThanOrEqual(BLINK.maxMs);
+    expect(blinkClosed(b, t0 - 1)).toBe(0);
+    expect(blinkClosed(b, t0)).toBe(1);
+    expect(blinkClosed(b, t0 + BLINK.ms - 1)).toBe(1);
+    expect(blinkClosed(b, t0 + BLINK.ms)).toBe(0);
+    expect(BLINK.ms).toBeLessThanOrEqual(40);
+    // shut they are dashes: 12% as tall, as wide as before
+    const [open] = pillEyes(REST_LOOK.lx, REST_LOOK.ly, REST_LOOK.tw);
+    const [dash] = pillEyes(REST_LOOK.lx, REST_LOOK.ly, REST_LOOK.tw, openFactor(1));
+    expect(Math.hypot(dash.c, dash.d)).toBeCloseTo(0.12 * Math.hypot(open.c, open.d), 6);
+    expect(Math.hypot(dash.a, dash.b)).toBeCloseTo(Math.hypot(open.a, open.b), 9);
+    expect(faceMoving(b, t0 + 10)).toBe(true);
+    expect(faceMoving(b, t0 + BLINK.ms + 400)).toBe(false);
   });
   it("sleeps when nothing is moving and says when to wake", () => {
     const b = freshFace(0, seq(0.5));
@@ -153,7 +181,7 @@ describe("a tap (touch)", () => {
     tapFace(b, 5000);
     expect(b.mode).toBe("script");
     expect(tv(b.lx, 5000 + 290)).toBeCloseTo(0, 9);
-    expect(blinkClosed(b, 5160 + 75)).toBeCloseTo(1, 9);
+    expect(blinkClosed(b, 5160 + 10)).toBe(1);
     // held while busy: a hover doesn't move it
     faceStep(b, 5500, aim(30, 30, 48), seq(0.5));
     expect(b.mode).toBe("script");
