@@ -466,7 +466,7 @@ export function RulesValue() {
   useEffect(() => {
     api<AccessRule[]>("GET", "/api/access/rules").then((r) => setN(r.length), () => {});
   }, []);
-  return <>{n === null ? "" : n === 0 ? "No rules" : `${n} rule${n === 1 ? "" : "s"}`}</>;
+  return <>{n === null ? "" : n === 0 ? "Using default access" : `${n} rule${n === 1 ? "" : "s"}`}</>;
 }
 
 /** Who can see and edit which notes: the rules, and adding one. */
@@ -504,7 +504,7 @@ export function MemoryRules() {
           ))}
         </Card>
       )}
-      {rules.length === 0 && <p className="px-1 text-sm text-muted">No rules</p>}
+      {rules.length === 0 && <p className="px-1 text-sm text-muted">Using default access. Agents can read and edit shared notes, your notes, and their own notes. Check a note’s Sharing panel for its effective access before adding sensitive information.</p>}
       {isOwner && (
         <Button onClick={() => setAdding(true)}>
           <Plus size={15} /> Add rule
@@ -829,7 +829,7 @@ export function DataPage() {
               </span>
             </Row>
           </Card>
-          <p className="px-1 text-[13px] text-muted">Your data lives on the computer Bubble AI runs on. Copy its folder there for a full backup, or download copies here.</p>
+          <p className="px-1 text-[13px] text-muted">Your data lives on the computer Bubble AI runs on. Copy its folder there for a server backup, or download notes and chats here. Agent desktop disks and execution-device work folders need their own backups.</p>
         </>
       )}
       {isOwner && info && !phone && (
@@ -854,20 +854,20 @@ export function DataPage() {
             </div>
           )}
           {/* the two sentences that keep a copy whole */}
-          <p className="px-1 text-[13px] text-muted">Quit Bubble AI before you copy the folder, so the copy is complete. To restore, quit Bubble AI and put the folder back in the same place.</p>
+          <p className="px-1 text-[13px] text-muted">Quit Bubble AI before you copy the folder, so the copy is complete. Keep storage.key with the database: encrypted connections need that key. To restore, quit Bubble AI and put the folder back in the same place. Agent desktop disks and execution-device work folders must be backed up separately.</p>
         </>
       )}
       {error && <p className="px-1 text-sm text-bad">{error}</p>}
       <Card>
         {isOwner && (
-          <Row label="Notes">
-            <Button disabled={!!busy} onClick={() => download("/api/export/vault.zip", `wisp-memory-${day}.zip`)}>
+          <Row label="Notes export (not a server backup)">
+            <Button disabled={!!busy} onClick={() => download("/api/export/vault.zip", `bubble-memory-${day}.zip`)}>
               <Download size={14} /> {busy === "/api/export/vault.zip" ? "Preparing…" : "Download"}
             </Button>
           </Row>
         )}
-        <Row label="Chats">
-          <Button disabled={!!busy} onClick={() => download("/api/export/conversations.json", `wisp-conversations-${day}.json`)}>
+        <Row label="Chats export">
+          <Button disabled={!!busy} onClick={() => download("/api/export/conversations.json", `bubble-conversations-${day}.json`)}>
             <Download size={14} /> {busy === "/api/export/conversations.json" ? "Preparing…" : "Download"}
           </Button>
         </Row>

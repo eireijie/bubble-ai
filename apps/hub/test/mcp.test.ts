@@ -93,6 +93,8 @@ describe("wisp-mcp", () => {
       "memory_tree",
       "memory_write",
       "message_person",
+      "mod_list",
+      "mod_run",
       "next_check",
       "routine_list",
       "routine_save",

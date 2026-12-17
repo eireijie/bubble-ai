@@ -380,10 +380,10 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
           try {
             session = await conn.request("session/new", { cwd: input.cwd, mcpServers }, 120_000);
           } catch (err) {
-            // some agents (OpenClaw) refuse per-session MCP servers; run without Bubble AI's tools rather than not at all
             if (!mcpServers.length || !/mcp/i.test((err as Error).message)) throw err;
-            onEvent({ type: "status", text: `${info.label} doesn't accept Bubble AI's tools per session; add bubble-ai-mcp to its own MCP settings to give it chat, memory and computer tools.` });
-            session = await conn.request("session/new", { cwd: input.cwd, mcpServers: [] }, 120_000);
+            const problem = `${info.label} rejected Bubble's tools. Shared memory is required, so this run stopped before your task started. Choose a harness that accepts MCP tools in Agent settings → AI, or connect this harness as an external agent with bubble-ai-mcp configured in its own settings.`;
+            onEvent({ type: "status", text: problem });
+            throw new Error(problem);
           }
           sessionId = session?.sessionId;
           if (!sessionId) throw new Error(`${info.label} didn't start a session`);

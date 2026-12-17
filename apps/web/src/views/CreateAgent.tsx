@@ -91,20 +91,7 @@ export function ComputerPicker({
               : (node.capabilities?.vm.detail ?? "Connect the device to check"),
             !node.capabilities?.vm.ok,
           )}
-        {node?.mine &&
-          !screenExists &&
-          opt(
-            { kind: "screen" },
-            <Lock size={15} />,
-            "My own screen",
-            node.capabilities?.screen.off
-              ? `Off. Turn it on at ${node.name} from Bubble AI in the menu bar`
-              : node.capabilities?.screen.ok === false
-                ? node.capabilities.screen.detail
-                : "It runs on this computer.",
-            node.capabilities?.screen.ok !== true,
-          )}
-        {computers.map((c) =>
+        {computers.filter((c) => c.kind !== "device").map((c) =>
           opt(
             { kind: "existing", id: c.id },
             c.kind === "orgo" ? (
@@ -1129,9 +1116,8 @@ function PlacePicker({ value, onChange, node, nodes, usable, nodeId, onNode, aut
             ? tile({ kind: "auto" }, <Laptop size={15} />, "This device", `Uses ${auto}`)
             : tile({ kind: "auto" }, <Users size={15} />, auto === "The shared computer" ? "Shared computer" : "Automatic", auto === "The shared computer" ? "With your other agents" : auto === "Automatic" ? "Your defaults" : auto))}
         {node && tile({ kind: "vm" }, <Monitor size={15} />, "Its own computer", node.capabilities?.vm.ok ? `A desktop on ${node.name}` : (node.capabilities?.vm.detail ?? "Connect the device to check"), !node.capabilities?.vm.ok)}
-        {node?.mine && !screenExists && tile({ kind: "screen" }, <Laptop size={15} />, "My screen", node.capabilities?.screen.ok ? `Uses ${node.name}` : (node.capabilities?.screen.detail ?? "Off"), node.capabilities?.screen.ok !== true)}
         {advanced &&
-          computers.map((c) => tile({ kind: "existing", id: c.id }, c.kind === "orgo" ? <Cloud size={15} /> : c.kind === "vm" ? <Monitor size={15} /> : <Laptop size={15} />, c.name, computerKindLabel(c, nodes)))}
+          computers.filter((c) => c.kind !== "device").map((c) => tile({ kind: "existing", id: c.id }, c.kind === "orgo" ? <Cloud size={15} /> : c.kind === "vm" ? <Monitor size={15} /> : <Laptop size={15} />, c.name, computerKindLabel(c, nodes)))}
         {tile({ kind: "headless" }, <MessageSquare size={15} />, "No computer", "Chat and files only")}
       </div>
     </section>

@@ -1,0 +1,13 @@
+{
+  "format": "bubble-mod",
+  "apiVersion": 1,
+  "id": "community.note-search",
+  "name": "Shared memory finder",
+  "publisher": "Bubble community example",
+  "version": "1.0.0",
+  "description": "Find authorized vault notes without changing them.",
+  "capabilities": [
+    "memory.search"
+  ],
+  "code": "(i) => {\n  const query = i.fields.query || \"\";\n  if (i.event === \"search\" && !i.results.length) return {requests:[{id:\"search\",method:\"memory.search\",query}]};\n  return {title:\"Find in shared memory\",text:i.results.length ? JSON.stringify(i.results[0].data,null,2) : \"Search the notes you have access to.\",fields:[{id:\"query\",label:\"What should I look for?\",value:query}],actions:[{id:\"search\",label:\"Search notes\"}]};\n}"
+}

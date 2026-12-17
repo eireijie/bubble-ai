@@ -60,6 +60,7 @@ export async function checkAI(
   const label = harnessLabel(o.harness);
   const again: Checked = { ok: false, problem: `${label} needs signing in again.`, resign: o.harness };
   const deadline = io.now() + 3 * 60_000;
+  let firstGreetingCheck = true;
   onStage("signin");
   while (live() && io.now() < deadline) {
     const r = await io.api<{ signedIn: boolean | null; inComputer?: boolean }>("GET", `/api/agents/${o.agentId}/harness`).catch(() => null);
@@ -69,9 +70,13 @@ export async function checkAI(
         // signed out since (its run failed on sign-in): sign in again before anything else runs
         const now = await io.api<{ signedIn: boolean | null }>("GET", `/api/agents/${o.agentId}/harness`).catch(() => null);
         if (now?.signedIn === false) return again;
-        const g = await io.api<{ status: string }>("POST", `/api/agents/${o.agentId}/greet`).catch(() => null);
+        const g = await io.api<{ status: string; verified?: boolean }>("POST", `/api/agents/${o.agentId}/greet`, { retry: firstGreetingCheck }).catch(() => null);
+        firstGreetingCheck = false;
         if (g?.status === "signin") return again;
-        if (g?.status === "already" || g?.status === "sent") return live() ? { ok: true } : null;
+        if (g?.status === "already" || g?.status === "sent") {
+          if (!g.verified) return { ok: false, problem: `${label} hasn't answered yet. Check its setup and try again, or explore without AI.` };
+          return live() ? { ok: true } : null;
+        }
         await io.wait(1500);
       }
       break;
@@ -100,10 +105,12 @@ type Phase = "idle" | "checking" | "failed";
  * pointed at it and its chat opens only once it has really answered. A failure says why in one line
  * and stays here. "Set up later" goes on without it.
  */
-export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; device: DeviceInfo | undefined; onDone: (channelId: string | null) => void; onBack?: () => void; onBusy?: (busy: boolean) => void }) {
+export function AIStep({ agentId, device, onDone, onBusy, simple = false }: { simple?: boolean; agentId: string; device: DeviceInfo | undefined; onDone: (channelId: string | null) => void; onBack?: () => void; onBusy?: (busy: boolean) => void }) {
   const agent = useStore((s) => s.agents.find((a) => a.id === agentId));
   const { connections, support, reload } = useConnections();
   const found = foundOn(device, connections ?? []);
+  const [more, setMore] = useState(!simple);
+  const [connectingDevice, setConnectingDevice] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [model, setModel] = useState<ModelProvider>("anthropic");
   const [phase, setPhase] = useState<Phase>("idle");
@@ -175,6 +182,20 @@ export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; d
     } catch (e) {
       if (live()) fail(unavailable(e, harnessLabel(h)));
     }
+  };
+
+  const verifyCurrent = async () => {
+    if (!agent || !device || agent.nodeId !== device.id) return;
+    const n = ++run.current;
+    const live = () => alive.current && run.current === n;
+    setHarness(agent.harness); setPhase("checking"); setProblem(null);
+    setLast(() => () => void verifyCurrent());
+    try {
+      const checked = await checkAI({ agentId, harness: agent.harness, connectionId: agent.settings.connectionId ?? null, deviceName: device.name }, live, stage => live() && setStage(stage));
+      if (!checked || !live()) return;
+      if (!checked.ok) return fail(checked.problem, checked.resign);
+      onDone(await chatOf());
+    } catch (error) { if (live()) fail((error as Error).message); }
   };
 
   const takeFound = async (found: Found | null) => {
@@ -267,45 +288,42 @@ export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; d
     setProblem(null);
     setPhase("checking");
     setStage("opening");
-    // it stays unfinished, but on this computer and on an AI app that's really here (signed in first),
-    // not "Claude Code, no device yet"
-    if (device) {
-      const a = useStore.getState().agents.find((x) => x.id === agentId);
-      const ready = foundOn(device, connections ?? []);
-      const here = HARNESSES.find((h) => h.protocol !== "mcp" && device.harnesses?.some((x) => x.id === h.id))?.id;
-      const harness = ready?.harness ?? here ?? a?.harness;
-      const patch = { ...(harness && harness !== a?.harness ? { harness } : {}), ...(a && !a.nodeId ? { nodeId: device.id } : {}), ...(ready?.connectionId ? { settings: { connectionId: ready.connectionId } } : {}) };
-      if (Object.keys(patch).length) await api("PATCH", `/api/agents/${agentId}`, patch).catch(() => {});
-      await useStore.getState().refreshAgents().catch(() => {});
-    }
-    await api("POST", `/api/agents/${agentId}/greet`).catch(() => {});
+    // Skipping is presentation only: keep the chosen model/account/device and never start inference.
+    await api("POST", `/api/agents/${agentId}/greet`, { offline: true }).catch(() => {});
     const channelId = await chatOf();
     if (alive.current) onDone(channelId);
   };
 
   const installed = (id: string) => justInstalled.includes(id) || !!device?.harnesses?.some((x) => x.id === id);
   // only apps Bubble AI can install here, or that this computer already has: no dead ends
-  const rest = HARNESSES.filter((h) => h.protocol !== "mcp" && !FEATURED.some((f) => f.harness === h.id) && offerToSetUp(h.id, installed(h.id)));
+  const rest = [
+    ...HARNESSES.filter(h => h.protocol !== "mcp" && !FEATURED.some(f => f.harness === h.id) && offerToSetUp(h.id, installed(h.id))).map(h => ({ id: h.id as string, label: h.label })),
+    ...(device?.harnesses ?? []).filter(h => !HARNESSES.some(known => known.id === h.id)).map(h => ({ id: h.id, label: harnessLabel(h.id) })),
+  ];
   const signedIn = (id: string) => !!foundOn(device, connections ?? [], id);
   const feat = FEATURED.find((f) => f.harness === sel);
 
   return (
     <div className="flex w-full max-w-[640px] flex-col items-center">
       <BubbleSlot size={72} />
-      <h1 className="ob-title mt-4">Which AI app runs {name}?</h1>
-      <div role="radiogroup" aria-label="AI app" className="mt-7 grid w-full grid-cols-3 gap-2">
-        {FEATURED.map((f) => (
-          <button key={f.harness} type="button" role="radio" aria-checked={sel === f.harness} aria-label={`${harnessLabel(f.harness)}, runs ${f.sub}${signedIn(f.harness) ? ", signed in" : ""}`} disabled={checking && harness !== f.harness} onClick={() => pick(f.harness)} className="ob-tile flex min-h-[104px] flex-col items-start gap-2.5 p-3.5 disabled:opacity-40">
+      <h1 className="ob-title mt-4">{simple ? `Connect AI for ${name}` : `Choose ${name}'s AI`}</h1>
+      <p className="ob-sub">{simple ? "Use an account you already have. Your provider's usage charges still apply." : "A harness runs the model and tools. You can change it later without losing this agent or its memory."}</p>
+      {agent?.nodeId === device?.id && agent?.nodeId && <button type="button" disabled={checking} className="ob-primary mt-5" onClick={() => void verifyCurrent()}>Verify current {harnessLabel(agent.harness)}</button>}
+      {!agent?.nodeId && found && <button type="button" disabled={checking} className="ob-primary mt-5" onClick={() => void takeFound(found)}>Use connected {simple && found.harness === "codex" ? "ChatGPT" : harnessLabel(found.harness)}</button>}
+      <div role="radiogroup" aria-label="AI app" className={`mt-7 grid w-full gap-2 ${simple && !more ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-3"}`}>
+        {FEATURED.filter(f => !simple || more || f.harness !== "hermes").map((f) => (
+          <button key={f.harness} type="button" role="radio" aria-checked={sel === f.harness} aria-label={`${simple && f.provider ? f.sub : harnessLabel(f.harness)}, runs ${f.sub}${signedIn(f.harness) ? ", signed in" : ""}`} disabled={checking && harness !== f.harness} onClick={() => pick(f.harness)} className="ob-tile flex min-h-[104px] flex-col items-start gap-2.5 p-3.5 disabled:opacity-40">
             <HarnessLogo harness={f.harness} size={28} />
             <span>
-              <span className="block text-[15px] font-semibold">{harnessLabel(f.harness)}</span>
-              <span className="block text-[12.5px] leading-4 text-muted">{f.sub}</span>
+              <span className="block text-[15px] font-semibold">{simple && f.provider ? f.sub : harnessLabel(f.harness)}</span>
+              <span className="block text-[12.5px] leading-4 text-muted">{simple && f.provider ? `Via ${harnessLabel(f.harness)}` : f.sub}</span>
             </span>
             {signedIn(f.harness) && <SignedDot />}
           </button>
         ))}
       </div>
-      <div role="radiogroup" aria-label="More AI apps" className="mt-2 grid w-full grid-cols-2 gap-2 sm:grid-cols-4">
+      {simple && <button type="button" className="ob-quiet mt-2" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer AI options" : "More AI options"}</button>}
+      {more && <div role="radiogroup" aria-label="More AI apps" className="mt-2 grid w-full grid-cols-2 gap-2 sm:grid-cols-4">
         {rest.map((h) => (
           <button key={h.id} type="button" role="radio" aria-checked={sel === h.id} aria-label={`${h.label}${signedIn(h.id) ? ", signed in" : ""}`} disabled={checking && harness !== h.id} onClick={() => pick(h.id)} className="ob-tile flex h-11 items-center gap-2.5 px-3 disabled:opacity-40">
             <HarnessLogo harness={h.id} size={18} />
@@ -313,7 +331,8 @@ export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; d
             {signedIn(h.id) && <SignedDot />}
           </button>
         ))}
-      </div>
+      </div>}
+      {!simple && <><button type="button" className="ob-quiet mt-2" onClick={() => go({ view: "agents", agentId, tab: "model" })}>Model, effort and AI options</button><button type="button" className="ob-quiet mt-1" onClick={() => go({ view: "agents", agentId, tab: "connect" })}>Connect an external agent</button></>}
 
       {/* what the picked app needs, opened right under the apps */}
       <div className="mt-5 w-full">
@@ -364,15 +383,21 @@ export function AIStep({ agentId, device, onDone, onBusy }: { agentId: string; d
 
       {!device && !checking && (
         <div className="mt-3 flex flex-col items-center gap-2 text-center" role="status">
-          <p className="text-[13px] text-muted">No computer is connected yet.</p>
-          <button type="button" className="ob-primary h-9 px-4" onClick={() => go({ view: "settings", page: "devices" })}>
-            Add a device
+          <p className="text-[13px] text-muted">Connect a device to run the AI. Your agents use workspace files; Bubble does not control your personal desktop.</p>
+          <button type="button" className="ob-primary h-9 px-4" disabled={connectingDevice} onClick={async () => {
+            if (!window.wispDesktop) return go({ view: "settings", page: "devices" });
+            setConnectingDevice(true);
+            try { await window.wispDesktop.connectDevice(); await useStore.getState().refreshAgents(); }
+            catch (e) { fail((e as Error).message); }
+            finally { setConnectingDevice(false); }
+          }}>
+            {connectingDevice ? "Connecting…" : typeof window !== "undefined" && window.wispDesktop ? "Use this computer" : "Connect a device"}
           </button>
         </div>
       )}
       {!leaving && (
         <button type="button" onClick={() => void later()} className="ob-quiet mt-6">
-          Set up later
+          {simple ? "Explore without AI" : "Connect AI later"}
         </button>
       )}
 

@@ -1,4 +1,5 @@
 const { envVar } = require("./env.cjs");
+const { desktopVersion } = require("./version.cjs");
 // Keeping the desktop app up to date from GitHub releases, without code signing.
 //
 // electron-updater's Mac half (Squirrel.Mac) only installs updates signed by the same Apple
@@ -226,12 +227,12 @@ function createUpdater(o) {
     }
     set("checking");
     try {
-      const res = await fetch(RELEASES, { signal: AbortSignal.timeout(30_000), headers: { accept: "application/vnd.github+json", "user-agent": `Bubble-AI/${app.getVersion()}` } });
+      const res = await fetch(RELEASES, { signal: AbortSignal.timeout(30_000), headers: { accept: "application/vnd.github+json", "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
       if (!res.ok) throw new Error(res.status === 404 ? "the release page isn't public yet" : `GitHub said ${res.status}`);
-      const update = pickUpdate(await res.json(), app.getVersion(), name);
+      const update = pickUpdate(await res.json(), desktopVersion(app), name);
       if (!update) {
         set("current");
-        say("Bubble AI is up to date", `You have the newest version, ${app.getVersion()}.`);
+        say("Bubble AI is up to date", `You have the newest version, ${desktopVersion(app)}.`);
         return;
       }
       found = update;
@@ -250,7 +251,7 @@ function createUpdater(o) {
     fs.rmSync(dir, { recursive: true, force: true });
     fs.mkdirSync(dir, { recursive: true });
     const dest = path.join(dir, name);
-    await downloadTo(update.url, dest, update, { headers: { "user-agent": `Bubble-AI/${app.getVersion()}` } });
+    await downloadTo(update.url, dest, update, { headers: { "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
     file = dest;
     set("ready", update.version);
     o.log(`update ${update.version} downloaded to ${dest}`);
@@ -325,7 +326,7 @@ function createUpdater(o) {
     return true;
   }
 
-  const status = () => ({ state, detail, version: found?.version ?? null, current: app.getVersion() });
+  const status = () => ({ state, detail, version: found?.version ?? null, current: desktopVersion(app) });
 
   return {
     start() {

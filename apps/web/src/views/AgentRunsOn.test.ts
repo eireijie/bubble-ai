@@ -16,14 +16,14 @@ const keys = (o: Parameters<typeof places>[0]) => places(o).map((p) => p.key);
 describe("Runs on", () => {
   it("is one list: the shared computer, then its own computer, my screen or no computer", () => {
     const list = places({ agent, nodes: [mac], computers: [shared], agents, sharedId: "sh", isOwner: true, advanced: false });
-    expect(list.map((p) => p.title)).toEqual(["Shared computer", "Its own computer", "My screen", "No computer"]);
+    expect(list.map((p) => p.title)).toEqual(["Shared computer", "Its own computer", "No computer"]);
     expect(list[0].sub).toBe("With @milo");
   });
 
   it("names the device when there is more than one, and greys out a screen that can't be used", () => {
     const list = places({ agent, nodes: [mac, box], computers: [], agents, sharedId: null, isOwner: false, advanced: false });
-    expect(list.map((p) => p.key)).toEqual(["own:mac", "screen:mac", "none:mac", "own:box", "screen:box", "none:box"]);
-    expect(list.find((p) => p.key === "screen:box")!.disabled).toBe(true);
+    expect(list.map((p) => p.key)).toEqual(["own:mac", "none:mac", "own:box", "none:box"]);
+    expect(list.some((p) => p.key.startsWith("screen:"))).toBe(false);
     expect(list.find((p) => p.key === "own:box")!.title).toBe("Its own computer on Box");
   });
 

@@ -45,10 +45,10 @@ import { isNearBottom, openUnreadScrollTop, scrollTopForTarget, shouldFollowLate
 import { useChangedSinceMount, useFreshIds } from "../motion.ts";
 import { TeamInfo, type InfoTab } from "../components/TeamInfo.tsx";
 import { chatName, isGrouped, needsStamp, snippetOf, stampLabel, startsChat, toolLine } from "../chatFormat.ts";
-import { SignInNeededBar } from "../components/HarnessSignInButton.tsx";
+import { canRecognize, listenPlan, type VoiceSettings } from "../voice/providers.ts";
+import { AgentChatSetup } from "../components/AgentChatSetup.tsx";
 import { CheckbackLabel, ClosedLine, LoopParts } from "../components/Loops.tsx";
-import { SetupTour } from "../components/onboarding/SetupTour.tsx";
-import { FirstChatExtras, isFirstChat } from "../components/onboarding/FirstChat.tsx";
+import { isFirstChat } from "../components/onboarding/FirstChat.tsx";
 import { GhostLanding, useFirstHelloHtml } from "../components/onboarding/FirstHello.tsx";
 import { RunFailed } from "../components/RunFailed.tsx";
 
@@ -76,6 +76,15 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   const loadChannel = useStore((s) => s.loadChannel);
   const names = useNames();
   const [calling, setCalling] = useState(!!route.call);
+  const [voiceProblem, setVoiceProblem] = useState<string | null>(null);
+  const beginCall = async () => {
+    try {
+      const settings = await api<VoiceSettings>("GET", "/api/voice/settings");
+      const plan = listenPlan(settings);
+      if (plan.problem) { setVoiceProblem(plan.problem); return; }
+      setVoiceProblem(null); setCalling(true);
+    } catch { setVoiceProblem("Couldn't check voice setup. Open Voice settings or try again."); }
+  };
   const [bannerSlot, setBannerSlot] = useState<HTMLDivElement | null>(null);
   // how tall the suggestion floating under the header is, so the first message (or date) starts below it
   const [bannerH, setBannerH] = useState(0);
@@ -218,16 +227,15 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         <SoloAgent.Provider value={dmAgent?.id ?? null}>
           <MessageList messageId={!route.threadId ? route.messageId : undefined} onDetails={openAgent} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} calling={calling && !!callee} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
         </SoloAgent.Provider>
-        {!channel.archivedAt && dmFull?.signIn && <SignInNeededBar agent={dmFull} />}
-        {!channel.archivedAt && dmFull && <SetupTour key={`tour:${channel.id}`} agent={dmFull} channelId={channel.id} />}
-        {!channel.archivedAt && dmFull && <FirstChatExtras agent={dmFull} channelId={channel.id} workspaceId={channel.workspaceId} />}
+        {!channel.archivedAt && dmFull && <AgentChatSetup agent={dmFull} channelId={channel.id} workspaceId={channel.workspaceId} />}
         {callRecord && callRecord.channelId === channel.id && callee && !calling && <CallRecordCard agent={callee} record={callRecord} onHide={() => setCallRecord(null)} />}
         {calling && callee && (
           <Suspense fallback={null}>
             <CallScreen key={`${channel.id}:${callee.id}`} agent={callee} channelId={channel.id} mention={!dmAgent} onClose={(record) => { setCalling(false); if (record) setCallRecord({ ...record, channelId: channel.id }); if (route.call) go({ view: "chat", channelId: channel.id, threadId: null }); }} />
           </Suspense>
         )}
-        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={dmAgent ? `Ask ${dmAgent.name}` : `Message ${channel.name}`} onDetails={openAgent} onCall={callee && !calling ? () => setCalling(true) : undefined} callName={callee?.name} /></div>}
+        {voiceProblem && <div role="status" className="mx-4 mb-2 rounded-xl border border-line p-3 text-sm"><p>{voiceProblem}</p><a href="#/settings/voice" className="mt-1 inline-block font-medium underline">Set up voice</a><button type="button" className="ml-4 text-muted" onClick={() => setVoiceProblem(null)}>Dismiss</button></div>}
+        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={dmAgent ? `Ask ${dmAgent.name}` : `Message ${channel.name}`} onDetails={openAgent} onCall={callee && !calling ? () => void beginCall() : undefined} callName={callee?.name} /></div>}
         </BannerSlot.Provider>
       </div>
       {route.threadId && <ThreadPanel key={route.threadId} messageId={route.messageId} channelId={channel.id} rootId={route.threadId} agentId={dmAgent?.id} />}
@@ -272,7 +280,7 @@ function TeamHead({ channel, open, onClick }: { channel: ChannelInfo; open: bool
   // just the name and › (round 11, board 10); how many agents and the rest are in the team's info
   return (
     <div data-tour="team-pill" className="flex min-w-0 justify-center">
-      <ChatHead avatar={<ChatAvatar chat={{ kind: "team", agent: null, channel }} size={46} />} name={channel.name} open={open} onClick={onClick} label={`${channel.name}. Team info`} />
+      <ChatHead avatar={<ChatAvatar chat={{ kind: "team", agent: null, channel }} size={46} />} name={channel.name} open={open} onClick={onClick} label={`${channel.name}. ${channel.settings.team ? "Team" : "Group chat"} info`} />
     </div>
   );
 }
@@ -860,7 +868,7 @@ function ChannelIntro({ channel, onAddAgent, onMembers }: { channel: ChannelInfo
       <h2 className="mt-3 t-title">{channel.name}</h2>
       {channel.topic && <p className="mt-1 max-w-sm text-body text-muted">{channel.topic}</p>}
       {crew.length > 0 && (
-        <ul aria-label="On this team" className="mt-5 w-full max-w-xs overflow-hidden rounded-[12px] bg-card divide-y divide-line text-left">
+        <ul aria-label={channel.settings.team ? "On this team" : "In this group chat"} className="mt-5 w-full max-w-xs overflow-hidden rounded-[12px] bg-card divide-y divide-line text-left">
           {crew.slice(0, 6).map((m) => (
             <li key={m.id} className="flex h-[52px] items-center gap-3 px-3.5">
               <AgentAvatar agent={m.agent} size={30} live />
@@ -1845,7 +1853,7 @@ function useDictation(onText: (text: string) => void, resetKey = "") {
     setOn(true);
     r.start();
   };
-  return { supported: !!Ctor, on, toggle };
+  return { supported: canRecognize() && !!Ctor, on, toggle };
 }
 
 export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string }) {

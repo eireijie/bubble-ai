@@ -261,6 +261,7 @@ export function MemoryHome({
     <div className="h-full overflow-y-auto">
       <div data-tour="vault-list" className={cx(col, "pb-[max(1.5rem,env(safe-area-inset-bottom))]")}>
         {head()}
+        <p className="mb-4 px-1 text-sm text-muted">What your agents remember. Shared across their AI tools, with access rules on every note.</p>
         <div className={cx("mb-3 flex items-center gap-2.5 bg-chip focus-within:ring-2 focus-within:ring-ring/30", popup ? "h-9 rounded-[8px] px-3" : "h-12 rounded-[20px] px-4")}>
           <Search size={16} className="shrink-0 text-muted" aria-hidden />
           <input
@@ -283,7 +284,7 @@ export function MemoryHome({
         {chips}
         {query.trim() ? (
           // searching: what matches takes the place of the list
-          !shownHits ? null : shownHits.length ? (
+          !shownHits ? <p role="status" className="py-4 text-sm text-muted">Searching memory…</p> : shownHits.length ? (
             shownHits.map((h) => {
               const last = authors.get(h.path);
               return (
@@ -293,7 +294,7 @@ export function MemoryHome({
           ) : (
             empty("No matches")
           )
-        ) : !notes ? null : view === "folders" ? (
+        ) : !notes ? <p role="status" className="py-4 text-sm text-muted">Loading notes…</p> : view === "folders" ? (
           <FolderList notes={notes} open={folder} authors={authors} rules={rules} readOnly={!!seeAs} hidden={seeAs ? hidden : undefined} onFolder={onFolder} onOpen={onOpen} onAuthor={onBy} onShare={onShareFolder} onRename={onRenameFolder} onDelete={onDeleteFolder} />
         ) : rows.length ? (
           <>

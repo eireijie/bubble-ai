@@ -3,6 +3,7 @@
 // keep both going from the menu bar after the window closes.
 const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, session, shell, Notification, systemPreferences } = require("electron");
 const permissions = require("./permissions.cjs");
+const { desktopVersion } = require("./version.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -16,9 +17,7 @@ const { GITHUB_URL } = require("./repo.cjs");
 const { isPairingLink, registerProtocols } = require("./protocol.cjs");
 const cloud = require("./cloud.cjs");
 const doSignIn = require("./cloud-providers/do-sign-in.cjs");
-const rustdesk = require("./rustdesk.cjs");
 const { hasBattery } = require("./machine.cjs");
-const screenCode = require("./screen-code.cjs");
 const { reachableAddresses } = require("./addresses.cjs");
 const { Discovery, JoinClient } = require("./join.cjs");
 const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
@@ -598,7 +597,8 @@ const deviceHere = (n) => !!(config.device && n.token && hubOrigin && sameOrigin
 
 /** Screen sharing and pausing live in node.json, which a running device picks up on its own. */
 function setDeviceFlag(key, on) {
-  engine.writeNodeConfig(key === "shareScreen" ? { shareScreen: on, noScreen: on ? undefined : engine.readNodeConfig().noScreen } : { [key]: on });
+  if (key !== "paused") return;
+  engine.writeNodeConfig({ paused: on });
   refresh();
   // the code stays optional: "Pick a Screen Code…" in the same menu, never a window that pops up
 }
@@ -610,12 +610,7 @@ const permissionStatus = () => permissions.permissionStatus({ platform: process.
  * Once agents can see and use this computer (a Mac allowed Screen Recording and Accessibility),
  * its screen is on for them, unless someone at the device already chose (the tray's checkbox).
  */
-function screenOnByDefault() {
-  if (!permissions.screenShouldTurnOn({ platform: process.platform, node: engine.readNodeConfig(), perms: permissionStatus() })) return false;
-  engine.writeNodeConfig({ shareScreen: true });
-  refresh();
-  return true;
-}
+function screenOnByDefault() { return false; }
 
 let consentAsking = null;
 
@@ -623,73 +618,13 @@ let consentAsking = null;
  * Windows and Linux have no system prompt for agents using the screen, so ask once per device (a
  * second device joining later asks too) before it turns on. Not now leaves it off until the tray's checkbox.
  */
-function askDeviceConsent() {
-  const kind = permissions.consentNeeded({ platform: process.platform, node: engine.readNodeConfig() });
-  if (!kind) return Promise.resolve();
-  consentAsking ??= (async () => {
-    try {
-      const { buttons, ...text } = permissions.consentPrompt(kind);
-      const { response } = await dialog.showMessageBox(win, { type: "question", buttons, defaultId: 0, cancelId: 1, ...text });
-      const yes = response === 0;
-      // a screen an older version turned on without asking stays on only on a yes
-      engine.writeNodeConfig(kind === "existing" ? { screenConsent: yes, shareScreen: yes } : { screenConsent: yes });
-      if (kind === "existing") refresh();
-    } catch {
-      // no answer, no consent: asked again next time
-    } finally {
-      consentAsking = null;
-    }
-  })();
-  return consentAsking;
-}
+function askDeviceConsent() { return Promise.resolve(); }
 
 /** @type {BrowserWindow | null} */
 let codeWin = null;
 let codeSaved = false;
 
 /** Pick (or change) the code that opens this screen from Bubble AI, in a small window of its own. */
-function showCodeWindow(change) {
-  if (codeWin) return codeWin.focus();
-  codeSaved = false;
-  codeWin = new BrowserWindow({
-    width: 420,
-    height: 540,
-    useContentSize: true,
-    resizable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    title: change ? "Change Screen Code" : "Screen Code",
-    icon: ICON,
-    show: false,
-    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#18181b" : "#ffffff",
-    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
-  });
-  codeWin.setMenuBarVisibility(false);
-  codeWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  codeWin.webContents.on("will-navigate", (e) => e.preventDefault());
-  codeWin.once("ready-to-show", () => codeWin?.show());
-  codeWin.on("closed", () => {
-    codeWin = null;
-    if (!codeSaved && !change && !engine.readNodeConfig().screenCode)
-      notify("No code for this screen", "Your Bubble AI sign-in alone opens it. Pick one from the menu: Pick a Screen Code…");
-  });
-  codeWin.loadFile(path.join(__dirname, "screen-code.html"), { query: { state: JSON.stringify({ change }) } });
-}
-
-// only the code window can save a code; the code itself is hashed here and goes nowhere else
-ipcMain.handle("screen-code:save", (e, input) => {
-  if (!codeWin || e.sender !== codeWin.webContents) return null;
-  const r = screenCode.pick(input);
-  if (r.error) return { error: r.error };
-  engine.writeNodeConfig({ screenCode: r.screenCode });
-  codeSaved = true;
-  notify("Screen code saved", `You'll enter this ${r.screenCode.kind === "pin" ? "PIN" : "password"} in Bubble AI to watch this screen.`);
-  codeWin.close();
-  refresh();
-  return { ok: true };
-});
-
 // ---------------------------------------------------------------- removing Bubble AI from this computer
 
 /** @type {BrowserWindow | null} */
@@ -928,8 +863,6 @@ function trayMenu() {
     running || deviceWaiting
       ? { label: deviceWaiting ? "Don't Make This Computer a Device" : "Disconnect This Computer for Agents…", enabled: deviceBy !== "service", click: () => stopDevice() }
       : { label: "Connect This Computer for Agents…", enabled: !!hubOrigin, click: () => startDevice() },
-    { label: "Let Me Use This Screen from Bubble AI", type: "checkbox", visible: isDevice, checked: !!n.shareScreen && !n.noScreen, click: (i) => setDeviceFlag("shareScreen", i.checked) },
-    { label: n.screenCode ? "Change Screen Code…" : "Pick a Screen Code…", visible: isDevice && !!n.shareScreen && !n.noScreen, click: () => showCodeWindow(!!n.screenCode) },
     { label: "Pause Agents on This Computer", type: "checkbox", visible: isDevice, checked: !!n.paused, click: (i) => setDeviceFlag("paused", i.checked) },
     { type: "separator" },
     ...(config.cloudPending ? [{ label: "Unfinished Cloud Server…", click: () => showPendingCloud() }] : []),
@@ -1170,15 +1103,8 @@ setup("setup:cloud-delete", async (providerId, token, id) => {
  * RustDesk, offered when agents will use this computer: installed here (asked on the page), its
  * ID saved in node.json so the device shows it on its page.
  */
-setup("setup:rustdesk-status", () => ({ installed: rustdesk.installed(), id: engine.readNodeConfig().rustdesk?.id ?? null }));
-setup("setup:rustdesk-install", async () => {
-  const r = await rustdesk.install();
-  if (!r.ok) return r;
-  const id = await rustdesk.startAndReadId();
-  if (!id) return { ok: false, error: "RustDesk is installed but hasn't shown an ID yet. Open RustDesk once, then press Check again." };
-  engine.writeNodeConfig({ rustdesk: { id } });
-  return { ok: true, id };
-});
+setup("setup:rustdesk-status", () => ({ installed: false, id: null }));
+setup("setup:rustdesk-install", () => ({ ok: false, error: "Configure and sign into your own remote-desktop app. Bubble AI does not install or control it." }));
 
 /** The account was made by the app, so hand its session to the web app when the hub first opens. */
 function signInOnOpen(url, session) {
@@ -1214,7 +1140,7 @@ ipcMain.on("badge", (_e, n) => {
   app.setBadgeCount?.(count);
   if (process.platform === "darwin") app.dock?.setBadge(count ? String(count) : "");
 });
-ipcMain.handle("desktop:info", async () => ({ version: app.getVersion(), platform: process.platform, device: await readDeviceStatus() }));
+ipcMain.handle("desktop:info", async () => ({ version: desktopVersion(app), platform: process.platform, device: await readDeviceStatus() }));
 // Microphone for calls: macOS asks once, then only System Settings can change the answer.
 ipcMain.handle("microphone:status", (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "unknown"));
 ipcMain.handle("microphone:request", async (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.askForMediaAccess("microphone") : false));
@@ -1237,7 +1163,7 @@ ipcMain.handle("permissions:status", async (e) => {
   await askDeviceConsent();
   screenOnByDefault();
   const n = engine.readNodeConfig();
-  return { platform: process.platform, name: deviceName(), statuses: permissionStatus(), screenOn: !!n.shareScreen && !n.noScreen };
+  return { platform: process.platform, name: deviceName(), statuses: permissionStatus(), screenOn: false };
 });
 ipcMain.handle("permissions:request", async (e, id) => {
   if (!fromHub(e) || !permissions.IDS.includes(id)) return null;

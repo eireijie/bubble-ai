@@ -155,7 +155,7 @@ describe("skills", () => {
     const path = `agents/${atlas.id}/skills/memory/SKILL.md`;
     expect((await hub.vaults.primary.read(path)).content).toMatch(/^---\nname: memory\n[\s\S]*# Keep memory tidy and linked/);
     expect(await promptFor(atlas.id)).toContain("Keep memory tidy and linked (me/skills/memory/SKILL.md)");
-    expect(await promptFor(atlas.id)).toContain("follow your memory skill (me/skills/memory/SKILL.md)");
+    expect(await promptFor(atlas.id)).toContain('memory_read({path: "me/skills/memory/SKILL.md"})');
     // the shop can't add it, and a skill of your own can't take its folder
     expect((await api("POST", "/api/skills", { catalogId: "memory" })).status).toBe(404);
     expect((await api("POST", "/api/skills", { name: "Memory", content: "x" })).data.slug).toBe("memory-2");

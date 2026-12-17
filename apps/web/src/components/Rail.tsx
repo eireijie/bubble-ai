@@ -1,12 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Apple, ChevronsUpDown, FolderPlus, HardDrive, MessageSquarePlus, PanelLeftOpen, Search, SquareTerminal, Users } from "lucide-react";
+import { Apple, Compass, ChevronsUpDown, FolderPlus, HardDrive, MessageSquarePlus, PanelLeftOpen, Search, SquareTerminal, Users } from "lucide-react";
 import { PlusLine } from "./r11Icons.tsx";
 import { BubbleIcon } from "./icons.tsx";
 import type { FeatureKey, Section } from "@bubble-ai/core";
 import { useStore, useInboxCount, usePrefs } from "../store.ts";
 import { liveShape } from "../liveShape.ts";
 import { machinesOn, useDevices } from "../devices.ts";
-import { href, type Route } from "../router.ts";
+import { go, href, type Route } from "../router.ts";
 import { openDm } from "../openDm.ts";
 import { useOrgs } from "./OrgSwitcher.tsx";
 import { Menu, cx } from "./ui.tsx";
@@ -385,6 +385,25 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
     />
   );
 
+  const explore = (compact = false) => (
+    <Menu align="left" items={[
+      { label: "Memory", onSelect: () => go({ view: "vault", path: null }) },
+      ...(!isGuest ? [{ label: "Agent desktops", onSelect: () => go({ view: "computers" as const, computerId: null }) }] : []),
+      { label: "Skills & apps", onSelect: () => go({ view: "marketplace", section: null }) },
+      ...(!isGuest ? [{ label: "Community mods", onSelect: () => go({ view: "marketplace" as const, section: "mods" as const }) }] : []),
+      "divider",
+      ...(!isGuest ? [
+        { label: "Tasks (optional)", onSelect: () => go({ view: "tasks" as const }) },
+        { label: "Terminals (advanced)", onSelect: () => go({ view: "code" as const }) },
+      ] : []),
+      { label: "Settings", onSelect: () => go({ view: "settings", page: null }) },
+    ]} trigger={(isOpen, toggle) => (
+      <button type="button" onClick={toggle} aria-expanded={isOpen} aria-haspopup="menu" aria-label="Explore Bubble" title="Explore Bubble" className={cx("lg flex shrink-0 items-center justify-center gap-1.5 rounded-full text-muted", compact ? "mt-2 size-10" : "mr-auto h-8 px-2 text-[12px]")}>
+        <Compass size={17} strokeWidth={1.8} />{!compact && "Explore"}
+      </button>
+    )} />
+  );
+
   // you (the Profile): what's on and what waits, said under your name and on the rail's initials
   const profile = href({ view: "settings", page: null });
   const profileOn = open.view === "settings" && !open.page;
@@ -399,7 +418,7 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
         {wide ? (
           <>
             {/* the window-button row: + sits beside the traffic lights */}
-            <div className="r11-toprow flex shrink-0 items-center justify-end gap-2 px-1">{plus(32)}</div>
+            <div className="r11-toprow flex shrink-0 items-center justify-end gap-2 px-1">{explore()}{plus(32)}</div>
             {/* the chats run to the bottom and scroll under the glass strip; the padding lets the last one clear it */}
             <div className="side-list -mx-4 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-[64px]">
               <SideList chats={chats} lines={lines} active={active} />
@@ -421,6 +440,7 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
           <>
             <div className="r11-railtop shrink-0" />
             {plus(40)}
+            {explore(true)}
             <div className="side-list mt-4 flex min-h-0 w-full flex-1 flex-col items-center gap-2 overflow-y-auto overflow-x-hidden py-1">
               {railChats.map((c, i) => (
                 <div key={c.key} className="contents">

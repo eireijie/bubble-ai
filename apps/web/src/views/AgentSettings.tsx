@@ -88,7 +88,7 @@ export function AgentDetail({ agent, nodes, tab }: { agent: FullAgent; nodes: No
   // Edit, Bubble and the computer bring their own top bars
   const ownBar = !part || part === "settings" || part === "look" || part === "screen";
   const back = to((part && PART_PARENT[part]) || "overview");
-  const partTitle = part === "notes" ? "Memory" : part === "library" ? "Library" : part === "more" ? "All settings" : part ? TAB_TITLES[part] : "";
+  const partTitle = part === "notes" ? "Memory" : part === "library" ? "Knowledge" : part === "more" ? "All settings" : part ? TAB_TITLES[part] : "";
   const close = (
     <button type="button" onClick={closePopup} className="gl r11-circle size-9!" aria-label="Close profile" title="Close (Esc)">
       <X size={16} strokeWidth={2} />
@@ -472,6 +472,7 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
 
   return (
     <>
+      {!agent.nodeId && <p className="mb-3 px-1 text-sm text-muted">Connect an execution device to see its available AI. <a className="underline" href={href({ view: "agents", agentId: agent.id, tab: "device" })}>Choose a device</a></p>}
       <div className={CARD}>
         <Line label="Model">
           <select
@@ -694,7 +695,7 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
       {canOwnPlugins && ownPlugins && (
         <p className="flex gap-2 px-1 text-[13px] text-bad">
           <ShieldAlert size={15} className="shrink-0 mt-0.5" />
-          These skip Bubble AI's approvals and the screen switch.
+          Native harness plugins may run outside Bubble’s approval checks. Only enable plugins you trust.
         </p>
       )}
       {error && <p className="px-1 text-[13px] text-bad">{error}</p>}

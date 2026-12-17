@@ -23,14 +23,14 @@ function useMemoryStorage() {
 /** What the Memory folder row says: the folder. */
 export function MemoryFolderValue() {
   const { storage } = useMemoryStorage();
-  return <>{storage?.path ?? ""}</>;
+  return storage ? <span title={storage.path ?? undefined}>{storage.source === "default" ? "Bubble vault folder" : "Custom vault folder"}</span> : <>Checking…</>;
 }
 
 /** Memory folder: where notes are kept, and moving them. */
 export function MemoryFolderPage() {
   const isOwner = useStore((s) => s.me)?.role === "owner";
   const { storage, load } = useMemoryStorage();
-  if (!storage) return null;
+  if (!storage) return <p role="status" className="text-sm text-muted">Loading memory location…</p>;
   if (!isOwner) return storage.path ? <Code>{storage.path}</Code> : null;
   return <Location storage={storage} reload={load} />;
 }

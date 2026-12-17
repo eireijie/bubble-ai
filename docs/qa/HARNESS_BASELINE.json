@@ -1,0 +1,35 @@
+{
+  "baseline": "31fbf5b2",
+  "credentials": "synthetic files only; no keychain or real account accessed",
+  "results": [
+    {
+      "harness": "claude-code",
+      "scenario": "launch with custom harness home, then restart without that environment variable",
+      "firstUsesConfiguredDir": true,
+      "firstSignedIn": true,
+      "restartUsesSameDir": false,
+      "restartFileSignIn": null
+    },
+    {
+      "harness": "codex",
+      "scenario": "launch with custom harness home, then restart without that environment variable",
+      "firstUsesConfiguredDir": true,
+      "firstSignedIn": true,
+      "restartUsesSameDir": false,
+      "restartFileSignIn": false
+    },
+    {
+      "harness": "hermes",
+      "scenario": "launch with custom harness home, then restart without that environment variable",
+      "firstUsesConfiguredDir": true,
+      "firstSignedIn": true,
+      "restartUsesSameDir": false,
+      "restartFileSignIn": false
+    },
+    {
+      "harness": "claude-code",
+      "scenario": "explicit HarnessHomes.dirs override",
+      "overrideRespected": false
+    }
+  ]
+}

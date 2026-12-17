@@ -1,0 +1,35 @@
+{
+  "revision": "qa/full-audit stable harness profiles",
+  "credentials": "synthetic files only; no keychain or real account accessed",
+  "results": [
+    {
+      "harness": "claude-code",
+      "scenario": "launch with custom harness home, then restart without that environment variable",
+      "firstUsesConfiguredDir": true,
+      "firstSignedIn": true,
+      "restartUsesSameDir": true,
+      "restartFileSignIn": true
+    },
+    {
+      "harness": "codex",
+      "scenario": "launch with custom harness home, then restart without that environment variable",
+      "firstUsesConfiguredDir": true,
+      "firstSignedIn": true,
+      "restartUsesSameDir": true,
+      "restartFileSignIn": true
+    },
+    {
+      "harness": "hermes",
+      "scenario": "launch with custom harness home, then restart without that environment variable",
+      "firstUsesConfiguredDir": true,
+      "firstSignedIn": true,
+      "restartUsesSameDir": true,
+      "restartFileSignIn": true
+    },
+    {
+      "harness": "claude-code",
+      "scenario": "explicit HarnessHomes.dirs override",
+      "overrideRespected": true
+    }
+  ]
+}

@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Folder, Trash2 } from "lucide-react";
 import { personDir, type AccessRule } from "@bubble-ai/core";
+import { accessSummary } from "../../components/AccessDialog.tsx";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { Cards, ConfirmCard, MemoryDialog, Radio, field, pillPrimary, noteName, useFolderLabel, folderSteps } from "./parts.tsx";
@@ -19,8 +20,8 @@ export function useKeepChoices() {
   const meId = useStore((s) => s.me?.user.id);
   return [
     { value: "shared", label: "Shared", hint: "Everyone sees it" },
-    ...(meId ? [{ value: personDir(meId), label: "My notes", hint: "Private to you" }] : []),
-    ...agents.map((a) => ({ value: `agents/${a.id}`, label: `${a.name}'s notes`, hint: `Private to ${a.name}` })),
+    ...(meId ? [{ value: personDir(meId), label: "My notes", hint: "About you; agents may have access" }] : []),
+    ...agents.map((a) => ({ value: `agents/${a.id}`, label: `${a.name}'s notes`, hint: `For ${a.name}; workspace members may have access` })),
   ];
 }
 
@@ -66,12 +67,13 @@ export function NewNoteDialog({ initial, initialName = "", folders, onClose, onC
   const [name, setName] = useState(initialName);
   const [body, setBody] = useState("");
   const [choosing, setChoosing] = useState(false);
+  const [accessKnown, setAccessKnown] = useState(false);
   const words = useFolderWords();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const create = async () => {
     const clean = name.trim().replace(/\.md$/i, "");
-    if (!clean) return;
+    if (!clean || !accessKnown || busy) return;
     const folder = cleanDir(dir);
     const p = `${folder ? folder + "/" : ""}${clean}.md`;
     setBusy(true);
@@ -88,7 +90,7 @@ export function NewNoteDialog({ initial, initialName = "", folders, onClose, onC
       title="New note"
       onClose={onClose}
       footer={
-        <button form="new-note" className={cx(pillPrimary, "h-12 px-7")} disabled={!name.trim() || busy}>
+        <button form="new-note" className={cx(pillPrimary, "h-12 px-7")} disabled={!name.trim() || busy || !accessKnown}>
           <Check size={17} /> Create
         </button>
       }
@@ -111,11 +113,35 @@ export function NewNoteDialog({ initial, initialName = "", folders, onClose, onC
             <FolderChoice value={dir} onChange={setDir} folders={folders} />
           </div>
         )}
+        <NoteAccessPreview path={`${cleanDir(dir)}/${name.trim().replace(/\.md$/i, "") || "untitled"}.md`} onReady={setAccessKnown} />
         <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Note" aria-label="Note" rows={5} className="mt-2.5 w-full rounded-2xl border border-control-line bg-control px-4 py-3 text-body outline-none placeholder:text-faint focus:border-ring focus:ring-3 focus:ring-ring/30 resize-none" />
         {error && <p className="mt-3 text-sm text-bad">{error}</p>}
       </form>
     </MemoryDialog>
   );
+}
+
+/** Show the actual inherited access before saving, including note-specific overrides. */
+function NoteAccessPreview({ path, onReady }: { path: string; onReady(ready: boolean): void }) {
+  const meId = useStore(s => s.me?.user.id);
+  const agents = useStore(s => s.agents);
+  const [info, setInfo] = useState<Parameters<typeof accessSummary>[0] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let live = true;
+    onReady(false); setInfo(null); setFailed(false);
+    const timer = setTimeout(() => {
+      api<Parameters<typeof accessSummary>[0]>("GET", `/api/access?path=${encodeURIComponent(path.replace(/^\//, ""))}`).then(value => {
+        if (live) { setInfo(value); onReady(true); }
+      }, () => { if (live) setFailed(true); });
+    }, 150);
+    return () => { live = false; clearTimeout(timer); };
+  }, [path, retry, onReady]);
+  const summary = info && accessSummary(info, { myId: meId, agentName: id => agents.find(a => a.id === id)?.name ?? "an agent" });
+  return <div className="mt-3 text-xs leading-5 text-muted" role="status">
+    {summary ? <><p>Can read: {summary.read}.</p><p>Can edit: {summary.change}.</p></> : failed ? <p>Couldn't check sharing. <button type="button" className="underline" onClick={() => setRetry(retry + 1)}>Try again</button></p> : "Checking who can read and edit…"}
+  </div>;
 }
 
 /** Give a note another name, in the same folder. */

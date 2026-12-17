@@ -197,6 +197,9 @@ export function Stage({
     };
   }, []);
 
+  // Each step starts at its heading, including after scrolling a long advanced step.
+  useLayoutEffect(() => { stageRef.current?.scrollTo({ top: 0, left: 0, behavior: "auto" }); }, [page]);
+
   const pages: (Page & { cls: string })[] = [
     ...(shown.prev ? [{ ...shown.prev, cls: shown.dir > 0 ? "ob-out-l" : "ob-out-r" }] : []),
     { id: page, el: children, cls: shown.prev ? (shown.dir > 0 ? "ob-in-r" : "ob-in-l") : "ob-in-first" },

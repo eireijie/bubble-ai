@@ -497,6 +497,24 @@ describe("teams and layered memory", () => {
     expect(ctx).not.toContain("Rename the repo folder");
   });
 
+  it("retrieves ordinary personal notes and respects note-specific profile restrictions", async () => {
+    const path = `people/${owner.id}/paper-boats.md`;
+    await api("PUT", "/api/vault/note", { path, content: "# Paper boats\n\nI prefer cerulean paper boats." });
+    for (const agent of [atlas, nova]) {
+      const context = (await api<any>("GET", "/api/memory/context?q=cerulean%20paper%20boats", undefined, nodeToken, as(agent))).data.text;
+      expect(context).toContain(path);
+      expect(context).toContain("cerulean");
+    }
+    const hidden = (await api<any>("POST", "/api/memory/remember", { kind: "preference", text: "Prefers secret tangerine notebooks" }, nodeToken, as(atlas))).data.path;
+    const rule = hub.store.setAccessRule(hub.store.agent(atlas.id)!.workspaceId, { path: hidden, subject: { kind: "agent", id: nova.id }, level: "none", createdBy: { kind: "user", id: owner.id } });
+    try {
+      const context = (await api<any>("GET", "/api/memory/context?q=tangerine", undefined, nodeToken, as(nova))).data.text;
+      expect(context).not.toContain("tangerine");
+    } finally {
+      hub.store.db.prepare("DELETE FROM access_rules WHERE id = ?").run(rule.id);
+    }
+  });
+
   it("keeps each person's memory away from other people", async () => {
     const sam = (await api("POST", "/api/auth/login", { email: "sam@example.com", password: "password123" }, "")).data.token;
     expect((await api("GET", "/api/memory/profile", undefined, sam)).status).toBe(200);

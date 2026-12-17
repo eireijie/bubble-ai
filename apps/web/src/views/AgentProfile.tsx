@@ -404,6 +404,7 @@ export function LibraryTab({ agent }: { agent: Agent }) {
   if (!items) return <p className="px-1 text-[13px] text-muted">Loading…</p>;
   return (
     <div className="space-y-3">
+      <p className="px-1 text-sm text-muted">Notes and files this agent has made. Open Memory to search everything you have shared with your agents.</p>
       {items.length === 0 ? (
         <p className="px-1 text-[13px] text-muted">No files yet</p>
       ) : (
@@ -591,7 +592,7 @@ export function MoreTab({ agent }: { agent: Agent }) {
       </div>
       <div className={CARD}>
         <Line label="Voice and calls" to={to("voice")} />
-        <Line label="Library" to={to("library")} />
+        <Line label="Knowledge" to={to("library")} />
         <Line label="Recent runs" to={to("runs")} />
       </div>
       <a href={to("remove")} className={cx(CARD, "flex min-h-[44px] items-center justify-center text-[14px] font-medium text-bad hover:bg-hover")}>

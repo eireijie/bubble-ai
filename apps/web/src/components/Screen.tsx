@@ -112,6 +112,7 @@ export function ScreenThumb({ computer, refreshMs = 4000, className, quiet, agen
  * don't ask until it changes. A device's own screen is asked anyway: its status clears on its own.
  */
 export function hasScreen(c: Pick<ComputerInfo, "kind" | "status">): boolean {
+  if (c.kind === "device") return false;
   if (c.kind === "vm") return c.status === "ready";
   return !(c.kind === "orgo" && c.status === "error");
 }
