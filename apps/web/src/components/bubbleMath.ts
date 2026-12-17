@@ -146,9 +146,9 @@ export interface FaceProjection {
   glassX: number;
   glassY: number;
   rimTurn: number;
-  /** a 2D matrix [a, b, c, d, e, f] (fractions of the box) that carries the mouth and face wear along with the eyes */
+  /** a 2D matrix [a, b, c, d, e, f] (fractions of the box) that carries the mouth along with the eyes */
   wear: [number, number, number, number, number, number];
-  /** how much the middle of the face still faces you, for the mouth and glasses */
+  /** how much the middle of the face still faces you, for the mouth */
   wearOpacity: number;
 }
 
