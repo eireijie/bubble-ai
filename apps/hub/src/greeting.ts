@@ -109,9 +109,9 @@ const remaining = (s: AgentSetup) => SETUP_STEPS.filter((k) => s.steps[k] === un
  * an agent that already has a setup (or greeted before a restart) is left alone. Agents another
  * app runs (Grok, ChatGPT through MCP) speak for themselves, so Bubble AI doesn't put words in their mouth.
  */
-export function greetNewAgent(hub: Hub, agent: Agent, userId: string | null | undefined): Message | null {
+export function greetNewAgent(hub: Hub, agent: Agent, userId: string | null | undefined, welcomeOnly = false): Message | null {
   const started = startSetup(hub, agent, userId);
-  return started ? postGreeting(hub, started.agent.id, staticGreeting(hub, started.agent)) : null;
+  return started ? postGreeting(hub, started.agent.id, welcomeOnly ? `Welcome! I’m ${agent.name}. This is Bubble’s welcome message. Verify my AI in setup, or send a message when you’re ready.` : staticGreeting(hub, started.agent)) : null;
 }
 
 /** The setup record a hello starts (once per agent), in the DM with the person; null when there's no hello to say. */
@@ -499,9 +499,10 @@ export function registerSetupApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const agent = hub.store.agent((req.params as { id: string }).id);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     if (agent.settings.createdBy !== c.actor.id) return reply.code(403).send({ error: "only whoever made this agent can start its first chat" });
-    const body = h.parse(z.object({ retry: z.boolean().optional() }), req.body ?? {}, reply);
+    const body = h.parse(z.object({ retry: z.boolean().optional(), offline: z.boolean().optional() }), req.body ?? {}, reply);
     if (!body) return;
-    const result = greetWithMemory(hub, agent, c.actor.id, !!body.retry);
+    const welcome = body.offline ? greetNewAgent(hub, agent, c.actor.id, true) : null;
+    const result: GreetResult = body.offline ? (welcome ? { status: "sent", messageId: welcome.id } : { status: "already", messageId: agent.settings.setup?.greetingId ?? null }) : greetWithMemory(hub, agent, c.actor.id, !!body.retry);
     return { ...result, verified: !!hub.store.agent(agent.id)?.settings.setup?.greetingVerified && hub.store.agent(agent.id)?.settings.setup?.greetingRoute === greetingRoute(agent) };
   });
 

@@ -50,10 +50,10 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const agents = useStore(s => s.agents);
   const devices = useDevices(3000);
   const usable = usableDevices(devices ?? []).filter(d => d.online && !d.paused);
-  const device = usable.find(d => d.mine) ?? usable[0];
   const ws = me.workspace.id;
   const [agentId, setAgentId] = useState<string | null>(() => loadAnswers(ws).agentId ?? null);
   const agent = firstRunAgent(agentId, agents, me.user.id);
+  const device = usable.find(d => d.id === agent?.nodeId) ?? usable.find(d => d.mine) ?? usable[0];
   const [path, setPathState] = useState<SetupPath>(() => loadAnswers(ws).path ?? "simple");
   const steps = welcomeSteps(path, me.role === "owner");
   const [wanted, setWanted] = useState<WelcomeScreen | null>(() => {

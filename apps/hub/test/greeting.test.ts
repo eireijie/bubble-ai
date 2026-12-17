@@ -397,6 +397,18 @@ describe("a hello while the plan is used up", () => {
 
 
 describe("verified first conversation", () => {
+  it("explores without inference or changing the configured model, device or account", async () => {
+    const id = await make("explore-only", { greet: "later" });
+    const before = hub.store.agent(id)!;
+    const n = calls.length;
+    expect(await owner.request("POST", `/api/agents/${id}/greet`, {offline:true})).toMatchObject({status:"sent",verified:false});
+    await idle();
+    expect(calls.length).toBe(n);
+    expect(said(id)[0].body).toContain("Bubble’s welcome message");
+    const after = hub.store.agent(id)!;
+    expect([after.harness,after.model,after.nodeId,after.settings.connectionId]).toEqual([before.harness,before.model,before.nodeId,before.settings.connectionId]);
+  });
+
   it("distinguishes a fallback welcome from a real reply, and retries without deleting chats", async () => {
     onReply = async () => { throw new Error("Synthetic inference failure"); };
     const id = await make("readiness-retry", { greet: "later" });

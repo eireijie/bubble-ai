@@ -184,6 +184,20 @@ export function AIStep({ agentId, device, onDone, onBusy, simple = false }: { si
     }
   };
 
+  const verifyCurrent = async () => {
+    if (!agent || !device || agent.nodeId !== device.id) return;
+    const n = ++run.current;
+    const live = () => alive.current && run.current === n;
+    setHarness(agent.harness); setPhase("checking"); setProblem(null);
+    setLast(() => () => void verifyCurrent());
+    try {
+      const checked = await checkAI({ agentId, harness: agent.harness, connectionId: agent.settings.connectionId ?? null, deviceName: device.name }, live, stage => live() && setStage(stage));
+      if (!checked || !live()) return;
+      if (!checked.ok) return fail(checked.problem, checked.resign);
+      onDone(await chatOf());
+    } catch (error) { if (live()) fail((error as Error).message); }
+  };
+
   const takeFound = async (found: Found | null) => {
     if (!found || !device) return;
     if (!found.share) return void tryIt(found.harness, found.connectionId);
@@ -274,18 +288,8 @@ export function AIStep({ agentId, device, onDone, onBusy, simple = false }: { si
     setProblem(null);
     setPhase("checking");
     setStage("opening");
-    // it stays unfinished, but on this computer and on an AI app that's really here (signed in first),
-    // not "Claude Code, no device yet"
-    if (device) {
-      const a = useStore.getState().agents.find((x) => x.id === agentId);
-      const ready = foundOn(device, connections ?? []);
-      const here = HARNESSES.find((h) => h.protocol !== "mcp" && device.harnesses?.some((x) => x.id === h.id))?.id;
-      const harness = ready?.harness ?? here ?? a?.harness;
-      const patch = { ...(harness && harness !== a?.harness ? { harness } : {}), ...(a && !a.nodeId ? { nodeId: device.id } : {}), ...(ready?.connectionId ? { settings: { connectionId: ready.connectionId } } : {}) };
-      if (Object.keys(patch).length) await api("PATCH", `/api/agents/${agentId}`, patch).catch(() => {});
-      await useStore.getState().refreshAgents().catch(() => {});
-    }
-    await api("POST", `/api/agents/${agentId}/greet`).catch(() => {});
+    // Skipping is presentation only: keep the chosen model/account/device and never start inference.
+    await api("POST", `/api/agents/${agentId}/greet`, { offline: true }).catch(() => {});
     const channelId = await chatOf();
     if (alive.current) onDone(channelId);
   };
@@ -304,7 +308,8 @@ export function AIStep({ agentId, device, onDone, onBusy, simple = false }: { si
       <BubbleSlot size={72} />
       <h1 className="ob-title mt-4">{simple ? `Connect AI for ${name}` : `Choose ${name}'s AI`}</h1>
       <p className="ob-sub">{simple ? "Use an account you already have. Your provider's usage charges still apply." : "A harness runs the model and tools. You can change it later without losing this agent or its memory."}</p>
-      {found && <button type="button" disabled={checking} className="ob-primary mt-5" onClick={() => void takeFound(found)}>Use connected {simple && found.harness === "codex" ? "ChatGPT" : harnessLabel(found.harness)}</button>}
+      {agent?.nodeId === device?.id && agent?.nodeId && <button type="button" disabled={checking} className="ob-primary mt-5" onClick={() => void verifyCurrent()}>Verify current {harnessLabel(agent.harness)}</button>}
+      {!agent?.nodeId && found && <button type="button" disabled={checking} className="ob-primary mt-5" onClick={() => void takeFound(found)}>Use connected {simple && found.harness === "codex" ? "ChatGPT" : harnessLabel(found.harness)}</button>}
       <div role="radiogroup" aria-label="AI app" className={`mt-7 grid w-full gap-2 ${simple && !more ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-3"}`}>
         {FEATURED.filter(f => !simple || more || f.harness !== "hermes").map((f) => (
           <button key={f.harness} type="button" role="radio" aria-checked={sel === f.harness} aria-label={`${simple && f.provider ? f.sub : harnessLabel(f.harness)}, runs ${f.sub}${signedIn(f.harness) ? ", signed in" : ""}`} disabled={checking && harness !== f.harness} onClick={() => pick(f.harness)} className="ob-tile flex min-h-[104px] flex-col items-start gap-2.5 p-3.5 disabled:opacity-40">
@@ -327,7 +332,7 @@ export function AIStep({ agentId, device, onDone, onBusy, simple = false }: { si
           </button>
         ))}
       </div>}
-      {!simple && <button type="button" className="ob-quiet mt-2" onClick={() => go({ view: "agents", agentId, tab: "model" })}>Model, effort and AI options</button>}
+      {!simple && <><button type="button" className="ob-quiet mt-2" onClick={() => go({ view: "agents", agentId, tab: "model" })}>Model, effort and AI options</button><button type="button" className="ob-quiet mt-1" onClick={() => go({ view: "agents", agentId, tab: "connect" })}>Connect an external agent</button></>}
 
       {/* what the picked app needs, opened right under the apps */}
       <div className="mt-5 w-full">
