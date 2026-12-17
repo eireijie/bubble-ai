@@ -2,6 +2,8 @@
 
 2026-12-17 · `qa/full-audit` · baseline `origin/main` at `31fbf5b2` (0.1.16).
 
+Review: [PR #252](https://github.com/eireijie/bubble-ai/pull/252), targeting `main`. All work is on the QA branch; no merge or main push was performed. The two isolated audit desktop instances and artifact server were stopped after verification; temporary synthetic fixtures remain outside owner profiles for reproducibility.
+
 Bubble has substantial working infrastructure: durable bot identities/chats, a central Markdown vault, multiple harness adapters, dedicated shared-VM displays, skills, routines, MCP, tasks and native clients. It does not yet meet the supplied Grok Bot benchmark for an easy conversational first run, dependable automatic memory or a user-published Mods ecosystem. This branch fixes the requested personal-device control boundary, two reproduced harness sign-in durability defects, and first-chat setup recovery.
 
 ## Top 10 issues
