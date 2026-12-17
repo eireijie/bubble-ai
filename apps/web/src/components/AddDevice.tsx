@@ -173,7 +173,7 @@ export type AddStep = "list" | "here" | "linux" | "computer" | "phone" | "cloud"
 
 const ADD_ROWS: { step: Exclude<AddStep, "list">; label: string; icon: ReactNode }[] = [
   { step: "here", label: "This computer", icon: <Laptop size={18} strokeWidth={1.8} /> },
-  { step: "linux", label: "A Linux computer", icon: <Server size={18} strokeWidth={1.8} /> },
+  { step: "linux", label: "Private Linux desktop", icon: <Server size={18} strokeWidth={1.8} /> },
   { step: "computer", label: "Another computer", icon: <Monitor size={18} strokeWidth={1.8} /> },
   { step: "phone", label: "A phone", icon: <Smartphone size={18} strokeWidth={1.8} /> },
   { step: "cloud", label: "A cloud computer", icon: <Cloud size={18} strokeWidth={1.8} /> },

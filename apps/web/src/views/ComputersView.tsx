@@ -148,12 +148,12 @@ export function AddComputer({ devices, onClose, onCreated, nodeId: preferNode, d
 
   // what stands in the way, only when something does
   const caps = kind && kind !== "orgo" ? device?.capabilities : undefined;
-  const problem = !caps ? (only === "linux" && !usable.length ? "Add a computer that can run it first." : null) : caps.vm.ok ? null : caps.vm.detail;
+  const problem = !caps ? (only === "linux" && !usable.length ? "Connect an execution device with Docker or Apple containers first." : null) : caps.vm.ok ? null : caps.vm.detail;
   const sized = (kind === "vm" || kind === "orgo") && !existing.trim();
   const summary = !kind ? null : kind === "orgo" ? [name || fallbackName, existing.trim() ? "One you have" : SIZE_LABEL[size], "Orgo"].join(" · ") : device ? [kind === "vm" ? name || fallbackName : null, kind === "vm" ? SIZE_LABEL[size] : null, `On ${device.name}`].filter(Boolean).join(" · ") : null;
 
   return (
-    <Modal title={only === "cloud" ? "A cloud computer" : only === "here" ? "This computer" : only === "linux" ? "A Linux computer" : "Add a computer"} onClose={onClose}>
+    <Modal title={only === "cloud" ? "A cloud computer" : only === "here" ? "This computer" : only === "linux" ? "Private Linux desktop" : "Add a computer"} onClose={onClose}>
       <div className="space-y-4">
         {only !== "cloud" && only !== "linux" && (
           <div role="radiogroup" aria-label="What to add" className="space-y-2">
@@ -170,7 +170,7 @@ export function AddComputer({ devices, onClose, onCreated, nodeId: preferNode, d
             </a>
           </p>
         )}
-        {problem && <p className="text-xs text-bad">{problem}</p>}
+        {problem && <p className="text-sm text-bad">{problem}{" "}<a href={href({ view: "settings", page: "devices" })} onClick={onClose} className="underline">Connect a device</a></p>}
         {summary && !changing && (
           <p className="text-[13px] text-muted">
             {summary}{" "}

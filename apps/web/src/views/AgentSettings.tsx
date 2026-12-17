@@ -694,7 +694,7 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
       {canOwnPlugins && ownPlugins && (
         <p className="flex gap-2 px-1 text-[13px] text-bad">
           <ShieldAlert size={15} className="shrink-0 mt-0.5" />
-          These skip Bubble AI's approvals and the screen switch.
+          Native harness plugins may run outside Bubble’s approval checks. Only enable plugins you trust.
         </p>
       )}
       {error && <p className="px-1 text-[13px] text-bad">{error}</p>}

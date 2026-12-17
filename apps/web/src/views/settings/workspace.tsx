@@ -466,7 +466,7 @@ export function RulesValue() {
   useEffect(() => {
     api<AccessRule[]>("GET", "/api/access/rules").then((r) => setN(r.length), () => {});
   }, []);
-  return <>{n === null ? "" : n === 0 ? "No rules" : `${n} rule${n === 1 ? "" : "s"}`}</>;
+  return <>{n === null ? "" : n === 0 ? "Using default access" : `${n} rule${n === 1 ? "" : "s"}`}</>;
 }
 
 /** Who can see and edit which notes: the rules, and adding one. */
@@ -504,7 +504,7 @@ export function MemoryRules() {
           ))}
         </Card>
       )}
-      {rules.length === 0 && <p className="px-1 text-sm text-muted">No rules</p>}
+      {rules.length === 0 && <p className="px-1 text-sm text-muted">Using default access. Agents can read and edit shared notes, your notes, and their own notes. Check a note’s Sharing panel for its effective access before adding sensitive information.</p>}
       {isOwner && (
         <Button onClick={() => setAdding(true)}>
           <Plus size={15} /> Add rule
