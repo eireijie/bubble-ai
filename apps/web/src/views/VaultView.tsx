@@ -10,6 +10,7 @@ import { type GraphData } from "../components/MemoryGraph.tsx";
 import { type Change } from "./MemoryHome.tsx";
 import { StorageDialog } from "./memory/Storage.tsx";
 import { DeleteFolderDialog, NewNoteDialog, RenameFolderDialog } from "./memory/NoteDialogs.tsx";
+import { MemoryLanding } from "./memory/MemoryLanding.tsx";
 import { Workspace } from "./memory/Workspace.tsx";
 import { PhoneFiles, PhoneGraph, PhoneNote } from "./memory/PhoneVault.tsx";
 import { GRAPH_TAB } from "./memory/vaultLogic.ts";
@@ -32,6 +33,8 @@ const loose = (s: string) =>
  */
 export function VaultView({ path, onBack }: { path: string | null; onBack?: () => void }) {
   const phone = useIsPhone();
+  const [fileTools, setFileTools] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [notes, setNotes] = useState<NoteMeta[] | null>(null);
   const [everything, setEverything] = useState<NoteMeta[] | null>(null);
   const [graph, setGraph] = useState<GraphData | null>(null);
@@ -70,7 +73,7 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
     setChanges(feed);
   }, [viewAs]);
   useEffect(() => {
-    refresh();
+    void refresh().then(() => setLoadError(null), () => setLoadError("Couldn’t load memory. Your notes have not been changed."));
   }, [refresh, memoryVersion]);
   // edits made outside Bubble AI (Obsidian, a git pull) are picked up as the page opens; after that the hub says when memory changes
   useEffect(() => {
@@ -111,8 +114,10 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
 
   return (
     <section className="flex-1 min-w-0 min-h-0 flex flex-col" aria-label="Memory">
+      {loadError && <p role="alert" className="p-3 text-sm text-bad">{loadError}{" "}<button className="underline" onClick={() => void refresh().then(() => setLoadError(null), () => {})}>Retry</button></p>}
+      {!path && fileTools && <button className="self-start px-5 py-2 text-sm underline" onClick={() => setFileTools(false)}>Back to recent memories</button>}
       <div className="flex-1 min-h-0 min-w-0 flex">
-        {!phone ? (
+        {!path && !fileTools && !viewAs ? <MemoryLanding notes={notes} onNew={() => setCreating({ dir: keepMine(meId) })} onTools={() => setFileTools(true)} onBack={onBack} /> : !phone ? (
           <Workspace
             path={path}
             notes={notes ?? []}
