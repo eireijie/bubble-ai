@@ -23,3 +23,7 @@ Baseline `31fbf5b2`. Disposable native desktop, temporary hubs, synthetic nodes/
 | QA-017 / P2 | Real OpenCode memory task | Vault paths used through memory tools | Agent first tried `me/skills/memory/SKILL.md` as a local path, then recovered through MCP | Memory prompt / path examples | [Live trace](CORE_LOOP_EVIDENCE.json) | Fixed; prompts explicitly call memory_read for virtual vault paths and prohibit treating them as local files |
 
 The full screen/element critique is in [UX_AUDIT.md](UX_AUDIT.md). Inventory statuses distinguish missing implementation, source-only evidence and tested behavior. No actual unauthenticated host takeover was demonstrated: unauthenticated and other-member direct control attempts were denied.
+
+## Additional regression caught during final verification
+
+**QA-018 / P1: vault shutdown did not wait for queued Git work.** The full suite completed its assertions but temporary vault cleanup intermittently failed with `ENOTEMPTY` in `.git`. Watcher syncs could still be running after the hub closed the index. Shutdown and secondary-vault removal now stop watchers and drain queued commits/syncs before closing indexes or removing directories. Status: fixed; dedicated shutdown regression and full-suite rerun recorded in RETEST.md.

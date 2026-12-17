@@ -92,17 +92,18 @@ export class Vaults {
     const o = this.others.get(workspaceId);
     if (o) {
       o.stopWatching();
+      await o.vault.drain();
       o.db.close();
       this.others.delete(workspaceId);
     }
     fs.rmSync(this.orgDir(workspaceId), { recursive: true, force: true });
   }
 
-  close() {
-    for (const o of this.others.values()) {
-      o.stopWatching();
-      o.db.close();
-    }
+  async close() {
+    await Promise.all(this.opening.values());
+    for (const o of this.others.values()) o.stopWatching();
+    await Promise.all([this.primary.drain(), ...[...this.others.values()].map(o => o.vault.drain())]);
+    for (const o of this.others.values()) o.db.close();
     this.others.clear();
   }
 }
