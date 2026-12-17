@@ -1139,7 +1139,7 @@ ipcMain.on("badge", (_e, n) => {
   app.setBadgeCount?.(count);
   if (process.platform === "darwin") app.dock?.setBadge(count ? String(count) : "");
 });
-ipcMain.handle("desktop:info", async () => ({ version: app.getVersion(), platform: process.platform, device: await readDeviceStatus() }));
+ipcMain.handle("desktop:info", async () => ({ version: app.isPackaged ? app.getVersion() : require("../package.json").version, platform: process.platform, device: await readDeviceStatus() }));
 // Microphone for calls: macOS asks once, then only System Settings can change the answer.
 ipcMain.handle("microphone:status", (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "unknown"));
 ipcMain.handle("microphone:request", async (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.askForMediaAccess("microphone") : false));
