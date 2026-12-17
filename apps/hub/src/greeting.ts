@@ -89,7 +89,7 @@ export function greetingText(agent: Pick<Agent, "name" | "harness">, signIn: { d
   if (signIn) {
     return `${hello}\n\nBefore I can get started, ${harnessLabel(agent.harness)} needs to be signed in on ${signIn.device}. Press Sign in in this chat to do that. Tell me what you need in the meantime and I'll pick it up once that's done.`;
   }
-  return `${hello}\n\nTell me in a few words. Then I'll ask a couple of quick things so I can get set up; skip any you like.`;
+  return `${hello}\n\nTell me what you want to get done. We can set up anything else as we go.`;
 }
 
 /** Is this agent's setup still going, for this DM? */
@@ -132,6 +132,7 @@ function startSetup(hub: Hub, agent: Agent, userId: string | null | undefined): 
 
 /** Bubble AI's hello in the agent's name, with a sign-in note when its harness isn't signed in where it runs. */
 function staticGreeting(hub: Hub, agent: Agent): string {
+  if (!hub.agentAvailable(agent)) return `Welcome! I'm ${agent.name}. This is Bubble's welcome message; my AI isn't connected yet. Use the setup action above to connect AI, then tell me what you'd like to do.`;
   const signIn = hub.signInNeeded(agent);
   return greetingText(agent, signIn ? { device: signIn.where } : null, roleOf(hub, agent));
 }
@@ -142,6 +143,8 @@ const andList = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).j
 /** The quiet line under a hello written from what the agent read in the person's apps. */
 export const readNotice = (apps: string[]) => `Read from ${andList(apps)} just now. Nothing changed.`;
 
+const greetingRoute = (agent: Agent) => JSON.stringify([agent.harness, agent.model, agent.nodeId, agent.computerId, agent.settings.runIn, agent.settings.connectionId]);
+
 /** Post the hello in the setup's DM; it becomes the setup's first message. `read`: it was written from the person's apps, so say which. */
 function postGreeting(hub: Hub, agentId: string, body: string, read = false): Message | null {
   const { store } = hub;
@@ -151,7 +154,7 @@ function postGreeting(hub: Hub, agentId: string, body: string, read = false): Me
   const apps = read ? (s.read ?? []).map((r) => r.app) : [];
   const parts = apps.length ? [{ type: "notice" as const, text: readNotice(apps) }] : undefined;
   const msg = hub.postMessage({ channelId: s.channelId, author: { kind: "agent", id: agent.id }, body, parts, route: false });
-  store.updateAgent(agent.id, { settings: { setup: { ...store.agent(agent.id)!.settings.setup!, greetingId: msg.id } } });
+  store.updateAgent(agent.id, { settings: { setup: { ...store.agent(agent.id)!.settings.setup!, greetingId: msg.id, greetingVerified: read, greetingRoute: read ? greetingRoute(agent) : undefined } } });
   hub.broadcast(agent.workspaceId, { type: "channels_changed" });
   return msg;
 }
@@ -210,11 +213,17 @@ function startGreetRun(hub: Hub, a: Agent, channelId: string, userId: string): G
  * its reply is the setup's first message. When it can't run (device away, not signed in) or the run
  * fails or takes longer than GREET_WAIT_MS, Bubble AI's plain hello goes instead, so there's always one.
  */
-export function greetWithMemory(hub: Hub, agent: Agent, userId: string): GreetResult {
+export function greetWithMemory(hub: Hub, agent: Agent, userId: string, retry = false): GreetResult {
   const { store } = hub;
   const s = store.agent(agent.id)?.settings.setup;
   if (s) {
-    if (s.greetingId) return { status: "already", messageId: s.greetingId };
+    if (s.greetingId) {
+      if (retry && !(s.greetingVerified && s.greetingRoute === greetingRoute(agent)) && hub.agentAvailable(agent) && !hub.signInNeeded(agent) && !hub.connectionWithheld(agent) && !hub.whyNotAllowed(agent, userId) && !hub.limits.reached(agent)) {
+        store.updateAgent(agent.id, { settings: { setup: { ...s, greetingId: undefined } } });
+        return startGreetRun(hub, store.agent(agent.id)!, s.channelId, userId);
+      }
+      return { status: "already", messageId: s.greetingId };
+    }
     const running = greetRun(hub, agent.id);
     if (running) return { status: "writing", runId: running.id };
     // its AI's sign-in had expired: once signed in again, the hello is tried again
@@ -346,7 +355,7 @@ export function recordSetupReply(hub: Hub, msg: Message): void {
     const s = agent && activeSetup(agent, msg.channelId);
     if (!agent || !s || s.userId !== msg.author.id) continue;
     const replies = [...s.replies, msg.body.trim().slice(0, REPLY_CHARS)];
-    store.updateAgent(agent.id, { settings: { setup: { ...s, replies, done: replies.length > SETUP_REPLIES } } });
+    store.updateAgent(agent.id, { settings: { setup: { ...s, replies, done: store.prefs(s.userId).experience === "simple" ? replies.length >= 3 : replies.length > SETUP_REPLIES } } });
     void saveSetupNote(hub, agent.id).catch(() => undefined);
   }
 }
@@ -463,7 +472,7 @@ export function setupSection(hub: Hub, agent: Agent, at: { channelId: string; li
   const role = roleOf(hub, agent);
   return [
     `## Getting to know ${personName}`,
-    `You're new, and this is your first chat. Your hello is above: it offered to start on something, or asked what they'd like you to do. Lead a short setup, in your own voice and personality${role ? `, as their ${role}` : ""}: one thing per message, a line on what they said and then the next question. Use your own words and fit the steps to your job; skip any that clearly don't apply. If they say "skip", move on without fuss; if they'd rather just get going, finish the setup and help them. If their first message is already a concrete task ("make me a packing list"), do that task first and record it as the goal. Then, in that same reply after the result, say in one short line that you have a couple of quick questions (they can skip them) and ask the next one. Never finish a first task without moving into the setup questions.`,
+    `You're new, and this is your first chat. Your hello is above: it offered to start on something, or asked what they'd like you to do. Lead a short setup, in your own voice and personality${role ? `, as their ${role}` : ""}: one thing per message, a line on what they said and then the next question. Use your own words and fit the steps to your job; skip any that clearly don't apply. If they say "skip", move on without fuss; if they'd rather just get going, finish the setup and help them. If their first message is already a concrete task ("make me a packing list"), do that task first and record it as the goal. Do not append an onboarding questionnaire to a completed task. Ask at most one relevant optional question, only when it helps their next request. Collect at most three replies in this introduction; defer accounts, routines and check-ins until the person needs them.`,
     done.length ? `Done so far:\n${done.map((k) => `- ${STEP_TITLE[k]}: ${s.steps[k]}`).join("\n")}` : "",
     s.replies.length ? `What they've written so far:\n${s.replies.map((r) => `- "${r}"`).join("\n")}` : "",
     left.length ? `Still to do, in this order:\n${left.map((k) => `- ${k}: ${GUIDE[k].how(ctx)}`).join("\n")}` : "",
@@ -490,7 +499,10 @@ export function registerSetupApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const agent = hub.store.agent((req.params as { id: string }).id);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     if (agent.settings.createdBy !== c.actor.id) return reply.code(403).send({ error: "only whoever made this agent can start its first chat" });
-    return greetWithMemory(hub, agent, c.actor.id);
+    const body = h.parse(z.object({ retry: z.boolean().optional() }), req.body ?? {}, reply);
+    if (!body) return;
+    const result = greetWithMemory(hub, agent, c.actor.id, !!body.retry);
+    return { ...result, verified: !!hub.store.agent(agent.id)?.settings.setup?.greetingVerified && hub.store.agent(agent.id)?.settings.setup?.greetingRoute === greetingRoute(agent) };
   });
 
   /** What the agent read in the person's apps before its hello (setup.read): for that person only, since it can hold names from their texts. */

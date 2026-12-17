@@ -176,6 +176,9 @@ export interface AgentSetup {
   startedAt: string;
   /** the hello Bubble AI wrote for it */
   greetingId?: string;
+  /** A real model wrote the greeting; a scripted welcome never proves readiness. */
+  greetingVerified?: boolean;
+  greetingRoute?: string;
   /** what the person wrote during setup, in order */
   replies: string[];
   /** each step the agent finished (setup_step), with a one-line summary */
