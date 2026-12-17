@@ -50,3 +50,19 @@ There is also an independent resolver defect: `harnessDir(harness, h)` calls `ho
 ## Planned fix boundary
 
 Persist an explicitly selected default harness profile path in the node's own state, and use that same path for account lookup, status checks, sign-in and runs after restart. Preserve the ordinary unset default on systems that never supplied an override, to avoid changing Claude's normal keychain identity. Respect every explicit HarnessHomes override. Do not copy/move credentials, read keychain secrets, merge host and VM profiles, or turn a temporary model-login folder into the default account. Verify using subprocess-style restart tests with synthetic files for Claude/Codex/Hermes and the existing account/credential suites.
+
+## Second reproduced cause: completed login still marked rejected
+
+The node constructed `HarnessLogins` without a completion callback. It cleared `harness-signin-failed.json` only when the UI later called `login_status` and observed `done`. If OAuth finished after the settings window closed, or Bubble restarted before the next poll, a previous rejection could survive. A keychain-backed login changes no credential-file stamp, so the persistent marker could keep reporting signed out even though the harness's read-only probe succeeded.
+
+[Safe reproduction](HARNESS_COMPLETION_EVIDENCE.json) models a keychain-style login with no file change: mark the synthetic account rejected, finish a synthetic login command with exit 0, do **not** call the node's UI status operation, reconstruct account state and inject a successful read-only probe. Baseline completion behavior still returns false; the fix returns true. This reproduces stale rejection state, not a real keychain write.
+
+## Implemented fix and limits
+
+- An explicitly selected default profile is recorded atomically in `<nodeDir>/harness-default-profiles.json` (0600). Directory overrides, login, status probes, runs, settings readers and skill discovery use that selection after process environment loss. Credential files stay where the harness owns them; no copying or keychain migration occurs.
+- Ordinary defaults with no explicit override remain implicit. In particular, Bubble does not newly set `CLAUDE_CONFIG_DIR` for a normal macOS default profile, preserving the CLI's normal keychain identity.
+- Successful login completion now clears rejection/cache state at the node immediately, even if the UI is gone. It clears only the completed account. Failed login does not clear rejection, nor does signing into one account clear another account's rejection.
+- A new process test verifies synthetic Claude/Codex/Hermes sign-ins with the original environment variables removed. [Re-test](HARNESS_RETEST.json) now preserves all three directories/sign-ins and honors explicit overrides.
+- Malformed new profile metadata fails visibly without overwriting it or touching credentials. A deliberate new explicit profile selection replaces the saved path.
+
+Already-lost references cannot be reconstructed safely: a user who previously signed into a custom folder must select that original folder once (for example, launch with its original harness environment variable). A deleted temporary profile cannot be recovered by remembering its path. Real owner OAuth/keychain persistence remains untested, so the exact owner symptom must be rechecked with a disposable authorized account later. Native catalog model/default discovery still has some process-environment assumptions independent of account auth; it should be audited separately. External keychain-only re-login after an earlier failed run remains QA-011 unless Bubble observes a successful login/run.

@@ -23,3 +23,11 @@ Fix-specific commands, results and remaining limitations are appended below.
 - Broader suite also found a preexisting flaky Orgo assertion: its two-character fake password `pw` could randomly occur in a cryptographic viewer ticket. The fixture now uses a distinctive synthetic password; it still checks that the password is absent. No application-secret handling was relaxed.
 
 A complete final suite after all fixes is recorded below; baseline Chrome integration failures are tracked separately, never silently suppressed as passes.
+
+## Harness sign-in durability
+
+- Typecheck passed; **10 focused files / 129 tests passed**, including provider connections, account assignment, login workers, onboarding, settings, shelf discovery and profile overrides.
+- Six new profile tests include a real subprocess restart with no original profile environment variables, unchanged synthetic credentials, implicit default preservation and safe metadata handling.
+- Three node completion tests cover success without UI polling, failed login, and isolation from another account's rejected login.
+- Original directory-drift reproduction now passes for Claude, Codex and Hermes: [HARNESS_RETEST.json](HARNESS_RETEST.json). Missed UI completion cleanup is reproduced and repaired with synthetic workers: [HARNESS_COMPLETION_EVIDENCE.json](HARNESS_COMPLETION_EVIDENCE.json).
+- Actual OAuth/keychain credentials were not accessed; the owner's exact symptom still requires an authorized disposable-account follow-up.

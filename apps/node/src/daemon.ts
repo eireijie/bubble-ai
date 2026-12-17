@@ -161,7 +161,13 @@ export class NodeDaemon {
   /** the Apple status last sent with the capabilities */
   private appleSent = "";
   /** sign-ins running for those accounts */
-  private logins = new HarnessLogins();
+  private logins = new HarnessLogins((login) => {
+    // OAuth may finish after the window closes. Clear durable rejection state at completion,
+    // rather than depending on the UI's next status poll (keychain logins change no file stamp).
+    if (login.status !== "done") return;
+    this.accounts.forgetChecks(login.harness, login.account);
+    void this.refreshSignIns().catch(() => {});
+  });
   /** sign-ins to model providers this device runs for the hub (Settings → Models) */
   private modelLogins: ModelLogins;
   /** this device's own Codex sign-in, kept in step with the connections that share it */
@@ -1110,7 +1116,7 @@ export class NodeDaemon {
 
   /** Skills and MCP servers the harnesses here already have, for "On your devices" (secret values stay here). */
   private async sendShelf() {
-    const items = await scanShelf({ home: this.cfg.harnessHome }).catch((err) => (this.log(`couldn't look through the harnesses' skills and apps: ${(err as Error).message}`), []));
+    const items = await scanShelf(this.accounts.homes()).catch((err) => (this.log(`couldn't look through the harnesses' skills and apps: ${(err as Error).message}`), []));
     this.send({ type: "shelf", items });
   }
 
@@ -1179,7 +1185,7 @@ export class NodeDaemon {
    * the device reads and writes the files itself, so the hub names a harness and a change, never a path.
    */
   private async harnessSettings(msg: Extract<HubToNode, { type: "harness_settings" | "harness_settings_change" | "harness_skill" | "harness_open_config" | "harness_account" }>) {
-    const base = { home: this.cfg.harnessHome };
+    const base = this.accounts.homes();
     const known = (id: string) => {
       if (!(SETTINGS_HARNESSES as readonly string[]).includes(id)) throw new Error(`Bubble AI can't change ${harnessLabel(id)}'s settings yet`);
     };
@@ -1228,7 +1234,7 @@ export class NodeDaemon {
     if (action.op === "login_status") {
       const status = this.logins.status(action.loginId);
       if (status.status === "done") {
-        a.forgetChecks(harness);
+        a.forgetChecks(harness, status.account);
         void this.refreshSignIns();
       }
       return status;

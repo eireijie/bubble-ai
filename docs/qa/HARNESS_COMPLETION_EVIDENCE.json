@@ -1,0 +1,15 @@
+{
+  "scope": "synthetic successful CLI exit; no OAuth or keychain access",
+  "records": [
+    {
+      "scenario": "baseline callback behavior (no UI status poll)",
+      "workerStatus": "done",
+      "afterRestartWithSuccessfulSyntheticProbe": false
+    },
+    {
+      "scenario": "completion callback fix (no UI status poll)",
+      "workerStatus": "done",
+      "afterRestartWithSuccessfulSyntheticProbe": true
+    }
+  ]
+}

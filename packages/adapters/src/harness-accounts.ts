@@ -56,11 +56,44 @@ const askHarness: SignInProbe = (harness, binary, env) =>
   });
 
 export class HarnessAccounts {
+  private defaultDirs: Record<string, string>;
+
   constructor(
     /** Bubble AI's folder on the device (~/.bubble-ai) */
     private wispDir: string,
     private h: HarnessHomes = {},
-  ) {}
+  ) {
+    // GUI/service launches do not inherit a terminal's profile variables. Remember an explicit
+    // profile once, then use it for lookup, login, probes and runs without moving credentials.
+    const file = path.join(wispDir, "harness-default-profiles.json");
+    let saved: Record<string, string> = {};
+    try {
+      const value = JSON.parse(fs.readFileSync(file, "utf8"));
+      saved = Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === "string" && path.isAbsolute(entry[1])));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw new Error(`Couldn't read harness profile locations in ${file}`, { cause: err });
+    }
+    const selected = { ...saved };
+    const legacy: Record<string, string | undefined> = { "claude-code": h.claudeDir, codex: h.codexHome, hermes: h.hermesHome };
+    for (const [id, spec] of Object.entries(HARNESS_SPECS)) {
+      if (!spec.accounts) continue;
+      const explicit = h.home !== undefined || h.dirs?.[id] !== undefined || legacy[id] !== undefined || !!process.env[spec.env];
+      if (explicit) selected[id] = path.resolve(harnessDir(id, h)!);
+    }
+    this.defaultDirs = selected;
+    this.h = { ...h, dirs: { ...h.dirs, ...selected } };
+    if (JSON.stringify(selected) !== JSON.stringify(saved)) {
+      fs.mkdirSync(wispDir, { recursive: true });
+      const temp = `${file}.${process.pid}.tmp`;
+      fs.writeFileSync(temp, JSON.stringify(selected, null, 2), { mode: 0o600 });
+      fs.renameSync(temp, file);
+    }
+  }
+
+  /** The same selected profiles for settings and skill discovery. */
+  homes(): HarnessHomes {
+    return { ...this.h, dirs: { ...this.h.dirs } };
+  }
 
   private probed = new Map<string, { at: number; signedIn: boolean | null }>();
 
@@ -94,11 +127,11 @@ export class HarnessAccounts {
     return HARNESS_SPECS[harness].accountDir?.(root) ?? root;
   }
 
-  /** Point a run (or a sign-in) at an account's folder; nothing for the default one. */
+  /** Default profiles stay implicit unless explicitly selected, preserving normal keychain identity. */
   env(harness: string, account: string | undefined): Record<string, string> {
     const spec = HARNESS_SPECS[harness];
-    if (!account || account === "default" || !spec?.accounts) return {};
-    const dir = this.dir(harness, account);
+    if (!spec?.accounts || ((!account || account === "default") && !this.defaultDirs[harness])) return {};
+    const dir = this.dir(harness, account ?? "default");
     return { [spec.env]: spec.envValue?.(dir) ?? dir };
   }
 
@@ -151,9 +184,9 @@ export class HarnessAccounts {
   }
 
   /** A sign-in finished: ask again next time instead of repeating the old answer. */
-  forgetChecks(harness?: string) {
+  forgetChecks(harness?: string, account?: string) {
     this.probed.clear();
-    if (harness) this.writeFailed(Object.fromEntries(Object.entries(this.readFailed()).filter(([k]) => !k.startsWith(`${harness}\n`))));
+    if (harness) this.writeFailed(Object.fromEntries(Object.entries(this.readFailed()).filter(([k]) => account ? k !== `${harness}\n${account}` : !k.startsWith(`${harness}\n`))));
   }
 
   private get failedFile() {

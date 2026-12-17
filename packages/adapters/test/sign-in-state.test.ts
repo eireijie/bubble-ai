@@ -15,7 +15,7 @@ describe("asking a harness whether it's signed in", () => {
   it("asks Claude Code when its files show no login, instead of leaving it unknown or signed out", async () => {
     const yes = vi.fn(async () => true);
     expect((await accounts().listChecked("claude-code", undefined, yes))[0].signedIn).toBe(true);
-    expect(yes).toHaveBeenCalledWith("claude-code", "claude", {});
+    expect(yes).toHaveBeenCalledWith("claude-code", "claude", { CLAUDE_CONFIG_DIR: path.join(home, ".claude") });
     expect((await accounts().listChecked("claude-code", undefined, async () => false))[0].signedIn).toBe(false);
   });
   it("doesn't ask when the files already show a login", async () => {
