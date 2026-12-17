@@ -45,6 +45,7 @@ import { isNearBottom, openUnreadScrollTop, scrollTopForTarget, shouldFollowLate
 import { useChangedSinceMount, useFreshIds } from "../motion.ts";
 import { TeamInfo, type InfoTab } from "../components/TeamInfo.tsx";
 import { chatName, isGrouped, needsStamp, snippetOf, stampLabel, startsChat, toolLine } from "../chatFormat.ts";
+import { canRecognize, listenPlan, type VoiceSettings } from "../voice/providers.ts";
 import { AgentChatSetup } from "../components/AgentChatSetup.tsx";
 import { CheckbackLabel, ClosedLine, LoopParts } from "../components/Loops.tsx";
 import { isFirstChat } from "../components/onboarding/FirstChat.tsx";
@@ -75,6 +76,15 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   const loadChannel = useStore((s) => s.loadChannel);
   const names = useNames();
   const [calling, setCalling] = useState(!!route.call);
+  const [voiceProblem, setVoiceProblem] = useState<string | null>(null);
+  const beginCall = async () => {
+    try {
+      const settings = await api<VoiceSettings>("GET", "/api/voice/settings");
+      const plan = listenPlan(settings);
+      if (plan.problem) { setVoiceProblem(plan.problem); return; }
+      setVoiceProblem(null); setCalling(true);
+    } catch { setVoiceProblem("Couldn't check voice setup. Open Voice settings or try again."); }
+  };
   const [bannerSlot, setBannerSlot] = useState<HTMLDivElement | null>(null);
   // how tall the suggestion floating under the header is, so the first message (or date) starts below it
   const [bannerH, setBannerH] = useState(0);
@@ -224,7 +234,8 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
             <CallScreen key={`${channel.id}:${callee.id}`} agent={callee} channelId={channel.id} mention={!dmAgent} onClose={(record) => { setCalling(false); if (record) setCallRecord({ ...record, channelId: channel.id }); if (route.call) go({ view: "chat", channelId: channel.id, threadId: null }); }} />
           </Suspense>
         )}
-        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={dmAgent ? `Ask ${dmAgent.name}` : `Message ${channel.name}`} onDetails={openAgent} onCall={callee && !calling ? () => setCalling(true) : undefined} callName={callee?.name} /></div>}
+        {voiceProblem && <div role="status" className="mx-4 mb-2 rounded-xl border border-line p-3 text-sm"><p>{voiceProblem}</p><a href="#/settings/voice" className="mt-1 inline-block font-medium underline">Set up voice</a><button type="button" className="ml-4 text-muted" onClick={() => setVoiceProblem(null)}>Dismiss</button></div>}
+        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={dmAgent ? `Ask ${dmAgent.name}` : `Message ${channel.name}`} onDetails={openAgent} onCall={callee && !calling ? () => void beginCall() : undefined} callName={callee?.name} /></div>}
         </BannerSlot.Provider>
       </div>
       {route.threadId && <ThreadPanel key={route.threadId} messageId={route.messageId} channelId={channel.id} rootId={route.threadId} agentId={dmAgent?.id} />}
@@ -1842,7 +1853,7 @@ function useDictation(onText: (text: string) => void, resetKey = "") {
     setOn(true);
     r.start();
   };
-  return { supported: !!Ctor, on, toggle };
+  return { supported: canRecognize() && !!Ctor, on, toggle };
 }
 
 export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string }) {
