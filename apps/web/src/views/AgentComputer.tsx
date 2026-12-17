@@ -106,7 +106,7 @@ export function RoutinesPanel({ agent, active, start, onStarted }: { agent: Agen
           {routines.map((r) => {
             const next = r.schedule && r.enabled && r.status === "ready" ? nextRun(r.schedule, r.timezone) : null;
             // one line: its state when it isn't simply on, when it runs, and what it is waiting for
-            const when = r.schedule ? `${describeCron(r.schedule)}${r.timezone !== TZ ? ` (${r.timezone})` : ""}` : "When asked";
+            const when = r.schedule ? `${describeCron(r.schedule)} (${r.timezone})` : "When asked";
             const line = [!r.enabled ? "Paused" : null, when, next && waitingFor ? `waits for ${waitingFor}` : null].filter(Boolean).join(" · ");
             const details = [next ? `Next ${next.toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : null, r.lastRunAt ? `last asked ${timeAgo(r.lastRunAt)}` : null, r.lastCompletedAt ? `last done ${timeAgo(r.lastCompletedAt)}` : null].filter(Boolean).join(" · ");
             return (
@@ -114,6 +114,7 @@ export function RoutinesPanel({ agent, active, start, onStarted }: { agent: Agen
                 <button type="button" onClick={() => setScheduling(r)} title={details || undefined} className="min-w-0 flex-1 text-left">
                   <span className="block truncate font-medium">{r.name}</span>
                   <span className="block truncate text-[13px] text-muted">{line}</span>
+                  {details && <span className="block text-xs text-muted">{details}</span>}
                 </button>
                 <Button className="h-8!" disabled={r.status !== "ready"} onClick={() => run(r)}>
                   <Play size={14} /> Run now
