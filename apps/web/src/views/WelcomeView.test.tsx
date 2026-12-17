@@ -161,11 +161,16 @@ describe("the agent exists from Your agent on", () => {
   it("Its AI points that same agent at what was chosen, installing a harness the device doesn't have", async () => {
     vi.mocked(api).mockResolvedValue({});
     await pointAgentAt({ id: "a1", name: "Juno", nodeId: "mac" }, device, "codex", "mc_1", []);
-    expect(api).toHaveBeenCalledExactlyOnceWith("PATCH", "/api/agents/a1", { harness: "codex", settings: { connectionId: "mc_1" } });
+    expect(api).toHaveBeenCalledExactlyOnceWith("PATCH", "/api/agents/a1", { harness: "codex", nodeId: "mac", settings: { runIn: "device", connectionId: "mc_1" } });
     vi.mocked(api).mockClear();
     await pointAgentAt({ id: "a1", name: "Juno", nodeId: null }, device, "kimi", null, []);
     expect(api).toHaveBeenNthCalledWith(1, "POST", "/api/nodes/mac/install", { harness: "kimi" });
-    expect(api).toHaveBeenLastCalledWith("PATCH", "/api/agents/a1", { harness: "kimi", nodeId: "mac", settings: { connectionId: null } });
+    expect(api).toHaveBeenLastCalledWith("PATCH", "/api/agents/a1", { harness: "kimi", nodeId: "mac", settings: { runIn: "device", connectionId: null } });
+  });
+  it("switches an existing AI to the selected device without retaining the other harness's model", async () => {
+    vi.mocked(api).mockResolvedValue({});
+    await pointAgentAt({ id: "a1", name: "Juno", nodeId: "old-device", harness: "opencode" }, device, "codex", null, []);
+    expect(api).toHaveBeenLastCalledWith("PATCH", "/api/agents/a1", { harness: "codex", model: null, nodeId: "mac", settings: { runIn: "device", connectionId: null, effort: null } });
   });
   it("gives it a computer of its own for an AI that only runs inside one", async () => {
     vi.mocked(api).mockResolvedValueOnce({ id: "vm1" }).mockResolvedValueOnce({});
