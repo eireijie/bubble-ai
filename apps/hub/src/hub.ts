@@ -2501,7 +2501,7 @@ export class Hub {
       background ? `Other agents in the workspace: ${others.join(", ") || "none yet"}.` : `You are replying in ${where}. Other agents in the workspace: ${others.join(", ") || "none yet"}.`,
       channelNotes ? `\n## This channel\n${channelNotes}` : "",
       teamNotes ? `\n${teamNotes}` : "",
-      `Your memory vault: your private notes live under agents/${agent.id}/ (shorthand me/), shared notes under shared/, and people may give you other folders. Use the wisp MCP tools (memory_search, memory_read, memory_write, memory_remember, memory_share, memory_handoff) when they are available, and follow your memory skill (me/skills/memory/SKILL.md) whenever you save something.`,
+      `Your memory vault: your private notes live under agents/${agent.id}/ (shorthand me/), shared notes under shared/, and people may give you other folders. Use the wisp MCP tools (memory_search, memory_read, memory_write, memory_remember, memory_share, memory_handoff) when they are available, and read your memory skill with memory_read({path: "me/skills/memory/SKILL.md"}) before saving. Vault paths are virtual paths on the Bubble server, never local filesystem paths; do not open them with shell or filesystem tools.`,
       background ? "" : `Your final reply is posted in the chat. Do the work first with your tools (run it, check it, look it up), then reply with what you did or found, briefly and plainly. Don't describe a plan you could just carry out.`,
       background ? "" : `Files people mention are usually in your working folder; look there first before searching the whole computer.`,
       // "Can edit files" (option B): the harness's own shell and file tools write only in the working folder and folders named at the device

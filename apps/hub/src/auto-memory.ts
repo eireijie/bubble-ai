@@ -316,7 +316,7 @@ export class AutoMemory {
       `\n## What to do`,
       `- For each item, decide whether anything is worth keeping: a decision, a preference, a result someone will need again, how a connected app or site works, a fact about a project or person. Skip small talk, one-off answers and anything memory already has.`,
       `- Search first (memory_search) and update the note that's already there instead of making another one.`,
-      `- Facts about a person: memory_remember. Everything else: memory_write, following your memory skill (me/skills/memory/SKILL.md): one idea per note, a clear title, and [[links]] to the related notes and the hub note of its project, topic or person (make the hub note if it's missing).`,
+      `- Facts about a person: memory_remember. Everything else: memory_write, following the skill returned by memory_read({path: "me/skills/memory/SKILL.md"}) (this is a virtual vault path, not a local file): one idea per note, a clear title, and [[links]] to the related notes and the hub note of its project, topic or person (make the hub note if it's missing).`,
       `- Things other agents or people should know go in shared/ (or the team's folder); your own working notes in me/.`,
       skillItems.length
         ? `- ${skillItems.length === 1 ? `Item ${skillItems[0]}` : `Items ${skillItems.join(", ")}`}: save how to do it with skill_save (short numbered steps with the specifics that mattered, and where to stop and ask a person).${learned.length ? ` If one of your skills already covers it (${learned.map((s) => `/${s.slug}`).join(", ")}), save under that name to update it.` : ""}`
