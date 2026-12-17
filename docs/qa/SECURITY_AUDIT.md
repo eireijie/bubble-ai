@@ -73,3 +73,17 @@ Ran a separate temporary hub and a fake WebSocket node. The node reported capabi
 - Dedicated agent VM desktops share files/OS identity/harness credentials. Per-agent display/browser isolation provides UX separation, not security separation.
 
 Fix and re-test results are appended after implementation. No owner device or actual credential was used in these reproductions.
+
+## Fix and re-test
+
+Core now refuses creation of personal screen computers, screen roles, host screenshots/input/control/view tickets, host PTYs and native keyboard takeover with an actionable 410 response. Legacy records cannot serve cached frames or redeem old viewer tickets. Merely changing a feature flag, a screen code, `shareScreen`, `allowFullAccess`, or a legacy VNC port does not restore that authority.
+
+The node independently refuses host computer actions except separately authorized `fs_*` file operations, host streaming/tunnels, screen unlock and PTYs. Spoofing a VM terminal with a native takeover request is refused too. Core no longer constructs native Mac/Windows/X11 host-control drivers or starts the built-in remote-desktop server. Dedicated VM drivers, screens, VNC and guest terminals remain. No installed third-party service, owner config or stored credential was deleted, changed or stopped.
+
+Desktop screen/input permission prompts, auto-enable logic, tray screen/code controls, automatic RustDesk installation and CLI screen/RD setup entry points are removed or made inert. Web device sheets no longer offer Watch/Take over or screen switches; legacy personal thumbnails are suppressed. MCP no longer registers `device_run` or offers personal screen tools just because file access exists. Native harness execution in explicitly assigned working folders remains an intentional execution feature, with the trust limits described above.
+
+The optional external RD feature is off by default, including legacy feature presets. It allows the user to add a link to their own already configured app and explicitly explains that sign-in happens there. Bubble does not relay that connection, supply its password, install a server or claim to verify external authentication. A general downloadable code-mod system remains missing; this is the existing declarative opt-in external-app feature, not a new mod loader.
+
+[Re-test JSON](SECURITY_RETEST.json): fake node, `remoteDesktop: false`, owner and legacy personal screen record. Creation, control, screenshot, input, view and terminal requests all return **410**; unauthenticated attempts still fail; **zero control requests dispatched to the fake node**. No host viewer ticket can be minted. [Native device sheet](screens/59-fixed-device-no-host-control.png), [More without screen role](screens/60-fixed-device-more.png).
+
+Automated regression coverage includes legacy caches/tickets, direct malicious hub protocol calls, spoofed VM takeover, inert legacy local switches, preserved VM terminal relay, file approvals/ownership and source desktop permission/menu checks. The separate VM ticket revocation issue (QA-010) remains; host removal does not fix its issuing-session binding. Owner OAuth, real personal screens and mobile hardware were not used.

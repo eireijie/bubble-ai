@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import WebSocket from "ws";
-import { ComputerAction, PAUSED_HOW, TRANSFER_ACTIONS, envVar, isTransientError, tunnelFrame, type Actor, type Computer, type ComputerController, type ComputerSpec, type NodeToHub, type OrgoConfig, type Screenshot } from "@bubble-ai/core";
+import { ComputerAction, HOST_CONTROL_REMOVED, isFileAction, PAUSED_HOW, TRANSFER_ACTIONS, envVar, isTransientError, tunnelFrame, type Actor, type Computer, type ComputerController, type ComputerSpec, type NodeToHub, type OrgoConfig, type Screenshot } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import { OrgoClient } from "./orgo.ts";
 import { relayVnc } from "./vnc-relay.ts";
@@ -161,6 +161,7 @@ export class Computers {
    * the device may make sooner. Screens without a code open as they always have.
    */
   async unlockScreen(c: Computer, purpose: string, code: string | undefined, until: number): Promise<number> {
+    if (c.kind === "device") throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     const kind = this.codeKind(c);
     if (!kind) return until;
     const label = kind === "pin" ? "PIN" : "password";
@@ -224,6 +225,7 @@ export class Computers {
    * the workspace's, so its owners.
    */
   canUseShell(c: Computer, userId: string): boolean {
+    if (c.kind === "device") return false;
     if (!featureOn(this.hub.store, c.workspaceId, "code") || !this.canUse(c, userId)) return false;
     if (c.kind === "orgo") return this.hub.store.role(c.workspaceId, userId) === "owner";
     const node = c.nodeId ? this.hub.store.node(c.nodeId) : undefined;
@@ -413,6 +415,7 @@ export class Computers {
   /** `borrowed`: an agent using a person's own computer they allowed it ("Use my computers", device-use.ts), already checked. */
   /** `screen`: a person (or a thumbnail) acting on that agent's own screen on the shared computer; an agent always acts on its own. */
   async act(c: Computer, action: ComputerAction, by: Actor, opts: { timeoutMs?: number; requester?: string | null; borrowed?: boolean; screen?: string } = {}): Promise<unknown> {
+    if (c.kind === "device" && !isFileAction(action)) throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     const ctl = this.control.get(c.id);
     const transfer = (TRANSFER_ACTIONS as readonly string[]).includes(action.action);
     // moving files and clipboard text doesn't need control: it doesn't touch the screen
@@ -578,7 +581,7 @@ export class Computers {
     // its files and clipboard go through the agent's own folder on the device, not Bubble AI's file transfer
     if ((TRANSFER_ACTIONS as readonly string[]).includes(action.action)) throw new ComputerError(`${c.name} is ${name}'s own screen; its files and clipboard stay with ${name}. Use the screen, or ask ${name} in chat for a file.`, 403);
     // an agent running elsewhere uses it only when its owner allowed that (Use my computers)
-    const why = borrowed ? null : this.whyNotOnDevice(c, by.id);
+    const why = borrowed || isFileAction(action) ? null : this.whyNotOnDevice(c, by.id);
     if (why) throw new ComputerError(why, 403);
     if (!owner || requester !== owner) throw new ComputerError(`${c.name} is ${name}'s own screen, so you can only use it for things ${name} asked for. Use a VM for this instead.`, 403);
   }
@@ -586,10 +589,7 @@ export class Computers {
   /** Why this agent can't have a device's screen as its computer, or null when it can: it has to run on that device. */
   whyNotOnDevice(c: Pick<Computer, "kind" | "name" | "nodeId">, agentId: string | null, nodeId?: string | null): string | null {
     if (c.kind !== "device") return null;
-    const agent = agentId ? this.hub.store.agent(agentId) : undefined;
-    const runsOn = nodeId !== undefined ? nodeId : agent?.nodeId;
-    if (runsOn && runsOn === c.nodeId) return null;
-    return `${c.name} is a person's own computer. Only agents that run on it can use its screen; to have an agent work there, run the agent on ${c.name}, or let it use ${c.name} (Use my computers, on its Computer page).`;
+    return HOST_CONTROL_REMOVED;
   }
 
   /** Add a line to the computer's activity, folding repeats of the same thing into one. */
@@ -626,6 +626,7 @@ export class Computers {
 
   /** The screen as it looks now (or within `maxAgeMs`), for thumbnails. */
   async latest(c: Computer, maxAgeMs = 5000): Promise<Frame> {
+    if (c.kind === "device") throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     // a screen with a code is asked every time, so a picture from while it was open isn't served once it's closed
     const f = this.codeKind(c) ? undefined : this.frames.get(c.id);
     if (f && Date.now() - f.at < maxAgeMs) return f;
@@ -653,6 +654,7 @@ export class Computers {
   }
 
   take(c: Computer, userId: string, screen?: string) {
+    if (c.kind === "device") throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     if (!this.canSee(c, userId)) throw new ComputerError("only its owner can use this screen", 403);
     if (!this.canUse(c, userId)) throw new ComputerError(this.notYours(c), 403);
     const cur = this.control.get(c.id);
@@ -758,6 +760,7 @@ export class Computers {
    * first, while the viewer watches; the device checks it again when the viewer connects.
    */
   async ticket(c: Computer, userId: string, code?: string, screen?: string): Promise<string> {
+    if (c.kind === "device") throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     if (!this.canSee(c, userId)) throw new ComputerError("only its owner can watch this screen", 403);
     // a live VNC view carries keys and clicks whatever the page shows, so it's for people who can use it
     if (this.transport(c) === "vnc" && !this.canUse(c, userId)) throw new ComputerError(this.notYours(c), 403);
@@ -776,7 +779,7 @@ export class Computers {
     if (!t) return null;
     this.tickets.delete(ticket!);
     const c = this.hub.store.computer(computerId);
-    if (t.expires < Date.now() || t.computerId !== computerId || !c || !this.canSee(c, t.userId)) return null;
+    if (t.expires < Date.now() || t.computerId !== computerId || !c || c.kind === "device" || !this.canSee(c, t.userId)) return null;
     if (t.kind === "vnc" && !this.canUse(c, t.userId)) return null;
     return t;
   }
@@ -788,7 +791,7 @@ export class Computers {
 
   /** A browser watching a screen through frames; it can send input once it has control. */
   addFrameViewer(c: Computer, socket: WebSocket, userId: string) {
-    if (!this.canSee(c, userId)) return socket.close(4403, "forbidden");
+    if (c.kind === "device" || !this.canSee(c, userId)) return socket.close(4403, "forbidden");
     const viewer = { socket, userId };
     let set = this.viewers.get(c.id);
     if (!set) this.viewers.set(c.id, (set = new Set()));

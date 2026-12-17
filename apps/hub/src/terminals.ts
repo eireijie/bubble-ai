@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import type { WebSocket } from "ws";
 import { TERM_PREFIX, tunnelFrame, type Computer, type RunCredential } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
@@ -70,6 +71,7 @@ export class Terminals {
 
   /** Why this person can't open a terminal on it, or null when they can. */
   refusal(c: Computer, userId: string): { status: number; error: string } | null {
+    if (c.kind === "device") return { status: 410, error: HOST_CONTROL_REMOVED };
     if (!featureOn(this.hub.store, c.workspaceId, "code")) return { status: 403, error: "Code isn't added. Add it in the Marketplace." };
     if (c.kind === "orgo") return { status: 400, error: "Terminals on cloud computers aren't ready yet." };
     if (!this.hub.computers.canUseShell(c, userId)) {

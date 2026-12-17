@@ -174,22 +174,21 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
             </div>
             {n?.update?.message && <p className={cx("px-0.5 text-[13px] whitespace-pre-wrap", n.update.state === "failed" ? "text-bad" : "text-muted")}>{n.update.message}</p>}
             {c && c.kind !== "device" ? <StartProblem computer={c} className="px-0.5" /> : c?.status === "error" && c.statusText && <p className="px-0.5 text-[13px] text-bad">{c.statusText}</p>}
-            <div className="flex gap-2">
+            {!n && c?.kind !== "device" && <div className="flex gap-2">
               <Button variant="primary" className="flex-1" disabled={busy || !screenReady} onClick={() => void run(() => open(false))}>
                 Watch
               </Button>
               <Button className="flex-1" disabled={busy || !canEdit || !screenReady || (!!c?.controller && c.controller.id !== me.user.id)} onClick={() => void run(() => open(true))}>
                 Take over
               </Button>
-            </div>
+            </div>}
             <div className={cx(CARD, "m-details-cards")}>
               {/* the hub has one switch for both today: the first sets it, the second shows it */}
-              <SwitchRow label="Run commands and files" on={sw.on} disabled={busy || sw.there || !n?.mine} onChange={n ? (on) => void setScreen(on) : undefined} />
-              <SwitchRow label="See and use the screen" on={sw.on} value={sw.on ? "On" : "Off"} />
+              {n ? <p className="px-3 py-3 text-[13px] text-muted">This device runs AI tools. Personal screen, keyboard and shell control are unavailable in Bubble AI. Use a dedicated agent desktop, or configure and sign into your own remote-desktop app.</p> : <Fact label="Agent desktop" value="Dedicated computer" />}
               {n && <Row label="Ask me" value={ask?.level ? ASK_LEVELS.find((l) => l.id === ask.level)!.label : "Not used yet"} onClick={() => setSub("ask")} />}
               <Row label="More" onClick={() => setSub("more")} />
             </div>
-            {block && !block.starting && (
+            {!n && block && !block.starting && (
               <p className="px-1 text-[13px] text-muted" data-testid="watch-block">
                 {block.text}{" "}
                 {block.start && canEdit && (
@@ -199,7 +198,7 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
                 )}
               </p>
             )}
-            {sw.there && <p className="px-1 text-[13px] text-muted">Set on this computer.</p>}
+            {!n && sw.there && <p className="px-1 text-[13px] text-muted">Set on this computer.</p>}
             {error && (
               <p role="alert" className="px-1 text-[13px] text-bad">
                 {error}
@@ -388,7 +387,7 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
                 Not set
               </option>
             )}
-            {(Object.keys(ROLE_LABEL) as DeviceRole[]).map((r) => (
+            {(["vms", "headless"] as DeviceRole[]).map((r) => (
               <option key={r} value={r} disabled={r === "vms" && !!vmNo}>
                 {ROLE_LABEL[r]}
               </option>
@@ -694,9 +693,7 @@ function WorksOnPicker({ agent: a, node: n, screen, vms, busy, onPick }: { agent
       }}
       className="h-8 max-w-[7.5rem] shrink-0 rounded-lg border border-line bg-panel px-2 text-xs text-ink"
     >
-      <option value="screen" disabled={!caps?.screen.ok && value !== "screen"}>
-        {caps?.screen.ok || value === "screen" ? "This screen" : caps?.screen.off ? "This screen (off)" : "This screen (not available)"}
-      </option>
+
       {vms.map((c) => (
         <option key={c.id} value={c.id}>
           {c.name}
@@ -722,8 +719,6 @@ const FIELD_HINT = {
  */
 function RemoteDesktop({ node: n, onChange }: { node: NodeInfo; onChange: () => void }) {
   const [editing, setEditing] = useState(false);
-  const [showRustdesk, setShowRustdesk] = useState(false);
-  const rustdesk = n.capabilities?.rustdesk;
   const own = n.remoteDesktop;
   const save = async (remoteDesktop: OwnRemoteDesktop | null) => {
     await api("PATCH", `/api/nodes/${n.id}`, { remoteDesktop });
@@ -735,41 +730,16 @@ function RemoteDesktop({ node: n, onChange }: { node: NodeInfo; onChange: () => 
   };
   return (
     <section className="rounded-[12px] bg-card p-3.5">
-      {rustdesk && <RemoteRow label="RustDesk" value={formatRustdeskId(rustdesk.id)} copy={rustdesk.id} link={`rustdesk://${encodeURIComponent(rustdesk.id)}`} />}
       {own && !editing && <RemoteRow label={own.app === "other" && own.name ? own.name : REMOTE_APPS[own.app].label} value={REMOTE_APPS[own.app].field === "id" ? formatRustdeskId(own.value) : own.value} copy={own.value} link={remoteDesktopLink(own)} onChange={() => setEditing(true)} onRemove={remove} />}
       {editing ? (
         <OwnAppForm node={n} current={own ?? null} onSave={save} onCancel={() => setEditing(false)} />
-      ) : !rustdesk && !own ? (
-        showRustdesk ? (
-          <div className="space-y-2 text-sm">
-            <p className="text-muted">Run this on {n.name}.</p>
-            <CopyBlock text="bubble-ai node rustdesk" />
-            <button className="text-xs text-muted hover:text-ink" onClick={() => setShowRustdesk(false)}>
-              Back
-            </button>
-          </div>
-        ) : (
-          <div className="grid gap-2">
-            <button onClick={() => setShowRustdesk(true)} className="rounded-xl border border-line2 p-3 text-left hover:bg-hover">
-              <div className="text-sm font-medium flex items-center gap-1.5">
-                <Download size={15} /> Set up RustDesk
-              </div>
-            </button>
-            <button onClick={() => setEditing(true)} className="rounded-xl border border-line p-3 text-left hover:bg-hover">
-              <div className="text-sm font-medium flex items-center gap-1.5">
-                <Link2 size={15} /> I already use one
-              </div>
-              {!!n.capabilities?.remoteApps?.length && <p className="mt-0.5 text-xs text-muted">{`${n.capabilities.remoteApps.map((a) => REMOTE_APPS[a as RemoteApp]?.label ?? a).join(", ")} ${n.capabilities.remoteApps.length === 1 ? "is" : "are"} on ${n.name}.`}</p>}
-            </button>
-          </div>
-        )
-      ) : (
-        !own && (
-          <button className="mt-2 text-xs text-muted hover:text-ink" onClick={() => setEditing(true)}>
-            Add another app you use
-          </button>
-        )
-      )}
+      ) : !own ? (
+        <div className="space-y-3 text-sm">
+          <p className="text-muted">Set up and sign into your own remote-desktop system first. Bubble AI only opens its link; it does not authenticate or control the device.</p>
+          <Button onClick={() => setEditing(true)}>Add an app I already use</Button>
+        </div>
+      ) : null}
+
     </section>
   );
 }

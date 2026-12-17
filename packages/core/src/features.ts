@@ -19,7 +19,7 @@ export const FEATURE_INFO: Record<FeatureKey, { name: string; description: strin
   tasks: { name: "Tasks board", description: "Give out work and track it from start to done.", words: "Hand out work", section: "people", group: "many" },
   buddy: { name: "Desk buddy", description: "A small bubble on your desktop that shows what your agents are up to.", words: "Bubble on your desktop", section: "computer", group: "extras" },
   invite: { name: "Invite people", description: "Let other people into this workspace. Adds a People page and lets agents answer more than just you.", words: "Bring people in", section: "people", group: "extras" },
-  remoteDesktop: { name: "Remote desktop", description: "Reach your devices from anywhere with RustDesk, from each device's page.", words: "Reach your computers", section: "computer", group: "extras" },
+  remoteDesktop: { name: "Remote desktop", description: "Open your own remote-desktop app. Configure it and sign in there first; Bubble AI supplies no screen control.", words: "Reach your computers", section: "computer", group: "extras" },
   storage: { name: "Storage", description: "Let agents use files on your Nextcloud, NAS, Google Drive or Dropbox.", words: "Nextcloud, NAS, Google Drive, Dropbox", section: "files", group: "extras" },
   apple: { name: "Apple", description: "Let agents use Messages (iMessage and SMS), Contacts, Calendar, Reminders and Location through your Mac and iPhone.", words: "iMessage, Contacts, Calendar, Reminders, Location", section: "apple", group: "extras" },
   code: { name: "Code", description: "A terminal view where agents code side by side and you can jump in.", words: "Terminals, side by side", section: "computer", group: "extras" },
@@ -60,7 +60,7 @@ export const UNLISTED_FEATURES: readonly FeatureKey[] = [];
 export const MODS_NEED_OK: readonly FeatureKey[] = ["background", "teach", "invite", "remoteDesktop", "storage", "code", "apple"];
 
 /** Items that stay out until someone adds them, even for organizations from before Features. */
-const OFF_UNTIL_ADDED: readonly FeatureKey[] = ["storage", "apple"];
+const OFF_UNTIL_ADDED: readonly FeatureKey[] = ["storage", "apple", "remoteDesktop"];
 
 const all = (on: boolean) => Object.fromEntries(FEATURE_KEYS.map((k) => [k, on])) as Features;
 const on = (keys: readonly FeatureKey[]) => Object.fromEntries(keys.map((k) => [k, true])) as Partial<Features>;

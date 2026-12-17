@@ -1,3 +1,4 @@
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, loopbackHost, parseCron, runsInVm, soulPath, soulTemplate, type Agent, type Computer, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
@@ -105,7 +106,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     return store
       .computers(c.workspaceId)
-      .filter((x) => computers.canSee(x, c.actor.id))
+      .filter((x) => x.kind !== "device" && computers.canSee(x, c.actor.id))
       .map((x) => computers.view(x));
   });
 
@@ -158,14 +159,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const caps = store.nodeCapabilities(node.id);
       const owner = node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner";
       if (body.kind === "device") {
-        if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: `${node.name} is ${owner}'s device; only ${owner} can use its screen` });
-        if (caps?.screen.off) return reply.code(400).send({ error: `${node.name}'s screen is off. ${SCREEN_OFF_HOW}` });
-        // one computer per device screen; asking again returns it
-        const existing = store.computersOnNode(node.id).find((x) => x.kind === "device");
-        if (existing) return computers.view(existing);
-        const comp = store.createComputer({ workspaceId: c.workspaceId, name: body.name ?? node.name, kind: "device", nodeId: node.id, config: body.vncPort ? { vncPort: body.vncPort } : {}, statusText: caps && !caps.screen.ok ? caps.screen.detail : "" });
-        computers.changed(comp.id);
-        return computers.view(comp);
+        return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
       }
       if (node.ownerId !== c.actor.id && !node.shared) return reply.code(403).send({ error: `${node.name} is ${owner}'s device; ask ${owner} to let others add VMs there (Devices)` });
       if (caps && !caps.vm.ok) return reply.code(400).send({ error: `${node.name} can't run VMs yet: ${caps.vm.detail}` });
@@ -285,6 +279,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const comp = own(c, (req.params as { id: string }).id);
     if (!comp) return reply.code(404).send({ error: "computer not found" });
+    if (comp.kind === "device") return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
     const body = parse(z.object({ code: SCREEN_CODE.optional(), agent: z.string().max(100).optional() }), req.body ?? {}, reply);
     if (!body) return;
     const agent = screenAgent(comp, body.agent);
@@ -303,14 +298,6 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.get("/api/terminals", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
-    // a connected device of yours offers a shell before anyone watched its screen (which is what made
-    // its computer until now): its computer is made here, like the first Watch makes it
-    if (featureOn(store, c.workspaceId, "code") && c.actor.kind === "user")
-      for (const n of store.nodes(c.workspaceId)) {
-        if (!hub.isNodeOnline(n.id) || (n.ownerId ? n.ownerId !== c.actor.id : c.viewer.role !== "owner")) continue;
-        if (store.computersOnNode(n.id).some((x) => x.kind === "device")) continue;
-        computers.changed(store.createComputer({ workspaceId: c.workspaceId, name: n.name, kind: "device", nodeId: n.id, config: {} }).id);
-      }
     return store
       .computers(c.workspaceId)
       .filter((x) => !hub.terminals.refusal(x, c.actor.id))

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
 import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent } from "@bubble-ai/adapters";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
@@ -14,11 +14,11 @@ import { MEMORY_ANSWER_MAX, memoryPrompt } from "@bubble-ai/core/src/memory-impo
 import { branchDiff, branchFiles, runChecks } from "./review.ts";
 import { runUpdate, version } from "@bubble-ai/update";
 import { ComputerHost, type Tunnel } from "./computers/index.ts";
-import { RemoteDesktopServer, type RemoteDesktopConfig } from "./computers/remote-desktop.ts";
+import { type RemoteDesktopConfig } from "./computers/remote-desktop.ts";
 import type { RustdeskConfig } from "./rustdesk.ts";
 import { detectRemoteApps } from "./remote-apps.ts";
 import { ScreenLock, type ScreenCode } from "./screen-lock.ts";
-import { TAKEOVER_HARNESSES, Terminals, deviceShell, sessionName, shellQuote, takeoverShell, tmuxSocket, vmShell } from "./terminals.ts";
+import { Terminals, sessionName, shellQuote, vmShell } from "./terminals.ts";
 import { HarnessLogins } from "./harness-login.ts";
 import { ModelLogins } from "./model-login.ts";
 import { importCodexSignin, SharedSignins } from "./shared-signin.ts";
@@ -139,7 +139,6 @@ export class NodeDaemon {
   private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig };
   /** the screen's code: checked here, with its own count of wrong tries */
   private lock: ScreenLock;
-  private remoteServer: RemoteDesktopServer;
   /** tunnels opened with the screen's code */
   private codeTunnels = new Set<string>();
   /** the Code mod's shells, here and in the VMs (keys: "dev:<computer>:<session>" or "vm:…") */
@@ -179,7 +178,6 @@ export class NodeDaemon {
   /** which harness made each remembered session (a session id means nothing to another harness) */
   private sessionHarness: Record<string, string>;
   /** per agent and thread (newest run): what resuming its harness session in a terminal needs. Only in memory: it holds sign-ins */
-  private takeovers = new Map<string, { sessionKey: string; harness: string; cwd: string; env: Record<string, string> }>();
   /** run results that couldn't be sent (the hub was away); sent as soon as it's back */
   private outbox: NodeToHub[] = [];
   /** when the hub replaced this connection with another one using the same token */
@@ -217,7 +215,6 @@ export class NodeDaemon {
     this.sharedSignins = new SharedSignins((m) => this.send(m), (l) => this.log(l));
     this.local = this.readLocal();
     this.lock = new ScreenLock(cfg.dir, () => this.local.code);
-    this.remoteServer = new RemoteDesktopServer(cfg.dir, log);
     this.api = new WispClient({ url: cfg.hub, token: cfg.token });
     this.accounts = new HarnessAccounts(cfg.dir, { home: cfg.harnessHome });
     this.registry = registry ?? deviceAdapters(cfg.harnesses);
@@ -245,7 +242,7 @@ export class NodeDaemon {
   private readLocal() {
     const file = readJson<Partial<NodeConfig>>(this.configFile, {});
     return {
-      shareScreen: !!(file.shareScreen ?? this.cfg.shareScreen) && !(file.noScreen ?? this.cfg.noScreen),
+      shareScreen: false,
       shareFiles: (file.shareFiles ?? this.cfg.shareFiles) !== false,
       paused: !!(file.paused ?? this.cfg.paused),
       code: file.screenCode ?? this.cfg.screenCode,
@@ -257,7 +254,7 @@ export class NodeDaemon {
 
   /** Remote Desktop's server runs while the screen is on and the device isn't paused. */
   private applyRemoteServer() {
-    this.remoteServer.set(this.local.shareScreen && !this.local.paused ? this.local.remote : null);
+    // Core never starts a personal-device remote desktop server. Legacy config is inert.
   }
 
   private closeTunnels() {
@@ -274,25 +271,20 @@ export class NodeDaemon {
   private async openTerminal(msg: Extract<HubToNode, { type: "term_open" }>) {
     const { termId, computer } = msg;
     const closed = (error?: string, exited?: boolean) => this.send({ type: "term_closed", termId, error, exited });
+    if (computer.kind === "device" || msg.takeover) return closed(HOST_CONTROL_REMOVED);
     if (this.local.paused) return closed("the device is paused");
-    if (computer.kind !== "device" && computer.kind !== "vm") return closed("this computer has no terminal here");
-    if (computer.kind === "device" && this.lock.enabled) {
-      const r = this.lock.check(msg.code);
-      this.codeResult(r);
-      if (!r.ok) return closed(r.error);
-    }
+    if (computer.kind !== "vm") return closed("this computer has no terminal here");
     const session = sessionName(msg.session);
-    const key = msg.takeover ? `take:${msg.takeover.agentId}` : `${computer.kind === "vm" ? "vm" : "dev"}:${computer.id}:${session}`;
+    const key = `vm:${computer.id}:${session}`;
     const command = async () => {
-      if (msg.takeover) return this.takeoverCommand(msg.takeover);
       // a harness's CLI in the pane: only ones from Bubble AI's own list, by name
       const harness = msg.launch ? HARNESSES.find((h) => h.id === msg.launch) : undefined;
       if (msg.launch && !harness) throw new Error(`${msg.launch} isn't a harness Bubble AI knows`);
-      const vm = computer.kind === "vm" ? await this.computers.vm(computer) : null;
-      if (computer.kind === "vm" && !vm) throw new Error("this VM isn't on this device");
-      await vm?.ready();
+      const vm = await this.computers.vm(computer);
+      if (!vm) throw new Error("this VM isn't on this device");
+      await vm.ready();
       const pane = harness ? await this.terminalLaunch(harness.id, harness.binary, msg.credential, vm, computer.name, msg.harnessOn) : null;
-      const cmd = vm ? vmShell({ bin: vm.engine.bin, name: vm.name, user: vm.user, home: vm.home }, session, pane?.launch) : deviceShell(session, { launch: pane?.launch, socket: tmuxSocket(this.cfg.dir) });
+      const cmd = vmShell({ bin: vm.engine.bin, name: vm.name, user: vm.user, home: vm.home }, session, pane?.launch);
       return { ...cmd, ended: pane?.ended };
     };
     const opening: { end?: boolean; gone?: boolean } = {};
@@ -317,17 +309,6 @@ export class NodeDaemon {
     } finally {
       this.openingTerms.delete(termId);
     }
-  }
-
-  /** The agent's harness session for a thread, to resume in the owner's terminal. */
-  private takeoverCommand(t: { agentId: string; channelId: string; threadId: string | null }) {
-    const found = this.takeovers.get(`${t.agentId}:${t.channelId}:${t.threadId ?? "main"}`);
-    const sessionId = found && this.sessions[found.sessionKey];
-    if (!found || !sessionId) throw new Error("Nothing to pick up yet: let the agent run once on this device, then take the keyboard.");
-    if ((this.runningHere.get(t.agentId) ?? 0) > 0) throw new Error("the agent is still working; stop its run first");
-    // the owner's terminal continues the session now: a live process holding it would answer the next message from before
-    void this.live?.drop(found.sessionKey);
-    return takeoverShell({ harness: found.harness, sessionId, cwd: found.cwd, env: found.env });
   }
 
   /**
@@ -422,12 +403,7 @@ export class NodeDaemon {
 
   private async sendCapabilities() {
     const caps = await this.computers.capabilities();
-    if (!this.local.shareScreen && caps.screen.ok) caps.screen = { ok: false, off: true, detail: `Off. ${SCREEN_OFF_HOW}` };
-    else if (caps.screen.ok) {
-      if (this.local.remote) caps.screen.remote = true;
-      if (this.local.code) caps.screen.code = this.local.code.kind;
-    }
-    if (this.local.rustdesk) caps.rustdesk = this.local.rustdesk;
+    caps.screen = { ok: false, off: true, detail: HOST_CONTROL_REMOVED };
     const apps = await detectRemoteApps().catch(() => []);
     if (apps.length) caps.remoteApps = apps;
     caps.paused = this.local.paused;
@@ -476,7 +452,6 @@ export class NodeDaemon {
     this.modelLogins.stopAll();
     this.closeTunnels();
     this.terminals.killAll();
-    this.remoteServer.stop();
     void this.deviceMcp.close();
     const end = Date.now() + wait;
     while (this.aborts.size && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
@@ -600,6 +575,7 @@ export class NodeDaemon {
         this.appleTimer.unref?.();
       }
     } else if (msg.type === "computer") {
+      if (msg.computer.kind === "device" && !isFileAction(msg.action)) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: HOST_CONTROL_REMOVED });
       if (this.local.paused) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name} is paused. ${PAUSED_HOW}` });
       // its files (and, with full access here, commands) are one switch; its screen is another, with its code
       const files = isFileAction(msg.action) || msg.action.action === "run";
@@ -634,7 +610,8 @@ export class NodeDaemon {
       );
     } else if (msg.type === "screen_watch") {
       if (!msg.on) return this.computers.unwatch(msg.computer.id);
-      if (this.local.paused || (msg.computer.kind === "device" && (!this.local.shareScreen || !this.lock.open()))) return;
+      if (msg.computer.kind === "device") return;
+      if (this.local.paused) return;
       this.computers.watch(
         msg.computer,
         msg.fps ?? 2,
@@ -643,15 +620,8 @@ export class NodeDaemon {
       );
     } else if (msg.type === "tunnel_open") {
       const { tunnelId } = msg;
-      if (this.local.paused || (msg.computer.kind === "device" && !this.local.shareScreen)) return this.send({ type: "tunnel_closed", tunnelId, error: this.local.paused ? "the device is paused" : "the screen is off" });
-      if (msg.computer.kind === "device" && this.lock.enabled) {
-        // the code itself, every time: a screen opened for one viewer doesn't let another in without it
-        const r = this.lock.check(msg.code);
-        this.codeResult(r);
-        if (!r.ok) return this.send({ type: "tunnel_closed", tunnelId, error: r.error });
-        this.codeTunnels.add(tunnelId);
-        this.lock.grant(`tunnel:${tunnelId}`, Date.now() + 24 * 60 * 60_000);
-      }
+      if (msg.computer.kind === "device") return this.send({ type: "tunnel_closed", tunnelId, error: HOST_CONTROL_REMOVED });
+      if (this.local.paused) return this.send({ type: "tunnel_closed", tunnelId, error: this.local.paused ? "the device is paused" : "the screen is off" });
       const forget = () => {
         if (this.codeTunnels.delete(tunnelId)) this.lock.lock(`tunnel:${tunnelId}`);
       };
@@ -691,11 +661,7 @@ export class NodeDaemon {
       this.tunnels.delete(msg.tunnelId);
       if (this.codeTunnels.delete(msg.tunnelId)) this.lock.lock(`tunnel:${msg.tunnelId}`);
     } else if (msg.type === "screen_unlock") {
-      if (!this.lock.enabled) return this.send({ type: "result", requestId: msg.requestId, ok: true, result: { until: msg.until } });
-      if (this.local.paused || !this.local.shareScreen) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: this.local.paused ? `${this.cfg.name} is paused` : `${this.cfg.name}'s screen is off` });
-      const r = this.lock.unlock(msg.purpose, msg.code, Date.parse(msg.until) || 0);
-      this.codeResult(r);
-      this.send(r.ok ? { type: "result", requestId: msg.requestId, ok: true, result: { until: new Date(r.until!).toISOString() } } : { type: "result", requestId: msg.requestId, ok: false, error: r.error });
+      this.send({ type: "result", requestId: msg.requestId, ok: false, error: HOST_CONTROL_REMOVED });
     } else if (msg.type === "screen_lock") {
       this.lock.lock(msg.purpose);
     } else if (msg.type === "discover") {
@@ -945,7 +911,6 @@ export class NodeDaemon {
     if (folders) fs.mkdirSync(cacheDir, { recursive: true });
     const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
-    if (!inside && !run.fresh && TAKEOVER_HARNESSES.has(agent.harness)) this.takeovers.set(`${agent.id}:${run.channelId}:${run.threadId ?? "main"}`, { sessionKey, harness: agent.harness, cwd, env: runEnv });
     // a chat with Claude Code on this device keeps its process between messages (live-sessions.ts);
     // background checks, sorting, memory and greetings (fresh or bare), VM runs and other harnesses run one-shot
     const live = this.live && adapter === claudeCode && !run.fresh && !run.bare && !inside ? this.live : null;

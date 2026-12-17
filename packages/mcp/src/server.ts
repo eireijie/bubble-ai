@@ -458,9 +458,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   // computers it may use (Use my computers), starting on the first that's on
   const choices = await client.computerChoices().catch(() => null);
   const computer = choices ? choices.own : await client.myComputer().catch(() => null);
-  if (computer) registerComputerTools(server, client, computer, safe);
-  else if (choices?.onDemand) registerComputerTools(server, client, { name: "the shared computer", kind: "vm" }, safe, choices.devices);
-  else if (choices?.devices.length) registerComputerTools(server, client, null, safe, choices.devices);
+  if (computer && computer.kind !== "device") registerComputerTools(server, client, computer, safe);
+  else if (choices?.onDemand) registerComputerTools(server, client, { name: "the shared computer", kind: "vm" }, safe);
   // the person's own devices, used as if the agent ran on them: commands, files, moving a chat there
   if (choices?.devices.length) registerDeviceTools(server, client, safe, { localFiles: opts.localFiles !== false, readOnly: self.settings?.access === "read-only" });
 
@@ -1288,24 +1287,12 @@ export function registerDeviceTools(server: McpServer, client: WispClient, safe:
 
   server.registerTool(
     "devices_list",
-    { description: "List the person's devices you may use (their Macs, PCs, servers) with each one's state (online, or asleep and when it was last seen), OS, whether the person is asked first, and what you may do there: look (list, search, read and copy files from it), change (write, edit and copy files to it; deleting asks first), run (commands). Check it to pick a device by name." },
+    { description: "List the person's devices you may use (their Macs, PCs, servers) with each one's state (online, or asleep and when it was last seen), OS, whether the person is asked first, and what you may do there: look (list, search, read and copy files from it), change (write, edit and copy files to it; deleting asks first). Personal screen/input/shell control is unavailable. Check it to pick a device by name." },
     safe(async () => {
       const { runsOn, devices } = await client.devices();
       if (!devices.length) return text("You may not use any of the person's devices. They can allow one on your page (Computer → Use my computers).");
       const rows = devices.map((d) => `${d.name} (${d.os}): ${d.state}${d.lastSeen ? `, last seen ${d.lastSeen}` : ""}; ${d.asks}; you may ${d.can.length ? d.can.join(", ") : "do nothing there now"}${d.screen ? "; its screen is on too (computer_switch)" : ""}${d.youRunHere ? "; you run here" : ""}`);
       return text(`${runsOn ? `You run on ${runsOn}.\n` : ""}${rows.join("\n")}`);
-    }),
-  );
-
-  server.registerTool(
-    "device_run",
-    {
-      description: "Run a shell command on one of the person's devices, as if you were there: zsh/bash on Mac and Linux, PowerShell on Windows, starting in its home folder. Returns the exit code and output. Use it to build, install, check things or work with files beyond reading and editing. Needs run on that device (devices_list).",
-      inputSchema: { device, command: z.string().min(1), timeout_s: z.number().int().min(1).max(600).optional().describe("default 120"), why },
-    },
-    safe(async ({ device: d, command, timeout_s, why: w }) => {
-      const r = await client.computer<{ exitCode: number; output: string }>({ action: "run", command, timeout: timeout_s }, on(d, w));
-      return text(`exit ${r.exitCode}\n${r.output || "(no output)"}`);
     }),
   );
 

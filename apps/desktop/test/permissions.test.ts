@@ -1,71 +1,31 @@
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
-
-const { permissionStatus, screenShouldTurnOn, consentNeeded, consentPrompt, requestPermission, PANE } = createRequire(import.meta.url)("../src/permissions.cjs");
-
-const mac = (media: Record<string, string> = {}, trusted = false) => ({
-  getMediaAccessStatus: vi.fn((k: string) => media[k] ?? "not-determined"),
-  isTrustedAccessibilityClient: vi.fn(() => trusted),
-  askForMediaAccess: vi.fn(async () => true),
-});
-
-describe("first-run permissions", () => {
-  it("reads each one live on a Mac; notifications count once asked", () => {
-    expect(permissionStatus({ platform: "darwin", systemPreferences: mac({ screen: "granted", microphone: "denied" }, true) })).toEqual({ screen: "granted", accessibility: "granted", microphone: "denied", notifications: "not-determined" });
-    expect(permissionStatus({ platform: "darwin", systemPreferences: mac(), notificationsAsked: true }).notifications).toBe("granted");
+const { IDS, permissionStatus, screenShouldTurnOn, consentNeeded, requestPermission } = createRequire(import.meta.url)("../src/permissions.cjs");
+describe("optional desktop permissions", () => {
+  it("only offers audio and notifications, without probing screen/input grants", () => {
+    const prefs = { getMediaAccessStatus: vi.fn(() => "denied"), isTrustedAccessibilityClient: vi.fn() };
+    expect(IDS).toEqual(["microphone", "notifications"]);
+    expect(permissionStatus({ platform: "darwin", systemPreferences: prefs })).toEqual({ microphone: "denied", notifications: "not-determined" });
+    expect(prefs.getMediaAccessStatus).toHaveBeenCalledExactlyOnceWith("microphone");
+    expect(prefs.isTrustedAccessibilityClient).not.toHaveBeenCalled();
+    expect(permissionStatus({ platform: "linux", systemPreferences: {} })).toEqual({ microphone: "granted", notifications: "granted" });
   });
-
-  it("needs none on Windows and Linux", () => {
-    expect(Object.values(permissionStatus({ platform: "win32", systemPreferences: {} }))).toEqual(["granted", "granted", "granted", "granted"]);
-  });
-
-  it("turns the screen on once agents can see and use the Mac, unless someone chose at the device", () => {
-    const yes = { screen: "granted", accessibility: "granted" };
-    expect(screenShouldTurnOn({ platform: "darwin", node: {}, perms: yes })).toBe(true);
-    expect(screenShouldTurnOn({ platform: "darwin", node: {}, perms: { ...yes, accessibility: "not-determined" } })).toBe(false);
-    expect(screenShouldTurnOn({ platform: "darwin", node: { shareScreen: false }, perms: yes })).toBe(false);
-    expect(screenShouldTurnOn({ platform: "darwin", node: { noScreen: true }, perms: yes })).toBe(false);
-  });
-
-  it("Windows and Linux ask first: the screen stays off until the person said yes on that device", () => {
-    for (const platform of ["win32", "linux"]) {
-      expect(screenShouldTurnOn({ platform, node: {}, perms: {} })).toBe(false);
-      expect(screenShouldTurnOn({ platform, node: { screenConsent: false }, perms: {} })).toBe(false);
-      expect(screenShouldTurnOn({ platform, node: { screenConsent: true }, perms: {} })).toBe(true);
-      // someone at the device chose in the tray: that wins
-      expect(screenShouldTurnOn({ platform, node: { screenConsent: true, shareScreen: false }, perms: {} })).toBe(false);
-      expect(screenShouldTurnOn({ platform, node: { screenConsent: true, noScreen: true }, perms: {} })).toBe(false);
-      expect(consentNeeded({ platform, node: {} })).toBe("new");
-      expect(consentNeeded({ platform, node: { screenConsent: false } })).toBe(false);
-      expect(consentNeeded({ platform, node: { screenConsent: true } })).toBe(false);
-      expect(consentNeeded({ platform, node: { shareScreen: true } })).toBe("existing"); // an older version turned it on unasked
-      expect(consentNeeded({ platform, node: { shareScreen: false } })).toBe(false);
-      expect(consentNeeded({ platform, node: { shareScreen: true, screenConsent: true } })).toBe(false);
-      expect(consentNeeded({ platform, node: { noScreen: true } })).toBe(false);
+  it("never enables host control, even with all old permissions and consent granted", () => {
+    for (const platform of ["darwin", "win32", "linux"]) {
+      const input = { platform, node: { shareScreen: true, screenConsent: true }, perms: { screen: "granted", accessibility: "granted" } };
+      expect(screenShouldTurnOn(input)).toBe(false); expect(consentNeeded(input)).toBe(false);
     }
-    // a Mac is asked by macOS itself
-    expect(consentNeeded({ platform: "darwin", node: {} })).toBe(false);
-    expect(consentPrompt()).toMatchObject({ message: "Allow this device to be used in Bubble AI", buttons: ["Allow", "Not now"] });
-    expect(consentPrompt().detail).not.toMatch(/Wisp/);
-    expect(consentPrompt("existing")).toMatchObject({ buttons: ["Keep on", "Turn off"] });
   });
-
-  it("Allow asks macOS first, then opens the right System Settings pane", async () => {
-    const shell = { openExternal: vi.fn(async () => {}) };
-    const asked = new Set<string>();
-    const prefs = mac({ screen: "denied" });
-    const deps = { platform: "darwin", systemPreferences: prefs, shell, desktopCapturer: { getSources: vi.fn(async () => []) }, notify: vi.fn(), asked };
-    expect(await requestPermission("accessibility", deps)).toBe("asked");
-    expect(prefs.isTrustedAccessibilityClient).toHaveBeenLastCalledWith(true);
-    expect(await requestPermission("accessibility", deps)).toBe("opened");
-    expect(shell.openExternal).toHaveBeenLastCalledWith(PANE.accessibility);
-    // looking at the screen once makes macOS ask; still not allowed, so its pane opens
-    expect(await requestPermission("screen", deps)).toBe("opened");
-    expect(deps.desktopCapturer.getSources).toHaveBeenCalledOnce();
-    expect(shell.openExternal).toHaveBeenLastCalledWith(PANE.screen);
-    expect(await requestPermission("microphone", deps)).toBe("asked");
-    expect(prefs.askForMediaAccess).toHaveBeenCalledWith("microphone");
-    expect(await requestPermission("notifications", deps)).toBe("asked");
-    expect(deps.notify).toHaveBeenCalledOnce();
+  it("ignores legacy screen/input permission requests without OS actions", async () => {
+    const systemPreferences = { isTrustedAccessibilityClient: vi.fn(), getMediaAccessStatus: vi.fn(), askForMediaAccess: vi.fn() };
+    const deps = { platform: "darwin", systemPreferences, shell: { openExternal: vi.fn() }, desktopCapturer: { getSources: vi.fn() }, notify: vi.fn() };
+    await requestPermission("screen", deps); await requestPermission("accessibility", deps);
+    expect(deps.desktopCapturer.getSources).not.toHaveBeenCalled(); expect(systemPreferences.isTrustedAccessibilityClient).not.toHaveBeenCalled(); expect(deps.shell.openExternal).not.toHaveBeenCalled();
+  });
+  it("still supports optional microphone and notification requests", async () => {
+    const systemPreferences = { getMediaAccessStatus: vi.fn(() => "not-determined"), askForMediaAccess: vi.fn(async () => true) };
+    const deps = { platform: "darwin", systemPreferences, shell: { openExternal: vi.fn() }, notify: vi.fn() };
+    await requestPermission("microphone", deps); await requestPermission("notifications", deps);
+    expect(systemPreferences.askForMediaAccess).toHaveBeenCalledWith("microphone"); expect(deps.notify).toHaveBeenCalledOnce();
   });
 });
