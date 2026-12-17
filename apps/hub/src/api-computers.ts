@@ -752,7 +752,11 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply);
     if (!c) return;
     const agentId = c.actor.kind === "agent" ? c.actor.id : (req.query as { agent?: string }).agent;
-    return store.routines(c.workspaceId, agentId || undefined);
+    const latest = store.db.prepare(`SELECT r.status FROM runs r JOIN messages m ON m.id = r.trigger_message_id JOIN channels ch ON ch.id = m.channel_id
+      WHERE r.agent_id = ? AND ch.workspace_id = ? AND EXISTS
+      (SELECT 1 FROM json_each(m.parts_json) part WHERE json_extract(part.value, '$.type') = 'routine' AND json_extract(part.value, '$.routineId') = ?)
+      ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`);
+    return store.routines(c.workspaceId, agentId || undefined).map(r => ({ ...r, lastRunStatus: (latest.get(r.agentId, c.workspaceId, r.id) as {status:string} | undefined)?.status ?? null }));
   });
 
   /** A routine's steps run on the agent's device, so one on someone's own device only takes routines from them. Sends a 403 otherwise. */
