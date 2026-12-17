@@ -27,3 +27,5 @@ The full screen/element critique is in [UX_AUDIT.md](UX_AUDIT.md). Inventory sta
 ## Additional regression caught during final verification
 
 **QA-018 / P1: vault shutdown did not wait for queued Git work.** The full suite completed its assertions but temporary vault cleanup intermittently failed with `ENOTEMPTY` in `.git`. Watcher syncs could still be running after the hub closed the index. Shutdown and secondary-vault removal now stop watchers and drain queued commits/syncs before closing indexes or removing directories. Status: fixed; dedicated shutdown regression and full-suite rerun recorded in RETEST.md.
+
+**QA-019 / P2: long onboarding steps retained the previous screen’s scroll offset.** At 390px, scroll Advanced controls to Continue, then open Introduction: its heading was above the viewport. Stage now resets its own scroll position when the step changes, in both directions. Status: fixed; phone screenshots/retest verify the next step starts at its heading.
