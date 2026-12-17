@@ -272,6 +272,16 @@ CREATE TABLE IF NOT EXISTS changes (
 );
 CREATE INDEX IF NOT EXISTS changes_by_user ON changes(workspace_id, user_id, created_at);
 -- what each chat run was asked and which tools it used, so the hub sees an agent doing the same kind of task again
+CREATE TABLE IF NOT EXISTS community_mods (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, id TEXT NOT NULL,
+  package_json TEXT NOT NULL, hash TEXT NOT NULL, grants_json TEXT NOT NULL, agents_json TEXT NOT NULL,
+  published INTEGER NOT NULL DEFAULT 0, installed_at TEXT NOT NULL, PRIMARY KEY(workspace_id,id)
+);
+-- State survives uninstall/reinstall; removing executable code never deletes a person's work.
+CREATE TABLE IF NOT EXISTS community_mod_state (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, mod_id TEXT NOT NULL,
+  actor TEXT NOT NULL, state_json TEXT NOT NULL, PRIMARY KEY(workspace_id,mod_id,actor)
+);
 CREATE TABLE IF NOT EXISTS auto_memory_state (
   key TEXT PRIMARY KEY, value_json TEXT NOT NULL
 );

@@ -161,7 +161,7 @@ describe("device pages", () => {
     expect(router.parseRoute("#/marketplace/app/r%3Aio.github%2Fnotion")).toEqual({ view: "marketplace", section: null, app: "r:io.github/notion" });
     expect(router.href({ view: "marketplace", section: null, app: "b:gmail" })).toBe("#/marketplace/app/b%3Agmail");
     expect(router.href({ view: "marketplace", section: "apps" })).toBe("#/marketplace/apps");
-    expect(router.parseRoute("#/marketplace/mods")).toEqual({ view: "marketplace", section: null });
+    expect(router.parseRoute("#/marketplace/mods")).toEqual({ view: "marketplace", section: "mods" });
     // a device's "Found on it": This computer, showing only that device
     expect(router.parseRoute("#/marketplace/devices/node_1")).toEqual({ view: "marketplace", section: "devices", device: "node_1" });
     expect(router.href({ view: "marketplace", section: "devices", device: "node_1" })).toBe("#/marketplace/devices/node_1");

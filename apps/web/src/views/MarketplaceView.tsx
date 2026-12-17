@@ -113,7 +113,7 @@ const BUILT_IN_SHELF: Record<CatalogConnector["category"], AppCategory> = {
 };
 
 /** Which section of the page an address opens at (the old Marketplace sections, #/connectors, #/skills). */
-const SECTION_OF: Record<MarketSection, AddSection | null> = { all: null, apps: "apps", skills: "skills", agents: null, teams: null, devices: "found", installed: "added" };
+const SECTION_OF: Record<MarketSection, AddSection | null> = { all: null, apps: "apps", skills: "skills", agents: null, teams: null, devices: "found", installed: "added", mods: null };
 
 /** Each item that changes the whole app (what were mods), as its tile: Apple is its own logo. */
 const FEATURE_ICON: Record<FeatureKey, (size: number) => ReactNode> = {

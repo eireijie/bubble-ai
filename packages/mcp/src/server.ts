@@ -283,6 +283,9 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
     safe(async ({ task_id }) => text((await client.mergeTask(task_id)).output)),
   );
 
+  server.registerTool("mod_list", { description: "List installed community mods assigned to you, with their approved memory capabilities.", inputSchema: {} }, safe(async () => text(JSON.stringify((await client.request<import("@bubble-ai/core").InstalledMod[]>("GET", "/api/mods")).map(m => ({id:m.package.id,name:m.package.name,description:m.package.description,version:m.package.version,grants:m.grants}))))));
+  server.registerTool("mod_run", { description: "Run a community mod assigned to you. Code is sandboxed and memory requests use your own access rules. Read its fields/actions before invoking one.", inputSchema: { mod_id: z.string(), event: z.string().optional(), fields: z.record(z.string()).optional() } }, safe(async ({ mod_id, event, fields }) => text(JSON.stringify(await client.request("POST", `/api/mods/${encodeURIComponent(mod_id)}/run`, { event: event ?? "open", fields: fields ?? {} })))));
+
   // --- memory vault -------------------------------------------------------------
 
   server.registerTool(

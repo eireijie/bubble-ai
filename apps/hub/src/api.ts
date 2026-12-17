@@ -1,3 +1,4 @@
+import { registerModApi } from "./api-mods.ts";
 import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import { currentMode, settleHarnessChoices } from "./harness-choices.ts";
@@ -3152,6 +3153,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerWatchesApi(app, hub, { need, parse, requesterOf });
   registerLeadApi(app, hub, { need, parse });
   registerUpdateApi(app, hub, { need });
+  registerModApi(app, hub, { need, parse });
   registerJoinApi(app, hub, { need, parse });
   registerPairingApi(app, hub, { need, parse });
   registerReachApi(app, hub, { need, parse });

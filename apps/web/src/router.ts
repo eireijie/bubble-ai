@@ -58,7 +58,7 @@ export const SETTINGS_PAGES = ["profile", "preferences", "notifications", "usage
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 /** Settings pages that were merged into another: an old link lands on the page that holds them now. */
 export const SETTINGS_REDIRECTS: Record<string, SettingsPage> = { models: "harnesses", runtimes: "harnesses", computers: "devices", mobile: "devices" };
-export const MARKET_SECTIONS = ["all", "apps", "skills", "agents", "teams", "devices", "installed"] as const;
+export const MARKET_SECTIONS = ["all", "apps", "skills", "agents", "teams", "devices", "installed", "mods"] as const;
 export type MarketSection = (typeof MARKET_SECTIONS)[number];
 
 /** Sent just before Settings (popped over a page) closes back to that page, so the page can tell a close from a visit. */
@@ -86,7 +86,7 @@ export function parseRoute(hash: string): Route {
       return { view: "dashboard" };
     case "marketplace":
       // what were mods are Marketplace items now: the old address opens the Marketplace
-      if (parts[1] === "mods") return { view: "marketplace", section: null };
+      if (parts[1] === "mods") return { view: "marketplace", section: "mods" };
     {
       // "/for/<agentId>" at the end: adding for one agent (on the list and on an app's page)
       const forAt = parts.length >= 3 && parts[parts.length - 2] === "for" ? parts.length - 2 : -1;
@@ -122,7 +122,7 @@ export function parseRoute(hash: string): Route {
       return { view: "computers", computerId: null, ...(parts[1] ? { deviceId: parts[1] } : {}) };
     case "settings": {
       // Mods, Apple, Storage and Desk buddy were settings pages; they are Marketplace items now
-      if (parts[1] === "mods") return { view: "marketplace", section: null };
+      if (parts[1] === "mods") return { view: "marketplace", section: "mods" };
       if (parts[1] === "apple" || parts[1] === "storage" || parts[1] === "buddy") return { view: "marketplace", section: null, app: `m:${parts[1]}` };
       const page = SETTINGS_PAGES.find((p) => p === parts[1]) ?? SETTINGS_REDIRECTS[parts[1] ?? ""] ?? null;
       // one thing inside a page, e.g. a skill: #/settings/skills/<id>
