@@ -217,7 +217,7 @@ export class Hub {
       return !!a && a.nodeId === nodeId && this.harnessOnDevice(a);
     };
     this.deviceApps = new DeviceApps(this);
-    this.models = new ModelConnections(store.db, (...a) => this.fetchImpl(...a));
+    this.models = new ModelConnections(store.db, (...a) => this.fetchImpl(...a), this.secrets);
     this.skills = new SkillStore(store.db);
     this.apns = new Apns(this);
     this.fcm = new Fcm(this);
@@ -615,7 +615,7 @@ export class Hub {
     const signins = this.models
       .sharedWith(nodeId)
       .slice(0, 5)
-      .map((r) => ({ connectionId: r.id, secret: JSON.parse(r.secret_json) as ConnectionSecret }));
+      .flatMap((r) => { const secret = this.models.secret(r.id); return secret ? [{ connectionId: r.id, secret }] : []; });
     return this.sendToNode(nodeId, { type: "shared_signins", signins });
   }
 
