@@ -743,9 +743,9 @@
   };
   // what each provider asks of the person, and its 4 GB price for the list (the real prices come from its API)
   const HOW = {
-    digitalocean: { note: "Sign in. Same price everywhere.", from: "$24", foot: "Bubble AI only asks to create, see and delete servers. The sign-in ends when setup does." },
-    hetzner: { note: "Cheapest in Europe. Paste an API token.", from: "€5.99", step1: "New? Hetzner may ask for an ID check before your first server.", step2: "In your project, open Security, API tokens. Make one with Read & Write and copy it.", foot: "The token stays in this window and is gone when setup ends." },
-    vultr: { note: "Same price everywhere. Paste an API key.", from: "$20", step1: "New? Vultr asks for a card when you sign up.", step2: "Open Account, API. Turn the API on, allow all IPv4 and IPv6 addresses, and copy the key.", foot: "The key stays in this window and is gone when setup ends." },
+    digitalocean: { note: "Sign in with your provider account.", from: "$24", foot: "Bubble AI only asks to create, see and delete servers. The sign-in ends when setup does." },
+    hetzner: { note: "European regions. Connect with an API token.", from: "€5.99", step1: "New? Hetzner may ask for an ID check before your first server.", step2: "In your project, open Security, API tokens. Make one with Read & Write and copy it.", foot: "The token stays in this window and is gone when setup ends." },
+    vultr: { note: "Choose a region. Connect with an API key.", from: "$20", step1: "New? Vultr asks for a card when you sign up.", step2: "Open Account, API. Turn the API on, allow this computer’s public IP address, and copy the key.", foot: "The key stays in this window and is gone when setup ends." },
   };
 
   async function goCloud() {

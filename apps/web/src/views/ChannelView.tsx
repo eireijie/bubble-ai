@@ -280,7 +280,7 @@ function TeamHead({ channel, open, onClick }: { channel: ChannelInfo; open: bool
   // just the name and › (round 11, board 10); how many agents and the rest are in the team's info
   return (
     <div data-tour="team-pill" className="flex min-w-0 justify-center">
-      <ChatHead avatar={<ChatAvatar chat={{ kind: "team", agent: null, channel }} size={46} />} name={channel.name} open={open} onClick={onClick} label={`${channel.name}. Team info`} />
+      <ChatHead avatar={<ChatAvatar chat={{ kind: "team", agent: null, channel }} size={46} />} name={channel.name} open={open} onClick={onClick} label={`${channel.name}. ${channel.settings.team ? "Team" : "Group chat"} info`} />
     </div>
   );
 }
@@ -868,7 +868,7 @@ function ChannelIntro({ channel, onAddAgent, onMembers }: { channel: ChannelInfo
       <h2 className="mt-3 t-title">{channel.name}</h2>
       {channel.topic && <p className="mt-1 max-w-sm text-body text-muted">{channel.topic}</p>}
       {crew.length > 0 && (
-        <ul aria-label="On this team" className="mt-5 w-full max-w-xs overflow-hidden rounded-[12px] bg-card divide-y divide-line text-left">
+        <ul aria-label={channel.settings.team ? "On this team" : "In this group chat"} className="mt-5 w-full max-w-xs overflow-hidden rounded-[12px] bg-card divide-y divide-line text-left">
           {crew.slice(0, 6).map((m) => (
             <li key={m.id} className="flex h-[52px] items-center gap-3 px-3.5">
               <AgentAvatar agent={m.agent} size={30} live />
