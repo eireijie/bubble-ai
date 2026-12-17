@@ -1239,7 +1239,7 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
   if (own && own.kind !== "device") {
     server.registerTool(
       "computer_run",
-      { description: `Run a shell command on ${own.name === "the shared computer" ? "the shared computer, a separate Linux machine made when first used (not any of the person's devices)" : `your computer "${own.name}"`} (bash) and get its output. Use it for installs and scripts there; use the screen for apps and websites.${devices.length ? " For the person's own devices and their files, use device_run, device_search, device_read and device_copy instead." : ""}`, inputSchema: { command: z.string(), timeout_s: z.number().int().min(1).max(600).optional() } },
+      { description: `Run a shell command on ${own.name === "the shared computer" ? "the shared computer, a separate Linux machine made when first used (not any of the person's devices)" : `your computer "${own.name}"`} (bash) and get its output. Use it for installs and scripts there; use the screen for apps and websites.${devices.length ? " For authorized files on the person's own devices, use device_search, device_read and device_copy. Personal-device shell control is unavailable." : ""}`, inputSchema: { command: z.string(), timeout_s: z.number().int().min(1).max(600).optional() } },
       safe(async ({ command, timeout_s }) => {
         const r = await client.computer<{ exitCode: number; output: string }>({ action: "run", command, timeout: timeout_s });
         return text(`exit ${r.exitCode}\n${r.output || "(no output)"}`);
