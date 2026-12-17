@@ -102,7 +102,27 @@ export class AutoMemory {
   private passes = new Map<string, Pending>();
   private tidiedAt = new Map<string, number>();
 
-  constructor(private hub: Hub) {}
+  constructor(private hub: Hub) {
+    const row = hub.store.db.prepare("SELECT value_json FROM auto_memory_state WHERE key = 'state'").get() as { value_json: string } | undefined;
+    if (!row) return;
+    try {
+      const state = JSON.parse(row.value_json);
+      this.pending = new Map(state.pending ?? []);
+      this.savedIn = new Map((state.savedIn ?? []).map(([id, paths]: [string, string[]]) => [id, new Set(paths)]));
+      this.passes = new Map(state.passes ?? []);
+      this.merges = new Map(state.merges ?? []);
+      this.tidiedAt = new Map(state.tidiedAt ?? []);
+    } catch {
+      console.warn("[memory] Couldn't restore pending memory work; saved vault notes are unchanged.");
+    }
+  }
+
+  private persist() {
+    this.hub.store.db.prepare("INSERT OR REPLACE INTO auto_memory_state (key, value_json) VALUES ('state', ?)").run(JSON.stringify({
+      pending: [...this.pending], savedIn: [...this.savedIn].map(([id, paths]) => [id, [...paths]]),
+      passes: [...this.passes], merges: [...this.merges], tidiedAt: [...this.tidiedAt],
+    }));
+  }
 
   start() {
     this.timer = setInterval(() => void this.tick(), 30_000);
@@ -117,6 +137,7 @@ export class AutoMemory {
   saved(runId: string | undefined, path: string) {
     if (!runId) return;
     this.savedIn.set(runId, (this.savedIn.get(runId) ?? new Set()).add(path));
+    this.persist();
   }
 
   /** The commit message for a save: in a memory pass it says so, so History shows where a save came from. */
@@ -142,6 +163,7 @@ export class AutoMemory {
   ) {
     const saved = this.savedIn.get(run.id);
     this.savedIn.delete(run.id);
+    this.persist();
     if (run.kind) return;
     const { store } = this.hub;
     const agent = store.agent(run.agentId);
@@ -191,6 +213,7 @@ export class AutoMemory {
     p.channelId = run.channelId;
     p.due = Math.min(at.getTime() + SETTLE_MS, p.first + MAX_WAIT_MS);
     this.pending.set(key, p);
+    this.persist();
   }
 
   /** Has the agent done this kind of task before (same tools, a similar ask)? Remembers this one either way. */
@@ -233,21 +256,29 @@ export class AutoMemory {
         p.due = Math.max(at.getTime() + 10 * 60_000, new Date(hold.until).getTime());
         continue;
       }
-      this.pending.delete(key);
       // the same allowance as background checks: past most of it, saving waits for another day
-      if (this.hub.background.allowanceShare(agent.workspaceId, p.userId, at) >= SLOW_DOWN_AT) continue;
-      if (this.passesToday(agent.id, p.userId, at) >= PASSES_PER_DAY) continue;
+      if (this.hub.background.allowanceShare(agent.workspaceId, p.userId, at) >= SLOW_DOWN_AT || this.passesToday(agent.id, p.userId, at) >= PASSES_PER_DAY) {
+        p.due = at.getTime() + 60 * 60_000;
+        continue;
+      }
       if (this.hub.whyNotAllowed(agent, p.userId) || !this.hub.answers(agent, p.userId)) continue;
       const channelId = store.channel(p.channelId) ? p.channelId : store.dmChannel(agent.workspaceId, p.userId, agent.id).id;
-      const runId = store.createRun({ agentId: agent.id, channelId, threadId: null, triggerMessageId: "", hop: 0, requestedBy: p.userId, kind: "memory" });
-      this.passes.set(runId, p);
+      const runId = store.db.transaction(() => {
+        const id = store.createRun({ agentId: agent.id, channelId, threadId: null, triggerMessageId: "", hop: 0, requestedBy: p.userId, kind: "memory" });
+        this.pending.delete(key);
+        this.passes.set(id, p);
+        this.persist();
+        return id;
+      })();
       this.hub.dispatchRun(runId);
     }
+    this.persist();
     for (const ws of store.db.prepare("SELECT id FROM workspaces").all() as { id: string }[]) {
       if ((this.tidiedAt.get(ws.id) ?? 0) + TIDY_EVERY_MS > at.getTime()) continue;
       this.tidiedAt.set(ws.id, at.getTime());
       if (this.on(ws.id)) await this.tidy(ws.id, at).catch(() => undefined);
     }
+    this.persist();
   }
 
   private passRunning(agentId: string) {
@@ -266,6 +297,7 @@ export class AutoMemory {
     const p = this.passes.get(run.id);
     const merges = this.merges.get(run.agentId) ?? [];
     this.merges.delete(run.agentId);
+    this.persist();
     const items = (p?.items ?? []).map((i, n) =>
       [
         `${n + 1}. ${i.at.slice(0, 16).replace("T", " ")} UTC in ${i.where}. ${i.who} wrote: "${i.asked || "(nothing)"}"`,
@@ -301,6 +333,7 @@ export class AutoMemory {
   finished(runId: string) {
     this.passes.delete(runId);
     this.savedIn.delete(runId);
+    this.persist();
   }
 
   /**

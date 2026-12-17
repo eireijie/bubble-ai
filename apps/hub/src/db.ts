@@ -272,6 +272,9 @@ CREATE TABLE IF NOT EXISTS changes (
 );
 CREATE INDEX IF NOT EXISTS changes_by_user ON changes(workspace_id, user_id, created_at);
 -- what each chat run was asked and which tools it used, so the hub sees an agent doing the same kind of task again
+CREATE TABLE IF NOT EXISTS auto_memory_state (
+  key TEXT PRIMARY KEY, value_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS task_shapes (
   run_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   words TEXT NOT NULL, tools TEXT NOT NULL, created_at TEXT NOT NULL
