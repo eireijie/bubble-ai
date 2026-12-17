@@ -1,0 +1,65 @@
+{
+  "harness": "OpenCode ACP",
+  "model": "opencode/mimo-v2.6-flash-free",
+  "isolation": "temporary HOME, no credentials, fixed registry, host screen/files disabled",
+  "agent": "agt_7LbkDKv9FkQu",
+  "channel": "ch_0AdMCXRuFvWL",
+  "error": "Error: QA timed out",
+  "artifact": {
+    "path": "artifacts/paper-boat.html",
+    "sha256": "8448721569fa45b2817cdbfa143f4c1fb2c060eed8372247b593f46fc09a3d74",
+    "rendered": true,
+    "dayNightButtonVerified": true,
+    "externalScripts": 0
+  },
+  "toolTrace": [
+    {
+      "name": "read: read",
+      "error": {
+        "error": "File not found: /private/var/folders/jn/0pswk75s7hz_p55q0d6vyrcw0000gn/T/bubble-full-audit-7cgle3h6/core-loop-1797499034253/node/agents/piperqa/me/skills/memory/SKILL.md"
+      }
+    },
+    {
+      "name": "wisp_memory_search",
+      "error": null
+    },
+    {
+      "name": "execute: bash",
+      "error": null
+    },
+    {
+      "name": "wisp_memory_tree",
+      "error": null
+    },
+    {
+      "name": "wisp_memory_search",
+      "error": null
+    },
+    {
+      "name": "wisp_memory_read",
+      "error": null
+    },
+    {
+      "name": "wisp_memory_remember",
+      "error": null
+    },
+    {
+      "name": "execute: bash",
+      "error": null
+    },
+    {
+      "name": "wisp_memory_read",
+      "error": null
+    },
+    {
+      "name": "edit: write",
+      "error": null
+    },
+    {
+      "name": "execute: bash",
+      "error": null
+    }
+  ],
+  "savedCentralMemory": "---\nkind: preference\ntitle: \"Core QA prefers paper boats (e.g., asks for blue paper boat demos in QA tasks).\"\nby: \"@piperqa\"\nsource: \"a direct message\"\nchannel: ch_0AdMCXRuFvWL\nmessage: msg_MorV9Vqx5Q8A\ncreated: 2026-12-17T09:18:47.720Z\n---\nCore QA prefers paper boats (e.g., asks for blue paper boat demos in QA tasks).\n",
+  "runOutcome": "Cancelled at QA four-minute timeout after artifact creation and memory write/read; later resumed recall run completed."
+}
