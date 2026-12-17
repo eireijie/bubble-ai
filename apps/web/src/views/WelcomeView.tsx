@@ -77,6 +77,8 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const goTo = (next: WelcomeScreen, replace = false) => {
     setDir(steps.indexOf(next) >= steps.indexOf(screen) ? 1 : -1);
     saveAnswers(ws, { setupScreen: next, firstRunComplete: false });
+    // A settings panel can return via a new hash entry with no state. Anchor it before advancing.
+    history.replaceState({ ...history.state, bubbleSetup: { workspace: ws, step: screen, previous: history.state?.bubbleSetup?.previous ?? null } }, "");
     history[replace ? "replaceState" : "pushState"]({ ...history.state, bubbleSetup: { workspace: ws, step: next, previous: replace ? null : screen } }, "");
     setWanted(next);
   };
