@@ -72,7 +72,7 @@ export function ModsView() {
         <input ref={input} type="file" accept=".json,application/json" className="hidden" onChange={async e => {
           const file = e.target.files?.[0]; if (!file) return;
           if (file.size > 80_000) { setError("Mod packages must be smaller than 80 KB."); return; }
-          preview(await file.text()); e.target.value = "";
+          try { preview(await file.text()); } catch (problem) { setError((problem as Error).message); } finally { e.target.value = ""; }
         }} />
         <button type="button" className={button} onClick={() => input.current?.click()}>Import package</button>
         <button type="button" className={button} onClick={() => preview(JSON.stringify(STARTER, null, 2))}>Make a starter mod</button>

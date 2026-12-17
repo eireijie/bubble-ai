@@ -284,7 +284,7 @@ export function MemoryHome({
         {chips}
         {query.trim() ? (
           // searching: what matches takes the place of the list
-          !shownHits ? null : shownHits.length ? (
+          !shownHits ? <p role="status" className="py-4 text-sm text-muted">Searching memory…</p> : shownHits.length ? (
             shownHits.map((h) => {
               const last = authors.get(h.path);
               return (
@@ -294,7 +294,7 @@ export function MemoryHome({
           ) : (
             empty("No matches")
           )
-        ) : !notes ? null : view === "folders" ? (
+        ) : !notes ? <p role="status" className="py-4 text-sm text-muted">Loading notes…</p> : view === "folders" ? (
           <FolderList notes={notes} open={folder} authors={authors} rules={rules} readOnly={!!seeAs} hidden={seeAs ? hidden : undefined} onFolder={onFolder} onOpen={onOpen} onAuthor={onBy} onShare={onShareFolder} onRename={onRenameFolder} onDelete={onDeleteFolder} />
         ) : rows.length ? (
           <>
