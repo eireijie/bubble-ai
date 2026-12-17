@@ -1,54 +1,40 @@
-# Verification results
+# QA verification results
 
-Environment: macOS ARM64, Node 22.23.2, isolated HOME and Bubble data. Baseline commit `31fbf5b2`.
+2026-12-17, `qa/full-audit`, baseline `31fbf5b2`. The continuation supersedes the baseline Chrome-test exclusion. Tests and app fixtures used disposable HOME/data/profile directories and synthetic credentials. No paid model account, owner keychain or owner Bubble data was used.
 
-| Check | Result |
+| Check | Final result |
 |---|---|
-| `npm ci` | Passed; npm reports 26 advisories (1 low, 17 moderate, 6 high, 2 critical); no automatic dependency mutation performed |
-| `npm run build` | Passed; Vite warns about a >500 kB main bundle (about 1.12 MB before gzip) |
-| `npm run typecheck` | Passed |
-| `npm test` | 337/338 files passed; 3,139 passed / 7 failed / 2 skipped tests; 235 seconds |
-| Baseline failures | Seven timeouts in `apps/node/test/fill-login.test.ts` (real Chrome/CDP login filling); no changed application code at the time |
-| Native fresh profile | Built source renderer and Electron; account/agent/chat/note creation and persistence exercised in temporary directories |
-| Responsive samples | 880×520 and 390×844; no document-level horizontal overflow on sampled chat/profile/memory/marketplace/agent-settings routes |
+| `npm run typecheck` | Pass: root and web TypeScript |
+| `npm run build` | Pass: web TypeScript + Vite production build; existing bundle-size advisory remains |
+| `env -i PATH="$PATH" HOME=<new-temp-dir> ./node_modules/.bin/vitest run --maxWorkers=4` | **345 files passed; 3,170 tests passed; 2 existing opt-in integration skips** |
+| `git diff --check` | Pass |
+| Changed desktop CommonJS syntax (`node --check`) | Pass: main, updater and shared version helper |
+| Lint | No lint script is configured; no lint command was invented or reported as run |
+| Fresh isolated app UI | Native local install, Simple and Advanced paths; 71 declared routes/control inventories; 114 retest screenshots, including actual 390px and 880px assertions |
+| Real free-model loop | File write/read, vault save/read, fresh-agent recall after restart and ordinary preference saved without an explicit save request; all recorded runs completed `done` |
 
-Fix-specific commands, results and remaining limitations are appended below.
+The two skips are the existing live shared-computer/screens case requiring an opt-in VM environment and the GNU-find-specific folder-list case on macOS. They were not converted into passes. All seven Chrome login-fill integration tests now pass with GPU disabled, mock keychain and basic password storage in their isolated profile.
 
-## Personal-device control removal
+Machine-readable final check record: [RETEST_CHECKS.json](RETEST_CHECKS.json).
 
-- `npm run build`, `npm run typecheck`, native CJS syntax checks and `git diff --check`: passed.
-- 11 focused files / **132 tests passed**: host-control refusal, dedicated VM computers/terminals, device-file approvals, placement, desktop permissions/menus and web sheets/onboarding.
-- Safe reproduction rerun: **410** for every authenticated owner host-control entry exercised; no control requests dispatched. See [SECURITY_RETEST.json](SECURITY_RETEST.json).
-- Native desktop restarted against the rebuilt worktree: device sheet has no Watch, Take over, screen switches or screen role. Only a user-configured external-app handoff is offered when that optional feature is added.
-- Broader suite also found a preexisting flaky Orgo assertion: its two-character fake password `pw` could randomly occur in a cryptographic viewer ticket. The fixture now uses a distinctive synthetic password; it still checks that the password is absent. No application-secret handling was relaxed.
+## Focused regression evidence
 
-A complete final suite after all fixes is recorded below; baseline Chrome integration failures are tracked separately, never silently suppressed as passes.
+- Secrets at rest: encrypted new/imported/renewed provider connections, legacy sealing and wrong-key failure.
+- Login-bound VM/terminal tickets, revoked pending tickets and active viewer disconnection; personal host-control denials remain covered.
+- Generic personal-note recall and restricted structured-note exclusion; exact injected-path tracking.
+- Automatic-memory reconstruction/restart, save markers, active pass context and retained budget holds.
+- ACP MCP rejection stops before task execution; explicit virtual vault paths in native/external instructions.
+- Harness rejection cooldown/profile/sign-in completion without owner OAuth/keychain access.
+- Verified greeting versus static fallback, retry after failure, changed model/route, Simple introduction cap, inference-free skip and existing-agent AI switch: focused suites pass.
+- Community mod runtime bounds, no host globals, ACL/grant/assignment/revocation, owner-only lifecycle, versions and state surviving real hub restart.
+- Routines expose actual queued/done/failed states and visible next-run/timezone.
+- Vault shutdown waits for queued work before closing, reopens the committed note and leaves no post-close `.git` writer.
+- Guest navigation, voice SSR/capability checks, memory UI, skill removal and Marketplace layout regressions pass.
 
-## Harness sign-in durability
+Each fix/decision was checked with typecheck and relevant existing or targeted tests before committing. Full-suite reruns caught stale label assertions, a server-rendering voice check, a real vault shutdown race and incomplete desktop version reporting; those were corrected and rerun. A phone walkthrough then caught retained scroll position, and source review caught AI selection retaining a previous runtime/model. The final suite includes their regressions where applicable.
 
-- Typecheck passed; **10 focused files / 129 tests passed**, including provider connections, account assignment, login workers, onboarding, settings, shelf discovery and profile overrides.
-- Six new profile tests include a real subprocess restart with no original profile environment variables, unchanged synthetic credentials, implicit default preservation and safe metadata handling.
-- Three node completion tests cover success without UI polling, failed login, and isolation from another account's rejected login.
-- Original directory-drift reproduction now passes for Claude, Codex and Hermes: [HARNESS_RETEST.json](HARNESS_RETEST.json). Missed UI completion cleanup is reproduced and repaired with synthetic workers: [HARNESS_COMPLETION_EVIDENCE.json](HARNESS_COMPLETION_EVIDENCE.json).
-- Actual OAuth/keychain credentials were not accessed; the owner's exact symptom still requires an authorized disposable-account follow-up.
+## Evidence limits
 
+The baseline suite had seven Chrome timeout failures and an earlier full run had an intermittent vault cleanup race; neither is silently excluded from this result. Their causes were fixed. Browser screenshot capture had compositor stalls at phone width; DOM checks remained responsive and the isolated Electron renderer supplied the Memory screenshot. Screenshot CDP overrides are session-scoped; final responsive files assert actual innerWidth in the same session.
 
-## Chat setup recovery
-
-- Build and typecheck passed; seven focused suites / **57 tests passed** cover missing/offline devices, sign-in, external MCP agents, guest restrictions, chat/history, optional Mac permissions and dedicated-computer UI.
-- Native click-through: Choose a device opens its panel; Close profile returns to the same DM. At 390px the settled banner fits with both actions visible.
-- Second isolated fresh profile: account creation, optional-permission Continue without granting notifications, six color buttons, agent creation, Simple/no-screen placement, nine harness choices and Set up later exercised. No real device or provider account enrolled.
-- Native execution enrollment itself remains excluded to avoid real harness/keychain probes; real hub/node/model execution was tested separately through the fixed OpenCode registry.
-
-## Final verification
-
-- `npm run typecheck`: **passed** after all source changes.
-- `npm run build`: **passed** after all source changes; the existing main-bundle size warning remains.
-- `vitest run --exclude apps/node/test/fill-login.test.ts` in the temporary HOME: **342/342 files passed; 3,146 tests passed, 2 skipped** (128.84 seconds). This command explicitly excludes the seven real-Chrome tests that timed out on the unchanged baseline; it is not a claim that an unrestricted `npm test` is green.
-- `git diff --check`: passed.
-- Safe security reproductions, subprocess-style profile restart tests, login completion without UI polling, native no-control UI, second fresh-profile setup, first queued send and 390px banner were rechecked.
-- Actual free OpenCode run completed the artifact verification; a new agent/session searched and read the persisted central preference after restart, also completing successfully. See [CORE_FIXED_EVIDENCE.json](CORE_FIXED_EVIDENCE.json).
-
-Baseline full-suite and final restricted-suite results are intentionally separate. No owner credential, real device control, cloud provisioning or paid model was required.
-
-Final instruction-only follow-up: removed two stale `device_run` recommendations and a matching comment. MCP and device-file suites: **2 files / 22 tests passed**; typecheck passed again. No execution behavior changed after the broad run.
+This does not validate physical iOS/Android apps, APNs/FCM, real cloud billing/provisioning, real provider OAuth/keychain history, 1Password service accounts, microphones/OS permissions or a live VM engine. Those require disposable external integrations and remain clearly unverified. See [RETEST.md](RETEST.md), [COVERAGE.md](COVERAGE.md) and the route/control inventory.

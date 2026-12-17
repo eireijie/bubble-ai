@@ -113,3 +113,25 @@ A second empty temporary desktop profile exercised setup again. Screen Recording
 Screenshots were visually reviewed in contact sheets, with full-size follow-ups for questionable states and the responsive banner. Route screenshots obstructed by the initial tour were recaptured after the setup fix. Provider, paid/cloud, OS-permission, destructive maintenance and actual-device exceptions remain listed in COVERAGE; the audit does not claim those actions completed.
 
 Fresh first-send re-test: [queued message with setup actions still present](screens/75-retest-queued-chat-action.png). What’s new subsequently resolved to “Nothing new right now”; the refreshed screenshot records that result.
+
+## Continuation resolution ledger
+
+The observations above describe the original install. Current screenshots and exercised actions are in [RETEST.md](RETEST.md). Product choices are implemented and individually reviewable in [DECISIONS.md](DECISIONS.md).
+
+| Audit area | Resolution |
+|---|---|
+| Local/cloud entry, account, colors, Simple/Advanced, host permissions, placement, networking, first greeting and Back | D01: local first; local-account explanation; named colors; Simple default; shared persisted setup; short verified-AI route; skippable Advanced workspace/access/extensions; no core host control, mandatory OS grants, networking or tour. Skip preserves configuration and does not run inference. |
+| Missing capability navigation and first-agent empty state | D03: Explore menu and Create your first agent action. Optional Tasks and advanced Terminals are identified in navigation. |
+| Casual group chat versus workflow editor | D04: private multi-agent selection with one default responder; workflow editor remains optional. |
+| Device/desktop/AI/knowledge labels and readiness | D03/D05: distinct execution device/private desktop terms, direct prerequisite action, AI panel titles, Knowledge versus Memory, Not set up/Offline/Ready/Working. |
+| Personal note privacy, default rules, memory home, search and loading | Effective access must load before Create; default access is explained; D06 opens on recent memories and plain search; file/graph/history tools remain available; loading/retry states are visible. Note-level sharing/history and the detailed access matrix are retained because they expose real authorization. |
+| Voice controls | Listening capability checked before opening calls; inline settings/dismiss; unavailable Electron dictation hidden. Native no-key path retested without requesting microphone permission. |
+| Marketplace descriptions and skill removal | One-sentence benefit, expandable bounded details, reduced header spacing; removal uses an in-app confirmation with errors/retry. Community mods have explicit review and lifecycle controls. |
+| Password manager and native plugins | 1Password service-account requirement and out-of-Bubble native-plugin execution are stated plainly. No invented native password vault or implicit plugin grants. |
+| Routines | Next run/timezone shown directly; latest queued/working/complete/failed state comes from actual runs and refreshes while open. |
+| Version and What's new | Shared source-version helper fixes both desktop info and updater/About. Release notes have timeout/error/cached fallback and project changelog link. |
+| Backups | D05 distinguishes server cold copy, encryption key, partial notes/chat exports and separate device/desktop backups. A coordinated full-system download/restore is explicitly deferred; presenting a partial export as complete was rejected. |
+| Appearance, notifications, phone pairing, native/mobile/provider integrations | Existing preference controls retained; no automatic OS permission, phone enrollment, provider billing or sign-in. Route/control inventory and safe local actions were retested. Successful real push, OAuth, hardware and provider flows remain integration exclusions. |
+| Compact versus advanced creation, graph hints and advanced memory views | Retain one underlying agent/vault and shared appearance components, with explicit advanced controls. Recent memories are the front door; do not delete the useful file editor, graph, authorship, activity, handoffs or existing advanced creation route. |
+
+No claim is made that every paid, OS-level or externally destructive button was activated. Read [COVERAGE.md](COVERAGE.md) together with the continuation ledger and captured control inventory.

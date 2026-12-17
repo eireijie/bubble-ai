@@ -1,5 +1,10 @@
 # Memory vault audit
 
+## Continuation results (supersedes open baseline findings)
+
+QA-004/005/006/012/017 are fixed: exact injected-path tracking, per-note profile ACLs, durable pending/pass/save state, retained budget deferrals, mandatory Bubble tools for launched ACP runs, explicit virtual vault paths and access shown before note creation. Shutdown also drains Git work before closing indexes (QA-018). [Live evidence](RETEST_LIVE_MEMORY.json) shows an actual shared-vault write/read and fresh-agent recall after hub restart. [Unprompted-save evidence](RETEST_UNPROMPTED_MEMORY.json) shows a normal preference conversation saved without an explicit save request. Queue restart/deferred-budget tests pass. This demonstrates those traces, not guaranteed perfect extraction by every model or live Claude↔Codex parity. Native harness memory remains supplementary; Bubble’s vault is authoritative.
+
+
 Baseline `31fbf5b2`; synthetic UI/API tests, prompt construction and existing automated tests. [Machine-readable reproduction](MEMORY_EVIDENCE.json). A successful prompt inclusion is not proof a model read or acted on the fact.
 
 ## What works

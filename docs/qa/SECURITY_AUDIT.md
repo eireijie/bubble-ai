@@ -1,5 +1,10 @@
 # Personal-device control security audit
 
+## Continuation fixes
+
+QA-009 now encrypts provider connection JSON consistently and transactionally seals legacy rows. QA-010 binds VM/terminal tickets to the issuing login and disconnects revoked viewers. Memory context and mods enforce note ACLs; launched ACP tasks cannot silently drop Bubble tools. Sandboxed community code has no host filesystem/network/process API and must receive approved capabilities and agent assignment. Tests use synthetic secrets and disposable profiles; owner credentials and keychain were never inspected. See [BUG_REPORT.md](BUG_REPORT.md) and [RETEST.md](RETEST.md) for current status. The remaining text preserves the baseline investigation.
+
+
 Baseline `31fbf5b2`. Requirement: Bubble access must not itself grant control of personally owned devices. Personal remote desktop must be an optional integration with the user's own remote-desktop system and its own authentication. Dedicated agent VM desktops remain part of the core product.
 
 ## Confirmed finding

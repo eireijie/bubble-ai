@@ -1,0 +1,241 @@
+{
+  "scope": "Disposable HOME and profile; fixed free OpenCode model; no owner credentials; personal host control disabled",
+  "runs": [
+    {
+      "id": "run_cl21JrreYkZP",
+      "status": "done",
+      "kind": null,
+      "error": null,
+      "note": null,
+      "createdAt": "2026-12-17T11:07:54.602Z",
+      "finishedAt": "2026-12-17T11:09:03.082Z",
+      "channelId": "ch_mut7ThpVyKIb",
+      "threadId": null,
+      "channelName": "dm:usr_7KSA84wocWtR:agt_ayynf_rQmHeD",
+      "channelKind": "dm",
+      "trigger": "This is a disposable QA workspace. Create qa-check.txt in your working folder containing exactly blue paper boats. Verify it by reading it. I prefer blue paper boats: save that synthetic preference using Bubble memory tools, then read the saved note to confirm. Use only the selec",
+      "hint": null
+    }
+  ],
+  "messages": {
+    "messages": [
+      {
+        "id": "msg_jI4ecSSxerUV",
+        "channelId": "ch_mut7ThpVyKIb",
+        "threadId": null,
+        "author": {
+          "kind": "agent",
+          "id": "agt_ayynf_rQmHeD"
+        },
+        "body": "Welcome! I'm Piper QA. This is Bubble's welcome message; my AI isn't connected yet. Use the setup action above to connect AI, then tell me what you'd like to do.",
+        "parts": [],
+        "hop": 0,
+        "createdAt": "2026-12-17T10:43:34.207Z",
+        "conversationId": "msg_jI4ecSSxerUV",
+        "reactions": []
+      },
+      {
+        "id": "msg_rNyuj58KvaAk",
+        "channelId": "ch_mut7ThpVyKIb",
+        "threadId": null,
+        "author": {
+          "kind": "user",
+          "id": "usr_7KSA84wocWtR"
+        },
+        "body": "This is a disposable QA workspace. Create qa-check.txt in your working folder containing exactly blue paper boats. Verify it by reading it. I prefer blue paper boats: save that synthetic preference using Bubble memory tools, then read the saved note to confirm. Use only the selected free model. No paid services, credentials, external messages or network tools. Reply briefly with the file path and memory note path.",
+        "parts": [],
+        "hop": 0,
+        "createdAt": "2026-12-17T11:07:54.598Z",
+        "conversationId": "msg_jI4ecSSxerUV",
+        "reactions": []
+      },
+      {
+        "id": "msg_a3mj_s6MYAtd",
+        "channelId": "ch_mut7ThpVyKIb",
+        "threadId": null,
+        "author": {
+          "kind": "agent",
+          "id": "agt_ayynf_rQmHeD"
+        },
+        "body": "Done.\n\n- File: `/private/tmp/bubble-phase2-ui-dbvIeS/node/agents/piper/qa-check.txt` — verified, contains exactly `blue paper boats`\n- Memory note: `people/usr_7KSA84wocWtR/preferences/simple-qa-prefers-blue-paper-boats-synthetic.md` — read back and confirmed",
+        "parts": [
+          {
+            "type": "tool_call",
+            "name": "edit: write",
+            "input": {},
+            "output": {
+              "output": "Wrote file successfully.",
+              "metadata": {
+                "diagnostics": {},
+                "filepath": "/private/tmp/bubble-phase2-ui-dbvIeS/node/agents/piper/qa-check.txt",
+                "exists": false,
+                "truncated": false
+              }
+            }
+          },
+          {
+            "type": "tool_call",
+            "name": "memory_read",
+            "input": {},
+            "output": {
+              "output": "The arguments provided to the tool are invalid: Model tried to call unavailable tool 'memory_read'. Available tools: bash, edit, glob, grep, invalid, read, skill, task, todowrite, webfetch, websearch, wisp_agent_create, wisp_agents_list, wisp_approval_request, wisp_branch_merge, wisp_chat_channels, wisp_chat_react, wisp_chat_read, wisp_chat_send, wisp_chat_status, wisp_connect_suggest, wisp_connected_apps, wisp_discussion_start, wisp_file_download, wisp_file_upload, wisp_file_view, wisp_followup_cancel, wisp_followup_list, wisp_followup_set, wisp_harness_settings, wisp_harness_settings_change, wisp_memory_append, wisp_memory_context, wisp_memory_forget, wisp_memory_handoff, wisp_memory_list, wisp_memory_move, wisp_memory_read, wisp_memory_recent, wisp_memory_remember, wisp_memory_search, wisp_memory_share, wisp_memory_tree, wisp_memory_write, wisp_message_person, wisp_mod_list, wisp_mod_run, wisp_next_check, wisp_routine_list, wisp_routine_save, wisp_settings_change, wisp_settings_read, wisp_setup_step, wisp_skill_save, wisp_task_delegate, wisp_task_list, wisp_task_update, wisp_team_create, wisp_team_run, wisp_team_setup, wisp_teams_list, wisp_watch_list, wisp_watch_start, wisp_watch_stop, write.",
+              "metadata": {
+                "truncated": false
+              }
+            }
+          },
+          {
+            "type": "tool_call",
+            "name": "read: read",
+            "input": {},
+            "output": {
+              "output": "<path>/private/tmp/bubble-phase2-ui-dbvIeS/node/agents/piper/qa-check.txt</path>\n<type>file</type>\n<content>\n1: blue paper boats\n\n(End of file - total 1 lines)\n</content>",
+              "metadata": {
+                "preview": "blue paper boats",
+                "truncated": false,
+                "loaded": [],
+                "display": {
+                  "type": "file",
+                  "path": "/private/tmp/bubble-phase2-ui-dbvIeS/node/agents/piper/qa-check.txt",
+                  "text": "blue paper boats",
+                  "lineStart": 1,
+                  "lineEnd": 1,
+                  "totalLines": 1,
+                  "truncated": false
+                }
+              }
+            }
+          },
+          {
+            "type": "tool_call",
+            "name": "wisp_memory_read",
+            "input": {},
+            "output": {
+              "output": "---\nname: memory\ntitle: \"Keep memory tidy and linked\"\ndescription: \"Use whenever you save, update or look up something in memory (memory_write, memory_append, memory_remember).\"\n---\n\n# Keep memory tidy and linked\n\nMemory is a shared second brain: markdown notes that link to each other with `[[wikilinks]]`, so people and agents can find things later and see how they connect. A note nobody can find, or a second copy of a note that already exists, makes it worse. Follow these steps every time you save something.\n\n## When to save\nSave as you go, before you reply: when you finish a task, someone decides something, a person tells you how they like things, or you learn how a connected app or site works. If the same kind of task comes up again, or someone shows you how they want it done, save the steps with skill_save. If you don't save, Bubble AI asks you to in a short pass after the chat goes quiet, which costs more.\n\n## 1. Search first\n- memory_search for the person, project or topic before writing. Open the closest matches with memory_read. Narrow a search with `tag:#x`, `path:shared/projects`, `file:name` or `\"an exact phrase\"`; memory_tree shows which folders hold what.\n- If a note on the same idea exists, **update it** (memory_read, then memory_write the whole note with your change) instead of making a near-duplicate. Bubble AI refuses a new note that repeats one and names the note to update.\n- When a save comes back with \"Similar notes\", read them and merge if it's the same idea.\n\n## 2. Facts about people: memory_remember\n- Something lasting about a person you work with (a preference, a plan, something they did, a detail about them): use **memory_remember**, one fact per call. It files it in their profile for you.\n- Everything else (projects, topics, decisions, research, logs, people outside the workspace): use **memory_write**, or **memory_append** for logs and journals.\n\n## 3. One idea per note, with a clear title\n- One project, decision, topic or person per note. Split notes that cover several things.\n- Start with a `# Title` that says what it is (\"Acme pricing decision\", not \"Notes\").\n- File names are short, lowercase, with dashes: `acme-pricing.md`.\n\n## 4. Where notes go\nUse the same folders inside `me/` (private), `shared/` (everyone) and team folders:\n\n| Folder | For |\n|---|---|\n| `people/` | one hub note per person outside the workspace (a customer, a contact) |\n| `projects/` | one hub note per project, plus notes about it |\n| `topics/` | subjects and reference material |\n| `journal/YYYY-MM-DD.md` | what happened that day (memory_append) |\n\nDecisions go next to what they decide (`projects/acme-pricing-decision.md`). Put things people should see in `shared/` or the team's folder; keep `me/` for your own working notes.\n\n## 5. A small header\nStart each note with front matter:\n\n```\n---\ntype: decision        # person, project, topic, decision, journal or reference\nsource: \"#launch, 2026-10-17\"   # where it came from: a channel, a link, a file\nrelated: [\"[[acme]]\", \"[[pricing]]\"]\n---\n```\n\nBubble AI fills in `type`, `created` and `updated` if you leave them out, but never changes what you wrote.\n\n## 6. Link it\n- Link to at least one existing note with `[[note-name]]` (the file name without .md).\n- Always link the hub note for the person, project or topic it's about. If that hub note doesn't exist yet, create it: a title, one or two lines on what it is, and links to its notes.\n- When a save comes back with \"Mentions you could link\", add the links that fit.\n- A note that links nothing gets a \"Related:\" line from Bubble AI. Swap in better links when you know them.\n\n## 7. Pass it on\n- To hand results, context or next steps to another agent or team, use **memory_handoff** (to, title, text, links). They see it the next time they work, until they open it.\n- memory_recent shows what others changed lately; look there when you pick up shared work.\n\n## 8. Never save secrets\nNo passwords, API keys, tokens, card numbers or one-time codes, not even in your private folder. Write where the secret lives instead (\"the API key is in the GitHub connected app\").\n",
+              "metadata": {
+                "truncated": false
+              }
+            }
+          },
+          {
+            "type": "tool_call",
+            "name": "wisp_memory_remember",
+            "input": {},
+            "output": {
+              "output": "Remembered (preference) about Simple QA in people/usr_7KSA84wocWtR/preferences/simple-qa-prefers-blue-paper-boats-synthetic.md.",
+              "metadata": {
+                "truncated": false
+              }
+            }
+          },
+          {
+            "type": "tool_call",
+            "name": "wisp_memory_read",
+            "input": {},
+            "output": {
+              "output": "---\nkind: preference\ntitle: \"Simple QA prefers blue paper boats (synthetic QA preference).\"\nby: \"@piper\"\nsource: \"a direct message\"\nchannel: ch_mut7ThpVyKIb\nmessage: msg_rNyuj58KvaAk\ncreated: 2026-12-17T11:08:53.393Z\n---\nSimple QA prefers blue paper boats (synthetic QA preference).\n",
+              "metadata": {
+                "truncated": false
+              }
+            }
+          }
+        ],
+        "hop": 1,
+        "createdAt": "2026-12-17T11:09:03.083Z",
+        "conversationId": "msg_jI4ecSSxerUV",
+        "reactions": []
+      }
+    ],
+    "replyCounts": {}
+  },
+  "afterHubRestartFreshAgent": {
+    "agentId": "agt_iVPPi8JzPQQa",
+    "channelId": "ch_Qm6208FSKmHg",
+    "runs": [
+      {
+        "id": "run_Xg4c3Ssg1oNJ",
+        "status": "done",
+        "kind": null,
+        "error": null,
+        "note": null,
+        "createdAt": "2026-12-17T11:10:45.474Z",
+        "finishedAt": "2026-12-17T11:10:58.235Z",
+        "channelId": "ch_Qm6208FSKmHg",
+        "threadId": null,
+        "channelName": "dm:usr_7KSA84wocWtR:agt_iVPPi8JzPQQa",
+        "channelKind": "dm",
+        "trigger": "Consult Bubble memory before replying: what kind and color of object does Simple QA prefer? Reply briefly. Do not use paid services or external messages.",
+        "hint": null
+      }
+    ],
+    "messages": {
+      "messages": [
+        {
+          "id": "msg_gNLJ0ISqYoHY",
+          "channelId": "ch_Qm6208FSKmHg",
+          "threadId": null,
+          "author": {
+            "kind": "user",
+            "id": "usr_7KSA84wocWtR"
+          },
+          "body": "Consult Bubble memory before replying: what kind and color of object does Simple QA prefer? Reply briefly. Do not use paid services or external messages.",
+          "parts": [],
+          "hop": 0,
+          "createdAt": "2026-12-17T11:10:45.469Z",
+          "conversationId": "msg_gNLJ0ISqYoHY",
+          "reactions": []
+        },
+        {
+          "id": "msg_RvF5VzISZV8k",
+          "channelId": "ch_Qm6208FSKmHg",
+          "threadId": null,
+          "author": {
+            "kind": "agent",
+            "id": "agt_iVPPi8JzPQQa"
+          },
+          "body": "Blue paper boats.",
+          "parts": [
+            {
+              "type": "tool_call",
+              "name": "wisp_memory_read",
+              "input": {},
+              "output": {
+                "output": "---\nname: memory\ntitle: \"Keep memory tidy and linked\"\ndescription: \"Use whenever you save, update or look up something in memory (memory_write, memory_append, memory_remember).\"\n---\n\n# Keep memory tidy and linked\n\nMemory is a shared second brain: markdown notes that link to each other with `[[wikilinks]]`, so people and agents can find things later and see how they connect. A note nobody can find, or a second copy of a note that already exists, makes it worse. Follow these steps every time you save something.\n\n## When to save\nSave as you go, before you reply: when you finish a task, someone decides something, a person tells you how they like things, or you learn how a connected app or site works. If the same kind of task comes up again, or someone shows you how they want it done, save the steps with skill_save. If you don't save, Bubble AI asks you to in a short pass after the chat goes quiet, which costs more.\n\n## 1. Search first\n- memory_search for the person, project or topic before writing. Open the closest matches with memory_read. Narrow a search with `tag:#x`, `path:shared/projects`, `file:name` or `\"an exact phrase\"`; memory_tree shows which folders hold what.\n- If a note on the same idea exists, **update it** (memory_read, then memory_write the whole note with your change) instead of making a near-duplicate. Bubble AI refuses a new note that repeats one and names the note to update.\n- When a save comes back with \"Similar notes\", read them and merge if it's the same idea.\n\n## 2. Facts about people: memory_remember\n- Something lasting about a person you work with (a preference, a plan, something they did, a detail about them): use **memory_remember**, one fact per call. It files it in their profile for you.\n- Everything else (projects, topics, decisions, research, logs, people outside the workspace): use **memory_write**, or **memory_append** for logs and journals.\n\n## 3. One idea per note, with a clear title\n- One project, decision, topic or person per note. Split notes that cover several things.\n- Start with a `# Title` that says what it is (\"Acme pricing decision\", not \"Notes\").\n- File names are short, lowercase, with dashes: `acme-pricing.md`.\n\n## 4. Where notes go\nUse the same folders inside `me/` (private), `shared/` (everyone) and team folders:\n\n| Folder | For |\n|---|---|\n| `people/` | one hub note per person outside the workspace (a customer, a contact) |\n| `projects/` | one hub note per project, plus notes about it |\n| `topics/` | subjects and reference material |\n| `journal/YYYY-MM-DD.md` | what happened that day (memory_append) |\n\nDecisions go next to what they decide (`projects/acme-pricing-decision.md`). Put things people should see in `shared/` or the team's folder; keep `me/` for your own working notes.\n\n## 5. A small header\nStart each note with front matter:\n\n```\n---\ntype: decision        # person, project, topic, decision, journal or reference\nsource: \"#launch, 2026-10-17\"   # where it came from: a channel, a link, a file\nrelated: [\"[[acme]]\", \"[[pricing]]\"]\n---\n```\n\nBubble AI fills in `type`, `created` and `updated` if you leave them out, but never changes what you wrote.\n\n## 6. Link it\n- Link to at least one existing note with `[[note-name]]` (the file name without .md).\n- Always link the hub note for the person, project or topic it's about. If that hub note doesn't exist yet, create it: a title, one or two lines on what it is, and links to its notes.\n- When a save comes back with \"Mentions you could link\", add the links that fit.\n- A note that links nothing gets a \"Related:\" line from Bubble AI. Swap in better links when you know them.\n\n## 7. Pass it on\n- To hand results, context or next steps to another agent or team, use **memory_handoff** (to, title, text, links). They see it the next time they work, until they open it.\n- memory_recent shows what others changed lately; look there when you pick up shared work.\n\n## 8. Never save secrets\nNo passwords, API keys, tokens, card numbers or one-time codes, not even in your private folder. Write where the secret lives instead (\"the API key is in the GitHub connected app\").\n",
+                "metadata": {
+                  "truncated": false
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "name": "wisp_memory_search",
+              "input": {},
+              "output": {
+                "output": "No matches.",
+                "metadata": {
+                  "truncated": false
+                }
+              }
+            },
+            {
+              "type": "tool_call",
+              "name": "wisp_memory_read",
+              "input": {},
+              "output": {
+                "output": "---\nkind: preference\ntitle: \"Simple QA prefers blue paper boats (synthetic QA preference).\"\nby: \"@piper\"\nsource: \"a direct message\"\nchannel: ch_mut7ThpVyKIb\nmessage: msg_rNyuj58KvaAk\ncreated: 2026-12-17T11:08:53.393Z\n---\nSimple QA prefers blue paper boats (synthetic QA preference).\n",
+                "metadata": {
+                  "truncated": false
+                }
+              }
+            }
+          ],
+          "hop": 1,
+          "createdAt": "2026-12-17T11:10:58.236Z",
+          "conversationId": "msg_gNLJ0ISqYoHY",
+          "reactions": []
+        }
+      ],
+      "replyCounts": {}
+    }
+  }
+}

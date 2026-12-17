@@ -1,5 +1,10 @@
 # Mods, skills and connector audit
 
+## Continuation results (supersedes the missing baseline implementation)
+
+QA-007 is implemented in `08bfd6a0`: versioned packages, install/review/update/uninstall, explicit memory grants and agent assignments, QuickJS WASM execution limits, actor-specific retained state, workspace publication and source-only download. Every harness can call `mod_list` and `mod_run`. [Runtime contract](../mods.md), [example](../examples/note-search.bubble-mod.json), [retest](RETEST.md). Sandbox, ACL, revocation, restart and lifecycle tests pass. Browser install/run/export/publish/uninstall/reinstall preserved the counter state. This is a workspace registry with portable packages; public signed distribution is not implemented. Native MCP programs and harness plugins keep their existing separate trust boundary.
+
+
 Baseline `31fbf5b2`. The intended downloadable, user-published MODS platform is **missing**. Several useful extension mechanisms exist, but there is no common mod manifest, package loader, install lifecycle, version/dependency resolver, publisher flow, registry, permission contract or sandbox.
 
 ## Install/uninstall exercise
