@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronLeft, Folder, List, Plus, Search, Share2, X } from "lucide-react";
+import { Check, ChevronLeft, Folder, Info, List, Plus, Search, Share2, X } from "lucide-react";
 import type { AccessRule, Agent } from "@bubble-ai/core";
 import { useStore } from "../store.ts";
 import { href } from "../router.ts";
@@ -156,6 +156,7 @@ export function MemoryHome({
   const agents = useStore((s) => s.agents);
   const members = useStore((s) => s.members);
   const [limit, setLimit] = useState(PAGE);
+  const [showAccess, setShowAccess] = useState(false);
   const rows = useMemo(() => noteRows(notes ?? [], authors, by, byPaths), [notes, authors, by, byPaths]);
   const byWho = by ? whoIs(by, agents, members, 16) : null;
   const shownHits = useMemo(() => {
@@ -212,6 +213,9 @@ export function MemoryHome({
             </button>
           )}
           <span className="flex-1" />
+          <button type="button" className={iconBtn} aria-expanded={showAccess} aria-label="Who can see notes?" title="Who can see notes?" onClick={() => setShowAccess((v) => !v)}>
+            <Info size={16} />
+          </button>
           {buttons}
         </div>
         <h1 className={cx(pageTitle, "px-1 pt-2.5 pb-3")}>Memory</h1>
@@ -219,6 +223,9 @@ export function MemoryHome({
     ) : (
       <div className={cx("flex items-center gap-2 pb-3.5", popup ? "pt-6 pr-10" : "pt-9")}>
         <h1 className={cx(pageTitle, "flex-1")}>Memory</h1>
+        <button type="button" className={iconBtn} aria-expanded={showAccess} aria-label="Who can see notes?" title="Who can see notes?" onClick={() => setShowAccess((v) => !v)}>
+            <Info size={16} />
+          </button>
         {buttons}
       </div>
     );
@@ -256,12 +263,14 @@ export function MemoryHome({
       />
     );
 
+  // the folder only when it isn't the default Shared one
+  const folderCaption = (path: string) => (path.split("/").slice(0, -1).join("/").toLowerCase() === "shared" ? "" : where(path));
   const empty = (text: string) => <p className="border-t border-line px-1.5 py-4 text-[13px] text-muted">{text}</p>;
   return (
     <div className="h-full overflow-y-auto">
       <div data-tour="vault-list" className={cx(col, "pb-[max(1.5rem,env(safe-area-inset-bottom))]")}>
         {head()}
-        <p className="mb-4 px-1 text-sm text-muted">What your agents remember. Shared across their AI tools, with access rules on every note.</p>
+        {showAccess && <p className="mb-3 px-1 text-xs leading-5 text-muted">What your agents remember is shared across their AI tools, with access rules on every note. Shared notes and your notes are open to agents by default; use Sharing to restrict a note.</p>}
         <div className={cx("mb-3 flex items-center gap-2.5 bg-chip focus-within:ring-2 focus-within:ring-ring/30", popup ? "h-9 rounded-[8px] px-3" : "h-12 rounded-[20px] px-4")}>
           <Search size={16} className="shrink-0 text-muted" aria-hidden />
           <input
@@ -272,7 +281,7 @@ export function MemoryHome({
               if (e.key === "Escape") setQuery("");
             }}
             placeholder="Search what your agents know"
-            aria-label="Search what your agents know"
+            aria-label="Search memory"
             className="min-w-0 flex-1 bg-transparent text-[14px] outline-none placeholder:text-muted"
           />
           {query && (
@@ -288,7 +297,7 @@ export function MemoryHome({
             shownHits.map((h) => {
               const last = authors.get(h.path);
               return (
-                <Row key={h.path} title={h.title} aside={where(h.path)} line={<span dangerouslySetInnerHTML={{ __html: snippetHtml(h.snippet) }} />} author={last?.author ?? null} at={last?.at ?? 0} onOpen={() => onOpen(h.path)} onAuthor={onBy} />
+                <Row key={h.path} title={h.title} aside={folderCaption(h.path)} line={<span dangerouslySetInnerHTML={{ __html: snippetHtml(h.snippet) }} />} author={last?.author ?? null} at={last?.at ?? 0} onOpen={() => onOpen(h.path)} onAuthor={onBy} />
               );
             })
           ) : (
@@ -299,7 +308,7 @@ export function MemoryHome({
         ) : rows.length ? (
           <>
             {rows.slice(0, limit).map((r) => (
-              <Row key={r.note.path} title={r.note.title} line={where(r.note.path)} author={r.author} at={r.at} onOpen={() => onOpen(r.note.path)} onAuthor={onBy} />
+              <Row key={r.note.path} title={r.note.title} line={folderCaption(r.note.path)} author={r.author} at={r.at} onOpen={() => onOpen(r.note.path)} onAuthor={onBy} />
             ))}
             {rows.length > limit && (
               <button onClick={() => setLimit(limit + PAGE)} className="mt-1 h-10 w-full border-t border-line text-[13px] font-medium text-muted hover:text-ink">
@@ -322,22 +331,22 @@ function Row({ title, aside, line, author, at, onOpen, onAuthor }: { title: stri
   const w = author ? whoIs(author, agents, members, 16) : null;
   const when = shortWhen(at);
   return (
-    <div className="flex min-h-16 items-start gap-3.5 border-t border-line px-1.5 py-2.5">
+    <div className="flex min-h-14 items-center gap-3.5 border-t border-line px-1.5 py-2.5">
       <button onClick={onOpen} className="min-w-0 flex-1 text-left outline-none focus-visible:underline">
         <span className="flex items-baseline gap-2">
           <span className="truncate text-[15px] leading-[22px] font-semibold">{title}</span>
           {aside && <span className="shrink-0 max-w-[45%] truncate text-xs text-muted">{aside}</span>}
         </span>
-        <span className="block truncate text-[13px] leading-[18px] text-muted">{line}</span>
+        {line && <span className="block truncate text-[13px] leading-[18px] text-muted">{line}</span>}
       </button>
       {w ? (
-        <button onClick={() => onAuthor(author!)} aria-label={`Only ${w.name}'s notes`} className="flex shrink-0 items-center gap-1.5 pt-[3px] text-xs leading-4 text-muted outline-none hover:text-ink focus-visible:text-ink">
+        <button onClick={() => onAuthor(author!)} aria-label={`Only ${w.name}'s notes`} className="flex shrink-0 items-center gap-1.5 text-xs leading-4 text-muted outline-none hover:text-ink focus-visible:text-ink">
           {w.avatar}
           {w.name}
           {when && ` · ${when}`}
         </button>
       ) : (
-        when && <span className="shrink-0 pt-[3px] text-xs leading-4 text-muted">{when}</span>
+        when && <span className="shrink-0 text-xs leading-4 text-muted">{when}</span>
       )}
     </div>
   );
