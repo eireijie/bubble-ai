@@ -6,6 +6,7 @@ import { id, now } from "./auth.ts";
 import { OrgoClient } from "./orgo.ts";
 import { relayVnc } from "./vnc-relay.ts";
 import type { Hub } from "./hub.ts";
+import { SHARED_KEY, sharedComputers } from "./shared-computer.ts";
 
 import { computerDefaults } from "./policy.ts";
 import { featureOn } from "./features.ts";
@@ -967,6 +968,8 @@ export class Computers {
     for (const v of this.viewers.get(c.id) ?? []) v.socket.close(4404, "removed");
     this.viewers.delete(c.id);
     this.hub.store.deleteComputer(c.id);
+    // the default shared computer is gone: the next one takes over (or none); agents on it were already unset by deleteComputer
+    if (this.hub.store.setting(c.workspaceId, SHARED_KEY) === c.id) this.hub.store.setSetting(c.workspaceId, SHARED_KEY, sharedComputers(this.hub.store, c.workspaceId)[0]?.id ?? null);
     this.hub.broadcast(c.workspaceId, { type: "computer_removed", computerId: c.id });
   }
 }
