@@ -23,22 +23,22 @@
      colour is each agent's own; Bubble AI violet marks app-level actions and your own bubbles. */
   --gc: 0;
   --gh: 0;
-  --app: oklch(1 0 285); /* the one background: window, chat, Memory (sidebar tints over it) */
-  --panel: oklch(1 0 285); /* content */
-  --raised: oklch(0.947 0.012 285); /* agent bubbles, cards, inputs */
-  --selected: oklch(0.908 0.017 285); /* selected row */
+  --app: oklch(0.995 0.002 85); /* the one background: window, chat, Memory (sidebar tints over it) */
+  --panel: oklch(0.995 0.002 85); /* content */
+  --raised: oklch(0.955 0.007 75); /* agent bubbles, cards, inputs */
+  --selected: oklch(0.925 0.009 72); /* selected row */
   --bg: var(--raised); /* quiet surfaces inside content */
-  --sidebar: var(--app);
-  --side-hover: oklch(0.947 0.012 285 / 0.6);
+  --sidebar: oklch(0.975 0.005 80); /* a touch off the paper so the shell reads as two planes */
+  --side-hover: oklch(0.955 0.007 75 / 0.6);
   --side-active: var(--selected);
-  --ink: oklch(0.160 0.005 285);
-  --muted: oklch(0.382 0.006 285);
-  --faint: oklch(0.524 0.006 285);
-  --line: oklch(0.820 0.012 285);
-  --line2: oklch(0.820 0.012 285);
-  --edge: oklch(0.820 0.012 285);
-  --input: oklch(0.820 0.012 285);
-  --hover: oklch(0.947 0.012 285);
+  --ink: oklch(0.165 0.006 65);
+  --muted: oklch(0.400 0.008 65);
+  --faint: oklch(0.530 0.008 65);
+  --line: oklch(0.865 0.008 72);
+  --line2: oklch(0.865 0.008 72);
+  --edge: oklch(0.865 0.008 72);
+  --input: oklch(0.865 0.008 72);
+  --hover: oklch(0.955 0.007 75);
   --chip: var(--raised);
   --code: var(--raised);
   --ok: var(--st-online);
@@ -58,9 +58,9 @@
   /* cards inside a panel and controls (circle and pill buttons, search fields) */
   --card: var(--raised);
   --control: var(--raised);
-  --control-line: oklch(0.820 0.012 285);
-  --glass-bg: oklch(1 0 285);
-  --float: oklch(1 0 285); /* floating cards: the call, menus */
+  --control-line: oklch(0.865 0.008 72);
+  --glass-bg: oklch(0.995 0.002 85);
+  --float: oklch(0.995 0.002 85); /* floating cards: the call, menus */
   --shadow: 0 2px 8px rgb(0 0 0 / 0.06);
   --shadow-float: 0 18px 50px rgb(0 0 0 / 0.16);
   --ghost-shadow: oklch(0.2 0 0 / 0.14);
@@ -113,24 +113,25 @@
   --wisp-strong: oklch(0.764 0.150 290);
   --wisp-soft: oklch(0.764 0.150 290 / 0.16);
   --switch-on: oklch(0.764 0.150 290);
-  --app: oklch(0.199 0.012 285);
-  --panel: oklch(0.199 0.012 285);
-  --raised: oklch(0.270 0.014 285);
-  --selected: oklch(0.290 0.017 285);
+  --sidebar: oklch(0.175 0.006 60);
+  --app: oklch(0.205 0.006 60);
+  --panel: oklch(0.205 0.006 60);
+  --raised: oklch(0.268 0.008 60);
+  --selected: oklch(0.295 0.009 60);
   --bg: var(--raised);
   --card: var(--raised);
   --control: var(--raised);
-  --control-line: oklch(0.360 0.012 285);
-  --side-hover: oklch(0.270 0.014 285 / 0.6);
+  --control-line: oklch(0.350 0.008 60);
+  --side-hover: oklch(0.268 0.008 60 / 0.6);
   --side-active: var(--selected);
-  --ink: oklch(0.954 0.004 285);
-  --muted: oklch(0.760 0.005 285);
-  --faint: oklch(0.600 0.006 285);
-  --line: oklch(0.360 0.012 285);
-  --line2: oklch(0.360 0.012 285);
-  --edge: oklch(0.360 0.012 285);
-  --input: oklch(0.360 0.012 285);
-  --hover: oklch(0.270 0.014 285);
+  --ink: oklch(0.950 0.004 80);
+  --muted: oklch(0.760 0.007 70);
+  --faint: oklch(0.600 0.008 70);
+  --line: oklch(0.350 0.008 60);
+  --line2: oklch(0.350 0.008 60);
+  --edge: oklch(0.350 0.008 60);
+  --input: oklch(0.350 0.008 60);
+  --hover: oklch(0.268 0.008 60);
   --chip: var(--raised);
   --code: var(--raised);
   --glass-bg: var(--raised);
@@ -1160,8 +1161,8 @@ body.side-resizing iframe { pointer-events: none; }
    painted behind everything; None is the plain app colour. The sidebar runs to the window's edges as
    a see-through tint over that same background, with one thin line down its right edge, and the chat
    has no box of its own. */
-:root { --wall: var(--chat-wall-light, var(--app)); --side-tint: rgb(0 0 0 / 0.06); --side-line: oklch(0.820 0.012 285); }
-:root[data-mode="dark"] { --wall: var(--chat-wall-dark, var(--app)); --side-tint: rgb(0 0 0 / 0.32); --side-line: oklch(0.360 0.012 285); }
+:root { --wall: var(--chat-wall-light, var(--app)); --side-tint: rgb(70 50 20 / 0.05); --side-line: oklch(0.865 0.008 72); }
+:root[data-mode="dark"] { --wall: var(--chat-wall-dark, var(--app)); --side-tint: rgb(0 0 0 / 0.32); --side-line: oklch(0.350 0.008 60); }
 /* a photo can be anything: a frosted veil keeps the sidebar's words readable on a bright one and a dark one */
 :root[data-chat-wall="photo"] { --side-tint: rgb(255 255 255 / 0.72); --side-line: rgb(0 0 0 / 0.14); }
 :root[data-mode="dark"][data-chat-wall="photo"] { --side-tint: rgb(0 0 0 / 0.56); --side-line: rgb(255 255 255 / 0.14); }
@@ -1293,7 +1294,7 @@ body.side-resizing iframe { pointer-events: none; }
  * and a thin light rim, in the app's colours for light and dark; a 15px corner; 32px rows of 13.5px
  * text with 16px icons and a 9px highlight. They open and close instantly (motion.css). */
 :root {
-  --pop-bg: rgb(250 250 252 / 0.74);
+  --pop-bg: rgb(252 251 249 / 0.74);
   --pop-rim: rgb(255 255 255 / 0.8);
   --pop-edge: rgb(255 255 255 / 0.7);
   --pop-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 10px 32px rgb(0 0 0 / 0.14);
@@ -1301,7 +1302,7 @@ body.side-resizing iframe { pointer-events: none; }
   --pop-line: rgb(0 0 0 / 0.08);
 }
 :root[data-mode="dark"] {
-  --pop-bg: color-mix(in srgb, var(--chat-wall-tint-dark, #262f45) 30%, rgb(34 35 40 / 0.76));
+  --pop-bg: color-mix(in srgb, var(--chat-wall-tint-dark, #262f45) 30%, rgb(38 36 33 / 0.76));
   --pop-rim: rgb(255 255 255 / 0.14);
   --pop-edge: rgb(255 255 255 / 0.1);
   --pop-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.5), 0 12px 36px rgb(0 0 0 / 0.42);
@@ -1338,8 +1339,8 @@ body.side-resizing iframe { pointer-events: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   :is(.m-menu, .m-glass, .pop-glass) { -webkit-backdrop-filter: none; backdrop-filter: none; }
-  :root { --pop-bg: #f7f7f9; }
-  :root[data-mode="dark"] { --pop-bg: #26272c; }
+  :root { --pop-bg: #faf8f5; }
+  :root[data-mode="dark"] { --pop-bg: #2a2825; }
 }
 
 /* Memory sits on the same window background as the chats (no panels of its own); over a photo its panes get the chat's solid glass so notes stay readable */

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#fefdfc" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Bubble AI" />
@@ -30,12 +30,12 @@
           root.dataset.text = s === "small" || s === "large" ? s : "default";
           if (localStorage.getItem("wisp.motion") === "reduce") root.dataset.motion = "reduce";
         } catch (e) {}
-        if (m === "dark") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#121212");
+        if (m === "dark") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#191714");
       })();
     </script>
     <style>
       html { background: #fff; color: #a3a3a3; }
-      html[data-mode="dark"] { background: #121212; color: #6b6b6b; }
+      html[data-mode="dark"] { background: #191714; color: #6b6b6b; }
     </style>
   </head>
   <body>
