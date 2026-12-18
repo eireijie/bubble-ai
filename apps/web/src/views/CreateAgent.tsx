@@ -10,13 +10,15 @@ import { effortName, prettyModel } from "../components/EffortSlider.tsx";
 import { AppTile } from "../components/MarketParts.tsx";
 import { AGENT_TYPES, START_APPS, type AgentType, type AgentTypeId } from "./onboarding/agentTypes.ts";
 import { HARNESSES, accountsSignedIn, offerToSetUp, preferSignedIn, roleSentence, runsInVm, type Agent, type AgentSignIn, type Connector, type DiscoveredAgent, type Skill } from "@bubble-ai/core";
+import { KindIcon, hostsAgents } from "./AgentSections.tsx";
+import { placeableDevices } from "../agentAdvanced.ts";
 import { HarnessSignInButton } from "../components/HarnessSignInButton.tsx";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { go } from "../router.ts";
 import { openDm } from "../openDm.ts";
 import type { NodeInfo } from "./AgentSettings.tsx";
-import { computerKindLabel, usableDevices } from "../devices.ts";
+import { computerKindLabel, isSharedComputer, usableDevices } from "../devices.ts";
 import { defaultComputer, resolveComputer, vmOnDevice, withComputer, type ComputerChoice } from "../agentComputer.ts";
 import { MoreOptions } from "../components/MoreOptions.tsx";
 import { useFeature } from "../features.ts";
@@ -435,7 +437,8 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
   const [harness, setHarness] = useState("claude-code");
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
-  const usable = usableDevices(nodes);
+  // thin devices never host agents, so nothing here offers them
+  const usable = placeableDevices(usableDevices(nodes));
   const [nodeId, setNodeId] = useState((startOn && usable.some((n) => n.id === startOn) ? startOn : null) ?? usable.find((n) => n.online)?.id ?? usable[0]?.id ?? "");
   // a device picked already (its page's "Add an agent here") starts on a computer there
   const [place, setPlace] = useState<Place>(() => (startOn ? defaultComputer(nodes.find((n) => n.id === nodeId), computers) : { kind: "auto" }));
@@ -797,27 +800,6 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               {!phone && header}
               <fieldset disabled={busy || !!created} className="min-h-0 min-w-0 flex-1 space-y-4 px-4 pb-5 pt-3 sm:px-6 md:overflow-y-auto">
-                {!invite && (
-                  <section className="space-y-1.5">
-                    <span className={LABEL}>Start from</span>
-                    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Start from">
-                      {AGENT_TYPES.filter((t) => t.id !== "other").map((t) => (
-                        <button key={t.id} type="button" role="radio" aria-checked={templateId === t.id} onClick={() => applyTemplate(t)} className={cx(TILE, "h-8 gap-1.5 rounded-full px-3", templateId === t.id ? TILE_ON : TILE_OFF)}>
-                          <svg viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-muted" aria-hidden>
-                            <path d={t.icon} />
-                          </svg>
-                          <span className="min-w-0 truncate text-[13px] font-medium">{t.name.replace(/ assistant$/, "")}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                <label className="block space-y-1.5">
-                  <span className={LABEL}>What it does</span>
-                  <Input maxLength={60} value={role} onChange={(e) => (setRole(e.target.value), setTemplateId(null))} aria-label="What it does" placeholder="Keeps my inbox in order" className="h-10!" />
-                </label>
-
                 {invite ? (
                   <div className="space-y-1.5">
                     <span className={LABEL}>Joins from</span>
@@ -825,9 +807,9 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
                   </div>
                 ) : (
                   <section className="space-y-2">
-                    <span className={LABEL}>Harness</span>
-                    {/* one row: which harness, its model and how hard it thinks */}
-                    <div className="na-ai">
+                    <span className={LABEL}>AI</span>
+                    {/* one row: which AI app and its model; effort is under More options */}
+                    <div className="grid grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] gap-2 max-sm:grid-cols-1">
                       <AiPicker list={runnable.map((h) => ({ id: h.id, label: h.label, notInstalled: notInstalled(h.id), signedOut: !!node?.mine && signedInOn(h.id) === false }))} value={harness} onPick={(id) => pickAi({ harness: id })} />
                       <label className={cx(SELECT, "flex items-center gap-1.5")}>
                         <span className="shrink-0 text-muted">Model</span>
@@ -846,17 +828,6 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
                         )}
                         {models.length > 0 && <ChevronDown size={14} className="pointer-events-none shrink-0 text-muted" aria-hidden />}
                       </label>
-                      <label className={cx(SELECT, "flex items-center gap-1.5")}>
-                        <span className="shrink-0 text-muted">Effort</span>
-                        <select aria-label="Effort" value={effort} onChange={(e) => pickAi({ effort: e.target.value })} className="min-w-0 flex-1 cursor-pointer appearance-none truncate bg-transparent font-medium outline-none">
-                          {["", ...efforts].map((x) => (
-                            <option key={x || "default"} value={x}>
-                              {x ? effortName(x) : "Auto"}
-                            </option>
-                          ))}
-                        </select>
-                        <ChevronDown size={14} className="pointer-events-none shrink-0 text-muted" aria-hidden />
-                      </label>
                     </div>
                     {node && notInstalled(harness) && selectedHarness.protocol !== "mcp" && (
                       <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[12px] bg-card px-3.5 py-2.5 text-[13px]">
@@ -873,6 +844,13 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
                         <HarnessSignInButton signIn={signInFirst} />
                       </div>
                     )}
+                    {selectedHarness.protocol !== "mcp" && (
+                      <button type="button" onClick={() => setMoreOpen(true)} className="flex h-9 w-full items-center gap-2 text-left text-[13px] text-muted outline-none hover:text-ink focus-visible:text-ink">
+                        <KindIcon kind={node?.effectiveKind} />
+                        <span>Runs on</span>
+                        <span className="min-w-0 truncate font-medium text-ink">{node ? `${node.name} · ${placeLine}` : placeLine}</span>
+                      </button>
+                    )}
                   </section>
                 )}
 
@@ -885,6 +863,42 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
 
                 {moreOpen && (
                   <div className="na-opts space-y-4">
+                {!invite && (
+                      <section className="space-y-1.5">
+                        <span className={LABEL}>Start from</span>
+                        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Start from">
+                          {AGENT_TYPES.filter((t) => t.id !== "other").map((t) => (
+                            <button key={t.id} type="button" role="radio" aria-checked={templateId === t.id} onClick={() => applyTemplate(t)} className={cx(TILE, "h-8 gap-1.5 rounded-full px-3", templateId === t.id ? TILE_ON : TILE_OFF)}>
+                              <svg viewBox="0 0 24 24" width={14} height={14} fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-muted" aria-hidden>
+                                <path d={t.icon} />
+                              </svg>
+                              <span className="min-w-0 truncate text-[13px] font-medium">{t.name.replace(/ assistant$/, "")}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
+
+                    <label className="block space-y-1.5">
+                      <span className={LABEL}>What it does</span>
+                      <Input maxLength={60} value={role} onChange={(e) => (setRole(e.target.value), setTemplateId(null))} aria-label="What it does" placeholder="Keeps my inbox in order" className="h-10!" />
+                    </label>
+                    {!invite && selectedHarness.protocol !== "mcp" && (
+                      <div className="grid gap-2 sm:grid-cols-2">
+                      <label className={cx(SELECT, "flex items-center gap-1.5")}>
+                          <span className="shrink-0 text-muted">Effort</span>
+                          <select aria-label="Effort" value={effort} onChange={(e) => pickAi({ effort: e.target.value })} className="min-w-0 flex-1 cursor-pointer appearance-none truncate bg-transparent font-medium outline-none">
+                            {["", ...efforts].map((x) => (
+                              <option key={x || "default"} value={x}>
+                                {x ? effortName(x) : "Auto"}
+                              </option>
+                            ))}
+                          </select>
+                          <ChevronDown size={14} className="pointer-events-none shrink-0 text-muted" aria-hidden />
+                        </label>
+                      </div>
+                    )}
+
                     <label className="block space-y-1.5">
                       <span className={LABEL}>Instructions</span>
                       <Textarea rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} aria-label="Instructions" placeholder="How it should work, what to ask first, what to leave alone" />
@@ -1084,6 +1098,10 @@ export function RespondPicker({ value, onChange, disabled }: { value: RespondTo;
 function PlacePicker({ value, onChange, node, nodes, usable, nodeId, onNode, auto, advanced }: { value: Place; onChange: (p: Place) => void; node: NodeInfo | undefined; nodes: NodeInfo[]; usable: NodeInfo[]; nodeId: string; onNode: (id: string) => void; auto: string | null; advanced: boolean }) {
   const computers = useStore((s) => s.computers);
   const screenExists = computers.some((c) => c.kind === "device" && c.nodeId === node?.id);
+  // computers on a thin device are never offered; with several shared computers they are listed even outside Advanced
+  const thin = new Set(nodes.filter((n) => !hostsAgents(n)).map((n) => n.id));
+  const several = computers.filter((c) => isSharedComputer(c) && !(c.nodeId && thin.has(c.nodeId))).length > 1;
+  const pickable = computers.filter((c) => c.kind !== "device" && !(c.nodeId && thin.has(c.nodeId)) && (advanced || (several && isSharedComputer(c))));
   const same = (p: Place) => value.kind === p.kind && (p.kind !== "existing" || (value.kind === "existing" && value.id === p.id));
   const tile = (p: Place, icon: React.ReactNode, title: string, sub?: string, disabled?: boolean) => (
     <button key={p.kind === "existing" ? p.id : p.kind} type="button" role="radio" aria-checked={same(p)} disabled={disabled} title={sub} onClick={() => onChange(p)} className={cx(TILE, "h-14", same(p) ? TILE_ON : TILE_OFF)}>
@@ -1116,8 +1134,7 @@ function PlacePicker({ value, onChange, node, nodes, usable, nodeId, onNode, aut
             ? tile({ kind: "auto" }, <Laptop size={15} />, "This device", `Uses ${auto}`)
             : tile({ kind: "auto" }, <Users size={15} />, auto === "The shared computer" ? "Shared computer" : "Automatic", auto === "The shared computer" ? "With your other agents" : auto === "Automatic" ? "Your defaults" : auto))}
         {node && tile({ kind: "vm" }, <Monitor size={15} />, "Its own computer", node.capabilities?.vm.ok ? `A desktop on ${node.name}` : (node.capabilities?.vm.detail ?? "Connect the device to check"), !node.capabilities?.vm.ok)}
-        {advanced &&
-          computers.filter((c) => c.kind !== "device").map((c) => tile({ kind: "existing", id: c.id }, c.kind === "orgo" ? <Cloud size={15} /> : c.kind === "vm" ? <Monitor size={15} /> : <Laptop size={15} />, c.name, computerKindLabel(c, nodes)))}
+        {pickable.map((c) => tile({ kind: "existing", id: c.id }, c.kind === "orgo" ? <Cloud size={15} /> : c.kind === "vm" ? <Monitor size={15} /> : <Laptop size={15} />, c.name, computerKindLabel(c, nodes)))}
         {tile({ kind: "headless" }, <MessageSquare size={15} />, "No computer", "Chat and files only")}
       </div>
     </section>
