@@ -166,6 +166,7 @@ const SETTINGS = z
     soulLocked: z.boolean(),
     fast: z.boolean(),
     ownPlugins: z.boolean(),
+    subAgents: z.boolean().nullable(),
     appearance: APPEARANCE,
     voice: z.object({ device: z.string().max(300).optional(), openai: z.string().max(100).optional(), elevenlabs: z.string().max(100).optional() }).strict(),
     headless: z.boolean(),
