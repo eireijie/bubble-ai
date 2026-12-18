@@ -1,4 +1,4 @@
-import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
+import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type DeviceKind, type WorkspaceKind, type AgentWorkspaceGrant, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 
@@ -137,16 +137,64 @@ export class Store {
     this.db.prepare("UPDATE invites SET revoked = 1 WHERE id = ?").run(inviteId);
   }
 
-  createWorkspace(name: string) {
+  /** `kind` left out is stored as unset: the oldest workspace then counts as personal, the rest as business. */
+  createWorkspace(name: string, kind?: WorkspaceKind) {
     const w = { id: id("ws"), name, createdAt: now() };
-    this.db.prepare("INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)").run(w.id, w.name, w.createdAt);
+    this.db.prepare("INSERT INTO workspaces (id, name, created_at, kind) VALUES (?, ?, ?, ?)").run(w.id, w.name, w.createdAt, kind ?? null);
     // a new organization has no agents from before the shared computer to move onto it (shared-computer.ts)
     this.setSetting(w.id, "computers.sharedAdopted", "true");
     return w;
   }
 
+  /** A workspace, with its kind (an unset one is read as personal for the oldest workspace, else business). */
   workspace(wsId: string) {
-    return this.db.prepare("SELECT id, name, created_at AS createdAt FROM workspaces WHERE id = ?").get(wsId) as { id: string; name: string; createdAt: string } | undefined;
+    const r = this.db.prepare("SELECT id, name, created_at AS createdAt, kind FROM workspaces WHERE id = ?").get(wsId) as
+      | { id: string; name: string; createdAt: string; kind: WorkspaceKind | null }
+      | undefined;
+    if (!r) return undefined;
+    return { ...r, kind: r.kind ?? (this.firstWorkspace()?.id === r.id ? "personal" : "business") } as { id: string; name: string; createdAt: string; kind: WorkspaceKind };
+  }
+
+  setWorkspaceKind(wsId: string, kind: WorkspaceKind) {
+    this.db.prepare("UPDATE workspaces SET kind = ? WHERE id = ?").run(kind, wsId);
+  }
+
+  // --- what agents may reach in other workspaces (records and checks only; nothing routes through them yet) ---
+
+  /** Grants into a workspace: which agents from elsewhere may reach it. */
+  agentGrants(workspaceId: string): AgentWorkspaceGrant[] {
+    return this.db
+      .prepare("SELECT agent_id AS agentId, workspace_id AS workspaceId, access, granted_by AS grantedBy, created_at AS createdAt FROM agent_workspace_grants WHERE workspace_id = ? ORDER BY created_at")
+      .all(workspaceId) as AgentWorkspaceGrant[];
+  }
+
+  /** The other workspaces an agent has been let into. */
+  grantsOfAgent(agentId: string): AgentWorkspaceGrant[] {
+    return this.db
+      .prepare("SELECT agent_id AS agentId, workspace_id AS workspaceId, access, granted_by AS grantedBy, created_at AS createdAt FROM agent_workspace_grants WHERE agent_id = ? ORDER BY created_at")
+      .all(agentId) as AgentWorkspaceGrant[];
+  }
+
+  /** Let an agent into another workspace, or change how far (one grant per agent and workspace). */
+  grantAgent(agentId: string, workspaceId: string, access: "read" | "edit", grantedBy: string): AgentWorkspaceGrant {
+    const g = { agentId, workspaceId, access, grantedBy, createdAt: now() };
+    this.db
+      .prepare("INSERT INTO agent_workspace_grants (agent_id, workspace_id, access, granted_by, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (agent_id, workspace_id) DO UPDATE SET access = excluded.access, granted_by = excluded.granted_by")
+      .run(g.agentId, g.workspaceId, g.access, g.grantedBy, g.createdAt);
+    return g;
+  }
+
+  revokeAgentGrant(agentId: string, workspaceId: string) {
+    this.db.prepare("DELETE FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").run(agentId, workspaceId);
+  }
+
+  /** Can this agent reach the workspace as far as `need`? Always its own; another one only through a grant ("edit" covers "read"). */
+  agentCanReachWorkspace(agentId: string, workspaceId: string, need: "read" | "edit"): boolean {
+    const a = this.db.prepare("SELECT workspace_id AS workspaceId FROM agents WHERE id = ?").get(agentId) as { workspaceId: string } | undefined;
+    if (!a) return false;
+    if (a.workspaceId === workspaceId) return true;
+    const g = this.db.prepare("SELECT access FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").get(agentId, workspaceId) as { access: "read" | "edit" } | undefined;
+    return !!g && (need === "read" || g.access === "edit");
   }
 
   /** Delete an organization; nearly everything in it goes with it (ON DELETE CASCADE). */
@@ -213,12 +261,13 @@ export class Store {
 
   nodes(workspaceId: string) {
     return (
-      this.db.prepare("SELECT id, name, owner_id AS ownerId, shared, role, last_seen AS lastSeen, created_at AS createdAt FROM nodes WHERE workspace_id = ? ORDER BY name").all(workspaceId) as {
+      this.db.prepare("SELECT id, name, owner_id AS ownerId, shared, role, kind, last_seen AS lastSeen, created_at AS createdAt FROM nodes WHERE workspace_id = ? ORDER BY name").all(workspaceId) as {
         id: string;
         name: string;
         ownerId: string | null;
         shared: number;
         role: DeviceRole | null;
+        kind: DeviceKind | null;
         lastSeen: string | null;
         createdAt: string;
       }[]
@@ -227,8 +276,8 @@ export class Store {
 
   /** A device: `ownerId` is the person who connected it; `shared` lets others in the workspace put agents and VMs on it. */
   node(nodeId: string) {
-    const r = this.db.prepare("SELECT id, workspace_id AS workspaceId, name, owner_id AS ownerId, shared, role FROM nodes WHERE id = ?").get(nodeId) as
-      | { id: string; workspaceId: string; name: string; ownerId: string | null; shared: number; role: DeviceRole | null }
+    const r = this.db.prepare("SELECT id, workspace_id AS workspaceId, name, owner_id AS ownerId, shared, role, kind FROM nodes WHERE id = ?").get(nodeId) as
+      | { id: string; workspaceId: string; name: string; ownerId: string | null; shared: number; role: DeviceRole | null; kind: DeviceKind | null }
       | undefined;
     return r && { ...r, shared: !!r.shared };
   }
@@ -254,6 +303,11 @@ export class Store {
 
   setNodeRole(nodeId: string, role: DeviceRole | null) {
     this.db.prepare("UPDATE nodes SET role = ? WHERE id = ?").run(role, nodeId);
+  }
+
+  /** What the device is for (server, compute, personal, thin); null goes back to being worked out. */
+  setNodeKind(nodeId: string, kind: DeviceKind | null) {
+    this.db.prepare("UPDATE nodes SET kind = ? WHERE id = ?").run(kind, nodeId);
   }
 
   setNodeCatalog(nodeId: string, catalog: HarnessCatalog[]) {

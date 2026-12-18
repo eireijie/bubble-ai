@@ -340,6 +340,11 @@ CREATE TABLE IF NOT EXISTS chat_placements (
   handoff_pending INTEGER NOT NULL DEFAULT 0, moved_from TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, channel_id)
 );
+CREATE TABLE IF NOT EXISTS agent_workspace_grants (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  access TEXT NOT NULL CHECK (access IN ('read','edit')), granted_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, workspace_id)
+);
 CREATE TABLE IF NOT EXISTS handoff_reads (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, path TEXT NOT NULL, read_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, path)
@@ -463,6 +468,10 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["skills", "learned_by", "TEXT"],
   ["skills", "uses", "INTEGER NOT NULL DEFAULT 0"],
   ["skills", "last_used_at", "TEXT"],
+  // whose a workspace is: "personal" or "business" (null until set; the oldest counts as personal)
+  ["workspaces", "kind", "TEXT"],
+  // what a device is for: "server" | "compute" | "personal" | "thin" (null: worked out from the home device)
+  ["nodes", "kind", "TEXT"],
 ];
 
 /** How long a connection token for an agent lasts (POST /api/agents/:id/token). */
@@ -486,6 +495,7 @@ export function openDb(file: string): Database.Database {
   migrateGroups(db);
   migrateNodeOwners(db);
   if (added.has("nodes.role")) migrateNodeRoles(db);
+  if (added.has("workspaces.kind")) migrateWorkspaceKinds(db);
   migrateTaskAssignee(db);
   migrateSkillSources(db);
   migrateLoans(db);
@@ -636,6 +646,13 @@ function migrateSkillSources(db: Database.Database) {
 /** Devices from before they had a role: the ones already running agents' VMs do that. */
 function migrateNodeRoles(db: Database.Database) {
   db.prepare(`UPDATE nodes SET role = 'vms' WHERE role IS NULL AND EXISTS (SELECT 1 FROM computers c WHERE c.node_id = nodes.id AND c.kind = 'vm')`).run();
+}
+
+/** Workspaces from before they had a kind: the oldest is the person's own, the rest are businesses. */
+function migrateWorkspaceKinds(db: Database.Database) {
+  const first = db.prepare("SELECT id FROM workspaces ORDER BY created_at, rowid LIMIT 1").get() as { id: string } | undefined;
+  if (!first) return;
+  db.prepare("UPDATE workspaces SET kind = CASE WHEN id = ? THEN 'personal' ELSE 'business' END WHERE kind IS NULL").run(first.id);
 }
 
 /** Devices from before they had owners belong to the workspace's first owner. */
