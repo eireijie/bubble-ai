@@ -12,7 +12,7 @@ const initial = useStore.getState();
 afterEach(() => useStore.setState(initial, true));
 
 describe("add agent onboarding", () => {
-  it("is one sheet, filled in: look rows, template, role and AI in view, the rest under More options", () => {
+  it("is one sheet, filled in: look rows, AI, model and where it runs in view; template, role, effort and the rest under More options", () => {
     const html = renderToStaticMarkup(
       createElement(CreateAgent, { nodes: [], onClose() {} }),
     );
@@ -23,9 +23,9 @@ describe("add agent onboarding", () => {
     expect(html).toMatch(/aria-label="Name"[^>]*value="[A-Z][a-z]+"/);
     // its look as seven rows, every choice a small bubble wearing it
     for (const row of ["Shape", "Colour", "Eyes", "Mouth", "Hat", "Wear", "Motion"]) expect(html).toContain(`role="radiogroup" aria-label="${row}"`);
-    for (const t of ['aria-label="Start from"', "What it does", 'aria-label="Harness"', 'aria-label="Model"', 'aria-label="Effort"', "More options", "Make it a team", "Bring one in"]) expect(html).toContain(t);
+    for (const t of ['aria-label="Harness"', 'aria-label="Model"', "Runs on", "More options", "Make it a team", "Bring one in"]) expect(html).toContain(t);
     // folded until opened; the closed row says what's picked
-    for (const t of ['aria-label="Instructions"', 'aria-label="Computer"', ">Apps<", ">Skills<", "Use my defaults", "Customize"]) expect(html).not.toContain(t);
+    for (const t of ['aria-label="Start from"', 'aria-label="What it does"', 'aria-label="Effort"', 'aria-label="Instructions"', 'aria-label="Computer"', ">Apps<", ">Skills<", "Use my defaults", "Customize"]) expect(html).not.toContain(t);
     expect(html).toContain('aria-expanded="false"');
     // nothing to create until your defaults have loaded
     expect(html).toMatch(/disabled=""[^>]*>(<!-- -->)?Create</);

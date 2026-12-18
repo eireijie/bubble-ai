@@ -416,8 +416,10 @@ describe("new agent sheet", () => {
     const suggested = field(m.tree, "Name").props.value as string;
     expect(AGENT_NAMES).toContain(suggested);
     expect(suggested).not.toBe("Nova");
-    // in view: who it is, its look rows, what it does and its AI on one row
-    for (const label of ["Handle", "What it does", "Model", "Effort", "Start from"]) expect(field(m.tree, label)).toBeDefined();
+    // in view: who it is, its look rows, its AI and model, and where it runs
+    for (const label of ["Handle", "Model"]) expect(field(m.tree, label)).toBeDefined();
+    // template, role and effort moved under More options
+    for (const label of ["What it does", "Effort", "Start from"]) expect(field(m.tree, label)).toBeUndefined();
     expect(named(m.tree, "LookRows")).toBeDefined();
     // the rest is folded under More options, whose closed row says what's picked
     expect(field(m.tree, "Instructions")).toBeUndefined();
@@ -427,6 +429,7 @@ describe("new agent sheet", () => {
     expect(find(more.props.children, (el) => el.props.className === "na-more-sum")!.props.children).toMatch(/^Computer: The shared computer( · Only me)?$/);
     more.props.onClick();
     expect(field(m.render(), "Instructions")).toBeDefined();
+    for (const label of ["What it does", "Effort", "Start from"]) expect(field(m.tree, label)).toBeDefined();
     expect(named(m.tree, "PlacePicker").props.value).toEqual({ kind: "auto" });
     // the defaults' AI is the one picked, and every AI it can run with is in the picker
     const ai = named(m.tree, "AiPicker");
@@ -481,7 +484,6 @@ describe("new agent sheet", () => {
     expect(named(tree, "Ghost").props.size).toBeLessThan(100);
     // the title and close come first on a phone
     expect(find(tree, (el) => el.type === "h1")!.props.children).toBe("New agent");
-    expect(field(tree, "What it does")).toBeDefined();
     field(tree, "Change its look").props.onClick();
     expect(named(m.render(), "LookEditorScreen")).toBeDefined();
   });
@@ -558,6 +560,9 @@ describe("new agent sheet", () => {
     field(m.tree, "Handle").props.onChange({ target: { value: "scout" } });
     expect(alertLine(m)).toBeUndefined();
     field(m.render(), "Name").props.onChange({ target: { value: "Scout" } });
+    // template, role and effort are under More options
+    moreOptions(m).props.onClick();
+    m.render();
     // a template fills in what it does and turns on its apps that are here
     find(m.render(), (el) => el.props.role === "radio" && el.props["aria-checked"] === false && find(el.props.children, (c) => c.props.children === "Work") !== undefined)!.props.onClick();
     expect(field(m.render(), "What it does").props.value).toBe("Keep work moving");
@@ -565,8 +570,6 @@ describe("new agent sheet", () => {
     // pick the AI and its effort here
     named(m.render(), "AiPicker").props.onPick("claude-code");
     field(m.render(), "Effort").props.onChange({ target: { value: "high" } });
-    // the rest under More options
-    moreOptions(m).props.onClick();
     expect(find(m.render(), (el) => el.type.name === "Chip" && el.props.children === "Mail")!.props.on).toBe(true);
     field(m.render(), "Instructions").props.onChange({ target: { value: "Look twice." } });
     find(m.render(), (el) => el.type.name === "Chip" && el.props.children === "Charts")!.props.onClick();
@@ -588,10 +591,10 @@ describe("new agent sheet", () => {
     const m = mount(() => CreateAgent({ nodes: [device("node")], onClose() {}, template: "code" }));
     await tick();
     m.render();
-    expect(field(m.tree, "What it does").props.value).toBe("Help with my code");
-    // its apps are folded under More options
+    // its apps are folded under More options, with the role
     expect(find(moreOptions(m).props.children, (el) => el.props.className === "na-more-sum")!.props.children).toContain("1 app");
     moreOptions(m).props.onClick();
+    expect(field(m.render(), "What it does").props.value).toBe("Help with my code");
     expect(find(m.render(), (el) => el.type.name === "Chip" && el.props.children === "GitHub")!.props.on).toBe(true);
     named(m.render(), "AiPicker").props.onPick("claude-code");
     submit(m);
