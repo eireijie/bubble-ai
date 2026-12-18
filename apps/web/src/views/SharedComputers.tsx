@@ -133,8 +133,9 @@ export function SharedComputersList({ list, nodes, owner, reload }: { list: Shar
       <div className="flex items-center gap-2 px-0.5">
         <h2 className="min-w-0 flex-1 text-xs font-medium text-muted">Shared computers</h2>
         {owner && (
-          <button type="button" onClick={() => setAdding(true)} aria-label="New shared computer" className="grid size-7 place-items-center rounded-[8px] text-muted hover:bg-hover hover:text-ink">
-            <Plus size={16} strokeWidth={1.8} />
+          <button type="button" onClick={() => setAdding(true)} aria-label="New shared computer" className="flex h-7 items-center gap-1 rounded-[8px] px-2 text-xs font-medium text-muted hover:bg-hover hover:text-ink">
+            <Plus size={14} strokeWidth={1.8} aria-hidden />
+            New
           </button>
         )}
       </div>
