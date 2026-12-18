@@ -1,4 +1,4 @@
-import type { DeviceCapabilities, DeviceRole, OwnRemoteDesktop } from "@bubble-ai/core";
+import type { DeviceCapabilities, DeviceKind, DeviceRole, OwnRemoteDesktop } from "@bubble-ai/core";
 
 export interface NodeInfo {
   id: string;
@@ -8,6 +8,10 @@ export interface NodeInfo {
   shared: boolean;
   /** what it does for agents; null until its owner chooses */
   role: DeviceRole | null;
+  /** what it's for, as its owner set it; null until set */
+  kind?: DeviceKind | null;
+  /** the kind it acts as (set, else server for the home device, else personal) */
+  effectiveKind?: DeviceKind;
   paused: boolean;
   capabilities: DeviceCapabilities | null;
   online: boolean;

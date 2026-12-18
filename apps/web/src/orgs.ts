@@ -1,3 +1,4 @@
+import type { WorkspaceKind } from "@bubble-ai/core";
 import { api, setToken } from "./api.ts";
 
 /** An organization the signed-in person belongs to (GET /api/orgs). */
@@ -5,6 +6,8 @@ export interface Org {
   id: string;
   name: string;
   role: "owner" | "member" | "guest";
+  /** personal (one person's own) or business; older hubs leave it out */
+  kind?: WorkspaceKind;
   members: number;
   agents: number;
   current: boolean;

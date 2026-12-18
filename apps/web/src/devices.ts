@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Agent, DeviceCapabilities, DeviceRole, DiscoveredAgent, OwnRemoteDesktop } from "@bubble-ai/core";
+import type { Agent, DeviceCapabilities, DeviceKind, DeviceRole, DiscoveredAgent, OwnRemoteDesktop } from "@bubble-ai/core";
 import { harnessInfo, harnessLabel, runsInVm } from "@bubble-ai/core/src/harnesses.ts";
 import { api } from "./api.ts";
 import type { ComputerInfo } from "./store.ts";
@@ -17,6 +17,10 @@ export interface DeviceInfo {
   shared?: boolean;
   /** what it does for agents: runs their VMs, lets agents that run on it use its screen, or neither (headless); null until chosen */
   role?: DeviceRole | null;
+  /** what it's for (server, compute, personal, thin) as its owner set it; null until set */
+  kind?: DeviceKind | null;
+  /** the kind it acts as: the one set, else server for the home device, else personal */
+  effectiveKind?: DeviceKind;
   /** paused at the device (`bubble-ai node pause`) */
   paused?: boolean;
   online: boolean;
