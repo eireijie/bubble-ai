@@ -93,7 +93,7 @@ export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { na
         {tile(
           "shared",
           "Private shared desktop",
-          sharedOk ? "Separate display and browser profile per agent" : "Connect a device with Docker or Apple container first",
+          sharedOk ? "A private screen per agent" : "Needs a device with Docker",
           <div className="ob-demo-shared">
             <span className="box" />
             {[1, 2, 3].map((i) => (
@@ -112,7 +112,7 @@ export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { na
         {tile(
           "none",
           "Chat and workspace files",
-          "No desktop needed. Add one later.",
+          "No desktop. Add one later.",
           <div className="ob-demo-none">
             <span className="msg m1" />
             <span className="msg me m2" />
@@ -211,7 +211,7 @@ export function YoursStep({ name, person, goals, onGoals, about, onAbout, talk, 
     <div className="flex w-full max-w-[584px] flex-col items-center">
       <BubbleSlot size={60} />
       <h1 className="ob-title mt-3">Introduce yourself to {name}</h1>
-      <p className="ob-sub mt-1! text-[14px]!">Tap what fits. It becomes your first message.</p>
+      <p className="ob-sub mt-1! text-[14px]!">Tap what fits.</p>
       <div className="mt-[18px] w-full px-0.5 text-[12.5px] text-muted" id="ob-help">
         I’d like help with
       </div>

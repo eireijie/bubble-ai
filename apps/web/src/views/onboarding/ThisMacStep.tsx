@@ -61,7 +61,6 @@ export function ThisMacStep({ onDone }: { onDone: () => void }) {
       <div className="flex w-full max-w-[520px] flex-col items-center text-center">
         <BubbleSlot size={72} />
         <h1 className="ob-title mt-6">This Mac is ready</h1>
-        <p className="mt-3 text-[15px] leading-[22px] text-muted">You can change these optional permissions later.</p>
         <div className="mt-5 flex items-center gap-2.5 rounded-[14px] px-4 py-3 shadow-[inset_0_0_0_1px_var(--line)]">
           <Laptop size={20} strokeWidth={1.8} aria-hidden />
           <span className="font-semibold">{state?.name ?? "This Mac"}</span>
