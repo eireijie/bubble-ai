@@ -38,8 +38,8 @@ function enter(token: string) {
 }
 
 /** Make a new organization (you own it), then switch to it. It starts with the Simple features unless you pick Everything. */
-export async function createOrg(name: string, features?: "simple" | "everything"): Promise<void> {
-  const r = await api<{ org: { id: string; name: string }; token: string }>("POST", "/api/orgs", { name: name.trim(), ...(features ? { features } : {}) });
+export async function createOrg(name: string, features?: "simple" | "everything", kind?: WorkspaceKind): Promise<void> {
+  const r = await api<{ org: { id: string; name: string }; token: string }>("POST", "/api/orgs", { name: name.trim(), ...(features ? { features } : {}), ...(kind ? { kind } : {}) });
   enter(r.token);
 }
 
@@ -69,6 +69,11 @@ export function inviteCode(text: string): string {
 export async function joinOrg(code: string): Promise<void> {
   const r = await api<{ token: string }>("POST", "/api/invites/join", { code: inviteCode(code) });
   enter(r.token);
+}
+
+/** "Personal" or "Business"; older hubs that don't say count as Business. */
+export function kindLabel(kind: WorkspaceKind | undefined): string {
+  return kind === "personal" ? "Personal" : "Business";
 }
 
 /** "Just you · 4 agents", "3 people · 6 agents". */
