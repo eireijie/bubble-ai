@@ -10,7 +10,7 @@ import { ScreenThumb } from "../components/Screen.tsx";
 import { AgentAvatar, Button, agentColor, cx } from "../components/ui.tsx";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { computerTiles, tileStatus, type ComputerTile, type Tone } from "./computerState.ts";
-import type { NodeInfo } from "./deviceBits.tsx";
+import { RoleIcon, roleLabel, roleOf, type NodeInfo } from "./deviceBits.tsx";
 
 // --- shared bits ----------------------------------------------------------------------------------
 
@@ -137,7 +137,11 @@ function Tile({ tile, open }: { tile: ComputerTile; open: boolean }) {
     >
       <TilePicture tile={tile} status={status} className={cx("aspect-[16/10] shrink-0 sm:w-full", status.working ? "w-full" : "w-24", open && !status.working && "ring-2 ring-line2")} />
       <span className="min-w-0 flex-1 px-0.5">
-        <span className="block truncate text-[15px] font-semibold leading-5">{tile.name}</span>
+        <span className="flex items-center gap-1.5 text-[15px] font-semibold leading-5">
+          {tile.kind === "device" && tile.device && <RoleIcon kind={roleOf(tile.device)} size={14} />}
+          <span className="min-w-0 truncate">{tile.name}</span>
+          {tile.kind === "device" && tile.device && <span className="shrink-0 font-normal text-muted">· {roleLabel(tile.device)}</span>}
+        </span>
         <span className={cx("block truncate text-[13px] leading-5", status.working ? "m-wait text-ink" : toneText(status.tone))}>{status.text}</span>
       </span>
     </a>

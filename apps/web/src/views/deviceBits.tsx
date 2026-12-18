@@ -1,4 +1,5 @@
-import type { DeviceCapabilities, DeviceKind, DeviceRole, OwnRemoteDesktop } from "@bubble-ai/core";
+import { Cpu, Laptop, Server, TabletSmartphone, type LucideIcon } from "lucide-react";
+import { DEVICE_KINDS, type DeviceCapabilities, type DeviceKind, type DeviceRole, type OwnRemoteDesktop } from "@bubble-ai/core";
 
 export interface NodeInfo {
   id: string;
@@ -50,4 +51,43 @@ export { isLocalOnlyHost } from "../loopback.ts";
 export function notConnectedLine(n: { online: boolean; lastSeen: string | null }): string | null {
   if (n.online) return null;
   return n.lastSeen ? "This device was connected before but is offline now." : "This device hasn't connected yet.";
+}
+
+/** The plain line icon for each device role. */
+export const KIND_ICON: Record<DeviceKind, LucideIcon> = { server: Server, compute: Cpu, personal: Laptop, thin: TabletSmartphone };
+
+/** The role a device has: the one its owner set, else the hub's guess. */
+export function roleOf(n: { kind?: DeviceKind | null; effectiveKind?: DeviceKind }): DeviceKind {
+  return n.effectiveKind ?? n.kind ?? "personal";
+}
+
+/** A device's role icon, muted, 16px. */
+export function RoleIcon({ kind, size = 16, className }: { kind: DeviceKind; size?: number; className?: string }) {
+  const Icon = KIND_ICON[kind];
+  return <Icon size={size} strokeWidth={1.7} className={className ?? "shrink-0 text-muted"} aria-hidden />;
+}
+
+/** "· Compute": the muted label after a device's name. */
+export function roleLabel(n: { kind?: DeviceKind | null; effectiveKind?: DeviceKind }): string {
+  return DEVICE_KINDS[roleOf(n)].label;
+}
+
+export interface RoleOption {
+  kind: DeviceKind;
+  label: string;
+  disabled: boolean;
+  /** why it can't be picked (a tooltip) */
+  reason?: string;
+}
+
+/**
+ * The four roles a viewer may pick for a device. The device's owner sets Personal, Compute and Thin;
+ * Server needs a workspace owner (who may also set any role on any device).
+ */
+export function roleOptions(n: { mine: boolean }, workspaceOwner: boolean): RoleOption[] {
+  const any = n.mine || workspaceOwner;
+  return (Object.keys(DEVICE_KINDS) as DeviceKind[]).map((kind) => {
+    const ok = kind === "server" ? workspaceOwner : any;
+    return { kind, label: DEVICE_KINDS[kind].label, disabled: !ok, reason: ok ? undefined : kind === "server" ? "Only a workspace owner can pick Server." : "Only its owner can change this." };
+  });
 }
