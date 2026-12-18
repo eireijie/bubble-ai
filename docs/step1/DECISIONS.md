@@ -1,0 +1,44 @@
+# Step 1 product decisions
+
+Branch `feat/step1-core-and-visuals`, based on `qa/full-audit` at `fdd5e81b`. The owner delegated product
+authority for this step. Each product/UX choice is a `decision:` commit. Plumbing, fixes and styling are
+separate `feat:` / `fix:` / `style:` commits. No decision deletes stored data, routes or capabilities, so
+reverting one leaves every agent, device, computer, note and setting in place.
+
+Each decision commit was reverted on a scratch branch and typechecked (root and web). The revert sets
+below are the verified ones. Run them in the order shown, newest first.
+
+## Decisions
+
+| # | Decision | Why | Rejected alternatives | Commit · revert |
+|---|---|---|---|---|
+| S1 | **Devices have a visible role.** Server, Compute, Personal or Thin, set on the device. Lists show "Mac mini · Compute" with a line icon. The old "runs VMs / headless" choice becomes a "Hosts agent computers" switch, hidden for Thin. | The brief asks for explicit roles. A role label tells you what a machine is for at a glance, where a capability select did not. | Reusing the existing `role` column (`vms/screen/headless`) for the new meaning. That would silently re-interpret stored data. | `52cd8afc` · revert `6261c023 427103ed 26131a38 16c758a1 52cd8afc` (the workspace glance and shared-computer list use its role icons). |
+| S2 | **A device's role is on its first screen; shorter control notice.** | Two taps deep hid the concept S1 introduces. The notice keeps the "no personal host control" guarantee and drops a sentence that duplicated More → Remote desktop. | Moving the whole role editor onto the first screen, which crowds the sheet. | `6261c023` · revert alone. |
+| S3 | **Several shared computers per workspace.** A "Shared computers" list on Computers marks the default, owners get "Make default", and a "New" action opens a sheet. That sheet only lists devices that can host computers (Thin and VM-less devices are shown disabled with the reason). | A business workspace may want a front-office desktop and a back-office desktop, or desktops on different machines. Agents keep their own device's sign-ins, so a computer per host is the natural unit. | A single global computer with more displays, which can't place work on a second machine. A per-agent VM for everyone, which costs too much memory. | `16c758a1` · revert `427103ed 16c758a1` (with S1's set if S1 is also reverted). |
+| S4 | **Workspaces show whether they're personal or business.** The switcher caption reads "Personal · Owner" with a `User` or `Building2` icon. The New workspace form gets a Personal/Business control (default Business). Settings → Workspace gets a Kind control and an "At a glance" list (agents, devices by role, shared computers). | Keeps "Personal" and "Meadows" apart in people's heads. The overview answers "what's in this workspace?" without opening three pages. | Separate apps or accounts per workspace. Hiding workspaces entirely in Simple mode. | `26131a38` · revert alone. |
+| S5 | **An agent's AI reads as app, model and place.** Agent settings show three rows (AI app, Model, Runs on) and one collapsed **Advanced** row. Advanced holds the account, model ID, effort, fast mode, "Can make sub-agents" (Workspace default / On / Off) and "Bring in an external agent". | People confused harness and model (owner feedback 2026-11-26). The three nouns map onto how Bubble actually works: program, model, machine. Nothing was removed. | One combined "AI" picker that hides which program runs. Separate tabs for each knob, as before. | `9e02e3cd` · revert `a4e277e9 e198aaec 84a619db b360f06d 9e02e3cd` (the creation form and picker reuse its helpers). |
+| S6 | **Creating an agent asks for name, AI and model; the rest is under More options.** The surface shows name/look, AI app, model and a one-line "Runs on …". Templates, role, effort, placement (including choosing among several shared computers), instructions, apps, skills and who-can-ask sit under one "More options". Thin devices are never offered. | The default path is three decisions. Power users are one click from every existing control. | Removing the advanced creation screen. Asking for placement up front. | `b360f06d` · revert `a4e277e9 b360f06d`. |
+| S7 | **Advanced onboarding's controls screen is "Fine-tune your setup".** It was "Make room for bigger things", with nine long rows that scrolled off a 1440×900 screen. The same nine destinations are now grouped (AI · Devices · Memory and tools), each with a line icon and a caption of five words or fewer, laid out as two columns on desktop. | The old title didn't say what the screen does. The grouped list scans in one look and fits without scrolling. | Dropping rarely used rows such as 1Password and the remote desktop app. That would remove capability. | `60f5e053` · revert `16ca97e2 708910eb 60f5e053` (the copy commit's test covers the grouped screen). |
+| S8 | **Shorter onboarding copy.** Simple/Advanced get one caption that follows the choice, and the AI step subtitles shrink to under eight words. The jargon links "Choose execution device" and "Keep current workspace" become "Pick a device" and "Keep current setup". The AI step keeps "Bubble never controls your personal desktop." | Owner feedback: people don't read. Every removed sentence was either a repeat or a "you can change this later". | Removing the personal-desktop guarantee from the AI step. | `708910eb` · revert `16ca97e2 708910eb`. |
+| S9 | **Explore menu with icons and plain labels.** Line icons, "Agent desktops" → "Computers" (the page's own title), no "(optional)" or "(advanced)" suffixes. | The menu now matches the destination titles and scans by shape. | Promoting these items into the sidebar, which brings back clutter. | `204b7ea0` · revert alone. |
+| S10 | **Memory home leads with your notes.** The intro and footnote paragraphs move behind a "Who can see notes?" info button. Rows say "Updated 2m" and show a folder only when it isn't the default Shared folder. | The page opened with two paragraphs and a column of identical "Shared" captions. | Removing the access explanation, which is still one click away. | `a4570081` · revert `efe5ce32 79153d4d a4570081` (test and accessible-name follow-ups). |
+| S11 | **Warm neutrals.** Neutral greys move from cool violet (hue 285) to warm stone (hue 60–85, chroma ≤ 0.010) in light and dark. Violet accent, status colours, agent colours and memory colours are unchanged. Contrast: muted text 9.1:1 (light) and 8.3:1 (dark) on content; faint text ≥ 3.8:1. | The brief asks for Grok Bot's calm with Bubble's own warmth, not a sterile clone. Warm neutrals make the violet and the bubble mascot read as the personality. | Recolouring the accent. A full theme rewrite. | `8caea199` · revert alone (CSS, `theme.ts` and `index.html` colour meta only). |
+
+## Engineering choices (not product decisions, recorded for review)
+
+- **Device role is a new column (`nodes.kind`), not a reuse of `nodes.role`.** A NULL kind is inferred: the home device reads as Server and everything else as Personal. Old hubs keep working unchanged.
+- **Workspace kind (`workspaces.kind`) is migrated once.** The oldest workspace becomes `personal` and the rest `business`. A NULL kind is inferred the same way.
+- **Shared computers are VMs with `config.shared`.** The existing `computers.shared` setting stays as the default pointer, so old clients still see one shared computer. Deleting the default moves the pointer to the next one.
+- **Thin devices are enforced on the hub.** Thin devices never receive agents or computers, with a 409 at every placement path. Making a device thin is refused while agents or computers are on it, and it clears chat placements on that device.
+- **Cross-workspace agent grants are stored and checked, but nothing uses them yet.** The table, API and `agentCanReachWorkspace` exist, but message routing, runs and vault reads are unchanged. There is no UI, because a control that does nothing would mislead people. See SUMMARY → Deferred.
+- **Back navigation is a fix, not a decision.** Back goes to the previous in-app page, falls back to the old fixed target when there is none, and closing a pop-up pops its entries.
+
+## Revert procedure
+
+Work on a review branch. Run `git revert --no-edit <commits>` with the set from the table (newest first), then
+`npm ci && npm run typecheck && npm run build && npm test`. The backend (`feat(core)` / `feat(hub)`) is additive and can stay in place when a
+UI decision is reverted. Its columns and tables are ignored by the old UI.
+
+Review status: implemented under delegated authority. The owner has not yet accepted or rejected these decisions.
+Visual changes were not mocked up in Claude Design first, because this run was autonomous. Before/after screenshots are in
+`docs/step1/screens/` for that review.
