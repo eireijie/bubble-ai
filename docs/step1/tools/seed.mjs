@@ -1,0 +1,92 @@
+// Seeds hub B (the "in-app" hub) with a small, neutral demo workspace: a bakery called Meadows.
+// Run from inside the snapshot so it can import the app's own packages and better-sqlite3:
+//   cd <snapshot> && node --import tsx <tools>/seed.mjs --base http://127.0.0.1:4872 --data <dataDir> --src <snapshot> --out ctx.json
+// Uses the HTTP API wherever possible. Two things have no API without a real device or model, so they are
+// written straight into the hub's SQLite file (which is a throwaway, in the temp dir): what the two
+// offline devices report they can do, and the shared computer record.
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { api } from "./lib.mjs";
+
+const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
+const base = arg("base"), dataDir = arg("data"), src = arg("src"), out = arg("out");
+if (!base || !dataDir || !src || !out) throw new Error("usage: seed.mjs --base URL --data DIR --src SNAPSHOT --out ctx.json");
+const require = createRequire(path.join(src, "package.json"));
+
+const OWNER = { email: "maya@meadows.test", name: "Maya Fields", password: "meadows-demo-1" };
+const WORKSPACE = "Meadows Bakery";
+
+// --- 1. the account ---------------------------------------------------------
+const code = fs.readFileSync(path.join(dataDir, "setup-code"), "utf8").trim();
+const setup = await api(base, "POST", "/api/setup", { body: { ...OWNER, workspaceName: WORKSPACE, features: "simple", setupCode: code } });
+let token = setup.token;
+const workspaceId = setup.workspace.id;
+const A = (m, r, body) => api(base, m, r, { token, body });
+
+// a second workspace so the switcher has something to show; then back to Meadows
+await A("POST", "/api/orgs", { name: "Maya's Side Projects", features: "simple" }).then((r) => { token = r.token; });
+token = (await A("POST", `/api/orgs/${workspaceId}/switch`)).token;
+
+// --- 2. memory notes (the shared vault) ---------------------------------------
+const notes = {
+  "shared/Meadows Bakery.md": `---\ntitle: Meadows Bakery\n---\n# Meadows Bakery\n\nA neighbourhood bakery with one shop, a small team of five, and a Saturday farmers market stall.\n\n- Open Tuesday to Sunday, 7am to 3pm\n- Ovens start at 4am; the first loaves are out by 6:15\n- See [[Menu and Prices]], [[Suppliers]] and [[Weekly Schedule]]\n`,
+  "shared/Menu and Prices.md": `---\ntitle: Menu and Prices\n---\n# Menu and Prices\n\n| Item | Price |\n| --- | --- |\n| Country sourdough | $7.50 |\n| Seeded rye | $8.00 |\n| Butter croissant | $3.75 |\n| Cardamom bun | $4.25 |\n| Oat cookie | $2.50 |\n\nSeasonal specials change on the first of each month. Starter care is in [[Sourdough Starter Care]].\n`,
+  "shared/Suppliers.md": `---\ntitle: Suppliers\n---\n# Suppliers\n\n- **Hollis Mill**: flour, delivered Monday and Thursday\n- **Green Gate Dairy**: butter and milk, delivered daily before 5am\n- **Birchwood Farm**: eggs and seasonal fruit\n\nOrder cut-off for Hollis Mill is Sunday 6pm. Back to [[Meadows Bakery]].\n`,
+  "shared/Weekly Schedule.md": `---\ntitle: Weekly Schedule\n---\n# Weekly Schedule\n\n- Monday: closed, deep clean and flour delivery\n- Tuesday to Friday: regular baking, two bakers on\n- Saturday: farmers market stall opens at 8am\n- Sunday: short day, close at 1pm\n\nStaff holidays are tracked in [[Customer Preferences]] notes only when they affect orders.\n`,
+  "shared/Customer Preferences.md": `---\ntitle: Customer Preferences\n---\n# Customer Preferences\n\n- The corner cafe takes 12 croissants every weekday morning\n- Mrs. Alder prefers her rye sliced thin\n- The school fair order (60 cookies) comes in the first week of June\n- Nut allergies: always label the cardamom buns, they share a tray with the almond twists\n`,
+  "shared/Sourdough Starter Care.md": `---\ntitle: Sourdough Starter Care\n---\n# Sourdough Starter Care\n\nFeed the house starter at 9pm and again at 4am. Equal parts flour and water by weight. If it smells sharp, feed twice before using.\n\nUsed for every loaf on the [[Menu and Prices]] list.\n`,
+};
+for (const [p, content] of Object.entries(notes)) await A("PUT", "/api/vault/note", { path: p, content, message: "Add demo note" });
+
+// --- 3. devices (offline records; nothing connects) ---------------------------
+const mac = (await A("POST", "/api/nodes", { name: "Maya's MacBook Air" })).node;
+const pc = (await A("POST", "/api/nodes", { name: "Bakery Back-office PC" })).node;
+
+// --- 4. what those devices report + the shared computer (direct DB, throwaway file) ------
+const Database = require("better-sqlite3");
+const db = new Database(path.join(dataDir, "wisp.db"));
+db.pragma("busy_timeout = 5000");
+const iso = new Date().toISOString();
+const caps = (platform, arch, vmOk) => JSON.stringify({ platform, arch, memoryGb: 16, screen: { ok: true, detail: "Screen sharing is available", off: true }, vm: vmOk ? { ok: true, detail: "Ready", engine: "docker", image: "ready" } : { ok: false, detail: "Install Docker to run a shared computer here." } });
+db.prepare("UPDATE nodes SET capabilities_json = ?, last_seen = ? WHERE id = ?").run(caps("darwin", "arm64", true), iso, mac.id);
+db.prepare("UPDATE nodes SET capabilities_json = ?, last_seen = ? WHERE id = ?").run(caps("win32", "x64", false), iso, pc.id);
+const computerId = "cmp_demo_shared";
+db.prepare("INSERT INTO computers (id, workspace_id, name, kind, node_id, config_json, status, status_text, created_at) VALUES (?, ?, ?, 'vm', ?, ?, 'stopped', 'Stopped', ?)")
+  .run(computerId, workspaceId, "Shared bakery desktop", mac.id, JSON.stringify({ resolution: "1280x800", cpus: 2, memoryGb: 4 }), iso);
+db.close();
+
+// --- 5. three agents on different harnesses -----------------------------------
+const look = (color, eyes, hat, accessory) => ({ shape: "classic", color, eyes, mouth: "smile", cheeks: false, hat, accessory, motion: "still", bubble: "round" });
+const make = (body) => A("POST", "/api/agents", { greet: "later", ...body });
+const scout = await make({ handle: "scout", name: "Scout", harness: "claude-code", model: "claude-sonnet-5-5", nodeId: mac.id, instructions: "You watch the order inbox and keep the prep list up to date for the bakery.", settings: { role: "Orders and prep", appearance: look("#6cc4ff", "dots", "none", "none") } });
+const atlas = await make({ handle: "atlas", name: "Atlas", harness: "codex", model: "gpt-6-luna", nodeId: pc.id, instructions: "You keep the bakery's books tidy: supplier invoices, weekly totals, and reminders.", settings: { role: "Books and suppliers", appearance: look("#ffc04d", "happy", "none", "glasses") } });
+const fern = await make({ handle: "fern", name: "Fern", harness: "hermes", nodeId: mac.id, computerId, instructions: "You research new recipes and write the weekly newsletter for customers.", settings: { role: "Newsletter and recipes", appearance: look("#74dba6", "sparkle", "none", "none") } });
+
+// --- 6. a channel with people and agent messages --------------------------------
+const chan = await A("POST", "/api/channels", { name: "bakery-ops", topic: "Orders, prep and supplier chatter", members: [scout, atlas, fern].map((a) => ({ kind: "agent", id: a.id })) });
+const say = (t, channelId, body) => api(base, "POST", `/api/channels/${channelId}/messages`, { token: t, body: { body } });
+const agentToken = async (a) => (await A("POST", `/api/agents/${a.id}/token`)).token;
+const [ts, ta, tf] = await Promise.all([scout, atlas, fern].map(agentToken));
+const conversation = [
+  ["me", "Morning! Saturday market is coming up, so let's plan the bake."],
+  [ts, "Morning Maya. Here is the draft prep list for Saturday:\n\n- 40 country sourdough\n- 24 seeded rye\n- 60 butter croissants\n- 36 cardamom buns\n\nThe corner cafe standing order of 12 croissants is already included."],
+  ["me", "Looks right. Can we bump the cardamom buns, they sold out last week?"],
+  [ts, "Done: cardamom buns are now 48. That adds about 2 kg of flour to the Hollis Mill order."],
+  [ta, "I checked the supplier sheet. The Hollis Mill cut-off is Sunday 6pm, so the order can go out tomorrow. Estimated cost is $412.80, about $20 more than last week."],
+  ["me", "Fine, go ahead and queue it for my review."],
+  [tf, "While you two sort the order, I drafted this week's newsletter: a short note about the new cardamom bun, plus the market hours. It's saved in the memory vault for you to read."],
+];
+for (const [who, text] of conversation) await say(who === "me" ? token : who, chan.id, text);
+
+// a direct message with Scout, so the chat list has more than one row
+const dm = await A("POST", `/api/dm/${scout.id}`);
+await say(token, dm.id, "Can you remind me which supplier delivers on Thursdays?");
+await say(ts, dm.id, "Hollis Mill delivers flour on Monday and Thursday. Green Gate Dairy comes every morning before 5am.");
+
+fs.writeFileSync(out, JSON.stringify({
+  base, token, email: OWNER.email, password: OWNER.password, workspaceId,
+  channelId: chan.id, dmId: dm.id, agents: { scout: scout.id, atlas: atlas.id, fern: fern.id },
+  nodes: { mac: mac.id, pc: pc.id }, computerId,
+}, null, 2));
+console.log(`seeded ${base}: ${Object.keys(notes).length} notes, 3 agents, 2 devices, 1 shared computer, ${conversation.length + 2} messages`);
