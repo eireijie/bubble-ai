@@ -262,8 +262,8 @@ describe("organizations", () => {
   it("lists the organizations you're in, and switches between them", async () => {
     const list = (await api<any[]>("GET", "/api/orgs", undefined, secondToken)).data;
     expect(list).toEqual([
-      { id: firstOrg, name: "Home", role: "owner", members: 2, agents: expect.any(Number), current: false, unread: expect.any(Boolean), canDelete: false },
-      { id: second.id, name: "Side project", role: "owner", members: 1, agents: 0, current: true, unread: false, canDelete: true },
+      { id: firstOrg, name: "Home", kind: "personal", role: "owner", members: 2, agents: expect.any(Number), current: false, unread: expect.any(Boolean), canDelete: false },
+      { id: second.id, name: "Side project", kind: "business", role: "owner", members: 1, agents: 0, current: true, unread: false, canDelete: true },
     ]);
     const back = (await api("POST", `/api/orgs/${firstOrg}/switch`, undefined, secondToken)).data.token;
     expect((await api("GET", "/api/me", undefined, back)).data.workspace.id).toBe(firstOrg);
