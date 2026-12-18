@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { LearnPage } from "../components/tour/Learn.tsx";
 import { useStore } from "../store.ts";
-import { go, href, useRoute, type SettingsPage } from "../router.ts";
+import { go, goBack, href, useRoute, type SettingsPage } from "../router.ts";
 import { cx } from "../components/ui.tsx";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { OrgList } from "../components/OrgSwitcher.tsx";
@@ -295,7 +295,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
     );
 
   // phones: the settings sheet, then a page, then a sheet, each with Back
-  const back = !current ? onBack : away === "memory" ? () => go({ view: "vault", path: null }) : sheet && !away ? () => go({ view: "settings", page: FIVE_ROUTE[current] }) : () => go({ view: "settings", page: null });
+  const back = !current ? onBack : away === "memory" ? () => goBack({ view: "vault", path: null }) : sheet && !away ? () => goBack({ view: "settings", page: FIVE_ROUTE[current] }) : () => goBack({ view: "settings", page: null });
   if (fills) return <MarketplaceView section="installed" embedded onBack={back} />;
   if (!current)
     return (

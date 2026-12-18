@@ -292,14 +292,54 @@ const subscribe = (on: () => void) => {
   return () => void listeners.delete(on);
 };
 
+/**
+ * In-app history. Every entry this app session creates carries an increasing index in
+ * history.state (NAV_KEY, merged into whatever state is already there). The index tells where we
+ * are, so Back only calls history.back() when the previous entry is one of ours: never out of the
+ * app, into another site or a blank tab. An entry with no index is a new one the browser made (an
+ * <a href="#/..."> click), so it is tagged one past the current.
+ */
+const NAV_KEY = "bubbleNav";
+let navIdx = 0;
+const stateIdx = (): number | null => {
+  const s = typeof history === "undefined" ? null : (history.state as Record<string, unknown> | null);
+  const n = s && typeof s === "object" ? s[NAV_KEY] : null;
+  return typeof n === "number" ? n : null;
+};
+function tagEntry(idx: number) {
+  navIdx = idx;
+  if (typeof history === "undefined" || typeof history.replaceState !== "function") return;
+  const s = history.state;
+  history.replaceState({ ...(s && typeof s === "object" ? s : {}), [NAV_KEY]: idx }, "", location.pathname + location.search + location.hash);
+}
+function syncNav() {
+  const idx = stateIdx();
+  if (idx !== null) navIdx = idx;
+  else tagEntry(navIdx + 1);
+}
+
+/** Can Back go to the page before this one inside the app? False on a deep link opened fresh. */
+export function canGoBack(): boolean {
+  return navIdx > 0;
+}
+
+/** Back to the previous page; with none inside the app (a deep link), go to `fallback`. */
+export function goBack(fallback: Route): void {
+  if (canGoBack()) history.back();
+  else go(fallback);
+}
+
 function transition(hash: string, push = false) {
   if (hash === currentHash) return;
+  // moving through history: we are wherever the entry says, even if a guard sends us back
+  if (!push && stateIdx() !== null) navIdx = stateIdx()!;
   if (!mayLeave()) {
     if (!push) history.replaceState(history.state, "", location.pathname + location.search + currentHash);
     return;
   }
   if (push) location.hash = hash;
   currentHash = location.hash;
+  syncNav();
   noteAppHash();
   listeners.forEach((on) => on());
 }
@@ -310,6 +350,10 @@ function noteAppHash() {
 }
 if (typeof window !== "undefined") {
   noteAppHash();
+  // first entry of this session (a reload keeps its index)
+  const idx = stateIdx();
+  if (idx !== null) navIdx = idx;
+  else tagEntry(0);
   const on = () => transition(location.hash);
   window.addEventListener("hashchange", on);
   window.addEventListener("popstate", on);

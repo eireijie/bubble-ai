@@ -3,6 +3,7 @@ import { ChevronLeft, Laptop, Plus, Smartphone, X } from "lucide-react";
 import { api } from "../api.ts";
 import { computerProblem } from "@bubble-ai/core";
 import { useStore, type ComputerInfo } from "../store.ts";
+import { BackButton } from "../components/BackButton.tsx";
 import { href } from "../router.ts";
 import { AddDeviceDialog, type AddStep } from "../components/AddDevice.tsx";
 import { ScreenThumb } from "../components/Screen.tsx";
@@ -206,9 +207,9 @@ export function SheetHead({ title, back }: { title: string; back?: { label: stri
           <ChevronLeft size={18} />
         </button>
       ) : (
-        <a href={list} className={cx("circle circle-sm", !pop && "lg:hidden")} aria-label="Back to Computers">
+        <BackButton fallback={{ view: "computers", computerId: null }} label="Back to Computers" className={cx("circle circle-sm", !pop && "lg:hidden")}>
           <ChevronLeft size={18} />
-        </a>
+        </BackButton>
       )}
       <h2 className={cx("min-w-0 flex-1 truncate font-semibold", back ? "text-center text-[14px]" : "text-[15px] lg:pl-1")}>{title}</h2>
       {!pop && (

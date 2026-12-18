@@ -9,7 +9,8 @@ import { useAccess } from "../access.ts";
 import { connectorBlocker, connectorOrigin } from "../components/Access.tsx";
 import { ApiError, api } from "../api.ts";
 import { useStore, useTeams } from "../store.ts";
-import { closePopup, go, guardLeaving, href, mayLeave, type AgentTab } from "../router.ts";
+import { BackButton } from "../components/BackButton.tsx";
+import { closePopup, go, guardLeaving, href, mayLeave, parseRoute, type AgentTab } from "../router.ts";
 import { effortName, prettyModel } from "../components/EffortSlider.tsx";
 import { SaveBar } from "./SettingsParts.tsx";
 import { useFeatures } from "../features.ts";
@@ -99,9 +100,9 @@ export function AgentDetail({ agent, nodes, tab }: { agent: FullAgent; nodes: No
     <div className="flex min-h-0 flex-1 flex-col">
       {!ownBar && (
         <header className="r11-page relative z-10 flex h-14 shrink-0 items-center gap-2 px-3 pt-[env(safe-area-inset-top)]">
-          <a href={back} className="gl r11-circle size-9!" aria-label="Back">
+          <BackButton fallback={parseRoute(back)} className="gl r11-circle size-9!">
             <ChevronLeft size={19} />
-          </a>
+          </BackButton>
           <h2 className="pointer-events-none absolute inset-x-14 truncate text-center text-[15px] font-semibold">{partTitle}</h2>
           <span className="ml-auto max-md:hidden">{close}</span>
         </header>

@@ -3,6 +3,7 @@ import { Camera, ChevronLeft, ChevronRight, ClipboardList, Cloud, FolderOpen, Ke
 import { type Agent, type PageElement } from "@bubble-ai/core";
 import { api, uploadFile } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
+import { BackButton } from "../components/BackButton.tsx";
 import { go, href } from "../router.ts";
 import { useFeature } from "../features.ts";
 import { isTopOverlay, useOverlay } from "../overlays.ts";
@@ -361,9 +362,9 @@ export function ComputerLive({ computer: c, devices, teach, screenOf: wanted = n
         <TeachBar agent={teacher} computer={c} screen={screen} />
       ) : (
         <div className="flex h-12 shrink-0 items-center gap-2 px-2 md:px-3" data-testid="screen-bar">
-          <a href={own ? href({ view: "computers", computerId: null, deviceId: own.id }) : href({ view: "computers", computerId: c.id })} className="circle circle-sm" aria-label="Back">
+          <BackButton fallback={own ? { view: "computers", computerId: null, deviceId: own.id } : { view: "computers", computerId: c.id }} className="circle circle-sm">
             <ChevronLeft size={18} />
-          </a>
+          </BackButton>
           {lead && <AgentAvatar agent={lead} size={24} live />}
           <div className="min-w-0 flex-1 md:flex md:items-baseline md:gap-2.5" data-testid="name-chip">
             <h1 className="truncate text-[14px] font-semibold leading-5 md:max-w-[16rem] md:shrink-0" title={name}>
