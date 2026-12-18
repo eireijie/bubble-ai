@@ -312,10 +312,17 @@ function tagEntry(idx: number) {
   const s = history.state;
   history.replaceState({ ...(s && typeof s === "object" ? s : {}), [NAV_KEY]: idx }, "", location.pathname + location.search + location.hash);
 }
+/** The hash at each in-session history index, so closing a pop-up can find the page under it. */
+const hashAt = new Map<number, string>();
 function syncNav() {
   const idx = stateIdx();
   if (idx !== null) navIdx = idx;
-  else tagEntry(navIdx + 1);
+  else {
+    tagEntry(navIdx + 1);
+    // a new entry cuts off whatever was ahead of it
+    for (const k of [...hashAt.keys()]) if (k >= navIdx) hashAt.delete(k);
+  }
+  hashAt.set(navIdx, currentHash);
 }
 
 /** Can Back go to the page before this one inside the app? False on a deep link opened fresh. */
@@ -354,6 +361,7 @@ if (typeof window !== "undefined") {
   const idx = stateIdx();
   if (idx !== null) navIdx = idx;
   else tagEntry(0);
+  hashAt.set(navIdx, currentHash);
   const on = () => transition(location.hash);
   window.addEventListener("hashchange", on);
   window.addEventListener("popstate", on);
@@ -366,7 +374,27 @@ export function appHashBeforeSettings(): string {
 /** Close the pop-up: back to the page under it (pages that care hear SETTINGS_CLOSING first). */
 export function closePopup(): void {
   window.dispatchEvent(new Event(SETTINGS_CLOSING));
-  location.hash = appHashBeforeSettings();
+  const target = appHashBeforeSettings();
+  const norm = (h: string) => h || "#/";
+  // the nearest earlier entry that isn't a pop-up: when it is the page under this one, pop the pop-up entries off the Back stack
+  for (let i = navIdx - 1; i >= 0; i--) {
+    const h = hashAt.get(i);
+    if (h === undefined || isDialogRoute(parseRoute(h))) continue;
+    if (norm(h) === norm(target)) history.go(i - navIdx);
+    else replaceHash(target);
+    return;
+  }
+  replaceHash(target);
+}
+
+/** Show `hash` in place of the current entry (no new Back step), asking first when something would be lost. */
+function replaceHash(hash: string) {
+  if (hash === currentHash || !mayLeave()) return;
+  history.replaceState(history.state, "", location.pathname + location.search + hash);
+  currentHash = location.hash;
+  hashAt.set(navIdx, currentHash);
+  noteAppHash();
+  listeners.forEach((on) => on());
 }
 
 export function useRoute(): Route {

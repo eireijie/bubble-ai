@@ -30,12 +30,14 @@ function browser(startHash: string, startState: unknown = null) {
     replaceState: vi.fn((state: unknown, _t: string, url: string) => {
       entries[at] = { hash: url.includes("#") ? url.slice(url.indexOf("#")) : "", state };
     }),
-    back: vi.fn(() => {
-      if (at === 0) return;
-      at--;
+    go: vi.fn((n: number) => {
+      const next = at + n;
+      if (next < 0 || next >= entries.length) return;
+      at = next;
       target.dispatchEvent(new Event("popstate"));
       target.dispatchEvent(new Event("hashchange"));
     }),
+    back: vi.fn(() => history.go(-1)),
   };
   vi.stubGlobal("window", target);
   vi.stubGlobal("location", location);
@@ -97,5 +99,41 @@ describe("Back", () => {
     expect(confirm).toHaveBeenCalledTimes(1);
     // the guard refused: still on the page
     expect(router.useRoute()).toEqual({ view: "tasks" });
+  });
+});
+
+describe("closing a pop-up", () => {
+  it("pops the pop-up entries so Back doesn't reopen them", async () => {
+    const { router, entries } = await load("#/c/a");
+    router.go({ view: "settings", page: null });
+    router.go({ view: "settings", page: "voice" });
+    const closing = vi.fn();
+    window.addEventListener(router.SETTINGS_CLOSING, closing);
+    router.closePopup();
+    expect(closing).toHaveBeenCalled();
+    expect(location.hash).toBe("#/c/a");
+    expect(router.useRoute()).toMatchObject({ view: "chat", channelId: "a" });
+    expect(router.canGoBack()).toBe(false);
+    router.goBack({ view: "chats" });
+    expect(location.hash).toBe("#/chats");
+    expect(entries.map((e) => e.hash)).toEqual(["#/c/a", "#/chats"]);
+  });
+
+  it("closes a deep-linked pop-up to the fallback by replacing the entry", async () => {
+    const { router, entries, history } = await load("#/settings/voice");
+    router.closePopup();
+    expect(history.go).not.toHaveBeenCalled();
+    expect(entries).toHaveLength(1);
+    expect(location.hash).toBe("#/");
+    expect(router.canGoBack()).toBe(false);
+  });
+
+  it("asks before leaving when a guard is set", async () => {
+    const { router } = await load("#/c/a");
+    router.go({ view: "settings", page: null });
+    router.guardLeaving(() => "Discard?");
+    vi.mocked(confirm).mockReturnValue(false);
+    router.closePopup();
+    expect(location.hash).toBe("#/settings");
   });
 });
