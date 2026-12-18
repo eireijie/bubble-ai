@@ -10,6 +10,8 @@ import { ScreenThumb } from "../components/Screen.tsx";
 import { AgentAvatar, Button, agentColor, cx } from "../components/ui.tsx";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { computerTiles, tileStatus, type ComputerTile, type Tone } from "./computerState.ts";
+import { SharedComputers } from "./SharedComputers.tsx";
+import { isSharedComputer } from "../devices.ts";
 import { RoleIcon, roleLabel, roleOf, type NodeInfo } from "./deviceBits.tsx";
 
 // --- shared bits ----------------------------------------------------------------------------------
@@ -157,7 +159,9 @@ export function ComputersHome({ nodes, open, children }: { nodes: NodeInfo[] | n
   const computers = useStore((s) => s.computers);
   const phones = usePhones();
   const add = useAddFlow();
-  const tiles = computerTiles(nodes ?? [], computers, phones);
+  const all = computerTiles(nodes ?? [], computers, phones);
+  // shared computers have their own list above the grid
+  const tiles = all.filter((t) => !(t.computer?.kind === "vm" && isSharedComputer(t.computer)));
   // in the pop-up (desktops): its padding, room for its close button, and the sheet always beside the grid
   const pop = !!useInPopup();
   return (
@@ -167,11 +171,12 @@ export function ComputersHome({ nodes, open, children }: { nodes: NodeInfo[] | n
           <header className={cx("flex items-center gap-3", pop && !children && "pr-10")}>
             <h1 className="t-title min-w-0 flex-1 truncate">Computers</h1>
             {/* when there are none, the empty state's own button is the only way in */}
-            {!(nodes && tiles.length === 0) && <button type="button" onClick={() => add.start()} aria-label="Add a computer or phone" className="m-press grid h-[34px] w-[35px] shrink-0 place-items-center rounded-[8px] bg-side-active text-ink outline-none hover:bg-line2 focus-visible:ring-2 focus-visible:ring-ring/40 max-md:size-11">
+            {!(nodes && all.length === 0) && <button type="button" onClick={() => add.start()} aria-label="Add a computer or phone" className="m-press grid h-[34px] w-[35px] shrink-0 place-items-center rounded-[8px] bg-side-active text-ink outline-none hover:bg-line2 focus-visible:ring-2 focus-visible:ring-ring/40 max-md:size-11">
               <Plus size={16} strokeWidth={1.8} />
             </button>}
           </header>
-          {nodes && tiles.length === 0 ? (
+          {nodes && <SharedComputers nodes={nodes} />}
+          {nodes && all.length === 0 ? (
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <p className="text-[14px] text-muted">No computers yet.</p>
               <Button variant="primary" onClick={() => add.start()}>
