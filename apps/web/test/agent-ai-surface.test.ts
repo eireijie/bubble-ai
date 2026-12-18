@@ -42,17 +42,17 @@ describe("an agent's AI as app, model and place", () => {
 
 describe("several shared computers", () => {
   const nodes = [dev("n1", "Mac mini", "compute"), dev("n2", "Laptop", "personal"), dev("n3", "Phone", "thin")];
-  const computers = [comp("s1", "Main", "n1", { default: true }), comp("s2", "Second", "n1"), comp("s3", "Far", "n2")];
-  const base = { agent, nodes, computers, agents: [], sharedId: "s1", isOwner: true, advanced: false };
+  const computers = [comp("s1", "Main", "n1", {}), comp("s2", "Second", "n1"), comp("s3", "Far", "n2")];
+  const base = { agent, nodes, computers, agents: [], sharedId: "s2", isOwner: true, advanced: false };
 
   it("lists each, the default first, and disables one on another device", () => {
-    expect(sharedList(computers, "s1").map((c) => c.id)).toEqual(["s1", "s2", "s3"]);
+    expect(sharedList(computers, "s2").map((c) => c.id)).toEqual(["s2", "s1", "s3"]);
     const list = places(base).filter((p) => p.how.kind === "shared");
-    expect(list.map((p) => p.key)).toEqual(["shared", "shared:s2", "shared:s3"]);
+    expect(list.map((p) => p.key)).toEqual(["shared", "shared:s1", "shared:s3"]);
     expect(list[0]!.title).toContain("Default");
     expect(list.map((p) => !!p.disabled)).toEqual([false, false, true]);
     expect(list[2]!.sub).toMatch(/not Mac mini/);
-    expect(list[1]!.how).toEqual({ kind: "shared", computerId: "s2" });
+    expect(list[1]!.how).toEqual({ kind: "shared", computerId: "s1" });
   });
 
   it("looks like today with one, and never offers thin devices", () => {
@@ -66,8 +66,12 @@ describe("several shared computers", () => {
   });
 
   it("keys the picked computer", () => {
-    expect(agentRunsOn({ nodeId: "n1", computerId: "s2" }, computers)).toBe("shared:s2");
+    // the hub's default (sharedComputerId) is "shared"; without one, the first
+    expect(agentRunsOn({ nodeId: "n1", computerId: "s2" }, computers, "s2")).toBe("shared");
+    expect(agentRunsOn({ nodeId: "n1", computerId: "s1" }, computers, "s2")).toBe("shared:s1");
     expect(agentRunsOn({ nodeId: "n1", computerId: "s1" }, computers)).toBe("shared");
-    expect(runsOnChoices(nodes, computers).map((c) => c.key).slice(0, 3)).toEqual(["shared", "shared:s2", "shared:s3"]);
+    expect(runsOnChoices(nodes, computers, "s2").map((c) => c.key).slice(0, 3)).toEqual(["shared", "shared:s1", "shared:s3"]);
+    expect(runsOnChoices(nodes, computers, "s2")[0]!.to).toMatchObject({ computerId: "s2" });
+    expect(runsOnChoices(nodes, computers).map((c) => c.key).slice(0, 2)).toEqual(["shared", "shared:s2"]);
   });
 });

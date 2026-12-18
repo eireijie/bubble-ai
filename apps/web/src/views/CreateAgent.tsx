@@ -11,6 +11,7 @@ import { AppTile } from "../components/MarketParts.tsx";
 import { AGENT_TYPES, START_APPS, type AgentType, type AgentTypeId } from "./onboarding/agentTypes.ts";
 import { HARNESSES, accountsSignedIn, offerToSetUp, preferSignedIn, roleSentence, runsInVm, type Agent, type AgentSignIn, type Connector, type DiscoveredAgent, type Skill } from "@bubble-ai/core";
 import { KindIcon, hostsAgents } from "./AgentSections.tsx";
+import { useComputerModeStore } from "../computerMode.ts";
 import { placeableDevices } from "../agentAdvanced.ts";
 import { HarnessSignInButton } from "../components/HarnessSignInButton.tsx";
 import { api } from "../api.ts";
@@ -1097,6 +1098,7 @@ export function RespondPicker({ value, onChange, disabled }: { value: RespondTo;
  */
 function PlacePicker({ value, onChange, node, nodes, usable, nodeId, onNode, auto, advanced }: { value: Place; onChange: (p: Place) => void; node: NodeInfo | undefined; nodes: NodeInfo[]; usable: NodeInfo[]; nodeId: string; onNode: (id: string) => void; auto: string | null; advanced: boolean }) {
   const computers = useStore((s) => s.computers);
+  const defaultShared = useComputerModeStore((m) => m.sharedComputerId);
   const screenExists = computers.some((c) => c.kind === "device" && c.nodeId === node?.id);
   // computers on a thin device are never offered; with several shared computers they are listed even outside Advanced
   const thin = new Set(nodes.filter((n) => !hostsAgents(n)).map((n) => n.id));
@@ -1134,7 +1136,7 @@ function PlacePicker({ value, onChange, node, nodes, usable, nodeId, onNode, aut
             ? tile({ kind: "auto" }, <Laptop size={15} />, "This device", `Uses ${auto}`)
             : tile({ kind: "auto" }, <Users size={15} />, auto === "The shared computer" ? "Shared computer" : "Automatic", auto === "The shared computer" ? "With your other agents" : auto === "Automatic" ? "Your defaults" : auto))}
         {node && tile({ kind: "vm" }, <Monitor size={15} />, "Its own computer", node.capabilities?.vm.ok ? `A desktop on ${node.name}` : (node.capabilities?.vm.detail ?? "Connect the device to check"), !node.capabilities?.vm.ok)}
-        {pickable.map((c) => tile({ kind: "existing", id: c.id }, c.kind === "orgo" ? <Cloud size={15} /> : c.kind === "vm" ? <Monitor size={15} /> : <Laptop size={15} />, c.name, computerKindLabel(c, nodes)))}
+        {pickable.map((c) => tile({ kind: "existing", id: c.id }, c.kind === "orgo" ? <Cloud size={15} /> : c.kind === "vm" ? <Monitor size={15} /> : <Laptop size={15} />, c.name, c.id === defaultShared && several ? "Default" : computerKindLabel(c, nodes)))}
         {tile({ kind: "headless" }, <MessageSquare size={15} />, "No computer", "Chat and files only")}
       </div>
     </section>

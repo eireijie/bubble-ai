@@ -5,7 +5,7 @@ import { harnessLabel, runsInVm, type Agent } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { go, href } from "../router.ts";
-import { computerKindLabel, type DeviceInfo } from "../devices.ts";
+import { computerKindLabel, orderShared, type DeviceInfo } from "../devices.ts";
 import { useComputerMode } from "../computerMode.ts";
 import { useFeature } from "../features.ts";
 import { ScreenThumb } from "../components/Screen.tsx";
@@ -30,9 +30,7 @@ const isShared = (c: ComputerInfo, sharedId: string | null) => c.id === sharedId
 
 /** The workspace's shared computers, its default first. */
 export function sharedList(computers: ComputerInfo[], sharedId: string | null): ComputerInfo[] {
-  const all = computers.filter((c) => isShared(c, sharedId) && c.kind !== "device");
-  const isDefault = (c: ComputerInfo) => c.id === sharedId || !!(c.config as { default?: boolean }).default;
-  return [...all.filter(isDefault), ...all.filter((c) => !isDefault(c))];
+  return orderShared(computers.filter((c) => isShared(c, sharedId) && c.kind !== "device"), sharedId);
 }
 
 /** Which of the places below it is on now (null: nowhere yet). */

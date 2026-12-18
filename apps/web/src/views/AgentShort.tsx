@@ -25,6 +25,7 @@ import { LookEditor, withParts } from "./LookEditor.tsx";
 import { VoiceChat } from "./AgentProfile.tsx";
 import { BOARD_COLORS, looksFromWords } from "./lookWords.ts";
 import { mergeLook, uploadFace } from "../components/lookPhoto.tsx";
+import { useComputerMode } from "../computerMode.ts";
 import { agentReadiness, agentRunsOn, runsOnChoices, runsOnMove, useDevices } from "../devices.ts";
 import { RunsOnList } from "./NewAgentSheet.tsx";
 import { useWatching, watchingWord } from "./AgentWatches.tsx";
@@ -275,9 +276,10 @@ function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const choices = useMemo(() => runsOnChoices(devices ?? [], computers), [devices, computers]);
+  const sharedId = useComputerMode().sharedComputerId;
+  const choices = useMemo(() => runsOnChoices(devices ?? [], computers, sharedId), [devices, computers, sharedId]);
   if (harnessInfo(agent.harness)?.protocol === "mcp") return null;
-  const now = agentRunsOn(agent, computers);
+  const now = agentRunsOn(agent, computers, sharedId);
   const label = (now && choices.find((c) => c.key === now)?.label) ?? devices?.find((d) => d.id === agent.nodeId)?.name ?? (agent.nodeId ? "A device" : "No device yet");
   const move = async (key: string) => {
     setOpen(false);
