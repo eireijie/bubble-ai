@@ -248,17 +248,23 @@ export interface RunsOnChoice {
 
 const SHORT_OS: Record<string, string> = { darwin: "Mac", win32: "Windows", linux: "Linux" };
 
-export const runsOnKey = (r: RunsOn) => (r.kind === "shared" ? "shared" : `d:${r.nodeId}`);
+export const runsOnKey = (r: RunsOn, defaultId?: string | null) => (r.kind === "shared" ? (!defaultId || r.computerId === defaultId ? "shared" : `shared:${r.computerId}`) : `d:${r.nodeId}`);
 
 /** The choices, shared computer first, then the usable devices (online ones first, in the hub's order). */
-export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInfo, "id" | "nodeId" | "config">[]): RunsOnChoice[] {
-  const shared = computers.find(isSharedComputer);
-  const usable = usableDevices(devices);
+export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInfo, "id" | "nodeId" | "config" | "name">[]): RunsOnChoice[] {
+  // thin devices never host agents or computers, so they are not choices
+  const usable = usableDevices(devices).filter((d) => d.effectiveKind !== "thin");
+  const thin = new Set(devices.filter((d) => d.effectiveKind === "thin").map((d) => d.id));
+  const shareds = computers.filter((c) => isSharedComputer(c) && !(c.nodeId && thin.has(c.nodeId)));
+  const isDefault = (c: (typeof shareds)[number]) => !!(c.config as { default?: boolean } | undefined)?.default;
+  const ordered = [...shareds.filter(isDefault), ...shareds.filter((c) => !isDefault(c))];
   const out: RunsOnChoice[] = [];
-  if (shared) {
+  // the first (the default) keeps the key "shared"; any more are "shared:<id>"
+  ordered.forEach((shared, i) => {
     const host = devices.find((d) => d.id === shared.nodeId);
-    out.push({ key: "shared", label: "Shared computer", sub: host ? `Always on · on ${host.name}` : "Always on", online: !host || host.online, to: { kind: "shared", computerId: shared.id, nodeId: shared.nodeId ?? null } });
-  }
+    const name = ordered.length > 1 ? shared.name || "Shared computer" : "Shared computer";
+    out.push({ key: i === 0 ? "shared" : `shared:${shared.id}`, label: ordered.length > 1 && i === 0 ? `${name} · Default` : name, sub: host ? `Always on · on ${host.name}` : "Always on", online: !host || host.online, to: { kind: "shared", computerId: shared.id, nodeId: shared.nodeId ?? null } });
+  });
   for (const d of [...usable.filter((x) => x.online), ...usable.filter((x) => !x.online)]) {
     const os = SHORT_OS[d.capabilities?.platform ?? ""];
     const state = !d.online ? "Offline" : d.paused ? "Paused" : "Online";
@@ -272,7 +278,11 @@ export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInf
 /** Where an agent runs now, as a choice key: "shared" on the shared computer, else its device; null with neither. */
 export function agentRunsOn(agent: Pick<Agent, "nodeId" | "computerId">, computers: Pick<ComputerInfo, "id" | "config">[]): string | null {
   const comp = agent.computerId ? computers.find((c) => c.id === agent.computerId) : undefined;
-  if (comp && isSharedComputer(comp)) return "shared";
+  if (comp && isSharedComputer(comp)) {
+    const shareds = computers.filter(isSharedComputer);
+    const first = shareds.find((c) => !!(c.config as { default?: boolean } | undefined)?.default) ?? shareds[0];
+    return first && first.id !== comp.id ? `shared:${comp.id}` : "shared";
+  }
   return agent.nodeId ? `d:${agent.nodeId}` : null;
 }
 

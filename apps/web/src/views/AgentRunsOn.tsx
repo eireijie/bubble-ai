@@ -11,7 +11,7 @@ import { useFeature } from "../features.ts";
 import { ScreenThumb } from "../components/Screen.tsx";
 import { AddComputer, useComputerState } from "./ComputersView.tsx";
 import { runsOnDevice } from "./AgentComputer.tsx";
-import { CARD, Line, SELECT, Toggle } from "./AgentSections.tsx";
+import { CARD, Line, SELECT, Toggle, hostsAgents } from "./AgentSections.tsx";
 import { Button, cx, timeAgo } from "../components/ui.tsx";
 
 /** One place it can run: a computer on a device, that device's own screen, or the device alone. */
@@ -23,16 +23,26 @@ export interface Place {
   disabled?: boolean;
   /** the device it runs on there, when picking this moves it */
   nodeId: string | null;
-  how: { kind: "shared" } | { kind: "own" } | { kind: "screen" } | { kind: "none" } | { kind: "computer"; id: string };
+  how: { kind: "shared"; computerId?: string } | { kind: "own" } | { kind: "screen" } | { kind: "none" } | { kind: "computer"; id: string };
 }
 
 const isShared = (c: ComputerInfo, sharedId: string | null) => c.id === sharedId || !!(c.config as { shared?: boolean }).shared;
+
+/** The workspace's shared computers, its default first. */
+export function sharedList(computers: ComputerInfo[], sharedId: string | null): ComputerInfo[] {
+  const all = computers.filter((c) => isShared(c, sharedId) && c.kind !== "device");
+  const isDefault = (c: ComputerInfo) => c.id === sharedId || !!(c.config as { default?: boolean }).default;
+  return [...all.filter(isDefault), ...all.filter((c) => !isDefault(c))];
+}
 
 /** Which of the places below it is on now (null: nowhere yet). */
 export function currentPlace(agent: Pick<Agent, "computerId" | "nodeId" | "settings">, computers: ComputerInfo[], sharedId: string | null): string | null {
   const c = computers.find((x) => x.id === agent.computerId);
   if (c) {
-    if (isShared(c, sharedId)) return "shared";
+    if (isShared(c, sharedId)) {
+      const list = sharedList(computers, sharedId);
+      return list.length > 1 && list[0]!.id !== c.id ? `shared:${c.id}` : "shared";
+    }
     if (c.kind === "vm") return `own:${c.nodeId}`;
     if (c.kind === "device") return `screen:${c.nodeId}`;
     return `c:${c.id}`;
@@ -47,14 +57,26 @@ export function currentPlace(agent: Pick<Agent, "computerId" | "nodeId" | "setti
  */
 export function places({ agent, nodes, computers, agents, sharedId, isOwner, advanced }: { agent: Pick<Agent, "id" | "computerId" | "nodeId" | "settings">; nodes: DeviceInfo[]; computers: ComputerInfo[]; agents: Pick<Agent, "id" | "handle">[]; sharedId: string | null; isOwner: boolean; advanced: boolean }): Place[] {
   const current = computers.find((c) => c.id === agent.computerId);
-  const shared = computers.find((c) => isShared(c, sharedId));
+  const sharedAll = sharedList(computers, sharedId);
+  const shared = sharedAll[0];
   const others = (c: ComputerInfo) => agents.filter((a) => c.agents.includes(a.id) && a.id !== agent.id).map((a) => `@${a.handle}`);
   const out: Place[] = [];
-  if (isOwner || (current && isShared(current, sharedId))) {
+  const aiDevice = nodes.find((n) => n.id === agent.nodeId);
+  // thin devices never host computers, so their shared computers aren't offered
+  const hostable = sharedAll.filter((c) => !nodes.some((n) => n.id === c.nodeId && !hostsAgents(n)));
+  if (hostable.length > 1) {
+    // several: each one listed, the default first; one on another device than its AI tool can't be picked
+    hostable.forEach((c, i) => {
+      const elsewhere = !!agent.nodeId && !!c.nodeId && c.nodeId !== agent.nodeId;
+      const with_ = others(c);
+      const sub = elsewhere ? `On ${nodes.find((n) => n.id === c.nodeId)?.name ?? "another device"}, not ${aiDevice?.name ?? "its AI's device"}` : with_.length ? `With ${with_.join(", ")}` : i === 0 ? "Default" : "Shared computer";
+      out.push({ key: i === 0 ? "shared" : `shared:${c.id}`, title: i === 0 ? `${c.name} · Default` : c.name, sub, icon: <Users size={16} />, disabled: !isOwner || elsewhere, nodeId: c.nodeId ?? null, how: { kind: "shared", computerId: c.id } });
+    });
+  } else if (isOwner || (current && isShared(current, sharedId))) {
     const with_ = shared ? others(shared) : [];
     out.push({ key: "shared", title: "Shared computer", sub: with_.length ? `With ${with_.join(", ")}` : "One computer your agents share", icon: <Users size={16} />, disabled: !isOwner, nodeId: shared?.nodeId ?? null, how: { kind: "shared" } });
   }
-  const devices = nodes.filter((n) => n.mine || n.shared || n.id === agent.nodeId);
+  const devices = nodes.filter((n) => (n.mine || n.shared || n.id === agent.nodeId) && hostsAgents(n));
   const one = devices.length === 1;
   for (const d of devices) {
     const on = one ? "" : ` on ${d.name}`;
@@ -106,7 +128,8 @@ export function RunsOn({ agent, nodes, problem, fix }: { agent: Agent; nodes: De
     try {
       if (p.nodeId && p.nodeId !== agent.nodeId && p.how.kind !== "shared" && p.how.kind !== "computer") await patch({ nodeId: p.nodeId });
       const how = p.how;
-      if (how.kind === "shared") await patch({ computerId: (await api<ComputerInfo>("POST", "/api/computers/shared")).id });
+      if (how.kind === "shared" && how.computerId && sharedList(computers, mode.sharedComputerId).length > 1) await api("POST", `/api/agents/${agent.id}/where`, { where: "shared", computerId: how.computerId });
+      else if (how.kind === "shared") await patch({ computerId: (await api<ComputerInfo>("POST", "/api/computers/shared")).id });
       else if (how.kind === "computer") await patch({ computerId: how.id });
       else if (how.kind === "none") await patch({ computerId: null, settings: { headless: true } });
       else if (how.kind === "screen") throw new Error(HOST_CONTROL_REMOVED); else {
