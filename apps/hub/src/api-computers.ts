@@ -13,7 +13,7 @@ import { sessionName } from "./terminals.ts";
 import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
 import { greetNewAgent } from "./greeting.ts";
-import { ADVANCED_KEY, adoptShared, advancedOn, mayShareOnDemand, placeAgent, shareOnDemand, sharedComputer } from "./shared-computer.ts";
+import { ADVANCED_KEY, adoptShared, advancedOn, mayShareOnDemand, placeAgent, shareOnDemand, sharedComputer, thinDeviceProblem } from "./shared-computer.ts";
 
 export const HARNESS = z.union([z.enum(HARNESS_IDS as [string, ...string[]]), z.string().regex(DEVICE_HARNESS, 'a known harness, or "acp:<name>" declared on a device')]);
 
@@ -162,6 +162,8 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       if (body.kind === "device") {
         return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
       }
+      const thinWhy = thinDeviceProblem(store, node.id);
+      if (thinWhy) return reply.code(409).send({ error: thinWhy });
       if (node.ownerId !== c.actor.id && !node.shared) return reply.code(403).send({ error: `${node.name} is ${owner}'s device; ask ${owner} to let others add VMs there (Devices)` });
       if (caps && !caps.vm.ok) return reply.code(400).send({ error: `${node.name} can't run VMs yet: ${caps.vm.detail}` });
       // a custom image runs whatever it contains on someone's device

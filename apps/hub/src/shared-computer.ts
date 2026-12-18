@@ -38,12 +38,33 @@ export function sharedSize(memoryGb: number | undefined): { cpus: number; memory
 
 const canRunVms = (store: Store, nodeId: string) => !!store.nodeCapabilities(nodeId)?.vm.ok;
 
+/** A thin device: light, so agents and computers never go on it. */
+export const isThinDevice = (store: Store, nodeId: string | null | undefined): boolean => !!nodeId && store.node(nodeId)?.kind === "thin";
+
+/** The error to give for putting an agent or computer on a thin device, or null when it isn't one. */
+export function thinDeviceProblem(store: Store, nodeId: string | null | undefined): string | null {
+  const n = nodeId ? store.node(nodeId) : undefined;
+  return n?.kind === "thin" ? `${n.name} is a thin device, so agents and computers can't run on it. Pick another device.` : null;
+}
+
+/** "a", "a and b", "a, b and c". */
+const nameList = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+/** What still lives on a device, as a sentence for making it thin: null when nothing does. */
+export function thinBlockers(store: Store, nodeId: string): string | null {
+  const names = [...store.agentsOnNode(nodeId).map((a) => a.name), ...store.computersOnNode(nodeId).map((c) => c.name)];
+  return names.length ? `Move ${nameList(names)} off this device first.` : null;
+}
+
 /**
- * The device Bubble AI lives on: the one it registered for itself (`bubble-ai service install node --local`,
- * and the Cloud server's device), else the oldest device of the workspace's first owner.
+ * The device Bubble AI lives on: the one its owner marked as the server, else the one it registered
+ * for itself (`bubble-ai service install node --local`, and the Cloud server's device), else the
+ * oldest device of the workspace's first owner.
  */
 export function homeDevice(store: Store, workspaceId: string): string | null {
   const nodes = store.nodes(workspaceId);
+  const marked = nodes.find((n) => n.kind === "server");
+  if (marked) return marked.id;
   const saved = store.setting(workspaceId, HOME_KEY);
   if (saved && nodes.some((n) => n.id === saved)) return saved;
   const owners = new Set(store.members(workspaceId).filter((m) => m.role === "owner").map((m) => m.id));
@@ -52,15 +73,20 @@ export function homeDevice(store: Store, workspaceId: string): string | null {
 }
 
 /**
- * Where the shared computer goes: the home device if it can run VMs, else the oldest owner's
- * device that can. Null while no device can (an engine still installing, say).
+ * Where the shared computer goes: never a thin device. Among devices that can run VMs, a compute
+ * device first, then the home (server) device, then the oldest owner's device. Null while no device
+ * can (an engine still installing, say).
  */
 function sharedHost(store: Store, workspaceId: string): string | null {
-  const home = homeDevice(store, workspaceId);
-  if (home && canRunVms(store, home)) return home;
+  const usable = (id: string) => canRunVms(store, id) && !isThinDevice(store, id);
   const owners = new Set(store.members(workspaceId).filter((m) => m.role === "owner").map((m) => m.id));
   const nodes = [...store.nodes(workspaceId)].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return nodes.find((n) => (!n.ownerId || owners.has(n.ownerId)) && canRunVms(store, n.id))?.id ?? null;
+  const theirs = (n: { ownerId: string | null }) => !n.ownerId || owners.has(n.ownerId);
+  const compute = nodes.find((n) => n.kind === "compute" && theirs(n) && usable(n.id));
+  if (compute) return compute.id;
+  const home = homeDevice(store, workspaceId);
+  if (home && usable(home)) return home;
+  return nodes.find((n) => theirs(n) && usable(n.id))?.id ?? null;
 }
 
 /** The shared computer, made (as a record only, off) when `create` and a device can run it. */
@@ -100,7 +126,7 @@ export function simplePlacement(hub: Hub, workspaceId: string): { nodeId: string
 export function placeWaitingAgents(hub: Hub, workspaceId: string, nodeId: string): string[] {
   const { store } = hub;
   const node = store.node(nodeId);
-  if (!node || node.workspaceId !== workspaceId) return [];
+  if (!node || node.workspaceId !== workspaceId || node.kind === "thin") return [];
   const placed: string[] = [];
   for (const a of store.agents(workspaceId)) {
     if (a.nodeId || !(a.settings.waitsForDevice || (a.settings.waitsForShared && !a.settings.headless))) continue;
