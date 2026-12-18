@@ -84,9 +84,29 @@ const dm = await A("POST", `/api/dm/${scout.id}`);
 await say(token, dm.id, "Can you remind me which supplier delivers on Thursdays?");
 await say(ts, dm.id, "Hollis Mill delivers flour on Monday and Thursday. Green Gate Dairy comes every morning before 5am.");
 
+// --- 7. Step 1 foundation (only on hubs that have it; the BEFORE commit skips this) -------------
+// device roles and several shared computers: an always-on Mac mini for compute, a thin front-counter tablet
+let extras = "";
+const hasStep1 = await A("GET", "/api/computers/shared").then(() => true, () => false);
+if (hasStep1) {
+  const mini = (await A("POST", "/api/nodes", { name: "Kitchen Mac mini" })).node;
+  const till = (await A("POST", "/api/nodes", { name: "Front counter tablet" })).node;
+  const db2 = new Database(path.join(dataDir, "wisp.db"));
+  db2.pragma("busy_timeout = 5000");
+  db2.prepare("UPDATE nodes SET capabilities_json = ?, last_seen = ? WHERE id = ?").run(caps("darwin", "arm64", true), iso, mini.id);
+  db2.prepare("UPDATE nodes SET capabilities_json = ?, last_seen = ? WHERE id = ?").run(caps("linux", "arm64", false), iso, till.id);
+  db2.close();
+  await A("PATCH", `/api/nodes/${mini.id}`, { kind: "compute" });
+  await A("PATCH", `/api/nodes/${mac.id}`, { kind: "personal" });
+  await A("PATCH", `/api/nodes/${till.id}`, { kind: "thin" });
+  await A("POST", "/api/computers/shared/new", { name: "Shared computer", nodeId: mini.id });
+  await A("POST", "/api/computers/shared/new", { name: "Front office desktop", nodeId: mini.id });
+  extras = ", Step 1 roles + 2 shared computers";
+}
+
 fs.writeFileSync(out, JSON.stringify({
   base, token, email: OWNER.email, password: OWNER.password, workspaceId,
   channelId: chan.id, dmId: dm.id, agents: { scout: scout.id, atlas: atlas.id, fern: fern.id },
   nodes: { mac: mac.id, pc: pc.id }, computerId,
 }, null, 2));
-console.log(`seeded ${base}: ${Object.keys(notes).length} notes, 3 agents, 2 devices, 1 shared computer, ${conversation.length + 2} messages`);
+console.log(`seeded ${base}: ${Object.keys(notes).length} notes, 3 agents, 2 devices, 1 shared computer, ${conversation.length + 2} messages${extras}`);
