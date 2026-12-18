@@ -221,7 +221,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
 
   const pageBody = (p: Five) => (
     <FiveContext.Provider value={{ page: p, guest, features, landed: row && !sheet ? row.id : null, target }}>
-      <div data-tour="settings-page" className="space-y-4">{FIVE_PAGE[p]()}</div>
+      <div data-tour="settings-page" className="space-y-6">{FIVE_PAGE[p]()}</div>
     </FiveContext.Provider>
   );
   // a row that needs a Marketplace item (People needs Invite people) while it isn't added: the way to add it

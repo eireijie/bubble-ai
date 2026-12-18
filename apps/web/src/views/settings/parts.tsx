@@ -24,10 +24,10 @@ export function PageHeader({ title, children }: { title: string; children?: Reac
 /** A group of settings with a small heading, like Linear's and Slack's. */
 export function Section({ title, description, action, children }: { title: string; description?: ReactNode; action?: ReactNode; children: ReactNode }) {
   return (
-    <section className="mb-7">
+    <section className="mb-6">
       <div className="mb-2 px-1 flex items-end justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-[13px] md:text-[12px] font-semibold md:font-medium text-faint md:text-muted tracking-wide md:tracking-normal">{title}</h3>
+          <h3 className="text-[13px] md:text-[12px] font-medium text-muted">{title}</h3>
           {description && <p className="mt-0.5 text-[13px] md:t-cap leading-snug text-faint">{description}</p>}
         </div>
         {action && <div className="shrink-0">{action}</div>}
