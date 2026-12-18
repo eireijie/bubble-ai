@@ -386,10 +386,10 @@ export function Menu({ trigger, items, align = "left", up = false }: { trigger: 
       })}
       {mounted &&
         createPortal(
-          <div ref={menuRef} role="menu" data-closing={closing || undefined} style={pos ?? { position: "fixed", visibility: "hidden", top: 0, left: 0 }} className={cx("m-menu w-max min-w-[168px] p-[5px]", LAYER.menu)}>
+          <div ref={menuRef} role="menu" data-closing={closing || undefined} style={pos ?? { position: "fixed", visibility: "hidden", top: 0, left: 0 }} className={cx("m-menu w-max min-w-[168px] p-1.5", LAYER.menu)}>
             {items.map((it, i) =>
               it === "divider" ? (
-                <div key={i} className="-mx-[5px] my-1 h-px bg-line" />
+                <div key={i} className="-mx-1.5 my-1 h-px bg-line" />
               ) : (
                 <button
                   key={it.label}

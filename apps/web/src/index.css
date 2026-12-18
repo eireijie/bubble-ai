@@ -1310,9 +1310,9 @@ body.side-resizing iframe { pointer-events: none; }
   color: var(--ink);
 }
 :is(.m-menu, .m-glass, .pop-glass):not(.rounded-full) { border-radius: 15px; }
-:is(.m-menu, .m-glass, .pop-glass)[role="menu"], :is(.m-menu, .m-glass, .pop-glass) > [role="menu"] { padding: 5px; }
+:is(.m-menu, .m-glass, .pop-glass)[role="menu"], :is(.m-menu, .m-glass, .pop-glass) > [role="menu"] { padding: 6px; }
 :is(.m-menu, .m-glass, .pop-glass) :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]) {
-  min-height: 32px;
+  min-height: 34px;
   height: auto;
   padding-block: 0;
   padding-inline: 10px;
