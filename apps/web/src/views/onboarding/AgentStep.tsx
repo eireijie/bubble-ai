@@ -102,7 +102,7 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
         void save();
       }}
     >
-      <h1 className="ob-title mb-4">Meet your agent</h1>
+      <h1 className="ob-title mb-6">Meet your agent</h1>
       <BubbleSlot size={176} />
       <input
         value={name}
@@ -125,7 +125,7 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
         </div>
         <p className="mt-2 text-center text-xs leading-4 text-muted" aria-live="polite">{path === "simple" ? "Chat in a minute" : "Choose AI, devices and memory"}</p>
       </>}
-      <button type="submit" disabled={!name.trim() || busy} className="ob-primary mt-10 w-full max-w-[280px]">
+      <button type="submit" disabled={!name.trim() || busy} className="ob-primary mt-8 w-full max-w-[280px]">
         {busy && <Loader2 size={16} className="animate-spin" aria-hidden />}
         Continue
       </button>

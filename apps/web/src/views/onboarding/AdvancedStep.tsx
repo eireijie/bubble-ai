@@ -41,7 +41,7 @@ export function AdvancedStep({ agent, onOpen, onNext }: { agent: Agent; onOpen(r
   </section>;
   return <div className="flex w-full max-w-[720px] flex-col items-center">
     <BubbleSlot size={64} />
-    <h1 className="ob-title mt-4">Fine-tune your setup</h1>
+    <h1 className="ob-title">Fine-tune your setup</h1>
     <p className="ob-sub">All optional.</p>
     <div className="mt-6 grid w-full gap-6 md:grid-cols-2">
       <div className="flex flex-col gap-6">{list(ai)}{list(devices)}</div>

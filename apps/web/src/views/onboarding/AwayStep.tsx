@@ -131,7 +131,7 @@ export function AwayStep({ onDone }: { onDone: () => void }) {
   return (
     <div className="flex w-full max-w-[488px] flex-col">
       <Globe size={30} strokeWidth={1.6} className="text-muted" aria-hidden />
-      <h1 className="ob-title mt-3.5 text-left!">Use Bubble AI away from home</h1>
+      <h1 className="ob-title text-left!">Use Bubble AI away from home</h1>
       <p className="ob-sub text-left!">A private address for your phone, via Tailscale.</p>
       <ul className="mt-5 border-b border-line">
         {rows.map((r) => (
@@ -164,7 +164,7 @@ export function AwayStep({ onDone }: { onDone: () => void }) {
           {error}
         </p>
       )}
-      <div className="mt-10 flex flex-col items-center">
+      <div className="mt-8 flex flex-col items-center">
         <button type="button" disabled={!on} onClick={onDone} className="ob-primary w-full max-w-[280px]">
           Continue
         </button>
