@@ -14,7 +14,7 @@ import { closePopup, go, guardLeaving, href, mayLeave, parseRoute, type AgentTab
 import { effortName, prettyModel } from "../components/EffortSlider.tsx";
 import { SaveBar } from "./SettingsParts.tsx";
 import { useFeatures } from "../features.ts";
-import { AccessPanel, CARD, CanUse, HandleLine, InPlace, Knows, Line, RemoveConfirm, SELECT, TAB_TITLES, Toggle } from "./AgentSections.tsx";
+import { AccessPanel, AdvancedRows, CARD, CanUse, KindIcon, HandleLine, InPlace, Knows, Line, RemoveConfirm, SELECT, TAB_TITLES, Toggle } from "./AgentSections.tsx";
 import { WatchingPage } from "./AgentWatches.tsx";
 import { Button, CopyBlock, Field, harnessLabel, Input, Textarea, cx, timeAgo } from "../components/ui.tsx";
 import { RoutinesPanel, runsOnDevice, type RoutineDraft } from "./AgentComputer.tsx";
@@ -25,6 +25,8 @@ import { useComputerMode } from "../computerMode.ts";
 import { setupNextStep } from "../components/AgentPanel.tsx";
 import { BackgroundTab, LibraryTab, MemoryTab, MoreTab, PART_PARENT, RecentRuns, RolePart, VoiceTab, profilePlace } from "./AgentProfile.tsx";
 import { BubbleLook, ComputerStage, EditAgent, ShortProfile } from "./AgentShort.tsx";
+import { CreateAgent } from "./CreateAgent.tsx";
+import { SUB_AGENTS_LABEL, runsOnLine, subAgentsChoice, subAgentsPatch, type SubAgentsChoice } from "../agentAdvanced.ts";
 
 export type NodeInfo = DeviceInfo;
 
@@ -404,6 +406,8 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
   const choices = harnessChoices(agent, device);
   const [info, setInfo] = useState<{ device: { name: string; online: boolean } | null; catalog: HarnessCatalog | null } | null>(null);
   const [custom, setCustom] = useState(false);
+  const [bringIn, setBringIn] = useState(false);
+  const computers = useStore((s) => s.computers);
   const [error, setError] = useState<string | null>(null);
   const hLabel = harnessLabel(agent.harness);
   const headless = runsOnDevice(agent.harness);
@@ -423,7 +427,7 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
   if (!headless)
     return (
       <div className={CARD}>
-        <Line label="Harness" value={hLabel} />
+        <Line label="AI app" value={hLabel} />
         <Line label="Model" value={`Set in ${hLabel}`} />
       </div>
     );
@@ -460,6 +464,12 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
   // an effort the new model doesn't offer goes back to the default with it
   const setModel = (id: string) => patch({ model: id.trim() || null, ...(effort && !offered(id.trim()).efforts.includes(effort) ? { settings: { effort: null } } : {}) });
 
+  // the agent's account on its device, for the Advanced row
+  const acct = device?.harnesses?.find((h) => h.id === agent.harness);
+  const acctId = acct?.agentAccounts?.[agent.id] ?? "default";
+  const signed = acct?.accounts?.[acctId];
+  const accountText = `${acctId === "default" ? "Default" : acctId}${signed === true ? " · Signed in" : signed === false ? " · Not signed in" : ""}`;
+
   // why there are no models to pick, for whoever hovers the picker
   const why = !agent.nodeId
     ? "No device yet"
@@ -475,6 +485,16 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
     <>
       {!agent.nodeId && <p className="mb-3 px-1 text-sm text-muted">Connect an execution device to see its available AI. <a className="underline" href={href({ view: "agents", agentId: agent.id, tab: "device" })}>Choose a device</a></p>}
       <div className={CARD}>
+        <Line label="AI app">
+          <HarnessLogo harness={agent.harness} size={16} />
+          <select aria-label="AI app" value={agent.harness} onChange={(e) => setHarness(e.target.value)} disabled={choices.length < 2} title={choices.length < 2 ? "Nothing else is installed where it runs" : undefined} className={SELECT}>
+            {choices.map((id) => (
+              <option key={id} value={id}>
+                {harnessLabel(id)}
+              </option>
+            ))}
+          </select>
+        </Line>
         <Line label="Model">
           <select
             aria-label="Model"
@@ -497,40 +517,43 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
             <option value="__custom">Other model…</option>
           </select>
         </Line>
-        {custom && (
-          <Line label="Model id">
-            <InPlace look="bare" value={model} onSave={setModel} label="Model id" placeholder={agent.harness === "codex" ? "gpt-6.1-sol" : "claude-opus-5-5"} className="h-8 w-48 border border-line bg-panel text-[13px] text-ink" />
+        <Line label="Runs on" icon={<KindIcon kind={device?.effectiveKind} />} value={runsOnLine(agent, nodes, computers)} to={href({ view: "agents", agentId: agent.id, tab: "device" })} />
+        <AdvancedRows start={custom}>
+          <Line label="Account" value={accountText} to={href({ view: "settings", page: "harnesses" })} />
+          <Line label="Model ID">
+            <InPlace look="bare" value={model} onSave={setModel} label="Model ID" placeholder={agent.harness === "codex" ? "gpt-6.1-sol" : "claude-opus-5-5"} className="h-8 w-48 border border-line bg-panel text-[13px] text-ink" />
           </Line>
-        )}
-        <Line label="Harness">
-          <HarnessLogo harness={agent.harness} size={16} />
-          <select aria-label="Harness" value={agent.harness} onChange={(e) => setHarness(e.target.value)} disabled={choices.length < 2} title={choices.length < 2 ? "Nothing else is installed where it runs" : undefined} className={SELECT}>
-            {choices.map((id) => (
-              <option key={id} value={id}>
-                {harnessLabel(id)}
-              </option>
-            ))}
-          </select>
-        </Line>
-        {efforts.length > 0 && (
-          <Line label="Effort">
-            <select aria-label="Reasoning effort" value={effortDropped ? "" : effort} onChange={(e) => void patch({ settings: { effort: e.target.value || null } }).catch(() => {})} className={SELECT}>
-              <option value="">Default ({effortName(defaultEffort)})</option>
-              {efforts.map((x) => (
-                <option key={x} value={x}>
-                  {effortName(x)}
+          {efforts.length > 0 && (
+            <Line label="Effort">
+              <select aria-label="Reasoning effort" value={effortDropped ? "" : effort} onChange={(e) => void patch({ settings: { effort: e.target.value || null } }).catch(() => {})} className={SELECT}>
+                <option value="">Default ({effortName(defaultEffort)})</option>
+                {efforts.map((x) => (
+                  <option key={x} value={x}>
+                    {effortName(x)}
+                  </option>
+                ))}
+              </select>
+            </Line>
+          )}
+          {selected?.fast && (
+            <Line label="Fast">
+              {selected.fast.description && <span className="truncate">{selected.fast.description}</span>}
+              <Toggle label="Fast mode" on={!!agent.settings.fast} onChange={(v) => void patch({ settings: { fast: v } }).catch(() => {})} />
+            </Line>
+          )}
+          <Line label="Can make sub-agents">
+            <select aria-label="Can make sub-agents" value={subAgentsChoice(agent)} onChange={(e) => void patch(subAgentsPatch(e.target.value as SubAgentsChoice)).catch(() => {})} className={SELECT}>
+              {(Object.keys(SUB_AGENTS_LABEL) as SubAgentsChoice[]).map((c) => (
+                <option key={c} value={c}>
+                  {SUB_AGENTS_LABEL[c]}
                 </option>
               ))}
             </select>
           </Line>
-        )}
-        {selected?.fast && (
-          <Line label="Fast">
-            {selected.fast.description && <span className="truncate">{selected.fast.description}</span>}
-            <Toggle label="Fast mode" on={!!agent.settings.fast} onChange={(v) => void patch({ settings: { fast: v } }).catch(() => {})} />
-          </Line>
-        )}
+          <Line label="Bring in an external agent" onClick={() => setBringIn(true)} />
+        </AdvancedRows>
       </div>
+      {bringIn && <CreateAgent nodes={nodes} bringIn onClose={() => setBringIn(false)} />}
       {effortDropped && (
         <p className="px-1 text-[13px] text-st-needs">
           {selected?.label ?? "This model"} doesn't support “{effort}”; it uses its default.
