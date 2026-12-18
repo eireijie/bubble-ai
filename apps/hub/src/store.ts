@@ -307,7 +307,11 @@ export class Store {
 
   /** What the device is for (server, compute, personal, thin); null goes back to being worked out. */
   setNodeKind(nodeId: string, kind: DeviceKind | null) {
-    this.db.prepare("UPDATE nodes SET kind = ? WHERE id = ?").run(kind, nodeId);
+    this.db.transaction(() => {
+      this.db.prepare("UPDATE nodes SET kind = ? WHERE id = ?").run(kind, nodeId);
+      // chats moved onto a device that is now thin fall back to their agent's own device (chat-placement nodeFor)
+      if (kind === "thin") this.db.prepare("DELETE FROM chat_placements WHERE node_id = ?").run(nodeId);
+    })();
   }
 
   setNodeCatalog(nodeId: string, catalog: HarnessCatalog[]) {

@@ -181,10 +181,16 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     return grantView(store.grantAgent(r.agent.id, body.workspaceId, body.access, r.c.actor.id));
   });
 
+  /** Taking a grant back: an owner of either the agent's workspace or the one it was let into. */
   app.delete("/api/agents/:id/grants/:workspaceId", async (req, reply) => {
-    const r = grantRoute(req, reply, (req.params as { workspaceId: string }).workspaceId);
-    if (!r) return;
-    store.revokeAgentGrant(r.agent.id, (req.params as { workspaceId: string }).workspaceId);
+    const c = need(req, reply, { user: true });
+    if (!c) return;
+    const targetId = (req.params as { workspaceId: string }).workspaceId;
+    const agent = store.agent((req.params as { id: string }).id);
+    const roles = agent ? [store.role(agent.workspaceId, c.actor.id), store.role(targetId, c.actor.id)] : [];
+    if (!agent || !roles.some(Boolean)) return reply.code(404).send({ error: "agent not found" });
+    if (!roles.includes("owner")) return reply.code(403).send({ error: "only an owner of either workspace can take this back" });
+    store.revokeAgentGrant(agent.id, targetId);
     return { ok: true };
   });
 

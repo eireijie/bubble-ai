@@ -126,3 +126,24 @@ describe("agent grants (records only)", () => {
     expect(hub.store.agentGrants(ws2)).toEqual([]);
   });
 });
+
+describe("revoking a grant", () => {
+  it("lets an owner of either side revoke, and nobody else", async () => {
+    const me = hub.store.members(ws1).find((m) => m.email === "me@example.com")!.id;
+    await owner.request("POST", `/api/agents/${agentId}/grants`, { workspaceId: ws2, access: "read" });
+    // an owner of the target only (a plain member of the agent's workspace)
+    hub.store.addMember(ws1, me, "member");
+    expect(await code(member.request("DELETE", `/api/agents/${agentId}/grants/${ws2}`))).toBe(403);
+    await owner2.request("DELETE", `/api/agents/${agentId}/grants/${ws2}`);
+    expect(hub.store.agentGrants(ws2)).toEqual([]);
+    hub.store.addMember(ws1, me, "owner");
+    // and an owner of the agent's workspace only
+    hub.store.grantAgent(agentId, ws2, "read", me);
+    const co = hub.store.members(ws1).find((m) => m.email === "co@example.com")!.id;
+    hub.store.addMember(ws2, co, "member");
+    await owner.request("DELETE", `/api/agents/${agentId}/grants/${ws2}`);
+    expect(hub.store.agentGrants(ws2)).toEqual([]);
+    hub.store.grantAgent(agentId, ws2, "read", me);
+    expect(await code(coOwner.request("DELETE", `/api/agents/${agentId}/grants/${ws2}`))).toBe(200);
+  });
+});

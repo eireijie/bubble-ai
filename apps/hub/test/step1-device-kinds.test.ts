@@ -135,6 +135,17 @@ describe("explicit device kinds", () => {
     expect(() => hub.placements.suggest(hub.store.agent(ag.id)!, "b-box", "notes", "heavy", { channelId: ch.id, threadId: null })).toThrow(/thin/);
   });
 
+  it("drops chat placements on a device when it becomes thin", async () => {
+    const e = (await owner.request("POST", "/api/nodes", { name: "e-box" })).node.id;
+    const ag = hub.store.agentByHandle(ws, "fine")!;
+    const ch = hub.store.channelByName(ws, "general")!;
+    hub.store.db.prepare("INSERT INTO chat_placements (agent_id, channel_id, node_id, stamp, created_at) VALUES (?, ?, ?, 's', ?)").run(ag.id, ch.id, e, new Date().toISOString());
+    expect(hub.placements.nodeFor(ag, { agentId: ag.id, channelId: ch.id })).toBe(e);
+    await owner.request("PATCH", `/api/nodes/${e}`, { kind: "thin" });
+    expect(hub.store.db.prepare("SELECT COUNT(*) AS n FROM chat_placements WHERE node_id = ?").get(e)).toEqual({ n: 0 });
+    expect(hub.placements.nodeFor(ag, { agentId: ag.id, channelId: ch.id })).toBe(ag.nodeId);
+  });
+
   it("refuses to make a device thin while agents or computers are on it, naming them", async () => {
     const d = (await owner.request("POST", "/api/nodes", { name: "d-box" })).node.id;
     hub.store.setNodeCapabilities(d, caps());
