@@ -159,7 +159,8 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
             </div>}
             <div className={cx(CARD, "m-details-cards")}>
               {/* the hub has one switch for both today: the first sets it, the second shows it */}
-              {n ? <p className="px-3 py-3 text-[13px] text-muted">This device runs AI tools. Personal screen, keyboard and shell control are unavailable in Bubble AI. Use a dedicated agent desktop, or configure and sign into your own remote-desktop app.</p> : <Fact label="Agent desktop" value="Dedicated computer" />}
+              {n ? <p className="px-3 py-3 text-[13px] text-muted">This device runs AI tools. Personal screen, keyboard and shell control are unavailable in Bubble AI.</p> : <Fact label="Agent desktop" value="Dedicated computer" />}
+              {n?.effectiveKind && <Row label="Role" value={DEVICE_KINDS[n.effectiveKind].label} onClick={() => setSub("more")} />}
               {n && <Row label="Ask me" value={ask?.level ? ASK_LEVELS.find((l) => l.id === ask.level)!.label : "Not used yet"} onClick={() => setSub("ask")} />}
               <Row label="More" onClick={() => setSub("more")} />
             </div>
