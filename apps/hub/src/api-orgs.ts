@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { FEATURE_KEYS, FEATURE_PRESETS, MAX_MODEL_ID_LENGTH, type Features } from "@bubble-ai/core";
+import { FEATURE_KEYS, FEATURE_PRESETS, MAX_MODEL_ID_LENGTH, effectiveDeviceKind, type Features, type WorkspaceKind } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { bearer, issueToken, revokeToken } from "./auth.ts";
 import { deviceLabel } from "./api-settings.ts";
@@ -9,6 +9,7 @@ import { HARNESS } from "./api-computers.ts";
 import { agentDefaults, saveAgentDefaults } from "./agent-defaults.ts";
 import { setWorkspaceFeatures, workspaceFeatures } from "./features.ts";
 import type { Hub } from "./hub.ts";
+import { homeDevice, sharedComputer, sharedComputers } from "./shared-computer.ts";
 
 interface Helpers {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { owner?: boolean; user?: boolean; member?: boolean; hubOwner?: boolean }): Caller | null;
@@ -17,6 +18,7 @@ interface Helpers {
 
 const sha = (t: string) => crypto.createHash("sha256").update(t).digest("hex");
 export const FEATURE_PRESET = z.enum(["simple", "everything"]);
+export const WORKSPACE_KIND = z.enum(["personal", "business"]);
 
 const welcome = (name: string) =>
   `# Welcome to ${name}\n\nThis is the shared memory vault. Every agent and member can read notes under \`shared/\`.\n\n- Each agent keeps private notes under \`agents/<id>/\`.\n- Make any folders you like, and use **Share** on a folder or note to choose which agents can read or edit it.\n- Link notes with \`[[Note name]]\`; each note lists what links to it, and **Graph** on the Memory page shows how everything connects.\n- Every change is a git commit, so nothing is ever lost.\n`;
@@ -25,9 +27,9 @@ const welcome = (name: string) =>
  * A new organization: its owner (no teams: the person makes those), its own memory vault with a welcome note, and the
  * optional features it starts with (Simple, all off, unless someone picks Everything).
  */
-export async function createOrganization(hub: Hub, owner: { id: string; name: string; email: string }, name: string, preset: "simple" | "everything" = "simple") {
+export async function createOrganization(hub: Hub, owner: { id: string; name: string; email: string }, name: string, preset: "simple" | "everything" = "simple", kind?: WorkspaceKind) {
   const { store } = hub;
-  const ws = store.createWorkspace(name);
+  const ws = store.createWorkspace(name, kind);
   store.addMember(ws.id, owner.id, "owner");
   const prefs = store.prefs(owner.id);
   if (!prefs.experience) store.setPrefs(owner.id, { ...prefs, experience: "simple" });
@@ -76,6 +78,7 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     return rows.map((w) => ({
       id: w.id,
       name: w.name,
+      kind: store.workspace(w.id)!.kind,
       role: w.role,
       members: count("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id = ?", w.id),
       agents: count("SELECT COUNT(*) AS n FROM agents WHERE workspace_id = ?", w.id),
@@ -90,11 +93,116 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   app.post("/api/orgs", async (req, reply) => {
     const c = need(req, reply, { hubOwner: true });
     if (!c) return;
-    const body = parse(z.object({ name: z.string().trim().min(1).max(80), features: FEATURE_PRESET.default("simple") }), req.body, reply);
+    const body = parse(z.object({ name: z.string().trim().min(1).max(80), features: FEATURE_PRESET.default("simple"), kind: WORKSPACE_KIND.default("business") }), req.body, reply);
     if (!body) return;
     const user = store.user(c.actor.id)!;
-    const ws = await createOrganization(hub, user, body.name, body.features);
-    return { org: { id: ws.id, name: ws.name }, token: moveSession(req, user.id, ws.id) };
+    const ws = await createOrganization(hub, user, body.name, body.features, body.kind);
+    return { org: { id: ws.id, name: ws.name, kind: body.kind }, token: moveSession(req, user.id, ws.id) };
+  });
+
+  /** An owner of that workspace renames it or says whether it is personal or a business's. */
+  app.patch("/api/orgs/:id", async (req, reply) => {
+    const c = need(req, reply, { user: true });
+    if (!c) return;
+    const wsId = (req.params as { id: string }).id;
+    if (!store.workspace(wsId) || !store.role(wsId, c.actor.id)) return reply.code(404).send({ error: "workspace not found" });
+    if (store.role(wsId, c.actor.id) !== "owner") return reply.code(403).send({ error: "only an owner can change this workspace" });
+    const body = parse(z.object({ name: z.string().trim().min(1).max(60), kind: WORKSPACE_KIND }).partial(), req.body, reply);
+    if (!body) return;
+    if (body.name) store.renameWorkspace(wsId, body.name);
+    if (body.kind) store.setWorkspaceKind(wsId, body.kind);
+    return store.workspace(wsId);
+  });
+
+  /** The current workspace at a glance: what it is, its agents, devices and shared computers, and whether it holds the hub's first memory vault. */
+  app.get("/api/workspace/overview", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const ws = store.workspace(c.workspaceId)!;
+    const home = homeDevice(store, ws.id);
+    const def = sharedComputer(hub, ws.id, false)?.id ?? null;
+    return {
+      id: ws.id,
+      name: ws.name,
+      kind: ws.kind,
+      agents: store.agents(ws.id).length,
+      devices: store.nodes(ws.id).map((n) => ({ id: n.id, name: n.name, kind: n.kind, effectiveKind: effectiveDeviceKind(n, home), online: hub.isNodeOnline(n.id) })),
+      sharedComputers: sharedComputers(store, ws.id).map((x) => ({ id: x.id, name: x.name, nodeId: x.nodeId, status: x.status, default: x.id === def })),
+      vault: { primary: hub.vaults.isPrimary(ws.id) },
+    };
+  });
+
+  // --- what an agent may reach in another workspace -----------------------------------------------
+  // Step 1 stores these and checks who may make them (store.agentCanReachWorkspace). Nothing uses them
+  // yet: message routing, runs and vault access are unchanged until Step 2.
+
+  /** Both workspaces must be ones the caller owns. */
+  const grantRoute = (req: FastifyRequest, reply: FastifyReply, targetId: string | null) => {
+    const c = need(req, reply, { user: true });
+    if (!c) return null;
+    const agent = store.agent((req.params as { id: string }).id);
+    if (!agent || !store.role(agent.workspaceId, c.actor.id)) {
+      reply.code(404).send({ error: "agent not found" });
+      return null;
+    }
+    if (store.role(agent.workspaceId, c.actor.id) !== "owner") {
+      reply.code(403).send({ error: "only an owner of the agent's workspace can change what it may reach" });
+      return null;
+    }
+    if (targetId) {
+      if (targetId === agent.workspaceId) {
+        reply.code(400).send({ error: "an agent already belongs to its own workspace" });
+        return null;
+      }
+      if (!store.workspace(targetId) || !store.role(targetId, c.actor.id)) {
+        reply.code(404).send({ error: "workspace not found" });
+        return null;
+      }
+      if (store.role(targetId, c.actor.id) !== "owner") {
+        reply.code(403).send({ error: "only an owner of that workspace can let an agent in" });
+        return null;
+      }
+    }
+    return { c, agent };
+  };
+  const grantView = (g: { agentId: string; workspaceId: string; access: "read" | "edit"; grantedBy: string; createdAt: string }) => ({ ...g, workspaceName: store.workspace(g.workspaceId)?.name ?? null });
+
+  app.get("/api/agents/:id/grants", async (req, reply) => {
+    const r = grantRoute(req, reply, null);
+    if (!r) return;
+    return store.grantsOfAgent(r.agent.id).map(grantView);
+  });
+
+  app.post("/api/agents/:id/grants", async (req, reply) => {
+    const body = parse(z.object({ workspaceId: z.string().min(1).max(100), access: z.enum(["read", "edit"]) }), req.body, reply);
+    if (!body) return;
+    const r = grantRoute(req, reply, body.workspaceId);
+    if (!r) return;
+    return grantView(store.grantAgent(r.agent.id, body.workspaceId, body.access, r.c.actor.id));
+  });
+
+  /** Taking a grant back: an owner of either the agent's workspace or the one it was let into. */
+  app.delete("/api/agents/:id/grants/:workspaceId", async (req, reply) => {
+    const c = need(req, reply, { user: true });
+    if (!c) return;
+    const targetId = (req.params as { workspaceId: string }).workspaceId;
+    const agent = store.agent((req.params as { id: string }).id);
+    const roles = agent ? [store.role(agent.workspaceId, c.actor.id), store.role(targetId, c.actor.id)] : [];
+    if (!agent || !roles.some(Boolean)) return reply.code(404).send({ error: "agent not found" });
+    if (!roles.includes("owner")) return reply.code(403).send({ error: "only an owner of either workspace can take this back" });
+    store.revokeAgentGrant(agent.id, targetId);
+    return { ok: true };
+  });
+
+  /** Agents from other workspaces that have been let into this one. */
+  app.get("/api/workspace/agent-grants", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    return store.agentGrants(c.workspaceId).flatMap((g) => {
+      const a = store.agent(g.agentId);
+      const from = a && store.workspace(a.workspaceId);
+      return a && from ? [{ agentId: a.id, name: a.name, handle: a.handle, fromWorkspace: { id: from.id, name: from.name }, access: g.access }] : [];
+    });
   });
 
   app.post("/api/orgs/:id/switch", async (req, reply) => {

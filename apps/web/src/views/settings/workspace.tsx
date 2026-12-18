@@ -9,6 +9,7 @@ import { originReach, shareOrigin, useAccess } from "../../access.ts";
 import { deleteOrg, listOrgs, type Org } from "../../orgs.ts";
 import { AgentAvatar, Button, CopyBlock, Field, IconButton, Input, Menu, Modal, Pill, UserAvatar, cx, timeAgo, touchFirst } from "../../components/ui.tsx";
 import { LEVEL_LABEL, folderPaths, pathLabel, subjectLabel } from "../../components/AccessDialog.tsx";
+import { AtAGlance, KindRow, useOverview } from "./workspaceGlance.tsx";
 import { Card, Row, SavedNote, Section, Select, Toggle, useSavedFlash } from "./parts.tsx";
 
 const useIsOwner = () => useStore((s) => s.me)?.role === "owner";
@@ -22,6 +23,19 @@ export function GeneralPage() {
   const [name, setName] = useState(me.workspace.name);
   const [error, setError] = useState<string | null>(null);
   const [saved, flash] = useSavedFlash();
+  const [overview, setOverview] = useOverview();
+  const setKind = async (kind: "personal" | "business") => {
+    if (!overview || kind === overview.kind) return;
+    setError(null);
+    try {
+      await api("PATCH", "/api/workspace", { kind });
+      setOverview({ ...overview, kind });
+      await useStore.getState().refreshOrgs();
+      flash();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
   const save = async () => {
     if (!name.trim() || name.trim() === me.workspace.name) return;
     setError(null);
@@ -46,12 +60,14 @@ export function GeneralPage() {
             <span className="text-body shrink-0">Name</span>
             <input className="h-9 w-full min-w-0 bg-transparent border-0 outline-none text-right text-body text-muted focus:text-ink disabled:text-muted" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void save()} disabled={!isOwner} maxLength={60} required aria-label="Workspace name" />
           </label>
+          {overview && <KindRow kind={overview.kind} owner={isOwner} onChange={(k) => void setKind(k)} />}
         </Card>
         <div className="mt-2 px-1 flex items-center gap-3">
           <SavedNote shown={saved} />
           {error && <p className="text-sm text-bad">{error}</p>}
         </div>
       </form>
+      {overview && <AtAGlance overview={overview} />}
       {isOwner && <DeleteOrgSection />}
     </div>
   );

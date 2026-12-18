@@ -102,7 +102,7 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
         void save();
       }}
     >
-      <h1 className="ob-title mb-4">Meet your agent</h1>
+      <h1 className="ob-title mb-6">Meet your agent</h1>
       <BubbleSlot size={176} />
       <input
         value={name}
@@ -119,14 +119,13 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
         ))}
       </div>
       {path && onPath && <>
-        <p className="ob-sub mt-5">A name, an AI connection, and you're ready to chat.</p>
-        <div role="radiogroup" aria-label="Setup mode" className="ob-seg mt-4">
-          <button type="button" role="radio" aria-checked={path === "simple"} onClick={() => onPath("simple")}>Simple · recommended</button>
-          <button type="button" role="radio" aria-checked={path === "advanced"} onClick={() => onPath("advanced")}>Advanced · full control</button>
+        <div role="radiogroup" aria-label="Setup mode" className="ob-seg mt-6">
+          <button type="button" role="radio" aria-checked={path === "simple"} onClick={() => onPath("simple")}>Simple</button>
+          <button type="button" role="radio" aria-checked={path === "advanced"} onClick={() => onPath("advanced")}>Advanced</button>
         </div>
-        <p className="mt-3 text-center text-xs leading-5 text-muted">Your agents share Bubble's memory vault. Extra devices, apps and permissions can wait.</p>
+        <p className="mt-2 text-center text-xs leading-4 text-muted" aria-live="polite">{path === "simple" ? "Chat in a minute" : "Choose AI, devices and memory"}</p>
       </>}
-      <button type="submit" disabled={!name.trim() || busy} className="ob-primary mt-10 w-full max-w-[280px]">
+      <button type="submit" disabled={!name.trim() || busy} className="ob-primary mt-8 w-full max-w-[280px]">
         {busy && <Loader2 size={16} className="animate-spin" aria-hidden />}
         Continue
       </button>

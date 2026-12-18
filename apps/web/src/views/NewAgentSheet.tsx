@@ -4,6 +4,7 @@ import type { Agent } from "@bubble-ai/core";
 import { newBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
+import { useComputerMode } from "../computerMode.ts";
 import { openDm } from "../openDm.ts";
 import { defaultRunsOn, runsOnChoices, runsOnCreate, useDevices, type RunsOnChoice } from "../devices.ts";
 import { Ghost } from "../components/Ghost.tsx";
@@ -34,7 +35,8 @@ export function NewAgentSheet({ onClose, onMore }: { onClose: () => void; onMore
   const devices = useDevices();
   const computers = useStore((s) => s.computers);
   const owner = useStore((s) => s.me?.role) === "owner";
-  const choices = useMemo(() => runsOnChoices(devices ?? [], computers), [devices, computers]);
+  const sharedId = useComputerMode().sharedComputerId;
+  const choices = useMemo(() => runsOnChoices(devices ?? [], computers, sharedId), [devices, computers, sharedId]);
   const fallback = defaultRunsOn(choices, defaults && defaults !== "error" ? defaults : null, owner);
   const [picked, setPicked] = useState<string | null>(null);
   const runsOn = choices.find((c) => c.key === picked) ?? fallback;

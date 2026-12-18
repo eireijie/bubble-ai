@@ -1,0 +1,275 @@
+// Drives a separate headless Chrome over CDP and takes the before/after screenshot set.
+//   node shoot.mjs --ctx <ctx.json> [--only <substring>] [--views desktop,phone]
+// ctx.json (written by capture.sh + seed.mjs): { label, ref, outDir, tmpDir, chromeDebugPort, debugDir, A: {base, dataDir}, P: {base, dataDir}, B: {base, token, ids...} }
+//   A = fresh hub for the desktop onboarding run, P = fresh hub for the phone onboarding run, B = seeded hub for in-app screens.
+// The shot list is the ONE array SHOTS below: the AFTER run uses the same names so files line up one to one.
+import fs from "node:fs";
+import path from "node:path";
+import { CDP, api, sleep, launchChrome } from "./lib.mjs";
+
+const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
+const ctx = JSON.parse(fs.readFileSync(arg("ctx"), "utf8"));
+const only = arg("only");
+const VIEWS = { desktop: { width: 1440, height: 900, dpr: 1, mobile: false }, phone: { width: 390, height: 844, dpr: 2, mobile: true } };
+const viewNames = (arg("views") ?? "desktop,phone").split(",");
+
+// ---------------------------------------------------------------------------------------------
+// The shot list. `hub`: "onboard" (fresh hub: A for desktop, P for phone) or "app" (seeded hub B).
+//   route:  hash route to open fresh (a full reload, so no pop-up from the last shot is left open)
+//   cont:   true = no navigation, carry on from the previous shot's page (onboarding is one walk-through)
+//   act:    async (p, ids) => {} clicks/typing before the picture
+//   views:  limit to some viewports (default both)
+//   scrollEnd: also take "<name>-end" with the page's main scroller at the bottom
+// ---------------------------------------------------------------------------------------------
+const SHOTS = [
+  // ---- onboarding, Simple path (fresh hub) ----
+  { name: "01-onboard-account", hub: "onboard", anon: true, route: (c) => `#/setup/${c.setupCode}`, desc: "First screen on a fresh hub, before an account exists (#/setup/<code>)" },
+  { name: "02-onboard-simple-agent", hub: "onboard", route: "#/welcome", desc: "Onboarding step 1 'Meet your agent', Simple selected (#/welcome)" },
+  { name: "03-onboard-simple-ai", hub: "onboard", cont: true, act: (p) => p.click("Continue"), desc: "Simple step 2 'Connect AI' (click Continue)" },
+  { name: "04-onboard-simple-ai-more", hub: "onboard", cont: true, act: (p) => p.click("More AI options"), desc: "Simple step 2 with 'More AI options' expanded" },
+  // ---- onboarding, Advanced path ----
+  { name: "05-onboard-advanced-agent", hub: "onboard", cont: true, act: async (p) => { await p.click("aria:Back"); await p.click("Advanced"); }, desc: "Back to step 1, Advanced selected" },
+  { name: "06-onboard-advanced-ai", hub: "onboard", cont: true, act: (p) => p.click("Continue"), desc: "Advanced 'Choose AI' harness list" },
+  { name: "07-onboard-advanced-ai-picked", hub: "onboard", cont: true, act: (p) => p.click("Claude Code"), desc: "Advanced AI step with a harness picked (Claude Code), showing what it needs" },
+  { name: "08-onboard-advanced-where", hub: "onboard", cont: true, act: (p) => p.click("Connect AI later"), desc: "Advanced 'Where should it work?' (click Connect AI later)" },
+  { name: "09-onboard-advanced-controls", hub: "onboard", cont: true, act: (p) => p.click("Continue"), scrollEnd: true, desc: "Advanced 'controls' screen (AdvancedStep: Make room for bigger things)" },
+  { name: "10-onboard-advanced-goals", hub: "onboard", cont: true, act: (p) => p.click("Continue"), scrollEnd: true, desc: "Advanced 'Introduce yourself' screen" },
+  { name: "11-onboard-first-chat", hub: "onboard", cont: true, act: (p) => p.click("Skip and open chat"), desc: "Finishing onboarding opens the first chat (click Skip and open chat)" },
+
+  // ---- sidebar + chat ----
+  { name: "20-chat-channel", hub: "app", route: (c) => `#/c/${c.channelId}`, desc: "A channel with people and agent messages; sidebar visible on desktop" },
+  { name: "21-chat-direct", hub: "app", route: (c) => `#/c/${c.dmId}`, desc: "A direct chat with an agent" },
+  { name: "22-chat-list", hub: "app", views: ["phone"], route: "#/chats", desc: "Phone chat list (#/chats)" },
+  { name: "23-chat-info", hub: "app", route: (c) => `#/c/${c.channelId}`, act: (p) => p.click("aria:bakery-ops. Group chat info"), desc: "Chat header opened (group chat info)" },
+
+  // ---- explore + marketplace ----
+  { name: "30-explore-menu", hub: "app", views: ["desktop"], phoneNote: "phones have no Explore button: the Marketplace tab (31) is the equivalent", route: (c) => `#/c/${c.channelId}`, act: (p) => p.click("aria:Explore Bubble"), desc: "The Explore menu opened from the rail" },
+  { name: "31-marketplace", hub: "app", route: "#/marketplace", desc: "Marketplace page (#/marketplace)" },
+  { name: "32-marketplace-skills", hub: "app", route: "#/marketplace/skills", desc: "Marketplace, Skills section" },
+
+  // ---- agent creation + settings ----
+  { name: "40-agents-list", hub: "app", route: "#/agents", desc: "Agents list (#/agents)" },
+  { name: "41-new-agent", hub: "app", route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: async (p) => { await p.click("aria:New agent, team or chat"); await p.click("New agent"); await p.waitText("Runs on"); }, desc: "New agent sheet (+ menu, New agent)" },
+  { name: "42-new-agent-more", hub: "app", scrollEnd: true, route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: async (p) => { await p.click("aria:New agent, team or chat"); await p.click("New agent"); await p.waitText("Runs on"); await p.click("more options"); }, desc: "New agent sheet with 'more options' open" },
+  { name: "43-agent-overview", hub: "app", route: (c) => `#/agents/${c.agents.scout}/overview`, desc: "Agent profile overview (Scout, Claude Code)" },
+  { name: "44-agent-ai", hub: "app", route: (c) => `#/agents/${c.agents.scout}/model`, desc: "Agent AI / model tab" },
+  { name: "45-agent-device", hub: "app", route: (c) => `#/agents/${c.agents.scout}/device`, desc: "Agent device / computer tab" },
+  { name: "46-agent-overview-codex", hub: "app", route: (c) => `#/agents/${c.agents.atlas}/overview`, desc: "Agent profile overview (Atlas, Codex)" },
+
+  // ---- workspaces ----
+  { name: "50-workspace-settings", hub: "app", route: "#/settings/general", desc: "Workspace settings page, with the workspace list (#/settings/general)" },
+  { name: "51-workspace-switcher", hub: "app", views: ["desktop"], phoneNote: "the command palette (Cmd+K) is a keyboard shortcut; on phones the workspace list is on the workspace settings page (50)", route: (c) => `#/c/${c.channelId}`, act: async (p) => { await p.key("k", { meta: true }); await sleep(500); await p.type("Switch workspace"); await sleep(400); await p.key("Enter"); await p.waitText("Maya's Side Projects"); }, desc: "Switch-workspace list (command palette, Switch workspace)" },
+  { name: "52-profile", hub: "app", route: "#/settings", desc: "Profile / settings home (#/settings)" },
+
+  // ---- devices + computers ----
+  { name: "60-devices", hub: "app", route: "#/settings/devices", desc: "Settings > Devices list (#/settings/devices)" },
+  { name: "61-computers", hub: "app", route: "#/computers", desc: "Computers grid (#/computers)" },
+  { name: "62-device-page", hub: "app", route: (c) => `#/computers/d/${c.nodes.mac}`, desc: "One device's page (MacBook, offline)" },
+  { name: "63-computer-page", hub: "app", route: (c) => `#/computers/${c.computerId}`, desc: "The shared computer's page (record only, stopped)" },
+
+  // ---- memory ----
+  { name: "70-memory-home", hub: "app", route: "#/vault", desc: "Memory home (#/vault)" },
+  { name: "71-memory-note", hub: "app", route: "#/vault/shared/Menu%20and%20Prices.md", desc: "One memory note open" },
+];
+
+// ---------------------------------------------------------------------------------------------
+const INIT = (tokens) => `(() => {
+  const tokens = ${JSON.stringify(tokens)};
+  const t = tokens[location.origin];
+  try { if (t) { localStorage.setItem("wisp.token", t); localStorage.setItem("wisp.onboarding.dismissed", "1"); } } catch {}
+  // a fixed random sequence so random names and looks come out the same on every run
+  let s = 1234567; Math.random = () => { s |= 0; s = (s + 0x6D2B79F5) | 0; let x = Math.imul(s ^ (s >>> 15), 1 | s); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+  const css = "*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}";
+  const add = () => { const el = document.createElement("style"); el.textContent = css; (document.head || document.documentElement).appendChild(el); };
+  if (document.head) add(); else document.addEventListener("DOMContentLoaded", add);
+})();`;
+
+class Page {
+  constructor(cdp, view) { this.cdp = cdp; this.view = view; this.inflight = new Set(); this.script = null; this.tokens = {}; this.base = null;
+    cdp.on((m) => {
+      if (m.method === "Network.requestWillBeSent" && ["XHR", "Fetch", "Document", "Script", "Stylesheet", "Image", "Font"].includes(m.params.type)) this.inflight.add(m.params.requestId);
+      else if (m.method === "Network.loadingFinished" || m.method === "Network.loadingFailed") this.inflight.delete(m.params.requestId);
+    });
+  }
+  async init() {
+    const c = this.cdp, v = VIEWS[this.view];
+    await c.send("Page.enable"); await c.send("Runtime.enable"); await c.send("Network.enable");
+    await c.send("Emulation.setDeviceMetricsOverride", { width: v.width, height: v.height, deviceScaleFactor: v.dpr, mobile: v.mobile, screenWidth: v.width, screenHeight: v.height });
+    await c.send("Emulation.setTouchEmulationEnabled", { enabled: v.mobile });
+    if (v.mobile) await c.send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1" });
+    await this.setTokens({});
+  }
+  async setTokens(tokens) {
+    Object.assign(this.tokens, tokens);
+    if (this.script) await this.cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: this.script });
+    this.script = (await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: INIT(this.tokens) })).identifier;
+  }
+  async goto(base, hash) {
+    this.base = base;
+    // a clean document each time: nothing left open from the last shot
+    await this.cdp.send("Page.navigate", { url: "about:blank" }); await sleep(150);
+    await this.cdp.send("Page.navigate", { url: `${base}/${hash}` });
+    await this.ready();
+  }
+  async ready() {
+    for (let i = 0; i < 100; i++) { if (await this.cdp.eval("document.readyState").catch(() => "") === "complete") break; await sleep(100); }
+    await this.settle();
+  }
+  /** wait for the page's requests to go quiet, then a little more for React to paint */
+  async settle(quiet = 500, max = 9000) {
+    const t0 = Date.now(); let since = Date.now();
+    while (Date.now() - t0 < max) {
+      if (this.inflight.size) since = Date.now();
+      else if (Date.now() - since >= quiet) break;
+      await sleep(100);
+    }
+    await sleep(600);
+  }
+  async visibleFind(text, timeoutMs = 6000) {
+    const expr = `(() => {
+      const t = ${JSON.stringify(text)}.toLowerCase();
+      const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; };
+      const els = [...document.querySelectorAll('button,a,[role=button],[role=tab],[role=radio],[role=menuitem],[role=option],summary,label')].filter(vis);
+      const label = t.startsWith("aria:") ? t.slice(5) : null;
+      let found = label !== null
+        ? els.find((e) => (e.getAttribute("aria-label") || "").toLowerCase() === label) || els.find((e) => (e.getAttribute("aria-label") || "").toLowerCase().startsWith(label))
+        : els.find((e) => e.textContent.trim().toLowerCase() === t) || els.find((e) => e.textContent.trim().toLowerCase().startsWith(t));
+      if (!found) return null;
+      found.scrollIntoView({ block: "nearest" });
+      const r = found.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`;
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeoutMs) { const r = await this.cdp.eval(expr); if (r) return r; await sleep(200); }
+    return null;
+  }
+  async click(text) {
+    const at = await this.visibleFind(text);
+    if (!at) throw new Error(`nothing to click: "${text}"`);
+    // a real mouse (or touch) click at the element's centre, so the page sees what a person would do
+    const c = this.cdp;
+    await c.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: at.x, y: at.y });
+    await c.send("Input.dispatchMouseEvent", { type: "mousePressed", x: at.x, y: at.y, button: "left", clickCount: 1 });
+    await c.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: at.x, y: at.y, button: "left", clickCount: 1 });
+    await this.settle(300, 4000);
+  }
+  async waitText(text, timeoutMs = 8000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeoutMs) { if (await this.cdp.eval(`document.body.innerText.includes(${JSON.stringify(text)})`)) return; await sleep(200); }
+    throw new Error(`text never appeared: "${text}"`);
+  }
+  async waitSel(sel, timeoutMs = 8000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeoutMs) { if (await this.cdp.eval(`!!document.querySelector(${JSON.stringify(sel)})`)) return; await sleep(200); }
+    throw new Error(`nothing matched: ${sel}`);
+  }
+  async type(text) { await this.cdp.send("Input.insertText", { text }); }
+  async key(key, { meta = false } = {}) {
+    const mods = meta ? 4 : 0; // Meta
+    const info = key === "Enter" ? { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" } : { key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), text: meta ? undefined : key };
+    await this.cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: mods, ...info });
+    await this.cdp.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers: mods, ...info });
+  }
+  async scrollEnd() {
+    await this.cdp.eval(`(() => { const all = [...document.querySelectorAll("*")].filter((e) => e.scrollHeight > e.clientHeight + 20 && ["auto", "scroll"].includes(getComputedStyle(e).overflowY)); all.forEach((e) => (e.scrollTop = e.scrollHeight)); return all.length; })()`);
+    await sleep(500);
+  }
+  async assertViewport() {
+    const w = await this.cdp.eval("window.innerWidth");
+    if (w !== VIEWS[this.view].width) throw new Error(`viewport is ${w} wide, expected ${VIEWS[this.view].width}`);
+  }
+  /** Page.captureScreenshot can stall on a phone-sized compositor: time out, nudge, retry. */
+  async capture(file) {
+    let last;
+    for (let i = 0; i < 4; i++) {
+      try {
+        const r = await this.cdp.send("Page.captureScreenshot", { format: "png", captureBeyondViewport: false, ...(i >= 2 ? { fromSurface: false } : {}) }, 15000);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, Buffer.from(r.data, "base64"));
+        return;
+      } catch (e) { last = e; await this.cdp.send("Page.bringToFront").catch(() => {}); await sleep(1000 * (i + 1)); }
+    }
+    throw last;
+  }
+}
+
+const results = []; // { view, name, file, status, note }
+// our own throwaway Chrome (separate profile in the temp dir); its pid is written down so capture.sh can stop it if this dies
+const chrome = ctx.chromePort ? null : await launchChrome(ctx.tmpDir, ctx.chromeDebugPort);
+if (chrome) { ctx.chromePort = chrome.port; fs.writeFileSync(path.join(ctx.tmpDir, "chrome.pid"), String(chrome.pid)); }
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => { chrome?.stop(); process.exit(1); });
+const outRoot = path.join(ctx.outDir, ctx.label);
+
+for (const view of viewNames) {
+  const hubOnboard = view === "phone" ? ctx.P : ctx.A;
+  const targets = await (await fetch(`http://127.0.0.1:${ctx.chromePort}/json/new?about:blank`, { method: "PUT" })).json();
+  const cdp = await CDP.open(ctx.chromePort, targets.id);
+  const p = new Page(cdp, view);
+  await p.init();
+  await p.setTokens({ [new URL(ctx.B.base).origin]: ctx.B.token });
+  let onboardToken = null;
+  let broken = false; // a failed step in the onboarding walk-through spoils the ones that continue from it
+  for (const shot of SHOTS) {
+    if (shot.views && !shot.views.includes(view)) continue;
+    if (only && !shot.name.includes(only)) continue;
+    const file = path.join(outRoot, view, `${shot.name}.png`);
+    const rec = { view, name: shot.name, file: path.relative(ctx.outDir, file), desc: shot.desc, status: "ok", note: "" };
+    const hub = shot.hub === "onboard" ? hubOnboard : ctx.B;
+    try {
+      if (shot.hub === "onboard" && shot.cont && broken) throw new Error("skipped: an earlier onboarding step failed");
+      if (shot.hub === "onboard" && !shot.anon && !onboardToken) {
+        // the account on the fresh hub is made through the API right after the account screen was shot
+        const code = fs.readFileSync(path.join(hubOnboard.dataDir, "setup-code"), "utf8").trim();
+        const r = await api(hubOnboard.base, "POST", "/api/setup", { body: { email: "maya@meadows.test", name: "Maya Fields", password: "meadows-demo-1", workspaceName: "Meadows Bakery", features: "simple", setupCode: code } });
+        onboardToken = r.token;
+        await p.setTokens({ [new URL(hubOnboard.base).origin]: onboardToken });
+      }
+      if (!shot.cont) {
+        const route = typeof shot.route === "function" ? shot.route({ ...hub, setupCode: shot.anon ? fs.readFileSync(path.join(hubOnboard.dataDir, "setup-code"), "utf8").trim() : undefined }, view) : shot.route;
+        await p.goto(hub.base, route);
+      }
+      if (shot.act) { await shot.act(p); await p.settle(300, 4000); }
+      await p.assertViewport();
+      await p.capture(file);
+      if (shot.scrollEnd) {
+        await p.scrollEnd();
+        const f2 = file.replace(/\.png$/, "-end.png");
+        await p.capture(f2);
+        results.push({ ...rec, name: `${shot.name}-end`, file: path.relative(ctx.outDir, f2), desc: `${shot.desc} (scrolled to the bottom)` });
+      }
+      const errs = cdp.consoleErrors.splice(0);
+      if (errs.length) rec.note = `page errors: ${errs.slice(0, 2).join(" | ").slice(0, 200)}`;
+      console.log(`ok   ${view} ${shot.name}`);
+    } catch (e) {
+      rec.status = "FAILED"; rec.note = String(e.message || e).replace(/\n/g, " ").slice(0, 300);
+      if (shot.hub === "onboard") broken = true;
+      // a picture of where it went wrong goes to the temp dir (never into the screenshot set)
+      if (ctx.debugDir) { fs.mkdirSync(ctx.debugDir, { recursive: true }); await p.capture(path.join(ctx.debugDir, `${view}-${shot.name}.png`)).catch(() => {}); }
+      console.log(`FAIL ${view} ${shot.name}: ${rec.note}`);
+    }
+    results.push(rec);
+  }
+  await fetch(`http://127.0.0.1:${ctx.chromePort}/json/close/${targets.id}`).catch(() => {});
+  cdp.close();
+}
+
+// ---- INDEX.md ----
+const lines = [
+  `# Screenshots: ${ctx.label}`, "",
+  `Source ref: \`${ctx.ref}\` (${ctx.refFull ?? ""})  `,
+  `Captured: ${new Date().toISOString()}  `,
+  "Desktop 1440x900 at 1x; phone 390x844 at 2x (mobile emulation, touch). Animations are off; random names and looks use a fixed seed.",
+  "Onboarding shots come from fresh hubs; everything else from a seeded hub (a small bakery called Meadows, 3 agents, 2 offline devices, 1 stopped shared computer, 1 channel + 1 direct chat, 6 memory notes).",
+  "Clock-dependent text (message times, 'last seen') differs between runs.", "",
+  "| File | What it shows | Status |", "| --- | --- | --- |",
+  ...results.sort((a, b) => a.view.localeCompare(b.view) || a.name.localeCompare(b.name)).map((r) => `| \`${r.file.replace(`${ctx.label}/`, "")}\` | ${r.desc} | ${r.status === "ok" ? "ok" + (r.note ? ` (${r.note})` : "") : `NOT CAPTURED: ${r.note}`} |`),
+];
+const phoneOnly = SHOTS.filter((s) => s.views && !s.views.includes("desktop")).map((s) => s.name);
+if (phoneOnly.length) lines.push("", `Phone only (no desktop equivalent): ${phoneOnly.join(", ")}.`);
+const deskOnly = SHOTS.filter((s) => s.views && !s.views.includes("phone"));
+if (deskOnly.length) lines.push("", "Not captured on the phone, by design:", ...deskOnly.map((s) => `- ${s.name}: ${s.phoneNote ?? "desktop only"}`));
+fs.mkdirSync(outRoot, { recursive: true });
+fs.writeFileSync(path.join(outRoot, "INDEX.md"), lines.join("\n") + "\n");
+chrome?.stop();
+const failed = results.filter((r) => r.status !== "ok");
+console.log(`\n${results.length - failed.length} captured, ${failed.length} failed`);
+process.exit(0);

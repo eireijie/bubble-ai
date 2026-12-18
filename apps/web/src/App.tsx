@@ -3,7 +3,8 @@ import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode 
 import { ChevronLeft } from "lucide-react";
 import { api, connectEvents, getToken, setToken } from "./api.ts";
 import { useStore } from "./store.ts";
-import { closePopup, go, href, isDialogRoute, parseRoute, popupKey, popupSize, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
+import { BackButton } from "./components/BackButton.tsx";
+import { closePopup, go, goBack, href, isDialogRoute, parseRoute, popupKey, popupSize, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
 import { useAppearance, type ModeChoice } from "./theme.ts";
 import { ChatList, NewChatPicker } from "./components/ChatList.tsx";
 import { Rail, homeChat, rememberChat } from "./components/Rail.tsx";
@@ -266,13 +267,13 @@ function Workspace() {
     );
   if (!me) return <Loader launch />;
 
-  const toChats = () => go({ view: "chats" });
+  const toChats = () => goBack({ view: "chats" });
   // phones (round 11, board 8 C): the five tabs' own pages sit under the tab bar and need no Back
   const tab = phone ? phoneTab(route) : null;
-  const toYouFn = () => go({ view: "you" });
+  const toYouFn = () => goBack({ view: "you" });
   const toYou = tab ? undefined : toYouFn;
   // phones have no tab bar: a page whose own header has no Back gets a slim bar with one
-  const backBar = (node: ReactNode, pull = true, to: Route = { view: "you" }) => (phone ? <PhoneBack to={href(to)} pull={pull}>{node}</PhoneBack> : node);
+  const backBar = (node: ReactNode, pull = true, to: Route = { view: "you" }) => (phone ? <PhoneBack to={to} pull={pull}>{node}</PhoneBack> : node);
   const viewFor = (route: Route): ReactNode => {
     switch (route.view) {
       case "chat":
@@ -446,13 +447,13 @@ function popupLabel(r: Route): string {
  * Phones: a slim bar with Back, over a page whose own header has none. `pull` takes back the room
  * the page's header leaves for the status bar, which this bar already left.
  */
-function PhoneBack({ to, pull, children }: { to: string; pull: boolean; children: ReactNode }) {
+function PhoneBack({ to, pull, children }: { to: Route; pull: boolean; children: ReactNode }) {
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <div className="relative z-10 shrink-0 flex items-center bg-panel px-4 pt-[max(0.5rem,env(safe-area-inset-top))]">
-        <a href={to} className="circle" aria-label="Back">
+        <BackButton fallback={to} className="circle">
           <ChevronLeft size={22} aria-hidden />
-        </a>
+        </BackButton>
       </div>
       <div className={cx("flex-1 min-h-0 flex flex-col", pull && "mt-[calc(-1*max(0px,env(safe-area-inset-top)_-_0.75rem))]")}>{children}</div>
     </div>

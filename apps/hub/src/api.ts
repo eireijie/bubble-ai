@@ -1,5 +1,5 @@
 import { registerModApi } from "./api-mods.ts";
-import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
+import { DEVICE_KINDS, HOST_CONTROL_REMOVED, effectiveDeviceKind, type DeviceKind } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import { currentMode, settleHarnessChoices } from "./harness-choices.ts";
 import fs from "node:fs";
@@ -97,7 +97,7 @@ import { registerRemoteMcp } from "./remote-mcp.ts";
 import { agentPolicy } from "./policy.ts";
 import { FEATURE_PRESET, createOrganization, registerOrgApi } from "./api-orgs.ts";
 import { agentDefaults, newAgentComputer, savedAgentDefaults } from "./agent-defaults.ts";
-import { simplePlacement } from "./shared-computer.ts";
+import { HOME_KEY, homeDevice, simplePlacement, thinBlockers, thinDeviceProblem } from "./shared-computer.ts";
 import { newAgentDeviceUse } from "./device-defaults.ts";
 import { spawnRight } from "./spawn.ts";
 import { greetNewAgent, registerSetupApi } from "./greeting.ts";
@@ -166,6 +166,7 @@ const SETTINGS = z
     soulLocked: z.boolean(),
     fast: z.boolean(),
     ownPlugins: z.boolean(),
+    subAgents: z.boolean().nullable(),
     appearance: APPEARANCE,
     voice: z.object({ device: z.string().max(300).optional(), openai: z.string().max(100).optional(), elevenlabs: z.string().max(100).optional() }).strict(),
     headless: z.boolean(),
@@ -526,6 +527,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const c = need(req, reply, { user: true });
     if (!c) return;
     const nodes = store.nodes(c.workspaceId);
+    const home = homeDevice(store, c.workspaceId);
     const agents = store.agents(c.workspaceId);
     // the hello Bubble AI writes for a new agent isn't a reply
     const greetings = new Set(agents.map((a) => a.settings.setup?.greetingId).filter(Boolean));
@@ -544,7 +546,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const agentNotes = notes.filter((n) => ofAgent(n.path) && !/\/(About|SOUL)\.md$/.test(n.path) && !/\/skills\/[^/]+\/SKILL\.md$/.test(n.path));
     const sharedNotes = notes.filter((n) => n.path.startsWith("shared/") && n.path !== "shared/Welcome.md");
     return {
-      devices: nodes.map((n) => ({ id: n.id, name: n.name, online: hub.isNodeOnline(n.id), mine: n.ownerId === c.actor.id, role: n.role })),
+      devices: nodes.map((n) => ({ id: n.id, name: n.name, online: hub.isNodeOnline(n.id), mine: n.ownerId === c.actor.id, role: n.role, kind: n.kind, effectiveKind: effectiveDeviceKind(n, home) })),
       // computers agents can share: VMs and cloud computers (never someone's own screen)
       computers: store
         .computers(c.workspaceId)
@@ -1486,7 +1488,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (defaults) {
       fields.harness ??= defaults.harness ?? undefined;
       if (fields.model === undefined) fields.model = defaults.models[fields.harness ?? ""] ?? (fields.harness === defaults.harness ? defaults.model : undefined);
-      if (fields.nodeId === undefined && defaults.nodeId && canUseDevice(c, defaults.nodeId)) fields.nodeId = defaults.nodeId;
+      if (fields.nodeId === undefined && defaults.nodeId && canUseDevice(c, defaults.nodeId) && !thinDeviceProblem(store, defaults.nodeId)) fields.nodeId = defaults.nodeId;
     }
     // where it works: what the defaults say, which is its device directly unless an owner picked
     // otherwise. The shared computer (only when picked) is for an owner's agents, with its AI tool
@@ -1511,6 +1513,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (connWhy) return reply.code(400).send({ error: connWhy });
     if (body.nodeId && store.node(body.nodeId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown node" });
     if (body.nodeId && !canUseDevice(c, body.nodeId)) return reply.code(403).send({ error: "that's someone else's device; they can let others add agents there under Devices" });
+    const thinWhy = thinDeviceProblem(store, fields.nodeId);
+    if (thinWhy) return reply.code(409).send({ error: thinWhy });
     if (body.computerId && !canAssignComputer(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
     const screenWhy = screenProblem(body.computerId, fields.nodeId ?? null);
     if (screenWhy) return reply.code(400).send({ error: screenWhy });
@@ -1631,6 +1635,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     }
     if (body.nodeId && store.node(body.nodeId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown node" });
     if (body.nodeId && body.nodeId !== agent.nodeId && !canUseDevice(c, body.nodeId)) return reply.code(403).send({ error: "that's someone else's device; they can let others add agents there under Devices" });
+    const thinWhy = body.nodeId && body.nodeId !== agent.nodeId ? thinDeviceProblem(store, body.nodeId) : null;
+    if (thinWhy) return reply.code(409).send({ error: thinWhy });
     if (body.computerId && body.computerId !== agent.computerId && !canAssignComputer(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
     if (body.computerId !== undefined || body.nodeId !== undefined) {
       const screenWhy = screenProblem(after.computerId, after.nodeId);
@@ -1813,8 +1819,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/nodes", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
+    const home = homeDevice(store, c.workspaceId);
     return Promise.all(store.nodes(c.workspaceId).map(async (n) => ({
       ...n,
+      // `kind` is what its owner picked (null: not yet); `effectiveKind` is what it counts as
+      effectiveKind: effectiveDeviceKind(n, home),
       ownerName: n.ownerId ? (store.user(n.ownerId)?.name ?? null) : null,
       mine: n.ownerId === c.actor.id,
       online: hub.isNodeOnline(n.id),
@@ -1858,20 +1867,39 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return { token: issueToken(db, "node", node.id, c.workspaceId, node.name) };
   });
 
-  /** The device's owner shares it (others can add agents and VMs there) or renames it. */
+  /**
+   * The device's owner shares it (others can add agents and VMs there), says what it's for (`kind`:
+   * personal, compute or thin), or renames it. Making a device the server, or taking that away,
+   * is for a workspace owner; there is one server per workspace.
+   */
   app.patch("/api/nodes/:id", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
     const node = store.node((req.params as { id: string }).id);
     if (!node || node.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "node not found" });
-    if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: "only the person who connected this device can change it" });
-    const body = parse(z.object({ shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable() }).partial(), req.body, reply);
+    const body = parse(z.object({ shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable(), kind: z.enum(Object.keys(DEVICE_KINDS) as [DeviceKind, ...DeviceKind[]]).nullable() }).partial(), req.body, reply);
     if (!body) return;
+    const touchesServer = body.kind !== undefined && (body.kind === "server" || node.kind === "server") && body.kind !== node.kind;
+    const kindOnly = Object.keys(body).every((k) => k === "kind");
+    if (touchesServer && c.viewer.role !== "owner") return reply.code(403).send({ error: "only a workspace owner can choose which device is the server" });
+    if (node.ownerId !== c.actor.id && !(touchesServer && kindOnly)) return reply.code(403).send({ error: "only the person who connected this device can change it" });
     if (body.role === "screen") return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
+    if (body.kind === "thin" && node.kind !== "thin") {
+      const why = thinBlockers(store, node.id);
+      if (why) return reply.code(409).send({ error: why });
+    }
+    if (body.kind !== undefined) {
+      if (body.kind === "server") {
+        // one server per workspace
+        for (const other of store.nodes(c.workspaceId)) if (other.id !== node.id && other.kind === "server") store.setNodeKind(other.id, null);
+        store.setSetting(c.workspaceId, HOME_KEY, node.id);
+      }
+      store.setNodeKind(node.id, body.kind);
+    }
     if (body.shared !== undefined) store.setNodeShared(node.id, body.shared);
     if (body.remoteDesktop !== undefined) store.setNodeRemoteDesktop(node.id, body.remoteDesktop);
     if (body.role !== undefined) store.setNodeRole(node.id, body.role);
-    return { ...store.node(node.id), ok: true };
+    return { ...store.node(node.id), effectiveKind: effectiveDeviceKind(store.node(node.id)!, homeDevice(store, c.workspaceId)), ok: true };
   });
 
   app.delete("/api/nodes/:id", async (req, reply) => {

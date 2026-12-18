@@ -1,7 +1,7 @@
 import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Copy, Download, ExternalLink, Link2, MoreHorizontal, Plus, RefreshCw, Smartphone } from "lucide-react";
-import { APPLE_APPS, HARNESSES, OwnRemoteDesktop, REMOTE_APPS, REMOTE_APP_IDS, formatRustdeskId, harnessLabel, oneTapInstall, remoteDesktopLink, runsInVm, skillTitle, type Actor, type Agent, type AppleView, type DeviceRole, type HarnessInfo, type RemoteApp } from "@bubble-ai/core";
+import { APPLE_APPS, DEVICE_KINDS, HARNESSES, OwnRemoteDesktop, REMOTE_APPS, REMOTE_APP_IDS, formatRustdeskId, harnessLabel, oneTapInstall, remoteDesktopLink, runsInVm, skillTitle, type Actor, type Agent, type AppleView, type DeviceKind, type HarnessInfo, type RemoteApp } from "@bubble-ai/core";
 import { api, errorDetails, observeEvents } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { go, href } from "../router.ts";
@@ -15,7 +15,7 @@ import { HarnessLogo } from "../components/HarnessLogo.tsx";
 import { Toggle } from "./settings/parts.tsx";
 import { SheetHead, StartProblem, TilePicture, startComputer, toneText, useAddFlow, usePhones, useTileStatus } from "./ComputersParts.tsx";
 import { ASK_LEVELS, activityDot, askLevel, screenOffText, screenSwitch, sizeLine, updateExists, watchBlock, watchHref, type SheetTarget } from "./computerState.ts";
-import { connectionLine, type NodeInfo } from "./deviceBits.tsx";
+import { RoleIcon, connectionLine, roleOf, roleOptions, type NodeInfo } from "./deviceBits.tsx";
 import { AgentAvatar, Button, CopyBlock, Field, Input, Menu, Modal, Problem, cx, timeAgo } from "../components/ui.tsx";
 import { copyText } from "../clipboard.ts";
 
@@ -159,7 +159,8 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
             </div>}
             <div className={cx(CARD, "m-details-cards")}>
               {/* the hub has one switch for both today: the first sets it, the second shows it */}
-              {n ? <p className="px-3 py-3 text-[13px] text-muted">This device runs AI tools. Personal screen, keyboard and shell control are unavailable in Bubble AI. Use a dedicated agent desktop, or configure and sign into your own remote-desktop app.</p> : <Fact label="Agent desktop" value="Dedicated computer" />}
+              {n ? <p className="px-3 py-3 text-[13px] text-muted">This device runs AI tools. Personal screen, keyboard and shell control are unavailable in Bubble AI.</p> : <Fact label="Agent desktop" value="Dedicated computer" />}
+              {n?.effectiveKind && <Row label="Role" value={DEVICE_KINDS[n.effectiveKind].label} onClick={() => setSub("more")} />}
               {n && <Row label="Ask me" value={ask?.level ? ASK_LEVELS.find((l) => l.id === ask.level)!.label : "Not used yet"} onClick={() => setSub("ask")} />}
               <Row label="More" onClick={() => setSub("more")} />
             </div>
@@ -252,7 +253,6 @@ function AskSheet({ node: n }: { node: NodeInfo }) {
   );
 }
 
-const ROLE_LABEL: Record<DeviceRole, string> = { vms: "Runs VMs", screen: "Uses its screen", headless: "Headless" };
 
 /** "Found on it": what this device's AI tools have that Bubble AI doesn't yet; it opens This computer in the Marketplace, showing only this device. */
 function FoundOnIt({ node: n }: { node: NodeInfo }) {
@@ -317,8 +317,31 @@ function AppleHere({ node: n }: { node: NodeInfo }) {
   );
 }
 
-/** The rest of a device: its kind, sharing, AI tools, agents, activity, updates, remote desktop, what is set only there, and Forget. */
-function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen?: ComputerInfo; open: (s: Sub) => void; refresh: () => Promise<void> }) {
+/** A device's role: Server, Compute, Personal or Thin, with only the chosen one's line under it. Options the viewer can't set are disabled. */
+export function RoleRow({ node: n, workspaceOwner, onPick }: { node: NodeInfo; workspaceOwner: boolean; onPick: (kind: DeviceKind) => void }) {
+  const value = roleOf(n);
+  const options = roleOptions(n, workspaceOwner);
+  const locked = options.every((o) => o.disabled);
+  return (
+    <div className="px-3.5 py-2.5 text-[14px]">
+      <label className="flex min-h-[26px] items-center gap-3">
+        <span className="shrink-0 font-medium">Role</span>
+        <RoleIcon kind={value} className="ml-auto shrink-0 text-muted" />
+        <select aria-label="Role" value={value} disabled={locked} onChange={(e) => onPick(e.target.value as DeviceKind)} className="min-w-0 cursor-pointer bg-transparent text-right text-[13px] text-muted outline-none disabled:cursor-default">
+          {options.map((o) => (
+            <option key={o.kind} value={o.kind} disabled={o.disabled} title={o.reason}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="mt-0.5 text-xs text-muted">{DEVICE_KINDS[value].description}</p>
+    </div>
+  );
+}
+
+/** The rest of a device: its role, sharing, AI tools, agents, activity, updates, remote desktop, what is set only there, and Forget. */
+export function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen?: ComputerInfo; open: (s: Sub) => void; refresh: () => Promise<void> }) {
   const isOwner = useStore((s) => s.me)?.role === "owner";
   const agents = useStore((s) => s.agents).filter((a) => a.nodeId === n.id);
   const remoteDesktop = useFeature("remoteDesktop");
@@ -327,6 +350,7 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
   const busyUpdate = n.update?.state === "updating" || n.update?.state === "restarting";
   // it can't be picked when the device can't do it; a device that has it keeps saying so
   const vmNo = n.role !== "vms" && n.capabilities?.vm && !n.capabilities.vm.ok ? n.capabilities.vm.detail || "This device can't run VMs yet." : null;
+  const role = roleOf(n);
   const installed = (n.harnesses ?? []).map((h) => harnessLabel(h.id));
   const way = n.capabilities?.rustdesk ? "RustDesk" : n.remoteDesktop ? (n.remoteDesktop.app === "other" && n.remoteDesktop.name ? n.remoteDesktop.name : REMOTE_APPS[n.remoteDesktop.app].label) : "Not set";
 
@@ -353,21 +377,8 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
   return (
     <div className="space-y-3">
       <div className={CARD}>
-        <label className={ROW}>
-          <span className="shrink-0 font-medium">Kind</span>
-          <select aria-label="Kind" value={n.role === "screen" ? "headless" : (n.role ?? "")} disabled={!n.mine} onChange={(e) => void patch({ role: e.target.value })} className="ml-auto min-w-0 max-w-[62%] cursor-pointer bg-transparent text-right text-[13px] text-muted outline-none disabled:cursor-default">
-            {!n.role && (
-              <option value="" disabled>
-                Not set
-              </option>
-            )}
-            {(["vms", "headless"] as DeviceRole[]).map((r) => (
-              <option key={r} value={r} disabled={r === "vms" && !!vmNo}>
-                {ROLE_LABEL[r]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <RoleRow node={n} workspaceOwner={isOwner} onPick={(kind) => void patch({ kind })} />
+        {role !== "thin" && <SwitchRow label="Hosts agent computers" on={n.role === "vms"} disabled={!n.mine || (n.role !== "vms" && !!vmNo)} onChange={(on) => void patch({ role: on ? "vms" : "headless" })} />}
         {n.mine ? <SwitchRow label="Shared with the workspace" on={n.shared} onChange={(shared) => void patch({ shared })} /> : <Fact label="Shared with" value={n.shared ? "The workspace" : `Just ${n.ownerName ?? "its owner"}`} />}
         <Row label="AI tools" value={installed.join(", ") || "None yet"} onClick={() => open("tools")} />
         <Row label="Agents" value={agents.map((a) => a.name).join(", ") || "None yet"} onClick={() => open("agents")} />
@@ -377,7 +388,7 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
         {n.mine && remoteDesktop && <Row label="Remote desktop" value={way} onClick={() => open("remote")} />}
         {isOwner && n.online && (busyUpdate || updateExists(n)) && <Row act label={busyUpdate ? "Updating…" : "Update Bubble AI"} onClick={() => void update()} disabled={busyUpdate} />}
       </div>
-      {vmNo && n.mine && <p className="px-1 text-[13px] text-muted">{vmNo}</p>}
+      {vmNo && n.mine && role !== "thin" && <p className="px-1 text-[13px] text-muted">{vmNo}</p>}
       {n.mine && (
         <>
           <div className={CARD}>

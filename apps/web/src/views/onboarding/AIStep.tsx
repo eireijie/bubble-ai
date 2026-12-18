@@ -306,11 +306,11 @@ export function AIStep({ agentId, device, onDone, onBusy, simple = false }: { si
   return (
     <div className="flex w-full max-w-[640px] flex-col items-center">
       <BubbleSlot size={72} />
-      <h1 className="ob-title mt-4">{simple ? `Connect AI for ${name}` : `Choose ${name}'s AI`}</h1>
-      <p className="ob-sub">{simple ? "Use an account you already have. Your provider's usage charges still apply." : "A harness runs the model and tools. You can change it later without losing this agent or its memory."}</p>
+      <h1 className="ob-title">{simple ? `Connect AI for ${name}` : `Choose ${name}'s AI`}</h1>
+      <p className="ob-sub">{simple ? "Uses your own account and plan." : "Pick the app and model."}</p>
       {agent?.nodeId === device?.id && agent?.nodeId && <button type="button" disabled={checking} className="ob-primary mt-5" onClick={() => void verifyCurrent()}>Verify current {harnessLabel(agent.harness)}</button>}
       {!agent?.nodeId && found && <button type="button" disabled={checking} className="ob-primary mt-5" onClick={() => void takeFound(found)}>Use connected {simple && found.harness === "codex" ? "ChatGPT" : harnessLabel(found.harness)}</button>}
-      <div role="radiogroup" aria-label="AI app" className={`mt-7 grid w-full gap-2 ${simple && !more ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-3"}`}>
+      <div role="radiogroup" aria-label="AI app" className={`mt-6 grid w-full gap-2 ${simple && !more ? "grid-cols-2" : "grid-cols-1 sm:grid-cols-3"}`}>
         {FEATURED.filter(f => !simple || more || f.harness !== "hermes").map((f) => (
           <button key={f.harness} type="button" role="radio" aria-checked={sel === f.harness} aria-label={`${simple && f.provider ? f.sub : harnessLabel(f.harness)}, runs ${f.sub}${signedIn(f.harness) ? ", signed in" : ""}`} disabled={checking && harness !== f.harness} onClick={() => pick(f.harness)} className="ob-tile flex min-h-[104px] flex-col items-start gap-2.5 p-3.5 disabled:opacity-40">
             <HarnessLogo harness={f.harness} size={28} />
@@ -383,7 +383,8 @@ export function AIStep({ agentId, device, onDone, onBusy, simple = false }: { si
 
       {!device && !checking && (
         <div className="mt-3 flex flex-col items-center gap-2 text-center" role="status">
-          <p className="text-[13px] text-muted">Connect a device to run the AI. Your agents use workspace files; Bubble does not control your personal desktop.</p>
+          <p className="text-[13px] text-muted">Connect a device to run the AI.</p>
+          <p className="-mt-1 text-xs text-muted">Bubble never controls your personal desktop.</p>
           <button type="button" className="ob-primary h-9 px-4" disabled={connectingDevice} onClick={async () => {
             if (!window.wispDesktop) return go({ view: "settings", page: "devices" });
             setConnectingDevice(true);

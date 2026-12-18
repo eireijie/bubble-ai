@@ -38,12 +38,33 @@ export function sharedSize(memoryGb: number | undefined): { cpus: number; memory
 
 const canRunVms = (store: Store, nodeId: string) => !!store.nodeCapabilities(nodeId)?.vm.ok;
 
+/** A thin device: light, so agents and computers never go on it. */
+export const isThinDevice = (store: Store, nodeId: string | null | undefined): boolean => !!nodeId && store.node(nodeId)?.kind === "thin";
+
+/** The error to give for putting an agent or computer on a thin device, or null when it isn't one. */
+export function thinDeviceProblem(store: Store, nodeId: string | null | undefined): string | null {
+  const n = nodeId ? store.node(nodeId) : undefined;
+  return n?.kind === "thin" ? `${n.name} is a thin device, so agents and computers can't run on it. Pick another device.` : null;
+}
+
+/** "a", "a and b", "a, b and c". */
+const nameList = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+
+/** What still lives on a device, as a sentence for making it thin: null when nothing does. */
+export function thinBlockers(store: Store, nodeId: string): string | null {
+  const names = [...store.agentsOnNode(nodeId).map((a) => a.name), ...store.computersOnNode(nodeId).map((c) => c.name)];
+  return names.length ? `Move ${nameList(names)} off this device first.` : null;
+}
+
 /**
- * The device Bubble AI lives on: the one it registered for itself (`bubble-ai service install node --local`,
- * and the Cloud server's device), else the oldest device of the workspace's first owner.
+ * The device Bubble AI lives on: the one its owner marked as the server, else the one it registered
+ * for itself (`bubble-ai service install node --local`, and the Cloud server's device), else the
+ * oldest device of the workspace's first owner.
  */
 export function homeDevice(store: Store, workspaceId: string): string | null {
   const nodes = store.nodes(workspaceId);
+  const marked = nodes.find((n) => n.kind === "server");
+  if (marked) return marked.id;
   const saved = store.setting(workspaceId, HOME_KEY);
   if (saved && nodes.some((n) => n.id === saved)) return saved;
   const owners = new Set(store.members(workspaceId).filter((m) => m.role === "owner").map((m) => m.id));
@@ -52,32 +73,93 @@ export function homeDevice(store: Store, workspaceId: string): string | null {
 }
 
 /**
- * Where the shared computer goes: the home device if it can run VMs, else the oldest owner's
- * device that can. Null while no device can (an engine still installing, say).
+ * Where the shared computer goes: never a thin device. Among devices that can run VMs, a compute
+ * device first, then the home (server) device, then the oldest owner's device. Null while no device
+ * can (an engine still installing, say).
  */
 function sharedHost(store: Store, workspaceId: string): string | null {
-  const home = homeDevice(store, workspaceId);
-  if (home && canRunVms(store, home)) return home;
+  const usable = (id: string) => canRunVms(store, id) && !isThinDevice(store, id);
   const owners = new Set(store.members(workspaceId).filter((m) => m.role === "owner").map((m) => m.id));
   const nodes = [...store.nodes(workspaceId)].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return nodes.find((n) => (!n.ownerId || owners.has(n.ownerId)) && canRunVms(store, n.id))?.id ?? null;
+  const theirs = (n: { ownerId: string | null }) => !n.ownerId || owners.has(n.ownerId);
+  const compute = nodes.find((n) => n.kind === "compute" && theirs(n) && usable(n.id));
+  if (compute) return compute.id;
+  const home = homeDevice(store, workspaceId);
+  if (home && usable(home)) return home;
+  return nodes.find((n) => theirs(n) && usable(n.id))?.id ?? null;
 }
 
-/** The shared computer, made (as a record only, off) when `create` and a device can run it. */
+/**
+ * Every shared computer of the workspace: VMs marked `shared`, the default (the one in SHARED_KEY)
+ * first, the rest oldest first.
+ */
+export function sharedComputers(store: Store, workspaceId: string): Computer[] {
+  const all = store.computers(workspaceId).filter((c) => c.kind === "vm" && c.config.shared === true);
+  const def = store.setting(workspaceId, SHARED_KEY);
+  return [...all.filter((c) => c.id === def), ...all.filter((c) => c.id !== def)];
+}
+
+/** A shared computer's record, made on `nodeId` (stopped, off until it's needed). */
+function makeShared(hub: Hub, workspaceId: string, nodeId: string, name: string): Computer {
+  const { store } = hub;
+  const size = sharedSize(store.nodeCapabilities(nodeId)?.memoryGb);
+  const c = store.createComputer({ workspaceId, name, kind: "vm", nodeId, config: { ...size, shared: true }, status: "stopped" });
+  store.updateComputer(c.id, { statusText: OFF_TEXT });
+  hub.computers.changed(c.id);
+  return store.computer(c.id)!;
+}
+
+/**
+ * The default shared computer, made (as a record only, off) when `create` and a device can run it.
+ * If the saved default is gone but another shared computer exists, that one becomes the default.
+ */
 export function sharedComputer(hub: Hub, workspaceId: string, create = true): Computer | null {
   const { store } = hub;
   const id = store.setting(workspaceId, SHARED_KEY);
   const known = id ? store.computer(id) : undefined;
   if (known && known.kind === "vm" && known.workspaceId === workspaceId) return known;
+  const other = sharedComputers(store, workspaceId)[0];
+  if (other) {
+    if (create) store.setSetting(workspaceId, SHARED_KEY, other.id);
+    return other;
+  }
   if (!create) return null;
   const nodeId = sharedHost(store, workspaceId);
   if (!nodeId) return null;
-  const size = sharedSize(store.nodeCapabilities(nodeId)?.memoryGb);
-  const c = store.createComputer({ workspaceId, name: SHARED_NAME, kind: "vm", nodeId, config: { ...size, shared: true }, status: "stopped" });
-  store.updateComputer(c.id, { statusText: OFF_TEXT });
-  store.setSetting(workspaceId, SHARED_KEY, c.id);
-  hub.computers.changed(c.id);
-  return store.computer(c.id)!;
+  const made = makeShared(hub, workspaceId, nodeId, SHARED_NAME);
+  store.setSetting(workspaceId, SHARED_KEY, made.id);
+  return made;
+}
+
+/**
+ * One more shared computer, on `nodeId` (a device of this workspace that can run VMs and isn't thin)
+ * or where a new one would go. It becomes the default when there is none. Made off, as a record.
+ */
+export function createSharedComputer(hub: Hub, workspaceId: string, opts: { name: string; nodeId?: string | null }): Computer {
+  const { store } = hub;
+  let nodeId = opts.nodeId ?? null;
+  if (nodeId) {
+    const node = store.node(nodeId);
+    if (!node || node.workspaceId !== workspaceId) throw new ComputerError("unknown device", 400);
+    const thin = thinDeviceProblem(store, nodeId);
+    if (thin) throw new ComputerError(thin, 409);
+    const caps = store.nodeCapabilities(nodeId);
+    if (caps && !caps.vm.ok) throw new ComputerError(`${node.name} can't run VMs yet: ${caps.vm.detail}`, 409);
+    if (!caps) throw new ComputerError(`${node.name} can't run VMs yet.`, 409);
+  } else {
+    nodeId = sharedHost(store, workspaceId);
+    if (!nodeId) throw new ComputerError("None of your devices can run a shared computer yet (it needs Docker, or Apple's container on a Mac).", 409);
+  }
+  const hadDefault = !!sharedComputer(hub, workspaceId, false);
+  const made = makeShared(hub, workspaceId, nodeId, opts.name);
+  if (!hadDefault) store.setSetting(workspaceId, SHARED_KEY, made.id);
+  return made;
+}
+
+/** Make one of the workspace's shared computers the default (the one new shared agents go to first). */
+export function setDefaultShared(store: Store, workspaceId: string, computerId: string): void {
+  if (!sharedComputers(store, workspaceId).some((c) => c.id === computerId)) throw new ComputerError("shared computer not found", 404);
+  store.setSetting(workspaceId, SHARED_KEY, computerId);
 }
 
 /**
@@ -100,7 +182,7 @@ export function simplePlacement(hub: Hub, workspaceId: string): { nodeId: string
 export function placeWaitingAgents(hub: Hub, workspaceId: string, nodeId: string): string[] {
   const { store } = hub;
   const node = store.node(nodeId);
-  if (!node || node.workspaceId !== workspaceId) return [];
+  if (!node || node.workspaceId !== workspaceId || node.kind === "thin") return [];
   const placed: string[] = [];
   for (const a of store.agents(workspaceId)) {
     if (a.nodeId || !(a.settings.waitsForDevice || (a.settings.waitsForShared && !a.settings.headless))) continue;
@@ -166,7 +248,8 @@ export function shareOnDemand(hub: Hub, agentId: string): Computer | null {
   const { store } = hub;
   const a = store.agent(agentId);
   if (!a || !mayShareOnDemand(hub, a.id)) return null;
-  const shared = sharedComputer(hub, a.workspaceId);
+  // the default, or another shared computer on the agent's own device
+  const shared = sharedComputers(store, a.workspaceId).find((c) => c.nodeId === a.nodeId) ?? sharedComputer(hub, a.workspaceId);
   if (!shared || !a.nodeId || shared.nodeId !== a.nodeId) return null;
   store.updateAgent(a.id, { computerId: shared.id, settings: { ...a.settings, waitsForShared: undefined } });
   hub.broadcast(a.workspaceId, { type: "agents_changed" });
@@ -181,6 +264,7 @@ export function mayShareOnDemand(hub: Hub, agentId: string): boolean {
   if (harnessInfo(a.harness)?.protocol === "mcp") return false;
   const maker = a.settings.createdBy;
   if (maker && store.role(a.workspaceId, maker) !== "owner") return false;
+  if (sharedComputers(store, a.workspaceId).some((c) => c.nodeId === a.nodeId)) return true;
   const known = sharedComputer(hub, a.workspaceId, false);
   return (known ? known.nodeId : sharedHost(store, a.workspaceId)) === a.nodeId;
 }
@@ -196,9 +280,10 @@ export type AgentWhere = "shared" | "device" | "none";
  * computer of its own keeps it. Throws (409) for the shared desktop when no device can run it, when it
  * would be on a different device from the agent's AI tool, or for an agent a member made (the shared
  * desktop holds the owner's sign-ins); the apps then fall back to My computer. `actorId` is the person
- * choosing: My computer only allows a device that is theirs.
+ * choosing: My computer only allows a device that is theirs. With several shared computers, `computerId`
+ * names one; without it the default is used if it's on the agent's device, else any shared computer there.
  */
-export function placeAgent(hub: Hub, agentId: string, where: AgentWhere, actorId: string): Agent {
+export function placeAgent(hub: Hub, agentId: string, where: AgentWhere, actorId: string, computerId?: string | null): Agent {
   const { store } = hub;
   const a = store.agent(agentId);
   if (!a) throw new ComputerError("agent not found", 404);
@@ -209,12 +294,25 @@ export function placeAgent(hub: Hub, agentId: string, where: AgentWhere, actorId
     if (where === "shared") {
       const maker = a.settings.createdBy;
       if (maker && store.role(ws, maker) !== "owner") throw new ComputerError("Only an owner's agents can use the shared desktop.", 409);
-      const host = sharedComputer(hub, ws, false)?.nodeId ?? sharedHost(store, ws);
-      if (!host) throw new ComputerError("None of your devices can run a shared desktop yet (it needs Docker, or Apple's container on a Mac).", 409);
-      // its AI tool stays where it was signed in, so the computer has to be on that same device
-      if (a.nodeId && a.nodeId !== host) throw new ComputerError("The shared desktop is on a different device from this agent.", 409);
-      const shared = sharedComputer(hub, ws);
-      if (!shared) throw new ComputerError("None of your devices can run a shared desktop yet (it needs Docker, or Apple's container on a Mac).", 409);
+      const mine = sharedComputers(store, ws);
+      let shared: Computer | null | undefined;
+      if (computerId) {
+        shared = mine.find((c) => c.id === computerId);
+        if (!shared) throw new ComputerError("That shared computer isn't in this workspace.", 404);
+        // its AI tool stays where it was signed in, so the computer has to be on that same device
+        if (a.nodeId && a.nodeId !== shared.nodeId) throw new ComputerError("The shared desktop is on a different device from this agent.", 409);
+      } else {
+        // the default first, then any other on the agent's own device
+        shared = a.nodeId ? mine.find((c) => c.nodeId === a.nodeId) : undefined;
+      }
+      if (!shared) {
+        const host = sharedComputer(hub, ws, false)?.nodeId ?? sharedHost(store, ws);
+        if (!host) throw new ComputerError("None of your devices can run a shared desktop yet (it needs Docker, or Apple's container on a Mac).", 409);
+        // its AI tool stays where it was signed in, so the computer has to be on that same device
+        if (a.nodeId && a.nodeId !== host) throw new ComputerError("The shared desktop is on a different device from this agent.", 409);
+        shared = sharedComputer(hub, ws);
+        if (!shared) throw new ComputerError("None of your devices can run a shared desktop yet (it needs Docker, or Apple's container on a Mac).", 409);
+      }
       store.updateAgent(a.id, { nodeId: a.nodeId ?? shared.nodeId, computerId: shared.id, settings });
       if (shared.status === "stopped" || shared.status === "error") hub.computers.startInBackground(shared);
     } else if (where === "device") {

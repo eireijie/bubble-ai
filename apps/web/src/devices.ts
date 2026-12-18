@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Agent, DeviceCapabilities, DeviceRole, DiscoveredAgent, OwnRemoteDesktop } from "@bubble-ai/core";
+import type { Agent, DeviceCapabilities, DeviceKind, DeviceRole, DiscoveredAgent, OwnRemoteDesktop } from "@bubble-ai/core";
 import { harnessInfo, harnessLabel, runsInVm } from "@bubble-ai/core/src/harnesses.ts";
 import { api } from "./api.ts";
 import type { ComputerInfo } from "./store.ts";
@@ -17,6 +17,10 @@ export interface DeviceInfo {
   shared?: boolean;
   /** what it does for agents: runs their VMs, lets agents that run on it use its screen, or neither (headless); null until chosen */
   role?: DeviceRole | null;
+  /** what it's for (server, compute, personal, thin) as its owner set it; null until set */
+  kind?: DeviceKind | null;
+  /** the kind it acts as: the one set, else server for the home device, else personal */
+  effectiveKind?: DeviceKind;
   /** paused at the device (`bubble-ai node pause`) */
   paused?: boolean;
   online: boolean;
@@ -244,17 +248,27 @@ export interface RunsOnChoice {
 
 const SHORT_OS: Record<string, string> = { darwin: "Mac", win32: "Windows", linux: "Linux" };
 
-export const runsOnKey = (r: RunsOn) => (r.kind === "shared" ? "shared" : `d:${r.nodeId}`);
+export const runsOnKey = (r: RunsOn, defaultId?: string | null) => (r.kind === "shared" ? (!defaultId || r.computerId === defaultId ? "shared" : `shared:${r.computerId}`) : `d:${r.nodeId}`);
 
 /** The choices, shared computer first, then the usable devices (online ones first, in the hub's order). */
-export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInfo, "id" | "nodeId" | "config">[]): RunsOnChoice[] {
-  const shared = computers.find(isSharedComputer);
-  const usable = usableDevices(devices);
+/** Shared computers, the hub's default (its `sharedComputerId` setting) first, else in the order given. */
+export function orderShared<C extends Pick<ComputerInfo, "id" | "config">>(shareds: C[], defaultId?: string | null): C[] {
+  return [...shareds.filter((c) => c.id === defaultId), ...shareds.filter((c) => c.id !== defaultId)];
+}
+
+export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInfo, "id" | "nodeId" | "config" | "name">[], defaultId?: string | null): RunsOnChoice[] {
+  // thin devices never host agents or computers, so they are not choices
+  const usable = usableDevices(devices).filter((d) => d.effectiveKind !== "thin");
+  const thin = new Set(devices.filter((d) => d.effectiveKind === "thin").map((d) => d.id));
+  const shareds = computers.filter((c) => isSharedComputer(c) && !(c.nodeId && thin.has(c.nodeId)));
+  const ordered = orderShared(shareds, defaultId);
   const out: RunsOnChoice[] = [];
-  if (shared) {
+  // the first (the default) keeps the key "shared"; any more are "shared:<id>"
+  ordered.forEach((shared, i) => {
     const host = devices.find((d) => d.id === shared.nodeId);
-    out.push({ key: "shared", label: "Shared computer", sub: host ? `Always on · on ${host.name}` : "Always on", online: !host || host.online, to: { kind: "shared", computerId: shared.id, nodeId: shared.nodeId ?? null } });
-  }
+    const name = ordered.length > 1 ? shared.name || "Shared computer" : "Shared computer";
+    out.push({ key: i === 0 ? "shared" : `shared:${shared.id}`, label: ordered.length > 1 && i === 0 ? `${name} · Default` : name, sub: host ? `Always on · on ${host.name}` : "Always on", online: !host || host.online, to: { kind: "shared", computerId: shared.id, nodeId: shared.nodeId ?? null } });
+  });
   for (const d of [...usable.filter((x) => x.online), ...usable.filter((x) => !x.online)]) {
     const os = SHORT_OS[d.capabilities?.platform ?? ""];
     const state = !d.online ? "Offline" : d.paused ? "Paused" : "Online";
@@ -266,9 +280,12 @@ export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInf
 }
 
 /** Where an agent runs now, as a choice key: "shared" on the shared computer, else its device; null with neither. */
-export function agentRunsOn(agent: Pick<Agent, "nodeId" | "computerId">, computers: Pick<ComputerInfo, "id" | "config">[]): string | null {
+export function agentRunsOn(agent: Pick<Agent, "nodeId" | "computerId">, computers: Pick<ComputerInfo, "id" | "config">[], defaultId?: string | null): string | null {
   const comp = agent.computerId ? computers.find((c) => c.id === agent.computerId) : undefined;
-  if (comp && isSharedComputer(comp)) return "shared";
+  if (comp && isSharedComputer(comp)) {
+    const first = orderShared(computers.filter(isSharedComputer), defaultId)[0];
+    return first && first.id !== comp.id ? `shared:${comp.id}` : "shared";
+  }
   return agent.nodeId ? `d:${agent.nodeId}` : null;
 }
 

@@ -8,6 +8,7 @@ import { askableOn, finishedSteps, firstRunAgent, makeFirstAgent, NO_NODE, welco
 import { AgentStep, JOBS, nextLook, saveNamedAgent, shapeOf, suggestedName } from "./onboarding/AgentStep.tsx";
 import { AIStep, checkAI, foundOn } from "./onboarding/AIStep.tsx";
 import { introMessage, picksMessage, WhereStep, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
+import { AdvancedStep, advancedGroups } from "./onboarding/AdvancedStep.tsx";
 import { AwayStep, awayStepWanted, awayTicks } from "./onboarding/AwayStep.tsx";
 import { lookOf, pointAgentAt } from "./onboarding/firstAgent.ts";
 import { TRACK } from "../components/SetupShell.tsx";
@@ -74,18 +75,50 @@ describe("the first run is three screens", () => {
     expect(html).not.toMatch(/Advanced|Simple/);
     expect(html).toContain("Meet your agent");
   });
+  it("Your agent: Simple / Advanced with one caption that follows the choice", () => {
+    const look = lookOf("#a59bff", "classic");
+    const render = (path: "simple" | "advanced") => renderToStaticMarkup(createElement(AgentStep, { workspaceId: "w1", person: "Sam Rivera", device, look, onLook: () => {}, onContinue: () => {}, path, onPath: () => {} }));
+    const simple = render("simple");
+    expect(simple).toMatch(/aria-checked="true"[^>]*>Simple</);
+    expect(simple).toContain(">Advanced<");
+    expect(simple).toContain("Chat in a minute");
+    expect(simple).not.toContain("Choose AI, devices and memory");
+    expect(simple).not.toMatch(/you're ready to chat|recommended|full control|memory vault/);
+    expect(render("advanced")).toContain("Choose AI, devices and memory");
+  });
+  it("Fine-tune your setup: three groups, every one of the nine destinations still reachable", () => {
+    const agent = { id: "a1" } as Agent;
+    const opened: unknown[] = [];
+    const html = renderToStaticMarkup(createElement(AdvancedStep, { agent, onOpen: (r) => opened.push(r), onNext: () => {} }));
+    expect(html).toContain("Fine-tune your setup");
+    expect(html).toContain("All optional.");
+    for (const g of ["AI", "Devices", "Memory and tools"]) expect(html).toContain(`aria-label="${g}"`);
+    const groups = advancedGroups(agent);
+    expect(groups.map((g) => g.rows.length)).toEqual([2, 3, 4]);
+    const rows = groups.flatMap((g) => g.rows);
+    expect(rows.map((r) => r.title)).toEqual(["AI and model", "Permissions", "Server and devices", "Agent computers", "Remote desktop app", "Memory vault", "Access rules", "Passwords", "Skills, apps and mods"]);
+    for (const r of rows) {
+      expect(html).toContain(`>${r.title.replace(/&/g, "&amp;")}<`);
+      expect(r.text.split(" ").length).toBeLessThanOrEqual(5);
+    }
+    expect(new Set(rows.map((r) => JSON.stringify(r.route))).size).toBe(9);
+    expect(rows[0].route).toEqual({ view: "agents", agentId: "a1", tab: "model" });
+    expect(rows[1].route).toEqual({ view: "agents", agentId: "a1", tab: "permissions" });
+    expect(html).toContain("Continue");
+    expect(html).not.toMatch(/Make room|change it later/);
+  });
   it("Where it works: shared desktop (picked), my computer, no screen, one button", () => {
     const html = renderToStaticMarkup(createElement(WhereStep, { name: "Juno", where: "shared", onWhere: () => {}, sharedOk: true, onNext: () => {} }));
     expect(html).toContain("Where should Juno work?");
     expect((html.match(/role="radio"/g) ?? []).length).toBe(2);
-    for (const t of ["Private shared desktop", "Separate display and browser profile per agent", "Chat and workspace files"]) expect(html).toContain(t);
+    for (const t of ["Private shared desktop", "A private screen per agent", "Chat and workspace files"]) expect(html).toContain(t);
     expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-shared"/);
     expect(html).not.toMatch(/Mac\b/);
   });
   it("Where it works: no shared desktop until a device can run one", () => {
     const html = renderToStaticMarkup(createElement(WhereStep, { name: "Juno", where: "none", onWhere: () => {}, sharedOk: false, onNext: () => {} }));
     expect(html).toMatch(/disabled=""[^>]*data-testid="ob-where-shared"/);
-    expect(html).toContain("Connect a device with Docker or Apple container first");
+    expect(html).toContain("Needs a device with Docker");
     expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-none"/);
   });
   it("Which AI app: every harness Bubble AI can set up, each with its logo, and the three big ones first", () => {
@@ -342,7 +375,7 @@ describe("Introduce yourself: your first message", () => {
       createElement(YoursStep, { name: "Juno", person: "Sam", goals: ["days"], onGoals: () => {}, about: "", onAbout: () => {}, talk: "friendly", onTalk: () => {}, when: "morning", onWhen: () => {}, onNext: () => {} }),
     );
     expect(html).toContain("Introduce yourself to Juno");
-    expect(html).toContain("Tap what fits. It becomes your first message.");
+    expect(html).toContain("Tap what fits.");
     for (const t of ["I’d like help with", "About me", "Talk to me", "Check in"]) expect(html).toContain(t);
     expect(html).toMatch(/class="bubble me[^"]*" data-testid="intro-message">Hi Juno, I&#x27;m Sam\. I&#x27;d like help keeping my days on track\. Keep it friendly, and check in each morning\.</);
     expect(html).toContain("Send to Juno");
@@ -374,7 +407,7 @@ describe("Use Bubble AI away from home", () => {
   });
   it("has the three rows, the phone note, Continue and Only at home for now", () => {
     const html = renderToStaticMarkup(createElement(AwayStep, { onDone: () => {} }));
-    for (const t of ["Use Bubble AI away from home", "Install Tailscale on this", "Sign in to Tailscale", "Turn on your address", "Put Tailscale on your phone too, with the same account.", "Only at home for now"]) expect(html).toContain(t);
+    for (const t of ["Use Bubble AI away from home", "Install Tailscale on this", "Sign in to Tailscale", "Turn on your address", "Install Tailscale on your phone too.", "Only at home for now"]) expect(html).toContain(t);
     expect(html).toMatch(/<button type="button" disabled="" class="ob-primary[^"]*">Continue<\/button>/);
   });
 });

@@ -4,7 +4,8 @@ import { harnessInfo, harnessLabel, type Agent, type Connector, type Routine, ty
 import { defaultAppearance, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
-import { closePopup, go, href, type AgentTab } from "../router.ts";
+import { BackButton } from "../components/BackButton.tsx";
+import { closePopup, go, goBack, href, parseRoute, type AgentTab } from "../router.ts";
 import { liveShape } from "../liveShape.ts";
 import { agentMood } from "../ghostMood.ts";
 import { useFeature, useFeatures } from "../features.ts";
@@ -24,6 +25,7 @@ import { LookEditor, withParts } from "./LookEditor.tsx";
 import { VoiceChat } from "./AgentProfile.tsx";
 import { BOARD_COLORS, looksFromWords } from "./lookWords.ts";
 import { mergeLook, uploadFace } from "../components/lookPhoto.tsx";
+import { useComputerMode } from "../computerMode.ts";
 import { agentReadiness, agentRunsOn, runsOnChoices, runsOnMove, useDevices } from "../devices.ts";
 import { RunsOnList } from "./NewAgentSheet.tsx";
 import { useWatching, watchingWord } from "./AgentWatches.tsx";
@@ -52,14 +54,14 @@ function Row({ icon, label, value, href: link, onClick, children }: { icon?: Rea
 function BackOrClose({ back, label }: { back?: string; label: string }) {
   if (back)
     return (
-      <a href={back} className="gl r11-circle" aria-label={label}>
+      <BackButton fallback={parseRoute(back)} label={label} className="gl r11-circle">
         <ChevronLeft size={19} strokeWidth={2} />
-      </a>
+      </BackButton>
     );
   return (
     <>
       <span className="md:hidden">
-        <button type="button" onClick={() => (history.length > 1 ? history.back() : go({ view: "agents", agentId: null }))} className="gl r11-circle" aria-label="Back">
+        <button type="button" onClick={() => goBack({ view: "agents", agentId: null })} className="gl r11-circle" aria-label="Back">
           <ChevronLeft size={19} strokeWidth={2} />
         </button>
       </span>
@@ -274,9 +276,10 @@ function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const choices = useMemo(() => runsOnChoices(devices ?? [], computers), [devices, computers]);
+  const sharedId = useComputerMode().sharedComputerId;
+  const choices = useMemo(() => runsOnChoices(devices ?? [], computers, sharedId), [devices, computers, sharedId]);
   if (harnessInfo(agent.harness)?.protocol === "mcp") return null;
-  const now = agentRunsOn(agent, computers);
+  const now = agentRunsOn(agent, computers, sharedId);
   const label = (now && choices.find((c) => c.key === now)?.label) ?? devices?.find((d) => d.id === agent.nodeId)?.name ?? (agent.nodeId ? "A device" : "No device yet");
   const move = async (key: string) => {
     setOpen(false);
@@ -313,9 +316,9 @@ function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
 function PageBar({ back, title, done, doneLabel = "Done", busy }: { back: string; title: string; done: () => void; doneLabel?: string; busy?: boolean }) {
   return (
     <header className="relative flex shrink-0 items-center justify-between px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))]">
-      <a href={back} className="gl r11-circle" aria-label="Back">
+      <BackButton fallback={parseRoute(back)} className="gl r11-circle">
         <ChevronLeft size={19} strokeWidth={2} />
-      </a>
+      </BackButton>
       <h2 className="pointer-events-none absolute inset-x-24 truncate text-center text-[15px] font-semibold">{title}</h2>
       <button type="button" onClick={done} disabled={busy} className="r11-done">
         {busy ? <Loader2 size={15} className="animate-spin" /> : doneLabel}

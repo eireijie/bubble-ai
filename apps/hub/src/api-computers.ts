@@ -13,7 +13,7 @@ import { sessionName } from "./terminals.ts";
 import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
 import { greetNewAgent } from "./greeting.ts";
-import { ADVANCED_KEY, adoptShared, advancedOn, mayShareOnDemand, placeAgent, shareOnDemand, sharedComputer } from "./shared-computer.ts";
+import { ADVANCED_KEY, adoptShared, advancedOn, createSharedComputer, mayShareOnDemand, placeAgent, setDefaultShared, shareOnDemand, sharedComputer, sharedComputers, thinDeviceProblem } from "./shared-computer.ts";
 
 export const HARNESS = z.union([z.enum(HARNESS_IDS as [string, ...string[]]), z.string().regex(DEVICE_HARNESS, 'a known harness, or "acp:<name>" declared on a device')]);
 
@@ -162,6 +162,8 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       if (body.kind === "device") {
         return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
       }
+      const thinWhy = thinDeviceProblem(store, node.id);
+      if (thinWhy) return reply.code(409).send({ error: thinWhy });
       if (node.ownerId !== c.actor.id && !node.shared) return reply.code(403).send({ error: `${node.name} is ${owner}'s device; ask ${owner} to let others add VMs there (Devices)` });
       if (caps && !caps.vm.ok) return reply.code(400).send({ error: `${node.name} can't run VMs yet: ${caps.vm.detail}` });
       // a custom image runs whatever it contains on someone's device
@@ -868,7 +870,35 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   // --- settings -------------------------------------------------------------------------------
 
   /** Simple (agents share one computer, Bubble AI places them) or Advanced, and the shared computer if there is one. */
-  const placement = (workspaceId: string) => ({ advanced: advancedOn(store, workspaceId), sharedComputerId: sharedComputer(hub, workspaceId, false)?.id ?? null });
+  const placement = (workspaceId: string) => {
+    const def = sharedComputer(hub, workspaceId, false)?.id ?? null;
+    return {
+      advanced: advancedOn(store, workspaceId),
+      // the default shared computer (what older clients read)
+      sharedComputerId: def,
+      sharedComputers: sharedComputers(store, workspaceId).map((x) => ({ id: x.id, name: x.name, nodeId: x.nodeId, default: x.id === def })),
+    };
+  };
+
+  /** Every shared computer of the workspace, the default first, and which one that is. */
+  app.get("/api/computers/shared", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    return { computers: sharedComputers(store, c.workspaceId).map((x) => computers.view(x)), defaultId: sharedComputer(hub, c.workspaceId, false)?.id ?? null };
+  });
+
+  /** One more shared computer, on a device that can run it (default: where the first one would go). */
+  app.post("/api/computers/shared/new", async (req, reply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    const body = parse(z.object({ name: NAME, nodeId: z.string().max(100).nullish() }), req.body, reply);
+    if (!body) return;
+    try {
+      return computers.view(createSharedComputer(hub, c.workspaceId, body));
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
 
   /** The workspace's shared computer, made (off, as a record) if there isn't one yet: owners' agents switch to it. */
   app.post("/api/computers/shared", async (req, reply) => {
@@ -883,12 +913,12 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.post("/api/agents/:id/where", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const body = parse(z.object({ where: z.enum(["shared", "device", "none"]) }), req.body, reply);
+    const body = parse(z.object({ where: z.enum(["shared", "device", "none"]), computerId: z.string().max(100).optional() }), req.body, reply);
     if (!body) return;
     const agent = store.agent((req.params as { id: string }).id);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     try {
-      const placed = placeAgent(hub, agent.id, body.where, c.actor.id);
+      const placed = placeAgent(hub, agent.id, body.where, c.actor.id, body.computerId);
       const comp = placed.computerId ? store.computer(placed.computerId) : undefined;
       return { agent: placed, computer: comp ? computers.view(comp) : null };
     } catch (err) {
@@ -907,11 +937,18 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply, { owner: true });
     if (!c) return;
     const body = parse(
-      z.object({ orgoApiKey: z.string().trim().max(300).nullable(), vmSize: z.enum(["small", "medium", "large"]), controlIdleMinutes: z.number().int().min(1).max(240), advanced: z.boolean() }).partial(),
+      z.object({ orgoApiKey: z.string().trim().max(300).nullable(), vmSize: z.enum(["small", "medium", "large"]), controlIdleMinutes: z.number().int().min(1).max(240), advanced: z.boolean(), defaultSharedId: z.string().max(100) }).partial(),
       req.body,
       reply,
     );
     if (!body) return;
+    if (body.defaultSharedId) {
+      try {
+        setDefaultShared(store, c.workspaceId, body.defaultSharedId);
+      } catch (err) {
+        return fail(reply, err);
+      }
+    }
     if (body.vmSize) store.setSetting(c.workspaceId, "computers.vmSize", body.vmSize);
     if (body.controlIdleMinutes) store.setSetting(c.workspaceId, "computers.controlIdleMinutes", String(body.controlIdleMinutes));
     // Advanced: owners choose where each agent runs; back to Simple, agents waiting for a computer get the shared one

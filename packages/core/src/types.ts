@@ -106,6 +106,12 @@ export interface AgentSettings {
    * Bubble AI's screen switch and approval cards.
    */
   ownPlugins?: boolean;
+  /**
+   * May this agent make sub-agents for its own work? `true`: yes, even if no agent made it (the depth
+   * and workspace limits still apply); `false`: never (a lead may still create agents for its team);
+   * unset or null: the workspace's Settings → Agents choice.
+   */
+  subAgents?: boolean | null;
   /** how its ghost looks; unset = a default derived from its handle */
   appearance?: import("./appearance.ts").GhostAppearance;
   /** Voice IDs per speech engine; unset voices are derived from the agent handle. */

@@ -213,10 +213,10 @@ describe("the Memory page", () => {
     expect(html).toContain("aria-label=\"Only Sam&#x27;s notes\"");
   });
 
-  it("gives each note its folder as the muted line, from the list alone: no request per row", () => {
+  it("gives each note its folder as the muted line (not the default Shared one), from the list alone: no request per row", () => {
     vi.mocked(api).mockClear();
     const html = render();
-    expect(html).toMatch(/>Release<\/span><\/span><span[^>]*>Shared<\/span>/);
+    expect(html).toMatch(/>Release<\/span><\/span><\/button>/); // a Shared note repeats nothing
     expect(html).toMatch(/>Dentist<\/span><\/span><span[^>]*>Juno&#x27;s notes<\/span>/);
     expect(api).not.toHaveBeenCalled();
   });

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Apple, Compass, ChevronsUpDown, FolderPlus, HardDrive, MessageSquarePlus, PanelLeftOpen, Search, SquareTerminal, Users } from "lucide-react";
+import { Apple, Brain, Compass, ChevronsUpDown, FolderPlus, HardDrive, ListChecks, MessageSquarePlus, Monitor, Package, PanelLeftOpen, Puzzle, Search, Settings, SquareTerminal, Users } from "lucide-react";
 import { PlusLine } from "./r11Icons.tsx";
 import { BubbleIcon } from "./icons.tsx";
 import type { FeatureKey, Section } from "@bubble-ai/core";
@@ -385,18 +385,19 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
     />
   );
 
+  const mi = { size: 16, strokeWidth: 1.8 };
   const explore = (compact = false) => (
     <Menu align="left" items={[
-      { label: "Memory", onSelect: () => go({ view: "vault", path: null }) },
-      ...(!isGuest ? [{ label: "Agent desktops", onSelect: () => go({ view: "computers" as const, computerId: null }) }] : []),
-      { label: "Skills & apps", onSelect: () => go({ view: "marketplace", section: null }) },
-      ...(!isGuest ? [{ label: "Community mods", onSelect: () => go({ view: "marketplace" as const, section: "mods" as const }) }] : []),
+      { label: "Memory", icon: <Brain {...mi} />, onSelect: () => go({ view: "vault", path: null }) },
+      ...(!isGuest ? [{ label: "Computers", icon: <Monitor {...mi} />, onSelect: () => go({ view: "computers" as const, computerId: null }) }] : []),
+      { label: "Skills & apps", icon: <Puzzle {...mi} />, onSelect: () => go({ view: "marketplace", section: null }) },
+      ...(!isGuest ? [{ label: "Community mods", icon: <Package {...mi} />, onSelect: () => go({ view: "marketplace" as const, section: "mods" as const }) }] : []),
       "divider",
       ...(!isGuest ? [
-        { label: "Tasks (optional)", onSelect: () => go({ view: "tasks" as const }) },
-        { label: "Terminals (advanced)", onSelect: () => go({ view: "code" as const }) },
+        { label: "Tasks", icon: <ListChecks {...mi} />, onSelect: () => go({ view: "tasks" as const }) },
+        { label: "Terminals", icon: <SquareTerminal {...mi} />, onSelect: () => go({ view: "code" as const }) },
       ] : []),
-      { label: "Settings", onSelect: () => go({ view: "settings", page: null }) },
+      { label: "Settings", icon: <Settings {...mi} />, onSelect: () => go({ view: "settings", page: null }) },
     ]} trigger={(isOpen, toggle) => (
       <button type="button" onClick={toggle} aria-expanded={isOpen} aria-haspopup="menu" aria-label="Explore Bubble" title="Explore Bubble" className={cx("lg flex shrink-0 items-center justify-center gap-1.5 rounded-full text-muted", compact ? "mt-2 size-10" : "mr-auto h-8 px-2 text-[12px]")}>
         <Compass size={17} strokeWidth={1.8} />{!compact && "Explore"}

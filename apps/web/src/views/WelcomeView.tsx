@@ -154,8 +154,8 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   if (screen === "ai" && agent) page = <AIStep agentId={agent.id} device={device} simple={path === "simple"} onBusy={setBusy} onDone={nextAfterAI} />;
   else if (screen === "where" && agent) page = <>
     <WhereStep name={called} where={where} onWhere={setWhere} sharedOk={sharedOk} onNext={() => void place()} busy={busy} />
-    <button type="button" className="ob-quiet mt-3" onClick={() => edit({ view: "agents", agentId: agent.id, tab: "device" })}>Choose execution device</button>
-    <button type="button" className="ob-quiet mt-1" disabled={busy} onClick={() => goTo("controls")}>Keep current workspace</button>
+    <button type="button" className="ob-quiet mt-3" onClick={() => edit({ view: "agents", agentId: agent.id, tab: "device" })}>Pick a device</button>
+    <button type="button" className="ob-quiet mt-1" disabled={busy} onClick={() => goTo("controls")}>Keep current setup</button>
   </>;
   else if (screen === "controls" && agent) page = <AdvancedStep agent={agent} onOpen={edit} onNext={() => goTo("goals")} />;
   else if (screen === "goals" && agent) page = <>

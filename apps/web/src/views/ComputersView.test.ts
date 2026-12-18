@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BackButton } from "../components/BackButton.tsx";
 import { useEffect } from "react";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
@@ -89,14 +90,14 @@ describe("a computer's live view", () => {
   it("is one slim row over the screen: Back, the name, what is happening, Take over and one More", () => {
     const nodes = live();
     const bar = walk(byTestId(nodes, "screen-bar"));
-    expect(bar.some((n) => n.props?.["aria-label"] === "Back")).toBe(true);
+    expect(bar.some((n) => n.type === BackButton)).toBe(true);
     expect(bar.some((n) => n.type === "h1" && n.props.children === "Desk")).toBe(true);
     expect(bar.some((n) => n.props?.role === "status")).toBe(true);
     expect(button(bar, "Take over")).toBeTruthy();
     // no side panel, no Details button, no second layout for phones
     expect(nodes.some((n) => n.type === "aside")).toBe(false);
     expect(nodes.some((n) => n.props?.["aria-label"] === "Details")).toBe(false);
-    expect(nodes.filter((n) => n.props?.["aria-label"] === "Back")).toHaveLength(1);
+    expect(nodes.filter((n) => n.type === BackButton)).toHaveLength(1);
     expect(byTestId(nodes, "control-frame")).toBeUndefined();
   });
 
