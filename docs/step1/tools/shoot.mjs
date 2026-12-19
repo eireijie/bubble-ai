@@ -65,7 +65,7 @@ const SHOTS = [
   { name: "44-agent-ai", hub: "app", route: (c) => `#/agents/${c.agents.scout}/model`, desc: "Agent > AI settings tab while the agent's device is offline" },
   { name: "45-agent-device", hub: "app", route: (c) => `#/agents/${c.agents.scout}/device`, desc: "Agent device / computer tab" },
   { name: "46-agent-overview-codex", hub: "app", route: (c) => `#/agents/${c.agents.atlas}/overview`, desc: "Agent profile overview (Atlas, Codex)" },
-  { name: "47-agent-other-workspaces", hub: "app", route: (c) => `#/agents/${c.agents.scout}/access`, desc: "Agent > Who can message, with Other workspaces: Scout let into Maya's Side Projects (Can read), and Let into another workspace" },
+  { name: "47-agent-other-workspaces", hub: "app", route: (c) => `#/agents/${c.agents.scout}/access`, desc: "Agent > Who can message, with Other workspaces: Scout let into Maya's Side Projects (Can read), the reach (public chats and shared notes), and Let into another workspace" },
 
   // ---- workspaces ----
   { name: "50-workspace-settings", hub: "app", route: "#/settings/general", scrollEnd: true, desc: "Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects)" },

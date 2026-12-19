@@ -4,7 +4,7 @@ import type { Agent } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import type { Org } from "../orgs.ts";
-import { ACCESS_LABEL } from "../visitors.ts";
+import { ACCESS_LABEL, ACCESS_SCOPE } from "../visitors.ts";
 import { cx } from "../components/ui.tsx";
 
 /** GET /api/agents/:id/grants */
@@ -77,8 +77,8 @@ export function GrantList({ agentName, home, grants, targets, personal, error, o
     <section aria-label="Other workspaces" className="space-y-2">
       <div className="px-1">
         <h3 className="text-[13px] font-medium text-muted">Other workspaces</h3>
-        <p className="text-[13px] text-faint">
-          {agentName} from {home}
+        <p className="text-[13px] text-muted">
+          {agentName} from {home} · {ACCESS_SCOPE.toLowerCase()}
         </p>
       </div>
       <div className={CARD}>

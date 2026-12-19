@@ -2,7 +2,7 @@ import { useState } from "react";
 import { X } from "lucide-react";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
-import { ACCESS_LABEL, loadVisitors, useVisitors, type Visitor } from "../../visitors.ts";
+import { ACCESS_LABEL, ACCESS_SCOPE, loadVisitors, useVisitors, type Visitor } from "../../visitors.ts";
 import { Ghost } from "../../components/Ghost.tsx";
 import { Card, Section } from "./parts.tsx";
 
@@ -35,8 +35,10 @@ export function VisitingAgents() {
             </span>
             <div className="min-w-0 flex-1">
               <div className="truncate text-body">{v.name}</div>
-              <div className="truncate text-[13px] text-faint">
+              {/* origin and reach on their own lines at phone width: nothing here is cut off */}
+              <div className="text-[13px] text-muted">
                 From {v.fromWorkspace.name} · {ACCESS_LABEL[v.access]}
+                <span className="max-sm:block"><span className="max-sm:hidden"> · </span>{ACCESS_SCOPE}</span>
               </div>
             </div>
             {owner && (

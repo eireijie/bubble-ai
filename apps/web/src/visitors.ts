@@ -17,8 +17,10 @@ export interface Visitor extends VisitorName {
   access: "read" | "edit";
 }
 
-/** "Can read" / "Can read and post": what a grant lets the agent do there. */
-export const ACCESS_LABEL: Record<Visitor["access"], string> = { read: "Can read", edit: "Can read and post" };
+/** What a grant lets the agent do there. Edit also posts and writes shared notes, so it says write. */
+export const ACCESS_LABEL: Record<Visitor["access"], string> = { read: "Can read", edit: "Can read and write" };
+/** What any grant reaches there: one short line beside the choice. */
+export const ACCESS_SCOPE = "Public chats and shared notes";
 
 /**
  * One list per workspace, fetched when first needed and again whenever a grant changes (the hub's
