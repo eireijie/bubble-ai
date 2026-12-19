@@ -65,9 +65,10 @@ const SHOTS = [
   { name: "44-agent-ai", hub: "app", route: (c) => `#/agents/${c.agents.scout}/model`, desc: "Agent > AI settings tab while the agent's device is offline" },
   { name: "45-agent-device", hub: "app", route: (c) => `#/agents/${c.agents.scout}/device`, desc: "Agent device / computer tab" },
   { name: "46-agent-overview-codex", hub: "app", route: (c) => `#/agents/${c.agents.atlas}/overview`, desc: "Agent profile overview (Atlas, Codex)" },
+  { name: "47-agent-other-workspaces", hub: "app", route: (c) => `#/agents/${c.agents.scout}/access`, desc: "Agent > Who can message, with Other workspaces: Scout let into Maya's Side Projects (Can read), and Let into another workspace" },
 
   // ---- workspaces ----
-  { name: "50-workspace-settings", hub: "app", route: "#/settings/general", desc: "Workspace settings page, with the workspace list (#/settings/general)" },
+  { name: "50-workspace-settings", hub: "app", route: "#/settings/general", scrollEnd: true, desc: "Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects)" },
   { name: "51-workspace-switcher", hub: "app", views: ["desktop"], phoneNote: "the command palette (Cmd+K) is a keyboard shortcut; on phones the workspace list is on the workspace settings page (50)", route: (c) => `#/c/${c.channelId}`, act: async (p) => { await p.key("k", { meta: true }); await sleep(500); await p.type("Switch workspace"); await sleep(400); await p.key("Enter"); await p.waitText("Maya's Side Projects"); }, desc: "Switch-workspace list (command palette, Switch workspace)" },
   { name: "52-profile", hub: "app", route: "#/settings", desc: "Profile / settings home (#/settings)" },
 

@@ -27,7 +27,8 @@ const workspaceId = setup.workspace.id;
 const A = (m, r, body) => api(base, m, r, { token, body });
 
 // a second workspace so the switcher has something to show; then back to Meadows
-await A("POST", "/api/orgs", { name: "Maya's Side Projects", features: "simple" }).then((r) => { token = r.token; });
+let sideId = null;
+await A("POST", "/api/orgs", { name: "Maya's Side Projects", features: "simple" }).then((r) => { token = r.token; sideId = r.org?.id ?? null; });
 token = (await A("POST", `/api/orgs/${workspaceId}/switch`)).token;
 
 // --- 2. memory notes (the shared vault) ---------------------------------------
@@ -104,6 +105,24 @@ if (hasStep1) {
   await A("POST", "/api/computers/shared/new", { name: "Front office desktop", nodeId: mini.id });
 }
 
+// --- 7b. cross-workspace grants (only where the hub enforces them) ------------------------------------
+// Pip, an agent of Maya's side workspace, is let into Meadows to read and post, and posts one message
+// there through its grant; Scout is let into the side workspace to read. Both through the HTTP API.
+let grantNote = "no cross-workspace grants";
+const hasGrants = hasStep1 && sideId && (await A("GET", "/api/workspace/agent-grants").then(() => true, () => false));
+if (hasGrants) {
+  try {
+    const login = await api(base, "POST", "/api/auth/login", { body: { email: OWNER.email, password: OWNER.password } });
+    const sideToken = (await api(base, "POST", `/api/orgs/${sideId}/switch`, { token: login.token })).token;
+    const pip = await api(base, "POST", "/api/agents", { token: sideToken, body: { handle: "pip", name: "Pip", harness: "claude-code", greet: "later", settings: { appearance: look("#c79bff", "dots", "none", "none") } } });
+    const pipToken = (await api(base, "POST", `/api/agents/${pip.id}/token`, { token: sideToken })).token;
+    await A("POST", `/api/agents/${pip.id}/grants`, { workspaceId, access: "edit" });
+    await api(base, "POST", `/api/channels/${chan.id}/messages`, { token: pipToken, headers: { "x-bubble-workspace": workspaceId }, body: { body: "From Maya's side projects: the market stall banner proof is ready whenever you want to look." } });
+    await A("POST", `/api/agents/${scout.id}/grants`, { workspaceId: sideId, access: "read" });
+    grantNote = "cross-workspace grants: Pip (an agent of Maya's Side Projects) can read and post in Meadows and posted one message in bakery-ops through that grant; Scout can read in Maya's Side Projects";
+  } catch (e) { grantNote = `cross-workspace grant seed failed: ${String(e.message || e).slice(0, 120)}`; }
+}
+
 // --- 8. a member who owns a device (so the device role picker can be shown for a member-owned device) ----------
 // All through the HTTP API (invite link, sign-up, then the member makes a device record); only the device's
 // reported capabilities go into the throwaway database, as for the other devices.
@@ -126,7 +145,7 @@ const devices = nodeList.map((n) => `${n.name}${hasStep1 ? ` (role: ${n.kind ?? 
 const sharedRecords = hasStep1
   ? "2 shared computers created through the API on the Kitchen Mac mini (\"Shared computer\", \"Front office desktop\"), plus 1 older stopped VM record (\"Shared bakery desktop\", used by the agent Fern) written directly into the throwaway database"
   : "1 stopped VM record (\"Shared bakery desktop\", used by the agent Fern) written directly into the throwaway database";
-const fixtures = `${nodeList.length} devices, all offline records (${devices}); ${hasStep1 ? "Step 1 device roles set through the API; " : "this ref has no Step 1 device roles; "}${sharedRecords}; 3 agents (Scout on claude-code, Atlas on codex, Fern on hermes); 1 channel + 1 direct chat with agent-authored messages; 6 memory notes; 2 workspaces; ${member ? "1 member (Sam Baker) who owns the device Sam's laptop" : "no member-owned device" + memberNote}`;
+const fixtures = `${nodeList.length} devices, all offline records (${devices}); ${hasStep1 ? "Step 1 device roles set through the API; " : "this ref has no Step 1 device roles; "}${sharedRecords}; 3 agents (Scout on claude-code, Atlas on codex, Fern on hermes); 1 channel + 1 direct chat with agent-authored messages; 6 memory notes; 2 workspaces; ${member ? "1 member (Sam Baker) who owns the device Sam's laptop" : "no member-owned device" + memberNote}; ${grantNote}`;
 
 fs.writeFileSync(out, JSON.stringify({
   base, token, email: OWNER.email, password: OWNER.password, workspaceId,
