@@ -25,6 +25,7 @@ const viewNames = (arg("views") ?? "desktop,phone").split(",");
 //   desc:   a string, or (label) => string when BEFORE and AFTER show different things
 //   views:  limit to some viewports (default both)
 //   scrollEnd: also take "<name>-end" with the page's main scroller at the bottom
+//   after:  async (p, ids) => {} run once the picture is taken (put back anything the shot changed on the hub)
 //   measure: CSS selectors whose real clickable rectangles are recorded (phone only) into HIT-AREAS.json
 // ---------------------------------------------------------------------------------------------
 const openNewAgent = async (p) => {
@@ -62,6 +63,7 @@ const SHOTS = [
   { name: "40-agents-list", hub: "app", route: "#/agents", desc: "Agents list (#/agents)" },
   { name: "41-new-agent", hub: "app", route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: openNewAgent, measure: ['[aria-label="Shuffle its look"]', '[aria-label="Change its look"]', '[aria-label="Close"]'], desc: "The primary New agent flow, opened from the + menu (New agent)" },
   { name: "42-new-agent-more", hub: "app", scrollEnd: true, route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: async (p) => { await openNewAgent(p); await p.clickAny(["aria:More options", "More options", "more options", "Advanced options", "aria:More"]); }, desc: "New agent flow with its 'More options' disclosure expanded" },
+  { name: "42-new-agent-describe", hub: "app", route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: async (p) => { await openNewAgent(p); await p.clickAny(["aria:More options", "More options"]); await p.cdp.eval(`(() => { const i = document.querySelector('[aria-label="Describe its look"]'); if (!i) throw new Error("no Describe its look field"); i.scrollIntoView({ block: "center" }); i.focus(); return true; })()`); await p.type("a green bubble with a beanie"); await p.click("Show"); await p.cdp.eval(`document.querySelector('[aria-label="Pick one"]')?.scrollIntoView({ block: "center" }); true`); await sleep(300); }, measure: ['[aria-label="Describe its look"]', '[aria-label="Pick one"] [role="radio"]'], desc: "New agent > More options > Look: 'a green bubble with a beanie' described, four looks to pick from (name, AI and model unchanged above)" },
   { name: "43-agent-overview", hub: "app", route: (c) => `#/agents/${c.agents.scout}/overview`, desc: "Agent profile overview (Scout, Claude Code)" },
   { name: "44-agent-ai", hub: "app", route: (c) => `#/agents/${c.agents.scout}/model`, desc: "Agent > AI settings tab while the agent's device is offline" },
   { name: "45-agent-device", hub: "app", route: (c) => `#/agents/${c.agents.scout}/device`, desc: "Agent device / computer tab" },
@@ -83,6 +85,9 @@ const SHOTS = [
   { name: "66-device-role-owner-view", hub: "app", route: (c) => c.nodes.memberDevice ? `#/computers/d/${c.nodes.memberDevice}` : (() => { throw new Error("no member-owned device was seeded"); })(), desc: "The same member-owned device page, signed in as the workspace owner (Maya)" },
   { name: "68-device-role-picker", hub: "app", route: (c) => c.nodes.memberDevice ? `#/computers/d/${c.nodes.memberDevice}` : (() => { throw new Error("no member-owned device was seeded"); })(), act: async (p) => { await p.clickAny(["Role", "aria:Role"]); await sleep(400); }, desc: "Sam's laptop (a member's Personal device) > More, as the workspace owner: the Role row says 'Only Sam Baker can change this.' (the native select's options: Server enabled; Compute, Personal and Thin disabled with that reason; recorded by hit-areas.mjs in HIT-AREAS.json)" },
   { name: "67-nav-back-refresh", hub: "app", route: (c) => `#/computers/d/${c.nodes.mac}`, act: async (p, c) => { await p.nav(`#/computers/${c.computerId}`); await p.back(); await p.reload(); }, desc: "Navigation sequence: device page, then the shared computer page, then browser Back, then a page refresh. Shows the device page it lands on" },
+
+  // a visitor's grant taken back: its earlier message in bakery-ops still says who wrote it; the grant is put back afterwards
+  { name: "69-chat-visitor-revoked", hub: "app", route: (c) => `#/c/${c.channelId}`, act: async (p, c) => { if (!c.agents.pip) throw new Error("no visiting agent was seeded"); await api(c.base, "DELETE", `/api/agents/${c.agents.pip}/grants/${c.workspaceId}`, { token: c.token }); await p.reload(); }, after: async (p, c) => { await api(c.base, "POST", `/api/agents/${c.agents.pip}/grants`, { token: c.token, body: { workspaceId: c.workspaceId, access: "edit" } }); }, desc: "bakery-ops after Pip's grant into Meadows was taken back: Pip's earlier message still reads 'Pip · Maya's Side Projects' (the grant is restored after the picture)" },
 
   // ---- memory ----
   { name: "70-memory-home", hub: "app", route: "#/vault", desc: "Memory home (#/vault)" },
@@ -245,6 +250,7 @@ for (const view of viewNames) {
     if (only && !shot.name.includes(only)) continue;
     const file = path.join(outRoot, view, `${shot.name}.png`);
     const desc = typeof shot.desc === "function" ? shot.desc(ctx.label) : shot.desc;
+    shot.afterDone = false;
     const rec = { view, name: shot.name, file: path.relative(ctx.outDir, file), desc, status: "ok", note: "" };
     const hub = shot.hub === "onboard" ? hubOnboard : ctx.B;
     try {
@@ -270,6 +276,7 @@ for (const view of viewNames) {
       await p.assertViewport();
       if (shot.measure && view === "phone") for (const sel of shot.measure) (measured[shot.name] ??= {})[sel] = await rects(p, sel);
       await p.capture(file);
+      if (shot.after) { const undo = shot.after; shot.afterDone = true; await undo(p, hub); }
       if (shot.scrollEnd) {
         await p.scrollEnd();
         const f2 = file.replace(/\.png$/, "-end.png");
@@ -281,6 +288,8 @@ for (const view of viewNames) {
       console.log(`ok   ${view} ${shot.name}`);
     } catch (e) {
       rec.status = "FAILED"; rec.note = String(e.message || e).replace(/\n/g, " ").slice(0, 300);
+      // what the shot changed on the hub is put back even when it failed, so later shots see the seeded state
+      if (shot.after && !shot.afterDone) await shot.after(p, hub).catch(() => {});
       if (shot.hub === "onboard") broken = true;
       // a picture of where it went wrong goes to the temp dir (never into the screenshot set)
       if (ctx.debugDir) { fs.mkdirSync(ctx.debugDir, { recursive: true }); await p.capture(path.join(ctx.debugDir, `${view}-${shot.name}.png`)).catch(() => {}); }

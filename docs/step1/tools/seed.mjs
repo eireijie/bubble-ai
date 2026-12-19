@@ -109,12 +109,14 @@ if (hasStep1) {
 // Pip, an agent of Maya's side workspace, is let into Meadows to read and post, and posts one message
 // there through its grant; Scout is let into the side workspace to read. Both through the HTTP API.
 let grantNote = "no cross-workspace grants";
+let pipId = null;
 const hasGrants = hasStep1 && sideId && (await A("GET", "/api/workspace/agent-grants").then(() => true, () => false));
 if (hasGrants) {
   try {
     const login = await api(base, "POST", "/api/auth/login", { body: { email: OWNER.email, password: OWNER.password } });
     const sideToken = (await api(base, "POST", `/api/orgs/${sideId}/switch`, { token: login.token })).token;
     const pip = await api(base, "POST", "/api/agents", { token: sideToken, body: { handle: "pip", name: "Pip", harness: "claude-code", greet: "later", settings: { appearance: look("#c79bff", "dots", "none", "none") } } });
+    pipId = pip.id;
     const pipToken = (await api(base, "POST", `/api/agents/${pip.id}/token`, { token: sideToken })).token;
     await A("POST", `/api/agents/${pip.id}/grants`, { workspaceId, access: "edit" });
     await api(base, "POST", `/api/channels/${chan.id}/messages`, { token: pipToken, headers: { "x-bubble-workspace": workspaceId }, body: { body: "From Maya's side projects: the market stall banner proof is ready whenever you want to look." } });
@@ -149,7 +151,7 @@ const fixtures = `${nodeList.length} devices, all offline records (${devices}); 
 
 fs.writeFileSync(out, JSON.stringify({
   base, token, email: OWNER.email, password: OWNER.password, workspaceId,
-  channelId: chan.id, dmId: dm.id, agents: { scout: scout.id, atlas: atlas.id, fern: fern.id },
+  channelId: chan.id, dmId: dm.id, agents: { scout: scout.id, atlas: atlas.id, fern: fern.id, pip: pipId },
   nodes: { mac: mac.id, pc: pc.id, memberDevice: memberDevice?.id ?? null }, computerId, member, fixtures,
 }, null, 2));
 console.log(`seeded ${base}: ${fixtures}`);
