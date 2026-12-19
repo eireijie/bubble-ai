@@ -77,4 +77,3 @@ describe("shared computers", () => {
     expect(sheet).toMatch(/aria-label="Device"[^>]*class="[^"]*max-sm:h-11/);
   });
 });
-

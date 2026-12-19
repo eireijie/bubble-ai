@@ -248,4 +248,3 @@ describe("the agent's own tools", () => {
     expect(after.error).toBe(true);
   });
 });
-
