@@ -314,6 +314,23 @@ function tagEntry(idx: number) {
 }
 /** The hash at each in-session history index, so closing a pop-up can find the page under it. */
 const hashAt = new Map<number, string>();
+// kept in sessionStorage (per tab, survives a refresh) so closePopup still finds the pop-up entries after one
+const HASHES_KEY = "bubbleNavHashes";
+function saveHashes() {
+  try {
+    sessionStorage.setItem(HASHES_KEY, JSON.stringify([...hashAt]));
+  } catch {
+    // storage unavailable: closing a pop-up after a refresh falls back to replacing the entry
+  }
+}
+function loadHashes() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(HASHES_KEY) ?? "[]") as unknown;
+    if (Array.isArray(raw)) for (const e of raw) if (Array.isArray(e) && typeof e[0] === "number" && typeof e[1] === "string") hashAt.set(e[0], e[1]);
+  } catch {
+    // unreadable: start empty
+  }
+}
 function syncNav() {
   const idx = stateIdx();
   if (idx !== null) navIdx = idx;
@@ -323,6 +340,7 @@ function syncNav() {
     for (const k of [...hashAt.keys()]) if (k >= navIdx) hashAt.delete(k);
   }
   hashAt.set(navIdx, currentHash);
+  saveHashes();
 }
 
 /** Can Back go to the page before this one inside the app? False on a deep link opened fresh. */
@@ -359,9 +377,27 @@ if (typeof window !== "undefined") {
   noteAppHash();
   // first entry of this session (a reload keeps its index)
   const idx = stateIdx();
-  if (idx !== null) navIdx = idx;
-  else tagEntry(0);
+  if (idx !== null) {
+    navIdx = idx;
+    loadHashes();
+    // entries ahead of this one may belong to a page that has since gone
+    for (const k of [...hashAt.keys()]) if (k > navIdx) hashAt.delete(k);
+    // refreshed on a pop-up: the page under it is the nearest earlier entry that isn't one
+    if (lastAppHash === null || lastAppHash === undefined) {
+      for (let i = navIdx - 1; i >= 0; i--) {
+        const h = hashAt.get(i);
+        if (h !== undefined && !isDialogRoute(parseRoute(h))) {
+          lastAppHash = h || "#/";
+          break;
+        }
+      }
+    }
+  } else {
+    tagEntry(0);
+    hashAt.clear();
+  }
   hashAt.set(navIdx, currentHash);
+  saveHashes();
   const on = () => transition(location.hash);
   window.addEventListener("hashchange", on);
   window.addEventListener("popstate", on);
@@ -393,6 +429,7 @@ function replaceHash(hash: string) {
   history.replaceState(history.state, "", location.pathname + location.search + hash);
   currentHash = location.hash;
   hashAt.set(navIdx, currentHash);
+  saveHashes();
   noteAppHash();
   listeners.forEach((on) => on());
 }
