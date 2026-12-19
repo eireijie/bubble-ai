@@ -20,10 +20,17 @@ const viewNames = (arg("views") ?? "desktop,phone").split(",");
 // The shot list. `hub`: "onboard" (fresh hub: A for desktop, P for phone) or "app" (seeded hub B).
 //   route:  hash route to open fresh (a full reload, so no pop-up from the last shot is left open)
 //   cont:   true = no navigation, carry on from the previous shot's page (onboarding is one walk-through)
-//   act:    async (p, ids) => {} clicks/typing before the picture
+//   act:    async (p, ids) => {} clicks/typing before the picture; prefer p.clickAny([...]) with alternative texts
+//   as:     "member" = open the page signed in as the seeded member (Sam) instead of the owner (Maya)
+//   desc:   a string, or (label) => string when BEFORE and AFTER show different things
 //   views:  limit to some viewports (default both)
 //   scrollEnd: also take "<name>-end" with the page's main scroller at the bottom
 // ---------------------------------------------------------------------------------------------
+const openNewAgent = async (p) => {
+  await p.clickAny(["aria:New agent, team or chat", "aria:New agent", "aria:New", "aria:Add"]);
+  await p.clickAny(["New agent", "aria:New agent"]);
+  await p.waitAny(["Runs on", "AI app", "Model", "Name"]);
+};
 const SHOTS = [
   // ---- onboarding, Simple path (fresh hub) ----
   { name: "01-onboard-account", hub: "onboard", anon: true, route: (c) => `#/setup/${c.setupCode}`, desc: "First screen on a fresh hub, before an account exists (#/setup/<code>)" },
@@ -35,7 +42,7 @@ const SHOTS = [
   { name: "06-onboard-advanced-ai", hub: "onboard", cont: true, act: (p) => p.click("Continue"), desc: "Advanced 'Choose AI' harness list" },
   { name: "07-onboard-advanced-ai-picked", hub: "onboard", cont: true, act: (p) => p.click("Claude Code"), desc: "Advanced AI step with a harness picked (Claude Code), showing what it needs" },
   { name: "08-onboard-advanced-where", hub: "onboard", cont: true, act: (p) => p.click("Connect AI later"), desc: "Advanced 'Where should it work?' (click Connect AI later)" },
-  { name: "09-onboard-advanced-controls", hub: "onboard", cont: true, act: (p) => p.click("Continue"), scrollEnd: true, desc: "Advanced 'controls' screen (AdvancedStep: Make room for bigger things)" },
+  { name: "09-onboard-advanced-controls", hub: "onboard", cont: true, act: (p) => p.click("Continue"), scrollEnd: true, desc: (l) => l === "before" ? "Advanced 'controls' screen (AdvancedStep: Make room for bigger things)" : "Advanced 'Fine-tune your setup' screen" },
   { name: "10-onboard-advanced-goals", hub: "onboard", cont: true, act: (p) => p.click("Continue"), scrollEnd: true, desc: "Advanced 'Introduce yourself' screen" },
   { name: "11-onboard-first-chat", hub: "onboard", cont: true, act: (p) => p.click("Skip and open chat"), desc: "Finishing onboarding opens the first chat (click Skip and open chat)" },
 
@@ -52,10 +59,10 @@ const SHOTS = [
 
   // ---- agent creation + settings ----
   { name: "40-agents-list", hub: "app", route: "#/agents", desc: "Agents list (#/agents)" },
-  { name: "41-new-agent", hub: "app", route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: async (p) => { await p.click("aria:New agent, team or chat"); await p.click("New agent"); await p.waitText("Runs on"); }, desc: "New agent sheet (+ menu, New agent)" },
-  { name: "42-new-agent-more", hub: "app", scrollEnd: true, route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: async (p) => { await p.click("aria:New agent, team or chat"); await p.click("New agent"); await p.waitText("Runs on"); await p.click("more options"); }, desc: "New agent sheet with 'more options' open" },
+  { name: "41-new-agent", hub: "app", route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: openNewAgent, desc: "The primary New agent flow, opened from the + menu (New agent)" },
+  { name: "42-new-agent-more", hub: "app", scrollEnd: true, route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: async (p) => { await openNewAgent(p); await p.clickAny(["aria:More options", "More options", "more options", "Advanced options", "aria:More"]); }, desc: "New agent flow with its 'More options' disclosure expanded" },
   { name: "43-agent-overview", hub: "app", route: (c) => `#/agents/${c.agents.scout}/overview`, desc: "Agent profile overview (Scout, Claude Code)" },
-  { name: "44-agent-ai", hub: "app", route: (c) => `#/agents/${c.agents.scout}/model`, desc: "Agent AI / model tab" },
+  { name: "44-agent-ai", hub: "app", route: (c) => `#/agents/${c.agents.scout}/model`, desc: "Agent > AI settings tab while the agent's device is offline" },
   { name: "45-agent-device", hub: "app", route: (c) => `#/agents/${c.agents.scout}/device`, desc: "Agent device / computer tab" },
   { name: "46-agent-overview-codex", hub: "app", route: (c) => `#/agents/${c.agents.atlas}/overview`, desc: "Agent profile overview (Atlas, Codex)" },
 
@@ -69,6 +76,10 @@ const SHOTS = [
   { name: "61-computers", hub: "app", route: "#/computers", desc: "Computers grid (#/computers)" },
   { name: "62-device-page", hub: "app", route: (c) => `#/computers/d/${c.nodes.mac}`, desc: "One device's page (MacBook, offline)" },
   { name: "63-computer-page", hub: "app", route: (c) => `#/computers/${c.computerId}`, desc: "The shared computer's page (record only, stopped)" },
+  { name: "64-shared-computer-new", hub: "app", route: "#/computers", act: async (p) => { await p.clickAny(["aria:New shared computer", "New shared computer", "aria:New", "New"]); await p.waitAny(["New shared computer", "Shared computer"]); }, desc: "Computers > the 'New shared computer' picker sheet" },
+  { name: "65-device-role-member", hub: "app", as: "member", route: (c) => c.nodes.memberDevice ? `#/computers/d/${c.nodes.memberDevice}` : (() => { throw new Error("no member-owned device was seeded"); })(), desc: "A member's own device page (Sam's laptop, offline) signed in as that member (the role picker as the owner of the device sees it)" },
+  { name: "66-device-role-owner-view", hub: "app", route: (c) => c.nodes.memberDevice ? `#/computers/d/${c.nodes.memberDevice}` : (() => { throw new Error("no member-owned device was seeded"); })(), desc: "The same member-owned device page, signed in as the workspace owner (Maya)" },
+  { name: "67-nav-back-refresh", hub: "app", route: (c) => `#/computers/d/${c.nodes.mac}`, act: async (p, c) => { await p.nav(`#/computers/${c.computerId}`); await p.back(); await p.reload(); }, desc: "Navigation sequence: device page, then the shared computer page, then browser Back, then a page refresh. Shows the device page it lands on" },
 
   // ---- memory ----
   { name: "70-memory-home", hub: "app", route: "#/vault", desc: "Memory home (#/vault)" },
@@ -155,6 +166,19 @@ class Page {
     await c.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: at.x, y: at.y, button: "left", clickCount: 1 });
     await this.settle(300, 4000);
   }
+  /** click the first of several alternative texts that exists (so renamed labels do not break a shot) */
+  async clickAny(texts, perTryMs = 2500) {
+    for (const t of texts) { if (await this.visibleFind(t, perTryMs)) return this.click(t); }
+    throw new Error(`nothing to click, tried: ${texts.map((t) => `"${t}"`).join(", ")}`);
+  }
+  async waitAny(texts, timeoutMs = 8000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < timeoutMs) { for (const t of texts) if (await this.cdp.eval(`document.body.innerText.includes(${JSON.stringify(t)})`)) return; await sleep(200); }
+    throw new Error(`none of these texts appeared: ${texts.map((t) => `"${t}"`).join(", ")}`);
+  }
+  async nav(hash) { await this.cdp.eval(`location.hash = ${JSON.stringify(hash)}`); await this.settle(300, 4000); }
+  async back() { await this.cdp.eval("history.back()"); await this.settle(300, 4000); }
+  async reload() { await this.cdp.send("Page.reload"); await this.ready(); }
   async waitText(text, timeoutMs = 8000) {
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs) { if (await this.cdp.eval(`document.body.innerText.includes(${JSON.stringify(text)})`)) return; await sleep(200); }
@@ -215,7 +239,8 @@ for (const view of viewNames) {
     if (shot.views && !shot.views.includes(view)) continue;
     if (only && !shot.name.includes(only)) continue;
     const file = path.join(outRoot, view, `${shot.name}.png`);
-    const rec = { view, name: shot.name, file: path.relative(ctx.outDir, file), desc: shot.desc, status: "ok", note: "" };
+    const desc = typeof shot.desc === "function" ? shot.desc(ctx.label) : shot.desc;
+    const rec = { view, name: shot.name, file: path.relative(ctx.outDir, file), desc, status: "ok", note: "" };
     const hub = shot.hub === "onboard" ? hubOnboard : ctx.B;
     try {
       if (shot.hub === "onboard" && shot.cont && broken) throw new Error("skipped: an earlier onboarding step failed");
@@ -226,18 +251,24 @@ for (const view of viewNames) {
         onboardToken = r.token;
         await p.setTokens({ [new URL(hubOnboard.base).origin]: onboardToken });
       }
+      if (shot.hub === "app") {
+        // owner by default; "member" shots open the same hub signed in as the seeded member
+        const tok = shot.as === "member" ? ctx.B.member?.token : ctx.B.token;
+        if (!tok) throw new Error(`no ${shot.as ?? "owner"} session was seeded`);
+        await p.setTokens({ [new URL(ctx.B.base).origin]: tok });
+      }
       if (!shot.cont) {
         const route = typeof shot.route === "function" ? shot.route({ ...hub, setupCode: shot.anon ? fs.readFileSync(path.join(hubOnboard.dataDir, "setup-code"), "utf8").trim() : undefined }, view) : shot.route;
         await p.goto(hub.base, route);
       }
-      if (shot.act) { await shot.act(p); await p.settle(300, 4000); }
+      if (shot.act) { await shot.act(p, hub); await p.settle(300, 4000); }
       await p.assertViewport();
       await p.capture(file);
       if (shot.scrollEnd) {
         await p.scrollEnd();
         const f2 = file.replace(/\.png$/, "-end.png");
         await p.capture(f2);
-        results.push({ ...rec, name: `${shot.name}-end`, file: path.relative(ctx.outDir, f2), desc: `${shot.desc} (scrolled to the bottom)` });
+        results.push({ ...rec, name: `${shot.name}-end`, file: path.relative(ctx.outDir, f2), desc: `${desc} (scrolled to the bottom)` });
       }
       const errs = cdp.consoleErrors.splice(0);
       if (errs.length) rec.note = `page errors: ${errs.slice(0, 2).join(" | ").slice(0, 200)}`;
@@ -261,7 +292,9 @@ const lines = [
   `Source ref: \`${ctx.ref}\` (${ctx.refFull ?? ""})  `,
   `Captured: ${new Date().toISOString()}  `,
   "Desktop 1440x900 at 1x; phone 390x844 at 2x (mobile emulation, touch). Animations are off; random names and looks use a fixed seed.",
-  "Onboarding shots come from fresh hubs; everything else from a seeded hub (a small bakery called Meadows, 3 agents, 2 offline devices, 1 stopped shared computer, 1 channel + 1 direct chat, 6 memory notes).",
+  "Onboarding shots come from fresh hubs (no account, nothing seeded). Everything else comes from one seeded throwaway hub, a small bakery called Meadows:",
+  `- ${ctx.B.fixtures ?? "(fixture summary missing from the seed output)"}`,
+  "- No live hardware, VM or model was involved: devices are offline records (their capabilities are written into the throwaway database), shared computers are stopped records in that database, and agents never ran. Nothing here validates a real device, VM or AI model.",
   "Clock-dependent text (message times, 'last seen') differs between runs.", "",
   "| File | What it shows | Status |", "| --- | --- | --- |",
   ...results.sort((a, b) => a.view.localeCompare(b.view) || a.name.localeCompare(b.name)).map((r) => `| \`${r.file.replace(`${ctx.label}/`, "")}\` | ${r.desc} | ${r.status === "ok" ? "ok" + (r.note ? ` (${r.note})` : "") : `NOT CAPTURED: ${r.note}`} |`),

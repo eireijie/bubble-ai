@@ -88,7 +88,6 @@ await say(ts, dm.id, "Hollis Mill delivers flour on Monday and Thursday. Green G
 
 // --- 7. Step 1 foundation (only on hubs that have it; the BEFORE commit skips this) -------------
 // device roles and several shared computers: an always-on Mac mini for compute, a thin front-counter tablet
-let extras = "";
 const hasStep1 = await A("GET", "/api/computers/shared").then(() => true, () => false);
 if (hasStep1) {
   const mini = (await A("POST", "/api/nodes", { name: "Kitchen Mac mini" })).node;
@@ -103,12 +102,35 @@ if (hasStep1) {
   await A("PATCH", `/api/nodes/${till.id}`, { kind: "thin" });
   await A("POST", "/api/computers/shared/new", { name: "Shared computer", nodeId: mini.id });
   await A("POST", "/api/computers/shared/new", { name: "Front office desktop", nodeId: mini.id });
-  extras = ", Step 1 roles + 2 shared computers";
 }
+
+// --- 8. a member who owns a device (so the device role picker can be shown for a member-owned device) ----------
+// All through the HTTP API (invite link, sign-up, then the member makes a device record); only the device's
+// reported capabilities go into the throwaway database, as for the other devices.
+let member = null, memberDevice = null, memberNote = "";
+try {
+  await A("PUT", "/api/features", { invite: true });
+  const inv = await A("POST", "/api/invites", { role: "member", days: 7 });
+  const joined = await api(base, "POST", "/api/invites/accept", { body: { code: inv.code, name: "Sam Baker", email: "sam@meadows.test", password: "meadows-demo-2" } });
+  member = { token: joined.token, email: "sam@meadows.test", name: "Sam Baker" };
+  memberDevice = (await api(base, "POST", "/api/nodes", { token: member.token, body: { name: "Sam's laptop" } })).node;
+  const db3 = new Database(path.join(dataDir, "wisp.db"));
+  db3.pragma("busy_timeout = 5000");
+  db3.prepare("UPDATE nodes SET capabilities_json = ?, last_seen = ? WHERE id = ?").run(caps("darwin", "arm64", true), iso, memberDevice.id);
+  db3.close();
+} catch (e) { memberNote = ` (member seed failed: ${String(e.message || e).slice(0, 120)})`; member = null; memberDevice = null; }
+
+// the exact fixtures, as shoot.mjs prints them in INDEX.md
+const nodeList = await A("GET", "/api/nodes");
+const devices = nodeList.map((n) => `${n.name}${hasStep1 ? ` (role: ${n.kind ?? "unset"})` : ""}`).join(", ");
+const sharedRecords = hasStep1
+  ? "2 shared computers created through the API on the Kitchen Mac mini (\"Shared computer\", \"Front office desktop\"), plus 1 older stopped VM record (\"Shared bakery desktop\", used by the agent Fern) written directly into the throwaway database"
+  : "1 stopped VM record (\"Shared bakery desktop\", used by the agent Fern) written directly into the throwaway database";
+const fixtures = `${nodeList.length} devices, all offline records (${devices}); ${hasStep1 ? "Step 1 device roles set through the API; " : "this ref has no Step 1 device roles; "}${sharedRecords}; 3 agents (Scout on claude-code, Atlas on codex, Fern on hermes); 1 channel + 1 direct chat with agent-authored messages; 6 memory notes; 2 workspaces; ${member ? "1 member (Sam Baker) who owns the device Sam's laptop" : "no member-owned device" + memberNote}`;
 
 fs.writeFileSync(out, JSON.stringify({
   base, token, email: OWNER.email, password: OWNER.password, workspaceId,
   channelId: chan.id, dmId: dm.id, agents: { scout: scout.id, atlas: atlas.id, fern: fern.id },
-  nodes: { mac: mac.id, pc: pc.id }, computerId,
+  nodes: { mac: mac.id, pc: pc.id, memberDevice: memberDevice?.id ?? null }, computerId, member, fixtures,
 }, null, 2));
-console.log(`seeded ${base}: ${Object.keys(notes).length} notes, 3 agents, 2 devices, 1 shared computer, ${conversation.length + 2} messages${extras}`);
+console.log(`seeded ${base}: ${fixtures}`);
