@@ -31,8 +31,10 @@ describe("letting an agent into another workspace", () => {
     const html = render({ grants: [grant("ws_shop", "Meadows Bakery", "edit"), grant("ws_side", "Side", "read")], targets: [org("ws_more", "More")] });
     expect(html).toContain("Other workspaces");
     expect(html).toContain("Scout from Personal");
+    // what any grant reaches is said beside the list, so "write" includes the shared notes
+    expect(html).toContain("public chats and shared notes");
     expect(html).toContain("Meadows Bakery");
-    expect(html).toMatch(/aria-label="What Scout can do in Meadows Bakery"[^>]*>.*<option value="edit" selected="">Can read and post<\/option>/s);
+    expect(html).toMatch(/aria-label="What Scout can do in Meadows Bakery"[^>]*>.*<option value="edit" selected="">Can read and write<\/option>/s);
     expect(html).toMatch(/aria-label="What Scout can do in Side"[^>]*>.*<option value="read" selected="">Can read<\/option>/s);
     expect(html).toContain('aria-label="Remove Scout from Meadows Bakery"');
     expect(html).toContain("Let into another workspace");
@@ -55,6 +57,7 @@ describe("letting an agent into another workspace", () => {
   it("says visiting agents' names with where they're from", () => {
     const v: Visitor = { agentId: "agt_scout", name: "Scout", handle: "scout", appearance: null, fromWorkspace: { id: "ws_home", name: "Personal" }, access: "edit" };
     expect(visitorName(v)).toBe("Scout · Personal");
-    expect(ACCESS_LABEL[v.access]).toBe("Can read and post");
+    expect(ACCESS_LABEL[v.access]).toBe("Can read and write");
+    expect(ACCESS_LABEL.read).toBe("Can read");
   });
 });
