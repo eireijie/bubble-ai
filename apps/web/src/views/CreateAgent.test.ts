@@ -4,7 +4,7 @@ import { api, uploadFile } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { resolveComputer } from "../agentComputer.ts";
 import { Composer } from "./ChannelView.tsx";
-import { AgentDetail, mergeSavedFields, type NodeInfo } from "./AgentSettings.tsx";
+import { AgentDetail, ThinksWith, mergeSavedFields, type NodeInfo } from "./AgentSettings.tsx";
 import { AGENT_NAMES, CreateAgent, ImportAgent, autoHandle, nameProblem, runsOnLine, sampleGreeting, suggestName } from "./CreateAgent.tsx";
 import { openDm } from "../openDm.ts";
 import { setChannelPrefs } from "../components/Channels.tsx";
@@ -727,6 +727,34 @@ describe("New agent from the + menu (compact)", () => {
     submit(m);
     await tick();
     expect(creates()[0][2]).toMatchObject({ name: "Rowan", harness: "codex", model: "gpt-6.1-sol" });
+  });
+});
+
+describe("Model row with the device offline", () => {
+  const saved = { ...agent, model: "claude-sonnet-5-5" } as Agent;
+  const open = async () => {
+    vi.mocked(api).mockImplementation(async (_method, path) => (path === "/api/agents/a/models" ? { device: { name: "Mac", online: false }, catalog: null } : []));
+    const m = mount(() => ThinksWith({ agent: saved, nodes: [device("node")] }));
+    await tick();
+    m.render();
+    return m;
+  };
+
+  it("reads the saved model as itself and keeps Advanced closed", async () => {
+    const m = await open();
+    const model = field(m.tree, "Model");
+    expect(model.props.value).toBe("claude-sonnet-5-5");
+    const options = (model.props.children as any[]).flat().filter(isValidElement).map((o: any) => [o.props.value, o.props.children]);
+    expect(options).toContainEqual(["claude-sonnet-5-5", "Sonnet 5.5"]);
+    expect(named(m.tree, "AdvancedRows").props.start).toBe(false);
+  });
+
+  it("opens the custom editing only when Other model… is picked", async () => {
+    const m = await open();
+    field(m.tree, "Model").props.onChange({ target: { value: "__custom" } });
+    m.render();
+    expect(field(m.tree, "Model").props.value).toBe("__custom");
+    expect(named(m.tree, "AdvancedRows").props.start).toBe(true);
   });
 });
 

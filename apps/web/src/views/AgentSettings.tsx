@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft, GitCommitHorizontal, ShieldAlert, X } from "lucide-react";
-import { HARNESSES, VM_HARNESSES, currentHarnessMode, runsInVm, type AccessLevel, type Agent, type HarnessCatalog, type HarnessSettingValue } from "@bubble-ai/core";
+import { HARNESSES, VM_HARNESSES, currentHarnessMode, friendlyModel, runsInVm, type AccessLevel, type Agent, type HarnessCatalog, type HarnessSettingValue } from "@bubble-ai/core";
 import { HarnessOptionControl } from "../components/HarnessOption.tsx";
 import { HarnessLogo } from "../components/HarnessLogo.tsx";
 import { soulPath, soulTemplate } from "@bubble-ai/core/src/soul.ts";
@@ -400,7 +400,7 @@ export function harnessChoices(agent: Pick<Agent, "harness" | "computerId" | "se
  * the model has it. Each saves as it changes. A model that isn't on the list is
  * typed in ("Other model…").
  */
-function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
+export function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
   const refreshAgents = useStore((s) => s.refreshAgents);
   const device = nodes.find((n) => n.id === agent.nodeId);
   const choices = harnessChoices(agent, device);
@@ -418,11 +418,9 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
 
   const models = info?.catalog?.models ?? [];
   const model = agent.model ?? "";
-  // a model id the catalog doesn't know about is shown as a custom model
-  useEffect(() => {
-    if (info && model && !models.some((m) => m.id === model)) setCustom(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [info, model]);
+  // a saved model the catalog doesn't list (the device is offline, or it moved on) still reads as itself in the Model row;
+  // the custom editing under Advanced opens only when "Other model…" is picked
+  const unlisted = !!model && !models.some((m) => m.id === model);
 
   if (!headless)
     return (
@@ -509,6 +507,7 @@ function ThinksWith({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
           >
             {/* what Automatic runs right now, so this says the same as the chat's header */}
             <option value="">{defaultName ? `Automatic (${defaultName})` : "Automatic"}</option>
+            {unlisted && <option value={model}>{friendlyModel(model)}</option>}
             {models.map((m) => (
               <option key={m.id} value={m.id}>
                 {prettyModel(m.label)}
