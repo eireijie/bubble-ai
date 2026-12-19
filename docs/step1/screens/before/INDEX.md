@@ -1,9 +1,14 @@
 # Screenshots: before
 
-Source ref: `fdd5e81b` (fdd5e81b59bd1d731c52b5d117287d9e7580be56)  
-Captured: 2026-12-18T11:13:31.607Z  
+- Source ref: `fdd5e81b` (fdd5e81b59bd1d731c52b5d117287d9e7580be56)
+- Captured: 2026-12-19T01:44:43.674Z
+
 Desktop 1440x900 at 1x; phone 390x844 at 2x (mobile emulation, touch). Animations are off; random names and looks use a fixed seed.
-Onboarding shots come from fresh hubs; everything else from a seeded hub (a small bakery called Meadows, 3 agents, 2 offline devices, 1 stopped shared computer, 1 channel + 1 direct chat, 6 memory notes).
+Onboarding shots come from fresh hubs (no account, nothing seeded). Everything else comes from one seeded throwaway hub, a small bakery called Meadows:
+
+- 3 devices, all offline records (Bakery Back-office PC, Maya's MacBook Air, Sam's laptop); this ref has no Step 1 device roles; 1 stopped VM record ("Shared bakery desktop", used by the agent Fern) written directly into the throwaway database; 3 agents (Scout on claude-code, Atlas on codex, Fern on hermes); 1 channel + 1 direct chat with agent-authored messages; 6 memory notes; 2 workspaces; 1 member (Sam Baker) who owns the device Sam's laptop; no cross-workspace grants
+- No live hardware, VM or model was involved: devices are offline records (their capabilities are written into the throwaway database), shared computers are stopped records in that database, and agents never ran. Nothing here validates a real device, VM or AI model.
+
 Clock-dependent text (message times, 'last seen') differs between runs.
 
 | File | What it shows | Status |
@@ -28,20 +33,26 @@ Clock-dependent text (message times, 'last seen') differs between runs.
 | `desktop/31-marketplace.png` | Marketplace page (#/marketplace) | ok |
 | `desktop/32-marketplace-skills.png` | Marketplace, Skills section | ok |
 | `desktop/40-agents-list.png` | Agents list (#/agents) | ok |
-| `desktop/41-new-agent.png` | New agent sheet (+ menu, New agent) | ok |
-| `desktop/42-new-agent-more.png` | New agent sheet with 'more options' open | ok |
-| `desktop/42-new-agent-more-end.png` | New agent sheet with 'more options' open (scrolled to the bottom) | ok |
+| `desktop/41-new-agent.png` | The primary New agent flow, opened from the + menu (New agent) | ok |
+| `desktop/42-new-agent-more.png` | New agent flow with its 'More options' disclosure expanded | ok |
+| `desktop/42-new-agent-more-end.png` | New agent flow with its 'More options' disclosure expanded (scrolled to the bottom) | ok |
 | `desktop/43-agent-overview.png` | Agent profile overview (Scout, Claude Code) | ok |
-| `desktop/44-agent-ai.png` | Agent AI / model tab | ok |
+| `desktop/44-agent-ai.png` | Agent > AI settings tab while the agent's device is offline | ok |
 | `desktop/45-agent-device.png` | Agent device / computer tab | ok |
 | `desktop/46-agent-overview-codex.png` | Agent profile overview (Atlas, Codex) | ok |
-| `desktop/50-workspace-settings.png` | Workspace settings page, with the workspace list (#/settings/general) | ok |
-| `desktop/51-workspace-switcher.png` | Command palette (Cmd+K) > Switch workspace; in this version it lands on the Workspace page, same view as 50 | ok |
+| `desktop/47-agent-other-workspaces.png` | Agent > Who can message, with Other workspaces: Scout let into Maya's Side Projects (Can read), and Let into another workspace | ok |
+| `desktop/50-workspace-settings.png` | Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects) | ok |
+| `desktop/50-workspace-settings-end.png` | Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects) (scrolled to the bottom) | ok |
+| `desktop/51-workspace-switcher.png` | Switch-workspace list (command palette, Switch workspace) | ok |
 | `desktop/52-profile.png` | Profile / settings home (#/settings) | ok |
 | `desktop/60-devices.png` | Settings > Devices list (#/settings/devices) | ok |
 | `desktop/61-computers.png` | Computers grid (#/computers) | ok |
 | `desktop/62-device-page.png` | One device's page (MacBook, offline) | ok |
 | `desktop/63-computer-page.png` | The shared computer's page (record only, stopped) | ok |
+| `desktop/64-shared-computer-new.png` | Computers > the 'New shared computer' picker sheet | NOT CAPTURED: none of these texts appeared: "New shared computer", "Shared computer" |
+| `desktop/65-device-role-member.png` | A member's own device page (Sam's laptop, offline) signed in as that member (the role picker as the owner of the device sees it) | ok |
+| `desktop/66-device-role-owner-view.png` | The same member-owned device page, signed in as the workspace owner (Maya) | ok |
+| `desktop/67-nav-back-refresh.png` | Navigation sequence: device page, then the shared computer page, then browser Back, then a page refresh. Shows the device page it lands on | ok |
 | `desktop/70-memory-home.png` | Memory home (#/vault) | ok |
 | `desktop/71-memory-note.png` | One memory note open | ok |
 | `phone/01-onboard-account.png` | First screen on a fresh hub, before an account exists (#/setup/<code>) | ok |
@@ -64,19 +75,25 @@ Clock-dependent text (message times, 'last seen') differs between runs.
 | `phone/31-marketplace.png` | Marketplace page (#/marketplace) | ok |
 | `phone/32-marketplace-skills.png` | Marketplace, Skills section | ok |
 | `phone/40-agents-list.png` | Agents list (#/agents) | ok |
-| `phone/41-new-agent.png` | New agent sheet (+ menu, New agent) | ok |
-| `phone/42-new-agent-more.png` | New agent sheet with 'more options' open | ok |
-| `phone/42-new-agent-more-end.png` | New agent sheet with 'more options' open (scrolled to the bottom) | ok |
+| `phone/41-new-agent.png` | The primary New agent flow, opened from the + menu (New agent) | ok |
+| `phone/42-new-agent-more.png` | New agent flow with its 'More options' disclosure expanded | ok |
+| `phone/42-new-agent-more-end.png` | New agent flow with its 'More options' disclosure expanded (scrolled to the bottom) | ok |
 | `phone/43-agent-overview.png` | Agent profile overview (Scout, Claude Code) | ok |
-| `phone/44-agent-ai.png` | Agent AI / model tab | ok |
+| `phone/44-agent-ai.png` | Agent > AI settings tab while the agent's device is offline | ok |
 | `phone/45-agent-device.png` | Agent device / computer tab | ok |
 | `phone/46-agent-overview-codex.png` | Agent profile overview (Atlas, Codex) | ok |
-| `phone/50-workspace-settings.png` | Workspace settings page, with the workspace list (#/settings/general) | ok |
+| `phone/47-agent-other-workspaces.png` | Agent > Who can message, with Other workspaces: Scout let into Maya's Side Projects (Can read), and Let into another workspace | ok |
+| `phone/50-workspace-settings.png` | Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects) | ok |
+| `phone/50-workspace-settings-end.png` | Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects) (scrolled to the bottom) | ok |
 | `phone/52-profile.png` | Profile / settings home (#/settings) | ok |
 | `phone/60-devices.png` | Settings > Devices list (#/settings/devices) | ok |
 | `phone/61-computers.png` | Computers grid (#/computers) | ok |
 | `phone/62-device-page.png` | One device's page (MacBook, offline) | ok |
 | `phone/63-computer-page.png` | The shared computer's page (record only, stopped) | ok |
+| `phone/64-shared-computer-new.png` | Computers > the 'New shared computer' picker sheet | NOT CAPTURED: nothing to click, tried: "aria:New shared computer", "New shared computer", "aria:New", "New" |
+| `phone/65-device-role-member.png` | A member's own device page (Sam's laptop, offline) signed in as that member (the role picker as the owner of the device sees it) | ok |
+| `phone/66-device-role-owner-view.png` | The same member-owned device page, signed in as the workspace owner (Maya) | ok |
+| `phone/67-nav-back-refresh.png` | Navigation sequence: device page, then the shared computer page, then browser Back, then a page refresh. Shows the device page it lands on | ok |
 | `phone/70-memory-home.png` | Memory home (#/vault) | ok |
 | `phone/71-memory-note.png` | One memory note open | ok |
 

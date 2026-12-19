@@ -1,0 +1,85 @@
+{
+ "computers": {
+  "newBtn": [
+   {
+    "label": "New shared computer",
+    "w": 60,
+    "h": 44
+   }
+  ],
+  "more": [
+   {
+    "label": "More for Front office desktop",
+    "w": 44,
+    "h": 44
+   }
+  ],
+  "deviceSelect": [
+   {
+    "label": "Device",
+    "w": 348,
+    "h": 44
+   }
+  ],
+  "deviceOptions": [
+   {
+    "text": "Bakery Back-office PC · Personal (Install Docker to run a shared computer here.)",
+    "disabled": true
+   },
+   {
+    "text": "Front counter tablet · Thin (Thin devices can't host computers.)",
+    "disabled": true
+   },
+   {
+    "text": "Kitchen Mac mini · Compute",
+    "disabled": false
+   },
+   {
+    "text": "Maya's MacBook Air · Personal",
+    "disabled": false
+   },
+   {
+    "text": "Sam's laptop · Personal (Sam Baker hasn't shared it.)",
+    "disabled": true
+   }
+  ]
+ },
+ "grants": {
+  "access": [
+   {
+    "label": "What Scout can do in Maya's Side Projects",
+    "w": 157,
+    "h": 44
+   }
+  ],
+  "remove": [
+   {
+    "label": "Remove Scout from Maya's Side Projects",
+    "w": 44,
+    "h": 44
+   }
+  ]
+ },
+ "rolePicker": [
+  {
+   "text": "Server",
+   "disabled": false,
+   "title": null
+  },
+  {
+   "text": "Compute (Only Sam Baker can change this)",
+   "disabled": true,
+   "title": "Only Sam Baker can change this."
+  },
+  {
+   "text": "Personal",
+   "disabled": true,
+   "title": "Only Sam Baker can change this."
+  },
+  {
+   "text": "Thin (Only Sam Baker can change this)",
+   "disabled": true,
+   "title": "Only Sam Baker can change this."
+  }
+ ]
+}
