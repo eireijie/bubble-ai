@@ -8,6 +8,7 @@ import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
 import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
 import { conversationKey, useHandleColors, useHandleNames, useNames, usePrefs, useStore, type ChannelInfo, type LiveRun } from "../store.ts";
+import { useVisitors, visitorName } from "../visitors.ts";
 import { liveShape } from "../liveShape.ts";
 import { go, href, type Route } from "../router.ts";
 import type { TaskRow } from "./TasksView.tsx";
@@ -1043,7 +1044,9 @@ function PersonMessage({ m, grouped, last = true, replies, onReplies, inThread, 
   const [deleting, setDeleting] = useState(false);
 
   const agent = m.author.kind === "agent" ? names.agent(m.author.id) : undefined;
-  const name = agent ? agent.name : (names.member(m.author.id)?.name ?? "Someone");
+  // an agent from another workspace that was let in: its name and where it's from
+  const visitor = useVisitors().find((v) => !agent && m.author.kind === "agent" && v.agentId === m.author.id);
+  const name = agent ? agent.name : visitor ? visitorName(visitor) : (names.member(m.author.id)?.name ?? "Someone");
   const time = clockTime(m.createdAt, clock);
   const solo = useContext(SoloAgent);
   const arrived = useContext(FreshMessages).has(m.id);

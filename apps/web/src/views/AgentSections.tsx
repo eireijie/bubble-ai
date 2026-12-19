@@ -10,6 +10,7 @@ import { go, href, type AgentTab } from "../router.ts";
 import { LEVEL_LABEL, pathLabel, subjectLabel } from "../components/AccessDialog.tsx";
 import { whoCanAsk, type DeviceInfo } from "../devices.ts";
 import { cx, timeAgo } from "../components/ui.tsx";
+import { OtherWorkspaces } from "./AgentWorkspaces.tsx";
 
 /** What each part of the agent's profile is called: the title over a part a Settings row opens. */
 export const TAB_TITLES: Record<AgentTab, string> = {
@@ -465,6 +466,7 @@ export function AccessPanel({ agent, device }: { agent: Agent; device: DeviceInf
           <p className="px-1 text-[13px] text-muted">Nobody else is here yet</p>
         ))}
       {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
+      <OtherWorkspaces agent={agent} />
     </div>
   );
 }

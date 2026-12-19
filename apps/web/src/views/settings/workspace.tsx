@@ -10,6 +10,7 @@ import { deleteOrg, listOrgs, type Org } from "../../orgs.ts";
 import { AgentAvatar, Button, CopyBlock, Field, IconButton, Input, Menu, Modal, Pill, UserAvatar, cx, timeAgo, touchFirst } from "../../components/ui.tsx";
 import { LEVEL_LABEL, folderPaths, pathLabel, subjectLabel } from "../../components/AccessDialog.tsx";
 import { AtAGlance, KindRow, useOverview } from "./workspaceGlance.tsx";
+import { VisitingAgents } from "./visitingAgents.tsx";
 import { Card, Row, SavedNote, Section, Select, Toggle, useSavedFlash } from "./parts.tsx";
 
 const useIsOwner = () => useStore((s) => s.me)?.role === "owner";
@@ -68,6 +69,7 @@ export function GeneralPage() {
         </div>
       </form>
       {overview && <AtAGlance overview={overview} />}
+      <VisitingAgents />
       {isOwner && <DeleteOrgSection />}
     </div>
   );
