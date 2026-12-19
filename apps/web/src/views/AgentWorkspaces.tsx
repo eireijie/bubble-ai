@@ -17,6 +17,7 @@ export interface Grant {
 
 const CARD = "overflow-hidden rounded-[12px] bg-card divide-y divide-line";
 const ROW = "flex min-h-[46px] items-center gap-3 px-3.5 text-[14px]";
+const INLINE_SELECT = "-ml-1 h-6 max-w-full cursor-pointer rounded-[6px] border-0 bg-transparent px-1 text-[13px] text-muted hover:text-ink max-sm:h-11";
 const SELECT = "h-9 shrink-0 rounded-[8px] border border-control-line bg-control px-2 text-[13px] max-sm:h-11";
 
 /** The workspaces an owner could let this agent into: ones they own, other than its own, not already granted. */
@@ -85,13 +86,16 @@ export function GrantList({ agentName, home, grants, targets, personal, error, o
           const Icon = kindIcon(g.workspaceId);
           const name = g.workspaceName ?? "A workspace";
           return (
-            <div key={g.workspaceId} className={ROW}>
+            <div key={g.workspaceId} className={cx(ROW, "py-1.5")}>
               <Icon size={16} strokeWidth={1.7} className="shrink-0 text-muted" aria-hidden />
-              <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
-              <select aria-label={`What ${agentName} can do in ${name}`} value={g.access} onChange={(e) => void onGrant(g.workspaceId, e.target.value as Grant["access"])} className={SELECT}>
-                <option value="read">{ACCESS_LABEL.read}</option>
-                <option value="edit">{ACCESS_LABEL.edit}</option>
-              </select>
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium">{name}</div>
+                {/* how far, as a quiet line under the name: the name keeps the room */}
+                <select aria-label={`What ${agentName} can do in ${name}`} value={g.access} onChange={(e) => void onGrant(g.workspaceId, e.target.value as Grant["access"])} className={INLINE_SELECT}>
+                  <option value="read">{ACCESS_LABEL.read}</option>
+                  <option value="edit">{ACCESS_LABEL.edit}</option>
+                </select>
+              </div>
               <button type="button" onClick={() => void onRevoke(g.workspaceId)} aria-label={`Remove ${agentName} from ${name}`} title="Remove" className="-mr-1.5 grid size-8 shrink-0 place-items-center rounded-[8px] text-muted hover:bg-hover hover:text-ink max-sm:size-11">
                 <X size={15} />
               </button>
