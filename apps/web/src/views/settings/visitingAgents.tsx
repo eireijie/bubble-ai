@@ -37,7 +37,7 @@ export function VisitingAgents() {
               <div className="truncate text-body">{v.name}</div>
               {/* origin and reach on their own lines at phone width: nothing here is cut off */}
               <div className="text-[13px] text-muted">
-                From {v.fromWorkspace.name} · {ACCESS_LABEL[v.access]}
+                From {v.fromWorkspace.name} · <span className="whitespace-nowrap">{ACCESS_LABEL[v.access]}</span>
                 <span className="max-sm:block"><span className="max-sm:hidden"> · </span>{ACCESS_SCOPE}</span>
               </div>
             </div>
