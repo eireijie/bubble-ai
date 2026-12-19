@@ -56,4 +56,15 @@ describe("shared computers", () => {
     expect(html).toMatch(/<option value="nov" disabled=""/);
     expect(html).not.toMatch(/<option value="a"[^>]*disabled/);
   });
+
+  it("keeps someone else's unshared device in the list, disabled, saying whose it is (the hub would refuse it)", () => {
+    const devices = [node("mine"), node("maya", { mine: false, shared: false, ownerName: "Maya" }), node("open", { mine: false, shared: true, ownerName: "Ben" })];
+    const c = hostChoices(devices);
+    expect(c.map((x) => x.reason)).toEqual([null, "Maya hasn't shared it.", null]);
+    const html = renderToStaticMarkup(createElement(NewSharedComputer, { devices, existing: [], onClose: () => {}, onCreated: () => {} }));
+    expect(html).toMatch(/<option value="maya" disabled=""[^>]*title="Maya hasn&#x27;t shared it\."[^>]*>maya · Compute \(Maya hasn&#x27;t shared it\.\)<\/option>/);
+    expect(html).not.toMatch(/<option value="open"[^>]*disabled/);
+    // a thin device says it's thin first, whoever owns it
+    expect(hostChoices([node("t", { mine: false, kind: "thin", effectiveKind: "thin" })])[0].reason).toBe("Thin devices can't host computers.");
+  });
 });

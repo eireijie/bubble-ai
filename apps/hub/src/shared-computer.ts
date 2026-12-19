@@ -47,6 +47,28 @@ export function thinDeviceProblem(store: Store, nodeId: string | null | undefine
   return n?.kind === "thin" ? `${n.name} is a thin device, so agents and computers can't run on it. Pick another device.` : null;
 }
 
+/**
+ * May `actorId` put a VM on this device? The one rule every VM path uses (a VM of one's own, another
+ * shared computer): the device is in this workspace, isn't thin, is the person's own or shared by its
+ * owner, and can run VMs (`unknownCaps`: what to say before the device has reported; ordinary VMs
+ * allow it, shared computers, made only as records, don't). Null when it may, else the status and why.
+ */
+export function vmHostProblem(store: Store, workspaceId: string, nodeId: string, actorId: string, opts: { unknownCaps: "allow" | "refuse"; noVmStatus?: number }): { status: number; error: string } | null {
+  const node = store.node(nodeId);
+  if (!node || node.workspaceId !== workspaceId) return { status: 400, error: "unknown device" };
+  const thin = thinDeviceProblem(store, nodeId);
+  if (thin) return { status: 409, error: thin };
+  if (node.ownerId !== actorId && !node.shared) {
+    const owner = node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner";
+    return { status: 403, error: `${node.name} is ${owner}'s device; ask ${owner} to let others add VMs there (Devices)` };
+  }
+  const caps = store.nodeCapabilities(nodeId);
+  const noVm = opts.noVmStatus ?? 400;
+  if (caps && !caps.vm.ok) return { status: noVm, error: `${node.name} can't run VMs yet: ${caps.vm.detail}` };
+  if (!caps && opts.unknownCaps === "refuse") return { status: noVm, error: `${node.name} can't run VMs yet.` };
+  return null;
+}
+
 /** "a", "a and b", "a, b and c". */
 const nameList = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
@@ -132,23 +154,22 @@ export function sharedComputer(hub: Hub, workspaceId: string, create = true): Co
 }
 
 /**
- * One more shared computer, on `nodeId` (a device of this workspace that can run VMs and isn't thin)
- * or where a new one would go. It becomes the default when there is none. Made off, as a record.
+ * One more shared computer, on `nodeId` (a device of this workspace that can run VMs, isn't thin, and
+ * the person may use: theirs or shared, as vmHostProblem says) or where a new one would go. It becomes
+ * the default when there is none. Made off, as a record.
  */
-export function createSharedComputer(hub: Hub, workspaceId: string, opts: { name: string; nodeId?: string | null }): Computer {
+export function createSharedComputer(hub: Hub, workspaceId: string, actorId: string, opts: { name: string; nodeId?: string | null }): Computer {
   const { store } = hub;
   let nodeId = opts.nodeId ?? null;
   if (nodeId) {
-    const node = store.node(nodeId);
-    if (!node || node.workspaceId !== workspaceId) throw new ComputerError("unknown device", 400);
-    const thin = thinDeviceProblem(store, nodeId);
-    if (thin) throw new ComputerError(thin, 409);
-    const caps = store.nodeCapabilities(nodeId);
-    if (caps && !caps.vm.ok) throw new ComputerError(`${node.name} can't run VMs yet: ${caps.vm.detail}`, 409);
-    if (!caps) throw new ComputerError(`${node.name} can't run VMs yet.`, 409);
+    const why = vmHostProblem(store, workspaceId, nodeId, actorId, { unknownCaps: "refuse", noVmStatus: 409 });
+    if (why) throw new ComputerError(why.error, why.status);
   } else {
     nodeId = sharedHost(store, workspaceId);
     if (!nodeId) throw new ComputerError("None of your devices can run a shared computer yet (it needs Docker, or Apple's container on a Mac).", 409);
+    // where a new one would go is still a device the person must be allowed to use
+    const why = vmHostProblem(store, workspaceId, nodeId, actorId, { unknownCaps: "refuse", noVmStatus: 409 });
+    if (why) throw new ComputerError(why.error, why.status);
   }
   const hadDefault = !!sharedComputer(hub, workspaceId, false);
   const made = makeShared(hub, workspaceId, nodeId, opts.name);

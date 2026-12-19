@@ -129,4 +129,43 @@ describe("several shared computers", () => {
     expect(made.nodeId).toBe(home);
     expect(hub.store.setting(ws, SHARED_KEY)).toBe(made.id);
   });
+
+  it("needs the device owner's say-so, the same as a VM of one's own (403, and nothing made)", async () => {
+    const memberNode = (await member.request("POST", "/api/nodes", { name: "member-mac" })).node.id;
+    hub.store.setNodeCapabilities(memberNode, caps());
+    expect(hub.store.node(memberNode)!.shared).toBe(false);
+    const before = hub.store.computers(ws).length;
+    // the ordinary VM path and the shared one answer alike
+    expect(await fails(owner.request("POST", "/api/computers", { kind: "vm", nodeId: memberNode, name: "Own VM" }))).toBe(403);
+    const err = await owner.request("POST", "/api/computers/shared/new", { name: "Sneaky", nodeId: memberNode }).catch((e: Error & { status?: number }) => e);
+    expect((err as { status?: number }).status).toBe(403);
+    expect((err as Error).message).toMatch(/Mem's device; ask Mem to let others add VMs there/);
+    expect(hub.store.computers(ws)).toHaveLength(before);
+    expect(hub.store.computersOnNode(memberNode)).toEqual([]);
+    // once its owner shares it, it works
+    await member.request("PATCH", `/api/nodes/${memberNode}`, { shared: true });
+    const made = await owner.request("POST", "/api/computers/shared/new", { name: "Now shared", nodeId: memberNode });
+    expect(made).toMatchObject({ nodeId: memberNode, name: "Now shared" });
+    await owner.request("DELETE", `/api/computers/${made.id}`);
+    // thin and VM-less hosts are still refused, even when shared
+    hub.store.setNodeCapabilities(memberNode, caps(false));
+    expect(await fails(owner.request("POST", "/api/computers/shared/new", { name: "x", nodeId: memberNode }))).toBe(409);
+    hub.store.setNodeCapabilities(memberNode, caps());
+    hub.store.setNodeKind(memberNode, "thin");
+    expect(await fails(owner.request("POST", "/api/computers/shared/new", { name: "x", nodeId: memberNode }))).toBe(409);
+    expect(hub.store.computersOnNode(memberNode)).toEqual([]);
+  });
+
+  it("refuses a device from another workspace", async () => {
+    const me = (await owner.request("GET", "/api/me")).user.id;
+    const otherWs = hub.store.createWorkspace("Elsewhere", "business").id;
+    hub.store.addMember(otherWs, me, "owner");
+    const foreign = hub.store.createNode(otherWs, "foreign-box", me);
+    hub.store.setNodeCapabilities(foreign.id, caps());
+    const before = hub.store.computers(ws).length;
+    expect(await fails(owner.request("POST", "/api/computers/shared/new", { name: "x", nodeId: foreign.id }))).toBe(400);
+    expect(await fails(owner.request("POST", "/api/computers", { kind: "vm", nodeId: foreign.id, name: "x" }))).toBe(400);
+    expect(hub.store.computers(ws)).toHaveLength(before);
+    expect(hub.store.computersOnNode(foreign.id)).toEqual([]);
+  });
 });

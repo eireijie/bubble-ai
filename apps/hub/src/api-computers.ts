@@ -13,7 +13,7 @@ import { sessionName } from "./terminals.ts";
 import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
 import { greetNewAgent } from "./greeting.ts";
-import { ADVANCED_KEY, adoptShared, advancedOn, createSharedComputer, mayShareOnDemand, placeAgent, setDefaultShared, shareOnDemand, sharedComputer, sharedComputers, thinDeviceProblem } from "./shared-computer.ts";
+import { ADVANCED_KEY, adoptShared, advancedOn, createSharedComputer, mayShareOnDemand, placeAgent, setDefaultShared, shareOnDemand, sharedComputer, sharedComputers, thinDeviceProblem, vmHostProblem } from "./shared-computer.ts";
 
 export const HARNESS = z.union([z.enum(HARNESS_IDS as [string, ...string[]]), z.string().regex(DEVICE_HARNESS, 'a known harness, or "acp:<name>" declared on a device')]);
 
@@ -157,15 +157,11 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       }
       const node = store.node(body.nodeId);
       if (!node || node.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown device" });
-      const caps = store.nodeCapabilities(node.id);
-      const owner = node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner";
       if (body.kind === "device") {
         return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
       }
-      const thinWhy = thinDeviceProblem(store, node.id);
-      if (thinWhy) return reply.code(409).send({ error: thinWhy });
-      if (node.ownerId !== c.actor.id && !node.shared) return reply.code(403).send({ error: `${node.name} is ${owner}'s device; ask ${owner} to let others add VMs there (Devices)` });
-      if (caps && !caps.vm.ok) return reply.code(400).send({ error: `${node.name} can't run VMs yet: ${caps.vm.detail}` });
+      const why = vmHostProblem(store, c.workspaceId, node.id, c.actor.id, { unknownCaps: "allow" });
+      if (why) return reply.code(why.status).send({ error: why.error });
       // a custom image runs whatever it contains on someone's device
       if (body.image && c.viewer.role !== "owner") return reply.code(403).send({ error: "only owners can choose a custom VM image" });
       // a size nobody picked is the workspace's default (Settings → Computers)
@@ -894,7 +890,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const body = parse(z.object({ name: NAME, nodeId: z.string().max(100).nullish() }), req.body, reply);
     if (!body) return;
     try {
-      return computers.view(createSharedComputer(hub, c.workspaceId, body));
+      return computers.view(createSharedComputer(hub, c.workspaceId, c.actor.id, body));
     } catch (err) {
       return fail(reply, err);
     }

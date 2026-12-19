@@ -38,10 +38,15 @@ export interface HostChoice {
   reason: string | null;
 }
 
-/** Every device as a place for a shared computer: its role must host computers and it must be able to run VMs. The ones that can't say why. */
+/**
+ * Every device as a place for a shared computer, checked as the hub checks it (vmHostProblem): its role
+ * must host computers, it must be yours or shared by its owner, and it must be able to run VMs. The
+ * ones you can't pick stay listed, disabled, and say why.
+ */
 export function hostChoices(devices: NodeInfo[]): HostChoice[] {
   return devices.map((device) => {
     if (!DEVICE_KINDS[roleOf(device)].hostsComputers) return { device, reason: "Thin devices can't host computers." };
+    if (!device.mine && !device.shared) return { device, reason: `${device.ownerName ?? "Its owner"} hasn't shared it.` };
     const vm = device.capabilities?.vm;
     if (!vm) return { device, reason: "Can't run VMs yet." };
     if (!vm.ok) return { device, reason: vm.detail || "Can't run VMs yet." };
