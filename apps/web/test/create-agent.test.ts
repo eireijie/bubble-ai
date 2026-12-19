@@ -33,6 +33,17 @@ describe("add agent onboarding", () => {
     for (const t of ["🧭", "📥"]) expect(html).not.toContain(t);
   });
 
+  it("compact (the + menu): AI app, model and Runs on in view, one More options, the look folded away", () => {
+    const html = renderToStaticMarkup(createElement(CreateAgent, { nodes: [], onClose() {}, compact: true }));
+    for (const t of ['aria-label="Harness"', 'aria-label="Model"', "Runs on", 'aria-label="Name"']) expect(html).toContain(t);
+    expect(html.match(/More options/g)).toHaveLength(1);
+    // nothing is picked unseen while the defaults load, and Create waits
+    expect(html).toContain("Choose an AI app…");
+    expect(html).toMatch(/disabled=""[^>]*>(<!-- -->)?Create</);
+    for (const row of ["Shape", "Colour", "Hat"]) expect(html).not.toContain(`aria-label="${row}"`);
+    for (const t of ["Make it a team", "Bring one in", 'aria-label="Instructions"']) expect(html).not.toContain(t);
+  });
+
   it("can open before any device or agent is connected", () => {
     useStore.setState({ agents: [], computers: [] });
     expect(() =>

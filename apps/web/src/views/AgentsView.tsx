@@ -13,7 +13,6 @@ import { openDm } from "../openDm.ts";
 
 import { CreateAgent } from "./CreateAgent.tsx";
 import { NewAgentSheet } from "./NewAgentSheet.tsx";
-import type { GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 export { freeHandle, importFound } from "./CreateAgent.tsx";
 
 type ListAgent = ReturnType<typeof useStore.getState>["agents"][number];
@@ -38,8 +37,6 @@ export function AgentsView({ agentId, tab }: { agentId: string | null; tab: Agen
   const live = useStore(liveShape);
   const me = useStore((s) => s.me);
   const [creating, setCreating] = useState(false);
-  // "More options" on the sheet: the full New agent dialog, with the sheet's name and look in it
-  const [full, setFull] = useState<{ name: string; look: GhostAppearance } | null>(null);
   const [bringing, setBringing] = useState(false);
   // "New agent" from the + menu or ⌘K opens it here
   const newAgentOpen = useStore((s) => s.newAgentOpen);
@@ -59,16 +56,7 @@ export function AgentsView({ agentId, tab }: { agentId: string | null; tab: Agen
 
   const newSheets = (
     <>
-      {creating && (
-        <NewAgentSheet
-          onClose={() => setCreating(false)}
-          onMore={(picked) => {
-            setCreating(false);
-            setFull(picked);
-          }}
-        />
-      )}
-      {full && <CreateAgent nodes={nodes} initialName={full.name} initialLook={full.look} onClose={() => setFull(null)} />}
+      {creating && <NewAgentSheet onClose={() => setCreating(false)} />}
     </>
   );
 
