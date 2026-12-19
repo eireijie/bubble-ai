@@ -94,7 +94,7 @@ export function NewSharedComputer({ devices, existing, onClose, onCreated }: { d
           <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
         </Field>
         <Field label="Device">
-          <select aria-label="Device" value={nodeId} onChange={(e) => setNodeId(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-panel px-2 text-sm">
+          <select aria-label="Device" value={nodeId} onChange={(e) => setNodeId(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-panel px-2 text-sm max-sm:h-11">
             {choices.map(({ device, reason }) => (
               <option key={device.id} value={device.id} disabled={!!reason} title={reason ?? undefined}>
                 {device.name} · {roleLabel(device)}
@@ -138,7 +138,7 @@ export function SharedComputersList({ list, nodes, owner, reload }: { list: Shar
       <div className="flex items-center gap-2 px-0.5">
         <h2 className="min-w-0 flex-1 text-xs font-medium text-muted">Shared computers</h2>
         {owner && (
-          <button type="button" onClick={() => setAdding(true)} aria-label="New shared computer" className="flex h-7 items-center gap-1 rounded-[8px] px-2 text-xs font-medium text-muted hover:bg-hover hover:text-ink">
+          <button type="button" onClick={() => setAdding(true)} aria-label="New shared computer" className="flex h-7 items-center gap-1 rounded-[8px] px-2 text-xs font-medium text-muted hover:bg-hover hover:text-ink max-sm:-my-2 max-sm:h-11 max-sm:min-w-11 max-sm:justify-center">
             <Plus size={14} strokeWidth={1.8} aria-hidden />
             New
           </button>
@@ -164,7 +164,7 @@ export function SharedComputersList({ list, nodes, owner, reload }: { list: Shar
                   <Menu
                     align="right"
                     trigger={(_open, toggle) => (
-                      <button type="button" onClick={toggle} aria-label={`More for ${c.name}`} className={cx("grid size-8 place-items-center rounded-[8px] text-muted hover:bg-hover hover:text-ink")}>
+                      <button type="button" onClick={toggle} aria-label={`More for ${c.name}`} className={cx("grid size-8 place-items-center rounded-[8px] text-muted hover:bg-hover hover:text-ink max-sm:-mr-2 max-sm:size-11")}>
                         <MoreHorizontal size={16} />
                       </button>
                     )}

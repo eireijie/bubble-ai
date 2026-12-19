@@ -67,4 +67,14 @@ describe("shared computers", () => {
     // a thin device says it's thin first, whoever owns it
     expect(hostChoices([node("t", { mine: false, kind: "thin", effectiveKind: "thin" })])[0].reason).toBe("Thin devices can't host computers.");
   });
+
+  it("gives phone-sized hit areas to the new controls", () => {
+    const list = { computers: [comp("c1", "Studio"), comp("c2", "Lab")], defaultId: "c1" };
+    const html = renderToStaticMarkup(createElement(SharedComputersList, { list, nodes: [node("a")], owner: true, reload: async () => {} }));
+    expect(html).toMatch(/aria-label="New shared computer" class="[^"]*max-sm:h-11 max-sm:min-w-11/);
+    expect(html).toMatch(/aria-label="More for Lab" class="[^"]*max-sm:size-11/);
+    const sheet = renderToStaticMarkup(createElement(NewSharedComputer, { devices: [node("a")], existing: [], onClose: () => {}, onCreated: () => {} }));
+    expect(sheet).toMatch(/aria-label="Device"[^>]*class="[^"]*max-sm:h-11/);
+  });
 });
+
