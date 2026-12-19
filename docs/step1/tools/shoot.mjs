@@ -291,12 +291,12 @@ for (const view of viewNames) {
 // ---- INDEX.md ----
 const lines = [
   `# Screenshots: ${ctx.label}`, "",
-  `- Source ref: \`${ctx.ref}\` (${ctx.refFull ?? ""})`,
-  `- Captured: ${new Date().toISOString()}`,
+  `- Source ref: \`${(ctx.refFull ?? ctx.ref).slice(0, 8)}\` (${ctx.refFull ?? ctx.ref})`,
+  `- Captured: ${new Date().toISOString()}`, "",
   "Desktop 1440x900 at 1x; phone 390x844 at 2x (mobile emulation, touch). Animations are off; random names and looks use a fixed seed.",
-  "Onboarding shots come from fresh hubs (no account, nothing seeded). Everything else comes from one seeded throwaway hub, a small bakery called Meadows:",
+  "Onboarding shots come from fresh hubs (no account, nothing seeded). Everything else comes from one seeded throwaway hub, a small bakery called Meadows:", "",
   `- ${ctx.B.fixtures ?? "(fixture summary missing from the seed output)"}`,
-  "- No live hardware, VM or model was involved: devices are offline records (their capabilities are written into the throwaway database), shared computers are stopped records in that database, and agents never ran. Nothing here validates a real device, VM or AI model.",
+  "- No live hardware, VM or model was involved: devices are offline records (their capabilities are written into the throwaway database), shared computers are stopped records in that database, and agents never ran. Nothing here validates a real device, VM or AI model.", "",
   "Clock-dependent text (message times, 'last seen') differs between runs.", "",
   "| File | What it shows | Status |", "| --- | --- | --- |",
   ...results.sort((a, b) => a.view.localeCompare(b.view) || a.name.localeCompare(b.name)).map((r) => `| \`${r.file.replace(`${ctx.label}/`, "")}\` | ${r.desc} | ${r.status === "ok" ? "ok" + (r.note ? ` (${r.note})` : "") : `NOT CAPTURED: ${r.note}`} |`),
