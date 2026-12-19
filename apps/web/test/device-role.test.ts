@@ -68,6 +68,16 @@ describe("device roles", () => {
     expect(html).not.toMatch(/<option value="compute"[^>]*disabled/);
   });
 
+  it("says why where phones see it: in the option text and once under the row", () => {
+    // a workspace owner on Sam's Personal device: only Server is theirs to pick
+    const html = renderToStaticMarkup(createElement(RoleRow, { node: node({ mine: false, kind: null, effectiveKind: "personal", ownerName: "Sam" }), workspaceOwner: true, onPick: () => {} }));
+    expect(html).toMatch(/<option value="compute" disabled=""[^>]*>Compute \(Only Sam can change this\)<\/option>/);
+    expect(html).toMatch(/<option value="server"[^>]*>Server<\/option>/);
+    expect(html.match(/<p class="mt-0.5 text-xs text-faint">Only Sam can change this\.<\/p>/g)).toHaveLength(1);
+    // nothing disabled, nothing said
+    expect(renderToStaticMarkup(createElement(RoleRow, { node: node(), workspaceOwner: true, onPick: () => {} }))).not.toContain("text-faint");
+  });
+
   const sheet = (n: NodeInfo, owner = true) => {
     initial.me = { kind: "user", role: owner ? "owner" : "member", user: { id: "sam", name: "Sam", email: "s@x.test", createdAt: "now" }, workspace: { id: "w", name: "Lab" }, prefs: { experience: "advanced", sendWith: "enter", clock: "auto", toolCalls: "collapsed" } };
     return renderToStaticMarkup(createElement(DeviceMore, { node: n, open: () => {}, refresh: async () => {} }));

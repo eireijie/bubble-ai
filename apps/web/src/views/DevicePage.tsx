@@ -322,6 +322,7 @@ export function RoleRow({ node: n, workspaceOwner, onPick }: { node: NodeInfo; w
   const value = roleOf(n);
   const options = roleOptions(n, workspaceOwner);
   const locked = options.every((o) => o.disabled || o.kind === value);
+  const reasons = [...new Set(options.filter((o) => o.disabled && o.kind !== value && o.reason).map((o) => o.reason!))];
   return (
     <div className="px-3.5 py-2.5 text-[14px]">
       <label className="flex min-h-[26px] items-center gap-3">
@@ -331,11 +332,14 @@ export function RoleRow({ node: n, workspaceOwner, onPick }: { node: NodeInfo; w
           {options.map((o) => (
             <option key={o.kind} value={o.kind} disabled={o.disabled} title={o.reason}>
               {o.label}
+              {o.reason && o.kind !== value ? ` (${o.reason.replace(/\.$/, "")})` : ""}
             </option>
           ))}
         </select>
       </label>
       <p className="mt-0.5 text-xs text-muted">{DEVICE_KINDS[value].description}</p>
+      {/* why some roles can't be picked, said once where phones can see it (an option's tooltip is desktop only) */}
+      {reasons.length > 0 && <p className="mt-0.5 text-xs text-faint">{reasons.join(" ")}</p>}
     </div>
   );
 }
