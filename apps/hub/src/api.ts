@@ -1441,7 +1441,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const forOwner = !!requester && store.role(c.workspaceId, requester) === "owner";
     const choice = newAgentComputer(defaults.computer, forOwner);
     if (choice === "shared") {
-      const placed = simplePlacement(hub, c.workspaceId);
+      const placed = simplePlacement(hub, c.workspaceId, requester);
       if (placed.computerId) {
         nodeId = placed.nodeId;
         computerId = placed.computerId;
@@ -1559,7 +1559,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const computerChoice = !defaults ? null : newAgentComputer(defaults.computer, isOwner);
     let placedComputer: string | null | undefined;
     if (computerChoice === "shared" && fields.computerId === undefined) {
-      const placed = simplePlacement(hub, c.workspaceId);
+      const placed = simplePlacement(hub, c.workspaceId, requesterOf(c));
       if (body.nodeId === undefined && placed.nodeId && canUseDevice(c, placed.nodeId)) fields.nodeId = placed.nodeId;
       placedComputer = placed.computerId && fields.nodeId === placed.nodeId ? placed.computerId : null;
       // no computer anywhere yet (or no device at all): it gets the shared one once a device can run it

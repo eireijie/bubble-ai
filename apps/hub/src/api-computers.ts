@@ -13,7 +13,7 @@ import { sessionName } from "./terminals.ts";
 import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
 import { greetNewAgent } from "./greeting.ts";
-import { ADVANCED_KEY, adoptShared, advancedOn, createSharedComputer, mayShareOnDemand, placeAgent, setDefaultShared, shareOnDemand, sharedComputer, sharedComputers, thinDeviceProblem, vmHostProblem } from "./shared-computer.ts";
+import { ADVANCED_KEY, adoptShared, advancedOn, createSharedComputer, mayShareOnDemand, placeAgent, setDefaultShared, shareOnDemand, sharedComputer, sharedComputerFor, sharedComputers, thinDeviceProblem, vmHostProblem } from "./shared-computer.ts";
 
 export const HARNESS = z.union([z.enum(HARNESS_IDS as [string, ...string[]]), z.string().regex(DEVICE_HARNESS, 'a known harness, or "acp:<name>" declared on a device')]);
 
@@ -900,9 +900,12 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.post("/api/computers/shared", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const shared = sharedComputer(hub, c.workspaceId);
-    if (!shared) return reply.code(409).send({ error: "None of your devices can run a computer yet. Bubble AI sets one up once a device can (it needs Docker, or Apple's container on a Mac)." });
-    return computers.view(shared);
+    // made only on a device this person may use: the same rule as /shared/new and a VM of one's own
+    try {
+      return computers.view(sharedComputerFor(hub, c.workspaceId, c.actor.id));
+    } catch (err) {
+      return fail(reply, err);
+    }
   });
 
   /** First run, "Where should it work?": the shared desktop, the device it runs on, or no screen; also the default from then on. */

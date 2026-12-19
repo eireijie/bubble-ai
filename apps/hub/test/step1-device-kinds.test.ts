@@ -98,18 +98,18 @@ describe("explicit device kinds", () => {
   it("hosts the shared computer on a compute device before the home device, and never on a thin one", async () => {
     hub.store.setSetting(ws, HOME_KEY, a);
     hub.store.setNodeKind(b, "compute");
-    const made = sharedComputer(hub, ws)!;
+    const made = sharedComputer(hub, ws, { by: null })!;
     expect(made.nodeId).toBe(b);
     await hub.computers.remove(made);
     hub.store.setSetting(ws, SHARED_KEY, null);
     hub.store.setNodeKind(b, "thin");
     hub.store.setNodeKind(a, "thin");
-    const next = sharedComputer(hub, ws)!;
+    const next = sharedComputer(hub, ws, { by: null })!;
     expect(next.nodeId).toBe(c);
     await hub.computers.remove(next);
     hub.store.setSetting(ws, SHARED_KEY, null);
     hub.store.setNodeKind(c, "thin");
-    expect(sharedComputer(hub, ws)).toBeNull();
+    expect(sharedComputer(hub, ws, { by: null })).toBeNull();
     for (const n of [a, b, c]) hub.store.setNodeKind(n, null);
   });
 
