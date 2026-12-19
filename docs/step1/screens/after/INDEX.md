@@ -1,7 +1,7 @@
 # Screenshots: after
 
-- Source ref: `848ad988` (848ad9885ff0b368a2ba06e86e6bb6b88598488e)
-- Captured: 2026-12-19T01:57:57.954Z
+- Source ref: `b841ab9b` (b841ab9b78eea70dacf3d4e778a1203ecfcd7894)
+- Captured: 2026-12-19T04:17:44.505Z
 
 Desktop 1440x900 at 1x; phone 390x844 at 2x (mobile emulation, touch). Animations are off; random names and looks use a fixed seed.
 Onboarding shots come from fresh hubs (no account, nothing seeded). Everything else comes from one seeded throwaway hub, a small bakery called Meadows:
@@ -34,13 +34,14 @@ Clock-dependent text (message times, 'last seen') differs between runs.
 | `desktop/32-marketplace-skills.png` | Marketplace, Skills section | ok |
 | `desktop/40-agents-list.png` | Agents list (#/agents) | ok |
 | `desktop/41-new-agent.png` | The primary New agent flow, opened from the + menu (New agent) | ok |
+| `desktop/42-new-agent-describe.png` | New agent > More options > Look: 'a green bubble with a beanie' described, four looks to pick from (name, AI and model unchanged above) | ok |
 | `desktop/42-new-agent-more.png` | New agent flow with its 'More options' disclosure expanded | ok |
 | `desktop/42-new-agent-more-end.png` | New agent flow with its 'More options' disclosure expanded (scrolled to the bottom) | ok |
 | `desktop/43-agent-overview.png` | Agent profile overview (Scout, Claude Code) | ok |
 | `desktop/44-agent-ai.png` | Agent > AI settings tab while the agent's device is offline | ok |
 | `desktop/45-agent-device.png` | Agent device / computer tab | ok |
 | `desktop/46-agent-overview-codex.png` | Agent profile overview (Atlas, Codex) | ok |
-| `desktop/47-agent-other-workspaces.png` | Agent > Who can message, with Other workspaces: Scout let into Maya's Side Projects (Can read), and Let into another workspace | ok |
+| `desktop/47-agent-other-workspaces.png` | Agent > Who can message, with Other workspaces: Scout let into Maya's Side Projects (Can read), the reach (public chats and shared notes), and Let into another workspace | ok |
 | `desktop/50-workspace-settings.png` | Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects) | ok |
 | `desktop/50-workspace-settings-end.png` | Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects) (scrolled to the bottom) | ok |
 | `desktop/51-workspace-switcher.png` | Switch-workspace list (command palette, Switch workspace) | ok |
@@ -54,6 +55,7 @@ Clock-dependent text (message times, 'last seen') differs between runs.
 | `desktop/66-device-role-owner-view.png` | The same member-owned device page, signed in as the workspace owner (Maya) | ok |
 | `desktop/67-nav-back-refresh.png` | Navigation sequence: device page, then the shared computer page, then browser Back, then a page refresh. Shows the device page it lands on | ok |
 | `desktop/68-device-role-picker.png` | Sam's laptop (a member's Personal device) > More, as the workspace owner: the Role row says 'Only Sam Baker can change this.' (the native select's options: Server enabled; Compute, Personal and Thin disabled with that reason; recorded by hit-areas.mjs in HIT-AREAS.json) | ok |
+| `desktop/69-chat-visitor-revoked.png` | bakery-ops after Pip's grant into Meadows was taken back: Pip's earlier message still reads 'Pip · Maya's Side Projects' (the grant is restored after the picture) | ok |
 | `desktop/70-memory-home.png` | Memory home (#/vault) | ok |
 | `desktop/71-memory-note.png` | One memory note open | ok |
 | `phone/01-onboard-account.png` | First screen on a fresh hub, before an account exists (#/setup/<code>) | ok |
@@ -77,13 +79,14 @@ Clock-dependent text (message times, 'last seen') differs between runs.
 | `phone/32-marketplace-skills.png` | Marketplace, Skills section | ok |
 | `phone/40-agents-list.png` | Agents list (#/agents) | ok |
 | `phone/41-new-agent.png` | The primary New agent flow, opened from the + menu (New agent) | ok |
+| `phone/42-new-agent-describe.png` | New agent > More options > Look: 'a green bubble with a beanie' described, four looks to pick from (name, AI and model unchanged above) | ok |
 | `phone/42-new-agent-more.png` | New agent flow with its 'More options' disclosure expanded | ok |
 | `phone/42-new-agent-more-end.png` | New agent flow with its 'More options' disclosure expanded (scrolled to the bottom) | ok |
 | `phone/43-agent-overview.png` | Agent profile overview (Scout, Claude Code) | ok |
 | `phone/44-agent-ai.png` | Agent > AI settings tab while the agent's device is offline | ok |
 | `phone/45-agent-device.png` | Agent device / computer tab | ok |
 | `phone/46-agent-overview-codex.png` | Agent profile overview (Atlas, Codex) | ok |
-| `phone/47-agent-other-workspaces.png` | Agent > Who can message, with Other workspaces: Scout let into Maya's Side Projects (Can read), and Let into another workspace | ok |
+| `phone/47-agent-other-workspaces.png` | Agent > Who can message, with Other workspaces: Scout let into Maya's Side Projects (Can read), the reach (public chats and shared notes), and Let into another workspace | ok |
 | `phone/50-workspace-settings.png` | Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects) | ok |
 | `phone/50-workspace-settings-end.png` | Workspace settings page (#/settings/general): kind, at a glance, and Agents from other workspaces (Pip, from Maya's Side Projects) (scrolled to the bottom) | ok |
 | `phone/52-profile.png` | Profile / settings home (#/settings) | ok |
@@ -96,6 +99,7 @@ Clock-dependent text (message times, 'last seen') differs between runs.
 | `phone/66-device-role-owner-view.png` | The same member-owned device page, signed in as the workspace owner (Maya) | ok |
 | `phone/67-nav-back-refresh.png` | Navigation sequence: device page, then the shared computer page, then browser Back, then a page refresh. Shows the device page it lands on | ok |
 | `phone/68-device-role-picker.png` | Sam's laptop (a member's Personal device) > More, as the workspace owner: the Role row says 'Only Sam Baker can change this.' (the native select's options: Server enabled; Compute, Personal and Thin disabled with that reason; recorded by hit-areas.mjs in HIT-AREAS.json) | ok |
+| `phone/69-chat-visitor-revoked.png` | bakery-ops after Pip's grant into Meadows was taken back: Pip's earlier message still reads 'Pip · Maya's Side Projects' (the grant is restored after the picture) | ok |
 | `phone/70-memory-home.png` | Memory home (#/vault) | ok |
 | `phone/71-memory-note.png` | One memory note open | ok |
 
