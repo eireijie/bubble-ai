@@ -188,6 +188,12 @@ export class Store {
     this.db.prepare("DELETE FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").run(agentId, workspaceId);
   }
 
+  /** How far a grant lets this agent into another workspace, or null when there is none (asked fresh on every request, so taking it back works at once). */
+  agentGrantAccess(agentId: string, workspaceId: string): "read" | "edit" | null {
+    const g = this.db.prepare("SELECT access FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").get(agentId, workspaceId) as { access: "read" | "edit" } | undefined;
+    return g?.access ?? null;
+  }
+
   /** Can this agent reach the workspace as far as `need`? Always its own; another one only through a grant ("edit" covers "read"). */
   agentCanReachWorkspace(agentId: string, workspaceId: string, need: "read" | "edit"): boolean {
     const a = this.db.prepare("SELECT workspace_id AS workspaceId FROM agents WHERE id = ?").get(agentId) as { workspaceId: string } | undefined;

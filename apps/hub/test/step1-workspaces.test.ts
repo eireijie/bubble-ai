@@ -82,7 +82,7 @@ describe("workspace overview", () => {
   });
 });
 
-describe("agent grants (records only)", () => {
+describe("agent grants", () => {
   it("lets an owner of both workspaces grant, list and revoke", async () => {
     expect(await owner.request("GET", `/api/agents/${agentId}/grants`)).toEqual([]);
     const g = await owner.request("POST", `/api/agents/${agentId}/grants`, { workspaceId: ws2, access: "read" });
@@ -94,7 +94,7 @@ describe("agent grants (records only)", () => {
     expect(await owner.request("GET", `/api/agents/${agentId}/grants`)).toHaveLength(1);
     expect(hub.store.agentCanReachWorkspace(agentId, ws2, "edit")).toBe(true);
     // the other workspace sees who came in
-    expect(await owner2.request("GET", "/api/workspace/agent-grants")).toEqual([{ agentId, name: "Scout", handle: "scout", fromWorkspace: { id: ws1, name: hub.store.workspace(ws1)!.name }, access: "edit" }]);
+    expect(await owner2.request("GET", "/api/workspace/agent-grants")).toEqual([{ agentId, name: "Scout", handle: "scout", appearance: null, fromWorkspace: { id: ws1, name: hub.store.workspace(ws1)!.name }, access: "edit" }]);
     expect(await owner.request("GET", "/api/workspace/agent-grants")).toEqual([]);
     await owner.request("DELETE", `/api/agents/${agentId}/grants/${ws2}`);
     expect(await owner.request("GET", `/api/agents/${agentId}/grants`)).toEqual([]);

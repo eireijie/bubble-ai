@@ -286,6 +286,74 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   server.registerTool("mod_list", { description: "List installed community mods assigned to you, with their approved memory capabilities.", inputSchema: {} }, safe(async () => text(JSON.stringify((await client.request<import("@bubble-ai/core").InstalledMod[]>("GET", "/api/mods")).map(m => ({id:m.package.id,name:m.package.name,description:m.package.description,version:m.package.version,grants:m.grants}))))));
   server.registerTool("mod_run", { description: "Run a community mod assigned to you. Code is sandboxed and memory requests use your own access rules. Read its fields/actions before invoking one.", inputSchema: { mod_id: z.string(), event: z.string().optional(), fields: z.record(z.string()).optional() } }, safe(async ({ mod_id, event, fields }) => text(JSON.stringify(await client.request("POST", `/api/mods/${encodeURIComponent(mod_id)}/run`, { event: event ?? "open", fields: fields ?? {} })))));
 
+  // --- other workspaces this agent was let into ------------------------------------
+  // Only when an owner of both workspaces let it in (Agent → Who can ask it → Other workspaces). Each
+  // call names the workspace and the hub checks the grant every time, so one taken back stops at once.
+  const granted = await client.otherWorkspaces().catch(() => []);
+  if (granted.length) {
+    const there = async (ref: string) => {
+      const all = await client.otherWorkspaces();
+      const w = all.find((x) => x.id === ref || x.name.toLowerCase() === ref.trim().toLowerCase());
+      if (!w) throw new Error(`You haven't been let into "${ref}". Workspaces you can reach: ${all.map((x) => `${x.name} (${x.access === "edit" ? "read and post" : "read only"})`).join(", ") || "none"}.`);
+      return { w, api: client.inWorkspace(w.id) };
+    };
+    const WS = z.string().describe("the other workspace's name (from workspaces_list)");
+    server.registerTool(
+      "workspaces_list",
+      { description: `Other workspaces you were let into, and how far: "read" means their chats and shared notes; "edit" also lets you post there and write their shared notes. Now: ${granted.map((w) => `${w.name} (${w.access})`).join(", ")}.`, inputSchema: {} },
+      safe(async () => json(await client.otherWorkspaces())),
+    );
+    server.registerTool(
+      "workspace_chat_read",
+      { description: "Read recent messages in a channel of another workspace you were let into. Without channel: list its channels.", inputSchema: { workspace: WS, channel: z.string().optional(), thread_id: z.string().optional(), limit: z.number().int().min(1).max(100).optional() } },
+      safe(async ({ workspace, channel, thread_id, limit }) => {
+        const { w, api } = await there(workspace);
+        if (!channel) return json((await api.channels()).filter((c) => c.kind === "channel" && !c.archivedAt).map((c) => ({ name: c.name, topic: c.topic })));
+        const ch = await api.channelByName(channel);
+        if (!ch) throw new Error(`no channel "${channel}" in ${w.name}`);
+        const { messages } = await api.messages(ch.id, { thread: thread_id, limit: limit ?? 30 });
+        return text(messages.map((m) => `[${m.id}] ${m.createdAt} ${m.author.kind === "agent" ? (m.author.id === self.id ? "you" : "agent") : "human"}: ${m.body}`).join("\n") || "(no messages)");
+      }),
+    );
+    server.registerTool(
+      "workspace_chat_send",
+      { description: "Post in a channel of another workspace you were let into with edit access. It doesn't wake that workspace's agents; people there see it from you.", inputSchema: { workspace: WS, channel: z.string(), message: z.string(), thread_id: z.string().optional() } },
+      safe(async ({ workspace, channel, message, thread_id }) => {
+        const { w, api } = await there(workspace);
+        const ch = await api.channelByName(channel);
+        if (!ch) throw new Error(`no channel "${channel}" in ${w.name}`);
+        const m = await api.send(ch.id, message, { threadId: thread_id });
+        return text(`Posted ${m.id} to #${ch.name} in ${w.name}.`);
+      }),
+    );
+    server.registerTool(
+      "workspace_memory_search",
+      { description: "Search the shared notes of another workspace you were let into (only its shared/ folder).", inputSchema: { workspace: WS, query: z.string(), limit: z.number().int().min(1).max(50).optional() } },
+      safe(async ({ workspace, query, limit }) => {
+        const { api } = await there(workspace);
+        const hits = await api.search(query, limit ?? 10);
+        return text(hits.map((h) => `${h.path} — ${h.title}\n  ${h.snippet}`).join("\n") || "No matches.");
+      }),
+    );
+    server.registerTool(
+      "workspace_memory_read",
+      { description: "Read a shared note (shared/...) of another workspace you were let into.", inputSchema: { workspace: WS, path: z.string() } },
+      safe(async ({ workspace, path: p }) => {
+        const { api } = await there(workspace);
+        return text((await api.readNote(p.replace(/^\/+/, ""))).content);
+      }),
+    );
+    server.registerTool(
+      "workspace_memory_write",
+      { description: "Create or overwrite a shared note (shared/...) in another workspace you were let into with edit access. Every write is versioned there.", inputSchema: { workspace: WS, path: z.string(), content: z.string(), message: z.string().optional() } },
+      safe(async ({ workspace, path: p, content, message }) => {
+        const { w, api } = await there(workspace);
+        const saved = await api.writeNote(p.replace(/^\/+/, ""), content, message);
+        return text(`Saved ${saved.path} in ${w.name}.`);
+      }),
+    );
+  }
+
   // --- memory vault -------------------------------------------------------------
 
   server.registerTool(

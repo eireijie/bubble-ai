@@ -133,8 +133,9 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   });
 
   // --- what an agent may reach in another workspace -----------------------------------------------
-  // Step 1 stores these and checks who may make them (store.agentCanReachWorkspace). Nothing uses them
-  // yet: message routing, runs and vault access are unchanged until Step 2.
+  // An owner of both workspaces lets an agent in, to read (chats, shared notes) or also edit (post in
+  // chats, write shared notes). The agent names the workspace on each request (x-bubble-workspace,
+  // see VISITOR_ROUTES in api.ts) and the grant is looked up every time, so taking it back works at once.
 
   /** Both workspaces must be ones the caller owns. */
   const grantRoute = (req: FastifyRequest, reply: FastifyReply, targetId: string | null) => {
@@ -194,14 +195,25 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     return { ok: true };
   });
 
-  /** Agents from other workspaces that have been let into this one. */
+  /** Agents from other workspaces that have been let into this one (people see who posts; owners can take it back). */
   app.get("/api/workspace/agent-grants", async (req, reply) => {
-    const c = need(req, reply, { member: true });
+    const c = need(req, reply, { user: true });
     if (!c) return;
     return store.agentGrants(c.workspaceId).flatMap((g) => {
       const a = store.agent(g.agentId);
       const from = a && store.workspace(a.workspaceId);
-      return a && from ? [{ agentId: a.id, name: a.name, handle: a.handle, fromWorkspace: { id: from.id, name: from.name }, access: g.access }] : [];
+      return a && from ? [{ agentId: a.id, name: a.name, handle: a.handle, appearance: a.settings.appearance ?? null, fromWorkspace: { id: from.id, name: from.name }, access: g.access }] : [];
+    });
+  });
+
+  /** For an agent: the other workspaces it was let into, and how far (its MCP tools list these). */
+  app.get("/api/agent/workspaces", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only" });
+    return store.grantsOfAgent(c.actor.id).flatMap((g) => {
+      const w = store.workspace(g.workspaceId);
+      return w ? [{ id: w.id, name: w.name, access: g.access }] : [];
     });
   });
 

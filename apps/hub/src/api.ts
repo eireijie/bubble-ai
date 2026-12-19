@@ -116,7 +116,32 @@ export interface Caller {
   workspaceId: string;
   actor: Actor;
   viewer: Viewer;
+  /**
+   * An agent working in another workspace it was let into (`x-bubble-workspace`, checked against
+   * its grant on every request): `workspaceId` is that workspace, `home` the agent's own. Only
+   * VISITOR_ROUTES answer it. `refused`: it asked for a workspace it has no grant for.
+   */
+  visit?: { home: string; access: "read" | "edit" } | { refused: true };
 }
+
+/** The header an agent names another workspace with (one it has a grant for). */
+export const WORKSPACE_HEADER = "x-bubble-workspace";
+
+/**
+ * What a visiting agent may do in the workspace it was let into: read its channels and shared
+ * notes, and with an edit grant post in its channels and write shared notes. Everything else in
+ * that workspace (its agents, devices, computers, settings, people, tasks, teams) answers 403.
+ */
+export const VISITOR_ROUTES: Record<string, "read" | "edit"> = {
+  "GET /api/channels": "read",
+  "GET /api/channels/:id/messages": "read",
+  "GET /api/vault/notes": "read",
+  "GET /api/vault/note": "read",
+  "GET /api/vault/search": "read",
+  "POST /api/channels/:id/messages": "edit",
+  "PUT /api/vault/note": "edit",
+  "POST /api/vault/append": "edit",
+};
 
 const HANDLE = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, "lowercase letters, digits and dashes; must start with a letter");
 /** A team's name as the person typed it ("Release crew"): one line, no ":" (chats with an agent use it), not starting with # or @. Older names are slugs, which still fit. */
@@ -254,7 +279,15 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!agentId) return { principal: p, workspaceId: p.workspaceId, actor: { kind: "agent", id: "" }, viewer: { actor: { kind: "agent", id: "" } } };
     const agent = store.agent(agentId);
     if (!agent) return null;
-    return { principal: p, workspaceId: p.workspaceId, actor: { kind: "agent", id: agent.id }, viewer: hub.access.agentViewer(agent) };
+    const actor = { kind: "agent" as const, id: agent.id };
+    // another workspace, named on this request: only through a grant, looked up now (not carried in the token)
+    const target = req.headers[WORKSPACE_HEADER];
+    if (typeof target === "string" && target && target !== agent.workspaceId) {
+      const access = store.agentGrantAccess(agent.id, target);
+      if (!access || !store.workspace(target)) return { principal: p, workspaceId: agent.workspaceId, actor, viewer: hub.access.agentViewer(agent), visit: { refused: true } };
+      return { principal: p, workspaceId: target, actor, viewer: { actor, visiting: access }, visit: { home: agent.workspaceId, access } };
+    }
+    return { principal: p, workspaceId: p.workspaceId, actor, viewer: hub.access.agentViewer(agent) };
   }
 
   /**
@@ -269,6 +302,27 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c || (c.actor.kind === "agent" && !c.actor.id)) {
       reply.code(401).send({ error: "unauthorized" });
       return null;
+    }
+    // people switch workspaces by signing in there; only an agent names another one on a request
+    if (c.actor.kind === "user" && req.headers[WORKSPACE_HEADER] && req.headers[WORKSPACE_HEADER] !== c.workspaceId) {
+      reply.code(403).send({ error: "switch workspaces to work there" });
+      return null;
+    }
+    if (c.visit && "refused" in c.visit) {
+      reply.code(403).send({ error: "This agent hasn't been let into that workspace." });
+      return null;
+    }
+    if (c.visit) {
+      const needs = VISITOR_ROUTES[`${req.method} ${req.routeOptions.url}`];
+      const name = store.workspace(c.workspaceId)?.name ?? "that workspace";
+      if (!needs) {
+        reply.code(403).send({ error: `In ${name}, an agent from another workspace can only read chats and shared notes, and post or write them when it may edit.` });
+        return null;
+      }
+      if (needs === "edit" && c.visit.access !== "edit") {
+        reply.code(403).send({ error: `This agent can read in ${name}, but not change anything there.` });
+        return null;
+      }
     }
     if ((opts.user || opts.owner || opts.member || opts.hubOwner) && c.actor.kind !== "user") {
       reply.code(403).send({ error: "users only" });
@@ -1272,7 +1326,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!body.body.trim() && !files.length) return reply.code(400).send({ error: "empty message" });
     // the run an agent posts from: an agent working in a thread of this chat talks in that thread
     // unless it asks for the top, so whoever it asks sees what it's about (and answers there)
-    const from = c.actor.kind === "agent" ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
+    // a visiting agent's run is in its own workspace: nothing here ties to it
+    const visiting = !!c.visit;
+    const from = c.actor.kind === "agent" && !visiting ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
     const inRunThread = from && !from.kind && from.channelId === ch.id && from.threadId && !body.topLevel && body.threadId === undefined ? from.threadId : null;
     // any message can start a thread, a reply in a thread too (a sub-thread)
     const threadId = body.threadId ?? inRunThread ?? null;
@@ -1293,10 +1349,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // it once answered another team's request it found while looking around
     if (c.actor.kind === "agent" && !store.isMember(ch.id, c.actor) && db.prepare("SELECT 1 FROM runs WHERE agent_id = ? AND status = 'running' AND kind = 'background' LIMIT 1").get(c.actor.id))
       return reply.code(403).send({ error: `You're on a background check and aren't in #${ch.name}. Tell the person with message_person instead.` });
-    store.addChannelMember(ch.id, c.actor);
+    // a visiting agent posts without joining the chat, and wakes nobody here: this workspace's agents
+    // answer its own people, and the visitor is never started from here (it works from its own runs)
+    if (!visiting) store.addChannelMember(ch.id, c.actor);
     // a file it posts here itself isn't attached to its reply again
-    if (c.actor.kind === "agent" && files.length) hub.detachFromRun(c.actor.id, files.map((f) => f!.id));
-    const posted = hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: requesterOf(c) });
+    if (c.actor.kind === "agent" && files.length && !visiting) hub.detachFromRun(c.actor.id, files.map((f) => f!.id));
+    const posted = hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: visiting ? null : requesterOf(c), ...(visiting ? { route: false } : {}) });
     if (from && from.status === "running") hub.runPosted(from.id, posted.id);
     return posted;
   });
@@ -2676,10 +2734,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
     if (!p) return;
     const [note, [last]] = await Promise.all([vaultOf(c).read(p), vaultOf(c).history(p, 1).catch(() => [])]);
-    // an agent reading one of its skills during a run is using it
-    if (c.actor.kind === "agent") hub.skillRead(c.actor.id, note.path, req.headers["x-wisp-run"]);
+    // an agent reading one of its skills during a run is using it (its own workspace's notes only)
+    if (c.actor.kind === "agent" && !c.visit) hub.skillRead(c.actor.id, note.path, req.headers["x-wisp-run"]);
     // a handoff (memory_handoff) leaves the reader's "Handed to you" list once it's opened
-    if (c.actor.kind === "agent" && note.frontmatter.type === "handoff") store.markHandoffRead(c.actor.id, note.path);
+    if (c.actor.kind === "agent" && !c.visit && note.frontmatter.type === "handoff") store.markHandoffRead(c.actor.id, note.path);
     const canRead = readable(c);
     return { ...note, access: memory(c)(p).level, backlinks: vaultOf(c).backlinks(note.path, canRead), outgoing: vaultOf(c).linksOut(note.path, canRead), editedBy: last?.author ?? null, editedAt: last?.date ?? null };
   });
@@ -2709,7 +2767,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   /** An agent's memory_write or memory_append: no secrets, guarded against duplicates and islands, noted for its run. */
   async function agentSave(c: Caller, req: FastifyRequest, reply: FastifyReply, p: string, text: string, opts: { append?: boolean; message?: string }) {
     if (holdsSecret(text)) return reply.code(400).send({ error: NO_SECRETS });
-    const run = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
+    // a visiting agent's run belongs to its own workspace, so it isn't credited with notes saved here
+    const run = c.visit ? undefined : hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
     const saved = await vaultOf(c).save(p, text, commitAuthor(c), { ...opts, message: hub.autoMemory.commitMessage(run, p, opts.message), fill: !ownFormat(p), allow: readable(c), guard: true });
     hub.autoMemory.saved(run?.id, saved.path);
     return saved;

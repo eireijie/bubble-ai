@@ -1,0 +1,251 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+vi.setConfig({ testTimeout: 30_000 });
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { WispClient } from "@bubble-ai/sdk";
+import { createWispMcp } from "@bubble-ai/mcp/src/server.ts";
+import { buildHub } from "../src/app.ts";
+import { createOrganization } from "../src/api-orgs.ts";
+import { makeRoom } from "./room.ts";
+import type { Hub } from "../src/hub.ts";
+
+/**
+ * Cross-workspace agent grants, end to end with real tokens: an owner of both workspaces lets an
+ * agent into another one to read (its chats and shared notes) or edit (post there, write shared
+ * notes). The agent names the workspace on each request; without a grant, with the wrong one, or
+ * after it's taken back, the same token is refused. Its own workspace works as before.
+ */
+
+let dir: string;
+let hub: Hub;
+let close: () => Promise<void>;
+let url: string;
+let owner: WispClient; // owns Home and Shop
+let ownerShop: WispClient; // the same person, signed in to Shop
+let member: WispClient; // a member of Home, not an owner
+let me: string;
+let home: string; // the agent's own workspace
+let shop: string; // the one it's let into
+let other: string; // one it never gets a grant for
+let scout: { id: string; api: WispClient }; // the granted agent
+let quiet: { id: string; api: WispClient }; // an agent with no grant
+let shopGeneral: string;
+let shopPrivate: string;
+let homeGeneral: string;
+
+const code = async (p: Promise<unknown>) => p.then(() => 200, (e: { status?: number }) => e.status ?? -1);
+const login = async (email: string) => new WispClient({ url, token: (await (await fetch(url + "/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, password: "password123" }) })).json()).token });
+const agentWithToken = async (handle: string) => {
+  const a = await owner.request("POST", "/api/agents", { handle, name: handle[0].toUpperCase() + handle.slice(1), harness: "custom", greet: "later" });
+  return { id: a.id as string, api: new WispClient({ url, token: (await owner.request("POST", `/api/agents/${a.id}/token`)).token }) };
+};
+
+beforeAll(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "bubble-step1-grants-"));
+  const built = await buildHub({ dataDir: path.join(dir, "hub"), setupCode: false });
+  hub = built.hub;
+  await built.app.listen({ port: 0, host: "127.0.0.1" });
+  url = `http://127.0.0.1:${(built.app.server.address() as { port: number }).port}`;
+  close = () => built.app.close();
+  const setup = await (await fetch(url + "/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "me@example.com", name: "Me", password: "password123", features: "everything" }) })).json();
+  owner = new WispClient({ url, token: setup.token });
+  home = hub.store.firstWorkspace()!.id;
+  me = hub.store.members(home)[0].id;
+  await owner.request("POST", "/api/members", { email: "m@example.com", name: "Mem", password: "password123", role: "member" });
+  member = await login("m@example.com");
+  const user = hub.store.user(me)!;
+  shop = (await createOrganization(hub, user, "Shop")).id;
+  other = (await createOrganization(hub, user, "Other")).id;
+  ownerShop = new WispClient({ url, token: (await (await login("me@example.com")).request("POST", `/api/orgs/${shop}/switch`)).token });
+  homeGeneral = makeRoom(hub, { workspaceId: home, userId: me }, { name: "general" }).data.id;
+  shopGeneral = makeRoom(hub, { workspaceId: shop, userId: me }, { name: "orders" }).data.id;
+  shopPrivate = makeRoom(hub, { workspaceId: shop, userId: me }, { name: "payroll", private: true }).data.id;
+  makeRoom(hub, { workspaceId: other, userId: me }, { name: "secret-plans" });
+  hub.store.insertMessage({ channelId: shopGeneral, author: { kind: "user", id: me }, body: "Order 42 ships Friday" });
+  await ownerShop.writeNote("shared/Suppliers.md", "# Suppliers\n\nFlour from Millers.\n");
+  await ownerShop.writeNote("people/private-notes.md", "not for visitors");
+  scout = await agentWithToken("scout");
+  quiet = await agentWithToken("quiet");
+});
+
+afterAll(async () => {
+  await close();
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+});
+
+/** Scout, working in `ws`. */
+const scoutIn = (ws: string) => scout.api.inWorkspace(ws);
+
+describe("before any grant", () => {
+  it("keeps every workspace closed to the agent, and its own one open", async () => {
+    expect(await code(scoutIn(shop).channels())).toBe(403);
+    expect(await code(scoutIn(shop).readNote("shared/Suppliers.md"))).toBe(403);
+    expect(await code(scoutIn(shop).search("Flour"))).toBe(403);
+    expect(await code(scoutIn(shop).send(shopGeneral, "hi"))).toBe(403);
+    expect(await scout.api.otherWorkspaces()).toEqual([]);
+    // home, as always
+    expect((await scout.api.channels()).map((c) => c.id)).toContain(homeGeneral);
+    // naming its own workspace is the same as naming none
+    expect((await scoutIn(home).channels()).map((c) => c.id)).toContain(homeGeneral);
+  });
+});
+
+describe("a read grant", () => {
+  it("can only be made by an owner of both workspaces", async () => {
+    expect(await code(member.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "read" }))).toBe(403);
+    expect(hub.store.agentGrants(shop)).toEqual([]);
+    expect(await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "read" })).toMatchObject({ access: "read", workspaceName: "Shop" });
+    expect(await scout.api.otherWorkspaces()).toEqual([{ id: shop, name: "Shop", access: "read" }]);
+  });
+
+  it("reads the other workspace's chats and shared notes, nothing private", async () => {
+    const chans = await scoutIn(shop).channels();
+    expect(chans.map((c) => c.id)).toEqual([shopGeneral]);
+    expect(chans.map((c) => c.id)).not.toContain(shopPrivate);
+    const { messages } = await scoutIn(shop).messages(shopGeneral);
+    expect(messages.map((m) => m.body)).toContain("Order 42 ships Friday");
+    expect(await code(scoutIn(shop).messages(shopPrivate))).toBe(404);
+    expect((await scoutIn(shop).readNote("shared/Suppliers.md")).content).toContain("Flour from Millers");
+    expect((await scoutIn(shop).search("Flour")).map((h) => h.path)).toEqual(["shared/Suppliers.md"]);
+    expect(await code(scoutIn(shop).readNote("people/private-notes.md"))).toBe(403);
+    expect((await scoutIn(shop).request("GET", "/api/vault/notes")).map((n: { path: string }) => n.path).every((p: string) => p.startsWith("shared/"))).toBe(true);
+    // the other workspace's own agents' notes are not shared/
+    expect(await code(scoutIn(shop).readNote(`agents/${scout.id}/SOUL.md`))).toBe(403);
+  });
+
+  it("can't post, write, or reach anything else there", async () => {
+    expect(await code(scoutIn(shop).send(shopGeneral, "hello from home"))).toBe(403);
+    expect(await code(scoutIn(shop).writeNote("shared/Suppliers.md", "changed"))).toBe(403);
+    expect(await code(scoutIn(shop).appendNote("shared/Suppliers.md", "more"))).toBe(403);
+    for (const [method, route] of [
+      ["GET", "/api/agents"],
+      ["GET", "/api/nodes"],
+      ["GET", "/api/computers"],
+      ["GET", "/api/me"],
+      ["GET", "/api/tasks"],
+      ["POST", "/api/agents/spawn"],
+      ["GET", "/api/vault/notes?as=user:" + me],
+    ] as const)
+      expect(await code(scoutIn(shop).request(method, route, method === "POST" ? { name: "x" } : undefined)), `${method} ${route}`).toBe(403);
+    expect(hub.store.messages(shopGeneral, {}).map((m) => m.body)).not.toContain("hello from home");
+  });
+
+  it("doesn't reach a workspace it has no grant for, and an ungranted agent reaches none", async () => {
+    expect(await code(scoutIn(other).channels())).toBe(403);
+    expect(await code(scoutIn("ws_nope").channels())).toBe(403);
+    expect(await code(quiet.api.inWorkspace(shop).channels())).toBe(403);
+    expect(await code(quiet.api.inWorkspace(shop).readNote("shared/Suppliers.md"))).toBe(403);
+  });
+
+  it("is never something a person's session can use", async () => {
+    expect(await code(owner.request("GET", "/api/channels", undefined, { "x-bubble-workspace": shop }))).toBe(403);
+  });
+});
+
+describe("an edit grant", () => {
+  it("posts in the other workspace's channels without joining them or waking anyone", async () => {
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
+    const runsBefore = (hub.store.db.prepare("SELECT COUNT(*) AS n FROM runs").get() as { n: number }).n;
+    const posted = await scoutIn(shop).send(shopGeneral, "Supplier confirmed for Friday");
+    expect(posted).toMatchObject({ channelId: shopGeneral, author: { kind: "agent", id: scout.id } });
+    expect(hub.store.isMember(shopGeneral, { kind: "agent", id: scout.id })).toBe(false);
+    expect((hub.store.db.prepare("SELECT COUNT(*) AS n FROM runs").get() as { n: number }).n).toBe(runsBefore);
+    // people there see who it is and where it's from
+    expect(await ownerShop.request("GET", "/api/workspace/agent-grants")).toEqual([expect.objectContaining({ agentId: scout.id, name: "Scout", fromWorkspace: { id: home, name: hub.store.workspace(home)!.name }, access: "edit" })]);
+    // still not a private channel
+    expect(await code(scoutIn(shop).send(shopPrivate, "x"))).toBe(404);
+  });
+
+  it("writes shared notes, but nothing outside shared/", async () => {
+    expect((await scoutIn(shop).writeNote("shared/Deliveries.md", "# Deliveries\n\nFriday 9am.\n")).path).toBe("shared/Deliveries.md");
+    expect((await ownerShop.readNote("shared/Deliveries.md")).content).toContain("Friday 9am.");
+    await scoutIn(shop).appendNote("shared/Deliveries.md", "Saturday too.");
+    expect((await ownerShop.readNote("shared/Deliveries.md")).content).toContain("Saturday too.");
+    expect(await code(scoutIn(shop).writeNote("people/private-notes.md", "x"))).toBe(403);
+    expect(await code(scoutIn(shop).writeNote(`agents/${scout.id}/x.md`, "x"))).toBe(403);
+    // and the home vault didn't get it
+    expect(await code(owner.readNote("shared/Deliveries.md"))).toBe(404);
+  });
+
+  it("still only covers that workspace", async () => {
+    expect(await code(scoutIn(other).send(shopGeneral, "x"))).toBe(403);
+    expect(await code(quiet.api.inWorkspace(shop).send(shopGeneral, "x"))).toBe(403);
+  });
+
+  it("can be turned back down to read, which stops posting at once", async () => {
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "read" });
+    expect(await code(scoutIn(shop).send(shopGeneral, "x"))).toBe(403);
+    expect(await code(scoutIn(shop).writeNote("shared/Deliveries.md", "x"))).toBe(403);
+    expect((await scoutIn(shop).readNote("shared/Deliveries.md")).content).toContain("Friday");
+  });
+});
+
+describe("taking a grant back", () => {
+  it("stops the same token on its very next request, from either side", async () => {
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
+    const there = scoutIn(shop);
+    expect(await code(there.channels())).toBe(200);
+    // the other workspace's owner takes it back
+    await ownerShop.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+    expect(await code(there.channels())).toBe(403);
+    expect(await code(there.readNote("shared/Suppliers.md"))).toBe(403);
+    expect(await code(there.send(shopGeneral, "after revoke"))).toBe(403);
+    expect(await scout.api.otherWorkspaces()).toEqual([]);
+    // and the agent's own workspace's owner can too
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "read" });
+    expect(await code(there.channels())).toBe(200);
+    await owner.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+    expect(await code(there.channels())).toBe(403);
+  });
+
+  it("is refused to someone who owns neither side", async () => {
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "read" });
+    expect(await code(member.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`))).toBe(403);
+    expect(await code(scoutIn(shop).channels())).toBe(200);
+    await owner.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+  });
+});
+
+describe("the agent's own tools", () => {
+  const connect = async (api: WispClient) => {
+    const server = await createWispMcp(api);
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await server.connect(a);
+    const mcp = new Client({ name: "test", version: "0" });
+    await mcp.connect(b);
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const r = (await mcp.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+      return { text: r.content.map((c) => c.text).join("\n"), error: !!r.isError };
+    };
+    return { tools: (await mcp.listTools()).tools.map((t) => t.name), call };
+  };
+
+  it("has no other-workspace tools without a grant", async () => {
+    const { tools } = await connect(quiet.api);
+    expect(tools.filter((t) => t.startsWith("workspace"))).toEqual([]);
+  });
+
+  it("reads and posts through the grant, and stops when it's taken back", async () => {
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
+    const { tools, call } = await connect(scout.api);
+    expect(tools).toEqual(expect.arrayContaining(["workspaces_list", "workspace_chat_read", "workspace_chat_send", "workspace_memory_search", "workspace_memory_read", "workspace_memory_write"]));
+    expect((await call("workspace_chat_read", { workspace: "Shop" })).text).toContain('"orders"');
+    expect((await call("workspace_chat_read", { workspace: "Shop", channel: "orders" })).text).toContain("Order 42 ships Friday");
+    expect((await call("workspace_memory_read", { workspace: "shop", path: "shared/Suppliers.md" })).text).toContain("Flour from Millers");
+    expect((await call("workspace_chat_send", { workspace: "Shop", channel: "orders", message: "From the tools" })).text).toMatch(/Posted .* to #orders in Shop/);
+    expect((await call("workspace_memory_write", { workspace: "Shop", path: "shared/Tools.md", content: "# Tools\n" })).text).toBe("Saved shared/Tools.md in Shop.");
+    // a workspace it wasn't let into
+    const nope = await call("workspace_chat_read", { workspace: "Other", channel: "secret-plans" });
+    expect(nope.error).toBe(true);
+    expect(nope.text).toMatch(/haven't been let into "Other"/);
+    // taken back mid-session: the next call is refused
+    await ownerShop.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+    const after = await call("workspace_chat_read", { workspace: "Shop", channel: "orders" });
+    expect(after.error).toBe(true);
+  });
+});
+
