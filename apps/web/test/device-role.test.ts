@@ -28,9 +28,30 @@ describe("device roles", () => {
     expect(o[0].reason).toMatch(/workspace owner/);
   });
 
-  it("lets a workspace owner set every role on any device, and nobody else on a device that isn't theirs", () => {
-    expect(roleOptions({ mine: false }, true).every((x) => !x.disabled)).toBe(true);
-    expect(roleOptions({ mine: false }, false).every((x) => x.disabled)).toBe(true);
+  const enabled = (o: ReturnType<typeof roleOptions>) => o.filter((x) => !x.disabled).map((x) => x.kind);
+
+  it("lets a workspace owner change only the Server on another person's Personal device, and says why for the rest", () => {
+    const o = roleOptions({ mine: false, kind: "personal", ownerName: "Maya" }, true);
+    expect(enabled(o)).toEqual(["server", "personal"]);
+    expect(o.find((x) => x.kind === "compute")).toMatchObject({ disabled: true, reason: "Only Maya can change this." });
+    expect(o.find((x) => x.kind === "thin")!.disabled).toBe(true);
+  });
+
+  it("lets only a workspace owner demote a Server", () => {
+    expect(enabled(roleOptions({ mine: false, kind: "server", ownerName: "Maya" }, true))).toEqual(["server", "compute", "personal", "thin"]);
+    const own = roleOptions({ mine: true, kind: "server" }, false);
+    expect(enabled(own)).toEqual(["server"]);
+    expect(own.find((x) => x.kind === "compute")!.reason).toMatch(/workspace owner/);
+  });
+
+  it("lets nobody else change a device that isn't theirs", () => {
+    expect(enabled(roleOptions({ mine: false, kind: "compute" }, false))).toEqual(["compute"]);
+  });
+
+  it("locks the picker when nothing but the current role is allowed", () => {
+    const html = renderToStaticMarkup(createElement(RoleRow, { node: node({ mine: false, kind: "compute", ownerName: "Maya" }), workspaceOwner: false, onPick: () => {} }));
+    expect(html).toMatch(/<select[^>]*disabled/);
+    expect(html).toContain("Only Maya can change this.");
   });
 
   it("shows only the chosen role's one-line caption", () => {
@@ -43,7 +64,7 @@ describe("device roles", () => {
 
   it("disables Server in the select for a non-owner", () => {
     const html = renderToStaticMarkup(createElement(RoleRow, { node: node(), workspaceOwner: false, onPick: () => {} }));
-    expect(html).toMatch(/<option value="server" disabled="" title="Only a workspace owner can pick Server\.">/);
+    expect(html).toMatch(/<option value="server" disabled="" title="Only a workspace owner can choose Server\.">/);
     expect(html).not.toMatch(/<option value="compute"[^>]*disabled/);
   });
 

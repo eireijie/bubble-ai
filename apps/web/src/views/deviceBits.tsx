@@ -1,5 +1,5 @@
 import { Cpu, Laptop, Server, TabletSmartphone, type LucideIcon } from "lucide-react";
-import { DEVICE_KINDS, type DeviceCapabilities, type DeviceKind, type DeviceRole, type OwnRemoteDesktop } from "@bubble-ai/core";
+import { DEVICE_KINDS, roleChangeDenial, type DeviceCapabilities, type DeviceKind, type DeviceRole, type OwnRemoteDesktop } from "@bubble-ai/core";
 
 export interface NodeInfo {
   id: string;
@@ -81,13 +81,14 @@ export interface RoleOption {
 }
 
 /**
- * The four roles a viewer may pick for a device. The device's owner sets Personal, Compute and Thin;
- * Server needs a workspace owner (who may also set any role on any device).
+ * The four roles a viewer may pick for a device, by the hub's own rule (roleChangeDenial): any
+ * change involving Server is for a workspace owner, any other for the person who connected the
+ * device. Choosing the role it already has changes nothing, so it is never blocked.
  */
-export function roleOptions(n: { mine: boolean }, workspaceOwner: boolean): RoleOption[] {
-  const any = n.mine || workspaceOwner;
+export function roleOptions(n: { mine: boolean; kind?: DeviceKind | null; ownerName?: string | null }, workspaceOwner: boolean): RoleOption[] {
   return (Object.keys(DEVICE_KINDS) as DeviceKind[]).map((kind) => {
-    const ok = kind === "server" ? workspaceOwner : any;
-    return { kind, label: DEVICE_KINDS[kind].label, disabled: !ok, reason: ok ? undefined : kind === "server" ? "Only a workspace owner can pick Server." : "Only its owner can change this." };
+    const denial = kind === (n.kind ?? null) ? null : roleChangeDenial({ from: n.kind ?? null, to: kind, deviceOwner: n.mine, workspaceOwner });
+    const who = n.ownerName ? `Only ${n.ownerName} can change this.` : "Only its owner can change this.";
+    return { kind, label: DEVICE_KINDS[kind].label, disabled: denial !== null, reason: denial === "server" ? "Only a workspace owner can choose Server." : denial === "device" ? who : undefined };
   });
 }

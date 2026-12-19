@@ -321,7 +321,7 @@ function AppleHere({ node: n }: { node: NodeInfo }) {
 export function RoleRow({ node: n, workspaceOwner, onPick }: { node: NodeInfo; workspaceOwner: boolean; onPick: (kind: DeviceKind) => void }) {
   const value = roleOf(n);
   const options = roleOptions(n, workspaceOwner);
-  const locked = options.every((o) => o.disabled);
+  const locked = options.every((o) => o.disabled || o.kind === value);
   return (
     <div className="px-3.5 py-2.5 text-[14px]">
       <label className="flex min-h-[26px] items-center gap-3">

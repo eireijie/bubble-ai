@@ -1,5 +1,5 @@
 import { registerModApi } from "./api-mods.ts";
-import { DEVICE_KINDS, HOST_CONTROL_REMOVED, effectiveDeviceKind, type DeviceKind } from "@bubble-ai/core";
+import { DEVICE_KINDS, HOST_CONTROL_REMOVED, effectiveDeviceKind, roleChangeDenial, type DeviceKind } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import { currentMode, settleHarnessChoices } from "./harness-choices.ts";
 import fs from "node:fs";
@@ -1879,10 +1879,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!node || node.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "node not found" });
     const body = parse(z.object({ shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable(), kind: z.enum(Object.keys(DEVICE_KINDS) as [DeviceKind, ...DeviceKind[]]).nullable() }).partial(), req.body, reply);
     if (!body) return;
-    const touchesServer = body.kind !== undefined && (body.kind === "server" || node.kind === "server") && body.kind !== node.kind;
     const kindOnly = Object.keys(body).every((k) => k === "kind");
-    if (touchesServer && c.viewer.role !== "owner") return reply.code(403).send({ error: "only a workspace owner can choose which device is the server" });
-    if (node.ownerId !== c.actor.id && !(touchesServer && kindOnly)) return reply.code(403).send({ error: "only the person who connected this device can change it" });
+    const deviceOwner = node.ownerId === c.actor.id;
+    const denial = body.kind !== undefined ? roleChangeDenial({ from: node.kind ?? null, to: body.kind, deviceOwner, workspaceOwner: c.viewer.role === "owner" }) : deviceOwner ? null : "device";
+    if (denial === "server") return reply.code(403).send({ error: "only a workspace owner can choose which device is the server" });
+    // the other settings (sharing, name, remote desktop) stay with the device's owner even when a workspace owner may move the server
+    if (denial === "device" || (!kindOnly && !deviceOwner)) return reply.code(403).send({ error: "only the person who connected this device can change it" });
     if (body.role === "screen") return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
     if (body.kind === "thin" && node.kind !== "thin") {
       const why = thinBlockers(store, node.id);

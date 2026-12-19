@@ -36,6 +36,18 @@ export function effectiveDeviceKind(node: { id: string; kind?: DeviceKind | null
 }
 
 /**
+ * Who may change a device's role (PATCH /api/nodes/:id with only `kind`), the hub's rule and the
+ * role picker's. Any change involving Server (making one, or taking it away) is for a workspace
+ * owner; every other change is for the person who connected the device. Setting the role it
+ * already has is a no-op the device's owner may repeat.
+ */
+export function roleChangeDenial(change: { from: DeviceKind | null; to: DeviceKind | null; deviceOwner: boolean; workspaceOwner: boolean }): "server" | "device" | null {
+  const touchesServer = (change.to === "server" || change.from === "server") && change.to !== change.from;
+  if (touchesServer) return change.workspaceOwner ? null : "server";
+  return change.deviceOwner ? null : "device";
+}
+
+/**
  * An agent's permission to reach into another workspace. Records and checks only for now: it does
  * not change message routing, runs or vault access.
  */
