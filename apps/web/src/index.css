@@ -905,9 +905,11 @@ body {
 .ob-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-y: auto; }
 .ob-top { height: 64px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 24px; }
 .ob-back-slot { width: 40px; flex: none; }
+/* 36px to look at; 44px to tap on a phone (the glyph stays the same size) */
 .ob-back { width: 36px; height: 36px; border-radius: 9999px; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; }
 .ob-back:hover { background: var(--hover); color: var(--ink); }
 .ob-back:active { transform: scale(0.94); }
+@media (max-width: 639px) { .ob-back { width: 44px; height: 44px; } .ob-back-slot { width: 44px; } }
 .ob-track { flex: 1; display: flex; justify-content: center; align-items: center; gap: 6px; }
 .ob-dot { display: block; height: 8px; width: 8px; border-radius: 4px; background: var(--line); transition: width 450ms cubic-bezier(0.2, 0.9, 0.25, 1), background-color 350ms; }
 .ob-dot[data-state="done"], .ob-dot[data-state="now"] { background: var(--ink); }

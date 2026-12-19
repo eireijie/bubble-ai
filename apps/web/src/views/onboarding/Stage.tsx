@@ -217,7 +217,7 @@ export function Stage({
         aria-label="Back"
         tabIndex={onBack ? 0 : -1}
         aria-hidden={!onBack}
-        className="ob-back safe-top fixed left-4 top-4 z-10 grid size-9 place-items-center rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="ob-back safe-top fixed left-4 top-4 z-10 grid size-9 place-items-center max-sm:left-3 max-sm:top-3 max-sm:size-11 rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40"
         data-on={onBack ? "" : undefined}
       >
         <ChevronLeft size={18} />

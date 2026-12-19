@@ -793,7 +793,7 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
                     autoComplete="off"
                     className="w-full min-w-0 bg-transparent text-center text-[19px] leading-7 font-[650] outline-none placeholder:text-faint border-b border-transparent focus-visible:border-line2"
                   />
-                  <button type="button" onClick={() => setAppearance(shuffleBubbleLook())} aria-label="Shuffle its look" title="Shuffle its look" className="grid size-7 place-items-center rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-3 focus-visible:ring-ring/40">
+                  <button type="button" onClick={() => setAppearance(shuffleBubbleLook())} aria-label="Shuffle its look" title="Shuffle its look" className="grid size-7 shrink-0 place-items-center rounded-full max-sm:-m-2 max-sm:size-11 text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-3 focus-visible:ring-ring/40">
                     <Shuffle size={15} aria-hidden />
                   </button>
                 </div>
