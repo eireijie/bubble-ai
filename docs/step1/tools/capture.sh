@@ -107,4 +107,10 @@ say "shooting"
 envcheck
 "${CLEAN[@]}" node "$TOOLS/shoot.mjs" --ctx "$TMP/ctx.json" | tee "$TMP/shoot.log"
 if grep -q '^FAIL' "$TMP/shoot.log"; then say "some screens failed; see $OUT/$LABEL/INDEX.md"; fi
+# the shared-computer, grant and role-picker controls, measured in the same isolated way (refs with Step 1 only)
+if [[ -f "$SRC/apps/web/src/views/SharedComputers.tsx" ]]; then
+  say "measuring phone hit areas"
+  envcheck
+  "${CLEAN[@]}" node "$TOOLS/hit-areas.mjs" --ctx "$TMP/ctx.json"
+fi
 OK=1

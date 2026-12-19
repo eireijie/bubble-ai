@@ -25,6 +25,7 @@ const viewNames = (arg("views") ?? "desktop,phone").split(",");
 //   desc:   a string, or (label) => string when BEFORE and AFTER show different things
 //   views:  limit to some viewports (default both)
 //   scrollEnd: also take "<name>-end" with the page's main scroller at the bottom
+//   measure: CSS selectors whose real clickable rectangles are recorded (phone only) into HIT-AREAS.json
 // ---------------------------------------------------------------------------------------------
 const openNewAgent = async (p) => {
   await p.clickAny(["aria:New agent, team or chat", "aria:New agent", "aria:New", "aria:Add"]);
@@ -35,7 +36,7 @@ const SHOTS = [
   // ---- onboarding, Simple path (fresh hub) ----
   { name: "01-onboard-account", hub: "onboard", anon: true, route: (c) => `#/setup/${c.setupCode}`, desc: "First screen on a fresh hub, before an account exists (#/setup/<code>)" },
   { name: "02-onboard-simple-agent", hub: "onboard", route: "#/welcome", desc: "Onboarding step 1 'Meet your agent', Simple selected (#/welcome)" },
-  { name: "03-onboard-simple-ai", hub: "onboard", cont: true, act: (p) => p.click("Continue"), desc: "Simple step 2 'Connect AI' (click Continue)" },
+  { name: "03-onboard-simple-ai", hub: "onboard", cont: true, act: (p) => p.click("Continue"), measure: ['[aria-label="Back"]'], desc: "Simple step 2 'Connect AI' (click Continue)" },
   { name: "04-onboard-simple-ai-more", hub: "onboard", cont: true, act: (p) => p.click("More AI options"), desc: "Simple step 2 with 'More AI options' expanded" },
   // ---- onboarding, Advanced path ----
   { name: "05-onboard-advanced-agent", hub: "onboard", cont: true, act: async (p) => { await p.click("aria:Back"); await p.click("Advanced"); }, desc: "Back to step 1, Advanced selected" },
@@ -59,7 +60,7 @@ const SHOTS = [
 
   // ---- agent creation + settings ----
   { name: "40-agents-list", hub: "app", route: "#/agents", desc: "Agents list (#/agents)" },
-  { name: "41-new-agent", hub: "app", route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: openNewAgent, desc: "The primary New agent flow, opened from the + menu (New agent)" },
+  { name: "41-new-agent", hub: "app", route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: openNewAgent, measure: ['[aria-label="Shuffle its look"]', '[aria-label="Change its look"]', '[aria-label="Close"]'], desc: "The primary New agent flow, opened from the + menu (New agent)" },
   { name: "42-new-agent-more", hub: "app", scrollEnd: true, route: (c, v) => v === "phone" ? "#/chats" : `#/c/${c.channelId}`, act: async (p) => { await openNewAgent(p); await p.clickAny(["aria:More options", "More options", "more options", "Advanced options", "aria:More"]); }, desc: "New agent flow with its 'More options' disclosure expanded" },
   { name: "43-agent-overview", hub: "app", route: (c) => `#/agents/${c.agents.scout}/overview`, desc: "Agent profile overview (Scout, Claude Code)" },
   { name: "44-agent-ai", hub: "app", route: (c) => `#/agents/${c.agents.scout}/model`, desc: "Agent > AI settings tab while the agent's device is offline" },
@@ -222,6 +223,8 @@ class Page {
 }
 
 const results = []; // { view, name, file, status, note }
+const measured = {}; // shot name -> selector -> [{ label, w, h }] (phone, real getBoundingClientRect, CSS px)
+const rects = (p, sel) => p.cdp.eval(`[...document.querySelectorAll(${JSON.stringify(sel)})].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; }).map((e) => { const r = e.getBoundingClientRect(); return { label: e.getAttribute("aria-label") || e.textContent.trim().slice(0, 30), w: Math.round(r.width), h: Math.round(r.height) }; })`);
 // our own throwaway Chrome (separate profile in the temp dir); its pid is written down so capture.sh can stop it if this dies
 const chrome = ctx.chromePort ? null : await launchChrome(ctx.tmpDir, ctx.chromeDebugPort);
 if (chrome) { ctx.chromePort = chrome.port; fs.writeFileSync(path.join(ctx.tmpDir, "chrome.pid"), String(chrome.pid)); }
@@ -265,6 +268,7 @@ for (const view of viewNames) {
       }
       if (shot.act) { await shot.act(p, hub); await p.settle(300, 4000); }
       await p.assertViewport();
+      if (shot.measure && view === "phone") for (const sel of shot.measure) (measured[shot.name] ??= {})[sel] = await rects(p, sel);
       await p.capture(file);
       if (shot.scrollEnd) {
         await p.scrollEnd();
@@ -307,6 +311,8 @@ const deskOnly = SHOTS.filter((s) => s.views && !s.views.includes("phone"));
 if (deskOnly.length) lines.push("", "Not captured on the phone, by design:", ...deskOnly.map((s) => `- ${s.name}: ${s.phoneNote ?? "desktop only"}`));
 fs.mkdirSync(outRoot, { recursive: true });
 fs.writeFileSync(path.join(outRoot, "INDEX.md"), lines.join("\n") + "\n");
+// hit areas measured during the shots; hit-areas.mjs adds its own (computers, grants, role picker) to the same file
+if (Object.keys(measured).length) fs.writeFileSync(path.join(outRoot, "HIT-AREAS.json"), JSON.stringify({ ref: (ctx.refFull ?? ctx.ref).slice(0, 8), viewport: "390x844 phone", shots: measured }, null, 1) + "\n");
 chrome?.stop();
 const failed = results.filter((r) => r.status !== "ok");
 console.log(`\n${results.length - failed.length} captured, ${failed.length} failed`);

@@ -1,11 +1,16 @@
-// Measures real phone hit rectangles (390x844) of the shared-computer and grant controls in a throwaway Chrome.
-// Usage (after seeding a throwaway hub with seed.mjs, from an env -i shell with a temp HOME):
-//   node docs/step1/tools/hit-areas.mjs <tmpDir> <hubBase> <seed ctx.json>
-import { CDP, launchChrome, sleep } from "./lib.mjs";
+// Measures real phone hit rectangles (390x844) of the shared-computer and grant controls, and the role picker's
+// options, in a throwaway Chrome. capture.sh runs it after shoot.mjs, under the same isolated environment:
+//   node docs/step1/tools/hit-areas.mjs --ctx <ctx.json>
+// It adds its results to <outDir>/<label>/HIT-AREAS.json (shoot.mjs writes the per-shot measurements there first).
+import { CDP, assertIsolatedEnv, launchChrome, sleep } from "./lib.mjs";
 import fs from "node:fs";
-const [, , tmp, base, ctxPath] = process.argv;
-const ctx = JSON.parse(fs.readFileSync(ctxPath, "utf8"));
-const chrome = await launchChrome(tmp, 9441);
+import path from "node:path";
+const full = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf("--ctx") + 1], "utf8"));
+assertIsolatedEnv(process.env, full.tmpDir, "hit-areas.mjs");
+const ctx = full.B;
+const base = ctx.base;
+const chrome = await launchChrome(full.tmpDir, full.chromeDebugPort);
+fs.writeFileSync(path.join(full.tmpDir, "chrome.pid"), String(chrome.pid));
 const c = await CDP.open(chrome.port);
 await c.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
 await c.send("Emulation.setTouchEmulationEnabled", { enabled: true });
@@ -30,6 +35,9 @@ if (ctx.nodes.memberDevice) {
   await sleep(1200);
   out.rolePicker = await ev(`[...document.querySelectorAll("select")].filter((s) => [...s.options].some((o) => /Server/.test(o.textContent))).flatMap((s) => [...s.options].map((o) => ({ text: o.textContent, disabled: o.disabled, title: o.title || null })))`);
 }
-console.log(JSON.stringify(out, null, 1));
+const file = path.join(full.outDir, full.label, "HIT-AREAS.json");
+const prev = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { ref: (full.refFull ?? full.ref).slice(0, 8), viewport: "390x844 phone" };
+fs.writeFileSync(file, JSON.stringify({ ...prev, ...out }, null, 1) + "\n");
+console.log(`hit areas written to ${path.relative(full.outDir, file)}`);
 chrome.stop();
 process.exit(0);
