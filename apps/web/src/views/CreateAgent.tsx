@@ -25,7 +25,7 @@ import { defaultComputer, resolveComputer, vmOnDevice, withComputer, type Comput
 import { MoreOptions } from "../components/MoreOptions.tsx";
 import { useFeature } from "../features.ts";
 import { useComputerMode } from "../computerMode.ts";
-import { LookEditorScreen, LookRows } from "./LookEditor.tsx";
+import { DescribeLook, LookEditorScreen, LookRows } from "./LookEditor.tsx";
 import { useNarrow } from "../components/SetupShell.tsx";
 import { Button, Field, harnessLabel, Input, Modal, Pill, Textarea, cx, touchFirst } from "../components/ui.tsx";
 
@@ -817,8 +817,9 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
                 )}
                 {/* its look, one row per kind: every choice in view, a long row scrolls sideways */}
                 {!compact && (
-                  <div className="mt-3 w-full">
+                  <div className="mt-3 w-full space-y-3">
                     <LookRows value={look} onChange={setAppearance} name={finalHandle} />
+                    <DescribeLook look={look} onPick={setAppearance} hint={false} size={40} />
                   </div>
                 )}
               </fieldset>
@@ -1009,6 +1010,9 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
                       <section className="space-y-1.5">
                         <span className={LABEL}>Look</span>
                         <LookRows value={look} onChange={setAppearance} name={finalHandle} />
+                        <div className="pt-1.5">
+                          <DescribeLook look={look} onPick={setAppearance} hint={false} size={44} />
+                        </div>
                       </section>
                     )}
                     {compact && !invite && (

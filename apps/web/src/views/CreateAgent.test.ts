@@ -13,6 +13,7 @@ import { AskBeforePage } from "./settings/workspace.tsx";
 import { LiveScreen, ScreenThumb } from "../components/Screen.tsx";
 import { mayLeave } from "../router.ts";
 import type { Agent } from "@bubble-ai/core";
+import type { GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 
 // Run component handlers and effects without adding a DOM/test-renderer dependency.
 // Child elements stay unrendered; each mounted component has its own hook state.
@@ -687,6 +688,29 @@ describe("New agent from the + menu (compact)", () => {
     expect(creates()[0][2]).toMatchObject({ useDefaults: true, harness: "codex", model: "gpt-6.1-sol" });
   });
 
+  it("describes a look under More options → Look, keeping the name and model, and creates with it", async () => {
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac" });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [mac], onClose() {}, initialName: "Pip" }));
+    await tick();
+    m.render();
+    field(m.tree, "Model").props.onChange({ target: { value: "gpt-6.1-sol" } });
+    m.render();
+    expect(named(m.tree, "DescribeLook")).toBeUndefined();
+    moreOptions(m).props.onClick();
+    m.render();
+    const describe = named(m.tree, "DescribeLook");
+    expect(describe).toBeDefined();
+    const described = { color: "#5fe08a", hat: "beanie", parts: true } as const;
+    describe.props.onPick(described);
+    m.render();
+    expect(named(m.tree, "DescribeLook").props.look).toMatchObject(described);
+    expect(field(m.tree, "Name").props.value).toBe("Pip");
+    expect(field(m.tree, "Model").props.value).toBe("gpt-6.1-sol");
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ name: "Pip", model: "gpt-6.1-sol", settings: { appearance: described } });
+  });
+
   it("Auto is sent as Auto (null), never left out for the hub to fill with a saved model", async () => {
     hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac" });
     const m = mount(() => CreateAgent({ compact: true, nodes: [mac], onClose() {} }));
@@ -846,5 +870,26 @@ describe("screen regressions", () => {
     m.render();
     await tick();
     expect(api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Describe a look", () => {
+  it("draws four from a few words on Enter without submitting the New agent form, and picks one", async () => {
+    const { DescribeLook } = await import("./LookEditor.tsx");
+    const onPick = vi.fn();
+    const m = mount(() => DescribeLook({ look: { color: "#4dabf7" } as GhostAppearance, onPick }));
+    m.render();
+    field(m.tree, "Describe its look").props.onChange({ target: { value: "a green bubble with a beanie" } });
+    m.render();
+    const enter = { key: "Enter", preventDefault: vi.fn() };
+    field(m.tree, "Describe its look").props.onKeyDown(enter);
+    expect(enter.preventDefault).toHaveBeenCalled();
+    m.render();
+    const picks = find(m.tree, (el) => el.props?.role === "radiogroup")!.props.children as { props: { onClick(): void } }[];
+    expect(picks).toHaveLength(4);
+    picks[2].props.onClick();
+    expect(onPick).toHaveBeenCalledTimes(1);
+    // and nothing inside it is a form (it sits inside New agent's)
+    expect(find(m.tree, (el) => el.type === "form")).toBeUndefined();
   });
 });

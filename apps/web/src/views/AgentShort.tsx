@@ -21,9 +21,9 @@ import { AgentAvatar, Menu, cx } from "../components/ui.tsx";
 import { prettyModel } from "../components/EffortSlider.tsx";
 import { InPlace, Toggle } from "./AgentSections.tsx";
 import { runsOnDevice } from "./AgentComputer.tsx";
-import { LookEditor, withParts } from "./LookEditor.tsx";
+import { DescribeLook, LookEditor, withParts } from "./LookEditor.tsx";
 import { VoiceChat } from "./AgentProfile.tsx";
-import { BOARD_COLORS, looksFromWords } from "./lookWords.ts";
+import { BOARD_COLORS } from "./lookWords.ts";
 import { mergeLook, uploadFace } from "../components/lookPhoto.tsx";
 import { useComputerMode } from "../computerMode.ts";
 import { agentReadiness, agentRunsOn, runsOnChoices, runsOnMove, useDevices } from "../devices.ts";
@@ -423,8 +423,6 @@ export function BubbleLook({ agent, onDirty, active }: { agent: Agent; onDirty: 
 /** Colour · Describe · Style, a big preview, and the pick: shared by Bubble look and the New agent sheet. */
 export function BubblePicker({ look, onChange, name, onReset, start = "colour", size = 120 }: { look: GhostAppearance; onChange: (look: GhostAppearance) => void; name: string; onReset?: () => void; start?: LookMode; size?: number }) {
   const [mode, setMode] = useState<LookMode>(start);
-  const [words, setWords] = useState("");
-  const [options, setOptions] = useState<GhostAppearance[] | null>(null);
   const modes: [LookMode, string][] = [
     ["colour", "Colour"],
     ["describe", "Describe"],
@@ -472,29 +470,8 @@ export function BubblePicker({ look, onChange, name, onReset, start = "colour", 
         </div>
       )}
       {mode === "describe" && (
-        <div className="r11-grp flex flex-col gap-3.5 p-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (words.trim()) setOptions(looksFromWords(words));
-            }}
-            className="flex gap-2"
-          >
-            <input value={words} onChange={(e) => setWords(e.target.value)} placeholder="A calm green bubble with freckles" aria-label="Describe its look" maxLength={120} className="h-10 min-w-0 flex-1 rounded-[12px] bg-hover px-3 text-[15px] text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-ring/40" />
-            <button type="submit" disabled={!words.trim()} className="r11-done h-10! disabled:opacity-40">
-              Show
-            </button>
-          </form>
-          {options && (
-            <div role="radiogroup" aria-label="Pick one" className="grid grid-cols-4 gap-2">
-              {options.map((o, i) => (
-                <button key={i} type="button" role="radio" aria-checked={JSON.stringify(o) === JSON.stringify(look)} aria-label={`Look ${i + 1}`} onClick={() => bubble(o)} className={cx("grid aspect-square place-items-center rounded-[14px] outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40", JSON.stringify(o) === JSON.stringify(look) && "shadow-[inset_0_0_0_2px_var(--ink)]")}>
-                  <Ghost look={o} size={52} animate={false} ambient={false} label="" />
-                </button>
-              ))}
-            </div>
-          )}
-          {!options && <p className="text-[13px] text-muted">A few words: a colour, a hat, glasses, a smile. Pick from four.</p>}
+        <div className="r11-grp p-4">
+          <DescribeLook look={look} onPick={bubble} />
         </div>
       )}
       {mode === "photo" && <PhotoPick look={look} onChange={onChange} />}
