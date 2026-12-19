@@ -80,7 +80,7 @@ const SHOTS = [
   { name: "64-shared-computer-new", hub: "app", route: "#/computers", act: async (p) => { await p.clickAny(["aria:New shared computer", "New shared computer", "aria:New", "New"]); await p.waitAny(["New shared computer", "Shared computer"]); }, desc: "Computers > the 'New shared computer' picker sheet" },
   { name: "65-device-role-member", hub: "app", as: "member", route: (c) => c.nodes.memberDevice ? `#/computers/d/${c.nodes.memberDevice}` : (() => { throw new Error("no member-owned device was seeded"); })(), desc: "A member's own device page (Sam's laptop, offline) signed in as that member (the role picker as the owner of the device sees it)" },
   { name: "66-device-role-owner-view", hub: "app", route: (c) => c.nodes.memberDevice ? `#/computers/d/${c.nodes.memberDevice}` : (() => { throw new Error("no member-owned device was seeded"); })(), desc: "The same member-owned device page, signed in as the workspace owner (Maya)" },
-  { name: "68-device-role-picker", hub: "app", route: (c) => c.nodes.memberDevice ? `#/computers/d/${c.nodes.memberDevice}` : (() => { throw new Error("no member-owned device was seeded"); })(), act: async (p) => { await p.clickAny(["Role", "aria:Role"]); await sleep(400); }, desc: "The role picker opened on Sam's laptop (a member's Personal device) as the workspace owner: only Server is offered, the others say why they're disabled" },
+  { name: "68-device-role-picker", hub: "app", route: (c) => c.nodes.memberDevice ? `#/computers/d/${c.nodes.memberDevice}` : (() => { throw new Error("no member-owned device was seeded"); })(), act: async (p) => { await p.clickAny(["Role", "aria:Role"]); await sleep(400); }, desc: "Sam's laptop (a member's Personal device) > More, as the workspace owner: the Role row says 'Only Sam Baker can change this.' (the native select's options: Server enabled; Compute, Personal and Thin disabled with that reason; recorded by hit-areas.mjs in HIT-AREAS.json)" },
   { name: "67-nav-back-refresh", hub: "app", route: (c) => `#/computers/d/${c.nodes.mac}`, act: async (p, c) => { await p.nav(`#/computers/${c.computerId}`); await p.back(); await p.reload(); }, desc: "Navigation sequence: device page, then the shared computer page, then browser Back, then a page refresh. Shows the device page it lands on" },
 
   // ---- memory ----
@@ -291,8 +291,8 @@ for (const view of viewNames) {
 // ---- INDEX.md ----
 const lines = [
   `# Screenshots: ${ctx.label}`, "",
-  `Source ref: \`${ctx.ref}\` (${ctx.refFull ?? ""})  `,
-  `Captured: ${new Date().toISOString()}  `,
+  `- Source ref: \`${ctx.ref}\` (${ctx.refFull ?? ""})`,
+  `- Captured: ${new Date().toISOString()}`,
   "Desktop 1440x900 at 1x; phone 390x844 at 2x (mobile emulation, touch). Animations are off; random names and looks use a fixed seed.",
   "Onboarding shots come from fresh hubs (no account, nothing seeded). Everything else comes from one seeded throwaway hub, a small bakery called Meadows:",
   `- ${ctx.B.fixtures ?? "(fixture summary missing from the seed output)"}`,
