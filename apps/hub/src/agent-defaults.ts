@@ -50,11 +50,15 @@ export function saveAgentDefaults(store: Store, workspaceId: string, patch: Part
 export function agentDefaults(store: Store, workspaceId: string): AgentDefaults {
   const saved = savedAgentDefaults(store, workspaceId);
   const nodes = store.nodes(workspaceId);
-  const known = (nodeId: string | null | undefined) => !!nodeId && nodes.some((n) => n.id === nodeId);
+  // a thin device never takes agents: a default saved before it became thin falls back like any
+  // device that's gone, to the same next choice every time (the latest agent's device, else the
+  // first by name that can run VMs, else the first by name)
+  const eligible = nodes.filter((n) => n.kind !== "thin");
+  const known = (nodeId: string | null | undefined) => !!nodeId && eligible.some((n) => n.id === nodeId);
   const canRunVms = (nodeId: string) => !!store.nodeCapabilities(nodeId)?.vm.ok;
   const latest = store.agents(workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 
-  const nodeId = known(saved.nodeId) ? saved.nodeId! : known(latest?.nodeId) ? latest!.nodeId! : (nodes.find((n) => canRunVms(n.id)) ?? nodes[0])?.id ?? null;
+  const nodeId = known(saved.nodeId) ? saved.nodeId! : known(latest?.nodeId) ? latest!.nodeId! : (eligible.find((n) => canRunVms(n.id)) ?? eligible[0])?.id ?? null;
   // a tool that's signed in beats one that would fail its first run; "can't tell" beats "signed out".
   // Its device says first; another device's sign-in counts when its own can't tell.
   const offered = [...(nodeId ? [nodeId] : []), ...nodes.map((n) => n.id)].flatMap((id) => store.nodeCatalog(id));

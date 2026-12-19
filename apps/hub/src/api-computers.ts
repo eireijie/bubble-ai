@@ -1001,17 +1001,33 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       reply,
     );
     if (!body) return;
-    const node = store.node(body.nodeId);
-    if (!node || node.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown device" });
-    if (node.ownerId !== c.actor.id && !node.shared) return reply.code(403).send({ error: `only the person who connected ${node.name} can bring in agents from it` });
-    if (store.agentByHandle(c.workspaceId, body.handle)) return reply.code(409).send({ error: "handle taken" });
-    if (body.computerId && !own(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
+    /** Where it would go, checked before asking the device and again after (its role, sharing or the handle may change meanwhile). */
+    const placementProblem = (): { status: number; error: string } | null => {
+      const node = store.node(body.nodeId);
+      if (!node || node.workspaceId !== c.workspaceId) return { status: 400, error: "unknown device" };
+      const thinWhy = thinDeviceProblem(store, node.id);
+      if (thinWhy) return { status: 409, error: thinWhy };
+      if (node.ownerId !== c.actor.id && !node.shared) return { status: 403, error: `only the person who connected ${node.name} can bring in agents from it` };
+      if (store.agentByHandle(c.workspaceId, body.handle)) return { status: 409, error: "handle taken" };
+      if (body.computerId) {
+        const comp = own(c, body.computerId);
+        if (!comp) return { status: 400, error: "unknown computer" };
+        const compThin = thinDeviceProblem(store, comp.nodeId);
+        if (compThin) return { status: 409, error: compThin };
+      }
+      return null;
+    };
+    const before = placementProblem();
+    if (before) return reply.code(before.status).send({ error: before.error });
+    const node = store.node(body.nodeId)!;
     let found: DiscoveredAgent;
     try {
       found = (await computers.nodeRequest(node.id, (requestId) => ({ type: "read_agent", requestId, key: body.key }), 30_000)) as DiscoveredAgent;
     } catch (err) {
       return fail(reply, err);
     }
+    const after = placementProblem();
+    if (after) return reply.code(after.status).send({ error: after.error });
     const harness = body.harness ?? found.harness;
     const agent = store.createAgent({ workspaceId: c.workspaceId, handle: body.handle, name: body.name ?? found.name.slice(0, 80), harness, model: found.model ?? null, nodeId: node.id, computerId: body.computerId, instructions: (found.instructions ?? "").slice(0, 20_000) });
     // like any new agent, it remembers who brought it in and answers only them to start with

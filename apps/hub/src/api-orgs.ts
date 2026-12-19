@@ -9,7 +9,7 @@ import { HARNESS } from "./api-computers.ts";
 import { agentDefaults, saveAgentDefaults } from "./agent-defaults.ts";
 import { setWorkspaceFeatures, workspaceFeatures } from "./features.ts";
 import type { Hub } from "./hub.ts";
-import { homeDevice, sharedComputer, sharedComputers } from "./shared-computer.ts";
+import { homeDevice, sharedComputer, sharedComputers, thinDeviceProblem } from "./shared-computer.ts";
 
 interface Helpers {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { owner?: boolean; user?: boolean; member?: boolean; hubOwner?: boolean }): Caller | null;
@@ -304,6 +304,8 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     );
     if (!body) return;
     if (body.nodeId && store.node(body.nodeId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown device" });
+    const thinWhy = thinDeviceProblem(store, body.nodeId);
+    if (thinWhy) return reply.code(409).send({ error: thinWhy });
     saveAgentDefaults(store, c.workspaceId, body);
     return agentDefaults(store, c.workspaceId);
   });

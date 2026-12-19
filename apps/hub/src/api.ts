@@ -1389,6 +1389,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
         computerId = placed.computerId;
       } else if (placed.waits && (nodeId ?? null) === placed.nodeId) settings = { ...settings, waitsForShared: true };
     }
+    // never on a thin device, whatever the defaults or its maker's device say: checked here, before
+    // a VM or the agent is made (nothing below waits, so nothing can change in between)
+    const thinWhy = thinDeviceProblem(store, nodeId) ?? (computerId ? thinDeviceProblem(store, store.computer(computerId)?.nodeId) : null);
+    if (thinWhy) return reply.code(409).send({ error: thinWhy });
     const caps = nodeId ? store.nodeCapabilities(nodeId) : null;
     if (computerId) {
       // placed on the shared computer above
