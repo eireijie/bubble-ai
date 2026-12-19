@@ -6,11 +6,27 @@ Reproducible, isolated before/after screenshots of the Bubble web app.
 
 BEFORE is `fdd5e81b`; AFTER is the branch HEAD. Output goes to `docs/step1/screens/<label>/{desktop,phone}/NN-name.png` plus `INDEX.md`.
 
-What it does: exports the ref with `git archive` into a temp dir, runs `npm ci` and `npm run build` there, starts three throwaway hubs on spare ports (never 4747; from 4871 up) with an empty environment, a temp HOME and `BUBBLE_DATA_DIR`, `BUBBLE_DISCOVER=0`, `BUBBLE_SIGNIN_RELAY=off`: A (fresh, desktop onboarding), P (fresh, phone onboarding), B (seeded, in-app screens). Then `seed.mjs` seeds B, and `shoot.mjs` drives its own headless Chrome (separate profile, CDP over Node's global WebSocket, no npm deps). Only the processes it started are stopped. The temp dir is removed on success and kept (path printed) on failure.
+## Isolation contract
+
+Nothing from the invoking shell's environment, home directory, keychain or browser profile is used.
+
+- Every stage that builds or drives the app (`npm ci`, `npm run build`, port probing, `curl` health checks, `shoot.mjs`, and Chrome) runs under `env -i` and receives exactly: `PATH` (copied, so node and Chrome can be found), `LANG=en_US.UTF-8`, `HOME=<tmp>/home`, `TMPDIR=<tmp>/tmp` and `npm_config_cache=<tmp>/npm-cache`. `<tmp>` is the run's own `mktemp -d` directory. macOS also adds `__CF_USER_TEXT_ENCODING` to every process by itself; it is allowed and holds no secret.
+- The npm cache is disposable and empty at the start (`npm ci --prefer-offline` falls back to the network). The real `~/.npm` is never read or written.
+- The three hubs and the seed script get their own `env -i` environment: `PATH`, `LANG`, `TMPDIR=<tmp>/tmp`, a per-hub `HOME=<tmp>/hub<X>/home`, plus the hub's own settings (`BUBBLE_DATA_DIR`, `BUBBLE_DISCOVER=0`, `BUBBLE_SIGNIN_RELAY=off`, `PORT`, `HOST=127.0.0.1`). Hubs listen on 127.0.0.1 only, on ports from 4871 up, never 4747.
+- Chrome is spawned with an explicit `{ PATH, HOME, TMPDIR, LANG }` (not `process.env`), a separate `--user-data-dir=<tmp>/chrome`, and on macOS `--use-mock-keychain --password-store=basic` (the same flags `apps/node/test/fill-login.test.ts` uses), so it cannot reach the login keychain or saved passwords. Other flags: `--headless=new --no-first-run --no-default-browser-check --disable-gpu --hide-scrollbars --mute-audio` and remote debugging on a spare local port.
+- Self-check: before the build, before seeding and before shooting, `node lib.mjs --env-check <tmp>` runs under the same environment and fails (naming variables only, never values) if `HOME` or `TMPDIR` is not inside `<tmp>` or if any variable is outside the allowlist. `shoot.mjs` repeats the check on itself, and `launchChrome` checks the Chrome environment before spawning.
+- Still shared with the real machine: the git object store (`git archive <ref>` reads committed files only, no checkout; git itself runs with the caller's environment), the Chrome and Node binaries, the network for `npm ci` (public registry only; no credentials are sent), and the loopback interface.
+- Output is written to `docs/step1/screens/<label>/`, or to `$OUT_DIR/<label>/` if `OUT_DIR` (absolute path) is set. Only that `<label>` folder is replaced.
+
+`capture.sh --check-env <ref> <label>` creates the temp dir and runs only the self-check, prints the variable names, and exits (no build, no hubs, no Chrome). Labels are `before`, `after` or `scratch-<name>`.
+
+## What it does
+
+Exports the ref with `git archive` into a temp dir, runs `npm ci` and `npm run build` there, starts three throwaway hubs on spare ports (never 4747; from 4871 up) with an empty environment, a temp HOME and `BUBBLE_DATA_DIR`, `BUBBLE_DISCOVER=0`, `BUBBLE_SIGNIN_RELAY=off`: A (fresh, desktop onboarding), P (fresh, phone onboarding), B (seeded, in-app screens). Then `seed.mjs` seeds B, and `shoot.mjs` drives its own headless Chrome (separate profile, CDP over Node's global WebSocket, no npm deps). Only the processes it started are stopped. The temp dir is removed on success and kept (path printed) on failure.
 
 - `seed.mjs`: Meadows Bakery demo via the HTTP API (account, 2 workspaces, 6 vault notes, 2 offline devices, 3 agents on claude-code/codex/hermes, a channel and a DM with agent-authored messages via agent tokens). Only device capabilities and the stopped shared-computer record are written into the throwaway SQLite file, because they need a real device.
 - `shoot.mjs`: the single `SHOTS` array is the shot list; edit it once and both runs stay aligned. Failures are recorded in INDEX.md, not skipped silently.
-- Needs: Node 22, Google Chrome at the default macOS path (override with `CHROME_BIN`), network for `npm ci` (or a warm npm cache).
+- Needs: Node 22, Google Chrome at the default macOS path (override with `CHROME_BIN`), network for `npm ci` (the npm cache is a fresh one per run, so installs take longer).
 - A run takes about 2.5 to 3 minutes.
 - Not stable between runs: clock text (message times, "last seen"), and random names in the New agent sheet (Math.random is seeded but call order varies by viewport).
 - The AFTER run needs the same ref syntax with the branch HEAD committed (it archives a commit, so uncommitted edits are not captured). If AFTER changes route names or labels, update the click texts in `SHOTS`.

@@ -5,11 +5,14 @@
 // The shot list is the ONE array SHOTS below: the AFTER run uses the same names so files line up one to one.
 import fs from "node:fs";
 import path from "node:path";
-import { CDP, api, sleep, launchChrome } from "./lib.mjs";
+import { CDP, api, sleep, launchChrome, assertIsolatedEnv } from "./lib.mjs";
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const ctx = JSON.parse(fs.readFileSync(arg("ctx"), "utf8"));
 const only = arg("only");
+// self-check before anything else: this process (and so Chrome, which gets its own explicit env) must be isolated
+assertIsolatedEnv(process.env, ctx.tmpDir, "shoot.mjs");
+console.log(`[env-check] shoot.mjs environment ok: ${Object.keys(process.env).sort().join(" ")}`);
 const VIEWS = { desktop: { width: 1440, height: 900, dpr: 1, mobile: false }, phone: { width: 390, height: 844, dpr: 2, mobile: true } };
 const viewNames = (arg("views") ?? "desktop,phone").split(",");
 

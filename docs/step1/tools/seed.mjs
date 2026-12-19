@@ -7,11 +7,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
-import { api } from "./lib.mjs";
+import { api, assertIsolatedEnv } from "./lib.mjs";
 
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i > 0 ? process.argv[i + 1] : d; };
 const base = arg("base"), dataDir = arg("data"), src = arg("src"), out = arg("out");
-if (!base || !dataDir || !src || !out) throw new Error("usage: seed.mjs --base URL --data DIR --src SNAPSHOT --out ctx.json");
+if (!base || !dataDir || !src || !out) throw new Error("usage: seed.mjs --base URL --data DIR --src SNAPSHOT --out ctx.json [--tmp RUNDIR]");
+const tmp = arg("tmp");
+if (tmp) assertIsolatedEnv(process.env, tmp, "seed.mjs"); // names only if it fails
 const require = createRequire(path.join(src, "package.json"));
 
 const OWNER = { email: "maya@meadows.test", name: "Maya Fields", password: "meadows-demo-1" };
