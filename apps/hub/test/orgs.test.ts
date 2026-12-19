@@ -161,6 +161,9 @@ describe("agent defaults", () => {
     expect((await api("PUT", "/api/settings/agent-defaults", { models: { "claude-code": null } })).data.models).toEqual({ codex: "sol" });
     expect((await api("PUT", "/api/settings/agent-defaults", { models: { nope: "x" } })).status).toBe(400);
     expect((await api("POST", "/api/agents", { handle: "permodel", name: "Per", harness: "codex", useDefaults: true })).data).toMatchObject({ harness: "codex", model: "sol" });
+    // the New agent form sends the Model it shows: Auto is null, and stays Auto despite a saved model
+    expect((await api("POST", "/api/agents", { handle: "autoauto", name: "Auto", harness: "codex", model: null, useDefaults: true })).data).toMatchObject({ harness: "codex", model: null });
+    expect((await api("POST", "/api/agents", { handle: "picksol", name: "Pick", harness: "codex", model: "luna", useDefaults: true })).data).toMatchObject({ harness: "codex", model: "luna" });
     await api("PUT", "/api/settings/agent-defaults", { models: { codex: null } });
   });
 

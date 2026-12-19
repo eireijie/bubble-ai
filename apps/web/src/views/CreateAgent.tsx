@@ -190,6 +190,8 @@ export interface AgentDefaults {
   /** "device": on its device directly (the default once one is connected); "none": no computer */
   computer: "device" | "shared" | "own-vm" | "none";
   nodeId: string | null;
+  /** A saved model for each AI app; one left out uses `model` when it is the default app. */
+  models?: Record<string, string>;
 }
 
 type AiChoice = { id: string; label: string; notInstalled: boolean; signedOut: boolean };
@@ -376,6 +378,12 @@ const TILE_OFF = "border-line bg-panel hover:bg-hover";
 type Place = { kind: "auto" } | ComputerChoice;
 
 /** The efforts a model offers, else its harness's, else the usual three. */
+/** The model saved for this AI app (what the hub would fill in), or "" for Auto. */
+export function savedModelFor(d: AgentDefaults | null | "error", harness: string): string {
+  if (!d || d === "error") return "";
+  return d.models?.[harness] ?? (harness === d.harness ? (d.model ?? "") : "");
+}
+
 function effortsFor(h: { models?: { id: string; efforts?: string[] }[]; efforts?: string[]; defaultModel?: string } | undefined, model: string): string[] {
   const m = h?.models?.find((x) => x.id === (model || h?.defaultModel));
   const list = m?.efforts ?? h?.efforts ?? [];
@@ -477,10 +485,10 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
   useEffect(() => {
     let live = true;
     // no default AI to use: start on one that's signed in on its device
-    const startSignedIn = () => {
+    const startSignedIn = (d: AgentDefaults | "error") => {
       const on = nodes.find((n) => n.id === nodeId);
       const pick = preferSignedIn((on?.harnesses ?? []).map((h) => h.id), (id) => accountsSignedIn(on?.harnesses?.find((h) => h.id === id)?.accounts));
-      if (pick && !aiPicked.current) (setHarness(pick), setAiSet(true));
+      if (pick && !aiPicked.current) (setHarness(pick), setModel(savedModelFor(d, pick)), setAiSet(true));
     };
     // without defaults, it works where the device offers (its own computer there, usually)
     const placeHere = (id: string) => {
@@ -492,17 +500,14 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
         setDefaults(d);
         if (defaultsNeedPicking(d)) {
           aiPicked.current = true;
-          startSignedIn();
+          startSignedIn(d);
         }
         if (!aiPicked.current) {
           // the defaults' AI isn't installed on this device while another is: start on one that is
           const on = nodes.find((n) => n.id === nodeId);
           const here = (on?.harnesses ?? []).map((h) => h.id);
-          if (d.harness && here.length && !here.includes(d.harness)) startSignedIn();
-          else {
-            if (d.harness) (setHarness(d.harness), setAiSet(true));
-            if (d.model) setModel(d.model);
-          }
+          if (d.harness && here.length && !here.includes(d.harness)) startSignedIn(d);
+          else if (d.harness) (setHarness(d.harness), setModel(savedModelFor(d, d.harness)), setAiSet(true));
         }
         if (d.nodeId && !startOn && usable.some((n) => n.id === d.nodeId)) setNodeId(d.nodeId);
       },
@@ -511,7 +516,7 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
         // an older hub has no defaults: pick here instead
         setDefaults("error");
         aiPicked.current = true;
-        startSignedIn();
+        startSignedIn("error");
         placeHere(nodeId);
       },
     );
@@ -533,8 +538,8 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
     if (patch.harness !== undefined) setAiSet(true);
     if (patch.harness !== undefined && patch.harness !== harness) {
       setHarness(patch.harness);
-      // a model belongs to its harness: the new one starts on its own default
-      setModel("");
+      // a model belongs to its harness: the new one starts on the model saved for it, else Auto
+      setModel(savedModelFor(defaults, patch.harness));
       setEffort("");
     }
     if (patch.model !== undefined) setModel(patch.model);
@@ -659,8 +664,9 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
         };
         const common = { name: cleanName, handle: finalHandle, instructions };
         if (useDefaults) {
-          // the AI picked here, the rest placed by your defaults
-          const ai = (aiPicked.current || compact) && !external ? { harness, ...(model.trim() ? { model: model.trim() } : {}) } : {};
+          // the AI picked here, the rest placed by your defaults. The Model shown is what's sent:
+          // Auto is null, never left out (left out, the hub would fill in a saved model)
+          const ai = (aiPicked.current || compact) && !external ? { harness, model: model.trim() || null } : {};
           const where = devicePicked.current && nodeId && !external ? { nodeId } : {};
           a = await api<Agent>("POST", "/api/agents", { ...common, ...ai, ...where, useDefaults: true, settings });
         } else {

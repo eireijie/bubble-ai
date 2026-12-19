@@ -687,6 +687,52 @@ describe("New agent from the + menu (compact)", () => {
     expect(creates()[0][2]).toMatchObject({ useDefaults: true, harness: "codex", model: "gpt-6.1-sol" });
   });
 
+  it("Auto is sent as Auto (null), never left out for the hub to fill with a saved model", async () => {
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac" });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [mac], onClose() {} }));
+    await tick();
+    m.render();
+    expect(field(m.tree, "Model").props.value).toBe("gpt-6-luna");
+    field(m.tree, "Model").props.onChange({ target: { value: "" } });
+    m.render();
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ useDefaults: true, harness: "codex", model: null });
+    expect(creates()[0][2]).toHaveProperty("model", null);
+  });
+
+  it("switching AI app shows that app's saved model, and sends what it shows", async () => {
+    const both = { ...mac, harnesses: [...(mac.harnesses ?? []), { id: "hermes", accounts: { default: true }, models: [{ id: "hermes-4", label: "Hermes 4" }] }] } as unknown as NodeInfo;
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac", models: { hermes: "hermes-4" } });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [both], onClose() {} }));
+    await tick();
+    m.render();
+    named(m.tree, "AiPicker").props.onPick("hermes");
+    m.render();
+    // the model saved for Hermes is the one shown, not a blank "Auto" hiding it
+    expect(field(m.tree, "Model").props.value).toBe("hermes-4");
+    // picking Auto there really is Auto
+    field(m.tree, "Model").props.onChange({ target: { value: "" } });
+    m.render();
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ harness: "hermes", model: null });
+  });
+
+  it("an AI app with nothing saved starts on Auto and sends null", async () => {
+    const both = { ...mac, harnesses: [...(mac.harnesses ?? []), { id: "hermes", accounts: { default: true }, models: [{ id: "hermes-4", label: "Hermes 4" }] }] } as unknown as NodeInfo;
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac" });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [both], onClose() {} }));
+    await tick();
+    m.render();
+    named(m.tree, "AiPicker").props.onPick("hermes");
+    m.render();
+    expect(field(m.tree, "Model").props.value).toBe("");
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ harness: "hermes", model: null });
+  });
+
   it("with no default AI, asks for one: nothing is picked unseen and Create waits", async () => {
     hub({ harness: null, model: null, computer: "none", nodeId: null });
     const m = mount(() => CreateAgent({ compact: true, nodes: [device("bare")], onClose() {} }));
