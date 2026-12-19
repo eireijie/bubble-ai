@@ -202,6 +202,30 @@ describe("taking a grant back", () => {
     expect(await code(there.channels())).toBe(403);
   });
 
+  it("keeps who wrote the visitor's old messages, without letting it back in", async () => {
+    const homeName = hub.store.workspace(home)!.name;
+    const told = vi.spyOn(hub, "broadcast");
+    await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "edit" });
+    // both sides hear that who's visiting changed, so an open Shop reloads its names
+    expect(told.mock.calls.filter(([, e]) => (e as { type: string }).type === "grants_changed").map(([w]) => w).sort()).toEqual([home, shop].sort());
+    const posted = await scoutIn(shop).send(shopGeneral, "Before the grant went");
+    told.mockClear();
+    await ownerShop.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`);
+    expect(told.mock.calls.filter(([, e]) => (e as { type: string }).type === "grants_changed").map(([w]) => w).sort()).toEqual([home, shop].sort());
+    told.mockRestore();
+    // no longer let in, and not one of Shop's agents
+    expect(await ownerShop.request("GET", "/api/workspace/agent-grants")).toEqual([]);
+    expect((await ownerShop.request("GET", "/api/agents")).map((a: { id: string }) => a.id)).not.toContain(scout.id);
+    // its message is still there, and still says who wrote it and where it's from
+    expect(hub.store.message(posted.id)!.author).toEqual({ kind: "agent", id: scout.id });
+    expect(await ownerShop.request("GET", "/api/workspace/visitor-names")).toEqual([{ agentId: scout.id, name: "Scout", handle: "scout", appearance: null, fromWorkspace: { id: home, name: homeName } }]);
+    // the name lets it do nothing
+    expect(await code(scoutIn(shop).channels())).toBe(403);
+    // only people read names; Home (which it never visited) has none; agents can't ask
+    expect(await owner.request("GET", "/api/workspace/visitor-names")).toEqual([]);
+    expect(await code(scout.api.request("GET", "/api/workspace/visitor-names"))).toBe(403);
+  });
+
   it("is refused to someone who owns neither side", async () => {
     await owner.request("POST", `/api/agents/${scout.id}/grants`, { workspaceId: shop, access: "read" });
     expect(await code(member.request("DELETE", `/api/agents/${scout.id}/grants/${shop}`))).toBe(403);

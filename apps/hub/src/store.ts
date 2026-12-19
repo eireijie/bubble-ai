@@ -188,6 +188,30 @@ export class Store {
     this.db.prepare("DELETE FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").run(agentId, workspaceId);
   }
 
+  /**
+   * Who a visiting agent was, kept for the workspace it visited: its name, handle, look and home
+   * workspace's name, saved when it's let in and each time it posts. A grant taken back (or the agent
+   * deleted) leaves this, so its old messages still say who wrote them; it grants nothing.
+   */
+  rememberVisitor(workspaceId: string, agentId: string) {
+    const a = this.agent(agentId);
+    const from = a && this.workspace(a.workspaceId);
+    if (!a || !from || a.workspaceId === workspaceId) return;
+    this.db
+      .prepare(
+        "INSERT INTO visitor_names (workspace_id, agent_id, name, handle, appearance_json, from_workspace_id, from_workspace_name, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET name = excluded.name, handle = excluded.handle, appearance_json = excluded.appearance_json, from_workspace_id = excluded.from_workspace_id, from_workspace_name = excluded.from_workspace_name, updated_at = excluded.updated_at",
+      )
+      .run(workspaceId, a.id, a.name, a.handle, a.settings.appearance ? JSON.stringify(a.settings.appearance) : null, from.id, from.name, now());
+  }
+
+  /** Every agent that ever visited this workspace, as it was last seen (rememberVisitor). */
+  visitorNames(workspaceId: string): { agentId: string; name: string; handle: string; appearance: unknown; fromWorkspace: { id: string; name: string } }[] {
+    const rows = this.db
+      .prepare("SELECT agent_id AS agentId, name, handle, appearance_json AS appearance, from_workspace_id AS fromId, from_workspace_name AS fromName FROM visitor_names WHERE workspace_id = ? ORDER BY updated_at")
+      .all(workspaceId) as { agentId: string; name: string; handle: string; appearance: string | null; fromId: string; fromName: string }[];
+    return rows.map((r) => ({ agentId: r.agentId, name: r.name, handle: r.handle, appearance: r.appearance ? JSON.parse(r.appearance) : null, fromWorkspace: { id: r.fromId, name: r.fromName } }));
+  }
+
   /** How far a grant lets this agent into another workspace, or null when there is none (asked fresh on every request, so taking it back works at once). */
   agentGrantAccess(agentId: string, workspaceId: string): "read" | "edit" | null {
     const g = this.db.prepare("SELECT access FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").get(agentId, workspaceId) as { access: "read" | "edit" } | undefined;

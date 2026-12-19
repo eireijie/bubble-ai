@@ -138,6 +138,10 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   // see VISITOR_ROUTES in api.ts) and the grant is looked up every time, so taking it back works at once.
 
   /** Both workspaces must be ones the caller owns. */
+  /** A grant changed: both workspaces' people see who's visiting (and their names) again. */
+  const grantsChanged = (...workspaces: string[]) => {
+    for (const w of new Set(workspaces)) hub.broadcast(w, { type: "grants_changed" });
+  };
   const grantRoute = (req: FastifyRequest, reply: FastifyReply, targetId: string | null) => {
     const c = need(req, reply, { user: true });
     if (!c) return null;
@@ -179,7 +183,10 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!body) return;
     const r = grantRoute(req, reply, body.workspaceId);
     if (!r) return;
-    return grantView(store.grantAgent(r.agent.id, body.workspaceId, body.access, r.c.actor.id));
+    const g = store.grantAgent(r.agent.id, body.workspaceId, body.access, r.c.actor.id);
+    store.rememberVisitor(body.workspaceId, r.agent.id);
+    grantsChanged(r.agent.workspaceId, body.workspaceId);
+    return grantView(g);
   });
 
   /** Taking a grant back: an owner of either the agent's workspace or the one it was let into. */
@@ -192,6 +199,7 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!agent || !roles.some(Boolean)) return reply.code(404).send({ error: "agent not found" });
     if (!roles.includes("owner")) return reply.code(403).send({ error: "only an owner of either workspace can take this back" });
     store.revokeAgentGrant(agent.id, targetId);
+    grantsChanged(agent.workspaceId, targetId);
     return { ok: true };
   });
 
@@ -204,6 +212,16 @@ export function registerOrgApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       const from = a && store.workspace(a.workspaceId);
       return a && from ? [{ agentId: a.id, name: a.name, handle: a.handle, appearance: a.settings.appearance ?? null, fromWorkspace: { id: from.id, name: from.name }, access: g.access }] : [];
     });
+  });
+
+  /**
+   * Every agent from another workspace that was ever let in here, as it was last seen: so messages it
+   * wrote keep its name after the grant is taken back. Names only; it grants nothing (see agent-grants).
+   */
+  app.get("/api/workspace/visitor-names", async (req, reply) => {
+    const c = need(req, reply, { user: true });
+    if (!c) return;
+    return store.visitorNames(c.workspaceId);
   });
 
   /** For an agent: the other workspaces it was let into, and how far (its MCP tools list these). */

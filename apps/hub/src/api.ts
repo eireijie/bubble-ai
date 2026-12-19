@@ -1354,6 +1354,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!visiting) store.addChannelMember(ch.id, c.actor);
     // a file it posts here itself isn't attached to its reply again
     if (c.actor.kind === "agent" && files.length && !visiting) hub.detachFromRun(c.actor.id, files.map((f) => f!.id));
+    // who a visitor is stays known here after its grant is taken back (store.rememberVisitor)
+    if (visiting && c.actor.kind === "agent") store.rememberVisitor(c.workspaceId, c.actor.id);
     const posted = hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: visiting ? null : requesterOf(c), ...(visiting ? { route: false } : {}) });
     if (from && from.status === "running") hub.runPosted(from.id, posted.id);
     return posted;

@@ -345,6 +345,12 @@ CREATE TABLE IF NOT EXISTS agent_workspace_grants (
   access TEXT NOT NULL CHECK (access IN ('read','edit')), granted_by TEXT NOT NULL, created_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, workspace_id)
 );
+CREATE TABLE IF NOT EXISTS visitor_names (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, agent_id TEXT NOT NULL,
+  name TEXT NOT NULL, handle TEXT NOT NULL, appearance_json TEXT, from_workspace_id TEXT NOT NULL, from_workspace_name TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, agent_id)
+);
 CREATE TABLE IF NOT EXISTS handoff_reads (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, path TEXT NOT NULL, read_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, path)
