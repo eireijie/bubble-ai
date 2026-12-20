@@ -1,0 +1,14 @@
+Eye width (one eye) in points/px, before (0eadcc61) and after (Grok Bot's proportions). Web and iPhone use the same numbers.
+
+shape     |  before: 24   52    150  |  after: 24   52    150
+round     |         3.05  6.60  19.04 |        3.04  6.58  18.98
+blob      |         3.05  6.60  19.04 |        3.04  6.58  18.98
+squircle  |         3.05  6.60  19.04 |        3.07  6.64  19.17
+egg       |         3.05  6.60  19.04 |        2.94  6.38  18.40
+drop      |         3.05  6.60  19.04 |        2.66  5.75  16.60
+capsule   |         3.05  6.60  19.04 |        2.56  5.55  16.02
+
+Before, every shape had the same eye (12.7% of the bubble wide, 27.6% tall). Now each shape has Grok's own proportions:
+eye height at 150: round/blob 41.6, squircle 42.0, egg 40.3, drop 36.4, capsule 35.1 (before 41.4 for all).
+gap between the two eyes' middles at 150: round/blob 41.3, squircle 45.1, egg 33.4, drop 36.1, capsule 44.2 (before about 45.8 on a ball).
+Grok's eye is 2.2 times taller than wide; all six match.
