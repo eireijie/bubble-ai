@@ -19,7 +19,8 @@ import {
   type Pose,
 } from "./bubbleMath.ts";
 import { blinkClosed, faceMoving, faceStep, freshFace, gaze, over as overBox, tapFace, COMPACT_BELOW, REST_POSE, type Face } from "./bubbleFace.ts";
-import { eyeOutlines, eyePath, type EyeMode } from "./bubbleEyes.ts";
+import { eyePath, type EyeMode } from "./bubbleEyes.ts";
+import { placedEyes } from "./bubbleRim.ts";
 import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { seqLookAt, type SeqLook } from "./bubbleSequence.ts";
 import { dotPx, fxAt, splitFx, type Fx } from "./bubbleFx.ts";
@@ -147,6 +148,8 @@ interface Frame {
   yaw: number;
   pitch: number;
   roll: number;
+  /** a poke's extra spin (degrees), on top of the limited pose: an eye going round the edge is clipped at the rim */
+  spin?: number;
   sx: number;
   sy: number;
   /** up, px */
@@ -179,7 +182,7 @@ function paint(l: Live, f: Frame) {
   write(l, p.body, "transform", `translate(${f2(l.cx * l.hold * shift)}px,${f2(-l.cy * l.hold * shift - f.lift)}px) rotate(${f2(bodyRoll)}deg) scale(${f3(sx)},${f3(sy)})`);
   write(l, p.body, "opacity", f3(f.fx?.body ?? 1));
   const roll = o.bodyRoll ? 0 : f.roll;
-  const face = glassFor(f.yaw, f.pitch);
+  const face = glassFor(f.yaw + (f.spin ?? 0), f.pitch);
   write(l, p.root, "--bub-gx", `${face.glassX.toFixed(1)}%`);
   write(l, p.root, "--bub-gy", `${face.glassY.toFixed(1)}%`);
   write(l, p.root, "--bub-ry", `${face.rimTurn.toFixed(1)}deg`);
@@ -187,7 +190,8 @@ function paint(l: Live, f: Frame) {
   toggle(p.root, "bub-joy", happy);
   // the eyes: each shape's own seat, turned with the body and projected (bubbleEyes.ts); the sequences' happy eyes are arches
   const mode: EyeMode = happy ? "happy" : o.eyes;
-  const outlines = eyeOutlines(o.shape, [f.yaw, f.pitch, roll], f.blink, mode);
+  // slid off the rim if the turn would put an eye on it (bubbleRim.ts); a spin goes on after, the clip at the rim catches it
+  const outlines = placedEyes(o.shape, S, [f.yaw, f.pitch, roll], f.spin ?? 0, f.blink, mode);
   for (let i = 0; i < p.eyes.length && i < 2; i++) {
     const d = eyePath(outlines[i]);
     if (p.eyes[i].getAttribute("d") !== d) p.eyes[i].setAttribute("d", d);
@@ -243,7 +247,7 @@ function poked(l: Live, t: number, f: Frame) {
     l.poke = null;
     return;
   }
-  if (l.poke.kind === "spin") f.yaw += spinYaw(u);
+  if (l.poke.kind === "spin") f.spin = (f.spin ?? 0) + spinYaw(u);
   else if (l.poke.kind === "nod") f.pitch += nodPitch(u);
   else hop(l, f, u);
 }
@@ -314,7 +318,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
     l.eyeMode = "open";
     l.swapAt = 0;
   }
-  const f: Frame = { yaw: l.pose[0], pitch: l.pose[1], roll: l.pose[2], sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb)), fx: null };
+  const f: Frame = { yaw: l.pose[0], pitch: l.pose[1], roll: l.pose[2], spin: l.face.spin, sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb)), fx: null };
   poked(l, t, f);
   paint(l, f);
   l.painted = true;

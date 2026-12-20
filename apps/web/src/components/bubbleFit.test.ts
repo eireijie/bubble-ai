@@ -1,117 +1,50 @@
 import { describe, expect, it, vi } from "vitest";
 import { BUBBLE_SHAPES, type BubbleShape } from "@bubble-ai/core/src/appearance.ts";
-import { BUBBLE_DEFS } from "./Bubble.tsx";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Bubble } from "./Bubble.tsx";
-import { CLIPS, GAZE, IDLE_SEQ, REST_POSE, SMALL_AT, clipPose, dropKeep, softRim } from "./bubbleFace.ts";
-import { BODY_CLIP, DASH, EYES, eyeOutlines, type Pose } from "./bubbleEyes.ts";
+import { CLIPS, GAZE, IDLE_SEQ, REST_POSE, SMALL_AT, clipPose, clipTurn, softRim } from "./bubbleFace.ts";
+import { DASH, EYES, eyeOutlines, type Pose } from "./bubbleEyes.ts";
+import { bodyOutline, clipPolygon, edgeDist, eyeGap, eyeRoom, eyeShift, insidePoly, keepIn, placedEyes, rimInset } from "./bubbleRim.ts";
 import { nodPitch, spinYaw } from "./bubbleMath.ts";
 
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
 
 /*
- * The eyes on every shape: the shape's real outline (from BUBBLE_DEFS, with CSS border-radius rules) against both
- * eyes' outlines, at the poses the face takes. Distances are fractions of the bubble's size (its box).
+ * The eyes on every shape, and "keep off the rim" (owner, 2026-12-20): the shape's real outline (BUBBLE_DEFS), the rim's
+ * inner edge at every size, and both eyes at every pose the face takes: rest, facing you, every idle clip sampled
+ * every 1/30 s, the pointer's gaze in eight directions on top, a nod, and the working and Send turns. Distances are
+ * fractions of the bubble's box.
  */
 
 type Pt = [number, number];
-/** the sizes the app draws */
-const SIZES = [24, 30, 40, 52, 60, SMALL_AT, 96, 100, 150, 400];
+/** the sizes the app draws, and some in between */
+const SIZES = [24, 26, 30, 36, 40, 46, 52, 60, SMALL_AT, 96, 100, 120, 150, 200, 400];
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
 
-/** CSS border-radius text ("50% 0 50% 50%", "50% 50% 50% 50% / 58% 58% 42% 42%", "999px") → [rx, ry] per corner TL, TR, BR, BL, as fractions of the box */
-function radii(css: string, w: number, h: number): { rx: number[]; ry: number[] } {
-  const [hs, vs = hs] = css.split("/").map((s) => s.trim().split(/\s+/));
-  const four = (v: string[]) => [v[0], v[1] ?? v[0], v[2] ?? v[0], v[3] ?? v[1] ?? v[0]];
-  const len = (t: string, of: number) => (t.endsWith("%") ? (parseFloat(t) / 100) * of : parseFloat(t) * 1000);
-  let rx = four(hs).map((t) => len(t, w));
-  let ry = four(vs).map((t) => len(t, h));
-  // CSS scales every radius down when two on one side would overlap
-  const f = Math.min(1, w / (rx[0] + rx[1]), w / (rx[3] + rx[2]), h / (ry[0] + ry[3]), h / (ry[1] + ry[2]));
-  rx = rx.map((v) => v * f);
-  ry = ry.map((v) => v * f);
-  return { rx, ry };
-}
-
-/** a part's outline as a polygon in the bubble's box (0…1) */
-function outline(p: { l: number; t: number; w: number; h: number; r: string; rot?: number }): Pt[] {
-  const l = p.l / 100, t = p.t / 100, w = p.w / 100, h = p.h / 100;
-  const { rx, ry } = radii(p.r, w, h);
-  const pts: Pt[] = [];
-  const arc = (cx: number, cy: number, ax: number, ay: number, a0: number, a1: number) => {
-    for (let i = 0; i <= 48; i++) {
-      const a = a0 + ((a1 - a0) * i) / 48;
-      pts.push([cx + ax * Math.cos(a), cy + ay * Math.sin(a)]);
-    }
-  };
-  const PI = Math.PI;
-  arc(l + rx[0], t + ry[0], rx[0], ry[0], PI, 1.5 * PI);
-  arc(l + w - rx[1], t + ry[1], rx[1], ry[1], 1.5 * PI, 2 * PI);
-  arc(l + w - rx[2], t + h - ry[2], rx[2], ry[2], 0, 0.5 * PI);
-  arc(l + rx[3], t + h - ry[3], rx[3], ry[3], 0.5 * PI, PI);
-  if (!p.rot) return pts;
-  const mx = l + w / 2, my = t + h / 2, a = (p.rot * PI) / 180;
-  return pts.map(([x, y]) => [mx + (x - mx) * Math.cos(a) - (y - my) * Math.sin(a), my + (x - mx) * Math.sin(a) + (y - my) * Math.cos(a)] as Pt);
-}
-const inside = (poly: Pt[], x: number, y: number) => {
-  let c = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-  }
-  return c;
-};
-const edge = (poly: Pt[], x: number, y: number) => {
-  let m = Infinity;
-  for (let i = 0; i < poly.length; i++) {
-    const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length];
-    const dx = x2 - x1, dy = y2 - y1;
-    const k = Math.max(0, Math.min(1, ((x - x1) * dx + (y - y1) * dy) / (dx * dx + dy * dy || 1)));
-    m = Math.min(m, Math.hypot(x - x1 - k * dx, y - y1 - k * dy));
-  }
-  return m;
-};
-
-/**
- * How far a point is inside the rim's inner edge, as a fraction of the bubble (negative: in the rim or outside).
- * The rim (bubble.css): round gets a soft rim whose fade scales with the size (softRim: 84% to 96% of the radius on
- * a big one, thinner in proportion down to a floor in px), so its inner edge is taken at the middle of that fade;
- * every other body a hard ring `--bub-rim` wide (Bubble.tsx: 3% of the size, 1.2 to 2.4px).
- */
-function room(shape: BubbleShape, size: number, polys: Pt[][], x: number, y: number): number {
-  const fade = (R: number) => 1 - (softRim(R).a + softRim(R).b) / 2;
-  const rim = shape === "round" ? 0.5 * fade(size / 2) : Math.max(1.2, Math.min(2.4, size * 0.03)) / size;
-  const main = polys[0];
-  const d = edge(main, x, y);
-  return (inside(main, x, y) ? d : -d) - rim;
-}
-
-
-/** every pose the eyes take: rest, facing you, each idle clip, the pointer's gaze on top of them, a nod and a spin */
-function poses(shape: BubbleShape): { name: string; pose: Pose }[] {
+/** the poses the face holds that the limit sees (a spin is added after it): every clip but its spin, the gaze on them, a nod, the Send and working turns */
+function poses(shape: BubbleShape, step = 1 / 30, gazeEvery = 2): { name: string; pose: Pose }[] {
   const g = EYES[shape].ball ? GAZE.ball : GAZE.other;
   const base: { name: string; pose: Pose }[] = [{ name: "rest", pose: [...REST_POSE] }, { name: "facing you", pose: [0, 0, 0] }];
-  for (const [id, c] of Object.entries(CLIPS)) for (let t = 0; t <= c.d; t += 0.1) base.push({ name: `clip ${id} ${t.toFixed(1)}s`, pose: clipPose(c, t) });
+  for (const [id, c] of Object.entries(CLIPS)) for (let t = 0; t <= c.d + 1e-9; t += step) base.push({ name: `clip ${id} ${t.toFixed(2)}s`, pose: clipPose(c, t) });
   const out = [...base];
-  for (const b of base) for (const [gx, gy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
-    const pose: Pose = [b.pose[0] + g.yaw * gx, b.pose[1] + g.pitch * gy, b.pose[2]];
-    // the engine stops a drop's gaze short where the body is narrow
-    out.push({ name: `${b.name} + gaze ${gx},${gy}`, pose: shape === "drop" ? dropKeep(b.pose, pose) : pose });
+  base.forEach((b, i) => {
+    if (i % gazeEvery) return;
+    for (const [gx, gy] of DIRS) out.push({ name: `${b.name} + gaze ${gx},${gy}`, pose: [b.pose[0] + g.yaw * gx, b.pose[1] + g.pitch * gy, b.pose[2]] });
+  });
+  for (let u = 0; u <= 1; u += 0.05) for (const b of base.slice(0, 2)) out.push({ name: `${b.name} + nod ${u.toFixed(2)}`, pose: [b.pose[0], b.pose[1] + nodPitch(u), b.pose[2]] });
+  // Send and working: rest to facing you, the happy wobble (6 degrees across, 5 up, 9 roll)
+  for (let u = 0; u <= 1; u += 0.05) {
+    const m: Pose = [REST_POSE[0] * (1 - u), REST_POSE[1] * (1 - u), REST_POSE[2] * (1 - u)];
+    out.push({ name: `send ${u.toFixed(2)}`, pose: m });
+    for (const w of [-1, 1]) out.push({ name: `happy ${u.toFixed(2)} ${w}`, pose: [6 * w, 5, 9 * w] });
   }
-  for (let u = 0; u <= 1; u += 0.1) for (const b of base.slice(0, 2)) out.push({ name: `${b.name} + nod ${u.toFixed(1)}`, pose: [b.pose[0], b.pose[1] + nodPitch(u), b.pose[2]] });
   return out;
 }
 
-const outlines = Object.fromEntries(BUBBLE_SHAPES.map((s) => [s, BUBBLE_DEFS[s].parts.map(outline)])) as Record<BubbleShape, Pt[][]>;
 
-/** the poses the face holds while nothing pushes it: rest, facing you, the two small idle clips and a nod */
-const calm = (shape: BubbleShape) => poses(shape).filter((p) => !p.name.includes("gaze") && !p.name.startsWith("clip A"));
-const room0 = (shape: BubbleShape, size: number, pose: Pose) => {
-  let worst = Infinity;
-  for (const o of eyeOutlines(shape, pose, 0)) if (o) for (const [x, y] of o) worst = Math.min(worst, room(shape, size, outlines[shape], x, y));
-  return worst;
-};
-
+const outlineOf = (shape: BubbleShape) => bodyOutline(shape);
+const width = (o: Pt[]) => Math.max(...o.map((p) => p[0])) - Math.min(...o.map((p) => p[0]));
 describe("the eyes, built the Grok Bot's way, on each shape's own surface", () => {
   it("knows every shape the app can draw, with its own eyes", () => {
     expect(Object.keys(EYES).sort()).toEqual([...BUBBLE_SHAPES].sort());
@@ -186,6 +119,7 @@ describe("the eyes, built the Grok Bot's way, on each shape's own surface", () =
     }
   });
 
+
   for (const shape of BUBBLE_SHAPES) {
     describe(shape, () => {
       it("has eyes at 24px at least 2.5px wide, as Grok's proportions give", () => {
@@ -193,42 +127,89 @@ describe("the eyes, built the Grok Bot's way, on each shape's own surface", () =
         expect(EYES[shape].w * 24).toBeLessThanOrEqual(3.2);
       });
 
-      for (const size of SIZES) {
-        it(`keeps both eyes off the rim's inner edge at rest, facing you, in the quiet idle clips and in a nod, at ${size}px`, () => {
+      it("never lets an eye touch the rim, in any pose, at any size: zero overlap, and the gap kept", { timeout: 300000 }, () => {
+        const all = poses(shape);
+        for (const size of SIZES) {
           let worst = Infinity;
           let where = "";
-          for (const p of calm(shape)) {
-            const r = room0(shape, size, p.pose);
+          for (const p of all) {
+            const r = eyeRoom(shape, size, p.pose);
             if (r < worst) {
               worst = r;
               where = p.name;
             }
           }
-          // Grok's rest pose puts the far eye close to the edge on a ball: the gap is a hair's breadth, not 8% (see the PR)
-          expect(worst, `${shape} ${size}px, worst at: ${where}`).toBeGreaterThanOrEqual(-0.012);
-        });
-      }
+          expect(worst, `${shape} ${size}px, worst at: ${where}`).toBeGreaterThanOrEqual(eyeGap(size) * 0.85);
+        }
+      });
 
-      it("keeps the eyes on the body in every pose: the other idle clip, the pointer's gaze on top of any of them, a nod, a spin", () => {
+      it("keeps the dash of a blink off the rim too", { timeout: 120000 }, () => {
+        for (const size of [24, 52, 150]) for (const p of poses(shape, 0.1, 4)) expect(eyeRoom(shape, size, p.pose, "open", 1), `${shape} ${size} ${p.name}`).toBeGreaterThanOrEqual(0);
+      });
+
+      it("keeps the happy arches and the wink off the rim too", { timeout: 120000 }, () => {
+        for (const mode of ["happy", "wink"] as const) for (const size of [24, 52, 150]) for (const p of poses(shape, 0.2, 8)) expect(eyeRoom(shape, size, p.pose, mode), `${shape} ${size} ${mode} ${p.name}`).toBeGreaterThanOrEqual(0);
+      });
+
+      it("holds a spin or the idle spin on the body: what goes round the edge is cut at the rim's inner edge", () => {
         for (const size of [24, 52, 150]) {
-          for (const p of poses(shape)) {
-            for (const o of eyeOutlines(shape, p.pose, 0)) if (o) for (const [x, y] of o) expect(inside(outlines[shape][0], x, y), `${shape} ${size}px ${p.name}`).toBe(true);
+          const clip = keepIn(shape, size, 0);
+          // the clip is the rim's inner edge: nothing of it is in the rim
+          for (const [x, y] of clip) expect(edgeDist(outlineOf(shape), x, y), `${shape} ${size}px clip`).toBeGreaterThanOrEqual(rimInset(shape, size) - 1e-3);
+          expect(clip.every(([x, y]) => insidePoly(outlineOf(shape), x, y))).toBe(true);
+        }
+      });
+
+      it("moves nothing that is well clear, and keeps the full Grok turn the shape never touched", () => {
+        for (const size of [52, 150]) {
+          expect(eyeShift(shape, size, [0, 0, 0])).toEqual([0, 0]);
+          expect(eyeShift(shape, size, [8, 4, 0])).toEqual([0, 0]);
+        }
+        // a shape's turn is never cut: the eyes are slid, the pose is the Grok Bot's
+        const placed = placedEyes(shape, 150, [20, 10, 0]);
+        const plain = eyeOutlines(shape, [20, 10, 0]);
+        placed.forEach((o, i) => expect(o?.length).toBe(plain[i]?.length));
+      });
+
+      it("slides eyes smoothly: no jump along a turn, none from one size to the next, eyes keep their size and spacing", { timeout: 120000 }, () => {
+        const stepMax = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+        for (const size of [24, 52, 150]) {
+          for (const dir of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0.7, 0.7, 0], [-0.7, 0.7, -0.5], [0.7, -0.7, 0.5]]) {
+            let last: [number, number] | null = null;
+            for (let a = 0; a <= 70; a += 0.25) {
+              const s = eyeShift(shape, size, [dir[0] * a, dir[1] * a, dir[2] * a]);
+              if (last) expect(stepMax(s, last), `${shape} ${size}px along ${dir} at ${a}`).toBeLessThan(0.5 / size + 0.003);
+              last = s;
+            }
           }
-          for (let u = 0; u <= 1; u += 0.05) {
-            // a drop's eyes leave its narrow top as it spins; the clip (BODY_CLIP) keeps them in, checked below
-            if (shape === "drop") continue;
-            for (const o of eyeOutlines(shape, [spinYaw(u) + REST_POSE[0], REST_POSE[1], REST_POSE[2]], 0)) if (o) for (const [x, y] of o) expect(inside(outlines[shape][0], x, y), `${shape} spin ${u}`).toBe(true);
+        }
+        for (const p of [REST_POSE, [30, 20, -10], [-30, 15, 0], [20, -20, 0]] as Pose[]) {
+          let last: [number, number] | null = null;
+          for (let size = 24; size <= 160; size += 1) {
+            const s = eyeShift(shape, size, p);
+            if (last) expect(stepMax(s, last), `${shape} ${size}px ${p}`).toBeLessThan(0.012);
+            last = s;
           }
+        }
+        // rigid: the sliding changes no eye's size and no gap between them
+        for (const p of poses(shape, 0.5, 4)) {
+          const a = eyeOutlines(shape, p.pose, 0), b = placedEyes(shape, 24, p.pose);
+          a.forEach((o, i) => {
+            if (!o || !b[i]) return;
+            expect(Math.max(...b[i]!.map((q) => q[0])) - Math.min(...b[i]!.map((q) => q[0]))).toBeCloseTo(Math.max(...o.map((q) => q[0])) - Math.min(...o.map((q) => q[0])), 9);
+          });
         }
       });
     });
   }
 
-  it("clips the eyes to each body: the clip polygon is the outline, a little inside", () => {
+  it("cuts the eyes at the rim's inner edge: the clip polygon is the outline moved in by the rim", () => {
     for (const shape of BUBBLE_SHAPES) {
-      const pts = [...BODY_CLIP[shape].matchAll(/([\d.]+)% ([\d.]+)%/g)].map((m) => [+m[1] / 100, +m[2] / 100] as Pt);
-      expect(pts.length).toBeGreaterThan(30);
-      for (const [x, y] of pts) expect(inside(outlines[shape][0], x, y), `${shape} clip point`).toBe(true);
+      for (const size of [24, 52, 150]) {
+        const pts = [...clipPolygon(shape, size).matchAll(/([\d.]+)% ([\d.]+)%/g)].map((m) => [+m[1] / 100, +m[2] / 100] as Pt);
+        expect(pts.length).toBeGreaterThan(30);
+        for (const [x, y] of pts) expect(insidePoly(outlineOf(shape), x, y), `${shape} ${size}px clip point`).toBe(true);
+      }
     }
   });
 
@@ -254,16 +235,21 @@ describe("the eyes, built the Grok Bot's way, on each shape's own surface", () =
     }
   });
 
-  it("has no clip with a turn so sudden it jumps: each idle clip moves under 90 degrees a second between its keys", () => {
+  it("has no clip with a turn so sudden it jumps, and clip A's full turn is a spin, not part of the pose", () => {
     for (const seq of IDLE_SEQ) {
       const c = CLIPS[seq];
       for (let t = 0.05; t <= c.d; t += 0.05) {
-        const a = clipPose(c, t - 0.05);
-        const b = clipPose(c, t);
-        // clip A turns right round once at its end; the rest are small
-        const limit = seq === "A" ? 700 : 400;
-        expect(Math.abs(b[0] - a[0]) / 0.05).toBeLessThan(limit);
+        const a = clipTurn(c, t - 0.05);
+        const b = clipTurn(c, t);
+        expect(Math.abs(b.pose[0] - a.pose[0]) / 0.05).toBeLessThan(400);
+        expect(Math.abs(b.spin - a.spin) / 0.05).toBeLessThan(700);
       }
     }
+    expect(clipTurn(CLIPS.A, 5.75).spin).toBeCloseTo(360, 6);
+    expect(clipTurn(CLIPS.A, 3).spin).toBe(0);
+    expect(clipTurn(CLIPS.B, 3).spin).toBe(0);
+    // pose plus spin is the Grok Bot's own yaw all the way
+    const mid = clipTurn(CLIPS.A, 5);
+    expect(mid.pose[0] + mid.spin).toBeGreaterThan(100);
   });
 });

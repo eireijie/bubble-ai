@@ -54,20 +54,35 @@ const smooth = (t: number) => {
   return c * c * (3 - 2 * c);
 };
 
-/** a clip's pose at `t` seconds, in the pose convention here (yaw right, pitch up, roll clockwise) */
-export function clipPose(c: Clip, t: number): Pose {
+/**
+ * A clip's turn at `t` seconds, as the body's pose and a spin on top of it. A key that goes more than half way round
+ * (clip A ends in a full turn) is a spin: the pose goes the short way and the rest is `spin`, which is never limited
+ * (an eye going round the edge is clipped at the rim instead, bubbleRim.ts).
+ */
+export function clipTurn(c: Clip, t: number): { pose: Pose; spin: number } {
   const k = c.keys;
-  let a: number[];
-  if (t <= k[0][0]) a = [k[0][1], k[0][2], k[0][3]];
-  else if (t >= k[k.length - 1][0]) a = [k[k.length - 1][1], k[k.length - 1][2], k[k.length - 1][3]];
-  else {
-    let i = 0;
-    while (i < k.length - 2 && k[i + 1][0] <= t) i++;
-    const e = smooth((t - k[i][0]) / (k[i + 1][0] - k[i][0]));
-    a = [1, 2, 3].map((j) => k[i][j] + (k[i + 1][j] - k[i][j]) * e);
+  const one = (i: number): [number, number, number] => [k[i][2], -k[i][1], -k[i][3]];
+  const wrapsAt = (i: number) => (Math.abs(k[i + 1][2] - k[i][2]) > 180 ? Math.round((k[i + 1][2] - k[i][2]) / 360) : 0);
+  if (t <= k[0][0]) return { pose: one(0), spin: 0 };
+  const last = k.length - 1;
+  if (t >= k[last][0]) {
+    let w = 0;
+    for (let i = 0; i < last; i++) w += wrapsAt(i);
+    const p = one(last);
+    return { pose: [p[0] - 360 * w, p[1], p[2]], spin: 360 * w };
   }
-  return [a[1], -a[0], -a[2]];
+  let i = 0;
+  while (i < k.length - 2 && k[i + 1][0] <= t) i++;
+  const e = smooth((t - k[i][0]) / (k[i + 1][0] - k[i][0]));
+  const w = wrapsAt(i);
+  const a = one(i), z = one(i + 1);
+  let spin = 0;
+  for (let j = 0; j < i; j++) spin += 360 * wrapsAt(j);
+  const yawEnd = z[0] - 360 * w;
+  return { pose: [a[0] + (yawEnd - a[0]) * e, a[1] + (z[1] - a[1]) * e, a[2] + (z[2] - a[2]) * e], spin: spin + 360 * w * e };
 }
+/** a clip's pose (without any spin) at `t` seconds */
+export const clipPose = (c: Clip, t: number): Pose => clipTurn(c, t).pose;
 
 /** Grok's cubic-bezier (0.4, 0, 0.2, 1), the ease of every turn between rest and a clip */
 function bezier(t: number): number {
@@ -91,22 +106,6 @@ export const BRIDGE_MS = 350;
 export const BLINK_MS = 260;
 /** how shut the eyes are (0 open … 1 shut) `ms` after a blink started */
 export const blinkAt = (ms: number) => blinkS(ms / 1000);
-
-/** the furthest a drop may turn right at a given pitch before its eyes leave it (measured on its outline) */
-const DROP_YAW: [number, number][] = [[10, 90], [12, 60], [16, 54], [20, 50], [30, 45], [40, 40], [50, 37], [60, 34], [70, 32]];
-export function dropYawLimit(pitch: number): number {
-  if (pitch <= DROP_YAW[0][0]) return 90;
-  for (let i = 1; i < DROP_YAW.length; i++) if (pitch <= DROP_YAW[i][0]) return DROP_YAW[i - 1][1] + ((DROP_YAW[i][1] - DROP_YAW[i - 1][1]) * (pitch - DROP_YAW[i - 1][0])) / (DROP_YAW[i][0] - DROP_YAW[i - 1][0]);
-  return 32;
-}
-
-/** a drop's pose with the gaze on it, stopped short (pitch first, then yaw) where its eyes would leave the body */
-export function dropKeep(base: Pose, out: Pose): Pose {
-  let [yaw, pitch] = [out[0], out[1]];
-  while (yaw > dropYawLimit(pitch) && pitch > base[1]) pitch = Math.max(base[1], pitch - 0.5);
-  if (yaw > dropYawLimit(pitch)) yaw = Math.max(base[0], dropYawLimit(pitch));
-  return [yaw, pitch, out[2]];
-}
 
 /** how far the body turns toward a pointer 2 bubble-widths away: yaw and pitch (degrees) */
 export const GAZE = { ball: { yaw: 18, pitch: 14 }, other: { yaw: 26, pitch: 19 } };
@@ -144,11 +143,13 @@ export interface Face {
   /** the pose it is in now (before the gaze) and with it */
   pose: Pose;
   out: Pose;
+  /** the clip's own spin (degrees), added after the limit */
+  spin: number;
 }
 
 /** A face at rest. Each starts the sequence at its own clip so a row of bubbles never moves together. */
 export function freshFace(now: number, rand: () => number = Math.random): Face {
-  return { mode: "rest", from: [...REST_POSE], t0: now, seq: Math.floor(rand() * IDLE_SEQ.length) % IDLE_SEQ.length, clipT0: now, fired: 0, blinkT0: -1e9, playUntil: 0, gx: 0, gy: 0, hold: 0, last: now, pose: [...REST_POSE], out: [...REST_POSE] };
+  return { mode: "rest", from: [...REST_POSE], t0: now, seq: Math.floor(rand() * IDLE_SEQ.length) % IDLE_SEQ.length, clipT0: now, fired: 0, blinkT0: -1e9, playUntil: 0, gx: 0, gy: 0, hold: 0, last: now, pose: [...REST_POSE], out: [...REST_POSE], spin: 0 };
 }
 
 const lerpPose = (a: Pose, b: Pose, e: number): Pose => [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e];
@@ -169,6 +170,7 @@ export function faceStep(f: Face, now: number, playing: boolean, look: [number, 
   f.last = now;
   const k = 1 - 0.86 ** (dt / (1000 / 60));
   const want = playing || now < f.playUntil;
+  if (f.mode !== "clip") f.spin = 0;
   if (want && (f.mode === "rest" || f.mode === "out")) {
     f.mode = "in";
     f.from = [...f.pose];
@@ -195,7 +197,9 @@ export function faceStep(f: Face, now: number, playing: boolean, look: [number, 
       c = clipOf(f, compact);
     }
     const t = (now - f.clipT0) / 1000;
-    f.pose = clipPose(c, t);
+    const turn = clipTurn(c, t);
+    f.pose = turn.pose;
+    f.spin = turn.spin;
     while (f.fired < c.blinks.length && t >= c.blinks[f.fired]) {
       f.blinkT0 = now;
       f.fired++;
@@ -217,8 +221,6 @@ export function faceStep(f: Face, now: number, playing: boolean, look: [number, 
   if (f.hold < 0.002 && !(look && want)) f.hold = 0;
   const g = EYES[shape].ball ? GAZE.ball : GAZE.other;
   f.out = [f.pose[0] + g.yaw * f.gx * f.hold, f.pose[1] + g.pitch * f.gy * f.hold, f.pose[2]];
-  // the body of a drop is narrow at the top: turned far and up, its eyes would leave it, so the gaze stops short there
-  if (shape === "drop" && f.hold > 0) f.out = dropKeep(f.pose, f.out);
 }
 
 /** how shut the eyes are now */

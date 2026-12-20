@@ -110,20 +110,35 @@ enum BubbleFace {
   static let bridgeMs = 350.0
   static let blinkMs = 260.0
 
-  /** a clip's pose at `t` seconds, in the pose convention here */
-  static func clipPose(_ c: Clip, _ t: Double) -> BubblePose {
+  /**
+   * A clip's turn at `t` seconds: the body's pose and a spin on top of it. A key that goes more than half way round (clip A ends
+   * in a full turn) is a spin: the pose goes the short way and the rest is `spin`, which is never slid off the rim (an eye going
+   * round the edge is cut at the rim instead, BubbleRim).
+   */
+  static func clipTurn(_ c: Clip, _ t: Double) -> (pose: BubblePose, spin: Double) {
     let k = c.keys
-    var a: [Double]
-    if t <= k[0].0 { a = [k[0].1, k[0].2, k[0].3] }
-    else if t >= k[k.count - 1].0 { a = [k[k.count - 1].1, k[k.count - 1].2, k[k.count - 1].3] }
-    else {
-      var i = 0
-      while i < k.count - 2 && k[i + 1].0 <= t { i += 1 }
-      let e = BubbleMath.ss((t - k[i].0) / (k[i + 1].0 - k[i].0))
-      a = [k[i].1 + (k[i + 1].1 - k[i].1) * e, k[i].2 + (k[i + 1].2 - k[i].2) * e, k[i].3 + (k[i + 1].3 - k[i].3) * e]
+    func one(_ i: Int) -> (Double, Double, Double) { (k[i].2, -k[i].1, -k[i].3) }
+    func wraps(_ i: Int) -> Double { abs(k[i + 1].2 - k[i].2) > 180 ? ((k[i + 1].2 - k[i].2) / 360).rounded() : 0 }
+    if t <= k[0].0 { let p = one(0); return (BubblePose(yaw: p.0, pitch: p.1, roll: p.2), 0) }
+    let last = k.count - 1
+    if t >= k[last].0 {
+      var w = 0.0
+      for i in 0..<last { w += wraps(i) }
+      let p = one(last)
+      return (BubblePose(yaw: p.0 - 360 * w, pitch: p.1, roll: p.2), 360 * w)
     }
-    return BubblePose(yaw: a[1], pitch: -a[0], roll: -a[2])
+    var i = 0
+    while i < k.count - 2 && k[i + 1].0 <= t { i += 1 }
+    let e = BubbleMath.ss((t - k[i].0) / (k[i + 1].0 - k[i].0))
+    let w = wraps(i)
+    let a = one(i), z = one(i + 1)
+    var spin = 0.0
+    for j in 0..<i { spin += 360 * wraps(j) }
+    let yawEnd = z.0 - 360 * w
+    return (BubblePose(yaw: a.0 + (yawEnd - a.0) * e, pitch: a.1 + (z.1 - a.1) * e, roll: a.2 + (z.2 - a.2) * e), spin + 360 * w * e)
   }
+  /** a clip's pose (without any spin) at `t` seconds */
+  static func clipPose(_ c: Clip, _ t: Double) -> BubblePose { clipTurn(c, t).pose }
 
   /** Grok's cubic-bezier (0.4, 0, 0.2, 1) */
   static func bezier(_ t: Double) -> Double {
@@ -147,23 +162,6 @@ enum BubbleFace {
   /** how far the body turns toward a pointer two widths away: yaw, pitch (degrees) */
   static let gazeBall = (yaw: 18.0, pitch: 14.0), gazeOther = (yaw: 26.0, pitch: 19.0)
 
-  /** a drop's gaze may not turn it so far that its eyes leave its narrow top (measured on its outline) */
-  private static let dropYaw: [(Double, Double)] = [(10, 90), (12, 60), (16, 54), (20, 50), (30, 45), (40, 40), (50, 37), (60, 34), (70, 32)]
-  static func dropYawLimit(_ pitch: Double) -> Double {
-    if pitch <= dropYaw[0].0 { return 90 }
-    for i in 1..<dropYaw.count where pitch <= dropYaw[i].0 {
-      let a = dropYaw[i - 1], b = dropYaw[i]
-      return a.1 + (b.1 - a.1) * (pitch - a.0) / (b.0 - a.0)
-    }
-    return 32
-  }
-  static func dropKeep(_ base: BubblePose, _ out: BubblePose) -> BubblePose {
-    var yaw = out.yaw, pitch = out.pitch
-    while yaw > dropYawLimit(pitch) && pitch > base.pitch { pitch = max(base.pitch, pitch - 0.5) }
-    if yaw > dropYawLimit(pitch) { yaw = max(base.yaw, dropYawLimit(pitch)) }
-    return BubblePose(yaw: yaw, pitch: pitch, roll: out.roll)
-  }
-
   enum Mode { case rest, enter, clip, leave }
 
   struct State {
@@ -177,6 +175,8 @@ enum BubbleFace {
     var playUntil = 0.0
     var pose = BubblePose.rest
     var out = BubblePose.rest
+    /** the clip's own spin (degrees), added after the rim slide */
+    var spin = 0.0
 
     /** a face at rest; each starts the sequence at its own clip so a row of bubbles never moves together */
     init(now: Double, rand: () -> Double = { Double.random(in: 0..<1) }) {
@@ -195,6 +195,7 @@ enum BubbleFace {
     /** one step: `playing` (big, or tapped), `look` the pointer's gaze (nothing on a phone), `form` for the gaze's reach */
     mutating func step(_ now: Double, playing: Bool, look: (Double, Double)? = nil, form: BubbleForm = .round, compact: Bool = false) {
       let want = playing || now < playUntil
+      if mode != .clip { spin = 0 }
       let seqList = compact ? BubbleFace.idleCompact : BubbleFace.idleSeq
       if want && (mode == .rest || mode == .leave) { mode = .enter; from = pose; t0 = now }
       else if !want && (mode == .enter || mode == .clip) { mode = .leave; from = pose; t0 = now }
@@ -212,7 +213,9 @@ enum BubbleFace {
           c = seqList[seq % seqList.count]
         }
         let t = (now - clipT0) / 1000
-        pose = BubbleFace.clipPose(c, t)
+        let turn = BubbleFace.clipTurn(c, t)
+        pose = turn.pose
+        spin = turn.spin
         while fired < c.blinks.count && t >= c.blinks[fired] { blinkT0 = now; fired += 1 }
       case .leave:
         let e = BubbleFace.bezier((now - t0) / BubbleFace.bridgeMs)
@@ -225,7 +228,6 @@ enum BubbleFace {
       if let look, want {
         let g = BubbleEyes.spec(form).ball ? BubbleFace.gazeBall : BubbleFace.gazeOther
         out = BubblePose(yaw: pose.yaw + g.yaw * look.0, pitch: pose.pitch + g.pitch * look.1, roll: pose.roll)
-        if form == .drop { out = BubbleFace.dropKeep(pose, out) }
       }
     }
 

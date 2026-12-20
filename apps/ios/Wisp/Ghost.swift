@@ -190,6 +190,7 @@ struct GhostView: View {
       // its own face: still at rest, the idle clips while it plays (stepped by the task above)
       let ms = now * 1000
       f.pose = live.face.out
+      f.yawAdd = live.face.spin
       f.blink = live.face.blinkClosed(ms)
     }
     live.pose = f.pose

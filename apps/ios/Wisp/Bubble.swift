@@ -325,14 +325,14 @@ struct BubblePainter {
     let fade = frame.fx?.eye ?? 1
     guard fade > 0.001 else { return }
     let mode: BubbleEyes.Mode = frame.happy || worn.eyes == "happy" ? .happy : worn.eyes == "wink" ? .wink : .open
-    let pose = BubblePose(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: frame.pose.roll)
+    // slid off the rim if the turn would put an eye on it (BubbleRim); a spin goes on after, the clip at the rim catches it
     var c = ctx
     c.opacity *= fade
     var clip = Path()
-    clip.addLines(BubbleEyes.bodyClip(shape).map { CGPoint(x: $0.x * s, y: $0.y * s) })
+    clip.addLines(BubbleRim.clip(shape, s).map { CGPoint(x: $0.x * s, y: $0.y * s) })
     clip.closeSubpath()
     c.clip(to: clip)
-    for o in BubbleEyes.outlines(shape, pose: pose, blink: frame.blink, mode: mode) {
+    for o in BubbleRim.placed(shape, s, frame.pose, spin: frame.yawAdd, blink: frame.blink, mode: mode) {
       guard let o else { continue }
       var p = Path()
       p.addLines(o.map { CGPoint(x: $0.x * s, y: $0.y * s) })

@@ -4,7 +4,8 @@ import { useMotionReduced } from "../theme.ts";
 import { familyColor } from "../ghostFamily.ts";
 import { BIG_AT } from "./bubbleMath.ts";
 import { REST_POSE, SMALL_AT, softRim } from "./bubbleFace.ts";
-import { BODY_CLIP, eyeOutlines, eyePath, type EyeMode } from "./bubbleEyes.ts";
+import { eyePath, type EyeMode } from "./bubbleEyes.ts";
+import { clipPolygon, placedEyes } from "./bubbleRim.ts";
 import { hopBubble, mountBubble, type BubbleOpts } from "./bubbleLoop.ts";
 import { dotPx } from "./bubbleFx.ts";
 import "./bubble.css";
@@ -13,36 +14,8 @@ import { LookPhoto, lookPhotoId } from "./lookPhoto.tsx";
 /** How the bubble feels right now; follows the agent's status where it matters. */
 export type BubbleMood = "awake" | "listening" | "thinking" | "asleep" | "working" | "done" | "waiting" | "error";
 
-interface Part {
-  /** left, top, width, height in % of the bubble */
-  l: number;
-  t: number;
-  w: number;
-  h: number;
-  r: string;
-  rot?: number;
-}
-export interface ShapeDef {
-  name: string;
-  parts: Part[];
-}
-
-const P = (l: number, t: number, w: number, h: number, r: string, rot?: number): Part => ({ l, t, w, h, r, rot });
-
-/**
- * The six shapes (board 6, "Bubble shapes, in each agent's Look"; Double and Cluster were taken out
- * 2026-12-17). Each one's visible extent fills the box (round 4, 2026-11-27): a capsule or drop beside a
- * round bubble reads as the same size in the sidebar, a chat header or the shape picker.
- */
-export const BUBBLE_DEFS: Record<BubbleShape, ShapeDef> = {
-  round: { name: "Round", parts: [P(0, 0, 100, 100, "50%")] },
-  squircle: { name: "Squircle", parts: [P(0, 0, 100, 100, "40%")] },
-  egg: { name: "Egg", parts: [P(6, 0, 88, 100, "50% 50% 50% 50% / 58% 58% 42% 42%")] },
-  // a square turned 45°
-  drop: { name: "Drop", parts: [P(9, 17, 82, 82, "50% 0 50% 50%", -45)] },
-  blob: { name: "Blob", parts: [P(0, 2, 100, 96, "58% 42% 54% 46% / 46% 58% 42% 54%")] },
-  capsule: { name: "Capsule", parts: [P(0, 11, 100, 78, "999px")] },
-};
+export { BUBBLE_DEFS, type ShapeDef } from "./bubbleDefs.ts";
+import { BUBBLE_DEFS } from "./bubbleDefs.ts";
 
 /** What a bubble can show, as saved in a look. */
 export type BubbleLook = Pick<GhostAppearance, "color"> & Partial<Pick<GhostAppearance, "color2" | "bubble" | "eyes" | "motion" | "parts" | "photo">>;
@@ -259,7 +232,7 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       <span className="bub-ring" />
       <span className="bub-w">
         <BubbleBody shape={shape} color={color} size={size} />
-        <BubbleEyes shape={shape} mode={eyeMode} />
+        <BubbleEyes shape={shape} mode={eyeMode} size={size} />
       </span>
       {!big && <WorkDots size={size} color={color} />}
       <span className="bub-flag" />
@@ -268,10 +241,10 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
 }
 
 /** Two eyes, laid on this shape's surface in the rest pose (the loop redraws them as the body turns): bubbleEyes.ts. */
-export function BubbleEyes({ shape, mode }: { shape: BubbleShape; mode: EyeMode }) {
-  const out = eyeOutlines(shape, REST_POSE, 0, mode);
+export function BubbleEyes({ shape, mode, size }: { shape: BubbleShape; mode: EyeMode; size: number }) {
+  const out = placedEyes(shape, size, REST_POSE, 0, 0, mode);
   return (
-    <svg className="bub-eyes" viewBox="0 0 100 100" aria-hidden style={{ clipPath: BODY_CLIP[shape] }}>
+    <svg className="bub-eyes" viewBox="0 0 100 100" aria-hidden style={{ clipPath: clipPolygon(shape, size) }}>
       <path className="bub-e bub-e1" d={eyePath(out[0])} />
       <path className="bub-e bub-e2" d={eyePath(out[1])} />
     </svg>

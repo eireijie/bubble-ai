@@ -259,7 +259,7 @@ final class BubbleMotionTests: XCTestCase {
 @MainActor
 final class BubbleFitTests: XCTestCase {
   private typealias Pt = (x: Double, y: Double)
-  private let sizes: [CGFloat] = [24, 30, 40, 52, 60, 80, 96, 100, 150, 400]
+  private let sizes: [CGFloat] = [24, 26, 30, 40, 52, 80, 150, 400]
 
   /** a part's outline as a polygon in the bubble's box (0...1) */
   private func outline(_ part: BubbleForm.Part) -> [Pt] {
@@ -319,21 +319,23 @@ final class BubbleFitTests: XCTestCase {
     return s
   }
 
-  private func poses(_ form: BubbleForm) -> [(String, BubblePose)] {
+  private func poses(_ form: BubbleForm, step: Double = 1.0 / 20, gazeEvery: Int = 3) -> [(String, BubblePose)] {
     var base: [(String, BubblePose)] = [("rest", .rest), ("facing you", .front)]
     for (id, c) in [("B", BubbleFace.clipB), ("D", BubbleFace.clipD), ("A", BubbleFace.clipA)] {
-      for t in stride(from: 0.0, through: c.d, by: 0.1) { base.append(("clip \(id) \(t)", BubbleFace.clipPose(c, t))) }
+      for t in stride(from: 0.0, through: c.d + 1e-9, by: step) { base.append(("clip \(id) \(t)", BubbleFace.clipPose(c, t))) }
     }
     var out = base
     let g = BubbleEyes.spec(form).ball ? BubbleFace.gazeBall : BubbleFace.gazeOther
-    for b in base {
+    for (i, b) in base.enumerated() where i % gazeEvery == 0 {
       for (gx, gy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)] {
-        let p = BubblePose(yaw: b.1.yaw + g.yaw * gx, pitch: b.1.pitch + g.pitch * gy, roll: b.1.roll)
-        out.append(("\(b.0) + gaze \(gx),\(gy)", form == .drop ? BubbleFace.dropKeep(b.1, p) : p))
+        out.append(("\(b.0) + gaze \(gx),\(gy)", BubblePose(yaw: b.1.yaw + g.yaw * gx, pitch: b.1.pitch + g.pitch * gy, roll: b.1.roll)))
       }
     }
-    for u in stride(from: 0.0, through: 1.0, by: 0.1) {
+    for u in stride(from: 0.0, through: 1.0, by: 0.05) {
       for b in base.prefix(2) { out.append(("\(b.0) + nod \(u)", BubblePose(yaw: b.1.yaw, pitch: b.1.pitch + BubbleMath.nodPitch(u), roll: b.1.roll))) }
+      // Send and working: rest to facing you, then the happy wobble
+      out.append(("send \(u)", BubblePose(yaw: BubblePose.rest.yaw * (1 - u), pitch: BubblePose.rest.pitch * (1 - u), roll: BubblePose.rest.roll * (1 - u))))
+      for w in [-1.0, 1.0] { out.append(("happy \(u) \(w)", BubblePose(yaw: 6 * w, pitch: 5, roll: 9 * w))) }
     }
     return out
   }
@@ -389,40 +391,79 @@ final class BubbleFitTests: XCTestCase {
     }
   }
 
-  func testBothEyesStayClearOfTheRimAtRestFacingYouInTheQuietClipsAndANodOnEveryShapeAndSize() {
+  func testNoEyeEverTouchesTheRimInAnyPoseAtAnySizeAndTheGapIsKept() {
     for form in BubbleForm.allCases {
-      let polys = form.parts.map(outline)
+      let all = poses(form)
       for size in sizes {
-        var worst = Double.infinity
-        for (_, pose) in calm(form) {
-          for e in eyes(form, pose) { for p in e { worst = min(worst, room(form, size, polys, p.x, p.y)) } }
+        var worst = Double.infinity, where_ = ""
+        for (name, pose) in all {
+          let r = BubbleRim.eyeRoom(form, size, pose)
+          if r < worst { worst = r; where_ = name }
         }
-        // Grok's rest pose puts a ball's far eye close to the edge: a hair's breadth, as on the web
-        XCTAssertGreaterThanOrEqual(worst, -0.012, "\(form) at \(size)")
+        XCTAssertGreaterThanOrEqual(worst, BubbleRim.eyeGap(size) * 0.85, "\(form) at \(size), worst at \(where_)")
       }
     }
   }
 
-  func testEyesStayOnTheBodyInEveryPoseTheGazeANodAndASpinCanReach() {
+  func testTheDashOfABlinkAndTheHappyArchesStayOffTheRimToo() {
     for form in BubbleForm.allCases {
-      let polys = form.parts.map(outline)
-      for (name, pose) in poses(form) {
-        for e in eyes(form, pose) { for p in e { XCTAssertTrue(inside(polys[0], p.x, p.y), "\(form) \(name)") } }
-      }
-      // a drop's spin takes an eye over its narrow top; the clip keeps it in
-      for u in stride(from: 0.0, through: 1.0, by: 0.05) where form != .drop {
-        let pose = BubblePose(yaw: BubblePose.rest.yaw + BubbleMath.spinYaw(u), pitch: BubblePose.rest.pitch, roll: BubblePose.rest.roll)
-        for e in eyes(form, pose) { for p in e { XCTAssertTrue(inside(polys[0], p.x, p.y), "\(form) spin \(u)") } }
+      for size in [CGFloat(24), 52, 150] {
+        for (name, pose) in poses(form, step: 0.1, gazeEvery: 4) {
+          XCTAssertGreaterThanOrEqual(BubbleRim.eyeRoom(form, size, pose, blink: 1), 0, "\(form) \(size) \(name) blink")
+        }
+        for (name, pose) in poses(form, step: 0.2, gazeEvery: 8) {
+          XCTAssertGreaterThanOrEqual(BubbleRim.eyeRoom(form, size, pose, mode: .happy), 0, "\(form) \(size) \(name) happy")
+        }
       }
     }
   }
 
-  func testTheBodyClipIsTheOutlineALittleInside() {
+  func testNothingWellClearIsMovedAndTheTurnIsNeverCut() {
+    for form in BubbleForm.allCases {
+      for size in [CGFloat(52), 150] {
+        XCTAssertEqual(BubbleRim.shift(form, size, .front).x, 0)
+        XCTAssertEqual(BubbleRim.shift(form, size, BubblePose(yaw: 8, pitch: 4, roll: 0)).y, 0)
+      }
+    }
+  }
+
+  func testEyesSlideSmoothlyAlongATurnAndFromOneSizeToTheNext() {
+    for form in BubbleForm.allCases {
+      for size in [CGFloat(24), 52, 150] {
+        for dir in [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0), (0.7, 0.7, 0.0), (-0.7, 0.7, -0.5), (0.7, -0.7, 0.5)] {
+          var last: (x: Double, y: Double)?
+          for a in stride(from: 0.0, through: 70, by: 0.25) {
+            let s = BubbleRim.shift(form, size, BubblePose(yaw: dir.0 * a, pitch: dir.1 * a, roll: dir.2 * a))
+            if let l = last { XCTAssertLessThan(hypot(s.x - l.x, s.y - l.y), 0.5 / Double(size) + 0.003, "\(form) \(size) \(dir) \(a)") }
+            last = s
+          }
+        }
+      }
+      for p in [BubblePose.rest, BubblePose(yaw: 30, pitch: 20, roll: -10), BubblePose(yaw: -30, pitch: 15, roll: 0), BubblePose(yaw: 20, pitch: -20, roll: 0)] {
+        var last: (x: Double, y: Double)?
+        for size in stride(from: 24, through: 160, by: 1) {
+          let s = BubbleRim.shift(form, CGFloat(size), p)
+          if let l = last { XCTAssertLessThan(hypot(s.x - l.x, s.y - l.y), 0.012, "\(form) \(size)") }
+          last = s
+        }
+      }
+    }
+  }
+
+  func testEyesStayOnTheBodyAndTheClipIsTheRimsInnerEdge() {
     for form in BubbleForm.allCases {
       let poly = form.parts.map(outline)[0]
-      let clip = BubbleEyes.bodyClip(form)
-      XCTAssertGreaterThan(clip.count, 30)
-      for p in clip { XCTAssertTrue(inside(poly, Double(p.x), Double(p.y)), "\(form)") }
+      for size in [CGFloat(24), 52, 150] {
+        let clip = BubbleRim.clip(form, size)
+        XCTAssertGreaterThan(clip.count, 30)
+        for p in clip {
+          XCTAssertTrue(inside(poly, Double(p.x), Double(p.y)), "\(form) \(size) clip")
+          XCTAssertGreaterThanOrEqual(edge(poly, Double(p.x), Double(p.y)), BubbleRim.rimInset(form, size) - 1e-3, "\(form) \(size) clip in the rim")
+        }
+        for (name, pose) in poses(form, step: 0.5, gazeEvery: 8) {
+          for o in BubbleRim.placed(form, size, pose) { if let o { for p in o { XCTAssertTrue(inside(poly, Double(p.x), Double(p.y)), "\(form) \(name)") } } }
+        }
+      }
     }
   }
 
