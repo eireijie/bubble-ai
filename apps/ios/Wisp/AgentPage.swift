@@ -600,7 +600,7 @@ struct BubbleLookPage: View {
       let options = LookWords.looks(words, palette: Self.swatches.map(\.hex))
       HStack(spacing: 8) {
         ForEach(Array(options.enumerated()), id: \.offset) { i, option in
-          let on = look.photo == nil && option.color == look.color && option.bubble == look.bubble && option.eyes == look.eyes && option.mouth == look.mouth
+          let on = look.photo == nil && option.color == look.color && option.bubble == look.bubble && option.eyes == look.eyes
           Button { look = option } label: {
             GhostView(look: option, seed: seed, size: 52, animate: false).frame(width: 52, height: 52)
               .frame(maxWidth: .infinity).frame(height: 84)

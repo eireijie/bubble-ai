@@ -22,7 +22,7 @@ final class GhostTests: XCTestCase {
     XCTAssertEqual(look.motion, "float")
     XCTAssertNil(look.color2, "Keep the web's HSL shade for legacy single-color looks")
     let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(look)) as? [String: Any])
-    XCTAssertEqual(Set(json.keys), Set(["color", "shape", "eyes", "mouth", "cheeks", "glow", "motion"]))
+    XCTAssertEqual(Set(json.keys), Set(["color", "shape", "eyes", "cheeks", "glow", "motion"]))
     for palette in GhostLook.palettes {
       var look = GhostLook.defaultAppearance(palette.name)
       look.color = palette.top
@@ -110,20 +110,19 @@ final class GhostTests: XCTestCase {
   }
 
   func testOldLooksWearNothingAndSmallBubblesKeepJustEyes() throws {
-    // saved before parts came back: plain eyes, no mouth, the usual float, whatever the old fields say
-    let old = GhostLook(color: "#6cc4ff", eyes: "wink", mouth: "smile", motion: "bounce")
+    // saved before parts came back: plain eyes, the usual float, whatever the old fields say
+    let old = GhostLook(color: "#6cc4ff", eyes: "wink", motion: "bounce")
     XCTAssertEqual(BubbleWorn(old), .plain)
     XCTAssertEqual(BubbleWorn(nil), .plain)
     var look = old
     look.parts = true
     let worn = BubbleWorn(look)
-    XCTAssertEqual([worn.eyes, worn.mouth, worn.motion], ["wink", "smile", "bounce"])
-    XCTAssertEqual(worn.sized(22).mouth, "none")
+    XCTAssertEqual([worn.eyes, worn.motion], ["wink", "bounce"])
     XCTAssertEqual(worn.sized(18), BubbleWorn(GhostLook(color: "#6cc4ff", eyes: "wink", motion: "bounce", parts: true)))
     // an eye style that is gone is plain
     for gone in ["big", "sparkle"] { XCTAssertEqual(BubbleWorn(GhostLook(color: "#6cc4ff", eyes: gone, parts: true)).eyes, "dots", gone) }
     // at rest the face is turned up and to the right, never dead ahead
-    XCTAssertGreaterThan(BubbleMath.projectFace(yaw: BubblePose.rest.yaw, pitch: BubblePose.rest.pitch).eyes[0].x, BubbleMath.eyeRest[0].x)
+    XCTAssertGreaterThan(BubblePose.rest.yaw, 30)
   }
 
   func testOldSavedLooksWithHatsAndWearLoadWithoutThem() throws {
@@ -135,24 +134,23 @@ final class GhostTests: XCTestCase {
     let back = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(look)) as? [String: Any])
     XCTAssertNil(back["hat"])
     XCTAssertNil(back["accessory"])
+    XCTAssertNil(back["mouth"], "an old look's mouth is read past too")
     XCTAssertNotNil(back["later"], "fields this version doesn't know are still kept")
   }
 
   func testRenderWornParts() throws {
-    let looks: [(String, String)] = [
-      ("dots", "smile"), ("dots", "cat"), ("happy", "open"), ("wink", "tongue"), ("dots", "fangs"), ("dots", "none"),
-    ]
+    let looks: [String] = ["dots", "dots", "happy", "wink", "dots", "dots"]
     for dark in [false, true] {
       let gallery = VStack(spacing: 10) {
         HStack {
           ForEach(Array(looks.enumerated()), id: \.offset) { i, l in
-            self.sample(GhostLook(color: BubbleColors.all[i % BubbleColors.all.count].hex, eyes: l.0, mouth: l.1,
+            self.sample(GhostLook(color: BubbleColors.all[i % BubbleColors.all.count].hex, eyes: l,
                                   bubble: BubbleForm.allCases[i % BubbleForm.allCases.count].rawValue, parts: true), mood: .awake, dark: dark)
           }
         }
         HStack {
           ForEach(BubbleForm.allCases) { shape in
-            self.sample(GhostLook(color: "#6cc4ff", eyes: "dots", mouth: "smile", bubble: shape.rawValue, parts: true), mood: .awake, dark: dark)
+            self.sample(GhostLook(color: "#6cc4ff", eyes: "dots", bubble: shape.rawValue, parts: true), mood: .awake, dark: dark)
           }
         }
       }.padding(20).background(dark ? Color.black : .white)

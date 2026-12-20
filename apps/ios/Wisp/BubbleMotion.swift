@@ -2,25 +2,19 @@ import SwiftUI
 
 /*
  * How bubbles move (2026-11-30, canvas "Agents that follow you and react", approved). The same
- * numbers and steps as the web's bubbleMath.ts and bubbleSequence.ts.
- *
- * The face is two eyes on a sphere the size of the bubble, 16° either side of centre and 4° up.
- * Turning the face (yaw, pitch) slides the eyes across, squeezes them toward the edge and fades them
- * round the back; roll tips it. Small bubbles sit still in a rest pose until something happens; big
- * ones idle on their own and look toward your finger.
+ * numbers and steps as the web's bubbleMath.ts and bubbleSequence.ts. The eyes themselves are
+ * BubbleEyes.swift and how a face behaves is BubbleFace below (2026-12-20, after the Grok Bot's).
  */
 
-/** yaw, pitch, roll in degrees */
+/** yaw (right +), pitch (up +), roll (clockwise +) in degrees */
 struct BubblePose: Equatable {
   var yaw: Double
   var pitch: Double
   var roll: Double
 
-  /** at rest: face turned up and to the right, rolled (BubbleFace.restLook) */
-  static let rest: BubblePose = { let p = BubbleFace.lookToPose(lx: BubbleFace.restLook.lx, ly: BubbleFace.restLook.ly, tw: BubbleFace.restLook.tw); return BubblePose(yaw: p.yaw, pitch: p.pitch, roll: p.roll) }()
+  /** at rest: Grok's rest rotation, turned up and to the right with the face rolled anticlockwise */
+  static let rest = BubblePose(yaw: 33.293, pitch: 15.896, roll: -25.385)
   static let front = BubblePose(yaw: 0, pitch: 0, roll: 0)
-  static let tumble = BubblePose(yaw: -30, pitch: -26, roll: -28)
-  static let lean = BubblePose(yaw: 9, pitch: 7, roll: 3)
 
   func mix(_ b: BubblePose, _ u: Double) -> BubblePose {
     BubblePose(yaw: yaw + (b.yaw - yaw) * u, pitch: pitch + (b.pitch - pitch) * u, roll: roll + (b.roll - roll) * u)
@@ -28,35 +22,18 @@ struct BubblePose: Equatable {
 }
 
 enum BubbleMath {
-  /** the look a pose means (for starting the face's own loop from where a sequence left it) */
-  static func poseNow(_ p: BubblePose) -> (lx: Double, ly: Double, tw: Double) {
-    let k = BubbleFace.poseToLook(yaw: p.yaw, pitch: p.pitch, roll: p.roll)
-    return (k.lx, k.ly, k.tw)
-  }
   static let d2r = Double.pi / 180
   static let r2d = 180 / Double.pi
   static let tau = Double.pi * 2
 
   /** at or above this size a bubble is big: it idles and looks toward your finger */
   static let bigAt: CGFloat = 96
-  /** how far a big bubble turns toward the finger, and how long it holds after the finger lifts */
-  static let followYaw = 24.0, followPitch = 18.0, holdSeconds = 2.5
-  static let eyeLon = 18.2, eyeLat = -0.5, eyeW: CGFloat = 0.11, eyeH: CGFloat = 0.17
-  private static let surface = 0.98
   /** per-frame easing at 60 fps: gaze and hold 0.86, pose 0.6 (`1 − k^(dt·60)`) */
   static func ease(_ base: Double, _ dt: Double) -> Double { 1 - pow(base, dt * 60) }
 
   static func clamp1(_ n: Double) -> Double { max(-1, min(1, n)) }
   static func clamp01(_ n: Double) -> Double { max(0, min(1, n)) }
   static func ss(_ u: Double) -> Double { let u = clamp01(u); return u * u * (3 - 2 * u) }
-
-  static func keyed(_ keys: [(Double, Double)], _ t: Double) -> Double {
-    for i in 1..<keys.count where t <= keys[i].0 {
-      let a = keys[i - 1], b = keys[i]
-      return a.1 + (b.1 - a.1) * ss((t - a.0) / (b.0 - a.0))
-    }
-    return keys[keys.count - 1].1
-  }
 
   /** how shut the eyes are `s` seconds into a blink (0.26 s in all) */
   static func blinkS(_ s: Double) -> Double {
@@ -65,84 +42,15 @@ enum BubbleMath {
     if s < 0.128 { return 1 }
     return 1 - ss((s - 0.128) / 0.13)
   }
-  static func blinkAt(_ list: [Double], _ t: Double) -> Double { list.reduce(0) { max($0, blinkS(t - $1)) } }
-  static func nextBlinkIn() -> Double { 2.8 + Double.random(in: 0...1) * 3.7 }
-
-  struct Clip {
-    var d: Double
-    var yaw, pitch, roll, s: [(Double, Double)]
-    var blinks: [Double]
-  }
-  static let clipB = Clip(d: 4, yaw: [(0, 0), (1.6, -8.7), (2.5, 5.7), (3.46, 0), (4, 0)], pitch: [(0, 0), (1.6, 2.5), (2.9, -1.5), (4, 0)], roll: [(0, 0), (1.6, -2), (2.5, 1.5), (4, 0)], s: [(0, 1), (1.6, 1.05), (3.84, 1), (4, 1)], blinks: [1.48, 3.46])
-  static let clipD = Clip(d: 6, yaw: [(0, 0), (0.7, 10), (2.2, 10), (2.6, 2), (3.6, 2), (4.1, -18), (5.3, -18), (6, 0)], pitch: [(0, 0), (0.7, 16), (2.2, 16), (2.6, 4), (3.6, 4), (4.1, -5), (5.3, -5), (6, 0)], roll: [(0, 0), (0.7, 6), (2.2, 6), (2.6, 5), (3.6, 5), (4.1, -7), (5.3, -7), (6, 0)], s: [(0, 1), (3, 1.03), (6, 1)], blinks: [0.59, 2.07, 2.37, 4.25])
-  /** B, D, B, B, looping */
-  static let idleList = [clipB, clipD, clipB, clipB]
-  static let idleTotal = idleList.reduce(0) { $0 + $1.d }
-  static func idleAt(_ t: Double) -> (clip: Clip, t: Double) {
-    var u = (t.truncatingRemainder(dividingBy: idleTotal) + idleTotal).truncatingRemainder(dividingBy: idleTotal)
-    for c in idleList {
-      if u < c.d { return (c, u) }
-      u -= c.d
-    }
-    return (clipB, 0)
-  }
-
-  private static func rot(_ v: (Double, Double, Double), _ cy: Double, _ sy: Double, _ cp: Double, _ sp: Double) -> (Double, Double, Double) {
-    let x1 = v.0 * cy + v.2 * sy, z1 = -v.0 * sy + v.2 * cy
-    return (x1, v.1 * cp + z1 * sp, -v.1 * sp + z1 * cp)
-  }
-  private static func onSphere(_ lonDeg: Double, _ latDeg: Double, _ cy: Double, _ sy: Double, _ cp: Double, _ sp: Double) -> (x: Double, y: Double, z: Double) {
-    let lon = lonDeg * d2r, lat = latDeg * d2r
-    let n = rot((sin(lon) * cos(lat), sin(lat), cos(lon) * cos(lat)), cy, sy, cp, sp)
-    return (0.5 + n.0 * 0.5 * surface, 0.5 - n.1 * 0.5 * surface, n.2)
-  }
-
-  struct Eye {
-    /** centre in the face box, fractions of the bubble */
-    var x, y: Double
-    /** foreshortening against its size facing you */
-    var sx, sy: Double
-    var angle: Double
-    var opacity: Double
-  }
   struct Face {
-    var eyes: [Eye]
     /** the glass's bright centre (% of the box) and the rim's turn (degrees) */
     var glassX, glassY, rimTurn: Double
-    /** carries the mouth and face wear with the eyes (fractions of the box) */
-    var wear: CGAffineTransform
-    var wearOpacity: Double
   }
 
-  static let eyeRest: [(x: Double, y: Double)] = [-1.0, 1.0].map { s in let p = onSphere(s * eyeLon, eyeLat, 1, 0, 1, 0); return (p.x, p.y) }
-  private static let mouthLat = asin((0.5 - 0.62) / (0.5 * surface)) * r2d
-  private static func fade(_ z: Double) -> Double { clamp01(z / 0.18) }
-
-  /** The face turned by yaw (right +) and pitch (up +), tipped by roll (clockwise +); roll 0 when the body turns instead. */
-  static func projectFace(yaw: Double, pitch: Double, roll: Double = 0) -> Face {
-    let cy = cos(yaw * d2r), sy = sin(yaw * d2r), cp = cos(pitch * d2r), sp = sin(pitch * d2r)
-    let cr = cos(roll * d2r), sr = sin(roll * d2r)
-    func tip(_ x: Double, _ y: Double) -> (Double, Double) { (0.5 + (x - 0.5) * cr - (y - 0.5) * sr, 0.5 + (x - 0.5) * sr + (y - 0.5) * cr) }
-    let lat = eyeLat * d2r
-    let eyes: [Eye] = [-1.0, 1.0].map { side in
-      let lon = side * eyeLon * d2r
-      let c = onSphere(side * eyeLon, eyeLat, cy, sy, cp, sp)
-      let tH = rot((cos(lon), 0, -sin(lon)), cy, sy, cp, sp)
-      let tV = rot((-sin(lon) * sin(lat), cos(lat), -cos(lon) * sin(lat)), cy, sy, cp, sp)
-      let (x, y) = tip(c.x, c.y)
-      return Eye(x: x, y: y, sx: hypot(tH.0, tH.1), sy: hypot(tV.0, tV.1), angle: atan2(-tH.1, tH.0) * r2d + roll, opacity: fade(c.z))
-    }
-    let front = rot((0, 0, 1), cy, sy, cp, sp)
-    let m = onSphere(0, mouthLat, cy, sy, cp, sp)
-    let (mx, my) = tip(m.x, m.y)
-    let a0 = eyeRest[0], b0 = eyeRest[1]
-    let ux = b0.x - a0.x, vx = 0.5 - a0.x, vy = 0.62 - a0.y
-    let du = (eyes[1].x - eyes[0].x, eyes[1].y - eyes[0].y), dv = (mx - eyes[0].x, my - eyes[0].y)
-    let a = du.0 / ux, b = du.1 / ux
-    let c = (dv.0 - a * vx) / vy, d = (dv.1 - b * vx) / vy
-    let e = eyes[0].x - (a * a0.x + c * a0.y), f = eyes[0].y - (b * a0.x + d * a0.y)
-    return Face(eyes: eyes, glassX: 50 + front.0 * 16, glassY: 54 - front.1 * 14, rimTurn: yaw * 0.8,
-      wear: CGAffineTransform(a: a, b: b, c: c, d: d, tx: e, ty: f), wearOpacity: fade(onSphere(0, eyeLat, cy, sy, cp, sp).z))
+  /** Where the glass's shine and rim go for a pose: yaw (right +) and pitch (up +) in degrees. */
+  static func glassFor(yaw: Double, pitch: Double) -> Face {
+    let fx = sin(yaw * d2r) * cos(pitch * d2r), fy = sin(pitch * d2r)
+    return Face(glassX: 50 + fx * 16, glassY: 54 - fy * 14, rimTurn: yaw * 0.8)
   }
 
   /** a squashy hop `u` of the way through: height (fraction of the radius) and squash */
@@ -164,233 +72,168 @@ enum BubbleMath {
   }
 }
 
-// MARK: the face (board B)
+// MARK: the face
 
 /**
- * The bubble's face (2026-12-15, owner-approved "board B"): two near-black pills on the bubble's own
- * sphere, turned up and to the right at rest. The same numbers as the web's bubbleFace.ts. A look is
- * where the face points (lx, ly) and a twist `tw` (degrees) about its own axis; times are ms.
+ * How a bubble's face behaves (2026-12-20, after the Grok Bot's, read from its renderer; the same numbers as
+ * the web's bubbleFace.ts). A face is a pose of the body that BubbleEyes lays the eyes on. At rest it holds one pose
+ * and is still: nothing drifts and nothing blinks. While it is playing (a tap, or a big bubble) it bridges to
+ * the idle clips in 0.35 s and plays them in turn (B, B, D, B, A; just B for a small one): small authored turns with
+ * their blinks. A blink is 0.26 s. Back to rest it bridges again. Times are ms.
  */
 enum BubbleFace {
-  static let lon = 18.2, lat = -0.5, w = 0.259, l = 0.564
-  static let restLook = (lx: 0.355, ly: 0.465, tw: 29.5)
-  /**
-   * How a resting face stays alive (the Grok Bot's: small saccades every 0.5-2 s, a blink that squashes the eyes to dashes
-   * for about a frame every few seconds, at every size); web bubbleFace.ts DRIFT and BLINK. A drift moves the look up to
-   * `x` across and `y` up either side of rest in about 45 ms; a blink is one square dip `ms` long, two frames at 60 fps.
-   */
-  static let drift = (x: 0.06, y: 0.05, minMs: 500.0, maxMs: 2000.0, tau: 45.0)
-  static let blink = (ms: 33.0, minMs: 3000.0, maxMs: 6000.0)
-  /** the approved glass radius in the bubble's box: the sphere the board's pills were measured on. Each shape's own, smaller radius is in BubbleForm.faceFits. */
-  static let radius = 0.49
-  /** where a shape's face sits (centre in fractions of the bubble's box) and the radius of its sphere: BubbleForm.faceFits */
-  struct Fit: Equatable { var cx, cy, s, g, gr, gap, reach: Double }
-  /** the sizes each shape's layout is fitted at (web: FIT_AT) */
-  static let fitAt: [CGFloat] = [24, 52, 150]
   /**
    * The soft rainbow rim of a round bubble by its radius in points (web: bubbleFace.ts softRim): clear
    * inside, fading in from `from` to `to` of the radius, solid beyond. The fade is 12% of the radius and the
-   * solid 4% of it (a big bubble keeps 84% and 96%), with a floor of 1.4pt of fade and 1.2pt of solid, so a
-   * 24pt bubble keeps a thin rim that still shows as a rainbow.
+   * solid 4% of it (a big bubble keeps 84% and 96%), with a floor of 1.4pt of fade and 1.2pt of solid.
    */
   static func softRim(radius R: CGFloat) -> (from: CGFloat, to: CGFloat) {
     let solid = max(0.04 * R, 1.2), fade = max(0.12 * R, 1.4)
     return (1 - (solid + fade) / R, 1 - solid / R)
   }
-  private static let d2r = Double.pi / 180, r2d = 180 / Double.pi
 
-  typealias M3 = [[Double]]
+  /** bubbles under this many points play only the quiet clip */
+  static let compactBelow: CGFloat = 48
 
-  static func lookRot(_ lx: Double, _ ly: Double, _ twDeg: Double, lz: Double? = nil) -> M3 {
-    let c = lz ?? sqrt(max(0, 1 - lx * lx - ly * ly))
-    var ax = -ly, ay = lx
-    let s = hypot(ax, ay)
-    let t = twDeg * d2r, ct = cos(t), st = sin(t)
-    let T: M3 = [[ct, -st, 0], [st, ct, 0], [0, 0, 1]]
-    let A: M3
-    if s < 1e-9 { A = c < 0 ? [[-1, 0, 0], [0, 1, 0], [0, 0, -1]] : [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }
+  /** an idle clip: keys (time s, pitch down, yaw right, roll anticlockwise) in the order the Grok Bot writes rotations, and its blinks */
+  struct Clip {
+    var d: Double
+    var keys: [(Double, Double, Double, Double)]
+    var blinks: [Double]
+  }
+  static let clipB = Clip(d: 4, keys: [(0.9, 0, 0, 0), (1.6, 0.1, -8.7, -2.5), (2.5, 1, 5.7, 1.7), (3.45, 0, 0, 0)], blinks: [1.48, 3.46])
+  static let clipD = Clip(d: 6, keys: [(0, -15.9, 33.3, 25.4), (0.6, -34.3, 16.9, 15.1), (1.1, -34.3, 16.9, 15.1), (1.95, -6.2, 3.1, 14.3), (2.65, -6.2, 3.1, 14.3), (3.9, 7.6, 40.4, 25.5), (4.8, 7.6, 40.4, 25.5), (5.65, -15.9, 33.3, 25.4)], blinks: [0.59, 2.07, 2.37, 4.25])
+  static let clipA = Clip(d: 6, keys: [(0.5, 0, 0, 0), (1.4, -16.1, -32.7, -11), (1.8, -13.5, -31.7, -11.6), (2.75, 10.4, 13.6, 10.7), (2.9, 22.8, 5.3, 5.2), (4.1, -24.9, 31.8, 15.1), (5.75, 0, 360, 0)], blinks: [1.16, 4.0, 5.64])
+  /** the Grok Bot's idle order, and just the quiet clip for a small bubble */
+  static let idleSeq = [clipB, clipB, clipD, clipB, clipA]
+  static let idleCompact = [clipB]
+  static let bridgeMs = 350.0
+  static let blinkMs = 260.0
+
+  /** a clip's pose at `t` seconds, in the pose convention here */
+  static func clipPose(_ c: Clip, _ t: Double) -> BubblePose {
+    let k = c.keys
+    var a: [Double]
+    if t <= k[0].0 { a = [k[0].1, k[0].2, k[0].3] }
+    else if t >= k[k.count - 1].0 { a = [k[k.count - 1].1, k[k.count - 1].2, k[k.count - 1].3] }
     else {
-      ax /= s; ay /= s
-      let k = 1 - c
-      A = [[c + ax * ax * k, ax * ay * k, ay * s], [ax * ay * k, c + ay * ay * k, -ax * s], [-ay * s, ax * s, c]]
+      var i = 0
+      while i < k.count - 2 && k[i + 1].0 <= t { i += 1 }
+      let e = BubbleMath.ss((t - k[i].0) / (k[i + 1].0 - k[i].0))
+      a = [k[i].1 + (k[i + 1].1 - k[i].1) * e, k[i].2 + (k[i + 1].2 - k[i].2) * e, k[i].3 + (k[i + 1].3 - k[i].3) * e]
     }
-    var M: M3 = Array(repeating: [0, 0, 0], count: 3)
-    for i in 0..<3 { for j in 0..<3 { for q in 0..<3 { M[i][j] += A[i][q] * T[q][j] } } }
-    return M
-  }
-  private static func mv(_ M: M3, _ v: (Double, Double, Double)) -> (Double, Double, Double) {
-    (M[0][0] * v.0 + M[0][1] * v.1 + M[0][2] * v.2, M[1][0] * v.0 + M[1][1] * v.1 + M[1][2] * v.2, M[2][0] * v.0 + M[2][1] * v.1 + M[2][2] * v.2)
+    return BubblePose(yaw: a[1], pitch: -a[0], roll: -a[2])
   }
 
-  struct Pill {
-    /** centre on the unit sphere, y down; z is how far it faces you */
-    var x, y, z: Double
-    /** the pill's own axes as a matrix(a, b, c, d); c and d carry the blink */
-    var a, b, c, d: Double
-  }
-  /** The two pills for a look; `open` (0...1) squashes them for a blink. */
-  static func pillEyes(lx: Double, ly: Double, tw: Double, open: Double = 1, lz: Double? = nil) -> [Pill] {
-    let M = lookRot(lx, ly, tw, lz: lz)
-    let ph = lat * d2r
-    return [-1.0, 1.0].map { sd in
-      let la = sd * lon * d2r
-      let E = mv(M, (cos(ph) * sin(la), sin(ph), cos(ph) * cos(la)))
-      let U = mv(M, (cos(la), 0, -sin(la)))
-      let V = mv(M, (-sin(ph) * sin(la), cos(ph), -sin(ph) * cos(la)))
-      return Pill(x: E.0, y: -E.1, z: E.2, a: U.0, b: -U.1, c: -V.0 * open, d: V.1 * open)
+  /** Grok's cubic-bezier (0.4, 0, 0.2, 1) */
+  static func bezier(_ t: Double) -> Double {
+    let x1 = 0.4, y1 = 0.0, x2 = 0.2, y2 = 1.0
+    let c = max(0, min(1, t))
+    var u = c
+    for _ in 0..<8 {
+      let m = 1 - u
+      let x = 3 * m * m * u * x1 + 3 * m * u * u * x2 + u * u * u - c
+      let dx = 3 * m * m * x1 + 6 * m * u * (x2 - x1) + 3 * u * u * (1 - x2)
+      if abs(x) < 1e-6 || abs(dx) < 1e-6 { break }
+      u = max(0, min(1, u - x / dx))
     }
-  }
-  static func opacity(_ z: Double) -> Double { max(0, min(1, z / 0.12)) }
-  static func open(forBlink closed: Double) -> Double { 1 - 0.88 * closed }
-
-  /** An eye's middle (x, y from the sphere times its radius) held within `reach` of the face's middle. */
-  static func reachClamp(_ x: Double, _ y: Double, _ reach: Double) -> (x: Double, y: Double) {
-    let d = hypot(x, y)
-    return d <= reach ? (x, y) : (x * reach / d, y * reach / d)
-  }
-  /**
-   * A shape's lean (web: gainLook): the look's angle from straight ahead is scaled by `g` (and the twist by
-   * `gr`), eased back to 1 as the angle goes from 52 to 90 degrees so a spin still goes all the way round.
-   */
-  static func gainLook(g: Double, gr: Double, lx: Double, ly: Double, lz: Double, tw: Double) -> (lx: Double, ly: Double, lz: Double, tw: Double) {
-    let th = acos(max(-1, min(1, lz)))
-    if th < 1e-6 { return (lx, ly, lz, tw * gr) }
-    let t = max(0, min(1, (th - 0.9) / (Double.pi / 2 - 0.9)))
-    let sm = t * t * (3 - 2 * t)
-    let th2 = th * (g + (1 - g) * sm)
-    let k = sin(th2) / sin(th)
-    return (lx * k, ly * k, cos(th2), tw * (gr + (1 - gr) * sm))
-  }
-  static func gainPose(g: Double, gr: Double, yaw: Double, pitch: Double, roll: Double) -> (yaw: Double, pitch: Double, roll: Double) {
-    if g == 1 && gr == 1 { return (yaw, pitch, roll) }
-    let k = poseToLook(yaw: yaw, pitch: pitch, roll: roll)
-    let o = gainLook(g: g, gr: gr, lx: k.lx, ly: k.ly, lz: k.lz, tw: k.tw)
-    if k.lz <= 0 { return (yaw, pitch, -o.tw) }
-    return (atan2(o.lx, hypot(o.ly, o.lz)) * r2d, atan2(o.ly, o.lz) * r2d, -o.tw)
+    let m = 1 - u
+    return 3 * m * m * u * y1 + 3 * m * u * u * y2 + u * u * u
   }
 
-  /** the look a pose (yaw and pitch in degrees, roll clockwise +) means, and back; a spin keeps a look at its back (lz < 0) */
-  static func poseToLook(yaw: Double, pitch: Double, roll: Double) -> (lx: Double, ly: Double, lz: Double, tw: Double) {
-    let y = yaw * d2r, p = pitch * d2r
-    return (sin(y), cos(y) * sin(p), cos(y) * cos(p), -roll)
-  }
-  static func lookToPose(lx: Double, ly: Double, tw: Double) -> (yaw: Double, pitch: Double, roll: Double) {
-    let lz = sqrt(max(0, 1 - lx * lx - ly * ly))
-    return (atan2(lx, hypot(ly, lz)) * r2d, atan2(ly, lz) * r2d, -tw)
-  }
+  /** how shut the eyes are `ms` after a blink began (0.26 s: close over 95 ms, hold two frames, open over 131 ms) */
+  static func blinkAt(_ ms: Double) -> Double { BubbleMath.blinkS(ms / 1000) }
 
-  // turns: each of the three numbers has its own curve (the measured ones)
-  enum Curve {
-    case quad(from: Double, to: Double, t0: Double, dur: Double, delay: Double)
-    case expo(from: Double, to: Double, t0: Double, tau: Double)
+  /** how far the body turns toward a pointer two widths away: yaw, pitch (degrees) */
+  static let gazeBall = (yaw: 18.0, pitch: 14.0), gazeOther = (yaw: 26.0, pitch: 19.0)
 
-    func value(_ now: Double) -> Double {
-      switch self {
-      case let .quad(from, to, t0, dur, delay):
-        let p = max(0, min(1, (now - t0 - delay) / dur))
-        return from + (to - from) * (1 - (1 - p) * (1 - p))
-      case let .expo(from, to, t0, tau):
-        return to + (from - to) * exp(-max(0, now - t0) / tau)
-      }
+  /** a drop's gaze may not turn it so far that its eyes leave its narrow top (measured on its outline) */
+  private static let dropYaw: [(Double, Double)] = [(10, 90), (12, 60), (16, 54), (20, 50), (30, 45), (40, 40), (50, 37), (60, 34), (70, 32)]
+  static func dropYawLimit(_ pitch: Double) -> Double {
+    if pitch <= dropYaw[0].0 { return 90 }
+    for i in 1..<dropYaw.count where pitch <= dropYaw[i].0 {
+      let a = dropYaw[i - 1], b = dropYaw[i]
+      return a.1 + (b.1 - a.1) * (pitch - a.0) / (b.0 - a.0)
     }
-    func arrived(_ now: Double) -> Bool {
-      switch self {
-      case let .quad(_, _, t0, dur, delay): return now - t0 - delay >= dur
-      case let .expo(from, to, t0, tau): return abs(from - to) * exp(-max(0, now - t0) / tau) < 0.0015
-      }
-    }
-    var target: Double {
-      switch self { case let .quad(_, to, _, _, _): return to; case let .expo(_, to, _, _): return to }
-    }
+    return 32
+  }
+  static func dropKeep(_ base: BubblePose, _ out: BubblePose) -> BubblePose {
+    var yaw = out.yaw, pitch = out.pitch
+    while yaw > dropYawLimit(pitch) && pitch > base.pitch { pitch = max(base.pitch, pitch - 0.5) }
+    if yaw > dropYawLimit(pitch) { yaw = max(base.yaw, dropYawLimit(pitch)) }
+    return BubblePose(yaw: yaw, pitch: pitch, roll: out.roll)
   }
 
-  enum Mode { case rest, follow, script }
+  enum Mode { case rest, enter, clip, leave }
 
   struct State {
-    var lx: Curve, ly: Curve, tw: Curve
     var mode = Mode.rest
-    var busy = 0.0
-    var nextGl: Double, nextBl: Double, blT = -1e9
+    var from = BubblePose.rest
+    var t0 = 0.0
+    var seq: Int
+    var clipT0 = 0.0
+    var fired = 0
+    var blinkT0 = -1e9
+    var playUntil = 0.0
+    var pose = BubblePose.rest
+    var out = BubblePose.rest
 
-    /** a face at rest; the first drift and blink come at their own random times so a screen of bubbles never moves together */
+    /** a face at rest; each starts the sequence at its own clip so a row of bubbles never moves together */
     init(now: Double, rand: () -> Double = { Double.random(in: 0..<1) }) {
-      func still(_ v: Double) -> Curve { .expo(from: v, to: v, t0: 0, tau: 1) }
-      lx = still(BubbleFace.restLook.lx); ly = still(BubbleFace.restLook.ly); tw = still(BubbleFace.restLook.tw)
-      nextGl = now + BubbleFace.drift.minMs + rand() * (BubbleFace.drift.maxMs - BubbleFace.drift.minMs)
-      nextBl = now + 1000 + rand() * (BubbleFace.blink.maxMs - 1000)
+      seq = Int(rand() * Double(BubbleFace.idleSeq.count)) % BubbleFace.idleSeq.count
+      t0 = now; clipT0 = now
     }
 
-    func cur(_ now: Double) -> (lx: Double, ly: Double, tw: Double) { (lx.value(now), ly.value(now), tw.value(now)) }
+    /** a tap: it plays for 1.6 s, facing the screen and blinking */
+    mutating func tap(_ now: Double) { playUntil = now + 1600 }
 
-    /** face you: sideways in 290 ms, up and the twist settle fast */
-    mutating func turnTo(_ now: Double, _ tx: Double, _ ty: Double) {
-      let c = cur(now)
-      lx = .quad(from: c.lx, to: tx, t0: now, dur: 290, delay: 0)
-      ly = .expo(from: c.ly, to: ty, t0: now, tau: 78)
-      tw = .expo(from: c.tw, to: 0, t0: now, tau: 72)
-    }
-    /** back to rest in 370 ms: sideways first, then up, the roll last */
-    mutating func toRest(_ now: Double) {
-      let c = cur(now)
-      lx = .quad(from: c.lx, to: BubbleFace.restLook.lx, t0: now, dur: 200, delay: 0)
-      ly = .quad(from: c.ly, to: BubbleFace.restLook.ly, t0: now, dur: 370, delay: 0)
-      tw = .quad(from: c.tw, to: BubbleFace.restLook.tw, t0: now, dur: 270, delay: 33)
-    }
-    /** start from where a sequence left it; it eases back to rest from there */
-    mutating func from(_ now: Double, lx x: Double, ly y: Double, tw t: Double) {
-      lx = .expo(from: x, to: x, t0: now, tau: 1); ly = .expo(from: y, to: y, t0: now, tau: 1); tw = .expo(from: t, to: t, t0: now, tau: 1)
-      mode = .script; busy = 0
-    }
-    mutating func follow(_ now: Double, _ tx: Double, _ ty: Double) {
-      let c = cur(now)
-      lx = .expo(from: c.lx, to: tx, t0: now, tau: 80)
-      ly = .expo(from: c.ly, to: ty, t0: now, tau: 80)
-      tw = .expo(from: c.tw, to: 0, t0: now, tau: 72)
+    /** start from where a sequence left it: it bridges back to rest from there */
+    mutating func from(_ now: Double, pose p: BubblePose) {
+      mode = .leave; from = p; t0 = now; pose = p; out = p
     }
 
-    /** one step of its own behaviour: `look` is where to look while something points at it (nothing on a phone), else it rests, drifting a little every 0.5-2 s; blinks every 3-6 s */
-    mutating func step(_ now: Double, look: (Double, Double)? = nil, rand: () -> Double = { Double.random(in: 0..<1) }) {
-      if now >= busy {
-        if let look {
-          if mode != .follow { turnTo(now, look.0, look.1); mode = .follow }
-          else if abs(look.0 - lx.target) > 0.01 || abs(look.1 - ly.target) > 0.01 { follow(now, look.0, look.1) }
-        } else {
-          if mode != .rest { toRest(now); mode = .rest; nextGl = now + BubbleFace.drift.minMs }
-          // drift: every 0.5-2 s a small jump of where it looks, to somewhere near rest; it stays there until the next
-          if now > nextGl {
-            nextGl = now + BubbleFace.drift.minMs + rand() * (BubbleFace.drift.maxMs - BubbleFace.drift.minMs)
-            let q = cur(now)
-            lx = .expo(from: q.lx, to: BubbleFace.restLook.lx + (rand() * 2 - 1) * BubbleFace.drift.x, t0: now, tau: BubbleFace.drift.tau)
-            ly = .expo(from: q.ly, to: BubbleFace.restLook.ly + (rand() * 2 - 1) * BubbleFace.drift.y, t0: now, tau: BubbleFace.drift.tau)
-          }
+    /** one step: `playing` (big, or tapped), `look` the pointer's gaze (nothing on a phone), `form` for the gaze's reach */
+    mutating func step(_ now: Double, playing: Bool, look: (Double, Double)? = nil, form: BubbleForm = .round, compact: Bool = false) {
+      let want = playing || now < playUntil
+      let seqList = compact ? BubbleFace.idleCompact : BubbleFace.idleSeq
+      if want && (mode == .rest || mode == .leave) { mode = .enter; from = pose; t0 = now }
+      else if !want && (mode == .enter || mode == .clip) { mode = .leave; from = pose; t0 = now }
+      switch mode {
+      case .enter:
+        let e = BubbleFace.bezier((now - t0) / BubbleFace.bridgeMs)
+        pose = from.mix(BubbleFace.clipPose(seqList[seq % seqList.count], 0), e)
+        if now - t0 >= BubbleFace.bridgeMs { mode = .clip; clipT0 = now; fired = 0 }
+      case .clip:
+        var c = seqList[seq % seqList.count]
+        while (now - clipT0) / 1000 >= c.d {
+          clipT0 += c.d * 1000
+          seq = (seq + 1) % seqList.count
+          fired = 0
+          c = seqList[seq % seqList.count]
         }
+        let t = (now - clipT0) / 1000
+        pose = BubbleFace.clipPose(c, t)
+        while fired < c.blinks.count && t >= c.blinks[fired] { blinkT0 = now; fired += 1 }
+      case .leave:
+        let e = BubbleFace.bezier((now - t0) / BubbleFace.bridgeMs)
+        pose = from.mix(.rest, e)
+        if now - t0 >= BubbleFace.bridgeMs { mode = .rest; pose = .rest }
+      case .rest:
+        pose = .rest
       }
-      if now > nextBl { blT = now; nextBl = now + BubbleFace.blink.minMs + rand() * (BubbleFace.blink.maxMs - BubbleFace.blink.minMs) }
+      out = pose
+      if let look, want {
+        let g = BubbleEyes.spec(form).ball ? BubbleFace.gazeBall : BubbleFace.gazeOther
+        out = BubblePose(yaw: pose.yaw + g.yaw * look.0, pitch: pose.pitch + g.pitch * look.1, roll: pose.roll)
+        if form == .drop { out = BubbleFace.dropKeep(pose, out) }
+      }
     }
 
-    /** a tap: face the screen, blink, then go back (1.6 s) */
-    mutating func tap(_ now: Double) {
-      busy = now + 1600; mode = .script
-      turnTo(now, 0, -0.02)
-      blT = now + 160; nextBl = now + 5000
-    }
+    /** how shut the eyes are now (0 open ... 1 shut) */
+    func blinkClosed(_ now: Double) -> Double { BubbleFace.blinkAt(now - blinkT0) }
 
-    /** how shut the eyes are (0 open, 1 shut): a blink is one square dip to dashes, `blink.ms` long */
-    func blinkClosed(_ now: Double) -> Double {
-      let p = (now - blT) / BubbleFace.blink.ms
-      return p < 0 || p >= 1 ? 0 : 1
-    }
-
-    /** still turning or blinking (otherwise it can sleep until `nextEvent`) */
-    func moving(_ now: Double) -> Bool {
-      if !lx.arrived(now) || !ly.arrived(now) || !tw.arrived(now) { return true }
-      return now - blT < BubbleFace.blink.ms + 20 && now >= blT - 1
-    }
-    func nextEvent(_ now: Double) -> Double {
-      if busy > now { return min(busy, nextBl) }
-      if mode == .script { return now }
-      return min(nextBl, nextGl)
-    }
+    /** still turning or blinking (a resting face sleeps until a tap) */
+    func moving(_ now: Double) -> Bool { mode != .rest || now - blinkT0 < BubbleFace.blinkMs + 20 }
   }
 }
 

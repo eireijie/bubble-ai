@@ -153,11 +153,11 @@ extension GhostLook {
   }
 
   /**
-   * A new agent's look (core newBubbleLook): round, one of the bubble colours, plain eyes and no mouth.
+   * A new agent's look (core newBubbleLook): round, one of the bubble colours, and plain eyes.
    * The colour is set here, so typing its name never changes it.
    */
   static func newAgent(color: String? = nil) -> GhostLook {
-    GhostLook(color: color ?? BubbleColors.all.randomElement()?.hex ?? "#a59bff", color2: nil, eyes: "dots", mouth: "none", cheeks: false, shape: "round",
+    GhostLook(color: color ?? BubbleColors.all.randomElement()?.hex ?? "#a59bff", color2: nil, eyes: "dots", cheeks: false, shape: "round",
               glow: false, motion: "float", bubble: "round")
   }
 }

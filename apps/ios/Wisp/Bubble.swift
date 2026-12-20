@@ -4,7 +4,7 @@ import UIKit
 /**
  * Bubbles (2026-11-25, canvas "Bubble AI, bubbles" v20; web: components/Bubble.tsx and bubble.css).
  * Every agent is a clear bubble with a rainbow rim and highlights, tinted with its own colour, and
- * two eyes (no mouth) that blink, glance around and look toward your finger while you touch the
+ * two eyes that blink, glance around and look toward your finger while you touch the
  * screen. Light mode keeps the glass thin; dark mode frosts it in the agent's colour, lifted
  * towards white, with dark eyes. Moods follow the web: idle wobbles, working bobs and sends up tiny
  * bubbles, needs you hops with an orange dot, offline is drowsy. Reduce Motion stills everything.
@@ -42,42 +42,12 @@ enum BubbleForm: String, CaseIterable, Identifiable {
   var parts: [Part] {
     switch self {
     case .round: [Self.P(0, 0, 100, 100, .all(0.5))]
-    case .squircle: [Self.P(2, 2, 96, 96, .all(0.4))]
-    case .egg: [Self.P(7, 0, 86, 100, Radii(x: [0.5, 0.5, 0.5, 0.5], y: [0.58, 0.58, 0.42, 0.42]))]
-    case .drop: [Self.P(10, 14, 80, 80, Radii(x: [0.5, 0, 0.5, 0.5], y: [0.5, 0, 0.5, 0.5]), -45)]
-    case .blob: [Self.P(0, 4, 100, 92, Self.blobRadii)]
-    case .capsule: [Self.P(0, 16, 100, 70, .pill)]
+    case .squircle: [Self.P(0, 0, 100, 100, .all(0.4))]
+    case .egg: [Self.P(6, 0, 88, 100, Radii(x: [0.5, 0.5, 0.5, 0.5], y: [0.58, 0.58, 0.42, 0.42]))]
+    case .drop: [Self.P(9, 17, 82, 82, Radii(x: [0.5, 0, 0.5, 0.5], y: [0.5, 0, 0.5, 0.5]), -45)]
+    case .blob: [Self.P(0, 2, 100, 96, Self.blobRadii)]
+    case .capsule: [Self.P(0, 11, 100, 78, .pill)]
     }
-  }
-
-  /**
-   * This shape's own face layout at 24, 52 and 150pt (web: bubbleFace.ts FACE_FIT): where the face sits
-   * (cx, cy), how big it is against the approved one (s), how far it leans (g) and keeps its roll (gr),
-   * the gap in front of the rim's inner edge it was fitted with, and how far an eye's middle may go from the
-   * face's middle (reach). Fitted from the outlines above and eased between the sizes (`fit(size:)`).
-   */
-  var faceFits: [BubbleFace.Fit] {
-    func F(_ cx: Double, _ cy: Double, _ s: Double, _ g: Double, _ gr: Double, _ gap: Double, _ reach: Double) -> BubbleFace.Fit {
-      BubbleFace.Fit(cx: cx, cy: cy, s: s, g: g, gr: gr, gap: gap, reach: reach)
-    }
-    return switch self {
-    case .round: [F(0.5, 0.52, 1, 0.4, 1, 0.08, 0.284), F(0.5, 0.52, 1, 0.5, 1, 0.08, 0.312), F(0.5, 0.52, 1, 0.5, 1, 0.08, 0.312)]
-    case .squircle: [F(0.5, 0.52, 1, 0.6, 0, 0.08, 0.315), F(0.5, 0.54, 1, 0.7, 0, 0.08, 0.34), F(0.5, 0.52, 1, 0.7, 1, 0.08, 0.364)]
-    case .egg: [F(0.5, 0.56, 1, 0.4, 0.5, 0.06, 0.276), F(0.5, 0.56, 1, 0.4, 0.5, 0.08, 0.276), F(0.5, 0.56, 1, 0.4, 1, 0.08, 0.284)]
-    case .drop: [F(0.5, 0.55, 1, 0.25, 1, 0.05, 0.24), F(0.5, 0.55, 1, 0.25, 1, 0.07, 0.24), F(0.5, 0.55, 1, 0.4, 1, 0.04, 0.284)]
-    case .blob: [F(0.48, 0.5, 1, 0.4, 1, 0.08, 0.284), F(0.48, 0.5, 1, 0.5, 1, 0.08, 0.312), F(0.48, 0.5, 1, 0.6, 1, 0.08, 0.339)]
-    case .capsule: [F(0.5, 0.52, 1, 0.25, 0, 0.04, 0.223), F(0.5, 0.52, 1, 0.25, 0, 0.06, 0.223), F(0.5, 0.52, 1, 0.4, 0, 0.04, 0.263)]
-    }
-  }
-  /** the layout at this size, eased between the fitted sizes (web: faceFit) */
-  func fit(size: CGFloat) -> BubbleFace.Fit {
-    let f = faceFits, at = BubbleFace.fitAt
-    if size <= at[0] { return f[0] }
-    if size >= at[2] { return f[2] }
-    let i = size < at[1] ? 0 : 1
-    let t = Double((size - at[i]) / (at[i + 1] - at[i]))
-    func m(_ k: KeyPath<BubbleFace.Fit, Double>) -> Double { f[i][keyPath: k] + (f[i + 1][keyPath: k] - f[i][keyPath: k]) * t }
-    return BubbleFace.Fit(cx: m(\.cx), cy: m(\.cy), s: m(\.s), g: m(\.g), gr: m(\.gr), gap: m(\.gap), reach: m(\.reach))
   }
 
   /** round and blob shapes breathe: their edge never sits still */
@@ -164,21 +134,13 @@ final class BubbleTouch: UIGestureRecognizer, UIGestureRecognizerDelegate {
  * Mutated while it draws, like the web's per-bubble state in bubbleLoop.ts.
  */
 final class BubbleLive {
-  /** its own face: rest, glance, blink (BubbleFace), and the last pose drawn */
+  /** its own face: still at rest, plays the idle clips when big or tapped (BubbleFace), and the last pose drawn */
   var face = BubbleFace.State(now: Date().timeIntervalSinceReferenceDate * 1000)
   /** a sequence or the dots drove the pose: the next idle frame starts from where it left off */
   var seed = true
   var frame: CGRect = .zero
   var pose = BubblePose.rest
-  var cx = 0.0, cy = 0.0, hold = 0.0, grow = 0.0
   var last: TimeInterval = 0
-  /** when the finger was last on the screen, and where */
-  var touchAt: TimeInterval = -1e9
-  var touch: CGPoint = .zero
-  /** its own idle clock starts somewhere random, so a screen of bubbles never moves in step */
-  let idleOffset = Double.random(in: 0..<BubbleMath.idleTotal)
-  var nextBlink = BubbleMath.nextBlinkIn()
-  var lastBlink = -9.0
   /** when the plain working mood (no sequence) came or went, for the shrink into dots and back */
   var workingSince: TimeInterval = -1e9
   var workingUntil: TimeInterval = -1e9
@@ -213,20 +175,8 @@ struct BubblePainter {
   var frame = BubbleFrame.still(.rest)
   /** the colour behind the bubble, for the ring around the orange dot */
   var ground: Color
-  /** eyes, mouth and idle motion picked in Look (`BubbleWorn`); plain for looks saved before them */
+  /** eyes and idle motion picked in Look (`BubbleWorn`); plain for looks saved before them */
   var worn = BubbleWorn.plain
-
-  /** One eye's width and height in points for a mood. */
-  static func eyeSize(_ mood: GhostMood, size s: CGFloat) -> CGSize {
-    let height: CGFloat
-    switch mood {
-    case .waiting: height = 0.21
-    case .listening: height = 0.20
-    case .asleep: height = 0.12
-    default: height = 0.17
-    }
-    return CGSize(width: s * 0.11, height: s * height)
-  }
 
   private static let rimHex = ["#ff7cc4", "#7fb0ff", "#6fe8c0", "#ffe27a", "#ff9c80", "#bf86ff", "#ff7cc4"]
   /** the rainbow rim leaned towards the bubble's own colour, so a warm bubble's edge doesn't mix green and blue into brown */
@@ -237,17 +187,10 @@ struct BubblePainter {
       return Color(red: v[0], green: v[1], blue: v[2])
     }
   }
-  /** (2026-12-15: the glass never rolls; the face's own roll is in its 3D turn, BubbleFace) */
+  /** the glass never rolls; the eyes' roll is in the body's turn (BubbleEyes) */
   private var bodyRolls: Bool { false }
   private var face: BubbleMath.Face {
-    BubbleMath.projectFace(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: bodyRolls ? 0 : frame.pose.roll)
-  }
-
-  /** the face the wear follows: the pose leaned the way this shape's eyes are */
-  private var wearFace: BubbleMath.Face {
-    let fit = shape.fit(size: size)
-    let gp = BubbleFace.gainPose(g: fit.g, gr: fit.gr, yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: bodyRolls ? 0 : frame.pose.roll)
-    return BubbleMath.projectFace(yaw: gp.yaw, pitch: gp.pitch, roll: gp.roll)
+    BubbleMath.glassFor(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch)
   }
 
   func draw(_ ctx: GraphicsContext) {
@@ -264,9 +207,7 @@ struct BubblePainter {
     body.translateBy(x: -s * 0.5, y: -s * oy)
     if (fx?.body ?? 1) > 0.001 {
       for part in shape.parts { drawPart(part, body, face: f) }
-      drawEyes(body, face: f)
-      // the mouth is drawn in the body's own box, so it hops and turns with it
-      drawWear(body, face: wearFace)
+      drawEyes(body)
     }
     GlassDot.drawDots(ctx, size: s, color: color, dots: fx?.dots)
     drawFlag(ctx)
@@ -376,72 +317,27 @@ struct BubblePainter {
   // MARK: the face
 
   /**
-   * The eyes on the turned face: each slides to where the sphere puts it, squeezes toward the edge,
-   * tilts with it and fades round the back. Happy (a reply landed): bold arches, 1.9× as wide.
+   * The eyes, each laid on this shape's own surface and turned with the body (BubbleEyes), clipped to the body so
+   * nothing of an eye is ever drawn outside the bubble. Happy (a reply landed) and the happy and wink styles are arches.
    */
-  private func drawEyes(_ ctx: GraphicsContext, face f: BubbleMath.Face) {
+  private func drawEyes(_ ctx: GraphicsContext) {
     let s = size
-    // how open a mood's eyes are against plain ones (web --bub-ek)
-    let ek: CGFloat
-    switch mood {
-    case .waiting: ek = 1.2
-    case .listening: ek = 1.15
-    case .asleep: ek = 0.7
-    default: ek = 1
-    }
-    let eye = ink
-    let fit = shape.fit(size: s)
-    let fx = CGFloat(fit.cx - 0.5) * s, fy = CGFloat(fit.cy - 0.5) * s
-    let fr = CGFloat(BubbleFace.radius)
-    // the layout's own size: the pills, their spacing, happy eyes and arcs all scale together (the wear scales the same way)
-    let kf = CGFloat(fit.s)
-    let blink = CGFloat(frame.blink)
-    let grow = CGFloat(frame.grow)
-    let eyeFade = frame.fx?.eye ?? 1
-    let gp = BubbleFace.gainPose(g: fit.g, gr: fit.gr, yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: frame.pose.roll)
-    let look = BubbleFace.poseToLook(yaw: gp.yaw, pitch: gp.pitch, roll: gp.roll)
-    // pills 12.7% wide and 27.6% tall of the bubble (0.259 and 0.564 of the glass's radius)
-    let w0 = s * fr * kf * CGFloat(BubbleFace.w), h0 = s * fr * kf * CGFloat(BubbleFace.l) * ek
-    let open = frame.happy || worn.eyes == "happy" ? 1 : BubbleFace.open(forBlink: Double(blink))
-    let pills = BubbleFace.pillEyes(lx: look.lx, ly: look.ly, tw: look.tw, open: open, lz: look.lz)
-    for (i, e) in pills.enumerated() {
-      let op = BubbleFace.opacity(e.z) * eyeFade
-      guard op > 0.001 else { continue }
-      var c = ctx
-      c.opacity *= op
-      let mid = BubbleFace.reachClamp(e.x * BubbleFace.radius, e.y * BubbleFace.radius, fit.reach)
-      c.translateBy(x: 0.5 * s + CGFloat(mid.x) * kf * s + fx, y: 0.5 * s + CGFloat(mid.y) * kf * s + fy)
-      let ws = CGFloat(hypot(e.a, e.b)), hs = CGFloat(hypot(e.c, e.d))
-      c.rotate(by: .radians(atan2(e.b, e.a)))
-      if frame.happy {
-        // big happy eyes: a bold arch (∩), wider than an open eye, as thick as most of one
-        let base = s * 0.11 * kf * (1 + 0.1 * grow)
-        let ew = base * 1.9 * ws, eh = base * 1.15 * hs * (1 - 0.5 * blink)
-        let t = max(1.5, base * 0.72)
-        let oy = eh * 0.15 + eh / 2 // the arch's base line, below the eye's centre
-        var arch = Path(ellipseIn: CGRect(x: -ew / 2, y: oy - eh, width: ew, height: eh * 2))
-        let irx = ew / 2 - t, iry = eh - t
-        if irx > 0, iry > 0 { arch.addPath(Path(ellipseIn: CGRect(x: -irx, y: oy - iry, width: irx * 2, height: iry * 2))) }
-        var top = c
-        top.clip(to: Path(CGRect(x: -ew, y: oy - eh * 2, width: ew * 2, height: eh * 2)))
-        top.fill(arch, with: .color(eye), style: FillStyle(eoFill: true))
-        continue
-      }
-      if worn.eyes == "happy" || (worn.eyes == "wink" && i == 1) {
-        // a closed, happy arc (web: 13% wide, 9% tall)
-        let k = s * 0.013 * kf
-        var arc = Path()
-        arc.move(to: CGPoint(x: -3.8 * k * ws, y: 2 * k * hs))
-        arc.addQuadCurve(to: CGPoint(x: 3.8 * k * ws, y: 2 * k * hs), control: CGPoint(x: 0, y: -4.2 * k * hs))
-        c.stroke(arc, with: .color(eye), style: StrokeStyle(lineWidth: 1.8 * k, lineCap: .round))
-        continue
-      }
-      // the pill, drawn in its own axes and carried by the sphere's matrix (the blink is in c and d)
-      c.rotate(by: .radians(-atan2(e.b, e.a)))
-      c.concatenate(CGAffineTransform(a: e.a, b: e.b, c: e.c, d: e.d, tx: 0, ty: 0))
-      let r = CGRect(x: -w0 / 2, y: -h0 / 2, width: w0, height: h0)
-      let pill = Path(roundedRect: r, cornerRadius: w0 / 2)
-      c.fill(pill, with: .color(eye))
+    let fade = frame.fx?.eye ?? 1
+    guard fade > 0.001 else { return }
+    let mode: BubbleEyes.Mode = frame.happy || worn.eyes == "happy" ? .happy : worn.eyes == "wink" ? .wink : .open
+    let pose = BubblePose(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch, roll: frame.pose.roll)
+    var c = ctx
+    c.opacity *= fade
+    var clip = Path()
+    clip.addLines(BubbleEyes.bodyClip(shape).map { CGPoint(x: $0.x * s, y: $0.y * s) })
+    clip.closeSubpath()
+    c.clip(to: clip)
+    for o in BubbleEyes.outlines(shape, pose: pose, blink: frame.blink, mode: mode) {
+      guard let o else { continue }
+      var p = Path()
+      p.addLines(o.map { CGPoint(x: $0.x * s, y: $0.y * s) })
+      p.closeSubpath()
+      c.fill(p, with: .color(ink))
     }
   }
 
@@ -531,12 +427,11 @@ struct BubbleField: View {
 // MARK: what a bubble wears (web: BubbleParts.tsx, bubbleParts() in Bubble.tsx)
 
 /**
- * A look's eyes, mouth and idle motion. Looks saved before these came back (no `parts`) get plain
- * eyes and no mouth, so they draw exactly as before. Eye styles that are gone (Big, Sparkle) are plain.
+ * A look's eyes and idle motion. Looks saved before these came back (no `parts`) get plain eyes, so they draw
+ * exactly as before. Eye styles that are gone (Big, Sparkle) are plain.
  */
 struct BubbleWorn: Equatable {
   var eyes = "dots"
-  var mouth = "none"
   var motion = "float"
   static let plain = BubbleWorn()
 
@@ -546,96 +441,24 @@ struct BubbleWorn: Equatable {
     func pick(_ v: String?, _ fallback: String) -> String { v.flatMap { $0.isEmpty ? nil : $0 } ?? fallback }
     let style = pick(look.eyes, "dots")
     eyes = GhostLook.eyeStyles.contains(style) ? style : "dots"
-    mouth = pick(look.mouth, "none")
     motion = pick(look.motion, "float")
   }
 
-  /** A mouth needs some size to read; tiny bubbles keep just their eyes. */
-  func sized(_ size: CGFloat) -> BubbleWorn {
-    var w = self
-    if size < 24 { w.mouth = "none" }
-    return w
-  }
+  /** kept so callers need not change: nothing about the look depends on size any more */
+  func sized(_ size: CGFloat) -> BubbleWorn { self }
 }
 
 extension BubblePainter {
-  /** the eyes' ink, also used for the mouth */
+  /** the eyes' ink */
   var ink: Color { dark ? Color(hex: "#141414") : Color(hex: "#1c1c1c") }
-
-  private static func E(_ cx: CGFloat, _ cy: CGFloat, _ rx: CGFloat, _ ry: CGFloat) -> Path {
-    Path(ellipseIn: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))
-  }
-  private static func poly(_ pts: [(CGFloat, CGFloat)]) -> Path {
-    var p = Path()
-    p.addLines(pts.map { CGPoint(x: $0.0, y: $0.1) })
-    p.closeSubpath()
-    return p
-  }
-  private static func quad(_ x0: CGFloat, _ y0: CGFloat, _ cx: CGFloat, _ cy: CGFloat, _ x1: CGFloat, _ y1: CGFloat) -> Path {
-    var p = Path()
-    p.move(to: CGPoint(x: x0, y: y0))
-    p.addQuadCurve(to: CGPoint(x: x1, y: y1), control: CGPoint(x: cx, y: cy))
-    return p
-  }
-  private static func line(_ w: CGFloat) -> StrokeStyle {
-    StrokeStyle(lineWidth: w, lineCap: .round, lineJoin: .round)
-  }
-
-  /** The mouth, in the face; `body` is the body's context in points. */
-  func drawWear(_ body: GraphicsContext, face f: BubbleMath.Face) {
-    guard worn.mouth != "none" else { return }
-    var u = body
-    u.scaleBy(x: size / 100, y: size / 100)
-    var face = u
-    let fit = shape.fit(size: size)
-    face.translateBy(x: (fit.cx - 0.5) * 100 + 50, y: (fit.cy - 0.5) * 100 + 50)
-    face.scaleBy(x: CGFloat(fit.s), y: CGFloat(fit.s))
-    face.translateBy(x: -50, y: -50)
-    // the mouth goes where the eyes went (the same matrix as the web's .bub-fw)
-    let m = f.wear
-    face.concatenate(CGAffineTransform(a: m.a, b: m.b, c: m.c, d: m.d, tx: m.tx * 100, ty: m.ty * 100))
-    face.opacity *= f.wearOpacity
-    drawMouth(face)
-  }
-
-  private func drawMouth(_ c: GraphicsContext) {
-    let x: CGFloat = 50, y: CGFloat = 62
-    let pink = Color(hex: "#ff7a93")
-    switch worn.mouth {
-    case "smile":
-      c.stroke(Self.quad(x - 5.5, y, x, y + 5, x + 5.5, y), with: .color(ink), style: Self.line(2.6))
-    case "open":
-      c.fill(Self.E(x, y + 1.5, 4, 4.6), with: .color(ink))
-      c.fill(Self.E(x, y + 4, 2.6, 1.5), with: .color(pink))
-    case "cat":
-      var p = Self.quad(x - 6.5, y, x - 3.25, y + 4.2, x, y)
-      p.addQuadCurve(to: CGPoint(x: x + 6.5, y: y), control: CGPoint(x: x + 3.25, y: y + 4.2))
-      c.stroke(p, with: .color(ink), style: Self.line(2.6))
-    case "fangs":
-      c.stroke(Self.quad(x - 6.5, y, x, y + 5, x + 6.5, y), with: .color(ink), style: Self.line(2.6))
-      var teeth = Self.poly([(x - 4.2, y + 2), (x - 2.7, y + 5.6), (x - 1.2, y + 2.5)])
-      teeth.addPath(Self.poly([(x + 1.2, y + 2.3), (x + 2.7, y + 5.4), (x + 4.2, y + 1.8)]))
-      c.fill(teeth, with: .color(.white))
-    case "tongue":
-      c.stroke(Self.quad(x - 5.5, y, x, y + 4.6, x + 5.5, y), with: .color(ink), style: Self.line(2.6))
-      var t = Self.quad(x + 0.4, y + 2, x + 0.4, y + 7, x + 3.8, y + 7)
-      t.addQuadCurve(to: CGPoint(x: x + 6.6, y: y + 1), control: CGPoint(x: x + 7.2, y: y + 7))
-      t.closeSubpath()
-      c.fill(t, with: .color(pink))
-    default: break
-    }
-  }
 }
 
 #Preview("Worn") {
-  let looks: [(String, String, String)] = [
-    ("dots", "smile", "bounce"), ("dots", "cat", "sway"), ("happy", "open", "still"), ("wink", "tongue", "float"),
-    ("dots", "fangs", "float"), ("dots", "none", "float"),
-  ]
+  let looks: [(String, String)] = [("dots", "bounce"), ("dots", "sway"), ("happy", "still"), ("wink", "float"), ("dots", "float"), ("dots", "float")]
   ScrollView {
     LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))]) {
       ForEach(Array(looks.enumerated()), id: \.offset) { i, l in
-        GhostView(look: GhostLook(color: "#6cc4ff", eyes: l.0, mouth: l.1, motion: l.2,
+        GhostView(look: GhostLook(color: "#6cc4ff", eyes: l.0, motion: l.1,
                                   bubble: BubbleForm.allCases[i % BubbleForm.allCases.count].rawValue, parts: true),
                   seed: "w\(i)", size: 80)
       }

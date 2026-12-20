@@ -4,7 +4,6 @@ import SwiftUI
 extension GhostLook {
   static let shapes = ["classic", "round", "tall", "sheet", "wisp"]
   static let eyeStyles = ["dots", "happy", "wink"]
-  static let mouths = ["smile", "open", "cat", "fangs", "tongue", "none"]
   static let motions = ["float", "bounce", "sway", "still"]
 
   static func hash(_ seed: String) -> UInt32 {
@@ -28,9 +27,8 @@ extension GhostLook {
     let palette = pick(palettes)
     let shape = pick(shapes)
     let eyes = pick(Array(eyeStyles.dropLast()))
-    let mouth = pick(["smile", "open", "cat", "smile"])
     let cheeks = roll() < 0.6
-    return GhostLook(color: palette.top, color2: palette.bottom, eyes: eyes, mouth: mouth,
+    return GhostLook(color: palette.top, color2: palette.bottom, eyes: eyes,
       cheeks: cheeks, shape: shape, glow: false, motion: "float")
   }
 
@@ -39,7 +37,6 @@ extension GhostLook {
     var look = self
     look.shape = Self.shapes.contains(shape ?? "") ? shape : "classic"
     look.eyes = Self.eyeStyles.contains(eyes ?? "") ? eyes : "dots"
-    look.mouth = Self.mouths.contains(mouth ?? "") ? mouth : "smile"
     look.motion = Self.motions.contains(motion ?? "") ? motion : "float"
     // glow was removed; a saved look that had it on draws without it
     look.glow = false

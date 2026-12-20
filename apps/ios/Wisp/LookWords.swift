@@ -25,10 +25,7 @@ enum LookWords {
   private typealias Patch = [(WritableKeyPath<GhostLook, String?>, String)]
   nonisolated(unsafe) private static let parts: [(String, Patch, Bool)] = [
     (#"\bfreckles?\b|\bcheeks?\b|\brosy\b"#, [], true),
-    (#"\bsmil(e|ing|ey)\b|\bhappy\b|\bcheerful\b"#, [(\.mouth, "smile"), (\.eyes, "happy")], false),
-    (#"\bcat\b|\bkitty\b"#, [(\.mouth, "cat")], false),
-    (#"\bfangs?\b|\bvampire\b|\bspooky\b"#, [(\.mouth, "fangs")], false),
-    (#"\btongue\b|\bsilly\b|\bcheeky\b"#, [(\.mouth, "tongue")], false),
+    (#"\bsmil(e|ing|ey)\b|\bhappy\b|\bcheerful\b"#, [(\.eyes, "happy")], false),
     (#"\bwink(ing|y)?\b"#, [(\.eyes, "wink")], false),
     (#"\bbounc(e|y)\b|\benergetic\b"#, [(\.motion, "bounce")], false),
     (#"\bsway(ing)?\b"#, [(\.motion, "sway")], false),
@@ -43,7 +40,6 @@ enum LookWords {
   private static let shapes = ["round", "squircle", "blob", "egg"]
   private static let eyes = ["dots", "happy", "dots", "wink"]
   private static let motions = ["float", "sway", "bounce", "float"]
-  private static let mouths = ["smile", "none", "smile", "open"]
 
   private static func matches(_ pattern: String, _ text: String) -> Bool {
     text.range(of: pattern, options: .regularExpression) != nil
@@ -74,7 +70,7 @@ enum LookWords {
     let random = seeded(words.trimmingCharacters(in: .whitespaces).isEmpty ? "bubble" : words.trimmingCharacters(in: .whitespaces))
     return (0..<4).map { i in
       var look = GhostLook(color: colour ?? palette[Int(random() * Double(palette.count)) % palette.count], color2: nil,
-        eyes: eyes[i], mouth: mouths[i], cheeks: cheeks, shape: "round", glow: nil,
+        eyes: eyes[i], cheeks: cheeks, shape: "round", glow: nil,
         motion: motions[i], bubble: shapes[i], parts: true)
       for (key, value) in said {
         if let k = key as? WritableKeyPath<GhostLook, String?> { look[keyPath: k] = value }
