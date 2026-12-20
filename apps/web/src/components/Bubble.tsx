@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { BUBBLE_SHAPES, GHOST_EYES, type BubbleShape, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
-import { BubbleMouth } from "./BubbleParts.tsx";
 import { useMotionReduced } from "../theme.ts";
 import { familyColor } from "../ghostFamily.ts";
 import { BIG_AT } from "./bubbleMath.ts";
-import { FACE_R, SMALL_AT, faceFit, softRim } from "./bubbleFace.ts";
+import { REST_POSE, SMALL_AT, softRim } from "./bubbleFace.ts";
+import { BODY_CLIP, eyeOutlines, eyePath, type EyeMode } from "./bubbleEyes.ts";
 import { hopBubble, mountBubble, type BubbleOpts } from "./bubbleLoop.ts";
 import { dotPx } from "./bubbleFx.ts";
 import "./bubble.css";
@@ -45,14 +45,13 @@ export const BUBBLE_DEFS: Record<BubbleShape, ShapeDef> = {
 };
 
 /** What a bubble can show, as saved in a look. */
-export type BubbleLook = Pick<GhostAppearance, "color"> & Partial<Pick<GhostAppearance, "color2" | "bubble" | "eyes" | "mouth" | "motion" | "parts" | "photo">>;
+export type BubbleLook = Pick<GhostAppearance, "color"> & Partial<Pick<GhostAppearance, "color2" | "bubble" | "eyes" | "motion" | "parts" | "photo">>;
 
-/** A look's eyes, mouth and motion; looks saved before these came back (and eye styles that are gone) get plain eyes and no mouth. */
-export function bubbleParts(look: BubbleLook | undefined): Required<Pick<GhostAppearance, "eyes" | "mouth" | "motion">> {
+/** A look's eyes and motion; looks saved before these came back (and eye styles that are gone) get plain eyes. */
+export function bubbleParts(look: BubbleLook | undefined): Required<Pick<GhostAppearance, "eyes" | "motion">> {
   const on = !!look?.parts;
   return {
     eyes: on && look?.eyes && (GHOST_EYES as readonly string[]).includes(look.eyes) ? look.eyes : "dots",
-    mouth: (on && look?.mouth) || "none",
     motion: (on && look?.motion) || "float",
   };
 }
@@ -122,7 +121,7 @@ type BubbleProps = {
   label?: string;
   /** a click pokes it: a spin, then a bounce, then a nod */
   interactive?: boolean;
-  /** speaking (calls): little nods; bubbles have no mouth */
+  /** speaking (calls): little nods */
   talking?: boolean;
   speakingLevel?: number;
   /** one small hop each time this turns on */
@@ -203,7 +202,7 @@ function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = t
   const color = bubbleColor(look, seed);
   const moving = animate && !reduced && size >= 12;
   const big = hero || size >= BIG_AT;
-  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, lg: 1, lr: 1, reach: 1, moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false, pop }, hop);
+  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, shape: "round", eyes: "open", moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false, pop }, hop);
   return (
     <span ref={el} className={["bub bub-photo", moving && "bub-move", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ...style }}>
       <span className="bub-w">
@@ -220,28 +219,20 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
   const shape = bubbleShape(look);
   const color = bubbleColor(look, seed);
   const worn = bubbleParts(look);
-  // a mouth needs some size to read; tiny bubbles keep just their eyes
-  const mouth = size >= 24 ? worn.mouth : "none";
+  const eyeMode: EyeMode = worn.eyes === "happy" ? "happy" : worn.eyes === "wink" ? "wink" : "open";
   const speaking = talking || (speakingLevel !== undefined && speakingLevel > 0.05);
   const moodClass = speaking && mood !== "asleep" ? "bub-speak" : MOOD_CLASS[mood];
   const small = size <= SMALL_AT;
   const big = hero || size >= BIG_AT;
-  // where its face sits and how big the sphere is: fitted to this shape so the eyes stay clear of the rim (bubbleFace.ts)
-  const fit = faceFit(shape, size);
   const el = useBubbleLoop(
     {
       size,
       big,
       photo: false,
-      // the glass never rolls; the face's own roll is in its 3D turn (bubbleFace.ts)
+      // the glass never rolls; the eyes' roll is in the body's turn (bubbleEyes.ts)
       bodyRoll: false,
-      faceScale: 1,
-      cx: fit.cx,
-      cy: fit.cy,
-      fr: FACE_R,
-      lg: fit.g,
-      lr: fit.gr,
-      reach: fit.reach,
+      shape,
+      eyes: eyeMode,
       moving,
       follow,
       interactive,
@@ -268,14 +259,7 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       <span className="bub-ring" />
       <span className="bub-w">
         <BubbleBody shape={shape} color={color} size={size} />
-        <span className="bub-face" style={{ transform: `translate(${((fit.cx - 0.5) * 100).toFixed(2)}%, ${((fit.cy - 0.5) * 100).toFixed(2)}%) scale(${fit.s.toFixed(3)})` }}>
-          <BubbleEyes eyes={worn.eyes} />
-          {mouth !== "none" && (
-            <span className="bub-fw">
-              <BubbleMouth kind={mouth} />
-            </span>
-          )}
-        </span>
+        <BubbleEyes shape={shape} mode={eyeMode} />
       </span>
       {!big && <WorkDots size={size} color={color} />}
       <span className="bub-flag" />
@@ -283,19 +267,13 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
   );
 }
 
-/** Two eyes in the look's style: plain pills, or arcs (happy, a wink). */
-export function BubbleEyes({ eyes }: { eyes: string }) {
-  const arc = (
-    <svg viewBox="0 0 10 6" aria-hidden>
-      <path d="M1.2 5 Q5 -1.2 8.8 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-    </svg>
-  );
-  const happy = eyes === "happy";
-  const second = happy || eyes === "wink";
+/** Two eyes, laid on this shape's surface in the rest pose (the loop redraws them as the body turns): bubbleEyes.ts. */
+export function BubbleEyes({ shape, mode }: { shape: BubbleShape; mode: EyeMode }) {
+  const out = eyeOutlines(shape, REST_POSE, 0, mode);
   return (
-    <>
-      <i className={happy ? "bub-e bub-e1 bub-arc" : "bub-e bub-e1"}>{happy && arc}</i>
-      <i className={second ? "bub-e bub-e2 bub-arc" : "bub-e bub-e2"}>{second && arc}</i>
-    </>
+    <svg className="bub-eyes" viewBox="0 0 100 100" aria-hidden style={{ clipPath: BODY_CLIP[shape] }}>
+      <path className="bub-e bub-e1" d={eyePath(out[0])} />
+      <path className="bub-e bub-e2" d={eyePath(out[1])} />
+    </svg>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, Loader2, RotateCcw, Shuffle } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
-import { BUBBLE_COLORS, BUBBLE_SHAPES, cleanLook, GHOST_EYES, GHOST_MOTIONS, GHOST_MOUTHS, defaultAppearance, shuffleBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
+import { BUBBLE_COLORS, BUBBLE_SHAPES, cleanLook, GHOST_EYES, GHOST_MOTIONS, defaultAppearance, shuffleBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
 import { mergeLook } from "../components/lookPhoto.tsx";
 import { useStore } from "../store.ts";
@@ -17,11 +17,6 @@ export const LOOK_LABELS: Record<string, string> = {
   dots: "Plain",
   happy: "Happy",
   wink: "Wink",
-  smile: "Smile",
-  open: "Open",
-  cat: "Cat",
-  fangs: "Fangs",
-  tongue: "Tongue",
   none: "None",
   float: "Float",
   bounce: "Bounce",
@@ -50,7 +45,7 @@ const MOODS: [PreviewMood, string][] = [
 
 const lower = (c: string | undefined) => c?.toLowerCase();
 
-type LookKey = "bubble" | "eyes" | "mouth" | "motion";
+type LookKey = "bubble" | "eyes" | "motion";
 
 /** One kind of choice as a wrap of small tiles, each the real bubble wearing that choice (its name on hover). */
 function LookTiles<K extends LookKey>({ look, name, k, options, label, onPick }: { look: GhostAppearance; name: string; k: K; options: readonly NonNullable<GhostAppearance[K]>[]; label: (v: string) => string; onPick: (patch: Partial<GhostAppearance>) => void }) {
@@ -118,7 +113,6 @@ export function LookRows({ value: look, onChange, name }: { value: GhostAppearan
         </label>
       </LookRow>
       <LookRow label="Eyes">{swatches("eyes", GHOST_EYES, (v) => LOOK_LABELS[v] ?? v)}</LookRow>
-      <LookRow label="Mouth">{swatches("mouth", ["none", ...GHOST_MOUTHS.filter((m) => m !== "none")] as const, (v) => LOOK_LABELS[v] ?? v)}</LookRow>
       <LookRow label="Motion">{swatches("motion", GHOST_MOTIONS, (v) => LOOK_LABELS[v] ?? v)}</LookRow>
     </div>
   );
@@ -175,7 +169,7 @@ export function ColourRow({ color, onPick, size = 28 }: { color: string; onPick:
 
 /**
  * An agent's look (canvas round 4, board Look): its bubble, live, then Shape and Colour,
- * each choice shown as a small bubble already wearing it. Eyes, mouth, how it moves and a mood to
+ * each choice shown as a small bubble already wearing it. Eyes, how it moves and a mood to
  * preview it in are under a small "More". Controlled: the caller keeps the look and decides when to save.
  */
 export function LookEditor({ value: look, onChange, name, extra, speakingLevel, onReset }: { value: GhostAppearance; onChange: (look: GhostAppearance) => void; name: string; extra?: ReactNode; speakingLevel?: number; onReset?: () => void }) {
@@ -215,9 +209,6 @@ export function LookEditor({ value: look, onChange, name, extra, speakingLevel, 
           <div className="look-pane mt-3 space-y-5">
             <LookGroup label="Eyes">
               <LookTiles look={look} name={name} k="eyes" options={GHOST_EYES} label={label} onPick={set} />
-            </LookGroup>
-            <LookGroup label="Mouth">
-              <LookTiles look={look} name={name} k="mouth" options={["none", ...GHOST_MOUTHS.filter((m) => m !== "none")] as const} label={label} onPick={set} />
             </LookGroup>
             <LookGroup label="Motion">
               <LookTiles look={look} name={name} k="motion" options={GHOST_MOTIONS} label={label} onPick={set} />

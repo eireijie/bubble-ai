@@ -185,7 +185,7 @@ describe("default ghost", () => {
 describe("old saved looks", () => {
   it("loses its hat and what it wore, and falls back to round and plain eyes", () => {
     const old = { color: "#a59bff", eyes: "sparkle", mouth: "smile", hat: "crown", accessory: "glasses", bubble: "cluster", parts: true };
-    expect(cleanLook(old)).toEqual({ color: "#a59bff", eyes: "dots", mouth: "smile", bubble: "round", parts: true });
+    expect(cleanLook(old)).toEqual({ color: "#a59bff", eyes: "dots", bubble: "round", parts: true });
     expect(cleanLook({ bubble: "double" }).bubble).toBe("round");
     // what is still offered is kept as it was
     const kept = { color: "#6cc4ff", eyes: "wink", bubble: "capsule" };

@@ -18,7 +18,7 @@ vi.mock("../views/CreateAgent.tsx", () => ({ freeHandle: (name: string) => name.
 const { lookPhotoId, mergeLook } = await import("./lookPhoto.tsx");
 const { renameNamedAgent } = await import("../views/onboarding/firstAgent.ts");
 
-const base: GhostAppearance = { shape: "round", color: "#7fb0f0", eyes: "dots", mouth: "none", cheeks: false, motion: "float", bubble: "round", parts: true };
+const base: GhostAppearance = { shape: "round", color: "#7fb0f0", eyes: "dots", cheeks: false, motion: "float", bubble: "round", parts: true };
 
 describe("an agent's photo face (round 11, the iPhone's appearance.photo)", () => {
   beforeEach(() => void (calls.length = 0));

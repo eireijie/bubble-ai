@@ -6,7 +6,7 @@ import { motionReduced } from "../../theme.ts";
 import { Ghost, type GhostMood } from "../Ghost.tsx";
 
 /** Bubble AI itself, before you've made an agent: plain white. */
-export const WHITE_WISP: GhostAppearance = { shape: "classic", ...GHOST_WHITE, eyes: "dots", mouth: "smile", cheeks: false, motion: "float" };
+export const WHITE_WISP: GhostAppearance = { shape: "classic", ...GHOST_WHITE, eyes: "dots", cheeks: false, motion: "float" };
 
 /** The host before it has a colour: the old ghost's own pale default, so it reads on white pages too. */
 export const HOST_LOOK: GhostAppearance = { ...WHITE_WISP, color: "#f4f1ff", color2: undefined };
@@ -41,7 +41,7 @@ export const THINK_MS = 320;
 const thinkers = new Set<(on: boolean) => void>();
 let pending: ReturnType<typeof setTimeout> | undefined;
 /**
- * The host reacts to an answer: it looks up for a moment with a flat mouth, then reacts. A second
+ * The host reacts to an answer: it looks up for a moment, then reacts. A second
  * answer inside the pause replaces the waiting reaction, so fast taps play only the last one and
  * nothing flickers. Reduce Motion skips the pause.
  */
@@ -186,7 +186,7 @@ export function HostGhost({
         }, m.ms * 0.7);
       }
     };
-    // the pause before a reaction: eyes up, flat mouth
+    // the pause before a reaction: eyes up
     const onThink = (v: boolean) => {
       setThink(v);
       const r = outer.current?.getBoundingClientRect();

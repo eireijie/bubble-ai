@@ -8,7 +8,6 @@ import { z } from "zod";
 import {
   GHOST_EYES,
   GHOST_MOTIONS,
-  GHOST_MOUTHS,
   GHOST_SHAPES,
   BUBBLE_SHAPES,
   cleanLook,
@@ -142,7 +141,6 @@ const APPEARANCE = z.preprocess(
     // glow was removed; older clients may still send it
     glow: z.boolean().optional(),
     eyes: z.enum(GHOST_EYES),
-    mouth: z.enum(GHOST_MOUTHS),
     cheeks: z.boolean(),
     motion: z.enum(GHOST_MOTIONS),
     bubble: z.enum(BUBBLE_SHAPES).optional(),

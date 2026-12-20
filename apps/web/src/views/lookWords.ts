@@ -37,10 +37,7 @@ const COLOR_WORDS: [RegExp, string][] = [
 type Patch = Partial<GhostAppearance>;
 const PART_WORDS: [RegExp, Patch][] = [
   [/\bfreckles?\b|\bcheeks?\b|\brosy\b/, { cheeks: true }],
-  [/\bsmil(e|ing|ey)\b|\bhappy\b|\bcheerful\b/, { mouth: "smile", eyes: "happy" }],
-  [/\bcat\b|\bkitty\b/, { mouth: "cat" }],
-  [/\bfangs?\b|\bvampire\b|\bspooky\b/, { mouth: "fangs" }],
-  [/\btongue\b|\bsilly\b|\bcheeky\b/, { mouth: "tongue" }],
+  [/smil(e|ing|ey)|happy|cheerful/, { eyes: "happy" }],
   [/\bwink(ing|y)?\b/, { eyes: "wink" }],
   [/\bbounc(e|y)\b|\benergetic\b/, { motion: "bounce" }],
   [/\bsway(ing)?\b/, { motion: "sway" }],

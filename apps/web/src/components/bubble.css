@@ -33,17 +33,12 @@
    stay bubbles instead of thick rainbow rings stuck on the big one */
 .bub-small.bub-double .bub-r, .bub-small.bub-cluster .bub-r { padding: 0; -webkit-mask: radial-gradient(closest-side, transparent var(--bub-ra, 84%), #000 var(--bub-rb, 96%)); mask: radial-gradient(closest-side, transparent var(--bub-ra, 84%), #000 var(--bub-rb, 96%)); }
 .bub-h { position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(ellipse 21% 12% at 34% 23%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0)), radial-gradient(ellipse 7% 5% at 72% 78%, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0)); }
-.bub-face { position: absolute; inset: 0; }
 /*
- * The eyes (2026-12-15, "board B"): near-black pills on the bubble's own sphere, 12.7% wide and 27.6%
- * tall of the bubble (0.259 and 0.564 of the glass's radius, --bub-fr: set per shape and size from bubbleFace.ts FACE_FIT, so the eyes clear the rim). Both sit at the middle of the
- * face's box; the loop slides, squashes, tips and fades them (a transform) as the face turns.
- * --bub-ek: how open they are (sleepy, listening).
+ * The eyes (2026-12-20): two near-black capsules laid on the body's own surface and turned with it (bubbleEyes.ts),
+ * drawn as outlines in a 0…100 box by the loop. The plain fill is all they have.
  */
-.bub { --bub-fr: 0.49; --bub-ek: 1; }
-.bub-e { position: absolute; left: calc(50% - var(--bub-fr) * 12.95%); top: calc(50% - var(--bub-fr) * 28.2% * var(--bub-ek)); width: calc(var(--bub-fr) * 25.9%); height: calc(var(--bub-fr) * 56.4% * var(--bub-ek)); border-radius: 999px; background: var(--bub-eye); box-sizing: border-box; transform-origin: 50% 50%; transition: height 0.2s, top 0.2s; }
-/* the mouth and face wear ride along with the eyes (a matrix from the loop) */
-.bub-fw { position: absolute; inset: 0; transform-origin: 0 0; }
+.bub-eyes { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.bub-e { fill: var(--bub-eye); }
 .bub-flag { position: absolute; right: -3%; top: -3%; width: 26%; height: 26%; min-width: 7px; min-height: 7px; border-radius: 50%; background: var(--bub-flag, #ff9f0a); box-shadow: 0 0 0 2px var(--bub-ring-bg, var(--app)); display: none; }
 .bub-ring { position: absolute; display: none; right: -6%; bottom: 22%; width: 16%; height: 16%; min-width: 4px; min-height: 4px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(28 28 28 / 0.32); pointer-events: none; }
 [data-mode="dark"] .bub-ring { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.85); }
@@ -53,14 +48,11 @@
 /* moods */
 .bub-need .bub-flag, .bub-error .bub-flag { display: block; }
 .bub-error { --bub-flag: var(--st-problem, #ff453a); }
-.bub-need { --bub-ek: 1.2; }
-.bub-listen { --bub-ek: 1.15; }
 /* big bubbles show work with a few rising bubbles; small ones shrink into three tiny bubbles instead */
 .bub-big.bub-work .bub-ring { display: block; }
 /* asleep (its computer is off): drowsy, not shut. Half-closed eyes */
 .bub-sleep .bub-f { filter: saturate(0.7); }
 .bub-sleep .bub-r { opacity: 0.8; }
-.bub-sleep { --bub-ek: 0.7; }
 
 /* the only loop left in CSS: a big bubble's rising bubbles while it works. Everything else is the shared loop */
 .bub-move.bub-big.bub-work .bub-ring { animation: bub-rise 1.7s ease-out infinite; }
@@ -92,28 +84,13 @@
 @keyframes bub-float { 0% { transform: translateY(0); opacity: 0; } 12% { opacity: 1; } 82% { opacity: 1; } 100% { transform: translateY(var(--bub-rise, -640px)); opacity: 0; } }
 @keyframes bub-sway { from { transform: translateX(-12px); } to { transform: translateX(12px); } }
 
-/*
- * What a bubble shows (2026-11-26): eye styles, a mouth (BubbleParts.tsx) and how it moves while idle.
- * Worn SVGs fill the body's box.
- */
-.bub-wear { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
-.bub-ink-line { fill: none; stroke: var(--bub-eye); stroke-width: 2.6; stroke-linecap: round; }
-.bub-ink-fill { fill: var(--bub-eye); }
+/* how it moves while idle (the eyes and what they do are bubbleEyes.ts and bubbleFace.ts) */
 
-/* eye styles: the plain eye is .bub-e as it is; happy and wink draw arcs */
-.bub .bub-e.bub-arc { background: none; color: var(--bub-eye); border-radius: 0; display: flex; align-items: center; }
-.bub .bub-e.bub-arc svg { display: block; width: 100%; height: auto; overflow: visible; }
 
 /* the Look editor's option grid slides in when its tab changes */
 .look-pane { animation: look-in 0.24s cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes look-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
 
-/*
- * Happy eyes, after every eye style so they win (a reply landed, an agent messaged you): each eye a bold arch (∩), 1.9× an eye's width,
- * as thick as most of one. The loop swaps them in mid-blink.
- */
-.bub.bub-joy .bub-e, .bub.bub-joy .bub-e.bub-arc { background: transparent; color: transparent; --bub-k: calc(var(--bub-fr) / 0.49); width: calc(20.9% * var(--bub-k)); height: calc(12.65% * var(--bub-k)); left: calc(50% - 10.45% * var(--bub-k)); top: calc(50% - 5% * var(--bub-k)); margin-left: 0; display: block; border: max(1.5px, calc(var(--bub-s, 40px) * 0.0792 * var(--bub-k))) solid var(--bub-eye); border-bottom-width: 0; border-radius: 50% 50% 0 0 / 100% 100% 0 0; transition: none; }
-.bub.bub-joy .bub-e svg { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .bub *, .bub { animation: none !important; transition: none !important; }

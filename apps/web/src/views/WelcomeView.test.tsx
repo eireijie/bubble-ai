@@ -261,7 +261,7 @@ describe("making an agent on a device", () => {
   });
   it("saves the look you gave your agent", async () => {
     vi.mocked(api).mockResolvedValueOnce({ id: "agent" });
-    const appearance = { shape: "tall", color: "#e771ff", color2: "#ffd87c", eyes: "dots", mouth: "smile", cheeks: false, motion: "float" } as const;
+    const appearance = { shape: "tall", color: "#e771ff", color2: "#ffd87c", eyes: "dots", cheeks: false, motion: "float" } as const;
     await makeFirstAgent(device, "codex", "Atlas", [], [], appearance);
     expect(api).toHaveBeenCalledExactlyOnceWith("POST", "/api/agents", expect.objectContaining({ settings: { appearance } }));
   });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { defaultAppearance, newBubbleLook, shuffleBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
+import { cleanLook, defaultAppearance, newBubbleLook, shuffleBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { Bubble, bubbleParts } from "./Bubble.tsx";
 import { withParts } from "../views/LookEditor.tsx";
 import { harnessChoices } from "../views/AgentSettings.tsx";
@@ -11,17 +11,16 @@ vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: ()
 const html = (look: Partial<GhostAppearance> & { color: string }, size = 120) => renderToStaticMarkup(createElement(Bubble, { look, size, seed: "nova" }));
 
 describe("what a bubble wears", () => {
-  it("draws eyes, mouth and motion only for looks saved with parts", () => {
-    // an old look (a ghost's leftovers) keeps showing plain eyes and no mouth
-    const old = { ...defaultAppearance("nova"), mouth: "smile" as const };
+  it("draws eyes and motion only for looks saved with parts", () => {
+    // an old look (a ghost's leftovers) keeps showing plain eyes
+    const old = defaultAppearance("nova");
     const plain = html(old);
-    expect(plain).not.toContain("bub-ink-line");
     expect(plain).toContain("bub-eyes-dots");
     // the same look from the editor shows all of it
     const dressed = html({ ...old, parts: true, eyes: "happy", motion: "sway" });
-    expect(dressed).toContain("bub-ink-line");
-    expect(dressed).toContain("bub-arc");
+    expect(dressed).toContain("bub-eyes-happy");
     expect(dressed).toContain("bub-m-sway");
+    expect(dressed).not.toMatch(/mouth|bub-ink/);
   });
 
   it("draws nothing for a hat, or a thing to wear, a look saved long ago may still carry", () => {
@@ -34,21 +33,17 @@ describe("what a bubble wears", () => {
     expect(html({ ...newBubbleLook(), bubble: "double" } as never)).toContain("bub-round");
   });
 
-  it("leaves a mouth off tiny bubbles", () => {
-    const out = html({ ...newBubbleLook(), mouth: "smile" }, 16);
-    expect(out).not.toContain("bub-ink-line");
-  });
-
-  it("starts new agents round, plain and without a mouth; shuffle never adds a mouth", () => {
-    expect(newBubbleLook(() => 0)).toMatchObject({ bubble: "round", parts: true, eyes: "dots", mouth: "none", motion: "float" });
-    for (let i = 0; i < 50; i++) expect(shuffleBubbleLook().mouth).toBe("none");
+  it("starts new agents round and plain, and no look has a mouth any more", () => {
+    expect(newBubbleLook(() => 0)).toMatchObject({ bubble: "round", parts: true, eyes: "dots", motion: "float" });
+    for (let i = 0; i < 50; i++) expect(shuffleBubbleLook()).not.toHaveProperty("mouth");
+    expect(cleanLook({ color: "#fff", mouth: "smile", eyes: "dots" })).toEqual({ color: "#fff", eyes: "dots" });
   });
 
   it("opens an old look in the editor as it looks today", () => {
     const old = defaultAppearance("nova");
     const ready = withParts(old, "nova");
     expect(ready.parts).toBe(true);
-    expect(bubbleParts(ready)).toEqual({ eyes: "dots", mouth: "none", motion: "float" });
+    expect(bubbleParts(ready)).toEqual({ eyes: "dots", motion: "float" });
     // a look already from the editor is left as it is
     const mine = { ...newBubbleLook(), eyes: "wink" as const };
     expect(withParts(mine)).toEqual(mine);
@@ -63,13 +58,6 @@ describe("motion parts", () => {
     // big ones (and heroes) don't: they keep their face and idle
     expect(html({ color: "#7fb0ff" }, 128)).not.toContain("bub-dot");
     expect(renderToStaticMarkup(createElement(Bubble, { look: { color: "#7fb0ff" }, size: 72, hero: true }))).not.toContain("bub-dot");
-  });
-  it("carries the mouth in one piece that turns with the eyes", () => {
-    const out = html({ ...newBubbleLook(), mouth: "smile" });
-    const fw = out.indexOf('class="bub-fw"');
-    expect(fw).toBeGreaterThan(-1);
-    expect(out.indexOf("bub-ink-line", fw)).toBeGreaterThan(fw);
-    expect(html({ ...newBubbleLook(), mouth: "none" })).not.toContain("bub-fw");
   });
 });
 

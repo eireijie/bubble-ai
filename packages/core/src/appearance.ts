@@ -5,7 +5,6 @@
 
 export const GHOST_SHAPES = ["classic", "round", "tall", "sheet", "wisp"] as const;
 export const GHOST_EYES = ["dots", "happy", "wink"] as const;
-export const GHOST_MOUTHS = ["smile", "open", "cat", "fangs", "tongue", "none"] as const;
 export const GHOST_MOTIONS = ["float", "bounce", "sway", "still"] as const;
 
 /**
@@ -72,7 +71,6 @@ export const GHOST_WHITE = { color: "#ffffff", color2: "#ffffff" };
 
 export type GhostShape = (typeof GHOST_SHAPES)[number];
 export type GhostEyes = (typeof GHOST_EYES)[number];
-export type GhostMouth = (typeof GHOST_MOUTHS)[number];
 export type GhostMotion = (typeof GHOST_MOTIONS)[number];
 
 export interface GhostAppearance {
@@ -83,14 +81,13 @@ export interface GhostAppearance {
   /** no longer shown (glow was removed); older saved looks may still carry it */
   glow?: boolean;
   eyes: GhostEyes;
-  mouth: GhostMouth;
   cheeks: boolean;
   motion: GhostMotion;
   /** the bubble's shape; unset = "round" */
   bubble?: BubbleShape;
   /**
-   * true once eyes, mouth and motion were picked for the bubble (2026-11-26). Looks saved before
-   * that (and ghosts' leftovers) show plain eyes and no mouth.
+   * true once eyes and motion were picked for the bubble (2026-11-26). Looks saved before that
+   * (and ghosts' leftovers) show plain eyes.
    */
   parts?: boolean;
   /** a photo shown instead of the bubble (a hub file, /api/files/<id>); unset = the bubble */
@@ -122,7 +119,6 @@ export function defaultAppearance(seed: string): GhostAppearance {
     color: palette.color,
     color2: palette.color2,
     eyes: pick(GHOST_EYES.filter((e) => e !== "wink")),
-    mouth: pick(["smile", "open", "cat", "smile"] as const),
     cheeks: roll() < 0.6,
     motion: "float",
   };
@@ -134,12 +130,11 @@ export function randomAppearance(): GhostAppearance {
 }
 
 /**
- * A new agent's bubble: round (the owner's default shape), one of the bubble colours, plain eyes and no
- * mouth. `random` is for tests.
+ * A new agent's bubble: round (the owner's default shape), one of the bubble colours and plain eyes. `random` is for tests.
  */
 export function newBubbleLook(random: () => number = Math.random): GhostAppearance {
   const color = BUBBLE_COLORS[Math.floor(random() * BUBBLE_COLORS.length) % BUBBLE_COLORS.length].hex;
-  return { shape: "round", color, eyes: "dots", mouth: "none", cheeks: false, motion: "float", bubble: "round", parts: true };
+  return { shape: "round", color, eyes: "dots", cheeks: false, motion: "float", bubble: "round", parts: true };
 }
 
 /**
@@ -156,14 +151,14 @@ export function shuffleBubbleLook(random: () => number = Math.random): GhostAppe
 }
 
 /**
- * A look as an older client or an older save left it, made safe for the bubbles we draw now: hats and
- * things to wear are gone (dropped), the shapes Double and Cluster are gone (round), and the eye styles Big
+ * A look as an older client or an older save left it, made safe for the bubbles we draw now: hats,
+ * things to wear and the mouth are gone (dropped), the shapes Double and Cluster are gone (round), and the eye styles Big
  * and Sparkle are gone (plain). Anything else is kept as it was.
  */
-export function cleanLook<T extends Record<string, unknown>>(look: T): Omit<T, "hat" | "accessory"> {
-  const { hat: _hat, accessory: _accessory, ...rest } = look as T & { hat?: unknown; accessory?: unknown };
+export function cleanLook<T extends Record<string, unknown>>(look: T): Omit<T, "hat" | "accessory" | "mouth"> {
+  const { hat: _hat, accessory: _accessory, mouth: _mouth, ...rest } = look as T & { hat?: unknown; accessory?: unknown; mouth?: unknown };
   const out: Record<string, unknown> = rest;
   if (typeof out.bubble === "string" && !(BUBBLE_SHAPES as readonly string[]).includes(out.bubble)) out.bubble = "round";
   if (typeof out.eyes === "string" && !(GHOST_EYES as readonly string[]).includes(out.eyes)) out.eyes = "dots";
-  return out as Omit<T, "hat" | "accessory">;
+  return out as Omit<T, "hat" | "accessory" | "mouth">;
 }

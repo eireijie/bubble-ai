@@ -438,7 +438,7 @@ describe("new agent sheet", () => {
     expect(creates()).toHaveLength(1);
     const body = creates()[0][2] as any;
     expect(body).toMatchObject({ name: suggested, handle: suggested.toLowerCase(), instructions: "", useDefaults: true, settings: { appearance: named(m.tree, "Ghost").props.look } });
-    expect(body.settings.appearance).toMatchObject({ bubble: "round", parts: true, mouth: "none" });
+    expect(body.settings.appearance).toMatchObject({ bubble: "round", parts: true });
     expect(body).not.toHaveProperty("harness");
     expect(body).not.toHaveProperty("computerId");
     // then straight to its chat, where it says hello
