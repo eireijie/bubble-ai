@@ -494,6 +494,10 @@ struct MarkdownText: View {
     var text: String
     /** cut at a blank line: one empty line's space above it */
     var gap = false
+    /** cut inside one very long line: it carries on from the piece before, with no line break between them */
+    var continues = false
+    /** cut inside a ``` block: it starts with the block's fence opened again (the piece before closes it) */
+    var reopened = false
   }
 
   /** the blank line between two pieces: one line of the 15pt text */
@@ -502,43 +506,125 @@ struct MarkdownText: View {
   /** about this many characters to a piece */
   static let pieceSize = 1500
 
+  /** no piece is longer than this (UTF-8 bytes), whatever the message looks like */
+  static let hardCap = pieceSize * 3
+
   /**
-   * A long message cut into pieces of about `pieceSize` characters: at its blank lines (never inside
-   * a ``` block), where the blank lines become the gap between pieces; a paragraph or block far
-   * longer than that is also cut at a line break. A short message is one piece.
+   * A long message cut into pieces of about `pieceSize` characters: at its blank lines (outside a ```
+   * block), where the blank lines become the gap between pieces. Past `hardCap` a piece is always cut,
+   * at a line break (inside a ``` block too: the block is closed there and opened again, so both halves
+   * still show as code), or, for one line longer than that, inside the line. Windows line ends (\r\n,
+   * one Character in Swift, so never equal to "\n") and other line breaks count as line breaks.
+   * A short message is one piece.
+   *
+   * A message that slipped through as one piece (a CRLF log, a code block with blank lines, one huge
+   * line) was drawn as one image as tall as the reply, which is how iOS ends up killing the app.
    */
-  static func pieces(_ source: String) -> [Piece] {
-    guard source.utf8.count > pieceSize else { return [Piece(text: source)] }
+  static func pieces(_ raw: String) -> [Piece] {
+    guard raw.utf8.count > pieceSize else { return [Piece(text: raw)] }
+    let source = raw.replacingOccurrences(of: "\r\n", with: "\n")
     var pieces: [Piece] = []
     var lines: [Substring] = []
     var size = 0
+    /** the size of a piece before anything is in it (an opened-again fence) */
+    var base = 0
     var fenced = false
+    /** the ``` run that opened the block being read */
+    var fence = "```"
     var blankRun = 0
     var gap = false
-    func cut(dropping blanks: Int, nextGap: Bool) {
-      pieces.append(Piece(text: lines.dropLast(blanks).joined(separator: "\n"), gap: gap))
-      lines = []
-      size = 0
+    var continues = false
+    var reopened = false
+    func cut(dropping blanks: Int, nextGap: Bool, nextContinues: Bool = false) {
+      if fenced { lines.append(Substring(fence)) }
+      pieces.append(Piece(text: lines.dropLast(blanks).joined(separator: "\n"), gap: gap, continues: continues, reopened: reopened))
+      lines = fenced ? [Substring(fence)] : []
+      size = fenced ? fence.utf8.count + 1 : 0
+      base = size
       gap = nextGap
+      continues = nextContinues
+      reopened = fenced
     }
-    for line in source.split(separator: "\n", omittingEmptySubsequences: false) {
+    for line in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       let trimmed = line.trimmingCharacters(in: .whitespaces)
+      let n = line.utf8.count + 1
+      // a line too long for any piece, even wrapped in its block's fences: it gets pieces of its own
+      let lineCap = max(256, hardCap - (fenced ? 2 * (fence.utf8.count + 1) : 0))
+      if n - 1 > lineCap {
+        if size > base { cut(dropping: !fenced ? blankRun : 0, nextGap: !fenced && blankRun > 0) }
+        let parts = hardSplit(line, cap: lineCap)
+        for (k, part) in parts.enumerated() {
+          lines.append(part)
+          size += part.utf8.count + 1
+          if k < parts.count - 1 { cut(dropping: 0, nextGap: false, nextContinues: true) }
+        }
+        blankRun = 0
+        continue
+      }
+      let opens = !fenced && trimmed.hasPrefix("```")
+      let fenceAfter = opens ? String(trimmed.prefix { $0 == "`" }) : fence
+      let fencedAfter = trimmed.hasPrefix("```") ? !fenced : fenced
+      let closing = fencedAfter ? fenceAfter.utf8.count + 1 : 0
+      if !trimmed.isEmpty && size > base && blankRun > 0 && !fenced && size >= pieceSize {
+        cut(dropping: blankRun, nextGap: true)
+      } else if size > base && size + n + closing > hardCap {
+        let atBlank = !trimmed.isEmpty && blankRun > 0 && !fenced
+        cut(dropping: atBlank ? blankRun : 0, nextGap: atBlank)
+      }
       if trimmed.isEmpty {
         blankRun += 1
       } else {
-        if !lines.isEmpty && blankRun > 0 && !fenced && size >= pieceSize {
-          cut(dropping: blankRun, nextGap: true)
-        } else if !lines.isEmpty && blankRun == 0 && size >= pieceSize * 3 {
-          cut(dropping: 0, nextGap: false)
-        }
         blankRun = 0
-        if trimmed.hasPrefix("```") { fenced.toggle() }
+        if trimmed.hasPrefix("```") {
+          fenced.toggle()
+          if fenced { fence = fenceAfter }
+        }
       }
       lines.append(line)
-      size += line.utf8.count + 1
+      size += n
     }
-    if !lines.isEmpty || pieces.isEmpty { cut(dropping: 0, nextGap: false) }
+    if size > base || pieces.isEmpty {
+      // a block still open at the end is left as written (it's still being streamed, or never closed)
+      fenced = false
+      cut(dropping: 0, nextGap: false)
+    }
     return pieces
+  }
+
+  /** One line cut into parts of at most `cap` UTF-8 bytes, at Character boundaries (Unicode scalars for one giant Character). */
+  static func hardSplit(_ line: Substring, cap: Int) -> [Substring] {
+    var parts: [Substring] = []
+    var start = line.startIndex
+    var size = 0
+    var i = line.startIndex
+    while i < line.endIndex {
+      let next = line.index(after: i)
+      let n = line.utf8[i..<next].count
+      if size + n > cap && size > 0 {
+        parts.append(line[start..<i])
+        start = i
+        size = 0
+      }
+      if n > cap {
+        // one Character bigger than a whole piece (thousands of combining marks): cut its scalars
+        var s = i
+        var bytes = 0
+        for idx in line.unicodeScalars[i..<next].indices {
+          let b = line.unicodeScalars[idx].utf8.count
+          // sliced through the scalar view: a Substring subscript would round these back to the Character's start
+          if bytes + b > cap && bytes > 0 { parts.append(Substring(line.unicodeScalars[s..<idx])); s = idx; bytes = 0 }
+          bytes += b
+        }
+        parts.append(Substring(line.unicodeScalars[s..<next]))
+        start = next
+        size = 0
+      } else {
+        size += n
+      }
+      i = next
+    }
+    if start < line.endIndex || parts.isEmpty { parts.append(line[start..<line.endIndex]) }
+    return parts
   }
 
   /** The message's words with its inline Markdown applied. */
