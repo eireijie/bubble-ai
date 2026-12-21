@@ -167,10 +167,11 @@ struct ChannelView: View {
       .messageArrivals(store.streaming(in: channel.id, thread: nil).map(\.id), settled: settled)
     }
     .defaultScrollAnchor(.bottom)
-    .onScrollGeometryChange(for: Bool.self) { g in
-      g.contentSize.height - (g.contentOffset.y + g.containerSize.height) > 320
-    } action: { _, now in
-      if now != away { withAnimation(.easeOut(duration: 0.15)) { away = now } }
+    // only band changes reach the action, and `away` is set without an animation: an animated change here
+    // went into the scroll view's own layout pass, which re-measured the lazy list on every flip
+    .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in
+      let now = ChatScroll.away(band, was: away)
+      if now != away { away = now }
     }
     .onChange(of: jumpDown) { Bottom.follow(proxy) }
     .onChange(of: list.last?.id) { Bottom.follow(proxy) }
@@ -198,17 +199,21 @@ struct ChannelView: View {
     .scrollDismissesKeyboard(.interactively)
     // ↓ jumps to the newest message (board 10); it floats over the list, so showing it never resizes the list
     .overlay(alignment: .bottom) {
-      if away && !typing && current.archivedAt == nil {
-        Button { jumpDown += 1 } label: {
-          Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-            .frame(width: 38, height: 38).glassCircle()
+      ZStack {
+        if away && !typing && current.archivedAt == nil {
+          Button { jumpDown += 1 } label: {
+            Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+              .frame(width: 38, height: 38).glassCircle()
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Jump to the newest message")
+          .accessibilityIdentifier("chat-jump")
+          .padding(.bottom, 6)
+          .transition(.opacity)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Jump to the newest message")
-        .accessibilityIdentifier("chat-jump")
-        .padding(.bottom, 6)
-        .transition(.opacity)
       }
+      // only the button fades; the animation is scoped to it, so it never reaches the list
+      .animation(.easeOut(duration: 0.15), value: away)
     }
   }
 
@@ -644,6 +649,43 @@ struct HandoffBrief: View {
     .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.horizontal, 16)
     .padding(.top, 4)
+  }
+}
+
+/** How a chat's scroll position is read. Pure, so it can be tested. */
+enum ChatScroll {
+  /**
+   * How far from the end a chat is, in three bands. A scroll-geometry watcher reports only band changes,
+   * not every point of scrolling, and the gap between `near` and `far` keeps the ↓ button from flickering
+   * when the lazy list's measured height wobbles around one threshold.
+   */
+  enum Band: Equatable { case near, between, far }
+
+  /** further than this from the end, the ↓ button shows */
+  static let awayOn: CGFloat = 360
+  /** closer than this, it goes again */
+  static let awayOff: CGFloat = 240
+
+  /** Points from what's on screen to the end of the content (0 at the end). */
+  static func distance(contentHeight: CGFloat, offsetY: CGFloat, containerHeight: CGFloat, bottomInset: CGFloat = 0) -> CGFloat {
+    contentHeight + bottomInset - (offsetY + containerHeight)
+  }
+
+  static func distance(_ g: ScrollGeometry) -> CGFloat {
+    distance(contentHeight: g.contentSize.height, offsetY: g.contentOffset.y, containerHeight: g.containerSize.height, bottomInset: g.contentInsets.bottom)
+  }
+
+  static func band(_ distance: CGFloat) -> Band {
+    distance > awayOn ? .far : distance < awayOff ? .near : .between
+  }
+
+  /** Away from the end, with hysteresis: far turns it on, near turns it off, in between keeps what it was. */
+  static func away(_ band: Band, was: Bool) -> Bool {
+    switch band {
+    case .far: true
+    case .near: false
+    case .between: was
+    }
   }
 }
 
