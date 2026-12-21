@@ -182,8 +182,7 @@ final class AgentProfileTests: XCTestCase {
   }
 
   func testLookLabels() {
-    XCTAssertEqual(GhostLabels.label("tophat"), "Top hat")
-    XCTAssertEqual(GhostLabels.label("bowtie"), "Bow tie")
+    XCTAssertEqual(GhostLabels.label("sheet"), "Bedsheet")
     XCTAssertEqual(GhostLabels.label("none"), "None")
     XCTAssertEqual(GhostLabels.label("beanie"), "Beanie")
   }

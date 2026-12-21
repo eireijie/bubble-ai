@@ -151,6 +151,7 @@ export function AgentAvatar({
   interactive = size >= 24,
   chat,
   hero = false,
+  pop = false,
 }: {
   agent: (Pick<Agent, "harness" | "name"> & { handle?: string; id?: string; status?: Agent["status"]; computerId?: string | null; settings?: Agent["settings"] }) | undefined;
   size?: number;
@@ -162,9 +163,14 @@ export function AgentAvatar({
   chat?: string | null;
   /** big motion whatever its size: follows the pointer anywhere and idles */
   hero?: boolean;
+  /** the active avatar under a message: it pops in when it appears */
+  pop?: boolean;
 }) {
   const look = agent?.settings?.appearance ?? defaultAppearance(agent?.handle ?? agent?.name ?? "agent");
   const baseMood = useStore((s) => live ? agentMood(agent, s.approvals, s.computers) : "awake");
+  // what its agent is doing while it works (the tool it is on), so the bubble shows the look for it
+  const activity = useStore((s) => (live && baseMood === "working" ? (Object.values(s.live).find((r) => r.agentId === agent?.id)?.last?.name ?? null) : undefined));
+  const writing = useStore((s) => live && baseMood === "working" && Object.values(s.live).some((r) => r.agentId === agent?.id && !!r.text));
   const previous = useRef({ id: agent?.id, status: agent?.status });
   const [done, setDone] = useState(false);
   useEffect(() => {
@@ -178,7 +184,7 @@ export function AgentAvatar({
   const mood: GhostMood = done && baseMood === "awake" ? "done" : baseMood;
   return (
     <span className="relative inline-block shrink-0" style={{ width: size, height: size }}>
-      <Ghost key={agent?.id} look={look} size={size} mood={mood} animate={animate ?? (live || interactive || !!chat || hero)} ambient={live || interactive || !!chat || hero} interactive={interactive} hero={hero} seq={chat && agent?.id ? seqKey(agent.id, chat) : null} label={agent?.name ?? "agent"} seed={agent?.handle ?? agent?.name} />
+      <Ghost key={agent?.id} look={look} size={size} mood={mood} animate={animate ?? (live || interactive || !!chat || hero)} ambient={live || interactive || !!chat || hero} interactive={interactive} hero={hero} pop={pop} activity={activity} writing={writing} seq={chat && agent?.id ? seqKey(agent.id, chat) : null} label={agent?.name ?? "agent"} seed={agent?.handle ?? agent?.name} />
       {badge && agent?.status && <StatusDot status={agent.status} needsSignIn={!!(agent as { signIn?: unknown }).signIn} className="absolute bottom-0 right-0 ring-2 ring-panel" />}
     </span>
   );

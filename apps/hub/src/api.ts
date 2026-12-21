@@ -6,13 +6,11 @@ import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  GHOST_ACCESSORIES,
   GHOST_EYES,
-  GHOST_HATS,
   GHOST_MOTIONS,
-  GHOST_MOUTHS,
   GHOST_SHAPES,
   BUBBLE_SHAPES,
+  cleanLook,
   MAX_MODEL_ID_LENGTH,
   MAX_PINS,
   accessChecker,
@@ -134,7 +132,10 @@ const EMOJI = z
   .regex(/^[\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f]+$/u, "must be an emoji")
   // Emoji_Component alone also matches digits, # and *, so require a real pictograph or flag
   .refine((s) => /\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(s), "must be an emoji");
-const APPEARANCE = z
+const APPEARANCE = z.preprocess(
+  // an older client still sends hats and things to wear, Double or Cluster, Big or Sparkle eyes: they are dropped or made plain, not refused
+  (v) => (v && typeof v === "object" && !Array.isArray(v) ? cleanLook(v as Record<string, unknown>) : v),
+  z
   .object({
     shape: z.enum(GHOST_SHAPES),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "must be a #rrggbb color"),
@@ -142,17 +143,15 @@ const APPEARANCE = z
     // glow was removed; older clients may still send it
     glow: z.boolean().optional(),
     eyes: z.enum(GHOST_EYES),
-    mouth: z.enum(GHOST_MOUTHS),
     cheeks: z.boolean(),
-    hat: z.enum(GHOST_HATS),
-    accessory: z.enum(GHOST_ACCESSORIES),
     motion: z.enum(GHOST_MOTIONS),
     bubble: z.enum(BUBBLE_SHAPES).optional(),
     parts: z.boolean().optional(),
     /** a photo shown instead of the bubble: only a hub file, checked like a chat background */
     photo: z.string().regex(/^\/api\/files\/[A-Za-z0-9_-]{1,64}$/, "must be an uploaded file (/api/files/<id>)").optional(),
   })
-  .strict();
+  .strict(),
+);
 const SETTINGS = z
   .object({
     effort: z.string().regex(/^[a-z]{1,16}$/).nullable(),

@@ -61,7 +61,7 @@ export function hookDirector() {
 function startQuiet(key: string) {
   const s = seqs.get(key);
   if (s) return;
-  put(key, { ...sendAgain(null, now()), phase: "dots" });
+  put(key, { ...sendAgain(null, now()), phase: "work" });
 }
 
 function heard(m: Message) {
@@ -107,14 +107,15 @@ function signals(): Map<string, Signals> {
   for (const r of Object.values(s.live)) {
     const key = seqKey(r.agentId, r.channelId);
     const had = out.get(key);
-    out.set(key, { working: true, streaming: !!had?.streaming || !!r.text });
+    // what it is doing: the tool it is on, or writing; and a count of what it has done, to tell a run that sits still
+    out.set(key, { working: true, streaming: !!had?.streaming || !!r.text, tool: r.last?.name ?? null, progress: `${r.tools.length}|${r.text.length > 0 ? 1 : 0}|${r.last?.name ?? ""}` });
   }
   // a run that hasn't said anything yet isn't in the store; the agent's status shows it's on it
   for (const key of seqs.keys()) {
     if (out.has(key)) continue;
     const agentId = key.slice(0, key.indexOf("|"));
     const busy = s.agents.find((a) => a.id === agentId)?.status === "busy";
-    out.set(key, { working: busy, streaming: false });
+    out.set(key, { working: busy, streaming: false, tool: null, progress: "busy" });
   }
   return out;
 }
@@ -137,7 +138,7 @@ export const anySequence = () => seqs.size > 0;
 /** Agents working in a chat right now, for the small avatars under your message. */
 export interface ChatWork {
   agentId: string;
-  state: "working" | "typing";
+  state: "working";
 }
 let workCache: { version: number; channelId: string; list: ChatWork[] } | null = null;
 const NONE: ChatWork[] = [];

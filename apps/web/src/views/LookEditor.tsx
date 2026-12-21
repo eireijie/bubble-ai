@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ChevronDown, Loader2, RotateCcw, Shuffle } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
-import { BUBBLE_COLORS, BUBBLE_SHAPES, GHOST_ACCESSORIES, GHOST_EYES, GHOST_HATS, GHOST_MOTIONS, GHOST_MOUTHS, defaultAppearance, shuffleBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
+import { BUBBLE_COLORS, BUBBLE_SHAPES, cleanLook, GHOST_EYES, GHOST_MOTIONS, defaultAppearance, shuffleBubbleLook, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
 import { mergeLook } from "../components/lookPhoto.tsx";
 import { useStore } from "../store.ts";
@@ -15,33 +15,9 @@ import "./look-rows.css";
 /** What each option is called on screen. The option lists come from core, so they always match the hub. */
 export const LOOK_LABELS: Record<string, string> = {
   dots: "Plain",
-  big: "Big",
   happy: "Happy",
-  sparkle: "Shiny",
   wink: "Wink",
-  smile: "Smile",
-  open: "Open",
-  cat: "Cat",
-  fangs: "Fangs",
-  tongue: "Tongue",
   none: "None",
-  tophat: "Top hat",
-  party: "Party",
-  beanie: "Beanie",
-  crown: "Crown",
-  witch: "Witch",
-  headphones: "Headphones",
-  bow: "Bow",
-  halo: "Halo",
-  flower: "Flower",
-  propeller: "Propeller",
-  glasses: "Glasses",
-  sunglasses: "Shades",
-  monocle: "Monocle",
-  bowtie: "Bow tie",
-  scarf: "Scarf",
-  tie: "Tie",
-  mustache: "Mustache",
   float: "Float",
   bounce: "Bounce",
   sway: "Sway",
@@ -49,9 +25,9 @@ export const LOOK_LABELS: Record<string, string> = {
 };
 
 /**
- * A look ready for the bubble editor: what it shows today, written out. A look saved before eyes,
- * hats and the rest came back gets the plain set (the same thing it shows now), so opening the
- * editor never changes how an agent looks.
+ * A look ready for the bubble editor: what it shows today, written out. A look saved before eyes
+ * and the rest came back gets the plain set (the same thing it shows now), so opening the
+ * editor never changes how an agent looks. Hats and things to wear (gone) are dropped.
  */
 export function withParts(look: GhostAppearance, seed = ""): GhostAppearance {
   if (look.parts) return { ...look, bubble: bubbleShape(look) };
@@ -69,7 +45,7 @@ const MOODS: [PreviewMood, string][] = [
 
 const lower = (c: string | undefined) => c?.toLowerCase();
 
-type LookKey = "bubble" | "eyes" | "mouth" | "hat" | "accessory" | "motion";
+type LookKey = "bubble" | "eyes" | "motion";
 
 /** One kind of choice as a wrap of small tiles, each the real bubble wearing that choice (its name on hover). */
 function LookTiles<K extends LookKey>({ look, name, k, options, label, onPick }: { look: GhostAppearance; name: string; k: K; options: readonly NonNullable<GhostAppearance[K]>[]; label: (v: string) => string; onPick: (patch: Partial<GhostAppearance>) => void }) {
@@ -106,9 +82,9 @@ function LookGroup({ label, children }: { label: string; children: ReactNode }) 
  */
 export function LookRows({ value: look, onChange, name }: { value: GhostAppearance; onChange: (look: GhostAppearance) => void; name: string }) {
   const color = bubbleColor(look, name);
-  const set = (patch: Partial<GhostAppearance>) => onChange({ ...look, ...patch, parts: true });
+  const set = (patch: Partial<GhostAppearance>) => onChange(cleanLook({ ...look, ...patch, parts: true }) as GhostAppearance);
   const known = BUBBLE_COLORS.some((c) => c.hex === lower(color));
-  const swatches = <K extends "bubble" | "eyes" | "mouth" | "hat" | "accessory" | "motion">(key: K, options: readonly NonNullable<GhostAppearance[K]>[], label: (v: string) => string) =>
+  const swatches = <K extends LookKey>(key: K, options: readonly NonNullable<GhostAppearance[K]>[], label: (v: string) => string) =>
     options.map((v) => {
       const on = (key === "bubble" ? bubbleShape(look) : look[key]) === v;
       const title = label(v);
@@ -137,9 +113,6 @@ export function LookRows({ value: look, onChange, name }: { value: GhostAppearan
         </label>
       </LookRow>
       <LookRow label="Eyes">{swatches("eyes", GHOST_EYES, (v) => LOOK_LABELS[v] ?? v)}</LookRow>
-      <LookRow label="Mouth">{swatches("mouth", ["none", ...GHOST_MOUTHS.filter((m) => m !== "none")] as const, (v) => LOOK_LABELS[v] ?? v)}</LookRow>
-      <LookRow label="Hat">{swatches("hat", GHOST_HATS, (v) => LOOK_LABELS[v] ?? v)}</LookRow>
-      <LookRow label="Wear">{swatches("accessory", GHOST_ACCESSORIES, (v) => LOOK_LABELS[v] ?? v)}</LookRow>
       <LookRow label="Motion">{swatches("motion", GHOST_MOTIONS, (v) => LOOK_LABELS[v] ?? v)}</LookRow>
     </div>
   );
@@ -195,15 +168,15 @@ export function ColourRow({ color, onPick, size = 28 }: { color: string; onPick:
 }
 
 /**
- * An agent's look (canvas round 4, board Look): its bubble, live, then Shape, Colour, Hat and Wear,
- * each choice shown as a small bubble already wearing it. Eyes, mouth, how it moves and a mood to
+ * An agent's look (canvas round 4, board Look): its bubble, live, then Shape and Colour,
+ * each choice shown as a small bubble already wearing it. Eyes, how it moves and a mood to
  * preview it in are under a small "More". Controlled: the caller keeps the look and decides when to save.
  */
 export function LookEditor({ value: look, onChange, name, extra, speakingLevel, onReset }: { value: GhostAppearance; onChange: (look: GhostAppearance) => void; name: string; extra?: ReactNode; speakingLevel?: number; onReset?: () => void }) {
   const [mood, setMood] = useState<PreviewMood>("awake");
   const [more, setMore] = useState(false);
   const color = bubbleColor(look, name);
-  const set = (patch: Partial<GhostAppearance>) => onChange({ ...look, ...patch, parts: true });
+  const set = (patch: Partial<GhostAppearance>) => onChange(cleanLook({ ...look, ...patch, parts: true }) as GhostAppearance);
   const label = (v: string) => LOOK_LABELS[v] ?? v;
   return (
     <div className="w-full max-w-[560px] space-y-5">
@@ -228,12 +201,6 @@ export function LookEditor({ value: look, onChange, name, extra, speakingLevel, 
         <div className="px-0.5 text-[12px] font-semibold text-muted">Colour</div>
         <ColourRow color={color} onPick={(hex) => set({ color: hex, color2: undefined })} />
       </div>
-      <LookGroup label="Hat">
-        <LookTiles look={look} name={name} k="hat" options={GHOST_HATS} label={label} onPick={set} />
-      </LookGroup>
-      <LookGroup label="Wear">
-        <LookTiles look={look} name={name} k="accessory" options={GHOST_ACCESSORIES} label={label} onPick={set} />
-      </LookGroup>
       <div>
         <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="-ml-1 inline-flex h-8 items-center gap-1 rounded-[8px] px-1.5 text-[13px] font-medium text-muted hover:bg-hover hover:text-ink">
           More <ChevronDown size={14} className={cx("transition-transform duration-200", more && "rotate-180")} aria-hidden />
@@ -242,9 +209,6 @@ export function LookEditor({ value: look, onChange, name, extra, speakingLevel, 
           <div className="look-pane mt-3 space-y-5">
             <LookGroup label="Eyes">
               <LookTiles look={look} name={name} k="eyes" options={GHOST_EYES} label={label} onPick={set} />
-            </LookGroup>
-            <LookGroup label="Mouth">
-              <LookTiles look={look} name={name} k="mouth" options={["none", ...GHOST_MOUTHS.filter((m) => m !== "none")] as const} label={label} onPick={set} />
             </LookGroup>
             <LookGroup label="Motion">
               <LookTiles look={look} name={name} k="motion" options={GHOST_MOTIONS} label={label} onPick={set} />

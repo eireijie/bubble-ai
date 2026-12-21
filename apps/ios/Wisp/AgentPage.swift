@@ -37,14 +37,15 @@ struct AgentPage: View {
       ScrollView {
         VStack(spacing: 14) {
           header
-          AgentShortList(agent: current)
+          AgentShortList(agent: current, profile: true)
           AgentError(text: action.error)
         }
-        .padding(.horizontal, 18).padding(.bottom, 60)
+        .padding(.horizontal, 20).padding(.bottom, 60)
       }
       .bubbleRefresh { await AgentShortList.reload(store, current) }
     }
-    .background(Palette.sheet.ignoresSafeArea())
+    .background { profileBackground }
+    .environment(\.hasWall, photoWall)
     .toolbar(.hidden, for: .navigationBar)
     .navigationBarBackButtonHidden(true)
     .navigationDestination(item: $chat) { ChannelView(channel: $0) }
@@ -83,21 +84,110 @@ struct AgentPage: View {
     .accessibilityLabel("More").accessibilityIdentifier("agent-more")
   }
 
-  private var header: some View {
-    VStack(spacing: 6) {
-      AgentAvatar(agent: current, size: 104, showStatus: false, interactive: true)
-      Text(current.name).font(.system(size: 24, weight: .bold)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
-      if let description = AgentShortList.does(current) {
-        Text(description).font(.system(size: 15)).foregroundStyle(Palette.muted).multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, 18)
+  /** a picture wallpaper behind the profile gets a frosted veil, like the chat list (see ChatsView) */
+  private var photoWall: Bool { store.background(agentId: current.id).kind == "photo" }
+
+  @ViewBuilder private var profileBackground: some View {
+    if photoWall {
+      ZStack {
+        ChatWallView(background: store.background(agentId: current.id), frosted: true, blur: 40)
+        Color(light: 0xF6F6F8, lightAlpha: 0.62, dark: 0x000000, darkAlpha: 0.50).ignoresSafeArea().allowsHitTesting(false)
       }
+    } else {
+      Palette.sheet.ignoresSafeArea()
+    }
+  }
+
+  private var header: some View {
+    let line = AgentLine.profile(current)
+    return VStack(spacing: 0) {
+      AgentAvatar(agent: current, size: 96, showStatus: false, interactive: true)
+      Text(current.name).font(.system(size: 28, weight: .bold)).tracking(-0.28).foregroundStyle(Palette.text)
+        .lineLimit(1).minimumScaleFactor(0.7).padding(.top, 8).accessibilityAddTraits(.isHeader)
+      (Text(line.lead.isEmpty ? "" : line.lead + " · ").foregroundStyle(Palette.muted) + Text(line.state).foregroundStyle(Palette.faint))
+        .font(.system(size: 15)).multilineTextAlignment(.center).lineLimit(2).padding(.top, 2).padding(.horizontal, 18)
+        .accessibilityIdentifier("agent-subtitle")
       HStack(spacing: 10) {
-        if store.canManage { SmallPill(title: "Edit", id: "agent-edit") { editing = true } }
-        SmallPill(title: "Message", symbol: "bubble.left", id: "agent-message") { action.run { chat = try await store.dm(with: current) } }
+        ProfilePill(title: "Message", symbol: "bubble.left", id: "agent-message") { action.run { chat = try await store.dm(with: current) } }
           .disabled(action.busy)
-      }.padding(.top, 4)
+        if store.canManage { ProfilePill(title: "Edit", id: "agent-edit") { editing = true } }
+      }.padding(.top, 14)
     }
     .frame(maxWidth: .infinity)
-    .padding(.top, 2).padding(.bottom, 6)
+    .padding(.top, 2).padding(.bottom, 8)
+  }
+}
+
+/** A round-ended 36pt button under the name (Message, Edit). */
+struct ProfilePill: View {
+  var title: String
+  var symbol: String? = nil
+  var id: String = ""
+  var action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 6) {
+        if let symbol { Image(systemName: symbol).font(.system(size: 15, weight: .regular)) }
+        Text(title).font(.system(size: 16))
+      }
+      .foregroundStyle(Palette.text)
+      .padding(.horizontal, 18).frame(height: 36)
+      .background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+      .contentShape(Capsule())
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(id)
+  }
+}
+
+/** The profile's line icon: 22pt, the same box in every row so the words line up. */
+func profileIcon(_ symbol: String) -> some View {
+  Image(systemName: symbol).font(.system(size: 18, weight: .regular)).foregroundStyle(Palette.muted).frame(width: 22, height: 22)
+}
+
+/** A 46pt row: icon, title, value on the right in the secondary colour, chevron. */
+struct ProfileRowLabel: View {
+  var title: String
+  var value: String? = nil
+  var icon: String
+
+  var body: some View {
+    HStack(spacing: 12) {
+      profileIcon(icon)
+      Text(title).font(.system(size: 16)).foregroundStyle(Palette.text)
+      Spacer(minLength: 8)
+      if let value { Text(value).font(.system(size: 16)).foregroundStyle(Palette.muted).lineLimit(1) }
+      Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.faint)
+    }
+    .padding(.horizontal, 16).frame(height: 46)
+    .contentShape(Rectangle())
+  }
+}
+
+/** A small label over an inset card of rows; separators start at the words, not the icon. */
+struct ProfileGroup<Content: View>: View {
+  var title: String
+  @ViewBuilder var content: Content
+  init(_ title: String, @ViewBuilder content: () -> Content) { self.title = title; self.content = content() }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(title).font(.system(size: 13)).foregroundStyle(Palette.muted).padding(.horizontal, 16)
+        .accessibilityAddTraits(.isHeader)
+      VStack(spacing: 0) {
+        Group(subviews: content) { subviews in
+          ForEach(subviews.indices, id: \.self) { i in
+            if i > 0 { Rectangle().fill(Palette.separator).frame(height: 1).padding(.leading, 50) }
+            subviews[i]
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Palette.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Palette.cardBorder))
+    }
   }
 }
 
@@ -113,6 +203,8 @@ struct AgentShortList: View {
   var agent: Agent
   /** the panel says less under the switch */
   var compact = false
+  /** the agent's own page: three titled groups, taller rows (Computer, Has, You) */
+  var profile = false
   @State private var action = FormAction()
   @State private var watching: WatchingInfo?
 
@@ -132,6 +224,63 @@ struct AgentShortList: View {
   }
 
   var body: some View {
+    if profile { profileBody } else { listBody }
+  }
+
+  private var notifications: Binding<Bool> {
+    Binding(get: { dmChannel?.isMuted != true }, set: { on in
+      action.run {
+        let channel: Channel
+        if let existing = dmChannel { channel = existing } else { channel = try await store.dm(with: current) }
+        try await store.setChannelPrefs(channel.id, ["notify": AnyEncodable(on ? "default" : "mute")])
+      }
+    })
+  }
+
+  /** The profile's list: Computer (state), Has (what it has), You (notifications, all settings). */
+  private var profileBody: some View {
+    VStack(spacing: 22) {
+      ProfileGroup("Computer") {
+        if store.canViewComputers {
+          profileLink("Computer", id: "agent-computer", icon: "desktopcomputer", value: computerValue) { AgentComputerView(agent: current) }
+        }
+        if store.canManage { AgentRunsOnRow(agent: current, action: action, profile: true) }
+        profileLink("Watching", id: "agent-watching", icon: "eye", value: watching?.word ?? "Nothing") { AgentWatchingPage(agent: current) }
+      }
+      ProfileGroup("Has") {
+        profileLink("Library", id: "agent-library", icon: "books.vertical") { AgentLibraryPage(agent: current) }
+        profileLink("Apps and skills", id: "agent-apps", icon: "powerplug", value: AgentLine.count(appCount + skillCount)) { AgentAppsPage(agent: current) }
+        if store.features.routines {
+          profileLink("Routines", id: "agent-routines", icon: "clock", value: routinesValue) { RoutinesView(agent: current) }
+        }
+        profileLink("Memory", id: "agent-memory", icon: "book", value: noteCount > 0 ? "\(noteCount) \(noteCount == 1 ? "note" : "notes")" : nil) { AgentMemoryPage(agent: current) }
+      }
+      ProfileGroup("You") {
+        HStack(spacing: 12) {
+          profileIcon("bell")
+          Text("Notifications").font(.system(size: 16)).foregroundStyle(Palette.text)
+          Spacer(minLength: 8)
+          Toggle("Notifications", isOn: notifications).labelsHidden().tint(Palette.statusOnline)
+            .disabled(action.busy).accessibilityIdentifier("agent-notifications")
+        }
+        .padding(.horizontal, 16).frame(height: 46)
+        profileLink("All settings", id: "agent-all-settings", icon: "slider.horizontal.3") { AgentAllSettings(agent: current) }
+      }
+      AgentError(text: action.error)
+    }
+    .task(id: store.backgroundVersion) { watching = await store.watchingInfo(current.id) ?? watching }
+    .onAppear { Task { watching = await store.watchingInfo(current.id) ?? watching } }
+  }
+
+  private func profileLink<Destination: View>(_ title: String, id: String, icon: String, value: String? = nil, @ViewBuilder _ destination: () -> Destination) -> some View {
+    NavigationLink { destination() } label: {
+      ProfileRowLabel(title: title, value: value?.isEmpty == true ? nil : value, icon: icon)
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier(id)
+  }
+
+  private var listBody: some View {
     VStack(spacing: 14) {
       CardGroup {
         link("Library", id: "agent-library", icon: "books.vertical") { AgentLibraryPage(agent: current) }
@@ -155,13 +304,7 @@ struct AgentShortList: View {
       }
       VStack(alignment: .leading, spacing: 8) {
         CardGroup {
-          Toggle(isOn: Binding(get: { dmChannel?.isMuted != true }, set: { on in
-            action.run {
-              let channel: Channel
-              if let existing = dmChannel { channel = existing } else { channel = try await store.dm(with: current) }
-              try await store.setChannelPrefs(channel.id, ["notify": AnyEncodable(on ? "default" : "mute")])
-            }
-          })) {
+          Toggle(isOn: notifications) {
             Label { Text("Notifications").font(.system(size: 15)).foregroundStyle(Palette.text) } icon: { rowIcon("bell") }
           }
           .tint(Palette.statusOnline)
@@ -457,8 +600,7 @@ struct BubbleLookPage: View {
       let options = LookWords.looks(words, palette: Self.swatches.map(\.hex))
       HStack(spacing: 8) {
         ForEach(Array(options.enumerated()), id: \.offset) { i, option in
-          let on = look.photo == nil && option.color == look.color && option.bubble == look.bubble && option.hat == look.hat
-            && option.eyes == look.eyes && option.mouth == look.mouth && option.accessory == look.accessory
+          let on = look.photo == nil && option.color == look.color && option.bubble == look.bubble && option.eyes == look.eyes
           Button { look = option } label: {
             GhostView(look: option, seed: seed, size: 52, animate: false).frame(width: 52, height: 52)
               .frame(maxWidth: .infinity).frame(height: 84)
@@ -471,7 +613,7 @@ struct BubbleLookPage: View {
           .accessibilityIdentifier("look-option-\(i)")
         }
       }
-      Text(words.isEmpty ? "Try a colour, a hat, glasses or a smile." : "Tap one to use it.")
+      Text(words.isEmpty ? "Try a colour, a shape or a smile." : "Tap one to use it.")
         .font(.system(size: 13)).foregroundStyle(Palette.muted)
     }
     .padding(16)

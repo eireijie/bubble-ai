@@ -36,31 +36,9 @@ const COLOR_WORDS: [RegExp, string][] = [
 
 type Patch = Partial<GhostAppearance>;
 const PART_WORDS: [RegExp, Patch][] = [
-  [/\btop ?hat\b/, { hat: "tophat" }],
-  [/\bparty\b/, { hat: "party" }],
-  [/\bbeanie\b/, { hat: "beanie" }],
-  [/\bcrown\b|\bking\b|\bqueen\b/, { hat: "crown" }],
-  [/\bwitch\b/, { hat: "witch" }],
-  [/\bheadphones?\b|\bmusic\b/, { hat: "headphones" }],
-  [/\bhalo\b|\bangel\b/, { hat: "halo" }],
-  [/\bflowers?\b/, { hat: "flower" }],
-  [/\bpropeller\b/, { hat: "propeller" }],
-  [/\bsunglasses\b|\bshades\b|\bcool\b/, { accessory: "sunglasses" }],
-  [/\bglasses\b|\bnerdy\b|\bsmart\b/, { accessory: "glasses" }],
-  [/\bmonocle\b|\bfancy\b/, { accessory: "monocle" }],
-  [/\bbow ?tie\b/, { accessory: "bowtie" }],
-  [/\bscarf\b|\bcozy\b|\bcosy\b/, { accessory: "scarf" }],
-  [/\btie\b/, { accessory: "tie" }],
-  [/\bmustache\b|\bmoustache\b/, { accessory: "mustache" }],
-  [/\bbow\b(?! ?tie)/, { hat: "bow" }],
   [/\bfreckles?\b|\bcheeks?\b|\brosy\b/, { cheeks: true }],
-  [/\bsmil(e|ing|ey)\b|\bhappy\b|\bcheerful\b/, { mouth: "smile", eyes: "happy" }],
-  [/\bcat\b|\bkitty\b/, { mouth: "cat" }],
-  [/\bfangs?\b|\bvampire\b|\bspooky\b/, { mouth: "fangs" }],
-  [/\btongue\b|\bsilly\b|\bcheeky\b/, { mouth: "tongue" }],
+  [/smil(e|ing|ey)|happy|cheerful/, { eyes: "happy" }],
   [/\bwink(ing|y)?\b/, { eyes: "wink" }],
-  [/\bsparkl(e|y|ing)\b|\bshiny\b/, { eyes: "sparkle" }],
-  [/\bbig eyes\b|\bcute\b/, { eyes: "big" }],
   [/\bbounc(e|y)\b|\benergetic\b/, { motion: "bounce" }],
   [/\bsway(ing)?\b/, { motion: "sway" }],
   [/\bstill\b|\bcalm\b|\bquiet\b/, { motion: "still" }],
@@ -72,7 +50,7 @@ const PART_WORDS: [RegExp, Patch][] = [
 ];
 
 const SHAPES = ["round", "squircle", "blob", "egg"] as const;
-const HATS = ["none", "beanie", "flower", "party"] as const;
+const MOTIONS = ["float", "sway", "bounce", "float"] as const;
 
 /** A small seeded random, so the same words give the same four looks. */
 function seeded(text: string): () => number {
@@ -87,7 +65,7 @@ function seeded(text: string): () => number {
 
 /**
  * "Describe a look": four bubbles from a few words, read on this device (no AI). Words it knows
- * (colours, hats, glasses, a smile, freckles, a shape, how it moves) are kept in all four; whatever
+ * (colours, a smile, freckles, a shape, how it moves) are kept in all four; whatever
  * the words leave open differs between them, so there is something to pick from.
  */
 export function looksFromWords(text: string): GhostAppearance[] {
@@ -102,7 +80,7 @@ export function looksFromWords(text: string): GhostAppearance[] {
       color: color ?? BOARD_COLORS[Math.floor(random() * BOARD_COLORS.length)].hex,
       bubble: SHAPES[i],
       shape: "round",
-      hat: i === 0 ? "none" : HATS[i],
+      motion: MOTIONS[i],
     };
     return { ...base, ...vary, ...said, color2: undefined, parts: true };
   });

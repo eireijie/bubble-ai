@@ -6,6 +6,7 @@ import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { closePopup, go, href, type AgentTab } from "../router.ts";
 import { liveShape } from "../liveShape.ts";
+import { agentMood } from "../ghostMood.ts";
 import { useFeature, useFeatures } from "../features.ts";
 import { openDm } from "../openDm.ts";
 import { setChannelPrefs } from "../components/Channels.tsx";
@@ -126,6 +127,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
       on = false;
     };
   }, [agent.id]);
+  const mood = useStore((s) => agentMood(agent, s.approvals, s.computers));
   const working = Object.values(live).some((r) => r.agentId === agent.id) || agent.status === "busy";
   const routinesOn = routines?.filter((r) => r.enabled).length ?? 0;
   const notify = dm ? dm.notify !== "mute" : true;
@@ -133,57 +135,128 @@ export function ShortProfile({ agent }: { agent: Agent }) {
     { label: "Who can message", icon: <MessageCircle size={15} />, onSelect: () => go({ view: "agents", agentId: agent.id, tab: "access" }) },
     ...(canEdit ? ["divider" as const, { label: `Remove ${agent.name}`, danger: true, onSelect: () => go({ view: "agents", agentId: agent.id, tab: "remove" }) }] : []),
   ];
+  if (phone) {
+    return (
+      <div className="r11-page flex min-h-full flex-1 flex-col pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <header className="flex shrink-0 items-center justify-between px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))]">
+          <BackOrClose label="Back" />
+          <Menu
+            align="right"
+            items={menu}
+            trigger={(open, toggle) => (
+              <button type="button" onClick={toggle} aria-expanded={open} className="gl r11-circle" aria-label={`More for ${agent.name}`}>
+                <Ellipsis size={19} strokeWidth={2} />
+              </button>
+            )}
+          />
+        </header>
+        <div className="flex flex-col items-center gap-1.5 px-6 pt-0.5 pb-[18px] text-center">
+          <AgentAvatar agent={agent} size={phone ? 104 : 80} live hero />
+          <h2 className="mt-1 max-w-full truncate text-[22px] font-bold leading-7">{agent.name}</h2>
+          {agent.settings.role ? <p className="max-w-full truncate text-[13.5px] text-muted">{agent.settings.role}</p> : <p className="text-[13.5px] text-muted">{harnessLabel(agent.harness)}</p>}
+          <div className="mt-1.5 flex gap-2">
+            {canEdit && (
+              <a href={to(agent, "settings")} className="r11-pill">
+                Edit
+              </a>
+            )}
+            <button type="button" onClick={() => void openDm(agent.id)} className="r11-pill">
+              <MessageCircle size={15} strokeWidth={1.8} aria-hidden /> Message
+            </button>
+          </div>
+        </div>
+        <div className="r11-grp">
+          <Row icon={<Library size={18} strokeWidth={1.8} />} label="Library" href={to(agent, "library")} />
+          <Row icon={<Monitor size={18} strokeWidth={1.8} />} label="Computer" value={computerWord(computer, working)} href={to(agent, computer ? "screen" : "computer")} />
+          <Row icon={<Eye size={18} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
+        </div>
+        <div className="r11-sec">Set up</div>
+        <div className="r11-grp">
+          <RunsOnRow agent={agent} canEdit={canEdit} />
+          <Row icon={<Plug size={18} strokeWidth={1.8} />} label="Apps and skills" value={usable ? String(usable) : undefined} href={to(agent, "apps")} />
+          {features.routines && <Row icon={<Clock size={18} strokeWidth={1.8} />} label="Routines" value={routinesOn ? `${routinesOn} on` : undefined} href={to(agent, "routines")} />}
+          <Row icon={<BookOpen size={18} strokeWidth={1.8} />} label="Memory" value={notes ? plural(notes, "note") : undefined} href={to(agent, "notes")} />
+        </div>
+        <div className="r11-grp mt-3.5">
+          <Row icon={<Bell size={18} strokeWidth={1.8} />} label="Notifications">
+            <Toggle label={`Notifications from ${agent.name}`} on={notify} disabled={!dm} onChange={(v) => dm && void setChannelPrefs(dm, { notify: v ? "default" : "mute" })} />
+          </Row>
+        </div>
+        <p className="r11-note">Tells you when {agent.name} finishes or needs you.</p>
+        <div className="r11-grp mt-3.5">
+          <Row icon={<LayoutGrid size={18} strokeWidth={1.8} />} label="All settings" href={to(agent, "more")} />
+        </div>
+        <p className="r11-note">Model, instructions, permissions, who can message it, voice, background checks. Everything in one list.</p>
+      </div>
+    );
+  }
+  const stateWord = mood === "asleep" ? "asleep" : mood === "working" ? "working" : mood === "waiting" ? "needs you" : mood === "error" ? "computer problem" : "awake";
+  const sub = [agent.settings.role, harnessLabel(agent.harness)].filter(Boolean);
+  const count = (n: number | null | undefined) => <span className="pf-n">{n ?? 0}</span>;
   return (
-    <div className="r11-page flex min-h-full flex-1 flex-col pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-      <header className="flex shrink-0 items-center justify-between px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <BackOrClose label="Back" />
+    <div className="pf flex min-h-full flex-1 flex-col">
+      <header className="pf-top">
         <Menu
           align="right"
           items={menu}
           trigger={(open, toggle) => (
-            <button type="button" onClick={toggle} aria-expanded={open} className="gl r11-circle" aria-label={`More for ${agent.name}`}>
-              <Ellipsis size={19} strokeWidth={2} />
+            <button type="button" onClick={toggle} aria-expanded={open} className="pf-ib" aria-label={`More for ${agent.name}`}>
+              <Ellipsis size={16} strokeWidth={2} />
             </button>
           )}
         />
+        <button type="button" onClick={closePopup} className="pf-ib" aria-label="Close profile" title="Close (Esc)">
+          <X size={16} strokeWidth={1.8} />
+        </button>
       </header>
-      <div className="flex flex-col items-center gap-1.5 px-6 pt-0.5 pb-[18px] text-center">
-        <AgentAvatar agent={agent} size={phone ? 104 : 80} live hero />
-        <h2 className="mt-1 max-w-full truncate text-[22px] font-bold leading-7">{agent.name}</h2>
-        {agent.settings.role ? <p className="max-w-full truncate text-[13.5px] text-muted">{agent.settings.role}</p> : <p className="text-[13.5px] text-muted">{harnessLabel(agent.harness)}</p>}
-        <div className="mt-1.5 flex gap-2">
+      <div className="pf-head">
+        <AgentAvatar agent={agent} size={72} live hero />
+        <h2 className="pf-name">{agent.name}</h2>
+        <p className="pf-sub">
+          {sub.map((part, i) => (
+            <span key={i}>
+              {part}
+              {" \u00b7 "}
+            </span>
+          ))}
+          <span className="pf-state">{stateWord}</span>
+        </p>
+        <div className="pf-btns">
+          <button type="button" onClick={() => void openDm(agent.id)} className="pf-btn pf-btn-solid">
+            Message
+          </button>
           {canEdit && (
-            <a href={to(agent, "settings")} className="r11-pill">
+            <a href={to(agent, "settings")} className="pf-btn">
               Edit
             </a>
           )}
-          <button type="button" onClick={() => void openDm(agent.id)} className="r11-pill">
-            <MessageCircle size={15} strokeWidth={1.8} aria-hidden /> Message
-          </button>
         </div>
       </div>
-      <div className="r11-grp">
-        <Row icon={<Library size={18} strokeWidth={1.8} />} label="Library" href={to(agent, "library")} />
-        <Row icon={<Monitor size={18} strokeWidth={1.8} />} label="Computer" value={computerWord(computer, working)} href={to(agent, computer ? "screen" : "computer")} />
-        <Row icon={<Eye size={18} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
-      </div>
-      <div className="r11-sec">Set up</div>
-      <div className="r11-grp">
-        <RunsOnRow agent={agent} canEdit={canEdit} />
-        <Row icon={<Plug size={18} strokeWidth={1.8} />} label="Apps and skills" value={usable ? String(usable) : undefined} href={to(agent, "apps")} />
-        {features.routines && <Row icon={<Clock size={18} strokeWidth={1.8} />} label="Routines" value={routinesOn ? `${routinesOn} on` : undefined} href={to(agent, "routines")} />}
-        <Row icon={<BookOpen size={18} strokeWidth={1.8} />} label="Memory" value={notes ? plural(notes, "note") : undefined} href={to(agent, "notes")} />
-      </div>
-      <div className="r11-grp mt-3.5">
-        <Row icon={<Bell size={18} strokeWidth={1.8} />} label="Notifications">
-          <Toggle label={`Notifications from ${agent.name}`} on={notify} disabled={!dm} onChange={(v) => dm && void setChannelPrefs(dm, { notify: v ? "default" : "mute" })} />
+      <div className="pf-lab">Computer</div>
+      {computer ? <Row icon={<Monitor size={16} strokeWidth={1.8} />} label={computer.name} value={computerWord(computer, working)} href={to(agent, "screen")} /> : <Row icon={<Monitor size={16} strokeWidth={1.8} />} label={<span className="text-warn">No computer yet</span>} value="Pick" href={to(agent, "computer")} />}
+      <RunsOnRow agent={agent} canEdit={canEdit} />
+      <Row icon={<Eye size={16} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
+      <div className="pf-lab">Has</div>
+      <Row icon={<Library size={16} strokeWidth={1.8} />} label="Library" href={to(agent, "library")} />
+      <Row icon={<Plug size={16} strokeWidth={1.8} />} label="Apps and skills" href={to(agent, "apps")}>
+        {count(usable)}
+      </Row>
+      {features.routines && (
+        <Row icon={<Clock size={16} strokeWidth={1.8} />} label="Routines" href={to(agent, "routines")}>
+          {count(routinesOn)}
         </Row>
-      </div>
-      <p className="r11-note">Tells you when {agent.name} finishes or needs you.</p>
-      <div className="r11-grp mt-3.5">
-        <Row icon={<LayoutGrid size={18} strokeWidth={1.8} />} label="All settings" href={to(agent, "more")} />
-      </div>
-      <p className="r11-note">Model, instructions, permissions, who can message it, voice, background checks. Everything in one list.</p>
+      )}
+      <Row icon={<BookOpen size={16} strokeWidth={1.8} />} label="Memory" href={to(agent, "notes")}>
+        {count(notes)}
+      </Row>
+      <div className="pf-lab">You</div>
+      <Row icon={<Bell size={16} strokeWidth={1.8} />} label="Notify me">
+        <button type="button" role="switch" aria-checked={notify} aria-label={`Notifications from ${agent.name}`} disabled={!dm} onClick={() => dm && void setChannelPrefs(dm, { notify: notify ? "mute" : "default" })} className={cx("pf-switch", notify && "m-switch-on")} data-on={notify || undefined}>
+          <span />
+        </button>
+      </Row>
+      <Row icon={<LayoutGrid size={16} strokeWidth={1.8} />} label="All settings" href={to(agent, "more")} />
+      <div className="pb-6" />
     </div>
   );
 }
@@ -304,7 +377,7 @@ type LookMode = "colour" | "describe" | "style" | "photo";
 
 /**
  * Bubble look (board 12): Colour (twelve swatches), Describe (a few words give four bubbles to pick
- * from), Style (every part: shape, eyes, mouth, hats and the rest) or Photo (a picture in a circle
+ * from), Style (every part: shape, eyes and the rest) or Photo (a picture in a circle
  * instead of the bubble, the same as the iPhone). Done saves it over what's saved, keeping other fields.
  */
 export function BubbleLook({ agent, onDirty, active }: { agent: Agent; onDirty: (d: boolean) => void; active: boolean }) {

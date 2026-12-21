@@ -6,7 +6,7 @@ export type GhostMood = BubbleMood;
 /**
  * An agent's avatar. Agents were ghosts until 2026-11-25; every caller now gets a bubble
  * (Bubble.tsx) with the same props, so saved looks keep working: their colour tints the bubble
- * and a look without a bubble shape is round. Eyes, a mouth, a hat, something to wear and the idle
+ * and a look without a bubble shape is round. Eyes and the idle
  * motion come back for looks saved with `parts` (the bubble Look editor, 2026-11-26).
  */
 export function Ghost({
@@ -25,6 +25,9 @@ export function Ghost({
   hop = false,
   hero = false,
   seq,
+  pop = false,
+  activity,
+  writing = false,
 }: {
   look: BubbleLook | undefined;
   happy?: boolean;
@@ -46,6 +49,12 @@ export function Ghost({
   hero?: boolean;
   /** its agent's reactions in a chat (bubbleDirector.ts seqKey) */
   seq?: string | null;
+  /** the active avatar under your message: it pops in when it appears */
+  pop?: boolean;
+  /** while it works: the tool its agent is on (null: none yet), for the look it shows */
+  activity?: string | null;
+  /** it is writing its reply */
+  writing?: boolean;
 }) {
-  return <Bubble look={look} seed={seed} size={size} mood={mood} animate={animate && (ambient || mood !== "awake" || !!seq)} tile={tile} label={label} interactive={interactive} talking={talking} speakingLevel={speakingLevel} hop={hop} follow={trackPointer} hero={hero} seq={seq} />;
+  return <Bubble look={look} seed={seed} size={size} mood={mood} animate={animate && (ambient || mood !== "awake" || !!seq)} tile={tile} label={label} interactive={interactive} talking={talking} speakingLevel={speakingLevel} hop={hop} follow={trackPointer} hero={hero} seq={seq} pop={pop} activity={activity} writing={writing} />;
 }

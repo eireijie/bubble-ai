@@ -93,10 +93,12 @@ describe("bubbles (2026-11-25)", () => {
     const html = render();
     expect(html).toContain("bub-round");
     expect(html).toContain("--bub-c:#6cc4ff");
-    expect(html).not.toContain("<svg");
+    // two eyes drawn on its surface (the rest of the paths are the looks' ink, empty until it works)
+    expect(html.match(/<path class="bub-e /g)?.length).toBe(2);
   });
-  it("draws each of the eight shapes", () => {
-    for (const shape of ["round", "squircle", "egg", "drop", "blob", "capsule", "double", "cluster"] as const) expect(render({ look: { ...defaultAppearance("pip"), bubble: shape } })).toContain(`bub-${shape}`);
+  it("draws each of the six shapes, and a shape that is gone as round", () => {
+    expect(render({ look: { ...defaultAppearance("pip"), bubble: "double" } as never })).toContain("bub-round");
+    for (const shape of ["round", "squircle", "egg", "drop", "blob", "capsule"] as const) expect(render({ look: { ...defaultAppearance("pip"), bubble: shape } })).toContain(`bub-${shape}`);
   });
   it("shows its mood: working bobs, needs you gets the orange dot, asleep is greyed", () => {
     expect(render({ mood: "working" })).toContain("bub-work");
@@ -144,6 +146,8 @@ describe("one loop for every bubble (2026-11-30)", () => {
       style: { setProperty: (k: string, v: string) => (writes++, props.set(k, v)) },
       classList: { contains: () => false, toggle: () => {} },
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 40, height: 40 }),
+      setAttribute: (k: string, v: string) => (writes++, props.set(k, v)),
+      getAttribute: (k: string) => props.get(k) ?? null,
       isConnected: true,
     };
     return { node, props, writes: () => writes };
@@ -153,7 +157,7 @@ describe("one loop for every bubble (2026-11-30)", () => {
     const body = fakeNode();
     const eyes = [fakeNode(), fakeNode()];
     const dots = fakeNode();
-    const dot = [fakeNode(), fakeNode(), fakeNode()];
+    const dot = [fakeNode(), fakeNode(), fakeNode(), fakeNode(), fakeNode(), fakeNode()];
     const el = {
       ...root.node,
       querySelector: (q: string) => (q.endsWith(".bub-w") ? body.node : q.endsWith(".bub-dots") ? dots.node : null),
@@ -162,7 +166,7 @@ describe("one loop for every bubble (2026-11-30)", () => {
     const all = () => [root, body, ...eyes, dots, ...dot].reduce((n, x) => n + x.writes(), 0);
     return { el: el as unknown as HTMLElement, root, body, eyes, dots, all };
   }
-  const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, faceScale: 1, moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
+  const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, shape: "round", eyes: "open", moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
   function page() {
     const frames: FrameRequestCallback[] = [];
     const doc = { hidden: false, addEventListener: () => {} };
@@ -172,29 +176,34 @@ describe("one loop for every bubble (2026-11-30)", () => {
     return { frames, doc };
   }
 
-  it("paints a small bubble once, in the rest pose, and starts no loop for it", () => {
+  it("paints a small bubble once, in the rest pose, then sleeps: a resting face has nothing to wake for", () => {
+    vi.useFakeTimers();
     const { frames } = page();
     const b = fakeBubble();
     const h = mountBubble(b.el, opts());
-    // facing up and to the right: the eyes have moved off their CSS spot
-    expect(b.eyes[0].props.get("transform")).toMatch(/^translate\((?!0px,0px)/);
+    // facing up and to the right: both eyes are drawn
+    expect(b.eyes[0].props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
+    expect(b.eyes[1].props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
     expect(b.root.props.get("--bub-gx")).not.toBe("50.0%");
-    expect(frames).toHaveLength(0);
+    // nothing is waiting: no timer for a glance or a blink, as the reference app's resting bubbles have none
+    expect(vi.getTimerCount()).toBe(0);
     // painting it again writes nothing: every style is unchanged
     const before = b.all();
     h.update(opts({ interactive: false }));
-    // one frame finds it settled: nothing written, and the loop stops
+    // that frame finds it settled: nothing written, and the loop sleeps on a timer
     while (frames.length) frames.shift()!(performance.now() + 16);
     expect(b.all()).toBe(before);
     expect(loopState().running).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
     h.unmount();
     expect(loopState().bubbles).toBe(0);
   });
 
-  it("runs while a big bubble is on screen, and stops while the page is hidden", () => {
+  it("runs while a bubble is moving, and stops while the page is hidden", () => {
     const { frames, doc } = page();
     const b = fakeBubble();
-    const h = mountBubble(b.el, opts({ big: true, size: 128 }));
+    // talking on a call: it nods every frame, so the loop keeps running
+    const h = mountBubble(b.el, opts({ big: true, size: 128, talking: true }));
     expect(frames).toHaveLength(1);
     frames.shift()!(performance.now() + 16);
     expect(frames).toHaveLength(1);
@@ -204,23 +213,42 @@ describe("one loop for every bubble (2026-11-30)", () => {
     h.unmount();
   });
 
-  it("shows the three dots for a small bubble working with no sequence of its own", () => {
+  it("shows the end of its look for a bubble working with no sequence of its own: the body is the middle dot, the face is gone", () => {
     page();
     const b = fakeBubble();
-    const h = mountBubble(b.el, opts({ working: true }));
-    expect(b.dots.props.get("opacity")).toBe("1.000");
-    expect(b.body.props.get("opacity")).toBe("0.000");
+    const h = mountBubble(b.el, opts({ working: true, work: "thinking" }));
+    expect(b.dots.props.get("opacity")).toBe("1");
+    expect(b.dots.props.get("visibility")).toBe("visible");
+    expect(b.eyes[0].props.get("d")).toBe("");
     h.unmount();
   });
 
-  it("faces you, still, with reduced motion", () => {
+  it("a big bubble works too", () => {
     page();
+    const b = fakeBubble();
+    const h = mountBubble(b.el, opts({ working: true, work: "searching", size: 132, big: true }));
+    expect(b.dots.props.get("opacity")).toBe("1");
+    h.unmount();
+  });
+
+  it("rests in the approved pose, still, with reduced motion", () => {
+    const { frames } = page();
+    const resting = fakeBubble();
+    mountBubble(resting.el, opts()).unmount();
+    while (frames.length) frames.shift();
     motion.reduced = true;
     const b = fakeBubble();
-    const h = mountBubble(b.el, opts({ moving: false, working: true }));
-    // straight on, an eye 16° off centre is already a touch narrower (the sphere)
-    expect(b.eyes[0].props.get("transform")).toBe("translate(0px,0px) rotate(0deg) scale(0.961,0.998)");
-    expect(b.dots.props.get("opacity")).toBe("0.000");
+    const still = mountBubble(b.el, opts({ moving: false }));
+    // the same rest pose a moving bubble starts in
+    expect(b.eyes[0].props.get("d")).toBe(resting.eyes[0].props.get("d"));
+    expect(b.eyes[0].props.get("d")).not.toContain("NaN");
+    still.unmount();
+    // working, it shows the end of its look, no morph: the dots side by side, still
+    const w = fakeBubble();
+    const h = mountBubble(w.el, opts({ moving: false, working: true, work: "thinking" }));
+    expect(w.dots.props.get("opacity")).toBe("1");
+    expect(w.dots.props.get("visibility")).toBe("visible");
+    expect(frames).toHaveLength(0);
     h.unmount();
   });
 });

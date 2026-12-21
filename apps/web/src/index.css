@@ -23,42 +23,44 @@
      colour is each agent's own; Bubble AI violet marks app-level actions and your own bubbles. */
   --gc: 0;
   --gh: 0;
-  --app: #f5f5f5; /* window + sidebar */
-  --panel: #ffffff; /* content */
-  --bg: #f6f6f6; /* quiet surfaces inside content */
+  --app: oklch(1 0 285); /* the one background: window, chat, Memory (sidebar tints over it) */
+  --panel: oklch(1 0 285); /* content */
+  --raised: oklch(0.947 0.012 285); /* agent bubbles, cards, inputs */
+  --selected: oklch(0.908 0.017 285); /* selected row */
+  --bg: var(--raised); /* quiet surfaces inside content */
   --sidebar: var(--app);
-  --side-hover: rgb(28 28 28 / 0.05);
-  --side-active: rgb(28 28 28 / 0.06);
-  --ink: #1c1c1c;
-  --muted: rgb(28 28 28 / 0.68);
-  --faint: rgb(28 28 28 / 0.5);
-  --line: rgb(28 28 28 / 0.08);
-  --line2: rgb(28 28 28 / 0.14);
-  --edge: rgb(28 28 28 / 0.1);
-  --input: rgb(28 28 28 / 0.16);
-  --hover: rgb(28 28 28 / 0.05);
-  --chip: rgb(28 28 28 / 0.06);
-  --code: #f6f6f6;
+  --side-hover: oklch(0.947 0.012 285 / 0.6);
+  --side-active: var(--selected);
+  --ink: oklch(0.160 0.005 285);
+  --muted: oklch(0.382 0.006 285);
+  --faint: oklch(0.524 0.006 285);
+  --line: oklch(0.820 0.012 285);
+  --line2: oklch(0.820 0.012 285);
+  --edge: oklch(0.820 0.012 285);
+  --input: oklch(0.820 0.012 285);
+  --hover: oklch(0.947 0.012 285);
+  --chip: var(--raised);
+  --code: var(--raised);
   --ok: var(--st-online);
   --warn: var(--st-needs);
   --bad: var(--st-problem);
   --info: var(--st-working);
   /* Bubble AI violet: app-level actions (New agent), your bubbles, the call orb */
-  --wisp: #a98bf5;
-  --wisp-ink: #161616;
+  --wisp: oklch(0.528 0.170 290);
+  --wisp-ink: oklch(0.990 0 290);
   /* the same violet, deep enough for icons and words on white; and a faint wash of it */
-  --wisp-strong: #7a5bdc;
-  --wisp-soft: rgb(169 139 245 / 0.14);
-  --switch-on: #8466ea;
+  --wisp-strong: oklch(0.528 0.170 290);
+  --wisp-soft: oklch(0.528 0.170 290 / 0.12);
+  --switch-on: oklch(0.528 0.170 290);
   /* unread counts: ink, like the canvas sidebar */
   --badge: var(--ink);
   --badge-ink: var(--panel);
   /* cards inside a panel and controls (circle and pill buttons, search fields) */
-  --card: #f6f6f6;
-  --control: #ffffff;
-  --control-line: rgb(28 28 28 / 0.14);
-  --glass-bg: #ffffff;
-  --float: #ffffff; /* floating cards: the call, menus */
+  --card: var(--raised);
+  --control: var(--raised);
+  --control-line: oklch(0.820 0.012 285);
+  --glass-bg: oklch(1 0 285);
+  --float: oklch(1 0 285); /* floating cards: the call, menus */
   --shadow: 0 2px 8px rgb(0 0 0 / 0.06);
   --shadow-float: 0 18px 50px rgb(0 0 0 / 0.16);
   --ghost-shadow: oklch(0.2 0 0 / 0.14);
@@ -94,7 +96,7 @@
   --accent-more: var(--ink);
   --st-online: #1a7f37;
   --st-working: #0062cc;
-  --st-needs: #b25e00;
+  --st-needs: oklch(0.628 0.160 70);
   --st-problem: #c9271e;
   --tool-teach: #c9271e;
   --tool-clip: #8a6d00;
@@ -106,29 +108,33 @@
 
 :root[data-mode="dark"] {
   /* the greys Grok Bot uses in the dark: #121212 page, #0e0e0e sidebar, #1f1f1f bubbles */
-  --wisp-strong: #bba5fa;
-  --wisp-soft: rgb(169 139 245 / 0.16);
-  --switch-on: #8d70ee;
-  --app: #0e0e0e;
-  --panel: #121212;
-  --bg: #1b1b1b;
-  --card: #1b1b1b;
-  --control: #1f1f1f;
-  --control-line: rgb(255 255 255 / 0.14);
-  --side-hover: rgb(255 255 255 / 0.05);
-  --side-active: rgb(255 255 255 / 0.07);
-  --ink: #f5f5f5;
-  --muted: rgb(245 245 245 / 0.64);
-  --faint: rgb(245 245 245 / 0.48);
-  --line: rgb(255 255 255 / 0.07);
-  --line2: rgb(255 255 255 / 0.14);
-  --edge: rgb(255 255 255 / 0.08);
-  --input: rgb(255 255 255 / 0.14);
-  --hover: rgb(255 255 255 / 0.07);
-  --chip: #1f1f1f;
-  --code: #0e0e0e;
-  --glass-bg: #1f1f1f;
-  --float: #1f1f1f;
+  --wisp: oklch(0.764 0.150 290);
+  --wisp-ink: oklch(0.200 0.050 290);
+  --wisp-strong: oklch(0.764 0.150 290);
+  --wisp-soft: oklch(0.764 0.150 290 / 0.16);
+  --switch-on: oklch(0.764 0.150 290);
+  --app: oklch(0.199 0.012 285);
+  --panel: oklch(0.199 0.012 285);
+  --raised: oklch(0.270 0.014 285);
+  --selected: oklch(0.290 0.017 285);
+  --bg: var(--raised);
+  --card: var(--raised);
+  --control: var(--raised);
+  --control-line: oklch(0.360 0.012 285);
+  --side-hover: oklch(0.270 0.014 285 / 0.6);
+  --side-active: var(--selected);
+  --ink: oklch(0.954 0.004 285);
+  --muted: oklch(0.760 0.005 285);
+  --faint: oklch(0.600 0.006 285);
+  --line: oklch(0.360 0.012 285);
+  --line2: oklch(0.360 0.012 285);
+  --edge: oklch(0.360 0.012 285);
+  --input: oklch(0.360 0.012 285);
+  --hover: oklch(0.270 0.014 285);
+  --chip: var(--raised);
+  --code: var(--raised);
+  --glass-bg: var(--raised);
+  --float: var(--raised);
   --shadow: 0 2px 8px oklch(0 0 0 / 0.25);
   --shadow-float: 0 18px 50px rgb(0 0 0 / 0.55);
   --ghost-shadow: oklch(0 0 0 / 0.42);
@@ -152,7 +158,7 @@
   --accent-more: var(--ink);
   --st-online: #30d158;
   --st-working: #0a84ff;
-  --st-needs: #ff9f0a;
+  --st-needs: oklch(0.800 0.160 70);
   --st-problem: #ff453a;
   --tool-teach: #ff453a;
   --tool-clip: #ffd60a;
@@ -164,10 +170,6 @@
 
 /* phones: the ground is #161618 and pages sit straight on it; cards are a step lighter */
 @media (max-width: 767px) {
-  :root[data-mode="dark"] {
-    --app: #121212;
-    --panel: #121212;
-  }
 }
 
 /*
@@ -460,10 +462,10 @@ body {
 :root[data-mode="dark"] { --vault-link: #b9a2f8; }
 
 /* chat bubbles, like Messages: yours blue on the right, everyone else's grey on the left */
-:root { --bubble-me: var(--wisp); --bubble-me-ink: var(--wisp-ink); --bubble-them: rgb(28 28 28 / 0.055); }
-:root[data-mode="dark"] { --bubble-them: #1f1f1f; }
-.bubble { padding: 9px 14px; border-radius: 18px; width: fit-content; max-width: 100%; line-height: 22px; }
-@media (min-width: 768px) { .bubble { padding: 11px 17px; border-radius: 22px; max-width: 100%; line-height: 25px; } }
+:root { --bubble-me: var(--wisp); --bubble-me-ink: var(--wisp-ink); --bubble-them: var(--raised); }
+:root[data-mode="dark"] { --bubble-them: var(--raised); }
+/* smaller (2026-12-15, board "Chat bubbles: smaller"): 14.5px text on a 20px line, 7×12 padding, 17px corners, the same on every screen */
+.bubble { padding: 7px 12px; border-radius: 17px; width: fit-content; max-width: 100%; line-height: 20px; }
 .bubble.them { background: var(--bubble-them); color: var(--ink); }
 /* the last bubble of a group gets a small tail at its bottom corner, like Messages: one curved
    shape cut by a clip path, so it works over any chat background (no cut-out in the panel colour) */
@@ -1125,7 +1127,7 @@ body.side-resizing iframe { pointer-events: none; }
 :root[data-mode="dark"][data-chat-wall="color"] .chat-walled { --bubble-them: color-mix(in srgb, var(--chat-wall-tint-dark, #262f45) 40%, rgb(26 26 28) 60%); }
 /* over a background in the dark, secondary text is a little brighter so it stays 4.5:1 on the
    colour, the agent's bubbles and the glass */
-:root[data-mode="dark"][data-chat-wall] .chat-walled, :root[data-mode="dark"][data-chat-wall] .side-glass { --muted: rgb(245 245 245 / 0.8); --faint: rgb(245 245 245 / 0.74); }
+:root[data-mode="dark"][data-chat-wall] .chat-walled, :root[data-mode="dark"][data-chat-wall] .side-glass, :root[data-mode="dark"][data-chat-wall] .mem-walled { --muted: rgb(245 245 245 / 0.8); --faint: rgb(245 245 245 / 0.74); }
 @media (min-width: 768px) { .chat-walled { --chat-top: 106px; } }
 :root[data-chat-wall] .chat-walled .bubble.them { -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4); box-shadow: 0 1px 2px rgb(0 0 0 / 0.06); }
 :root[data-mode="dark"][data-chat-wall] .chat-walled .bubble.them { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); }
@@ -1151,11 +1153,11 @@ body.side-resizing iframe { pointer-events: none; }
    painted behind everything; None is the plain app colour. The sidebar runs to the window's edges as
    a see-through tint over that same background, with one thin line down its right edge, and the chat
    has no box of its own. */
-:root { --wall: var(--chat-wall-light, var(--app)); --side-tint: rgb(0 0 0 / 0.06); --side-line: rgb(0 0 0 / 0.08); }
-:root[data-mode="dark"] { --wall: var(--chat-wall-dark, var(--app)); --side-tint: rgb(0 0 0 / 0.32); --side-line: rgb(255 255 255 / 0.09); }
+:root { --wall: var(--chat-wall-light, var(--app)); --side-tint: rgb(0 0 0 / 0.06); --side-line: oklch(0.820 0.012 285); }
+:root[data-mode="dark"] { --wall: var(--chat-wall-dark, var(--app)); --side-tint: rgb(0 0 0 / 0.32); --side-line: oklch(0.360 0.012 285); }
 /* a photo can be anything: a frosted veil keeps the sidebar's words readable on a bright one and a dark one */
-:root[data-chat-wall="photo"] { --side-tint: rgb(246 246 248 / 0.6); }
-:root[data-mode="dark"][data-chat-wall="photo"] { --side-tint: rgb(0 0 0 / 0.46); }
+:root[data-chat-wall="photo"] { --side-tint: rgb(255 255 255 / 0.72); --side-line: rgb(0 0 0 / 0.14); }
+:root[data-mode="dark"][data-chat-wall="photo"] { --side-tint: rgb(0 0 0 / 0.56); --side-line: rgb(255 255 255 / 0.14); }
 @media (min-width: 768px) {
   .app-shell { background: var(--wall); }
   .app-main { background: transparent; }
@@ -1212,43 +1214,65 @@ body.side-resizing iframe { pointer-events: none; }
 /* a row's needs-you dot: on the bubble's corner, so the bubble sits at the row's left edge (round 6) */
 .side-row-dot { left: -2px; top: -1px; width: 11px; height: 11px; }
 
-/* An agent's profile beside the chat (board ProfileSide): a 372px glass panel that pushes the chat
-   narrower as it opens (the width grows; the content inside keeps its size so nothing reflows) and
-   shuts the same way. Narrow windows lay it over the chat instead. Phones never get it (a page). */
+/* An agent's profile beside the chat (Linear pass, board Agent): a 360px panel docked to the window's
+   right edge, full height, in the sidebar's own see-through tint with one thin line on its left. It
+   pushes the chat narrower as it opens (the width grows; the content inside keeps its size so
+   nothing reflows) and shuts the same way. Narrow windows lay it over the chat instead. Phones never
+   get it (a page). */
 .profile-side {
   flex: none;
-  width: 382px;
+  width: 360px;
   height: 100%;
-  padding: 8px 8px 8px 2px;
   overflow: hidden;
+  isolation: isolate;
+  position: relative;
+  border-left: 1px solid var(--side-line);
+  background: var(--side-tint);
   /* while the width grows the panel stays against the right edge, so it slides in from there */
   display: flex;
   justify-content: flex-end;
   animation: profile-open 260ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both;
 }
+/* the blur sits on a layer of its own, as the sidebar's does */
+.profile-side::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(50px) saturate(1.8);
+  backdrop-filter: blur(50px) saturate(1.8);
+}
+/* over a picture the panel gets a stronger veil than the sidebar, so its words stay readable on a bright one and a dark one */
+:root[data-chat-wall="photo"] .profile-side { background: rgb(246 246 248 / 0.84); }
+:root[data-mode="dark"][data-chat-wall="photo"] .profile-side { background: rgb(0 0 0 / 0.78); }
+:root[data-mode="dark"][data-chat-wall] .profile-side { --muted: rgb(245 245 245 / 0.8); --faint: rgb(245 245 245 / 0.74); }
 .profile-side[data-closing] { animation: profile-shut 200ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.2, 1)) both; }
 .profile-side-inner {
-  width: 372px;
+  width: 359px;
   flex: none;
   height: 100%;
-  border-radius: 22px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
   position: relative;
-  /* cards are frosted on the glass, as on the board */
+  color: var(--ink);
   --card: rgb(255 255 255 / 0.75);
 }
 :root[data-mode="dark"] .profile-side-inner { --card: rgb(255 255 255 / 0.07); }
-/* no chat background: the glass would sit on the plain window, so it takes the panel colour */
-:root:not([data-chat-wall]) .profile-side-inner { background: var(--panel); -webkit-backdrop-filter: none; backdrop-filter: none; --card: var(--bg); }
+:root:not([data-chat-wall]) .profile-side-inner { --card: var(--bg); }
 @keyframes profile-open { from { width: 0; opacity: 0; } }
 @keyframes profile-shut { to { width: 0; opacity: 0; } }
+@media (prefers-reduced-transparency: reduce) {
+  .profile-side::before { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .profile-side, :root[data-chat-wall="photo"] .profile-side, :root[data-mode="dark"][data-chat-wall="photo"] .profile-side { background: color-mix(in srgb, var(--app) 92%, black); }
+}
 @media (max-width: 1099px) {
-  .profile-side { position: absolute; right: 0; top: 0; bottom: 0; z-index: 45; width: 382px; animation-name: profile-slide-in; }
+  .profile-side { position: absolute; right: 0; top: 0; bottom: 0; z-index: 45; animation-name: profile-slide-in; }
   .profile-side[data-closing] { animation-name: profile-slide-out; }
   /* over the chat it needs to be nearly solid, or the chat reads through it */
-  .profile-side-inner, :root:not([data-chat-wall]) .profile-side-inner { background: color-mix(in srgb, var(--panel) 97%, transparent); box-shadow: inset 0 1px 0 var(--lg-edge), 0 18px 60px rgb(0 0 0 / 0.18); }
+  .profile-side, :root[data-chat-wall="photo"] .profile-side, :root[data-mode="dark"][data-chat-wall="photo"] .profile-side { background: color-mix(in srgb, var(--panel) 97%, transparent); box-shadow: 0 18px 60px rgb(0 0 0 / 0.18); }
+  .profile-side::before { display: none; }
 }
 @keyframes profile-slide-in { from { transform: translateX(24px); opacity: 0; } }
 @keyframes profile-slide-out { to { transform: translateX(24px); opacity: 0; } }
@@ -1321,3 +1345,7 @@ body.side-resizing iframe { pointer-events: none; }
 .ob-quiet:focus-visible { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wisp) 45%, transparent); }
 .ob-codebox { border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line2); color: var(--ink); }
 .ob-codebox:focus-within, input.ob-codebox:focus { box-shadow: inset 0 0 0 1px var(--ink); }
+/* Memory sits on the same window background as the chats (no panels of its own); over a photo its panes get the chat's solid glass so notes stay readable */
+:root[data-chat-wall="photo"] .mem-walled { background: rgb(255 255 255 / 0.8); -webkit-backdrop-filter: blur(30px) saturate(1.4); backdrop-filter: blur(30px) saturate(1.4); }
+:root[data-mode="dark"][data-chat-wall="photo"] .mem-walled { background: rgb(26 26 28 / 0.72); }
+@media (prefers-reduced-transparency: reduce) { :root[data-chat-wall="photo"] .mem-walled { -webkit-backdrop-filter: none; backdrop-filter: none; } }

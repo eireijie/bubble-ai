@@ -95,6 +95,19 @@ final class Round16Tests: XCTestCase {
     XCTAssertEqual(AgentShortList.does(a), "Days and plans")
   }
 
+  func testProfileLineUnderTheName() throws {
+    let asleep = try decode(Agent.self, ##"{"id":"a1","handle":"atlas","name":"Atlas","harness":"codex","status":"offline","settings":{"role":"Researcher"}}"##)
+    XCTAssertEqual(AgentLine.profile(asleep).lead, "Researcher · Codex")
+    XCTAssertEqual(AgentLine.profile(asleep).state, "asleep")
+    // no role: just the harness; busy reads "working"
+    let busy = try decode(Agent.self, ##"{"id":"a2","handle":"juno","name":"Juno","harness":"codex","status":"busy"}"##)
+    XCTAssertEqual(AgentLine.profile(busy).lead, "Codex")
+    XCTAssertEqual(AgentLine.profile(busy).state, "working")
+    let idle = try decode(Agent.self, ##"{"id":"a3","handle":"pix","name":"Pixel","harness":"","status":"online","settings":{"role":"Design"}}"##)
+    XCTAssertEqual(AgentLine.profile(idle).lead, "Design")
+    XCTAssertEqual(AgentLine.profile(idle).state, "idle")
+  }
+
   // MARK: pins (16c)
 
   func testOnlyPinsAreTiles() {

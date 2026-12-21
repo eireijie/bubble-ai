@@ -61,6 +61,8 @@ struct RunsOnRow: View {
   var id = "runs-on"
   /** a plain list (All settings) has no icons */
   var icon = true
+  /** the agent profile's taller row */
+  var profile = false
   var pick: (RunsOn) -> Void
 
   var body: some View {
@@ -75,7 +77,11 @@ struct RunsOnRow: View {
         .disabled(!o.enabled)
       }
     } label: {
-      RowLabel(title: "Runs on", value: RunsOn.title(selection, nodes: store.nodes) ?? "Pick", leading: { if icon { rowIcon("cpu") } })
+      if profile {
+        ProfileRowLabel(title: "Runs on", value: RunsOn.title(selection, nodes: store.nodes) ?? "Pick", icon: "cpu")
+      } else {
+        RowLabel(title: "Runs on", value: RunsOn.title(selection, nodes: store.nodes) ?? "Pick", leading: { if icon { rowIcon("cpu") } })
+      }
     }
     .menuOrder(.fixed)
     .accessibilityIdentifier(id)
@@ -89,10 +95,11 @@ struct AgentRunsOnRow: View {
   /** the list's own: its error line shows under the list */
   var action: FormAction
   var icon = true
+  var profile = false
   @State private var sharedId: String?
 
   var body: some View {
-    RunsOnRow(selection: RunsOn.current(agent, sharedComputerId: sharedId, computers: store.computers), id: "agent-runs-on", icon: icon) { choice in
+    RunsOnRow(selection: RunsOn.current(agent, sharedComputerId: sharedId, computers: store.computers), id: "agent-runs-on", icon: icon, profile: profile) { choice in
       action.run {
         // only its computer changes; its AI stays on the Bubble server
         try await store.setComputer(agent.id, choice)

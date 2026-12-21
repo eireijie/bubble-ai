@@ -2,24 +2,19 @@ import SwiftUI
 
 /*
  * How bubbles move (2026-11-30, canvas "Agents that follow you and react", approved). The same
- * numbers and steps as the web's bubbleMath.ts and bubbleSequence.ts.
- *
- * The face is two eyes on a sphere the size of the bubble, 16° either side of centre and 4° up.
- * Turning the face (yaw, pitch) slides the eyes across, squeezes them toward the edge and fades them
- * round the back; roll tips it. Small bubbles sit still in a rest pose until something happens; big
- * ones idle on their own and look toward your finger.
+ * numbers and steps as the web's bubbleMath.ts and bubbleSequence.ts. The eyes themselves are
+ * BubbleEyes.swift and how a face behaves is BubbleFace below (2026-12-20, after the reference app's).
  */
 
-/** yaw, pitch, roll in degrees */
+/** yaw (right +), pitch (up +), roll (clockwise +) in degrees */
 struct BubblePose: Equatable {
   var yaw: Double
   var pitch: Double
   var roll: Double
 
-  static let rest = BubblePose(yaw: 28, pitch: 14, roll: 16)
+  /** at rest: the reference app's rest rotation, turned up and to the right with the face rolled anticlockwise */
+  static let rest = BubblePose(yaw: 33.293, pitch: 15.896, roll: -25.385)
   static let front = BubblePose(yaw: 0, pitch: 0, roll: 0)
-  static let tumble = BubblePose(yaw: -30, pitch: -26, roll: -28)
-  static let lean = BubblePose(yaw: 9, pitch: 7, roll: 3)
 
   func mix(_ b: BubblePose, _ u: Double) -> BubblePose {
     BubblePose(yaw: yaw + (b.yaw - yaw) * u, pitch: pitch + (b.pitch - pitch) * u, roll: roll + (b.roll - roll) * u)
@@ -33,24 +28,12 @@ enum BubbleMath {
 
   /** at or above this size a bubble is big: it idles and looks toward your finger */
   static let bigAt: CGFloat = 96
-  /** how far a big bubble turns toward the finger, and how long it holds after the finger lifts */
-  static let followYaw = 24.0, followPitch = 18.0, holdSeconds = 2.5
-  static let eyeLon = 16.0, eyeLat = 4.0, eyeW: CGFloat = 0.11, eyeH: CGFloat = 0.17
-  private static let surface = 0.98
   /** per-frame easing at 60 fps: gaze and hold 0.86, pose 0.6 (`1 − k^(dt·60)`) */
   static func ease(_ base: Double, _ dt: Double) -> Double { 1 - pow(base, dt * 60) }
 
   static func clamp1(_ n: Double) -> Double { max(-1, min(1, n)) }
   static func clamp01(_ n: Double) -> Double { max(0, min(1, n)) }
   static func ss(_ u: Double) -> Double { let u = clamp01(u); return u * u * (3 - 2 * u) }
-
-  static func keyed(_ keys: [(Double, Double)], _ t: Double) -> Double {
-    for i in 1..<keys.count where t <= keys[i].0 {
-      let a = keys[i - 1], b = keys[i]
-      return a.1 + (b.1 - a.1) * ss((t - a.0) / (b.0 - a.0))
-    }
-    return keys[keys.count - 1].1
-  }
 
   /** how shut the eyes are `s` seconds into a blink (0.26 s in all) */
   static func blinkS(_ s: Double) -> Double {
@@ -59,84 +42,15 @@ enum BubbleMath {
     if s < 0.128 { return 1 }
     return 1 - ss((s - 0.128) / 0.13)
   }
-  static func blinkAt(_ list: [Double], _ t: Double) -> Double { list.reduce(0) { max($0, blinkS(t - $1)) } }
-  static func nextBlinkIn() -> Double { 2.8 + Double.random(in: 0...1) * 3.7 }
-
-  struct Clip {
-    var d: Double
-    var yaw, pitch, roll, s: [(Double, Double)]
-    var blinks: [Double]
-  }
-  static let clipB = Clip(d: 4, yaw: [(0, 0), (1.6, -8.7), (2.5, 5.7), (3.46, 0), (4, 0)], pitch: [(0, 0), (1.6, 2.5), (2.9, -1.5), (4, 0)], roll: [(0, 0), (1.6, -2), (2.5, 1.5), (4, 0)], s: [(0, 1), (1.6, 1.05), (3.84, 1), (4, 1)], blinks: [1.48, 3.46])
-  static let clipD = Clip(d: 6, yaw: [(0, 0), (0.7, 10), (2.2, 10), (2.6, 2), (3.6, 2), (4.1, -18), (5.3, -18), (6, 0)], pitch: [(0, 0), (0.7, 16), (2.2, 16), (2.6, 4), (3.6, 4), (4.1, -5), (5.3, -5), (6, 0)], roll: [(0, 0), (0.7, 6), (2.2, 6), (2.6, 5), (3.6, 5), (4.1, -7), (5.3, -7), (6, 0)], s: [(0, 1), (3, 1.03), (6, 1)], blinks: [0.59, 2.07, 2.37, 4.25])
-  /** B, D, B, B, looping */
-  static let idleList = [clipB, clipD, clipB, clipB]
-  static let idleTotal = idleList.reduce(0) { $0 + $1.d }
-  static func idleAt(_ t: Double) -> (clip: Clip, t: Double) {
-    var u = (t.truncatingRemainder(dividingBy: idleTotal) + idleTotal).truncatingRemainder(dividingBy: idleTotal)
-    for c in idleList {
-      if u < c.d { return (c, u) }
-      u -= c.d
-    }
-    return (clipB, 0)
-  }
-
-  private static func rot(_ v: (Double, Double, Double), _ cy: Double, _ sy: Double, _ cp: Double, _ sp: Double) -> (Double, Double, Double) {
-    let x1 = v.0 * cy + v.2 * sy, z1 = -v.0 * sy + v.2 * cy
-    return (x1, v.1 * cp + z1 * sp, -v.1 * sp + z1 * cp)
-  }
-  private static func onSphere(_ lonDeg: Double, _ latDeg: Double, _ cy: Double, _ sy: Double, _ cp: Double, _ sp: Double) -> (x: Double, y: Double, z: Double) {
-    let lon = lonDeg * d2r, lat = latDeg * d2r
-    let n = rot((sin(lon) * cos(lat), sin(lat), cos(lon) * cos(lat)), cy, sy, cp, sp)
-    return (0.5 + n.0 * 0.5 * surface, 0.5 - n.1 * 0.5 * surface, n.2)
-  }
-
-  struct Eye {
-    /** centre in the face box, fractions of the bubble */
-    var x, y: Double
-    /** foreshortening against its size facing you */
-    var sx, sy: Double
-    var angle: Double
-    var opacity: Double
-  }
   struct Face {
-    var eyes: [Eye]
     /** the glass's bright centre (% of the box) and the rim's turn (degrees) */
     var glassX, glassY, rimTurn: Double
-    /** carries the mouth and face wear with the eyes (fractions of the box) */
-    var wear: CGAffineTransform
-    var wearOpacity: Double
   }
 
-  static let eyeRest: [(x: Double, y: Double)] = [-1.0, 1.0].map { s in let p = onSphere(s * eyeLon, eyeLat, 1, 0, 1, 0); return (p.x, p.y) }
-  private static let mouthLat = asin((0.5 - 0.62) / (0.5 * surface)) * r2d
-  private static func fade(_ z: Double) -> Double { clamp01(z / 0.18) }
-
-  /** The face turned by yaw (right +) and pitch (up +), tipped by roll (clockwise +); roll 0 when the body turns instead. */
-  static func projectFace(yaw: Double, pitch: Double, roll: Double = 0) -> Face {
-    let cy = cos(yaw * d2r), sy = sin(yaw * d2r), cp = cos(pitch * d2r), sp = sin(pitch * d2r)
-    let cr = cos(roll * d2r), sr = sin(roll * d2r)
-    func tip(_ x: Double, _ y: Double) -> (Double, Double) { (0.5 + (x - 0.5) * cr - (y - 0.5) * sr, 0.5 + (x - 0.5) * sr + (y - 0.5) * cr) }
-    let lat = eyeLat * d2r
-    let eyes: [Eye] = [-1.0, 1.0].map { side in
-      let lon = side * eyeLon * d2r
-      let c = onSphere(side * eyeLon, eyeLat, cy, sy, cp, sp)
-      let tH = rot((cos(lon), 0, -sin(lon)), cy, sy, cp, sp)
-      let tV = rot((-sin(lon) * sin(lat), cos(lat), -cos(lon) * sin(lat)), cy, sy, cp, sp)
-      let (x, y) = tip(c.x, c.y)
-      return Eye(x: x, y: y, sx: hypot(tH.0, tH.1), sy: hypot(tV.0, tV.1), angle: atan2(-tH.1, tH.0) * r2d + roll, opacity: fade(c.z))
-    }
-    let front = rot((0, 0, 1), cy, sy, cp, sp)
-    let m = onSphere(0, mouthLat, cy, sy, cp, sp)
-    let (mx, my) = tip(m.x, m.y)
-    let a0 = eyeRest[0], b0 = eyeRest[1]
-    let ux = b0.x - a0.x, vx = 0.5 - a0.x, vy = 0.62 - a0.y
-    let du = (eyes[1].x - eyes[0].x, eyes[1].y - eyes[0].y), dv = (mx - eyes[0].x, my - eyes[0].y)
-    let a = du.0 / ux, b = du.1 / ux
-    let c = (dv.0 - a * vx) / vy, d = (dv.1 - b * vx) / vy
-    let e = eyes[0].x - (a * a0.x + c * a0.y), f = eyes[0].y - (b * a0.x + d * a0.y)
-    return Face(eyes: eyes, glassX: 50 + front.0 * 16, glassY: 54 - front.1 * 14, rimTurn: yaw * 0.8,
-      wear: CGAffineTransform(a: a, b: b, c: c, d: d, tx: e, ty: f), wearOpacity: fade(onSphere(0, eyeLat, cy, sy, cp, sp).z))
+  /** Where the glass's shine and rim go for a pose: yaw (right +) and pitch (up +) in degrees. */
+  static func glassFor(yaw: Double, pitch: Double) -> Face {
+    let fx = sin(yaw * d2r) * cos(pitch * d2r), fy = sin(pitch * d2r)
+    return Face(glassX: 50 + fx * 16, glassY: 54 - fy * 14, rimTurn: yaw * 0.8)
   }
 
   /** a squashy hop `u` of the way through: height (fraction of the radius) and squash */
@@ -158,22 +72,214 @@ enum BubbleMath {
   }
 }
 
+// MARK: the face
+
+/**
+ * How a bubble's face behaves (2026-12-20, after the reference app's, read from its renderer; the same numbers as
+ * the web's bubbleFace.ts). A face is a pose of the body that BubbleEyes lays the eyes on. At rest it holds one pose
+ * and is still: nothing drifts and nothing blinks. While it is playing (a tap, or a big bubble) it bridges to
+ * the idle clips in 0.35 s and plays them in turn (B, B, D, B, A; just B for a small one): small authored turns with
+ * their blinks. A blink is 0.26 s. Back to rest it bridges again. Times are ms.
+ */
+enum BubbleFace {
+  /**
+   * The soft rainbow rim of a round bubble by its radius in points (web: bubbleFace.ts softRim): clear
+   * inside, fading in from `from` to `to` of the radius, solid beyond. The fade is 12% of the radius and the
+   * solid 4% of it (a big bubble keeps 84% and 96%), with a floor of 1.4pt of fade and 1.2pt of solid.
+   */
+  static func softRim(radius R: CGFloat) -> (from: CGFloat, to: CGFloat) {
+    let solid = max(0.04 * R, 1.2), fade = max(0.12 * R, 1.4)
+    return (1 - (solid + fade) / R, 1 - solid / R)
+  }
+
+  /** bubbles under this many points play only the quiet clip */
+  static let compactBelow: CGFloat = 48
+
+  /** an idle clip: keys (time s, pitch down, yaw right, roll anticlockwise) in the order the reference app writes rotations, and its blinks */
+  struct Clip {
+    var d: Double
+    var keys: [(Double, Double, Double, Double)]
+    var blinks: [Double]
+  }
+  static let clipB = Clip(d: 4, keys: [(0.9, 0, 0, 0), (1.6, 0.1, -8.7, -2.5), (2.5, 1, 5.7, 1.7), (3.45, 0, 0, 0)], blinks: [1.48, 3.46])
+  static let clipD = Clip(d: 6, keys: [(0, -15.9, 33.3, 25.4), (0.6, -34.3, 16.9, 15.1), (1.1, -34.3, 16.9, 15.1), (1.95, -6.2, 3.1, 14.3), (2.65, -6.2, 3.1, 14.3), (3.9, 7.6, 40.4, 25.5), (4.8, 7.6, 40.4, 25.5), (5.65, -15.9, 33.3, 25.4)], blinks: [0.59, 2.07, 2.37, 4.25])
+  static let clipA = Clip(d: 6, keys: [(0.5, 0, 0, 0), (1.4, -16.1, -32.7, -11), (1.8, -13.5, -31.7, -11.6), (2.75, 10.4, 13.6, 10.7), (2.9, 22.8, 5.3, 5.2), (4.1, -24.9, 31.8, 15.1), (5.75, 0, 360, 0)], blinks: [1.16, 4.0, 5.64])
+  /** the reference app's idle order, and just the quiet clip for a small bubble */
+  static let idleSeq = [clipB, clipB, clipD, clipB, clipA]
+  static let idleCompact = [clipB]
+  static let bridgeMs = 350.0
+  static let blinkMs = 260.0
+
+  /**
+   * A clip's turn at `t` seconds: the body's pose and a spin on top of it. A key that goes more than half way round (clip A ends
+   * in a full turn) is a spin: the pose goes the short way and the rest is `spin`, which is never slid off the rim (an eye going
+   * round the edge is cut at the rim instead, BubbleRim).
+   */
+  static func clipTurn(_ c: Clip, _ t: Double) -> (pose: BubblePose, spin: Double) {
+    let k = c.keys
+    func one(_ i: Int) -> (Double, Double, Double) { (k[i].2, -k[i].1, -k[i].3) }
+    func wraps(_ i: Int) -> Double { abs(k[i + 1].2 - k[i].2) > 180 ? ((k[i + 1].2 - k[i].2) / 360).rounded() : 0 }
+    if t <= k[0].0 { let p = one(0); return (BubblePose(yaw: p.0, pitch: p.1, roll: p.2), 0) }
+    let last = k.count - 1
+    if t >= k[last].0 {
+      var w = 0.0
+      for i in 0..<last { w += wraps(i) }
+      let p = one(last)
+      return (BubblePose(yaw: p.0 - 360 * w, pitch: p.1, roll: p.2), 360 * w)
+    }
+    var i = 0
+    while i < k.count - 2 && k[i + 1].0 <= t { i += 1 }
+    let e = BubbleMath.ss((t - k[i].0) / (k[i + 1].0 - k[i].0))
+    let w = wraps(i)
+    let a = one(i), z = one(i + 1)
+    var spin = 0.0
+    for j in 0..<i { spin += 360 * wraps(j) }
+    let yawEnd = z.0 - 360 * w
+    return (BubblePose(yaw: a.0 + (yawEnd - a.0) * e, pitch: a.1 + (z.1 - a.1) * e, roll: a.2 + (z.2 - a.2) * e), spin + 360 * w * e)
+  }
+  /** a clip's pose (without any spin) at `t` seconds */
+  static func clipPose(_ c: Clip, _ t: Double) -> BubblePose { clipTurn(c, t).pose }
+
+  /** the reference app's cubic-bezier (0.4, 0, 0.2, 1) */
+  static func bezier(_ t: Double) -> Double {
+    let x1 = 0.4, y1 = 0.0, x2 = 0.2, y2 = 1.0
+    let c = max(0, min(1, t))
+    var u = c
+    for _ in 0..<8 {
+      let m = 1 - u
+      let x = 3 * m * m * u * x1 + 3 * m * u * u * x2 + u * u * u - c
+      let dx = 3 * m * m * x1 + 6 * m * u * (x2 - x1) + 3 * u * u * (1 - x2)
+      if abs(x) < 1e-6 || abs(dx) < 1e-6 { break }
+      u = max(0, min(1, u - x / dx))
+    }
+    let m = 1 - u
+    return 3 * m * m * u * y1 + 3 * m * u * u * y2 + u * u * u
+  }
+
+  /** how shut the eyes are `ms` after a blink began (0.26 s: close over 95 ms, hold two frames, open over 131 ms) */
+  static func blinkAt(_ ms: Double) -> Double { BubbleMath.blinkS(ms / 1000) }
+
+  /** how far the body turns toward a pointer two widths away: yaw, pitch (degrees) */
+  static let gazeBall = (yaw: 18.0, pitch: 14.0), gazeOther = (yaw: 26.0, pitch: 19.0)
+
+  enum Mode { case rest, enter, clip, leave }
+
+  struct State {
+    var mode = Mode.rest
+    var from = BubblePose.rest
+    var t0 = 0.0
+    var seq: Int
+    var clipT0 = 0.0
+    var fired = 0
+    var blinkT0 = -1e9
+    var playUntil = 0.0
+    var pose = BubblePose.rest
+    var out = BubblePose.rest
+    /** the clip's own spin (degrees), added after the rim slide */
+    var spin = 0.0
+
+    /** a face at rest; each starts the sequence at its own clip so a row of bubbles never moves together */
+    init(now: Double, rand: () -> Double = { Double.random(in: 0..<1) }) {
+      seq = Int(rand() * Double(BubbleFace.idleSeq.count)) % BubbleFace.idleSeq.count
+      t0 = now; clipT0 = now
+    }
+
+    /** a tap: it plays for 1.6 s, facing the screen and blinking */
+    mutating func tap(_ now: Double) { playUntil = now + 1600 }
+
+    /** start from where a sequence left it: it bridges back to rest from there */
+    mutating func from(_ now: Double, pose p: BubblePose) {
+      mode = .leave; from = p; t0 = now; pose = p; out = p
+    }
+
+    /** one step: `playing` (big, or tapped), `look` the pointer's gaze (nothing on a phone), `form` for the gaze's reach */
+    mutating func step(_ now: Double, playing: Bool, look: (Double, Double)? = nil, form: BubbleForm = .round, compact: Bool = false) {
+      let want = playing || now < playUntil
+      if mode != .clip { spin = 0 }
+      let seqList = compact ? BubbleFace.idleCompact : BubbleFace.idleSeq
+      if want && (mode == .rest || mode == .leave) { mode = .enter; from = pose; t0 = now }
+      else if !want && (mode == .enter || mode == .clip) { mode = .leave; from = pose; t0 = now }
+      switch mode {
+      case .enter:
+        let e = BubbleFace.bezier((now - t0) / BubbleFace.bridgeMs)
+        pose = from.mix(BubbleFace.clipPose(seqList[seq % seqList.count], 0), e)
+        if now - t0 >= BubbleFace.bridgeMs { mode = .clip; clipT0 = now; fired = 0 }
+      case .clip:
+        var c = seqList[seq % seqList.count]
+        while (now - clipT0) / 1000 >= c.d {
+          clipT0 += c.d * 1000
+          seq = (seq + 1) % seqList.count
+          fired = 0
+          c = seqList[seq % seqList.count]
+        }
+        let t = (now - clipT0) / 1000
+        let turn = BubbleFace.clipTurn(c, t)
+        pose = turn.pose
+        spin = turn.spin
+        while fired < c.blinks.count && t >= c.blinks[fired] { blinkT0 = now; fired += 1 }
+      case .leave:
+        let e = BubbleFace.bezier((now - t0) / BubbleFace.bridgeMs)
+        pose = from.mix(.rest, e)
+        if now - t0 >= BubbleFace.bridgeMs { mode = .rest; pose = .rest }
+      case .rest:
+        pose = .rest
+      }
+      out = pose
+      if let look, want {
+        let g = BubbleEyes.spec(form).ball ? BubbleFace.gazeBall : BubbleFace.gazeOther
+        out = BubblePose(yaw: pose.yaw + g.yaw * look.0, pitch: pose.pitch + g.pitch * look.1, roll: pose.roll)
+      }
+    }
+
+    /** how shut the eyes are now (0 open ... 1 shut) */
+    func blinkClosed(_ now: Double) -> Double { BubbleFace.blinkAt(now - blinkT0) }
+
+    /** still turning or blinking (a resting face sleeps until a tap) */
+    func moving(_ now: Double) -> Bool { mode != .rest || now - blinkT0 < BubbleFace.blinkMs + 20 }
+  }
+}
+
 /** A poke (a tap on a bubble): spin, then a bounce, then a nod, in turn. */
 enum BubblePoke: Int, CaseIterable {
   case spin, bounce, nod
   var duration: Double { switch self { case .spin: 0.9; case .bounce: 0.62; case .nod: 0.5 } }
 }
 
+// MARK: the pop of the active avatar
+
+/**
+ * The pop of the active avatar (2026-12-15, board "Chat bubbles: smaller, and one avatar only while working"): under your
+ * message it grows from half size and fades in over 180 ms. The same numbers as the web's bubbleFx.ts; the working looks
+ * themselves are BubbleLooks and BubbleRig (2026-12-20).
+ */
+enum BubbleFx {
+  static let popS = 0.18
+
+  private static func cl(_ v: Double) -> Double { max(0, min(1, v)) }
+  private static func out(_ p: Double) -> Double { 1 - (1 - p) * (1 - p) }
+
+  /** the pop `q` seconds in: the body's scale and opacity */
+  static func pop(_ q: Double) -> (s: Double, op: Double) {
+    let e = out(cl(q / popS))
+    return (0.5 + 0.5 * e, e)
+  }
+
+  /** a small glass dot's laid-out size (pt) in a bubble `size` pt across */
+  static func dotPx(_ size: CGFloat) -> CGFloat { max(5, size * 0.26) }
+}
+
 // MARK: around a message
 
 /**
- * You send: it faces you, rolls forward, shrinks into three dots that float while it really works,
- * pops back, leans in while the reply is written ("Typing…"), and when the reply lands spins with happy
- * eyes, hops, sways, blinks with plain eyes and rests. An agent messaging you: it faces you, hops with
- * happy eyes, holds them, rests.
+ * You send: the bubble is the avatar under your message (it pops in, 0.18 s) and goes into the look for what the agent
+ * does (thinking, searching, busy, writing the reply ... BubbleWork), changing look as the work does, for as long as it
+ * really works. When the reply lands it celebrates (the two "done" clips, 5.5 s, with a happy face), and then rests. Work
+ * that stops with no reply, or a run that fails, slumps with a sad face (3 s). A run that sits on one thing for two
+ * minutes dozes off. An agent messaging you: it faces you, hops with happy eyes, holds them, rests.
+ * The same steps as the web's bubbleSequence.ts.
  */
 struct BubbleSeq: Equatable {
-  enum Phase: String { case turn, tumble, shrink, dots, merge, typing, spin, hop, happy, neutral, back }
+  enum Phase: String { case turn, work, done, failed, hop, happy, neutral, back }
   enum Kind { case work, incoming }
 
   var kind: Kind
@@ -183,29 +289,39 @@ struct BubbleSeq: Equatable {
   var sawWork = false
   var workSeen: Double
   var landed = false
+  /** what it is doing now (the look), and how long it has been on the same thing (the progress key, when it last changed) */
+  var look = BubbleState.thinking
+  var progress = ""
+  var progressAt: Double
 
-  struct Signals { var working = false; var streaming = false }
+  struct Signals {
+    /** a run of this agent here is going, and it has started writing its reply */
+    var working = false
+    var streaming = false
+    /** the tool it is on (nil: none yet) */
+    var tool: String? = nil
+    /** a count of what it has done so far (tool calls and text), so a run that sits still can be told from one that goes on */
+    var progress: String? = nil
+    /** the run failed */
+    var failed = false
+  }
 
   static let startGrace = 15.0
   static let stopGrace = 1.2
-  static let workingPhases: Set<Phase> = [.turn, .tumble, .shrink, .dots, .merge, .typing]
-  private static let holds: Set<Phase> = [.dots, .typing]
+  /** once it is clearly working, how soon the avatar may go into its look (s) */
+  static let turnMin = 0.18
+  static let workingPhases: Set<Phase> = [.turn, .work]
+  private static let holds: Set<Phase> = [.work]
 
   static func duration(_ kind: Kind, _ p: Phase) -> Double {
     switch kind {
     case .work:
       switch p {
-      case .turn: 0.1
-      case .tumble: 0.5
-      case .shrink: 0.2
-      case .dots: 0.6
-      case .merge: 0.25
-      case .typing: 0.35
-      case .spin: 0.9
-      case .hop: 0.62
-      case .happy: 4.5
-      case .neutral: 1.6
-      case .back: 0.45
+      case .turn: 0.18
+      case .work: 0.2
+      case .done: 5.5
+      case .failed: 3
+      default: 0
       }
     case .incoming:
       switch p {
@@ -219,8 +335,8 @@ struct BubbleSeq: Equatable {
     }
   }
 
-  static func work(_ now: Double) -> BubbleSeq { BubbleSeq(kind: .work, phase: .turn, at: now, startedAt: now, workSeen: now) }
-  static func incoming(_ now: Double) -> BubbleSeq { BubbleSeq(kind: .incoming, phase: .turn, at: now, startedAt: now, workSeen: now, landed: true) }
+  static func work(_ now: Double) -> BubbleSeq { BubbleSeq(kind: .work, phase: .turn, at: now, startedAt: now, workSeen: now, progressAt: now) }
+  static func incoming(_ now: Double) -> BubbleSeq { BubbleSeq(kind: .incoming, phase: .turn, at: now, startedAt: now, workSeen: now, landed: true, progressAt: now) }
 
   /** you sent again: still working keeps going, finishing up starts over */
   static func sendAgain(_ s: BubbleSeq?, _ now: Double) -> BubbleSeq {
@@ -235,7 +351,9 @@ struct BubbleSeq: Equatable {
     return incoming(now)
   }
 
+  /** the work stopped without a reply: no sign of it for a while (or never, long after you sent) */
   private func stopped(_ now: Double, _ sig: Signals) -> Bool {
+    if sig.failed { return true }
     if sig.working { return false }
     return sawWork ? now - workSeen >= Self.stopGrace : now - startedAt >= Self.startGrace
   }
@@ -248,82 +366,104 @@ struct BubbleSeq: Equatable {
       return .some(order[i + 1])
     }
     switch phase {
-    case .turn: return .some(.tumble)
-    case .tumble: return .some(.shrink)
-    case .shrink: return .some(.dots)
-    case .dots: return landed || sig.streaming || stopped(now, sig) ? .some(.merge) : nil
-    case .merge: return .some(landed ? .spin : stopped(now, sig) ? .back : .typing)
-    case .typing: return landed ? .some(.spin) : stopped(now, sig) ? .some(.back) : nil
-    case .spin: return .some(.hop)
-    case .hop: return .some(.happy)
-    case .happy: return .some(.neutral)
-    case .neutral: return .some(.back)
-    case .back: return .some(nil)
+    case .turn: return .some(.work)
+    case .work: return landed ? .some(.done) : stopped(now, sig) ? .some(.failed) : nil
+    default: return .some(nil)
     }
+  }
+
+  /** the look for what the agent is doing, and a run that has sat on one thing too long dozes off */
+  private func lookFor(_ now: Double, _ sig: Signals) -> BubbleSeq {
+    let p = sig.progress ?? ""
+    let pAt = p != progress ? now : progressAt
+    let idle = sig.working && now - pAt >= BubbleWork.stuckAfter
+    var l: BubbleState = !sig.working && !sig.streaming ? look : idle ? .drowsy : BubbleWork.state(tool: sig.tool, writing: sig.streaming)
+    #if DEBUG
+    if let w = BubbleWork.debugWork, sig.working { l = w }
+    #endif
+    var s = self
+    s.look = l
+    s.progress = p
+    s.progressAt = pAt
+    return s
   }
 
   /** moved on to `now`; nil when it's over and the bubble is back at rest */
   func step(_ now: Double, _ sig: Signals) -> BubbleSeq? {
     var cur = self
-    if sig.working { cur.sawWork = true; cur.workSeen = now }
+    if sig.working {
+      cur.sawWork = true
+      cur.workSeen = now
+      cur = cur.lookFor(now, sig)
+    } else if Self.workingPhases.contains(cur.phase) && cur.kind == .work {
+      cur = cur.lookFor(now, sig)
+    }
     for _ in 0..<16 {
-      let end = cur.at + Self.duration(cur.kind, cur.phase)
+      // clearly working: no need to wait out the whole turn
+      let d = cur.kind == .work && cur.phase == .turn && cur.sawWork ? Self.turnMin : Self.duration(cur.kind, cur.phase)
+      let end = cur.at + d
       if now < end { return cur }
       guard let next = cur.after(now, sig) else { return cur }
       guard let phase = next else { return nil }
+      // a hold that ends starts its next step now; a timed one at the moment it was due
       cur.at = Self.holds.contains(cur.phase) ? max(end, now) : end
       cur.phase = phase
     }
     return cur
   }
 
-  enum ChatState { case working, typing }
+  /** whether the avatar shows under your message: working, and the reply hasn't landed */
+  enum ChatState { case working }
   var chatState: ChatState? {
-    guard kind == .work, Self.workingPhases.contains(phase) else { return nil }
-    return phase == .typing ? .typing : .working
+    guard kind == .work, !landed, Self.workingPhases.contains(phase) else { return nil }
+    return .working
   }
 
   struct Look {
+    /** an agent working: the state its bubble is in (BubbleWork); the rig does the rest */
+    var state: BubbleState?
+    /** the active avatar pops in rather than just appearing (only its own bubble does), this far (s) into the step */
+    var appear: Double?
     var pose: BubblePose
-    var morph = 0.0
-    var wave: Double?
-    var pop = 0.0
     var happy = false
-    var yawAdd = 0.0
     var bounce: Double?
     var bob = 0.0
     var blink = 0.0
   }
 
-  static func look(_ p: Phase, u: Double, e: Double) -> Look {
+  static func look(_ p: Phase, kind: Kind = .work, u: Double, e: Double, look: BubbleState = .thinking) -> Look {
     let ss = BubbleMath.ss
+    if kind == .work {
+      switch p {
+      case .turn: return Look(state: look, appear: e, pose: .front)
+      case .work: return Look(state: look, pose: .front)
+      case .done: return Look(state: .finished, pose: .front)
+      default: return Look(state: .failed, pose: .front)
+      }
+    }
     switch p {
     case .turn: return Look(pose: .rest.mix(.front, ss(u)))
-    case .tumble: return Look(pose: .front.mix(.tumble, ss(u)))
-    case .shrink: return Look(pose: .tumble, morph: ss(u))
-    case .dots: return Look(pose: .tumble, morph: 1, wave: e)
-    case .merge: return Look(pose: .front, morph: 1 - ss(u), pop: sin(Double.pi * min(1, u)))
-    case .typing: return Look(pose: .front.mix(.lean, ss(min(1, e / 0.45))))
-    case .spin: return Look(pose: BubblePose(yaw: 0, pitch: 4, roll: 0), happy: true, yawAdd: 360 * (1 - cos(Double.pi * min(1, u))) / 2)
     case .hop: return Look(pose: BubblePose(yaw: 0, pitch: 6, roll: 0), happy: true, bounce: min(1, u))
     case .happy:
+      // an agent messaging you sways and bobs
       let w = sin(BubbleMath.tau * e / 1.6)
       return Look(pose: BubblePose(yaw: 6 * w, pitch: 5, roll: 9 * w), happy: true, bob: max(0, sin(BubbleMath.tau * e / 0.8)) * (1 - min(1, u)))
     case .neutral: return Look(pose: .front)
     case .back: return Look(pose: .front.mix(.rest, ss(u)))
+    default: return Look(pose: .front)
     }
   }
 
   /**
-   * How it looks at `now`, with the eye swaps: going happy or back to plain eyes blinks, and the eyes
-   * change shape 0.11 s into the blink (web: the swap at +0.11 s); plain eyes blink once more at 0.9 s.
+   * How it looks at `now`. An agent messaging you: going happy or back to plain eyes blinks, and the eyes change shape
+   * 0.11 s into the blink; its plain eyes blink once more at 0.9 s.
    */
   func lookAt(_ now: Double) -> Look {
     let d = Self.duration(kind, phase)
     let e = max(0, now - at)
-    var l = Self.look(phase, u: d > 0 ? min(1, e / d) : 1, e: e)
-    let firstHappy: Phase = kind == .work ? .spin : .hop
-    if phase == firstHappy {
+    var l = Self.look(phase, kind: kind, u: d > 0 ? min(1, e / d) : 1, e: e, look: look)
+    guard kind == .incoming else { return l }
+    if phase == .hop {
       l.blink = BubbleMath.blinkS(e)
       if e < 0.11 { l.happy = false }
     } else if phase == .neutral {
@@ -344,7 +484,7 @@ struct BubbleSeq: Equatable {
 final class BubbleDirector {
   static let shared = BubbleDirector()
 
-  /** "agentId|channelId" → the step it's on ("work.dots"); what views watch, so they redraw only when a step changes */
+  /** "agentId|channelId" → the step it's on ("work.work"); what views watch, so they redraw only when a step changes */
   private(set) var steps: [String: String] = [:]
   /** the sequences themselves, moved on every tick (when it last saw work changes all the time; views don't need that) */
   @ObservationIgnored private var live: [String: BubbleSeq] = [:]
@@ -359,9 +499,14 @@ final class BubbleDirector {
     let parts = key.split(separator: "|", maxSplits: 1).map(String.init)
     guard parts.count == 2 else { return .init() }
     let (agentId, channelId) = (parts[0], parts[1])
-    let runs = store.liveRuns.values.filter { $0.agentId == agentId && $0.channelId == channelId }
+    let runs = store.liveRuns.values.filter { $0.agentId == agentId && $0.channelId == channelId }.sorted { $0.id < $1.id }
+    // what it is doing: the tool it is on, or writing; and a count of what it has done, to tell a run that sits still
+    if let r = runs.last {
+      return .init(working: true, streaming: runs.contains { !$0.text.isEmpty }, tool: r.tool, progress: "\(r.calls)|\(r.text.isEmpty ? 0 : 1)|\(r.tool ?? "")")
+    }
+    // a run that hasn't said anything yet: the agent's status shows it's on it
     let busy = store.agent(agentId)?.status == .busy && store.activityChannel[agentId] == channelId
-    return .init(working: busy || !runs.isEmpty, streaming: runs.contains { !$0.text.isEmpty })
+    return .init(working: busy, streaming: false, tool: nil, progress: "busy")
   }
 
   /** is something playing for this agent here (observed: a view reading it redraws when that changes) */
@@ -460,25 +605,6 @@ enum GlassDot {
     shine.fill(Path(ellipseIn: CGRect(x: -1, y: -1, width: 2, height: 2)), with: .radialGradient(
       Gradient(colors: [.white.opacity(0.95), .white.opacity(0)]), center: .zero, startRadius: 0, endRadius: 1))
   }
-
-  /**
-   * The three dots where a bubble of `size` was: `morph` 0 the bubble, 1 the dots; `wave` seconds into
-   * their float (nil: still). Drawn in a context whose origin is the bubble's top-left.
-   */
-  static func drawDots(_ ctx: GraphicsContext, size s: CGFloat, color: String, morph: Double, wave: Double?) {
-    guard morph > 0.001 else { return }
-    var ctx = ctx
-    ctx.opacity = morph
-    let d = max(5, s * 0.2), gap = s * 0.09
-    let grow = 0.4 + 0.6 * morph
-    for i in 0..<3 {
-      let p = BubbleMath.dotAt(i, wave, spread: 1 - morph)
-      let cx = s / 2 + CGFloat(i - 1) * (d + gap) + CGFloat(p.x) * s
-      let cy = s / 2 + CGFloat(p.y) * s
-      let w = d * CGFloat(p.sx * grow), h = d * CGFloat(p.sy * grow)
-      draw(ctx, in: CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h), color: color)
-    }
-  }
 }
 
 /** A tiny glass bubble in an agent's colour, as a view (the unread dot). */
@@ -492,55 +618,116 @@ struct GlassDotView: View {
   }
 }
 
-// MARK: the small row under your message
+/**
+ * The parts of the working looks (BubbleLooks), drawn in a context whose origin is the bubble's top-left (web: paintParts in
+ * bubbleLoop.ts): small glass dots in the agent's colour, the plain dot a shaped body turns into, rings, a pencil and its ink.
+ * Rings, pencil and ink are lines in the agent's colour, lifted toward white in dark mode and deepened in light mode.
+ */
+enum BubbleParts {
+  static func line(_ hex: String, dark: Bool) -> Color {
+    let v = GhostColor.rgb(GhostColor.safe(hex, fallback: "#a59bff"))
+    let c = dark ? v.map { ($0 * 0.78 + 255 * 0.22) / 255 } : v.map { $0 * 0.82 / 255 }
+    return Color(red: c[0], green: c[1], blue: c[2])
+  }
+
+  /** a smooth line through points (Catmull-Rom as cubic segments) */
+  static func smooth(_ e: [CGPoint]) -> Path {
+    var p = Path()
+    let n = e.count
+    guard n >= 2 else { return p }
+    p.move(to: e[0])
+    if n == 2 { p.addLine(to: e[1]); return p }
+    for r in 0..<(n - 1) {
+      let i = e[max(r - 1, 0)], a = e[r], o = e[r + 1], s = e[min(r + 2, n - 1)]
+      p.addCurve(to: o, control1: CGPoint(x: a.x + (o.x - i.x) / 6, y: a.y + (o.y - i.y) / 6), control2: CGPoint(x: o.x - (s.x - a.x) / 6, y: o.y - (s.y - a.y) / 6))
+    }
+    return p
+  }
+
+  /**
+   * `bodyDot`: how much the plain dot a shaped body becomes shows (0: none), `bodyScale` how big the body is now.
+   */
+  static func draw(_ ctx: GraphicsContext, core: BubbleLooks.Core?, size s: CGFloat, color: String, dark: Bool, bodyDot: Double = 0, bodyScale: Double = 1, opacity: Double = 1) {
+    guard let core else { return }
+    let R = Double(s) / 2, zoom = core.zoom
+    func len(_ v: Double) -> CGFloat { CGFloat(BubbleLooks.toRadii(v) * zoom * R) }
+    func at(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: R + Double(len(x)), y: R + Double(len(y))) }
+    var c = ctx
+    c.opacity *= opacity
+    var discs = 0
+    for part in core.parts {
+      guard case let .disc(x, y, r, op) = part, discs < 5 else { continue }
+      discs += 1
+      var d = c
+      d.opacity *= op
+      let dia = 2 * len(r), m = at(x, y)
+      GlassDot.draw(d, in: CGRect(x: m.x - dia / 2, y: m.y - dia / 2, width: dia, height: dia), color: color)
+    }
+    if bodyDot > 0.01 {
+      // the plain dot the shaped body becomes: as big as the body is now
+      var d = c
+      d.opacity *= bodyDot
+      let dia = s * CGFloat(bodyScale), m = CGPoint(x: R + core.dx * zoom * R, y: R + core.dy * zoom * R)
+      GlassDot.draw(d, in: CGRect(x: m.x - dia / 2, y: m.y - dia / 2, width: dia, height: dia), color: color)
+    }
+    let ink = line(color, dark: dark)
+    for part in core.parts {
+      switch part {
+      case let .ring(r, w, op):
+        let rr = len(r)
+        c.stroke(Path(ellipseIn: CGRect(x: R - Double(rr), y: R - Double(rr), width: Double(rr) * 2, height: Double(rr) * 2)), with: .color(ink.opacity(op)), lineWidth: max(1.1, len(w)))
+      case let .ink(pts, w, op):
+        c.stroke(smooth(pts.map { at($0.x, $0.y) }), with: .color(ink.opacity(op)), style: StrokeStyle(lineWidth: max(1.1, len(w)), lineCap: .round, lineJoin: .round))
+      case let .pencil(x, y, rot, op):
+        let wd = len(30), ht = len(88)
+        var p = c
+        p.translateBy(x: at(x, y).x, y: at(x, y).y)
+        p.rotate(by: .degrees(rot))
+        p.opacity *= op
+        let style = StrokeStyle(lineWidth: max(1.1, wd * 0.14), lineCap: .round, lineJoin: .round)
+        p.stroke(Path(roundedRect: CGRect(x: -wd / 2, y: -ht / 2, width: wd, height: ht), cornerRadius: wd / 2), with: .color(ink), style: style)
+        var nib = Path()
+        nib.move(to: CGPoint(x: -wd / 2, y: ht / 2 - wd * 0.9))
+        nib.addLine(to: CGPoint(x: wd / 2, y: ht / 2 - wd * 0.9))
+        p.stroke(nib, with: .color(ink), style: style)
+      case .disc: break
+      }
+    }
+  }
+}
+
+// MARK: the active avatar under your message
 
 /**
- * While an agent works on what you sent: its small bubble (shrunk into three dots) under your message,
- * with what it's doing, then "Typing…" while it writes. Tap for its steps and Stop (the activity pill's
- * actions). Replaces the pill for agents working right here.
+ * While an agent works on what you sent: its one active avatar under your last message, on the left
+ * where the reply will land. It pops in and goes into the look for what its agent is doing (BubbleWork), and is
+ * gone when the reply takes its place; nothing stays beside messages. Tap for its steps and Stop (the activity
+ * pill's actions). Reduce Motion: the look's end state, still (BubbleRig.settle). Replaces the pill for agents
+ * working right here.
  */
 struct WorkingRows: View {
   @Environment(Store.self) private var store
   var channel: Channel
   @State private var open: Agent?
-  @ReduceMotion private var reduceMotion
 
   var body: some View {
-    let list = store.workingHere(channel)
+    // once its words show, the reply itself has taken its place
+    let list = store.workingHere(channel).filter { a in
+      !store.liveRuns.values.contains { $0.agentId == a.id && $0.channelId == channel.id && $0.threadId == nil && !$0.text.isEmpty }
+    }
     ForEach(list) { a in
       Button { open = a } label: {
-        HStack(spacing: 9) {
-          AgentAvatar(agent: a, size: 22, showStatus: false, chat: channel.id)
-          // Reduce Motion: the bubble stays as it is, with three still dots beside it
-          if reduceMotion { StillDots(color: BubbleColors.color(a.settings?.appearance, seed: a.handle)) }
-          Text(status(a)).font(.system(size: 14)).foregroundStyle(Palette.muted).lineLimit(1)
-          Spacer(minLength: 0)
-        }
-        .frame(height: 26)
-        .padding(.leading, 20)
-        .contentShape(Rectangle())
+        AgentAvatar(agent: a, size: 24, showStatus: false, chat: channel.id, pop: true)
+          .frame(width: 24, height: 24)
+          .padding(.leading, 12)
+          .padding(.vertical, 2)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
       .accessibilityLabel("\(a.name) \(ActivityText.phrase(store.activity[a.id])). Show what it's doing")
     }
     .sheet(item: $open) { AgentWorkSheet(agentId: $0.id, others: list.map(\.id), hereThread: nil) }
-  }
-
-  private func status(_ a: Agent) -> String {
-    let writing = store.liveRuns.values.contains { $0.agentId == a.id && $0.channelId == channel.id && $0.threadId == nil && !$0.text.isEmpty }
-    if writing || BubbleDirector.shared.chatState(agent: a.id, channel: channel.id) == .typing { return "Typing…" }
-    guard let activity = store.activity[a.id], !activity.trimmed.isEmpty, activity != "started" else { return "" }
-    return ActivityText.line(activity)
-  }
-}
-
-/** three tiny glass bubbles standing still: the working mark with Reduce Motion on */
-struct StillDots: View {
-  var color: String
-  var body: some View {
-    Canvas { ctx, sz in GlassDot.drawDots(ctx, size: sz.width, color: color, morph: 1, wave: nil) }
-      .frame(width: 22, height: 22)
-      .accessibilityHidden(true)
   }
 }
 

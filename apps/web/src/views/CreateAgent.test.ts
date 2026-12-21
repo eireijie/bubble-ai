@@ -438,7 +438,7 @@ describe("new agent sheet", () => {
     expect(creates()).toHaveLength(1);
     const body = creates()[0][2] as any;
     expect(body).toMatchObject({ name: suggested, handle: suggested.toLowerCase(), instructions: "", useDefaults: true, settings: { appearance: named(m.tree, "Ghost").props.look } });
-    expect(body.settings.appearance).toMatchObject({ bubble: "round", parts: true, mouth: "none", hat: "none" });
+    expect(body.settings.appearance).toMatchObject({ bubble: "round", parts: true });
     expect(body).not.toHaveProperty("harness");
     expect(body).not.toHaveProperty("computerId");
     // then straight to its chat, where it says hello
@@ -462,10 +462,10 @@ describe("new agent sheet", () => {
     field(m.tree, "Change its look").props.onClick();
     const after = named(m.render(), "Ghost").props.look;
     expect(after.bubble).not.toBe(before.bubble);
-    // a hat picked in the look's options
-    named(m.render(), "LookRows").props.onChange({ ...after, hat: "crown" });
+    // an eye style picked in the look's options
+    named(m.render(), "LookRows").props.onChange({ ...after, eyes: "wink" });
     const worn = named(m.render(), "Ghost").props.look;
-    expect(worn.hat).toBe("crown");
+    expect(worn.eyes).toBe("wink");
     submit(m);
     await tick();
     expect(creates()[0][2]).toMatchObject({ settings: { appearance: worn } });
