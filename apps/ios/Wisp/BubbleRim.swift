@@ -140,11 +140,11 @@ enum BubbleRim {
   private static let kneeRoom = 0.012
 
   /** how far to slide the pair of eyes (both together, fractions of the bubble) so that neither touches the rim; see the web's eyeShift */
-  static func shift(_ form: BubbleForm, _ size: CGFloat, _ pose: BubblePose, mode: BubbleEyes.Mode = .open) -> (x: Double, y: Double) {
+  static func shift(_ form: BubbleForm, _ size: CGFloat, _ pose: BubblePose, mode: BubbleEyes.Mode = .open, expr: BubbleExpr.Mix? = nil) -> (x: Double, y: Double) {
     let main = keepIn(form, size, gap: 0)
     let g = eyeGap(size)
     var pts: [Pt] = []
-    for o in BubbleEyes.outlines(form, pose: pose, mode: mode) { if let o { for p in o { pts.append((Double(p.x), Double(p.y))) } } }
+    for o in BubbleEyes.outlines(form, pose: pose, mode: mode, expr: expr) { if let o { for p in o { pts.append((Double(p.x), Double(p.y))) } } }
     var sx = 0.0, sy = 0.0
     for _ in 0..<24 {
       var best = 0.0, bx = 0.0, by = 0.0
@@ -159,20 +159,20 @@ enum BubbleRim {
     return (sx, sy)
   }
 
-  /** the two eyes' outlines for a pose (a spin on top of it), slid off the rim */
-  static func placed(_ form: BubbleForm, _ size: CGFloat, _ pose: BubblePose, spin: Double = 0, blink: Double = 0, mode: BubbleEyes.Mode = .open) -> [[CGPoint]?] {
-    let s = shift(form, size, pose, mode: mode)
+  /** the two eyes' outlines for a pose (a spin on top of it) and a face (`expr`, BubbleExpr), slid off the rim */
+  static func placed(_ form: BubbleForm, _ size: CGFloat, _ pose: BubblePose, spin: Double = 0, blink: Double = 0, mode: BubbleEyes.Mode = .open, expr: BubbleExpr.Mix? = nil) -> [[CGPoint]?] {
+    let s = shift(form, size, pose, mode: mode, expr: expr)
     let turned = BubblePose(yaw: pose.yaw + spin, pitch: pose.pitch, roll: pose.roll)
-    return BubbleEyes.outlines(form, pose: turned, blink: blink, mode: mode).map { o in
+    return BubbleEyes.outlines(form, pose: turned, blink: blink, mode: mode, expr: expr).map { o in
       o.map { $0.map { CGPoint(x: $0.x + s.x, y: $0.y + s.y) } }
     }
   }
 
   /** the least room any point of either eye has inside the rim's inner edge (fraction of the bubble; negative: in the rim), as drawn */
-  static func eyeRoom(_ form: BubbleForm, _ size: CGFloat, _ pose: BubblePose, mode: BubbleEyes.Mode = .open, blink: Double = 0, placed slid: Bool = true) -> Double {
+  static func eyeRoom(_ form: BubbleForm, _ size: CGFloat, _ pose: BubblePose, mode: BubbleEyes.Mode = .open, blink: Double = 0, placed slid: Bool = true, expr: BubbleExpr.Mix? = nil) -> Double {
     let main = body(form), rim = rimInset(form, size)
     var worst = Double.infinity
-    let outs = slid ? placed(form, size, pose, blink: blink, mode: mode) : BubbleEyes.outlines(form, pose: pose, blink: blink, mode: mode)
+    let outs = slid ? placed(form, size, pose, blink: blink, mode: mode, expr: expr) : BubbleEyes.outlines(form, pose: pose, blink: blink, mode: mode, expr: expr)
     for o in outs { if let o { for p in o {
       let d = edge(main, Double(p.x), Double(p.y))
       worst = min(worst, (inside(main, Double(p.x), Double(p.y)) ? d : -d) - rim)

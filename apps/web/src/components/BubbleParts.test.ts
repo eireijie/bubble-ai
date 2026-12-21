@@ -20,7 +20,7 @@ describe("what a bubble wears", () => {
     const dressed = html({ ...old, parts: true, eyes: "happy", motion: "sway" });
     expect(dressed).toContain("bub-eyes-happy");
     expect(dressed).toContain("bub-m-sway");
-    expect(dressed).not.toMatch(/mouth|bub-ink/);
+    expect(dressed).not.toMatch(/mouth|bub-tile/);
   });
 
   it("draws nothing for a hat, or a thing to wear, a look saved long ago may still carry", () => {
@@ -51,13 +51,16 @@ describe("what a bubble wears", () => {
 });
 
 describe("motion parts", () => {
-  it("gives small bubbles the three tiny bubbles they shrink into while working, in their own colour", () => {
+  it("gives every bubble the small glass bubbles of the working looks, in their own colour, and the svg for rings and a pencil", () => {
     const small = renderToStaticMarkup(createElement(Bubble, { look: { color: "#7fb0ff" }, size: 36, seed: "nova" }));
-    expect(small.match(/class="bub-dot"/g)?.length).toBe(3);
+    // five parts and the plain dot the body becomes
+    expect(small.match(/class="bub-dot"/g)?.length).toBe(6);
     expect(small).toContain("--bub-c:#7fb0ff");
-    // big ones (and heroes) don't: they keep their face and idle
-    expect(html({ color: "#7fb0ff" }, 128)).not.toContain("bub-dot");
-    expect(renderToStaticMarkup(createElement(Bubble, { look: { color: "#7fb0ff" }, size: 72, hero: true }))).not.toContain("bub-dot");
+    expect(small.match(/class="bub-ring-p"/g)?.length).toBe(3);
+    expect(small).toContain("bub-pencil");
+    // big ones (and heroes) get the looks too
+    expect(html({ color: "#7fb0ff" }, 128)).toContain("bub-dot");
+    expect(renderToStaticMarkup(createElement(Bubble, { look: { color: "#7fb0ff" }, size: 72, hero: true }))).toContain("bub-dot");
   });
 });
 

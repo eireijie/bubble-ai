@@ -3,7 +3,7 @@
  * every shape and size (the thin rim from the earlier work), so:
  *  - eyeShift() slides the pair of eyes (rigidly: same size, same spacing, same shape) just far enough, and smoothly,
  *    that neither touches the rim's inner edge, with a small gap kept. A pose that never gets near the rim is not
- *    moved at all, so a shape that never touched it keeps exactly the Grok turn; the push is found per shape and per
+ *    moved at all, so a shape that never touched it keeps exactly the the reference app turn; the push is found per shape and per
  *    size from the shape's real outline.
  *  - clipPolygon() is that edge as a CSS clip for the eyes, for the one thing a slide can't stop: a spin, where an eye
  *    goes round the edge and is cut flush at the rim, the way it would vanish behind the body.
@@ -13,6 +13,7 @@
 import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { BUBBLE_DEFS, type Part } from "./bubbleDefs.ts";
 import { eyeOutlines, type EyeMode, type Pose } from "./bubbleEyes.ts";
+import type { Mix } from "./bubbleExpr.ts";
 import { softRim } from "./bubbleFace.ts";
 
 export type Pt = [number, number];
@@ -139,11 +140,11 @@ export function clipPolygon(shape: BubbleShape, size: number): string {
 }
 
 /** the least room any point of either eye has inside the rim's inner edge, as a fraction of the bubble (negative: in the rim); `placed`: after eyeShift, as drawn */
-export function eyeRoom(shape: BubbleShape, size: number, pose: Pose, mode: EyeMode = "open", blink = 0, placed = true): number {
+export function eyeRoom(shape: BubbleShape, size: number, pose: Pose, mode: EyeMode = "open", blink = 0, placed = true, expr?: Mix): number {
   const main = bodyOutline(shape);
   const rim = rimInset(shape, size);
   let worst = Infinity;
-  for (const o of placed ? placedEyes(shape, size, pose, 0, blink, mode) : eyeOutlines(shape, pose, blink, mode)) {
+  for (const o of placed ? placedEyes(shape, size, pose, 0, blink, mode, expr) : eyeOutlines(shape, pose, blink, mode, false, expr)) {
     if (!o) continue;
     for (const [x, y] of o) {
       const d = edgeDist(main, x, y);
@@ -184,11 +185,11 @@ const KNEE_ROOM = 0.012;
  * (no stop, no jump). The eyes keep their size, their spacing and their shape; only where the pair sits moves, and only
  * when a turn would have put it on the rim.
  */
-export function eyeShift(shape: BubbleShape, size: number, pose: Pose, mode: EyeMode = "open"): Pt {
+export function eyeShift(shape: BubbleShape, size: number, pose: Pose, mode: EyeMode = "open", expr?: Mix): Pt {
   const main = keepIn(shape, size, 0);
   const g = eyeGap(size);
   const pts: Pt[] = [];
-  for (const o of eyeOutlines(shape, pose, 0, mode)) if (o) for (const p of o) pts.push(p);
+  for (const o of eyeOutlines(shape, pose, 0, mode, false, expr)) if (o) for (const p of o) pts.push(p);
   let sx = 0, sy = 0;
   for (let it = 0; it < 24; it++) {
     let best = 0, bx = 0, by = 0;
@@ -209,7 +210,7 @@ export function eyeShift(shape: BubbleShape, size: number, pose: Pose, mode: Eye
 }
 
 /** the two eyes' outlines for a pose (a spin on top of it, which only a clip at the rim holds in), slid off the rim as eyeShift says */
-export function placedEyes(shape: BubbleShape, size: number, pose: Pose, spin = 0, blink = 0, mode: EyeMode = "open"): ([number, number][] | null)[] {
-  const [sx, sy] = eyeShift(shape, size, pose, mode);
-  return eyeOutlines(shape, [pose[0] + spin, pose[1], pose[2]], blink, mode).map((o) => (o ? o.map(([x, y]) => [x + sx, y + sy] as Pt) : null));
+export function placedEyes(shape: BubbleShape, size: number, pose: Pose, spin = 0, blink = 0, mode: EyeMode = "open", expr?: Mix): ([number, number][] | null)[] {
+  const [sx, sy] = eyeShift(shape, size, pose, mode, expr);
+  return eyeOutlines(shape, [pose[0] + spin, pose[1], pose[2]], blink, mode, false, expr).map((o) => (o ? o.map(([x, y]) => [x + sx, y + sy] as Pt) : null));
 }

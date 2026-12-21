@@ -45,14 +45,14 @@ function poses(shape: BubbleShape, step = 1 / 30, gazeEvery = 2): { name: string
 
 const outlineOf = (shape: BubbleShape) => bodyOutline(shape);
 const width = (o: Pt[]) => Math.max(...o.map((p) => p[0])) - Math.min(...o.map((p) => p[0]));
-describe("the eyes, built the Grok Bot's way, on each shape's own surface", () => {
+describe("the eyes, built the reference app's way, on each shape's own surface", () => {
   it("knows every shape the app can draw, with its own eyes", () => {
     expect(Object.keys(EYES).sort()).toEqual([...BUBBLE_SHAPES].sort());
     expect(BUBBLE_SHAPES.length).toBe(6);
   });
 
-  it("keeps Grok's proportions on every shape: width, height and gap against the body's half-width", () => {
-    // Grok's table (width, height, gap) over how wide its body is, against ours over our own body's half-width
+  it("keeps the reference app's proportions on every shape: width, height and gap against the body's half-width", () => {
+    // the reference app's table (width, height, gap) over how wide its body is, against ours over our own body's half-width
     const theirs: Record<string, [number, number, number, number]> = {
       round: [0.2392, 0.5244, 0.52, 0.945],
       blob: [0.2392, 0.5244, 0.52, 0.945],
@@ -81,7 +81,7 @@ describe("the eyes, built the Grok Bot's way, on each shape's own surface", () =
         const ys = o!.map((p) => p[1]);
         const w = Math.max(...xs) - Math.min(...xs);
         const h = Math.max(...ys) - Math.min(...ys);
-        // on the surface the width is a little less than flat (it wraps), the height is what Grok's is
+        // on the surface the width is a little less than flat (it wraps), the height is what the reference app's is
         expect(w).toBeLessThanOrEqual(EYES[shape].w + 1e-6);
         expect(h).toBeCloseTo(EYES[shape].seat.kind === "front" ? EYES[shape].h : h, 3);
       }
@@ -122,7 +122,7 @@ describe("the eyes, built the Grok Bot's way, on each shape's own surface", () =
 
   for (const shape of BUBBLE_SHAPES) {
     describe(shape, () => {
-      it("has eyes at 24px at least 2.5px wide, as Grok's proportions give", () => {
+      it("has eyes at 24px at least 2.5px wide, as the reference app's proportions give", () => {
         expect(EYES[shape].w * 24, `${shape}: eye width at 24px`).toBeGreaterThanOrEqual(2.5);
         expect(EYES[shape].w * 24).toBeLessThanOrEqual(3.2);
       });
@@ -160,12 +160,12 @@ describe("the eyes, built the Grok Bot's way, on each shape's own surface", () =
         }
       });
 
-      it("moves nothing that is well clear, and keeps the full Grok turn the shape never touched", () => {
+      it("moves nothing that is well clear, and keeps the full the reference app turn the shape never touched", () => {
         for (const size of [52, 150]) {
           expect(eyeShift(shape, size, [0, 0, 0])).toEqual([0, 0]);
           expect(eyeShift(shape, size, [8, 4, 0])).toEqual([0, 0]);
         }
-        // a shape's turn is never cut: the eyes are slid, the pose is the Grok Bot's
+        // a shape's turn is never cut: the eyes are slid, the pose is the reference app's
         const placed = placedEyes(shape, 150, [20, 10, 0]);
         const plain = eyeOutlines(shape, [20, 10, 0]);
         placed.forEach((o, i) => expect(o?.length).toBe(plain[i]?.length));
@@ -248,7 +248,7 @@ describe("the eyes, built the Grok Bot's way, on each shape's own surface", () =
     expect(clipTurn(CLIPS.A, 5.75).spin).toBeCloseTo(360, 6);
     expect(clipTurn(CLIPS.A, 3).spin).toBe(0);
     expect(clipTurn(CLIPS.B, 3).spin).toBe(0);
-    // pose plus spin is the Grok Bot's own yaw all the way
+    // pose plus spin is the reference app's own yaw all the way
     const mid = clipTurn(CLIPS.A, 5);
     expect(mid.pose[0] + mid.spin).toBeGreaterThan(100);
   });

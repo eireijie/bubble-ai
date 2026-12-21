@@ -93,8 +93,8 @@ describe("bubbles (2026-11-25)", () => {
     const html = render();
     expect(html).toContain("bub-round");
     expect(html).toContain("--bub-c:#6cc4ff");
-    // two eyes drawn on its surface, nothing else
-    expect(html.match(/<path /g)?.length).toBe(2);
+    // two eyes drawn on its surface (the rest of the paths are the looks' ink, empty until it works)
+    expect(html.match(/<path class="bub-e /g)?.length).toBe(2);
   });
   it("draws each of the six shapes, and a shape that is gone as round", () => {
     expect(render({ look: { ...defaultAppearance("pip"), bubble: "double" } as never })).toContain("bub-round");
@@ -157,7 +157,7 @@ describe("one loop for every bubble (2026-11-30)", () => {
     const body = fakeNode();
     const eyes = [fakeNode(), fakeNode()];
     const dots = fakeNode();
-    const dot = [fakeNode(), fakeNode(), fakeNode()];
+    const dot = [fakeNode(), fakeNode(), fakeNode(), fakeNode(), fakeNode(), fakeNode()];
     const el = {
       ...root.node,
       querySelector: (q: string) => (q.endsWith(".bub-w") ? body.node : q.endsWith(".bub-dots") ? dots.node : null),
@@ -185,7 +185,7 @@ describe("one loop for every bubble (2026-11-30)", () => {
     expect(b.eyes[0].props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
     expect(b.eyes[1].props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
     expect(b.root.props.get("--bub-gx")).not.toBe("50.0%");
-    // nothing is waiting: no timer for a glance or a blink, as Grok's resting bubbles have none
+    // nothing is waiting: no timer for a glance or a blink, as the reference app's resting bubbles have none
     expect(vi.getTimerCount()).toBe(0);
     // painting it again writes nothing: every style is unchanged
     const before = b.all();
@@ -213,12 +213,21 @@ describe("one loop for every bubble (2026-11-30)", () => {
     h.unmount();
   });
 
-  it("shows the three dots for a small bubble working with no sequence of its own", () => {
+  it("shows the end of its look for a bubble working with no sequence of its own: the body is the middle dot, the face is gone", () => {
     page();
     const b = fakeBubble();
-    const h = mountBubble(b.el, opts({ working: true }));
+    const h = mountBubble(b.el, opts({ working: true, work: "thinking" }));
     expect(b.dots.props.get("opacity")).toBe("1");
-    expect(b.body.props.get("opacity")).toBe("0.000");
+    expect(b.dots.props.get("visibility")).toBe("visible");
+    expect(b.eyes[0].props.get("d")).toBe("");
+    h.unmount();
+  });
+
+  it("a big bubble works too", () => {
+    page();
+    const b = fakeBubble();
+    const h = mountBubble(b.el, opts({ working: true, work: "searching", size: 132, big: true }));
+    expect(b.dots.props.get("opacity")).toBe("1");
     h.unmount();
   });
 
@@ -229,12 +238,16 @@ describe("one loop for every bubble (2026-11-30)", () => {
     while (frames.length) frames.shift();
     motion.reduced = true;
     const b = fakeBubble();
-    const h = mountBubble(b.el, opts({ moving: false, working: true }));
-    // the same rest pose a moving bubble starts in; working, it keeps the three dots, side by side and still
+    const still = mountBubble(b.el, opts({ moving: false }));
+    // the same rest pose a moving bubble starts in
     expect(b.eyes[0].props.get("d")).toBe(resting.eyes[0].props.get("d"));
     expect(b.eyes[0].props.get("d")).not.toContain("NaN");
-    expect(b.dots.props.get("opacity")).toBe("1");
-    expect(b.dots.props.get("visibility")).toBe("visible");
+    still.unmount();
+    // working, it shows the end of its look, no morph: the dots side by side, still
+    const w = fakeBubble();
+    const h = mountBubble(w.el, opts({ moving: false, working: true, work: "thinking" }));
+    expect(w.dots.props.get("opacity")).toBe("1");
+    expect(w.dots.props.get("visibility")).toBe("visible");
     expect(frames).toHaveLength(0);
     h.unmount();
   });

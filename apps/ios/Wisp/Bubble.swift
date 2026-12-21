@@ -136,17 +136,32 @@ final class BubbleTouch: UIGestureRecognizer, UIGestureRecognizerDelegate {
 final class BubbleLive {
   /** its own face: still at rest, plays the idle clips when big or tapped (BubbleFace), and the last pose drawn */
   var face = BubbleFace.State(now: Date().timeIntervalSinceReferenceDate * 1000)
-  /** a sequence or the dots drove the pose: the next idle frame starts from where it left off */
+  /** a sequence or the working rig drove the pose: the next idle frame starts from where it left off */
   var seed = true
   var frame: CGRect = .zero
   var pose = BubblePose.rest
   var last: TimeInterval = 0
-  /** when the plain working mood (no sequence) came or went, for the shrink into dots and back */
-  var workingSince: TimeInterval = -1e9
-  var workingUntil: TimeInterval = -1e9
+  /** the working rig (made when it first works; BubbleRig), and the face it holds of its own (listening: calm, asleep: sleepy) */
+  var rig: BubbleRig?
+  var held = BubbleExpr.FaceMotion()
+  /** until when the surprise of waking up lasts (s) */
+  var wakeUntil: TimeInterval = 0
+  /** the still picture of a look (Reduce Motion), kept for the state it is of */
+  var still: (state: BubbleState, size: CGFloat, out: BubbleRigOut)?
+
+  /** the end state of a look, with no morph and no motion (Reduce Motion) */
+  func settled(_ state: BubbleState, size: CGFloat) -> BubbleRigOut {
+    if let s = still, s.state == state, s.size == size { return s.out }
+    let rig = BubbleRig(size: size, seed: 1, still: true)
+    rig.begin(.rest)
+    rig.setState(state)
+    let out = rig.settle()
+    still = (state, size, out)
+    return out
+  }
 }
 
-/** What a bubble looks like this frame: its face's turn, the body's hop and squash, the dots, the eyes. */
+/** What a bubble looks like this frame: its face's turn, the body's hop and squash, the working look, the eyes. */
 struct BubbleFrame {
   var pose = BubblePose.rest
   /** extra spin on top of the pose (degrees): a poke's spin */
@@ -155,14 +170,35 @@ struct BubbleFrame {
   /** how high it is off the ground, in points, and how far it leans toward the finger */
   var lift: CGFloat = 0
   var shift: CGPoint = .zero
-  /** the working look: pop, the three dots, re-forming (BubbleFx); nil: the bubble as it is */
-  var fx: BubbleFx?
   var blink = 0.0
   var happy = false
   /** eyes a little bigger while a finger is on it */
   var grow = 0.0
+  /** the face (or one turning into another, BubbleExpr); nil: the worn eyes */
+  var expr: BubbleExpr.Mix?
+  /** the working look: the rig's frame (BubbleRig); nil: the bubble as it is */
+  var work: BubbleRigOut?
+  /** the active avatar's pop (scale and opacity) */
+  var pop: (s: Double, op: Double)?
 
   static func still(_ pose: BubblePose) -> BubbleFrame { BubbleFrame(pose: pose) }
+
+  /**
+   * Where the body goes (web: paint in bubbleLoop.ts): the clip puts it, the morph makes it small, the whole group zooms about
+   * the middle. `k` its scale, `sx`/`sy` with the squash, `px`/`py` its move (pt), `op` its opacity, `oy` the height it
+   * scales about (a fraction of the bubble), `rot` its turn (degrees).
+   */
+  func body(_ size: CGFloat) -> (k: Double, sx: CGFloat, sy: CGFloat, px: CGFloat, py: CGFloat, op: Double, oy: CGFloat, rot: Double) {
+    let R = Double(size) / 2
+    let w = work, m = work?.morph
+    let k = (m.map { $0.scale * $0.zoom } ?? 1) * (w?.zoom ?? 1) * (pop?.s ?? 1)
+    let sx = scaleX * CGFloat((w?.squash.x ?? 1) * k), sy = scaleY * CGFloat((w?.squash.y ?? 1) * k)
+    let px = (w.map { $0.pos.x * R } ?? 0) + (m.map { $0.dx * $0.zoom * R } ?? 0)
+    let py = (w.map { -$0.pos.y * R } ?? 0) + (m.map { $0.dy * $0.zoom * R } ?? 0)
+    let op = (pop?.op ?? 1) * (m?.opacity ?? 1)
+    let anchor = w != nil && m == nil ? w!.anchor : 0
+    return (k, sx, sy, CGFloat(px), CGFloat(py), op, CGFloat(0.5 - anchor * 0.5), m?.rot ?? 0)
+  }
 }
 
 /** Draws one bubble at a moment in time. Shared by `GhostView` and the Look editor's shape picker. */
@@ -187,8 +223,6 @@ struct BubblePainter {
       return Color(red: v[0], green: v[1], blue: v[2])
     }
   }
-  /** the glass never rolls; the eyes' roll is in the body's turn (BubbleEyes) */
-  private var bodyRolls: Bool { false }
   private var face: BubbleMath.Face {
     BubbleMath.glassFor(yaw: frame.pose.yaw + frame.yawAdd, pitch: frame.pose.pitch)
   }
@@ -197,19 +231,29 @@ struct BubblePainter {
     let s = size
     let f = face
     var body = ctx
-    // the working look scales about the bubble's middle, where the dots are; otherwise it turns, hops and squashes about 50% across, 60% down
-    let fx = frame.fx
-    let oy: CGFloat = fx == nil ? 0.6 : 0.5
-    body.opacity = fx?.body ?? 1
-    body.translateBy(x: s * 0.5 + frame.shift.x, y: s * oy + frame.shift.y - frame.lift)
-    if bodyRolls { body.rotate(by: .degrees(frame.pose.roll)) }
-    body.scaleBy(x: frame.scaleX * CGFloat(fx?.sx ?? 1), y: frame.scaleY * CGFloat(fx?.sy ?? 1))
+    // the body: where the clip puts it, how small the morph makes it; it turns and squashes about its middle (a done clip about its bottom edge)
+    let b = frame.body(s)
+    let m = frame.work?.morph
+    // a body that is not a ball turns into a plain dot as it shrinks: the shaped one fades out and the dot takes over
+    let ball = shape == .round
+    let shaped = m != nil && !ball ? 1 - m!.round : 1
+    let oy = b.oy
+    body.opacity = b.op * shaped
+    body.translateBy(x: s * 0.5 + frame.shift.x + b.px, y: s * oy + frame.shift.y - frame.lift + b.py)
+    if b.rot != 0 { body.rotate(by: .degrees(b.rot)) }
+    body.scaleBy(x: b.sx, y: b.sy)
     body.translateBy(x: -s * 0.5, y: -s * oy)
-    if (fx?.body ?? 1) > 0.001 {
+    if body.opacity > 0.001 {
       for part in shape.parts { drawPart(part, body, face: f) }
-      drawEyes(body)
+      // the face shows while the morph is less than half in, fading out as the body shrinks (no turn hides it)
+      if m?.face ?? true {
+        var eyes = body
+        eyes.opacity *= m?.faceOp ?? 1
+        drawEyes(eyes)
+      }
     }
-    GlassDot.drawDots(ctx, size: s, color: color, dots: fx?.dots)
+    let dot = m != nil && !ball ? m!.opacity * m!.round * (frame.pop?.op ?? 1) : 0
+    BubbleParts.draw(ctx, core: m, size: s, color: color, dark: dark, bodyDot: dot, bodyScale: b.k)
     drawFlag(ctx)
   }
 
@@ -322,17 +366,16 @@ struct BubblePainter {
    */
   private func drawEyes(_ ctx: GraphicsContext) {
     let s = size
-    let fade = frame.fx?.eye ?? 1
-    guard fade > 0.001 else { return }
     let mode: BubbleEyes.Mode = frame.happy || worn.eyes == "happy" ? .happy : worn.eyes == "wink" ? .wink : .open
+    // the face (BubbleExpr), unless it is the plain one and the look wears happy or wink eyes
+    let expr = frame.expr.flatMap { $0.plain && mode != .open ? nil : $0 }
     // slid off the rim if the turn would put an eye on it (BubbleRim); a spin goes on after, the clip at the rim catches it
     var c = ctx
-    c.opacity *= fade
     var clip = Path()
     clip.addLines(BubbleRim.clip(shape, s).map { CGPoint(x: $0.x * s, y: $0.y * s) })
     clip.closeSubpath()
     c.clip(to: clip)
-    for o in BubbleRim.placed(shape, s, frame.pose, spin: frame.yawAdd, blink: frame.blink, mode: mode) {
+    for o in BubbleRim.placed(shape, s, frame.pose, spin: frame.yawAdd, blink: frame.blink, mode: mode, expr: expr) {
       guard let o else { continue }
       var p = Path()
       p.addLines(o.map { CGPoint(x: $0.x * s, y: $0.y * s) })
