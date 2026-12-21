@@ -49,106 +49,11 @@ struct ChannelView: View {
   private var inThreads: [Agent] { store.working(in: channel.id).filter { store.activityThread[$0.id] != nil } }
 
   var body: some View {
-    ScrollViewReader { proxy in
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        if list.count >= 80 && !noEarlier {
-          Button(loadingEarlier ? "Loading…" : "Show earlier messages") {
-            loadingEarlier = true
-            Task {
-              do {
-                noEarlier = !(try await store.loadEarlier(channel.id))
-                error = nil
-              } catch { self.error = error.localizedDescription }
-              loadingEarlier = false
-            }
-          }
-          .disabled(loadingEarlier)
-          .font(.footnote)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 10)
-        }
-        if store.messages[channel.id] == nil {
-          ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
-        } else if list.isEmpty && store.streaming(in: channel.id, thread: nil).isEmpty {
-          EmptyChannel(channel: current, onAddAgent: { showTeam = true }, onAddFiles: { attachTrigger += 1 }, onInvite: { showDetails = true })
-        }
-        ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
-          let prev = i > 0 ? list[i - 1] : nil
-          let next = i + 1 < list.count ? list[i + 1] : nil
-          let chat = ChatFormat.startsChat(prev, m)
-          let stamp = chat || ChatFormat.needsStamp(prev, m)
-          if chat { ChatDivider(date: m.date, onContinue: continueAction(m.conversationId)) }
-          else if stamp { TimeDivider(date: m.date) }
-          MessageRow(message: m, compact: !stamp && ChatFormat.groups(prev, m), last: next == nil || ChatFormat.breaks(m, next!) || !ChatFormat.groups(m, next!), replies: store.replyCounts[m.id] ?? 0,
-            thread: ThreadRef(channelId: channel.id, rootId: m.id), working: inThreads.filter { store.activityThread[$0.id] == m.id || (store.activityPath[$0.id] ?? []).contains(m.id) })
-            .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
-        }
-        WorkingRows(channel: current)
-        ForEach(store.streaming(in: channel.id, thread: nil)) { StreamingRow(run: $0).workingArrival() }
-        Color.clear.frame(height: 1).id(Bottom.id)
-      }
-      .padding(.bottom, 8)
-      .messageArrivals(list.last?.id, settled: settled)
-      .messageArrivals(store.streaming(in: channel.id, thread: nil).map(\.id), settled: settled)
-    }
-    .defaultScrollAnchor(.bottom)
-    .onScrollGeometryChange(for: Bool.self) { g in
-      g.contentSize.height - (g.contentOffset.y + g.containerSize.height) > 320
-    } action: { _, now in
-      if now != away { withAnimation(.easeOut(duration: 0.15)) { away = now } }
-    }
-    .onChange(of: jumpDown) { Bottom.follow(proxy) }
-    .onChange(of: list.last?.id) { Bottom.follow(proxy) }
-    .onChange(of: store.liveLength) { Bottom.follow(proxy) }
-    // a lazy stack measures tall rows (a long reply) only as they're laid out, so the first scroll
-    // to the end can land past it and show nothing; settle on the real end once layout is done
-    .task(id: list.last?.id) {
-      try? await Task.sleep(for: .milliseconds(300))
-      Bottom.follow(proxy)
-    }
-    .environment(\.scrollToMessage) { id in
-      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
-      flashed = id
-      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
-    }
-    .onChange(of: jumpTo) { _, id in
-      guard let id else { return }
-      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
-      flashed = id
-      jumpTo = nil
-      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
-    }
-    .environment(\.flashedMessage, flashed)
-    }
-    .scrollDismissesKeyboard(.interactively)
-    .safeAreaInset(edge: .bottom) {
-      if current.archivedAt != nil {
-        ArchivedBar(channel: current)
-      } else {
-        VStack(spacing: 6) {
-          // a new agent's first chat: one-tap answers, pings after its first answer, and what it set up
-          if !typing {
-            SetupTourChat(channel: current)
-            FirstChatExtras(channel: current)
-          }
-          ActivityPill(channel: current)
-          // ↓ jumps to the newest message (board 10)
-          if away && !typing {
-            Button { jumpDown += 1 } label: {
-              Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-                .frame(width: 38, height: 38).glassCircle()
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Jump to the newest message")
-            .accessibilityIdentifier("chat-jump")
-            .transition(.opacity)
-          }
-          // one pill, as on the desktop (round 10); the model is changed from the agent's profile or /model
-          composer
-        }
-        .animation(.snappy, value: store.agents.filter { $0.status == .busy }.map(\.id))
-      }
+    // the messages over the message bar, in a plain stack: a bottom safe-area inset made SwiftUI measure every
+    // row of the lazy list again whenever the bar, the keyboard or the chat changed, and long chats hung the app
+    VStack(spacing: 0) {
+      messages
+      bottomBar
     }
     .toolbar(.hidden, for: .tabBar)
     .toolbar(.hidden, for: .navigationBar)
@@ -213,6 +118,117 @@ struct ChannelView: View {
                    access: { closePanel(); tool = .access(agent) }, contextTool: { closePanel(); tool = .context(agent) }, profile: { closePanel(); showDetails = true })
       }
     })
+  }
+
+  /** The messages, newest at the bottom. */
+  private var messages: some View {
+    ScrollViewReader { proxy in
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        if list.count >= 80 && !noEarlier {
+          Button(loadingEarlier ? "Loading…" : "Show earlier messages") {
+            loadingEarlier = true
+            Task {
+              do {
+                noEarlier = !(try await store.loadEarlier(channel.id))
+                error = nil
+              } catch { self.error = error.localizedDescription }
+              loadingEarlier = false
+            }
+          }
+          .disabled(loadingEarlier)
+          .font(.footnote)
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 10)
+        }
+        if store.messages[channel.id] == nil {
+          ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+        } else if list.isEmpty && store.streaming(in: channel.id, thread: nil).isEmpty {
+          EmptyChannel(channel: current, onAddAgent: { showTeam = true }, onAddFiles: { attachTrigger += 1 }, onInvite: { showDetails = true })
+        }
+        ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
+          let prev = i > 0 ? list[i - 1] : nil
+          let next = i + 1 < list.count ? list[i + 1] : nil
+          let chat = ChatFormat.startsChat(prev, m)
+          let stamp = chat || ChatFormat.needsStamp(prev, m)
+          if chat { ChatDivider(date: m.date, onContinue: continueAction(m.conversationId)) }
+          else if stamp { TimeDivider(date: m.date) }
+          MessageRow(message: m, compact: !stamp && ChatFormat.groups(prev, m), last: next == nil || ChatFormat.breaks(m, next!) || !ChatFormat.groups(m, next!), replies: store.replyCounts[m.id] ?? 0,
+            thread: ThreadRef(channelId: channel.id, rootId: m.id), working: inThreads.filter { store.activityThread[$0.id] == m.id || (store.activityPath[$0.id] ?? []).contains(m.id) })
+            .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
+        }
+        WorkingRows(channel: current)
+        ForEach(store.streaming(in: channel.id, thread: nil)) { StreamingRow(run: $0).workingArrival() }
+        Color.clear.frame(height: 1).id(Bottom.id)
+      }
+      // 8 of its own + the 8 the bottom safe-area inset used to add as its default spacing (Bottom.barGap)
+      .padding(.bottom, 8 + Bottom.barGap)
+      .messageArrivals(list.last?.id, settled: settled)
+      .messageArrivals(store.streaming(in: channel.id, thread: nil).map(\.id), settled: settled)
+    }
+    .defaultScrollAnchor(.bottom)
+    .onScrollGeometryChange(for: Bool.self) { g in
+      g.contentSize.height - (g.contentOffset.y + g.containerSize.height) > 320
+    } action: { _, now in
+      if now != away { withAnimation(.easeOut(duration: 0.15)) { away = now } }
+    }
+    .onChange(of: jumpDown) { Bottom.follow(proxy) }
+    .onChange(of: list.last?.id) { Bottom.follow(proxy) }
+    .onChange(of: store.liveLength) { Bottom.follow(proxy) }
+    // a lazy stack measures tall rows (a long reply) only as they're laid out, so the first scroll
+    // to the end can land past it and show nothing; settle on the real end once layout is done
+    .task(id: list.last?.id) {
+      try? await Task.sleep(for: .milliseconds(300))
+      Bottom.follow(proxy)
+    }
+    .environment(\.scrollToMessage) { id in
+      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+      flashed = id
+      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
+    }
+    .onChange(of: jumpTo) { _, id in
+      guard let id else { return }
+      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+      flashed = id
+      jumpTo = nil
+      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
+    }
+    .environment(\.flashedMessage, flashed)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    // ↓ jumps to the newest message (board 10); it floats over the list, so showing it never resizes the list
+    .overlay(alignment: .bottom) {
+      if away && !typing && current.archivedAt == nil {
+        Button { jumpDown += 1 } label: {
+          Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+            .frame(width: 38, height: 38).glassCircle()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Jump to the newest message")
+        .accessibilityIdentifier("chat-jump")
+        .padding(.bottom, 6)
+        .transition(.opacity)
+      }
+    }
+  }
+
+  /** Under the messages: the message bar and what sits over it, or the archived note. */
+  @ViewBuilder private var bottomBar: some View {
+    if current.archivedAt != nil {
+      ArchivedBar(channel: current)
+    } else {
+      VStack(spacing: 6) {
+        // a new agent's first chat: one-tap answers, pings after its first answer, and what it set up
+        if !typing {
+          SetupTourChat(channel: current)
+          FirstChatExtras(channel: current)
+        }
+        ActivityPill(channel: current)
+        // one pill, as on the desktop (round 10); the model is changed from the agent's profile or /model
+        composer
+      }
+      .animation(.snappy, value: store.agents.filter { $0.status == .busy }.map(\.id))
+    }
   }
 
   private func closePanel() {
@@ -389,6 +405,36 @@ struct ThreadView: View {
   }
 
   var body: some View {
+    // the replies over the message bar, in a plain stack (not a bottom safe-area inset): see ChannelView
+    VStack(spacing: 0) {
+      messages
+      bottomBar
+    }
+    .toolbar(.hidden, for: .tabBar)
+    .toolbar(.hidden, for: .navigationBar)
+    .background { ChatWallView(background: store.background(of: store.channels.first { $0.id == ref.channelId })) }
+    .environment(\.hasWall, true)
+    .safeAreaInset(edge: .top, spacing: 0) { chrome.background(alignment: .top) { HeaderBackdrop() } }
+    .task(id: ref) {
+      settled = false
+      await load()
+      try? await Task.sleep(for: .milliseconds(300))
+      if !Task.isCancelled { settled = true }
+    }
+    .sheet(isPresented: $showRun) {
+      if let agent = dmAgent { RunSheet(agentId: agent.id, channelId: ref.channelId, info: run) }
+    }
+    .task(id: runKey) {
+      guard let agent = dmAgent else { return }
+      await run.load(store, agent: agent, channel: ref.channelId, thread: ref.rootId)
+    }
+    .onAppear { store.openThreads[ref.rootId] = ref.channelId }
+    .onDisappear { store.openThreads[ref.rootId] = nil }
+    .messageActionsHost()
+  }
+
+  /** The thread's root and its replies, newest at the bottom. */
+  private var messages: some View {
     ScrollViewReader { proxy in
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
@@ -434,6 +480,7 @@ struct ThreadView: View {
         ForEach(store.streaming(in: ref.channelId, thread: ref.rootId)) { StreamingRow(run: $0).workingArrival() }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
+      .padding(.bottom, Bottom.barGap)
       .messageArrivals(replies.last?.id, settled: settled)
       .messageArrivals(store.streaming(in: ref.channelId, thread: ref.rootId).map(\.id), settled: settled)
     }
@@ -448,41 +495,22 @@ struct ThreadView: View {
     .environment(\.flashedMessage, flashed)
     }
     .scrollDismissesKeyboard(.interactively)
-    .safeAreaInset(edge: .bottom) {
-      if channel?.archivedAt != nil {
-        ArchivedBar(channel: channel!)
-      } else {
-        VStack(spacing: 6) {
-          if let ch = channel { ActivityPill(channel: ch, thread: ref.rootId) }
-          VStack(alignment: .leading, spacing: 0) {
-            Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count) { text, files, replyTo in
-              try await store.send(text, in: ref.channelId, thread: ref.rootId, files: files, replyTo: replyTo)
-            }
+  }
+
+  /** Under the replies: the message bar, or the archived note. */
+  @ViewBuilder private var bottomBar: some View {
+    if let channel, channel.archivedAt != nil {
+      ArchivedBar(channel: channel)
+    } else {
+      VStack(spacing: 6) {
+        if let ch = channel { ActivityPill(channel: ch, thread: ref.rootId) }
+        VStack(alignment: .leading, spacing: 0) {
+          Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count) { text, files, replyTo in
+            try await store.send(text, in: ref.channelId, thread: ref.rootId, files: files, replyTo: replyTo)
           }
         }
       }
     }
-    .toolbar(.hidden, for: .tabBar)
-    .toolbar(.hidden, for: .navigationBar)
-    .background { ChatWallView(background: store.background(of: store.channels.first { $0.id == ref.channelId })) }
-    .environment(\.hasWall, true)
-    .safeAreaInset(edge: .top, spacing: 0) { chrome.background(alignment: .top) { HeaderBackdrop() } }
-    .task(id: ref) {
-      settled = false
-      await load()
-      try? await Task.sleep(for: .milliseconds(300))
-      if !Task.isCancelled { settled = true }
-    }
-    .sheet(isPresented: $showRun) {
-      if let agent = dmAgent { RunSheet(agentId: agent.id, channelId: ref.channelId, info: run) }
-    }
-    .task(id: runKey) {
-      guard let agent = dmAgent else { return }
-      await run.load(store, agent: agent, channel: ref.channelId, thread: ref.rootId)
-    }
-    .onAppear { store.openThreads[ref.rootId] = ref.channelId }
-    .onDisappear { store.openThreads[ref.rootId] = nil }
-    .messageActionsHost()
   }
 
   private var dmAgent: Agent? { channel.flatMap { store.dmAgent($0) } }
@@ -622,6 +650,14 @@ struct HandoffBrief: View {
 /** The end of a conversation, where new messages scroll into view. */
 enum Bottom {
   static let id = "bottom"
+
+  /**
+   * The space between the last message and the message bar that `.safeAreaInset(edge: .bottom)` added as
+   * its default spacing (measured: 8 pt on iOS 26). The bar now sits under the list in a VStack, so the
+   * list keeps that space as bottom padding instead, and nothing moves.
+   */
+  static let barGap: CGFloat = 8
+
   static func follow(_ proxy: ScrollViewProxy) {
     withAnimation(Motion.settle) { proxy.scrollTo(id, anchor: .bottom) }
   }
