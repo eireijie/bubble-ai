@@ -1,6 +1,7 @@
 # iPhone watchdog crash (0x8BADF00D) in long chats: fix notes
 
-Branch `fix/ios-watchdog-crash`, from `origin/main` at `cc0f860a`. Local commits only; nothing pushed.
+Branch `fix/ios-watchdog-crash`, from `origin/main` at `cc0f860a`. Pushed up to `d7bd2c8b` as draft PR #255;
+the review follow-ups below are local commits on top of it.
 
 ## The crash
 
@@ -45,8 +46,10 @@ main thread busy for longer than the watchdog allows.
 
 ## Changes
 
-Each is its own commit and can be reverted on its own (in reverse order if you revert several, as
-later ones touch the same lines).
+Each is its own commit. Revert several in reverse order, as later ones touch the same lines. One
+dependency: `75fdbb92` (1c) uses the `ChatScroll` helpers added in `2057f4ec` (1b): the `ChatScroll`
+enum itself, `ChatScroll.distance(_:)` and `band`/`away`. Reverting `2057f4ec` on its own breaks the
+build: revert `75fdbb92` first, or keep those helpers when reverting `2057f4ec`.
 
 ### 1a. Message bar under the list, not in a bottom inset (`ChannelView.swift`)
 
@@ -148,6 +151,24 @@ In order, oldest first (each a separate, revertible commit; the doc is the last 
 - `8379513c` iPhone: a huge reply is always cut into capped pieces (CRLF, code blocks with blank lines, one giant line)
 - `8a3f44b7` iPhone: an SVG logo with a stray character can no longer freeze the app in SVGShape.parse
 - `109bce45` iPhone: a team with a repeated step id can no longer crash the app in the flow chart
+- `d7bd2c8b` docs: iPhone watchdog crash (0x8BADF00D) fix notes
+
+### Review follow-ups (local Codex review, round 2)
+
+- `2b119187` iPhone: a chat that leaves the screen or switches conversation drops its waiting stream
+  follow. `StreamFollower`'s trailing follow ran in an unstructured `Task` nothing cancelled; navigation
+  can keep a chat alive, so `[weak self]` still resolved and the late follow scrolled a hidden chat.
+  `StreamFollower.cancel()` drops the waiting follow (keeping the follow state); `StreamWatch` calls it
+  on `.onDisappear` and calls `reset()` when its `channelId`/`thread` changes, which covers both
+  `ChannelView` and `ThreadView`. The follow action and clock are injectable for tests.
+- `9be4a781` iPhone: a code fence too long to copy at every cut no longer makes oversize pieces.
+  `pieces` gave the code `max(256, hardCap - 2 fences)` bytes, so a long fence overshot `hardCap`
+  (a 3,000-backtick fence around 1,000 characters gave 6,001- and 6,258-byte pieces, copying the fence
+  at every cut). A block is now closed and opened again at a cut only when both fence copies plus
+  `minLine` (256) bytes fit in `hardCap` (fences up to 2,121 backticks); a longer fence is never copied
+  and that block is cut like plain lines. Every piece stays within `hardCap` and the text reassembles
+  exactly; ordinary fences behave as before.
+- This doc update.
 
 ## Tests
 
@@ -187,9 +208,30 @@ xcodebuild test -project apps/ios/Wisp.xcodeproj -scheme Wisp \
 | WispTests | 563 | 562 | 0 | 1 (`LiveHubChatTests`, needs `BUBBLE_HUB` / `BUBBLE_TOKEN`) |
 | WispUITests | 9 | 0 | 0 | 9 (all need `BUBBLE_HUB` / `BUBBLE_TOKEN`) |
 
-The new tests all ran: ChatScrollTests 15, LiveSlotsTests 2, SVGShapeTests 7, LongMessageTests 15
+That full run was before the review follow-ups. The new tests all ran: ChatScrollTests 15, LiveSlotsTests 2, SVGShapeTests 7, LongMessageTests 15
 (11 new), TeamFlowTests 45 (2 new). A partial baseline run of `WispTests` on unmodified main
 (stopped after 48 tests to free the simulator) had no failures either.
+
+### Targeted run after the review follow-ups
+
+```
+xcodebuild test -project apps/ios/Wisp.xcodeproj -scheme Wisp \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5' \
+  -derivedDataPath /tmp/wisp-ios-fix-dd \
+  -only-testing:WispTests/ChatScrollTests -only-testing:WispTests/LiveSlotsTests \
+  -only-testing:WispTests/LongMessageTests -only-testing:WispTests/SVGShapeTests \
+  -only-testing:WispTests/TeamFlowTests
+```
+
+`** TEST SUCCEEDED **`: 91 tests, 0 failures. ChatScrollTests 19, LiveSlotsTests 2, LongMessageTests 18,
+SVGShapeTests 7, TeamFlowTests 45.
+
+New in the follow-ups: ChatScrollTests 4 (`StreamFollower`: a waiting follow fires when the interval
+ends; `cancel()` stops it; `cancel()` keeps the follow state; `reset()` stops it), LongMessageTests 3
+(Codex's 3,000-backtick case, a 5,000-backtick fence, and fence lengths 3 to 5,000 either side of the
+limit). With the old `pieces`, the 3,000-backtick and limit tests fail (1,387 assertion failures); the
+5,000-backtick case was already bounded (a fence longer than `hardCap` is hard-split and never opens a
+block) and stays as a guard. BubbleFitTests were not re-run.
 
 ### In the simulator, against the fixture hub
 
