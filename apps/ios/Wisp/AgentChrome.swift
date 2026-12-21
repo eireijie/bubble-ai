@@ -188,7 +188,7 @@ struct PillLabel: View {
 
   var body: some View {
     Group {
-      if busy { ProgressView().tint(kind == .primary ? Color(light: 0xFFFFFF, dark: 0x111113) : Palette.text) }
+      if busy { ProgressView().tint(kind == .primary ? Color(light: 0xFFFFFF, dark: 0x121212) : Palette.text) }
       else { Text(title).font(.system(size: 15, weight: kind == .primary ? .semibold : .medium)) }
     }
     .foregroundStyle(foreground)
@@ -201,7 +201,7 @@ struct PillLabel: View {
 
   private var foreground: Color {
     switch kind {
-    case .primary: Color(light: 0xFFFFFF, dark: 0x111113)
+    case .primary: Color(light: 0xFFFFFF, dark: 0x121212)
     case .secondary: Palette.text
     case .destructive: Palette.red
     }
@@ -239,7 +239,7 @@ struct SmallPill: View {
       }
       .foregroundStyle(Palette.text)
       .padding(.horizontal, 20).frame(height: 40)
-      .background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+      .background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2F2F2F)))
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
@@ -260,7 +260,7 @@ struct AgentChip: View {
         if let symbol { Image(systemName: symbol).font(.system(size: 14, weight: .medium)) }
         Text(title).font(.system(size: 15, weight: .medium)).lineLimit(1)
       }
-      .foregroundStyle(on ? Color(light: 0xFFFFFF, dark: 0x111113) : Palette.text)
+      .foregroundStyle(on ? Color(light: 0xFFFFFF, dark: 0x121212) : Palette.text)
       .padding(.horizontal, 16).frame(height: 38)
       .background(Capsule().fill(on ? Palette.text : Palette.control))
       .overlay(Capsule().strokeBorder(on ? Color.clear : Palette.hairline))
@@ -287,7 +287,7 @@ struct Segments<Value: Hashable>: View {
           if on, let none = allowsNone { selection = none } else { selection = option.0 }
         } label: {
           Text(option.1).font(.system(size: 15, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
-            .foregroundStyle(on ? Color(light: 0xFFFFFF, dark: 0x111113) : Palette.text)
+            .foregroundStyle(on ? Color(light: 0xFFFFFF, dark: 0x121212) : Palette.text)
             .frame(maxWidth: .infinity).frame(height: 40)
             .background(Capsule().fill(on ? Palette.text : Palette.control))
             .overlay(Capsule().strokeBorder(on ? Color.clear : Palette.hairline))

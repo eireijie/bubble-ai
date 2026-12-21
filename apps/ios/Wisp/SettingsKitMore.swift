@@ -31,7 +31,7 @@ struct StepsCard: View {
       ForEach(steps.indices, id: \.self) { i in
         HStack(alignment: .top, spacing: 12) {
           Text("\(i + 1)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Palette.muted).frame(width: 26, height: 26)
-            .background(Circle().fill(Color(light: 0xE3E3EA, dark: 0x34343A)))
+            .background(Circle().fill(Color(light: 0xE3E3EA, dark: 0x363636)))
           Text(steps[i]).font(.system(size: 15)).foregroundStyle(Palette.text).fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 0)
         }.padding(.horizontal, 18).padding(.vertical, 14)

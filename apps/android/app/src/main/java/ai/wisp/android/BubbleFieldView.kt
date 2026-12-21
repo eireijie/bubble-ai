@@ -387,7 +387,7 @@ class BubbleFieldView @JvmOverloads constructor(context: Context, attrs: Attribu
             c.drawCircle(-U * 0.2f, -U * 0.5f, max(0.7f / k, U * 0.055f), fill)
         }
         if (b.face) {
-            fill.color = if (dark) 0xFFF4F4F2.toInt() else 0xFF141414.toInt()
+            fill.color = if (dark) 0xFFF3F3F3.toInt() else 0xFF141414.toInt()
             fill.alpha = alpha(a)
             for (side in floatArrayOf(-1f, 1f)) {
                 oval.set(side * U * 0.2f - U * 0.08f, -U * 0.19f, side * U * 0.2f + U * 0.08f, U * 0.11f)
@@ -517,7 +517,7 @@ class BubbleFieldView @JvmOverloads constructor(context: Context, attrs: Attribu
         val lx = (if (still) 0.7f else gx) * 0.08f * U
         val ly = (if (still) -0.2f else gy) * 0.06f * U
         val ew = U * 0.10f; val eh = U * 0.17f * blink
-        fill.color = if (dark) 0xFFF4F4F2.toInt() else 0xFF141414.toInt()
+        fill.color = if (dark) 0xFFF3F3F3.toInt() else 0xFF141414.toInt()
         fill.alpha = a
         for (left in floatArrayOf(0.33f, 0.57f)) {
             val ex = -U * 0.5f + U * left + ew / 2 + lx
@@ -578,8 +578,8 @@ class BubbleFieldView @JvmOverloads constructor(context: Context, attrs: Attribu
         private const val COUNT = 30
         /** the size shapes are made at before scaling */
         private const val U = 100f
-        private val GROUND = intArrayOf(0xFFF5F5F7.toInt(), 0xFF0E0E11.toInt())
-        private val LIFT = intArrayOf(0xFFFBFBFD.toInt(), 0xFF17161C.toInt())
+        private val GROUND = intArrayOf(0xFFF5F5F7.toInt(), 0xFF0E0E0E.toInt())
+        private val LIFT = intArrayOf(0xFFFBFBFD.toInt(), 0xFF181818.toInt())
         private val FILM = intArrayOf(0xFFFF8FD0.toInt(), 0xFF8FB8FF.toInt(), 0xFF7FECC8.toInt(), 0xFFFFE98A.toInt(), 0xFFFFAB8F.toInt(), 0xFFC49BFF.toInt(), 0xFFFF8FD0.toInt())
 
         private fun argb(a: Double, r: Int, g: Int, b: Int) = Color.argb((a * 255).toInt(), r, g, b)

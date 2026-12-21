@@ -73,10 +73,10 @@
 .you-strip:hover, .you-strip[aria-current="page"] { background: linear-gradient(to bottom, rgb(245 245 245 / 0.42), rgb(245 245 245 / 0.68)); }
 .you-strip:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--wisp-strong) 45%, transparent); }
 :root[data-mode="dark"] .you-strip {
-  background: linear-gradient(to bottom, rgb(26 26 29 / 0.32), rgb(26 26 29 / 0.66));
+  background: linear-gradient(to bottom, rgb(27 27 27 / 0.32), rgb(27 27 27 / 0.66));
   box-shadow: inset 0 0.5px 0 rgb(0 0 0 / 0.5), inset 0 1.5px 0 rgb(255 255 255 / 0.1);
 }
-:root[data-mode="dark"] .you-strip:hover, :root[data-mode="dark"] .you-strip[aria-current="page"] { background: linear-gradient(to bottom, rgb(40 40 44 / 0.4), rgb(40 40 44 / 0.66)); }
+:root[data-mode="dark"] .you-strip:hover, :root[data-mode="dark"] .you-strip[aria-current="page"] { background: linear-gradient(to bottom, rgb(41 41 41 / 0.4), rgb(41 41 41 / 0.66)); }
 .you-lens {
   position: relative;
   flex: none;
@@ -117,7 +117,7 @@
 /* the blue needs-you dot at the top right; another workspace's badge at the bottom right */
 .you-dot { position: absolute; z-index: 1; right: -1px; top: -1px; width: 8px; height: 8px; border-radius: 9999px; box-shadow: 0 0 0 2px rgb(255 255 255 / 0.9); }
 .you-dot.is-low { top: auto; bottom: -1px; }
-:root[data-mode="dark"] .you-dot { box-shadow: 0 0 0 2px rgb(30 30 33 / 0.95); }
+:root[data-mode="dark"] .you-dot { box-shadow: 0 0 0 2px rgb(31 31 31 / 0.95); }
 @media (prefers-reduced-transparency: reduce) {
   .you-strip { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: var(--app); }
   .you-lens { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: var(--lg-bg-strong); }
@@ -132,7 +132,7 @@
   color: var(--ink);
 }
 :root { --r11-glass: rgb(255 255 255 / 0.8); --r11-card: #ffffff; }
-:root[data-mode="dark"] { --r11-glass: rgb(30 30 33 / 0.82); --r11-card: #1c1c1f; }
+:root[data-mode="dark"] { --r11-glass: rgb(31 31 31 / 0.82); --r11-card: #1d1d1d; }
 @media (prefers-reduced-transparency: reduce) {
   .gl { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: var(--panel); }
 }
@@ -152,7 +152,7 @@
   .side-menu { -webkit-backdrop-filter: none; backdrop-filter: none; background: var(--panel); }
 }
 :root { --r11-dot-ring: #e9e9ee; }
-:root[data-mode="dark"] { --r11-dot-ring: #1a1a22; }
+:root[data-mode="dark"] { --r11-dot-ring: #1d1d1d; }
 
 /* Round 11 sidebar spacing (boards 9 and 9b). Web: 16px from the top. The Mac app: the +
    sits level with the traffic lights (main.cjs puts them at x 20, y 32), and the rail's + sits 18px under them. */

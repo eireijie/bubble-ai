@@ -24,7 +24,7 @@ export function Palette({ items, onClose }: { items: PaletteItem[]; onClose: () 
     i.run();
   };
   return (
-    <Modal title="Commands" headerless onClose={onClose} className="!bg-[#141417] !border-white/[.08] text-[#f2f2f4] sm:!max-w-[520px]">
+    <Modal title="Commands" headerless onClose={onClose} className="!bg-[#151515] !border-white/[.08] text-[#f2f2f4] sm:!max-w-[520px]">
       <div className="flex flex-col">
         <input
           autoFocus
