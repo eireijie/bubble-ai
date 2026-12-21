@@ -783,18 +783,18 @@ struct Composer: View {
           Button("Files", systemImage: "folder") { pickingFiles = true }
           if chatAgent == nil { Button("Mention an agent", systemImage: "at") { text += (text.isEmpty || text.hasSuffix(" ") ? "@" : " @"); focused = true } }
         } label: {
-          Image(systemName: "plus").font(.system(size: 19, weight: .regular)).foregroundStyle(Palette.text)
-            .frame(width: 38, height: 38).contentShape(Circle())
+          Image(systemName: "plus").font(.system(size: 18, weight: .regular)).foregroundStyle(Palette.text)
+            .frame(width: 34, height: 34).contentShape(Rectangle().inset(by: -5))
         }
           .accessibilityLabel("Attach").accessibilityIdentifier("composer-attach")
           .tourTarget("attach", enabled: channelId != nil && thread == nil)
         TextField(replyTarget.map { "Reply to \($0.name)" } ?? placeholder, text: $text, selection: $selection, axis: .vertical)
-          .font(.system(size: 16))
+          .font(.system(size: 15))
           .lineLimit(1...8)
           .focused($focused)
-          .padding(.vertical, 8)
+          .padding(.vertical, 7)
           .padding(.horizontal, 4)
-          .frame(minHeight: 38)
+          .frame(minHeight: 34)
           .accessibilityIdentifier("composer-field")
         if (empty || dictation.active) && !callLive {
           Button {
@@ -804,9 +804,10 @@ struct Composer: View {
             }
           } label: {
             Image(systemName: dictation.active ? "mic.fill" : "mic")
-              .font(.system(size: 17, weight: .regular))
+              .font(.system(size: 16, weight: .regular))
               .foregroundStyle(dictation.active ? Palette.mine : Palette.muted)
-              .frame(width: 38, height: 38)
+              .frame(width: 34, height: 34)
+              .contentShape(Rectangle().inset(by: -5))
           }
           .buttonStyle(.press)
           .accessibilityLabel(dictation.active ? "Stop dictating" : "Dictate")
@@ -814,9 +815,9 @@ struct Composer: View {
         let calls = empty && !sending && uploading.isEmpty && onCall != nil
         Button { if calls { onCall?() } else { submit() } } label: {
           Image(systemName: calls ? "waveform" : sending ? "ellipsis" : "arrow.up")
-            .font(.system(size: 15, weight: .bold))
+            .font(.system(size: 14, weight: .bold))
             .foregroundStyle(calls ? Palette.sheet : Palette.mineInk)
-            .frame(width: 38, height: 38)
+            .frame(width: 34, height: 34)
             .background(Circle().fill(calls ? Palette.text : Palette.mine))
             .contentTransition(.symbolEffect(.replace))
         }
@@ -827,13 +828,13 @@ struct Composer: View {
         .tourTarget(calls ? "call" : "composer-send")
       }
       .padding(5)
-      .frame(minHeight: 48)
+      .frame(minHeight: 44)
       .background {
         if #available(iOS 26, *) {
-          RoundedRectangle(cornerRadius: 24, style: .continuous).fill(.clear).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 24, style: .continuous))
+          RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.clear).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22, style: .continuous))
         } else {
-          RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Palette.control)
-            .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Palette.hairline))
+          RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.control)
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.hairline))
         }
       }
     }

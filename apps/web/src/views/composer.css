@@ -9,9 +9,9 @@
   align-items: flex-end;
   gap: 4px;
   min-width: 0;
-  min-height: 48px;
-  padding: 5px;
-  border-radius: 24px;
+  min-height: 44px;
+  padding: 7px;
+  border-radius: 22px;
   border: 1px solid var(--composer-line);
   background: var(--control);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
@@ -30,28 +30,30 @@
   resize: none;
   background: transparent;
   outline: none;
-  padding: 7px 6px;
-  font-size: 16px;
-  line-height: 22px;
+  padding: 4px 6px;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--ink);
 }
 .composer-text::placeholder { color: var(--muted); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 
 /* past one line: the text fills the top row, the buttons wrap underneath (+ on the left, the rest on the right) */
-.composer-box.is-tall .composer-text { order: -1; flex: 1 0 100%; padding: 6px 8px 2px; }
+.composer-box.is-tall .composer-text { order: -1; flex: 1 0 100%; padding: 4px 8px 2px; }
 .composer-gap { display: none; }
 .composer-box.is-tall .composer-gap { display: block; flex: 1; }
 
 .composer-btn {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   border-radius: 9999px;
   display: grid;
   place-items: center;
   color: var(--muted);
   outline: none;
 }
+.composer-btn svg { width: 16px; height: 16px; }
+.composer-round svg { width: 17px; height: 17px; }
 .composer-btn:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wisp-strong) 45%, transparent); }
 .composer-plus { color: var(--ink); }
 .composer-plus:hover, .composer-plus.is-open, .composer-mic:hover { background: var(--hover); color: var(--ink); }
@@ -64,7 +66,7 @@
 .composer-round:disabled { background: var(--chip); color: var(--faint); }
 
 /* listening: level bars beside the text */
-.composer-levels { flex: none; display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 2px 0 6px; }
+.composer-levels { flex: none; display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 2px 0 6px; }
 .composer-levels i { display: block; width: 3px; height: 16px; border-radius: 2px; background: var(--bad); transform-origin: center; animation: composer-level 900ms ease-in-out infinite; }
 .composer-levels i:nth-child(2) { animation-delay: -150ms; }
 .composer-levels i:nth-child(3) { animation-delay: -420ms; }
@@ -73,3 +75,15 @@
 @keyframes composer-level { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
 @media (prefers-reduced-motion: reduce) { .composer-levels i { animation: none; transform: scaleY(0.6); } }
 :root[data-motion="reduce"] .composer-levels i { animation: none; transform: scaleY(0.6); }
+
+/* touch screens keep big targets and 16px text (a phone zooms into smaller text); mouse screens get the compact box */
+@media (pointer: coarse) {
+  .composer-box { min-height: 48px; padding: 5px; border-radius: 24px; }
+  .composer-box.is-tall { border-radius: 20px; }
+  .composer-text { padding: 7px 6px; font-size: 16px; line-height: 22px; }
+  .composer-box.is-tall .composer-text { padding: 6px 8px 2px; }
+  .composer-btn { width: 36px; height: 36px; }
+  .composer-levels { height: 36px; }
+  .composer-btn svg { width: 18px; height: 18px; }
+  .composer-round svg { width: 19px; height: 19px; }
+}
