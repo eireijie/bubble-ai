@@ -1,3 +1,4 @@
+import { ModsView } from "./views/ModsView.tsx";
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronLeft } from "lucide-react";
 import { api, connectEvents, getToken, setToken } from "./api.ts";
@@ -291,6 +292,7 @@ function Workspace() {
       case "dashboard":
         return <DashboardView onBack={phone ? toChats : undefined} />;
       case "marketplace":
+        if (route.section === "mods") return <ModsView />;
         return <MarketplaceView section={route.section ?? "all"} app={route.app ?? null} forAgent={route.forAgent ?? null} device={route.device ?? null} onBack={phone ? toYou : undefined} />;
       // older addresses: a sign-in coming back lands on what's installed
       case "connectors":

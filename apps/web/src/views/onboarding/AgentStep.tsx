@@ -65,7 +65,7 @@ export async function saveNamedAgent(o: { workspaceId: string; existing: Pick<Ag
  * The first run's "Your agent": its bubble (on the stage above; a click there or a colour here
  * gives it another colour), its name, already filled in. Continue makes the agent.
  */
-export function AgentStep({ workspaceId, person, device, existing, look, onLook, onContinue, onLeave }: { workspaceId: string; person: string; device: DeviceInfo | undefined; existing?: Pick<Agent, "id" | "name" | "handle" | "settings">; look: GhostAppearance; onLook: (l: GhostAppearance) => void; onContinue: (agentId: string, name: string) => void; onLeave?: () => void }) {
+export function AgentStep({ workspaceId, person, device, existing, look, onLook, onContinue, onLeave, path, onPath }: { workspaceId: string; person: string; device: DeviceInfo | undefined; existing?: Pick<Agent, "id" | "name" | "handle" | "settings">; look: GhostAppearance; onLook: (l: GhostAppearance) => void; onContinue: (agentId: string, name: string) => void; onLeave?: () => void; path?: "simple" | "advanced"; onPath?: (path: "simple" | "advanced") => void }) {
   const { connections } = useConnections();
   // the agent Continue made, kept even if the list of agents hasn't caught up: pressing Continue again never makes a second one
   const made = useRef<Pick<Agent, "id" | "name" | "handle" | "settings"> | null>(null);
@@ -102,7 +102,7 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
         void save();
       }}
     >
-      <h1 className="sr-only">Your agent</h1>
+      <h1 className="ob-title mb-4">Meet your agent</h1>
       <BubbleSlot size={176} />
       <input
         value={name}
@@ -115,9 +115,17 @@ export function AgentStep({ workspaceId, person, device, existing, look, onLook,
       />
       <div role="radiogroup" aria-label="Colour" className="mt-4 flex gap-3">
         {FAMILY_COLORS.map((c) => (
-          <button key={c} type="button" role="radio" aria-checked={look.color === c} aria-label={c} className="ob-swatch" style={{ background: c }} onClick={() => onLook({ ...look, color: c, color2: undefined })} />
+          <button key={c} type="button" role="radio" aria-checked={look.color === c} aria-label={["Lavender", "Sky", "Rose", "Amber", "Mint", "Peach"][FAMILY_COLORS.indexOf(c)]} title={c} className="ob-swatch" style={{ background: c }} onClick={() => onLook({ ...look, color: c, color2: undefined })} />
         ))}
       </div>
+      {path && onPath && <>
+        <p className="ob-sub mt-5">A name, an AI connection, and you're ready to chat.</p>
+        <div role="radiogroup" aria-label="Setup mode" className="ob-seg mt-4">
+          <button type="button" role="radio" aria-checked={path === "simple"} onClick={() => onPath("simple")}>Simple · recommended</button>
+          <button type="button" role="radio" aria-checked={path === "advanced"} onClick={() => onPath("advanced")}>Advanced · full control</button>
+        </div>
+        <p className="mt-3 text-center text-xs leading-5 text-muted">Your agents share Bubble's memory vault. Extra devices, apps and permissions can wait.</p>
+      </>}
       <button type="submit" disabled={!name.trim() || busy} className="ob-primary mt-10 w-full max-w-[280px]">
         {busy && <Loader2 size={16} className="animate-spin" aria-hidden />}
         Continue

@@ -89,11 +89,11 @@ export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { na
     <div className="flex w-full max-w-[780px] flex-col items-center">
       <BubbleSlot size={96} />
       <h1 className="ob-title mt-5">Where should {name} work?</h1>
-      <div role="radiogroup" aria-label="Where it works" className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-3">
+      <div role="radiogroup" aria-label="Where it works" className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
         {tile(
           "shared",
-          "Shared desktop",
-          sharedOk ? "A screen for each agent" : "Needs Docker on a computer",
+          "Private shared desktop",
+          sharedOk ? "Separate display and browser profile per agent" : "Connect a device with Docker or Apple container first",
           <div className="ob-demo-shared">
             <span className="box" />
             {[1, 2, 3].map((i) => (
@@ -110,24 +110,9 @@ export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { na
           !sharedOk,
         )}
         {tile(
-          "device",
-          "My computer",
-          "Asks before using it",
-          <div className="ob-demo-mine">
-            <span className="mon">
-              <span className="bar" />
-              <span className="win" />
-              <svg className="cur" viewBox="0 0 14 18">
-                <path d="M1 1l11 9H7l3 6-2 1-3-6-4 4z" fill="var(--ink)" stroke="var(--panel)" strokeWidth="1" />
-              </svg>
-              <span className="ask">Use your computer?</span>
-            </span>
-          </div>,
-        )}
-        {tile(
           "none",
-          "No screen",
-          "Chat and files only",
+          "Chat and workspace files",
+          "No desktop needed. Add one later.",
           <div className="ob-demo-none">
             <span className="msg m1" />
             <span className="msg me m2" />

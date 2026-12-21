@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -70,6 +70,7 @@ beforeAll(async () => {
   const { node, token } = await owner.request("POST", "/api/nodes", { name: "box" });
   nodeId = node.id;
   me = (hub.store.db.prepare("SELECT id FROM users").get() as { id: string }).id;
+  hub.store.setPrefs(me, { experience: "advanced" });
   daemon = new NodeDaemon({ hub: url, token, name: "box", dir: path.join(dir, "node") }, () => {}, { "claude-code": fake });
   daemon.start();
   await waitFor(async () => (await owner.request<{ id: string; online: boolean }[]>("GET", "/api/nodes")).find((n) => n.online));
@@ -78,7 +79,7 @@ beforeAll(async () => {
 afterAll(async () => {
   daemon?.stop();
   await close();
-  await fs.rm(dir, { recursive: true, force: true });
+  await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 describe("a new agent speaks first", () => {
@@ -228,12 +229,13 @@ describe("a new agent speaks first", () => {
     for (const w of all) hub.watches.remove(w.id);
   });
 
-  it("tells the agent to move into the setup questions after a concrete first task", async () => {
+  it("does the first task without forcing a setup questionnaire", async () => {
     const id = await make("tess");
     onReply = async () => "Here's your packing list.";
     const prompt = await answer(id, "make me a packing list as a file");
     expect(prompt).toContain("do that task first and record it as the goal");
-    expect(prompt).toContain("Never finish a first task without moving into the setup questions");
+    expect(prompt).toContain("Do not append an onboarding questionnaire");
+    expect(prompt).toContain("at most three replies");
   });
 
   it("doesn't offer a role to an agent made for one", async () => {
@@ -390,5 +392,48 @@ describe("a hello while the plan is used up", () => {
     } finally {
       hub.signInNeeded = signIn;
     }
+  });
+});
+
+
+describe("verified first conversation", () => {
+  it("explores without inference or changing the configured model, device or account", async () => {
+    const id = await make("explore-only", { greet: "later" });
+    const before = hub.store.agent(id)!;
+    const n = calls.length;
+    expect(await owner.request("POST", `/api/agents/${id}/greet`, {offline:true})).toMatchObject({status:"sent",verified:false});
+    await idle();
+    expect(calls.length).toBe(n);
+    expect(said(id)[0].body).toContain("Bubble’s welcome message");
+    const after = hub.store.agent(id)!;
+    expect([after.harness,after.model,after.nodeId,after.settings.connectionId]).toEqual([before.harness,before.model,before.nodeId,before.settings.connectionId]);
+  });
+
+  it("distinguishes a fallback welcome from a real reply, and retries without deleting chats", async () => {
+    onReply = async () => { throw new Error("Synthetic inference failure"); };
+    const id = await make("readiness-retry", { greet: "later" });
+    const signIn = vi.spyOn(hub, "signInNeeded").mockReturnValue(null);
+    await owner.request("POST", `/api/agents/${id}/greet`, {});
+    await idle();
+    expect(await owner.request("POST", `/api/agents/${id}/greet`, {})).toMatchObject({ status: "already", verified: false });
+    const count = said(id).length;
+    onReply = async () => "Hello from a real test harness run";
+    expect(await owner.request("POST", `/api/agents/${id}/greet`, { retry: true })).toMatchObject({ status: "writing", verified: false });
+    await idle();
+    expect(await owner.request("POST", `/api/agents/${id}/greet`, {})).toMatchObject({ status: "already", verified: true });
+    expect(said(id).length).toBeGreaterThan(count);
+    hub.store.updateAgent(id, { model: "a-different-model" });
+    expect(await owner.request("POST", `/api/agents/${id}/greet`, {})).toMatchObject({ verified: false });
+    signIn.mockRestore();
+  });
+  it("keeps a Simple introduction to at most three replies", async () => {
+    hub.store.setPrefs(me, { experience: "simple" });
+    try {
+      const id = await make("short-intro");
+      onReply = async () => "Understood";
+      for (const text of ["Help me plan", "Keep it short", "Ask before sending"]) await answer(id, text);
+      expect(setupOf(id).done).toBe(true);
+      expect(setupOf(id).replies).toHaveLength(3);
+    } finally { hub.store.setPrefs(me, { experience: "advanced" }); }
   });
 });

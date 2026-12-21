@@ -235,6 +235,9 @@ export const DEVICE_FILE_ACTIONS: readonly string[] = [...DEVICE_READ_ACTIONS, .
 export function isFileAction(action: { action: string }): boolean {
   return DEVICE_FILE_ACTIONS.includes(action.action);
 }
+
+/** Personal OS control is never granted by enrollment or a Bubble login. */
+export const HOST_CONTROL_REMOVED = "Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration.";
 export type ComputerAction = z.infer<typeof ComputerAction>;
 
 /** What filling a login did: which boxes it filled and whether it pressed sign in. */

@@ -237,7 +237,7 @@ describe("the Memory page", () => {
 
   it("drops what the old home carried", () => {
     const html = render();
-    for (const gone of ["What your agents remember", "All activity", "Most linked", "Open the graph", "More in Memory", "View as you", "Search every note"]) expect(html).not.toContain(gone);
+    for (const gone of ["All activity", "Most linked", "Open the graph", "More in Memory", "View as you", "Search every note"]) expect(html).not.toContain(gone);
   });
 
   it("shows whose view of memory it is as a chip with an x and a count", () => {

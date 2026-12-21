@@ -1,3 +1,5 @@
+import { registerModApi } from "./api-mods.ts";
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import { currentMode, settleHarnessChoices } from "./harness-choices.ts";
 import fs from "node:fs";
@@ -1216,7 +1218,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (store.channelByName(c.workspaceId, body.name)) return reply.code(409).send({ error: "channel exists" });
     if (body.sectionId && store.section(body.sectionId)?.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown section" });
     if (body.settings?.team) body.settings.team = stampSchedules(c, withChart(body.settings.team));
-    const problem = teamSizeProblem(body.settings?.team) ?? settingsProblem(c, body.settings);
+    // Casual groups use channel members and a default responder; ordered teams retain chart validation.
+    const groupSize = new Set(body.members.filter(m => m.kind === "agent").map(m => m.id)).size;
+    const problem = (body.settings?.team || groupSize < 2 ? teamSizeProblem(body.settings?.team) : null) ?? settingsProblem(c, body.settings);
     if (problem) return reply.code(400).send({ error: problem });
     const members = body.members.filter((m) => (m.kind === "user" ? !!store.role(c.workspaceId, m.id) : store.agent(m.id)?.workspaceId === c.workspaceId));
     if (members.length !== body.members.length) return reply.code(400).send({ error: "someone to add isn't in this workspace" });
@@ -1862,6 +1866,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: "only the person who connected this device can change it" });
     const body = parse(z.object({ shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable() }).partial(), req.body, reply);
     if (!body) return;
+    if (body.role === "screen") return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
     if (body.shared !== undefined) store.setNodeShared(node.id, body.shared);
     if (body.remoteDesktop !== undefined) store.setNodeRemoteDesktop(node.id, body.remoteDesktop);
     if (body.role !== undefined) store.setNodeRole(node.id, body.role);
@@ -2285,42 +2290,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.post("/api/agents/:id/keyboard", async (req, reply) => {
     const c = need(req, reply, { user: true });
     if (!c) return;
-    const body = parse(z.object({ taskId: z.string().max(100), code: z.string().min(1).max(200).optional() }), req.body ?? {}, reply);
-    if (!body) return;
-    const agent = store.agent((req.params as { id: string }).id);
-    if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
-    const all = store.tasks(c.workspaceId);
-    const byId = new Map(all.map((t) => [t.id, t]));
-    const rootOf = (id: string) => {
-      let t = byId.get(id);
-      for (let i = 0; t && (t.reviewOf || t.parentId) && i < 50; i++) t = byId.get((t.reviewOf || t.parentId)!) ?? t;
-      return t?.id;
-    };
-    const root = rootOf(body.taskId);
-    const family = root ? all.filter((t) => rootOf(t.id) === root && t.channelId && t.threadId && channelVisible(c, t.channelId)) : [];
-    if (!family.length) return reply.code(404).send({ error: "task not found" });
-    // the thread of this task the agent last worked in: that's the session there is to pick up
-    const threads = family.map((t) => t.threadId!);
-    const last = store.db
-      .prepare(`SELECT channel_id AS channelId, thread_id AS threadId FROM runs WHERE agent_id = ? AND thread_id IN (${threads.map(() => "?").join(",")}) ORDER BY created_at DESC LIMIT 1`)
-      .get(agent.id, ...threads) as { channelId: string; threadId: string } | undefined;
-    if (!last) return reply.code(409).send({ error: `@${agent.handle} hasn't worked on this task yet, so there's no session to pick up` });
-    if (!agent.nodeId) return reply.code(400).send({ error: `@${agent.handle} isn't on a device` });
-    if (hub.runsInComputer(agent)) return reply.code(400).send({ error: `@${agent.handle} works inside its computer; taking the keyboard there isn't ready yet` });
-    if (!["claude-code", "codex"].includes(agent.harness)) return reply.code(400).send({ error: "taking the keyboard works with Claude Code and Codex agents for now" });
-    const comp = store.computers(c.workspaceId).find((x) => x.kind === "device" && x.nodeId === agent.nodeId);
-    if (!comp) return reply.code(400).send({ error: "the agent's device isn't set up as a computer" });
-    const held = hub.keyboard.get(agent.id);
-    if (held && held.userId !== c.actor.id) return reply.code(409).send({ error: `${store.user(held.userId)?.name ?? "Someone"} has @${agent.handle}'s keyboard` });
-    if (store.activeRuns(agent.id).some((r) => store.run(r.id)?.status === "running")) return reply.code(409).send({ error: `@${agent.handle} is working; stop its run first` });
-    try {
-      const url = `/ws/terminals/${comp.id}?ticket=${hub.terminals.ticket(comp, c.actor.id, `take-${agent.handle}`, body.code, { agentId: agent.id, channelId: last.channelId, threadId: last.threadId })}`;
-      hub.takeKeyboard(agent, c.actor.id);
-      return { url, computerId: comp.id };
-    } catch (err) {
-      const e = err as { message: string; status?: number };
-      return reply.code(e.status ?? 400).send({ error: e.message });
-    }
+    return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
   });
 
   /** Hand the keyboard back: the agent's waiting runs go ahead. */
@@ -3184,6 +3154,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerWatchesApi(app, hub, { need, parse, requesterOf });
   registerLeadApi(app, hub, { need, parse });
   registerUpdateApi(app, hub, { need });
+  registerModApi(app, hub, { need, parse });
   registerJoinApi(app, hub, { need, parse });
   registerPairingApi(app, hub, { need, parse });
   registerReachApi(app, hub, { need, parse });
@@ -3204,6 +3175,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const ticket = hub.computers.redeem((req.query as { ticket?: string }).ticket, computerId);
     const comp = ticket ? store.computer(computerId) : undefined;
     if (!ticket || !comp || comp.workspaceId !== ticket.workspaceId || ticket.kind !== transport) return socket.close(4401, "unauthorized");
+    hub.computers.trackSession(socket, ticket);
     socket.on("close", () => hub.computers.viewerGone(comp, ticket));
     if (transport !== "vnc") hub.computers.addFrameViewer(comp, socket, ticket.userId);
     else if (comp.kind === "orgo") hub.computers.openOrgoRelay(comp, socket);

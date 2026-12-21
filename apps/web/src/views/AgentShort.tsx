@@ -24,7 +24,7 @@ import { LookEditor, withParts } from "./LookEditor.tsx";
 import { VoiceChat } from "./AgentProfile.tsx";
 import { BOARD_COLORS, looksFromWords } from "./lookWords.ts";
 import { mergeLook, uploadFace } from "../components/lookPhoto.tsx";
-import { agentRunsOn, runsOnChoices, runsOnMove, useDevices } from "../devices.ts";
+import { agentReadiness, agentRunsOn, runsOnChoices, runsOnMove, useDevices } from "../devices.ts";
 import { RunsOnList } from "./NewAgentSheet.tsx";
 import { useWatching, watchingWord } from "./AgentWatches.tsx";
 import "../round11-agent.css";
@@ -128,6 +128,9 @@ export function ShortProfile({ agent }: { agent: Agent }) {
     };
   }, [agent.id]);
   const mood = useStore((s) => agentMood(agent, s.approvals, s.computers));
+  const devices = useDevices();
+  const ready = agentReadiness(agent, devices);
+  const stateWord = mood === "working" || mood === "thinking" ? "Working" : mood === "waiting" ? "Needs you" : mood === "error" ? "Having trouble" : !agent.nodeId && harnessInfo(agent.harness)?.protocol !== "mcp" ? "Not set up" : !devices ? "Checking connection…" : !ready.ready ? (/offline|paused/i.test(ready.problem ?? "") ? "Offline" : "Setup needed") : agent.status === "offline" ? "Offline" : "Ready";
   const working = Object.values(live).some((r) => r.agentId === agent.id) || agent.status === "busy";
   const routinesOn = routines?.filter((r) => r.enabled).length ?? 0;
   const notify = dm ? dm.notify !== "mute" : true;
@@ -154,6 +157,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
           <AgentAvatar agent={agent} size={phone ? 104 : 80} live hero />
           <h2 className="mt-1 max-w-full truncate text-[22px] font-bold leading-7">{agent.name}</h2>
           {agent.settings.role ? <p className="max-w-full truncate text-[13.5px] text-muted">{agent.settings.role}</p> : <p className="text-[13.5px] text-muted">{harnessLabel(agent.harness)}</p>}
+          <p className="text-xs text-muted">{stateWord}</p>
           <div className="mt-1.5 flex gap-2">
             {canEdit && (
               <a href={to(agent, "settings")} className="r11-pill">
@@ -166,7 +170,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
           </div>
         </div>
         <div className="r11-grp">
-          <Row icon={<Library size={18} strokeWidth={1.8} />} label="Library" href={to(agent, "library")} />
+          <Row icon={<Library size={18} strokeWidth={1.8} />} label="Knowledge" href={to(agent, "library")} />
           <Row icon={<Monitor size={18} strokeWidth={1.8} />} label="Computer" value={computerWord(computer, working)} href={to(agent, computer ? "screen" : "computer")} />
           <Row icon={<Eye size={18} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
         </div>
@@ -190,7 +194,6 @@ export function ShortProfile({ agent }: { agent: Agent }) {
       </div>
     );
   }
-  const stateWord = mood === "asleep" ? "asleep" : mood === "working" ? "working" : mood === "waiting" ? "needs you" : mood === "error" ? "computer problem" : "awake";
   const sub = [agent.settings.role, harnessLabel(agent.harness)].filter(Boolean);
   const count = (n: number | null | undefined) => <span className="pf-n">{n ?? 0}</span>;
   return (
@@ -236,8 +239,8 @@ export function ShortProfile({ agent }: { agent: Agent }) {
       {computer ? <Row icon={<Monitor size={16} strokeWidth={1.8} />} label={computer.name} value={computerWord(computer, working)} href={to(agent, "screen")} /> : <Row icon={<Monitor size={16} strokeWidth={1.8} />} label={<span className="text-warn">No computer yet</span>} value="Pick" href={to(agent, "computer")} />}
       <RunsOnRow agent={agent} canEdit={canEdit} />
       <Row icon={<Eye size={16} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
-      <div className="pf-lab">Has</div>
-      <Row icon={<Library size={16} strokeWidth={1.8} />} label="Library" href={to(agent, "library")} />
+      <div className="pf-lab">Capabilities</div>
+      <Row icon={<Library size={16} strokeWidth={1.8} />} label="Knowledge" href={to(agent, "library")} />
       <Row icon={<Plug size={16} strokeWidth={1.8} />} label="Apps and skills" href={to(agent, "apps")}>
         {count(usable)}
       </Row>

@@ -64,8 +64,7 @@ export class AgentMemory {
     const vault = this.vaultOf(agent.workspaceId);
 
     const person = opts.person && readable(`${personDir(opts.person.id)}/x.md`) ? opts.person : null;
-    const about = person ? await this.profiles(agent.workspaceId).context(person.id, opts.query) : "";
-    if (person) shown.add(personDir(person.id).toLowerCase());
+    const about = person ? await this.profiles(agent.workspaceId).context(person.id, opts.query, 6000, { readable, shown }) : "";
 
     const handed = await this.handedSection(agent, teams, vault, readable, shown);
 

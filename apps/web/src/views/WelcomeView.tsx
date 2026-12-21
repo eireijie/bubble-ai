@@ -1,33 +1,22 @@
-import { useState } from "react";
-import type { Agent } from "@bubble-ai/core";
-import { completeSetupStep, featuresForExperience, setDismissed, setReadyItem, stepsFinished, welcomeReturn, type StepId } from "../onboarding.ts";
+import { useEffect, useState } from "react";
+import type { Agent, GhostAppearance } from "@bubble-ai/core";
+import { completeSetupStep, setDismissed, setReadyItem, stepsFinished, welcomeReturn, type StepId } from "../onboarding.ts";
 import { usableDevices, useDevices } from "../devices.ts";
 import { useStore } from "../store.ts";
 import { go } from "../router.ts";
-import { openDm } from "../openDm.ts";
 import { loadAnswers, saveAnswers } from "../onboardingV3.ts";
-import type { GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
-import { setFeatures } from "../features.ts";
 import { FAMILY_COLORS } from "../ghostFamily.ts";
 import { AgentStep, nextLook } from "./onboarding/AgentStep.tsx";
 import { AIStep } from "./onboarding/AIStep.tsx";
-import { introMessage, SETUP_GOALS, StartStep, WhereStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type SetupWhere, type Talk } from "./onboarding/BubbleSetup.tsx";
+import { introMessage, SETUP_GOALS, WhereStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type SetupWhere, type Talk } from "./onboarding/BubbleSetup.tsx";
+import { AdvancedStep } from "./onboarding/AdvancedStep.tsx";
 import { lookOf } from "./onboarding/firstAgent.ts";
 import { Stage } from "./onboarding/Stage.tsx";
-import { macStepWanted, ThisMacStep } from "./onboarding/ThisMacStep.tsx";
-import { AwayStep, awayStepWanted } from "./onboarding/AwayStep.tsx";
-import { useAccess, useAccessStore } from "../access.ts";
-import { startSetupTour, type SetupTourState } from "../components/onboarding/SetupTour.tsx";
 export { askableOn, makeFirstAgent, NO_NODE } from "./onboarding/firstAgent.ts";
 
-/** The first run's screens after the account ("You", which AuthScreen shows before anyone is signed in). */
-export type WelcomeScreen = "mac" | "agent" | "start" | "where" | "ai" | "away" | "goals";
+export type WelcomeScreen = "mac" | "agent" | "start" | "where" | "ai" | "away" | "goals" | "controls";
 
-/**
- * The agent this first run is about: the one it made (remembered in this browser), else, coming
- * back from somewhere else, the oldest one this person made. None yet: "Your agent" makes it.
- */
 export function firstRunAgent<A extends Pick<Agent, "id" | "createdAt" | "settings">>(savedId: string | null | undefined, agents: readonly A[], userId: string): A | undefined {
   // one it made and that has since been removed is not replaced by another: "Your agent" makes a new one
   if (savedId) return agents.find((a) => a.id === savedId);
@@ -53,182 +42,129 @@ export function finishedSteps(hasAgent: boolean): StepId[] {
   return hasAgent ? ["address", ...stepsFinished(true)] : [];
 }
 
-/** The pages in order, for the progress line and which way a page slides. */
-const ORDER: WelcomeScreen[] = ["mac", "agent", "start", "where", "ai", "away", "goals"];
+/** Both modes edit one durable agent. Optional configuration never resets workspace features. */
+export const welcomeSteps = (path: SetupPath, owner: boolean): WelcomeScreen[] => path === "simple" ? ["agent", "ai"] : ["agent", "ai", ...(owner ? ["where" as const] : []), "controls", "goals"];
 
-/**
- * The first run after the account, all on one stage (Stage.tsx) that never unmounts: Your agent →
- * How it starts → Which AI app → Away from home (Tailscale; not for cloud servers), then for Advanced, Introduce yourself, then its chat, where the picks are
- * the person's first message and the agent answers with the apps it suggests connecting. The agent
- * is made when "Your agent" is continued, so it exists whatever happens next.
- */
 export function WelcomeView({ intro }: { intro?: boolean }) {
-  const me = useStore((s) => s.me)!;
-  const agents = useStore((s) => s.agents);
+  const me = useStore(s => s.me)!;
+  const agents = useStore(s => s.agents);
   const devices = useDevices(3000);
+  const usable = usableDevices(devices ?? []).filter(d => d.online && !d.paused);
   const ws = me.workspace.id;
-  const usable = usableDevices(devices ?? []).filter((d) => d.online && !d.paused);
-  const device = usable.find((d) => d.mine) ?? usable[0];
   const [agentId, setAgentId] = useState<string | null>(() => loadAnswers(ws).agentId ?? null);
   const agent = firstRunAgent(agentId, agents, me.user.id);
-  const [wanted, setWanted] = useState<WelcomeScreen | null>(null);
-  // only an owner's first run on their Mac; done once per workspace in this app
-  const [mac] = useState(() => me.role === "owner" && macStepWanted(typeof window !== "undefined" ? window.wispDesktop : undefined, loadAnswers(ws).macReady));
-  const screen = welcomeScreen(wanted, { intro, hasAgent: !!agent, mac });
-  const [dir, setDir] = useState<1 | -1>(1);
-  const goTo = (s: WelcomeScreen) => (setDir(ORDER.indexOf(s) >= ORDER.indexOf(screen) ? 1 : -1), setWanted(s));
-  const [look, setLook] = useState<GhostAppearance>(() => agent?.settings.appearance ?? { ...lookOf(FAMILY_COLORS[0], "classic"), bubble: "round" });
-  const [name, setName] = useState(agent?.name ?? "");
-  const called = agent?.name ?? (name || "your agent");
-  const [busy, setBusy] = useState(false);
-  // away from home: asked once the AI is picked, unless this hub already has an address (cloud, domain, Tailscale on)
-  useAccess(0);
-  const reach = useAccessStore((s) => s.info);
-  const reachFailed = useAccessStore((s) => s.failed);
-  const [awayKept, setAwayKept] = useState(false);
-  const away = awayKept || awayStepWanted({ owner: me.role === "owner", info: reach, failed: reachFailed });
-
-  const finish = (channelId: string | null) => {
-    for (const step of finishedSteps(!!agent)) completeSetupStep(ws, step);
-    // what's left (phone, apps, away from home, getting to know you) stays under "Finish setup"
-    if (agent) setReadyItem(ws, "started", true);
-    setDismissed(true);
-    if (channelId) go({ view: "chat", channelId, threadId: null });
-    else if (agent) void openDm(agent.id).catch(() => go({ view: "dashboard" }));
-    else go({ view: "dashboard" });
-  };
-
-  const [path, setPathState] = useState<SetupPath>(() => loadAnswers(ws).path ?? "advanced");
-  const setPath = (p: SetupPath) => (setPathState(p), saveAnswers(ws, { path: p }));
-  const [goals, setGoalsState] = useState<string[]>(() => {
-    // picks saved by an older first run (Email, Calendar…) aren't these: start from the usual two
-    const kept = (loadAnswers(ws).setupGoals ?? []).filter((g) => SETUP_GOALS.some((x) => x.id === g));
-    return kept.length ? kept : ["days", "people"];
+  const device = usable.find(d => d.id === agent?.nodeId) ?? usable.find(d => d.mine) ?? usable[0];
+  const [path, setPathState] = useState<SetupPath>(() => loadAnswers(ws).path ?? "simple");
+  const steps = welcomeSteps(path, me.role === "owner");
+  const [wanted, setWanted] = useState<WelcomeScreen | null>(() => {
+    const saved = loadAnswers(ws);
+    return !saved.firstRunComplete && saved.setupScreen ? saved.setupScreen : null;
   });
-  const setGoals = (g: string[]) => (setGoalsState(g), saveAnswers(ws, { setupGoals: g }));
-  const [about, setAbout] = useState("");
-  const [talk, setTalk] = useState<Talk>("friendly");
-  const [when, setWhen] = useState<CheckIn>("morning");
-  const person = me.user.preferredName || me.user.name;
-  // the chat the AI step opened, kept while Advanced asks the rest
+  const proposed = welcomeScreen(wanted, { intro, hasAgent: !!agent });
+  const screen = steps.includes(proposed) ? proposed : "agent";
+  useEffect(() => {
+    if (!history.state?.bubbleSetup) history.replaceState({ ...history.state, bubbleSetup: { workspace: ws, step: screen, previous: null } }, "");
+    const back = () => {
+      const state = history.state?.bubbleSetup;
+      if (state?.workspace !== ws || !welcomeSteps(path, me.role === "owner").includes(state.step)) return;
+      setDir(-1); setWanted(state.step);
+      saveAnswers(ws, { setupScreen: state.step });
+    };
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, [ws, path, me.role]);
+  const [dir, setDir] = useState<1 | -1>(1);
+  const goTo = (next: WelcomeScreen, replace = false) => {
+    setDir(steps.indexOf(next) >= steps.indexOf(screen) ? 1 : -1);
+    saveAnswers(ws, { setupScreen: next, firstRunComplete: false });
+    // A settings panel can return via a new hash entry with no state. Anchor it before advancing.
+    history.replaceState({ ...history.state, bubbleSetup: { workspace: ws, step: screen, previous: history.state?.bubbleSetup?.previous ?? null } }, "");
+    history[replace ? "replaceState" : "pushState"]({ ...history.state, bubbleSetup: { workspace: ws, step: next, previous: replace ? null : screen } }, "");
+    setWanted(next);
+  };
+  const setPath = (value: SetupPath) => {
+    setPathState(value);
+    saveAnswers(ws, { path: value });
+  };
+  const [look, setLook] = useState<GhostAppearance>(() => agent?.settings.appearance ?? { ...lookOf(FAMILY_COLORS[0], "classic"), bubble: "round" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [chatId, setChatId] = useState<string | null>(null);
-  const toChat = (tour: Omit<SetupTourState, "agentId">) => {
-    if (agent) startSetupTour({ agentId: agent.id, ...tour });
-    finish(chatId);
+  const [goals, setGoals] = useState<string[]>(() => (loadAnswers(ws).setupGoals ?? []).filter(g => SETUP_GOALS.some(x => x.id === g)));
+  const [about, setAbout] = useState(() => loadAnswers(ws).introAbout ?? "");
+  const [talk, setTalk] = useState<Talk>(() => loadAnswers(ws).introTalk ?? "friendly");
+  const [when, setWhen] = useState<CheckIn>(() => loadAnswers(ws).introWhen ?? "needed");
+  const [where, setWhere] = useState<SetupWhere>(() => agent?.computerId ? "shared" : "none");
+  const sharedOk = usable.some(d => d.role !== "headless" && d.role !== "screen" && !!d.capabilities?.vm.ok);
+  const called = agent?.name ?? "your agent";
+  const finish = async (channelId = chatId) => {
+    if (!agent) return;
+    setBusy(true); setError(null);
+    try {
+      await useStore.getState().setPrefs({ experience: path });
+      // Resolve navigation before marking completion so a failed DM can be retried here.
+      if (!channelId) {
+        const dm = await api<{ id: string }>("POST", `/api/dm/${agent.id}`);
+        channelId = dm.id;
+      }
+      for (const step of finishedSteps(true)) completeSetupStep(ws, step);
+      setReadyItem(ws, "started", true);
+      saveAnswers(ws, { firstRunComplete: true, setupScreen: undefined });
+      setDismissed(true);
+      go({ view: "chat", channelId, threadId: null });
+    } catch (e) { setError((e as Error).message || "Couldn't open the chat. Try again."); }
+    finally { setBusy(false); }
   };
-  /** Simple or Advanced also sets the organization's features (an owner's choice; it changes nothing for a member). */
-  const startNext = () => {
-    if (me.role === "owner") void setFeatures(featuresForExperience(path)).catch(() => {});
-    goTo(owner ? "where" : "ai");
+  const nextAfterAI = (channelId: string | null) => {
+    setChatId(channelId);
+    if (path === "simple") void finish(channelId);
+    else goTo(me.role === "owner" ? "where" : "controls");
   };
-  // where it works: an owner's choice; the shared desktop only once a device can run one
-  const owner = me.role === "owner";
-  const sharedOk = usable.some((d) => d.role !== "headless" && d.role !== "screen" && !!d.capabilities?.vm.ok);
-  const [whereState, setWhere] = useState<SetupWhere | null>(null);
-  const where: SetupWhere = whereState ?? (sharedOk ? "shared" : "device");
-  /** Puts the agent where it was picked (the default for every agent after it), then on to its AI; never blocks the first run. */
-  const whereNext = async () => {
-    if (agent) {
-      setBusy(true);
-      const place = (w: SetupWhere) => api("POST", `/api/agents/${agent.id}/where`, { where: w });
-      // the shared desktop can't be made after all (no device runs one): its own computer instead
-      await place(where).catch((e: { status?: number }) => (e?.status === 409 && where === "shared" ? place("device") : null)).catch(() => {});
-      setBusy(false);
-    }
-    goTo("ai");
+  const place = async () => {
+    if (!agent) return;
+    setBusy(true); setError(null);
+    try {
+      await api("POST", `/api/agents/${agent.id}/where`, { where });
+      await useStore.getState().refreshAgents();
+      goTo("controls");
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
   };
-  /** Introduce yourself: the agent's instructions, then the message the page showed goes to it as the person's first message; it answers in the chat with the apps to connect. */
-  const saveYours = async () => {
-    setBusy(true);
-    if (agent) {
-      await api("PATCH", `/api/agents/${agent.id}`, { instructions: yoursInstructions(agent.name, person, goals, talk, when, about) }).catch(() => {});
-      // sent once; coming back to this page later doesn't send them again
-      await api("POST", `/api/agents/${agent.id}/setup-picks`, { text: introMessage(called, person, goals, about, talk, when), goals }).catch(() => {});
-    }
-    setBusy(false);
-    toChat({ path: "advanced", on: [], off: [] });
+  const saveIntro = async () => {
+    if (!agent) return;
+    setBusy(true); setError(null);
+    try {
+      const person = me.user.preferredName || me.user.name;
+      await api("PATCH", `/api/agents/${agent.id}`, { instructions: yoursInstructions(called, person, goals, talk, when, about) });
+      await api("POST", `/api/agents/${agent.id}/setup-picks`, { text: introMessage(called, person, goals, about, talk, when), goals });
+      await finish();
+    } catch (e) { setError((e as Error).message); setBusy(false); }
   };
-
-  /** After the AI (and away from home): Advanced introduces itself; Simple goes to the chat. */
-  const afterAway = (channelId: string | null) => {
-    if (path === "advanced") goTo("goals");
-    else {
-      if (agent) startSetupTour({ agentId: agent.id, path: "simple", on: [], off: [] });
-      finish(channelId);
-    }
-  };
-
-  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (path === "advanced" || s !== "goals") && (owner || s !== "where"));
   const at = Math.max(0, steps.indexOf(screen));
-  const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", where: "start", ai: owner ? "where" : "start", away: "ai", goals: away ? "away" : "ai" };
-  // the first screen goes back to the page it was opened from (the chats list, Settings), when it was opened from one
   const from = welcomeReturn();
-  const leave = screen === "agent" && from ? () => void (location.hash = from) : null;
-  const onBack = busy || (screen === "ai" && chatId) ? null : back[screen] ? () => goTo(back[screen]!) : leave;
-
+  const back = busy ? null : at > 0 ? () => {
+    if (history.state?.bubbleSetup?.step === screen && history.state.bubbleSetup.previous) history.back();
+    else goTo(steps[at - 1], true);
+  } : from ? () => { location.hash = from; } : null;
+  const edit = (route: Parameters<typeof go>[0]) => {
+    saveAnswers(ws, { setupScreen: screen, firstRunComplete: false });
+    go(route);
+  };
   let page;
-  if (screen === "mac")
-    page = (
-      <ThisMacStep
-        onDone={() => {
-          saveAnswers(ws, { macReady: true });
-          goTo("agent");
-        }}
-      />
-    );
-  else if (screen === "goals" && agent)
-    page = <YoursStep name={called} person={person} goals={goals} onGoals={setGoals} about={about} onAbout={setAbout} talk={talk} onTalk={setTalk} when={when} onWhen={setWhen} onNext={() => void saveYours()} busy={busy} />;
-  else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} />;
-  else if (screen === "where" && agent) page = <WhereStep name={called} where={where} onWhere={setWhere} sharedOk={sharedOk} onNext={() => void whereNext()} busy={busy} />;
-  else if (screen === "ai" && agent)
-    page = (
-      <AIStep
-        key={agent.id}
-        agentId={agent.id}
-        device={device}
-        onBusy={setBusy}
-        onDone={(channelId) => {
-          setChatId(channelId);
-          if (away) {
-            setAwayKept(true);
-            goTo("away");
-          } else afterAway(channelId);
-        }}
-      />
-    );
-  else if (screen === "away" && agent) page = <AwayStep onDone={() => afterAway(chatId)} />;
-  else
-    page = (
-      <AgentStep
-        workspaceId={ws}
-        person={me.user.name}
-        device={device}
-        existing={agent}
-        look={look}
-        onLook={setLook}
-        onContinue={(id, n) => {
-          saveAnswers(ws, { agentId: id });
-          setAgentId(id);
-          setName(n);
-          goTo("start");
-        }}
-        // only offered after the hub wouldn't make the agent: leave, with the agent step still open
-        onLeave={() => finish(null)}
-      />
-    );
-
-  return (
-    <Stage
-      page={screen}
-      dir={dir}
-      look={screen === "agent" ? look : (agent?.settings.appearance ?? look)}
-      seed={agent?.id}
-      mood={busy ? "working" : "awake"}
-      progress={(at + 1) / (steps.length + 1)}
-      onBack={onBack}
-      onBubble={screen === "agent" ? () => setLook((l) => nextLook(l)) : undefined}
-    >
-      {page}
-    </Stage>
-  );
+  if (screen === "ai" && agent) page = <AIStep agentId={agent.id} device={device} simple={path === "simple"} onBusy={setBusy} onDone={nextAfterAI} />;
+  else if (screen === "where" && agent) page = <>
+    <WhereStep name={called} where={where} onWhere={setWhere} sharedOk={sharedOk} onNext={() => void place()} busy={busy} />
+    <button type="button" className="ob-quiet mt-3" onClick={() => edit({ view: "agents", agentId: agent.id, tab: "device" })}>Choose execution device</button>
+    <button type="button" className="ob-quiet mt-1" disabled={busy} onClick={() => goTo("controls")}>Keep current workspace</button>
+  </>;
+  else if (screen === "controls" && agent) page = <AdvancedStep agent={agent} onOpen={edit} onNext={() => goTo("goals")} />;
+  else if (screen === "goals" && agent) page = <>
+    <YoursStep name={called} person={me.user.preferredName || me.user.name} goals={goals} onGoals={g => { setGoals(g); saveAnswers(ws, { setupGoals: g }); }} about={about} onAbout={v => { setAbout(v); saveAnswers(ws, { introAbout: v }); }} talk={talk} onTalk={v => { setTalk(v); saveAnswers(ws, { introTalk: v }); }} when={when} onWhen={v => { setWhen(v); saveAnswers(ws, { introWhen: v }); }} onNext={() => void saveIntro()} busy={busy} />
+    <button type="button" className="ob-quiet mt-2" disabled={busy} onClick={() => void finish()}>Skip and open chat</button>
+  </>;
+  else page = <AgentStep workspaceId={ws} person={me.user.name} device={device} existing={agent} look={look} onLook={setLook} path={path} onPath={setPath} onContinue={id => { saveAnswers(ws, { agentId: id }); setAgentId(id); goTo("ai"); }} />;
+  return <Stage page={screen} dir={dir} look={screen === "agent" ? look : agent?.settings.appearance ?? look} seed={agent?.id} mood={busy ? "working" : "awake"} progress={(at + 1) / (steps.length + 1)} onBack={back} onBubble={screen === "agent" ? () => setLook(nextLook) : undefined}>
+    {page}
+    {error && <p role="alert" className="mt-4 max-w-lg text-center text-sm text-bad">{error}</p>}
+  </Stage>;
 }

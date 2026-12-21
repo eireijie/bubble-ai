@@ -158,7 +158,7 @@ describe("accounts", () => {
     ]);
     expect(a.add("codex", "Work ChatGPT").id).toBe("work-chatgpt-2");
     expect(a.env("codex", "work-chatgpt")).toEqual({ CODEX_HOME: dir });
-    expect(a.env("codex", "default")).toEqual({});
+    expect(a.env("codex", "default")).toEqual({ CODEX_HOME: path.join(home, ".codex") });
   });
 
   it("points Gemini's variable at the folder above .gemini", () => {

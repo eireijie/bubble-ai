@@ -25,7 +25,7 @@ let memberPc: string;
 let before: string;
 
 const screenOn = (nodeId: string, on = true) =>
-  hub.store.setNodeCapabilities(nodeId, { platform: "darwin", arch: "arm64", screen: on ? { ok: true, detail: "" } : { ok: false, off: true, detail: "Off" }, vm: { ok: false, detail: "" } });
+  hub.store.setNodeCapabilities(nodeId, { platform: "darwin", arch: "arm64", files: on, screen: on ? { ok: true, detail: "" } : { ok: false, off: true, detail: "Off" }, vm: { ok: false, detail: "" } });
 
 beforeAll(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "bubble-devdefaults-"));
@@ -100,39 +100,12 @@ describe("the owner's own computer, usable by default", () => {
     expect(section).toContain("(offline now)");
   });
 
-  it("and gets the computer tools, which work on that computer", async () => {
-    const fresh = hub.store.agentByHandle(hub.store.firstWorkspace()!.id, "fresh")!;
-    const { token } = await owner.request("POST", `/api/agents/${fresh.id}/token`);
-    const server = await createWispMcp(new WispClient({ url, token }));
-    const [a, b] = InMemoryTransport.createLinkedPair();
-    await server.connect(a);
-    const mcp = new Client({ name: "test", version: "0" });
-    await mcp.connect(b);
-    try {
-      const tools = (await mcp.listTools()).tools;
-      const names = tools.map((t) => t.name);
-      expect(names).toEqual(expect.arrayContaining(["computer_screenshot", "computer_click", "computer_switch"]));
-      // no shell or sign-in tools for someone else's computer
-      expect(names).not.toContain("computer_run");
-      expect(names).not.toContain("computer_ask_human");
-      expect(tools.find((t) => t.name === "computer_screenshot")!.description).toContain("Me's MacBook");
-      const listed = (await mcp.callTool({ name: "computer_switch", arguments: {} })) as { content: { text: string }[] };
-      expect(listed.content[0].text).toContain("Me's MacBook: ask first (offline)");
-      // the default asks first; this agent was told it may go ahead, so the call reaches the Mac (offline in this test)
-      hub.store.updateAgent(fresh.id, { settings: { ...fresh.settings, useDevices: { [mac]: "tell" } } });
-      const real = hub.currentRun.bind(hub);
-      hub.currentRun = ((id: string) => (id === fresh.id ? ({ id: "r1", requestedBy: ownerId, channelId: "x", threadId: null } as never) : real(id))) as typeof hub.currentRun;
-      try {
-        const shot = (await mcp.callTool({ name: "computer_screenshot", arguments: {} })) as { content: { text: string }[]; isError?: boolean };
-        expect(shot.isError).toBe(true);
-        expect(shot.content[0].text).toMatch(/offline/);
-      } finally {
-        hub.currentRun = real;
-      }
-    } finally {
-      await mcp.close();
-    }
-  });
+  it("gets file tools without personal screen or shell tools", async () => {
+ const fresh=hub.store.agentByHandle(hub.store.firstWorkspace()!.id,"fresh")!;
+ const {token}=await owner.request("POST",`/api/agents/${fresh.id}/token`);
+ const server=await createWispMcp(new WispClient({url,token}));const [a,b]=InMemoryTransport.createLinkedPair();await server.connect(a);const mcp=new Client({name:"test",version:"0"});await mcp.connect(b);
+ try{const names=(await mcp.listTools()).tools.map(t=>t.name);expect(names).toContain("device_read");for(const name of ["computer_screenshot","computer_click","computer_switch","device_run"])expect(names).not.toContain(name);}finally{await mcp.close();}
+});
   it("an older agent nobody is recorded as making doesn't get it where others are in the organization", async () => {
     const ws = hub.store.node(mac)!.workspaceId;
     const old = hub.store.createAgent({ workspaceId: ws, handle: "olden", name: "Olden", harness: "custom", computerId: null, nodeId: null, instructions: "", model: null } as never);

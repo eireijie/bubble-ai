@@ -52,7 +52,7 @@ export function LoginsPage() {
             <Item
               icon={<Tile size={50}><KeyRound size={22} strokeWidth={1.7} /></Tile>}
               title="1Password"
-              sub={source ? `Connected${connectedBy ? ` by ${connectedBy}` : ""}` : "Paste one token"}
+              sub={source ? `Connected${connectedBy ? ` by ${connectedBy}` : ""}` : "Requires a 1Password service account"}
               right={
                 source ? (
                   <>

@@ -57,9 +57,9 @@ describe("agent page", () => {
     expect(panelSheet("nonsense")).toBe("details");
   });
 
-  it("says Model, Harness, Computer, Apps and skills, Permissions and Memory, not the old cute names", async () => {
+  it("uses one AI title for model controls and plain capability names", async () => {
     const { TAB_TITLES } = await import("../src/views/AgentSections.tsx");
-    expect([TAB_TITLES.model, TAB_TITLES.harness, TAB_TITLES.effort, TAB_TITLES.computer, TAB_TITLES.apps, TAB_TITLES.permissions, TAB_TITLES.notes, TAB_TITLES.access]).toEqual(["Model", "Harness", "Effort", "Computer", "Apps and skills", "Permissions", "Memory", "Who can message"]);
+    expect([TAB_TITLES.model, TAB_TITLES.harness, TAB_TITLES.effort, TAB_TITLES.computer, TAB_TITLES.apps, TAB_TITLES.permissions, TAB_TITLES.notes, TAB_TITLES.access]).toEqual(["AI", "AI", "AI", "Computer", "Apps and skills", "Permissions", "Memory", "Who can message"]);
     expect(Object.values(TAB_TITLES).join(" ")).not.toMatch(/Thinks with|Works on|Can use|Asks first|Knows/);
   });
 

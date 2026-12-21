@@ -1,4 +1,6 @@
+import { sessionActive } from "./auth.ts";
 import crypto from "node:crypto";
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import type { WebSocket } from "ws";
 import { TERM_PREFIX, tunnelFrame, type Computer, type RunCredential } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
@@ -16,6 +18,7 @@ const TICKET_MS = 60_000;
 const QUEUE_BYTES = 64 * 1024;
 
 interface Ticket {
+  sessionHash?: string;
   computerId: string;
   workspaceId: string;
   userId: string;
@@ -37,6 +40,7 @@ export interface Takeover {
 }
 
 interface Open {
+  sessionHash?: string;
   socket: WebSocket;
   nodeId: string;
   computerId: string;
@@ -70,6 +74,7 @@ export class Terminals {
 
   /** Why this person can't open a terminal on it, or null when they can. */
   refusal(c: Computer, userId: string): { status: number; error: string } | null {
+    if (c.kind === "device") return { status: 410, error: HOST_CONTROL_REMOVED };
     if (!featureOn(this.hub.store, c.workspaceId, "code")) return { status: 403, error: "Code isn't added. Add it in the Marketplace." };
     if (c.kind === "orgo") return { status: 400, error: "Terminals on cloud computers aren't ready yet." };
     if (!this.hub.computers.canUseShell(c, userId)) {
@@ -81,7 +86,7 @@ export class Terminals {
   }
 
   /** A one-time link to open the terminal named `session` on a computer, good for a minute. */
-  ticket(c: Computer, userId: string, session: string, code?: string, takeover?: Takeover, launch?: string, credential?: RunCredential | null): string {
+  ticket(c: Computer, userId: string, session: string, code?: string, takeover?: Takeover, launch?: string, credential?: RunCredential | null, sessionHash?: string): string {
     const no = this.refusal(c, userId);
     if (no) throw new ComputerError(no.error, no.status);
     const kind = this.hub.computers.codeKind(c);
@@ -89,7 +94,7 @@ export class Terminals {
     if (!this.hub.computers.online(c)) throw new ComputerError(`${c.name} is offline: its device isn't connected`, 503);
     this.sweep();
     const t = crypto.randomBytes(24).toString("base64url");
-    this.tickets.set(t, { computerId: c.id, workspaceId: c.workspaceId, userId, session: sessionName(session), code: c.kind === "device" ? code : undefined, expires: Date.now() + TICKET_MS, takeover, launch, ...(launch && credential ? { credential } : {}) });
+    this.tickets.set(t, { sessionHash, computerId: c.id, workspaceId: c.workspaceId, userId, session: sessionName(session), code: c.kind === "device" ? code : undefined, expires: Date.now() + TICKET_MS, takeover, launch, ...(launch && credential ? { credential } : {}) });
     return t;
   }
 
@@ -98,12 +103,12 @@ export class Terminals {
     const t = ticket ? this.tickets.get(ticket) : undefined;
     if (ticket) this.tickets.delete(ticket);
     const c = this.hub.store.computer(computerId);
-    if (!t || t.expires < Date.now() || t.computerId !== computerId || !c || c.workspaceId !== t.workspaceId) return socket.close(4401, "unauthorized");
+    if (!t || (t.sessionHash && !sessionActive(this.hub.store.db, t.sessionHash, t.userId, t.workspaceId)) || t.expires < Date.now() || t.computerId !== computerId || !c || c.workspaceId !== t.workspaceId) return socket.close(4401, "unauthorized");
     const no = this.refusal(c, t.userId);
     if (no) return socket.close(4403, no.error.slice(0, 120));
     if (!c.nodeId) return socket.close(4400, "no device");
     const termId = TERM_PREFIX + crypto.randomBytes(12).toString("base64url");
-    const o: Open = { socket, nodeId: c.nodeId, computerId: c.id, workspaceId: c.workspaceId, userId: t.userId, ready: false, queue: [], queued: 0, end: false, takeover: t.takeover };
+    const o: Open = { sessionHash: t.sessionHash, socket, nodeId: c.nodeId, computerId: c.id, workspaceId: c.workspaceId, userId: t.userId, ready: false, queue: [], queued: 0, end: false, takeover: t.takeover };
     // a new pane on a taken keyboard: whatever was counting down to hand it back stops
     const held = t.takeover && this.hub.keyboard.get(t.takeover.agentId);
     if (held && held.timer) {
@@ -132,6 +137,14 @@ export class Terminals {
     // the CLI may renew a rotating sign-in; the device sends the new one back, and it's kept
     if (t.credential) this.handedOut.add(`${c.nodeId}:${t.credential.connectionId}`);
     this.hub.computers.log(c, { kind: "user", id: t.userId }, t.takeover ? `Took the keyboard from @${this.hub.store.agent(t.takeover.agentId)?.handle ?? "an agent"}` : `Opened a terminal (${t.session})`);
+  }
+
+  disconnectRevokedSessions(userId?: string) {
+    for (const o of this.open.values()) {
+      if ((userId && userId !== o.userId) || !o.sessionHash || sessionActive(this.hub.store.db, o.sessionHash, o.userId, o.workspaceId)) continue;
+      o.socket.close(4401, "session revoked");
+    }
+    for (const [key, t] of this.tickets) if (t.sessionHash && !sessionActive(this.hub.store.db, t.sessionHash, t.userId, t.workspaceId)) this.tickets.delete(key);
   }
 
   /** Text frames from the browser: a new size, or closing the pane for good. */

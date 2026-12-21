@@ -179,14 +179,14 @@ export class Profiles {
    * What an agent should know about a person when it starts working: every preference, active
    * plans, the last week of what they did, and the details most related to the message.
    */
-  async context(userId: string, query: string, budget = 6000): Promise<string> {
-    const items = await this.items(userId);
+  async context(userId: string, query: string, budget = 6000, opts: { readable?: (path: string) => boolean; shown?: Set<string> } = {}): Promise<string> {
+    const items = (await this.items(userId)).filter((i) => !opts.readable || opts.readable(i.path));
     if (!items.length) return "";
-    const line = (i: MemoryItem, extra = "") => `- ${oneLine(i.text)}${extra} (${i.path})`;
+    const line = (i: MemoryItem, extra = "") => ({ text: `- ${oneLine(i.text)}${extra} (${i.path})`, path: i.path });
     const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
     const q = words(query);
     const relevance = (i: MemoryItem) => [...words(i.text)].filter((w) => q.has(w)).length;
-    const sections: [string, string[]][] = [
+    const sections: [string, { text: string; path: string }[]][] = [
       ["Preferences", items.filter((i) => i.kind === "preference").sort((a, b) => Number(b.pinned) - Number(a.pinned)).map((i) => line(i))],
       ["Plans", items.filter((i) => i.kind === "plan" && (i.status ?? "active") === "active").map((i) => line(i, i.due ? ` (due ${i.due})` : ""))],
       [
@@ -195,7 +195,7 @@ export class Profiles {
           .filter((i) => i.kind === "did" && (i.date ?? "") >= weekAgo)
           .sort((a, b) => (a.date ?? "").localeCompare(b.date ?? "") || (a.line ?? 0) - (b.line ?? 0))
           .slice(-25)
-          .map((i) => `- ${i.date}: ${oneLine(i.text)}`),
+          .map((i) => ({ text: `- ${i.date}: ${oneLine(i.text)}`, path: i.path })),
       ],
       ["Details", items.filter((i) => i.kind === "detail").sort((a, b) => Number(b.pinned) - Number(a.pinned) || relevance(b) - relevance(a)).map((i) => line(i))],
     ];
@@ -205,9 +205,10 @@ export class Profiles {
       if (!lines.length) continue;
       const kept: string[] = [];
       for (const l of lines) {
-        if (l.length + 1 > left) break;
-        kept.push(l);
-        left -= l.length + 1;
+        if (l.text.length + 1 > left) break;
+        kept.push(l.text);
+        opts.shown?.add(l.path.toLowerCase());
+        left -= l.text.length + 1;
       }
       if (kept.length) out.push(`### ${title}\n${kept.join("\n")}${kept.length < lines.length ? `\n- …and ${lines.length - kept.length} more in ${personDir(userId)}/` : ""}`);
     }

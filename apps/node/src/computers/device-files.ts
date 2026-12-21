@@ -8,7 +8,7 @@ import { insideHome } from "./transfer.ts";
 
 /**
  * A person's own device used by an agent elsewhere, as if it ran there: list, read, write, edit and
- * search the files in its home folder. Commands go through the device's `run` (full access only).
+ * search authorized files in its home folder. Personal-device shell control is unavailable.
  */
 export interface DeviceFiles {
   list(folder?: string): Promise<DeviceListing>;
@@ -62,7 +62,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
     const st = await fs.stat(p).catch(() => null);
     if (!st) throw new ActionError(`There is no ${path.basename(p)} here`);
     if (!st.isFile()) throw new ActionError(`${p} is a folder; use device_list for it`);
-    if (st.size > READ_FILE_MAX) throw new ActionError(`${p} is ${Math.round(st.size / 1024 / 1024)} MB, too big to read here; use device_run (head, tail, grep) on it`);
+    if (st.size > READ_FILE_MAX) throw new ActionError(`${p} is ${Math.round(st.size / 1024 / 1024)} MB, too big to read here; ask the person for a smaller text excerpt`);
     const buf = await fs.readFile(p);
     if (buf.subarray(0, 8192).includes(0)) throw new ActionError(`${p} isn't a text file (${Math.round(buf.length / 1024)} KB)`);
     return buf.toString("utf8");

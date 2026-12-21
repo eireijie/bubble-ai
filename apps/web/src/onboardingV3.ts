@@ -78,6 +78,11 @@ export interface OnboardingAnswers {
   /** 2026-11-25: how it starts (Advanced shows goals, apps and a tour; Simple goes straight to chat), and the goals picked */
   path?: "advanced" | "simple";
   setupGoals?: string[];
+  setupScreen?: import("./views/WelcomeView.tsx").WelcomeScreen;
+  firstRunComplete?: boolean;
+  introAbout?: string;
+  introTalk?: "short" | "friendly" | "thorough";
+  introWhen?: "morning" | "evening" | "needed";
   /** page 4: the agent the person shaped; page 5 creates it once its AI is chosen */
   agentDraft?: AgentDraft;
   /** "Pick your agent": the kinds picked, "Something else" in their words, and that the page was passed */

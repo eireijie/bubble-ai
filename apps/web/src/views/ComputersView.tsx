@@ -67,7 +67,7 @@ export function ComputersView({ computerId, teach, deviceId }: { computerId: str
 
 // --- adding a computer ------------------------------------------------------------------------------
 
-type Kind = "vm" | "device" | "orgo";
+type Kind = "vm" | "orgo";
 
 /** New VMs are medium unless someone changes the size. */
 export const DEFAULT_SIZE = "medium" as const;
@@ -110,9 +110,7 @@ export function AddComputer({ devices, onClose, onCreated, nodeId: preferNode, d
   useEffect(() => {
     api<{ orgo: { configured: boolean } }>("GET", "/api/settings/computers").then((s) => setOrgo(s.orgo), () => setOrgo({ configured: false }));
   }, []);
-  const mineOnly = devices.filter((d) => d.mine);
-  // "your own screen" is only ever one of your devices
-  const choices = kind === "device" ? mineOnly : usable;
+  const choices = usable;
   const has = (id: string | null | undefined) => !!id && choices.some((d) => d.id === id);
   const nodeId = has(pickedNode) ? pickedNode! : has(preferNode) ? preferNode! : ((kind === "vm" ? choices.find((d) => d.online && d.capabilities?.vm.ok) : undefined) ?? choices.find((d) => d.online) ?? choices[0])?.id ?? "";
   const device = choices.find((d) => d.id === nodeId);
@@ -120,17 +118,14 @@ export function AddComputer({ devices, onClose, onCreated, nodeId: preferNode, d
   const fallbackName = kind === "vm" ? (only === "linux" ? "Linux computer" : `${device?.name ?? "VM"} desktop`) : kind === "orgo" ? "Cloud computer" : (device?.name ?? "");
 
   const create = async () => {
-    if (kind === "orgo" && orgoState !== "ready") return;
+    if (!kind || (kind === "orgo" && orgoState !== "ready")) return;
     setBusy(true);
     setError(null);
     try {
       const s = SIZES[size];
-      const body =
-        kind === "device"
-          ? { kind, nodeId, name: name || undefined }
-          : kind === "vm"
-            ? { kind, nodeId, name: name || fallbackName, cpus: s.cpus, memoryGb: s.memoryGb }
-            : { kind, name: name || fallbackName, ...(existing.trim() ? { computerId: existing.trim() } : { ram: s.ram, cpu: s.cpu }) };
+      const body = kind === "vm"
+        ? { kind, nodeId, name: name || fallbackName, cpus: s.cpus, memoryGb: s.memoryGb }
+        : { kind, name: name || fallbackName, ...(existing.trim() ? { computerId: existing.trim() } : { ram: s.ram, cpu: s.cpu }) };
       const c = await api<ComputerInfo>("POST", "/api/computers", body);
       await useStore.getState().refreshComputers();
       onCreated(c);
@@ -153,17 +148,16 @@ export function AddComputer({ devices, onClose, onCreated, nodeId: preferNode, d
 
   // what stands in the way, only when something does
   const caps = kind && kind !== "orgo" ? device?.capabilities : undefined;
-  const problem = !caps ? (only === "linux" && !usable.length ? "Add a computer that can run it first." : null) : kind === "vm" ? (caps.vm.ok ? null : caps.vm.detail) : caps.screen.off ? `${device!.name}'s screen is off. Turn it on at that computer from Bubble AI in the menu bar.` : caps.screen.ok ? null : caps.screen.detail;
+  const problem = !caps ? (only === "linux" && !usable.length ? "Connect an execution device with Docker or Apple containers first." : null) : caps.vm.ok ? null : caps.vm.detail;
   const sized = (kind === "vm" || kind === "orgo") && !existing.trim();
   const summary = !kind ? null : kind === "orgo" ? [name || fallbackName, existing.trim() ? "One you have" : SIZE_LABEL[size], "Orgo"].join(" · ") : device ? [kind === "vm" ? name || fallbackName : null, kind === "vm" ? SIZE_LABEL[size] : null, `On ${device.name}`].filter(Boolean).join(" · ") : null;
 
   return (
-    <Modal title={only === "cloud" ? "A cloud computer" : only === "here" ? "This computer" : only === "linux" ? "A Linux computer" : "Add a computer"} onClose={onClose}>
+    <Modal title={only === "cloud" ? "A cloud computer" : only === "here" ? "This computer" : only === "linux" ? "Private Linux desktop" : "Add a computer"} onClose={onClose}>
       <div className="space-y-4">
         {only !== "cloud" && only !== "linux" && (
           <div role="radiogroup" aria-label="What to add" className="space-y-2">
             {option("vm", <Monitor size={18} strokeWidth={1.8} />, "Its own desktop", vmAvailabilityNote(usable))}
-            {mineOnly.length > 0 && option("device", <Laptop size={18} strokeWidth={1.8} />, "My screen")}
             {!only && option("orgo", <Cloud size={18} strokeWidth={1.8} />, "A cloud computer", orgoState === "checking" ? "Checking…" : undefined, orgoState !== "ready")}
           </div>
         )}
@@ -176,7 +170,7 @@ export function AddComputer({ devices, onClose, onCreated, nodeId: preferNode, d
             </a>
           </p>
         )}
-        {problem && <p className="text-xs text-bad">{problem}</p>}
+        {problem && <p className="text-sm text-bad">{problem}{" "}<a href={href({ view: "settings", page: "devices" })} onClick={onClose} className="underline">Connect a device</a></p>}
         {summary && !changing && (
           <p className="text-[13px] text-muted">
             {summary}{" "}

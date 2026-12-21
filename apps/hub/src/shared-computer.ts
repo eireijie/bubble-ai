@@ -150,19 +150,10 @@ export function adoptShared(hub: Hub, workspaceId: string): string[] {
 }
 
 /**
- * Agents that already work on a person's own screen keep it, and count as allowed there ("tell"),
- * so its Computer page shows it under Use my computers. Safe to run again.
+ * Legacy upgrade hook. An old screen assignment must never create a new device-file grant.
  */
 export function keepDeviceScreens(hub: Hub, workspaceId: string): string[] {
-  const { store } = hub;
-  const kept: string[] = [];
-  for (const a of store.agents(workspaceId)) {
-    const c = a.computerId ? store.computer(a.computerId) : undefined;
-    if (c?.kind !== "device" || !c.nodeId || a.settings.useDevices?.[c.nodeId]) continue;
-    store.updateAgent(a.id, { settings: { ...a.settings, useDevices: { ...(a.settings.useDevices ?? {}), [c.nodeId]: "tell" } } });
-    kept.push(a.id);
-  }
-  return kept;
+  return [];
 }
 
 /**
