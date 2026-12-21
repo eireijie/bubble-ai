@@ -204,4 +204,62 @@ final class LongMessageTests: XCTestCase {
       else { XCTAssertFalse(pieces.contains(where: \.reopened), "fence \(count) is not") }
     }
   }
+
+  // MARK: a fence line with an info string (the closing and opened-again copies are the bare fence)
+
+  /** Codex's case: a 2,121-backtick fence (the longest still copied) with a 300-character info string made a 4,543-byte first piece. */
+  func testALongFenceWithAnInfoStringStaysCapped() {
+    let fence = String(repeating: "`", count: 2_121)
+    let text = fence + String(repeating: "x", count: 300) + "\n" + String(repeating: "a", count: 1_000) + "\n" + fence
+    let pieces = MarkdownText.pieces(text)
+    assertCapped(pieces)
+    XCTAssertEqual(reassemble(pieces), text)
+  }
+
+  /** Fence lengths either side of the limit, each with info strings short to nearly a whole piece. */
+  func testFencesWithInfoStringsAroundTheLimitStayCapped() {
+    let longest = (MarkdownText.hardCap - MarkdownText.minLine) / 2 - 1
+    for count in [3, 10, 1_000, longest - 1, longest, longest + 1, 3_000] {
+      for info in [0, 5, 300, 1_000, 2_000, 2_378, 2_379, 2_380, 4_000, 4_490, 4_496 - count] where info >= 0 {
+        let fence = String(repeating: "`", count: count)
+        let opening = fence + String(repeating: "x", count: info)
+        guard opening.utf8.count <= MarkdownText.hardCap else { continue }
+        for body in [String(repeating: "a", count: 1_000),
+                     (1...120).map { "line \($0) " + String(repeating: "y", count: 60) }.joined(separator: "\n\n")] {
+          let text = "Intro\n\n" + opening + "\n" + body + "\n" + fence + "\n\nafter"
+          let pieces = MarkdownText.pieces(text)
+          for (i, p) in pieces.enumerated() {
+            XCTAssertLessThanOrEqual(p.text.utf8.count, MarkdownText.hardCap, "fence \(count) info \(info): piece \(i) of \(pieces.count)")
+          }
+          XCTAssertEqual(reassemble(pieces), text, "fence \(count) info \(info)")
+        }
+      }
+    }
+  }
+
+  /** An ordinary block with a language name is still closed and opened again at a cut. */
+  func testAnOrdinaryFenceWithALanguageStillWraps() {
+    let text = "```swift\n" + (1...400).map { "let v\($0) = \($0)" }.joined(separator: "\n") + "\n```"
+    let pieces = MarkdownText.pieces(text)
+    XCTAssertGreaterThan(pieces.count, 1)
+    XCTAssertTrue(pieces.dropFirst().allSatisfy(\.reopened))
+    for p in pieces { XCTAssertEqual(fenceLines(p.text) % 2, 0) }
+    assertCapped(pieces)
+    XCTAssertEqual(reassemble(pieces), text)
+  }
+
+  /** ~~~ fences aren't code blocks to the splitter: their lines are cut like any other lines, and stay capped. */
+  func testTildeFencesStayCapped() {
+    for count in [3, 2_121, 3_000] {
+      let fence = String(repeating: "~", count: count)
+      for info in [0, 300, 1_500] {
+        let body = (1...150).map { "row \($0) " + String(repeating: "z", count: 50) }.joined(separator: "\n\n")
+        let text = fence + String(repeating: "x", count: info) + "\n" + body + "\n" + String(repeating: "q", count: 6_000) + "\n" + fence
+        let pieces = MarkdownText.pieces(text)
+        assertCapped(pieces)
+        XCTAssertFalse(pieces.contains(where: \.reopened), "~~~ is never copied")
+        XCTAssertEqual(reassemble(pieces), text, "tilde \(count) info \(info)")
+      }
+    }
+  }
 }
