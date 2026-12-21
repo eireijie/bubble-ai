@@ -251,6 +251,29 @@ final class TeamFlowTests: XCTestCase {
     XCTAssertNil(t.stepsProblem)
   }
 
+  /** A team saved with a repeated step id (an older or buggy client) used to crash the app in Dictionary(uniqueKeysWithValues:). */
+  func testRepeatedStepIdsDoNotCrash() {
+    let steps = [step("a", nexts: ["b"]), step("b", inputs: ["a"], nexts: ["c"]), step("b", inputs: ["a"]), step("c", inputs: ["b"])]
+    let g = ChannelTeam.stepGraph(steps)
+    XCTAssertEqual(g.outs["a"], ["b"])
+    XCTAssertEqual(g.ins["c"], ["b"])
+    XCTAssertEqual(ChannelTeam.stepOrder(steps).map(\.id), ["a", "b", "c"], "the first step with an id wins")
+    XCTAssertEqual(ChannelTeam.stepLevels(steps), ["a": 0, "b": 1, "c": 2])
+    _ = ChannelTeam.stepRows(steps)
+    _ = ChannelTeam.normalizeSteps(steps)
+    let t = ChannelTeam(nodes: [], edges: [], roles: [], steps: steps)
+    _ = t.stepsProblems
+    _ = t.orderedSteps
+  }
+
+  func testInsertingAfterAStepThatRepeatsAFollower() {
+    let raw = ChannelTeam(nodes: [], edges: [], roles: [], steps: [step("a", nexts: ["b", "b"]), step("b", inputs: ["a"])])
+    let t = raw.inserting(step("n"), after: "a")
+    XCTAssertEqual(t.step("a")?.nexts, ["n"])
+    XCTAssertEqual(t.step("n")?.nexts, ["b"])
+    XCTAssertEqual(t.step("b")?.inputs, ["n"])
+  }
+
   func testIfElseTargetsLeaveNoStaleArrows() {
     var t = team([step("a", nexts: ["b"]), step("b", kind: .branch, inputs: ["a"]), step("c"), step("d")])
     t = t.updating("b") { $0.condition = "ok"; $0.ifTrue = "c"; $0.ifFalse = "d" }
