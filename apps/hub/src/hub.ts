@@ -516,11 +516,16 @@ export class Hub {
    * (then any agent's with that harness), when it's this person's own; else their own first
    * connection the harness can use. Never someone else's: the terminal could read it.
    */
-  terminalCredential(c: Computer, userId: string, harness: string): RunCredential | null {
+  terminalCredential(c: Computer, userId: string, harness: string, agent?: Agent): RunCredential | null {
     const own = (cid: string | null | undefined) => {
       const r = cid ? this.models.row(cid) : undefined;
       return r && r.workspace_id === c.workspaceId && r.user_id === userId && credentialSupport(harness, r.provider, r.kind) ? r : undefined;
     };
+    // one agent's setup: its own sign-in, or none (the device's own), never another agent's
+    if (agent) {
+      const r = own(agent.settings.connectionId);
+      return r ? this.models.credentialFor(r.id) : null;
+    }
     const agents = this.store.agents(c.workspaceId).filter((a) => a.harness === harness);
     const here = agents.filter((a) => (c.kind === "vm" ? a.computerId === c.id && this.runsInComputer(a) : a.nodeId === c.nodeId && !this.runsInComputer(a)));
     const r = [...here, ...agents].map((a) => own(a.settings.connectionId)).find(Boolean) ?? this.models.mine(c.workspaceId, userId).find((m) => own(m.id));
@@ -2556,7 +2561,7 @@ export class Hub {
     // its first chat with this person: the setup questions while it's going, what they said after
     const setup =
       user && agent.settings.setup?.userId === user.id
-        ? [setupSection(this, agent, { channelId, live: !background }, user.preferredName || user.name), background ? "" : picksSection(agent, found?.id, user.preferredName || user.name)].filter(Boolean).join("\n\n")
+        ? [setupSection(this, agent, { channelId, live: !background }, user.preferredName || user.name), background ? "" : picksSection(this, agent, found?.id, user.preferredName || user.name)].filter(Boolean).join("\n\n")
         : "";
     const leading = leadSection(store, agent);
     const making = background ? "" : spawnSection(this, agent);

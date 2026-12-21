@@ -319,6 +319,10 @@ export const HubToNode = z.discriminatedUnion("type", [
     code: z.string().max(200).optional(),
     /** a harness's CLI to start in a plain shell (an id from HARNESSES) */
     launch: z.string().max(40).optional(),
+    /** start that harness's own settings screen (HARNESSES[].settings) instead of its CLI */
+    settings: z.boolean().optional(),
+    /** that screen is one agent's setup: it opens on that agent's account (its own folder) */
+    agentId: z.string().max(64).optional(),
     /** the model sign-in that CLI uses */
     credential: RunCredential.optional(),
     /** a VM's agents run that harness on this device, signed in there: its name */

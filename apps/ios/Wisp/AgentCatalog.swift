@@ -25,7 +25,7 @@ struct HarnessChoice: Identifiable {
 
   /// Harnesses Bubble AI installs on a person's own device with one tap: npm packages, Hermes with its
   /// official installer and Goose from its release, both pinned in the device's code (HARNESSES[].install).
-  static let oneTapInstall = ["claude-code", "codex", "hermes", "gemini", "opencode", "goose", "kimi", "qwen", "openclaw"]
+  static let oneTapInstall = ["claude-code", "codex", "hermes", "gemini", "opencode", "goose", "kimi", "qwen", "openclaw", "pi", "copilot", "droid", "cursor", "vibe"]
   /// Harnesses with their own installer, which takes longer (Python and its packages) than npm.
   static func usesInstaller(_ id: String) -> Bool { id == "hermes" }
 

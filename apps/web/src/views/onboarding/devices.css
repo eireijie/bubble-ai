@@ -10,3 +10,7 @@
 @media (max-width: 500px) { .dv-laptop { zoom: 0.72; } }
 @keyframes dv-in { from { opacity: 0; } to { opacity: 1; } }
 
+
+/* the one line under the laptop: fades in with each picture */
+.dv-cap { animation: dv-cap 0.3s ease-out both; }
+@keyframes dv-cap { from { opacity: 0; } }

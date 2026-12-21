@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { CONNECTOR_PATHS, DOOR_PATHS, Reach, explainTailscaleError, lanAddresses, parseJson, readStatus, tailscaleCandidates, type Run } from "../src/reach.ts";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { CONNECTOR_PATHS, DOOR_PATHS, Reach, explainTailscaleError, lanAddresses, restatedUpFlags, parseJson, readStatus, tailscaleCandidates, type Run } from "../src/reach.ts";
 
 const HOST = "box.tail1234.ts.net";
 const status = (state: string, extra: Record<string, unknown> = {}) => ({
@@ -96,6 +99,22 @@ describe("changing Tailscale", () => {
     expect(s.serve).toEqual({});
   });
 
+  it("starts a stopped Tailscale that has its own settings, restating them instead of changing them", async () => {
+    const { calls, reach } = fake({ status: status("Stopped"), serve: {} }, (args, st) => {
+      if (args[0] !== "up") return undefined;
+      // a repeated flag gets the help text back, as the real one does
+      if (args.filter((x) => x.startsWith("--timeout")).length > 1) return { code: 1, stderr: "flag provided twice\n  --operator string" };
+      if (!args.includes("--accept-routes")) return { code: 1, stderr: "Error: changing settings via 'tailscale up' requires mentioning all\nnon-default flags. To proceed, either re-run your command with --reset or\nuse the command below to explicitly mention the current value of\nall non-default settings:\n\n\ttailscale up --timeout=15s --accept-routes\n" };
+      st.status = status("Running");
+    });
+    const after = await reach.act("up");
+    expect(after.error).toBeFalsy();
+    expect(after.state).toBe("running");
+    expect(calls).toContain("up --accept-routes --timeout=15s");
+    expect(calls.some((c) => c.includes("--reset"))).toBe(false);
+
+  });
+
   it("hands back the sign-in page, and says why a change failed", async () => {
     const { reach } = fake({ status: status("NeedsLogin"), serve: {} }, (args) => (args[0] === "login" ? { code: 1, stderr: "To authenticate, visit:\n\n\thttps://login.tailscale.com/a/xyz123\n\ntimeout" } : args[0] === "serve" ? { code: 1, stderr: "Access denied: serve config denied" } : undefined));
     expect((await reach.act("login")).authUrl).toBe("https://login.tailscale.com/a/xyz123");
@@ -180,5 +199,39 @@ describe("the door for Grok, ChatGPT and Claude", () => {
     await reach.act("unserve");
     expect(calls).toEqual(expect.arrayContaining(CONNECTOR_PATHS.map((p) => `funnel --https=8443 --set-path=${p} off`)));
     expect((await reach.tailscale(true)).connectors).toBe(false);
+  });
+});
+
+describe("an address the owner already has", () => {
+  it("is given out when Tailscale and Cloudflare aren't, kept across restarts, and must be https", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reach-own-"));
+    const off = async () => ({ code: 0, stdout: JSON.stringify({ BackendState: "NeedsLogin" }), stderr: "" });
+    const reach = new Reach(4747, off, () => false);
+    reach.configureOwn(dir);
+    expect(await reach.publicUrl()).toBeNull();
+    expect(() => reach.setOwnAddress("http://bubble.example.com")).toThrow(/https/);
+    reach.setOwnAddress("https://bubble.example.com/some/page");
+    expect(await reach.publicUrl()).toBe("https://bubble.example.com");
+    const again = new Reach(4747, off, () => false);
+    again.configureOwn(dir);
+    expect(again.ownAddress()).toBe("https://bubble.example.com");
+    again.setOwnAddress(null);
+    expect(fs.existsSync(path.join(dir, "address.json"))).toBe(false);
+    expect(await again.publicUrl()).toBeNull();
+  });
+});
+
+describe("restatedUpFlags", () => {
+  const refusal = (cmd: string) =>
+    `Error: changing settings via 'tailscale up' requires mentioning all\nnon-default flags. To proceed, either re-run your command with --reset or\nuse the command below to explicitly mention the current value of\nall non-default settings:\n\n\t${cmd}\n\n`;
+  it("reads the settings Tailscale already has, so starting it changes nothing", () => {
+    expect(restatedUpFlags(refusal("tailscale up --accept-routes"))).toEqual(["--accept-routes"]);
+    // what Tailscale really prints: the flags it was given come back too
+    expect(restatedUpFlags(refusal("tailscale up --timeout=15s --accept-routes"))).toEqual(["--accept-routes"]);
+    expect(restatedUpFlags(refusal(`tailscale up --accept-routes --hostname="Yug's Mac" --advertise-tags=tag:home`))).toEqual(["--accept-routes", "--hostname=Yug's Mac", "--advertise-tags=tag:home"]);
+  });
+  it("leaves every other error alone and never resets", () => {
+    expect(restatedUpFlags("failed to connect to local tailscaled")).toBeNull();
+    expect(restatedUpFlags(refusal("tailscale up --reset"))).toBeNull();
   });
 });

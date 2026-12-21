@@ -100,6 +100,32 @@ const opencodeFile = async (dir: string) => {
   return path.join(dir, "opencode.json");
 };
 
+/** Apps whose own files Bubble AI only looks at: their skills, nothing to change from here. */
+function lookOnly(opts: { env: string; folder: (home: string) => string; config: string; name: string }): HarnessSpec {
+  return {
+    env: opts.env,
+    dir: opts.folder,
+    config: opts.config,
+    accounts: false,
+    missingOk: true,
+    async read(d) {
+      return {
+        model: null,
+        provider: null,
+        providers: null,
+        apps: [],
+        plugins: [],
+        skills: await skillItems([path.join(d.dir, "skills"), path.join(d.home, ".agents", "skills")], () => true, false),
+        fixed: ["file"],
+      };
+    },
+    edit() {
+      throw new Error(`${opts.name}'s settings are changed in ${opts.name} on the device`);
+    },
+    skillRoots: (d) => [path.join(d.dir, "skills"), path.join(d.home, ".agents", "skills")],
+  };
+}
+
 export const MORE_HARNESSES: Record<string, HarnessSpec> = {
   gemini: geminiLike({ env: "GEMINI_CLI_HOME", folder: ".gemini", envIsParent: true, extensions: true, name: "Gemini CLI" }),
   qwen: geminiLike({ env: "QWEN_HOME", folder: ".qwen", envIsParent: false, extensions: false, name: "Qwen Code" }),
@@ -258,6 +284,11 @@ export const MORE_HARNESSES: Record<string, HarnessSpec> = {
     },
     skillRoots: (d) => [path.join(d.dir, "skills"), path.join(d.home, ".agents", "skills")],
   },
+
+  pi: lookOnly({ env: "PI_CODING_AGENT_DIR", folder: (home) => path.join(home, ".pi", "agent"), config: "settings.json", name: "Pi" }),
+  copilot: lookOnly({ env: "COPILOT_HOME", folder: (home) => path.join(home, ".copilot"), config: "config.json", name: "Copilot" }),
+  droid: lookOnly({ env: "FACTORY_HOME", folder: (home) => path.join(home, ".factory"), config: "settings.json", name: "Droid" }),
+  vibe: lookOnly({ env: "VIBE_HOME", folder: (home) => path.join(home, ".vibe"), config: "config.toml", name: "Mistral Vibe" }),
 
   // its logins live in its state database, one per state folder, which Bubble AI doesn't move yet
   openclaw: {

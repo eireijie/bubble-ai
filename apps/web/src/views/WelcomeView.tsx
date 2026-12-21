@@ -13,10 +13,12 @@ import { FAMILY_COLORS } from "../ghostFamily.ts";
 import { AgentStep } from "./onboarding/AgentStep.tsx";
 import { AIStep } from "./onboarding/AIStep.tsx";
 import { AppleAppsStep, DeviceStep } from "./onboarding/DeviceSteps.tsx";
+import { AppsStep } from "./onboarding/AppsStep.tsx";
 import { MacAccessStep } from "./onboarding/MacAccess.tsx";
 import type { MacPermission } from "../desktop.ts";
-import type { AppleApp } from "@bubble-ai/core";
-import { introMessage, SETUP_GOALS, StartStep, YoursStep, yoursInstructions, type CheckIn, type SetupPath, type Talk } from "./onboarding/BubbleSetup.tsx";
+import type { AccessLevel, AppleApp } from "@bubble-ai/core";
+import { helloMessage, StartStep, YoursStep, yoursInstructions, type SetupPath, type SetupWhere } from "./onboarding/BubbleSetup.tsx";
+import { CanStep, WhereStep } from "./onboarding/AdvancedSteps.tsx";
 import { lookOf } from "./onboarding/firstAgent.ts";
 import { Stage } from "./onboarding/Stage.tsx";
 import { macStepWanted, ThisMacStep } from "./onboarding/ThisMacStep.tsx";
@@ -26,7 +28,7 @@ import { startSetupTour, type SetupTourState } from "../components/onboarding/Se
 export { askableOn, makeFirstAgent, NO_NODE } from "./onboarding/firstAgent.ts";
 
 /** The first run's screens after the account ("You", which AuthScreen shows before anyone is signed in). */
-export type WelcomeScreen = "mac" | "agent" | "start" | "device" | "access" | "apple" | "ai" | "away" | "goals";
+export type WelcomeScreen = "mac" | "agent" | "start" | "where" | "device" | "access" | "apple" | "ai" | "can" | "away" | "goals" | "apps";
 
 /**
  * The agent this first run is about: the one it made (remembered in this browser), else, coming
@@ -58,7 +60,7 @@ export function finishedSteps(hasAgent: boolean): StepId[] {
 }
 
 /** The pages in order, for the progress line and which way a page slides. */
-const ORDER: WelcomeScreen[] = ["mac", "agent", "start", "device", "access", "apple", "ai", "away", "goals"];
+const ORDER: WelcomeScreen[] = ["mac", "agent", "start", "where", "device", "access", "apple", "ai", "can", "away", "goals", "apps"];
 
 /**
  * The first run after the account, all on one stage (Stage.tsx) that never unmounts: Your agent →
@@ -110,15 +112,9 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
 
   const [path, setPathState] = useState<SetupPath>(() => loadAnswers(ws).path ?? "advanced");
   const setPath = (p: SetupPath) => (setPathState(p), saveAnswers(ws, { path: p }));
-  const [goals, setGoalsState] = useState<string[]>(() => {
-    // picks saved by an older first run (Email, Calendar…) aren't these: start from the usual two
-    const kept = (loadAnswers(ws).setupGoals ?? []).filter((g) => SETUP_GOALS.some((x) => x.id === g));
-    return kept.length ? kept : ["days", "people"];
-  });
-  const setGoals = (g: string[]) => (setGoalsState(g), saveAnswers(ws, { setupGoals: g }));
   const [about, setAbout] = useState("");
-  const [talk, setTalk] = useState<Talk>("friendly");
-  const [when, setWhen] = useState<CheckIn>("morning");
+  // what the person's other AI knows about them, pasted in on Introduce yourself: saved to memory about them
+  const [known, setKnown] = useState("");
   const person = me.user.preferredName || me.user.name;
   // the chat the AI step opened, kept while Advanced asks the rest
   const [chatId, setChatId] = useState<string | null>(null);
@@ -129,8 +125,21 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   /** Simple or Advanced also sets the organization's features (an owner's choice; it changes nothing for a member). */
   const startNext = () => {
     if (me.role === "owner") void setFeatures(featuresForExperience(path)).catch(() => {});
+    // Advanced asks where it works first (an owner's choice); Simple puts it on the shared desktop
+    if (adv) return goTo("where");
     // no computer of yours here (the web, a phone): nothing to ask, the shared desktop is set and on to its AI
     if (mine) goTo("device");
+    else void deviceDone(false);
+  };
+  /** Advanced: where it works, saved now. On this computer, "use this computer?" is already answered. */
+  const whereNext = async () => {
+    if (agent) {
+      setBusy(true);
+      await api("POST", `/api/agents/${agent.id}/where`, where === "device" && mine ? { where, nodeId: mine.id } : { where: where === "device" ? "shared" : where }).catch(() => {});
+      setBusy(false);
+    }
+    if (where === "device" && mine) goTo(macApp ? "access" : macHere ? "apple" : "ai");
+    else if (mine) goTo("device");
     else void deviceDone(false);
   };
   // where it works: every agent gets the shared desktop, without a question (an owner's agent; the hub
@@ -138,6 +147,10 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   // the computer the person is on: add it, let the agent use it, and on a Mac its Apple apps.
   const owner = me.role === "owner";
   const mine = usable.find((d) => d.mine);
+  // Advanced's own pages are an owner's (the hub places only an owner's agents)
+  const adv = path === "advanced" && owner;
+  const [where, setWhere] = useState<SetupWhere>("shared");
+  const [access, setAccess] = useState<AccessLevel>(() => agent?.settings.access ?? "edit");
   const [deviceName, setDeviceName] = useState<string | null>(null);
   const deviceLabel = deviceName ?? mine?.name ?? "this computer";
   const macHere = !!mine && owner && mine.capabilities?.platform === "darwin";
@@ -148,7 +161,8 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const deviceDone = async (allow: boolean, name?: string) => {
     if (agent) {
       setBusy(true);
-      if (owner) await api("POST", `/api/agents/${agent.id}/where`, { where: "shared" }).catch(() => {});
+      // Advanced already saved where it works
+      if (owner && !adv) await api("POST", `/api/agents/${agent.id}/where`, { where: "shared" }).catch(() => {});
       if (allow && mine) await api("PATCH", `/api/agents/${agent.id}`, { settings: { useDevices: { [mine.id]: "tell" } } }).catch(() => {});
       setBusy(false);
     }
@@ -156,7 +170,8 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
       if (name !== mine.name) void api("PATCH", `/api/nodes/${mine.id}`, { name }).catch(() => {});
       setDeviceName(name);
     }
-    goTo(!allow ? "ai" : macApp ? "access" : macHere ? "apple" : "ai");
+    // on a Mac, its own apps next (owner, 2026-12-15), whether or not the agent may use the Mac itself
+    goTo(allow && macApp ? "access" : macHere ? "apple" : "ai");
   };
   /** The picked Apple apps, added on this Mac for every agent; macOS then asks for each. */
   const appleDone = async (apps: AppleApp[]) => {
@@ -168,25 +183,52 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
     }
     goTo("ai");
   };
+  /** An Apple app the agent suggested, added: Apple answers from this Mac (macOS then asks for each). */
+  const appleOn = async (_app: AppleApp) => {
+    if (mine) await api("PUT", "/api/apple/settings", { macNodeId: mine.id }).catch(() => {});
+  };
+  // the introduction as sent, for the last page to find the agent's answer to it
+  const [sent, setSent] = useState<{ channelId: string; messageId: string } | null>(null);
   /** Introduce yourself: the agent's instructions, then the message the page showed goes to it as the person's first message; it answers in the chat with the apps to connect. */
   const saveYours = async () => {
     setBusy(true);
     if (agent) {
-      await api("PATCH", `/api/agents/${agent.id}`, { instructions: yoursInstructions(agent.name, person, goals, talk, when, about) }).catch(() => {});
+      await api("PATCH", `/api/agents/${agent.id}`, { instructions: yoursInstructions(agent.name, person, [], "friendly", "needed", about) }).catch(() => {});
+      const broughtIn = known.trim()
+        ? !!(await api("POST", "/api/memory/remember", { kind: "detail", about: me.user.id, title: "What my other AI knew about me", text: known.trim(), force: true }).catch(() => null))
+        : false;
       // sent once; coming back to this page later doesn't send them again
-      await api("POST", `/api/agents/${agent.id}/setup-picks`, { text: introMessage(called, person, goals, about, talk, when), goals }).catch(() => {});
+      const r = await api<{ channelId: string; messageId: string }>("POST", `/api/agents/${agent.id}/setup-picks`, { text: helloMessage(called, person, about, broughtIn), goals: [], ...(macHere ? { mac: true } : {}) }).catch(() => null);
+      if (r) setSent({ channelId: r.channelId, messageId: r.messageId });
     }
     setBusy(false);
-    toChat({ path, on: [], off: [] });
+    // last: the apps the agent picked from what you told it (owner, 2026-12-13); a Mac's own were chosen on their page
+    goTo("apps");
   };
 
   /** After the AI (and away from home): Advanced introduces itself; Simple goes to the chat. */
   // 2026-12-06: Simple now introduces itself too (what was Advanced); Advanced will go deeper
   const afterAway = (_channelId: string | null) => goTo("goals");
+  /** After the AI says hello: Advanced asks what it may do alone, then away from home (when wanted). */
+  const afterAI = (channelId: string | null) => {
+    if (away) {
+      setAwayKept(true);
+      goTo("away");
+    } else afterAway(channelId);
+  };
+  const canNext = async () => {
+    if (agent && access !== (agent.settings.access ?? "edit")) {
+      setBusy(true);
+      await api("PATCH", `/api/agents/${agent.id}`, { settings: { access } }).catch(() => {});
+      setBusy(false);
+    }
+    afterAI(chatId);
+  };
 
-  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (!!mine || s !== "device") && (macApp || s !== "access") && (macHere || s !== "apple"));
+  const onMine = adv && where === "device" && !!mine;
+  const steps = ORDER.filter((s) => (mac || s !== "mac") && (away || s !== "away") && (!!mine && !onMine || s !== "device") && (macApp || s !== "access") && (macHere || s !== "apple") && (adv || (s !== "where" && s !== "can")));
   const at = Math.max(0, steps.indexOf(screen));
-  const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", device: "start", access: "device", apple: macApp ? "access" : "device", ai: mine ? "device" : "start", away: "ai", goals: away ? "away" : "ai" };
+  const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", where: "start", device: adv ? "where" : "start", access: onMine ? "where" : "device", apple: macApp ? "access" : onMine ? "where" : "device", apps: "goals", ai: macHere ? "apple" : mine && !onMine ? "device" : adv ? "where" : "start", can: "ai", away: adv ? "can" : "ai", goals: away ? "away" : adv ? "can" : "ai" };
   // the first screen goes back to the page it was opened from (the chats list, Settings), when it was opened from one
   const from = welcomeReturn();
   const leave = screen === "agent" && from ? () => void (location.hash = from) : null;
@@ -203,28 +245,30 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
       />
     );
   else if (screen === "goals" && agent)
-    page = <YoursStep name={called} person={person} goals={goals} onGoals={setGoals} about={about} onAbout={setAbout} talk={talk} onTalk={setTalk} when={when} onWhen={setWhen} onNext={() => void saveYours()} busy={busy} />;
+    page = <YoursStep name={called} about={about} onAbout={setAbout} known={known} onKnown={setKnown} onNext={() => void saveYours()} busy={busy} />;
   else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} />;
   else if (screen === "device" && agent && mine) page = <DeviceStep name={called} device={deviceLabel} onAnswer={(allow, name) => void deviceDone(allow, name)} busy={busy} />;
   else if (screen === "access" && agent) page = <MacAccessStep name={called} id={accessAt} onPage={(p) => (setDir(1), setAccessAt(p))} onDone={() => goTo(macHere ? "apple" : "ai")} busy={busy} />;
   else if (screen === "apple" && agent) page = <AppleAppsStep name={called} device={deviceLabel} onDone={(apps) => void appleDone(apps)} busy={busy} />;
+  else if (screen === "apps" && agent) page = <AppsStep name={called} channelId={sent?.channelId ?? chatId} after={sent?.messageId ?? agent.settings.setup?.picks?.messageId ?? null} onApple={appleOn} onDone={() => toChat({ path, on: [], off: [] })} />;
   else if (screen === "ai" && agent)
     page = (
       <AIStep
         key={agent.id}
         agentId={agent.id}
         device={device}
+        simple={path === "simple"}
         onBusy={setBusy}
         onDone={(channelId) => {
           setChatId(channelId);
-          if (away) {
-            setAwayKept(true);
-            goTo("away");
-          } else afterAway(channelId);
+          if (adv) goTo("can");
+          else afterAI(channelId);
         }}
       />
     );
-  else if (screen === "away" && agent) page = <AwayStep onDone={() => afterAway(chatId)} />;
+  else if (screen === "where" && agent) page = <WhereStep name={called} where={where} onWhere={setWhere} device={mine ? deviceLabel : null} onNext={() => void whereNext()} busy={busy} />;
+  else if (screen === "can" && agent) page = <CanStep name={called} access={access} onAccess={setAccess} onNext={() => void canNext()} busy={busy} />;
+  else if (screen === "away" && agent) page = <AwayStep advanced={adv} onDone={() => afterAway(chatId)} />;
   else
     page = (
       <AgentStep

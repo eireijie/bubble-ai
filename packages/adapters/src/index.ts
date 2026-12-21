@@ -24,7 +24,7 @@ export { AcpConnection, acpAdapter, acpIsolationArgs, acpCommands, acpUsage, acp
 export const adapters: Record<string, HarnessAdapter> = {
   [claudeCode.id]: claudeCode,
   [codex.id]: codex,
-  ...Object.fromEntries(HARNESSES.filter((h) => h.protocol === "acp").map((h) => [h.id, acpAdapter({ id: h.id, label: h.label, binary: h.binary, args: h.acpArgs ?? [], vm: { binary: h.binary, args: h.acpArgs ?? [] } })])),
+  ...Object.fromEntries(HARNESSES.filter((h) => h.protocol === "acp").map((h) => [h.id, acpAdapter({ id: h.id, label: h.label, binary: h.binary, args: h.acpArgs ?? [], ...(h.cli ? { cli: h.cli } : {}), vm: { binary: h.binary, args: h.acpArgs ?? [] } })])),
 };
 
 /** A device's own harness settings in node.json: overrides for known ones, or new ACP agents ("acp:<name>"). */

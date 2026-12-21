@@ -1,4 +1,7 @@
-import { Check, Loader2 } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Check, Copy, Loader2, X } from "lucide-react";
+import { copyText } from "../../clipboard.ts";
+import { ProviderLogo } from "../../components/HarnessLogo.tsx";
 import { cx } from "../../components/ui.tsx";
 import { agentInstructions } from "../../onboardingV3.ts";
 import { BubbleSlot } from "./Stage.tsx";
@@ -23,7 +26,7 @@ export function andList(xs: readonly string[]): string {
 
 // --- How it starts -------------------------------------------------------------------------------
 
-/** Simple or Advanced, each shown, not described: a chat that starts right away, or goals and apps picked first. */
+/** Simple or Advanced, each shown, not described: a chat that starts right away, or its setup picked first. */
 export function StartStep({ name, path, onPath, onNext }: { name: string; path: SetupPath; onPath: (p: SetupPath) => void; onNext: () => void }) {
   return (
     <div className="flex w-full max-w-[600px] flex-col items-center">
@@ -31,29 +34,33 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
       <h1 className="ob-title mt-5">How should {name} start?</h1>
       <div role="radiogroup" aria-label="How it starts" className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
         <button type="button" role="radio" aria-checked={path === "simple"} onClick={() => onPath("simple")} className="ob-tile flex flex-col gap-3 p-3">
-          <div className="ob-demo ob-demo-adv" aria-hidden>
-            <span className="chip c1">My days</span>
-            <span className="chip c2">Messages</span>
-            <span className="chip c3">Trips</span>
-            <span className="chip r1">Calendar ✓</span>
-            <span className="chip r2">Gmail ✓</span>
+          <div className="ob-demo ob-demo-simple" aria-hidden>
+            <span className="msg me m1" />
+            <span className="msg m2" />
+            <span className="msg m3" />
           </div>
           <span className="px-1 pb-1">
             <span className="block text-[15px] font-semibold">Simple</span>
-            <span className="block text-[13px] text-muted">Say what you need, then chat</span>
+            <span className="block text-[13px] text-muted">Pick an AI, then chat</span>
           </span>
         </button>
         <button type="button" role="radio" aria-checked={path === "advanced"} onClick={() => onPath("advanced")} className="ob-tile flex flex-col gap-3 p-3">
-          <div className="ob-demo ob-demo-adv" aria-hidden>
-            <span className="chip c1">My days</span>
-            <span className="chip c2">Messages</span>
-            <span className="chip c3">Trips</span>
-            <span className="chip r1">Calendar ✓</span>
-            <span className="chip r2">Gmail ✓</span>
+          <div className="ob-demo ob-demo-set" aria-hidden>
+            {[
+              ["Works on", "Shared desktop"],
+              ["Runs in", "Claude Code"],
+              ["Can", "Edit files"],
+              ["Away", "Tailscale"],
+            ].map(([k, v], i) => (
+              <span key={k} className={`row r${i + 1}`}>
+                <span className="k">{k}</span>
+                <span className="v">{v}</span>
+              </span>
+            ))}
           </div>
           <span className="px-1 pb-1">
             <span className="block text-[15px] font-semibold">Advanced</span>
-            <span className="block text-[13px] text-muted">Goals and apps first</span>
+            <span className="block text-[13px] text-muted">Choose where it works and what it can do</span>
           </span>
         </button>
       </div>
@@ -110,11 +117,26 @@ export const firstName = (person: string) => person.trim().split(/\s+/)[0] ?? ""
 
 const picked = (goals: readonly string[]) => SETUP_GOALS.filter((g) => goals.includes(g.id));
 
+/** About you, in your words: who you are, what you do, what you want. (A plain string is the older single "About me".) */
+export type About = { who: string; work: string; goal: string };
+export const NO_ABOUT: About = { who: "", work: "", goal: "" };
+const tidy = (t: string) => t.trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
+/** About you as sentences: "About me: …. What I do: …. What I'm working toward: …." */
+export function aboutText(about: About | string): string {
+  if (typeof about === "string") return tidy(about) ? `About me: ${tidy(about)}.` : "";
+  return [
+    tidy(about.who) && `About me: ${tidy(about.who)}.`,
+    tidy(about.work) && `What I do: ${tidy(about.work)}.`,
+    tidy(about.goal) && `What I'm working toward: ${tidy(about.goal)}.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** What you'd like help with and about you, in plain words: the middle of your first message. */
-export function picksMessage(goals: readonly string[], about: string): string {
+export function picksMessage(goals: readonly string[], about: About | string): string {
   const want = picked(goals).map((g) => g.want);
-  const known = about.trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "");
-  return [want.length ? `I'd like help ${andList(want)}.` : "I'm not sure yet what I'd like help with.", known ? `About me: ${known}.` : ""].filter(Boolean).join(" ");
+  return [want.length ? `I'd like help ${andList(want)}.` : "I'm not sure yet what I'd like help with.", aboutText(about)].filter(Boolean).join(" ");
 }
 
 const TALK_LINE: Record<Talk, string> = { short: "Keep it short", friendly: "Keep it friendly", thorough: "Be thorough" };
@@ -124,72 +146,134 @@ const WHEN_LINE: Record<CheckIn, string> = { morning: "check in each morning", e
  * Your first message to the agent, written from the picks (board 16b), and exactly what is sent:
  * "Hi Juno, I'm Sam. I'd like help keeping my days on track. About me: … Keep it friendly, and check in each morning."
  */
-export function introMessage(name: string, person: string, goals: readonly string[], about: string, talk: Talk, when: CheckIn): string {
+export function introMessage(name: string, person: string, goals: readonly string[], about: About | string, talk: Talk, when: CheckIn): string {
   const first = firstName(person);
   const hi = `Hi ${name}${first ? `, I'm ${first}` : ""}.`;
   return [hi, picksMessage(goals, about), `${TALK_LINE[talk]}, and ${WHEN_LINE[when]}.`].join(" ").slice(0, 2000);
 }
 
 /** The agent's instructions from Introduce yourself: the usual start, what it helps with, about the person, how it talks, when it checks in. */
-export function yoursInstructions(name: string, person: string, goals: readonly string[], talk: Talk, when: CheckIn, about = ""): string {
+export function yoursInstructions(name: string, person: string, goals: readonly string[], talk: Talk, when: CheckIn, about: About | string = ""): string {
   const who = firstName(person) || "them";
   const base = agentInstructions(name, person, "", [], picked(goals).map((g) => g.want).join(", "));
-  const known = about.trim().replace(/\s+/g, " ").replace(/[.\s]+$/, "").slice(0, 500);
-  const me = known ? `About ${who}, in their words: "${known}."` : "";
+  const known = aboutText(about).slice(0, 900);
+  const me = known ? `About ${who}, in their words: "${known}"` : "";
   const style = { short: "Keep messages short: one or two lines.", friendly: "Be warm and friendly, with enough detail to act on.", thorough: "Give full detail, and say what you've already done." }[talk];
   const check = { morning: `Each morning, message ${who} with what needs them.`, evening: `Each evening, message ${who} with what happened and what needs them.`, needed: `Only message ${who} when something matters.` }[when];
   return [base, me, style, check].filter(Boolean).join(" ");
 }
 
-/** Introduce yourself to {name} (board 16b, was Make it yours): your picks write your first message, shown on the right as you'll send it. */
-export function YoursStep({ name, person, goals, onGoals, about, onAbout, talk, onTalk, when, onWhen, onNext, busy }: { name: string; person: string; goals: string[]; onGoals: (g: string[]) => void; about: string; onAbout: (a: string) => void; talk: Talk; onTalk: (t: Talk) => void; when: CheckIn; onWhen: (w: CheckIn) => void; onNext: () => void; busy?: boolean; look?: Pick<GhostAppearance, "color" | "color2" | "bubble">; seed?: string }) {
-  const msg = introMessage(name, person, goals, about, talk, when);
+/** "Hi Larry, I'm Sam." then what you wrote, as one message: exactly what Introduce yourself sends. */
+export function helloMessage(name: string, person: string, about: string, broughtIn = false): string {
+  const first = firstName(person);
+  const said = about.trim();
+  const more = broughtIn ? "I also brought in what my other AI knows about me; it's in your memory." : "";
+  return [`Hi ${name}${first ? `, I'm ${first}` : ""}.`, said, more].filter(Boolean).join(" ").slice(0, 2000);
+}
+
+/** What you ask your old AI for: everything it knows about you, as plain notes, nothing secret. */
+export const BRING_IN_ASK =
+  "Write down everything you know about me from our chats and your memory: who I am, my work or businesses, my goals and projects, the people in my life, my routines, the apps and tools I use, and how I like answers. Plain bullet points, under 400 words. Leave out passwords, account numbers and anything secret.";
+/** Where to ask it: the question goes in for you where the site allows it. */
+const BRING_IN_FROM = [
+  { id: "openai", name: "ChatGPT", url: (q: string) => `https://chatgpt.com/?q=${encodeURIComponent(q)}` },
+  { id: "anthropic", name: "Claude", url: (q: string) => `https://claude.ai/new?q=${encodeURIComponent(q)}` },
+  { id: "google", name: "Gemini", url: () => "https://gemini.google.com/app" },
+] as const;
+/** The most of it kept: one memory note. */
+export const BRING_IN_MAX = 4000;
+
+/** Bring in what your AI knows: ask it (the question is copied and opened there), paste its answer back. */
+function BringIn({ known, onKnown, onClose }: { known: string; onKnown: (k: string) => void; onClose: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => void copyText(BRING_IN_ASK).then(() => setCopied(true));
   return (
-    <div className="flex w-full max-w-[584px] flex-col items-center">
+    <div className="ob-bringin mt-3 w-full rounded-[18px] border border-line p-3.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[13.5px] font-medium text-ink">Ask your AI</span>
+        <button type="button" onClick={onClose} aria-label="Close" className="grid size-7 place-items-center rounded-full text-muted outline-none hover:text-ink focus-visible:bg-ink/[0.06]">
+          <X size={15} aria-hidden />
+        </button>
+      </div>
+      <div className="mt-2 grid grid-cols-3 gap-2">
+        {BRING_IN_FROM.map((a) => (
+          <a key={a.id} href={a.url(BRING_IN_ASK)} target="_blank" rel="noreferrer" onClick={copy} className="flex h-10 items-center justify-center gap-2 rounded-xl bg-ink/[0.05] text-[13.5px] text-ink outline-none hover:bg-ink/[0.09] focus-visible:bg-ink/[0.09]">
+            <ProviderLogo provider={a.id} size={16} />
+            {a.name}
+          </a>
+        ))}
+      </div>
+      <button type="button" onClick={copy} className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] text-muted outline-none hover:text-ink focus-visible:underline">
+        {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+        {copied ? "Question copied" : "Copy the question"}
+      </button>
+      <textarea
+        aria-label="Your AI's answer"
+        value={known}
+        onChange={(e) => onKnown(e.target.value.slice(0, BRING_IN_MAX))}
+        rows={4}
+        placeholder="Paste its answer here"
+        className={cx("ob-answer mt-2.5 block w-full resize-none rounded-[14px] px-3 py-2 text-[13.5px] leading-[1.4] outline-none", known.trim() ? "filled" : "")}
+      />
+    </div>
+  );
+}
+
+/** Introduce yourself to {name}: the agent asks about you in one line, you answer in your own words. Nothing else on the page. */
+export function YoursStep({ name, about, onAbout, known = "", onKnown, onNext, busy }: { name: string; about: string; onAbout: (a: string) => void; known?: string; onKnown?: (k: string) => void; onNext: () => void; busy?: boolean }) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  const [bringing, setBringing] = useState(!!known.trim());
+  // "Not sure what to say?": the agent asks one easy question at a time instead, in the same bubble
+  const [easy, setEasy] = useState(-1);
+  // the answer grows with what's typed, so the text never runs into its edges; past ~12 lines it scrolls
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 320)}px`;
+  }, [about, easy]);
+  const askEasy = () => {
+    setEasy((i) => (i + 1) % EASY.length);
+    box.current?.focus();
+  };
+  return (
+    <div className="flex w-full max-w-[480px] flex-col items-center">
       <BubbleSlot size={60} />
       <h1 className="ob-title mt-3">Introduce yourself to {name}</h1>
-      <p className="ob-sub mt-1! text-[14px]!">Tap what fits. It becomes your first message.</p>
-      <div className="mt-[18px] w-full px-0.5 text-[12.5px] text-muted" id="ob-help">
-        I’d like help with
+      <div className="mt-6 w-full">
+        <div className="bubble them max-w-[88%]! text-[14.5px] leading-[1.4]!">{easy < 0 ? <>Hi, I'm {name}. Tell me about you: who you are, what you do, and what you want to get done.</> : EASY[easy].ask}</div>
       </div>
-      <div className="mt-[7px] grid w-full grid-cols-1 gap-[7px] sm:grid-cols-2" aria-labelledby="ob-help" role="group">
-        {SETUP_GOALS.map((g) => {
-          const on = goals.includes(g.id);
-          return (
-            <button key={g.id} type="button" aria-pressed={on} onClick={() => onGoals(on ? goals.filter((x) => x !== g.id) : [...goals, g.id])} className="ob-tile flex h-[42px] items-center gap-2 px-3">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0 opacity-85">
-                <path d={g.icon} />
-              </svg>
-              <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{g.label}</span>
-              <span aria-hidden className={cx("grid size-[18px] shrink-0 place-items-center rounded-full text-white transition-[background-color,opacity] duration-200", on ? "bg-wisp opacity-100" : "opacity-0")}>
-                <Check size={11} strokeWidth={3.2} />
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <label className="mt-3.5 w-full px-0.5 text-[12.5px] text-muted" htmlFor="ob-about">
-        About me
-      </label>
-      <input
-        id="ob-about"
+      <textarea
+        ref={box}
+        aria-label={`Your answer to ${name}`}
         value={about}
         onChange={(e) => onAbout(e.target.value)}
-        maxLength={300}
-        placeholder="I work weekends, I’m a student, I love hiking…"
-        className="ob-field mt-[7px] h-[42px]! w-full rounded-[11px]! px-3.5!"
+        maxLength={1500}
+        rows={4}
+        placeholder={easy < 0 ? "I'm Sam, a nurse on night shifts in Austin. Training for a half marathon and saving for a trip to Japan." : EASY[easy].example}
+        className={cx("ob-answer mt-3 ml-auto block min-h-[86px] w-[88%] resize-none rounded-[18px] px-3.5 py-2.5 text-[14.5px] leading-[1.4] outline-none", about.trim() ? "filled" : "")}
       />
-      <div className="mt-3 flex w-full flex-col gap-[7px]">
-        <Seg label="Talk to me" value={talk} options={TALK} onPick={onTalk} />
-        <Seg label="Check in" value={when} options={WHEN} onPick={onWhen} />
+      <div className="mt-2 flex w-full items-center justify-between gap-3">
+        {onKnown && !bringing ? (
+          <button type="button" onClick={() => setBringing(true)} className="ob-quiet inline-flex items-center gap-1.5 text-[13px] text-muted!">
+            <span className="flex -space-x-1" aria-hidden>
+              {BRING_IN_FROM.map((a) => (
+                <span key={a.id} className="grid size-[18px] place-items-center rounded-full bg-panel ring-2 ring-panel">
+                  <ProviderLogo provider={a.id} size={13} />
+                </span>
+              ))}
+            </span>
+            Bring in what your AI knows
+          </button>
+        ) : (
+          <span />
+        )}
+        <button type="button" onClick={askEasy} className="ob-quiet text-[13px] text-muted!">
+          {easy < 0 ? "Not sure what to say?" : "Ask me another"}
+        </button>
       </div>
-      {/* your first message, on the right like any message you send; it is exactly what goes to the agent */}
-      <div className="mt-4 flex w-full justify-end" aria-live="polite">
-        <div className="bubble me max-w-[88%]! text-[14.5px] leading-[1.4]!" data-testid="intro-message">
-          {msg}
-        </div>
-      </div>
-      <button type="button" onClick={onNext} disabled={busy} className="ob-primary mt-4 w-full max-w-[260px]">
+      {onKnown && bringing ? <BringIn known={known} onKnown={onKnown} onClose={() => (onKnown(""), setBringing(false))} /> : null}
+      <button type="button" onClick={onNext} disabled={busy} className="ob-primary mt-6 w-full max-w-[260px]">
         {busy && <Loader2 size={16} className="animate-spin" aria-hidden />}
         Send to {name}
       </button>
@@ -197,17 +281,10 @@ export function YoursStep({ name, person, goals, onGoals, about, onAbout, talk, 
   );
 }
 
-function Seg<T extends string>({ label, value, options, onPick }: { label: string; value: T; options: { id: T; label: string }[]; onPick: (v: T) => void }) {
-  return (
-    <div className="flex items-center gap-2.5">
-      <span className="w-[78px] shrink-0 truncate text-[12.5px] text-muted">{label}</span>
-      <div role="radiogroup" aria-label={label} className="ob-seg ob-seg-fill ob-seg-wide min-w-0 flex-1">
-        {options.map((o) => (
-          <button key={o.id} type="button" role="radio" aria-checked={value === o.id} onClick={() => onPick(o.id)}>
-            {o.label}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
+/** Easy questions the agent asks one at a time when someone doesn't know what to say. */
+const EASY = [
+  { ask: "Easy one: what does a normal day look like for you?", example: "Classes in the morning, shifts at the café most evenings." },
+  { ask: "What's something you keep meaning to do but never get to?", example: "Sorting out my budget, and calling my grandma more." },
+  { ask: "Who are the people you'd want me to remember?", example: "My partner Jo, my sister Mia, and my best friend Leo." },
+  { ask: "What would make this week go better?", example: "Not forgetting the dentist on Thursday." },
+];

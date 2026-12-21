@@ -57,15 +57,12 @@ export function useMacPermissions(on: boolean) {
 export function DeviceStep({ name, device, onAnswer, busy }: { name: string; device: string; onAnswer: (allow: boolean, deviceName: string) => void; busy?: boolean }) {
   const [called, setCalled] = useState(device);
   const deviceName = called.trim() || device;
-  // one at a time, in turn; pointing at (or clicking) a line shows that one
-  const [playing, setPlaying] = useState(0);
-  const [held, setHeld] = useState<number | null>(null);
+  // one at a time, in turn; a dot jumps to that one (and the timer starts over)
+  const [on, setOn] = useState(0);
   useEffect(() => {
-    if (held !== null) return;
-    const t = setInterval(() => setPlaying((i) => (i + 1) % CAN.length), 3500);
-    return () => clearInterval(t);
-  }, [held]);
-  const on = held ?? playing;
+    const t = setTimeout(() => setOn((i) => (i + 1) % CAN.length), 3500);
+    return () => clearTimeout(t);
+  }, [on]);
   return (
     <div className="flex w-full max-w-[560px] flex-col items-center">
       {/* one computer on top, showing each thing in turn (four tiles at once felt crowded) */}
@@ -96,22 +93,18 @@ export function DeviceStep({ name, device, onAnswer, busy }: { name: string; dev
         />
         <Pencil size={12} aria-hidden className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-faint group-focus-within:text-ink" />
       </div>
-      <ul className="mt-5 grid w-full max-w-[420px] grid-cols-2 gap-x-6 gap-y-1" aria-label={`What ${name} can do`}>
+      {/* one quiet line for what the laptop shows, plus dots (owner, 2026-12-06: the four-line list,
+          changing on hover, was bothering) */}
+      <p key={CAN[on].id} className="dv-cap mt-5 text-center text-[14px] text-muted" aria-live="polite">
+        {CAN[on].text}
+      </p>
+      <span className="mt-2.5 flex items-center gap-1.5" role="group" aria-label={`What ${name} can do`}>
         {CAN.map((d, i) => (
-          <li key={d.id} className="flex min-h-8 items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => (setPlaying(i), setHeld(null))}
-              onMouseEnter={() => setHeld(i)}
-              onMouseLeave={() => (setPlaying(i), setHeld(null))}
-              className={cx("flex items-center gap-2 text-left text-[14px] outline-none transition-colors duration-200", i === on ? "font-medium text-ink" : "text-muted hover:text-ink")}
-            >
-              <span aria-hidden className={cx("size-1.5 rounded-full transition-colors duration-200", i === on ? "bg-wisp" : "bg-line2")} />
-              {d.text}
-            </button>
-          </li>
+          <button key={d.id} type="button" aria-label={d.text} aria-current={i === on} onClick={() => setOn(i)} className="grid h-5 place-items-center px-0.5 outline-none">
+            <i className={cx("block h-1.5 rounded-full transition-all duration-200", i === on ? "w-4 bg-ink" : "w-1.5 bg-line2")} />
+          </button>
         ))}
-      </ul>
+      </span>
       <button type="button" onClick={() => onAnswer(true, deviceName)} disabled={busy} data-testid="ob-device-allow" className="ob-primary mt-6 w-full max-w-[280px]">
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
         Allow

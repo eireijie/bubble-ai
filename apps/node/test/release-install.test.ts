@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { HARNESSES, harnessInfo, offerToSetUp, oneTapInstall, splitDetails } from "@bubble-ai/core";
-import { GOOSE_RELEASE, installRelease, type PinnedRelease } from "../src/release-install.ts";
+import { CURSOR_RELEASE, GOOSE_RELEASE, installRelease, type PinnedRelease } from "../src/release-install.ts";
 
 const temporary: string[] = [];
 afterEach(() => temporary.splice(0).forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
@@ -32,12 +32,12 @@ describe("Goose's pinned release", () => {
     }
   });
 
-  it("makes Goose one tap, and keeps Cursor (no hashes or fixed versions to pin) out of the pickers until it's installed", () => {
+  it("makes Goose, Cursor (pinned and hashed by Bubble AI, 2026-12-08) and Mistral Vibe (uv) one tap", () => {
     expect(harnessInfo("goose")?.install?.installer).toBe("release");
-    expect(oneTapInstall("goose")).toBe(true);
-    expect(oneTapInstall("cursor")).toBe(false);
-    expect(offerToSetUp("cursor", false)).toBe(false);
-    expect(offerToSetUp("cursor", true)).toBe(true);
+    for (const id of ["goose", "cursor", "vibe"]) {
+      expect(oneTapInstall(id)).toBe(true);
+      expect(offerToSetUp(id, false)).toBe(true);
+    }
   });
 
   it("is the same list of one-tap installs the iPhone app offers", () => {
@@ -72,6 +72,19 @@ describe.skipIf(process.platform === "win32")("installing from a release", () =>
     await installRelease(standIn(newer, "linux-x64"), { dest, device: "laptop", platform: "linux", arch: "x64", download: async () => newer });
     expect(execFileSync(path.join(dest, "goose"), { encoding: "utf8" }).trim()).toBe("goose 1.60.0");
     expect(fs.readdirSync(dest)).toEqual(["goose"]);
+  });
+
+  it("keeps a whole-folder release (Cursor's, with its own Node.js) by version and links its program", async () => {
+    const archive = tarball({ "dist-package/cursor-agent": "#!/bin/sh\nhere=$(dirname \"$(readlink \"$0\" || echo \"$0\")\")\ncat \"$here/version.txt\"\n", "dist-package/version.txt": "2026.12.04\n" });
+    const dest = path.join(tmp(), "harnesses", "bin");
+    const pin: PinnedRelease = { ...CURSOR_RELEASE, files: { "linux-x64": { file: "cursor-test.tar.gz", sha256: sha(archive) } } };
+    expect(await installRelease(pin, { dest, device: "laptop", platform: "linux", arch: "x64", download: async () => archive })).toBe(`Cursor ${CURSOR_RELEASE.version} is installed.`);
+    fs.chmodSync(path.join(path.dirname(dest), "lib", "cursor-agent", CURSOR_RELEASE.version, "cursor-agent"), 0o755);
+    expect(fs.lstatSync(path.join(dest, "cursor-agent")).isSymbolicLink()).toBe(true);
+    expect(execFileSync(path.join(dest, "cursor-agent"), { encoding: "utf8" }).trim()).toBe("2026.12.04");
+    // again (an update) swaps the link, nothing left over
+    await installRelease(pin, { dest, device: "laptop", platform: "linux", arch: "x64", download: async () => archive });
+    expect(fs.readdirSync(dest)).toEqual(["cursor-agent"]);
   });
 
   it("refuses a download that isn't the pinned file, and installs nothing", async () => {

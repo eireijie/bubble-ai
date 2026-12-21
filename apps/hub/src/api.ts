@@ -1563,7 +1563,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const agent = store.updateAgent(created.id, { settings: body.settings as AgentSettings })!;
     const general = store.channelByName(c.workspaceId, "general");
     if (general) store.addChannelMember(general.id, { kind: "agent", id: agent.id });
-    await vaultOf(c).write(soulPath(agent.id), body.soul ?? soulTemplate(agent.name, agent.handle), commitAuthor(c), `Create soul for @${agent.handle}`);
+    // the agent exists now: a memory folder that can't save (its git history broken) mustn't turn that
+    // into an error, or the person's next try is refused with "handle taken". It runs without a soul
+    // file until one is written.
+    await vaultOf(c)
+      .write(soulPath(agent.id), body.soul ?? soulTemplate(agent.name, agent.handle), commitAuthor(c), `Create soul for @${agent.handle}`)
+      .catch((err) => req.log.error({ err, agentId: agent.id }, "couldn't save the new agent's soul"));
     await hub.ensureBuiltinSkills([agent.id]);
     // it speaks first: hello, then a few questions to get to know whoever made it
     if (greet !== "later") greetNewAgent(hub, agent, c.actor.kind === "user" ? c.actor.id : null);

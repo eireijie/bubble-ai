@@ -363,7 +363,7 @@ export class WispClient {
     return this.request<{ done: boolean; left: string[]; watched: ({ label: string; watching: true; watchId: string } | { label: string; watching: false; why: string })[] }>("POST", "/api/setup-step", s);
   }
   /** Suggest apps to connect: a card with a one-tap Connect on each goes under this reply. */
-  connectSuggest(apps: { id: string; why?: string }[]) {
+  connectSuggest(apps: { id: string; name?: string; why?: string }[]) {
     return this.request<{ shown: string[]; unknown: string[]; valid?: string[] }>("POST", "/api/connect-suggest", { apps });
   }
   routines() {
