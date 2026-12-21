@@ -32,7 +32,7 @@ import "../round11-agent.css";
 const to = (agent: Agent, t: AgentTab) => href({ view: "agents", agentId: agent.id, tab: t });
 
 /** One row of a group (board .li): an icon, its name, and on the right what it is set to, with › when it opens something. */
-function Row({ icon, label, value, href: link, onClick, children }: { icon?: ReactNode; label: ReactNode; value?: ReactNode; href?: string; onClick?: () => void; children?: ReactNode }) {
+function Row({ icon, label, value, hint, href: link, onClick, children }: { icon?: ReactNode; label: ReactNode; value?: ReactNode; hint?: string; href?: string; onClick?: () => void; children?: ReactNode }) {
   const inner = (
     <>
       {icon}
@@ -43,8 +43,10 @@ function Row({ icon, label, value, href: link, onClick, children }: { icon?: Rea
       </span>
     </>
   );
-  if (link) return <a href={link} className="r11-li">{inner}</a>;
-  if (onClick) return <button type="button" onClick={onClick} className="r11-li">{inner}</button>;
+  const shown = hint ?? (typeof value === "string" || typeof value === "number" ? String(value) : "");
+  const name = typeof label === "string" ? (shown ? `${label}, ${shown}` : label) : undefined;
+  if (link) return <a href={link} className="r11-li" aria-label={name}>{inner}</a>;
+  if (onClick) return <button type="button" onClick={onClick} className="r11-li" aria-label={name}>{inner}</button>;
   return <div className="r11-li">{inner}</div>;
 }
 
@@ -293,7 +295,7 @@ function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
   const can = canEdit && choices.length > 0;
   return (
     <>
-      <Row icon={<Monitor size={18} strokeWidth={1.8} />} label="Runs on" onClick={can ? () => setOpen((o) => !o) : undefined}>
+      <Row icon={<Monitor size={18} strokeWidth={1.8} />} label="Runs on" hint={busy ? undefined : typeof label === "string" ? label : undefined} onClick={can ? () => setOpen((o) => !o) : undefined}>
         {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <span className="truncate">{label}</span>}
       </Row>
       {open && (

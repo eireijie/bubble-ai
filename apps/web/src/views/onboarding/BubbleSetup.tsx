@@ -31,7 +31,7 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
       <BubbleSlot size={96} />
       <h1 className="ob-title mt-5">How should {name} start?</h1>
       <div role="radiogroup" aria-label="How it starts" className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
-        <button type="button" role="radio" aria-checked={path === "simple"} onClick={() => onPath("simple")} className="ob-tile flex flex-col gap-3 p-3">
+        <button type="button" role="radio" aria-label="Simple, Chat now" aria-checked={path === "simple"} onClick={() => onPath("simple")} className="ob-tile flex flex-col gap-3 p-3">
           <div className="ob-demo ob-demo-simple" aria-hidden>
             <span className="msg m1" />
             <span className="msg me m2" />
@@ -42,7 +42,7 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
             <span className="block text-[13px] text-muted">Chat now</span>
           </span>
         </button>
-        <button type="button" role="radio" aria-checked={path === "advanced"} onClick={() => onPath("advanced")} className="ob-tile flex flex-col gap-3 p-3">
+        <button type="button" role="radio" aria-label="Advanced, Goals and apps first" aria-checked={path === "advanced"} onClick={() => onPath("advanced")} className="ob-tile flex flex-col gap-3 p-3">
           <div className="ob-demo ob-demo-adv" aria-hidden>
             <span className="chip c1">My days</span>
             <span className="chip c2">Messages</span>
@@ -75,7 +75,7 @@ export type SetupWhere = "shared" | "device" | "none";
  */
 export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { name: string; where: SetupWhere; onWhere: (w: SetupWhere) => void; sharedOk: boolean; onNext: () => void; busy?: boolean }) {
   const tile = (id: SetupWhere, title: string, sub: string, demo: ReactNode, disabled = false) => (
-    <button key={id} type="button" role="radio" aria-checked={where === id} disabled={disabled} onClick={() => onWhere(id)} data-testid={`ob-where-${id}`} className={cx("ob-tile flex flex-col gap-3 p-3", disabled && "opacity-45")}>
+    <button key={id} type="button" role="radio" aria-label={`${title}, ${sub}`} aria-checked={where === id} disabled={disabled} onClick={() => onWhere(id)} data-testid={`ob-where-${id}`} className={cx("ob-tile flex flex-col gap-3 p-3", disabled && "opacity-45")}>
       <div className="ob-demo" aria-hidden>
         {demo}
       </div>
