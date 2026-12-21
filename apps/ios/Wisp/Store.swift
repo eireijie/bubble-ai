@@ -107,7 +107,17 @@ final class Store {
   var activityRun: [String: String] = [:]
   var activitySince: [String: Date] = [:]
   /** replies being written right now, by run, until the posted message replaces them */
-  var liveRuns: [String: LiveRun] = [:]
+  var liveRuns: [String: LiveRun] = [:] {
+    didSet {
+      let slots = LiveSlot.of(liveRuns)
+      if slots != liveSlots { liveSlots = slots }
+    }
+  }
+  /**
+   * Which runs are writing where, without their words: changes only when a run starts or ends. A chat's
+   * list reads this, not liveRuns, so a streamed word redraws the reply being written and not every message.
+   */
+  private(set) var liveSlots: [LiveSlot] = []
   /** the message each composer is replying to, by conversation (ComposerDrafts.key) */
   var replying: [String: ReplyTarget] = [:]
   var connected = false

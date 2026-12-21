@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import Wisp
 
@@ -167,5 +168,48 @@ final class ChatScrollTests: XCTestCase {
     XCTAssertEqual(ChatScroll.distance(contentHeight: 2000, offsetY: 700, containerHeight: 800), 500)
     // a bottom content inset is part of what can be scrolled to
     XCTAssertEqual(ChatScroll.distance(contentHeight: 2000, offsetY: 1234, containerHeight: 800, bottomInset: 34), 0)
+  }
+}
+
+/** A streamed word redraws the reply being written, not the chat's whole list of messages. */
+@MainActor
+final class LiveSlotsTests: XCTestCase {
+  private final class Flag: @unchecked Sendable { var on = false }
+
+  private func text(_ store: Store, run: String, _ words: String, thread: String? = nil) {
+    store.applyLive(runId: run, agentId: "a1", channelId: "c1", threadId: thread, type: "text", text: words)
+  }
+
+  func testWordsDoNotChangeWhichRunsAreWriting() {
+    let store = Store(loadSession: false, persistToken: { _ in })
+    text(store, run: "r1", "Hi")
+    XCTAssertEqual(store.streamingIds(in: "c1", thread: nil), ["r1"])
+
+    let listChanged = Flag()
+    withObservationTracking { _ = store.streamingIds(in: "c1", thread: nil) } onChange: { listChanged.on = true }
+    let lengthChanged = Flag()
+    withObservationTracking { _ = store.liveLength(in: "c1", thread: nil) } onChange: { lengthChanged.on = true }
+
+    text(store, run: "r1", " there")
+    XCTAssertEqual(store.liveRuns["r1"]?.text, "Hi there")
+    XCTAssertEqual(store.liveLength(in: "c1", thread: nil), 8)
+    XCTAssertTrue(lengthChanged.on, "what follows the words still hears them")
+    XCTAssertFalse(listChanged.on, "the list of runs did not change, so a chat's list is not told to redraw")
+  }
+
+  func testARunStartingOrEndingChangesTheSlots() {
+    let store = Store(loadSession: false, persistToken: { _ in })
+    text(store, run: "r2", "a")
+    text(store, run: "r1", "b")
+    text(store, run: "r3", "c", thread: "t1")
+    XCTAssertEqual(store.streamingIds(in: "c1", thread: nil), ["r1", "r2"], "oldest first, as the chat shows them")
+    XCTAssertEqual(store.streamingIds(in: "c1", thread: "t1"), ["r3"])
+    XCTAssertEqual(store.streamingIds(in: "c1", thread: nil), store.streaming(in: "c1", thread: nil).map(\.id))
+
+    let changed = Flag()
+    withObservationTracking { _ = store.streamingIds(in: "c1", thread: nil) } onChange: { changed.on = true }
+    store.clearLive(agent: "a1")
+    XCTAssertTrue(changed.on)
+    XCTAssertTrue(store.liveSlots.isEmpty)
   }
 }

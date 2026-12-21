@@ -145,7 +145,7 @@ struct ChannelView: View {
         }
         if store.messages[channel.id] == nil {
           ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
-        } else if list.isEmpty && store.streaming(in: channel.id, thread: nil).isEmpty {
+        } else if list.isEmpty && store.streamingIds(in: channel.id, thread: nil).isEmpty {
           EmptyChannel(channel: current, onAddAgent: { showTeam = true }, onAddFiles: { attachTrigger += 1 }, onInvite: { showDetails = true })
         }
         ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
@@ -159,14 +159,16 @@ struct ChannelView: View {
             thread: ThreadRef(channelId: channel.id, rootId: m.id), working: inThreads.filter { store.activityThread[$0.id] == m.id || (store.activityPath[$0.id] ?? []).contains(m.id) })
             .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
         }
+        // the live part of the chat (working avatars, replies being written) reads the streamed words in its
+        // own child views; this body only sees which runs exist, so a streamed word doesn't rebuild the list above
         WorkingRows(channel: current)
-        ForEach(store.streaming(in: channel.id, thread: nil)) { StreamingRow(run: $0).workingArrival() }
+        ForEach(store.streamingIds(in: channel.id, thread: nil), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
       // 8 of its own + the 8 the bottom safe-area inset used to add as its default spacing (Bottom.barGap)
       .padding(.bottom, 8 + Bottom.barGap)
       .messageArrivals(list.last?.id, settled: settled)
-      .messageArrivals(store.streaming(in: channel.id, thread: nil).map(\.id), settled: settled)
+      .messageArrivals(store.streamingIds(in: channel.id, thread: nil), settled: settled)
     }
     .defaultScrollAnchor(.bottom)
     // only band changes reach the action, and `away` is set without an animation: an animated change here
@@ -488,12 +490,12 @@ struct ThreadView: View {
             composerThread: ref.rootId)
             .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
         }
-        ForEach(store.streaming(in: ref.channelId, thread: ref.rootId)) { StreamingRow(run: $0).workingArrival() }
+        ForEach(store.streamingIds(in: ref.channelId, thread: ref.rootId), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
       .padding(.bottom, Bottom.barGap)
       .messageArrivals(replies.last?.id, settled: settled)
-      .messageArrivals(store.streaming(in: ref.channelId, thread: ref.rootId).map(\.id), settled: settled)
+      .messageArrivals(store.streamingIds(in: ref.channelId, thread: ref.rootId), settled: settled)
     }
     .defaultScrollAnchor(.bottom)
     .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in

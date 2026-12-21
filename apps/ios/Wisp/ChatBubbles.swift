@@ -243,6 +243,19 @@ struct PulseDots: View {
 }
 
 /**
+ * The reply a run is writing, looked up by its id. Its own view, so only this row reads the streamed
+ * words: a chat's list holds just the run ids (Store.streamingIds) and isn't rebuilt for every word.
+ */
+struct LiveReplyRow: View {
+  @Environment(Store.self) private var store
+  var runId: String
+
+  var body: some View {
+    if let run = store.liveRuns[runId] { StreamingRow(run: run) }
+  }
+}
+
+/**
  * An agent's reply as it's being written: its words so far. What it's doing shows once, in the
  * activity pill above the message bar (with Stop), not again here.
  */
