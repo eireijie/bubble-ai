@@ -377,7 +377,10 @@ struct BubbleSeq: Equatable {
     let p = sig.progress ?? ""
     let pAt = p != progress ? now : progressAt
     let idle = sig.working && now - pAt >= BubbleWork.stuckAfter
-    let l: BubbleState = !sig.working && !sig.streaming ? look : idle ? .drowsy : BubbleWork.state(tool: sig.tool, writing: sig.streaming)
+    var l: BubbleState = !sig.working && !sig.streaming ? look : idle ? .drowsy : BubbleWork.state(tool: sig.tool, writing: sig.streaming)
+    #if DEBUG
+    if let w = BubbleWork.debugWork, sig.working { l = w }
+    #endif
     var s = self
     s.look = l
     s.progress = p

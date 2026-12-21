@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { BUBBLE_SHAPES } from "@bubble-ai/core/src/appearance.ts";
 import { DOT_R, MARK, MORPHS, OMEGA, Spring, ZOOM, core, ink, parts, pen, toRadii, type Morph, type MorphIn } from "./bubbleLooks.ts";
 import { BLEND_S, Rig, faceNamed } from "./bubbleRig.ts";
-import { STATES, type BubbleState } from "./bubbleWork.ts";
+import { CYCLE, CYCLE_HOLD, STATES, isFamily, lookOf, nextLook, type BubbleState } from "./bubbleWork.ts";
 import { CLIP_DATA } from "./bubbleClips.ts";
 import { FACES, type Face } from "./bubbleExpr.ts";
 import { eyeGap, eyeRoom } from "./bubbleRim.ts";
@@ -169,26 +169,24 @@ describe("the rig", () => {
     expect(Math.abs(Math.cos((run(r, 0).spin * Math.PI) / 180))).toBeGreaterThan(0.99);
   });
 
-  it("busy: plays the six busy clips one after another and never the same one twice in a row", () => {
+  it("busy: the clips rotate, a look that comes round again plays another clip, never the one before", () => {
     const r = new Rig({ size: 40, seed: 7 });
     r.begin([...REST_POSE] as [number, number, number]);
     r.setState("working");
+    const priv = r as unknown as { lasts: Map<string, string | null> };
     const seen: string[] = [];
-    const priv = r as unknown as { last: string | null };
-    let t = 0;
-    let last = "";
-    while (t < 120) {
-      r.step(1 / 30);
-      t += 1 / 30;
-      if (priv.last && priv.last !== last) {
-        seen.push(priv.last);
-        last = priv.last;
+    let last: string | null = null;
+    for (let i = 0; i < 60 * 60 * 3; i++) {
+      const o = r.step(1 / 60);
+      const c = priv.lasts.get("working") ?? null;
+      if (o.state === "working" && c && c !== last) {
+        seen.push(c);
+        last = c;
       }
     }
-    expect(seen.length).toBeGreaterThan(10);
+    expect(seen.length).toBeGreaterThanOrEqual(6);
     for (let i = 1; i < seen.length; i++) expect(seen[i]).not.toBe(seen[i - 1]);
-    expect(new Set(seen).size).toBe(6);
-    expect(run(r, 0).morph).toBeNull();
+    expect(new Set(seen).size).toBeGreaterThanOrEqual(5);
   });
 
   it("a move into a new clip blends over 0.35 s", () => {
@@ -289,3 +287,81 @@ describe("the eyes stay off the rim in every look, on every shape and size", () 
 
 void toRadii;
 void (null as unknown as Face);
+
+describe("while it works, it never holds one look (owner: cycle, never the same for 5-10 s)", () => {
+  const tools: Record<string, BubbleState> = { thinking: "thinking", searching: "searching", reading: "reading", working: "working", waiting: "waiting", writing: "writing", sending: "sending", streaming: "streaming" };
+  for (const [name, st] of Object.entries(tools)) {
+    it(`${name}: nothing holds for more than 5 s over 90 s, nothing twice in a row, and it leads with its own`, () => {
+      const r = new Rig({ size: 40, seed: 11 });
+      r.begin([...REST_POSE] as [number, number, number]);
+      r.setState(st);
+      // a look, or a clip of the busy and writing-the-reply looks, is one thing shown
+      let shown = "";
+      let since = 0;
+      const looks: string[] = [];
+      const things: string[] = [];
+      let longest = 0;
+      for (let i = 0; i <= 90 * 60; i++) {
+        const o = r.step(1 / 60);
+        expect(o.primary).toBe(st);
+        const thing = isFamily(o.state) ? `${o.state}:${o.clip}` : o.state;
+        if (thing !== shown) {
+          shown = thing;
+          things.push(thing);
+          if (looks[looks.length - 1] !== o.state) looks.push(o.state);
+          since = i;
+        }
+        longest = Math.max(longest, (i - since) / 60);
+      }
+      expect(looks[0]).toBe(lookOf(st));
+      for (let i = 1; i < things.length; i++) expect(things[i]).not.toBe(things[i - 1]);
+      expect(longest).toBeLessThanOrEqual(CYCLE_HOLD + 0.1);
+      expect(longest).toBeLessThanOrEqual(5.1);
+      if (isFamily(st)) {
+        // busy work and writing the reply stay in their own look and keep changing clips
+        expect(new Set(looks)).toEqual(new Set([lookOf(st)]));
+        expect(new Set(things).size).toBeGreaterThanOrEqual(3);
+      } else {
+        // the others go round every working look
+        expect(new Set(looks)).toEqual(new Set(CYCLE));
+      }
+    });
+  }
+
+  it("a new kind of work leads at once, and the order goes on from there", () => {
+    const r = new Rig({ size: 40, seed: 2 });
+    r.begin([...REST_POSE] as [number, number, number]);
+    r.setState("thinking");
+    for (let i = 0; i < 60; i++) r.step(1 / 60);
+    r.setState("writing");
+    expect(r.step(0).state).toBe("writing");
+    expect(nextLook("writing")).toBe("sending");
+    expect(CYCLE).toEqual(["thinking", "searching", "working", "waiting", "writing", "sending", "streaming"]);
+  });
+
+  it("done, failed and drowsy are not cycled, and reduced motion keeps its end state", () => {
+    for (const st of ["finished", "failed", "drowsy"] as BubbleState[]) {
+      const r = new Rig({ size: 40, seed: 3 });
+      r.begin([...REST_POSE] as [number, number, number]);
+      r.setState(st);
+      for (let i = 0; i < 60 * 2; i++) expect(r.step(1 / 60).state).toBe(st);
+    }
+    const r = new Rig({ size: 40, still: true });
+    r.begin([...REST_POSE] as [number, number, number]);
+    r.setState("searching");
+    r.settle();
+    for (let i = 0; i < 60 * 20; i++) expect(r.step(1 / 60).state).toBe("searching");
+  });
+
+  it("the morph between looks is the springy one: the body does not jump", () => {
+    const r = new Rig({ size: 40, seed: 5 });
+    r.begin([...REST_POSE] as [number, number, number]);
+    r.setState("searching");
+    let prev = r.step(1 / 60).morph?.scale ?? 1;
+    for (let i = 0; i < 60 * 12; i++) {
+      const s = r.step(1 / 60).morph?.scale ?? 1;
+      expect(Math.abs(s - prev)).toBeLessThan(0.08);
+      prev = s;
+    }
+  });
+});

@@ -2,7 +2,11 @@ import Foundation
 
 /** One frame of a working bubble (web: RigOut in bubbleRig.ts). */
 struct BubbleRigOut: Equatable {
+  /** the look shown, and what the agent is doing (they differ while it cycles) */
   var state: BubbleState
+  var primary: BubbleState
+  /** the clip it plays now */
+  var clip: String?
   /** the body's turn, and the spin on top (degrees) */
   var pose: BubblePose
   var spin: Double
@@ -20,7 +24,7 @@ struct BubbleRigOut: Equatable {
   var resting: Bool
 
   static func == (a: BubbleRigOut, b: BubbleRigOut) -> Bool {
-    a.state == b.state && a.pose == b.pose && a.spin == b.spin && a.pos == b.pos && a.squash == b.squash && a.anchor == b.anchor
+    a.state == b.state && a.primary == b.primary && a.clip == b.clip && a.pose == b.pose && a.spin == b.spin && a.pos == b.pos && a.squash == b.squash && a.anchor == b.anchor
       && a.zoom == b.zoom && a.face == b.face && a.blink == b.blink && a.morph == b.morph && a.resting == b.resting
   }
 }
@@ -139,10 +143,18 @@ final class BubbleRig {
   private var stateT = 0.0
   private var clip: Clip?
   private var clipT = 0.0
-  private var bag: [String] = []
+  private var clipName: String?
+  /** the clips still to play of each state, and the one it played last: a look that comes round again plays another clip */
+  private var bags: [BubbleState: [String]] = [:]
+  private var lasts: [BubbleState: String?] = [:]
+  /** what the agent is doing (the state asked for); `state` is the look shown, which cycles while it works */
+  private(set) var primary = BubbleState.idle
+  private var holdT = 0.0
   private var order = 0
-  /** the clip it is on (or last started) */
-  private(set) var last: String?
+  /** the clip the shown look is on (or last started) */
+  var last: String? { lasts[state] ?? nil }
+  /** the clip a state played last */
+  func last(of s: BubbleState) -> String? { lasts[s] ?? nil }
   /** the move the clip started blending from, and how far along the blend is (s) */
   private var from = Move.rest
   private var blendT = BubbleRig.blendS
@@ -183,19 +195,37 @@ final class BubbleRig {
     blendT = Self.blendS
   }
 
+  /**
+   * What the agent is doing. A working state leads: it shows that look now (unless it is already on it) and, as long as the
+   * work goes on, goes round the other looks every `cycleHold` s, with the springy morph between (a busy or writing-the-reply
+   * primary stays on its look and keeps changing clips). Anything else is shown as it is.
+   */
   func setState(_ s: BubbleState) {
-    guard s != state else { return }
+    guard s != primary else { return }
+    primary = s
+    if BubbleWork.isWorking(s) {
+      // already on that look: the hold goes on
+      if BubbleWork.lookOf(s) != state { enter(BubbleWork.lookOf(s)) }
+      return
+    }
+    enter(s)
+  }
+
+  private func enter(_ s: BubbleState) {
     state = s
     stateT = 0
+    holdT = 0
     resting = false
     order = 0
-    bag = []
     let look = BubbleWork.look(s)
     held = look.face
     startClip(blend: true)
     morphTo(look.morph)
     if still { _ = settle() }
   }
+
+  /** the work goes on and the reduced-motion end state is not asked for */
+  private var cycling: Bool { BubbleWork.isWorking(primary) && !still }
 
   private func morphTo(_ k: BubbleLooks.Morph?) {
     let was = kind
@@ -231,6 +261,7 @@ final class BubbleRig {
     let look = BubbleWork.look(state)
     if look.clips.isEmpty { return nil }
     if look.next != nil && look.hold == nil { return order < look.clips.count ? look.clips[order] : nil }
+    var bag = bags[state] ?? []
     if bag.isEmpty {
       var b = look.clips
       var i = b.count - 1
@@ -239,16 +270,20 @@ final class BubbleRig {
         b.swapAt(i, j)
         i -= 1
       }
-      if let k = b.firstIndex(where: { $0 != last }), k > 0 { b.swapAt(0, k) }
+      let before = lasts[state] ?? nil
+      if let k = b.firstIndex(where: { $0 != before }), k > 0 { b.swapAt(0, k) }
       bag = b
     }
-    return bag.isEmpty ? nil : bag.removeFirst()
+    let next = bag.isEmpty ? nil : bag.removeFirst()
+    bags[state] = bag
+    return next
   }
 
   private func startClip(blend: Bool) {
     let name = nextClip()
-    last = name
+    lasts[state] = .some(name)
     clip = name.flatMap { Self.clips[$0] }
+    clipName = clip == nil ? nil : name
     clipT = 0
     blinked = 0
     anchor = name.map(Self.anchorOf) ?? 0
@@ -267,6 +302,9 @@ final class BubbleRig {
     return (from.mix(target.move, BubbleExpr.cubic(blendT / Self.blendS, Self.blendEase)), target.spin)
   }
 
+  /** how long a clip plays: a working look's clips no longer than `clipCap` */
+  private func length(_ c: Clip) -> Double { BubbleWork.isWorking(state) ? min(c.d, BubbleWork.clipCap) : c.d }
+
   /** Move on `dt` s. */
   func step(_ dt: Double) -> BubbleRigOut {
     let d = min(0.1, max(0, dt))
@@ -277,12 +315,18 @@ final class BubbleRig {
     // the clip: on, and on to the next
     if clip != nil {
       clipT += d
-      while let c = clip, clipT >= c.d {
-        let left = clipT - c.d
+      while let c = clip, clipT >= length(c) {
+        let left = clipT - length(c)
+        // a busy or writing-the-reply look visited in the round (the work is another kind) plays one clip and goes on
+        if cycling && BubbleWork.isFamily(state) && !BubbleWork.isFamily(primary) {
+          enter(BubbleWork.nextLook(state))
+          break
+        }
         if let next = look.next, look.hold == nil {
           order += 1
           if order >= look.clips.count {
-            setState(next)
+            primary = next
+            enter(next)
             break
           }
         }
@@ -292,7 +336,15 @@ final class BubbleRig {
         blendT = 0
       }
     }
-    if let next = look.next, let hold = look.hold, stateT >= hold { setState(next) }
+    if let next = look.next, let hold = look.hold, stateT >= hold {
+      primary = next
+      enter(next)
+    }
+    // working: it goes on to the next look when this one has had its time
+    if cycling && !BubbleWork.isFamily(primary) {
+      holdT += d
+      if holdT >= BubbleWork.cycleHold { enter(BubbleWork.nextLook(state)) }
+    }
     let cur = clip
     // blinks of the clip as it crosses them, and the face it wants (the one it holds, else the clip's own, else the plain one)
     if let cur {
@@ -329,7 +381,7 @@ final class BubbleRig {
     let quiet = state == .idle && !morphingNow && blendT >= Self.blendS && !face.moving
     resting = quiet
     return BubbleRigOut(
-      state: state, pose: pose, spin: clipSpin + halfTurn + (yaw - lim),
+      state: state, primary: primary, clip: clipName, pose: pose, spin: clipSpin + halfTurn + (yaw - lim),
       pos: (move.pos.x * v, move.pos.y * v),
       squash: (1 + (move.squash.x - 1) * v, 1 + (move.squash.y - 1) * v),
       anchor: anchor, zoom: move.zoom, face: faceNow, blink: blink, morph: m, resting: quiet)

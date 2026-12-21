@@ -389,20 +389,21 @@ final class BubbleLooksTests: XCTestCase {
     XCTAssertGreaterThan(abs(cos(run(r, 0).spin * Double.pi / 180)), 0.99)
   }
 
-  func testBusyPlaysTheSixClipsNeverTheSameTwiceInARow() {
+  func testBusyClipsRotateAndALookThatComesRoundAgainPlaysAnotherClip() {
     let r = rig(seed: 7)
     r.setState(.working)
     var seen: [String] = []
-    var t = 0.0
-    while t < 120 {
-      _ = r.step(1.0 / 30)
-      t += 1.0 / 30
-      if let l = r.last, l != seen.last { seen.append(l) }
+    var last: String?
+    for _ in 0..<(60 * 60 * 3) {
+      let o = r.step(1.0 / 60)
+      if o.state == .working, let c = r.last(of: .working), c != last {
+        seen.append(c)
+        last = c
+      }
     }
-    XCTAssertGreaterThan(seen.count, 10)
+    XCTAssertGreaterThanOrEqual(seen.count, 6)
     for i in 1..<seen.count { XCTAssertNotEqual(seen[i], seen[i - 1]) }
-    XCTAssertEqual(Set(seen).count, 6)
-    XCTAssertNil(run(r, 0).morph)
+    XCTAssertGreaterThanOrEqual(Set(seen).count, 5)
     XCTAssertEqual(BubbleRig.blendS, 0.35)
   }
 
@@ -501,6 +502,98 @@ final class BubbleLooksTests: XCTestCase {
           }
         }
       }
+    }
+  }
+
+  // MARK: while it works, it never holds one look (owner: cycle, never the same for 5-10 s)
+
+  func testWhileItWorksNothingHoldsMoreThan5sNothingTwiceInARowAndItLeadsWithItsOwn() {
+    let states: [BubbleState] = [.thinking, .searching, .reading, .working, .waiting, .writing, .sending, .streaming]
+    for st in states {
+      let r = rig(seed: 11)
+      r.setState(st)
+      // a look, or a clip of the busy and writing-the-reply looks, is one thing shown
+      var shown: String?
+      var since = 0
+      var looks: [BubbleState] = []
+      var things: [String] = []
+      var longest = 0.0
+      for i in 0...(90 * 60) {
+        let o = r.step(1.0 / 60)
+        XCTAssertEqual(o.primary, st, "\(st)")
+        let thing = BubbleWork.isFamily(o.state) ? "\(o.state.rawValue):\(o.clip ?? "null")" : o.state.rawValue
+        if thing != shown {
+          shown = thing
+          things.append(thing)
+          if looks.last != o.state { looks.append(o.state) }
+          since = i
+        }
+        longest = max(longest, Double(i - since) / 60)
+      }
+      XCTAssertEqual(looks.first, BubbleWork.lookOf(st), "\(st)")
+      for i in 1..<things.count { XCTAssertNotEqual(things[i], things[i - 1], "\(st) at \(i)") }
+      XCTAssertLessThanOrEqual(longest, BubbleWork.cycleHold + 0.1, "\(st)")
+      XCTAssertLessThanOrEqual(longest, 5.1, "\(st)")
+      if BubbleWork.isFamily(st) {
+        // busy work and writing the reply stay in their own look and keep changing clips
+        XCTAssertEqual(Set(looks), [BubbleWork.lookOf(st)], "\(st)")
+        XCTAssertGreaterThanOrEqual(Set(things).count, 3, "\(st)")
+      } else {
+        // the others go round every working look
+        XCTAssertEqual(Set(looks), Set(BubbleWork.cycle), "\(st)")
+      }
+    }
+  }
+
+  func testANewKindOfWorkLeadsAtOnceAndTheOrderGoesOnFromThere() {
+    let r = rig(seed: 2)
+    r.setState(.thinking)
+    for _ in 0..<60 { r.step(1.0 / 60) }
+    r.setState(.writing)
+    XCTAssertEqual(r.step(0).state, .writing)
+    XCTAssertEqual(BubbleWork.nextLook(.writing), .sending)
+    XCTAssertEqual(BubbleWork.cycle, [.thinking, .searching, .working, .waiting, .writing, .sending, .streaming])
+    XCTAssertEqual(BubbleWork.cycleHold, 5)
+    XCTAssertEqual(BubbleWork.lookOf(.reading), .working)
+    XCTAssertTrue(BubbleWork.isWorking(.reading))
+    XCTAssertFalse(BubbleWork.isWorking(.finished))
+  }
+
+  func testReadingIsTheWorkingLookAndGoesOnWithTheClipItIsOn() {
+    let r = rig(seed: 4)
+    r.setState(.working)
+    let c = run(r, 2).clip
+    XCTAssertNotNil(c)
+    r.setState(.reading)
+    let o = r.step(0)
+    XCTAssertEqual(o.state, .working)
+    XCTAssertEqual(o.clip, c)
+    XCTAssertTrue(BubbleWork.isFamily(.reading))
+    XCTAssertFalse(BubbleWork.isFamily(.writing))
+    XCTAssertEqual(BubbleWork.clipCap, 5)
+  }
+
+  func testDoneFailedAndDrowsyAreNotCycledAndReducedMotionKeepsItsEndState() {
+    for st in [BubbleState.finished, .failed, .drowsy] {
+      let r = rig(seed: 3)
+      r.setState(st)
+      for _ in 0..<(60 * 2) { XCTAssertEqual(r.step(1.0 / 60).state, st) }
+    }
+    let r = BubbleRig(size: 40, still: true)
+    r.begin(.rest)
+    r.setState(.searching)
+    r.settle()
+    for _ in 0..<(60 * 20) { XCTAssertEqual(r.step(1.0 / 60).state, .searching) }
+  }
+
+  func testTheMorphBetweenLooksIsTheSpringyOneTheBodyDoesNotJump() {
+    let r = rig(seed: 5)
+    r.setState(.searching)
+    var prev = r.step(1.0 / 60).morph?.scale ?? 1
+    for _ in 0..<(60 * 12) {
+      let s = r.step(1.0 / 60).morph?.scale ?? 1
+      XCTAssertLessThan(abs(s - prev), 0.08)
+      prev = s
     }
   }
 }

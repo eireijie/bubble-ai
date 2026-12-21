@@ -306,6 +306,9 @@ extension Store {
   /** the look an agent's bubble shows while it works: the tool its run is on, or writing its reply (BubbleWork) */
   func workState(_ agentId: String?) -> BubbleState {
     guard let agentId else { return .working }
+    #if DEBUG
+    if let w = BubbleWork.debugWork, agent(agentId)?.status == .busy { return w }
+    #endif
     let runs = liveRuns.values.filter { $0.agentId == agentId }.sorted { $0.id < $1.id }
     return BubbleWork.state(tool: runs.first?.tool, writing: runs.contains { !$0.text.isEmpty })
   }

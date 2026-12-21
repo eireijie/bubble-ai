@@ -16,7 +16,7 @@ import { CLIP_DATA, type ClipKeys, type ClipName } from "./bubbleClips.ts";
 import { CLIPS as IDLE_CLIPS, REST_POSE, clipTurn } from "./bubbleFace.ts";
 import { FaceMotion, cubic, type Face, type FaceNow, FACES } from "./bubbleExpr.ts";
 import { OMEGA, Spring, core, type Core, type Morph } from "./bubbleLooks.ts";
-import { STATES, type BubbleState, type IdleClip } from "./bubbleWork.ts";
+import { CLIP_CAP, CYCLE_HOLD, STATES, isFamily, isWorking, lookOf, nextLook, type BubbleState, type IdleClip } from "./bubbleWork.ts";
 import { blinkS } from "./bubbleMath.ts";
 
 /** how long a move into another clip or state takes (s), and its ease */
@@ -136,7 +136,11 @@ function seeded(seed: number) {
 }
 
 export interface RigOut {
+  /** the look shown, and what the agent is doing (they differ while it cycles) */
   state: BubbleState;
+  primary: BubbleState;
+  /** the clip it plays now */
+  clip: string | null;
   /** yaw, pitch, roll (degrees) of the body's turn, and the half turn on top (degrees) */
   pose: [number, number, number];
   spin: number;
@@ -173,9 +177,13 @@ export class Rig {
   private stateT = 0;
   private clip: Clip | null = null;
   private clipT = 0;
-  private bag: (ClipName | IdleClip)[] = [];
+  /** the clips still to play of each state, and the one it played last: a look that comes round again plays another clip */
+  private bags = new Map<BubbleState, (ClipName | IdleClip)[]>();
+  private lasts = new Map<BubbleState, ClipName | IdleClip | null>();
+  /** what the agent is doing (the state asked for); `state` is the look shown, which cycles while it works */
+  private primary: BubbleState = "idle";
+  private holdT = 0;
   private order = 0;
-  private last: ClipName | IdleClip | null = null;
   /** the move the clip started blending from, and how far along the blend is (s) */
   private from: Move = REST_MOVE;
   private blendT = BLEND_S;
@@ -214,18 +222,37 @@ export class Rig {
     this.blendT = BLEND_S;
   }
 
+  /**
+   * What the agent is doing. A working state leads: it shows that look now (unless it is already on it) and, as long as the work
+   * goes on, goes round the other looks every CYCLE_HOLD s, with the springy morph between. Anything else is shown as it is.
+   */
   setState(s: BubbleState) {
-    if (s === this.state) return;
+    if (s === this.primary) return;
+    this.primary = s;
+    if (isWorking(s)) {
+      // already on that look: the hold goes on
+      if (lookOf(s) !== this.state) this.enter(lookOf(s));
+      return;
+    }
+    this.enter(s);
+  }
+
+  private enter(s: BubbleState) {
     this.state = s;
     this.stateT = 0;
+    this.holdT = 0;
     this.resting = false;
     this.order = 0;
-    this.bag = [];
     const look = STATES[s];
     this.held = look.face ?? null;
     this.startClip(true);
     this.morphTo(look.morph ?? null);
     if (this.o.still) this.settle();
+  }
+
+  /** the work goes on and the reduced-motion end state is not asked for */
+  private cycling() {
+    return isWorking(this.primary) && !this.o.still;
   }
 
   private morphTo(k: Morph | null) {
@@ -263,22 +290,24 @@ export class Rig {
     const look = STATES[this.state];
     if (!look.clips.length) return null;
     if (look.next && look.hold == null) return look.clips[this.order] ?? null;
-    if (!this.bag.length) {
-      const bag = [...look.clips];
+    let bag = this.bags.get(this.state) ?? [];
+    if (!bag.length) {
+      bag = [...look.clips];
       for (let i = bag.length - 1; i > 0; i--) {
         const j = Math.floor(this.rnd() * (i + 1));
         [bag[i], bag[j]] = [bag[j], bag[i]];
       }
-      const k = bag.findIndex((c) => c !== this.last);
+      const k = bag.findIndex((c) => c !== this.lasts.get(this.state));
       if (k > 0) [bag[0], bag[k]] = [bag[k], bag[0]];
-      this.bag = bag;
     }
-    return this.bag.shift() ?? null;
+    const next = bag.shift() ?? null;
+    this.bags.set(this.state, bag);
+    return next;
   }
 
   private startClip(blend: boolean) {
     const name = this.nextClip();
-    this.last = name;
+    this.lasts.set(this.state, name);
     this.clip = name ? clipOf(name) : null;
     this.clipT = 0;
     this.blinked = 0;
@@ -311,12 +340,18 @@ export class Rig {
     // the clip: on, and on to the next
     if (this.clip) {
       this.clipT += d;
-      while (this.clip && this.clipT >= this.clip.d) {
-        const left = this.clipT - this.clip.d;
+      while (this.clip && this.clipT >= (isWorking(this.state) ? Math.min(this.clip.d, CLIP_CAP) : this.clip.d)) {
+        const left = this.clipT - (isWorking(this.state) ? Math.min(this.clip.d, CLIP_CAP) : this.clip.d);
+        // a busy or writing-the-reply look visited in the round (the work is another kind) plays one clip and goes on
+        if (this.cycling() && isFamily(this.state) && !isFamily(this.primary)) {
+          this.enter(nextLook(this.state));
+          break;
+        }
         if (look.next && look.hold == null) {
           this.order++;
           if (this.order >= look.clips.length) {
-            this.setState(look.next);
+            this.primary = look.next;
+            this.enter(look.next);
             break;
           }
         }
@@ -326,7 +361,15 @@ export class Rig {
         this.blendT = 0;
       }
     }
-    if (look.next && look.hold != null && this.stateT >= look.hold) this.setState(look.next);
+    if (look.next && look.hold != null && this.stateT >= look.hold) {
+      this.primary = look.next;
+      this.enter(look.next);
+    }
+    // working: it goes on to the next look when this one has had its time
+    if (this.cycling() && !isFamily(this.primary)) {
+      this.holdT += d;
+      if (this.holdT >= CYCLE_HOLD) this.enter(nextLook(this.state));
+    }
     const cur = this.clip;
     // blinks of the clip as it crosses them, and the face it wants (the one it holds, else the clip's own, else the plain one)
     if (cur) {
@@ -361,6 +404,8 @@ export class Rig {
     this.resting = quiet;
     return {
       state: this.state,
+      primary: this.primary,
+      clip: this.clip ? (this.clip.name as string) : null,
       pose,
       spin: spin + half + (yaw - lim),
       pos: [move.pos[0] * v, move.pos[1] * v],

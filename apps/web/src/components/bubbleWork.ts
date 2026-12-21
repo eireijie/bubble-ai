@@ -119,3 +119,26 @@ export const FACE_FOR: Partial<Record<BubbleState, Face>> = {
   confused: "confused",
   annoyed: "squinted",
 };
+
+/**
+ * While an agent works its bubble never sits still on one look (2026-12-20, owner: "it should cycle through the looks").
+ * The reference app cycles where it has several clips: busy work plays its six body moves one after another in a shuffled
+ * order (4 to 8 s each), and writing the reply plays its three (2.4 to 2.6 s each). The dot, rings, circling dots, pencil
+ * and shot dot it holds for as long as the work lasts; here, none holds longer than CYCLE_HOLD s: after that it morphs into the
+ * next look of CYCLE. A busy or writing-the-reply primary stays in its own family and just keeps changing clips (none longer than
+ * CLIP_CAP s); the other kinds lead with their look and go round all of CYCLE, never the same look twice in a row, and the
+ * busy and writing-the-reply looks in that round play one clip each. Reading and the other busy moves are one look ("working").
+ */
+export const CYCLE: readonly BubbleState[] = ["thinking", "searching", "working", "waiting", "writing", "sending", "streaming"];
+export const CYCLE_HOLD = 5;
+/** no clip plays longer than this (the longest busy clip is 8 s) */
+export const CLIP_CAP = 5;
+/** the looks that are several clips of body moves rather than one morph */
+export const FAMILIES: readonly BubbleState[] = ["working", "streaming"];
+/** the states that cycle (everything the agent does while it works; done, failed, drowsy and the faces do not) */
+export const isWorking = (s: BubbleState): boolean => s === "reading" || CYCLE.includes(s);
+/** the look a working state is shown as */
+export const lookOf = (s: BubbleState): BubbleState => (s === "reading" ? "working" : s);
+export const isFamily = (s: BubbleState): boolean => FAMILIES.includes(lookOf(s));
+/** the look after this one */
+export const nextLook = (s: BubbleState): BubbleState => CYCLE[(CYCLE.indexOf(lookOf(s)) + 1) % CYCLE.length];
