@@ -248,13 +248,26 @@ final class GhostTests: XCTestCase {
     }
     XCTAssertEqual(try render(yaw: 0), try render(yaw: 0))
     XCTAssertNotEqual(try render(yaw: 0), try render(yaw: 20))
+    // every working look, half way into its morph and all the way, draws at small sizes on every shape
     for size in [16.0, 24, 26, 28, 44] {
       for shape in BubbleForm.allCases {
-        let view = Canvas { context, _ in
-          BubblePainter(shape: shape, color: "#ff7d8f", mood: .working, size: size, dark: false,
-            frame: BubbleFrame(pose: .front, fx: BubbleFx.split(0.5, 1)), ground: .white).draw(context)
-        }.frame(width: size, height: size)
-        XCTAssertNotNil(ImageRenderer(content: view).uiImage)
+        for state in [BubbleState.thinking, .searching, .waiting, .writing, .sending, .working, .finished] {
+          let rig = BubbleRig(size: size, seed: 2)
+          rig.begin(.rest)
+          rig.setState(state)
+          let half = rig.step(0.05)
+          var full = half
+          for _ in 0..<40 { full = rig.step(1.0 / 30) }
+          for out in [half, full] {
+            var frame = BubbleFrame(pose: out.pose, yawAdd: out.spin, blink: out.blink)
+            frame.expr = out.face.mix
+            frame.work = out
+            let view = Canvas { context, _ in
+              BubblePainter(shape: shape, color: "#ff7d8f", mood: .working, size: size, dark: false, frame: frame, ground: .white).draw(context)
+            }.frame(width: size, height: size)
+            XCTAssertNotNil(ImageRenderer(content: view).uiImage)
+          }
+        }
       }
     }
   }
@@ -266,7 +279,7 @@ final class GhostTests: XCTestCase {
     let window = UIWindow(windowScene: scene)
     let grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(76)), count: 4), spacing: 8) {
       ForEach(0..<36) { i in
-        // bubbles at rest only draw when they glance or blink; working ones keep moving (the three dots)
+        // bubbles at rest only draw when they glance or blink; working ones keep moving (their working look)
         GhostView(look: nil, seed: "agent-\(i)", size: 68, mood: i % 2 == 0 ? .working : .thinking)
       }
     }.environment(\.scenePhase, .active)

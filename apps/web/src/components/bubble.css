@@ -62,7 +62,13 @@
  * the agent's own colour, a rainbow rim and a shine, like a bubble of their own.
  */
 .bub-dots { position: absolute; inset: 0; pointer-events: none; opacity: 0; visibility: hidden; }
-.bub-dots > .bub-dot { position: absolute; left: 50%; top: 50%; }
+.bub-dots > .bub-dot { position: absolute; left: 50%; top: 50%; opacity: 0; }
+/* rings, a pencil and its ink for the working looks (bubbleLooks.ts): drawn by the loop, in the bubble's colour */
+.bub-fx { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.bub-fx .bub-ring-p { fill: none; stroke: color-mix(in srgb, var(--bub-c) 78%, #fff); }
+.bub-fx .bub-ink { fill: none; stroke: color-mix(in srgb, var(--bub-c) 78%, #fff); stroke-linecap: round; stroke-linejoin: round; }
+.bub-fx .bub-pencil { fill: none; stroke: color-mix(in srgb, var(--bub-c) 78%, #fff); stroke-linecap: round; stroke-linejoin: round; }
+[data-mode="light"] .bub-fx .bub-ring-p, [data-mode="light"] .bub-fx .bub-ink, [data-mode="light"] .bub-fx .bub-pencil { stroke: color-mix(in srgb, var(--bub-c) 82%, #000); }
 .bub-dot { position: relative; display: inline-block; flex: none; border-radius: 50%; background: radial-gradient(ellipse 72% 72% at 50% 54%, color-mix(in srgb, var(--bub-c) 50%, transparent) 0%, color-mix(in srgb, var(--bub-c) 66%, transparent) 70%, color-mix(in srgb, var(--bub-c) 82%, transparent) 100%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.3); }
 .bub-dot::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 20deg, #ff7cc4, #7fb0ff, #6fe8c0, #ffe27a, #ff9c80, #bf86ff, #ff7cc4); -webkit-mask: radial-gradient(closest-side, transparent 62%, #000 88%); mask: radial-gradient(closest-side, transparent 62%, #000 88%); }
 .bub-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(ellipse 30% 20% at 34% 26%, rgb(255 255 255 / 0.95), rgb(255 255 255 / 0)); }

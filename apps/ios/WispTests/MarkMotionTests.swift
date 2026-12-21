@@ -77,7 +77,7 @@ final class BubbleMotionTests: XCTestCase {
     XCTAssertLessThan(BubbleMath.glassFor(yaw: 0, pitch: 14).glassY, 54)
   }
 
-  func testItRestsAsGroksRestRotation() {
+  func testItRestsAsTheReferenceAppsRestRotation() {
     XCTAssertEqual(BubblePose.rest.yaw, 33.293, accuracy: 1e-3)
     XCTAssertEqual(BubblePose.rest.pitch, 15.896, accuracy: 1e-3)
     XCTAssertEqual(BubblePose.rest.roll, -25.385, accuracy: 1e-3)
@@ -89,83 +89,111 @@ final class BubbleMotionTests: XCTestCase {
     return s
   }
 
-  func testYouSendItPopsSplitsAndReFormsHappyWhenTheReplyLands() {
-    let busy = BubbleSeq.Signals(working: true, streaming: false)
-    let writing = BubbleSeq.Signals(working: true, streaming: true)
-    let idle = BubbleSeq.Signals()
-    // nothing shows yet that it works: the whole 0.9 s turn plays, with the avatar's pop
-    var s = run(.work(0), 0, 0.5, idle)
+  private let busy = BubbleSeq.Signals(working: true, streaming: false, tool: "WebSearch", progress: "1")
+  private let writing = BubbleSeq.Signals(working: true, streaming: true, tool: nil, progress: "2")
+
+  func testYouSendItPopsInAndGoesStraightIntoTheLookForWhatItIsDoing() {
+    var s: BubbleSeq? = .work(0)
+    XCTAssertEqual(BubbleSeq.work(0).lookAt(0).state, .thinking)
+    XCTAssertEqual(BubbleSeq.work(0).lookAt(0).appear, 0)
+    s = run(s, 0, 0.1, .init())
     XCTAssertEqual(s?.phase, .turn)
-    XCTAssertEqual(BubbleSeq.work(0).lookAt(0.05).fx?.kind, .pop)
-    s = run(s, 0.5, 1, idle)
-    XCTAssertEqual(s?.phase, .dots)
-    s = run(s, 1, 10, busy)
-    XCTAssertEqual(s?.phase, .dots)
+    s = run(s, 0.1, 1, busy)
+    XCTAssertEqual(s?.phase, .work)
+    XCTAssertEqual(s?.look, .searching)
     XCTAssertEqual(s?.chatState, .working)
-    XCTAssertEqual(s?.lookAt(10).fx?.kind, .split)
-    // words streaming in is not the reply landing: the dots keep going
-    s = run(s, 10, 12, writing)
-    XCTAssertEqual(s?.phase, .dots)
-    s = BubbleSeq.land(s, 12)
+    XCTAssertEqual(s?.lookAt(1).state, .searching)
+  }
+
+  func testItChangesLookAsTheWorkDoesAndWritesTheReplyLast() {
+    var s: BubbleSeq? = .work(0)
+    s = run(s, 0, 1, .init(working: true, streaming: false, tool: nil, progress: "0"))
+    XCTAssertEqual(s?.look, .thinking)
+    s = run(s, 1, 2, .init(working: true, streaming: false, tool: "Read", progress: "1"))
+    XCTAssertEqual(s?.look, .reading)
+    s = run(s, 2, 3, .init(working: true, streaming: false, tool: "Edit", progress: "2"))
+    XCTAssertEqual(s?.look, .writing)
+    s = run(s, 3, 5, writing)
+    XCTAssertEqual(s?.look, .streaming)
+    // words streaming in is not the reply landing: the avatar stays
+    XCTAssertEqual(s?.chatState, .working)
+  }
+
+  func testItCelebratesForFiveAndAHalfSecondsWhenTheReplyLandsAndTheAvatarIsGoneAtOnce() {
+    var s = run(.work(0), 0, 5, busy)
+    s = BubbleSeq.land(s, 5)
     XCTAssertNil(s?.chatState)
-    s = run(s, 12, 12.05, idle)
-    XCTAssertEqual(s?.phase, .form)
-    XCTAssertEqual(s?.lookAt(12.3).fx?.kind, .form)
-    XCTAssertTrue(s!.lookAt(12.3).happy)
-    s = run(s, 12.05, 12 + BubbleSeq.duration(.work, .form) + 0.1, idle)
-    XCTAssertEqual(s?.phase, .happy)
-    s = run(s, 12.8, 14, idle)
-    XCTAssertEqual(s?.phase, .neutral)
-    XCTAssertFalse(s!.lookAt(14).happy)
-    s = run(s, 14, 30, idle)
-    XCTAssertNil(s)
+    s = run(s, 5, 5.05, .init())
+    XCTAssertEqual(s?.phase, .done)
+    XCTAssertEqual(s?.lookAt(5.05).state, .finished)
+    s = run(s, 5.05, 5 + BubbleSeq.duration(.work, .done) - 0.2, .init())
+    XCTAssertEqual(s?.phase, .done)
+    XCTAssertNil(run(s, 10.3, 10.7, .init()))
   }
 
-  func testClearlyWorkingSplitsWithoutWaitingOutTheTurn() {
-    let s = run(.work(0), 0, 0.7, .init(working: true, streaming: false))
-    XCTAssertEqual(s?.phase, .dots)
+  func testAReplyThatLandsBeforeItGotGoingStillPopsInAndWorksForAMoment() {
+    var s = run(.work(0), 0, 0.1, .init())
+    s = BubbleSeq.land(s, 0.1)
+    s = run(s, 0.1, 0.3, .init())
+    XCTAssertEqual(s?.phase, .work)
+    s = run(s, 0.3, 0.55, .init())
+    XCTAssertEqual(s?.phase, .done)
   }
 
-  func testTheWorkingLookMatchesTheBoard() {
-    // pop: from half size in 180 ms
-    XCTAssertEqual(BubbleFx.at(.pop, 0).sx, 0.5, accuracy: 1e-9)
-    XCTAssertEqual(BubbleFx.at(.pop, 0.18).sx, 1, accuracy: 1e-9)
-    // split: the body shrinks to 0.4 and fades, the dots 0.36 apart
-    let f = BubbleFx.at(.split, 5)
-    XCTAssertEqual(f.sx, 0.4, accuracy: 1e-9)
-    XCTAssertEqual(f.body, 0, accuracy: 1e-9)
-    XCTAssertEqual(f.dots?.count, 3)
-    XCTAssertEqual(f.dots![0].x, 0.5 - 0.36, accuracy: 1e-9)
-    XCTAssertEqual(f.dots![2].x, 0.5 + 0.36, accuracy: 1e-9)
-    // the wave: one round in 1.05 s, never more than 0.08 up
-    XCTAssertEqual(BubbleFx.at(.split, 1.0).dots![0].y, BubbleFx.at(.split, 1.0 + 1.05).dots![0].y, accuracy: 1e-9)
-    for q in stride(from: 0.3, to: 4, by: 0.05) { for d in BubbleFx.at(.split, q).dots! { XCTAssertGreaterThanOrEqual(d.y, 0.5 - 0.08 - 1e-9); XCTAssertLessThanOrEqual(d.y, 0.5 + 1e-9) } }
-    // still dots (Reduce Motion): side by side, level, whole
-    let still = BubbleFx.splitDots(1, nil)
-    XCTAssertEqual(still.map(\.y), [0.5, 0.5, 0.5])
-    XCTAssertEqual(still.map(\.op), [1, 1, 1])
-    // form: 650 ms, happy, squash and stretch ending at rest
-    let f0 = BubbleFx.at(.form, 0)
-    XCTAssertTrue(f0.happy)
-    XCTAssertEqual(f0.sx, 0.45, accuracy: 1e-9)
-    XCTAssertEqual(BubbleFx.at(.form, 0.3 * BubbleFx.formS).sx, 1.14, accuracy: 1e-9)
-    XCTAssertEqual(BubbleFx.at(.form, 0.3 * BubbleFx.formS).sy, 0.84, accuracy: 1e-9)
-    let end = BubbleFx.at(.form, BubbleFx.formS)
-    XCTAssertEqual(end.sx, 1, accuracy: 1e-9)
-    XCTAssertEqual(end.sy, 1, accuracy: 1e-9)
-    XCTAssertEqual(end.body, 1, accuracy: 1e-9)
-    // merge: no joy
-    XCTAssertFalse(BubbleFx.at(.merge, 0.1).happy)
+  func testItSlumpsWithASadFaceWhenTheWorkStopsWithNoReplyForThreeSeconds() {
+    var s = run(.work(0), 0, 3, busy)
+    s = run(s, 3, 4.5, .init())
+    XCTAssertEqual(s?.phase, .failed)
+    XCTAssertEqual(s?.lookAt(4.5).state, .failed)
+    s = run(s, 4.5, 6.9, .init())
+    XCTAssertEqual(s?.phase, .failed)
+    XCTAssertNil(run(s, 6.9, 7.9, .init()))
+    // a run that fails slumps too
+    let f = run(run(.work(0), 0, 2, busy), 2, 2.1, .init(working: true, streaming: false, failed: true))
+    XCTAssertEqual(f?.phase, .failed)
   }
 
-  func testStoppingWithoutAReplyRestsAndAnIncomingMessageHops() {
-    var s = run(.work(0), 0, 3, .init(working: true, streaming: false))
-    s = run(s, 3, 6, .init())
+  func testItDozesOffWhenItHasSatOnOneThingForTwoMinutes() {
+    var s = run(.work(0), 0, 100, busy)
+    XCTAssertEqual(s?.look, .searching)
+    s = run(s, 100, 125, busy)
+    XCTAssertEqual(s?.look, .drowsy)
+    // anything new wakes it
+    s = run(s, 125, 126, .init(working: true, streaming: false, tool: "WebSearch", progress: "2"))
+    XCTAssertEqual(s?.look, .searching)
+  }
+
+  func testItWaitsForTheWorkToStartThenGivesUpAndAnIncomingMessageHops() {
+    var s = run(.work(0), 0, BubbleSeq.startGrace - 1, .init())
+    XCTAssertEqual(s?.phase, .work)
+    s = run(s, BubbleSeq.startGrace - 1, BubbleSeq.startGrace + 4, .init())
     XCTAssertNil(s)
     let hi = BubbleSeq.land(nil, 0)
     XCTAssertEqual(hi.kind, .incoming)
     XCTAssertEqual(run(hi, 0, 0.3, .init())?.phase, .hop)
     XCTAssertNil(run(hi, 0, 6, .init()))
+    XCTAssertEqual(BubbleSeq.look(.back, kind: .incoming, u: 1, e: 0.45).pose, .rest)
+  }
+
+  func testSendingAgainWhileItWorksKeepsTheSequenceAndAfterItLandsStartsOver() {
+    var working = BubbleSeq.work(0)
+    working.phase = .work
+    XCTAssertEqual(BubbleSeq.sendAgain(working, 5).startedAt, 0)
+    var done = BubbleSeq.work(0)
+    done.phase = .done
+    XCTAssertEqual(BubbleSeq.sendAgain(done, 5).phase, .turn)
+    XCTAssertEqual(BubbleSeq.sendAgain(done, 5).startedAt, 5)
+    XCTAssertEqual(BubbleSeq.land(done, 6), done)
+  }
+
+  func testTheActiveAvatarPopsFromHalfSizeIn180ms() {
+    XCTAssertEqual(BubbleFx.pop(0).s, 0.5, accuracy: 1e-9)
+    XCTAssertEqual(BubbleFx.pop(0).op, 0, accuracy: 1e-9)
+    XCTAssertEqual(BubbleFx.pop(BubbleFx.popS).s, 1, accuracy: 1e-9)
+    XCTAssertGreaterThan(BubbleFx.pop(0.09).s, 0.5)
+    XCTAssertLessThan(BubbleFx.pop(0.09).s, 1)
+    XCTAssertEqual(BubbleFx.dotPx(24), 24 * 0.26, accuracy: 1e-9)
+    XCTAssertEqual(BubbleFx.dotPx(10), 5)
   }
 
   // MARK: the face, the same numbers as the web's bubbleFace.test.ts
@@ -199,7 +227,7 @@ final class BubbleMotionTests: XCTestCase {
     XCTAssertEqual(BubbleFace.idleSeq.map(\.d), [4, 4, 6, 4, 6])
   }
 
-  func testABlinkIsTheGrokBotsTwoSixtyMilliseconds() {
+  func testABlinkIsTheReferenceAppsTwoSixtyMilliseconds() {
     XCTAssertEqual(BubbleFace.blinkAt(0), 0)
     XCTAssertGreaterThan(BubbleFace.blinkAt(40), 0.1)
     XCTAssertEqual(BubbleFace.blinkAt(100), 1)
@@ -346,9 +374,9 @@ final class BubbleFitTests: XCTestCase {
   private func width(_ pts: [Pt]) -> Double { pts.map(\.x).max()! - pts.map(\.x).min()! }
   private func height(_ pts: [Pt]) -> Double { pts.map(\.y).max()! - pts.map(\.y).min()! }
 
-  func testEveryShapeIsListedAndHasItsOwnEyesAtGroksProportions() {
+  func testEveryShapeIsListedAndHasItsOwnEyesAtTheReferenceAppsProportions() {
     XCTAssertEqual(BubbleForm.allCases.count, 6)
-    // Grok's table over how wide its body is, against ours over our own body's half-width
+    // the reference app's table over how wide its body is, against ours over our own body's half-width
     let theirs: [BubbleForm: (Double, Double, Double, Double, Double)] = [
       .round: (0.2392, 0.5244, 0.52, 0.945, 0.5), .blob: (0.2392, 0.5244, 0.52, 0.945, 0.5), .squircle: (0.2392, 0.5244, 0.5632, 0.936, 0.5),
       .egg: (0.2392, 0.5244, 0.433664, 0.858, 0.44), .drop: (0.207792, 0.455544, 0.452608, 0.77, 0.41), .capsule: (0.2132, 0.4674, 0.587776, 0.998, 0.5),

@@ -1,10 +1,10 @@
 /*
- * The bubble's eyes, built the way the Grok Bot's are (2026-12-20, read from its renderer, reimplemented here): two tall
+ * The bubble's eyes, built the way the reference app's are (2026-12-20, read from its renderer, reimplemented here): two tall
  * capsules (a stadium, 0.26 wide and 0.57 tall at the base, flat near-black, no shine) that are not drawn on a flat face
  * but laid on the body's own surface, then turned with the body and projected, so they foreshorten and bend with it.
  * Each shape has its own seat: a ball (round, blob), a flat front face (squircle), a surface of revolution whose width
- * follows the outline (egg, drop) or a horizontal cylinder (capsule, which is Grok's "tablet"). Each shape also has its
- * own eye width, height, gap and height on the body (Grok's table, scaled by how wide our body is against theirs).
+ * follows the outline (egg, drop) or a horizontal cylinder (capsule, which is the reference app's "tablet"). Each shape also has its
+ * own eye width, height, gap and height on the body (the reference app's table, scaled by how wide our body is against theirs).
  * Pure: no DOM. The loop (bubbleLoop.ts) draws the outlines this makes; the iPhone (BubbleEyes.swift) has the same numbers.
  *
  * Coordinates: the bubble's box, in fractions of its size, with the origin at the middle and y up; an outline comes
@@ -12,6 +12,8 @@
  */
 
 import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
+import { EYE_W, eyeLocal, still, type Mix } from "./bubbleExpr.ts";
+export { DASH } from "./bubbleExpr.ts";
 
 const D2R = Math.PI / 180;
 
@@ -30,12 +32,12 @@ export interface EyeSpec {
   gap: number;
   y: number;
   seat: Seat;
-  /** the body turns further toward a pointer on every shape but the ball (Grok: 26° and 19° against 18° and 14°) */
+  /** the body turns further toward a pointer on every shape but the ball (the reference app: 26° and 19° against 18° and 14°) */
   ball: boolean;
 }
 
 /**
- * Grok's numbers, as it stores them: width, height, gap and shiftY in units of its body's half-size, and how wide
+ * the reference app's numbers, as it stores them: width, height, gap and shiftY in units of its body's half-size, and how wide
  * its body is (half-width in those units). `half` is our own body's half-width in the bubble's box; one unit of theirs
  * is `half / theirs` of the bubble, so the eyes keep their size against the body they sit on.
  */
@@ -79,7 +81,7 @@ export const EYES: Record<BubbleShape, EyeSpec> = {
 type V3 = [number, number, number];
 
 /**
- * How far in from the body's outline the eyes ride, as a share of the body's own width at that height. Grok's eyes sit on
+ * How far in from the body's outline the eyes ride, as a share of the body's own width at that height. the reference app's eyes sit on
  * a surface a little inside the silhouette (fitted to its rest pose: 0.8 of its body's 0.945), so the pair never reaches
  * the edge when it turns; the same here.
  */
@@ -126,82 +128,91 @@ function turn([x, y, z]: V3, [yaw, pitch, roll]: Pose): V3 {
   return [x2 * Math.cos(rz) - y1 * Math.sin(rz), x2 * Math.sin(rz) + y1 * Math.cos(rz), z2];
 }
 
-/** a capsule: a stroked line `len` long (centre at 0,0, straight up) with round caps, `wid` wide; or the same lying down when it is wider than tall */
-function stadium(wid: number, hei: number, n = 14): [number, number][] {
-  const horizontal = hei < wid;
-  const major = Math.max(wid, hei);
-  const minor = Math.min(wid, hei);
-  const r = minor / 2;
-  const half = (major - minor) / 2;
-  const pts: [number, number][] = [];
-  for (let i = 0; i <= n; i++) {
-    const a = (Math.PI * i) / n;
-    pts.push([r * Math.cos(a), half + r * Math.sin(a)]);
-  }
-  for (let i = 0; i <= n; i++) {
-    const a = Math.PI + (Math.PI * i) / n;
-    pts.push([r * Math.cos(a), -half + r * Math.sin(a)]);
-  }
-  return horizontal ? pts.map(([x, y]) => [y, x]) : pts;
-}
-
-/** Grok's lids: how shut an eye is (0…1) takes its height toward 0.42 of its width, the width kept: a short dash */
-export const DASH = 0.42;
-
-/** the arch of a happy eye (Grok's: a thick arc, 0.32 across, 0.26 thick): the outline of the stroked arc */
-function archOutline(wid: number, scale: number, n = 12): [number, number][] {
-  const span = 0.16 * scale;
-  const rise = 0.16 * scale;
-  const half = wid / 2;
-  const centre: [number, number][] = [];
-  for (let i = 0; i <= n; i++) {
-    const t = (i / n) * 2 - 1;
-    centre.push([span * t, -0.04 * scale + rise * (1 - t * t) * 0.78]);
-  }
-  const outer: [number, number][] = [];
-  const inner: [number, number][] = [];
-  for (let i = 0; i < centre.length; i++) {
-    const a = centre[Math.max(0, i - 1)];
-    const b = centre[Math.min(centre.length - 1, i + 1)];
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const d = Math.hypot(dx, dy) || 1;
-    const nx = -dy / d;
-    const ny = dx / d;
-    outer.push([centre[i][0] + nx * half, centre[i][1] + ny * half]);
-    inner.push([centre[i][0] - nx * half, centre[i][1] - ny * half]);
-  }
-  const cap = (c: [number, number], from: [number, number]) => {
-    const a0 = Math.atan2(from[1] - c[1], from[0] - c[0]);
-    return Array.from({ length: 7 }, (_, i) => [c[0] + half * Math.cos(a0 + (Math.PI * (i + 1)) / 8), c[1] + half * Math.sin(a0 + (Math.PI * (i + 1)) / 8)] as [number, number]);
-  };
-  const last = centre.length - 1;
-  return [...outer, ...cap(centre[last], outer[last]), ...inner.reverse(), ...cap(centre[0], inner[inner.length - 1] ?? centre[0])];
-}
-
 export type EyeMode = "open" | "happy" | "wink";
+
+/** a distance of two outlines' nearest points, and the box test that says they are nowhere near */
+const gapBetween = (A: [number, number][], B: [number, number][]) => {
+  let m = Infinity;
+  const seg = (P: [number, number][], q: [number, number]) => {
+    let best = Infinity;
+    for (let i = 0; i < P.length; i++) {
+      const [x1, y1] = P[i];
+      const [x2, y2] = P[(i + 1) % P.length];
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const k = Math.max(0, Math.min(1, ((q[0] - x1) * dx + (q[1] - y1) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(q[0] - x1 - k * dx, q[1] - y1 - k * dy));
+    }
+    return best;
+  };
+  for (const p of A) m = Math.min(m, seg(B, p));
+  for (const p of B) m = Math.min(m, seg(A, p));
+  return m;
+};
+const inside = (P: [number, number][], x: number, y: number) => {
+  let c = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) if (P[i][1] > y !== P[j][1] > y && x < ((P[j][0] - P[i][0]) * (y - P[i][1])) / (P[j][1] - P[i][1]) + P[i][0]) c = !c;
+  return c;
+};
+const spread = (P: [number, number][]) => {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of P) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return { x0, x1, y0, y1 };
+};
+
+/** How far apart two eyes are kept on the egg and the drop, whose eyes sit closest (a fraction of the bubble). */
+export const EYE_APART = 0.012;
+
+/**
+ * On the egg and the drop, the two eyes shrink together (each about its own middle, down to 0.5) when a face would put them
+ * against each other. Any other shape, and any pose where they stay clear, is left alone.
+ */
+function apart(shape: BubbleShape, out: ([number, number][] | null)[]): ([number, number][] | null)[] {
+  const [L, R] = out;
+  if ((shape !== "egg" && shape !== "drop") || !L || !R) return out;
+  const a = spread(L);
+  const b = spread(R);
+  if (a.x1 + EYE_APART < b.x0 || b.x1 + EYE_APART < a.x0 || a.y1 + EYE_APART < b.y0 || b.y1 + EYE_APART < a.y0) return out;
+  const near = (A: [number, number][], B: [number, number][]) => A.some(([x, y]) => inside(B, x, y)) || gapBetween(A, B) < EYE_APART;
+  if (!near(L, R)) return out;
+  const mid = (P: [number, number][]) => [P.reduce((s, p) => s + p[0], 0) / P.length, P.reduce((s, p) => s + p[1], 0) / P.length];
+  const ml = mid(L);
+  const mr = mid(R);
+  const shrunk = (P: [number, number][], m: number[], f: number) => P.map(([x, y]) => [m[0] + (x - m[0]) * f, m[1] + (y - m[1]) * f] as [number, number]);
+  let f = 1;
+  let A = L;
+  let B = R;
+  while (f > 0.5 && near(A, B)) {
+    f -= 0.02;
+    A = shrunk(L, ml, f);
+    B = shrunk(R, mr, f);
+  }
+  return [A, B];
+}
 
 /**
  * The two eyes' outlines for a pose: points in the bubble's box (x right, y down, 0…1), or null for an eye that has
  * turned behind the body (`all`: every point wherever it is, for the rim limit). `blink` (0…1) lowers the lids. Order: left eye, right eye.
+ * The faces come from bubbleExpr.ts: `expr` is the face (or one turning into another); without it `mode` says plain, happy or a wink.
  */
-export function eyeOutlines(shape: BubbleShape, pose: Pose, blink = 0, mode: EyeMode = "open", all = false): ([number, number][] | null)[] {
+export function eyeOutlines(shape: BubbleShape, pose: Pose, blink = 0, mode: EyeMode = "open", all = false, expr?: Mix): ([number, number][] | null)[] {
   const s = EYES[shape];
+  const k = s.w / EYE_W;
   const front = turn([0, 0, 1], pose)[2] > 0.03;
   const minZ = 0.012;
-  return [-1, 1].map((side, i) => {
-    const arch = mode === "happy" || (mode === "wink" && i === 1);
-    const hh = s.h + (s.w * DASH - s.h) * Math.min(1, Math.max(0, blink));
-    const local = arch ? archOutline(s.w * 1.0, s.w / 0.26) : stadium(s.w, hh);
+  const out = [-1, 1].map((side, i) => {
+    const mix: Mix = expr ?? (mode === "happy" || (mode === "wink" && i === 1) ? still("happy") : still("neutral"));
+    const local = eyeLocal(i, mix, blink);
     const cx = (side * s.gap) / 2;
-    const out: [number, number][] = [];
+    const pts: [number, number][] = [];
     for (const [px, py] of local) {
-      const p = seatPoint(s, cx + px, s.y + py);
+      const p = seatPoint(s, cx + px * k, s.y + py * k);
       const q = turn(p, pose);
-      if (all || (s.seat.kind === "front" ? front : q[2] >= minZ)) out.push([0.5 + q[0], 0.5 - q[1]]);
+      if (all || (s.seat.kind === "front" ? front : q[2] >= minZ)) pts.push([0.5 + q[0], 0.5 - q[1]]);
     }
-    return out.length > 2 ? out : null;
+    return pts.length > 2 ? pts : null;
   });
+  return apart(shape, out);
 }
 
 /** an outline as an SVG path in a 0…100 box */

@@ -5,7 +5,7 @@ const run = (f: ReturnType<typeof freshFace>, from: number, to: number, playing:
   for (let t = from; t <= to; t += step) faceStep(f, t, playing, look, shape, compact);
 };
 
-describe("at rest (the Grok Bot's: still)", () => {
+describe("at rest (the reference app's: still)", () => {
   it("holds its rest pose and never blinks or drifts while nothing plays it", () => {
     const f = freshFace(0, () => 0.3);
     let blinks = 0;
@@ -18,7 +18,7 @@ describe("at rest (the Grok Bot's: still)", () => {
     expect(faceMoving(f, 1000)).toBe(false);
     expect(f.mode).toBe("rest");
   });
-  it("is turned up and to the right, rolled anticlockwise (Grok's rest rotation)", () => {
+  it("is turned up and to the right, rolled anticlockwise (the reference app's rest rotation)", () => {
     expect(REST_POSE[0]).toBeCloseTo(33.3, 1);
     expect(REST_POSE[1]).toBeGreaterThan(15);
     expect(REST_POSE[2]).toBeLessThan(-25);

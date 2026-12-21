@@ -1,7 +1,7 @@
 /*
- * How a bubble's face behaves (2026-12-20, after the Grok Bot's avatar, read from its renderer and reimplemented).
+ * How a bubble's face behaves (2026-12-20, after the reference app's avatar, read from its renderer and reimplemented).
  * A face is a pose of the body (yaw right, pitch up, roll clockwise, degrees) that bubbleEyes.ts lays the eyes
- * on. At rest it holds one pose, turned up and to the right (Grok's rest rotation), still: nothing drifts and
+ * on. At rest it holds one pose, turned up and to the right (the reference app's rest rotation), still: nothing drifts and
  * nothing blinks. When it is *playing* (the pointer is over it, a big bubble, a tap) it bridges to the idle
  * clips in 0.35 s and plays them in turn (B, B, D, B, A; just B for a small one): small authored turns, each
  * with its blinks, and the pointer's gaze on top (the body turns up to 18° and 14°, or 26° and 19° on shapes
@@ -14,7 +14,7 @@ import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { EYES, type Pose } from "./bubbleEyes.ts";
 import { REST as REST_FULL, blinkS } from "./bubbleMath.ts";
 
-/** at rest: Grok's rest rotation, turned up and to the right with the face rolled anticlockwise */
+/** at rest: the reference app's rest rotation, turned up and to the right with the face rolled anticlockwise */
 export const REST_POSE: Pose = [REST_FULL[0], REST_FULL[1], REST_FULL[2]];
 export const FRONT_POSE: Pose = [0, 0, 0];
 
@@ -31,7 +31,7 @@ export function softRim(R: number): { a: number; b: number } {
 /** bubbles up to this many px wide get the rim of a small bubble */
 export const SMALL_AT = 80;
 
-// ---- the idle clips: [time s, pitch down, yaw right, roll anticlockwise] in the order the Grok Bot's rotations are written, and when it blinks ----
+// ---- the idle clips: [time s, pitch down, yaw right, roll anticlockwise] in the order the reference app's rotations are written, and when it blinks ----
 
 interface Clip {
   d: number;
@@ -43,7 +43,7 @@ export const CLIPS: Record<"A" | "B" | "D", Clip> = {
   D: { d: 6, keys: [[0, -15.9, 33.3, 25.4], [0.6, -34.3, 16.9, 15.1], [1.1, -34.3, 16.9, 15.1], [1.95, -6.2, 3.1, 14.3], [2.65, -6.2, 3.1, 14.3], [3.9, 7.6, 40.4, 25.5], [4.8, 7.6, 40.4, 25.5], [5.65, -15.9, 33.3, 25.4]], blinks: [0.59, 2.07, 2.37, 4.25] },
   A: { d: 6, keys: [[0.5, 0, 0, 0], [1.4, -16.1, -32.7, -11], [1.8, -13.5, -31.7, -11.6], [2.75, 10.4, 13.6, 10.7], [2.9, 22.8, 5.3, 5.2], [4.1, -24.9, 31.8, 15.1], [5.75, 0, 360, 0]], blinks: [1.16, 4.0, 5.64] },
 };
-/** what a bubble plays while it is playing: the Grok Bot's idle order, and just the quiet one for a small bubble */
+/** what a bubble plays while it is playing: the reference app's idle order, and just the quiet one for a small bubble */
 export const IDLE_SEQ: ("A" | "B" | "D")[] = ["B", "B", "D", "B", "A"];
 export const IDLE_COMPACT: ("A" | "B" | "D")[] = ["B"];
 /** bubbles under this many px play only the quiet clip */
@@ -84,7 +84,7 @@ export function clipTurn(c: Clip, t: number): { pose: Pose; spin: number } {
 /** a clip's pose (without any spin) at `t` seconds */
 export const clipPose = (c: Clip, t: number): Pose => clipTurn(c, t).pose;
 
-/** Grok's cubic-bezier (0.4, 0, 0.2, 1), the ease of every turn between rest and a clip */
+/** the reference app's cubic-bezier (0.4, 0, 0.2, 1), the ease of every turn between rest and a clip */
 function bezier(t: number): number {
   const x1 = 0.4, y1 = 0, x2 = 0.2, y2 = 1;
   const c = Math.min(1, Math.max(0, t));

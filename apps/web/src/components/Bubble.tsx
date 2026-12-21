@@ -8,6 +8,8 @@ import { eyePath, type EyeMode } from "./bubbleEyes.ts";
 import { clipPolygon, placedEyes } from "./bubbleRim.ts";
 import { hopBubble, mountBubble, type BubbleOpts } from "./bubbleLoop.ts";
 import { dotPx } from "./bubbleFx.ts";
+import type { Face } from "./bubbleExpr.ts";
+import { workState, type BubbleState } from "./bubbleWork.ts";
 import "./bubble.css";
 import { LookPhoto, lookPhotoId } from "./lookPhoto.tsx";
 
@@ -34,6 +36,15 @@ export const bubbleShape = (look: Pick<GhostAppearance, "bubble"> | undefined): 
 
 /** The colour a bubble is tinted with: its own, or (for old white or grey looks) one picked from its seed. */
 export const bubbleColor = (look: Pick<GhostAppearance, "color" | "color2"> | undefined, seed = ""): string => familyColor(look, seed || look?.color || "agent");
+
+/** the look of a bubble that works with no reactions of its own: the tool its agent is on says which (bubbleWork.ts) */
+function stateFor(mood: BubbleMood, activity: string | null | undefined, writing = false): BubbleState {
+  if (mood === "thinking") return "thinking";
+  return activity === undefined ? "working" : workState(activity, writing);
+}
+
+/** the face a mood holds when it is not working: listening is calm, asleep sleepy, an agent that cannot go on confused */
+const FACE_FOR_MOOD: Partial<Record<BubbleMood, Face>> = { listening: "calm", asleep: "sleepy", error: "confused" };
 
 const MOOD_CLASS: Record<BubbleMood, string> = {
   awake: "bub-idle",
@@ -105,6 +116,10 @@ type BubbleProps = {
   hero?: boolean;
   /** its agent's reactions in a chat: `seqKey(agentId, channelId)` */
   seq?: string | null;
+  /** while it works with no reactions of its own: the tool its agent is on (null: none yet), for the look it shows (bubbleWork.ts) */
+  activity?: string | null;
+  /** it is writing its reply (with `activity`) */
+  writing?: boolean;
   /** the active avatar under your message: it pops in when it appears */
   pop?: boolean;
   className?: string;
@@ -140,16 +155,30 @@ function useBubbleLoop(opts: BubbleOpts, hop: boolean) {
   return el;
 }
 
-/** The three tiny bubbles it shrinks into while it works, in its own colour. */
+/**
+ * The parts of the working looks: five small glass bubbles (dots, a shooting dot, the ones that circle), the plain dot a shaped
+ * body turns into, and an svg over the bubble for rings, a pencil and its ink. Laid out at the middle; the loop moves each to its place.
+ */
 function WorkDots({ size, color }: { size: number; color: string }) {
   const d = dotPx(size);
-  // laid out at the middle; the loop moves each to its place (bubbleFx.ts)
   return (
-    <span className="bub-dots" aria-hidden>
-      {[0, 1, 2].map((i) => (
-        <span key={i} className="bub-dot" style={{ width: d, height: d, margin: `${-d / 2}px 0 0 ${-d / 2}px`, ["--bub-c" as string]: color }} />
-      ))}
-    </span>
+    <>
+      <span className="bub-dots" aria-hidden>
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <span key={i} className="bub-dot" style={{ width: d, height: d, margin: `${-d / 2}px 0 0 ${-d / 2}px`, ["--bub-c" as string]: color }} />
+        ))}
+      </span>
+      <svg className="bub-fx" aria-hidden width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ ["--bub-c" as string]: color }}>
+        {[0, 1, 2].map((i) => (
+          <circle key={i} className="bub-ring-p" cx={size / 2} cy={size / 2} r="0" opacity="0" />
+        ))}
+        <path className="bub-ink" d="" opacity="0" />
+        <g className="bub-pencil" opacity="0">
+          <rect />
+          <line />
+        </g>
+      </svg>
+    </>
   );
 }
 
@@ -170,23 +199,24 @@ export function StillDots({ color, size = 22 }: { color: string; size?: number }
   );
 }
 
-function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, hero = false, seq = null, hop = false, pop = false, className, style }: BubbleProps & { photo: string }) {
+function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, hero = false, seq = null, hop = false, pop = false, activity, writing = false, className, style }: BubbleProps & { photo: string }) {
   const reduced = useMotionReduced();
   const color = bubbleColor(look, seed);
   const moving = animate && !reduced && size >= 12;
   const big = hero || size >= BIG_AT;
-  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, shape: "round", eyes: "open", moving, follow, interactive, seq: seq ?? null, working: mood === "working" || mood === "thinking", talking: false, pop }, hop);
+  const working = mood === "working" || mood === "thinking";
+  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, shape: "round", eyes: "open", moving, follow, interactive, seq: seq ?? null, working, work: working ? stateFor(mood, activity, writing) : "idle", face: null, talking: false, pop }, hop);
   return (
     <span ref={el} className={["bub bub-photo", moving && "bub-move", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ...style }}>
       <span className="bub-w">
         <LookPhoto id={photo} size={size} label={label} />
       </span>
-      {!big && <WorkDots size={size} color={color} />}
+      <WorkDots size={size} color={color} />
     </span>
   );
 }
 
-function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, hero = false, seq = null, pop = false, className, style }: BubbleProps) {
+function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, hero = false, seq = null, pop = false, activity, writing = false, className, style }: BubbleProps) {
   const reduced = useMotionReduced();
   const moving = animate && !reduced && size >= 12;
   const shape = bubbleShape(look);
@@ -211,6 +241,8 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       interactive,
       seq: seq ?? null,
       working: moodClass === "bub-work",
+      work: moodClass === "bub-work" ? stateFor(mood, activity, writing) : "idle",
+      face: FACE_FOR_MOOD[mood] ?? null,
       talking: speaking && mood !== "asleep",
       pop,
     },
@@ -234,7 +266,7 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
         <BubbleBody shape={shape} color={color} size={size} />
         <BubbleEyes shape={shape} mode={eyeMode} size={size} />
       </span>
-      {!big && <WorkDots size={size} color={color} />}
+      <WorkDots size={size} color={color} />
       <span className="bub-flag" />
     </span>
   );

@@ -1,10 +1,10 @@
 import SwiftUI
 
 /**
- * The bubble's eyes, built the way the Grok Bot's are (2026-12-20; the same numbers as the web's bubbleEyes.ts):
+ * The bubble's eyes, built the way the reference app's are (2026-12-20; the same numbers as the web's bubbleEyes.ts):
  * two tall capsules laid on the body's own surface, turned with the body and projected. Each shape has its own seat
  * (a ball, a flat front face, a surface of revolution that follows the outline, a horizontal tube) and its own eye
- * width, height, gap and height on the body, Grok's table scaled by how wide our body is against theirs.
+ * width, height, gap and height on the body, the reference app's table scaled by how wide our body is against theirs.
  * Coordinates: the bubble's box in fractions, origin at the middle, y up while building; outlines come back x right,
  * y down, 0...1.
  */
@@ -26,7 +26,7 @@ enum BubbleEyes {
     var ball: Bool
   }
 
-  /** Grok's table (width, height, gap, shiftY) over how wide its body is */
+  /** the reference app's table (width, height, gap, shiftY) over how wide its body is */
   private struct Theirs { var w, h, gap, shift, body: Double }
   private static let sphere = Theirs(w: 0.2392, h: 0.5244, gap: 0.52, shift: 0.12, body: 0.945)
   private static let squircle = Theirs(w: 0.2392, h: 0.5244, gap: 0.5632, shift: 0.12, body: 0.936)
@@ -113,63 +113,88 @@ enum BubbleEyes {
     return (x2 * cos(rz) - y1 * sin(rz), x2 * sin(rz) + y1 * cos(rz), z2)
   }
 
-  /** a capsule `wid` wide and `hei` tall (lying down when wider than tall), centred on 0 */
-  private static func stadium(_ wid: Double, _ hei: Double, n: Int = 14) -> [(Double, Double)] {
-    let horizontal = hei < wid
-    let major = max(wid, hei), minor = min(wid, hei)
-    let r = minor / 2, half = (major - minor) / 2
-    var pts: [(Double, Double)] = []
-    for i in 0...n { let a = Double.pi * Double(i) / Double(n); pts.append((r * cos(a), half + r * sin(a))) }
-    for i in 0...n { let a = Double.pi + Double.pi * Double(i) / Double(n); pts.append((r * cos(a), -half + r * sin(a))) }
-    return horizontal ? pts.map { ($0.1, $0.0) } : pts
+  /** the reference app's lids: shut, an eye is as wide as before and 0.42 of that tall */
+  static let dash = BubbleExpr.dash
+
+  /** how far apart two eyes are kept on the egg and the drop, whose eyes sit closest (a fraction of the bubble) */
+  static let eyeApart = 0.012
+
+  private static func gapBetween(_ A: [CGPoint], _ B: [CGPoint]) -> Double {
+    func seg(_ P: [CGPoint], _ q: CGPoint) -> Double {
+      var best = Double.infinity
+      for i in 0..<P.count {
+        let a = P[i], b = P[(i + 1) % P.count]
+        let dx = Double(b.x - a.x), dy = Double(b.y - a.y)
+        let l = dx * dx + dy * dy
+        let k = max(0, min(1, (Double(q.x - a.x) * dx + Double(q.y - a.y) * dy) / (l == 0 ? 1 : l)))
+        best = min(best, hypot(Double(q.x - a.x) - k * dx, Double(q.y - a.y) - k * dy))
+      }
+      return best
+    }
+    var m = Double.infinity
+    for p in A { m = min(m, seg(B, p)) }
+    for p in B { m = min(m, seg(A, p)) }
+    return m
+  }
+  private static func inside(_ P: [CGPoint], _ x: CGFloat, _ y: CGFloat) -> Bool {
+    var c = false
+    var j = P.count - 1
+    for i in 0..<P.count {
+      if (P[i].y > y) != (P[j].y > y), x < (P[j].x - P[i].x) * (y - P[i].y) / (P[j].y - P[i].y) + P[i].x { c.toggle() }
+      j = i
+    }
+    return c
   }
 
-  /** Grok's lids: shut, an eye is as wide as before and 0.42 of that tall */
-  static let dash = 0.42
-
-  /** the arch of a happy eye: the outline of a stroked arc */
-  private static func arch(_ wid: Double, _ scale: Double, n: Int = 12) -> [(Double, Double)] {
-    let span = 0.16 * scale, rise = 0.16 * scale, half = wid / 2
-    var centre: [(Double, Double)] = []
-    for i in 0...n { let t = Double(i) / Double(n) * 2 - 1; centre.append((span * t, -0.04 * scale + rise * (1 - t * t) * 0.78)) }
-    var outer: [(Double, Double)] = [], inner: [(Double, Double)] = []
-    for i in 0..<centre.count {
-      let a = centre[max(0, i - 1)], b = centre[min(centre.count - 1, i + 1)]
-      let dx = b.0 - a.0, dy = b.1 - a.1
-      let d = hypot(dx, dy) == 0 ? 1 : hypot(dx, dy)
-      let nx = -dy / d, ny = dx / d
-      outer.append((centre[i].0 + nx * half, centre[i].1 + ny * half))
-      inner.append((centre[i].0 - nx * half, centre[i].1 - ny * half))
+  /**
+   * On the egg and the drop, the two eyes shrink together (each about its own middle, down to 0.5) when a face would put them
+   * against each other. Any other shape, and any pose where they stay clear, is left alone.
+   */
+  private static func apart(_ form: BubbleForm, _ out: [[CGPoint]?]) -> [[CGPoint]?] {
+    guard form == .egg || form == .drop, let L = out[0], let R = out[1] else { return out }
+    func spread(_ P: [CGPoint]) -> (x0: CGFloat, x1: CGFloat, y0: CGFloat, y1: CGFloat) {
+      (P.map(\.x).min()!, P.map(\.x).max()!, P.map(\.y).min()!, P.map(\.y).max()!)
     }
-    func cap(_ c: (Double, Double), _ from: (Double, Double)) -> [(Double, Double)] {
-      let a0 = atan2(from.1 - c.1, from.0 - c.0)
-      return (0..<7).map { i in let a = a0 + Double.pi * Double(i + 1) / 8; return (c.0 + half * cos(a), c.1 + half * sin(a)) }
+    let a = spread(L), b = spread(R), g = CGFloat(eyeApart)
+    if a.x1 + g < b.x0 || b.x1 + g < a.x0 || a.y1 + g < b.y0 || b.y1 + g < a.y0 { return out }
+    func near(_ A: [CGPoint], _ B: [CGPoint]) -> Bool { A.contains { inside(B, $0.x, $0.y) } || gapBetween(A, B) < eyeApart }
+    if !near(L, R) { return out }
+    func mid(_ P: [CGPoint]) -> CGPoint { CGPoint(x: P.reduce(0) { $0 + $1.x } / CGFloat(P.count), y: P.reduce(0) { $0 + $1.y } / CGFloat(P.count)) }
+    let ml = mid(L), mr = mid(R)
+    func shrunk(_ P: [CGPoint], _ m: CGPoint, _ f: CGFloat) -> [CGPoint] { P.map { CGPoint(x: m.x + ($0.x - m.x) * f, y: m.y + ($0.y - m.y) * f) } }
+    var f: CGFloat = 1
+    var A = L, B = R
+    while f > 0.5 && near(A, B) {
+      f -= 0.02
+      A = shrunk(L, ml, f)
+      B = shrunk(R, mr, f)
     }
-    let last = centre.count - 1
-    return outer + cap(centre[last], outer[last]) + inner.reversed() + cap(centre[0], inner[inner.count - 1])
+    return [A, B]
   }
 
   /**
    * The two eyes' outlines for a pose: points in the bubble's box (x right, y down, 0...1), nil for an eye that has
-   * turned behind the body. `blink` (0...1) lowers the lids. Left eye first.
+   * turned behind the body (`all`: every point wherever it is). `blink` (0...1) lowers the lids. Left eye first.
+   * The faces come from BubbleExpr: `expr` is the face (or one turning into another); without it `mode` says plain, happy or a wink.
    */
-  static func outlines(_ form: BubbleForm, pose: BubblePose, blink: Double = 0, mode: Mode = .open) -> [[CGPoint]?] {
+  static func outlines(_ form: BubbleForm, pose: BubblePose, blink: Double = 0, mode: Mode = .open, all: Bool = false, expr: BubbleExpr.Mix? = nil) -> [[CGPoint]?] {
     let s = spec(form)
+    let k = s.w / BubbleExpr.eyeW
     var isFront = false
     if case .front = s.seat { isFront = turn((0, 0, 1), pose).2 > 0.03 }
-    return [-1.0, 1.0].enumerated().map { i, side in
-      let archEye = mode == .happy || (mode == .wink && i == 1)
-      let hh = s.h + (s.w * dash - s.h) * max(0, min(1, blink))
-      let local = archEye ? arch(s.w, s.w / 0.26) : stadium(s.w, hh)
+    let out: [[CGPoint]?] = [-1.0, 1.0].enumerated().map { i, side in
+      let mix = expr ?? (mode == .happy || (mode == .wink && i == 1) ? .still(.happy) : .still(.neutral))
+      let local = BubbleExpr.eyeLocal(i, mix, blink: blink)
       let cx = side * s.gap / 2
-      var out: [CGPoint] = []
-      for (px, py) in local {
-        let q = turn(seatPoint(s, cx + px, s.y + py), pose)
+      var pts: [CGPoint] = []
+      for p in local {
+        let q = turn(seatPoint(s, cx + p.x * k, s.y + p.y * k), pose)
         let visible: Bool
         if case .front = s.seat { visible = isFront } else { visible = q.2 >= 0.012 }
-        if visible { out.append(CGPoint(x: 0.5 + q.0, y: 0.5 - q.1)) }
+        if all || visible { pts.append(CGPoint(x: 0.5 + q.0, y: 0.5 - q.1)) }
       }
-      return out.count > 2 ? out : nil
+      return pts.count > 2 ? pts : nil
     }
+    return apart(form, out)
   }
 }
