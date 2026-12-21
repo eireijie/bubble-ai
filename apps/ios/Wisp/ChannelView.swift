@@ -257,7 +257,7 @@ struct ChannelView: View {
   }
 
   private var placeholder: String {
-    if let agent = store.dmAgent(current) { return "Ask \(agent.name)" }
+    if let agent = store.dmAgent(current) { return "Message \(agent.name)" }
     return "Message \(current.label)"
   }
 
@@ -749,6 +749,18 @@ struct Composer: View {
 
   private var channel: Channel? { channelId.flatMap { id in store.channels.first { $0.id == id } } }
   private var chatAgent: Agent? { channel.flatMap { store.dmAgent($0) } }
+
+  /** the round button wears the agent's own colour in its chat, the accent elsewhere; the icon is white or near-black, whichever reads better */
+  private var agentHex: String? {
+    guard let agent = chatAgent else { return nil }
+    return (agent.settings?.appearance ?? GhostLook.defaultAppearance(agent.handle)).resolved.color
+  }
+  private var roundFill: Color { agentHex.map { Color(hex: $0) } ?? Palette.mine }
+  private var roundInk: Color {
+    guard let hex = agentHex, let n = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) else { return Palette.mineInk }
+    let lum = (Double((n >> 16) & 255) * 0.299 + Double((n >> 8) & 255) * 0.587 + Double(n & 255) * 0.114) / 255
+    return lum > 0.62 ? Color(white: 0.07) : .white
+  }
   private var draftKey: String? { channelId.map { ComposerDrafts.key(channel: $0, thread: thread) } }
   private var slashQuery: SlashQuery.Parsed? {
     focused && channel != nil ? SlashQuery.parse(String(text.prefix(caret))) : nil
@@ -783,8 +795,8 @@ struct Composer: View {
           Button("Files", systemImage: "folder") { pickingFiles = true }
           if chatAgent == nil { Button("Mention an agent", systemImage: "at") { text += (text.isEmpty || text.hasSuffix(" ") ? "@" : " @"); focused = true } }
         } label: {
-          Image(systemName: "plus").font(.system(size: 18, weight: .regular)).foregroundStyle(Palette.text)
-            .frame(width: 34, height: 34).contentShape(Rectangle().inset(by: -5))
+          Image(systemName: "plus").font(.system(size: 17, weight: .regular)).foregroundStyle(Palette.text)
+            .frame(width: 34, height: 34).background(Circle().fill(Palette.text.opacity(0.05))).contentShape(Rectangle().inset(by: -5))
         }
           .accessibilityLabel("Attach").accessibilityIdentifier("composer-attach")
           .tourTarget("attach", enabled: channelId != nil && thread == nil)
@@ -807,6 +819,7 @@ struct Composer: View {
               .font(.system(size: 16, weight: .regular))
               .foregroundStyle(dictation.active ? Palette.mine : Palette.muted)
               .frame(width: 34, height: 34)
+              .background(Circle().fill(Palette.text.opacity(0.05)))
               .contentShape(Rectangle().inset(by: -5))
           }
           .buttonStyle(.press)
@@ -816,9 +829,9 @@ struct Composer: View {
         Button { if calls { onCall?() } else { submit() } } label: {
           Image(systemName: calls ? "waveform" : sending ? "ellipsis" : "arrow.up")
             .font(.system(size: 14, weight: .bold))
-            .foregroundStyle(calls ? Palette.sheet : Palette.mineInk)
+            .foregroundStyle(roundInk)
             .frame(width: 34, height: 34)
-            .background(Circle().fill(calls ? Palette.text : Palette.mine))
+            .background(Circle().fill(roundFill))
             .contentTransition(.symbolEffect(.replace))
         }
         .buttonStyle(.press)
@@ -830,12 +843,9 @@ struct Composer: View {
       .padding(5)
       .frame(minHeight: 44)
       .background {
-        if #available(iOS 26, *) {
-          RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.clear).glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22, style: .continuous))
-        } else {
-          RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.control)
-            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.hairline))
-        }
+        // flat and dark, a hair lighter than the page, with a faint edge (the web's composer-box)
+        RoundedRectangle(cornerRadius: 22, style: .continuous).fill(Palette.control)
+          .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Palette.text.opacity(0.08)))
       }
     }
     .padding(.horizontal, 12)

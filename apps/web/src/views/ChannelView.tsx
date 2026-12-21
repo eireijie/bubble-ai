@@ -1,4 +1,4 @@
-import { Suspense, createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { Suspense, createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
@@ -227,7 +227,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
             <CallScreen key={`${channel.id}:${callee.id}`} agent={callee} channelId={channel.id} mention={!dmAgent} onClose={(record) => { setCalling(false); if (record) setCallRecord({ ...record, channelId: channel.id }); if (route.call) go({ view: "chat", channelId: channel.id, threadId: null }); }} />
           </Suspense>
         )}
-        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={dmAgent ? `Ask ${dmAgent.name}` : `Message ${channel.name}`} onDetails={openAgent} onCall={callee && !calling ? () => setCalling(true) : undefined} callName={callee?.name} /></div>}
+        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={`Message ${dmAgent ? dmAgent.name : channel.name}`} onDetails={openAgent} onCall={callee && !calling ? () => setCalling(true) : undefined} callName={callee?.name} /></div>}
         </BannerSlot.Provider>
       </div>
       {route.threadId && <ThreadPanel key={route.threadId} messageId={route.messageId} channelId={channel.id} rootId={route.threadId} agentId={dmAgent?.id} />}
@@ -1848,6 +1848,14 @@ function useDictation(onText: (text: string) => void, resetKey = "") {
   return { supported: !!Ctor, on, toggle };
 }
 
+/** The round button wears the agent's own colour, with white or near-black on top, whichever reads better. */
+function agentInk(agent: Parameters<typeof agentColor>[0]) {
+  const c = agentColor(agent);
+  const n = parseInt(c.slice(1), 16);
+  const lum = (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) / 255;
+  return { "--agent": c, "--agent-ink": lum > 0.62 ? "#121212" : "#ffffff" } as CSSProperties;
+}
+
 export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string }) {
   const { sendWith } = usePrefs();
   const agents = useStore((s) => s.agents);
@@ -2051,7 +2059,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   // the icon pops in when what you've typed swaps it (not when the composer first opens)
   const swapped = useChangedSinceMount(action);
   return (
-    <div className="composer-wrap r11-col shrink-0 px-(--chat-gutter) pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-4 w-full flex flex-col">
+    <div className="composer-wrap r11-col shrink-0 px-4 pt-1.5 pb-[max(0.6rem,env(safe-area-inset-bottom))] md:pb-4 w-full flex flex-col">
       <input ref={fileInput} type="file" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       <input ref={photoInput} type="file" accept="image/*" multiple hidden onChange={(e) => (attach(e.target.files), (e.target.value = ""))} />
       {/* who's working here and on what, in one line; it opens their panel */}
@@ -2121,7 +2129,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
         )}
         {/* one glass bar (board "Chat and sidebar"): + · the text · dictate · the round call or send button.
             Past one line the text takes the top row and the buttons move under it, in the same bar */}
-        <div data-tour="input" className={cx("composer-box", tall && "is-tall")}>
+        <div data-tour="input" className={cx("composer-box", tall && "is-tall")} style={dmAgent ? agentInk(dmAgent) : undefined}>
           <span className="composer-plus-slot">
             <Popover
               className="w-max min-w-[168px] p-[5px]"
