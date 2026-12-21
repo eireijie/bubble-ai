@@ -48,14 +48,11 @@
 /* moods */
 .bub-need .bub-flag, .bub-error .bub-flag { display: block; }
 .bub-error { --bub-flag: var(--st-problem, #ff453a); }
-/* big bubbles show work with a few rising bubbles; small ones shrink into three tiny bubbles instead */
-.bub-big.bub-work .bub-ring { display: block; }
+/* working is shown by the looks (bubbleLooks.ts), on big bubbles too */
 /* asleep (its computer is off): drowsy, not shut. Half-closed eyes */
 .bub-sleep .bub-f { filter: saturate(0.7); }
 .bub-sleep .bub-r { opacity: 0.8; }
 
-/* the only loop left in CSS: a big bubble's rising bubbles while it works. Everything else is the shared loop */
-.bub-move.bub-big.bub-work .bub-ring { animation: bub-rise 1.7s ease-out infinite; }
 
 /*
  * The three tiny bubbles an agent shrinks into while it works, and the unread dot: tinted glass in

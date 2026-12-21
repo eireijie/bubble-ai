@@ -120,6 +120,8 @@ type BubbleProps = {
   activity?: string | null;
   /** it is writing its reply (with `activity`) */
   writing?: boolean;
+  /** a face to hold while it is not working (curious: inspecting, annoyed: squinted, …); a mood's own face otherwise */
+  face?: Face;
   /** the active avatar under your message: it pops in when it appears */
   pop?: boolean;
   className?: string;
@@ -199,7 +201,7 @@ export function StillDots({ color, size = 22 }: { color: string; size?: number }
   );
 }
 
-function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, hero = false, seq = null, hop = false, pop = false, activity, writing = false, className, style }: BubbleProps & { photo: string }) {
+function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, hero = false, seq = null, hop = false, pop = false, activity, writing = false, face, className, style }: BubbleProps & { photo: string }) {
   const reduced = useMotionReduced();
   const color = bubbleColor(look, seed);
   const moving = animate && !reduced && size >= 12;
@@ -216,7 +218,7 @@ function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = t
   );
 }
 
-function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, hero = false, seq = null, pop = false, activity, writing = false, className, style }: BubbleProps) {
+function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, hero = false, seq = null, pop = false, activity, writing = false, face, className, style }: BubbleProps) {
   const reduced = useMotionReduced();
   const moving = animate && !reduced && size >= 12;
   const shape = bubbleShape(look);
@@ -242,7 +244,7 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       seq: seq ?? null,
       working: moodClass === "bub-work",
       work: moodClass === "bub-work" ? stateFor(mood, activity, writing) : "idle",
-      face: FACE_FOR_MOOD[mood] ?? null,
+      face: face ?? FACE_FOR_MOOD[mood] ?? null,
       talking: speaking && mood !== "asleep",
       pop,
     },
