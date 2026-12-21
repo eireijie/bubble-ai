@@ -779,28 +779,50 @@ enum ChatScroll {
 @MainActor final class StreamFollower {
   var state = ChatScroll.StreamFollow()
   private var pending: Task<Void, Never>?
+  /** the clock chunks are timed by (seconds, monotonic); tests pass their own */
+  private let clock: () -> Double
+
+  init(clock: @escaping () -> Double = { CACurrentMediaTime() }) {
+    self.clock = clock
+  }
+
+  /** a follow is waiting for the interval to end */
+  var hasPending: Bool { pending != nil }
 
   /** A chunk of a reply streamed in here. */
   func chunk(_ proxy: ScrollViewProxy) {
-    switch state.chunk(at: CACurrentMediaTime()) {
+    chunk { Bottom.jump(proxy) }
+  }
+
+  /** A chunk streamed in; `follow` scrolls to the end, now or when the interval ends (unless cancelled first). */
+  func chunk(follow: @escaping @MainActor () -> Void) {
+    switch state.chunk(at: clock()) {
     case .now:
-      Bottom.jump(proxy)
+      follow()
     case .after(let wait):
       guard pending == nil else { return }
       pending = Task { [weak self] in
         try? await Task.sleep(for: .seconds(wait))
         guard let self, !Task.isCancelled else { return }
         self.pending = nil
-        self.chunk(proxy)
+        self.chunk(follow: follow)
       }
     case .skip:
       break
     }
   }
 
-  func reset() {
+  /**
+   * Drops a follow waiting for the interval to end, keeping what's been learned about this chat. For when the
+   * chat goes off screen: navigation can keep it alive, and a late follow would scroll a chat no one sees.
+   */
+  func cancel() {
     pending?.cancel()
     pending = nil
+  }
+
+  func reset() {
+    cancel()
     state.reset()
   }
 }
@@ -819,6 +841,9 @@ struct StreamWatch: View {
   var body: some View {
     Color.clear.frame(width: 0, height: 0)
       .onChange(of: store.liveLength(in: channelId, thread: thread)) { follower.chunk(proxy) }
+      // another conversation in the same view: what the follower knew (and any waiting follow) was the old one's
+      .onChange(of: "\(channelId)\u{1F}\(thread ?? "")") { follower.reset() }
+      .onDisappear { follower.cancel() }
       .accessibilityHidden(true)
   }
 }

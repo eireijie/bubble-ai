@@ -171,6 +171,71 @@ final class ChatScrollTests: XCTestCase {
   }
 }
 
+/**
+ * The follower's waiting follow. A chat that goes off screen (or switches conversation) drops it, so a late
+ * follow can't scroll a chat no one sees: navigation can keep the old chat alive.
+ */
+extension ChatScrollTests {
+  private final class Clock { var now: Double = 10 }
+
+  /** A follower that has just followed once and now has a follow waiting for the interval to end. */
+  @MainActor private func waiting(_ clock: Clock, _ follows: @escaping @MainActor () -> Void) -> StreamFollower {
+    let follower = StreamFollower(clock: { clock.now })
+    follower.state.height = 1000
+    follower.chunk(follow: follows)
+    follower.state.height = 1040
+    clock.now += 0.02
+    follower.chunk(follow: follows)
+    return follower
+  }
+
+  /** Lets the waiting follow's interval (0.16 s left) pass on the real clock. */
+  @MainActor private func letTheIntervalPass(_ clock: Clock) async throws {
+    clock.now += 1
+    try await Task.sleep(for: .seconds(ChatScroll.StreamFollow.interval * 3))
+  }
+
+  @MainActor func testAWaitingFollowFiresWhenTheIntervalEnds() async throws {
+    let clock = Clock()
+    var count = 0
+    let follower = waiting(clock) { count += 1 }
+    XCTAssertEqual(count, 1, "the first chunk follows at once")
+    XCTAssertTrue(follower.hasPending, "the second waits for the interval")
+    try await letTheIntervalPass(clock)
+    XCTAssertEqual(count, 2, "and follows when it ends")
+    XCTAssertFalse(follower.hasPending)
+  }
+
+  @MainActor func testCancelStopsAWaitingFollow() async throws {
+    let clock = Clock()
+    var count = 0
+    let follower = waiting(clock) { count += 1 }
+    XCTAssertTrue(follower.hasPending)
+    follower.cancel()
+    XCTAssertFalse(follower.hasPending)
+    try await letTheIntervalPass(clock)
+    XCTAssertEqual(count, 1, "a cancelled follow never scrolls")
+  }
+
+  @MainActor func testCancelKeepsWhatTheFollowerLearned() {
+    let clock = Clock()
+    let follower = waiting(clock) {}
+    let before = follower.state
+    follower.cancel()
+    XCTAssertEqual(follower.state, before, "only the waiting follow goes")
+  }
+
+  @MainActor func testResetAlsoStopsAWaitingFollow() async throws {
+    let clock = Clock()
+    var count = 0
+    let follower = waiting(clock) { count += 1 }
+    follower.reset()
+    XCTAssertFalse(follower.hasPending)
+    try await letTheIntervalPass(clock)
+    XCTAssertEqual(count, 1)
+  }
+}
+
 /** A streamed word redraws the reply being written, not the chat's whole list of messages. */
 @MainActor
 final class LiveSlotsTests: XCTestCase {
