@@ -372,7 +372,7 @@ type LookMode = "colour" | "describe" | "style" | "photo";
 
 /**
  * Bubble look (board 12): Colour (twelve swatches), Describe (a few words give four bubbles to pick
- * from), Style (every part: shape, eyes, mouth, hats and the rest) or Photo (a picture in a circle
+ * from), Style (every part: shape, eyes and the rest) or Photo (a picture in a circle
  * instead of the bubble, the same as the iPhone). Done saves it over what's saved, keeping other fields.
  */
 export function BubbleLook({ agent, onDirty, active }: { agent: Agent; onDirty: (d: boolean) => void; active: boolean }) {

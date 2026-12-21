@@ -13,33 +13,21 @@ import {
   clamp1,
   easeK,
   nodPitch,
-  projectFace,
+  glassFor,
   spinYaw,
   type Poke,
   type Pose,
 } from "./bubbleMath.ts";
-import {
-  FACE,
-  aim as aimLook,
-  blinkClosed,
-  faceCur,
-  faceFrom,
-  faceMoving,
-  faceStep,
-  freshFace,
-  lookToPose,
-  nextEventAt,
-  openFactor,
-  over as overBox,
-  pillEyes,
-  pillOpacity,
-  poseToLook,
-  tapFace,
-  toRest,
-  type Face,
-} from "./bubbleFace.ts";
+import { blinkClosed, faceMoving, faceStep, freshFace, gaze, over as overBox, tapFace, COMPACT_BELOW, REST_POSE, type Face } from "./bubbleFace.ts";
+import { eyePath, type EyeMode } from "./bubbleEyes.ts";
+import { placedEyes } from "./bubbleRim.ts";
+import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { seqLookAt, type SeqLook } from "./bubbleSequence.ts";
-import { dotPx, fxAt, splitFx, type Fx } from "./bubbleFx.ts";
+import { dotPx, pop as popAt } from "./bubbleFx.ts";
+import { FaceMotion, still as stillFace, type Face as FaceName, type Mix } from "./bubbleExpr.ts";
+import { Rig, type RigOut } from "./bubbleRig.ts";
+import { toRadii, type Core, type Part } from "./bubbleLooks.ts";
+import { WAKING_FOR, type BubbleState } from "./bubbleWork.ts";
 import { anySequence, hookDirector, onSequence, seqFor, tick as tickSequences } from "./bubbleDirector.ts";
 
 /*
@@ -49,12 +37,11 @@ import { anySequence, hookDirector, onSequence, seqFor, tick as tickSequences } 
  * writes a style only when it changed. The sidebar can hold dozens of bubbles; at rest none of them
  * costs anything.
  *
- * Every bubble rests in the approved pose (bubbleFace.ts: face turned up and right, the pills on its
- * own sphere), glances a little every 3-6 s and blinks every 4-7 s. Only the bubble under the pointer
- * (its box plus 4 px) turns to face it, leaning toward it; the rest keep resting. A big one also looks
- * at the box you're typing in. A tap (touch) faces the screen and blinks. A click spins, bounces or
- * nods. An agent's sequences (bubbleDirector.ts) play on every bubble of it in that chat. With nothing
- * moving the loop sleeps and one timer wakes it for the next glance or blink.
+ * A bubble rests still in the reference app's rest pose (bubbleFace.ts) and plays only when it is *playing*: the pointer is over it
+ * (its box plus 4 px), it is big, or it was tapped. Playing it bridges to the idle clips (small turns and blinks) and
+ * turns a little toward the pointer, up to two bubble-widths away. A big one also looks at the box you're typing in.
+ * A click spins, bounces or nods. An agent's sequences (bubbleDirector.ts) play on every bubble of it in that chat.
+ * With nothing moving the loop sleeps.
  */
 
 export interface BubbleOpts {
@@ -65,12 +52,9 @@ export interface BubbleOpts {
   photo: boolean;
   /** the whole body turns with roll (a round bubble with nothing worn); otherwise only the face tips */
   bodyRoll: boolean;
-  /** the face's box against the bubble's (a hat steps a big bubble's body down and in) */
-  faceScale: number;
-  /** where the face sits in the bubble's box (fractions) and the radius of its sphere */
-  cx: number;
-  cy: number;
-  fr: number;
+  /** the shape: which surface the eyes sit on (bubbleEyes.ts), and the eye style (plain, happy arches, a wink) */
+  shape: BubbleShape;
+  eyes: EyeMode;
   /** animate at all (off: painted once in the rest pose) */
   moving: boolean;
   /** turns toward the pointer while hovered */
@@ -79,8 +63,11 @@ export interface BubbleOpts {
   interactive: boolean;
   /** the agent's sequences in a chat ("agentId|channelId") */
   seq: string | null;
-  /** working with no sequence of its own: the three dots */
+  /** working with no sequence of its own: it shows the look for this state (bubbleWork.ts) */
   working: boolean;
+  work?: BubbleState;
+  /** a face it holds while it is not working (listening: calm, asleep: sleepy, …) */
+  face?: FaceName | null;
   /** the active avatar under a message: it pops in when it appears (bubbleFx.ts) */
   pop?: boolean;
   /** talking on a call: little nods */
@@ -90,10 +77,14 @@ export interface BubbleOpts {
 interface Parts {
   root: HTMLElement;
   body: HTMLElement | null;
-  eyes: HTMLElement[];
-  wear: HTMLElement | null;
+  eyes: SVGPathElement[];
   dots: HTMLElement | null;
   dot: HTMLElement[];
+  /** the rings, ink and pencil of the looks (an svg over the bubble) */
+  fx: SVGElement | null;
+  rings: SVGCircleElement[];
+  ink: SVGPathElement | null;
+  pencil: SVGGElement | null;
 }
 
 interface Live {
@@ -120,16 +111,18 @@ interface Live {
   blinked: number;
   poke: { kind: Poke; at: number } | null;
   pk: number;
-  /** the dots without a sequence: how far in (0–1) and their float time */
-  morph: number;
-  wave: number;
+  /** the working rig (made when it first works), and the held face of the bubble's own engine */
+  rig: Rig | null;
+  fm: FaceMotion;
+  /** until when the surprise of waking up lasts (s) */
+  wakeUntil: number;
   /** a photo's lean */
   lx: number;
   ly: number;
   lr: number;
   /** where it is on screen this frame, read before anything is written (null: not needed) */
   rect: DOMRect | null;
-  styles: Map<HTMLElement, Map<string, string>>;
+  styles: Map<Element, Map<string, string>>;
 }
 
 const bubbles = new Map<HTMLElement, Live>();
@@ -149,7 +142,7 @@ let wakeTimer: ReturnType<typeof setTimeout> | 0 = 0;
 
 const sec = (ms: number) => ms / 1000;
 
-function write(l: Live, el: HTMLElement | null, prop: string, value: string) {
+function write(l: Live, el: HTMLElement | SVGElement | null, prop: string, value: string) {
   if (!el) return;
   let m = l.styles.get(el);
   if (!m) l.styles.set(el, (m = new Map()));
@@ -169,81 +162,174 @@ interface Frame {
   yaw: number;
   pitch: number;
   roll: number;
+  /** a poke's extra spin (degrees), on top of the limited pose: an eye going round the edge is clipped at the rim */
+  spin?: number;
   sx: number;
   sy: number;
   /** up, px */
   lift: number;
   blink: number;
-  /** the working look: pop, the dots, re-forming (null: the bubble as it is) */
-  fx: Fx | null;
+  /** the face (or one turning into another); without it the worn eyes */
+  expr?: Mix;
+  /** the working look: the rig's frame (null: the bubble as it is) */
+  work: RigOut | null;
+  /** the active avatar's pop (scale and opacity) */
+  pop?: { s: number; op: number } | null;
 }
+
+const isPlain = (m: Mix) => m.from === "neutral" && m.to === "neutral";
 
 function paint(l: Live, f: Frame) {
   const { p, o } = l;
   const S = o.size;
   const R = S / 2;
+  const w = f.work;
+  const m = w?.morph ?? null;
+  const pop = f.pop ?? null;
+  // the body: where the clip puts it, how small the morph makes it; the whole group zooms about the middle
+  const k = (m ? m.scale * m.zoom : 1) * (w ? w.zoom : 1) * (pop ? pop.s : 1);
+  const sx = f.sx * (w ? w.squash[0] : 1) * k;
+  const sy = f.sy * (w ? w.squash[1] : 1) * k;
+  const px = (w ? w.pos[0] * R : 0) + (m ? m.dx * m.zoom * R : 0);
+  const py = (w ? -w.pos[1] * R : 0) + (m ? m.dy * m.zoom * R : 0);
+  const bodyOp = (pop ? pop.op : 1) * (m ? m.opacity : 1);
+  const origin = w && !m && w.anchor ? `50% ${50 - w.anchor * 50}%` : "50% 50%";
+  const rot = (o.bodyRoll && !o.photo ? f.roll : 0) + (m ? m.rot : 0);
+  // a body that is not a ball turns into a plain dot as it shrinks: the shaped one fades out and the dot takes over
+  const ball = o.shape === "round" || o.photo;
+  const shaped = m && !ball ? 1 - m.round : 1;
   if (o.photo) {
-    // a photo: it leans (no face), shrinks into the dots while it works, hops when it's glad
-    const sx = f.sx * (f.fx?.sx ?? 1);
-    const sy = f.sy * (f.fx?.sy ?? 1);
-    write(l, p.body, "transform-origin", f.fx ? "50% 50%" : "");
-    write(l, p.body, "transform", `translate(${f2(l.lx)}px,${f2(l.ly - f.lift)}px) rotate(${f2(l.lr)}deg) scale(${f3(sx)},${f3(sy)})`);
-    write(l, p.body, "opacity", f3(f.fx?.body ?? 1));
-    paintDots(l, f, S);
+    write(l, p.body, "transform-origin", origin);
+    write(l, p.body, "transform", `translate(${f2(l.lx + px)}px,${f2(l.ly - f.lift + py)}px) rotate(${f2(l.lr + rot)}deg) scale(${f3(sx)},${f3(sy)})`);
+    write(l, p.body, "opacity", f3(bodyOp));
+    paintParts(l, m, S);
     return;
   }
   const shift = 0.04 * R;
-  const sx = f.sx * (f.fx?.sx ?? 1);
-  const sy = f.sy * (f.fx?.sy ?? 1);
-  const bodyRoll = o.bodyRoll ? f.roll : 0;
-  // the working look scales about the bubble's middle, where the dots are
-  write(l, p.body, "transform-origin", f.fx ? "50% 50%" : "");
-  write(l, p.body, "transform", `translate(${f2(l.cx * l.hold * shift)}px,${f2(-l.cy * l.hold * shift - f.lift)}px) rotate(${f2(bodyRoll)}deg) scale(${f3(sx)},${f3(sy)})`);
-  write(l, p.body, "opacity", f3(f.fx?.body ?? 1));
+  write(l, p.body, "transform-origin", origin);
+  write(l, p.body, "transform", `translate(${f2(l.cx * l.hold * shift + px)}px,${f2(-l.cy * l.hold * shift - f.lift + py)}px) rotate(${f2(rot)}deg) scale(${f3(sx)},${f3(sy)})`);
+  write(l, p.body, "opacity", f3(bodyOp * shaped));
   const roll = o.bodyRoll ? 0 : f.roll;
-  const face = projectFace(f.yaw, f.pitch, roll);
+  const face = glassFor(f.yaw + (f.spin ?? 0), f.pitch);
   write(l, p.root, "--bub-gx", `${face.glassX.toFixed(1)}%`);
   write(l, p.root, "--bub-gy", `${face.glassY.toFixed(1)}%`);
   write(l, p.root, "--bub-ry", `${face.rimTurn.toFixed(1)}deg`);
   const happy = l.eyeMode === "happy";
   toggle(p.root, "bub-joy", happy);
-  const F = S * o.faceScale;
-  // the pills sit at the middle of the face's box (bubble.css); the loop only slides, squashes and tips them
-  const lk = poseToLook(f.yaw, f.pitch, roll);
-  const open = happy ? 1 - 0.5 * f.blink : openFactor(f.blink);
-  const pills = pillEyes(lk.lx, lk.ly, lk.tw, open, lk.lz);
+  // the eyes: each shape's own seat, turned with the body and projected (bubbleEyes.ts); the sequences' happy eyes are arches
+  const mode: EyeMode = happy ? "happy" : o.eyes;
+  const expr = f.expr && !(isPlain(f.expr) && mode !== "open") ? f.expr : undefined;
+  // slid off the rim if the turn would put an eye on it (bubbleRim.ts); a spin goes on after, the clip at the rim catches it
+  const outlines = placedEyes(o.shape, S, [f.yaw, f.pitch, roll], f.spin ?? 0, f.blink, mode, expr);
+  const seen = !m || m.face;
   for (let i = 0; i < p.eyes.length && i < 2; i++) {
-    const e = pills[i];
-    write(l, p.eyes[i], "transform", `translate(${f2(e.x * o.fr * F)}px,${f2(e.y * o.fr * F)}px) matrix(${f3(e.a)},${f3(e.b)},${f3(e.c)},${f3(e.d)},0,0)`);
-    write(l, p.eyes[i], "opacity", f3(pillOpacity(e.z) * (f.fx?.eye ?? 1)));
+    const d = seen ? eyePath(outlines[i]) : "";
+    if (p.eyes[i].getAttribute("d") !== d) p.eyes[i].setAttribute("d", d);
+    write(l, p.eyes[i], "opacity", f3(m ? m.faceOp : 1));
   }
-  if (p.wear) {
-    const [a, b, c, d, e, g] = face.wear;
-    write(l, p.wear, "transform", `matrix(${f3(a)},${f3(b)},${f3(c)},${f3(d)},${f2(e * F)},${f2(g * F)})`);
-    write(l, p.wear, "opacity", f3(face.wearOpacity));
-  }
-  paintDots(l, f, S);
+  paintParts(l, m, S, m && !ball ? m.opacity * m.round * (pop ? pop.op : 1) : 0, k);
 }
 
-function paintDots(l: Live, f: Frame, S: number) {
+/** the parts of a look: small glass dots (the first five, and the body's own dot as the sixth), rings, a pencil and its ink */
+function paintParts(l: Live, core: Core | null, S: number, bodyDot = 0, bodyScale = 1) {
   const { p } = l;
-  if (!p.dots) return;
-  const dots = f.fx?.dots ?? null;
-  write(l, p.dots, "opacity", dots ? "1" : "0");
-  write(l, p.dots, "visibility", dots ? "visible" : "hidden");
-  if (!dots) return;
-  // each dot is laid out at the bubble's middle (bubble.css); this moves it to its place and size
-  for (let i = 0; i < p.dot.length && i < dots.length; i++) {
-    const d = dots[i];
-    const k = (d.s * S) / dotPx(S);
-    write(l, p.dot[i], "transform", `translate(${f2((d.x - 0.5) * S)}px,${f2((d.y - 0.5) * S)}px) scale(${f3(k)})`);
-    write(l, p.dot[i], "opacity", f3(d.op));
+  const R = S / 2;
+  const list: Part[] = core?.parts ?? [];
+  const zoom = core?.zoom ?? 1;
+  const discs = list.filter((q): q is Extract<Part, { type: "disc" }> => q.type === "disc");
+  const rings = list.filter((q): q is Extract<Part, { type: "ring" }> => q.type === "ring");
+  const pencil = list.find((q): q is Extract<Part, { type: "pencil" }> => q.type === "pencil");
+  const ink = list.find((q): q is Extract<Part, { type: "ink" }> => q.type === "ink");
+  const on = !!core && (list.length > 0 || bodyDot > 0.01);
+  if (p.dots) {
+    write(l, p.dots, "opacity", on ? "1" : "0");
+    write(l, p.dots, "visibility", on ? "visible" : "hidden");
+    const sprites = p.dot;
+    for (let i = 0; i < sprites.length; i++) {
+      const el = sprites[i];
+      const body = i === sprites.length - 1;
+      if (body) {
+        // the plain dot the shaped body becomes: as big as the body is now
+        const d = bodyDot > 0.01 ? S * bodyScale : 0;
+        write(l, el, "transform", `translate(${f2(core ? core.dx * zoom * R : 0)}px,${f2(core ? core.dy * zoom * R : 0)}px) scale(${f3(d / dotPx(S))})`);
+        write(l, el, "opacity", f3(bodyDot));
+        continue;
+      }
+      const q = discs[i];
+      if (!q) {
+        write(l, el, "opacity", "0");
+        continue;
+      }
+      const dia = 2 * toRadii(q.r) * zoom * R;
+      write(l, el, "transform", `translate(${f2(toRadii(q.x) * zoom * R)}px,${f2(toRadii(q.y) * zoom * R)}px) scale(${f3(dia / dotPx(S))})`);
+      write(l, el, "opacity", f3(q.op));
+    }
+  }
+  if (p.fx) {
+    const set = (el: Element | null | undefined, name: string, v: string) => {
+      if (!el) return;
+      let mm = l.styles.get(el);
+      if (!mm) l.styles.set(el, (mm = new Map()));
+      if (mm.get("@" + name) === v) return;
+      mm.set("@" + name, v);
+      el.setAttribute(name, v);
+    };
+    const ringPx = (q: { r: number; w: number }) => ({ r: toRadii(q.r) * zoom * R, w: Math.max(1.1, toRadii(q.w) * zoom * R) });
+    p.rings.forEach((el, i) => {
+      const q = rings[i];
+      if (!q) return set(el, "opacity", "0");
+      const g = ringPx(q);
+      set(el, "r", g.r.toFixed(2));
+      set(el, "stroke-width", g.w.toFixed(2));
+      set(el, "opacity", f3(q.op));
+    });
+    if (p.ink) {
+      const q = ink;
+      set(p.ink, "d", q ? smoothPath(q.pts.map(([x, y]) => [R + toRadii(x) * zoom * R, R + toRadii(y) * zoom * R])) : "");
+      set(p.ink, "stroke-width", q ? Math.max(1.1, toRadii(q.w) * zoom * R).toFixed(2) : "0");
+      set(p.ink, "opacity", f3(q?.op ?? 0));
+    }
+    if (p.pencil) {
+      if (pencil) {
+        const wd = toRadii(30) * zoom * R;
+        const ht = toRadii(88) * zoom * R;
+        set(p.pencil, "transform", `translate(${(R + toRadii(pencil.x) * zoom * R).toFixed(2)} ${(R + toRadii(pencil.y) * zoom * R).toFixed(2)}) rotate(${pencil.rot.toFixed(1)})`);
+        set(p.pencil, "opacity", f3(pencil.op));
+        const body = p.pencil.querySelector("rect");
+        set(body, "x", (-wd / 2).toFixed(2));
+        set(body, "y", (-ht / 2).toFixed(2));
+        set(body, "width", wd.toFixed(2));
+        set(body, "height", ht.toFixed(2));
+        set(body, "rx", (wd / 2).toFixed(2));
+        const nib = p.pencil.querySelector("line");
+        set(nib, "x1", (-wd / 2).toFixed(2));
+        set(nib, "x2", (wd / 2).toFixed(2));
+        set(nib, "y1", (ht / 2 - wd * 0.9).toFixed(2));
+        set(nib, "y2", (ht / 2 - wd * 0.9).toFixed(2));
+        set(p.pencil, "stroke-width", Math.max(1.1, wd * 0.14).toFixed(2));
+      } else set(p.pencil, "opacity", "0");
+    }
   }
 }
 
-/** The still picture: the rest pose (also with reduced motion), dots if it's working. */
+/** a smooth line through points (Catmull-Rom as cubic segments) */
+function smoothPath(e: number[][]): string {
+  const n = e.length;
+  if (n < 2) return "";
+  let d = `M${e[0][0].toFixed(1)} ${e[0][1].toFixed(1)}`;
+  if (n === 2) return d + `L${e[1][0].toFixed(1)} ${e[1][1].toFixed(1)}`;
+  for (let r = 0; r < n - 1; r++) {
+    const i = e[Math.max(r - 1, 0)];
+    const a = e[r];
+    const o = e[r + 1];
+    const s = e[Math.min(r + 2, n - 1)];
+    d += `C${(a[0] + (o[0] - i[0]) / 6).toFixed(1)} ${(a[1] + (o[1] - i[1]) / 6).toFixed(1)} ${(o[0] - (s[0] - a[0]) / 6).toFixed(1)} ${(o[1] - (s[1] - a[1]) / 6).toFixed(1)} ${o[0].toFixed(1)} ${o[1].toFixed(1)}`;
+  }
+  return d;
+}
+
+/** The still picture: the rest pose (also with reduced motion), the end state of a look if it is working. */
 function still(l: Live) {
-  const reduced = motionReduced();
   l.pose = [...REST] as Pose;
   l.cx = l.cy = l.hold = 0;
   l.lx = l.ly = l.lr = 0;
@@ -251,9 +337,17 @@ function still(l: Live) {
   l.face = freshFace(performance.now());
   l.engine = true;
   l.hover = false;
-  // working: the three dots, side by side and still (reduced motion keeps them too)
-  const fx = l.o.working && !l.o.big ? splitFx(1, null) : null;
-  paint(l, { yaw: REST[0], pitch: REST[1], roll: REST[2], sx: 1, sy: 1, lift: 0, blink: 0, fx });
+  const held = l.o.face ?? "neutral";
+  l.fm = new FaceMotion(held);
+  l.rig = null;
+  if (l.o.working) {
+    // working: the end of its look, without the morph (reduced motion keeps it too)
+    const rig = new Rig({ size: l.o.size, still: true, seed: 1 });
+    rig.begin([REST[0], REST[1], REST[2]]);
+    rig.setState(l.o.work ?? "thinking");
+    const out = rig.settle();
+    paint(l, { yaw: out.pose[0], pitch: out.pose[1], roll: out.pose[2], spin: out.spin, sx: 1, sy: 1, lift: 0, blink: 0, expr: out.face.mix, work: out });
+  } else paint(l, { yaw: REST[0], pitch: REST[1], roll: REST[2], sx: 1, sy: 1, lift: 0, blink: 0, expr: stillFace(held), work: null });
   l.painted = true;
 }
 
@@ -272,7 +366,7 @@ function poked(l: Live, t: number, f: Frame) {
     l.poke = null;
     return;
   }
-  if (l.poke.kind === "spin") f.yaw += spinYaw(u);
+  if (l.poke.kind === "spin") f.spin = (f.spin ?? 0) + spinYaw(u);
   else if (l.poke.kind === "nod") f.pitch += nodPitch(u);
   else hop(l, f, u);
 }
@@ -300,44 +394,32 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   const seq = seqFor(o.seq);
   const look: SeqLook | null = seq ? seqLookAt(seq, t) : null;
 
-  // the dots with no sequence of their own (working somewhere else): in and out like the shrink and merge
-  const wantDots = o.working && !o.big && !seq ? 1 : 0;
-  if (l.morph !== wantDots) {
-    l.morph = wantDots > l.morph ? Math.min(1, l.morph + dt / 0.2) : Math.max(0, l.morph - dt / 0.25);
-  }
-  if (l.morph > 0) l.wave += dt;
-  else l.wave = 0;
+  // working: what the agent's sequence says (bubbleSequence.ts), or the look it was given when it works with no sequence of its own
+  const want: BubbleState = look?.state ?? (!seq && o.working ? (o.work ?? "working") : "idle");
+  if (want !== "idle" || (l.rig && !l.rig.resting)) return rigFrame(l, t, dt, now, want, look);
 
-  // the working look: the avatar's pop, the dots, the bubble re-forming (bubbleFx.ts). Big bubbles have no dots.
-  let fx: Fx | null = null;
-  if (!o.big) {
-    if (look?.fx) fx = look.fx.kind === "pop" && !o.pop ? null : fxAt(look.fx.kind, look.fx.q);
-    else if (!look && l.morph > 0) fx = splitFx(l.morph, l.wave);
-  }
+  if (o.photo) return photoFrame(l, t, dt, now, look);
 
-  if (o.photo) return photoFrame(l, t, dt, now, look, fx);
+  // an agent messaging you, or talking on a call: the pose is scripted
+  const scripted = !!look || (o.talking && !look);
+  if (scripted) return scriptedFrame(l, t, dt, kp, look);
 
-  const scripted = !!look || l.morph > 0 || (o.talking && !look);
-  if (scripted) return scriptedFrame(l, t, dt, kp, look, fx);
-
-  // its own face: rest, glance, blink; turns to the pointer only while the pointer is over it
+  // its own face: still at rest; playing (the pointer over it, big, tapped) it plays the idle clips and gazes at the pointer
   let target: [number, number] | null = null;
   if (o.follow) {
     if (l.hover) target = aimAt(l, pointer.x, pointer.y);
     else if (o.big && typedPoint) target = aimAt(l, typedPoint.x, typedPoint.y);
   }
-  if (!l.engine) {
-    const c = poseToLook(l.pose[0], l.pose[1], l.pose[2]);
-    faceFrom(l.face, now, c.lx, c.ly, c.tw);
-    l.engine = true;
-    l.painted = false;
-  }
+  const playing = l.hover || o.big || !!target;
   const hasPoke = !!l.poke;
-  if (l.painted && !target && !hasPoke && l.face.mode === "rest" && l.hold < 0.002 && !faceMoving(l.face, now) && now < nextEventAt(l.face, now)) return false;
-  faceStep(l.face, now, target);
-  const [lx, ly, tw] = faceCur(l.face, now);
-  const pose = lookToPose(lx, ly, tw);
-  l.pose = [pose[0], pose[1], pose[2], 1];
+  // the face it holds (listening: calm, asleep: sleepy, …), and the surprise of waking
+  const held: FaceName = o.face ?? (t < l.wakeUntil ? "surprised" : "neutral");
+  l.fm.set(held, false, t - l.rb < 0.26);
+  if (t - l.rb >= 0.26) l.fm.release();
+  l.fm.step(dt);
+  if (l.painted && !playing && !hasPoke && now >= l.face.playUntil && !faceMoving(l.face, now) && !l.swapAt && t - l.rb >= 0.3 && !l.fm.moving) return false;
+  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW);
+  l.pose = [l.face.out[0], l.face.out[1], l.face.out[2], 1];
   l.cx += ((target ? target[0] * 2 : 0) - l.cx) * k;
   l.cy += ((target ? target[1] * 2 : 0) - l.cy) * k;
   l.hold += ((target ? 1 : 0) - l.hold) * k;
@@ -350,15 +432,50 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
     l.eyeMode = "open";
     l.swapAt = 0;
   }
-  const f: Frame = { yaw: pose[0], pitch: pose[1], roll: pose[2], sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb)), fx: null };
+  const fn = l.fm.now();
+  const f: Frame = { yaw: l.pose[0], pitch: l.pose[1], roll: l.pose[2], spin: l.face.spin, sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb), fn.lids), expr: fn.mix, work: null };
   poked(l, t, f);
   paint(l, f);
   l.painted = true;
-  return !!target || !!l.poke || l.hold > 0.002 || !!l.swapAt || faceMoving(l.face, now) || t - l.rb < 0.3;
+  return playing || !!l.poke || l.hold > 0.002 || !!l.swapAt || faceMoving(l.face, now) || t - l.rb < 0.3 || l.fm.moving;
 }
 
-/** A sequence (or the dots, or talking) drives the pose: eased toward the target as before. */
-function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook | null, fx: Fx | null): boolean {
+/** Working: the rig plays the state's moves, faces and morph; when it is back at rest the bubble's own face takes over. */
+function rigFrame(l: Live, t: number, dt: number, now: number, want: BubbleState, look: SeqLook | null): boolean {
+  const o = l.o;
+  if (!l.rig) l.rig = new Rig({ size: o.size, seed: 1 + Math.floor(Math.random() * 1000) });
+  const rig = l.rig;
+  if (rig.state === "idle" && rig.resting) rig.begin([l.face.out[0], l.face.out[1], l.face.out[2]]);
+  rig.setState(want);
+  l.engine = false;
+  l.hover = l.hover && o.follow;
+  l.cx += (0 - l.cx) * easeK(GAZE_EASE, dt);
+  l.cy += (0 - l.cy) * easeK(GAZE_EASE, dt);
+  l.hold += (0 - l.hold) * easeK(GAZE_EASE, dt);
+  const out = rig.step(dt);
+  const f: Frame = { yaw: out.pose[0], pitch: out.pose[1], roll: out.pose[2], spin: out.spin, sx: 1, sy: 1, lift: 0, blink: out.blink, expr: out.face.mix, work: out, pop: look?.appear != null && o.pop ? popAt(look.appear) : null };
+  if (o.photo) {
+    // a photo has no face: it leans where the pointer is, and the look is its body
+    paintPhoto(l, f);
+  } else paint(l, f);
+  l.painted = true;
+  if (rig.resting && want === "idle") {
+    // back at rest: hand over to the bubble's own face
+    l.rig = null;
+    l.face = freshFace(now);
+    l.pose = [...REST] as Pose;
+    l.engine = true;
+    l.fm = new FaceMotion("neutral");
+  }
+  return true;
+}
+
+function paintPhoto(l: Live, f: Frame) {
+  paint(l, f);
+}
+
+/** A sequence (or talking) drives the pose: eased toward the target as before. */
+function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook | null): boolean {
   const o = l.o;
   const k = easeK(GAZE_EASE, dt);
   l.engine = false;
@@ -366,7 +483,7 @@ function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook
   l.cx += (0 - l.cx) * k;
   l.cy += (0 - l.cy) * k;
   l.hold += (0 - l.hold) * k;
-  let target: Pose = look ? look.pose : l.morph > 0 ? FRONT : REST;
+  let target: Pose = look ? look.pose : REST;
   if (o.talking && !look) target = [0, 5 * Math.sin((TAU * t) / 0.6), 0, 1];
   for (let j = 0; j < 4; j++) l.pose[j] += (target[j] - l.pose[j]) * kp;
   const want = look?.eyes ?? "open";
@@ -384,7 +501,7 @@ function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook
     l.rb = t;
     l.blinked = seq.at;
   }
-  const f: Frame = { yaw: l.pose[0], pitch: l.pose[1], roll: l.pose[2], sx: 1, sy: 1, lift: 0, blink: blinkS(t - l.rb), fx };
+  const f: Frame = { yaw: l.pose[0], pitch: l.pose[1], roll: l.pose[2], sx: 1, sy: 1, lift: 0, blink: blinkS(t - l.rb), work: null };
   if (look?.bob) {
     f.lift = 0.07 * (o.size / 2) * look.bob;
     f.sx *= 1 + 0.03 * look.bob;
@@ -397,14 +514,14 @@ function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook
   return true;
 }
 
-/** Where a bubble should look for a point (px), from its own middle: 0.5 at most each way. */
+/** Where a bubble should look for a point (px): each way −1…1 over two bubble-widths from its own middle (bubbleFace.ts gaze). */
 function aimAt(l: Live, x: number, y: number): [number, number] {
   const r = l.rect ?? l.p.root.getBoundingClientRect();
   const s = r.width || l.o.size;
-  return aimLook(x - (r.left + l.o.cx * s), y - (r.top + l.o.cy * s), l.o.size);
+  return gaze(x - (r.left + s / 2), y - (r.top + s / 2), s);
 }
 
-function photoFrame(l: Live, t: number, dt: number, now: number, look: SeqLook | null, fx: Fx | null): boolean {
+function photoFrame(l: Live, t: number, dt: number, now: number, look: SeqLook | null): boolean {
   const o = l.o;
   const fresh = now - pointer.t < 2000;
   let ax = 0;
@@ -414,13 +531,13 @@ function photoFrame(l: Live, t: number, dt: number, now: number, look: SeqLook |
   l.lx += (ax * 1.5 - l.lx) * k;
   l.ly += (-ay * 1.5 - l.ly) * k;
   l.lr += (ax * 6 - l.lr) * k;
-  const f: Frame = { yaw: 0, pitch: 0, roll: 0, sx: 1, sy: 1, lift: 0, blink: 0, fx };
+  const f: Frame = { yaw: 0, pitch: 0, roll: 0, sx: 1, sy: 1, lift: 0, blink: 0, work: null };
   if (look?.bounce != null) hop(l, f, look.bounce);
   if (look?.bob) f.lift = 0.07 * (o.size / 2) * look.bob;
   if (l.poke?.kind === "bounce") poked(l, t, f);
   else l.poke = null;
   paint(l, f);
-  return fresh || !!look || !!l.poke || l.morph > 0 || Math.abs(l.lx) + Math.abs(l.ly) + Math.abs(l.lr) > 0.01;
+  return fresh || !!look || !!l.poke || Math.abs(l.lx) + Math.abs(l.ly) + Math.abs(l.lr) > 0.01;
 }
 
 /** Does this bubble look at something on screen this frame (so it needs to know where it is)? */
@@ -476,7 +593,8 @@ function sleepUntilNext(ms: number, reduced: boolean) {
   let next = Infinity;
   for (const l of bubbles.values()) {
     if (!l.visible || !l.o.moving || l.o.photo || !l.engine) continue;
-    next = Math.min(next, nextEventAt(l.face, ms));
+    // a resting face has nothing to wake for: only a pointer, a tap or a sequence does
+    if (faceMoving(l.face, ms)) next = Math.min(next, ms + 16);
   }
   if (next === Infinity) return;
   wakeTimer = setTimeout(() => {
@@ -589,10 +707,13 @@ function partsOf(root: HTMLElement): Parts {
   return {
     root,
     body: root.querySelector<HTMLElement>(":scope > .bub-w"),
-    eyes: [...root.querySelectorAll<HTMLElement>(":scope > .bub-w > .bub-face > .bub-e")],
-    wear: root.querySelector<HTMLElement>(":scope > .bub-w > .bub-face > .bub-fw"),
+    eyes: [...root.querySelectorAll<SVGPathElement>(":scope > .bub-w > .bub-eyes > .bub-e")],
     dots: root.querySelector<HTMLElement>(":scope > .bub-dots"),
     dot: [...root.querySelectorAll<HTMLElement>(":scope > .bub-dots > .bub-dot")],
+    fx: root.querySelector<SVGElement>(":scope > .bub-fx"),
+    rings: [...root.querySelectorAll<SVGCircleElement>(":scope > .bub-fx > .bub-ring-p")],
+    ink: root.querySelector<SVGPathElement>(":scope > .bub-fx > .bub-ink"),
+    pencil: root.querySelector<SVGGElement>(":scope > .bub-fx > .bub-pencil"),
   };
 }
 
@@ -621,8 +742,9 @@ export function mountBubble(root: HTMLElement, opts: BubbleOpts): { update(o: Bu
     blinked: -1,
     poke: null,
     pk: -1,
-    morph: opts.working && !opts.big ? 1 : 0,
-    wave: Math.random() * 1.2,
+    rig: null,
+    fm: new FaceMotion(opts.face ?? "neutral"),
+    wakeUntil: 0,
     lx: 0,
     ly: 0,
     lr: 0,
@@ -638,7 +760,9 @@ export function mountBubble(root: HTMLElement, opts: BubbleOpts): { update(o: Bu
     update(o) {
       const before = l.o;
       l.o = o;
-      if (o.size !== before.size || o.faceScale !== before.faceScale || o.bodyRoll !== before.bodyRoll || o.photo !== before.photo) {
+      // waking up from asleep: a moment of surprise
+      if (before.face === "sleepy" && !o.face) l.wakeUntil = sec(performance.now()) + WAKING_FOR;
+      if (o.size !== before.size || o.shape !== before.shape || o.bodyRoll !== before.bodyRoll || o.photo !== before.photo) {
         l.p = partsOf(root);
         l.styles.clear();
         l.painted = false;

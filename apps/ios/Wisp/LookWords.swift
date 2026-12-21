@@ -2,7 +2,7 @@ import Foundation
 
 /**
  * "Describe" on Bubble look (round 11, board 12), as the web's lookWords.ts: a few words give four
- * bubbles to pick from, read on this phone (no AI). Words it knows (a colour, a hat, glasses, a smile,
+ * bubbles to pick from, read on this phone (no AI). Words it knows (a colour, a smile,
  * freckles, a shape, how it moves) are kept in all four; whatever the words leave open differs
  * between them, so there is something to pick.
  */
@@ -24,31 +24,9 @@ enum LookWords {
 
   private typealias Patch = [(WritableKeyPath<GhostLook, String?>, String)]
   nonisolated(unsafe) private static let parts: [(String, Patch, Bool)] = [
-    (#"\btop ?hat\b"#, [(\.hat, "tophat")], false),
-    (#"\bparty\b"#, [(\.hat, "party")], false),
-    (#"\bbeanie\b"#, [(\.hat, "beanie")], false),
-    (#"\bcrown\b|\bking\b|\bqueen\b"#, [(\.hat, "crown")], false),
-    (#"\bwitch\b"#, [(\.hat, "witch")], false),
-    (#"\bheadphones?\b|\bmusic\b"#, [(\.hat, "headphones")], false),
-    (#"\bhalo\b|\bangel\b"#, [(\.hat, "halo")], false),
-    (#"\bflowers?\b"#, [(\.hat, "flower")], false),
-    (#"\bpropeller\b"#, [(\.hat, "propeller")], false),
-    (#"\bsunglasses\b|\bshades\b|\bcool\b"#, [(\.accessory, "sunglasses")], false),
-    (#"\bglasses\b|\bnerdy\b|\bsmart\b"#, [(\.accessory, "glasses")], false),
-    (#"\bmonocle\b|\bfancy\b"#, [(\.accessory, "monocle")], false),
-    (#"\bbow ?tie\b"#, [(\.accessory, "bowtie")], false),
-    (#"\bscarf\b|\bcozy\b|\bcosy\b"#, [(\.accessory, "scarf")], false),
-    (#"\btie\b"#, [(\.accessory, "tie")], false),
-    (#"\bmustache\b|\bmoustache\b"#, [(\.accessory, "mustache")], false),
-    (#"\bbow\b(?! ?tie)"#, [(\.hat, "bow")], false),
     (#"\bfreckles?\b|\bcheeks?\b|\brosy\b"#, [], true),
-    (#"\bsmil(e|ing|ey)\b|\bhappy\b|\bcheerful\b"#, [(\.mouth, "smile"), (\.eyes, "happy")], false),
-    (#"\bcat\b|\bkitty\b"#, [(\.mouth, "cat")], false),
-    (#"\bfangs?\b|\bvampire\b|\bspooky\b"#, [(\.mouth, "fangs")], false),
-    (#"\btongue\b|\bsilly\b|\bcheeky\b"#, [(\.mouth, "tongue")], false),
+    (#"\bsmil(e|ing|ey)\b|\bhappy\b|\bcheerful\b"#, [(\.eyes, "happy")], false),
     (#"\bwink(ing|y)?\b"#, [(\.eyes, "wink")], false),
-    (#"\bsparkl(e|y|ing)\b|\bshiny\b"#, [(\.eyes, "sparkle")], false),
-    (#"\bbig eyes\b|\bcute\b"#, [(\.eyes, "big")], false),
     (#"\bbounc(e|y)\b|\benergetic\b"#, [(\.motion, "bounce")], false),
     (#"\bsway(ing)?\b"#, [(\.motion, "sway")], false),
     (#"\bstill\b|\bcalm\b|\bquiet\b"#, [(\.motion, "still")], false),
@@ -57,14 +35,11 @@ enum LookWords {
     (#"\bdrop\b|\bdroplet\b|\btear\b"#, [(\.bubble, "drop")], false),
     (#"\bblob\b|\bwobbly\b"#, [(\.bubble, "blob")], false),
     (#"\bcapsule\b|\bpill\b"#, [(\.bubble, "capsule")], false),
-    (#"\bdouble\b|\btwins?\b"#, [(\.bubble, "double")], false),
-    (#"\bcluster\b|\bbubbly\b"#, [(\.bubble, "cluster")], false),
   ]
 
   private static let shapes = ["round", "squircle", "blob", "egg"]
-  private static let hats = ["none", "beanie", "flower", "party"]
-  private static let eyes = ["dots", "big", "happy", "sparkle"]
-  private static let mouths = ["smile", "none", "smile", "open"]
+  private static let eyes = ["dots", "happy", "dots", "wink"]
+  private static let motions = ["float", "sway", "bounce", "float"]
 
   private static func matches(_ pattern: String, _ text: String) -> Bool {
     text.range(of: pattern, options: .regularExpression) != nil
@@ -95,8 +70,8 @@ enum LookWords {
     let random = seeded(words.trimmingCharacters(in: .whitespaces).isEmpty ? "bubble" : words.trimmingCharacters(in: .whitespaces))
     return (0..<4).map { i in
       var look = GhostLook(color: colour ?? palette[Int(random() * Double(palette.count)) % palette.count], color2: nil,
-        eyes: eyes[i], mouth: mouths[i], cheeks: cheeks, shape: "round", glow: nil,
-        hat: hats[i], accessory: "none", motion: "float", bubble: shapes[i], parts: true)
+        eyes: eyes[i], cheeks: cheeks, shape: "round", glow: nil,
+        motion: motions[i], bubble: shapes[i], parts: true)
       for (key, value) in said {
         if let k = key as? WritableKeyPath<GhostLook, String?> { look[keyPath: k] = value }
       }

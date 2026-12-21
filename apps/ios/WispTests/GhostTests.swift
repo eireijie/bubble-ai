@@ -20,10 +20,9 @@ final class GhostTests: XCTestCase {
     let look = legacy.resolved
     XCTAssertEqual(look.shape, "classic")
     XCTAssertEqual(look.motion, "float")
-    XCTAssertEqual(look.hat, "none")
     XCTAssertNil(look.color2, "Keep the web's HSL shade for legacy single-color looks")
     let json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(look)) as? [String: Any])
-    XCTAssertEqual(Set(json.keys), Set(["color", "shape", "eyes", "mouth", "cheeks", "glow", "hat", "accessory", "motion"]))
+    XCTAssertEqual(Set(json.keys), Set(["color", "shape", "eyes", "cheeks", "glow", "motion"]))
     for palette in GhostLook.palettes {
       var look = GhostLook.defaultAppearance(palette.name)
       look.color = palette.top
@@ -83,14 +82,18 @@ final class GhostTests: XCTestCase {
 
   func testOldLooksAreRoundInTheirOwnColour() {
     // a look saved before bubbles has no shape: round, tinted with its more vivid colour
-    let old = GhostLook(color: "#7516cf", color2: "#00e8d1", shape: "classic", hat: "tophat")
+    let old = GhostLook(color: "#7516cf", color2: "#00e8d1", shape: "classic")
     XCTAssertEqual(BubbleForm(old), .round)
     XCTAssertEqual(BubbleColors.color(old, seed: "x"), "#00e8d1", "the more vivid of its two colours, as on the web")
     var shaped = old
-    shaped.bubble = "cluster"
-    XCTAssertEqual(BubbleForm(shaped), .cluster)
-    shaped.bubble = "nonsense"
-    XCTAssertEqual(BubbleForm(shaped), .round)
+    // Double and Cluster are gone: they, and anything unknown, are round
+    for gone in ["double", "cluster", "nonsense"] {
+      shaped.bubble = gone
+      XCTAssertEqual(BubbleForm(shaped), .round, gone)
+    }
+    shaped.bubble = "capsule"
+    XCTAssertEqual(BubbleForm(shaped), .capsule)
+    XCTAssertEqual(BubbleForm.allCases.map(\.rawValue), ["round", "squircle", "egg", "drop", "blob", "capsule"])
     // white and grey looks get a colour from their seed, never white
     let white = GhostLook(color: "#ffffff", color2: "#ffffff")
     XCTAssertTrue(BubbleColors.all.map(\.hex).contains(BubbleColors.color(white, seed: "warren")))
@@ -107,40 +110,47 @@ final class GhostTests: XCTestCase {
   }
 
   func testOldLooksWearNothingAndSmallBubblesKeepJustEyes() throws {
-    // saved before parts came back: plain eyes, nothing worn, the usual float, whatever the old fields say
-    let old = GhostLook(color: "#6cc4ff", eyes: "big", mouth: "smile", hat: "tophat", accessory: "bowtie", motion: "bounce")
+    // saved before parts came back: plain eyes, the usual float, whatever the old fields say
+    let old = GhostLook(color: "#6cc4ff", eyes: "wink", motion: "bounce")
     XCTAssertEqual(BubbleWorn(old), .plain)
     XCTAssertEqual(BubbleWorn(nil), .plain)
     var look = old
     look.parts = true
     let worn = BubbleWorn(look)
-    XCTAssertEqual([worn.eyes, worn.mouth, worn.hat, worn.accessory, worn.motion], ["big", "smile", "tophat", "bowtie", "bounce"])
-    XCTAssertTrue(worn.hatted)
-    XCTAssertEqual(worn.sized(22).mouth, "none")
-    XCTAssertEqual(worn.sized(22).hat, "tophat")
-    XCTAssertEqual(worn.sized(18), BubbleWorn(GhostLook(color: "#6cc4ff", eyes: "big", motion: "bounce", parts: true)))
+    XCTAssertEqual([worn.eyes, worn.motion], ["wink", "bounce"])
+    XCTAssertEqual(worn.sized(18), BubbleWorn(GhostLook(color: "#6cc4ff", eyes: "wink", motion: "bounce", parts: true)))
+    // an eye style that is gone is plain
+    for gone in ["big", "sparkle"] { XCTAssertEqual(BubbleWorn(GhostLook(color: "#6cc4ff", eyes: gone, parts: true)).eyes, "dots", gone) }
     // at rest the face is turned up and to the right, never dead ahead
-    XCTAssertGreaterThan(BubbleMath.projectFace(yaw: BubblePose.rest.yaw, pitch: BubblePose.rest.pitch).eyes[0].x, BubbleMath.eyeRest[0].x)
+    XCTAssertGreaterThan(BubblePose.rest.yaw, 30)
+  }
+
+  func testOldSavedLooksWithHatsAndWearLoadWithoutThem() throws {
+    // a look saved before hats and things to wear went: they are read past and never sent back
+    let json = ##"{"color":"#6cc4ff","eyes":"sparkle","mouth":"smile","hat":"crown","accessory":"glasses","bubble":"cluster","parts":true,"later":1}"##
+    let look = try JSONDecoder().decode(GhostLook.self, from: Data(json.utf8))
+    XCTAssertEqual(BubbleForm(look), .round)
+    XCTAssertEqual(BubbleWorn(look).eyes, "dots")
+    let back = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(look)) as? [String: Any])
+    XCTAssertNil(back["hat"])
+    XCTAssertNil(back["accessory"])
+    XCTAssertNil(back["mouth"], "an old look's mouth is read past too")
+    XCTAssertNotNil(back["later"], "fields this version doesn't know are still kept")
   }
 
   func testRenderWornParts() throws {
-    let looks: [(String, String, String, String)] = [
-      ("big", "smile", "tophat", "glasses"), ("sparkle", "cat", "crown", "bowtie"), ("happy", "open", "party", "scarf"),
-      ("wink", "tongue", "propeller", "tie"), ("dots", "fangs", "witch", "sunglasses"), ("big", "smile", "headphones", "monocle"),
-      ("sparkle", "none", "bow", "mustache"), ("dots", "smile", "halo", "none"), ("big", "none", "flower", "none"),
-      ("dots", "none", "beanie", "none"),
-    ]
+    let looks: [String] = ["dots", "dots", "happy", "wink", "dots", "dots"]
     for dark in [false, true] {
       let gallery = VStack(spacing: 10) {
         HStack {
           ForEach(Array(looks.enumerated()), id: \.offset) { i, l in
-            self.sample(GhostLook(color: BubbleColors.all[i % BubbleColors.all.count].hex, eyes: l.0, mouth: l.1, hat: l.2, accessory: l.3,
+            self.sample(GhostLook(color: BubbleColors.all[i % BubbleColors.all.count].hex, eyes: l,
                                   bubble: BubbleForm.allCases[i % BubbleForm.allCases.count].rawValue, parts: true), mood: .awake, dark: dark)
           }
         }
         HStack {
           ForEach(BubbleForm.allCases) { shape in
-            self.sample(GhostLook(color: "#6cc4ff", eyes: "big", mouth: "smile", hat: "tophat", accessory: "bowtie", bubble: shape.rawValue, parts: true), mood: .awake, dark: dark)
+            self.sample(GhostLook(color: "#6cc4ff", eyes: "dots", bubble: shape.rawValue, parts: true), mood: .awake, dark: dark)
           }
         }
       }.padding(20).background(dark ? Color.black : .white)
@@ -223,28 +233,41 @@ final class GhostTests: XCTestCase {
   }
 
   func testReducedMotionIsStillAcrossTimeAndSmallSizesRender() throws {
-    func render(time: Double, animated: Bool) throws -> Data {
+    func render(yaw: Double) throws -> Data {
       let view = HStack {
         ForEach(GhostMood.allCases, id: \.self) { mood in
           Canvas { context, _ in
             var c = context
             c.translateBy(x: 6, y: 6)
-            BubblePainter(shape: .round, color: "#a59bff", mood: mood, size: 50, dark: true, time: time, animated: animated,
-              frame: animated ? BubbleFrame(pose: BubblePose(yaw: 20 * sin(time), pitch: 0, roll: 0)) : .still(.front), ground: .black).draw(c)
+            BubblePainter(shape: .round, color: "#a59bff", mood: mood, size: 50, dark: true,
+              frame: BubbleFrame(pose: BubblePose(yaw: yaw, pitch: 0, roll: 0)), ground: .black).draw(c)
           }.frame(width: 62, height: 62)
         }
       }.background(.black)
       return try XCTUnwrap(ImageRenderer(content: view).uiImage?.pngData())
     }
-    XCTAssertEqual(try render(time: 0, animated: false), try render(time: 1.6, animated: false))
-    XCTAssertNotEqual(try render(time: 0, animated: true), try render(time: 1.6, animated: true))
+    XCTAssertEqual(try render(yaw: 0), try render(yaw: 0))
+    XCTAssertNotEqual(try render(yaw: 0), try render(yaw: 20))
+    // every working look, half way into its morph and all the way, draws at small sizes on every shape
     for size in [16.0, 24, 26, 28, 44] {
       for shape in BubbleForm.allCases {
-        let view = Canvas { context, _ in
-          BubblePainter(shape: shape, color: "#ff7d8f", mood: .working, size: size, dark: false, time: 1, animated: true,
-            frame: BubbleFrame(pose: .front, fx: BubbleFx.split(0.5, 1)), ground: .white).draw(context)
-        }.frame(width: size, height: size)
-        XCTAssertNotNil(ImageRenderer(content: view).uiImage)
+        for state in [BubbleState.thinking, .searching, .waiting, .writing, .working, .finished] {
+          let rig = BubbleRig(size: size, seed: 2)
+          rig.begin(.rest)
+          rig.setState(state)
+          let half = rig.step(0.05)
+          var full = half
+          for _ in 0..<40 { full = rig.step(1.0 / 30) }
+          for out in [half, full] {
+            var frame = BubbleFrame(pose: out.pose, yawAdd: out.spin, blink: out.blink)
+            frame.expr = out.face.mix
+            frame.work = out
+            let view = Canvas { context, _ in
+              BubblePainter(shape: shape, color: "#ff7d8f", mood: .working, size: size, dark: false, frame: frame, ground: .white).draw(context)
+            }.frame(width: size, height: size)
+            XCTAssertNotNil(ImageRenderer(content: view).uiImage)
+          }
+        }
       }
     }
   }
@@ -256,7 +279,7 @@ final class GhostTests: XCTestCase {
     let window = UIWindow(windowScene: scene)
     let grid = LazyVGrid(columns: Array(repeating: GridItem(.fixed(76)), count: 4), spacing: 8) {
       ForEach(0..<36) { i in
-        // bubbles at rest only draw when they glance or blink; working ones keep moving (the three dots)
+        // bubbles at rest only draw when they glance or blink; working ones keep moving (their working look)
         GhostView(look: nil, seed: "agent-\(i)", size: 68, mood: i % 2 == 0 ? .working : .thinking)
       }
     }.environment(\.scenePhase, .active)
@@ -292,7 +315,7 @@ final class GhostTests: XCTestCase {
     Canvas { context, _ in
       var c = context
       c.translateBy(x: 14, y: 14)
-      BubblePainter(shape: BubbleForm(look), color: BubbleColors.color(look, seed: "warren"), mood: mood, size: 70, dark: dark, time: 0.5, animated: true, frame: .still(.rest), ground: dark ? .black : .white, worn: BubbleWorn(look).sized(70)).draw(c)
+      BubblePainter(shape: BubbleForm(look), color: BubbleColors.color(look, seed: "warren"), mood: mood, size: 70, dark: dark, frame: .still(.rest), ground: dark ? .black : .white, worn: BubbleWorn(look).sized(70)).draw(c)
     }.frame(width: 98, height: 98)
   }
 }

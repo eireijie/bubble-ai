@@ -1,167 +1,139 @@
 import { describe, expect, it } from "vitest";
-import { FACE_R, REST_LOOK, REST_POSE, aim, blinkClosed, faceCur, faceMoving, faceStep, freshFace, lookToPose, nextEventAt, openFactor, over, pillEyes, poseToLook, tapFace, tv } from "./bubbleFace.ts";
+import { BLINK_MS, BRIDGE_MS, CLIPS, COMPACT_BELOW, GAZE, IDLE_COMPACT, IDLE_SEQ, REST_POSE, blinkAt, blinkClosed, clipPose, faceMoving, faceStep, freshFace, gaze, over, tapFace } from "./bubbleFace.ts";
 
-const seq = (...v: number[]) => {
-  let i = 0;
-  return () => v[i++ % v.length];
+const run = (f: ReturnType<typeof freshFace>, from: number, to: number, playing: boolean, look: [number, number] | null = null, shape: "round" | "capsule" = "round", compact = false, step = 1000 / 60) => {
+  for (let t = from; t <= to; t += step) faceStep(f, t, playing, look, shape, compact);
 };
-const rest = () => pillEyes(REST_LOOK.lx, REST_LOOK.ly, REST_LOOK.tw);
 
-describe("the pills at rest (board B)", () => {
-  it("puts the near eye up and right of the middle and the far eye further up and right", () => {
-    const [a, b] = rest();
-    // numbers from the approved board's own engine: centre as a fraction of the glass's radius
-    expect(a.x * FACE_R).toBeCloseTo(0.0504, 3);
-    expect(a.y * FACE_R).toBeCloseTo(-0.1587, 3);
-    expect(b.x).toBeGreaterThan(a.x);
-    expect(b.y).toBeLessThan(a.y);
-  });
-  it("narrows the far eye to about 64% and keeps the near one wide", () => {
-    const [a, b] = rest();
-    const wa = Math.hypot(a.a, a.b);
-    const wb = Math.hypot(b.a, b.b);
-    expect(wb / wa).toBeGreaterThan(0.6);
-    expect(wb / wa).toBeLessThan(0.78);
-    expect(wb).toBeCloseTo(0.64, 1);
-    expect(a.z).toBeGreaterThan(0.12);
-    expect(b.z).toBeGreaterThan(0.12);
-  });
-  it("matches the engine's matrix for the near eye", () => {
-    const a = rest()[0];
-    expect([a.a, a.b, a.c, a.d].map((v) => +v.toFixed(4))).toEqual([0.8375, -0.4818, 0.5366, 0.8142]);
-  });
-  it("facing you the pills sit level, 36° apart, and a blink squashes their height", () => {
-    const [l, r] = pillEyes(0, 0, 0);
-    expect(l.y).toBeCloseTo(r.y, 9);
-    expect(r.x - l.x).toBeCloseTo(2 * Math.sin((18.2 * Math.PI) / 180), 3);
-    const [s] = pillEyes(0, 0, 0, openFactor(1));
-    expect(Math.hypot(s.c, s.d)).toBeCloseTo(0.12 * Math.hypot(l.c, l.d), 3);
-  });
-  it("the loop's pose carries the same look both ways", () => {
-    const [yaw, pitch, roll] = REST_POSE;
-    const k = poseToLook(yaw, pitch, roll);
-    expect(k.lx).toBeCloseTo(REST_LOOK.lx, 9);
-    expect(k.ly).toBeCloseTo(REST_LOOK.ly, 9);
-    expect(k.tw).toBeCloseTo(REST_LOOK.tw, 9);
-    const back = lookToPose(k.lx, k.ly, k.tw);
-    expect(back[0]).toBeCloseTo(yaw, 9);
-    const via = pillEyes(k.lx, k.ly, k.tw, 1, k.lz);
-    expect(via[0].x).toBeCloseTo(rest()[0].x, 9);
-  });
-  it("a spin takes the pills round the back, where they fade out", () => {
-    const k = poseToLook(180, 0, 0);
-    expect(k.lz).toBeCloseTo(-1, 9);
-    for (const e of pillEyes(k.lx, k.ly, k.tw, 1, k.lz)) expect(e.z).toBeLessThan(0);
-  });
-});
-
-describe("turns and rest", () => {
-  it("faces you in 0.29 s, ease-out, then goes back in 0.37 s", () => {
-    const b = freshFace(0, seq(0.5));
-    faceStep(b, 100, aim(-17, 17, 96), seq(0.5)); // pointer low left? (dx<0, dy>0): turns toward it
-    expect(b.mode).toBe("follow");
-    const to = b.lx.to;
-    expect(Math.abs(tv(b.lx, 100 + 290) - to)).toBeLessThan(1e-9);
-    // ease-out: more than half the way after half the time
-    const from = REST_LOOK.lx;
-    expect(Math.abs(tv(b.lx, 100 + 145) - from)).toBeGreaterThan(Math.abs(to - from) / 2);
-    faceStep(b, 1000, null);
-    expect(b.mode).toBe("rest");
-    expect(tv(b.ly, 1000 + 370)).toBeCloseTo(REST_LOOK.ly, 9);
-    expect(tv(b.lx, 1000 + 200)).toBeCloseTo(REST_LOOK.lx, 9);
-    // the roll comes last: it hasn't moved 33 ms in
-    expect(tv(b.tw, 1000 + 33)).toBeCloseTo(0, 2);
-    expect(tv(b.tw, 1000 + 303)).toBeCloseTo(REST_LOOK.tw, 9);
-  });
-});
-
-describe("only the bubble under the pointer follows it", () => {
-  it("the box is the bubble's plus 4 px", () => {
-    expect(over(104, 50, 100, 40, 48)).toBe(true);
-    expect(over(96, 50, 100, 40, 48)).toBe(true);
-    expect(over(95, 50, 100, 40, 48)).toBe(false);
-    expect(over(153, 92, 100, 40, 48)).toBe(false);
-    expect(over(150, 90, 100, 40, 48)).toBe(true);
-  });
-  it("leans toward the pointer: a nearby pointer less, a far one more, never past half", () => {
-    expect(aim(0, 0, 48)).toEqual([0, -0]);
-    const [x, y] = aim(100, -100, 48);
-    expect(x).toBeGreaterThan(0);
-    expect(y).toBeGreaterThan(0);
-    expect(Math.hypot(...aim(5000, 0, 48))).toBeCloseTo(0.5, 9);
-    expect(Math.hypot(...aim(20, 0, 48))).toBeLessThan(0.31);
-  });
-  it("a bubble nobody points at keeps resting; the one pointed at turns; leaving sends it back", () => {
-    const a = freshFace(0, seq(0.5));
-    const b = freshFace(0, seq(0.5));
-    // 1 s on: a is hovered, b is not
-    for (let t = 0; t <= 1000; t += 16) {
-      faceStep(a, t, aim(-10, 10, 48), seq(0.5));
-      faceStep(b, t, null, seq(0.5));
+describe("at rest (the reference app's: still)", () => {
+  it("holds its rest pose and never blinks or drifts while nothing plays it", () => {
+    const f = freshFace(0, () => 0.3);
+    let blinks = 0;
+    for (let t = 0; t < 60000; t += 16) {
+      faceStep(f, t, false, null, "round", false);
+      expect(f.out).toEqual(REST_POSE);
+      if (blinkClosed(f, t) > 0) blinks++;
     }
-    expect(a.mode).toBe("follow");
-    expect(b.mode).toBe("rest");
-    const [ax] = faceCur(a, 1000);
-    expect(ax).toBeLessThan(0);
-    expect(faceCur(b, 1000)[0]).toBeCloseTo(REST_LOOK.lx, 9);
-    expect(faceCur(b, 1000)[2]).toBeCloseTo(REST_LOOK.tw, 9);
-    // the pointer leaves a
-    faceStep(a, 1100, null, seq(0.5));
-    expect(a.mode).toBe("rest");
-    expect(faceCur(a, 1100 + 400)[0]).toBeCloseTo(REST_LOOK.lx, 6);
-    expect(faceCur(a, 1100 + 400)[1]).toBeCloseTo(REST_LOOK.ly, 6);
+    expect(blinks).toBe(0);
+    expect(faceMoving(f, 1000)).toBe(false);
+    expect(f.mode).toBe("rest");
+  });
+  it("is turned up and to the right, rolled anticlockwise (the reference app's rest rotation)", () => {
+    expect(REST_POSE[0]).toBeCloseTo(33.3, 1);
+    expect(REST_POSE[1]).toBeGreaterThan(15);
+    expect(REST_POSE[2]).toBeLessThan(-25);
   });
 });
 
-describe("on its own", () => {
-  it("glances every 3-6 s a little off rest and looks back, and blinks every 4-7 s for 150 ms", () => {
-    const b = freshFace(0, seq(0));
-    expect(b.nextGl).toBe(1500);
-    expect(b.nextBl).toBe(1500);
-    faceStep(b, 1501, null, seq(1, 1, 1, 1, 1));
-    // a glance: next one 3-6 s on, looks back 0.6-1.2 s on, and a blink began
-    expect(b.nextGl).toBeGreaterThanOrEqual(1501 + 3000);
-    expect(b.nextGl).toBeLessThanOrEqual(1501 + 6000);
-    expect(b.glBack).toBeGreaterThanOrEqual(1501 + 600);
-    expect(b.glBack).toBeLessThanOrEqual(1501 + 1200);
-    expect(b.nextBl).toBeGreaterThanOrEqual(1501 + 4000);
-    expect(b.nextBl).toBeLessThanOrEqual(1501 + 7000);
-    expect(blinkClosed(b, 1501)).toBe(0);
-    expect(blinkClosed(b, 1501 + 75)).toBeCloseTo(1, 9);
-    expect(blinkClosed(b, 1501 + 151)).toBe(0);
-    // the glance stays a small move off rest
-    const g = faceCur(b, 1501 + 400);
-    expect(Math.abs(g[0] - REST_LOOK.lx)).toBeLessThanOrEqual(0.061);
-    expect(Math.abs(g[1] - REST_LOOK.ly)).toBeLessThanOrEqual(0.051);
-    // and then looks back
-    faceStep(b, 1501 + 1300, null, seq(0.5));
-    expect(faceCur(b, 1501 + 1300 + 600)[0]).toBeCloseTo(REST_LOOK.lx, 3);
+describe("playing", () => {
+  it("bridges from rest to the first clip in 0.35 s, then plays the clips in turn", () => {
+    const f = freshFace(0, () => 0);
+    expect(f.seq).toBe(0);
+    run(f, 0, BRIDGE_MS / 2, true);
+    expect(f.mode).toBe("in");
+    // half way it is between rest and the clip's start (facing you for the quiet clip)
+    expect(f.pose[0]).toBeLessThan(REST_POSE[0]);
+    expect(f.pose[0]).toBeGreaterThan(0);
+    run(f, BRIDGE_MS / 2, BRIDGE_MS + 40, true);
+    expect(f.mode).toBe("clip");
+    const clipB = clipPose(CLIPS.B, 0);
+    expect(f.pose[0]).toBeCloseTo(clipB[0], 0);
+    expect(IDLE_SEQ).toEqual(["B", "B", "D", "B", "A"]);
+    expect(IDLE_COMPACT).toEqual(["B"]);
   });
-  it("sleeps when nothing is moving and says when to wake", () => {
-    const b = freshFace(0, seq(0.5));
-    expect(faceMoving(b, 10)).toBe(false);
-    expect(nextEventAt(b, 10)).toBe(Math.min(b.nextBl, b.nextGl));
-    faceStep(b, 3600, aim(-10, 10, 48), seq(0.5));
-    expect(faceMoving(b, 3601)).toBe(true);
-    expect(faceMoving(b, 6000)).toBe(false);
+
+  it("blinks where the clip says, once each, for 0.26 s: close over 95 ms, hold two frames, open over 131 ms", () => {
+    const f = freshFace(0, () => 0);
+    const starts: number[] = [];
+    let last = -1e9;
+    for (let t = 0; t <= BRIDGE_MS + 4200; t += 1000 / 120) {
+      faceStep(f, t, true, null, "round", true);
+      if (f.blinkT0 !== last && f.blinkT0 > 0) {
+        last = f.blinkT0;
+        starts.push(f.blinkT0);
+      }
+    }
+    // the quiet clip (4 s) blinks at 1.48 s and 3.46 s into itself
+    expect(starts.length).toBe(2);
+    expect((starts[0] - BRIDGE_MS) / 1000).toBeCloseTo(1.48, 1);
+    expect((starts[1] - starts[0]) / 1000).toBeCloseTo(1.98, 1);
+    expect(blinkAt(0)).toBe(0);
+    expect(blinkAt(40)).toBeGreaterThan(0.1);
+    expect(blinkAt(100)).toBe(1);
+    expect(blinkAt(125)).toBe(1);
+    expect(blinkAt(200)).toBeLessThan(1);
+    expect(blinkAt(BLINK_MS + 1)).toBe(0);
+    expect(BLINK_MS).toBe(260);
+    // the closed part holds for two frames of 60 fps
+    const held = Array.from({ length: 260 }, (_, ms) => blinkAt(ms)).filter((v) => v === 1).length;
+    expect(held).toBeGreaterThanOrEqual(30);
+    expect(held).toBeLessThanOrEqual(40);
+  });
+
+  it("runs the whole idle sequence and comes round again; a small bubble plays only the quiet clip", () => {
+    const f = freshFace(0, () => 0);
+    run(f, 0, BRIDGE_MS + 1, true);
+    const seen = new Set<number>([f.seq]);
+    let last = f.seq;
+    const order: number[] = [f.seq];
+    for (let t = BRIDGE_MS; t < BRIDGE_MS + 40000; t += 50) {
+      faceStep(f, t, true, null, "round", false);
+      if (f.seq !== last) {
+        last = f.seq;
+        order.push(f.seq);
+        seen.add(f.seq);
+      }
+    }
+    expect(order.slice(0, 6)).toEqual([0, 1, 2, 3, 4, 0]);
+    const small = freshFace(0, () => 0.9);
+    run(small, 0, 20000, true, null, "round", true, 50);
+    expect(small.seq % IDLE_COMPACT.length).toBe(0);
+    expect(COMPACT_BELOW).toBeLessThan(60);
+  });
+
+  it("returns to rest in 0.35 s when it stops playing", () => {
+    const f = freshFace(0, () => 0);
+    run(f, 0, 2000, true);
+    faceStep(f, 2016, false, null, "round", false);
+    expect(f.mode).toBe("out");
+    run(f, 2016, 2016 + BRIDGE_MS + 20, false);
+    expect(f.mode).toBe("rest");
+    expect(f.out).toEqual(REST_POSE);
+  });
+
+  it("turns toward the pointer: a ball up to 18° across and 14° up, the other shapes 26° and 19°, over two bubble-widths", () => {
+    expect(gaze(100, 0, 50)[0]).toBe(1);
+    expect(gaze(-25, 0, 50)[0]).toBeCloseTo(-0.25, 9);
+    expect(gaze(0, -400, 50)[1]).toBe(1);
+    expect(GAZE.ball).toEqual({ yaw: 18, pitch: 14 });
+    expect(GAZE.other).toEqual({ yaw: 26, pitch: 19 });
+    for (const [shape, g] of [["round", GAZE.ball], ["capsule", GAZE.other]] as const) {
+      const f = freshFace(0, () => 0);
+      run(f, 0, BRIDGE_MS + 3000, true, [1, 1], shape);
+      const base = f.pose;
+      expect(f.out[0] - base[0]).toBeCloseTo(g.yaw, 0);
+      expect(f.out[1] - base[1]).toBeCloseTo(g.pitch, 0);
+    }
+  });
+
+  it("keeps a drop's gaze from taking its eyes off the body", () => {
+    const f = freshFace(0, () => 0);
+    run(f, 0, 4000, true, [1, 1], "round");
+    expect(faceMoving(f, 4000)).toBe(true);
+  });
+
+  it("a tap plays it for 1.6 s, then it rests again", () => {
+    const f = freshFace(0, () => 0);
+    tapFace(f, 1000);
+    run(f, 1000, 2400, false);
+    expect(f.mode).not.toBe("rest");
+    run(f, 2400, 3500, false);
+    expect(f.mode).toBe("rest");
   });
 });
 
-describe("a tap (touch)", () => {
-  it("faces the screen, blinks, then goes back after 1.6 s", () => {
-    const b = freshFace(0, seq(0.5));
-    tapFace(b, 5000);
-    expect(b.mode).toBe("script");
-    expect(tv(b.lx, 5000 + 290)).toBeCloseTo(0, 9);
-    expect(blinkClosed(b, 5160 + 75)).toBeCloseTo(1, 9);
-    // held while busy: a hover doesn't move it
-    faceStep(b, 5500, aim(30, 30, 48), seq(0.5));
-    expect(b.mode).toBe("script");
-    expect(nextEventAt(b, 5500)).toBe(6600);
-    // after: back to rest
-    faceStep(b, 6700, null, seq(0.5));
-    expect(b.mode).toBe("rest");
-    expect(tv(b.ly, 6700 + 370)).toBeCloseTo(REST_LOOK.ly, 9);
-    expect(tv(b.lx, 6700)).toBeCloseTo(0, 1);
-  });
+it("knows when the pointer is over a bubble (its box plus 4 px)", () => {
+  expect(over(104, 50, 100, 40, 40)).toBe(true);
+  expect(over(95, 50, 100, 40, 40)).toBe(false);
+  expect(over(140, 84, 100, 40, 40)).toBe(true);
 });

@@ -10,13 +10,15 @@ struct LiveRun: Identifiable, Equatable {
   /** the last tool it called, and the file that tool works on, for "Reading main.ts" */
   var tool: String?
   var file: String?
+  /** how many tools it has called, so a run that sits on one thing can be told from one that goes on (the bubble's look) */
+  var calls = 0
 
   /**
    * Add what a run event says. Only the agent's own words go into the reply text; a tool call
    * moves the working line, and tool output, statuses and errors never land in the bubble.
    */
   mutating func apply(type: String, text new: String?, tool newTool: String? = nil, file newFile: String? = nil) {
-    if type == "tool_call", let newTool { tool = newTool; file = newFile }
+    if type == "tool_call", let newTool { tool = newTool; file = newFile; calls += 1 }
     if type == "text", let new { text += new }
   }
 }

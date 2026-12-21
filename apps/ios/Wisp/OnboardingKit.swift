@@ -49,7 +49,7 @@ final class HostStage {
   /** bumps once per reaction */
   private(set) var beat = 0
   private(set) var kind = HostReaction.hop
-  /** looking up with a flat mouth, the moment before it reacts to an answer */
+  /** looking up, the moment before it reacts to an answer */
   private(set) var thinking = false
   @ObservationIgnored private var pending: Task<Void, Never>?
   /** the look-up before a reaction to an answer: long enough to read as thinking, short enough not to wait on */
@@ -89,7 +89,7 @@ extension EnvironmentValues {
 
 enum OnboardingLook {
   /** The host before it has a colour: the ghost's own pale default, so it reads on white pages too. */
-  static let host = GhostLook(color: "#f4f1ff", color2: nil, eyes: "dots", mouth: "smile", cheeks: false, shape: "classic", glow: false, hat: "none", accessory: "none", motion: "float")
+  static let host = GhostLook(color: "#f4f1ff", color2: nil, eyes: "dots", cheeks: false, shape: "classic", glow: false, motion: "float")
 
   /** The agent being made: the picked colour and shape, the host's plain face. */
   static func agent(color: String, shape: String) -> GhostLook {
