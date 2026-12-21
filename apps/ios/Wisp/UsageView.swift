@@ -390,7 +390,7 @@ struct UsageBar: View {
       }
     }
     .frame(height: 14)
-    .background(Color(light: 0xE3E3EA, dark: 0x34343A))
+    .background(Color(light: 0xE3E3EA, dark: 0x363636))
     .clipShape(Capsule())
     .accessibilityHidden(true)
   }

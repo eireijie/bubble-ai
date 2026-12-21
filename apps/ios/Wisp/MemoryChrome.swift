@@ -234,7 +234,7 @@ struct AuthorAvatar: View {
       LookPhoto(id: id, size: size)
     } else {
       Text(initials(author.name)).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(Palette.muted)
-        .frame(width: size, height: size).background(Circle().fill(Color(light: 0xE3E3EA, dark: 0x34343A))).accessibilityHidden(true)
+        .frame(width: size, height: size).background(Circle().fill(Color(light: 0xE3E3EA, dark: 0x363636))).accessibilityHidden(true)
     }
   }
   private func initials(_ name: String) -> String {

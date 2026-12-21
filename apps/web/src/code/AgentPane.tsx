@@ -41,8 +41,8 @@ export function GhostIcon({ color, size = 15 }: { color: string; size?: number }
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true" className="shrink-0">
       <path d="M2 14.5V7a6 6 0 0 1 12 0v7.5l-2-1.3-2 1.3-2-1.3-2 1.3-2-1.3z" fill={color} />
-      <circle cx="6" cy="7" r="1" fill="#0c0c0e" />
-      <circle cx="10" cy="7" r="1" fill="#0c0c0e" />
+      <circle cx="6" cy="7" r="1" fill="#0d0d0d" />
+      <circle cx="10" cy="7" r="1" fill="#0d0d0d" />
     </svg>
   );
 }
@@ -127,7 +127,7 @@ export function AgentPane({
       onMouseDown={onFocus}
       aria-label={agent.name}
       style={{ ...style, "--agent": color, borderColor: focused ? color : state === "needs" ? "rgba(255,179,64,.5)" : undefined, boxShadow: focused ? `0 0 0 3px ${color}22` : undefined } as CSSProperties}
-      className="m-pane flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[9px] border border-white/[.07] bg-[#111114] transition-[border-color,box-shadow] duration-200"
+      className="m-pane flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[9px] border border-white/[.07] bg-[#121212] transition-[border-color,box-shadow] duration-200"
     >
       <header className={cx("flex h-8 shrink-0 items-center gap-2 border-b border-white/[.06] px-2.5", focused && "bg-white/[.035]")}>
         <GhostIcon color={color} />
@@ -193,10 +193,10 @@ function Ask({ approval, agent }: { approval: Approval; agent: Agent }) {
         {approval.details && <div className="mt-1 line-clamp-3 whitespace-pre-wrap text-[12px] text-[#a1a1aa]">{approval.details}</div>}
       </div>
       <div className="flex gap-1.5">
-        <button type="button" disabled={busy} onClick={() => decide(true)} className="inline-flex h-7 items-center rounded-[7px] border border-[#f2f2f4] bg-[#f2f2f4] px-2.5 text-[12.5px] font-semibold text-[#0c0c0e] transition-[background-color,transform] hover:bg-white active:scale-[.96] disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={() => decide(true)} className="inline-flex h-7 items-center rounded-[7px] border border-[#f2f2f4] bg-[#f2f2f4] px-2.5 text-[12.5px] font-semibold text-[#0d0d0d] transition-[background-color,transform] hover:bg-white active:scale-[.96] disabled:opacity-50">
           Allow
         </button>
-        <button type="button" disabled={busy} onClick={() => decide(false)} className="inline-flex h-7 items-center rounded-[7px] border border-white/[.09] bg-[#1d1d21] px-2.5 text-[12.5px] text-[#f2f2f4] transition-[background-color,transform] hover:bg-[#26262b] active:scale-[.96] disabled:opacity-50">
+        <button type="button" disabled={busy} onClick={() => decide(false)} className="inline-flex h-7 items-center rounded-[7px] border border-white/[.09] bg-[#1e1e1e] px-2.5 text-[12.5px] text-[#f2f2f4] transition-[background-color,transform] hover:bg-[#282828] active:scale-[.96] disabled:opacity-50">
           Not now
         </button>
       </div>

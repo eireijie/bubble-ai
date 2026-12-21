@@ -129,7 +129,7 @@ struct BundledLogoTile: View {
       .fill(BrandLogos.isDark(logo.hex) ? Palette.text : ChatWall.color("#" + logo.hex))
       .frame(width: size * 0.56, height: size * 0.56)
       .frame(width: size, height: size)
-      .background(Color(light: 0xFFFFFF, dark: 0x2C2C2E), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+      .background(Color(light: 0xFFFFFF, dark: 0x2D2D2D), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(Color(light: 0x000000, lightAlpha: 0.1, dark: 0xFFFFFF, darkAlpha: 0.1)))
       .accessibilityHidden(true)
   }

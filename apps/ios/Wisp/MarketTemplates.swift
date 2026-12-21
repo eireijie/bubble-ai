@@ -8,7 +8,7 @@ import SwiftUI
 /** The plain rules behind the Agents and Teams sections, kept apart from the views so tests can check them. */
 enum MarketTemplates {
   /** a card on the page (board 15: --card, #262629 in dark so it stands off the page) */
-  static let cardFill = Color(light: 0xFFFFFF, dark: 0x262629)
+  static let cardFill = Color(light: 0xFFFFFF, dark: 0x272727)
 
   /** the bubble colours the cards cycle through */
   static let colors = BubbleColors.all.map(\.hex)

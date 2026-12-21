@@ -284,10 +284,10 @@ private struct TypeLinkSheet: View {
   @State private var height: CGFloat = 320
   @FocusState private var focused: Bool
 
-  private static let sheet = Color(light: 0xFFFFFF, dark: 0x1C1C1E)
-  private static let field = Color(light: 0xF2F2F4, dark: 0x2A2A2D)
-  private static let fieldLine = Color(light: 0xE2E1E6, dark: 0x38383C)
-  private static let muted = Color(light: 0x6B6A70, dark: 0x9A99A0)
+  private static let sheet = Color(light: 0xFFFFFF, dark: 0x1D1D1D)
+  private static let field = Color(light: 0xF2F2F4, dark: 0x2B2B2B)
+  private static let fieldLine = Color(light: 0xE2E1E6, dark: 0x393939)
+  private static let muted = Color(light: 0x6B6A70, dark: 0x9C9C9C)
   private static let green = Color(hex: "#2fb37a")
 
   private var check: PairLink.Check { PairLink.check(text) }

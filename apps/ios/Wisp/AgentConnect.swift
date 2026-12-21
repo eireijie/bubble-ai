@@ -43,7 +43,7 @@ struct AgentCodeCard: View {
         Task { try? await Task.sleep(for: .seconds(2)); copied = false }
       } label: {
         Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc").font(.system(size: 15, weight: .medium)).foregroundStyle(Palette.text)
-          .padding(.horizontal, 14).frame(height: 34).background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+          .padding(.horizontal, 14).frame(height: 34).background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2F2F2F)))
       }.buttonStyle(.plain).accessibilityIdentifier("code-copy")
     }
     .frame(maxWidth: .infinity, alignment: .leading)

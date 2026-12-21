@@ -133,7 +133,7 @@ struct ProfilePill: View {
       }
       .foregroundStyle(Palette.text)
       .padding(.horizontal, 18).frame(height: 36)
-      .background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+      .background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2F2F2F)))
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)

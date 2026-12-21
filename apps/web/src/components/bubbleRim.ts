@@ -5,8 +5,9 @@
  *    that neither touches the rim's inner edge, with a small gap kept. A pose that never gets near the rim is not
  *    moved at all, so a shape that never touched it keeps exactly the the reference app turn; the push is found per shape and per
  *    size from the shape's real outline.
- *  - clipPolygon() is that edge as a CSS clip for the eyes, for the one thing a slide can't stop: a spin, where an eye
- *    goes round the edge and is cut flush at the rim, the way it would vanish behind the body.
+ *  - clipPolygon() is that edge as a CSS clip for the eyes at rest. In a full turn (a spin) the clip is the body's own
+ *    outline instead (eyeClip) and the slide fades out, so an eye goes over the rim to the edge and is cut flush there,
+ *    like a face painted on a ball going round.
  * Pure: no DOM. The iPhone has the same numbers (BubbleRim.swift).
  */
 
@@ -130,13 +131,34 @@ export function keepIn(shape: BubbleShape, size: number, gap: number): Pt[] {
   return p;
 }
 
-/** the CSS clip for a shape's eyes at a size: the rim's inner edge (no gap), as percentages of the box */
-export function clipPolygon(shape: BubbleShape, size: number): string {
-  const p = keepIn(shape, Math.round(size * 2) / 2, 0);
+const css = (p: Pt[]) => {
   const step = Math.max(1, Math.floor(p.length / 96));
   const pts: string[] = [];
   for (let i = 0; i < p.length; i += step) pts.push(`${(p[i][0] * 100).toFixed(2)}% ${(p[i][1] * 100).toFixed(2)}%`);
   return `polygon(${pts.join(", ")})`;
+};
+
+/** the CSS clip for a shape's eyes at a size, resting and in small poses: the rim's inner edge (no gap), as percentages of the box */
+export function clipPolygon(shape: BubbleShape, size: number): string {
+  return css(keepIn(shape, Math.round(size * 2) / 2, 0));
+}
+
+/** the CSS clip for a full turn: the body's own outline, so an eye goes over the rim and is cut flush at the edge */
+export function outerClipPolygon(shape: BubbleShape): string {
+  return css(bodyOutline(shape));
+}
+
+/** how far a spin (degrees) is from a whole number of turns, 0 (not turning) to 1 (well into it), smooth */
+export function turnAmount(spin: number): number {
+  const r = Math.abs(spin) % 360;
+  const t = Math.min(1, Math.min(r, 360 - r) / 30);
+  return t * t * (3 - 2 * t);
+}
+
+/** the clip for the eyes with `spin` degrees of full turn on: the outline while turning, the rim's inner edge otherwise */
+export function eyeClip(shape: BubbleShape, size: number, spin: number): string {
+  const r = Math.abs(spin) % 360;
+  return Math.min(r, 360 - r) < 0.5 ? clipPolygon(shape, size) : outerClipPolygon(shape);
 }
 
 /** the least room any point of either eye has inside the rim's inner edge, as a fraction of the bubble (negative: in the rim); `placed`: after eyeShift, as drawn */
@@ -211,6 +233,9 @@ export function eyeShift(shape: BubbleShape, size: number, pose: Pose, mode: Eye
 
 /** the two eyes' outlines for a pose (a spin on top of it, which only a clip at the rim holds in), slid off the rim as eyeShift says */
 export function placedEyes(shape: BubbleShape, size: number, pose: Pose, spin = 0, blink = 0, mode: EyeMode = "open", expr?: Mix): ([number, number][] | null)[] {
-  const [sx, sy] = eyeShift(shape, size, pose, mode, expr);
-  return eyeOutlines(shape, [pose[0] + spin, pose[1], pose[2]], blink, mode, false, expr).map((o) => (o ? o.map(([x, y]) => [x + sx, y + sy] as Pt) : null));
+  // in a full turn the eyes travel to the body's outline: the slide fades out so it can't hold them back from the edge
+  const k = 1 - turnAmount(spin);
+  const [ax, ay] = k > 0 ? eyeShift(shape, size, pose, mode, expr) : [0, 0];
+  const sx = ax * k, sy = ay * k;
+  return eyeOutlines(shape, [pose[0] + spin, pose[1], pose[2]], blink, mode, false, expr, turnAmount(spin)).map((o) => (o ? o.map(([x, y]) => [x + sx, y + sy] as Pt) : null));
 }

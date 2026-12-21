@@ -318,7 +318,7 @@ struct AppleLogoTile: View {
       .font(.system(size: size * 0.46, weight: .regular))
       .foregroundStyle(Palette.text)
       .frame(width: size, height: size)
-      .background(Color(light: 0xFFFFFF, dark: 0x2C2C2E), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+      .background(Color(light: 0xFFFFFF, dark: 0x2D2D2D), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(Color(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.09)))
       .accessibilityHidden(true)
   }

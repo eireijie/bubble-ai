@@ -39,7 +39,7 @@ struct SoulHistory: View {
                 } else if canRestore {
                   Button { restore(revision) } label: {
                     Text(restoring == revision.hash ? "…" : "Restore").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
-                      .padding(.horizontal, 14).frame(height: 32).background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+                      .padding(.horizontal, 14).frame(height: 32).background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2F2F2F)))
                   }.buttonStyle(.plain).disabled(restoring != nil).accessibilityIdentifier("history-restore")
                 }
               }

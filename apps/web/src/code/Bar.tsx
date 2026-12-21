@@ -94,4 +94,4 @@ export function BarMenu({ icon, label, title, items, open }: { icon: ReactNode; 
 }
 
 /** The dark block the terminals sit in, on a page that otherwise follows the theme. */
-export const TERMINAL_BLOCK = "mx-2 md:mx-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] bg-[#0c0c0e] text-[#f2f2f4]";
+export const TERMINAL_BLOCK = "mx-2 md:mx-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-[12px] bg-[#0d0d0d] text-[#f2f2f4]";

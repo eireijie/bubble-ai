@@ -1,3 +1,7 @@
+/* The box fills the chat minus a small margin each side, but never gets wider than a comfortable line:
+   only a full-screen window reaches the cap. The messages above it keep their full width. */
+.composer-wrap > * { width: 100%; max-width: 767px; margin-inline: auto; }
+
 /* The message box: one rounded box holding + · the text · dictate · the round button.
    Past one line the text takes the top row and the buttons move to a row underneath, inside the same box. */
 
@@ -9,16 +13,26 @@
   align-items: flex-end;
   gap: 4px;
   min-width: 0;
-  min-height: 48px;
-  padding: 5px;
-  border-radius: 24px;
+  min-height: 44px;
+  padding: 7px;
+  border-radius: 22px;
   border: 1px solid var(--composer-line);
   background: var(--control);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.04);
+  --well: color-mix(in srgb, var(--ink) 5%, transparent);
   transition: border-color 160ms var(--ease-out, ease-out), border-radius 160ms var(--ease-out, ease-out);
 }
-:root[data-mode="dark"] .composer-box { box-shadow: none; }
+:root[data-mode="dark"] .composer-box {
+  /* a hair lighter than the page (#1f1f1f on #121212), with a faint edge */
+  --composer-line: rgb(255 255 255 / 0.07);
+  --composer-focus: rgb(255 255 255 / 0.18);
+  background: color-mix(in srgb, var(--ink) 5.5%, var(--app));
+  box-shadow: none;
+}
 .composer-box:focus-within { border-color: var(--composer-focus); }
+/* the glass look of a chat wall (index.css) gives way to the flat dark box */
+:root[data-mode="dark"] .chat-walled .composer-box { border-color: var(--composer-line); backdrop-filter: none; -webkit-backdrop-filter: none; }
+:root[data-mode="dark"] .chat-walled .composer-box:focus-within { border-color: var(--composer-focus); }
 .composer-box.is-tall { border-radius: 20px; }
 
 .composer-plus-slot { flex: none; display: flex; }
@@ -30,41 +44,44 @@
   resize: none;
   background: transparent;
   outline: none;
-  padding: 7px 6px;
-  font-size: 16px;
-  line-height: 22px;
+  padding: 4px 6px;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--ink);
 }
-.composer-text::placeholder { color: var(--muted); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.composer-text::placeholder { color: color-mix(in srgb, var(--ink) 42%, transparent); text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 
 /* past one line: the text fills the top row, the buttons wrap underneath (+ on the left, the rest on the right) */
-.composer-box.is-tall .composer-text { order: -1; flex: 1 0 100%; padding: 6px 8px 2px; }
+.composer-box.is-tall .composer-text { order: -1; flex: 1 0 100%; padding: 4px 8px 2px; }
 .composer-gap { display: none; }
 .composer-box.is-tall .composer-gap { display: block; flex: 1; }
 
 .composer-btn {
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   border-radius: 9999px;
   display: grid;
   place-items: center;
   color: var(--muted);
   outline: none;
 }
+.composer-btn svg { width: 16px; height: 16px; }
+.composer-round svg { width: 17px; height: 17px; }
 .composer-btn:focus-visible { box-shadow: 0 0 0 2px color-mix(in srgb, var(--wisp-strong) 45%, transparent); }
 .composer-plus { color: var(--ink); }
-.composer-plus:hover, .composer-plus.is-open, .composer-mic:hover { background: var(--hover); color: var(--ink); }
+/* + and dictate each sit in their own small, softly filled circle */
+.composer-plus, .composer-mic { background: var(--well); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 4%, transparent); }
+.composer-plus:hover, .composer-plus.is-open, .composer-mic:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); color: var(--ink); }
 
-/* the round button: ink to call (board "Chat and sidebar"), violet to send, ink to stop an agent, red while dictating */
-.composer-round.is-go { background: var(--bubble-me); color: var(--bubble-me-ink); }
-.composer-round.is-call { background: var(--ink); color: var(--panel); }
+/* the round button is solid: the agent's own colour in its chat (--agent, set by the box), else the accent; ink to stop, red while dictating */
+.composer-round.is-go, .composer-round.is-call { background: var(--agent, var(--bubble-me)); color: var(--agent-ink, var(--bubble-me-ink)); box-shadow: none; }
 .composer-round.is-stop { background: var(--ink); color: var(--panel); }
 .composer-round.is-listening { background: var(--bad); color: #fff; }
 .composer-round:disabled { background: var(--chip); color: var(--faint); }
 
 /* listening: level bars beside the text */
-.composer-levels { flex: none; display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 2px 0 6px; }
+.composer-levels { flex: none; display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 2px 0 6px; }
 .composer-levels i { display: block; width: 3px; height: 16px; border-radius: 2px; background: var(--bad); transform-origin: center; animation: composer-level 900ms ease-in-out infinite; }
 .composer-levels i:nth-child(2) { animation-delay: -150ms; }
 .composer-levels i:nth-child(3) { animation-delay: -420ms; }
@@ -73,3 +90,15 @@
 @keyframes composer-level { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
 @media (prefers-reduced-motion: reduce) { .composer-levels i { animation: none; transform: scaleY(0.6); } }
 :root[data-motion="reduce"] .composer-levels i { animation: none; transform: scaleY(0.6); }
+
+/* touch screens keep big targets and 16px text (a phone zooms into smaller text); mouse screens get the compact box */
+@media (pointer: coarse) {
+  .composer-box { min-height: 48px; padding: 5px; border-radius: 24px; }
+  .composer-box.is-tall { border-radius: 20px; }
+  .composer-text { padding: 7px 6px; font-size: 16px; line-height: 22px; }
+  .composer-box.is-tall .composer-text { padding: 6px 8px 2px; }
+  .composer-btn { width: 36px; height: 36px; }
+  .composer-levels { height: 36px; }
+  .composer-btn svg { width: 18px; height: 18px; }
+  .composer-round svg { width: 19px; height: 19px; }
+}

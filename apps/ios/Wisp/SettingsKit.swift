@@ -183,7 +183,7 @@ struct InitialsDot: View {
     return Text(letters.isEmpty ? "?" : String(letters).uppercased())
       .font(.system(size: size * 0.33, weight: .semibold)).foregroundStyle(Palette.muted)
       .frame(width: size, height: size)
-      .background(Circle().fill(Color(light: 0xE3E3EA, dark: 0x34343A)))
+      .background(Circle().fill(Color(light: 0xE3E3EA, dark: 0x363636)))
       .accessibilityHidden(true)
   }
 }
@@ -221,7 +221,7 @@ struct SegmentedPicker<Value: Hashable>: View {
 
 extension Palette {
   /** the picked segment inside a segmented picker */
-  static let selected = Color(light: 0xE6E6EC, dark: 0x45454B)
+  static let selected = Color(light: 0xE6E6EC, dark: 0x474747)
   static let danger = Color(hex: 0xE5484D)
 }
 
