@@ -13,31 +13,15 @@ import {
   clamp1,
   easeK,
   nodPitch,
-  projectFace,
+  glassFor,
   spinYaw,
   type Poke,
   type Pose,
 } from "./bubbleMath.ts";
-import {
-  FACE,
-  aim as aimLook,
-  blinkClosed,
-  faceCur,
-  faceFrom,
-  faceMoving,
-  faceStep,
-  freshFace,
-  lookToPose,
-  nextEventAt,
-  openFactor,
-  over as overBox,
-  pillEyes,
-  pillOpacity,
-  poseToLook,
-  tapFace,
-  toRest,
-  type Face,
-} from "./bubbleFace.ts";
+import { blinkClosed, faceMoving, faceStep, freshFace, gaze, over as overBox, tapFace, COMPACT_BELOW, REST_POSE, type Face } from "./bubbleFace.ts";
+import { eyePath, type EyeMode } from "./bubbleEyes.ts";
+import { placedEyes } from "./bubbleRim.ts";
+import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { seqLookAt, type SeqLook } from "./bubbleSequence.ts";
 import { dotPx, fxAt, splitFx, type Fx } from "./bubbleFx.ts";
 import { anySequence, hookDirector, onSequence, seqFor, tick as tickSequences } from "./bubbleDirector.ts";
@@ -49,12 +33,11 @@ import { anySequence, hookDirector, onSequence, seqFor, tick as tickSequences } 
  * writes a style only when it changed. The sidebar can hold dozens of bubbles; at rest none of them
  * costs anything.
  *
- * Every bubble rests in the approved pose (bubbleFace.ts: face turned up and right, the pills on its
- * own sphere), glances a little every 3-6 s and blinks every 4-7 s. Only the bubble under the pointer
- * (its box plus 4 px) turns to face it, leaning toward it; the rest keep resting. A big one also looks
- * at the box you're typing in. A tap (touch) faces the screen and blinks. A click spins, bounces or
- * nods. An agent's sequences (bubbleDirector.ts) play on every bubble of it in that chat. With nothing
- * moving the loop sleeps and one timer wakes it for the next glance or blink.
+ * A bubble rests still in Grok's rest pose (bubbleFace.ts) and plays only when it is *playing*: the pointer is over it
+ * (its box plus 4 px), it is big, or it was tapped. Playing it bridges to the idle clips (small turns and blinks) and
+ * turns a little toward the pointer, up to two bubble-widths away. A big one also looks at the box you're typing in.
+ * A click spins, bounces or nods. An agent's sequences (bubbleDirector.ts) play on every bubble of it in that chat.
+ * With nothing moving the loop sleeps.
  */
 
 export interface BubbleOpts {
@@ -65,12 +48,9 @@ export interface BubbleOpts {
   photo: boolean;
   /** the whole body turns with roll (a round bubble with nothing worn); otherwise only the face tips */
   bodyRoll: boolean;
-  /** the face's box against the bubble's (a hat steps a big bubble's body down and in) */
-  faceScale: number;
-  /** where the face sits in the bubble's box (fractions) and the radius of its sphere */
-  cx: number;
-  cy: number;
-  fr: number;
+  /** the shape: which surface the eyes sit on (bubbleEyes.ts), and the eye style (plain, happy arches, a wink) */
+  shape: BubbleShape;
+  eyes: EyeMode;
   /** animate at all (off: painted once in the rest pose) */
   moving: boolean;
   /** turns toward the pointer while hovered */
@@ -90,8 +70,7 @@ export interface BubbleOpts {
 interface Parts {
   root: HTMLElement;
   body: HTMLElement | null;
-  eyes: HTMLElement[];
-  wear: HTMLElement | null;
+  eyes: SVGPathElement[];
   dots: HTMLElement | null;
   dot: HTMLElement[];
 }
@@ -129,7 +108,7 @@ interface Live {
   lr: number;
   /** where it is on screen this frame, read before anything is written (null: not needed) */
   rect: DOMRect | null;
-  styles: Map<HTMLElement, Map<string, string>>;
+  styles: Map<Element, Map<string, string>>;
 }
 
 const bubbles = new Map<HTMLElement, Live>();
@@ -149,7 +128,7 @@ let wakeTimer: ReturnType<typeof setTimeout> | 0 = 0;
 
 const sec = (ms: number) => ms / 1000;
 
-function write(l: Live, el: HTMLElement | null, prop: string, value: string) {
+function write(l: Live, el: HTMLElement | SVGElement | null, prop: string, value: string) {
   if (!el) return;
   let m = l.styles.get(el);
   if (!m) l.styles.set(el, (m = new Map()));
@@ -169,6 +148,8 @@ interface Frame {
   yaw: number;
   pitch: number;
   roll: number;
+  /** a poke's extra spin (degrees), on top of the limited pose: an eye going round the edge is clipped at the rim */
+  spin?: number;
   sx: number;
   sy: number;
   /** up, px */
@@ -201,26 +182,20 @@ function paint(l: Live, f: Frame) {
   write(l, p.body, "transform", `translate(${f2(l.cx * l.hold * shift)}px,${f2(-l.cy * l.hold * shift - f.lift)}px) rotate(${f2(bodyRoll)}deg) scale(${f3(sx)},${f3(sy)})`);
   write(l, p.body, "opacity", f3(f.fx?.body ?? 1));
   const roll = o.bodyRoll ? 0 : f.roll;
-  const face = projectFace(f.yaw, f.pitch, roll);
+  const face = glassFor(f.yaw + (f.spin ?? 0), f.pitch);
   write(l, p.root, "--bub-gx", `${face.glassX.toFixed(1)}%`);
   write(l, p.root, "--bub-gy", `${face.glassY.toFixed(1)}%`);
   write(l, p.root, "--bub-ry", `${face.rimTurn.toFixed(1)}deg`);
   const happy = l.eyeMode === "happy";
   toggle(p.root, "bub-joy", happy);
-  const F = S * o.faceScale;
-  // the pills sit at the middle of the face's box (bubble.css); the loop only slides, squashes and tips them
-  const lk = poseToLook(f.yaw, f.pitch, roll);
-  const open = happy ? 1 - 0.5 * f.blink : openFactor(f.blink);
-  const pills = pillEyes(lk.lx, lk.ly, lk.tw, open, lk.lz);
+  // the eyes: each shape's own seat, turned with the body and projected (bubbleEyes.ts); the sequences' happy eyes are arches
+  const mode: EyeMode = happy ? "happy" : o.eyes;
+  // slid off the rim if the turn would put an eye on it (bubbleRim.ts); a spin goes on after, the clip at the rim catches it
+  const outlines = placedEyes(o.shape, S, [f.yaw, f.pitch, roll], f.spin ?? 0, f.blink, mode);
   for (let i = 0; i < p.eyes.length && i < 2; i++) {
-    const e = pills[i];
-    write(l, p.eyes[i], "transform", `translate(${f2(e.x * o.fr * F)}px,${f2(e.y * o.fr * F)}px) matrix(${f3(e.a)},${f3(e.b)},${f3(e.c)},${f3(e.d)},0,0)`);
-    write(l, p.eyes[i], "opacity", f3(pillOpacity(e.z) * (f.fx?.eye ?? 1)));
-  }
-  if (p.wear) {
-    const [a, b, c, d, e, g] = face.wear;
-    write(l, p.wear, "transform", `matrix(${f3(a)},${f3(b)},${f3(c)},${f3(d)},${f2(e * F)},${f2(g * F)})`);
-    write(l, p.wear, "opacity", f3(face.wearOpacity));
+    const d = eyePath(outlines[i]);
+    if (p.eyes[i].getAttribute("d") !== d) p.eyes[i].setAttribute("d", d);
+    write(l, p.eyes[i], "opacity", f3(f.fx?.eye ?? 1));
   }
   paintDots(l, f, S);
 }
@@ -272,7 +247,7 @@ function poked(l: Live, t: number, f: Frame) {
     l.poke = null;
     return;
   }
-  if (l.poke.kind === "spin") f.yaw += spinYaw(u);
+  if (l.poke.kind === "spin") f.spin = (f.spin ?? 0) + spinYaw(u);
   else if (l.poke.kind === "nod") f.pitch += nodPitch(u);
   else hop(l, f, u);
 }
@@ -320,24 +295,17 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   const scripted = !!look || l.morph > 0 || (o.talking && !look);
   if (scripted) return scriptedFrame(l, t, dt, kp, look, fx);
 
-  // its own face: rest, glance, blink; turns to the pointer only while the pointer is over it
+  // its own face: still at rest; playing (the pointer over it, big, tapped) it plays the idle clips and gazes at the pointer
   let target: [number, number] | null = null;
   if (o.follow) {
     if (l.hover) target = aimAt(l, pointer.x, pointer.y);
     else if (o.big && typedPoint) target = aimAt(l, typedPoint.x, typedPoint.y);
   }
-  if (!l.engine) {
-    const c = poseToLook(l.pose[0], l.pose[1], l.pose[2]);
-    faceFrom(l.face, now, c.lx, c.ly, c.tw);
-    l.engine = true;
-    l.painted = false;
-  }
+  const playing = l.hover || o.big || !!target;
   const hasPoke = !!l.poke;
-  if (l.painted && !target && !hasPoke && l.face.mode === "rest" && l.hold < 0.002 && !faceMoving(l.face, now) && now < nextEventAt(l.face, now)) return false;
-  faceStep(l.face, now, target);
-  const [lx, ly, tw] = faceCur(l.face, now);
-  const pose = lookToPose(lx, ly, tw);
-  l.pose = [pose[0], pose[1], pose[2], 1];
+  if (l.painted && !playing && !hasPoke && now >= l.face.playUntil && !faceMoving(l.face, now) && !l.swapAt && t - l.rb >= 0.3) return false;
+  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW);
+  l.pose = [l.face.out[0], l.face.out[1], l.face.out[2], 1];
   l.cx += ((target ? target[0] * 2 : 0) - l.cx) * k;
   l.cy += ((target ? target[1] * 2 : 0) - l.cy) * k;
   l.hold += ((target ? 1 : 0) - l.hold) * k;
@@ -350,11 +318,11 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
     l.eyeMode = "open";
     l.swapAt = 0;
   }
-  const f: Frame = { yaw: pose[0], pitch: pose[1], roll: pose[2], sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb)), fx: null };
+  const f: Frame = { yaw: l.pose[0], pitch: l.pose[1], roll: l.pose[2], spin: l.face.spin, sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb)), fx: null };
   poked(l, t, f);
   paint(l, f);
   l.painted = true;
-  return !!target || !!l.poke || l.hold > 0.002 || !!l.swapAt || faceMoving(l.face, now) || t - l.rb < 0.3;
+  return playing || !!l.poke || l.hold > 0.002 || !!l.swapAt || faceMoving(l.face, now) || t - l.rb < 0.3;
 }
 
 /** A sequence (or the dots, or talking) drives the pose: eased toward the target as before. */
@@ -397,11 +365,11 @@ function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook
   return true;
 }
 
-/** Where a bubble should look for a point (px), from its own middle: 0.5 at most each way. */
+/** Where a bubble should look for a point (px): each way −1…1 over two bubble-widths from its own middle (bubbleFace.ts gaze). */
 function aimAt(l: Live, x: number, y: number): [number, number] {
   const r = l.rect ?? l.p.root.getBoundingClientRect();
   const s = r.width || l.o.size;
-  return aimLook(x - (r.left + l.o.cx * s), y - (r.top + l.o.cy * s), l.o.size);
+  return gaze(x - (r.left + s / 2), y - (r.top + s / 2), s);
 }
 
 function photoFrame(l: Live, t: number, dt: number, now: number, look: SeqLook | null, fx: Fx | null): boolean {
@@ -476,7 +444,8 @@ function sleepUntilNext(ms: number, reduced: boolean) {
   let next = Infinity;
   for (const l of bubbles.values()) {
     if (!l.visible || !l.o.moving || l.o.photo || !l.engine) continue;
-    next = Math.min(next, nextEventAt(l.face, ms));
+    // a resting face has nothing to wake for: only a pointer, a tap or a sequence does
+    if (faceMoving(l.face, ms)) next = Math.min(next, ms + 16);
   }
   if (next === Infinity) return;
   wakeTimer = setTimeout(() => {
@@ -589,8 +558,7 @@ function partsOf(root: HTMLElement): Parts {
   return {
     root,
     body: root.querySelector<HTMLElement>(":scope > .bub-w"),
-    eyes: [...root.querySelectorAll<HTMLElement>(":scope > .bub-w > .bub-face > .bub-e")],
-    wear: root.querySelector<HTMLElement>(":scope > .bub-w > .bub-face > .bub-fw"),
+    eyes: [...root.querySelectorAll<SVGPathElement>(":scope > .bub-w > .bub-eyes > .bub-e")],
     dots: root.querySelector<HTMLElement>(":scope > .bub-dots"),
     dot: [...root.querySelectorAll<HTMLElement>(":scope > .bub-dots > .bub-dot")],
   };
@@ -638,7 +606,7 @@ export function mountBubble(root: HTMLElement, opts: BubbleOpts): { update(o: Bu
     update(o) {
       const before = l.o;
       l.o = o;
-      if (o.size !== before.size || o.faceScale !== before.faceScale || o.bodyRoll !== before.bodyRoll || o.photo !== before.photo) {
+      if (o.size !== before.size || o.shape !== before.shape || o.bodyRoll !== before.bodyRoll || o.photo !== before.photo) {
         l.p = partsOf(root);
         l.styles.clear();
         l.painted = false;

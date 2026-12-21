@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C1D2E3F4A5B60718293A4B5E /* BubbleRim.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1E2F3A4B5C60718293A4B5F /* BubbleRim.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* BubbleEyes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1C2D3E4F5A60718293A4B5D /* BubbleEyes.swift */; };
 		00AC6016E8CA1BD23D9412AA /* Store+Computers.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF622C2FD8F425C6046CDCC7 /* Store+Computers.swift */; };
 		00D6F9A48998B777C244A1A7 /* MarketplaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0EB84A5521C48CEAEFA4FE7 /* MarketplaceView.swift */; };
 		011EA082DFDBC8D1FFCD8CCC /* RevealField.swift in Sources */ = {isa = PBXBuildFile; fileRef = FF6732D25F3463292FB02B2A /* RevealField.swift */; };
@@ -283,6 +285,8 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		D1E2F3A4B5C60718293A4B5F /* BubbleRim.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BubbleRim.swift; sourceTree = "<group>"; };
+		B1C2D3E4F5A60718293A4B5D /* BubbleEyes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BubbleEyes.swift; sourceTree = "<group>"; };
 		0071A1B8CFD3C1A66D490C95 /* WorkspaceModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceModels.swift; sourceTree = "<group>"; };
 		01F7F0138AA370C823CF9E69 /* MainBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainBar.swift; sourceTree = "<group>"; };
 		021FC729BCD970DF94FE1433 /* TeamTemplateData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamTemplateData.swift; sourceTree = "<group>"; };
@@ -685,6 +689,8 @@
 				86CEE8B1E7302EAD0EC060E1 /* Banners.swift */,
 				4C436A417ACD2B586E86ACC5 /* BrandLogos.swift */,
 				E953CA52319DB6CE542241DC /* Bubble.swift */,
+				B1C2D3E4F5A60718293A4B5D /* BubbleEyes.swift */,
+				D1E2F3A4B5C60718293A4B5F /* BubbleRim.swift */,
 				DA52C50F15F9B7F9C3B3E780 /* BubbleField.swift */,
 				485B665737BB0F664B7ABB89 /* BubbleMotion.swift */,
 				C15E18C524BE6462451AF914 /* BubbleRefresh.swift */,
@@ -1090,6 +1096,8 @@
 				C44AD430DE0DA634747C5549 /* Banners.swift in Sources */,
 				B0545453B7E9167F82FC756F /* BrandLogos.swift in Sources */,
 				32A6B215B8F3F420752BC426 /* Bubble.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* BubbleEyes.swift in Sources */,
+				C1D2E3F4A5B60718293A4B5E /* BubbleRim.swift in Sources */,
 				AB3A4B24665D48AD22340527 /* BubbleField.swift in Sources */,
 				DE5C27728B71B3774B5C1671 /* BubbleMotion.swift in Sources */,
 				0B46DF1974FACD89FA2DC198 /* BubbleRefresh.swift in Sources */,

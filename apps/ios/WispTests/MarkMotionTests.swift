@@ -67,31 +67,20 @@ final class MarkMotionTests: XCTestCase {
 
 /** The face on a sphere and the steps around a message: the same numbers as the web's bubbleMath.ts and bubbleSequence.ts. */
 final class BubbleMotionTests: XCTestCase {
-  func testFacingYouPutsTheEyesWhereTheyAlwaysWere() {
-    let f = BubbleMath.projectFace(yaw: 0, pitch: 0)
-    XCTAssertEqual(f.eyes[0].x, 0.365, accuracy: 0.002)
-    XCTAssertEqual(f.eyes[1].x, 0.635, accuracy: 0.002)
-    XCTAssertEqual(f.eyes[0].y, 0.465, accuracy: 0.002)
+  func testTheGlassShineAndRimTurnWithTheFace() {
+    let f = BubbleMath.glassFor(yaw: 0, pitch: 0)
     XCTAssertEqual(f.glassX, 50, accuracy: 1e-9)
-    XCTAssertEqual(f.wear.a, 1, accuracy: 1e-9)
-    XCTAssertEqual(f.wear.tx, 0, accuracy: 1e-9)
+    XCTAssertEqual(f.glassY, 54, accuracy: 1e-9)
+    let right = BubbleMath.glassFor(yaw: 28, pitch: 0)
+    XCTAssertGreaterThan(right.glassX, 50)
+    XCTAssertEqual(right.rimTurn, 22.4, accuracy: 1e-9)
+    XCTAssertLessThan(BubbleMath.glassFor(yaw: 0, pitch: 14).glassY, 54)
   }
 
-  func testTurningSlidesSqueezesAndFades() {
-    let right = BubbleMath.projectFace(yaw: 28, pitch: 0)
-    XCTAssertGreaterThan(right.eyes[0].x, BubbleMath.eyeRest[0].x)
-    XCTAssertLessThan(right.eyes[1].sx, right.eyes[0].sx)
-    XCTAssertEqual(right.rimTurn, 22.4, accuracy: 1e-9)
-    let back = BubbleMath.projectFace(yaw: 180, pitch: 0)
-    XCTAssertEqual(back.eyes[0].opacity, 0)
-    XCTAssertEqual(back.wearOpacity, 0)
-    // the wear matrix carries each resting eye onto where it went
-    let f = BubbleMath.projectFace(yaw: 28, pitch: 14, roll: 16)
-    for i in 0..<2 {
-      let p = CGPoint(x: BubbleMath.eyeRest[i].x, y: BubbleMath.eyeRest[i].y).applying(f.wear)
-      XCTAssertEqual(p.x, f.eyes[i].x, accuracy: 1e-9)
-      XCTAssertEqual(p.y, f.eyes[i].y, accuracy: 1e-9)
-    }
+  func testItRestsAsGroksRestRotation() {
+    XCTAssertEqual(BubblePose.rest.yaw, 33.293, accuracy: 1e-3)
+    XCTAssertEqual(BubblePose.rest.pitch, 15.896, accuracy: 1e-3)
+    XCTAssertEqual(BubblePose.rest.roll, -25.385, accuracy: 1e-3)
   }
 
   private func run(_ s: BubbleSeq?, _ from: Double, _ to: Double, _ sig: BubbleSeq.Signals) -> BubbleSeq? {
@@ -179,96 +168,322 @@ final class BubbleMotionTests: XCTestCase {
     XCTAssertNil(run(hi, 0, 6, .init()))
   }
 
-  // MARK: the pill face (board B), the same numbers as the web's bubbleFace.test.ts
+  // MARK: the face, the same numbers as the web's bubbleFace.test.ts
 
-  private func restPills() -> [BubbleFace.Pill] {
-    BubbleFace.pillEyes(lx: BubbleFace.restLook.lx, ly: BubbleFace.restLook.ly, tw: BubbleFace.restLook.tw)
-  }
   private func fixed(_ v: Double) -> () -> Double { { v } }
 
-  func testPillsAtRestMatchTheApprovedBoard() {
-    let p = restPills()
-    // the board's own engine: the near eye's centre as a fraction of the glass's radius, and its matrix
-    XCTAssertEqual(p[0].x * BubbleFace.radius, 0.0504, accuracy: 0.001)
-    XCTAssertEqual(p[0].y * BubbleFace.radius, -0.1587, accuracy: 0.001)
-    XCTAssertEqual(p[0].a, 0.8375, accuracy: 0.0001)
-    XCTAssertEqual(p[0].b, -0.4818, accuracy: 0.0001)
-    XCTAssertEqual(p[0].c, 0.5366, accuracy: 0.0001)
-    XCTAssertEqual(p[0].d, 0.8142, accuracy: 0.0001)
-    // the far eye narrows to about 64%
-    XCTAssertEqual(hypot(p[1].a, p[1].b), 0.64, accuracy: 0.05)
-    XCTAssertGreaterThan(p[1].x, p[0].x)
-    XCTAssertLessThan(p[1].y, p[0].y)
+  func testAtRestItIsStillAndNeverBlinks() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0.3))
+    var blinks = 0
+    for t in stride(from: 0.0, to: 60000, by: 16) {
+      f.step(t, playing: false)
+      XCTAssertEqual(f.out, BubblePose.rest)
+      if f.blinkClosed(t) > 0 { blinks += 1 }
+    }
+    XCTAssertEqual(blinks, 0)
+    XCTAssertFalse(f.moving(1000))
   }
 
-  func testRestPoseCarriesTheSameLookBothWays() {
-    let k = BubbleFace.poseToLook(yaw: BubblePose.rest.yaw, pitch: BubblePose.rest.pitch, roll: BubblePose.rest.roll)
-    XCTAssertEqual(k.lx, BubbleFace.restLook.lx, accuracy: 1e-9)
-    XCTAssertEqual(k.ly, BubbleFace.restLook.ly, accuracy: 1e-9)
-    XCTAssertEqual(k.tw, BubbleFace.restLook.tw, accuracy: 1e-9)
-    let via = BubbleFace.pillEyes(lx: k.lx, ly: k.ly, tw: k.tw, lz: k.lz)
-    XCTAssertEqual(via[0].x, restPills()[0].x, accuracy: 1e-9)
-    // a spin takes the pills round the back
-    let back = BubbleFace.poseToLook(yaw: 180, pitch: 0, roll: 0)
-    for e in BubbleFace.pillEyes(lx: back.lx, ly: back.ly, tw: back.tw, lz: back.lz) { XCTAssertLessThan(e.z, 0) }
-  }
-
-  func testBlinkSquashesThePills() {
-    let open = BubbleFace.pillEyes(lx: 0, ly: 0, tw: 0)[0]
-    let shut = BubbleFace.pillEyes(lx: 0, ly: 0, tw: 0, open: BubbleFace.open(forBlink: 1))[0]
-    XCTAssertEqual(hypot(shut.c, shut.d), 0.12 * hypot(open.c, open.d), accuracy: 1e-3)
-  }
-
-  func testNothingPointsAtAPhoneBubbleSoItRestsGlancesAndBlinks() {
+  func testPlayingBridgesIn350msThenPlaysTheClipsInTurnAndBlinksWhereTheyDo() {
     var f = BubbleFace.State(now: 0, rand: fixed(0))
-    XCTAssertEqual(f.nextGl, 1500)
-    f.step(1501, rand: fixed(1))
-    // a glance: the next one 3-6 s on, looking back 0.6-1.2 s on, and a blink 150 ms long
-    XCTAssertEqual(f.nextGl, 1501 + 6000, accuracy: 0.001)
-    XCTAssertEqual(f.glBack, 1501 + 1200, accuracy: 0.001)
-    XCTAssertEqual(f.nextBl, 1501 + 7000, accuracy: 0.001)
-    XCTAssertEqual(f.blinkClosed(1501 + 75), 1, accuracy: 1e-9)
-    XCTAssertEqual(f.blinkClosed(1501 + 151), 0)
+    var starts: [Double] = []
+    var last = -1e9
+    for t in stride(from: 0.0, through: BubbleFace.bridgeMs + 4200, by: 1000.0 / 120) {
+      f.step(t, playing: true, compact: true)
+      if f.blinkT0 != last && f.blinkT0 > 0 { last = f.blinkT0; starts.append(f.blinkT0) }
+    }
+    // the quiet clip (4 s) blinks at 1.48 s and 3.46 s into itself
+    XCTAssertEqual(starts.count, 2)
+    XCTAssertEqual((starts[0] - BubbleFace.bridgeMs) / 1000, 1.48, accuracy: 0.05)
+    XCTAssertEqual((starts[1] - starts[0]) / 1000, 1.98, accuracy: 0.05)
+    XCTAssertEqual(BubbleFace.idleSeq.map(\.d), [4, 4, 6, 4, 6])
+  }
+
+  func testABlinkIsTheGrokBotsTwoSixtyMilliseconds() {
+    XCTAssertEqual(BubbleFace.blinkAt(0), 0)
+    XCTAssertGreaterThan(BubbleFace.blinkAt(40), 0.1)
+    XCTAssertEqual(BubbleFace.blinkAt(100), 1)
+    XCTAssertEqual(BubbleFace.blinkAt(125), 1)
+    XCTAssertLessThan(BubbleFace.blinkAt(200), 1)
+    XCTAssertEqual(BubbleFace.blinkAt(BubbleFace.blinkMs + 1), 0)
+    let held = (0..<260).filter { BubbleFace.blinkAt(Double($0)) == 1 }.count
+    XCTAssertTrue((30...40).contains(held))
+  }
+
+  func testItReturnsToRestIn350msWhenItStopsPlaying() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0))
+    for t in stride(from: 0.0, through: 2000, by: 16) { f.step(t, playing: true) }
+    f.step(2016, playing: false)
+    XCTAssertEqual(f.mode, .leave)
+    for t in stride(from: 2016.0, through: 2016 + BubbleFace.bridgeMs + 20, by: 16) { f.step(t, playing: false) }
     XCTAssertEqual(f.mode, .rest)
-    // it looks back
-    f.step(1501 + 1300, rand: fixed(0.5))
-    XCTAssertEqual(f.cur(1501 + 1300 + 600).lx, BubbleFace.restLook.lx, accuracy: 1e-3)
+    XCTAssertEqual(f.out, BubblePose.rest)
   }
 
-  func testTurnToFaceYouTakes290msAndBackToRest370ms() {
-    var f = BubbleFace.State(now: 0, rand: fixed(0.5))
-    f.turnTo(100, 0, -0.02)
-    XCTAssertEqual(f.lx.value(100 + 290), 0, accuracy: 1e-9)
-    // ease-out: more than half the way after half the time
-    XCTAssertLessThan(f.lx.value(100 + 145), BubbleFace.restLook.lx / 2)
-    f.toRest(1000)
-    XCTAssertEqual(f.ly.value(1000 + 370), BubbleFace.restLook.ly, accuracy: 1e-9)
-    XCTAssertEqual(f.lx.value(1000 + 200), BubbleFace.restLook.lx, accuracy: 1e-9)
-    // the roll comes last
-    XCTAssertEqual(f.tw.value(1000 + 303), BubbleFace.restLook.tw, accuracy: 1e-9)
-  }
-
-  func testATapFacesTheScreenBlinksAndGoesBack() {
-    var f = BubbleFace.State(now: 0, rand: fixed(0.5))
-    f.tap(5000)
-    XCTAssertEqual(f.mode, .script)
-    XCTAssertEqual(f.lx.value(5000 + 290), 0, accuracy: 1e-9)
-    XCTAssertEqual(f.blinkClosed(5160 + 75), 1, accuracy: 1e-9)
-    XCTAssertEqual(f.nextEvent(5500), 6600)
-    // held while it faces you
-    f.step(5500, rand: fixed(0.5))
-    XCTAssertEqual(f.mode, .script)
-    f.step(6700, rand: fixed(0.5))
+  func testATapPlaysItFor1600msThenItRestsAgain() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0))
+    f.tap(1000)
+    for t in stride(from: 1000.0, through: 2400, by: 16) { f.step(t, playing: false) }
+    XCTAssertNotEqual(f.mode, .rest)
+    for t in stride(from: 2400.0, through: 3500, by: 16) { f.step(t, playing: false) }
     XCTAssertEqual(f.mode, .rest)
-    XCTAssertEqual(f.ly.value(6700 + 370), BubbleFace.restLook.ly, accuracy: 1e-9)
   }
 
-  func testItSleepsWhenNothingMovesAndSaysWhenToWake() {
-    var f = BubbleFace.State(now: 0, rand: fixed(0.5))
-    XCTAssertFalse(f.moving(10))
-    XCTAssertEqual(f.nextEvent(10), min(f.nextBl, f.nextGl))
-    f.step(3600, look: (-0.1, 0.1), rand: fixed(0.5))
-    XCTAssertTrue(f.moving(3601))
-    XCTAssertFalse(f.moving(6000))
+  func testAFromASequenceBridgesBackToRest() {
+    var f = BubbleFace.State(now: 0, rand: fixed(0))
+    f.from(100, pose: .front)
+    f.step(100 + BubbleFace.bridgeMs / 2, playing: false)
+    XCTAssertGreaterThan(f.out.yaw, 0)
+    XCTAssertLessThan(f.out.yaw, BubblePose.rest.yaw)
+    f.step(100 + BubbleFace.bridgeMs + 1, playing: false)
+    XCTAssertEqual(f.out, BubblePose.rest)
+  }
+
+  func testTheGazeIsSmallerOnABallAndAdaptsToADrop() {
+    XCTAssertEqual(BubbleFace.gazeBall.yaw, 18); XCTAssertEqual(BubbleFace.gazeOther.yaw, 26)
+    var ball = BubbleFace.State(now: 0, rand: fixed(0)), cap = ball
+    for t in stride(from: 0.0, through: 3000, by: 16) {
+      ball.step(t, playing: true, look: (1, 1), form: .round)
+      cap.step(t, playing: true, look: (1, 1), form: .capsule)
+    }
+    XCTAssertEqual(ball.out.yaw - ball.pose.yaw, 18, accuracy: 0.001)
+    XCTAssertEqual(cap.out.pitch - cap.pose.pitch, 19, accuracy: 0.001)
+  }
+}
+
+/**
+ * "The eyes fit every shape and stay clear of the rainbow rim" (web: bubbleFit.test.ts): each shape's
+ * real outline (BubbleForm.parts, with the same corner rules as the painter) against both pills'
+ * edges, at every pose the face can take. Distances are fractions of the bubble's size.
+ */
+@MainActor
+final class BubbleFitTests: XCTestCase {
+  private typealias Pt = (x: Double, y: Double)
+  private let sizes: [CGFloat] = [24, 26, 30, 40, 52, 80, 150, 400]
+
+  /** a part's outline as a polygon in the bubble's box (0...1) */
+  private func outline(_ part: BubbleForm.Part) -> [Pt] {
+    let r = part.rect
+    let w = Double(r.width), h = Double(r.height)
+    var rx = part.radii.x.map { $0 < 0 ? min(w, h) / 2 : Double($0) * w }
+    var ry = part.radii.y.map { $0 < 0 ? min(w, h) / 2 : Double($0) * h }
+    let f = min(1, w / max(rx[0] + rx[1], 1e-6), w / max(rx[3] + rx[2], 1e-6), h / max(ry[0] + ry[3], 1e-6), h / max(ry[1] + ry[2], 1e-6))
+    rx = rx.map { $0 * f }; ry = ry.map { $0 * f }
+    let l = Double(r.minX), t = Double(r.minY)
+    var pts: [Pt] = []
+    func arc(_ cx: Double, _ cy: Double, _ ax: Double, _ ay: Double, _ a0: Double, _ a1: Double) {
+      for i in 0...48 { let a = a0 + (a1 - a0) * Double(i) / 48; pts.append((cx + ax * cos(a), cy + ay * sin(a))) }
+    }
+    let pi = Double.pi
+    arc(l + rx[0], t + ry[0], rx[0], ry[0], pi, 1.5 * pi)
+    arc(l + w - rx[1], t + ry[1], rx[1], ry[1], 1.5 * pi, 2 * pi)
+    arc(l + w - rx[2], t + h - ry[2], rx[2], ry[2], 0, 0.5 * pi)
+    arc(l + rx[3], t + h - ry[3], rx[3], ry[3], 0.5 * pi, pi)
+    guard part.rotation != 0 else { return pts }
+    let mx = l + w / 2, my = t + h / 2, a = part.rotation * pi / 180
+    return pts.map { (mx + ($0.x - mx) * cos(a) - ($0.y - my) * sin(a), my + ($0.x - mx) * sin(a) + ($0.y - my) * cos(a)) }
+  }
+  private func inside(_ poly: [Pt], _ x: Double, _ y: Double) -> Bool {
+    var c = false
+    var j = poly.count - 1
+    for i in 0..<poly.count {
+      let a = poly[i], b = poly[j]
+      if (a.y > y) != (b.y > y), x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x { c.toggle() }
+      j = i
+    }
+    return c
+  }
+  private func edge(_ poly: [Pt], _ x: Double, _ y: Double) -> Double {
+    var m = Double.infinity
+    for i in 0..<poly.count {
+      let a = poly[i], b = poly[(i + 1) % poly.count]
+      let dx = b.x - a.x, dy = b.y - a.y
+      let k = max(0, min(1, ((x - a.x) * dx + (y - a.y) * dy) / max(dx * dx + dy * dy, 1e-12)))
+      m = min(m, hypot(x - a.x - k * dx, y - a.y - k * dy))
+    }
+    return m
+  }
+
+  /**
+   * How far a point is inside the rim's inner edge, as a fraction of the bubble (negative: in the rim or
+   * outside). Round has the soft rim (BubbleFace.softRim: clear to 84% of the radius and full at 96% on a big
+   * bubble, thinner in proportion down to a floor in pt), taken at the middle of the fade; every other body a
+   * hard ring (3% of the size between 1.2 and 2.4pt). The smaller balls of a double or cluster are kept out of altogether.
+   */
+  private func room(_ shape: BubbleForm, _ size: CGFloat, _ polys: [[Pt]], _ x: Double, _ y: Double) -> Double {
+    let soft = BubbleFace.softRim(radius: size / 2)
+    let rim = shape == .round ? 0.5 * (1 - Double(soft.from + soft.to) / 2) : Double(max(1.2, min(2.4, size * 0.03))) / Double(size)
+    let d = edge(polys[0], x, y)
+    var s = (inside(polys[0], x, y) ? d : -d) - rim
+    for other in polys.dropFirst() { s = min(s, inside(other, x, y) ? -edge(other, x, y) : edge(other, x, y)) }
+    return s
+  }
+
+  private func poses(_ form: BubbleForm, step: Double = 1.0 / 20, gazeEvery: Int = 3) -> [(String, BubblePose)] {
+    var base: [(String, BubblePose)] = [("rest", .rest), ("facing you", .front)]
+    for (id, c) in [("B", BubbleFace.clipB), ("D", BubbleFace.clipD), ("A", BubbleFace.clipA)] {
+      for t in stride(from: 0.0, through: c.d + 1e-9, by: step) { base.append(("clip \(id) \(t)", BubbleFace.clipPose(c, t))) }
+    }
+    var out = base
+    let g = BubbleEyes.spec(form).ball ? BubbleFace.gazeBall : BubbleFace.gazeOther
+    for (i, b) in base.enumerated() where i % gazeEvery == 0 {
+      for (gx, gy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (1.0, 1.0), (-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0)] {
+        out.append(("\(b.0) + gaze \(gx),\(gy)", BubblePose(yaw: b.1.yaw + g.yaw * gx, pitch: b.1.pitch + g.pitch * gy, roll: b.1.roll)))
+      }
+    }
+    for u in stride(from: 0.0, through: 1.0, by: 0.05) {
+      for b in base.prefix(2) { out.append(("\(b.0) + nod \(u)", BubblePose(yaw: b.1.yaw, pitch: b.1.pitch + BubbleMath.nodPitch(u), roll: b.1.roll))) }
+      // Send and working: rest to facing you, then the happy wobble
+      out.append(("send \(u)", BubblePose(yaw: BubblePose.rest.yaw * (1 - u), pitch: BubblePose.rest.pitch * (1 - u), roll: BubblePose.rest.roll * (1 - u))))
+      for w in [-1.0, 1.0] { out.append(("happy \(u) \(w)", BubblePose(yaw: 6 * w, pitch: 5, roll: 9 * w))) }
+    }
+    return out
+  }
+  private func calm(_ form: BubbleForm) -> [(String, BubblePose)] { poses(form).filter { !$0.0.contains("gaze") && !$0.0.hasPrefix("clip A") } }
+  private func eyes(_ form: BubbleForm, _ pose: BubblePose, blink: Double = 0) -> [[Pt]] {
+    BubbleEyes.outlines(form, pose: pose, blink: blink).compactMap { $0 }.map { $0.map { (Double($0.x), Double($0.y)) } }
+  }
+  private func width(_ pts: [Pt]) -> Double { pts.map(\.x).max()! - pts.map(\.x).min()! }
+  private func height(_ pts: [Pt]) -> Double { pts.map(\.y).max()! - pts.map(\.y).min()! }
+
+  func testEveryShapeIsListedAndHasItsOwnEyesAtGroksProportions() {
+    XCTAssertEqual(BubbleForm.allCases.count, 6)
+    // Grok's table over how wide its body is, against ours over our own body's half-width
+    let theirs: [BubbleForm: (Double, Double, Double, Double, Double)] = [
+      .round: (0.2392, 0.5244, 0.52, 0.945, 0.5), .blob: (0.2392, 0.5244, 0.52, 0.945, 0.5), .squircle: (0.2392, 0.5244, 0.5632, 0.936, 0.5),
+      .egg: (0.2392, 0.5244, 0.433664, 0.858, 0.44), .drop: (0.207792, 0.455544, 0.452608, 0.77, 0.41), .capsule: (0.2132, 0.4674, 0.587776, 0.998, 0.5),
+    ]
+    for (form, t) in theirs {
+      let s = BubbleEyes.spec(form)
+      XCTAssertEqual(s.w / t.4, t.0 / t.3, accuracy: 0.001)
+      XCTAssertEqual(s.h / t.4, t.1 / t.3, accuracy: 0.001)
+      XCTAssertEqual(s.gap / t.4, t.2 / t.3, accuracy: 0.001)
+      XCTAssertGreaterThan(s.h / s.w, 2.1)
+      XCTAssertLessThan(s.h / s.w, 2.3)
+      XCTAssertGreaterThanOrEqual(s.w * 24, 2.5, "\(form) eye width at 24pt")
+    }
+  }
+
+  func testEachEyeIsACapsuleFlatFacingYouAndTheTwoAreLevelAndEvenlySpaced() {
+    for form in BubbleForm.allCases {
+      let e = eyes(form, .front)
+      XCTAssertEqual(e.count, 2)
+      XCTAssertLessThanOrEqual(width(e[0]), BubbleEyes.spec(form).w + 1e-6)
+      let mid = { (p: [Pt]) in ((p.map(\.x).max()! + p.map(\.x).min()!) / 2, (p.map(\.y).max()! + p.map(\.y).min()!) / 2) }
+      XCTAssertEqual(mid(e[0]).1, mid(e[1]).1, accuracy: 1e-3)
+      XCTAssertEqual(0.5 - mid(e[0]).0, mid(e[1]).0 - 0.5, accuracy: 1e-3)
+    }
+  }
+
+  func testTheSquircleKeepsItsEyesFlatAndTheBallBendsThem() {
+    let sq0 = width(eyes(.squircle, .front)[1]), sq30 = width(eyes(.squircle, BubblePose(yaw: 30, pitch: 0, roll: 0))[1])
+    XCTAssertEqual(sq0, BubbleEyes.spec(.squircle).w, accuracy: 1e-4)
+    XCTAssertEqual(sq30, BubbleEyes.spec(.squircle).w * cos(30 * Double.pi / 180), accuracy: 0.01)
+    XCTAssertLessThan(width(eyes(.round, BubblePose(yaw: 40, pitch: 0, roll: 0))[1]), width(eyes(.round, .front)[1]))
+  }
+
+  func testABlinkClosesToADashAsWideAsBeforeAndFortyTwoPercentOfThatTall() {
+    for form in BubbleForm.allCases {
+      let open = eyes(form, .front)[1], shut = eyes(form, .front, blink: 1)[1]
+      XCTAssertLessThan(height(shut), height(open) * 0.45)
+      XCTAssertGreaterThan(width(shut), width(open) * 0.95)
+      XCTAssertEqual(height(shut) / width(shut), BubbleEyes.dash, accuracy: 0.1)
+    }
+  }
+
+  func testNoEyeEverTouchesTheRimInAnyPoseAtAnySizeAndTheGapIsKept() {
+    for form in BubbleForm.allCases {
+      let all = poses(form)
+      for size in sizes {
+        var worst = Double.infinity, where_ = ""
+        for (name, pose) in all {
+          let r = BubbleRim.eyeRoom(form, size, pose)
+          if r < worst { worst = r; where_ = name }
+        }
+        XCTAssertGreaterThanOrEqual(worst, BubbleRim.eyeGap(size) * 0.85, "\(form) at \(size), worst at \(where_)")
+      }
+    }
+  }
+
+  func testTheDashOfABlinkAndTheHappyArchesStayOffTheRimToo() {
+    for form in BubbleForm.allCases {
+      for size in [CGFloat(24), 52, 150] {
+        for (name, pose) in poses(form, step: 0.1, gazeEvery: 4) {
+          XCTAssertGreaterThanOrEqual(BubbleRim.eyeRoom(form, size, pose, blink: 1), 0, "\(form) \(size) \(name) blink")
+        }
+        for (name, pose) in poses(form, step: 0.2, gazeEvery: 8) {
+          XCTAssertGreaterThanOrEqual(BubbleRim.eyeRoom(form, size, pose, mode: .happy), 0, "\(form) \(size) \(name) happy")
+        }
+      }
+    }
+  }
+
+  func testNothingWellClearIsMovedAndTheTurnIsNeverCut() {
+    for form in BubbleForm.allCases {
+      for size in [CGFloat(52), 150] {
+        XCTAssertEqual(BubbleRim.shift(form, size, .front).x, 0)
+        XCTAssertEqual(BubbleRim.shift(form, size, BubblePose(yaw: 8, pitch: 4, roll: 0)).y, 0)
+      }
+    }
+  }
+
+  func testEyesSlideSmoothlyAlongATurnAndFromOneSizeToTheNext() {
+    for form in BubbleForm.allCases {
+      for size in [CGFloat(24), 52, 150] {
+        for dir in [(1.0, 0.0, 0.0), (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, -1.0, 0.0), (0.7, 0.7, 0.0), (-0.7, 0.7, -0.5), (0.7, -0.7, 0.5)] {
+          var last: (x: Double, y: Double)?
+          for a in stride(from: 0.0, through: 70, by: 0.25) {
+            let s = BubbleRim.shift(form, size, BubblePose(yaw: dir.0 * a, pitch: dir.1 * a, roll: dir.2 * a))
+            if let l = last { XCTAssertLessThan(hypot(s.x - l.x, s.y - l.y), 0.5 / Double(size) + 0.003, "\(form) \(size) \(dir) \(a)") }
+            last = s
+          }
+        }
+      }
+      for p in [BubblePose.rest, BubblePose(yaw: 30, pitch: 20, roll: -10), BubblePose(yaw: -30, pitch: 15, roll: 0), BubblePose(yaw: 20, pitch: -20, roll: 0)] {
+        var last: (x: Double, y: Double)?
+        for size in stride(from: 24, through: 160, by: 1) {
+          let s = BubbleRim.shift(form, CGFloat(size), p)
+          if let l = last { XCTAssertLessThan(hypot(s.x - l.x, s.y - l.y), 0.012, "\(form) \(size)") }
+          last = s
+        }
+      }
+    }
+  }
+
+  func testEyesStayOnTheBodyAndTheClipIsTheRimsInnerEdge() {
+    for form in BubbleForm.allCases {
+      let poly = form.parts.map(outline)[0]
+      for size in [CGFloat(24), 52, 150] {
+        let clip = BubbleRim.clip(form, size)
+        XCTAssertGreaterThan(clip.count, 30)
+        for p in clip {
+          XCTAssertTrue(inside(poly, Double(p.x), Double(p.y)), "\(form) \(size) clip")
+          XCTAssertGreaterThanOrEqual(edge(poly, Double(p.x), Double(p.y)), BubbleRim.rimInset(form, size) - 1e-3, "\(form) \(size) clip in the rim")
+        }
+        for (name, pose) in poses(form, step: 0.5, gazeEvery: 8) {
+          for o in BubbleRim.placed(form, size, pose) { if let o { for p in o { XCTAssertTrue(inside(poly, Double(p.x), Double(p.y)), "\(form) \(name)") } } }
+        }
+      }
+    }
+  }
+
+  func testTheRimKeepsTheBigBubblesLookAndThinsTheSmallOnesSmoothly() {
+    let big = BubbleFace.softRim(radius: 75)
+    XCTAssertEqual(Double(big.from), 0.84, accuracy: 1e-6)
+    XCTAssertEqual(Double(big.to), 0.96, accuracy: 1e-6)
+    let small = BubbleFace.softRim(radius: 12)
+    XCTAssertLessThan(1 - Double(small.from), 0.24)
+    XCTAssertGreaterThan(1 - Double(small.from), 0.15)
+    var lastRim = BubbleFace.softRim(radius: 12)
+    for r in stride(from: 12.5, through: 200, by: 0.5) {
+      let s = BubbleFace.softRim(radius: CGFloat(r))
+      XCTAssertLessThan(abs(Double(s.from - lastRim.from)), 0.03)
+      lastRim = s
+    }
+  }
+
+  func testEyeWidthAt24ptOnEveryShape() {
+    // printed for the PR table: eye width in pt at 24, 52 and 150
+    for form in BubbleForm.allCases { print("EYEWIDTH \(form.rawValue) \(BubbleEyes.spec(form).w * 24) \(BubbleEyes.spec(form).w * 52) \(BubbleEyes.spec(form).w * 150)") }
   }
 }

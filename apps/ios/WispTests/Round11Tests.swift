@@ -93,11 +93,10 @@ final class Round11Tests: XCTestCase {
   // MARK: Describe and Photo (board 12)
 
   func testDescribeKeepsTheWordsItKnowsInAllFour() {
-    let looks = LookWords.looks("a calm green bubble with glasses", palette: ["#111111"])
+    let looks = LookWords.looks("a calm green bubble", palette: ["#111111"])
     XCTAssertEqual(looks.count, 4)
     for look in looks {
       XCTAssertEqual(look.color, "#6cc4a1")
-      XCTAssertEqual(look.accessory, "glasses")
       XCTAssertEqual(look.motion, "still")
     }
     // what the words leave open differs, so there is something to pick
@@ -109,7 +108,10 @@ final class Round11Tests: XCTestCase {
     XCTAssertEqual(LookWords.looks("cheerful", palette: palette).map(\.color),
                    LookWords.looks("cheerful", palette: palette).map(\.color))
     XCTAssertTrue(palette.contains(LookWords.looks("cheerful", palette: palette)[0].color))
-    XCTAssertEqual(LookWords.looks("a top hat", palette: palette)[0].hat, "tophat")
+    // hats, glasses, Double and Cluster are no longer words it knows
+    for look in LookWords.looks("a top hat, glasses, double cluster", palette: palette) {
+      XCTAssertNotNil(BubbleForm(rawValue: look.bubble ?? ""))
+    }
   }
 
   func testPhotoOnlyTakesAHubFile() {

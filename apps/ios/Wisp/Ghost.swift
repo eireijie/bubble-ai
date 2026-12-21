@@ -4,9 +4,9 @@ import SwiftUI
  * An agent's avatar: a bubble (Bubble.swift) in its own shape and colour. The name stays from the
  * ghost days so every screen that drew a ghost now draws a bubble.
  *
- * How it moves (BubbleMotion.swift): every bubble rests with its face turned up and to the right (two
- * pills on its own sphere, BubbleFace), glances a little every 3-6 s and blinks every 4-7 s. A tap on
- * it faces the screen, blinks, and goes back. Things that happen play on top: you send this agent a
+ * How it moves (BubbleMotion.swift): every bubble rests still with its face turned up and to the right (two
+ * capsule eyes on its own surface, BubbleEyes). A tap on it, or being big, plays the idle clips with their
+ * blinks (BubbleFace), and it goes back to rest. Things that happen play on top: you send this agent a
  * message, it works (three tiny bubbles), its reply lands (a happy spin and hop), or it messages you.
  * Reduce Motion (the system's or Bubble AI's) stills everything in the rest pose.
  */
@@ -64,19 +64,21 @@ struct GhostView: View {
         bubble(ticking: ticking)
       }
     }
-    // the face's own life: rest, glance, blink; it only draws while it moves
+    // the face's own life: still at rest; a tap or being big plays the idle clips. It only draws while it moves.
     .task(id: FaceKey(moving: moving && LookPhoto.fileId(look?.photo) == nil, scripted: scripted, tapped: tapped)) {
       guard moving, !scripted, LookPhoto.fileId(look?.photo) == nil else { awake = false; return }
+      let form = BubbleForm(look)
       while !Task.isCancelled {
         let n = Date().timeIntervalSinceReferenceDate * 1000
-        if live.seed { let c = BubbleMath.poseNow(live.pose); live.face.from(n, lx: c.lx, ly: c.ly, tw: c.tw); live.seed = false }
-        live.face.step(n)
-        if live.face.moving(n) {
+        if live.seed { live.face.from(n, pose: live.pose); live.seed = false }
+        live.face.step(n, playing: big, form: form, compact: size < BubbleFace.compactBelow)
+        if live.face.moving(n) || big {
           awake = true
           try? await Task.sleep(for: .milliseconds(30))
         } else {
+          // a resting face has nothing to wake for: a tap restarts this task
           awake = false
-          try? await Task.sleep(for: .milliseconds(max(16, live.face.nextEvent(n) - n)))
+          return
         }
       }
     }
@@ -128,7 +130,7 @@ struct GhostView: View {
       Canvas { context, _ in
         var context = context
         context.translateBy(x: overflow, y: overflow)
-        BubblePainter(shape: shape, color: color, mood: mood, size: size, dark: dark, time: now, animated: ticking, frame: f,
+        BubblePainter(shape: shape, color: color, mood: mood, size: size, dark: dark, frame: f,
           ground: Palette.ground, worn: worn).draw(context)
       }
       .frame(width: size + overflow * 2, height: size + overflow * 2)
@@ -185,11 +187,10 @@ struct GhostView: View {
         f.pose = BubblePose.front.mix(.rest, ss(u / 0.45))
       }
     } else {
-      // its own face: rest, a glance now and then, a blink (stepped by the task above)
+      // its own face: still at rest, the idle clips while it plays (stepped by the task above)
       let ms = now * 1000
-      let c = live.face.cur(ms)
-      let p = BubbleFace.lookToPose(lx: c.lx, ly: c.ly, tw: c.tw)
-      f.pose = BubblePose(yaw: p.yaw, pitch: p.pitch, roll: p.roll)
+      f.pose = live.face.out
+      f.yawAdd = live.face.spin
       f.blink = live.face.blinkClosed(ms)
     }
     live.pose = f.pose

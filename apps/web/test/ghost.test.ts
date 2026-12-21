@@ -8,7 +8,6 @@ import { agentMood } from "../src/ghostMood.ts";
 import { activitySnapshot, subscribeActivity } from "../src/ghostActivity.ts";
 import { Bubble } from "../src/components/Bubble.tsx";
 import { loopState, mountBubble, type BubbleOpts } from "../src/components/bubbleLoop.ts";
-import { FACE_R } from "../src/components/bubbleFace.ts";
 
 const motion = vi.hoisted(() => ({ reduced: false }));
 vi.mock("../src/theme.ts", () => ({ useMotionReduced: () => motion.reduced, motionReduced: () => motion.reduced }));
@@ -94,10 +93,12 @@ describe("bubbles (2026-11-25)", () => {
     const html = render();
     expect(html).toContain("bub-round");
     expect(html).toContain("--bub-c:#6cc4ff");
-    expect(html).not.toContain("<svg");
+    // two eyes drawn on its surface, nothing else
+    expect(html.match(/<path /g)?.length).toBe(2);
   });
-  it("draws each of the eight shapes", () => {
-    for (const shape of ["round", "squircle", "egg", "drop", "blob", "capsule", "double", "cluster"] as const) expect(render({ look: { ...defaultAppearance("pip"), bubble: shape } })).toContain(`bub-${shape}`);
+  it("draws each of the six shapes, and a shape that is gone as round", () => {
+    expect(render({ look: { ...defaultAppearance("pip"), bubble: "double" } as never })).toContain("bub-round");
+    for (const shape of ["round", "squircle", "egg", "drop", "blob", "capsule"] as const) expect(render({ look: { ...defaultAppearance("pip"), bubble: shape } })).toContain(`bub-${shape}`);
   });
   it("shows its mood: working bobs, needs you gets the orange dot, asleep is greyed", () => {
     expect(render({ mood: "working" })).toContain("bub-work");
@@ -145,6 +146,8 @@ describe("one loop for every bubble (2026-11-30)", () => {
       style: { setProperty: (k: string, v: string) => (writes++, props.set(k, v)) },
       classList: { contains: () => false, toggle: () => {} },
       getBoundingClientRect: () => ({ left: 0, top: 0, width: 40, height: 40 }),
+      setAttribute: (k: string, v: string) => (writes++, props.set(k, v)),
+      getAttribute: (k: string) => props.get(k) ?? null,
       isConnected: true,
     };
     return { node, props, writes: () => writes };
@@ -163,7 +166,7 @@ describe("one loop for every bubble (2026-11-30)", () => {
     const all = () => [root, body, ...eyes, dots, ...dot].reduce((n, x) => n + x.writes(), 0);
     return { el: el as unknown as HTMLElement, root, body, eyes, dots, all };
   }
-  const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, faceScale: 1, cx: 0.5, cy: 0.5, fr: FACE_R, moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
+  const opts = (o: Partial<BubbleOpts> = {}): BubbleOpts => ({ size: 40, big: false, photo: false, bodyRoll: true, shape: "round", eyes: "open", moving: true, follow: true, interactive: true, seq: null, working: false, talking: false, ...o });
   function page() {
     const frames: FrameRequestCallback[] = [];
     const doc = { hidden: false, addEventListener: () => {} };
@@ -173,16 +176,17 @@ describe("one loop for every bubble (2026-11-30)", () => {
     return { frames, doc };
   }
 
-  it("paints a small bubble once, in the rest pose, then sleeps until its next glance or blink", () => {
+  it("paints a small bubble once, in the rest pose, then sleeps: a resting face has nothing to wake for", () => {
     vi.useFakeTimers();
     const { frames } = page();
     const b = fakeBubble();
     const h = mountBubble(b.el, opts());
-    // facing up and to the right: the eyes have moved off their CSS spot
-    expect(b.eyes[0].props.get("transform")).toMatch(/^translate\((?!0px,0px)/);
+    // facing up and to the right: both eyes are drawn
+    expect(b.eyes[0].props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
+    expect(b.eyes[1].props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
     expect(b.root.props.get("--bub-gx")).not.toBe("50.0%");
-    // one frame to set the timer for its first glance and blink
-    expect(frames).toHaveLength(1);
+    // nothing is waiting: no timer for a glance or a blink, as Grok's resting bubbles have none
+    expect(vi.getTimerCount()).toBe(0);
     // painting it again writes nothing: every style is unchanged
     const before = b.all();
     h.update(opts({ interactive: false }));
@@ -190,7 +194,7 @@ describe("one loop for every bubble (2026-11-30)", () => {
     while (frames.length) frames.shift()!(performance.now() + 16);
     expect(b.all()).toBe(before);
     expect(loopState().running).toBe(false);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(0);
     h.unmount();
     expect(loopState().bubbles).toBe(0);
   });
@@ -227,8 +231,8 @@ describe("one loop for every bubble (2026-11-30)", () => {
     const b = fakeBubble();
     const h = mountBubble(b.el, opts({ moving: false, working: true }));
     // the same rest pose a moving bubble starts in; working, it keeps the three dots, side by side and still
-    expect(b.eyes[0].props.get("transform")).toBe(resting.eyes[0].props.get("transform"));
-    expect(b.eyes[0].props.get("transform")).not.toContain("NaN");
+    expect(b.eyes[0].props.get("d")).toBe(resting.eyes[0].props.get("d"));
+    expect(b.eyes[0].props.get("d")).not.toContain("NaN");
     expect(b.dots.props.get("opacity")).toBe("1");
     expect(b.dots.props.get("visibility")).toBe("visible");
     expect(frames).toHaveLength(0);

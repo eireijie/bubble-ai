@@ -51,16 +51,13 @@ struct GhostLook: Codable, Hashable {
   var color: String
   var color2: String?
   var eyes: String?
-  var mouth: String?
   var cheeks: Bool?
   var shape: String?
   var glow: Bool?
-  var hat: String?
-  var accessory: String?
   var motion: String?
   /** the bubble's shape (2026-11-25); unset on looks saved before bubbles, which show as "round" */
   var bubble: String? = nil
-  /** true once eyes, mouth, hat, wear and motion were picked for the bubble (web PR 132); unset looks show plain eyes and nothing worn */
+  /** true once eyes and motion were picked for the bubble (web PR 132); unset looks show plain eyes */
   var parts: Bool? = nil
   /** a photo shown instead of the bubble (a hub file, /api/files/<id>; round 11 board 12) */
   var photo: String? = nil
@@ -76,15 +73,17 @@ extension GhostLook {
     init?(stringValue: String) { self.stringValue = stringValue }
     init?(intValue: Int) { nil }
   }
-  private static let known: Set<String> = ["color", "color2", "eyes", "mouth", "cheeks", "shape", "glow", "hat", "accessory", "motion", "bubble", "parts", "photo"]
+  private static let known: Set<String> = ["color", "color2", "eyes", "cheeks", "shape", "glow", "motion", "bubble", "parts", "photo"]
+  /** what older saves carried (hats, things to wear and the mouth, gone 2026-12-17/20): read past and dropped, never kept or sent back */
+  private static let gone: Set<String> = ["hat", "accessory", "mouth"]
 
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: Key.self)
     func s(_ k: String) -> String? { try? c.decodeIfPresent(String.self, forKey: Key(k)) }
     func b(_ k: String) -> Bool? { try? c.decodeIfPresent(Bool.self, forKey: Key(k)) }
-    self.init(color: s("color") ?? "#f4f1ff", color2: s("color2"), eyes: s("eyes"), mouth: s("mouth"), cheeks: b("cheeks"), shape: s("shape"),
-              glow: b("glow"), hat: s("hat"), accessory: s("accessory"), motion: s("motion"), bubble: s("bubble"), parts: b("parts"), photo: s("photo"))
-    for key in c.allKeys where !Self.known.contains(key.stringValue) {
+    self.init(color: s("color") ?? "#f4f1ff", color2: s("color2"), eyes: s("eyes"), cheeks: b("cheeks"), shape: s("shape"),
+              glow: b("glow"), motion: s("motion"), bubble: s("bubble"), parts: b("parts"), photo: s("photo"))
+    for key in c.allKeys where !Self.known.contains(key.stringValue) && !Self.gone.contains(key.stringValue) {
       if let v = try? c.decode(JSONAny.self, forKey: key) { extra[key.stringValue] = v }
     }
   }
@@ -94,17 +93,14 @@ extension GhostLook {
     try c.encode(color, forKey: Key("color"))
     try c.encodeIfPresent(color2, forKey: Key("color2"))
     try c.encodeIfPresent(eyes, forKey: Key("eyes"))
-    try c.encodeIfPresent(mouth, forKey: Key("mouth"))
     try c.encodeIfPresent(cheeks, forKey: Key("cheeks"))
     try c.encodeIfPresent(shape, forKey: Key("shape"))
     try c.encodeIfPresent(glow, forKey: Key("glow"))
-    try c.encodeIfPresent(hat, forKey: Key("hat"))
-    try c.encodeIfPresent(accessory, forKey: Key("accessory"))
     try c.encodeIfPresent(motion, forKey: Key("motion"))
     try c.encodeIfPresent(bubble, forKey: Key("bubble"))
     try c.encodeIfPresent(parts, forKey: Key("parts"))
     try c.encodeIfPresent(photo, forKey: Key("photo"))
-    for (k, v) in extra where !Self.known.contains(k) { try c.encode(v, forKey: Key(k)) }
+    for (k, v) in extra where !Self.known.contains(k) && !Self.gone.contains(k) { try c.encode(v, forKey: Key(k)) }
   }
 }
 

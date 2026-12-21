@@ -18,15 +18,15 @@ vi.mock("../views/CreateAgent.tsx", () => ({ freeHandle: (name: string) => name.
 const { lookPhotoId, mergeLook } = await import("./lookPhoto.tsx");
 const { renameNamedAgent } = await import("../views/onboarding/firstAgent.ts");
 
-const base: GhostAppearance = { shape: "round", color: "#7fb0f0", eyes: "dots", mouth: "none", cheeks: false, hat: "none", accessory: "none", motion: "float", bubble: "round", parts: true };
+const base: GhostAppearance = { shape: "round", color: "#7fb0f0", eyes: "dots", cheeks: false, motion: "float", bubble: "round", parts: true };
 
 describe("an agent's photo face (round 11, the iPhone's appearance.photo)", () => {
   beforeEach(() => void (calls.length = 0));
 
   it("keeps a saved photo, and any field it doesn't know, when another part of the look is saved", () => {
     const saved = { ...base, photo: "/api/files/abc_1", later: "kept" } as GhostAppearance;
-    const picked: GhostAppearance = { ...base, hat: "beanie" };
-    expect(mergeLook(saved, picked)).toEqual({ ...base, hat: "beanie", photo: "/api/files/abc_1", later: "kept" });
+    const picked: GhostAppearance = { ...base, eyes: "wink" };
+    expect(mergeLook(saved, picked)).toEqual({ ...base, eyes: "wink", photo: "/api/files/abc_1", later: "kept" });
   });
 
   it("removes the photo only when the pick says so (undefined), and leaves the saved look alone", () => {

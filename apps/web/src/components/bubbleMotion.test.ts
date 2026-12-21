@@ -1,70 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { BIG_AT, EYE_REST, FRONT, REST, blinkS, bounce, dotAt, idleAt, IDLE_TOTAL, keyed, projectFace, spinYaw } from "./bubbleMath.ts";
+import { BIG_AT, FRONT, REST, blinkS, bounce, dotAt, glassFor, spinYaw } from "./bubbleMath.ts";
 import { DOT, FORM_S, MERGE_S, POP_S, dotPx, fxAt, splitFx } from "./bubbleFx.ts";
 import { PHASE_D, START_GRACE, chatState, land, sendAgain, seqLook, seqLookAt, startIncoming, startWork, step, type Seq, type Signals } from "./bubbleSequence.ts";
 
 const near = (a: number, b: number, eps = 1e-6) => Math.abs(a - b) < eps;
 
-describe("the face on a sphere", () => {
-  it("facing you, puts the eyes where the CSS and the worn parts expect them", () => {
-    const f = projectFace(0, 0);
-    // bubble.css .bub-e: 31% + 11%/2 and 58% + 11%/2 across, 38% + 17%/2 down; BubbleParts EYE_L/EYE_R/EYE_Y
-    expect(f.eyes[0].x).toBeCloseTo(0.365, 2);
-    expect(f.eyes[1].x).toBeCloseTo(0.635, 2);
-    expect(f.eyes[0].y).toBeCloseTo(0.465, 2);
-    expect(f.eyes[0].x).toBeCloseTo(EYE_REST[0].x, 9);
-    for (const e of f.eyes) {
-      expect(e.opacity).toBe(1);
-      expect(e.angle).toBeCloseTo(0, 9);
-    }
+describe("the glass's shine and rim turn with the face", () => {
+  it("facing you, the shine is in the middle", () => {
+    const f = glassFor(0, 0);
     expect(f.glassX).toBeCloseTo(50, 9);
     expect(f.glassY).toBeCloseTo(54, 9);
-    // the wear doesn't move
-    const [a, b, c, d, e, g] = f.wear;
-    expect([a, b, c, d].map((v) => +v.toFixed(9))).toEqual([1, 0, 0, 1]);
-    expect(near(e, 0) && near(g, 0)).toBe(true);
   });
-
-  it("turning right slides both eyes right, the far eye narrower, and leads the glass and rim", () => {
-    const f = projectFace(28, 0);
-    expect(f.eyes[0].x).toBeGreaterThan(EYE_REST[0].x);
-    expect(f.eyes[1].x).toBeGreaterThan(EYE_REST[1].x);
-    // the right eye is nearer the edge: squeezed more
-    expect(f.eyes[1].sx).toBeLessThan(f.eyes[0].sx);
+  it("turning right leads the shine and the rim; looking up lifts the shine", () => {
+    const f = glassFor(28, 0);
     expect(f.glassX).toBeGreaterThan(50);
     expect(f.rimTurn).toBeCloseTo(22.4, 6);
+    expect(glassFor(0, 14).glassY).toBeLessThan(54);
   });
-
-  it("looking up lifts the eyes and the glass's bright spot", () => {
-    const f = projectFace(0, 14);
-    expect(f.eyes[0].y).toBeLessThan(EYE_REST[0].y);
-    expect(f.glassY).toBeLessThan(54);
-  });
-
-  it("fades the eyes as they go round the back (a spin)", () => {
-    const back = projectFace(180, 0);
-    expect(back.eyes[0].opacity).toBe(0);
-    expect(back.eyes[1].opacity).toBe(0);
-    expect(back.wearOpacity).toBe(0);
-    const side = projectFace(90, 0);
-    // the near eye still shows a little, the far one is gone
-    expect(side.eyes[0].opacity).toBeGreaterThan(side.eyes[1].opacity);
-  });
-
-  it("roll tips the face about its middle", () => {
-    const f = projectFace(0, 0, 20);
-    expect(f.eyes[0].y).toBeLessThan(f.eyes[1].y); // clockwise: the right eye drops
-    expect(f.eyes[0].angle).toBeCloseTo(20, 6);
-  });
-
-  it("carries the wear with the eyes: the matrix maps each resting eye onto where it is now", () => {
-    const f = projectFace(REST[0], REST[1], REST[2]);
-    const [a, b, c, d, e, g] = f.wear;
-    for (let i = 0; i < 2; i++) {
-      const p = EYE_REST[i];
-      expect(a * p.x + c * p.y + e).toBeCloseTo(f.eyes[i].x, 9);
-      expect(b * p.x + d * p.y + g).toBeCloseTo(f.eyes[i].y, 9);
-    }
+  it("rests turned up and to the right, as Grok's rest rotation (33.3° across, 15.9° up, rolled 25.4° anticlockwise)", () => {
+    expect(REST[0]).toBeCloseTo(33.293, 3);
+    expect(REST[1]).toBeCloseTo(15.896, 3);
+    expect(REST[2]).toBeCloseTo(-25.385, 3);
   });
 });
 
@@ -74,18 +30,6 @@ describe("small pieces of motion", () => {
     expect(blinkS(0.11)).toBe(1);
     expect(blinkS(0.26)).toBe(0);
     expect(blinkS(0.05)).toBeGreaterThan(0);
-  });
-  it("eases between keyframes and holds the last one", () => {
-    const k = [[0, 0], [1, 10]] as const;
-    expect(keyed(k, 0.5)).toBeCloseTo(5, 9);
-    expect(keyed(k, 3)).toBe(10);
-  });
-  it("loops the idle clips B, D, B, B", () => {
-    expect(IDLE_TOTAL).toBe(18);
-    expect(idleAt(0).clip.d).toBe(4);
-    expect(idleAt(4.5).clip.d).toBe(6);
-    expect(idleAt(18 + 4.5).t).toBeCloseTo(0.5, 9);
-    expect(idleAt(-1).t).toBeGreaterThanOrEqual(0);
   });
   it("hops with a squash on landing and a stretch in the air", () => {
     expect(bounce(0).sy).toBeLessThan(1);
