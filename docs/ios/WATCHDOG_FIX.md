@@ -166,9 +166,19 @@ In order, oldest first (each a separate, revertible commit; the doc is the last 
   (a 3,000-backtick fence around 1,000 characters gave 6,001- and 6,258-byte pieces, copying the fence
   at every cut). A block is now closed and opened again at a cut only when both fence copies plus
   `minLine` (256) bytes fit in `hardCap` (fences up to 2,121 backticks); a longer fence is never copied
-  and that block is cut like plain lines. Every piece stays within `hardCap` and the text reassembles
-  exactly; ordinary fences behave as before.
-- This doc update.
+  and that block is cut like plain lines. Ordinary fences behave as before. This still missed a case
+  (fixed in `830c6215`, below): it counted only the backticks, not the info string.
+- `9ab24817` This doc update.
+- `830c6215` iPhone: a long fence with an info string no longer makes an oversize first piece.
+  Codex found that `9be4a781` counted only the fence's backticks. The opening line (fence plus info
+  string) can land alone in an empty piece, and the closing fence added at the next cut pushed that
+  piece past `hardCap`: a 2,121-backtick fence with a 300-character info string gave a 4,543-byte piece
+  (reproduced in a test before the fix, along with variants up to 6,622 bytes). Whether a block is
+  closed and opened again at cuts is now decided once, when it opens, and also needs the whole opening
+  line plus the closing fence to fit in `hardCap`. Otherwise the block is cut like plain lines. Every
+  piece now stays within `hardCap` whatever the fence length or info string, and the text reassembles
+  exactly. `~~~` fences aren't code blocks to the splitter (only ``` lines are), so their lines are
+  cut like any other lines and stay capped as well. Only `NoteMarkdown` treats `~~~` as code.
 
 ## Tests
 
@@ -225,6 +235,13 @@ xcodebuild test -project apps/ios/Wisp.xcodeproj -scheme Wisp \
 
 `** TEST SUCCEEDED **`: 91 tests, 0 failures. ChatScrollTests 19, LiveSlotsTests 2, LongMessageTests 18,
 SVGShapeTests 7, TeamFlowTests 45.
+
+After `830c6215` (same command): `** TEST SUCCEEDED **`, 95 tests, 0 failures. ChatScrollTests 19,
+LiveSlotsTests 2, LongMessageTests 22, SVGShapeTests 7, TeamFlowTests 45. The 4 new LongMessageTests
+cover Codex's info-string case, fence lengths 3 to 3,000 (either side of the limit) with info strings
+from 0 bytes to almost a whole piece, an ordinary ```` ```swift ```` block that still wraps, and `~~~`
+fences (3, 2,121 and 3,000 tildes with info strings). With the old `pieces`, the first two fail
+(4,543 bytes in Codex's case).
 
 New in the follow-ups: ChatScrollTests 4 (`StreamFollower`: a waiting follow fires when the interval
 ends; `cancel()` stops it; `cancel()` keeps the follow state; `reset()` stops it), LongMessageTests 3
