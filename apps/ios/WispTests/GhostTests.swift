@@ -251,7 +251,7 @@ final class GhostTests: XCTestCase {
     // every working look, half way into its morph and all the way, draws at small sizes on every shape
     for size in [16.0, 24, 26, 28, 44] {
       for shape in BubbleForm.allCases {
-        for state in [BubbleState.thinking, .searching, .waiting, .writing, .sending, .working, .finished] {
+        for state in [BubbleState.thinking, .searching, .waiting, .writing, .working, .finished] {
           let rig = BubbleRig(size: size, seed: 2)
           rig.begin(.rest)
           rig.setState(state)

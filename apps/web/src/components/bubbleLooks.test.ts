@@ -13,7 +13,7 @@ const discs = (m: ReturnType<typeof core>) => m.parts.filter((p) => p.type === "
 
 describe("the springs", () => {
   it("are critically damped at 14 per s (the look swap at 11): they arrive without overshooting", () => {
-    expect(OMEGA).toEqual({ amount: 14, swap: 11, spin: 14 });
+    expect(OMEGA).toEqual({ amount: 14, swap: 11 });
     const s = new Spring(14, 0);
     s.t = 1;
     let max = 0;
@@ -33,7 +33,7 @@ describe("the springs", () => {
 
 describe("the five looks (the reference app's numbers)", () => {
   it("the body shrinks to a dot of the look's size: 22, 19, 19, 17 and 20 against its usual 114.27", () => {
-    expect(DOT_R).toEqual({ thinking: 22, searching: 19, waiting: 19, writing: 17, sending: 20 });
+    expect(DOT_R).toEqual({ thinking: 22, searching: 19, waiting: 19, writing: 17 });
     expect(MARK).toBeCloseTo(114.2705, 4);
     for (const k of MORPHS) expect(core(full(k), 400).scale).toBeCloseTo(DOT_R[k] / MARK, 1);
     expect(core({ ...full("thinking"), amount: 0 }, 40).scale).toBe(1);
@@ -94,23 +94,24 @@ describe("the five looks (the reference app's numbers)", () => {
     expect(Math.abs(core(full("writing", 0.3), 400).dx)).toBeGreaterThan(0);
   });
 
-  it("sending: a dot shoots off to the upper right (1.5 s round) with a ring at the body", () => {
-    const at = (r: number) => core({ ...full("sending", r * 1.5), amount: 1 }, 400);
-    const flying = at(0.5).parts.find((p) => p.type === "disc") as { x: number; y: number };
-    expect(flying.x).toBeGreaterThan(0);
-    expect(flying.y).toBeLessThan(0);
-    expect(at(0.1).parts.some((p) => p.type === "disc")).toBe(false);
-    expect(at(0.25).parts.some((p) => p.type === "ring")).toBe(true);
-  });
-
   it("zooms the whole group in for small bubbles only", () => {
-    expect(ZOOM).toEqual({ thinking: 1.5, searching: 1.14, waiting: 1.14, writing: 1.18, sending: 1.12 });
+    expect(ZOOM).toEqual({ thinking: 1.5, searching: 1.14, waiting: 1.14, writing: 1.18 });
     expect(core(full("thinking"), 24).zoom).toBeCloseTo(1.5, 6);
     expect(core(full("thinking"), 44).zoom).toBeCloseTo(1.5, 6);
     expect(core(full("thinking"), 90).zoom).toBeGreaterThan(1);
     expect(core(full("thinking"), 90).zoom).toBeLessThan(1.5);
     expect(core(full("thinking"), 134).zoom).toBeCloseTo(1, 6);
     expect(core(full("thinking"), 400).zoom).toBeCloseTo(1, 6);
+  });
+
+  it("never spins: no clip turns more than half a circle, and no state has a half turn", () => {
+    for (const c of Object.values(CLIP_DATA)) for (const k of c.rot) for (const v of k.slice(1, 4)) expect(Math.abs(v)).toBeLessThan(180);
+    const r = new Rig({ size: 40, seed: 4 });
+    r.begin([...REST_POSE] as [number, number, number]);
+    for (const st of ["thinking", "searching", "waiting", "writing", "working", "streaming"] as BubbleState[]) {
+      r.setState(st);
+      for (let i = 0; i < 60 * 14; i++) expect(Math.abs(r.step(1 / 60).spin)).toBeLessThan(1e-6);
+    }
   });
 
   it("the face shows while the morph is less than half in, and the body is a plain circle from 0.62", () => {
@@ -140,7 +141,7 @@ describe("the rig", () => {
     return r;
   };
 
-  it("thinking: the body turns half way round and shrinks into the middle dot; the face is gone by then", () => {
+  it("thinking: the body shrinks into the middle dot without turning; the face is gone by then", () => {
     const r = rig();
     r.setState("thinking");
     const early = run(r, 0.05);
@@ -148,8 +149,7 @@ describe("the rig", () => {
     const o = run(r, 0.8);
     expect(o.morph?.scale).toBeCloseTo(22 / MARK, 1);
     expect(o.morph?.face).toBe(false);
-    expect(Math.abs(Math.sin((o.spin * Math.PI) / 180))).toBeLessThan(0.05);
-    expect(Math.abs(Math.cos((o.spin * Math.PI) / 180))).toBeGreaterThan(0.99);
+    expect(o.spin).toBeCloseTo(0, 6);
     expect(o.pose.every((v) => Math.abs(v) < 1)).toBe(true);
   });
 
@@ -165,8 +165,7 @@ describe("the rig", () => {
     r.setState("idle");
     expect(run(r, 2).morph).toBeNull();
     expect(run(r, 1).resting).toBe(true);
-    // it came back front on: a whole turn from where it began
-    expect(Math.abs(Math.cos((run(r, 0).spin * Math.PI) / 180))).toBeGreaterThan(0.99);
+    expect(run(r, 0).spin).toBeCloseTo(0, 6);
   });
 
   it("busy: the clips rotate, a look that comes round again plays another clip, never the one before", () => {
@@ -262,7 +261,7 @@ describe("the rig", () => {
 });
 
 describe("the eyes stay off the rim in every look, on every shape and size", () => {
-  const states: BubbleState[] = ["thinking", "searching", "reading", "working", "streaming", "waiting", "writing", "sending", "finished", "failed", "drowsy", "listening", "sleeping", "waking", "curious", "confused", "annoyed"];
+  const states: BubbleState[] = ["thinking", "searching", "reading", "working", "streaming", "waiting", "writing", "finished", "failed", "drowsy", "listening", "sleeping", "waking", "curious", "confused", "annoyed"];
   it("zero overlap with the rim at every moment the face shows, for every state", () => {
     for (const size of [24, 132]) {
       const g = eyeGap(size);
@@ -289,7 +288,7 @@ void toRadii;
 void (null as unknown as Face);
 
 describe("while it works, it never holds one look (owner: cycle, never the same for 5-10 s)", () => {
-  const tools: Record<string, BubbleState> = { thinking: "thinking", searching: "searching", reading: "reading", working: "working", waiting: "waiting", writing: "writing", sending: "sending", streaming: "streaming" };
+  const tools: Record<string, BubbleState> = { thinking: "thinking", searching: "searching", reading: "reading", working: "working", waiting: "waiting", writing: "writing", streaming: "streaming" };
   for (const [name, st] of Object.entries(tools)) {
     it(`${name}: nothing holds for more than 5 s over 90 s, nothing twice in a row, and it leads with its own`, () => {
       const r = new Rig({ size: 40, seed: 11 });
@@ -335,8 +334,8 @@ describe("while it works, it never holds one look (owner: cycle, never the same 
     for (let i = 0; i < 60; i++) r.step(1 / 60);
     r.setState("writing");
     expect(r.step(0).state).toBe("writing");
-    expect(nextLook("writing")).toBe("sending");
-    expect(CYCLE).toEqual(["thinking", "searching", "working", "waiting", "writing", "sending", "streaming"]);
+    expect(nextLook("writing")).toBe("streaming");
+    expect(CYCLE).toEqual(["thinking", "searching", "working", "waiting", "writing", "streaming"]);
   });
 
   it("done, failed and drowsy are not cycled, and reduced motion keeps its end state", () => {

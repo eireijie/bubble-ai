@@ -1,40 +1,39 @@
 import Foundation
 
 /*
- * The working looks of a bubble (2026-12-20): the body shrinks into a dot (a half turn, a springy morph) and a few small
- * parts show what it is doing. Five looks, with the reference app's numbers, written fresh; the same numbers as the web's
+ * The working looks of a bubble (2026-12-20): the body shrinks into a dot (a springy morph, no turning) and a few small
+ * parts show what it is doing. Four looks, with the reference app's numbers, written fresh; the same numbers as the web's
  * bubbleLooks.ts. Pure: no drawing, no clock (time is passed in, in seconds).
  *
  *   thinking   the body is the middle of three dots; they pulse in a wave (1.4 s round)
  *   searching  rings go out from the body (1.3 s each, three at a time)
  *   waiting    five small dots circle it
  *   writing    a little pencil scribbles three strokes and takes them back (2.5 s a page)
- *   sending    a dot shoots off to the upper right (1.5 s round)
  *
  * Sizes and places are in the reference's own units, where the body's usual radius is `mark` = 114.27; `toRadii` turns a
  * part into fractions of the body's radius. The body itself takes `core()`: how small it gets, where it sits.
  */
 enum BubbleLooks {
-  enum Morph: String, CaseIterable { case thinking, searching, waiting, writing, sending }
+  enum Morph: String, CaseIterable { case thinking, searching, waiting, writing }
 
   /** the body's usual radius in the units below */
   static let mark = 114.2705
 
   /** the radius the body shrinks to in each look, and how far the whole group zooms in (small bubbles only) */
-  static let dotR: [Morph: Double] = [.thinking: 22, .searching: 19, .waiting: 19, .writing: 17, .sending: 20]
-  static let zoomOf: [Morph: Double] = [.thinking: 1.5, .searching: 1.14, .waiting: 1.14, .writing: 1.18, .sending: 1.12]
+  static let dotR: [Morph: Double] = [.thinking: 22, .searching: 19, .waiting: 19, .writing: 17]
+  static let zoomOf: [Morph: Double] = [.thinking: 1.5, .searching: 1.14, .waiting: 1.14, .writing: 1.18]
 
-  /** spring rates (per s) of the three things that move in a morph: how far in, which look, the half turn; all critically damped */
-  static let omegaAmount = 14.0, omegaSwap = 11.0, omegaSpin = 14.0
+  /** spring rates (per s) of the two things that move in a morph: how far in, and which look; both critically damped (no turning: the body just shrinks) */
+  static let omegaAmount = 14.0, omegaSwap = 11.0
   /** the spring is stepped at 120 Hz, never more than 0.1 s at once */
   static let springHz = 120.0
   static let springMaxDt = 0.1
-  /** the face is shown while the morph is less than half in */
+  /** the face is shown while the morph is less than half in, fading out over the last 0.2 of that */
   static let faceUntil = 0.5
+  static let faceFade = 0.2
   /** the body is a plain circle from this share of the morph on */
   static let roundAt = 0.62
-  /** how long the sending look, the writing look, the dots' wave and a ring go round (ms) */
-  static let sendMs = 1500.0
+  /** how long the writing look, the dots' wave and a ring go round (ms) */
   static let writeMs = 2500.0
   static let dotsMs = 1400.0
   static let radarMs = 1300.0
@@ -125,22 +124,6 @@ enum BubbleLooks {
     }
   }
 
-  private static func send(_ e: Double, _ t: Double, _ still: Bool) -> [Part] {
-    let n = outCubic(e)
-    let r = frac((still ? 0.8 : t) * 1000 / sendMs)
-    var out: [Part] = []
-    let i = cl((r - 0.18) / 0.55)
-    let a = i * i * (0.4 + 0.6 * i)
-    let dx = 0.74, dy = -0.62
-    if i > 0 && i < 1 { out.append(.disc(x: dx * 108 * a, y: dy * 108 * a, r: 10 * (1 - a * 0.55) * n, op: n * (1 - a * a))) }
-    let l = cl((r - 0.26) / 0.55)
-    let u = l * l * (0.4 + 0.6 * l)
-    if i > 0 && l > 0 && l < 1 { out.append(.disc(x: dx * 108 * u, y: dy * 108 * u, r: 5 * (1 - u * 0.6) * n, op: n * 0.3 * (1 - u))) }
-    let d = cl((r - 0.18) / 0.3)
-    if d > 0 && d < 1 { out.append(.ring(r: 20 + 34 * outCubic(d), w: 2.8 * (1 - d), op: n * (1 - d) * 0.8)) }
-    return out
-  }
-
   /** where the pencil is `ms` into its page: it writes a stroke left to right (68%), wiggling, and swings back */
   static func pen(_ ms: Double) -> (x: Double, y: Double, wig: Double, rot: Double) {
     let t = frac(ms / writeMs)
@@ -199,7 +182,6 @@ enum BubbleLooks {
     case .thinking: dots(e, t, still)
     case .waiting: orbit(e, t, still)
     case .searching: radar(e, t, d, still)
-    case .sending: send(e, t, still)
     case .writing: pencil(e, t, still)
     }
   }
@@ -228,8 +210,9 @@ enum BubbleLooks {
     /** the whole group zooms about the middle by this much (1 for big bubbles) */
     var zoom: Double
     var parts: [Part]
-    /** the face shows */
+    /** the face shows, and how much (it fades out as the body shrinks) */
     var face: Bool
+    var faceOp: Double
   }
 
   /** what the body and the parts do `size` pt across: the reference app's recipe for one frame of a morph */
@@ -246,14 +229,7 @@ enum BubbleLooks {
     let f = w(.thinking)
     let hasDots = kind == .thinking || out == .thinking
     let dot = hasDots ? pulse(clock(.thinking), 1, i, m.still) : (lift: 0.0, pop: 1.0, tone: 1.0)
-    var h = hasDots ? 1 + (dot.pop - 1) * (f / max(i, 0.001)) : 1
-    let s = w(.sending)
-    if s > 0.004 {
-      let e = frac(clock(.sending) * 1000 / sendMs)
-      let rec = e < 0.18 ? -0.06 * sin(e / 0.18 * Double.pi) : 0
-      let out2 = e >= 0.18 && e < 0.42 ? 0.05 * sin((e - 0.18) / 0.24 * Double.pi) : 0
-      h *= 1 + (rec + out2) * s
-    }
+    let h = hasDots ? 1 + (dot.pop - 1) * (f / max(i, 0.001)) : 1
     var x = 0.0, y = 0.0, rot = 0.0
     let p = w(.writing)
     if p > 0.004 {
@@ -281,7 +257,8 @@ enum BubbleLooks {
       round: inOut(cl(i / roundAt)),
       zoom: zoom,
       parts: list.filter { $0.op > 0 },
-      face: i < faceUntil
+      face: i < faceUntil,
+      faceOp: cl((faceUntil - i) / faceFade)
     )
   }
 }

@@ -154,7 +154,7 @@ final class BubbleLooksTests: XCTestCase {
     let want: [BubbleWork.Kind: BubbleState] = [
       .plan: .thinking, .tasks: .working, .find: .searching, .webSearch: .searching, .memoryRead: .searching,
       .approval: .waiting, .help: .waiting, .command: .working, .edit: .writing, .memoryWrite: .writing, .routine: .writing,
-      .post: .sending, .delegate: .sending, .discuss: .sending, .read: .reading, .browse: .reading, .computer: .working, .other: .working,
+      .post: .working, .delegate: .working, .discuss: .working, .read: .reading, .browse: .reading, .computer: .working, .other: .working,
     ]
     XCTAssertEqual(BubbleWork.kindState, want)
     XCTAssertEqual(BubbleWork.Kind.allCases.map(\.rawValue).sorted(), ["approval", "browse", "command", "computer", "delegate", "discuss", "edit", "find", "help", "memory-read", "memory-write", "other", "plan", "post", "read", "routine", "tasks", "web-search"])
@@ -173,7 +173,11 @@ final class BubbleLooksTests: XCTestCase {
     XCTAssertEqual(BubbleWork.state(tool: "Bash"), .working)
     XCTAssertEqual(BubbleWork.state(tool: "Edit"), .writing)
     XCTAssertEqual(BubbleWork.state(tool: "mcp__wisp__memory_remember"), .writing)
-    XCTAssertEqual(BubbleWork.state(tool: "mcp__wisp__chat_send"), .sending)
+    // posting, handing off and discussing are busy moves: there is no shoot-off look
+    XCTAssertEqual(BubbleWork.state(tool: "mcp__wisp__chat_send"), .working)
+    XCTAssertEqual(BubbleWork.state(tool: "task_delegate"), .working)
+    XCTAssertEqual(BubbleWork.state(tool: "discussion_start"), .working)
+    XCTAssertNil(BubbleState(rawValue: "sending"))
     XCTAssertEqual(BubbleWork.state(tool: "Read"), .reading)
     XCTAssertEqual(BubbleWork.state(tool: "WebFetch"), .reading)
     XCTAssertEqual(BubbleWork.state(tool: "computer_click"), .working)
@@ -190,7 +194,6 @@ final class BubbleLooksTests: XCTestCase {
     XCTAssertEqual(s[.searching]?.morph, .searching)
     XCTAssertEqual(s[.waiting]?.morph, .waiting)
     XCTAssertEqual(s[.writing]?.morph, .writing)
-    XCTAssertEqual(s[.sending]?.morph, .sending)
     for st in [BubbleState.reading, .working] {
       XCTAssertNil(s[st]?.morph)
       XCTAssertEqual(s[st]?.clips, ["busyA", "busyB", "busyC", "busyD", "busyE", "busyF"])
@@ -249,7 +252,6 @@ final class BubbleLooksTests: XCTestCase {
   func testTheSpringsAreCriticallyDamped() {
     XCTAssertEqual(BubbleLooks.omegaAmount, 14)
     XCTAssertEqual(BubbleLooks.omegaSwap, 11)
-    XCTAssertEqual(BubbleLooks.omegaSpin, 14)
     XCTAssertEqual(BubbleLooks.springHz, 120)
     XCTAssertEqual(BubbleLooks.springMaxDt, 0.1)
     var s = BubbleLooks.Spring(14, 0)
@@ -265,7 +267,7 @@ final class BubbleLooksTests: XCTestCase {
   }
 
   func testTheBodyShrinksToADotOfTheLooksSize() {
-    XCTAssertEqual(BubbleLooks.dotR, [.thinking: 22, .searching: 19, .waiting: 19, .writing: 17, .sending: 20])
+    XCTAssertEqual(BubbleLooks.dotR, [.thinking: 22, .searching: 19, .waiting: 19, .writing: 17])
     XCTAssertEqual(BubbleLooks.mark, 114.2705, accuracy: 1e-9)
     for k in BubbleLooks.Morph.allCases { XCTAssertEqual(BubbleLooks.core(full(k), size: 400).scale, BubbleLooks.dotR[k]! / BubbleLooks.mark, accuracy: 0.05) }
     var none = full(.thinking)
@@ -318,17 +320,8 @@ final class BubbleLooksTests: XCTestCase {
     XCTAssertGreaterThan(abs(BubbleLooks.core(full(.writing, 0.3), size: 400).dx), 0)
   }
 
-  func testSendingShootsADotToTheUpperRight() {
-    func at(_ r: Double) -> BubbleLooks.Core { BubbleLooks.core(full(.sending, r * 1.5), size: 400) }
-    let flying = discs(at(0.5).parts)[0]
-    XCTAssertGreaterThan(flying.x, 0)
-    XCTAssertLessThan(flying.y, 0)
-    XCTAssertTrue(discs(at(0.1).parts).isEmpty)
-    XCTAssertFalse(rings(at(0.25).parts).isEmpty)
-  }
-
   func testTheGroupZoomsInForSmallBubblesOnly() {
-    XCTAssertEqual(BubbleLooks.zoomOf, [.thinking: 1.5, .searching: 1.14, .waiting: 1.14, .writing: 1.18, .sending: 1.12])
+    XCTAssertEqual(BubbleLooks.zoomOf, [.thinking: 1.5, .searching: 1.14, .waiting: 1.14, .writing: 1.18])
     XCTAssertEqual(BubbleLooks.core(full(.thinking), size: 24).zoom, 1.5, accuracy: 1e-6)
     XCTAssertEqual(BubbleLooks.core(full(.thinking), size: 44).zoom, 1.5, accuracy: 1e-6)
     XCTAssertGreaterThan(BubbleLooks.core(full(.thinking), size: 90).zoom, 1)
@@ -336,10 +329,30 @@ final class BubbleLooksTests: XCTestCase {
     XCTAssertEqual(BubbleLooks.core(full(.thinking), size: 134).zoom, 1, accuracy: 1e-6)
   }
 
+  func testItNeverSpinsNoClipTurnsMoreThanHalfACircleAndNoStateHasAHalfTurn() {
+    for (name, c) in BubbleClips.all {
+      for k in c.rot { for v in k[1...3] { XCTAssertLessThan(abs(v), 180, name) } }
+    }
+    let r = rig(seed: 4)
+    for st in [BubbleState.thinking, .searching, .waiting, .writing, .working, .streaming] {
+      r.setState(st)
+      for _ in 0..<(60 * 14) { XCTAssertLessThan(abs(r.step(1.0 / 60).spin), 1e-6, "\(st)") }
+    }
+    XCTAssertEqual(BubbleWork.clipCap, 5)
+    XCTAssertEqual(BubbleClips.busyA.d, 3.5)
+    XCTAssertEqual(BubbleClips.busyB.d, 3.3)
+    XCTAssertEqual(BubbleClips.busyF.d, 3.5)
+    XCTAssertEqual(BubbleClips.writeC.d, 1.3)
+  }
+
   func testTheFaceShowsUntilHalfInAndTheBodyIsRoundFrom062() {
     func at(_ a: Double) -> BubbleLooks.Core { var m = full(.thinking); m.amount = a; return BubbleLooks.core(m, size: 40) }
     XCTAssertTrue(at(0.4).face)
     XCTAssertFalse(at(0.5).face)
+    // it fades out over the last 0.2 of that, since no turn hides it
+    XCTAssertEqual(at(0.2).faceOp, 1, accuracy: 1e-9)
+    XCTAssertEqual(at(0.4).faceOp, 0.5, accuracy: 1e-9)
+    XCTAssertEqual(at(0.5).faceOp, 0, accuracy: 1e-9)
     XCTAssertEqual(at(0.62).round, 1, accuracy: 1e-6)
     XCTAssertLessThan(at(0.1).round, 0.2)
     // a still frame (reduced motion) has no pulse and a fixed picture
@@ -363,19 +376,18 @@ final class BubbleLooksTests: XCTestCase {
     return o
   }
 
-  func testThinkingTurnsHalfWayRoundAndShrinksIntoTheMiddleDot() {
+  func testThinkingShrinksIntoTheMiddleDotWithoutTurning() {
     let r = rig()
     r.setState(.thinking)
     XCTAssertEqual(run(r, 0.05).morph?.face, true)
     let o = run(r, 0.8)
     XCTAssertEqual(o.morph!.scale, 22 / BubbleLooks.mark, accuracy: 0.05)
     XCTAssertEqual(o.morph?.face, false)
-    XCTAssertLessThan(abs(sin(o.spin * Double.pi / 180)), 0.05)
-    XCTAssertGreaterThan(abs(cos(o.spin * Double.pi / 180)), 0.99)
+    XCTAssertEqual(o.spin, 0, accuracy: 1e-6)
     XCTAssertTrue([o.pose.yaw, o.pose.pitch, o.pose.roll].allSatisfy { abs($0) < 1 })
   }
 
-  func testChangingLookSwapsAndEndingTheWorkTurnsItBack() {
+  func testChangingLookSwapsAndEndingTheWorkBringsTheBodyBack() {
     let r = rig()
     r.setState(.thinking)
     run(r, 1)
@@ -386,7 +398,7 @@ final class BubbleLooksTests: XCTestCase {
     r.setState(.idle)
     XCTAssertNil(run(r, 2).morph)
     XCTAssertTrue(run(r, 1).resting)
-    XCTAssertGreaterThan(abs(cos(run(r, 0).spin * Double.pi / 180)), 0.99)
+    XCTAssertEqual(run(r, 0).spin, 0, accuracy: 1e-6)
   }
 
   func testBusyClipsRotateAndALookThatComesRoundAgainPlaysAnotherClip() {
@@ -482,7 +494,7 @@ final class BubbleLooksTests: XCTestCase {
   }
 
   func testEveryLookKeepsTheEyesOffTheRimWheneverTheFaceShows() {
-    let states: [BubbleState] = [.thinking, .searching, .reading, .working, .streaming, .waiting, .writing, .sending, .finished, .failed, .drowsy, .listening, .sleeping, .waking, .curious, .confused, .annoyed]
+    let states: [BubbleState] = [.thinking, .searching, .reading, .working, .streaming, .waiting, .writing, .finished, .failed, .drowsy, .listening, .sleeping, .waking, .curious, .confused, .annoyed]
     for size in [CGFloat(24), 132] {
       let g = BubbleRim.eyeGap(size)
       for form in BubbleForm.allCases {
@@ -508,7 +520,7 @@ final class BubbleLooksTests: XCTestCase {
   // MARK: while it works, it never holds one look (owner: cycle, never the same for 5-10 s)
 
   func testWhileItWorksNothingHoldsMoreThan5sNothingTwiceInARowAndItLeadsWithItsOwn() {
-    let states: [BubbleState] = [.thinking, .searching, .reading, .working, .waiting, .writing, .sending, .streaming]
+    let states: [BubbleState] = [.thinking, .searching, .reading, .working, .waiting, .writing, .streaming]
     for st in states {
       let r = rig(seed: 11)
       r.setState(st)
@@ -551,8 +563,8 @@ final class BubbleLooksTests: XCTestCase {
     for _ in 0..<60 { r.step(1.0 / 60) }
     r.setState(.writing)
     XCTAssertEqual(r.step(0).state, .writing)
-    XCTAssertEqual(BubbleWork.nextLook(.writing), .sending)
-    XCTAssertEqual(BubbleWork.cycle, [.thinking, .searching, .working, .waiting, .writing, .sending, .streaming])
+    XCTAssertEqual(BubbleWork.nextLook(.writing), .streaming)
+    XCTAssertEqual(BubbleWork.cycle, [.thinking, .searching, .working, .waiting, .writing, .streaming])
     XCTAssertEqual(BubbleWork.cycleHold, 5)
     XCTAssertEqual(BubbleWork.lookOf(.reading), .working)
     XCTAssertTrue(BubbleWork.isWorking(.reading))

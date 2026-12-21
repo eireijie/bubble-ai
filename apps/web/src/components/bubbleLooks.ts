@@ -1,13 +1,12 @@
 /*
- * The working looks of a bubble (2026-12-20): the body shrinks into a dot (a half turn, a springy morph) and a few small
- * parts show what it is doing. Five looks, with the reference app's numbers, written fresh. Pure: no DOM, no clock
+ * The working looks of a bubble (2026-12-20): the body shrinks into a dot (a springy morph, no turning) and a few small
+ * parts show what it is doing. Four looks, with the reference app's numbers, written fresh. Pure: no DOM, no clock
  * (time is passed in, in seconds). The iPhone has the same numbers (BubbleLooks.swift).
  *
  *   thinking   the body is the middle of three dots; they pulse in a wave (1.4 s round)
  *   searching  rings go out from the body (1.3 s each, three at a time)
  *   waiting    five small dots circle it
  *   writing    a little pencil scribbles three strokes and takes them back (2.5 s a page)
- *   sending    a dot shoots off to the upper right (1.5 s round)
  *
  * Sizes and places are in the reference's own units, where the body's usual radius is `MARK` = 114.27; `toRadii` turns a
  * part into fractions of the body's radius. The body itself takes `core()`: how small it gets, where it sits.
@@ -15,27 +14,27 @@
 
 import { cubic } from "./bubbleExpr.ts";
 
-export type Morph = "thinking" | "searching" | "waiting" | "writing" | "sending";
-export const MORPHS: readonly Morph[] = ["thinking", "searching", "waiting", "writing", "sending"];
+export type Morph = "thinking" | "searching" | "waiting" | "writing";
+export const MORPHS: readonly Morph[] = ["thinking", "searching", "waiting", "writing"];
 
 /** the body's usual radius in the units below */
 export const MARK = 114.2705;
 
 /** the radius the body shrinks to in each look, and how far the whole group zooms in (small bubbles only) */
-export const DOT_R: Record<Morph, number> = { thinking: 22, searching: 19, waiting: 19, writing: 17, sending: 20 };
-export const ZOOM: Record<Morph, number> = { thinking: 1.5, searching: 1.14, waiting: 1.14, writing: 1.18, sending: 1.12 };
+export const DOT_R: Record<Morph, number> = { thinking: 22, searching: 19, waiting: 19, writing: 17 };
+export const ZOOM: Record<Morph, number> = { thinking: 1.5, searching: 1.14, waiting: 1.14, writing: 1.18 };
 
-/** spring rates (per s) of the three things that move in a morph: how far in, which look, the half turn; all critically damped */
-export const OMEGA = { amount: 14, swap: 11, spin: 14 } as const;
+/** spring rates (per s) of the two things that move in a morph: how far in, and which look; both critically damped (no turning: the body just shrinks) */
+export const OMEGA = { amount: 14, swap: 11 } as const;
 /** the spring is stepped at 120 Hz, never more than 0.1 s at once */
 export const SPRING_HZ = 120;
 export const SPRING_MAX_DT = 0.1;
-/** the face is shown while the morph is less than half in */
+/** the face is shown while the morph is less than half in, fading out over the last 0.2 of that */
 export const FACE_UNTIL = 0.5;
+export const FACE_FADE = 0.2;
 /** the body is a plain circle from this share of the morph on */
 export const ROUND_AT = 0.62;
-/** how long the sending look and the writing look go round (ms) */
-export const SEND_MS = 1500;
+/** how long the writing look goes round (ms) */
 export const WRITE_MS = 2500;
 export const DOTS_MS = 1400;
 export const RADAR_MS = 1300;
@@ -126,23 +125,6 @@ function radar(e: number, t: number, d: number, still: boolean): Part[] {
   });
 }
 
-function send(e: number, t: number, still: boolean): Part[] {
-  const n = outCubic(e);
-  const r = frac(((still ? 0.8 : t) * 1000) / SEND_MS);
-  const out: Part[] = [];
-  const i = cl((r - 0.18) / 0.55);
-  const a = i * i * (0.4 + 0.6 * i);
-  const dx = 0.74;
-  const dy = -0.62;
-  if (i > 0 && i < 1) out.push({ type: "disc", x: dx * 108 * a, y: dy * 108 * a, r: 10 * (1 - a * 0.55) * n, op: n * (1 - a * a) });
-  const l = cl((r - 0.26) / 0.55);
-  const u = l * l * (0.4 + 0.6 * l);
-  if (i > 0 && l > 0 && l < 1) out.push({ type: "disc", x: dx * 108 * u, y: dy * 108 * u, r: 5 * (1 - u * 0.6) * n, op: n * 0.3 * (1 - u) });
-  const d = cl((r - 0.18) / 0.3);
-  if (d > 0 && d < 1) out.push({ type: "ring", r: 20 + 34 * outCubic(d), w: 2.8 * (1 - d), op: n * (1 - d) * 0.8 });
-  return out;
-}
-
 /** where the pencil is `ms` into its page: it writes a stroke left to right (68%), wiggling, and swings back */
 export function pen(ms: number): { x: number; y: number; wig: number; rot: number } {
   const t = frac(ms / WRITE_MS);
@@ -201,8 +183,6 @@ export function parts(kind: Morph, e: number, t: number, d: number, still = fals
       return orbit(e, t, still);
     case "searching":
       return radar(e, t, d, still);
-    case "sending":
-      return send(e, t, still);
     case "writing":
       return pencil(e, t, still);
   }
@@ -232,8 +212,9 @@ export interface Core {
   /** the whole group zooms about the middle by this much (1 for big bubbles) */
   zoom: number;
   parts: Part[];
-  /** the face shows */
+  /** the face shows, and how much (it fades out as the body shrinks) */
   face: boolean;
+  faceOp: number;
 }
 
 /** what the body and the parts do `size` px across: the reference app's recipe for one frame of a morph */
@@ -248,14 +229,7 @@ export function core(m: MorphIn, size: number): Core {
   const f = w("thinking");
   const hasDots = kind === "thinking" || out === "thinking";
   const dot = hasDots ? pulse(clock("thinking"), 1, i, m.still) : { lift: 0, pop: 1, tone: 1 };
-  let h = hasDots ? 1 + (dot.pop - 1) * (f / Math.max(i, 0.001)) : 1;
-  const s = w("sending");
-  if (s > 0.004) {
-    const e = frac((clock("sending") * 1000) / SEND_MS);
-    const rec = e < 0.18 ? -0.06 * Math.sin((e / 0.18) * Math.PI) : 0;
-    const out2 = e >= 0.18 && e < 0.42 ? 0.05 * Math.sin(((e - 0.18) / 0.24) * Math.PI) : 0;
-    h *= 1 + (rec + out2) * s;
-  }
+  const h = hasDots ? 1 + (dot.pop - 1) * (f / Math.max(i, 0.001)) : 1;
   let x = 0;
   let y = 0;
   let rot = 0;
@@ -286,6 +260,7 @@ export function core(m: MorphIn, size: number): Core {
     zoom,
     parts: list.filter((q) => q.op > 0),
     face: i < FACE_UNTIL,
+    faceOp: cl((FACE_UNTIL - i) / FACE_FADE),
   };
 }
 

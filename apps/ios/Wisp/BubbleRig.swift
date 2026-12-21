@@ -39,8 +39,8 @@ struct BubbleRigOut: Equatable {
  * order that never repeats the one before), and a move into another clip, or another state, blends over 0.35 s on the ease
  * (0.4, 0, 0.2, 1). A state with a `next` (done, stopped, waking) goes there when its clips (or its hold) are over, and
  * back at rest the rig says so (`resting`) and the bubble's own face takes over.
- * Morph: the body shrinks into the dot of a look with a half turn (amount and turn: springs at 14 per s, which look
- * changes: 11 per s, all critically damped); the face is shown while it is less than half in.
+ * Morph: the body shrinks into the dot of a look, no turning (how far in: a spring at 14 per s; which look: 11 per s; both
+ * critically damped); the face fades out over the last of the first half.
  */
 final class BubbleRig {
   /** how long a move into another clip or state takes (s), and its ease */
@@ -50,7 +50,6 @@ final class BubbleRig {
   private static let bodyZoom = 0.6
   /** how far into a clip the still picture (reduced motion) is taken, of its length */
   private static let stillAt = 0.8
-  private static let d2r = Double.pi / 180
 
   /** a track's value at `t`: before the first key the first, after the last the last, between them eased by the key's own ease */
   static func sample(_ track: [[Double]], _ t: Double, _ n: Int) -> [Double]? {
@@ -168,14 +167,10 @@ final class BubbleRig {
   // the morph
   private var amount = BubbleLooks.Spring(BubbleLooks.omegaAmount, 0)
   private var swap = BubbleLooks.Spring(BubbleLooks.omegaSwap, 1)
-  private var spin = BubbleLooks.Spring(BubbleLooks.omegaSpin, 0)
   private var kind: BubbleLooks.Morph?
   private var outgoing: BubbleLooks.Morph?
   private var kindAt = 0.0
   private var outAt = 0.0
-  private var turned = false
-  private var half = 0.0
-  private var dir = 1.0
   private var target: BubbleLooks.Morph?
   /** the body's turn when the morph began (to the nearest whole turn) */
   private var capture: BubblePose?
@@ -244,16 +239,7 @@ final class BubbleRig {
       kindAt = time
     }
     target = k
-    let on = k != nil
-    amount.t = on ? 1 : 0
-    if on != turned {
-      if on && !still { dir = rnd.next() < 0.5 ? 1 : -1 }
-      if !still {
-        half += Double.pi * dir
-        spin.t = half
-      }
-      turned = on
-    }
+    amount.t = k != nil ? 1 : 0
   }
 
   /** the next clip of the state: in order for the ones that end (done), shuffled for the ones that go round */
@@ -371,9 +357,6 @@ final class BubbleRig {
     // a turn of more than half a circle (some clips go right round) is a spin on top of the turn the body can really make
     let lim = ((yaw + 180).truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360) - 180
     let pose = BubblePose(yaw: lim, pitch: S.pitch + (move.pose.pitch - S.pitch) * v, roll: S.roll + (move.pose.roll - S.roll) * v)
-    let tau = Double.pi * 2
-    var halfTurn = (spin.x.truncatingRemainder(dividingBy: tau) + tau).truncatingRemainder(dividingBy: tau) / Self.d2r
-    if !halfTurn.isFinite { halfTurn = 0 }
     let m = morphFrame()
     let lids = max(cur.map { $0.lids(clipT) } ?? 0, BubbleMath.blinkS(time - blinkAt))
     let faceNow = face.now()
@@ -381,14 +364,14 @@ final class BubbleRig {
     let quiet = state == .idle && !morphingNow && blendT >= Self.blendS && !face.moving
     resting = quiet
     return BubbleRigOut(
-      state: state, primary: primary, clip: clipName, pose: pose, spin: clipSpin + halfTurn + (yaw - lim),
+      state: state, primary: primary, clip: clipName, pose: pose, spin: clipSpin + (yaw - lim),
       pos: (move.pos.x * v, move.pos.y * v),
       squash: (1 + (move.squash.x - 1) * v, 1 + (move.squash.y - 1) * v),
       anchor: anchor, zoom: move.zoom, face: faceNow, blink: blink, morph: m, resting: quiet)
   }
 
   private var morphingNow: Bool { amount.x > 0.001 || amount.t > 0 }
-  private var settled: Bool { abs(amount.x - amount.t) < 0.001 && abs(spin.t - spin.x) < 0.01 && swap.x > 0.996 }
+  private var settled: Bool { abs(amount.x - amount.t) < 0.001 && swap.x > 0.996 }
 
   private func drive(_ dt: Double) {
     if target == nil && amount.x < 0.004 {
@@ -398,13 +381,11 @@ final class BubbleRig {
     if swap.x > 0.996 { outgoing = nil }
     if still {
       swap.x = 1
-      spin.x = spin.t
       amount.x = amount.t
       return
     }
     amount.step(dt)
     swap.step(dt)
-    spin.step(dt)
   }
 
   private func morphFrame() -> BubbleLooks.Core? {
@@ -416,7 +397,6 @@ final class BubbleRig {
   @discardableResult func settle() -> BubbleRigOut {
     amount.snap()
     swap.snap()
-    spin.snap()
     if let c = clip {
       clipT = min(c.d * Self.stillAt, c.d - 1e-3)
       blendT = Self.blendS

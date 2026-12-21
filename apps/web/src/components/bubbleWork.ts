@@ -19,7 +19,6 @@ export type BubbleState =
   | "streaming"
   | "waiting"
   | "writing"
-  | "sending"
   | "finished"
   | "failed"
   | "drowsy"
@@ -62,7 +61,6 @@ export const STATES: Record<BubbleState, StateLook> = {
   streaming: { clips: ["writeA", "writeB", "writeC"] },
   waiting: { clips: ["B"], morph: "waiting" },
   writing: { clips: ["B"], morph: "writing" },
-  sending: { clips: ["B"], morph: "sending" },
   finished: { clips: ["doneB", "doneA"], face: "happy", next: "idle" },
   failed: { clips: ["stopB"], next: "idle" },
   drowsy: { clips: ["stopC"] },
@@ -90,9 +88,9 @@ export const KIND_STATE: Record<WorkKind, BubbleState> = {
   edit: "writing",
   "memory-write": "writing",
   routine: "writing",
-  post: "sending",
-  delegate: "sending",
-  discuss: "sending",
+  post: "working",
+  delegate: "working",
+  discuss: "working",
   read: "reading",
   browse: "reading",
   computer: "working",
@@ -129,7 +127,7 @@ export const FACE_FOR: Partial<Record<BubbleState, Face>> = {
  * CLIP_CAP s); the other kinds lead with their look and go round all of CYCLE, never the same look twice in a row, and the
  * busy and writing-the-reply looks in that round play one clip each. Reading and the other busy moves are one look ("working").
  */
-export const CYCLE: readonly BubbleState[] = ["thinking", "searching", "working", "waiting", "writing", "sending", "streaming"];
+export const CYCLE: readonly BubbleState[] = ["thinking", "searching", "working", "waiting", "writing", "streaming"];
 export const CYCLE_HOLD = 5;
 /** no clip plays longer than this (the longest busy clip is 8 s) */
 export const CLIP_CAP = 5;

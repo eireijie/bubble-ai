@@ -8,8 +8,8 @@
  * order that never repeats the one before), and a move into another clip, or another state, blends over 0.35 s on the ease
  * (0.4, 0, 0.2, 1). A state with a `next` (done, stopped, waking) goes there when its clips (or its hold) are over, and
  * back at rest the rig says so (`resting`) and the bubble's own face takes over.
- * Morph: the body shrinks into the dot of a look with a half turn (amount and turn: springs at 14 per s, which look
- * changes: 11 per s, all critically damped); the face is shown while it is less than half in.
+ * Morph: the body shrinks into the dot of a look, no turning (how far in: a spring at 14 per s; which look: 11 per s; both critically
+ * damped); the face fades out over the last of the first half.
  */
 
 import { CLIP_DATA, type ClipKeys, type ClipName } from "./bubbleClips.ts";
@@ -198,14 +198,10 @@ export class Rig {
   // the morph
   private amount = new Spring(OMEGA.amount, 0);
   private swap = new Spring(OMEGA.swap, 1);
-  private spin = new Spring(OMEGA.spin, 0);
   private kind: Morph | null = null;
   private outgoing: Morph | null = null;
   private kindAt = 0;
   private outAt = 0;
-  private turned = false;
-  private half = 0;
-  private dir = 1;
   /** the body's turn when the morph began (to the nearest whole turn) */
   private capture: [number, number, number] | null = null;
   resting = true;
@@ -272,16 +268,7 @@ export class Rig {
       this.kindAt = this.time;
     }
     this.target = k;
-    const on = k != null;
-    this.amount.t = on ? 1 : 0;
-    if (on !== this.turned) {
-      if (on && !this.o.still) this.dir = this.rnd() < 0.5 ? 1 : -1;
-      if (!this.o.still) {
-        this.half += Math.PI * this.dir;
-        this.spin.t = this.half;
-      }
-      this.turned = on;
-    }
+    this.amount.t = k != null ? 1 : 0;
   }
   private target: Morph | null = null;
 
@@ -395,7 +382,6 @@ export class Rig {
     // a turn of more than half a circle (some clips go right round) is a spin on top of the turn the body can really make
     const lim = ((((yaw + 180) % 360) + 360) % 360) - 180;
     const pose: [number, number, number] = [lim, S[1] + (move.pose[1] - S[1]) * v, S[2] + (move.pose[2] - S[2]) * v];
-    const half = ((((this.spin.x % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) / D2R) || 0;
     const m = this.morphFrame();
     const lids = Math.max(cur ? cur.lids(this.clipT) : 0, blinkS(this.time - this.blinkAt));
     const faceNow = this.face.now();
@@ -407,7 +393,7 @@ export class Rig {
       primary: this.primary,
       clip: this.clip ? (this.clip.name as string) : null,
       pose,
-      spin: spin + half + (yaw - lim),
+      spin: spin + (yaw - lim),
       pos: [move.pos[0] * v, move.pos[1] * v],
       squash: [1 + (move.squash[0] - 1) * v, 1 + (move.squash[1] - 1) * v],
       anchor: this.anchor,
@@ -423,7 +409,7 @@ export class Rig {
     return this.amount.x > 0.001 || this.amount.t > 0;
   }
   private settled() {
-    return Math.abs(this.amount.x - this.amount.t) < 0.001 && Math.abs(this.spin.t - this.spin.x) < 0.01 && this.swap.x > 0.996;
+    return Math.abs(this.amount.x - this.amount.t) < 0.001 && this.swap.x > 0.996;
   }
 
   private drive(dt: number) {
@@ -434,11 +420,10 @@ export class Rig {
     if (this.swap.x > 0.996) this.outgoing = null;
     if (this.o.still) {
       this.swap.x = 1;
-      this.spin.x = this.spin.t;
-      this.amount.x = this.amount.t;
+        this.amount.x = this.amount.t;
       return;
     }
-    for (const s of [this.amount, this.swap, this.spin]) s.step(dt);
+    for (const s of [this.amount, this.swap]) s.step(dt);
   }
 
   private morphFrame(): Core | null {
@@ -450,7 +435,6 @@ export class Rig {
   settle(): RigOut {
     this.amount.snap();
     this.swap.snap();
-    this.spin.snap();
     if (this.clip) {
       this.clipT = Math.min(this.clip.d * STILL_AT, this.clip.d - 1e-3);
       this.blendT = BLEND_S;

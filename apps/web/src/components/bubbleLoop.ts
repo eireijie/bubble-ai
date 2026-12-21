@@ -225,6 +225,7 @@ function paint(l: Live, f: Frame) {
   for (let i = 0; i < p.eyes.length && i < 2; i++) {
     const d = seen ? eyePath(outlines[i]) : "";
     if (p.eyes[i].getAttribute("d") !== d) p.eyes[i].setAttribute("d", d);
+    write(l, p.eyes[i], "opacity", f3(m ? m.faceOp : 1));
   }
   paintParts(l, m, S, m && !ball ? m.opacity * m.round * (pop ? pop.op : 1) : 0, k);
 }
@@ -345,7 +346,6 @@ function still(l: Live) {
     rig.begin([REST[0], REST[1], REST[2]]);
     rig.setState(l.o.work ?? "thinking");
     const out = rig.settle();
-    l.rig = rig;
     paint(l, { yaw: out.pose[0], pitch: out.pose[1], roll: out.pose[2], spin: out.spin, sx: 1, sy: 1, lift: 0, blink: 0, expr: out.face.mix, work: out });
   } else paint(l, { yaw: REST[0], pitch: REST[1], roll: REST[2], sx: 1, sy: 1, lift: 0, blink: 0, expr: stillFace(held), work: null });
   l.painted = true;

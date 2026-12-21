@@ -245,8 +245,12 @@ struct BubblePainter {
     body.translateBy(x: -s * 0.5, y: -s * oy)
     if body.opacity > 0.001 {
       for part in shape.parts { drawPart(part, body, face: f) }
-      // the face shows while the morph is less than half in
-      if m?.face ?? true { drawEyes(body) }
+      // the face shows while the morph is less than half in, fading out as the body shrinks (no turn hides it)
+      if m?.face ?? true {
+        var eyes = body
+        eyes.opacity *= m?.faceOp ?? 1
+        drawEyes(eyes)
+      }
     }
     let dot = m != nil && !ball ? m!.opacity * m!.round * (frame.pop?.op ?? 1) : 0
     BubbleParts.draw(ctx, core: m, size: s, color: color, dark: dark, bodyDot: dot, bodyScale: b.k)

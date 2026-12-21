@@ -43,13 +43,13 @@ describe("which look each kind of work gets", () => {
     expect(workState("Edit")).toBe("writing");
   });
 
-  it("posting, handing off and discussing hand off: a dot shoots off", () => {
-    for (const k of ["post", "delegate", "discuss"] as WorkKind[]) expect(KIND_STATE[k]).toBe("sending");
-    expect(STATES.sending.morph).toBe("sending");
+  it("posting, handing off and discussing are busy moves: there is no shoot-off look", () => {
+    for (const k of ["post", "delegate", "discuss"] as WorkKind[]) expect(KIND_STATE[k]).toBe("working");
+    expect((STATES as Record<string, unknown>).sending).toBeUndefined();
   });
 
   it("reading, browsing, using the computer and anything else keep the face and the busy body moves", () => {
-    for (const k of ["read", "browse", "computer", "other", "tasks", "command"] as WorkKind[]) {
+    for (const k of ["read", "browse", "computer", "other", "tasks", "command", "post", "delegate", "discuss"] as WorkKind[]) {
       const s = KIND_STATE[k];
       expect(["reading", "working"]).toContain(s);
       expect(STATES[s].morph).toBeUndefined();

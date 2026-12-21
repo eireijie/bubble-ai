@@ -2,7 +2,7 @@ import Foundation
 
 /** What a bubble is doing, named for how it looks (web: bubbleWork.ts). */
 enum BubbleState: String, CaseIterable {
-  case idle, thinking, searching, reading, working, streaming, waiting, writing, sending, finished, failed, drowsy, listening, sleeping, waking, curious, confused, annoyed
+  case idle, thinking, searching, reading, working, streaming, waiting, writing, finished, failed, drowsy, listening, sleeping, waking, curious, confused, annoyed
 }
 
 /*
@@ -88,7 +88,6 @@ enum BubbleWork {
     .streaming: Look(clips: ["writeA", "writeB", "writeC"]),
     .waiting: Look(clips: ["B"], morph: .waiting),
     .writing: Look(clips: ["B"], morph: .writing),
-    .sending: Look(clips: ["B"], morph: .sending),
     .finished: Look(clips: ["doneB", "doneA"], face: .happy, next: .idle),
     .failed: Look(clips: ["stopB"], next: .idle),
     .drowsy: Look(clips: ["stopC"]),
@@ -117,9 +116,9 @@ enum BubbleWork {
     .edit: .writing,
     .memoryWrite: .writing,
     .routine: .writing,
-    .post: .sending,
-    .delegate: .sending,
-    .discuss: .sending,
+    .post: .working,
+    .delegate: .working,
+    .discuss: .working,
     .read: .reading,
     .browse: .reading,
     .computer: .working,
@@ -160,7 +159,7 @@ enum BubbleWork {
    * row, and the busy and writing-the-reply looks in that round play one clip each. Reading and the other busy moves are one
    * look ("working"). (web: CYCLE)
    */
-  static let cycle: [BubbleState] = [.thinking, .searching, .working, .waiting, .writing, .sending, .streaming]
+  static let cycle: [BubbleState] = [.thinking, .searching, .working, .waiting, .writing, .streaming]
   static let cycleHold = 5.0
   /** no clip plays longer than this (the longest busy clip is 8 s) */
   static let clipCap = 5.0
@@ -170,7 +169,7 @@ enum BubbleWork {
   #if DEBUG
   /**
    * Debug builds only, for recording the looks: launched with BUBBLE_DEBUG_WORK=<state> (thinking, searching, reading,
-   * working, waiting, writing, sending, streaming), every busy agent's bubble works as that state, whatever its tool.
+   * working, waiting, writing, streaming), every busy agent's bubble works as that state, whatever its tool.
    */
   static let debugWork: BubbleState? = ProcessInfo.processInfo.environment["BUBBLE_DEBUG_WORK"].flatMap { BubbleState(rawValue: $0) }
   #endif
