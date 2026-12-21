@@ -69,6 +69,14 @@ export function AdvancedSetup({
   const [way, setWay] = useState<Way>(usingWay && ways.some((w) => w.id === usingWay) ? usingWay : (ways[0]?.id ?? "own"));
   const [keyProvider, setKeyProvider] = useState<ModelProvider>(usingWay === "key" && keyProviders.includes(using!.provider) ? using!.provider : (keyProviders[0] ?? "openai"));
   const [otherId, setOtherId] = useState<string | null>(usingWay === "other" ? using!.id : null);
+  // the list can arrive after the page opens: follow what the agent uses until the person picks something
+  const touched = useRef(false);
+  useEffect(() => {
+    if (touched.current || !usingWay || !using || !ways.some((w) => w.id === usingWay)) return;
+    setWay(usingWay);
+    if (usingWay === "key" && keyProviders.includes(using.provider)) setKeyProvider(using.provider);
+    if (usingWay === "other") setOtherId(using.id);
+  }, [using?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // "Use another…": the form instead of what's connected
   const [fresh, setFresh] = useState(false);
   // a connection made on this page, before the list has caught up
@@ -151,6 +159,7 @@ export function AdvancedSetup({
     setFresh(false);
   };
   const pickWay = (w: Way) => {
+    touched.current = true;
     setWay(w);
     setFresh(false);
     setProblem(null);
@@ -279,7 +288,7 @@ export function AdvancedSetup({
           {way === "key" && keyProviders.length > 1 ? (
             <Rows>
               <Line name="Provider">
-                <select value={keyProvider} onChange={(e) => (setKeyProvider(e.target.value as ModelProvider), setFresh(false))} aria-label="Provider" className="adv-select">
+                <select value={keyProvider} onChange={(e) => ((touched.current = true), setKeyProvider(e.target.value as ModelProvider), setFresh(false))} aria-label="Provider" className="adv-select">
                   {keyProviders.map((p) => (
                     <option key={p} value={p}>
                       {providerLabel(p)}
@@ -296,7 +305,7 @@ export function AdvancedSetup({
             <Rows>
               {way === "other" && myOthers.length > 1 ? (
                 <Line name="Model">
-                  <select value={chosen.id ?? ""} onChange={(e) => (setOtherId(e.target.value), setMade(null))} aria-label="Model" className="adv-select">
+                  <select value={chosen.id ?? ""} onChange={(e) => ((touched.current = true), setOtherId(e.target.value), setMade(null))} aria-label="Model" className="adv-select">
                     {myOthers.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.label}
