@@ -86,22 +86,25 @@ type V3 = [number, number, number];
  * the edge when it turns; the same here.
  */
 export const SEAT_INSET = 0.85;
+/** in a full turn the seat rides a hair past the outline (the clip at the outline cuts it flush), so an eye really reaches the edge on every shape */
+export const SEAT_OUT = 1.04;
 
 /** a point of an eye outline (x across, y up, in the box) laid on the shape's surface */
-function seatPoint(s: EyeSpec, x: number, y: number): V3 {
+function seatPoint(s: EyeSpec, x: number, y: number, inset = SEAT_INSET): V3 {
   const seat = s.seat;
   switch (seat.kind) {
     case "front":
-      return [x, y, seat.z];
+      // a flat face has no surface to ride out on: in a full turn it stands out to the body's edge instead (hypot(x, z) then passes the outline and the clip cuts it)
+      return [x, y, seat.z + (0.5 - seat.z) * ((inset - SEAT_INSET) / (SEAT_OUT - SEAT_INSET))];
     case "sphere": {
       const yy = Math.max(-seat.R * 0.98, Math.min(seat.R * 0.98, y));
-      const l = Math.sqrt(seat.R * seat.R - yy * yy) * SEAT_INSET;
+      const l = Math.sqrt(seat.R * seat.R - yy * yy) * inset;
       const u = Math.max(-2.6, Math.min(2.6, x / Math.max(0.06, l)));
       return [l * Math.sin(u), yy, l * Math.cos(u)];
     }
     case "revolve": {
       const yy = Math.max(seat.bottom + 0.01, Math.min(seat.top - 0.01, y));
-      const l = Math.max(0.01, seat.radius(yy) * SEAT_INSET);
+      const l = Math.max(0.01, seat.radius(yy) * inset);
       const u = Math.max(-2.6, Math.min(2.6, x / Math.max(0.06, l)));
       return [l * Math.sin(u), yy, l * Math.cos(u)];
     }
@@ -109,8 +112,8 @@ function seatPoint(s: EyeSpec, x: number, y: number): V3 {
       const xx = Math.max(seat.x0, Math.min(seat.x1, x));
       const o = 0.5 - seat.a;
       const t = Math.abs(xx) - o;
-      const r = (t <= 0 ? seat.a : Math.sqrt(Math.max(0, seat.a * seat.a - t * t))) * SEAT_INSET;
-      const d = Math.max(-2.6, Math.min(2.6, y / (seat.a * SEAT_INSET)));
+      const r = (t <= 0 ? seat.a : Math.sqrt(Math.max(0, seat.a * seat.a - t * t))) * inset;
+      const d = Math.max(-2.6, Math.min(2.6, y / (seat.a * inset)));
       return [xx, r * Math.sin(d), r * Math.cos(d)];
     }
   }
@@ -192,11 +195,13 @@ function apart(shape: BubbleShape, out: ([number, number][] | null)[]): ([number
 
 /**
  * The two eyes' outlines for a pose: points in the bubble's box (x right, y down, 0…1), or null for an eye that has
- * turned behind the body (`all`: every point wherever it is, for the rim limit). `blink` (0…1) lowers the lids. Order: left eye, right eye.
+ * turned behind the body (`all`: every point wherever it is, for the rim limit; `reach`: 0…1, how far the seat rides out from its surface inside the body to the outline, for a full turn). `blink` (0…1) lowers the lids. Order: left eye, right eye.
  * The faces come from bubbleExpr.ts: `expr` is the face (or one turning into another); without it `mode` says plain, happy or a wink.
  */
-export function eyeOutlines(shape: BubbleShape, pose: Pose, blink = 0, mode: EyeMode = "open", all = false, expr?: Mix): ([number, number][] | null)[] {
+export function eyeOutlines(shape: BubbleShape, pose: Pose, blink = 0, mode: EyeMode = "open", all = false, expr?: Mix, reach = 0): ([number, number][] | null)[] {
   const s = EYES[shape];
+  // in a full turn (reach 0…1) the eyes ride out to the body's own outline instead of the surface a little inside it
+  const inset = SEAT_INSET + (SEAT_OUT - SEAT_INSET) * reach;
   const k = s.w / EYE_W;
   const front = turn([0, 0, 1], pose)[2] > 0.03;
   const minZ = 0.012;
@@ -206,7 +211,7 @@ export function eyeOutlines(shape: BubbleShape, pose: Pose, blink = 0, mode: Eye
     const cx = (side * s.gap) / 2;
     const pts: [number, number][] = [];
     for (const [px, py] of local) {
-      const p = seatPoint(s, cx + px * k, s.y + py * k);
+      const p = seatPoint(s, cx + px * k, s.y + py * k, inset);
       const q = turn(p, pose);
       if (all || (s.seat.kind === "front" ? front : q[2] >= minZ)) pts.push([0.5 + q[0], 0.5 - q[1]]);
     }

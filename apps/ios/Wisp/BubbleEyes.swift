@@ -41,6 +41,8 @@ enum BubbleEyes {
 
   /** how far in from the body's outline the eyes ride (a share of its width at that height) */
   static let seatInset = 0.85
+  /** in a full turn the seat rides a hair past the outline (the clip at the outline cuts it flush), so an eye really reaches the edge on every shape */
+  static let seatOut = 1.04
 
   private static func eggRadius(_ y: Double) -> Double {
     let c = y + 0.08
@@ -80,9 +82,10 @@ enum BubbleEyes {
   private static func clampD(_ v: Double, _ a: Double, _ b: Double) -> Double { max(a, min(b, v)) }
 
   /** a point of an eye outline (x across, y up) laid on the shape's surface */
-  private static func seatPoint(_ s: Spec, _ x: Double, _ y: Double) -> V3 {
+  private static func seatPoint(_ s: Spec, _ x: Double, _ y: Double, inset seatInset: Double = BubbleEyes.seatInset) -> V3 {
     switch s.seat {
-    case let .front(z): return (x, y, z)
+    // a flat face has no surface to ride out on: in a full turn it stands out to the body's edge instead (hypot(x, z) then passes the outline and the clip cuts it)
+    case let .front(z): return (x, y, z + (0.5 - z) * ((seatInset - BubbleEyes.seatInset) / (BubbleEyes.seatOut - BubbleEyes.seatInset)))
     case let .sphere(R):
       let yy = clampD(y, -R * 0.98, R * 0.98)
       let l = sqrt(R * R - yy * yy) * seatInset
@@ -177,8 +180,10 @@ enum BubbleEyes {
    * turned behind the body (`all`: every point wherever it is). `blink` (0...1) lowers the lids. Left eye first.
    * The faces come from BubbleExpr: `expr` is the face (or one turning into another); without it `mode` says plain, happy or a wink.
    */
-  static func outlines(_ form: BubbleForm, pose: BubblePose, blink: Double = 0, mode: Mode = .open, all: Bool = false, expr: BubbleExpr.Mix? = nil) -> [[CGPoint]?] {
+  static func outlines(_ form: BubbleForm, pose: BubblePose, blink: Double = 0, mode: Mode = .open, all: Bool = false, expr: BubbleExpr.Mix? = nil, reach: Double = 0) -> [[CGPoint]?] {
     let s = spec(form)
+    // in a full turn (reach 0...1) the eyes ride out to the body's own outline instead of the surface a little inside it
+    let inset = seatInset + (seatOut - seatInset) * reach
     let k = s.w / BubbleExpr.eyeW
     var isFront = false
     if case .front = s.seat { isFront = turn((0, 0, 1), pose).2 > 0.03 }
@@ -188,7 +193,7 @@ enum BubbleEyes {
       let cx = side * s.gap / 2
       var pts: [CGPoint] = []
       for p in local {
-        let q = turn(seatPoint(s, cx + p.x * k, s.y + p.y * k), pose)
+        let q = turn(seatPoint(s, cx + p.x * k, s.y + p.y * k, inset: inset), pose)
         let visible: Bool
         if case .front = s.seat { visible = isFront } else { visible = q.2 >= 0.012 }
         if all || visible { pts.append(CGPoint(x: 0.5 + q.0, y: 0.5 - q.1)) }

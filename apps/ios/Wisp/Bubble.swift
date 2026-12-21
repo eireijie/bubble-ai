@@ -372,7 +372,7 @@ struct BubblePainter {
     // slid off the rim if the turn would put an eye on it (BubbleRim); a spin goes on after, the clip at the rim catches it
     var c = ctx
     var clip = Path()
-    clip.addLines(BubbleRim.clip(shape, s).map { CGPoint(x: $0.x * s, y: $0.y * s) })
+    clip.addLines(BubbleRim.eyeClip(shape, s, spin: frame.yawAdd).map { CGPoint(x: $0.x * s, y: $0.y * s) })
     clip.closeSubpath()
     c.clip(to: clip)
     for o in BubbleRim.placed(shape, s, frame.pose, spin: frame.yawAdd, blink: frame.blink, mode: mode, expr: expr) {

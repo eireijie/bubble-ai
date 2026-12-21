@@ -20,7 +20,7 @@ import {
 } from "./bubbleMath.ts";
 import { blinkClosed, faceMoving, faceStep, freshFace, gaze, over as overBox, tapFace, COMPACT_BELOW, REST_POSE, type Face } from "./bubbleFace.ts";
 import { eyePath, type EyeMode } from "./bubbleEyes.ts";
-import { placedEyes } from "./bubbleRim.ts";
+import { eyeClip, placedEyes } from "./bubbleRim.ts";
 import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { seqLookAt, type SeqLook } from "./bubbleSequence.ts";
 import { dotPx, pop as popAt } from "./bubbleFx.ts";
@@ -222,6 +222,8 @@ function paint(l: Live, f: Frame) {
   // slid off the rim if the turn would put an eye on it (bubbleRim.ts); a spin goes on after, the clip at the rim catches it
   const outlines = placedEyes(o.shape, S, [f.yaw, f.pitch, roll], f.spin ?? 0, f.blink, mode, expr);
   const seen = !m || m.face;
+  // resting and small poses are cut at the rim's inner edge; in a full turn the eyes go right out to the body's outline
+  write(l, p.eyes[0]?.parentElement as SVGElement | null, "clip-path", eyeClip(o.shape, S, f.spin ?? 0));
   for (let i = 0; i < p.eyes.length && i < 2; i++) {
     const d = seen ? eyePath(outlines[i]) : "";
     if (p.eyes[i].getAttribute("d") !== d) p.eyes[i].setAttribute("d", d);
