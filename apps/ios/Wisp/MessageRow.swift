@@ -509,12 +509,17 @@ struct MarkdownText: View {
   /** no piece is longer than this (UTF-8 bytes), whatever the message looks like */
   static let hardCap = pieceSize * 3
 
+  /** room for code a piece cut inside a ``` block keeps besides its two fences; a longer fence isn't copied */
+  static let minLine = 256
+
   /**
    * A long message cut into pieces of about `pieceSize` characters: at its blank lines (outside a ```
    * block), where the blank lines become the gap between pieces. Past `hardCap` a piece is always cut,
    * at a line break (inside a ``` block too: the block is closed there and opened again, so both halves
-   * still show as code), or, for one line longer than that, inside the line. Windows line ends (\r\n,
-   * one Character in Swift, so never equal to "\n") and other line breaks count as line breaks.
+   * still show as code; a fence so long that its closing and opened-again copies leave no room for code
+   * isn't copied, and that block is cut like plain lines), or, for one line longer than that, inside the
+   * line. Windows line ends (\r\n, one Character in Swift, so never equal to "\n") and other line breaks
+   * count as line breaks.
    * A short message is one piece.
    *
    * A message that slipped through as one piece (a CRLF log, a code block with blank lines, one huge
@@ -531,25 +536,30 @@ struct MarkdownText: View {
     var fenced = false
     /** the ``` run that opened the block being read */
     var fence = "```"
+    /** a block's fence can close one piece and open the next while leaving room for code: a cut there wraps */
+    func rewraps(_ f: String) -> Bool { 2 * (f.utf8.count + 1) + minLine <= hardCap }
+    /** inside a block whose cuts close and open its fence again */
+    var wrapped: Bool { fenced && rewraps(fence) }
     var blankRun = 0
     var gap = false
     var continues = false
     var reopened = false
     func cut(dropping blanks: Int, nextGap: Bool, nextContinues: Bool = false) {
-      if fenced { lines.append(Substring(fence)) }
+      let wrap = wrapped
+      if wrap { lines.append(Substring(fence)) }
       pieces.append(Piece(text: lines.dropLast(blanks).joined(separator: "\n"), gap: gap, continues: continues, reopened: reopened))
-      lines = fenced ? [Substring(fence)] : []
-      size = fenced ? fence.utf8.count + 1 : 0
+      lines = wrap ? [Substring(fence)] : []
+      size = wrap ? fence.utf8.count + 1 : 0
       base = size
       gap = nextGap
       continues = nextContinues
-      reopened = fenced
+      reopened = wrap
     }
     for line in source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       let trimmed = line.trimmingCharacters(in: .whitespaces)
       let n = line.utf8.count + 1
       // a line too long for any piece, even wrapped in its block's fences: it gets pieces of its own
-      let lineCap = max(256, hardCap - (fenced ? 2 * (fence.utf8.count + 1) : 0))
+      let lineCap = hardCap - (wrapped ? 2 * (fence.utf8.count + 1) : 0)
       if n - 1 > lineCap {
         if size > base { cut(dropping: !fenced ? blankRun : 0, nextGap: !fenced && blankRun > 0) }
         let parts = hardSplit(line, cap: lineCap)
@@ -564,7 +574,7 @@ struct MarkdownText: View {
       let opens = !fenced && trimmed.hasPrefix("```")
       let fenceAfter = opens ? String(trimmed.prefix { $0 == "`" }) : fence
       let fencedAfter = trimmed.hasPrefix("```") ? !fenced : fenced
-      let closing = fencedAfter ? fenceAfter.utf8.count + 1 : 0
+      let closing = fencedAfter && rewraps(fenceAfter) ? fenceAfter.utf8.count + 1 : 0
       if !trimmed.isEmpty && size > base && blankRun > 0 && !fenced && size >= pieceSize {
         cut(dropping: blankRun, nextGap: true)
       } else if size > base && size + n + closing > hardCap {

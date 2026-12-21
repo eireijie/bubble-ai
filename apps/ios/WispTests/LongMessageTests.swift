@@ -164,4 +164,44 @@ final class LongMessageTests: XCTestCase {
     XCTAssertFalse(pieces.last!.text.hasSuffix("\n```"), "no closing fence is made up at the end")
     XCTAssertEqual(reassemble(pieces), text)
   }
+
+  // MARK: a fence too long to copy at every cut
+
+  /** Codex's case: a 3,000-backtick fence around 1,000 characters made 6,001- and 6,258-byte pieces. */
+  func testAThreeThousandBacktickFenceStaysCapped() {
+    let fence = String(repeating: "`", count: 3_000)
+    let text = fence + "\n" + String(repeating: "a", count: 1_000) + "\n" + fence
+    let pieces = MarkdownText.pieces(text)
+    assertCapped(pieces)
+    XCTAssertFalse(pieces.contains(where: \.reopened), "a fence that long is never copied")
+    XCTAssertEqual(reassemble(pieces), text)
+  }
+
+  func testAFiveThousandBacktickFenceStaysCapped() {
+    let fence = String(repeating: "`", count: 5_000)
+    let body = (1...600).map { "row \($0) " + String(repeating: "z", count: 40) }.joined(separator: "\n\n")
+    let text = "Look:\n\n" + fence + "\n" + body + "\n" + String(repeating: "q", count: 9_000) + "\n" + fence + "\n\nend"
+    let pieces = MarkdownText.pieces(text)
+    XCTAssertGreaterThan(pieces.count, 5)
+    assertCapped(pieces)
+    XCTAssertEqual(reassemble(pieces), text, "every character is still there, in order")
+    XCTAssertEqual(pieces.reduce(0) { $0 + $1.text.filter { $0 == "`" }.count }, 10_000, "the fences aren't copied")
+  }
+
+  /** Either side of the longest fence that is still copied at a cut, and the fences around it. */
+  func testFenceLengthsAroundTheLimitStayCapped() {
+    let longest = (MarkdownText.hardCap - MarkdownText.minLine) / 2 - 1
+    for count in [3, 500, 2_000, longest, longest + 1, 3_000, 4_499, 4_500, 4_501, 5_000] {
+      let fence = String(repeating: "`", count: count)
+      let body = (1...200).map { "line \($0) " + String(repeating: "y", count: 60) }.joined(separator: "\n\n")
+      let text = fence + "\n" + body + "\n" + String(repeating: "w", count: 7_000) + "\n" + fence
+      let pieces = MarkdownText.pieces(text)
+      for (i, p) in pieces.enumerated() {
+        XCTAssertLessThanOrEqual(p.text.utf8.count, MarkdownText.hardCap, "fence \(count): piece \(i) of \(pieces.count)")
+      }
+      XCTAssertEqual(reassemble(pieces), text, "fence \(count)")
+      if count <= longest { XCTAssertTrue(pieces.contains(where: \.reopened), "fence \(count) is still copied at cuts") }
+      else { XCTAssertFalse(pieces.contains(where: \.reopened), "fence \(count) is not") }
+    }
+  }
 }
