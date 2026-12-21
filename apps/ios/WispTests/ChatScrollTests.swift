@@ -55,6 +55,113 @@ final class ChatScrollTests: XCTestCase {
     XCTAssertFalse(off.last!)
   }
 
+  // MARK: following a reply as it streams in
+
+  private typealias Follow = ChatScroll.StreamFollow
+
+  func testFirstChunkFollowsAtOnce() {
+    var f = Follow()
+    f.height = 1000
+    XCTAssertEqual(f.chunk(at: 10), .now)
+  }
+
+  func testChunksInsideTheIntervalWaitForItsEnd() {
+    var f = Follow()
+    f.height = 1000
+    XCTAssertEqual(f.chunk(at: 10), .now)
+    f.height = 1020
+    guard case .after(let wait) = f.chunk(at: 10.05) else { return XCTFail("a chunk 50 ms later waits") }
+    XCTAssertEqual(wait, Follow.interval - 0.05, accuracy: 0.0001)
+    XCTAssertEqual(f.chunk(at: 10 + Follow.interval), .now, "and follows when the interval is up")
+  }
+
+  /** A burst of chunks (one per token) follows at most once per interval. */
+  func testABurstFollowsAtMostOncePerInterval() {
+    var f = Follow()
+    var follows: [Double] = []
+    var height: CGFloat = 1000
+    for tick in 0..<200 {
+      let now = Double(tick) * 0.01 // 100 chunks a second for 2 s
+      height += 4
+      f.height = height
+      if f.chunk(at: now) == .now { follows.append(now) }
+    }
+    XCTAssertLessThanOrEqual(follows.count, Int(2 / Follow.interval) + 1)
+    XCTAssertGreaterThanOrEqual(follows.count, Int(2 / Follow.interval) - 1, "but it still keeps up")
+    for (a, b) in zip(follows, follows.dropFirst()) { XCTAssertGreaterThanOrEqual(b - a, Follow.interval - 0.0001) }
+  }
+
+  func testNothingNewBelowNoFollow() {
+    var f = Follow()
+    f.height = 1000
+    XCTAssertEqual(f.chunk(at: 10), .now)
+    XCTAssertEqual(f.chunk(at: 11), .skip, "same height: the end is already in view")
+    XCTAssertFalse(f.looping)
+    f.height = 1040
+    XCTAssertEqual(f.chunk(at: 12), .now)
+  }
+
+  /** The lazy list flipping between two estimates: the follow stops instead of chasing it. */
+  func testAHeightComingBackStopsFollowing() {
+    var f = Follow()
+    var t = 0.0
+    func next(_ h: CGFloat) -> Follow.Decision { f.height = h; t += 1; return f.chunk(at: t) }
+    XCTAssertEqual(next(3172), .now)
+    XCTAssertEqual(next(3594), .now)
+    XCTAssertEqual(next(3649), .now)
+    XCTAssertEqual(next(3594), .skip, "a height that comes back is the loop")
+    XCTAssertTrue(f.looping)
+    XCTAssertEqual(next(3649), .skip, "and it stays stopped")
+    XCTAssertEqual(next(9999), .skip, "even for a new height, until something real happens")
+    f.reset()
+    XCTAssertEqual(next(3594), .now, "a new message, a send or ↓ starts it again")
+  }
+
+  func testOscillatingHeightsFollowOnlyAFewTimes() {
+    var f = Follow()
+    var follows = 0
+    for i in 0..<1000 {
+      f.height = i.isMultiple(of: 2) ? 3594 : 3649
+      if f.chunk(at: Double(i)) == .now { follows += 1 }
+    }
+    XCTAssertLessThanOrEqual(follows, 2)
+  }
+
+  func testOldHeightsAreForgotten() {
+    var f = Follow()
+    var t = 0.0
+    f.height = 100; XCTAssertEqual(f.chunk(at: t), .now)
+    for h in 1...Follow.remembered { t += 1; f.height = CGFloat(1000 + h); XCTAssertEqual(f.chunk(at: t), .now) }
+    t += 1; f.height = 100
+    XCTAssertEqual(f.chunk(at: t), .now, "a height from long ago is not a loop")
+  }
+
+  func testNoFollowWhileAway() {
+    var f = Follow()
+    f.height = 1000
+    f.away = true
+    XCTAssertEqual(f.chunk(at: 10), .skip)
+    f.away = false
+    XCTAssertEqual(f.chunk(at: 10), .now)
+  }
+
+  func testScrollingYourselfHoldsUntilYouAreBackAtTheEnd() {
+    var f = Follow()
+    var t = 0.0
+    func next() -> Follow.Decision { f.height += 30; t += 1; return f.chunk(at: t) }
+    f.height = 1000
+    XCTAssertEqual(next(), .now)
+    f.userScrolled()
+    XCTAssertEqual(next(), .skip, "dragging: hands off")
+    f.scrollStopped(distance: 200)
+    XCTAssertEqual(next(), .skip, "stopped short of the end: still hands off")
+    f.scrollStopped(distance: Follow.atEnd)
+    XCTAssertEqual(next(), .now, "back at the end: following again")
+    f.userScrolled()
+    f.reset()
+    XCTAssertEqual(next(), .now, "the ↓ button or a new message also ends the hold")
+  }
+
   func testDistanceFromTheEnd() {
     XCTAssertEqual(ChatScroll.distance(contentHeight: 2000, offsetY: 1200, containerHeight: 800), 0)
     XCTAssertEqual(ChatScroll.distance(contentHeight: 2000, offsetY: 700, containerHeight: 800), 500)

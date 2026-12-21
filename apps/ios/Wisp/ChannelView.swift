@@ -36,6 +36,8 @@ struct ChannelView: View {
   /** scrolled up away from the newest message: the ↓ shows (round 11) */
   @State private var away = false
   @State private var jumpDown = 0
+  /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
+  @State private var follower = StreamFollower()
   /** the agent's panel (board 10): how far it has slid in, while dragging and once open */
   @State private var drag: CGFloat = 0
   @State private var panelOpen = false
@@ -172,10 +174,12 @@ struct ChannelView: View {
     .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in
       let now = ChatScroll.away(band, was: away)
       if now != away { away = now }
+      follower.state.away = now
     }
-    .onChange(of: jumpDown) { Bottom.follow(proxy) }
-    .onChange(of: list.last?.id) { Bottom.follow(proxy) }
-    .onChange(of: store.liveLength) { Bottom.follow(proxy) }
+    .followsStreaming(follower)
+    .background { StreamWatch(channelId: channel.id, thread: nil, proxy: proxy, follower: follower) }
+    .onChange(of: jumpDown) { follower.reset(); Bottom.follow(proxy) }
+    .onChange(of: list.last?.id) { follower.reset(); Bottom.follow(proxy) }
     // a lazy stack measures tall rows (a long reply) only as they're laid out, so the first scroll
     // to the end can land past it and show nothing; settle on the real end once layout is done
     .task(id: list.last?.id) {
@@ -392,6 +396,8 @@ struct ThreadView: View {
   /** in a DM's thread, what the agent runs on: the same quiet line over the message box */
   @State private var run = RunInfo()
   @State private var showRun = false
+  /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
+  @State private var follower = StreamFollower()
 
   private var root: Message? { store.message(ref.rootId, in: ref.channelId) }
   private var replies: [Message] { store.threads[ref.rootId] ?? [] }
@@ -490,8 +496,12 @@ struct ThreadView: View {
       .messageArrivals(store.streaming(in: ref.channelId, thread: ref.rootId).map(\.id), settled: settled)
     }
     .defaultScrollAnchor(.bottom)
-    .onChange(of: replies.last?.id) { Bottom.follow(proxy) }
-    .onChange(of: store.liveLength) { Bottom.follow(proxy) }
+    .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in
+      follower.state.away = ChatScroll.away(band, was: follower.state.away)
+    }
+    .followsStreaming(follower)
+    .background { StreamWatch(channelId: ref.channelId, thread: ref.rootId, proxy: proxy, follower: follower) }
+    .onChange(of: replies.last?.id) { follower.reset(); Bottom.follow(proxy) }
     .environment(\.scrollToMessage) { id in
       withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
       flashed = id
@@ -687,6 +697,140 @@ enum ChatScroll {
     case .between: was
     }
   }
+
+  /**
+   * When a reply streaming in should pull the chat to its end.
+   *
+   * It used to be every streamed chunk, animated, whether or not you were at the end. Each animated
+   * scroll made the lazy list lay out and estimate rows again, the next chunk started another, and on a
+   * long chat the main thread never caught up. Now:
+   * - at most one follow per `interval`; a chunk inside it asks for one follow when the interval ends;
+   * - none while you're away from the end, or after you've scrolled yourself until you're back at it;
+   * - none when the content's height hasn't changed since the last follow (nothing new below);
+   * - none once the height comes back to one it had at an earlier follow: the lazy list is flipping between
+   *   estimates (3594, 3649, 3594, ...), and chasing it is what hung the app. A new message, a send or the
+   *   ↓ button starts following again (`reset`).
+   */
+  struct StreamFollow: Equatable {
+    /** seconds between two follows */
+    static let interval: Double = 0.18
+    /** how many heights at past follows are remembered, to spot one coming back */
+    static let remembered = 6
+    /** this close to the end, a scroll of your own that stops there lets following start again */
+    static let atEnd: CGFloat = 32
+
+    enum Decision: Equatable {
+      /** scroll to the end now, without an animation */
+      case now
+      /** ask again after this many seconds (one follow when the interval ends) */
+      case after(Double)
+      case skip
+    }
+
+    /** the chat is away from its end (the ↓ button shows) */
+    var away = false
+    /** the content's height as last laid out */
+    var height: CGFloat = 0
+    /** you scrolled yourself while it streamed: leave the scroll to you */
+    private(set) var held = false
+    /** the height came back to an earlier one: stop until something real happens */
+    private(set) var looping = false
+    private(set) var lastFollow: Double = -.infinity
+    private(set) var followed: [CGFloat] = []
+
+    /** A streamed chunk arrived at `now` (seconds, any monotonic clock). */
+    mutating func chunk(at now: Double) -> Decision {
+      if away || held || looping { return .skip }
+      let wait = Self.interval - (now - lastFollow)
+      // within a millisecond is on time (clock arithmetic leaves a few 1e-16 s over)
+      if wait > 0.001 { return .after(wait) }
+      if let last = followed.last, height == last { return .skip }
+      if followed.contains(height) { looping = true; return .skip }
+      followed.append(height)
+      if followed.count > Self.remembered { followed.removeFirst() }
+      lastFollow = now
+      return .now
+    }
+
+    /** You started dragging the chat. */
+    mutating func userScrolled() { held = true }
+
+    /** A scroll stopped this far from the end: back at the end, following starts again. */
+    mutating func scrollStopped(distance: CGFloat) {
+      if distance <= Self.atEnd { held = false }
+    }
+
+    /** Something real happened (a new message, a send, the ↓ button): follow again from here. */
+    mutating func reset() {
+      held = false
+      looping = false
+      followed = []
+      lastFollow = -.infinity
+    }
+  }
+}
+
+/**
+ * Carries out ChatScroll.StreamFollow for one chat. A class kept in @State, so its bookkeeping changes
+ * while a reply streams without making SwiftUI redraw the chat.
+ */
+@MainActor final class StreamFollower {
+  var state = ChatScroll.StreamFollow()
+  private var pending: Task<Void, Never>?
+
+  /** A chunk of a reply streamed in here. */
+  func chunk(_ proxy: ScrollViewProxy) {
+    switch state.chunk(at: CACurrentMediaTime()) {
+    case .now:
+      Bottom.jump(proxy)
+    case .after(let wait):
+      guard pending == nil else { return }
+      pending = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(wait))
+        guard let self, !Task.isCancelled else { return }
+        self.pending = nil
+        self.chunk(proxy)
+      }
+    case .skip:
+      break
+    }
+  }
+
+  func reset() {
+    pending?.cancel()
+    pending = nil
+    state.reset()
+  }
+}
+
+/**
+ * Watches the words streaming into one chat (or thread) and hands each change to the follower. Its own view,
+ * so a streamed word re-runs this tiny body and not the chat's, which lists every message.
+ */
+struct StreamWatch: View {
+  @Environment(Store.self) private var store
+  var channelId: String
+  var thread: String?
+  var proxy: ScrollViewProxy
+  var follower: StreamFollower
+
+  var body: some View {
+    Color.clear.frame(width: 0, height: 0)
+      .onChange(of: store.liveLength(in: channelId, thread: thread)) { follower.chunk(proxy) }
+      .accessibilityHidden(true)
+  }
+}
+
+extension View {
+  /** Tells the follower the content's height and when you scroll yourself; nothing here redraws the chat. */
+  func followsStreaming(_ follower: StreamFollower) -> some View {
+    self
+      .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in follower.state.height = height }
+      .onScrollPhaseChange { _, phase, context in
+        if phase == .interacting { follower.state.userScrolled() }
+        else if phase == .idle { follower.state.scrollStopped(distance: ChatScroll.distance(context.geometry)) }
+      }
+  }
 }
 
 /** The end of a conversation, where new messages scroll into view. */
@@ -702,6 +846,13 @@ enum Bottom {
 
   static func follow(_ proxy: ScrollViewProxy) {
     withAnimation(Motion.settle) { proxy.scrollTo(id, anchor: .bottom) }
+  }
+
+  /** To the end without an animation, for a reply streaming in. */
+  static func jump(_ proxy: ScrollViewProxy) {
+    var t = Transaction()
+    t.disablesAnimations = true
+    withTransaction(t) { proxy.scrollTo(id, anchor: .bottom) }
   }
 }
 

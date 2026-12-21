@@ -44,5 +44,10 @@ extension Store {
   }
 
   var liveLength: Int { liveRuns.values.reduce(0) { $0 + $1.text.count } }
+
+  /** How much has streamed into this channel (or thread) so far: what a chat follows while it's written. */
+  func liveLength(in channelId: String, thread: String?) -> Int {
+    liveRuns.values.reduce(0) { $1.channelId == channelId && $1.threadId == thread ? $0 + $1.text.count : $0 }
+  }
 }
 
