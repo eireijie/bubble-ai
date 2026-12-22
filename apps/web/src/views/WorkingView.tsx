@@ -104,8 +104,11 @@ function NowRow({ s, ctx }: { s: Session; ctx: RowContext }) {
             <button type="button" onClick={() => ctx.onChat(s)} aria-label={`Tell ${s.agentName} something`} title="Open chat" className={ICON}>
               <MessageCircle size={16} strokeWidth={1.8} aria-hidden />
             </button>
-            <button type="button" onClick={() => ctx.onStop(s)} aria-label={`Stop ${s.agentName}`} title="Stop" className={cx(ICON, "border! border-line2! text-ink!")}>
-              <Square size={14} strokeWidth={1.8} aria-hidden />
+            <button type="button" onClick={() => ctx.onStop(s)} aria-label={`Stop ${s.agentName}`} title="Stop" className={cx(ICON, "text-ink!")}>
+              {/* the frame stays 32 where the target grows to 44 */}
+              <span className="grid size-8 place-items-center rounded-[8px] border border-line2">
+                <Square size={14} strokeWidth={1.8} aria-hidden />
+              </span>
             </button>
           </div>
         )}
@@ -131,7 +134,9 @@ function NowRow({ s, ctx }: { s: Session; ctx: RowContext }) {
 
 function FinishedRow({ s, ctx }: { s: Session; ctx: RowContext }) {
   const failed = s.state === "failed";
-  const what = failed ? (s.note ?? "Something went wrong.") : s.state === "stopped" ? (s.asked ? `Stopped · ${s.asked}` : "Stopped") : s.asked;
+  // "@fern sort these" in a team chat: the row already says whose it is
+  const asked = s.asked.startsWith(`@${s.agentHandle} `) ? s.asked.slice(s.agentHandle.length + 2) : s.asked;
+  const what = failed ? (s.note ?? "Something went wrong.") : s.state === "stopped" ? (asked ? `Stopped · ${asked}` : "Stopped") : asked;
   const again = s.retryable ? { label: "Try again", run: ctx.onRetry } : !s.threadId ? { label: "Start fresh", run: ctx.onFresh } : null;
   return (
     <li className="border-t border-line first:border-t-0">
@@ -243,7 +248,7 @@ export function WorkingView({ onBack }: { onBack?: () => void }) {
 
   return (
     <div className={cx("flex min-h-0 flex-1 flex-col", popup && "md:min-h-[min(636px,calc(100vh-100px))]")}>
-      <header className={cx("flex h-[62px] shrink-0 items-center gap-2 pl-6 pr-4 max-md:pl-3 max-md:pt-[env(safe-area-inset-top)] max-md:h-auto max-md:py-2", popup && "md:pr-[54px]")}>
+      <header className={cx("flex h-[62px] shrink-0 items-center gap-2 pl-6 pr-4 max-md:pl-3 max-md:h-auto max-md:pb-2 max-md:pt-[max(0.5rem,env(safe-area-inset-top))]", popup && "md:pr-[54px]")}>
         {onBack && (
           <button type="button" className="circle md:hidden!" onClick={onBack} aria-label="Back">
             <ChevronLeft size={22} aria-hidden />

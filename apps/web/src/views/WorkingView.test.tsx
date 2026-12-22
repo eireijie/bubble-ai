@@ -63,6 +63,11 @@ describe("Working now rows", () => {
     expect(html).toContain("Nobody&#x27;s working right now.");
   });
 
+  it("drops the agent's own @name from what it was asked", () => {
+    const html = render([session("fern", { state: "done", finishedAt: at, asked: "@fern sort the invoices" })]);
+    expect(html).toContain(">sort the invoices<");
+  });
+
   it("shows a row's note, loading quietly, a failed load, and nothing running", () => {
     expect(render([session("A")], { notes: { A: { text: "Couldn't stop it.", bad: true } } })).toMatch(/role="alert"[^>]*>Couldn&#x27;t stop it\./);
     expect(render(null)).toMatch(/sr-only[^>]*>Loading</);
