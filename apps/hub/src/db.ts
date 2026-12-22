@@ -372,6 +372,15 @@ CREATE TABLE IF NOT EXISTS handoff_reads (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, path TEXT NOT NULL, read_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, path)
 );
+-- what a run is doing and the sub-agents its app started (sessions.ts)
+CREATE TABLE IF NOT EXISTS run_activity (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  started_at TEXT, last_at TEXT, step TEXT, steps_json TEXT NOT NULL DEFAULT '[]', subagents_json TEXT NOT NULL DEFAULT '[]',
+  steerable INTEGER NOT NULL DEFAULT 0,
+  -- a device that was offline when its run was stopped: it's told when it's back
+  stop_node TEXT
+);
+CREATE INDEX IF NOT EXISTS runs_by_chat ON runs(agent_id, channel_id, thread_id, created_at);
 `;
 
 /** Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS won't add them to existing databases. */
