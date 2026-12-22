@@ -1,4 +1,4 @@
-import { BookOpen, Brain, LifeBuoy, ListChecks, ListTodo, Monitor, Settings, SlidersHorizontal, SquareTerminal, Store, type LucideIcon, LayoutTemplate } from "lucide-react";
+import { Activity, BookOpen, Brain, Folder, LifeBuoy, ListChecks, ListTodo, Monitor, Settings, SlidersHorizontal, SquareTerminal, Store, type LucideIcon, LayoutTemplate } from "lucide-react";
 import { BubbleIcon } from "./icons.tsx";
 import { FEATURE_INFO, FEATURE_KEYS, type FeatureKey } from "@bubble-ai/core";
 import type { Route, SettingsPage } from "../router.ts";
@@ -51,6 +51,8 @@ export const PLACES: Place[] = [
   { key: "computers", label: "Computers", words: "screens screen vm devices machines desktop watch take over", icon: Monitor, to: { view: "computers", computerId: null }, noGuests: true },
   { key: "add", label: "Marketplace", words: "connect apps and skills store shop connectors connected integrations install gmail slack mcp", icon: Store, to: { view: "marketplace" } },
   { key: "memory", label: "Memory", words: "notes vault knows remember knowledge", icon: BookOpen, to: { view: "vault", path: null } },
+  { key: "files", label: "Files", words: "documents docs folder pdf upload drive shared", icon: Folder, to: { view: "files", path: null } },
+  { key: "working", label: "Working now", words: "running sessions stop busy active helpers subagents", icon: Activity, to: { view: "working" }, noGuests: true },
   { key: "tasks", label: "Tasks", words: "work board todo to do", icon: ListTodo, to: { view: "tasks" }, noGuests: true },
   { key: "code", label: "Code", words: "terminal terminals shell coding", icon: SquareTerminal, to: { view: "code" }, feature: "code", noGuests: true },
   ...ITEM_PLACES,

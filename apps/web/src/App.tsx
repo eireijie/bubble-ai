@@ -45,6 +45,10 @@ const AboutView = lazyView(() => import("./views/AboutView.tsx").then((m) => m.A
 const ComputersView = lazyView(() => import("./views/ComputersView.tsx").then((m) => m.ComputersView));
 const TasksView = lazyView(() => import("./views/TasksView.tsx").then((m) => m.TasksView));
 const NewTask = lazyView(() => import("./views/TasksView.tsx").then((m) => m.NewTask));
+const FilesView = lazyView(() => import("./views/FilesView.tsx").then((m) => m.FilesView));
+const PasswordsView = lazyView(() => import("./views/PasswordsView.tsx").then((m) => m.PasswordsView));
+const WorkingView = lazyView(() => import("./views/WorkingView.tsx").then((m) => m.WorkingView));
+const SharedAgentView = lazyView(() => import("./views/SharedAgentView.tsx").then((m) => m.SharedAgentView));
 const CodeView = lazyView(() => import("./views/CodeView.tsx").then((m) => m.CodeView));
 const MarketplaceView = lazyView(() => import("./views/MarketplaceView.tsx").then((m) => m.MarketplaceView));
 const HelpView = lazyView(() => import("./views/HelpView.tsx").then((m) => m.HelpView));
@@ -313,6 +317,14 @@ function Workspace() {
         return <AboutView onBack={phone ? toYou : undefined} />;
       case "tasks":
         return <TasksView onBack={phone ? toYou : undefined} />;
+      case "files":
+        return <FilesView path={route.path} onBack={phone ? toYou : undefined} />;
+      case "passwords":
+        return <PasswordsView itemId={route.itemId} onBack={phone ? toYou : undefined} />;
+      case "working":
+        return <WorkingView onBack={phone ? toYou : undefined} />;
+      case "shared":
+        return <SharedAgentView code={route.code} onBack={phone ? toYou : undefined} />;
       case "code":
         // its Back sits in Code's own bar, beside the pill, so there is no empty row above it
         return <CodeView back={phone ? href({ view: "you" }) : undefined} />;
@@ -428,6 +440,12 @@ function popupLabel(r: Route): string {
       return "Memory";
     case "tasks":
       return "Tasks";
+    case "passwords":
+      return "Passwords";
+    case "working":
+      return "Working now";
+    case "shared":
+      return "Add an agent";
     case "marketplace":
     case "connectors":
     case "skills":

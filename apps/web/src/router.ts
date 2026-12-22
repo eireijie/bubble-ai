@@ -9,6 +9,10 @@ import { useMemo, useSyncExternalStore } from "react";
  *   #/agents[/<agentId>[/<tab>]]     agents and their settings
  *   #/about                          what agents remember about you
  *   #/tasks                          work handed to agents, by status
+ *   #/files[/<path>]                 files people and agents share: folders, docs and PDFs
+ *   #/passwords[/<itemId>]           sign-ins, keys and private notes, and which agents may use them
+ *   #/working                        what every agent is doing right now, with Stop
+ *   #/shared/<code>                  adding an agent someone shared
  *   #/computers[/<id>[/teach/<agentId>]]  devices and their agents' computers, live view, teaching a task
  *   #/computers/d/<nodeId>           one device's page (#/nodes[/<nodeId>] still lands here)
  *   #/marketplace[/<section>][/for/<agentId>]  apps and skills to get, and what devices already have (MARKET_SECTIONS); "for" adds to one agent
@@ -39,6 +43,10 @@ export type Route =
   | { view: "agents"; agentId: string | null; tab?: AgentTab | null }
   | { view: "about" }
   | { view: "tasks" }
+  | { view: "files"; path: string | null }
+  | { view: "passwords"; itemId: string | null }
+  | { view: "working" }
+  | { view: "shared"; code: string | null }
   | { view: "computers"; computerId: string | null; teach?: string | null; deviceId?: string | null; /** its live screen (#/computers/<id>/watch) */ watch?: boolean }
   | { view: "marketplace"; section?: MarketSection | null; app?: string | null; /** adding for one agent: what is added goes to it alone */ forAgent?: string | null; /** This computer, showing one device's finds (#/marketplace/devices/<nodeId>) */ device?: string | null }
   | { view: "connectors" }
@@ -66,7 +74,7 @@ export const SETTINGS_CLOSING = "wisp:settings-closing";
 
 export function routeForRole(route: Route, role?: "owner" | "member" | "guest"): Route {
   // computers and terminals (Code) are for people who can change devices: not guests
-  return role === "guest" && (route.view === "computers" || route.view === "code") ? { view: "dashboard" } : route;
+  return role === "guest" && (route.view === "computers" || route.view === "code" || route.view === "passwords" || route.view === "working" || route.view === "shared") ? { view: "dashboard" } : route;
 }
 
 export function parseRoute(hash: string): Route {
@@ -114,6 +122,14 @@ export function parseRoute(hash: string): Route {
       return { view: "about" };
     case "tasks":
       return { view: "tasks" };
+    case "files":
+      return { view: "files", path: parts.slice(1).join("/") || null };
+    case "passwords":
+      return { view: "passwords", itemId: parts[1] ?? null };
+    case "working":
+      return { view: "working" };
+    case "shared":
+      return { view: "shared", code: parts[1] ?? null };
     case "computers":
       if (parts[1] === "d") return { view: "computers", computerId: null, deviceId: parts[2] ?? null };
       return { view: "computers", computerId: parts[1] ?? null, teach: parts[2] === "teach" ? (parts[3] ?? null) : null, ...(parts[1] && parts[2] === "watch" ? { watch: true } : {}) };
@@ -179,6 +195,14 @@ export function href(r: Route): string {
       return "#/about";
     case "tasks":
       return "#/tasks";
+    case "files":
+      return "#/files" + (r.path ? "/" + r.path.split("/").map(encodeURIComponent).join("/") : "");
+    case "passwords":
+      return "#/passwords" + (r.itemId ? `/${encodeURIComponent(r.itemId)}` : "");
+    case "working":
+      return "#/working";
+    case "shared":
+      return "#/shared" + (r.code ? `/${encodeURIComponent(r.code)}` : "");
     case "computers":
       return "#/computers" + (r.deviceId ? `/d/${r.deviceId}` : r.computerId ? `/${r.computerId}${r.teach ? `/teach/${r.teach}` : r.watch ? "/watch" : ""}` : "");
     case "settings":
@@ -228,7 +252,7 @@ export function go(r: Route) {
 /**
  * Desktops open most places as a pop-up over the chat, not as a page (canvas "Calmer layout",
  * board B): these addresses are the pop-up, and the page under it is the last address that wasn't
- * one. What stays a page: chats, Code, Memory (laid out like Obsidian, it needs the whole window),
+ * one. What stays a page: chats, Code, Files, Memory (laid out like Obsidian, it needs the whole window),
  * a computer's live screen and Teach, onboarding, sign-in, join, authorize and the desk buddy.
  */
 export function isDialogRoute(r: Route): boolean {
@@ -242,6 +266,9 @@ export function isDialogRoute(r: Route): boolean {
     case "skills":
     case "help":
     case "about":
+    case "passwords":
+    case "working":
+    case "shared":
       return true;
     case "computers":
       // the list and one computer's or device's sheet; a computer's live screen and Teach need the whole window
@@ -260,12 +287,12 @@ export type PopupSize = "large" | "medium" | "profile" | "apps" | "account";
  */
 export function popupSize(r: Route): PopupSize {
   // one agent's profile: its own 760 wide, between the two
-  if (r.view === "agents" && r.agentId) return "profile";
+  if ((r.view === "agents" && r.agentId) || r.view === "working") return "profile";
   // your Profile, the settings home: 820 wide, two columns
   if (r.view === "settings" && !r.page) return "account";
   // Connect apps (round 8): its own 940 × 690 glass pop-up
   if (r.view === "marketplace" || r.view === "connectors" || r.view === "skills") return "apps";
-  if (r.view === "dashboard" || (r.view === "agents" && !r.agentId) || r.view === "help" || r.view === "about") return "medium";
+  if (r.view === "dashboard" || (r.view === "agents" && !r.agentId) || r.view === "help" || r.view === "about" || r.view === "shared") return "medium";
   return "large";
 }
 

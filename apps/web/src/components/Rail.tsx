@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Apple, Brain, Compass, ChevronsUpDown, FolderPlus, HardDrive, ListChecks, MessageSquarePlus, Monitor, Package, PanelLeftOpen, Puzzle, Search, Settings, SquareTerminal, Users } from "lucide-react";
+import { Activity, Folder, KeyRound, Apple, Brain, Compass, ChevronsUpDown, FolderPlus, HardDrive, ListChecks, MessageSquarePlus, Monitor, Package, PanelLeftOpen, Puzzle, Search, Settings, SquareTerminal, Users } from "lucide-react";
 import { PlusLine } from "./r11Icons.tsx";
 import { BubbleIcon } from "./icons.tsx";
 import type { FeatureKey, Section } from "@bubble-ai/core";
@@ -389,11 +389,14 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
   const explore = (compact = false) => (
     <Menu align="left" items={[
       { label: "Memory", icon: <Brain {...mi} />, onSelect: () => go({ view: "vault", path: null }) },
+      { label: "Files", icon: <Folder {...mi} />, onSelect: () => go({ view: "files" as const, path: null }) },
+      ...(!isGuest ? [{ label: "Passwords", icon: <KeyRound {...mi} />, onSelect: () => go({ view: "passwords" as const, itemId: null }) }] : []),
       ...(!isGuest ? [{ label: "Computers", icon: <Monitor {...mi} />, onSelect: () => go({ view: "computers" as const, computerId: null }) }] : []),
       { label: "Skills & apps", icon: <Puzzle {...mi} />, onSelect: () => go({ view: "marketplace", section: null }) },
       ...(!isGuest ? [{ label: "Community mods", icon: <Package {...mi} />, onSelect: () => go({ view: "marketplace" as const, section: "mods" as const }) }] : []),
       "divider",
       ...(!isGuest ? [
+        { label: "Working now", icon: <Activity {...mi} />, onSelect: () => go({ view: "working" as const }) },
         { label: "Tasks", icon: <ListChecks {...mi} />, onSelect: () => go({ view: "tasks" as const }) },
         { label: "Terminals", icon: <SquareTerminal {...mi} />, onSelect: () => go({ view: "code" as const }) },
       ] : []),
