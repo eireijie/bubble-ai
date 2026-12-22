@@ -26,6 +26,14 @@ export interface PushPrefs {
 export class Store {
   constructor(readonly db: Db) {}
 
+  /** told whenever a run is made or moves on, so the session list follows (sessions.ts) */
+  onRunChanged: ((run: { id: string; agentId: string; channelId: string; threadId: string | null }) => void) | null = null;
+
+  private runChanged(runId: string) {
+    const r = this.onRunChanged && this.run(runId);
+    if (r) this.onRunChanged!(r);
+  }
+
   // --- users & workspaces -------------------------------------------------
 
   userCount(): number {
@@ -1162,6 +1170,7 @@ export class Store {
     this.db
       .prepare("INSERT INTO runs (id, agent_id, channel_id, thread_id, trigger_message_id, status, hop, discussion_id, phase, requested_by, kind, extra_json, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)")
       .run(runId, r.agentId, r.channelId, r.threadId, r.triggerMessageId, r.hop, r.discussionId ?? null, r.phase ?? null, r.requestedBy ?? null, r.kind ?? null, extra, now());
+    this.runChanged(runId);
     return runId;
   }
 
@@ -1192,6 +1201,7 @@ export class Store {
   /** A waiting reply now answers `triggerMessageId`, with what it answered before folded in. */
   foldIntoRun(runId: string, triggerMessageId: string, extra: RunExtra) {
     this.db.prepare("UPDATE runs SET trigger_message_id = ?, extra_json = ? WHERE id = ? AND status = 'queued'").run(triggerMessageId, extraJson(extra), runId);
+    this.runChanged(runId);
   }
 
   /** Reply runs that took this message in (as their trigger or folded in), newest first. */
@@ -1251,11 +1261,15 @@ export class Store {
   setRunStatus(runId: string, status: "running" | "done" | "failed" | "cancelled", error?: string) {
     const finished = status === "running" ? null : now();
     this.db.prepare("UPDATE runs SET status = ?, error = ?, finished_at = ? WHERE id = ?").run(status, error ?? null, finished, runId);
+    this.runChanged(runId);
   }
 
   /** A run that never reached a device leaves no trace (a background check cancelled before it started). */
   deleteQueuedRun(runId: string) {
-    return this.db.prepare("DELETE FROM runs WHERE id = ? AND status = 'queued'").run(runId).changes > 0;
+    const run = this.run(runId);
+    const gone = this.db.prepare("DELETE FROM runs WHERE id = ? AND status = 'queued'").run(runId).changes > 0;
+    if (gone && run) this.onRunChanged?.(run);
+    return gone;
   }
 
   queuedRunsForNode(nodeId: string) {

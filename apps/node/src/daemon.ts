@@ -118,6 +118,8 @@ export class NodeDaemon {
   private backoff = 1000;
   private queues = new Map<string, Promise<void>>();
   private aborts = new Map<string, AbortController>();
+  /** runs whose app takes more words while it works, and how to send them */
+  private steers = new Map<string, (text: string) => Promise<boolean>>();
   /** Claude Code processes kept per chat between messages, when that's on */
   private live: LiveSessions | null;
   /** agents whose harness is running right here (not in a VM), with how many runs each: they may use this screen */
@@ -767,6 +769,11 @@ export class NodeDaemon {
       this.queues.set(msg.run.agentId, next.catch(() => undefined));
     } else if (msg.type === "cancel") {
       this.aborts.get(msg.runId)?.abort();
+    } else if (msg.type === "steer") {
+      const steer = this.steers.get(msg.runId);
+      void Promise.resolve(steer?.(msg.text) ?? false)
+        .catch(() => false)
+        .then((ok) => this.send({ type: "result", requestId: msg.requestId, ok }));
     } else if (msg.type === "review") {
       const answer = (p: Promise<unknown>) =>
         p.then(
@@ -952,6 +959,10 @@ export class NodeDaemon {
           place: inside ? vmPlace(vm!) : undefined,
           connection: credential && run.credential ? { provider: run.credential.provider, kind: run.credential.kind } : undefined,
           signal: abort.signal,
+          onSteerable: (steer) => {
+            this.steers.set(run.runId, steer);
+            this.send({ type: "run_steerable", runId: run.runId });
+          },
           options: this.cfg.harnessOptions?.[agent.harness],
         },
         (e) => {
@@ -1024,6 +1035,7 @@ export class NodeDaemon {
       this.log(`@${agent.handle} failed ${run.runId}: ${message}`);
     } finally {
       this.aborts.delete(run.runId);
+      this.steers.delete(run.runId);
       this.connectionDone(usedConnection);
       if (inside) await vm!.cleanupRun(run.runId).catch(() => {});
       // the first run in a VM since this started: tell the hub what's installed in there

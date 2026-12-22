@@ -9,6 +9,8 @@ export function guestMessage<T extends Message>(message: T): T {
 
 export function guestEvent(event: ClientEvent): ClientEvent | null {
   if (event.type === "computer" || event.type === "computer_removed") return null;
+  // what agents are working on, across chats, is for members
+  if (event.type === "session_changed" || event.type === "session_progress" || event.type === "session_removed") return null;
   if (event.type === "message" || event.type === "message_updated") return { ...event, message: guestMessage(event.message) };
   if (event.type === "run_event" && (event.event.type === "tool_call" || event.event.type === "tool_result") && computerTool(event.event.name)) return null;
   return event;

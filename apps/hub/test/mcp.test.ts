@@ -107,6 +107,8 @@ describe("wisp-mcp", () => {
       "next_check",
       "routine_list",
       "routine_save",
+      "session_list",
+      "session_stop",
       "settings_change",
       "settings_read",
       "setup_step",

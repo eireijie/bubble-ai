@@ -49,6 +49,7 @@ import { adoptShared, mayShareOnDemand, placeWaitingAgents } from "./shared-comp
 import { defaultDeviceUse } from "./device-defaults.ts";
 import { DeviceUse } from "./device-use.ts";
 import { ChatPlacements } from "./chat-placement.ts";
+import { Sessions } from "./sessions.ts";
 
 const CONTEXT_MESSAGES = 20;
 /** How long a reply on a device holds back the next one in its chat before the chat is let go (a device that lost the run). */
@@ -181,6 +182,7 @@ export class Hub {
   fetchImpl: typeof fetch = (...args) => fetch(...args);
   /** where Orgo computers' screens are (websockify); tests point it at a fake */
   orgoWs = "wss://www.orgo.ai";
+  readonly sessions: Sessions;
   /** git operations waiting for a device to answer */
   private pendingGit = new Map<string, { resolve: (r: { ok: boolean; output: string }) => void; timer: ReturnType<typeof setTimeout> }>();
 
@@ -190,6 +192,8 @@ export class Hub {
   ) {
     this.access = new MemoryAccess(store);
     this.memory = new AgentMemory(store, (wsId) => this.vault(wsId), this.access);
+    // before anything that starts or ends runs, so it hears about every one
+    this.sessions = new Sessions(this);
     this.discussions = new Discussions(this);
     this.flows = new TeamFlows(this);
     this.computers = new Computers(this);
@@ -342,6 +346,7 @@ export class Hub {
   /** Stop handling events and drop every connection (before the database closes). */
   shutdown() {
     this.closed = true;
+    this.sessions.shutdown();
     void this.reach.cloudflare.close();
     this.computers.shutdown();
     this.routines.stop();
@@ -376,7 +381,10 @@ export class Hub {
         if (guest) c.socket.send(JSON.stringify(guest));
       } else c.socket.send(data);
     }
-    if (!this.closed) this.apns.onEvent(workspaceId, event, only);
+    if (!this.closed) {
+      this.apns.onEvent(workspaceId, event, only);
+      this.sessions.onBroadcast(event);
+    }
   }
 
   /**
@@ -741,6 +749,7 @@ export class Hub {
         placeWaitingAgents(this, conn.workspaceId, conn.nodeId);
         for (const a of store.agentsOnNode(conn.nodeId)) this.broadcast(conn.workspaceId, { type: "agent_status", agentId: a.id, status: this.agentStatus(a) });
         this.computers.nodeBack(conn.nodeId);
+        this.sessions.deviceBack(conn.nodeId);
         this.sendConnectionsKeep(conn);
         this.sendSharedSignins(conn.nodeId);
         // the apps living on it say what tools they have, for agents on other devices
@@ -774,7 +783,12 @@ export class Hub {
         this.shelves.set(conn.nodeId, msg.items);
         return;
       }
+      case "run_steerable": {
+        if (this.ownedRun(conn, msg.runId)?.status === "running") this.sessions.steerable(msg.runId);
+        return;
+      }
       case "result": {
+        if (this.sessions.onResult(conn.nodeId, msg)) return;
         this.computers.onResult(conn.nodeId, msg);
         return;
       }
@@ -884,6 +898,9 @@ export class Hub {
         }
         // a person's own computer it used on "tell me after": it says so now, after the reply
     queueMicrotask(() => this.deviceUse.runEnded(run));
+        this.sessions.onRunEvent(run, msg.event);
+        // a sub-agent is news about the run, never part of its reply
+        if (msg.event.type === "subagent") return;
     const live = this.live.get(run.id) ?? { parts: [], text: "" };
         collect(live, msg.event);
         this.live.set(run.id, live);
@@ -2031,8 +2048,11 @@ export class Hub {
     const run = this.store.run(runId);
     if (!run || (run.status !== "queued" && run.status !== "running")) return false;
     const agent = this.store.agent(run.agentId);
-    const conn = agent?.nodeId ? this.nodes.get(agent.nodeId) : undefined;
+    // the device the run is on: a moved chat's replies run on the chat's device
+    const nodeId = agent && this.placements.nodeFor(agent, run);
+    const conn = nodeId ? this.nodes.get(nodeId) : undefined;
     if (conn) this.send(conn, { type: "cancel", runId });
+    else if (nodeId && run.status === "running") this.sessions.stopLater(runId, nodeId);
     this.store.setRunStatus(runId, "cancelled");
     this.live.delete(runId);
     this.runSkills.delete(runId);
@@ -2046,6 +2066,14 @@ export class Hub {
     if (agent) this.broadcast(agent.workspaceId, { type: "agent_status", agentId: agent.id, status: this.agentStatus(agent) });
     // stopping one participant doesn't stop the discussion; it goes on without them
     if (run.discussionId) void this.discussions.onRunFinished(run, "");
+    // what was added while it worked is answered next; after the caller is done, in case it stops that too
+    else if (!run.kind && run.status === "running") {
+      if (this.replying.get(this.replyKey(run))?.runId === runId) this.replying.delete(this.replyKey(run));
+      setImmediate(() => {
+        const next = !this.closed && this.store.waitingReply(run.agentId, run.channelId, run.threadId);
+        if (next) this.dispatchRun(next.id);
+      });
+    }
     return true;
   }
 

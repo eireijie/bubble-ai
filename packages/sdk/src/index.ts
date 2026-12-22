@@ -1,4 +1,4 @@
-import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
+import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo, Session, SessionState, SessionStep } from "@bubble-ai/core";
 
 export interface WispClientOptions {
   url: string; // hub base URL, e.g. http://localhost:4747
@@ -338,6 +338,34 @@ export class WispClient {
   /** An agent takes itself off a watch; a person stops it altogether. */
   stopWatch(watchId: string) {
     return this.request<{ ok: boolean }>("DELETE", `/api/watches/${watchId}`);
+  }
+  /** What agents are working on, one entry per agent and chat: a person sees chats they're in, an agent its own and those it made. */
+  sessions(opts: { state?: SessionState | SessionState[]; agent?: string; channel?: string; limit?: number; offset?: number } = {}) {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(opts)) if (v !== undefined) q.set(k, String(v));
+    return this.request<{ sessions: Session[]; total: number; next: number | null }>("GET", `/api/sessions?${q}`);
+  }
+  /** One session with its recent steps. */
+  session(id: string) {
+    return this.request<{ session: Session; steps: SessionStep[] }>("GET", `/api/sessions/${encodeURIComponent(id)}`);
+  }
+  stopSession(id: string) {
+    return this.request<{ stopped: number; offline: string[]; message: string }>("POST", `/api/sessions/${encodeURIComponent(id)}/stop`);
+  }
+  /** Every agent at once (owners only). */
+  stopAllSessions() {
+    return this.request<{ stopped: number; offline: string[]; message: string }>("POST", "/api/sessions/stop-all", { confirm: true });
+  }
+  /** More words for it: added to the working run where its app allows, else next in line. */
+  sendToSession(id: string, text: string) {
+    return this.request<{ delivery: "added" | "queued" | "started"; runId?: string; messageId: string; message: string }>("POST", `/api/sessions/${encodeURIComponent(id)}/send`, { text });
+  }
+  retrySession(id: string) {
+    return this.request<{ runId: string }>("POST", `/api/sessions/${encodeURIComponent(id)}/retry`);
+  }
+  /** A new conversation in the same chat; memory is kept. */
+  freshSession(id: string) {
+    return this.request<{ conversationId: string; message: string }>("POST", `/api/sessions/${encodeURIComponent(id)}/fresh`);
   }
   /** This agent's background settings for the person it works for, the organization's mods, and today's allowance. */
   mySettings() {

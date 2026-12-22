@@ -82,6 +82,7 @@ import { connectionProblem, registerModelsApi } from "./api-models.ts";
 import { modelsForHarness } from "./model-connections.ts";
 import { registerBackgroundApi } from "./api-background.ts";
 import { registerWatchesApi } from "./api-watches.ts";
+import { registerSessionsApi } from "./api-sessions.ts";
 import { registerLeadApi, workspaceLead } from "./lead.ts";
 import { registerJoinApi } from "./join.ts";
 import { registerDeviceSignInApi } from "./device-signin.ts";
@@ -3247,6 +3248,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerSetupPicksApi(app, hub, { need, parse });
   registerOnboardingApi(app, hub, { need, parse });
   registerWatchesApi(app, hub, { need, parse, requesterOf });
+  registerSessionsApi(app, hub, { need, parse, channelVisible });
   registerLeadApi(app, hub, { need, parse });
   registerUpdateApi(app, hub, { need });
   registerModApi(app, hub, { need, parse, requesterOf });

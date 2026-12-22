@@ -6,6 +6,7 @@ import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunResult } 
 import { codexCommands } from "./commands.ts";
 import { findSkills } from "./harness-formats.ts";
 import { commandVersion, execCommand, launched, runJsonl } from "./process.ts";
+import { codexSubAgentItem, codexSubThread } from "./subagents.ts";
 
 const SANDBOX: Record<AccessLevel, string> = { "read-only": "read-only", edit: "workspace-write", full: "danger-full-access" };
 
@@ -500,6 +501,8 @@ export const newServerRunState = (sessionId: string | null = null): ServerRunSta
  */
 export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
   const p = m?.params ?? {};
+  // another thread on this connection is a sub-agent's: its words and its turn ending aren't ours
+  if (p.threadId && st.sessionId && p.threadId !== st.sessionId) return codexSubThreadEvent(m, st);
   switch (m?.method) {
     case "thread/started":
       if (p.thread?.id && !st.sessionId) {
@@ -519,6 +522,7 @@ export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
     case "item/completed": {
       const it = p.item ?? {};
       const done = m.method === "item/completed";
+      if (it.type === "subAgentActivity" || it.type === "collabAgentToolCall") return codexSubAgentItem(it);
       if (it.type === "agentMessage") {
         if (!done) return [];
         st.finalText = it.text ?? "";
@@ -538,12 +542,9 @@ export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
       if (it.type === "webSearch" && done) return [{ type: "tool_call", name: "web_search", input: { query: it.query } }];
       return [];
     }
-    case "thread/tokenUsage/updated": {
-      // `last` is one model call; a turn's are added up (as exec's turn totals were)
-      const u = p.tokenUsage?.last;
-      if (u) st.tokens = { inputTokens: (st.tokens?.inputTokens ?? 0) + (u.inputTokens ?? 0), outputTokens: (st.tokens?.outputTokens ?? 0) + (u.outputTokens ?? 0) + (u.reasoningOutputTokens ?? 0), cachedInputTokens: (st.tokens?.cachedInputTokens ?? 0) + (u.cachedInputTokens ?? 0) };
+    case "thread/tokenUsage/updated":
+      addTokens(st, p.tokenUsage?.last);
       return [];
-    }
     case "error":
       if (p.willRetry) return [];
       st.error = p.error?.message ?? "error";
@@ -561,6 +562,22 @@ export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
     default:
       return [];
   }
+}
+
+/** `last` is one model call; a turn's are added up (as exec's turn totals were). */
+function addTokens(st: ServerRunState, u: any) {
+  if (u) st.tokens = { inputTokens: (st.tokens?.inputTokens ?? 0) + (u.inputTokens ?? 0), outputTokens: (st.tokens?.outputTokens ?? 0) + (u.outputTokens ?? 0) + (u.reasoningOutputTokens ?? 0), cachedInputTokens: (st.tokens?.cachedInputTokens ?? 0) + (u.cachedInputTokens ?? 0) };
+}
+
+/** A sub-agent thread's notification: what it costs counts, its tool calls show, nothing it writes does. */
+function codexSubThreadEvent(m: any, st: ServerRunState): AdapterEvent[] {
+  if (m.method === "thread/tokenUsage/updated") addTokens(st, m.params.tokenUsage?.last);
+  const it = m.params.item;
+  const done = m.method === "item/completed";
+  const out: AdapterEvent[] = codexSubThread(m, m.params.threadId);
+  if ((m.method === "item/started" || done) && (it?.type === "commandExecution" || it?.type === "mcpToolCall" || it?.type === "fileChange" || it?.type === "webSearch"))
+    out.push(...codexServerEvent({ method: m.method, params: { item: it } }, st));
+  return out;
 }
 
 /** Answers to what the app server asks mid-turn: nothing is approved here (the hub decides), so every ask is declined. Exported for tests. */
@@ -636,6 +653,13 @@ async function runAppServer(binary: string, input: RunInput, personal: string[],
             const turn = await call("turn/start", { threadId, input: [{ type: "text", text: input.prompt, text_elements: [] }] });
             if (turn.error) return giveUp();
             started = true;
+            const turnId = turn.result?.turn?.id;
+            if (turnId)
+              input.onSteerable?.(async (text) => {
+                if (ended) return false;
+                const r = await call("turn/steer", { threadId, input: [{ type: "text", text, text_elements: [] }], expectedTurnId: turnId });
+                return !r.error;
+              });
           } finally {
             clearTimeout(timer);
           }
@@ -686,6 +710,7 @@ export function parseCodexLine(m: any): AdapterEvent[] {
     case "item.completed": {
       const it = m.item ?? {};
       const done = m.type === "item.completed";
+      if (it.type === "collab_tool_call") return codexSubAgentItem(it);
       if (it.type === "agent_message" && done) return [{ type: "text", text: it.text ?? "" }];
       if (it.type === "command_execution")
         return done ? [{ type: "tool_result", name: "shell", output: { command: it.command, exit_code: it.exit_code, output: String(it.aggregated_output ?? "").slice(0, 4000) } }] : [{ type: "tool_call", name: "shell", input: { command: it.command } }];
