@@ -22,6 +22,20 @@ export const AgentEvent = z.discriminatedUnion("type", [
   /** something people should know about the run, kept with the reply ("connector X didn't start") */
   z.object({ type: z.literal("notice"), text: z.string().max(2000) }),
   z.object({ type: z.literal("error"), message: z.string() }),
+  /**
+   * A sub-agent the AI app started during the run, or news of it (sessions.ts): only what changed.
+   * Devices send it only when their app says so; the hub keeps it with the run and never shows it in chat.
+   */
+  z.object({
+    type: z.literal("subagent"),
+    id: z.string().min(1).max(200),
+    name: z.string().max(120).optional(),
+    task: z.string().max(4000).optional(),
+    state: z.enum(["working", "done", "failed", "stopped"]).optional(),
+    /** what it's doing, in plain words */
+    step: z.string().max(200).optional(),
+    tokens: z.number().int().nonnegative().optional(),
+  }),
   /** what a run actually used: reported by the harness once the reply is done */
   z.object({
     type: z.literal("usage"),
@@ -235,6 +249,8 @@ export const NodeToHub = z.discriminatedUnion("type", [
   z.object({ type: z.literal("shared_signin_renewed"), connectionId: z.string().max(64), secret: ConnectionSecret }),
   z.object({ type: z.literal("run_event"), runId: z.string(), event: AgentEvent }),
   z.object({ type: z.literal("run_done"), runId: z.string(), finalText: z.string() }),
+  /** this run's AI app takes more words while it works (`steer`) */
+  z.object({ type: z.literal("run_steerable"), runId: z.string() }),
   /** `reason` is why, as a code (see runFailureReason); devices from before it send none and the hub works it out */
   z.object({ type: z.literal("run_failed"), runId: z.string(), error: z.string(), reason: z.enum(RUN_FAILURE_REASONS).optional() }),
   z.object({ type: z.literal("git_done"), requestId: z.string(), ok: z.boolean(), output: z.string() }),
@@ -272,6 +288,8 @@ export const HubToNode = z.discriminatedUnion("type", [
   z.object({ type: z.literal("welcome"), nodeId: z.string(), vms: z.number().int().min(0).optional() }),
   z.object({ type: z.literal("run"), run: RunRequest }),
   z.object({ type: z.literal("cancel"), runId: z.string() }),
+  /** more words from the person who asked, for a run that's working; answered with a result (ok: the app took them) */
+  z.object({ type: z.literal("steer"), requestId: z.string(), runId: z.string(), text: z.string().max(20_000) }),
   /** merge a task branch into the base branch, in the device's checkout of the repo */
   z.object({ type: z.literal("merge"), requestId: z.string(), agentId: z.string(), repo: z.string(), branch: z.string(), base: z.string() }),
   /** Code's review side: a task branch's diff, its files or one file, or its checks; answered with git_done (JSON in output) */
@@ -438,7 +456,9 @@ export type ClientEvent =
   /** an owner switched optional features on or off (Settings → General → Mods) */
   | { type: "features"; features: import("./features.ts").Features }
   /** Apple mod settings, a Mac's permissions or the iPhone list changed: refetch GET /api/apple */
-  | { type: "apple_changed" };
+  | { type: "apple_changed" }
+  /** the session list changed (sessions.ts); not sent to guests */
+  | import("./sessions.ts").SessionEvent;
 
 /** Terminal ids start with this, so a binary frame goes to the right place. */
 export const TERM_PREFIX = "term_";
