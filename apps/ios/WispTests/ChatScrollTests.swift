@@ -262,6 +262,29 @@ final class LiveSlotsTests: XCTestCase {
     XCTAssertFalse(listChanged.on, "the list of runs did not change, so a chat's list is not told to redraw")
   }
 
+  /** The whole path a streamed word takes: the chat screen reads who works where, so nothing there may look changed. */
+  func testAStreamedWordDoesNotTouchWhatTheChatReads() {
+    let store = Store(loadSession: false, persistToken: { _ in })
+    func chunk(_ words: String, thread: String = "null") {
+      store.handle(Data(#"{"type":"run_event","runId":"r1","agentId":"a1","channelId":"c1","threadId":\#(thread),"event":{"type":"text","text":"\#(words)"}}"#.utf8))
+    }
+    chunk("Hi")
+    XCTAssertEqual(store.activity["a1"], "Writing…")
+    XCTAssertEqual(store.activityChannel["a1"], "c1")
+
+    let changed = Flag()
+    withObservationTracking {
+      _ = (store.activity, store.activityChannel, store.activityThread, store.activityPath, store.activitySteps, store.activityRun)
+    } onChange: { changed.on = true }
+    chunk(" there"); chunk(" again")
+    XCTAssertEqual(store.liveRuns["r1"]?.text, "Hi there again")
+    XCTAssertFalse(changed.on, "each of these redrew the whole message list, for every few words")
+
+    chunk(" now in a thread", thread: #""t1""#)
+    XCTAssertTrue(changed.on, "a real change is still seen")
+    XCTAssertEqual(store.activityThread["a1"], "t1")
+  }
+
   func testARunStartingOrEndingChangesTheSlots() {
     let store = Store(loadSession: false, persistToken: { _ in })
     text(store, run: "r2", "a")
@@ -276,5 +299,33 @@ final class LiveSlotsTests: XCTestCase {
     store.clearLive(agent: "a1")
     XCTAssertTrue(changed.on)
     XCTAssertTrue(store.liveSlots.isEmpty)
+  }
+}
+
+/** Times read straight from the hub's digits have to match what the formatters say. */
+final class WireDateTests: XCTestCase {
+  func testMatchesTheFormatters() throws {
+    let frac = ISO8601DateFormatter(); frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let plain = ISO8601DateFormatter()
+    // every 17 days and a bit from 1970 to past 2100: leap years, month ends, the 2000 and 2100 centuries
+    var t = 0.0
+    while t < 4_200_000_000 {
+      let d = Date(timeIntervalSince1970: t)
+      XCTAssertEqual(Wire.utc(plain.string(from: d)), d)
+      let read = try XCTUnwrap(Wire.utc(frac.string(from: d.addingTimeInterval(0.123))))
+      XCTAssertEqual(read.timeIntervalSince1970, t + 0.123, accuracy: 0.0005)
+      t += 1_500_007
+    }
+    for s in ["2024-02-29T00:00:00Z", "2100-02-28T23:59:59Z", "2000-02-29T12:00:00.000Z", "2026-12-31T23:59:59.999Z"] {
+      XCTAssertEqual(try XCTUnwrap(Wire.utc(s)).timeIntervalSince1970, try XCTUnwrap(plain.date(from: s) ?? frac.date(from: s)).timeIntervalSince1970, accuracy: 0.0005, s)
+    }
+  }
+
+  func testAnythingElseGoesToTheFormatters() {
+    for s in ["", "2026-12-21", "2026-12-21T19:15:04", "2026-12-21T19:15:04+02:00", "2026-12-21T19:15:04.Z", "2026-13-01T00:00:00Z", "2026-02-29T00:00:00Z", "2026-12-21 19:15:04Z", "2026-12-21T19:1x:04Z", "2026-12-21T25:00:00Z"] {
+      XCTAssertNil(Wire.utc(s), s)
+    }
+    XCTAssertEqual(Wire.date("2026-12-21T19:15:04+02:00"), Wire.date("2026-12-21T17:15:04Z"))
+    XCTAssertNotNil(Wire.date("2026-12-21"))
   }
 }

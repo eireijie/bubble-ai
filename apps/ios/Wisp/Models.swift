@@ -622,7 +622,44 @@ enum Wire {
     f.isLenient = false
     return f
   }()
-  static func date(_ s: String) -> Date? { isoFrac.date(from: s) ?? iso.date(from: s) ?? (s.count == 10 ? day.date(from: s) : nil) }
+  static func date(_ s: String) -> Date? { utc(s) ?? isoFrac.date(from: s) ?? iso.date(from: s) ?? (s.count == 10 ? day.date(from: s) : nil) }
+
+  /**
+   * The hub's own times ("2026-12-21T19:15:04.123Z", with or without the fraction), read straight from the
+   * digits. A chat asks for every message's time on every pass over its list, and a formatter takes long
+   * enough that a long chat hung the app. Anything else is nil and goes to the formatters.
+   */
+  static func utc(_ s: String) -> Date? {
+    var s = s
+    return s.withUTF8 { b in
+      let n = b.count
+      guard n == 20 || (n >= 22 && n <= 30), b[4] == 45, b[7] == 45, b[10] == 84, b[13] == 58, b[16] == 58, b[n - 1] == 90 else { return nil }
+      func num(_ from: Int, _ to: Int) -> Int? {
+        var v = 0
+        for i in from..<to {
+          guard b[i] >= 48, b[i] <= 57 else { return nil }
+          v = v * 10 + Int(b[i] - 48)
+        }
+        return v
+      }
+      guard let y = num(0, 4), let mo = num(5, 7), let d = num(8, 10), let h = num(11, 13), let mi = num(14, 16), let sec = num(17, 19),
+            y >= 1970, (1...12).contains(mo), h < 24, mi < 60, sec < 60 else { return nil }
+      let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+      let lengths = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+      guard d >= 1, d <= lengths[mo - 1] else { return nil }
+      var fraction = 0.0
+      if n > 20 {
+        guard b[19] == 46, let f = num(20, n - 1) else { return nil }
+        fraction = Double(f) / pow(10, Double(n - 21))
+      }
+      // days since 1970-01-01 (civil-from-days, counting years from March)
+      let yy = mo <= 2 ? y - 1 : y
+      let era = yy / 400, yoe = yy - era * 400
+      let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1
+      let days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468
+      return Date(timeIntervalSince1970: Double(days * 86400 + h * 3600 + mi * 60 + sec) + fraction)
+    }
+  }
   static func now() -> String { isoFrac.string(from: Date()) }
 }
 

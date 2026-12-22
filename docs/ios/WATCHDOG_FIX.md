@@ -44,6 +44,26 @@ The Dec 20 stack is exactly that nesting, read from the outside in. Several thin
 Each one is cheap on a short chat. On a long chat with a reply streaming in, together they kept the
 main thread busy for longer than the watchdog allows.
 
+## Reproduced, and the two causes the first pass missed (2026-12-21)
+
+A fake hub with a 240-message, 700,000-character chat, streaming a reply in 40-character chunks every 25 ms for
+20 s, froze 0.1.17 in the simulator (iPhone 17 Pro, iOS 26.5, debug builds): the chat went blank and the app sat at
+100% CPU without ever recovering. The changes 1a to 1d below kept the chat on screen but **did not stop the
+freeze**. A sample showed why:
+
+- **Every chunk still redrew the message list.** `Store.handle` wrote `activityChannel`, `activityThread`,
+  `activityPath` and `activity` for each `run_event`, and writing the same value into an observed dictionary still
+  counts as a change. The chat reads them (`inThreads`). They are now written only when they differ (`Store.note`).
+- **Each redraw took longer than a frame.** 85% of the main thread was `Message.date`: about five ISO formatter
+  passes per message, for every message. An animated scroll then never got to finish. `Wire.date` now reads the
+  hub's own format straight from the digits (`Wire.utc`) and leaves anything else to the formatters.
+
+| Build | App CPU during the 20 s reply | CPU once it ended | List redraws during the reply |
+| --- | --- | --- | --- |
+| 0.1.17 | 21.2 s | 100%, never settles | not counted |
+| 1a to 1d only | 21.5 to 21.9 s | 100%, never settles | not counted |
+| with both fixes | 11.2 s | 0% | 6 |
+
 ## Changes
 
 Each is its own commit. Revert several in reverse order, as later ones touch the same lines. One
