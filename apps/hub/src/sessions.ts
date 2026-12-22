@@ -18,6 +18,7 @@ import {
   sessionState,
   type AgentEvent,
   type ClientEvent,
+  type Message,
   type Session,
   type SessionState,
   type SessionStep,
@@ -347,7 +348,7 @@ export class Sessions {
       threadId: row.threadId,
       channelName: channel.name,
       dm: channel.kind === "dm",
-      asked: trigger ? plainLine(this.hub.vaultItems.redactor(workspaceId).deep(trigger.body), ASKED_MAX) : (WITHOUT_A_MESSAGE[row.kind ?? ""] ?? ""),
+      asked: trigger ? plainLine(this.hub.vaultItems.redactor(workspaceId).deep(trigger.body.trim() || this.answeredTask(trigger.parts)), ASKED_MAX) : (WITHOUT_A_MESSAGE[row.kind ?? ""] ?? ""),
       state: row.state,
       note,
       app: { harness: agent.harness, label: harnessLabel(agent.harness), model: usage?.model ?? agent.model ?? null },
@@ -363,6 +364,12 @@ export class Sessions {
       steerable: running && a.steerable,
     };
     return this.hub.vaultItems.redactor(workspaceId).deep(session);
+  }
+
+  /** A run woken by a finished task's result has no words of its own: the task's title says what it's about. */
+  private answeredTask(parts: Message["parts"]): string {
+    const part = parts.find((p) => p.type === "task");
+    return part?.type === "task" ? (this.store.task(part.taskId)?.title ?? "") : "";
   }
 
   steps(workspaceId: string, runId: string): SessionStep[] {

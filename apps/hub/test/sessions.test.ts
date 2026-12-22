@@ -225,6 +225,18 @@ describe("what's listed", () => {
       await owner.send(s.dm, `${"y".repeat(pad)} a**b__c\`d-9931-xyz`);
       expect((await owner.request<{ sessions: Session[] }>("GET", "/api/sessions")).sessions.find((x) => x.agentId === s.id)!.asked, String(pad)).not.toMatch(/a\*|ab/);
     }
+
+    // woken by a finished task's result, which has no words of its own: the task's title says what it's about
+    const { agent: boss, run } = await working("hand out the prices");
+    const kid = await makeAgent();
+    const { token } = await owner.request("POST", `/api/agents/${boss.id}/token`);
+    const task = (await new WispClient({ url, token, runId: run.runId }).delegate(`@${kid.handle}`, "Spelt **2027**", "What does it cost?")) as { id: string };
+    await device.done(run.runId, "Asked.");
+    const its = (await owner.request<{ sessions: Session[] }>("GET", "/api/sessions")).sessions.find((x) => x.agentId === kid.id)!;
+    expect(its.asked).toContain("Spelt 2027");
+    const { token: kidToken } = await owner.request("POST", `/api/agents/${kid.id}/token`);
+    await new WispClient({ url, token: kidToken, runId: its.runId }).updateTask(task.id, "done", "$33.50");
+    await until(async () => (await owner.request<{ sessions: Session[] }>("GET", "/api/sessions")).sessions.some((x) => x.agentId === boss.id && x.asked === "Spelt 2027"));
   });
 
   it("hides saved secrets in what was asked, in steps and in a sub-agent's task", async () => {
