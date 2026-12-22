@@ -46,6 +46,14 @@ interface Helpers {
   parse<S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply): z.output<S> | null;
 }
 
+/** Why a code no longer works, in the words the phone shows. */
+const GONE = {
+  wrong: "That code isn't right. Show a new one on the screen you're signing in to.",
+  expired: "That code ran out. Show a new one on the screen you're signing in to.",
+  used: "That code was already used. Show a new one on the screen you're signing in to.",
+  denied: "That code was already turned down. Show a new one on the screen you're signing in to.",
+};
+
 const same = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
 export function deviceSignInLink(w: { id: string; scan: string; addresses: string[] }): string {
@@ -58,13 +66,23 @@ export function registerDeviceSignInApi(app: FastifyInstance, hub: Hub, h: Helpe
   const { need, parse } = h;
   const db = hub.store.db;
   const waiting = new Map<string, Waiting>();
+  // codes that are finished, kept a little longer only to say why (told to whoever holds the same `scan`)
+  const done = new Map<string, { scan: string; why: "expired" | "used" | "denied" }>();
+  const finish = (w: Waiting, why: "expired" | "used" | "denied") => {
+    waiting.delete(w.id);
+    done.set(w.id, { scan: w.scan, why });
+    for (const id of done.keys()) {
+      if (done.size <= MAX_WAITING) break;
+      done.delete(id);
+    }
+  };
 
   const get = (id: string): Waiting | null => {
     const w = waiting.get(id);
     if (!w) return null;
     if (Date.now() > w.expiresAt) {
       w.state = "expired";
-      waiting.delete(id);
+      finish(w, "expired");
     }
     return w;
   };
@@ -99,12 +117,12 @@ export function registerDeviceSignInApi(app: FastifyInstance, hub: Hub, h: Helpe
     const w = get((req.params as { id: string }).id);
     if (!w || !same(body.secret, w.secret)) return reply.code(404).send({ error: "That sign-in has ended. Start again." });
     if (w.state === "approved" && w.by) {
-      waiting.delete(w.id);
+      finish(w, "used");
       // removed from the organization in the meantime: their yes no longer counts
       if (!hub.store.role(w.by.workspaceId, w.by.userId)) return { state: "denied" };
       return { state: "approved", token: issueToken(db, "session", w.by.userId, w.by.workspaceId, w.device) };
     }
-    if (w.state === "denied") waiting.delete(w.id);
+    if (w.state === "denied") finish(w, "denied");
     return { state: w.state };
   });
 
@@ -114,9 +132,12 @@ export function registerDeviceSignInApi(app: FastifyInstance, hub: Hub, h: Helpe
     if (!c) return null;
     const body = parse(z.object({ scan: z.string().max(100) }), req.body, reply);
     if (!body) return null;
-    const w = get((req.params as { id: string }).id);
+    const { id } = req.params as { id: string };
+    const w = get(id);
     if (!w || w.state !== "waiting" || !same(body.scan, w.scan)) {
-      reply.code(404).send({ error: "This code isn't valid anymore. Show a new one on the screen you're signing in to." });
+      const over = w && same(body.scan, w.scan) ? (w.state === "denied" ? "denied" : w.state === "expired" ? "expired" : "used") : null;
+      const before = done.get(id);
+      reply.code(404).send({ error: GONE[over ?? (before && same(body.scan, before.scan) ? before.why : "wrong")] });
       return null;
     }
     return { c, w };

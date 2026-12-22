@@ -395,6 +395,12 @@ CREATE TABLE IF NOT EXISTS vault_grants (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, granted_by TEXT, granted_at TEXT NOT NULL, until TEXT,
   PRIMARY KEY (workspace_id, item_ref, agent_id)
 );
+-- an agent a person said "No" to for one item: it can't use it and can't ask
+CREATE TABLE IF NOT EXISTS vault_blocks (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, item_ref TEXT NOT NULL,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, blocked_by TEXT, blocked_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, item_ref, agent_id)
+);
 CREATE TABLE IF NOT EXISTS vault_audit (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   item_ref TEXT NOT NULL, item_name TEXT NOT NULL, action TEXT NOT NULL, agent_id TEXT,

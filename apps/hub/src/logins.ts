@@ -4,7 +4,7 @@ import { shareOnDemand } from "./shared-computer.ts";
 
 /**
  * Agents signing in to websites with a login from Bubble AI's own Vault (vault-items.ts) or the
- * person's password manager (Settings → Logins). For a password manager Bubble AI keeps only its
+ * person's password manager (connected on the Passwords screen). For a password manager Bubble AI keeps only its
  * access token: each password is read at the moment it's filled, goes straight to the agent's
  * computer, and is put into the page there only if the page is on the login's site. The agent hears
  * "filled", never the password. Who may use which login lives in the Vault's grants (`op:<id>`).
@@ -101,7 +101,7 @@ export class Logins {
 
   constructor(private hub: Hub) {}
 
-  /** What Settings → Logins shows: the connected manager (never its token). */
+  /** What the Passwords screen shows: the connected manager (never its token). */
   status(workspaceId: string) {
     const c = this.connection(workspaceId);
     return c ? { kind: c.kind, label: LOGIN_SOURCE_LABEL[c.kind], vaultName: c.vaultName, connectedBy: c.connectedBy, connectedAt: c.connectedAt } : null;
@@ -135,6 +135,7 @@ export class Logins {
   disconnect(workspaceId: string) {
     this.hub.store.setSetting(workspaceId, SOURCE_KEY, null);
     this.hub.store.db.prepare("DELETE FROM vault_grants WHERE workspace_id = ? AND item_ref LIKE 'op:%'").run(workspaceId);
+    this.hub.store.db.prepare("DELETE FROM vault_blocks WHERE workspace_id = ? AND item_ref LIKE 'op:%'").run(workspaceId);
     this.sources.delete(workspaceId);
     this.lists.delete(workspaceId);
   }
@@ -158,14 +159,20 @@ export class Logins {
     const want = siteOf(site);
     if (!want) throw new LoginError(`"${site}" isn't a website address`);
     // the Vault's own logins come first
-    const own = this.hub.vaultItems.loginsFor(agent.workspaceId, want, account);
+    const found = this.hub.vaultItems.loginsFor(agent.workspaceId, want, account);
+    // one a person said "No" to isn't offered; when that's all there is, say so
+    const own = found.filter((l) => !l.blocked.includes(agent.id));
+    if (found.length && !own.length) throw this.hub.vaultItems.refusal(`the ${found[0].name} login`);
     if (own.length > 1) throw new LoginError(`There are ${own.length} logins for ${want}: ${own.map((l) => l.username || l.name).join(", ")}. Call again with account set to one of them.`, 409);
     if (own.length === 1) return { vault: await this.hub.vaultItems.fillLogin(agent, own[0].id, requestedBy) };
     const c = this.connection(agent.workspaceId);
-    if (!c) throw new LoginError(`There's no saved login for ${want}${account ? ` as ${account}` : ""}. Use computer_ask_human so the person signs in themselves, or ask them to add it to the Vault.`, 404);
+    if (!c) throw new LoginError(`There's no saved login for ${want}${account ? ` as ${account}` : ""}. Use computer_ask_human so the person signs in themselves, or ask them to add it in Passwords.`, 404);
     const all = await this.list(agent.workspaceId);
     let matches = all.filter((l) => siteMatches(want, l.site));
     if (account) matches = matches.filter((l) => l.username.toLowerCase() === account.trim().toLowerCase() || l.title.toLowerCase() === account.trim().toLowerCase());
+    const refused = matches.find((l) => this.hub.vaultItems.blocked(agent.workspaceId, opRef(l.id), agent.id));
+    matches = matches.filter((l) => !this.hub.vaultItems.blocked(agent.workspaceId, opRef(l.id), agent.id));
+    if (refused && !matches.length) throw this.hub.vaultItems.refusal(`the ${refused.title} login`);
     if (!matches.length) throw new LoginError(`There's no saved login for ${want}${account ? ` as ${account}` : ""}. Use computer_ask_human so the person signs in themselves.`, 404);
     if (matches.length > 1) throw new LoginError(`There are ${matches.length} logins for ${want}: ${matches.map((l) => l.username || l.title).join(", ")}. Call again with account set to one of them.`, 409);
     const login = matches[0];
@@ -226,7 +233,7 @@ export class Logins {
    * use that login (a person setting it up passes null).
    */
   async credentials(workspaceId: string, itemId: string, agentId: string | null): Promise<{ username: string; password: string }> {
-    if (agentId && !this.hub.vaultItems.allowed(workspaceId, opRef(itemId), agentId)) throw new LoginError("That agent isn't allowed to use this login. Give it the login in the Vault first.", 403);
+    if (agentId && !this.hub.vaultItems.allowed(workspaceId, opRef(itemId), agentId)) throw new LoginError("That agent isn't allowed to use this login. Give it the login in Passwords first.", 403);
     const { username, password } = await (await this.source(workspaceId)).secret(itemId);
     this.hub.vaultItems.passingThrough(workspaceId, password);
     return { username, password };
@@ -253,7 +260,7 @@ export class Logins {
 
   private source(workspaceId: string): Promise<LoginSource> {
     const c = this.connection(workspaceId);
-    if (!c) return Promise.reject(new LoginError("No password manager is connected (Settings → Logins).", 412));
+    if (!c) return Promise.reject(new LoginError("No password manager is connected (Passwords).", 412));
     const cached = this.sources.get(workspaceId);
     if (cached && cached.token === c.token) return cached.source;
     const source = this.open(c.kind, c.token);
