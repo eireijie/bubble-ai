@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS sections (
 );
 CREATE TABLE IF NOT EXISTS computers (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('device','vm','orgo')),
+  name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('device','vm','window','orgo')),
   node_id TEXT REFERENCES nodes(id) ON DELETE CASCADE, config_json TEXT NOT NULL DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'ready', status_text TEXT NOT NULL DEFAULT '',
   help_json TEXT, created_at TEXT NOT NULL
@@ -523,6 +523,7 @@ export function openDb(file: string): Database.Database {
   if (added.has("workspaces.kind")) migrateWorkspaceKinds(db);
   migrateTaskAssignee(db);
   migrateSkillSources(db);
+  migrateComputerKinds(db);
   migrateLoans(db);
   migrateMentions(db);
   dropOrphanChannelMembers(db);
@@ -662,6 +663,27 @@ function migrateSkillSources(db: Database.Database) {
       db.exec(`INSERT INTO skills_new (${columns}) SELECT ${columns} FROM skills`);
       db.exec("DROP TABLE skills");
       db.exec("ALTER TABLE skills_new RENAME TO skills");
+    })();
+  } finally {
+    db.pragma("foreign_keys = ON");
+  }
+}
+
+/** Agents' own windows are kind 'window', which the first CHECK on computers.kind didn't allow: rebuilt once, like skills above. */
+function migrateComputerKinds(db: Database.Database) {
+  const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'computers'").get() as { sql: string } | undefined)?.sql ?? "";
+  if (sql.includes("'window'")) return;
+  const columns = (db.prepare("PRAGMA table_info(computers)").all() as { name: string }[]).map((c) => c.name).join(", ");
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      // the table as it is, whatever columns it has gained, with the one word added
+      const made = sql.replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?["`]?computers["`]?/i, "CREATE TABLE computers_new").replace("'vm','orgo'", "'vm','window','orgo'");
+      if (!made.startsWith("CREATE TABLE computers_new") || !made.includes("'window'")) throw new Error("the computers table isn't in a form this version knows");
+      db.exec(made);
+      db.exec(`INSERT INTO computers_new (${columns}) SELECT ${columns} FROM computers`);
+      db.exec("DROP TABLE computers");
+      db.exec("ALTER TABLE computers_new RENAME TO computers");
     })();
   } finally {
     db.pragma("foreign_keys = ON");

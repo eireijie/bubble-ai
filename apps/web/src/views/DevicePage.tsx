@@ -90,7 +90,7 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const name = n?.name ?? c!.name;
-  const kind = n ? "device" : c!.kind === "orgo" ? "cloud" : c!.kind;
+  const kind = n ? "device" : c!.kind === "orgo" ? "cloud" : c!.kind === "window" ? "vm" : c!.kind;
   const status = useTileStatus({ kind, device: n, computer: c });
   const isOwner = me.role === "owner";
   const canEdit = me.role !== "guest";

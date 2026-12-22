@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AppleOp } from "./apple.ts";
-import { ComputerAction, DeviceCapabilities } from "./computers.ts";
+import { ComputerAction, DeviceCapabilities, WindowPage } from "./computers.ts";
 import { ConnectorSpec } from "./connectors.ts";
 import { HarnessAccountOp, HarnessSettingsChange } from "./harness-settings.ts";
 import { RUN_FAILURE_REASONS } from "./harnesses.ts";
@@ -114,7 +114,7 @@ export type RunWorkspace = z.infer<typeof RunWorkspace>;
 export const ComputerSpec = z.object({
   id: z.string(),
   name: z.string(),
-  kind: z.enum(["device", "vm"]),
+  kind: z.enum(["device", "vm", "window"]),
   config: z.record(z.unknown()),
 });
 export type ComputerSpec = z.infer<typeof ComputerSpec>;
@@ -250,7 +250,7 @@ export const NodeToHub = z.discriminatedUnion("type", [
    */
   z.object({ type: z.literal("agent_screens"), computerId: z.string(), supported: z.boolean(), agents: z.array(z.string().max(100)).max(200) }),
   /** a frame of a watched screen (base64 JPEG) */
-  z.object({ type: z.literal("screen_frame"), computerId: z.string(), image: z.string(), width: z.number().int(), height: z.number().int() }),
+  z.object({ type: z.literal("screen_frame"), computerId: z.string(), image: z.string(), width: z.number().int(), height: z.number().int(), page: WindowPage.optional() }),
   z.object({ type: z.literal("tunnel_ready"), tunnelId: z.string() }),
   z.object({ type: z.literal("tunnel_closed"), tunnelId: z.string(), error: z.string().optional() }),
   /** a terminal is showing (`resumed`: it was already running, and its recent screen follows) */

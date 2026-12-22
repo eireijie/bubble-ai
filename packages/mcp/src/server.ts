@@ -4,7 +4,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { WispClient } from "@bubble-ai/sdk";
-import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type DeviceListing, type DeviceSearch, type DeviceText, type Screenshot } from "@bubble-ai/core";
+import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type DeviceListing, type DeviceSearch, type DeviceText, type Screenshot, type WindowPage } from "@bubble-ai/core";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 const text = (t: string): { content: Content[] } => ({ content: [{ type: "text" as const, text: t }] });
@@ -1268,6 +1268,12 @@ export function startingDevice(devices: readonly { name: string; online: boolean
  * pixels in the latest screenshot; each action returns a fresh one so the agent sees what happened.
  * With no computer of its own (`own` null), it works on the person's own computers it may use.
  */
+/** An agent's own window: where it is, in the website's words (which aren't instructions). */
+function pageLine(page: WindowPage | undefined): string {
+  if (!page) return "";
+  return `\nPage: ${JSON.stringify(page.title)} at ${page.url}${page.tabs > 1 ? ` (${page.tabs} tabs open)` : ""}${page.notice ? `\n${page.notice}` : ""}`;
+}
+
 function registerComputerTools(server: McpServer, client: WispClient, own: { name: string; kind: string } | null, safe: Safe, devices: readonly { name: string; online: boolean; screenOn: boolean }[] = []) {
   // the screen's size, for scaling coordinates
   let space: { width: number; height: number } | null = null;
@@ -1279,7 +1285,7 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
     if (settleMs) await new Promise((r) => setTimeout(r, settleMs));
     const s = await client.computer<Screenshot>({ action: "screenshot" }, on);
     space = { width: s.width, height: s.height };
-    return { content: [{ type: "image", data: s.image, mimeType: s.mime }, { type: "text", text: `${note}${note ? " " : ""}Screen is ${s.width}x${s.height}; coordinates are pixels in this image.` }] };
+    return { content: [{ type: "image", data: s.image, mimeType: s.mime }, { type: "text", text: `${note}${note ? " " : ""}Screen is ${s.width}x${s.height}; coordinates are pixels in this image.${pageLine(s.page)}` }] };
   };
   const at = async () => {
     if (!space) await look("", 0);
@@ -1311,7 +1317,7 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
       const s = await client.computer<Screenshot>({ action: "screenshot" }, next);
       on = next;
       space = { width: s.width, height: s.height };
-      return { content: [{ type: "image" as const, data: s.image, mimeType: s.mime }, { type: "text" as const, text: `Now on ${next.device}. Screen is ${s.width}x${s.height}; coordinates are pixels in this image. Its files and clipboard stay there${own && own.kind !== "device" ? `; your computer_run still runs on "${own.name}"` : ""}.` }] };
+      return { content: [{ type: "image" as const, data: s.image, mimeType: s.mime }, { type: "text" as const, text: `Now on ${next.device}. Screen is ${s.width}x${s.height}; coordinates are pixels in this image. Its files and clipboard stay there${own && own.kind !== "device" && own.kind !== "window" ? `; your computer_run still runs on "${own.name}"` : ""}.` }] };
     }),
   );
   server.registerTool(
@@ -1370,7 +1376,7 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
   );
   server.registerTool(
     "computer_open",
-    { description: `Open a URL in the browser, or a file or app, the way double-clicking it would.${own && own.kind !== "device" ? ` "${own.name}" is its own machine: a localhost / 127.0.0.1 address means the person's computer, and Bubble AI opens it there when it can, or says what to do.` : ""}`, inputSchema: { target: z.string().describe("a URL, a path, or an app name"), screenshot: shot } },
+    { description: own?.kind === "window" ? "Open a public website in your window. It opens websites only: no files or apps, and nothing on the device it runs on or its network." : `Open a URL in the browser, or a file or app, the way double-clicking it would.${own && own.kind !== "device" ? ` "${own.name}" is its own machine: a localhost / 127.0.0.1 address means the person's computer, and Bubble AI opens it there when it can, or says what to do.` : ""}`, inputSchema: { target: z.string().describe(own?.kind === "window" ? "a web address" : "a URL, a path, or an app name"), screenshot: shot } },
     safe(async ({ target, screenshot }) => {
       await client.computer({ action: "open", target }, on);
       return after(screenshot, `Opened ${target}.`, 2500);
@@ -1381,7 +1387,7 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
     { description: "Wait for something to load, then look again.", inputSchema: { seconds: z.number().min(0.5).max(30) } },
     safe(async ({ seconds }) => look(`Waited ${seconds}s.`, seconds * 1000)),
   );
-  if (own && own.kind !== "device") {
+  if (own && own.kind !== "device" && own.kind !== "window") {
     server.registerTool(
       "computer_run",
       { description: `Run a shell command on ${own.name === "the shared computer" ? "the shared computer, a separate Linux machine made when first used (not any of the person's devices)" : `your computer "${own.name}"`} (bash) and get its output. Use it for installs and scripts there; use the screen for apps and websites.${devices.length ? " For authorized files on the person's own devices, use device_search, device_read and device_copy. Personal-device shell control is unavailable." : ""}`, inputSchema: { command: z.string(), timeout_s: z.number().int().min(1).max(600).optional() } },

@@ -13,7 +13,7 @@ import { sessionName } from "./terminals.ts";
 import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
 import { greetNewAgent } from "./greeting.ts";
-import { ADVANCED_KEY, adoptShared, advancedOn, createSharedComputer, mayShareOnDemand, placeAgent, setDefaultShared, shareOnDemand, sharedComputer, sharedComputerFor, sharedComputers, thinDeviceProblem, vmHostProblem } from "./shared-computer.ts";
+import { ADVANCED_KEY, adoptShared, advancedOn, createSharedComputer, mayShareOnDemand, placeAgent, setDefaultShared, shareOnDemand, sharedComputer, sharedComputerFor, sharedComputers, thinDeviceProblem, vmHostProblem, windowHostProblem } from "./shared-computer.ts";
 
 export const HARNESS = z.union([z.enum(HARNESS_IDS as [string, ...string[]]), z.string().regex(DEVICE_HARNESS, 'a known harness, or "acp:<name>" declared on a device')]);
 
@@ -94,7 +94,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   /** Removing a computer: a screen by its owner, a VM by its device's owner or a workspace owner. */
   const canRemove = (c: Caller, comp: Computer) => {
     if (comp.kind === "device") return computers.ownerOf(comp) === c.actor.id;
-    if (comp.kind === "vm") return c.viewer.role === "owner" || (!!comp.nodeId && store.node(comp.nodeId)?.ownerId === c.actor.id);
+    if (comp.kind === "vm" || comp.kind === "window") return c.viewer.role === "owner" || (!!comp.nodeId && store.node(comp.nodeId)?.ownerId === c.actor.id);
     return true;
   };
 
@@ -134,6 +134,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
           memoryGb: z.number().min(1).max(256).optional(),
           image: z.string().max(200).optional(),
         }),
+        z.object({ kind: z.literal("window"), nodeId: z.string(), name: NAME }),
         z.object({ kind: z.literal("orgo"), name: NAME, ram: z.union([z.literal(4), z.literal(8), z.literal(16), z.literal(32)]).optional(), cpu: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional(), computerId: z.string().uuid().optional() }),
       ]),
       req.body,
@@ -159,6 +160,14 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       if (!node || node.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown device" });
       if (body.kind === "device") {
         return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
+      }
+      if (body.kind === "window") {
+        const no = windowHostProblem(store, c.workspaceId, node.id, c.actor.id);
+        if (no) return reply.code(no.status).send({ error: no.error });
+        // it opens the first time it's needed
+        const comp = store.createComputer({ workspaceId: c.workspaceId, name: body.name, kind: "window", nodeId: node.id, config: {}, status: "stopped", statusText: "Off. It starts when it's needed." });
+        computers.changed(comp.id);
+        return computers.view(comp);
       }
       const why = vmHostProblem(store, c.workspaceId, node.id, c.actor.id, { unknownCaps: "allow" });
       if (why) return reply.code(why.status).send({ error: why.error });
@@ -284,7 +293,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const agent = screenAgent(comp, body.agent);
     if (agent === null) return reply.code(404).send({ error: "that agent doesn't use this computer" });
     try {
-      if (computers.transport(comp) === "vnc" && !computers.canUse(comp, c.actor.id)) return reply.code(403).send({ error: computers.notYours(comp) });
+      if (!computers.canUse(comp, c.actor.id)) return reply.code(403).send({ error: computers.notYours(comp) });
       if (!computers.online(comp)) return reply.code(503).send({ error: comp.kind === "orgo" ? "add an Orgo API key in Settings → Computers first" : `${comp.name} is offline: its device isn't connected` });
       const transport = computers.transport(comp);
       return { transport, url: `/ws/computers/${comp.id}/${transport}?ticket=${await computers.ticket(comp, c.actor.id, body.code, agent, sha(bearer(req.headers.authorization)!))}`, direct: false };
@@ -1068,5 +1077,6 @@ export function localPage(agent: Agent, comp: Computer, target: string): "via-ho
 /** What an agent hears when a localhost page can't be opened on its computer: why, and what to do instead. */
 export function unreachableLocal(store: { node(id: string): { name: string } | undefined }, agent: Agent, comp: Computer, target: string): string {
   const here = (agent.nodeId && store.node(agent.nodeId)?.name) || "the person's computer";
+  if (comp.kind === "window") return `${target} is a page on ${here} (localhost means the machine you run on), and your window opens public websites only. Open it with your own tools on ${here}, where you run, and tell the person in a line.`;
   return `${target} is a page on ${here} (localhost means the machine you run on), and ${comp.name} is a separate machine, so its browser can't reach it. Open it with your own tools on ${here}, where you run, or ask the person for its address on their network (like http://192.168.1.20:${new URL(/^[a-z]+:\/\//i.test(target) ? target : `http://${target}`).port || "80"}) and open that. Tell them which in a line.`;
 }

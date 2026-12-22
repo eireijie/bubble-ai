@@ -97,7 +97,7 @@ export function computerTiles(devices: DeviceInfo[], computers: ComputerInfo[], 
   for (const c of computers) {
     // a device's own screen is already its device's tile
     if (c.kind === "device" && c.nodeId && known.has(c.nodeId)) continue;
-    tiles.push({ key: `c:${c.id}`, kind: c.kind === "orgo" ? "cloud" : c.kind, name: c.name, to: href({ view: "computers", computerId: c.id }), device: devices.find((d) => d.id === c.nodeId), computer: c, at: at(c) });
+    tiles.push({ key: `c:${c.id}`, kind: c.kind === "orgo" ? "cloud" : c.kind === "window" ? "vm" : c.kind, name: c.name, to: href({ view: "computers", computerId: c.id }), device: devices.find((d) => d.id === c.nodeId), computer: c, at: at(c) });
   }
   const on = (t: ComputerTile) => Number(t.computer ? t.computer.online : !!t.device?.online);
   tiles.sort((a, b) => b.at - a.at || on(b) - on(a) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.name.localeCompare(b.name));

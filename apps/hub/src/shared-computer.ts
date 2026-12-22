@@ -54,19 +54,35 @@ export function thinDeviceProblem(store: Store, nodeId: string | null | undefine
  * allow it, shared computers, made only as records, don't). Null when it may, else the status and why.
  */
 export function vmHostProblem(store: Store, workspaceId: string, nodeId: string, actorId: string, opts: { unknownCaps: "allow" | "refuse"; noVmStatus?: number }): { status: number; error: string } | null {
-  const node = store.node(nodeId);
-  if (!node || node.workspaceId !== workspaceId) return { status: 400, error: "unknown device" };
-  const thin = thinDeviceProblem(store, nodeId);
-  if (thin) return { status: 409, error: thin };
-  if (node.ownerId !== actorId && !node.shared) {
-    const owner = node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner";
-    return { status: 403, error: `${node.name} is ${owner}'s device; ask ${owner} to let others add VMs there (Devices)` };
-  }
+  const why = hostProblem(store, workspaceId, nodeId, actorId, "VMs");
+  if (why) return why;
+  const node = store.node(nodeId)!;
   const caps = store.nodeCapabilities(nodeId);
   const noVm = opts.noVmStatus ?? 400;
   if (caps && !caps.vm.ok) return { status: noVm, error: `${node.name} can't run VMs yet: ${caps.vm.detail}` };
   if (!caps && opts.unknownCaps === "refuse") return { status: noVm, error: `${node.name} can't run VMs yet.` };
   return null;
+}
+
+/** May `actorId` give an agent a window of its own on this device? The rule for VMs, except it needs a browser there instead. */
+export function windowHostProblem(store: Store, workspaceId: string, nodeId: string, actorId: string): { status: number; error: string } | null {
+  const why = hostProblem(store, workspaceId, nodeId, actorId, "computers");
+  if (why) return why;
+  const node = store.node(nodeId)!;
+  const can = store.nodeCapabilities(nodeId)?.window;
+  if (!can) return { status: 409, error: `Update Bubble AI on ${node.name} first: this version can't give agents a window of their own.` };
+  return can.ok ? null : { status: 409, error: `${node.name} can't do this yet: ${can.detail}` };
+}
+
+/** What VMs and windows share: the device is in this workspace, isn't thin, and is the person's own or shared by its owner. */
+function hostProblem(store: Store, workspaceId: string, nodeId: string, actorId: string, what: string): { status: number; error: string } | null {
+  const node = store.node(nodeId);
+  if (!node || node.workspaceId !== workspaceId) return { status: 400, error: "unknown device" };
+  const thin = thinDeviceProblem(store, nodeId);
+  if (thin) return { status: 409, error: thin };
+  if (node.ownerId === actorId || node.shared) return null;
+  const owner = node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner";
+  return { status: 403, error: `${node.name} is ${owner}'s device; ask ${owner} to let others add ${what} there (Devices)` };
 }
 
 /** "a", "a and b", "a, b and c". */

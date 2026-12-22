@@ -289,7 +289,7 @@ export function ComputerLive({ computer: c, devices, teach, screenOf: wanted = n
   // a device and its own screen are one computer: it goes by the device's name
   const own = c.kind === "device" ? device : undefined;
   const name = own?.name ?? c.name;
-  const status = useTileStatus({ kind: c.kind === "orgo" ? "cloud" : c.kind, device: own, computer: c });
+  const status = useTileStatus({ kind: c.kind === "orgo" ? "cloud" : c.kind === "window" ? "vm" : c.kind, device: own, computer: c });
   // the screen can't show: a device's own screen turned off there, or a VM that's off or starting
   const block = watchBlock(c, own);
   // nothing to take over or send files to until its screen is there
