@@ -19,10 +19,10 @@ import { Bar, Blank, PointMenu, Quiet, ToolButton, under, type MenuAt, type Menu
 import { crumbs } from "../paths.ts";
 import { SendToChat } from "../SendToChat.tsx";
 import { AddPagesDialog, type Added } from "./AddPages.tsx";
-import type { Flash } from "./Fields.tsx";
+import { radioOption, type Flash } from "./Fields.tsx";
 import { between, clampZoom, inside, round, turnOf, zoomStep, type Rect } from "./geometry.ts";
 import { newKey, placeOf, textBoxes, type Edit, type FieldValue, type Mark, type Sheet, type Step, type Values } from "./model.ts";
-import { pageData, pageWords, textRuns } from "./pagedata.ts";
+import { pageData, pageWords, textRuns, widgetRect } from "./pagedata.ts";
 import { signatureRect, type Board, type Point, type Tool } from "./PageView.tsx";
 import { Pages } from "./Pages.tsx";
 import { openPdf, pdfjs, type PdfJs } from "./pdfjs.ts";
@@ -249,19 +249,42 @@ export default function Editor({ entry, onBack }: { entry: DriveEntry; onBack: (
     const x = into ? into.x + (into.width - width) / 2 : at.x - width / 2;
     const y = into ? into.y + (into.height - height) / 2 : at.y - height / 2;
     commit();
+    // one at a time: the next click sets this one down rather than signing again
+    setTool("select");
     setDraft([await mark(sheet, "image", { x, y, width, height }, { data: s.data })]);
   };
 
+  /** the form field under a point, if there's one that can be filled */
+  const fieldAt = async (sheet: Sheet, at: Point) => {
+    if (!doc || sheet.src === null) return null;
+    const data = await pageData(doc.pdf, sheet.src, doc.lib.OPS as unknown as Record<string, number>);
+    const widget = data.widgets.find((w) => {
+      const r = widgetRect(w, sheet.turn);
+      const info = doc.info.fields.find((f) => f.name === w.name);
+      return info && !info.readOnly && !w.readOnly && at.x >= r.x && at.x <= r.x + r.width && at.y >= r.y && at.y <= r.y + r.height;
+    });
+    return widget ? { widget, data, info: doc.info.fields.find((f) => f.name === widget.name)! } : null;
+  };
+
   const onPoint = async (sheet: Sheet, at: Point) => {
-    const had = !!draftRef.current;
     commit();
+    const field = tool === "text" || tool === "check" ? await fieldAt(sheet, at) : null;
+    // a click on the form's own box fills it, rather than drawing over it
+    if (field && tool === "text" && field.widget.kind === "text") {
+      setTool("select");
+      requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(`[data-page="${sheet.key}"] [data-field]`)].find((e) => e.dataset.field === field.widget.name)?.focus());
+      return;
+    }
+    if (field && tool === "check" && (field.widget.kind === "checkbox" || field.widget.kind === "radio")) {
+      const before = session.shownValues[field.widget.name] ?? null;
+      const value = field.widget.kind === "radio" ? radioOption(field.widget, field.info.options) : before !== true;
+      return onFill(field.widget.name, value, before, false, field.widget.label);
+    }
     if (tool === "text") {
       setDraft([await mark(sheet, "text", { x: at.x, y: at.y - 8, width: Math.max(40, Math.min(220, sheet.width - at.x)), height: 15 }, { text: "", size: 12 })]);
     } else if (tool === "check") {
       step({ kind: "mark", mark: await mark(sheet, "check", { x: at.x - 7, y: at.y - 7, width: 14, height: 14 }) });
     } else if (tool === "sign") {
-      // the first click elsewhere only sets down the one being placed
-      if (had) return;
       const data = doc && sheet.src !== null ? await pageData(doc.pdf, sheet.src, doc.lib.OPS as unknown as Record<string, number>) : null;
       const into = data ? signatureRect(data, sheet, at) : null;
       if (signature) await placeSignature(sheet, signature, at, into);
