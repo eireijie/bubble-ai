@@ -110,7 +110,7 @@ export function PasswordsView({ itemId, onBack }: { itemId: string | null; onBac
   const empty = !!data && entries.length === 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col md:h-[680px]">
+    <div className="flex min-h-0 flex-1 flex-col md:flex-[0_1_680px]">
       <header className="flex shrink-0 items-center gap-2 px-6 pb-3 pt-[14px] md:pr-[54px] max-md:px-4 max-md:pt-[max(0.75rem,env(safe-area-inset-top))]">
         {onBack && (
           <button type="button" className="circle md:hidden!" aria-label={itemId ? "Back to Passwords" : "Back"} onClick={itemId ? () => goBack({ view: "passwords", itemId: null }) : onBack}>

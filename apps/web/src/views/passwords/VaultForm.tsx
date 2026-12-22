@@ -140,7 +140,10 @@ export function VaultForm({ spec, send, onClose }: { spec: FormSpec; send: (body
   return (
     <Modal title={spec.title} onClose={close} still>
       <form className="space-y-4" autoComplete="off" noValidate onSubmit={(e) => void submit(e)}>
-        <Fields fields={spec.fields} values={values} errors={errors} idBase={idBase} onChange={(key, value) => setValues((v) => ({ ...v, [key]: value }))} />
+        <Fields fields={spec.fields} values={values} errors={errors} idBase={idBase} onChange={(key, value) => {
+          setValues((v) => ({ ...v, [key]: value }));
+          setErrors(({ [key]: _, ...rest }) => rest);
+        }} />
         {failed && (
           <p role="alert" className="text-sm text-bad">
             {failed}

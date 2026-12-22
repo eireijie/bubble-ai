@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Fingerprint, Pencil, Trash2 } from "lucide-react";
 import { api, ApiError } from "../../api.ts";
 import { toBody } from "../../overlays.ts";
-import { Button, IconButton, Input, Modal, timeAgo } from "../../components/ui.tsx";
+import { Button, Input, Modal, timeAgo } from "../../components/ui.tsx";
 import { ConfirmDialog } from "../../components/InboxParts.tsx";
 import { addPasskey, passkeyProblem, passkeysWorkHere, type Passkey, type PasskeyList } from "../../passkeys.ts";
 
@@ -62,8 +62,12 @@ export function Passkeys({ list, here, host, error, busy, onAdd, onRename, onRem
                       {p.address !== host.replace(/:\d+$/, "") && ` · ${p.address}`}
                     </span>
                   </span>
-                  <IconButton icon={<Pencil size={15} strokeWidth={1.75} />} label={`Rename ${p.name}`} className="max-md:size-11!" onClick={() => onRename(p)} />
-                  <IconButton icon={<Trash2 size={15} strokeWidth={1.75} />} label={`Remove ${p.name}`} className="max-md:size-11!" onClick={() => onRemove(p)} />
+                  <button type="button" className="circle circle-sm" aria-label={`Rename ${p.name}`} title="Rename" onClick={() => onRename(p)}>
+                    <Pencil size={15} strokeWidth={1.75} aria-hidden />
+                  </button>
+                  <button type="button" className="circle circle-sm" aria-label={`Remove ${p.name}`} title="Remove" onClick={() => onRemove(p)}>
+                    <Trash2 size={15} strokeWidth={1.75} aria-hidden />
+                  </button>
                 </li>
               ))}
             </ul>

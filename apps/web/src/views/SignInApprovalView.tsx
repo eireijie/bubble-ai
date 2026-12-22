@@ -21,7 +21,7 @@ export type ApprovalState = { step: "loading" } | { step: "asking"; asking: Aski
 /** Where the other screen is, from the address the hub saw. */
 export function placeOf(address: string): string {
   const ip = address.replace(/^::ffff:/, "");
-  return ip === "::1" || ip.startsWith("127.") ? "This computer" : ip;
+  return ip === "::1" || ip.startsWith("127.") ? "The computer Bubble AI runs on" : ip;
 }
 
 export const failure = (err: unknown): Extract<ApprovalState, { step: "over" }> =>
