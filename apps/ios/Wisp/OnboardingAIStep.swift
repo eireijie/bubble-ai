@@ -16,7 +16,7 @@ enum OnboardingAI {
   ]
   /** every other app an agent can run on, smaller, under "More apps" */
   static var more: [HarnessChoice] { HarnessChoice.all.filter { h in h.protocolName != "mcp" && !featured.contains { $0.harness == h.id } } }
-  /** the ones to offer: Bubble AI installs it, or the computer has it (Cursor installs only by hand, so it would end in an error) */
+  /** the ones to offer: Bubble AI installs it, or the computer has it (one installed only by hand would end in an error) */
   static func offered(installed: (String) -> Bool) -> [HarnessChoice] { more.filter { HarnessChoice.oneTapInstall.contains($0.id) || installed($0.id) } }
 
   /** The best harness for a provider and kind of connection, from the shared support table. */
