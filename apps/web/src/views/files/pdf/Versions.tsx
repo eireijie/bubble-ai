@@ -104,7 +104,7 @@ export function VersionsDialog({ entry, canRestore, onClose, onRestore }: { entr
               <button type="button" onClick={() => setLook(v)} className="flex w-full items-center gap-3 min-h-11 px-2 rounded-[8px] text-sm text-left hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <span className="min-w-0 flex-1 truncate">{when(v)}</span>
                 <span className="truncate text-muted">{by(v)}</span>
-                {(v === original || v.version === entry.version) && <span className="shrink-0 text-xs text-faint">{v === original ? "Original" : "Now"}</span>}
+                {(v === original || v.version === entry.version) && <span className="shrink-0 text-xs text-faint">{v === original ? "Original" : "Current"}</span>}
               </button>
             </li>
           ))}
