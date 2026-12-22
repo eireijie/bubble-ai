@@ -785,7 +785,7 @@ export class Hub {
       case "hello": {
         store.touchNode(conn.nodeId, msg.nodeName);
         this.updates.deviceConnected(conn.nodeId, msg.version);
-        if (msg.runs) this.settleRuns(conn, new Set(msg.runs));
+        if (msg.runs) this.settleRuns(conn, new Set(msg.runs), new Set(msg.cut));
         // last report said paused: refuse work until this connection's capabilities say it resumed
         if (store.nodeCapabilities(conn.nodeId)?.paused) this.pausedNodes.add(conn.nodeId);
         // agents made before any device could run them (first-run setup) get this one. Their queued
@@ -1271,11 +1271,11 @@ export class Hub {
    * the person can try again; doing it over by itself could send the same email twice. What was
    * stopped while the device was away stops there now.
    */
-  private settleRuns(conn: NodeConn, has: Set<string>) {
+  private settleRuns(conn: NodeConn, has: Set<string>, cut: Set<string>) {
     const device = this.store.node(conn.nodeId)?.name ?? "Its device";
     for (const r of this.store.runningRunsForNode(conn.nodeId)) {
       if (has.has(r.id) || conn.given.has(r.id)) continue;
-      if (!r.begun && !this.live.has(r.id) && !this.resent.has(r.id)) {
+      if (!cut.has(r.id) && !r.begun && !this.live.has(r.id) && !this.resent.has(r.id)) {
         this.resent.add(r.id);
         const run = this.store.run(r.id)!;
         if (this.replying.get(this.replyKey(run))?.runId === r.id) this.replying.delete(this.replyKey(run));

@@ -198,11 +198,13 @@ export class NodeDaemon {
   /** per agent and thread (newest run): what resuming its harness session in a terminal needs. Only in memory: it holds sign-ins */
   /** run results that couldn't be sent (the hub was away); sent as soon as it's back */
   private outbox: NodeToHub[] = [];
-  /** outcomes sent, each with the ping that went after it: until that's answered the hub may not have it */
-  private unconfirmed: { m: NodeToHub; ping: number }[] = [];
+  /** what was sent that must arrive, with the ping that went after it: until that's answered the hub may not have it. `over`: runs it settles */
+  private unconfirmed: { m: NodeToHub | null; ping: number; over: string[] }[] = [];
   private pings = 0;
   /** runs taken on and not reported as over yet */
   private held = new Set<string>();
+  /** runs begun and not settled with the hub yet, kept on disk: after a crash they're reported as cut off, never quietly done over */
+  private begun: Set<string>;
   /** when the hub replaced this connection with another one using the same token */
   private replaced: number[] = [];
   /** called once the hub turns this device's token down for good (the device was removed, say) */
@@ -237,6 +239,7 @@ export class NodeDaemon {
     this.modelLogins = new ModelLogins((m) => this.send(m), path.join(cfg.dir, "login-scratch"));
     this.sharedSignins = new SharedSignins((m) => this.send(m), (l) => this.log(l));
     this.local = this.readLocal();
+    this.begun = new Set(readJson<string[]>(this.begunFile, []));
     this.lock = new ScreenLock(cfg.dir, () => this.local.code);
     this.api = new WispClient({ url: cfg.hub, token: cfg.token, timeoutMs: ASK_MS });
     this.accounts = new HarnessAccounts(cfg.dir, { home: cfg.harnessHome });
@@ -251,6 +254,20 @@ export class NodeDaemon {
 
   private get sessionsFile() {
     return path.join(this.cfg.dir, "sessions.json");
+  }
+
+  private get begunFile() {
+    return path.join(this.cfg.dir, "working.json");
+  }
+
+  /** Replaced in one step, so a crash while saving can't lose what's already there. */
+  private saveBegun() {
+    try {
+      writeJson(this.begunFile + ".new", [...this.begun]);
+      fs.renameSync(this.begunFile + ".new", this.begunFile);
+    } catch (err) {
+      this.log(`couldn't note what's being worked on: ${(err as Error).message}`);
+    }
   }
 
   private get tokensFile() {
@@ -498,7 +515,11 @@ export class NodeDaemon {
     for (const sign of ["open", "message", "ping", "pong"]) ws.on(sign, () => (missed = 0));
     ws.on("pong", (data) => {
       const answered = Number(data.toString());
+      const arrived = this.unconfirmed.filter((u) => u.ping <= answered);
+      if (!arrived.length) return;
       this.unconfirmed = this.unconfirmed.filter((u) => u.ping > answered);
+      const over = arrived.flatMap((u) => u.over).filter((id) => this.begun.delete(id));
+      if (over.length) this.saveBegun();
     });
     const beatMs = this.cfg.beatMs ?? BEAT_MS;
     let last = Date.now();
@@ -536,7 +557,7 @@ export class NodeDaemon {
     ws.on("close", (code, reason) => {
       clearInterval(beat);
       // what it may not have heard is said again on the next connection; it ignores what it knows
-      this.outbox.unshift(...this.unconfirmed.splice(0).map((u) => u.m));
+      this.outbox.unshift(...this.unconfirmed.splice(0).flatMap((u) => u.m ?? []));
       // live views and tunnels belong to this connection; the hub asks again after a reconnect
       this.computers.stopAll();
       this.closeTunnels();
@@ -579,6 +600,12 @@ export class NodeDaemon {
     if (ws.readyState === WebSocket.OPEN) ws.ping(String(++this.pings));
   }
 
+  /** Remember what was just sent until the hub answers a ping sent right after it. */
+  private confirm(m: NodeToHub | null, over: string[]) {
+    this.unconfirmed.push({ m, ping: this.pings + 1, over });
+    this.ping(this.ws!);
+  }
+
   private send(m: NodeToHub) {
     // every failed run says why, as a code the chat turns into a fix (Install, Sign in, …)
     if (m.type === "run_failed") m = withReason(m);
@@ -589,8 +616,7 @@ export class NodeDaemon {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(m));
       if (!must) return;
-      this.unconfirmed.push({ m, ping: this.pings + 1 });
-      return this.ping(this.ws);
+      return this.confirm(m, m.type === "run_done" || m.type === "run_failed" ? [m.runId] : []);
     }
     if (must) {
       this.outbox.push(m);
@@ -621,8 +647,11 @@ export class NodeDaemon {
       if (this.stopped || this.ws !== on) return;
       this.log(`connected to ${this.cfg.hub} as "${this.cfg.name}" hosting ${agents.map((a) => "@" + a.handle).join(", ") || "no agents yet"}`);
       const v = await version();
+      if (this.ws !== on || on?.readyState !== WebSocket.OPEN) return;
       const owed = this.outbox.flatMap((m) => (m.type === "run_done" || m.type === "run_failed" ? [m.runId] : []));
-      this.send({ type: "hello", nodeName: this.cfg.name, agents: agents.map((a) => a.id), version: v, runs: [...this.held, ...owed] });
+      const cut = [...this.begun].filter((id) => !this.held.has(id) && !owed.includes(id));
+      this.send({ type: "hello", nodeName: this.cfg.name, agents: agents.map((a) => a.id), version: v, runs: [...this.held, ...owed], cut });
+      if (cut.length) this.confirm(null, cut);
       this.flushOutbox();
       await this.sendCapabilities();
       // the hub may have restarted: say again which agents have their own screen on the shared computer
@@ -953,6 +982,8 @@ export class NodeDaemon {
     if (!this.held.has(run.runId)) return this.connectionDone(usedConnection);
     const abort = new AbortController();
     this.aborts.set(run.runId, abort);
+    this.begun.add(run.runId);
+    this.saveBegun();
     this.log(`@${agent.handle} (${adapter.label}) working on ${run.runId}${inside ? ` inside ${run.computer!.name}` : ""}`);
     let mcp: McpServerSpec | undefined, browser: McpServerSpec | undefined;
     try {

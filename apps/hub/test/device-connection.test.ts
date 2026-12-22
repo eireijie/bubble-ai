@@ -42,14 +42,14 @@ interface Device {
 const caps = { type: "capabilities", capabilities: { platform: "darwin", arch: "arm64", memoryGb: 8, screen: { ok: false, detail: "" }, vm: { ok: false, detail: "" } } };
 
 /** A device on the wire. `runs`: what it says it still has; undefined is a device from before it said. */
-async function device(runs?: string[], opts: { autoPong?: boolean } = {}): Promise<Device> {
+async function device(runs?: string[], opts: { autoPong?: boolean } = {}, cut?: string[]): Promise<Device> {
   const ws = new WebSocket(`${base.replace("http", "ws")}/ws/node`, { headers: { authorization: `Bearer ${token}` }, ...opts } as never);
   const d: Device = { ws, got: [], closed: null, say: (m) => ws.send(JSON.stringify(m)), runs: () => d.got.filter((m) => m.type === "run").map((m) => m.run.runId) };
   open.push(d);
   ws.on("message", (raw) => d.got.push(JSON.parse(raw.toString())));
   ws.on("close", (code) => (d.closed = code));
   await until(() => d.got.some((m) => m.type === "welcome"));
-  d.say({ type: "hello", nodeName: "laptop", agents: [], ...(runs ? { runs } : {}) });
+  d.say({ type: "hello", nodeName: "laptop", agents: [], ...(runs ? { runs } : {}), ...(cut ? { cut } : {}) });
   d.say(caps);
   return d;
 }
@@ -135,6 +135,17 @@ it("says so in the chat when work was cut off, and never does it over by itself"
   // and the next message is answered as usual
   await ask("And now?");
   await until(() => second.runs().length === 1);
+});
+
+it("takes the device's word that it had begun, even with nothing heard about it", async () => {
+  const first = await device([]);
+  await ask();
+  const id = await given(first);
+  await gone(first);
+  const second = await device([], {}, [id]);
+  await until(() => run(id).status === "failed");
+  expect(second.runs()).toEqual([]);
+  expect(failures()).toMatchObject([{ runId: id, retry: true }]);
 });
 
 it("leaves work the device still has alone, and takes its answer", async () => {

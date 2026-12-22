@@ -1,5 +1,6 @@
 /** What a device does when its connection to the hub dies, against a hub played by this file. */
 import { afterEach, beforeEach, expect, it } from "vitest";
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -46,6 +47,13 @@ const until = async <T>(fn: () => T | undefined | false | null, ms = 4000): Prom
 const hello = (n: number) => until(() => lines[n]?.got.find((m) => m.type === "hello"));
 const give = (ws: WebSocket, runId: string, channelId = "c1") => ws.send(JSON.stringify({ type: "run", run: { runId, agentId: "a1", channelId, threadId: null, prompt: "hi", hop: 0 } }));
 
+function make() {
+  const d = new NodeDaemon({ hub: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: "t", name: "laptop", dir, noPrepare: true, shareFiles: false, discoverHome: dir, beatMs: 100 }, () => {}, { custom: standIn }, new ComputerHost({ dir, log: () => {} }));
+  Object.assign(d, { apple: null });
+  Object.assign(d.computers, { capabilities: async () => ({ platform: "darwin", arch: "arm64", memoryGb: 8, screen: { ok: false, detail: "" }, vm: { ok: false, detail: "" } }) });
+  return d;
+}
+
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "bubble-conn-"));
   lines = [];
@@ -66,9 +74,7 @@ beforeEach(async () => {
     ws.send(JSON.stringify({ type: "welcome", nodeId: "n1", vms: 0 }));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  daemon = new NodeDaemon({ hub: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, token: "t", name: "laptop", dir, noPrepare: true, shareFiles: false, discoverHome: dir, beatMs: 100 }, () => {}, { custom: standIn }, new ComputerHost({ dir, log: () => {} }));
-  Object.assign(daemon, { apple: null });
-  Object.assign(daemon.computers, { capabilities: async () => ({ platform: "darwin", arch: "arm64", memoryGb: 8, screen: { ok: false, detail: "" }, vm: { ok: false, detail: "" } }) });
+  daemon = make();
 });
 let pong = true;
 afterEach(async () => {
@@ -119,6 +125,36 @@ it("says which runs it still has, and repeats an answer the hub may not have hea
   await new Promise((r) => setTimeout(r, 200));
   lines[n].ws.terminate();
   expect((await hello(n + 1)).runs).toEqual(["r2"]);
+});
+
+it("after a crash, says what it had begun until the hub has heard it", async () => {
+  const file = path.join(dir, "working.json");
+  daemon.start();
+  await hello(0);
+  give(lines[0].ws, "r1", "c1");
+  give(lines[0].ws, "r2", "c2"); // never gets its turn
+  await until(() => began.includes("r1"));
+  expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual(["r1"]);
+  // the crash: the same folder, a new process, and a hub that doesn't answer at first
+  const crashed = daemon;
+  Object.assign(crashed, { send: () => {} });
+  await fs.copyFile(file, file + ".kept");
+  await crashed.stop(200);
+  await fs.rename(file + ".kept", file);
+  pong = false;
+  daemon = make();
+  daemon.start();
+  expect(await hello(1)).toMatchObject({ runs: [], cut: ["r1"] });
+  pong = true;
+  lines[1].ws.terminate();
+  expect(await hello(2)).toMatchObject({ runs: [], cut: ["r1"] });
+  await until(() => fsSync.readFileSync(file, "utf8") === "[]");
+  // an ordinary answer leaves nothing behind either
+  give(lines[2].ws, "r3", "c1");
+  await until(() => began.includes("r3"));
+  finish.r3("done");
+  await until(() => lines[2].got.some((m) => m.type === "run_done" && m.runId === "r3"));
+  await until(() => fsSync.readFileSync(file, "utf8") === "[]");
 });
 
 it("never starts a run that was stopped while it waited its turn", async () => {
