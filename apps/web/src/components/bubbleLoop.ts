@@ -422,7 +422,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   if (t - l.rb >= 0.26) l.fm.release();
   l.fm.step(dt);
   if (l.painted && !playing && !hasPoke && now >= l.face.playUntil && !faceMoving(l.face, now) && !l.swapAt && t - l.rb >= 0.3 && !l.fm.moving) return false;
-  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW);
+  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW, !!o.chase);
   l.pose = [l.face.out[0], l.face.out[1], l.face.out[2], 1];
   l.cx += ((target ? target[0] * 2 : 0) - l.cx) * k;
   l.cy += ((target ? target[1] * 2 : 0) - l.cy) * k;
