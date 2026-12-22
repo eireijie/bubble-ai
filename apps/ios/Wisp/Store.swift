@@ -250,6 +250,7 @@ final class Store {
   struct Stale: LocalizedError { var errorDescription: String? { "You signed out." } }
 
   private func clearData() {
+    WidgetSync.shared.signedOut()
     connectedOnce = false
     hubUpdated = false; hubCommit = nil
     me = nil
@@ -295,6 +296,7 @@ final class Store {
       guard gen == session else { return }
       phase = .ready
       connect()
+      Task { await WidgetSync.shared.signedIn(api: api) }
       await refreshComputers()
       guard gen == session else { return }
       await refreshApprovals()
@@ -627,6 +629,7 @@ final class Store {
     // the new socket's "ready" does the catch-up, so it isn't done twice
     connect()
     Task { await setUpPush() }
+    if let api { Task { await WidgetSync.shared.signedIn(api: api) } }
     // Apple settings may have changed while away; a fresh copy also sends the "app opened" location
     if features.apple { Task { await refreshApple() } }
   }
@@ -716,6 +719,8 @@ final class Store {
   func handle(_ data: Data) {
     guard let env = try? Wire.decoder.decode(Envelope.self, from: data) else { return }
     let d = Wire.decoder
+    // what widgets show: agents' states, what's waiting on you and custom widgets
+    if ["message", "approval", "agent_status", "session_changed", "session_removed", "widgets_changed", "computer", "computer_removed", "agents_changed"].contains(env.type) { WidgetSync.shared.changed() }
     switch env.type {
     case "ready":
       connected = true

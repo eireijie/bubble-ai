@@ -83,6 +83,7 @@ import { modelsForHarness } from "./model-connections.ts";
 import { registerBackgroundApi } from "./api-background.ts";
 import { registerWatchesApi } from "./api-watches.ts";
 import { registerSessionsApi } from "./api-sessions.ts";
+import { registerWidgetsApi } from "./api-widgets.ts";
 import { registerLeadApi, workspaceLead } from "./lead.ts";
 import { registerJoinApi } from "./join.ts";
 import { registerDeviceSignInApi } from "./device-signin.ts";
@@ -303,7 +304,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
    * because anyone can own a workspace of their own.
    */
   function need(req: FastifyRequest, reply: FastifyReply, opts: { owner?: boolean; user?: boolean; member?: boolean; notGuest?: boolean; hubOwner?: boolean } = {}): Caller | null {
-    const c = caller(req);
+    // a widget's own sign-in works here only to answer what its snapshot offers (widgets.ts)
+    const widget = hub.widgets.answering(req);
+    if (widget && "error" in widget) {
+      reply.code(widget.status).send({ error: widget.error });
+      return null;
+    }
+    const c = widget ? widget.caller : caller(req);
     if (!c || (c.actor.kind === "agent" && !c.actor.id)) {
       reply.code(401).send({ error: "unauthorized" });
       return null;
@@ -3251,6 +3258,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerOnboardingApi(app, hub, { need, parse });
   registerWatchesApi(app, hub, { need, parse, requesterOf });
   registerSessionsApi(app, hub, { need, parse, channelVisible });
+  registerWidgetsApi(app, hub, { need, parse, filesDir: opts.filesDir });
   registerLeadApi(app, hub, { need, parse });
   registerUpdateApi(app, hub, { need });
   registerModApi(app, hub, { need, parse, requesterOf });

@@ -1,4 +1,4 @@
-import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo, Session, SessionState, SessionStep } from "@bubble-ai/core";
+import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo, Session, SessionState, SessionStep, CustomWidget, WidgetContent } from "@bubble-ai/core";
 
 export interface WispClientOptions {
   url: string; // hub base URL, e.g. http://localhost:4747
@@ -366,6 +366,16 @@ export class WispClient {
   /** A new conversation in the same chat; memory is kept. */
   freshSession(id: string) {
     return this.request<{ conversationId: string; message: string }>("POST", `/api/sessions/${encodeURIComponent(id)}/fresh`);
+  }
+  /** This agent's custom widgets on the phone of the person it's working for. */
+  widgets() {
+    return this.request<{ widgets: CustomWidget[]; off: boolean }>("GET", "/api/widgets");
+  }
+  setWidget(w: { key: string; content: WidgetContent; channelId?: string; staleAfterMinutes?: number }) {
+    return this.request<{ widget: CustomWidget }>("PUT", "/api/widgets", w);
+  }
+  removeWidget(widgetId: string) {
+    return this.request<{ ok: boolean }>("DELETE", `/api/widgets/${encodeURIComponent(widgetId)}`);
   }
   /** This agent's background settings for the person it works for, the organization's mods, and today's allowance. */
   mySettings() {

@@ -444,6 +444,8 @@ export type ClientEvent =
   | { type: "watches_changed" }
   /** an agent changed a setting or mod for someone, or someone undid one */
   | { type: "changes_changed" }
+  /** your custom widgets changed (sent only to you); refetch GET /api/widgets/snapshot */
+  | { type: "widgets_changed" }
   | { type: "tasks_changed" }
   /** a stepped team's request moved on (team-flow.ts) */
   | { type: "flows_changed"; channelId: string }

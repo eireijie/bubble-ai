@@ -50,6 +50,7 @@ import { defaultDeviceUse } from "./device-defaults.ts";
 import { DeviceUse } from "./device-use.ts";
 import { ChatPlacements } from "./chat-placement.ts";
 import { Sessions } from "./sessions.ts";
+import { Widgets } from "./widgets.ts";
 import { stoppedWorkNote } from "./voice-stop.ts";
 
 const CONTEXT_MESSAGES = 20;
@@ -184,6 +185,8 @@ export class Hub {
   /** where Orgo computers' screens are (websockify); tests point it at a fake */
   orgoWs = "wss://www.orgo.ai";
   readonly sessions: Sessions;
+  /** iPhone widgets and Live Activities */
+  readonly widgets: Widgets;
   /** git operations waiting for a device to answer */
   private pendingGit = new Map<string, { resolve: (r: { ok: boolean; output: string }) => void; timer: ReturnType<typeof setTimeout> }>();
 
@@ -236,6 +239,7 @@ export class Hub {
     this.models = new ModelConnections(store.db, (...a) => this.fetchImpl(...a), this.secrets);
     this.skills = new SkillStore(store.db);
     this.apns = new Apns(this);
+    this.widgets = new Widgets(this);
     this.fcm = new Fcm(this);
     this.rememberPaused();
   }
@@ -348,6 +352,7 @@ export class Hub {
   shutdown() {
     this.closed = true;
     this.sessions.shutdown();
+    this.widgets.shutdown();
     void this.reach.cloudflare.close();
     this.computers.shutdown();
     this.routines.stop();
@@ -385,6 +390,7 @@ export class Hub {
     if (!this.closed) {
       this.apns.onEvent(workspaceId, event, only);
       this.sessions.onBroadcast(event);
+      this.widgets.onBroadcast(workspaceId, event);
     }
   }
 

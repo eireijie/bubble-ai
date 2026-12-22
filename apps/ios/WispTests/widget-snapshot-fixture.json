@@ -1,0 +1,167 @@
+{
+  "v": 1,
+  "agents": [
+    {
+      "id": "agt_1",
+      "name": "Atlas",
+      "look": {
+        "color": "#ff69db",
+        "color2": "#d51c46"
+      },
+      "state": "waiting",
+      "channelId": "ch_2",
+      "line": "Send the order to the mill?",
+      "since": "2026-01-02T03:04:05.000Z"
+    },
+    {
+      "id": "agt_3",
+      "name": "Sage",
+      "look": {
+        "color": "#26e2ff",
+        "color2": "#ff6666"
+      },
+      "state": "waiting",
+      "channelId": "ch_4",
+      "line": "How did the tasting go?",
+      "since": "2026-01-02T03:04:05.000Z"
+    },
+    {
+      "id": "agt_5",
+      "name": "Nova",
+      "look": {
+        "color": "#ffad32",
+        "color2": "#4169ff"
+      },
+      "state": "working",
+      "channelId": "ch_6",
+      "line": "Editing stock.csv",
+      "since": "2026-01-02T03:04:05.000Z"
+    },
+    {
+      "id": "agt_7",
+      "name": "Echo",
+      "look": {
+        "color": "#7516cf",
+        "color2": "#00e8d1"
+      },
+      "state": "idle"
+    }
+  ],
+  "counts": {
+    "working": 1,
+    "waiting": 2,
+    "idle": 1,
+    "needsYou": 2
+  },
+  "needsYou": [
+    {
+      "id": "msg_8",
+      "kind": "question",
+      "agentId": "agt_3",
+      "text": "How did the tasting go?",
+      "choices": [
+        {
+          "id": "0",
+          "label": "Went well",
+          "openInApp": false
+        },
+        {
+          "id": "1",
+          "label": "Not yet",
+          "openInApp": false
+        }
+      ],
+      "openInApp": false,
+      "channelId": "ch_4",
+      "createdAt": "2026-01-02T03:04:05.000Z"
+    },
+    {
+      "id": "apr_9",
+      "kind": "approval",
+      "agentId": "agt_1",
+      "text": "Send the order to the mill?",
+      "choices": [
+        {
+          "id": "approve",
+          "label": "Approve",
+          "openInApp": true
+        },
+        {
+          "id": "deny",
+          "label": "Deny",
+          "openInApp": false
+        }
+      ],
+      "openInApp": true,
+      "channelId": "ch_2",
+      "createdAt": "2026-01-02T03:04:05.000Z"
+    }
+  ],
+  "widgets": [
+    {
+      "kind": "number",
+      "title": "Flour left",
+      "value": "62%",
+      "caption": "Tuesday",
+      "progress": 0.62,
+      "id": "wdg_10",
+      "agentId": "agt_5",
+      "key": "flour",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "channelId": "ch_6"
+    },
+    {
+      "kind": "progress",
+      "title": "Orders packed",
+      "current": 3,
+      "total": 8,
+      "unit": "boxes",
+      "id": "wdg_11",
+      "agentId": "agt_5",
+      "key": "orders",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "channelId": "ch_6"
+    },
+    {
+      "kind": "list",
+      "title": "Today",
+      "items": [
+        {
+          "label": "Proof dough",
+          "done": true
+        },
+        {
+          "label": "Call Sam",
+          "value": "3 pm"
+        }
+      ],
+      "id": "wdg_12",
+      "agentId": "agt_5",
+      "key": "today",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "channelId": "ch_6"
+    },
+    {
+      "kind": "note",
+      "title": "Oven",
+      "text": "Runs 10° hot",
+      "id": "wdg_13",
+      "agentId": "agt_5",
+      "key": "note",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "channelId": "ch_6"
+    },
+    {
+      "kind": "countdown",
+      "title": "Food fair",
+      "until": "2026-01-02T03:04:05.000Z",
+      "caption": "Stall 12",
+      "id": "wdg_14",
+      "agentId": "agt_5",
+      "key": "fair",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "staleAfter": "2026-01-02T03:04:05.000Z",
+      "channelId": "ch_6"
+    }
+  ]
+}

@@ -35,9 +35,9 @@ export interface PushDevice {
 
 export interface PushPayload {
   /** `category` "CHECKBACK": an agent checking back; the phone offers a Reply action */
-  aps: { alert: { title: string; body: string }; sound?: string; badge?: number; "thread-id"?: string; category?: string };
+  aps: { alert: { title: string; body: string }; sound?: string; badge?: number; "thread-id"?: string; category?: string; "content-available"?: 1 };
   /** `replies`: the check-back's quick answers */
-  wisp: { kind: "message" | "approval" | "computer" | "test"; category: "dm" | "reply" | "mention" | "channel" | "approval" | "help" | "other"; channelId?: string; threadId?: string | null; approvalId?: string; computerId?: string; replies?: string[] };
+  wisp: { kind: "message" | "approval" | "computer" | "test"; category: "dm" | "reply" | "mention" | "channel" | "approval" | "help" | "other"; channelId?: string; threadId?: string | null; approvalId?: string; computerId?: string; replies?: string[]; widgets?: true };
 }
 
 /** What a send came back with: APNs' status and reason ("BadDeviceToken", "Unregistered"…). */
@@ -216,7 +216,8 @@ export class Apns {
     const devices = all.filter((d) => d.platform !== "android");
     const cfg = devices.length ? this.config(workspaceId) : null;
     if (!cfg) return result;
-    const body = JSON.stringify({ ...payload, aps: { sound: "default", badge, ...payload.aps } });
+    const ridden = this.hub.widgets.ride(workspaceId, userId, payload);
+    const body = JSON.stringify({ ...ridden, aps: { sound: "default", badge, ...ridden.aps } });
     for (const d of devices) {
       const env = d.environment ?? cfg.environment;
       let r = await this.post(cfg, env, d, body).catch((err: Error) => ({ status: 0, reason: err.message }) as PushResult);
@@ -251,13 +252,20 @@ export class Apns {
     return { sent };
   }
 
-  private post(cfg: ApnsConfig, env: "production" | "sandbox", d: PushDevice, body: string, background = false) {
+  /** A Live Activity start, update or end, to the token ActivityKit gave for it (live-activities.ts). Null without an APNs key. */
+  async sendActivity(workspaceId: string, d: Pick<PushDevice, "token" | "bundleId" | "environment">, body: string, priority: 5 | 10): Promise<PushResult | null> {
+    const cfg = this.config(workspaceId);
+    if (!cfg) return null;
+    return this.post(cfg, d.environment ?? cfg.environment, d, body, false, { type: "liveactivity", topic: `${d.bundleId || cfg.topic}.push-type.liveactivity`, priority });
+  }
+
+  private post(cfg: ApnsConfig, env: "production" | "sandbox", d: Pick<PushDevice, "token" | "bundleId">, body: string, background = false, as?: { type: string; topic: string; priority: number }) {
     const headers = {
       authorization: `bearer ${this.providerToken(cfg)}`,
-      "apns-topic": d.bundleId || cfg.topic,
+      "apns-topic": as?.topic ?? (d.bundleId || cfg.topic),
       // a background push must be priority 5, or APNs refuses it
-      "apns-push-type": background ? "background" : "alert",
-      "apns-priority": background ? "5" : "10",
+      "apns-push-type": as?.type ?? (background ? "background" : "alert"),
+      "apns-priority": as ? String(as.priority) : background ? "5" : "10",
       "content-type": "application/json",
     };
     return this.transport(this.origin ?? ORIGINS[env], `/3/device/${d.token}`, headers, body);
