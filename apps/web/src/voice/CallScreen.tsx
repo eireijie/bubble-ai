@@ -358,7 +358,7 @@ export function CallBar() {
   const small = [aside(state, facts), facts.timer].filter(Boolean).join(" · ");
   return (
     <section aria-label={`On a call with ${agent.name}`} className="call-bar-in relative mx-auto flex h-14 w-full max-w-[440px] items-center gap-2.5 rounded-full border border-line2 bg-float pl-2 pr-1.5 shadow-float">
-      <a href={href({ view: "chat", channelId: call.channelId, threadId: null, call: true })} aria-label={`Back to the call with ${agent.name}`} title="Back to the call" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink">
+      <a href={href({ view: "chat", channelId: call.channelId, threadId: null, call: true })} aria-label={`Return to the call with ${agent.name}`} title="Return to the call" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink">
         <Ghost look={lookOf(agent)} size={40} mood={moodOf(facts)} talking={facts.phase === "speaking"} label="" seed={agent.handle} />
         <span className="min-w-0 truncate text-[15px] font-semibold">{agent.name}</span>
         <span className="shrink-0 text-[14px] tabular-nums text-muted" role="status">{small}</span>
