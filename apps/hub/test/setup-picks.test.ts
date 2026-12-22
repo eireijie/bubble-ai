@@ -8,7 +8,7 @@ import { WispClient } from "@bubble-ai/sdk";
 import { NodeDaemon } from "../../node/src/daemon.ts";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
-import { FALLBACK_TEXT, fallbackSuggestion, suggestion } from "../src/setup-picks.ts";
+import { FALLBACK_TEXT, SUGGEST_MIN, fallbackSuggestion, suggestion, toppedUp } from "../src/setup-picks.ts";
 
 let dir: string;
 let close: () => Promise<void>;
@@ -85,8 +85,9 @@ describe("what an agent suggests connecting", () => {
   });
 
   it("falls back to the apps that usually help with each pick, each once", () => {
-    expect(fallbackSuggestion(["days", "msgs", "plans"]).map((a) => a.id)).toEqual(["composio", "gcal", "gmail", "slack"]);
-    expect(fallbackSuggestion([]).map((a) => a.id)).toEqual(["composio"]);
+    // the picks' apps first, then everyday ones up to the minimum
+    expect(fallbackSuggestion(["days", "msgs", "plans"]).map((a) => a.id)).toEqual(["composio", "gcal", "gmail", "slack", "gdrive", "composio:googlesheets"]);
+    expect(fallbackSuggestion([]).map((a) => a.id)).toEqual(["composio", "gcal", "gmail", "gdrive", "composio:googlesheets"]);
   });
 });
 
@@ -114,10 +115,48 @@ describe("the picks go to the agent, and it picks the apps", () => {
       const m = said(id).find((x) => x.body.startsWith("Got it"));
       return m && connectPart(m.parts) ? m : undefined;
     });
-    expect(connectPart(reply.parts)!.apps.map((a) => a.id)).toEqual(["composio", "gcal", "gmail"]);
+    // the agent's two first, then everyday ones so the setup card is never short
+    expect(connectPart(reply.parts)!.apps.map((a) => a.id)).toEqual(["composio", "gcal", "gmail", "gdrive", "composio:googlesheets"]);
     expect(hub.store.agent(id)!.settings.setup!.picks).toMatchObject({ messageId: r.messageId, goals: ["days", "msgs"], answered: true });
     // once
     await expect(owner.request("POST", `/api/agents/${id}/setup-picks`, PICKS)).rejects.toThrow(/already sent/);
+  });
+
+  it("never asks about a Mac's apps again: they were chosen on the Apple apps page", async () => {
+    const id = await make("macy");
+    await idle();
+    // the Apple apps page: Calendar on, the rest left off
+    await owner.request("POST", "/api/apple/add", { apps: ["calendar"] });
+    let prompt = "";
+    let answer: { shown: string[] } | null = null;
+    onReply = async (agent, input) => {
+      prompt = input.prompt;
+      answer = await agent.connectSuggest([{ id: "apple-calendar" }, { id: "apple-messages" }, { id: "gcal" }, { id: "gmail", why: "So I can flag messages that need you" }]);
+      return "Got it! Here's what I'd connect.";
+    };
+    await owner.request("POST", `/api/agents/${id}/setup-picks`, { ...PICKS, mac: true });
+    const reply = await waitFor(() => {
+      const m = said(id).find((x) => x.body.startsWith("Got it"));
+      return m && connectPart(m.parts) ? m : undefined;
+    });
+    await idle();
+    const ids = connectPart(reply.parts)!.apps.map((a) => a.id);
+    // no Apple app, and no second calendar next to the Calendar already added
+    expect(ids.some((a) => a.startsWith("apple-"))).toBe(false);
+    expect(ids).not.toContain("gcal");
+    expect(ids.slice(0, 2)).toEqual(["composio", "gmail"]);
+    expect(answer!.shown).toEqual(ids);
+    expect(prompt).toContain("already chose their Mac's own apps");
+    expect(prompt).toContain("Calendar is added");
+    expect(prompt).not.toContain("apple-calendar");
+    // Bubble AI's own list leaves them out too
+    const other = await make("mack");
+    await idle();
+    hub.store.updateAgent(other, { nodeId: null });
+    await owner.request("POST", `/api/agents/${other}/setup-picks`, { ...PICKS, mac: true });
+    const backup = connectPart(said(other).at(-1)!.parts)!.apps.map((a) => a.id);
+    expect(backup.some((a) => a.startsWith("apple-") || a === "gcal")).toBe(false);
+    expect(backup).toContain("gmail");
   });
 
   it("puts Bubble AI's own list under a reply that suggested nothing", async () => {
@@ -129,7 +168,7 @@ describe("the picks go to the agent, and it picks the apps", () => {
       const m = said(id).find((x) => x.body.startsWith("Sounds good"));
       return m && connectPart(m.parts) ? m : undefined;
     });
-    expect(connectPart(reply.parts)!.apps.map((a) => a.id)).toEqual(["composio", "gcal", "gmail", "slack"]);
+    expect(connectPart(reply.parts)!.apps.map((a) => a.id)).toEqual(["composio", "gcal", "gmail", "slack", "gdrive", "composio:googlesheets"]);
   });
 
   it("answers for the agent when its run fails", async () => {
@@ -142,6 +181,29 @@ describe("the picks go to the agent, and it picks the apps", () => {
     const fallback = await waitFor(() => said(id).find((m) => m.body === FALLBACK_TEXT));
     expect(fallback.author).toEqual({ kind: "agent", id });
     expect(connectPart(fallback.parts)!.apps[0]).toMatchObject({ id: "composio", recommended: true });
+  });
+
+  it("lets the intro go again once the agent can answer, when only the backup list answered it", async () => {
+    const id = await make("xia");
+    await idle();
+    onReply = async () => {
+      throw new Error("model is down");
+    };
+    await owner.request("POST", `/api/agents/${id}/setup-picks`, PICKS);
+    await waitFor(() => said(id).find((m) => m.body === FALLBACK_TEXT));
+    await idle();
+    expect(hub.store.agent(id)!.settings.setup!.picks).toMatchObject({ answered: true, backup: true });
+    onReply = async (agent) => {
+      await agent.connectSuggest([{ id: "github", why: "For your code" }]);
+      return "Fixed now! Here's what I'd connect.";
+    };
+    const again = await owner.request<{ messageId: string; answered: boolean }>("POST", `/api/agents/${id}/setup-picks`, PICKS);
+    expect(again.answered).toBe(false);
+    await waitFor(() => said(id).find((m) => m.body.startsWith("Fixed now")));
+    await idle();
+    expect(hub.store.agent(id)!.settings.setup!.picks).toMatchObject({ messageId: again.messageId, answered: true });
+    expect(hub.store.agent(id)!.settings.setup!.picks!.backup).toBeUndefined();
+    await expect(owner.request("POST", `/api/agents/${id}/setup-picks`, PICKS)).rejects.toThrow(/already sent/);
   });
 
   it("answers right away, without a run, when the agent can't run now", async () => {
@@ -160,5 +222,79 @@ describe("the picks go to the agent, and it picks the apps", () => {
     await idle();
     const { token } = await owner.request<{ token: string }>("POST", `/api/agents/${id}/token`);
     await expect(new WispClient({ url, token }).connectSuggest([{ id: "gmail" }])).rejects.toThrow(/only while answering/);
+  });
+});
+
+describe("a Mac's Apple apps in the agent's picks", async () => {
+  const { suggestion, fallbackSuggestion } = await import("../src/setup-picks.ts");
+  it("are suggestable only when set up from a Mac", () => {
+    const on = suggestion([{ id: "apple-calendar", why: "Your day" }, { id: "gmail" }], { mac: true });
+    expect(on.apps.map((a) => a.id)).toContain("apple-calendar");
+    expect(on.apps.find((a) => a.id === "apple-calendar")).toMatchObject({ name: "Calendar", why: "Your day" });
+    const off = suggestion([{ id: "apple-calendar" }]);
+    expect(off.apps.map((a) => a.id)).not.toContain("apple-calendar");
+    expect(off.unknown).toEqual(["apple-calendar"]);
+    expect(suggestion([{ id: "apple-location" }], { mac: true }).unknown).toEqual(["apple-location"]);
+  });
+  it("start Bubble AI's own list on a Mac", () => {
+    expect(fallbackSuggestion([], true).map((a) => a.id)).toEqual(expect.arrayContaining(["apple-calendar", "apple-reminders"]));
+    expect(fallbackSuggestion([]).some((a) => a.id.startsWith("apple-"))).toBe(false);
+  });
+});
+
+describe("Composio apps in a suggestion", () => {
+  it("takes any Composio app by its slug, with the agent's name for it", () => {
+    const { apps, unknown } = suggestion([
+      { id: "composio:metaads", name: "Meta Ads", why: "So I can watch your ad spend." },
+      { id: "composio:shopify" },
+    ]);
+    expect(unknown).toEqual([]);
+    expect(apps.find((a) => a.id === "composio:metaads")).toMatchObject({ name: "Meta Ads", why: "So I can watch your ad spend.", via: "composio" });
+    expect(apps.find((a) => a.id === "composio:shopify")).toMatchObject({ name: "Shopify", via: "composio" });
+  });
+  it("uses the one-tap app when Composio's slug is one of them, and refuses odd slugs", () => {
+    const { apps, unknown } = suggestion([{ id: "composio:gmail" }, { id: "composio:../x" }]);
+    expect(apps.map((a) => a.id)).toContain("gmail");
+    expect(apps.some((a) => a.id === "composio:gmail")).toBe(false);
+    expect(unknown).toEqual(["composio:../x"]);
+  });
+});
+
+describe("a full, real list of apps", () => {
+  it("leaves out apps Composio doesn't have", () => {
+    const { apps, unknown } = suggestion([{ id: "composio:leetcode", name: "LeetCode" }, { id: "composio:alpaca", name: "Alpaca" }]);
+    expect(unknown).toEqual(["composio:leetcode"]);
+    expect(apps.map((a) => a.id)).toContain("composio:alpaca");
+  });
+  it("names apps properly when the agent leaves the name out or gets its casing wrong", () => {
+    const { apps } = suggestion([{ id: "composio:whatsapp" }, { id: "composio:quickbooks", name: "Quickbooks" }]);
+    expect(apps.map((a) => a.name)).toEqual(["Composio", "WhatsApp", "QuickBooks"]);
+  });
+  it("takes a Composio app named without composio:", () => {
+    const { apps, unknown } = suggestion([{ id: "shopify" }, { id: "linkedin", why: "For your job hunt" }]);
+    expect(unknown).toEqual([]);
+    expect(apps.slice(1)).toEqual([
+      { id: "composio:shopify", name: "Shopify", why: "Shopify, through Composio.", via: "composio" },
+      { id: "composio:linkedin", name: "LinkedIn", why: "For your job hunt", via: "composio" },
+    ]);
+  });
+  it("never shows two calendars", () => {
+    const { apps } = suggestion([{ id: "apple-calendar" }, { id: "gcal" }], { mac: true });
+    expect(apps.map((a) => a.id)).toEqual(["composio", "apple-calendar"]);
+  });
+  it("tops a short list up with everyday apps, the agent's picks first", () => {
+    const short = suggestion([{ id: "composio:alpaca" }, { id: "gdrive" }]).apps;
+    const ids = toppedUp(short, false).map((a) => a.id);
+    expect(ids.slice(0, 3)).toEqual(["composio", "composio:alpaca", "gdrive"]);
+    expect(ids.length - 1).toBe(SUGGEST_MIN);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+  it("leaves a long list as it is", () => {
+    const long = suggestion(["github", "slack", "notion", "gmail", "gcal", "linear"].map((id) => ({ id }))).apps;
+    expect(toppedUp(long, false)).toEqual(long);
+  });
+  it("adds no Mac apps off a Mac", () => {
+    const long = suggestion(["github", "slack", "notion", "gmail", "gdrive", "linear"].map((id) => ({ id }))).apps;
+    expect(toppedUp(long, false).some((a) => a.id.startsWith("apple-"))).toBe(false);
   });
 });

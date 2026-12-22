@@ -108,7 +108,9 @@ export const BLINK_MS = 260;
 export const blinkAt = (ms: number) => blinkS(ms / 1000);
 
 /** how far the body turns toward a pointer 2 bubble-widths away: yaw and pitch (degrees) */
-export const GAZE = { ball: { yaw: 18, pitch: 14 }, other: { yaw: 26, pitch: 19 } };
+export const GAZE = { ball: { yaw: 18, pitch: 14 }, other: { yaw: 26, pitch: 19 }, chase: { yaw: 34, pitch: 24 } };
+/** how much of the idle clip a chasing bubble keeps while it looks at the pointer: the clips turn up to 40°, more than any gaze */
+export const CHASE_SWAY = 0.12;
 
 /** Where to look for a pointer (dx, dy px from the bubble's middle, y down), `width` px wide: each way −1…1 over two widths. */
 export function gaze(dx: number, dy: number, width: number): [number, number] {
@@ -164,8 +166,9 @@ export function tapFace(f: Face, now: number) {
 /**
  * One step. `playing`: the pointer is over it, or it is big, or tapped. `look`: where the pointer is (gaze()),
  * or null. `shape`: which shape (a ball turns less toward the pointer than the rest). `compact`: a small bubble.
+ * `chase`: the pointer leads (the onboarding bubble): the clip fades to a slight sway while it looks, and never spins.
  */
-export function faceStep(f: Face, now: number, playing: boolean, look: [number, number] | null, shape: BubbleShape, compact: boolean) {
+export function faceStep(f: Face, now: number, playing: boolean, look: [number, number] | null, shape: BubbleShape, compact: boolean, chase = false) {
   const dt = Math.min(100, Math.max(0, now - f.last));
   f.last = now;
   const k = 1 - 0.86 ** (dt / (1000 / 60));
@@ -219,8 +222,10 @@ export function faceStep(f: Face, now: number, playing: boolean, look: [number, 
   }
   f.hold += ((look && want ? 1 : 0) - f.hold) * k;
   if (f.hold < 0.002 && !(look && want)) f.hold = 0;
-  const g = EYES[shape].ball ? GAZE.ball : GAZE.other;
-  f.out = [f.pose[0] + g.yaw * f.gx * f.hold, f.pose[1] + g.pitch * f.gy * f.hold, f.pose[2]];
+  const g = chase ? GAZE.chase : EYES[shape].ball ? GAZE.ball : GAZE.other;
+  const sway = chase ? 1 - (1 - CHASE_SWAY) * f.hold : 1;
+  if (chase) f.spin *= 1 - f.hold;
+  f.out = [f.pose[0] * sway + g.yaw * f.gx * f.hold, f.pose[1] * sway + g.pitch * f.gy * f.hold, f.pose[2] * sway];
 }
 
 /** how shut the eyes are now */

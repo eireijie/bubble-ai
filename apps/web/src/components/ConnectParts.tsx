@@ -255,7 +255,7 @@ export function ConnectRow({ tile, name, mark, desc, status, action, onOpen }: {
 /** The 42 px tile for a line icon (skills, items, things on this computer): the same white square as a logo's. */
 export function LineTile({ children }: { children: ReactNode }) {
   return (
-    <span className="grid size-[42px] shrink-0 place-items-center rounded-[11px] bg-white text-ink ring-1 ring-black/[0.08] dark:bg-[#2c2c2e] dark:ring-white/[0.09]" aria-hidden>
+    <span className="grid size-[42px] shrink-0 place-items-center rounded-[11px] bg-white text-ink ring-1 ring-black/[0.08] dark:bg-[#2d2d2d] dark:ring-white/[0.09]" aria-hidden>
       {children}
     </span>
   );

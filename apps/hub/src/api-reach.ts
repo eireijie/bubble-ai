@@ -30,6 +30,8 @@ export function registerReachApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       /** the address to give out: Tailscale's when it's on, else null (only this network) */
       publicUrl,
       cloudflare: hub.reach.cloudflare.status(),
+      /** an address the owner already has (a cloud server, their own domain) */
+      ownUrl: hub.reach.ownAddress(),
       /** where Grok, ChatGPT and Claude connect while Bubble AI's door for them is open (Tailscale Funnel, connector paths only) */
       connectorUrl: await hub.reach.connectorUrl(),
       lan: lanAddresses(port),
@@ -61,6 +63,17 @@ export function registerReachApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const next = await view(c, true);
     // a sign-in that's waiting prints its page, which status may not repeat
     return { ...next, tailscale: { ...next.tailscale, authUrl: acted.authUrl } };
+  });
+
+  app.put("/api/reach/address", async (req, reply) => {
+    const c = need(req, reply, { hubOwner: true });
+    if (!c) return;
+    const body = parse(z.object({ url: z.string().trim().max(500).nullable() }), req.body, reply);
+    if (!body) return;
+    try {
+      hub.reach.setOwnAddress(body.url || null);
+    } catch (e) { return reply.code(400).send({ error: (e as Error).message }); }
+    return view(c, true);
   });
 
   app.post("/api/reach/cloudflare", async (req, reply) => {

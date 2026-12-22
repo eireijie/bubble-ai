@@ -84,6 +84,7 @@ import { registerJoinApi } from "./join.ts";
 import { registerPairingApi } from "./pairing.ts";
 import { registerReachApi } from "./api-reach.ts";
 import { registerLoginsApi } from "./api-logins.ts";
+import { registerVaultItemsApi } from "./api-vault-items.ts";
 import { registerStorageApi } from "./api-storage.ts";
 import { registerAppleApi } from "./api-apple.ts";
 import { registerDeviceAppsApi } from "./api-device-apps.ts";
@@ -93,7 +94,8 @@ import { registerRemoteMcp } from "./remote-mcp.ts";
 import { agentPolicy } from "./policy.ts";
 import { FEATURE_PRESET, createOrganization, registerOrgApi } from "./api-orgs.ts";
 import { agentDefaults, newAgentComputer, savedAgentDefaults } from "./agent-defaults.ts";
-import { simplePlacement } from "./shared-computer.ts";
+import { homeDevice, simplePlacement } from "./shared-computer.ts";
+import { setAgentComputer } from "./agent-computer.ts";
 import { newAgentDeviceUse } from "./device-defaults.ts";
 import { spawnRight } from "./spawn.ts";
 import { greetNewAgent, registerSetupApi } from "./greeting.ts";
@@ -205,6 +207,18 @@ export function fileName(header: unknown): string {
 export function limitParam(raw: unknown, fallback: number, max: number): number {
   const n = Math.floor(Number(raw));
   return Number.isFinite(n) && n >= 1 ? Math.min(n, max) : fallback;
+}
+
+/**
+ * A Content-Disposition for a download or a preview. `filename*` carries the real name; the plain
+ * `filename` beside it is for clients that skip `filename*` (older iOS and in-app browsers fall back
+ * to a nameless "download" file, which no app can open). RFC 5987 leaves ' ( ) * out of what
+ * encodeURIComponent keeps, so those are escaped too.
+ */
+export function contentDisposition(kind: "inline" | "attachment", name: string): string {
+  const star = encodeURIComponent(name).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+  const plain = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  return `${kind}; filename="${plain}"; filename*=UTF-8''${star}`;
 }
 
 /** Uploaded files the browser may show itself; anything else downloads as plain bytes. */
@@ -431,8 +445,10 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   };
 
   /** A device's own screen only goes to agents that run on that device. */
-  const screenProblem = (computerId: string | null | undefined, nodeId: string | null) => {
+  const screenProblem = (computerId: string | null | undefined, nodeId: string | null, useDevices?: Record<string, "ask" | "tell">) => {
     const comp = computerId ? store.computer(computerId) : undefined;
+    // a person's own computer the agent may use (Use my computers) works from anywhere
+    if (comp?.kind === "device" && comp.nodeId && useDevices?.[comp.nodeId]) return null;
     return comp ? hub.computers.whyNotOnDevice(comp, null, nodeId) : null;
   };
 
@@ -1380,7 +1396,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       if (placed.computerId) {
         nodeId = placed.nodeId;
         computerId = placed.computerId;
-      } else if (placed.waits && (nodeId ?? null) === placed.nodeId) settings = { ...settings, waitsForShared: true };
+      } else settings = { ...settings, waitsForShared: true };
     }
     const caps = nodeId ? store.nodeCapabilities(nodeId) : null;
     if (computerId) {
@@ -1493,8 +1509,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       const placed = simplePlacement(hub, c.workspaceId);
       if (body.nodeId === undefined && placed.nodeId && canUseDevice(c, placed.nodeId)) fields.nodeId = placed.nodeId;
       placedComputer = placed.computerId && fields.nodeId === placed.nodeId ? placed.computerId : null;
-      // no computer anywhere yet (or no device at all): it gets the shared one once a device can run it
-      if (placed.waits && (fields.nodeId ?? null) === placed.nodeId) body.settings = { ...body.settings, waitsForShared: true } as typeof body.settings;
+      // not beside it (yet): it keeps working where its AI is and gets the shared computer once it can
+      // run there; its Computer status says why (agent-computer.ts). Never someone's own screen instead.
+      if (!placedComputer) body.settings = { ...body.settings, waitsForShared: true } as typeof body.settings;
     }
     // "My computer" picked as the default (first run or Settings): it stays off the shared computer
     if (computerChoice === "device" && savedAgentDefaults(store, c.workspaceId).computer === "device" && fields.computerId === undefined) body.settings = { ...body.settings, noShared: true } as typeof body.settings;
@@ -1545,11 +1562,22 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const agent = store.updateAgent(created.id, { settings: body.settings as AgentSettings })!;
     const general = store.channelByName(c.workspaceId, "general");
     if (general) store.addChannelMember(general.id, { kind: "agent", id: agent.id });
-    await vaultOf(c).write(soulPath(agent.id), body.soul ?? soulTemplate(agent.name, agent.handle), commitAuthor(c), `Create soul for @${agent.handle}`);
+    // the agent exists now: a memory folder that can't save (its git history broken) mustn't turn that
+    // into an error, or the person's next try is refused with "handle taken". It runs without a soul
+    // file until one is written.
+    await vaultOf(c)
+      .write(soulPath(agent.id), body.soul ?? soulTemplate(agent.name, agent.handle), commitAuthor(c), `Create soul for @${agent.handle}`)
+      .catch((err) => req.log.error({ err, agentId: agent.id }, "couldn't save the new agent's soul"));
     await hub.ensureBuiltinSkills([agent.id]);
     // it speaks first: hello, then a few questions to get to know whoever made it
     if (greet !== "later") greetNewAgent(hub, agent, c.actor.kind === "user" ? c.actor.id : null);
     if (c.actor.kind === "user") pinFirstAgent(c.workspaceId, c.actor.id, agent.id);
+    // "My computer" as the default: its computer is the maker's own connected computer (asking first); its AI stays put
+    if (computerChoice === "device" && c.actor.kind === "user" && computerId === undefined && !askedHeadless) {
+      try {
+        setAgentComputer(hub, agent.id, { kind: "device" }, c.actor.id);
+      } catch {}
+    }
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return agentView(store.agent(agent.id)!);
   });
@@ -1628,8 +1656,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (body.nodeId && body.nodeId !== agent.nodeId && !canUseDevice(c, body.nodeId)) return reply.code(403).send({ error: "that's someone else's device; they can let others add agents there under Devices" });
     if (body.computerId && body.computerId !== agent.computerId && !canAssignComputer(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
     if (body.computerId !== undefined || body.nodeId !== undefined) {
-      const screenWhy = screenProblem(after.computerId, after.nodeId);
+      const screenWhy = screenProblem(after.computerId, after.nodeId, after.settings.useDevices);
       if (screenWhy) return reply.code(400).send({ error: screenWhy });
+      // a VM works beside the agent's AI (its files and local pages are shared): never split across devices
+      const vm = after.computerId ? store.computer(after.computerId) : undefined;
+      if (vm?.kind === "vm" && vm.nodeId && after.nodeId && vm.nodeId !== after.nodeId)
+        return reply.code(400).send({ error: `${vm.name} is on ${store.node(vm.nodeId)?.name ?? "another device"}, but @${agent.handle} runs on ${store.node(after.nodeId)?.name ?? "another device"}. Pick a computer on the same device (PUT /api/agents/${agent.id}/computer).` });
     }
     // who it answers is one choice: on the owner's own device it also opens the device up (or closes it)
     if (body.settings?.respondTo !== undefined && body.settings.anyoneCanAsk === undefined && store.node(after.nodeId ?? "")?.ownerId === c.actor.id) body.settings.anyoneCanAsk = body.settings.respondTo !== "me";
@@ -1812,6 +1844,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       ...n,
       ownerName: n.ownerId ? (store.user(n.ownerId)?.name ?? null) : null,
       mine: n.ownerId === c.actor.id,
+      // the Bubble server's own device: agents' AI and the shared computer live here
+      home: n.id === homeDevice(store, c.workspaceId),
       online: hub.isNodeOnline(n.id),
       paused: hub.isNodePaused(n.id),
       agents: store.agentsOnNode(n.id).map((a) => a.handle),
@@ -1860,8 +1894,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const node = store.node((req.params as { id: string }).id);
     if (!node || node.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "node not found" });
     if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: "only the person who connected this device can change it" });
-    const body = parse(z.object({ shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable() }).partial(), req.body, reply);
+    const body = parse(z.object({ name: z.string().trim().min(1).max(60), shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable() }).partial(), req.body, reply);
     if (!body) return;
+    if (body.name !== undefined) store.setNodeName(node.id, body.name);
     if (body.shared !== undefined) store.setNodeShared(node.id, body.shared);
     if (body.remoteDesktop !== undefined) store.setNodeRemoteDesktop(node.id, body.remoteDesktop);
     if (body.role !== undefined) store.setNodeRole(node.id, body.role);
@@ -3164,7 +3199,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const inline = INLINE_FILE.test(f.mime);
     reply
       .header("content-type", inline ? f.mime : "application/octet-stream")
-      .header("content-disposition", `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}`)
+      .header("content-disposition", contentDisposition(inline ? "inline" : "attachment", f.name))
       .header("x-content-type-options", "nosniff");
     if (f.mime !== "application/pdf") reply.header("content-security-policy", "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self'");
     return reply.send(fs.createReadStream(path.join(opts.filesDir, f.sha256.slice(0, 2), f.sha256)));
@@ -3188,6 +3223,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerPairingApi(app, hub, { need, parse });
   registerReachApi(app, hub, { need, parse });
   registerLoginsApi(app, hub, { need, parse, requesterOf });
+  registerVaultItemsApi(app, hub, { need, parse, requesterOf });
   registerStorageApi(app, hub, { need, parse, requesterOf, channelVisible, dataDir: opts.dataDir, filesDir: opts.filesDir });
   registerAppleApi(app, hub, { need, parse, requesterOf, dataDir: opts.dataDir });
   registerDeviceAppsApi(app, hub, { need, parse, requesterOf });

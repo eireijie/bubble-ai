@@ -23,7 +23,13 @@ describe("model connections: which harness runs which connection", () => {
     expect(credentialSupport("codex", "anthropic", "oauth")).toBeNull();
     expect(credentialSupport("codex", "google", "key")).toBeNull();
     expect(credentialSupport("kimi", "openai", "key")).toBeNull();
-    expect(harnessesFor("openrouter", "key").sort()).toEqual(["claude-code", "codex", "hermes"]);
+    expect(harnessesFor("openrouter", "key").sort()).toEqual(["claude-code", "codex", "goose", "hermes", "opencode", "pi", "qwen"]);
+    // 2026-12-08: the open agents take a key from the run's environment (checked over ACP)
+    expect(credentialSupport("gemini", "google", "key")).toMatchObject({ how: "env", env: ["GEMINI_API_KEY"] });
+    expect(credentialSupport("pi", "anthropic", "key")).toMatchObject({ how: "env", env: ["ANTHROPIC_API_KEY"] });
+    expect(credentialSupport("qwen", "openai", "key")).toMatchObject({ how: "home" });
+    expect(credentialSupport("droid", "factory", "key")).toMatchObject({ env: ["FACTORY_API_KEY"] });
+    expect(credentialSupport("pi", "anthropic", "oauth")).toBeNull();
     expect(harnessesFor("anthropic", "oauth").sort()).toEqual(["claude-code", "hermes"]);
   });
 

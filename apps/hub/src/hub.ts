@@ -5,6 +5,7 @@ import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
 import { Terminals } from "./terminals.ts";
 import { Logins } from "./logins.ts";
+import { VaultItems } from "./vault-items.ts";
 import { Storage } from "./storage.ts";
 import { Apple } from "./apple.ts";
 import { Discussions } from "./discussions.ts";
@@ -56,6 +57,11 @@ const REPLY_HOLD_MS = 60 * 60_000;
 export const RENEW_GRACE_MS = 10 * 60_000;
 /** How long a cancelled run keeps its connection when its device doesn't say it stopped. */
 const CANCEL_HOLD_MS = 60_000;
+/**
+ * A run handed to a device this recently may not be in the device's list of runs yet (its prompt is
+ * still being built, or the message is on its way), so it isn't counted as lost.
+ */
+const LOST_RUN_GRACE_MS = 2 * 60_000;
 /** A reply this short, right after the agent asked with a card, only says it asked: it isn't posted. */
 export const ASKED_REPLY_MAX = 400;
 
@@ -100,6 +106,10 @@ export class Hub {
    * waits for it, so what the person adds meanwhile is answered once, together (see startReply).
    */
   private replying = new Map<string, { runId: string; nodeId: string; at: number }>();
+  /** A held-back reply's next try, for when the reply ahead of it stops holding its chat (one per chat). */
+  private replyRetry = new Map<string, NodeJS.Timeout>();
+  /** When each run went to its device (this hub process only; runs from before a restart count as long ago). */
+  private sentAt = new Map<string, number>();
   private taskReplies = new Map<string, { messageId: string; result: string }>();
   /** a run that posted an approval card: the card's message, which its tool calls join when it ends */
   private askedIn = new Map<string, string>();
@@ -123,8 +133,10 @@ export class Hub {
   readonly deviceUse: DeviceUse;
   /** chats moved to another device ("Move this chat?") */
   readonly placements: ChatPlacements;
-  /** logins agents fill from the person's password manager */
+  /** logins agents fill from the Vault or the person's password manager */
   readonly logins: Logins;
+  /** the Vault's sealed logins, keys and notes, with who may use each */
+  readonly vaultItems: VaultItems;
   /** files on the person's own storage (Storage, a Marketplace item) */
   readonly storage: Storage;
   /** Messages, Contacts, Calendar, Reminders and Location (Apple, a Marketplace item) */
@@ -194,6 +206,7 @@ export class Hub {
     this.deviceUse = new DeviceUse(this);
     this.placements = new ChatPlacements(this);
     this.logins = new Logins(this);
+    this.vaultItems = new VaultItems(this);
     this.storage = new Storage(this);
     this.apple = new Apple(this);
     this.routines = new Routines(this);
@@ -211,6 +224,13 @@ export class Hub {
     this.publicSkills = new PublicSkills(this);
     this.updates = new Updates(this);
     this.connectors = new ConnectorStore(store.db, this.secrets);
+    // a key goes into an agent's environment only when it has no VM to use it with vault_run (connectors.ts)
+    this.connectors.hasVm = (agentId) => {
+      const a = this.store.agent(agentId);
+      if (!a) return false;
+      const own = a.computerId ? this.store.computer(a.computerId) : null;
+      return own ? own.kind === "vm" : mayShareOnDemand(this, agentId);
+    };
     // a command living on a device starts for an agent whose harness runs on that device itself (not in a VM there)
     this.connectors.runsOn = (agentId, nodeId) => {
       const a = store.agent(agentId);
@@ -331,6 +351,8 @@ export class Hub {
   /** Stop handling events and drop every connection (before the database closes). */
   shutdown() {
     this.closed = true;
+    for (const t of this.replyRetry.values()) clearTimeout(t);
+    this.replyRetry.clear();
     void this.reach.cloudflare.close();
     this.computers.shutdown();
     this.routines.stop();
@@ -494,11 +516,16 @@ export class Hub {
    * (then any agent's with that harness), when it's this person's own; else their own first
    * connection the harness can use. Never someone else's: the terminal could read it.
    */
-  terminalCredential(c: Computer, userId: string, harness: string): RunCredential | null {
+  terminalCredential(c: Computer, userId: string, harness: string, agent?: Agent): RunCredential | null {
     const own = (cid: string | null | undefined) => {
       const r = cid ? this.models.row(cid) : undefined;
       return r && r.workspace_id === c.workspaceId && r.user_id === userId && credentialSupport(harness, r.provider, r.kind) ? r : undefined;
     };
+    // one agent's setup: its own sign-in, or none (the device's own), never another agent's
+    if (agent) {
+      const r = own(agent.settings.connectionId);
+      return r ? this.models.credentialFor(r.id) : null;
+    }
     const agents = this.store.agents(c.workspaceId).filter((a) => a.harness === harness);
     const here = agents.filter((a) => (c.kind === "vm" ? a.computerId === c.id && this.runsInComputer(a) : a.nodeId === c.nodeId && !this.runsInComputer(a)));
     const r = [...here, ...agents].map((a) => own(a.settings.connectionId)).find(Boolean) ?? this.models.mine(c.workspaceId, userId).find((m) => own(m.id));
@@ -853,6 +880,8 @@ export class Hub {
       case "run_event": {
         const run = this.ownedRun(conn, msg.runId);
         if (!run) return;
+        // what a run shows as it goes (tool calls, their output, text) never carries a known secret
+        if (msg.event.type !== "usage") msg.event = this.vaultItems.redactor(conn.workspaceId).deep(msg.event);
         if (msg.event.type === "usage") {
           const { type: _t, ...usage } = msg.event;
           // a subscription's limits belong to the connection the run used
@@ -876,6 +905,10 @@ export class Hub {
         if (!run.kind || run.kind === "greet") this.broadcast(conn.workspaceId, { type: "run_event", runId: run.id, agentId: run.agentId, channelId: run.channelId, ...this.whereRuns(run), event: msg.event }, this.audience(run.channelId));
         return;
       }
+      case "runs_held": {
+        this.dropLostRuns(conn, new Set(msg.runIds));
+        return;
+      }
       case "run_done":
       case "run_failed": {
         const run = this.ownedRun(conn, msg.runId);
@@ -883,7 +916,8 @@ export class Hub {
         // but a cancelled run's harness has stopped now, so its connection is free
         if (!run) return;
         if (run.status !== "running") return this.releaseConnection(run.id);
-        this.finishRun(conn.workspaceId, run, msg.type === "run_done" ? { finalText: msg.finalText } : { error: msg.error, ...(msg.reason ? { reason: msg.reason } : {}) });
+        const red = this.vaultItems.redactor(conn.workspaceId);
+        this.finishRun(conn.workspaceId, run, msg.type === "run_done" ? { finalText: red.redact(msg.finalText) } : { error: red.redact(msg.error), ...(msg.reason ? { reason: msg.reason } : {}) });
         return;
       }
       case "git_done": {
@@ -922,6 +956,7 @@ export class Hub {
     } else if (ranAs) this.limits.runWorked(ranAs, cid ?? null);
     const live = this.live.get(run.id) ?? { parts: [], text: "" };
     this.live.delete(run.id);
+    this.sentAt.delete(run.id);
     // skills it learned or followed show under its reply (nothing when there's no reply)
     const skillParts = [...this.apple.readParts(run.id), ...this.skillParts(run.id)];
     const taskReply = this.taskReplies.get(run.id);
@@ -1187,6 +1222,26 @@ export class Hub {
     return !run.finishedAt || Date.now() - Date.parse(run.finishedAt) <= RENEW_GRACE_MS;
   }
 
+  /**
+   * Runs the hub has as running on this device that the device doesn't have: lost on the way (the
+   * connection dropped as it was sent, the device restarted mid-run). They end as failed, so the
+   * person sees Try again and the chat's next reply isn't held behind them.
+   */
+  private dropLostRuns(conn: NodeConn, held: Set<string>) {
+    const now = Date.now();
+    const running = this.store.db.prepare("SELECT id FROM runs WHERE status = 'running'").all() as { id: string }[];
+    for (const { id } of running) {
+      if (held.has(id)) continue;
+      const sent = this.sentAt.get(id);
+      if (sent !== undefined && now - sent < LOST_RUN_GRACE_MS) continue;
+      const run = this.ownedRun(conn, id);
+      if (!run || run.status !== "running") continue;
+      const agent = this.store.agent(run.agentId);
+      const where = this.store.node(conn.nodeId)?.name ?? "its device";
+      this.finishRun(conn.workspaceId, run, { error: `${where} lost this request before it finished, so ${agent ? `@${agent.handle}` : "the agent"} never answered it. Try again.` });
+    }
+  }
+
   private ownedRun(conn: NodeConn, runId: string) {
     const run = this.store.run(runId);
     if (!run) return undefined;
@@ -1205,9 +1260,19 @@ export class Hub {
    * the person the message ultimately serves; by default the person who wrote it, or for an
    * agent, whoever asked it for the work it's doing now.
    */
+  /** `text` with every secret value this workspace holds hidden (vault-items.ts, redact.ts). */
+  redact(workspaceId: string, text: string): string {
+    return this.vaultItems.redactor(workspaceId).redact(text);
+  }
+
   postMessage(m: { channelId: string; threadId?: string | null; author: Actor; body: string; parts?: MessagePart[]; hop?: number; replyToId?: string | null; route?: boolean; replyInThread?: boolean; onBehalfOf?: string | null; conversationId?: string | null; contextId?: string | null; startsChat?: boolean }): Message {
     const channel = this.store.channel(m.channelId);
     if (!channel) throw new Error("channel not found");
+    // a secret pasted or echoed into chat is never kept or shown: people and agents alike
+    {
+      const red = this.vaultItems.redactor(channel.workspaceId);
+      if (red.size) m = { ...m, body: red.redact(m.body), ...(m.parts ? { parts: red.deep(m.parts) } : {}) };
+    }
     // a person's "/new" is the first message of a new chat, so no harness session is carried into it
     const startsChat = m.startsChat ?? (m.author.kind === "user" && m.author.id !== "system" && !m.threadId && startsNewChat(m.body));
     const msg = this.store.insertMessage({ ...m, startsChat, conversationId: m.conversationId ?? this.workingChat(m) ?? setupChat(this, m), contextId: m.contextId ?? this.repliedChat(m) });
@@ -1446,8 +1511,12 @@ export class Hub {
       this.background.heardFrom(agentId, msg.author.id);
       this.watches.personWrote(agentId, msg.author.id);
     }
-    // a message folded into a reply that's already waiting goes out with that reply
-    if (folded) return runId;
+    // a message folded into a reply that's already waiting goes out with that reply; it also tries
+    // to send that reply now, in case what held it back no longer does (dispatchRun checks again)
+    if (folded) {
+      this.dispatchRun(runId);
+      return runId;
+    }
     if (!agent.nodeId) this.postSystem(msg, `${this.handleOf(agentId)} isn't connected to a device yet. The request is queued.`);
     else if (!this.isNodeOnline(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)} is offline. The request is queued until its device reconnects.`);
     else if (this.isNodePaused(agent.nodeId)) this.postSystem(msg, `${this.handleOf(agentId)}'s device is paused. The request is queued until it's resumed there.`);
@@ -1488,7 +1557,22 @@ export class Hub {
     if (run.kind || run.discussionId) return false;
     const ahead = this.replying.get(this.replyKey(run));
     if (!ahead || ahead.runId === run.id) return false;
-    if (Date.now() - ahead.at < REPLY_HOLD_MS && this.store.run(ahead.runId)?.status === "running") return true;
+    const left = REPLY_HOLD_MS - (Date.now() - ahead.at);
+    if (left > 0 && this.store.run(ahead.runId)?.status === "running") {
+      // try again once the hold is over: when the reply ahead ends first, finishRun sends this one sooner
+      const key = this.replyKey(run);
+      if (!this.replyRetry.has(key)) {
+        const t = setTimeout(() => {
+          this.replyRetry.delete(key);
+          // whichever reply waits in this chat by then (this one may have gone out already, and another be waiting)
+          const next = this.closed ? undefined : this.store.waitingReply(run.agentId, run.channelId, run.threadId);
+          if (next) this.dispatchRun(next.id);
+        }, left + 1000);
+        t.unref?.();
+        this.replyRetry.set(key, t);
+      }
+      return true;
+    }
     this.replying.delete(this.replyKey(run));
     return false;
   }
@@ -1778,6 +1862,7 @@ export class Hub {
     }
     // mark it running before the (async) prompt build so it can't be dispatched twice
     this.store.setRunStatus(run.id, "running");
+    this.sentAt.set(run.id, Date.now());
     if (!run.kind && !run.discussionId) this.replying.set(this.replyKey(run), { runId: run.id, nodeId: conn.nodeId, at: Date.now() });
     this.broadcast(conn.workspaceId, { type: "agent_status", agentId: agent.id, status: "busy" });
     if (run.kind === "background") this.background.started(run);
@@ -1873,6 +1958,7 @@ export class Hub {
    */
   editMessage(msg: Message, body: string) {
     const channel = this.store.channel(msg.channelId)!;
+    body = this.redact(channel.workspaceId, body);
     const updated = this.store.withReactions([this.store.editMessage(msg.id, body)!])[0];
     this.broadcast(channel.workspaceId, { type: "message_updated", message: updated }, this.audience(channel.id));
     if (body.trim() !== msg.body.trim()) this.answerEdit(updated, msg.body);
@@ -1949,6 +2035,8 @@ export class Hub {
   runStatus(runId: string, text: string) {
     const run = this.store.run(runId);
     if (!run || run.status !== "running" || run.kind) return;
+    const wsOf = this.store.agent(run.agentId)?.workspaceId;
+    if (wsOf) text = this.redact(wsOf, text);
     const event = { type: "status" as const, text };
     const live = this.live.get(run.id) ?? { parts: [], text: "" };
     collect(live, event);
@@ -2112,8 +2200,12 @@ export class Hub {
     if (c.kind === "device") {
       const owner = node?.ownerId ? (this.store.user(node.ownerId)?.name ?? "its owner") : "its owner";
       const away = this.computers.whyNotOnDevice(c, agent.id);
+      const here = c.nodeId === agent.nodeId;
       lines.push(
-        away ?? `This is ${owner}'s own computer, and you run on it. Use it only for things ${owner} asked for. Don't close their windows, change settings or read private things unless the task needs it.`,
+        away ??
+          (here
+            ? `This is ${owner}'s own computer, and you run on it. Use it only for things ${owner} asked for. Don't close their windows, change settings or read private things unless the task needs it.`
+            : `This is ${owner}'s own computer. You don't run on it: your actions reach it from where you run${agent.settings.useDevices?.[c.nodeId ?? ""] === "ask" ? `, and ${owner} is asked once before the first one` : ""}. Use it only for things ${owner} asked for. Don't close their windows, change settings or read private things unless the task needs it.`),
       );
     }
     lines.push(...this.otherComputersLines(agent, c.kind === "device" ? c.nodeId : null));
@@ -2469,7 +2561,7 @@ export class Hub {
     // its first chat with this person: the setup questions while it's going, what they said after
     const setup =
       user && agent.settings.setup?.userId === user.id
-        ? [setupSection(this, agent, { channelId, live: !background }, user.preferredName || user.name), background ? "" : picksSection(agent, found?.id, user.preferredName || user.name)].filter(Boolean).join("\n\n")
+        ? [setupSection(this, agent, { channelId, live: !background }, user.preferredName || user.name), background ? "" : picksSection(this, agent, found?.id, user.preferredName || user.name)].filter(Boolean).join("\n\n")
         : "";
     const leading = leadSection(store, agent);
     const making = background ? "" : spawnSection(this, agent);

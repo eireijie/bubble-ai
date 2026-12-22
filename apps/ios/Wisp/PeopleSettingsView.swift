@@ -34,7 +34,7 @@ struct PeopleSettingsView: View {
           ForEach(store.invites) { invite in
             HStack(spacing: 12) {
               Image(systemName: "link").font(.system(size: 16)).foregroundStyle(Palette.muted).frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(light: 0xE3E3EA, dark: 0x2F2F2F)))
               VStack(alignment: .leading, spacing: 2) {
                 Text("Invite link for a \(invite.role)").font(.system(size: 15)).foregroundStyle(Palette.text)
                 if let value = invite.expiresAt, let date = Wire.date(value) { Text("Expires \(date.formatted(.relative(presentation: .named)))").font(.system(size: 13)).foregroundStyle(Palette.faint) }
@@ -47,7 +47,7 @@ struct PeopleSettingsView: View {
             VStack(spacing: 12) {
               HStack(spacing: 12) {
                 Image(systemName: "desktopcomputer").font(.system(size: 16)).foregroundStyle(Palette.muted).frame(width: 34, height: 34)
-                  .background(RoundedRectangle(cornerRadius: 10).fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+                  .background(RoundedRectangle(cornerRadius: 10).fill(Color(light: 0xE3E3EA, dark: 0x2F2F2F)))
                 VStack(alignment: .leading, spacing: 2) {
                   Text("\(request.name) wants to join").font(.system(size: 15)).foregroundStyle(Palette.text)
                   Text("It should show the code \(request.displayCode)").font(.system(size: 13)).foregroundStyle(Palette.faint)

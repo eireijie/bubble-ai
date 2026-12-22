@@ -7,7 +7,7 @@ import { z } from "zod";
  */
 
 /** Harnesses whose config Bubble AI can read and change. */
-export const SETTINGS_HARNESSES = ["hermes", "claude-code", "codex", "gemini", "qwen", "opencode", "goose", "kimi", "cursor", "openclaw"] as const;
+export const SETTINGS_HARNESSES = ["hermes", "claude-code", "codex", "gemini", "qwen", "opencode", "goose", "kimi", "cursor", "openclaw", "pi", "copilot", "droid", "vibe"] as const;
 
 /** Model and provider names go into config files as they are, so nothing that could break out of a value. */
 export const SETTING_NAME = z.string().min(1).max(200).regex(/^[\w.:/@+-]+$/, "letters, digits and . : / @ + - _ only");

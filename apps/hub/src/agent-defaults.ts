@@ -1,11 +1,12 @@
 import { accountsSignedIn, preferSignedIn } from "@bubble-ai/core";
+import { homeDevice } from "./shared-computer.ts";
 import type { Store } from "./store.ts";
 
 /**
- * What "Use my defaults" in New agent fills in: a harness, a model, the device it runs on, and its
- * computer: that device directly (the default once a device is connected; "none" before), the
- * shared one, its own VM, or none. The shared computer is only made when an agent is put on it
- * (shared-computer.ts), so nothing starts a VM until someone asks for one.
+ * What "Use my defaults" in New agent fills in: a harness, a model, the device its AI runs on (the
+ * Bubble server, the home device), and its computer: the shared one (the default), the device
+ * directly, its own VM, or none. The shared computer's record is made when an agent is put on it
+ * (shared-computer.ts), and the computer starts only when a task needs it.
  */
 export interface AgentDefaults {
   harness: string | null;
@@ -51,10 +52,11 @@ export function agentDefaults(store: Store, workspaceId: string): AgentDefaults 
   const saved = savedAgentDefaults(store, workspaceId);
   const nodes = store.nodes(workspaceId);
   const known = (nodeId: string | null | undefined) => !!nodeId && nodes.some((n) => n.id === nodeId);
-  const canRunVms = (nodeId: string) => !!store.nodeCapabilities(nodeId)?.vm.ok;
   const latest = store.agents(workspaceId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
 
-  const nodeId = known(saved.nodeId) ? saved.nodeId! : known(latest?.nodeId) ? latest!.nodeId! : (nodes.find((n) => canRunVms(n.id)) ?? nodes[0])?.id ?? null;
+  // the device an owner picked in Settings, else the Bubble server's own: never whichever device the
+  // last agent happened to be made from
+  const nodeId = known(saved.nodeId) ? saved.nodeId! : homeDevice(store, workspaceId);
   // a tool that's signed in beats one that would fail its first run; "can't tell" beats "signed out".
   // Its device says first; another device's sign-in counts when its own can't tell.
   const offered = [...(nodeId ? [nodeId] : []), ...nodes.map((n) => n.id)].flatMap((id) => store.nodeCatalog(id));
@@ -72,8 +74,8 @@ export function agentDefaults(store: Store, workspaceId: string): AgentDefaults 
   const best = preferSignedIn(candidates, signedIn);
   const harness = wanted && !(signedIn(wanted) === false && best && signedIn(best) === true) ? wanted : (best ?? null);
   const model = saved.model !== undefined ? saved.model : latest && latest.harness === harness ? latest.model : null;
-  // nothing saved: work on the device directly once there is one, else without a computer
-  const computer: AgentComputerDefault = saved.computer ?? (nodeId ? "device" : "none");
+  // nothing saved: the shared computer (it waits for the server when that can't run it yet)
+  const computer: AgentComputerDefault = saved.computer ?? "shared";
   return { harness, model, computer, nodeId, models: saved.models ?? {} };
 }
 

@@ -68,7 +68,7 @@ struct ImportAgent: View {
               } else {
                 Button { picked = Pick(device: device, found: found) } label: {
                   Text("Bring in").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
-                    .padding(.horizontal, 14).frame(height: 32).background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+                    .padding(.horizontal, 14).frame(height: 32).background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2F2F2F)))
                 }.buttonStyle(.plain).accessibilityIdentifier("import-bring")
               }
             }

@@ -189,6 +189,21 @@ describe("harness settings", () => {
     expect(await status(sam.request("POST", `/api/nodes/${nodeId}/harness-accounts/hermes`, { op: "add", label: "Mine" }))).toBe(403);
   });
 
+  it("opens one agent's setup screen on that agent's own account, only for an agent using it there", async () => {
+    const term = (body: unknown) => owner.request<any>("POST", `/api/nodes/${nodeId}/harness-terminal/hermes`, body);
+    expect(await status(term({ look: true, agentId: "agt_nope" }))).toBe(400);
+    expect((await term({ look: true, agentId: atlasId })).target).toMatchObject({ kind: "device" });
+    const r = await term({ agentId: atlasId });
+    expect(r.session).toContain("hermes-setup-");
+    const ticket = new URL(r.url, url).searchParams.get("ticket")!;
+    // the device is told whose setup it is, so it opens on that agent's account
+    expect((hub.terminals as unknown as { tickets: Map<string, any> }).tickets.get(ticket)).toMatchObject({ launch: "hermes", settings: true, agentId: atlasId });
+    // the plain settings screen (no agent) stays as it was
+    const plain = await term({});
+    expect(plain.session).toContain("hermes-settings");
+    expect((hub.terminals as unknown as { tickets: Map<string, any> }).tickets.get(new URL(plain.url, url).searchParams.get("ticket")!).agentId).toBeUndefined();
+  });
+
   it("says how to sign in where it can't from Bubble AI", async () => {
     expect(await status(owner.request("POST", `/api/nodes/${nodeId}/harness-accounts/goose`, { op: "add", label: "Two" }))).toBe(422);
   });

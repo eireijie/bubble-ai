@@ -10,7 +10,8 @@ import { z } from "zod";
  * (Claude Code 2.1, Codex 0.162, Hermes 0.20); nothing here is a guess about a harness's flags.
  */
 
-export const MODEL_PROVIDERS = ["anthropic", "openai", "openrouter", "google", "xai"] as const;
+/** Model companies, then app accounts that only one app uses (`app` in their info): a Cursor or Factory key. */
+export const MODEL_PROVIDERS = ["anthropic", "openai", "openrouter", "google", "xai", "mistral", "cursor", "factory", "custom"] as const;
 export type ModelProvider = (typeof MODEL_PROVIDERS)[number];
 export const ModelProviderId = z.enum(MODEL_PROVIDERS);
 
@@ -33,6 +34,8 @@ export interface ModelProviderInfo {
    * the result to the hub. `hermesProvider` is the provider name for `hermes auth add`.
    */
   signIn?: { harness: "claude-code" | "codex" | "hermes"; hermesProvider?: string }[];
+  /** an account for one app only (Cursor's, Factory's): offered on that app's setup, not as a model to connect */
+  app?: string;
 }
 
 export const MODEL_PROVIDER_INFO: Record<ModelProvider, ModelProviderInfo> = {
@@ -41,6 +44,12 @@ export const MODEL_PROVIDER_INFO: Record<ModelProvider, ModelProviderInfo> = {
   openrouter: { id: "openrouter", label: "OpenRouter", site: "https://openrouter.ai", keyUrl: "https://openrouter.ai/settings/keys", keyPrefix: "sk-or-" },
   google: { id: "google", label: "Gemini", site: "https://aistudio.google.com", keyUrl: "https://aistudio.google.com/apikey" },
   xai: { id: "xai", label: "Grok", signInLabel: "Grok subscription", site: "https://grok.com", keyUrl: "https://console.x.ai", keyPrefix: "xai-", signIn: [{ harness: "hermes", hermesProvider: "xai-oauth" }] },
+  mistral: { id: "mistral", label: "Mistral", site: "https://console.mistral.ai", keyUrl: "https://console.mistral.ai/api-keys" },
+  cursor: { id: "cursor", label: "Cursor", site: "https://cursor.com", keyUrl: "https://cursor.com/dashboard?tab=integrations", app: "cursor" },
+  // any AI that answers the OpenAI-style API (2026-12-08, owner: "every single model, even ones we don't know
+  // about"): DeepSeek, Groq, Together, a local Ollama or LM Studio… An address, a key when it needs one, a model
+  custom: { id: "custom", label: "Other AI", site: "", keyUrl: "" },
+  factory: { id: "factory", label: "Factory", site: "https://app.factory.ai", keyUrl: "https://app.factory.ai/settings/api-keys", keyPrefix: "fk-", app: "droid" },
 };
 
 export function providerLabel(p: string): string {
@@ -90,6 +99,38 @@ export const CREDENTIAL_SUPPORT: CredentialSupport[] = [
   { harness: "hermes", provider: "google", kind: "key", how: "home", env: ["GEMINI_API_KEY"], note: "provider gemini, key in its .env" },
   { harness: "hermes", provider: "xai", kind: "key", how: "home", env: ["XAI_API_KEY"], note: "provider xai, key in its .env" },
   { harness: "hermes", provider: "xai", kind: "oauth", how: "home", rotates: true, note: "provider xai-oauth, the Grok sign-in in its auth.json credential pool" },
+  // 2026-12-08, each checked over ACP on a scratch home with gemini-cli, opencode-ai, qwen-code, pi-acp, droid from npm
+  { harness: "gemini", provider: "google", kind: "key", how: "env", env: ["GEMINI_API_KEY"], note: "GEMINI_API_KEY (Google ended Gemini CLI's own sign-in for consumers in June 2026)" },
+  { harness: "opencode", provider: "anthropic", kind: "key", how: "env", env: ["ANTHROPIC_API_KEY", "OPENCODE_CONFIG_CONTENT"], note: "ANTHROPIC_API_KEY, the model in OPENCODE_CONFIG_CONTENT (else it runs its own free model)" },
+  { harness: "opencode", provider: "openai", kind: "key", how: "env", env: ["OPENAI_API_KEY", "OPENCODE_CONFIG_CONTENT"], note: "OPENAI_API_KEY, the model in OPENCODE_CONFIG_CONTENT" },
+  { harness: "opencode", provider: "google", kind: "key", how: "env", env: ["GOOGLE_GENERATIVE_AI_API_KEY", "OPENCODE_CONFIG_CONTENT"], note: "GOOGLE_GENERATIVE_AI_API_KEY, the model in OPENCODE_CONFIG_CONTENT" },
+  { harness: "opencode", provider: "openrouter", kind: "key", how: "env", env: ["OPENROUTER_API_KEY", "OPENCODE_CONFIG_CONTENT"], note: "OPENROUTER_API_KEY, the model in OPENCODE_CONFIG_CONTENT" },
+  { harness: "opencode", provider: "xai", kind: "key", how: "env", env: ["XAI_API_KEY", "OPENCODE_CONFIG_CONTENT"], note: "XAI_API_KEY, the model in OPENCODE_CONFIG_CONTENT" },
+  { harness: "opencode", provider: "mistral", kind: "key", how: "env", env: ["MISTRAL_API_KEY", "OPENCODE_CONFIG_CONTENT"], note: "MISTRAL_API_KEY, the model in OPENCODE_CONFIG_CONTENT" },
+  { harness: "pi", provider: "anthropic", kind: "key", how: "env", env: ["ANTHROPIC_API_KEY"], note: "ANTHROPIC_API_KEY" },
+  { harness: "pi", provider: "openai", kind: "key", how: "env", env: ["OPENAI_API_KEY"], note: "OPENAI_API_KEY" },
+  { harness: "pi", provider: "google", kind: "key", how: "env", env: ["GEMINI_API_KEY"], note: "GEMINI_API_KEY" },
+  { harness: "pi", provider: "openrouter", kind: "key", how: "env", env: ["OPENROUTER_API_KEY"], note: "OPENROUTER_API_KEY" },
+  { harness: "pi", provider: "xai", kind: "key", how: "env", env: ["XAI_API_KEY"], note: "XAI_API_KEY" },
+  { harness: "pi", provider: "mistral", kind: "key", how: "env", env: ["MISTRAL_API_KEY"], note: "MISTRAL_API_KEY" },
+  // Qwen Code only takes a key with its auth type picked in settings.json, so it gets a QWEN_HOME of its own
+  { harness: "qwen", provider: "openai", kind: "key", how: "home", env: ["OPENAI_API_KEY"], note: "auth type openai in its settings.json, OPENAI_API_KEY" },
+  { harness: "qwen", provider: "openrouter", kind: "key", how: "home", env: ["OPENAI_API_KEY", "OPENAI_BASE_URL"], note: "auth type openai at https://openrouter.ai/api/v1" },
+  // Goose reads the provider and model from GOOSE_PROVIDER/GOOSE_MODEL (keys in its config.yaml are ignored)
+  { harness: "goose", provider: "anthropic", kind: "key", how: "env", env: ["GOOSE_PROVIDER", "GOOSE_MODEL", "ANTHROPIC_API_KEY"], note: "GOOSE_PROVIDER=anthropic" },
+  { harness: "goose", provider: "openai", kind: "key", how: "env", env: ["GOOSE_PROVIDER", "GOOSE_MODEL", "OPENAI_API_KEY"], note: "GOOSE_PROVIDER=openai" },
+  { harness: "goose", provider: "google", kind: "key", how: "env", env: ["GOOSE_PROVIDER", "GOOSE_MODEL", "GOOGLE_API_KEY"], note: "GOOSE_PROVIDER=google" },
+  { harness: "goose", provider: "openrouter", kind: "key", how: "env", env: ["GOOSE_PROVIDER", "GOOSE_MODEL", "OPENROUTER_API_KEY"], note: "GOOSE_PROVIDER=openrouter" },
+  // Other AI (any OpenAI-style address): the apps that take an address of their own
+  { harness: "hermes", provider: "custom", kind: "key", how: "home", env: ["CUSTOM_API_KEY"], note: "provider custom with model.base_url, key named by model.key_env in its .env" },
+  { harness: "opencode", provider: "custom", kind: "key", how: "env", env: ["CUSTOM_API_KEY", "OPENCODE_CONFIG_CONTENT"], note: "an @ai-sdk/openai-compatible provider \"custom\" in OPENCODE_CONFIG_CONTENT" },
+  { harness: "qwen", provider: "custom", kind: "key", how: "home", env: ["OPENAI_API_KEY", "OPENAI_BASE_URL"], note: "auth type openai at the address" },
+  { harness: "codex", provider: "custom", kind: "key", how: "env", env: ["CUSTOM_API_KEY", "CUSTOM_BASE_URL"], note: "a model_providers.custom entry set with -c (Responses API only: Codex dropped chat completions), key in CUSTOM_API_KEY" },
+  { harness: "pi", provider: "custom", kind: "key", how: "home", env: ["PI_CODING_AGENT_DIR"], note: "a \"custom\" provider (openai-completions) in models.json, in a PI_CODING_AGENT_DIR of its own" },
+  { harness: "goose", provider: "custom", kind: "key", how: "env", env: ["GOOSE_PROVIDER", "GOOSE_MODEL", "OPENAI_API_KEY"], note: "GOOSE_PROVIDER=openai with OPENAI_HOST and OPENAI_BASE_PATH" },
+  { harness: "cursor", provider: "cursor", kind: "key", how: "env", env: ["CURSOR_API_KEY"], note: "CURSOR_API_KEY" },
+  { harness: "droid", provider: "factory", kind: "key", how: "env", env: ["FACTORY_API_KEY"], note: "FACTORY_API_KEY" },
+  { harness: "vibe", provider: "mistral", kind: "key", how: "env", env: ["MISTRAL_API_KEY"], note: "MISTRAL_API_KEY" },
 ];
 
 /** How `harness` uses this kind of connection to `provider`, or null when it can't. */
@@ -109,6 +150,7 @@ export function hermesProvider(provider: string, kind: string): string | null {
   if (provider === "openrouter") return "openrouter";
   if (provider === "google") return "gemini";
   if (provider === "xai") return kind === "oauth" ? "xai-oauth" : "xai";
+  if (provider === "custom") return "custom";
   return null;
 }
 
@@ -122,6 +164,11 @@ export function hermesProvider(provider: string, kind: string): string | null {
  */
 export const ConnectionSecret = z.object({
   key: z.string().max(4000).optional(),
+  /** "Other AI": where it answers (…/v1) and the model to run */
+  baseUrl: z.string().url().max(500).optional(),
+  model: z.string().max(200).optional(),
+  /** "Other AI": false when the address has no Responses API (POST …/responses), which Codex needs */
+  responses: z.boolean().optional(),
   token: z.string().max(4000).optional(),
   auth: z.record(z.unknown()).optional(),
   pool: z.record(z.unknown()).optional(),
@@ -179,6 +226,9 @@ export interface ModelConnection {
   /** "Max", "Pro", "Plus"… where the sign-in says */
   plan: string | null;
   keyHint: string | null;
+  /** Other AI: the address it answers at, and its model (not secret) */
+  address?: string | null;
+  model?: string | null;
   createdAt: string;
   updatedAt: string;
   lastUsedAt: string | null;

@@ -71,7 +71,8 @@ export function makeNamedAgent(shape: AgentShape, harness: string, device: Devic
       agents.map((a) => a.handle),
     ),
     harness,
-    ...(device ? { nodeId: device.id } : {}),
+    // the Bubble server's device is left to the hub (useDefaults puts its AI there); any other only when there's no server device
+    ...(device && !device.home ? { nodeId: device.id } : {}),
     useDefaults: true,
     greet: "later",
     instructions: shape.instructions,

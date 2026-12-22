@@ -589,6 +589,8 @@ export class Computers {
     const agent = agentId ? this.hub.store.agent(agentId) : undefined;
     const runsOn = nodeId !== undefined ? nodeId : agent?.nodeId;
     if (runsOn && runsOn === c.nodeId) return null;
+    // or its owner let this agent use it (Use my computers): it works there from where its AI runs
+    if (agent && c.nodeId && agent.settings.useDevices?.[c.nodeId]) return null;
     return `${c.name} is a person's own computer. Only agents that run on it can use its screen; to have an agent work there, run the agent on ${c.name}, or let it use ${c.name} (Use my computers, on its Computer page).`;
   }
 
@@ -598,7 +600,7 @@ export class Computers {
     const last = this.lastLog.get(c.id);
     if (last && last.who === who && last.text === text && Date.now() - last.at < LOG_COALESCE_MS) return;
     this.lastLog.set(c.id, { who, text, at: Date.now() });
-    this.hub.store.logComputer(c.id, by, text);
+    this.hub.store.logComputer(c.id, by, this.hub.redact(c.workspaceId, text));
   }
 
   /** An agent's own screen on the shared computer as it looks now; one that isn't up isn't started for a thumbnail. */

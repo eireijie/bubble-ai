@@ -327,6 +327,23 @@ CREATE TABLE IF NOT EXISTS chat_placements (
   handoff_pending INTEGER NOT NULL DEFAULT 0, moved_from TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, channel_id)
 );
+CREATE TABLE IF NOT EXISTS vault_items (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('login','credential','note')), name TEXT NOT NULL,
+  site TEXT, username TEXT, hosts_json TEXT NOT NULL DEFAULT '[]', keys_json TEXT NOT NULL DEFAULT '[]',
+  sealed TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vault_grants (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, item_ref TEXT NOT NULL,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, granted_by TEXT, granted_at TEXT NOT NULL, until TEXT,
+  PRIMARY KEY (workspace_id, item_ref, agent_id)
+);
+CREATE TABLE IF NOT EXISTS vault_audit (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  item_ref TEXT NOT NULL, item_name TEXT NOT NULL, action TEXT NOT NULL, agent_id TEXT,
+  actor_kind TEXT NOT NULL, actor_id TEXT, detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS vault_audit_item ON vault_audit(workspace_id, item_ref, at);
 CREATE TABLE IF NOT EXISTS handoff_reads (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, path TEXT NOT NULL, read_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, path)
@@ -339,6 +356,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["model_connections", "shared_node_id", "TEXT"],
   // the message a reply quotes (an inline quote, not a thread)
   ["messages", "reply_to_id", "TEXT"],
+  // a key's hosts for vault_fetch (secret connectors)
+  ["connectors", "hosts_json", "TEXT NOT NULL DEFAULT '[]'"],
   // the chat a top-level message is part of (chats split after a quiet break), and an earlier one it brings back
   ["messages", "conversation_id", "TEXT"],
   ["messages", "context_id", "TEXT"],
