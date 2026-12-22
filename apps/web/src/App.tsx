@@ -25,6 +25,7 @@ import { primeTasks } from "./notifications.ts";
 import { Loader, cx } from "./components/ui.tsx";
 import { enterDeskPane, enterPane, staggerRows, usePresence } from "./motion.ts";
 import { noteAppPage, setupProgress, useDismissed, useOnboarding } from "./onboarding.ts";
+import { firstRunOpen } from "./onboardingV3.ts";
 import { useFeatures } from "./features.ts";
 import { useNoteTracker } from "./noteStatus.ts";
 import { usePageBackground } from "./chatBackground.ts";
@@ -251,6 +252,8 @@ function Workspace() {
 
   // the phone-only pages have desktop equivalents, and the bare root is the chats list on phones
   useEffect(() => {
+    // the first run was left halfway (the app quit): opening the app goes on with it
+    if (me && asked.view === "chat" && !asked.channelId && firstRunOpen(me.workspace.id)) return location.replace(href({ view: "welcome" }));
     // the bare root on desktops: the chat you were last in (replace, so Back doesn't bounce here
     // again). Not while a pop-up is open over it: that would close it
     if (!phone && loaded && !popped && asked.view === "chat" && !asked.channelId && home) location.replace(href({ view: "chat", channelId: home, threadId: null }));
@@ -259,7 +262,7 @@ function Workspace() {
     // Tasks board is a Marketplace item: until it's added, its address (the desktop's Go › Tasks, an old link) shows its page there
     if (loaded && asked.view === "tasks" && !features.tasks) location.replace(href({ view: "marketplace", app: "m:tasks" }));
     if (phone && route.view === "chat" && !route.channelId) go({ view: "chats" });
-  }, [phone, route, asked, loaded, popped, home, features.tasks]);
+  }, [phone, route, asked, loaded, popped, home, features.tasks, me]);
   // a different pop-up starts at its own size
   const popKey = popped ? popupKey(asked) : null;
   useEffect(() => {

@@ -294,6 +294,9 @@ function readyTicks(workspaceId: string): Partial<Record<ReadyItem | "started", 
   try { return JSON.parse(localStorage.getItem(readyKey(workspaceId)) ?? "{}") ?? {}; } catch { return {}; }
 }
 
+/** The first run ended on this device ("Finish setup" shows from then on). */
+export const firstRunEnded = (workspaceId: string) => !!readyTicks(workspaceId).started;
+
 /** `started`: the first run has ended, so "Finish setup" shows from then on while anything is left. */
 export function setReadyItem(workspaceId: string, id: ReadyItem | "started", done: ReadyTick) {
   try { localStorage.setItem(readyKey(workspaceId), JSON.stringify({ ...readyTicks(workspaceId), [id]: done })); } catch {}
