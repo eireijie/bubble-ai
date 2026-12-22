@@ -3,6 +3,7 @@ import { useMemo, useSyncExternalStore } from "react";
 /**
  * Hash routes:
  *   #/buddy                          desktop ghost (no workspace chrome)
+ *   #/bar                            the strip over this Mac's screen while an agent works on it (no workspace chrome)
  *   #/c/<channelId>[/t/<threadId>][/m/<messageId>]   chat
  *   #/dashboard (or #/inbox)         the Inbox: what's waiting on you, what agents are doing, new replies
  *   #/vault[/<path>]                 memory vault
@@ -38,6 +39,7 @@ import { useMemo, useSyncExternalStore } from "react";
  */
 export type Route =
   | { view: "buddy" }
+  | { view: "bar" }
   | { view: "authorize"; requestId: string }
   | { view: "chat"; channelId: string | null; threadId: string | null; messageId?: string; call?: boolean; /** the call's other page: working on a screen together (#/c/<chat>/screen) */ screen?: boolean }
   | { view: "dashboard" }
@@ -89,6 +91,8 @@ export function parseRoute(hash: string): Route {
   switch (parts[0]) {
     case "buddy":
       return { view: "buddy" };
+    case "bar":
+      return { view: "bar" };
     case "authorize":
       return parts[1] ? { view: "authorize", requestId: parts[1] } : { view: "dashboard" };
     case "dashboard":
@@ -179,6 +183,8 @@ export function href(r: Route): string {
   switch (r.view) {
     case "buddy":
       return "#/buddy";
+    case "bar":
+      return "#/bar";
     case "authorize":
       return `#/authorize/${encodeURIComponent(r.requestId)}`;
     case "dashboard":

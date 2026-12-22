@@ -52,6 +52,7 @@ const WorkingView = lazyView(() => import("./views/WorkingView.tsx").then((m) =>
 const SharedAgentView = lazyView(() => import("./views/SharedAgentView.tsx").then((m) => m.SharedAgentView));
 const CallHost = lazyView(() => import("./voice/CallScreen.tsx").then((m) => m.CallHost));
 const CallBar = lazyView(() => import("./voice/CallScreen.tsx").then((m) => m.CallBar));
+const BarView = lazyView(() => import("./voice/BarView.tsx").then((m) => m.BarView));
 const CodeView = lazyView(() => import("./views/CodeView.tsx").then((m) => m.CodeView));
 const MarketplaceView = lazyView(() => import("./views/MarketplaceView.tsx").then((m) => m.MarketplaceView));
 const HelpView = lazyView(() => import("./views/HelpView.tsx").then((m) => m.HelpView));
@@ -76,7 +77,7 @@ export function App() {
     // before anyone is signed in (straight from the desktop's setup page) the page just stays clear: no bubble pops in and out
     <>
       <LensFilters />
-      <Suspense fallback={route.view === "buddy" ? null : getToken() ? <Loader /> : <div className="h-full w-full bg-panel" />}>
+      <Suspense fallback={route.view === "buddy" || route.view === "bar" ? null : getToken() ? <Loader /> : <div className="h-full w-full bg-panel" />}>
         <Routed route={route} />
       </Suspense>
     </>
@@ -86,9 +87,10 @@ export function App() {
 function Routed({ route }: { route: Route }) {
   const [authed, setAuthed] = useState(() => !!getToken());
   useEffect(() => {
-    if (!authed && route.view !== "buddy") window.wispDesktop?.buddy.agents([], null);
+    if (!authed && route.view !== "buddy" && route.view !== "bar") window.wispDesktop?.buddy.agents([], null);
   }, [authed, route.view]);
   if (route.view === "buddy") return <BuddyView />;
+  if (route.view === "bar") return <BarView />;
   if (!authed)
     return (
       <AuthScreen
@@ -352,6 +354,7 @@ function Workspace() {
       case "help":
         return <HelpView onBack={phone ? toYou : undefined} />;
       case "buddy":
+      case "bar":
       case "authorize":
         return null;
     }

@@ -81,7 +81,8 @@ try {
   console.log(`     in front before: ${before}, after: ${await front()}`);
 } finally {
   hands.stdin.end();
-  try { execFileSync("pkill", ["-f", path.join(contents, "MacOS/Check")]); } catch {}
+  const pid = Number(read().find((l) => l.startsWith("pid "))?.slice(4));
+  try { if (pid) process.kill(pid); } catch {}
   await sleep(300);
   fs.rmSync(dir, { recursive: true, force: true });
 }

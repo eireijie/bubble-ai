@@ -8,7 +8,7 @@
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
-    "bundle": "node scripts/bundle-bubble-ai.mjs && node scripts/build-listen.mjs",
+    "bundle": "node scripts/bundle-bubble-ai.mjs && node scripts/build-listen.mjs && node scripts/build-hands.mjs",
     "dist": "npm run bundle && electron-builder --dir",
     "dist:mac": "npm run bundle && electron-builder --mac",
     "dist:win": "npm run bundle && electron-builder --win \"-c.extraMetadata.name=Bubble AI\"",

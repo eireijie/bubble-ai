@@ -1,10 +1,14 @@
 import { create } from "zustand";
 import type { CallState } from "./call.ts";
+import type { MacPlace } from "./macWork.ts";
 
 /** One line said on the call, for the transcript and the record left in the chat. */
 export interface CallLine { who: "you" | "agent"; text: string }
 /** What stays in the chat when a call ends. */
 export interface CallRecord { agentId: string; seconds: number; lines: CallLine[]; endedAt: number }
+/** Where it works while you watch: a computer of its own, or (in the Mac app) the Mac you're at. */
+export type WorkPlace = "own" | "mac";
+
 /** Who the call is with, and in which chat what's said lands. `mention`: a team's chat, where the agent is addressed by its handle. */
 export interface CallWith { agentId: string; channelId: string; mention: boolean }
 export interface CallControls {
@@ -32,12 +36,14 @@ interface Live {
   ask: { id: string; askedAt: number; plain: boolean; shownAt: number } | null;
   /** questions you said something else after: only their buttons answer them now */
   talkedPast: string[];
+  place: WorkPlace;
+  mac: MacPlace;
   /** the last finished call, shown in its chat until it's hidden */
   record: (CallRecord & { channelId: string }) | null;
 }
-export const useLive = create<Live>(() => ({ call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [], record: null }));
+export const useLive = create<Live>(() => ({ call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [], place: "own", mac: { state: "off" }, record: null }));
 
-const NONE = { call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [] };
+const NONE = { call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [], place: "own" as const };
 let lastId = 0;
 
 /** Start a call. One at a time: a call with someone else ends first and leaves its record. */

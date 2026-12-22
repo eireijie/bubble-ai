@@ -38,6 +38,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, WKScriptM
     file.submenu = m; bar.addItem(first); bar.addItem(file); NSApp.mainMenu = bar
     NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in note("CAME TO THE FRONT") }
     window.orderBack(nil)
+    note("pid \(ProcessInfo.processInfo.processIdentifier)")
     DispatchQueue.main.asyncAfter(deadline: .now() + 55) { NSApp.terminate(nil) }
   }
   func webView(_: WKWebView, didFinish _: WKNavigation!) { note("ready") }

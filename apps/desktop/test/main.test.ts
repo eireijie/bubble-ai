@@ -20,6 +20,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const showNotification = vi.fn();
   const showMessageBox = vi.fn();
   const updater = { menu: () => [], start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
+  const work = { available: () => false, ready: vi.fn(), stop: vi.fn() };
   const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn() };
   class Window extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
@@ -90,13 +91,14 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       if (name === "./engine.cjs") return engine;
       if (name === "./cloud.cjs") return cloud;
       if (name === "./buddy.cjs") return () => buddy;
+      if (name === "./work.cjs") return () => work;
       if (name === "./updater.cjs") return { createUpdater: () => updater };
       if (name === "./downloads.cjs") return downloads;
       if (name === "./listen.cjs") return { createListenBridge: () => listen, helperPath: () => "/helper" };
       return require(name);
     },
   });
-  return { listen, main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
+  return { listen, work, main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
     savedConfig: () => JSON.parse(writeFileSync.mock.calls.at(-1)![1]),
     setupEvent: () => {
       const window = windows.at(-1)!;

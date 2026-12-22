@@ -49,6 +49,14 @@ declare global {
       };
       /** listening for calls on this Mac itself (voice/native.ts); absent where the app can't */
       listen?: import("./voice/native.ts").ListenBridge;
+      /** working in this Mac's apps with an agent (voice/macWork.ts); absent where the app can't */
+      work?: import("./voice/macWork.ts").MacBridge;
+      /** the strip over this Mac's screen (#/bar) */
+      workBar?: {
+        onState(fn: (state: import("./voice/macWork.ts").BarState) => void): () => void;
+        command(command: import("./voice/macWork.ts").BarCommand): void;
+        ignoreMouse(ignore: boolean): void;
+      };
       /** the computer's own microphone permission for calls (macOS asks once; only System Settings changes it after) */
       microphone?: {
         status(): Promise<string>;

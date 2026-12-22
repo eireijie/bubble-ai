@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type ReactNode } from "react";
 import { ArrowUp, Check, ChevronDown, Keyboard, LoaderCircle, Mic, MicOff, Minimize2, Monitor, PhoneOff, X } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
-import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api, observeEvents } from "../api.ts";
 import { useStore } from "../store.ts";
-import { cameThroughHistory, goBack, href } from "../router.ts";
+import { cameThroughHistory, go, goBack, href } from "../router.ts";
 import { Ghost } from "../components/Ghost.tsx";
 import { cx } from "../components/ui.tsx";
 import { VoiceCall, INITIAL_CALL, type CallState } from "./call.ts";
 import { callFacts, type CallFacts } from "./facts.ts";
 import { AskPill, answerAsk, askFrom, plainAsk } from "./ask.tsx";
+import { leaveMac, macBridge } from "./macWork.ts";
+import { barLook, loudness, lookOf, moodOf } from "./barLook.ts";
 import { jobNote, jobText, type CallJob } from "./jobs.ts";
-import { askAnsweredBy, endCall, startCall, useLive, type CallLine, type CallWith } from "./live.ts";
+import { askAnsweredBy, askIsSpoken, endCall, startCall, useLive, type CallLine, type CallWith } from "./live.ts";
 import { callPrefs, LANGUAGES, setCallPrefs, SPEEDS, speedLabel, useCallPrefs } from "./prefs.ts";
 import { explainsItself, MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
 import { spokenAnswer } from "./text.ts";
@@ -46,7 +47,36 @@ export function CallHost() {
   const agent = useStore((s) => s.agents.find((a) => a.id === call?.agentId));
   // the agent was removed while you were talking to it
   useEffect(() => { if (call && !agent) endCall(); }, [call, agent]);
-  return call && agent ? <OneCall key={call.id} agent={agent} channelId={call.channelId} mention={call.mention} /> : null;
+  return call && agent ? <><OneCall key={call.id} agent={agent} channelId={call.channelId} mention={call.mention} /><MacStrip key={`mac:${call.id}`} /></> : null;
+}
+
+/** While it works on this Mac: keeps the strip over the Mac's screen up to date, and does what's pressed there. */
+function MacStrip() {
+  const now = useCallNow();
+  const on = useLive((l) => l.mac.state === "on");
+  const spoken = useLive(askIsSpoken);
+  const latest = useRef(now);
+  latest.current = now;
+  const ask = now?.ask;
+  const show = now && on ? JSON.stringify({ bar: barLook(now), ask: ask ? { id: ask.id, summary: ask.summary, plain: plainAsk(ask), spoken } : null }) : "";
+  useEffect(() => { if (show) macBridge()?.show(JSON.parse(show)); }, [show]);
+  useEffect(() => macBridge()?.onCommand((c) => {
+    const it = latest.current;
+    if (!it) return;
+    const chat = { view: "chat" as const, channelId: it.call.channelId, threadId: null };
+    if (c.type === "mute") it.controls?.mute();
+    else if (c.type === "say") it.controls?.type(String(c.text).slice(0, 4000));
+    else if (c.type === "answer") {
+      const a = it.ask;
+      // only the question it was showing
+      if (a?.id === c.id && plainAsk(a)) void answerAsk(a, c.yes === true).then(() => it.controls?.answered(), () => {});
+    }
+    else if (c.type === "own") { useLive.setState({ place: "own" }); go({ ...chat, call: true, screen: true }); }
+    else if (c.type === "stop") { it.controls?.stopWork(); endCall(); go(chat); }
+  }), []);
+  // hanging up lets go of the Mac
+  useEffect(() => leaveMac, []);
+  return null;
 }
 
 function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: string; mention: boolean }) {
@@ -157,10 +187,6 @@ export function useCallNow() {
   return { call: live.call, agent, state, lines: live.lines, controls: live.controls, prefs, ask, facts: callFacts({ agent, state, connected, seconds: live.seconds, showActivity: prefs.showActivity }) };
 }
 
-export const lookOf = (agent: Agent) => agent.settings.appearance ?? defaultAppearance(agent.handle);
-export const moodOf = (f: CallFacts) => (f.offline ? "asleep" : f.phase === "working" || f.phase === "thinking" ? "working" : "awake");
-/** How loud whoever is talking is right now, 0 to 1. */
-export const loudness = (s: CallState) => (s.muted || !s.ready ? 0 : Math.max(0, Math.min(1, s.speaking ? s.speechLevel : s.micLevel)));
 /** Said beside the timer only when it isn't plain from the page: "Muted", "Calling…". */
 const aside = (s: CallState, f: CallFacts) => (s.muted ? "Muted" : f.offline || f.phase === "connecting" || f.phase === "error" || f.paused || f.failed || f.micTrouble ? f.label : "");
 

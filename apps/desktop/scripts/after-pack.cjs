@@ -16,6 +16,18 @@ function copyListenHelper(projectDir, platform, resources) {
 }
 exports.copyListenHelper = copyListenHelper;
 
+/** The Mac app's hands (build-hands.mjs), when this machine could build them. */
+function copyHandsHelper(projectDir, platform, resources) {
+  const helper = path.join(projectDir, "build", "hands", "bubble-hands");
+  if (platform !== "darwin" || !fs.existsSync(helper)) return false;
+  const to = path.join(resources, "hands", "bubble-hands");
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(helper, to);
+  fs.chmodSync(to, 0o755);
+  return true;
+}
+exports.copyHandsHelper = copyHandsHelper;
+
 exports.default = async function afterPack(context) {
   const from = path.join(context.packager.info.projectDir, "build", "wisp-runtime");
   if (!fs.existsSync(path.join(from, "bin", "bubble-ai.mjs"))) throw new Error("Bubble AI isn't staged; run `npm run bundle -w @bubble-ai/desktop` first");
@@ -27,6 +39,7 @@ exports.default = async function afterPack(context) {
   fs.rmSync(to, { recursive: true, force: true });
   fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true });
   copyListenHelper(context.packager.info.projectDir, context.electronPlatformName, resources);
+  copyHandsHelper(context.packager.info.projectDir, context.electronPlatformName, resources);
   // A Mac app signs every binary it carries, and native modules for other systems can't be signed or notarized.
   if (context.electronPlatformName === "darwin") {
     const prebuilds = path.join(to, "node_modules", "better-sqlite3", "prebuilds");

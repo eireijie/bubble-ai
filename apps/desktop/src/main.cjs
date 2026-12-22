@@ -24,6 +24,7 @@ const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
 const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = require("./trust.cjs");
 const downloads = require("./downloads.cjs");
 const { createListenBridge, helperPath } = require("./listen.cjs");
+const { handsPath } = require("./hands.cjs");
 
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
@@ -150,6 +151,15 @@ const listen = createListenBridge({
   log: (line) => fs.appendFile(path.join(logDir, "listen.log"), `${new Date().toISOString()} ${line}\n`, () => {}),
 });
 
+// An agent working in this Mac's apps while you're at it: started here, each app allowed here.
+const work = require("./work.cjs")({
+  helper: handsPath({ platform: process.platform, packaged: !!app.isPackaged }),
+  mainWindow: mainWin,
+  origin: () => hubOrigin,
+  show: () => { if (!quitting) showWindow(); },
+  log: (line) => fs.appendFile(path.join(logDir, "work.log"), `${new Date().toISOString()} ${line}\n`, () => {}),
+});
+
 function createWindow() {
   const b = config.bounds;
   const w = (win = new BrowserWindow({
@@ -164,7 +174,7 @@ function createWindow() {
     show: false,
     backgroundColor: "#ffffff",
     ...TITLE_BAR,
-    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false, ...(listen.available() ? { additionalArguments: ["--bubble-listen"] } : {}) }, // so notifications keep coming while the window is hidden
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false, additionalArguments: [...(listen.available() ? ["--bubble-listen"] : []), ...(work.available() ? ["--bubble-hands"] : [])] }, // so notifications keep coming while the window is hidden
   }));
   win.once("ready-to-show", () => win?.show());
   const remember = () => {
@@ -180,6 +190,7 @@ function createWindow() {
     e.preventDefault();
     // a call doesn't go on listening in a window that was closed
     listen.stopAll("The window was closed, so the call stopped listening.");
+    work.stop();
     if (pendingCloudOpen) {
       keepPendingCloud();
       resumeOnShow = true;
@@ -192,6 +203,7 @@ function createWindow() {
   const gone = () => {
     if (win !== w) return;
     listen.stopAll();
+    work.stop();
     win = null;
     if (quitting || removing) return;
     setTimeout(() => { if (!win && !quitting && !removing) showWindow(); }, 0);
@@ -219,9 +231,9 @@ function createWindow() {
   });
   // a reload, another page or a crashed page ends its call's listening (a hash change doesn't)
   win.webContents.on("did-start-navigation", (details, _url, isInPlace, isMainFrame) => {
-    if ((details.isMainFrame ?? isMainFrame) && !(details.isSameDocument ?? isInPlace)) listen.stopAll();
+    if ((details.isMainFrame ?? isMainFrame) && !(details.isSameDocument ?? isInPlace)) { listen.stopAll(); work.stop(); }
   });
-  win.webContents.on("render-process-gone", () => listen.stopAll());
+  win.webContents.on("render-process-gone", () => { listen.stopAll(); work.stop(); });
   win.webContents.on("will-navigate", (e, url) => {
     if (isPage(url, SETUP_PAGE) || onOrigin(url, hubOrigin)) return;
     e.preventDefault();
@@ -1229,6 +1241,7 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(appMenu());
   makeTray();
   buddy.ready();
+  work.ready();
   createWindow();
   startupComplete = true;
   if (config.cloudPending && !config.cloudPending.dismissed) showPendingCloud();
@@ -1252,6 +1265,7 @@ app.on("before-quit", (event) => {
   updater.stop();
   buddy.destroy();
   listen.stopAll();
+  work.stop();
   hub.stop();
   device.stop();
 });

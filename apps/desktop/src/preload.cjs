@@ -2,6 +2,13 @@
 // computer as a device; the app's own setup page gets its setup calls.
 const { contextBridge, ipcRenderer } = require("electron");
 
+/** Hear one kind of message; returns how to stop. */
+function on(channel, fn) {
+  const listener = (_event, data) => fn(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
 contextBridge.exposeInMainWorld("wispDesktop", {
   setBadge: (n) => ipcRenderer.send("badge", n),
   platform: process.platform,
@@ -43,6 +50,31 @@ contextBridge.exposeInMainWorld("wispDesktop", {
         },
       }
     : {}),
+  // working in this Mac's apps with an agent (absent when this build or computer can't)
+  ...(process.argv?.includes("--bubble-hands")
+    ? {
+        work: {
+          /** { accessibility, screen }: what macOS has let Bubble AI do */
+          status: () => ipcRenderer.invoke("work:status"),
+          /** macOS's own question about Accessibility */
+          requestAccess: () => ipcRenderer.invoke("work:access"),
+          /** { agentName } → { id }, or null when Bubble AI's window isn't the one in use */
+          start: (options) => ipcRenderer.invoke("work:start", options),
+          act: (id, request) => ipcRenderer.invoke("work:act", id, request),
+          stop: (id) => ipcRenderer.invoke("work:stop", id),
+          /** how the call looks now, for the strip at the top */
+          show: (state) => ipcRenderer.send("work:state", state),
+          onCommand: (fn) => on("work:command", fn),
+          onOver: (fn) => on("work:over", fn),
+        },
+      }
+    : {}),
+  // the strip itself (#/bar)
+  workBar: {
+    onState: (fn) => { const off = on("work:state", fn); ipcRenderer.send("work:ready"); return off; },
+    command: (command) => ipcRenderer.send("work:command", command),
+    ignoreMouse: (ignore) => ipcRenderer.send("work:ignore", ignore),
+  },
   removal: {
     available: () => ipcRenderer.invoke("removal:available"),
     open: () => ipcRenderer.invoke("removal:open"),
@@ -109,6 +141,11 @@ if (location.protocol === "file:")
       return () => ipcRenderer.removeListener("removal:steps", listener);
     },
   });
+
+if (location.protocol === "file:") {
+  contextBridge.exposeInMainWorld("wispWorkAsk", { answer: (yes) => ipcRenderer.send("work-ask:answer", yes) });
+  contextBridge.exposeInMainWorld("wispWorkOutline", { onDraw: (fn) => on("work-outline:draw", fn) });
+}
 
 if (location.protocol === "file:")
   contextBridge.exposeInMainWorld("wispScreenCode", {

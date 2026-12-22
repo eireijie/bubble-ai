@@ -169,10 +169,18 @@ func look(_ bundle: String, _ allowed: Set<String>, picture: Bool) throws -> [St
   walk(window, 0)
   looks += 1
   seen = Seen(look: looks, pid: app.processIdentifier, window: window, items: items)
-  var answer: [String: Any] = ["look": looks, "app": app.localizedName ?? bundle, "window": ["title": str(window, kAXTitleAttribute) ?? "", "frame": json(area)], "elements": out, "cut": cut]
+  var answer: [String: Any] = ["look": looks, "app": app.localizedName ?? bundle, "window": describe(window, app.processIdentifier), "elements": out, "cut": cut]
   if let sheet = elements(window, kAXChildrenAttribute).first(where: { str($0, kAXRoleAttribute) == kAXSheetRole as String }) { answer["sheet"] = str(sheet, kAXTitleAttribute) ?? "A sheet is open" }
   if picture, CGPreflightScreenCaptureAccess(), let id = windowId(app.processIdentifier, area), let data = photograph(id) { answer["image"] = data.base64EncodedString() }
   return answer
+}
+
+/// Its title, where it is, and its number, so Bubble AI can draw an outline right above it.
+func describe(_ w: AXUIElement, _ pid: pid_t) -> [String: Any] {
+  let area = frame(w) ?? .zero
+  var d: [String: Any] = ["title": str(w, kAXTitleAttribute) ?? "", "frame": json(area)]
+  if let id = windowId(pid, area) { d["id"] = Int(id) }
+  return d
 }
 
 /// The window server's number for this window: the one of this app with the same frame.
@@ -391,7 +399,7 @@ func handle(_ r: [String: Any]) throws -> [String: Any] {
     throw fail("Bubble AI doesn't know how to \"\(short(op, 30))\".", "bad")
   }
   if let e = on, let f = frame(e) { said["at"] = json(f) }
-  if let w = try? mainWindow(ax), let f = frame(w) { said["window"] = ["title": str(w, kAXTitleAttribute) ?? "", "frame": json(f)] }
+  if let w = try? mainWindow(ax) { said["window"] = describe(w, pid) }
   return said
 }
 

@@ -1,5 +1,5 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { ChevronDown, Hand, Keyboard, Loader2, Lock, Mic, MicOff, Monitor, MousePointer2, Square } from "lucide-react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { ChevronDown, Hand, Keyboard, Laptop, Loader2, Lock, Mic, MicOff, Monitor, MousePointer2, Square } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useDevices } from "../devices.ts";
@@ -11,40 +11,45 @@ import { AgentAvatar, Menu, cx } from "../components/ui.tsx";
 import { startComputer } from "../views/ComputersParts.tsx";
 import { watchBlock } from "../views/computerState.ts";
 import { AskPill } from "./ask.tsx";
-import { CallTrouble, CallTyping, loudness, lookOf, moodOf, useCallNow } from "./CallScreen.tsx";
-import { endCall, startCall, useLive, type CallWith } from "./live.ts";
+import { barLook } from "./barLook.ts";
+import { CallTrouble, CallTyping, useCallNow } from "./CallScreen.tsx";
+import { endCall, startCall, useLive, type CallWith, type WorkPlace } from "./live.ts";
+import { goToMac, leaveMac, macBridge, type BarLook, type MacPlace } from "./macWork.ts";
 import "./voice.css";
 
 const BARS = [10, 18, 28, 20, 34, 24, 14, 26, 18, 10];
 
-/** Where it works: a computer of its own, or (in the Mac app) the Mac you're at. */
-export type WorkPlace = "own" | "mac";
+/** Its own computer, or (in the Mac app) the Mac you're at. */
+const OWN = (name: string) => ({ key: "own" as const, label: `${name}’s computer`, icon: <Monitor size={15} aria-hidden /> });
+const MAC = { key: "mac" as const, label: "This Mac", icon: <Laptop size={15} aria-hidden /> };
 
 /**
  * The strip across the top while you work together: who, what was said, where it's working, and
- * voice, typing and Stop. The same on its own computer and over your Mac's screen.
+ * voice, typing and Stop. The same over its own computer and over your Mac's screen.
  */
-export function WorkBar({ now, place, places, onPlace, typing, onTyping, onStop, className }: {
-  now: NonNullable<ReturnType<typeof useCallNow>>;
+export function WorkBar({ bar, place, places, onPlace, onMute, typing, onTyping, onStop, onOpen, className }: {
+  bar: BarLook;
   place: WorkPlace;
   places: { key: WorkPlace; label: string; icon: ReactNode }[];
   onPlace(p: WorkPlace): void;
+  onMute(): void;
   typing: boolean;
   onTyping(on: boolean): void;
   onStop(): void;
+  /** the bubble opens Bubble AI's window (over your Mac only) */
+  onOpen?(): void;
   className?: string;
 }) {
-  const { agent, state, facts, controls } = now;
   const here = places.find((p) => p.key === place);
-  const still = facts.offline || state.muted || !state.ready;
-  const line = state.agentCaption || (facts.offline ? `${agent.name} is asleep` : state.muted ? "Voice is off" : facts.label);
+  const still = bar.offline || bar.muted || !bar.ready;
   const round = "call-btn call-well grid size-9 shrink-0 place-items-center rounded-full text-ink disabled:opacity-40 max-md:size-11";
+  const face = <Ghost look={bar.look} size={58} mood={bar.mood} talking={bar.talking} label="" seed={bar.handle} />;
   return (
-    <section aria-label={`Working with ${agent.name}`} className={cx("flex min-h-[78px] w-full max-w-[850px] items-center gap-3.5 rounded-[39px] border border-line2 bg-float py-2 pl-2.5 pr-3.5 text-ink shadow-float max-md:gap-2.5", className)}>
-      <Ghost look={lookOf(agent)} size={58} mood={moodOf(facts)} talking={facts.phase === "speaking"} label="" seed={agent.handle} />
+    <section aria-label={`Working with ${bar.name}`} className={cx("flex min-h-[78px] w-full max-w-[850px] items-center gap-3.5 rounded-[39px] border border-line2 bg-float py-2 pl-2.5 pr-3.5 text-ink shadow-float max-md:gap-2.5", className)}>
+      {onOpen ? <button type="button" onClick={onOpen} aria-label="Open Bubble AI" title="Open Bubble AI" className="shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ink">{face}</button> : face}
       <div className="min-w-0 flex-1" aria-live="polite">
-        {state.userCaption && <p className="truncate text-[12px] leading-[18px] text-faint">“{state.userCaption}”</p>}
-        <p className="line-clamp-2 text-[15px] font-medium leading-[21px]">{line}</p>
+        {bar.said && <p className="truncate text-[12px] leading-[18px] text-faint">“{bar.said}”</p>}
+        <p className="line-clamp-2 text-[15px] font-medium leading-[21px]">{bar.line}</p>
       </div>
       {here && places.length > 1 ? (
         <Menu
@@ -57,17 +62,18 @@ export function WorkBar({ now, place, places, onPlace, typing, onTyping, onStop,
           )}
         />
       ) : null}
-      <span className={cx("call-wave flex h-10 shrink-0 items-center gap-[3px] max-md:hidden", still && "call-muted")} aria-hidden style={{ "--amp": (0.35 + loudness(state) * 0.65).toFixed(2) } as CSSProperties}>
+      <span className={cx("call-wave flex h-10 shrink-0 items-center gap-[3px] max-md:hidden", still && "call-muted")} aria-hidden style={{ "--amp": (0.35 + bar.level * 0.65).toFixed(2) } as CSSProperties}>
         {BARS.map((h, i) => <span key={i} className="call-bar w-[3px] rounded-[2px]" style={{ height: h, animationDelay: `-${((i * 0.13) % 0.9).toFixed(2)}s` }} />)}
       </span>
       <span className="flex shrink-0 items-center gap-2.5 max-md:gap-1.5">
-        <button type="button" onClick={() => controls?.mute()} disabled={facts.offline || (!state.ready && !state.muted)} aria-pressed={!state.muted} aria-label={state.muted ? "Voice is off. Turn it on" : "Voice is on. Turn it off"} title={state.muted ? "Turn voice on" : "Turn voice off"} className={cx(round, state.muted && "text-faint!")}>{state.muted ? <MicOff size={17} strokeWidth={1.75} /> : <Mic size={17} strokeWidth={1.75} />}</button>
-        <button type="button" onClick={() => onTyping(!typing)} disabled={facts.offline || !state.ready} aria-expanded={typing} aria-label="Type instead" title="Type instead" className={cx(round, typing && "bg-ink! text-app!")}><Keyboard size={17} strokeWidth={1.75} /></button>
-        <button type="button" onClick={onStop} aria-label={`Stop ${agent.name} and hang up`} title="Stop" className="call-btn grid size-9 shrink-0 place-items-center rounded-full bg-[#ff6b5e] text-[#230805] hover:bg-[#ff7d71] max-md:size-11"><Square size={14} strokeWidth={2} /></button>
+        <button type="button" onClick={onMute} disabled={bar.offline || (!bar.ready && !bar.muted)} aria-pressed={!bar.muted} aria-label={bar.muted ? "Voice is off. Turn it on" : "Voice is on. Turn it off"} title={bar.muted ? "Turn voice on" : "Turn voice off"} className={cx(round, bar.muted && "text-faint!")}>{bar.muted ? <MicOff size={17} strokeWidth={1.75} /> : <Mic size={17} strokeWidth={1.75} />}</button>
+        <button type="button" onClick={() => onTyping(!typing)} disabled={bar.offline || !bar.ready} aria-expanded={typing} aria-label="Type instead" title="Type instead" className={cx(round, typing && "bg-ink! text-app!")}><Keyboard size={17} strokeWidth={1.75} /></button>
+        <button type="button" onClick={onStop} aria-label={`Stop ${bar.name} and hang up`} title="Stop" className="call-btn grid size-9 shrink-0 place-items-center rounded-full bg-[#ff6b5e] text-[#230805] hover:bg-[#ff7d71] max-md:size-11"><Square size={14} strokeWidth={2} /></button>
       </span>
     </section>
   );
 }
+export const barPlaces = (name: string, mac: boolean) => (mac ? [OWN(name), MAC] : [OWN(name)]);
 
 /** Its pointer on the picture, with its name. Only where the picture doesn't draw one itself. */
 function Pointer({ name, at }: { name: string; at: { x: number; y: number } }) {
@@ -165,6 +171,42 @@ function NoComputer({ agent }: { agent: Agent }) {
   );
 }
 
+/** While it works on this Mac, or before it can: what's needed, or that it's under way. */
+function MacPanel({ agent, mac, onGo, onStop }: { agent: Agent; mac: MacPlace; onGo(): void; onStop(): void }) {
+  const [asked, setAsked] = useState(false);
+  // System Settings is another app: this goes on by itself once the switch there is on
+  const go = useRef(onGo);
+  go.current = onGo;
+  useEffect(() => {
+    if (mac.state !== "access") return;
+    const timer = setInterval(() => void macBridge()?.status().then((s) => { if (s?.accessibility) go.current(); }, () => {}), 1500);
+    return () => clearInterval(timer);
+  }, [mac.state]);
+  return (
+    <section className="flex w-full max-w-[460px] flex-col items-center gap-4 rounded-[12px] border border-line2 bg-panel px-8 py-10 text-center" role="status">
+      {mac.state === "access" ? (
+        <>
+          <p className="text-[17px] font-semibold">Let Bubble AI work in your apps</p>
+          <p className="text-[14px] leading-5 text-muted">Turn on Bubble AI under Accessibility. You’ll still be asked about each app.</p>
+          <button type="button" onClick={() => { setAsked(true); void macBridge()?.requestAccess(); }} className="btn btn-primary">{asked ? "Ask again" : "Open System Settings"}</button>
+        </>
+      ) : mac.state === "problem" ? (
+        <>
+          <p className="text-[15px] leading-6">{mac.text}</p>
+          <button type="button" onClick={onGo} className="btn btn-primary">Try again</button>
+        </>
+      ) : mac.state === "on" ? (
+        <>
+          <p className="text-[17px] font-semibold">{agent.name} is working on this Mac</p>
+          <button type="button" onClick={onStop} className="btn btn-secondary">Stop</button>
+        </>
+      ) : (
+        <p className="text-[15px] text-muted">Starting…</p>
+      )}
+    </section>
+  );
+}
+
 /**
  * Working together (#/c/<chat>/screen): you watch the agent work on a screen and steer it as it
  * goes. It's the same call as the call's page, so voice is on from the start and can be turned off.
@@ -186,14 +228,24 @@ export function WorkPage({ who, name }: { who: CallWith; name: string }) {
     return () => window.removeEventListener("keydown", on);
   }, [who.channelId]);
   const mine = now?.call.agentId === who.agentId && now.call.channelId === who.channelId;
+  const place = useLive((l) => l.place);
+  const mac = useLive((l) => l.mac);
+  const canMac = useStore((s) => s.me?.role !== "guest") && !!macBridge();
   if (!agent || !now || !mine) return <section aria-label={`Working with ${name}`} className="work-desk flex-1" />;
   const stop = () => { now.controls?.stopWork(); endCall(); goBack(chat); };
-  const own = { key: "own" as const, label: `${agent.name}’s computer`, icon: <Monitor size={15} aria-hidden /> };
+  const goMac = () => void goToMac({ agentId: agent.id, agentName: agent.name, channelId: who.channelId });
+  const pick = (p: WorkPlace) => {
+    if (p === place) return;
+    useLive.setState({ place: p });
+    if (p === "mac") goMac(); else leaveMac();
+  };
   return (
     <section aria-label={`Working with ${agent.name}`} className="type-app work-desk flex min-w-0 flex-1 flex-col items-center gap-5 overflow-y-auto px-3 pb-[max(1.125rem,env(safe-area-inset-bottom))] pt-[max(1.25rem,env(safe-area-inset-top))] md:px-6">
-      <WorkBar now={now} place="own" places={[own]} onPlace={() => {}} typing={typing} onTyping={setTyping} onStop={stop} className="shrink-0" />
+      <WorkBar bar={barLook(now)} place={place} places={barPlaces(agent.name, canMac)} onPlace={pick} onMute={() => now.controls?.mute()} typing={typing} onTyping={setTyping} onStop={stop} className="shrink-0" />
       {(now.facts.micTrouble || now.facts.failed || now.facts.paused || now.state.error) && <CallTrouble agent={agent} state={now.state} facts={now.facts} onRetry={() => now.controls?.retry()} />}
-      <div data-screen className="my-auto flex w-full justify-center">{computer && computer.kind !== "device" ? <OwnWindow key={computer.id} agent={agent} computer={computer} /> : <NoComputer agent={agent} />}</div>
+      <div data-screen={place === "own" || undefined} className="my-auto flex w-full justify-center">
+        {place === "mac" ? <MacPanel agent={agent} mac={mac} onGo={goMac} onStop={stop} /> : computer && computer.kind !== "device" ? <OwnWindow key={computer.id} agent={agent} computer={computer} /> : <NoComputer agent={agent} />}
+      </div>
       {typing && <CallTyping name={agent.name} onSend={(t) => now.controls?.type(t) ?? false} onClose={() => setTyping(false)} />}
       {now.ask && <AskPill ask={now.ask} onAnswered={() => now.controls?.answered()} className="shrink-0" />}
     </section>
