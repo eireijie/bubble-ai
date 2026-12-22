@@ -105,6 +105,18 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
 
   route("get", "/api/drive", z.object({ path: z.string().max(4096).default("") }), (who, q) => drive.list(who, q.path));
   route("get", "/api/drive/info", z.object({ path: REF }), (who, q) => drive.info(who, q.path));
+  /** Who can open this folder. Not for guests (or agents): it names everyone who can. */
+  app.get("/api/drive/access", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const q = parse(z.object({ path: REF }), req.query, reply);
+    if (!q) return;
+    try {
+      return drive.access(drive.who(c, c.actor.id), q.path);
+    } catch (e) {
+      return fail(reply, e);
+    }
+  });
   route("get", "/api/drive/search", z.object({ q: z.string().trim().min(1).max(200), path: REF.optional() }), (who, q) => ({ entries: drive.search(who, q.q, q.path) }));
 
   /** Everywhere this person can look for a file. Each entry says which existing endpoint lists it. */

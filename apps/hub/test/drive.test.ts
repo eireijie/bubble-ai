@@ -495,3 +495,31 @@ describe("an older database", () => {
     }
   });
 });
+
+describe("what the Files screen asks for", () => {
+  it("counts what's directly inside each folder, leaving out what was thrown away", async () => {
+    await post(t.owner, "/api/drive/folder", { path: "shared/Counted/Inside" });
+    await save(t.owner, "shared/Counted/a.md", "a");
+    await save(t.owner, "shared/Counted/Inside/b.md", "b");
+    await save(t.owner, "shared/Counted/gone.md", "c");
+    await post(t.owner, "/api/drive/trash", { path: "shared/Counted/gone.md" });
+    const shared = (await list(t.owner, "shared")).data.entries.find((e: any) => e.name === "Counted");
+    expect(shared).toMatchObject({ items: 2, folders: 1 });
+    const inner = (await list(t.owner, "shared/Counted")).data.entries.find((e: any) => e.name === "Inside");
+    expect(inner).toMatchObject({ items: 1, folders: 0 });
+    expect((await list(t.owner, "")).data.entries.find((e: any) => e.path === "shared").items).toBeGreaterThan(0);
+  });
+
+  it("says who can open a folder, and tells guests and agents nothing", async () => {
+    const who = async (token: string, p: string) => get(token, `/api/drive/access?path=${q(p)}`);
+    const shared = (await who(t.mem.token, "shared")).data;
+    expect(shared.root).toBe("shared");
+    expect(shared.people.find((x: any) => x.id === t.mem.id)).toMatchObject({ level: "edit" });
+    expect(shared.agents.find((x: any) => x.id === t.scout.id)).toMatchObject({ level: "edit" });
+    const mine = (await who(t.mem.token, "me/")).data;
+    expect(mine.people.map((x: any) => x.id)).toContain(t.mem.id);
+    expect(mine.agents).toEqual([]);
+    expect((await who(scout, "shared")).status).toBe(403);
+    expect((await who(t.guest.token, "shared")).status).toBe(403);
+  });
+});
