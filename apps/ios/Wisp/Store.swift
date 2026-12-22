@@ -42,6 +42,8 @@ final class Store {
   var memoryStorage: MemoryStorage?
   var agentPolicy: AgentPolicy?
   var routinesVersion = 0
+  /** bumped when agents' widgets change, for Settings › Widgets */
+  var widgetsVersion = 0
   var backgroundVersion = 0
   var allowance: Allowance?
   /** what setup has so far (GET /api/onboarding), for the Inbox's readiness card */
@@ -674,6 +676,7 @@ final class Store {
     channelVersion += 1
     memoryVersion += 1
     routinesVersion += 1
+    widgetsVersion += 1
     backgroundVersion += 1
   }
 
@@ -872,6 +875,8 @@ final class Store {
       Task { try? await refreshSkills(); try? await refreshConnectors() }
     case "model_connections_changed":
       modelsVersion += 1
+    case "widgets_changed":
+      widgetsVersion += 1
     case "memory_changed":
       memoryVersion += 1
       Task { do { try await refreshNotes() } catch { recordSyncError(error) } }

@@ -279,3 +279,13 @@ final class WidgetViewTests: XCTestCase {
     XCTAssertNil(StillBubble.thumbnail(file.appendingPathExtension("missing"), pixels: 120))
   }
 }
+
+final class PersonWidgetsTests: XCTestCase {
+  func testReadsTheHubsAnswer() throws {
+    let json = #"{"widgets":[{"id":"w1","agentId":"a","key":"k","title":"Orders","kind":"progress","current":3,"total":8,"unit":"boxes","updatedAt":"2026-12-21T10:00:00Z"},{"id":"w2","agentId":"b","key":"k","title":"Today","kind":"list","items":[{"label":"One"}],"updatedAt":"2026-12-21T10:00:00Z"}],"off":["c","a"],"placed":["agents"]}"#
+    let got = try JSONDecoder().decode(PersonWidgets.self, from: Data(json.utf8))
+    XCTAssertEqual(got.widgets.map(PersonWidgets.summary), ["3 of 8 boxes", "1 item"])
+    XCTAssertEqual(got.agentIds(), ["a", "b", "c"])
+    XCTAssertFalse(got.showsMade)
+  }
+}

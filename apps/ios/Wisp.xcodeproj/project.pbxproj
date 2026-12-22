@@ -233,6 +233,7 @@
 		B7DC7E2F98CD7FD0B14F1115 /* AgentExtras.swift in Sources */ = {isa = PBXBuildFile; fileRef = E108367527963F579D2382A3 /* AgentExtras.swift */; };
 		B8829179D7DB4FC723858B4E /* Store+Search.swift in Sources */ = {isa = PBXBuildFile; fileRef = 966D47A89D748BEE68A81097 /* Store+Search.swift */; };
 		B8A166605B0759951906DE94 /* Store+Tasks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 629B181B6D387EAAFA58B32D /* Store+Tasks.swift */; };
+		B933A6F1E82AA49D9EDEB050 /* WidgetsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9706C3CC533052CB26F9915 /* WidgetsSettingsView.swift */; };
 		B93E47274B7D76C501E87EA1 /* PhoneFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D7981A72B769CCFB8D131EA /* PhoneFeatures.swift */; };
 		B97593F3053FF0D5B4C67F51 /* ActivityPill.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D084F9A24EE26A7FC3C86CD /* ActivityPill.swift */; };
 		B9AB75FF1E32F24202932D2B /* GhostAppearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFCCF5969A830E61B59165C3 /* GhostAppearance.swift */; };
@@ -583,6 +584,7 @@
 		B72BE8CB3E7A800AA9616FFC /* Store+Chat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Store+Chat.swift"; sourceTree = "<group>"; };
 		B83EDCDF10B8B431A021BE7C /* MemoryParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MemoryParityTests.swift; sourceTree = "<group>"; };
 		B96A4B91BAC40C83AEA58BE9 /* AgentBackgroundTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentBackgroundTab.swift; sourceTree = "<group>"; };
+		B9706C3CC533052CB26F9915 /* WidgetsSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetsSettingsView.swift; sourceTree = "<group>"; };
 		B9CB1825799D151309BAF989 /* DeviceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceTests.swift; sourceTree = "<group>"; };
 		BB763485EEAEA575F2465D57 /* AgentComputerPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentComputerPage.swift; sourceTree = "<group>"; };
 		BF622C2FD8F425C6046CDCC7 /* Store+Computers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Store+Computers.swift"; sourceTree = "<group>"; };
@@ -1041,6 +1043,7 @@
 				7F61A8094D775BC7D4D3CE23 /* VoiceText.swift */,
 				6B83D69459DB4E1D5F8EEA01 /* VoiceTryOut.swift */,
 				784251AD262A1D38BC588579 /* WelcomeView.swift */,
+				B9706C3CC533052CB26F9915 /* WidgetsSettingsView.swift */,
 				F03495177BA79C41ED148FB3 /* WidgetSync.swift */,
 				A540FB567810C249A0C9C119 /* Wisp.entitlements */,
 				1C016387D643C647AABE68DC /* WispApp.swift */,
@@ -1503,6 +1506,7 @@
 				A9107ED493F0CC806AC14B9B /* WidgetStore.swift in Sources */,
 				5BEDC2B19999AEC3BFAB6014 /* WidgetSync.swift in Sources */,
 				85EABFA7002183FBADFA8415 /* WidgetTimelines.swift in Sources */,
+				B933A6F1E82AA49D9EDEB050 /* WidgetsSettingsView.swift in Sources */,
 				9E78DDF8B87FBAE57FBD189A /* WispApp.swift in Sources */,
 				1A8A12655478246D003F29E4 /* WorkspaceModels.swift in Sources */,
 				4041D34828859B132CF5BA33 /* WorkspaceSettingsViews.swift in Sources */,

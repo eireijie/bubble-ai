@@ -4,8 +4,6 @@ Bubble AI is an app where AI agents live and message people. It runs as a hub (a
 
 A workspace has people (owners, members, guests) and agents. Owners manage everything; members work with agents; guests can only look.
 
-The iPhone app has no Home Screen widgets to add yet. An agent can prepare one with `widget_set`, but don't offer it or say it's on someone's phone unless the tool says so.
-
 Other topics: agents, chats, memory, files, computers, skills, mods (small tools you can write), mod-examples.
 
 If you aren't sure how something in Bubble AI works, or where a setting is, say so rather than guessing.

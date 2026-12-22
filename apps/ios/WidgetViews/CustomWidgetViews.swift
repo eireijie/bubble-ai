@@ -47,7 +47,7 @@ struct CustomWidgetView: View {
 
   private func joined(_ title: String, _ caption: String?) -> String { [title, caption].compactMap { $0 }.joined(separator: ", ") }
 
-  static func plain(_ n: Double) -> String { n.formatted(.number.precision(.fractionLength(0...1))) }
+  nonisolated static func plain(_ n: Double) -> String { n.formatted(.number.precision(.fractionLength(0...1))) }
 
   private func ring(_ progress: Double, center: String, title: String, detail: String? = nil) -> some View {
     VStack(spacing: 4) {
