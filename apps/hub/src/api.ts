@@ -106,7 +106,7 @@ import { agentDefaults, newAgentComputer, savedAgentDefaults } from "./agent-def
 import { HOME_KEY, homeDevice, simplePlacement, thinBlockers, thinDeviceProblem } from "./shared-computer.ts";
 import { setAgentComputer } from "./agent-computer.ts";
 import { newAgentDeviceUse } from "./device-defaults.ts";
-import { spawnRight } from "./spawn.ts";
+import { askedByMaker, spawnRight } from "./spawn.ts";
 import { greetNewAgent, registerSetupApi } from "./greeting.ts";
 import { registerSetupPicksApi } from "./setup-picks.ts";
 import { registerOnboardingApi } from "./api-onboarding.ts";
@@ -1443,7 +1443,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!maker) return reply.code(404).send({ error: "agent not found" });
     const body = parse(z.object({ name: z.string().trim().min(1).max(80), handle: HANDLE.optional(), role: z.string().max(60).default(""), instructions: z.string().max(20_000).default("") }), req.body, reply);
     if (!body) return;
-    const right = spawnRight(hub, maker);
+    const right = spawnRight(hub, maker, askedByMaker(hub, c.workspaceId, hub.runFor(maker.id, req.headers["x-wisp-run"])));
     if (!("kind" in right)) return reply.code(403).send({ error: right.why });
     let handle = body.handle ?? (body.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 28) || "agent");
     if (!/^[a-z]/.test(handle)) handle = `a-${handle}`.slice(0, 32);

@@ -38,7 +38,7 @@ import { AgentMemory } from "./memory.ts";
 import { settleDraftOfRun } from "./team-drafts.ts";
 import { failTaskOfRun, leadSection, taskInstructions } from "./lead.ts";
 import { reportTask, taskReportFor } from "./task-report.ts";
-import { spawnSection } from "./spawn.ts";
+import { askedByMaker, spawnSection } from "./spawn.ts";
 import { greetingPrompt, greetingWritten, greetSignInFailed, recordSetupReply, setupChat, setupSection } from "./greeting.ts";
 import { picksRunEnded, picksSection } from "./setup-picks.ts";
 import { foldTeams } from "./fold-teams.ts";
@@ -2693,7 +2693,7 @@ export class Hub {
         ? [setupSection(this, agent, { channelId, live: !background }, user.preferredName || user.name), background ? "" : picksSection(this, agent, found?.id, user.preferredName || user.name)].filter(Boolean).join("\n\n")
         : "";
     const leading = leadSection(store, agent);
-    const making = background ? "" : spawnSection(this, agent);
+    const making = background ? "" : spawnSection(this, agent, askedByMaker(this, agent.workspaceId, run));
     await this.ensureBuiltinSkills([agent.id]);
     await this.ensureSharedSkills(agent.id);
     const skills = this.skills.promptSection(agent.id, { learn: agentPolicy(this, agent.workspaceId).learnSkills });
