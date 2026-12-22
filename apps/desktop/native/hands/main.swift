@@ -191,6 +191,8 @@ func look(_ bundle: String, _ allowed: Set<String>, _ pid: Int?, picture: Bool) 
     var item: [String: Any] = ["n": items.count, "role": isSecret(e) ? "password box" : roleWords[role] ?? role.replacingOccurrences(of: "AX", with: "").lowercased(), "name": name, "depth": depth]
     if let said, said != name { item["value"] = said }
     if editable && !isSecret(e) { item["edit"] = true }
+    // only whether something is in it: how many characters isn't said, and what they are isn't read
+    if isSecret(e), let count = (attr(e, kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue { item["filled"] = count > 0 }
     if pressable { item["press"] = true }
     if flag(e, kAXEnabledAttribute) == false { item["off"] = true }
     if flag(e, kAXSelectedAttribute) == true { item["selected"] = true }

@@ -193,7 +193,9 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, changed 
     touchedAt = 0;
     stop();
     if (Date.now() - stoppedAt < STOPPED_MS) {
-      if ((await askPerson({ agentName: shown(o?.agentName, 40) || "your agent", start: true })) !== true || mainWindow() !== main || !fromHub(e)) return null;
+      const yes = await askPerson({ agentName: shown(o?.agentName, 40) || "your agent", start: true });
+      if (yes !== true) return { declined: true };
+      if (mainWindow() !== main || !fromHub(e)) return null;
       stoppedAt = -Infinity;
     }
     const work = hands.start({ agentName: o?.agentName });

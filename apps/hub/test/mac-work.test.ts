@@ -279,5 +279,7 @@ describe("the agent's tools for it", () => {
 
 it("a window reads as numbered lines", () => {
   expect(lookText(window)).toBe(['Look 3 at Numbers, window "December orders"', '1 button "Add row"', '2 text box "Supplier" = "Hollis Mill"', '  3 password box "PIN"'].join("\n"));
+  const box = { n: 1, role: "password box", name: "Card code", depth: 1 };
+  expect(lookText({ ...window, elements: [{ ...box, filled: true }, { ...box, n: 2, filled: false }] })).toMatch(/1 password box "Card code" \(filled in\)\n2 password box "Card code" \(empty\)$/);
   expect(lookText({ ok: true, look: 1, app: "Game", window: { title: "" }, elements: [] })).toMatch(/Nothing in it can be read/);
 });

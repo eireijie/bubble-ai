@@ -58,7 +58,7 @@ contextBridge.exposeInMainWorld("wispDesktop", {
           status: () => ipcRenderer.invoke("work:status"),
           /** macOS's own question about Accessibility */
           requestAccess: () => ipcRenderer.invoke("work:access"),
-          /** { agentName } → { id }, or null when Bubble AI's window isn't the one in use */
+          /** { agentName } → { id }, { declined } when they said not now, or null without a click in Bubble AI's window */
           start: (options) => ipcRenderer.invoke("work:start", options),
           act: (id, request) => ipcRenderer.invoke("work:act", id, request),
           stop: (id) => ipcRenderer.invoke("work:stop", id),

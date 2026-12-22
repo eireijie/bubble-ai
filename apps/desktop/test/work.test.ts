@@ -96,7 +96,7 @@ describe("working on this Mac, the windows", () => {
     expect(new URL(ask.webContents.mainFrame.url).searchParams.get("start")).toBe("1");
     ask.emit("ready-to-show");
     f.send("work-ask:answer", ask, false);
-    expect(await again).toBeNull();
+    expect(await again).toEqual({ declined: true });
     expect(f.hands.start).toHaveBeenCalledTimes(1);
     const third = f.start();
     f.ask()!.emit("ready-to-show");

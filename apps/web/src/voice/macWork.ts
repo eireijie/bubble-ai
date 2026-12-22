@@ -7,7 +7,8 @@ import { useLive } from "./live.ts";
 export interface MacBridge {
   status(): Promise<{ accessibility: boolean; screen: boolean } | null>;
   requestAccess(): Promise<boolean | null>;
-  start(o: { agentName: string }): Promise<{ id: number } | null>;
+  /** `declined`: they said not now to the Mac app's own question (it asks when they had just pressed Stop) */
+  start(o: { agentName: string }): Promise<{ id: number } | { declined: true } | null>;
   act(id: number, request: unknown): Promise<MacAnswer | null>;
   stop(id: number): Promise<{ apps: string[] }>;
   show(state: BarState): void;
@@ -47,7 +48,7 @@ const STILL_MS = 20_000;
  * One piece of work on this Mac: tells the hub it's ready, hands each step the agent asks for to the
  * Mac app, and sends back what came of it. The Mac app decides what is allowed; this only carries.
  */
-export async function startMacWork(o: { agentId: string; agentName: string; channelId: string; onOver(why?: string): void }, bridge = macBridge(), deps = { api, observe: observeEvents }): Promise<{ stop(): void } | { problem: string }> {
+export async function startMacWork(o: { agentId: string; agentName: string; channelId: string; onOver(why?: string): void }, bridge = macBridge(), deps = { api, observe: observeEvents }): Promise<{ stop(): void } | { problem: string } | { declined: true }> {
   if (!bridge) return { problem: "Open Bubble AI's Mac app to work on this Mac." };
   // the hub first: nothing on this Mac opens for an agent that can't use it
   let workId: string;
@@ -59,6 +60,7 @@ export async function startMacWork(o: { agentId: string; agentName: string; chan
   const end = (apps: string[]) => void deps.api("POST", `/api/work/mac/${workId}/end`, { apps }).catch(() => {});
   const mac = await bridge.start({ agentName: o.agentName }).catch(() => null);
   if (!mac) { end([]); return { problem: "Click Bubble AI's window, then try again." }; }
+  if ("declined" in mac) { end([]); return mac; }
 
   let over = false;
   const finish = (apps: string[], why?: string) => {
@@ -104,6 +106,7 @@ export async function goToMac(o: { agentId: string; agentName: string; channelId
   set({ state: "starting" });
   const w = await startMacWork({ ...o, onOver: (why) => { running = null; set(why ? { state: "problem", text: why } : { state: useLive.getState().place === "mac" ? "ready" : "off" }); } });
   if ("problem" in w) return set({ state: "problem", text: w.problem });
+  if ("declined" in w) return set({ state: "ready" });
   // left while it was starting
   if (mine !== turn) return w.stop();
   running = w;

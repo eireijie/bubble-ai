@@ -68,6 +68,7 @@ try {
   check("never reads a password", !JSON.stringify(seen).includes("hunter2") && !JSON.stringify(seen).includes("4242"));
   const pw = find("Password"), card = find("Card code");
   check("  says it's one", pw?.role === "password box" && card?.role === "password box", { pw, card });
+  check("  and whether it's filled in, no more", card?.filled === true && !("value" in pw) && !("value" in card), { pw, card });
   check("  and won't fill one", (await ask("fill", { look: seen.look, n: pw.n, text: "x" })).code === "secret" && (await ask("type", { look: seen.look, n: card.n, text: "x" })).code === "secret");
   check("says what's greyed out", find("Not yet")?.off === true && (await ask("press", on("Not yet"))).code === "refused");
   check("won't act on an old look", (await ask("press", { look: seen.look - 1, n: 1 })).code === "stale");

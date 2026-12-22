@@ -38,6 +38,8 @@ export const MacElement = z.object({
   selected: z.boolean().optional(),
   focused: z.boolean().optional(),
   hidden: z.boolean().optional(),
+  /** a password box: whether something is in it, when the app says (never what) */
+  filled: z.boolean().optional(),
 });
 export type MacElement = z.infer<typeof MacElement>;
 
@@ -64,7 +66,7 @@ export function lookText(a: MacAnswer): string {
   const all = a.elements ?? [];
   const least = Math.min(...all.map((e) => e.depth), 99);
   const lines = all.map((e) => {
-    const marks = [e.value !== undefined ? `= ${quote(e.value)}` : "", e.off ? "(greyed out)" : "", e.selected ? "(selected)" : "", e.focused ? "(typing goes here)" : "", e.hidden ? "(scrolled out of view)" : "", !e.press && !e.edit && e.role !== "text" && e.role !== "heading" && e.role !== "password box" ? "(can't be pressed)" : ""].filter(Boolean);
+    const marks = [e.value !== undefined ? `= ${quote(e.value)}` : "", e.filled === undefined ? "" : e.filled ? "(filled in)" : "(empty)", e.off ? "(greyed out)" : "", e.selected ? "(selected)" : "", e.focused ? "(typing goes here)" : "", e.hidden ? "(scrolled out of view)" : "", !e.press && !e.edit && e.role !== "text" && e.role !== "heading" && e.role !== "password box" ? "(can't be pressed)" : ""].filter(Boolean);
     return `${"  ".repeat(Math.min(8, Math.max(0, Math.round((e.depth - least) / 3))))}${e.n} ${e.role}${e.name ? ` ${quote(e.name)}` : ""}${marks.length ? ` ${marks.join(" ")}` : ""}`;
   });
   return [

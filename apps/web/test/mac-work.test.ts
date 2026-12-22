@@ -5,7 +5,7 @@ import type { ClientEvent } from "@bubble-ai/core";
 import { goToMac, leaveMac, startMacWork, type MacBridge } from "../src/voice/macWork.ts";
 import { useLive } from "../src/voice/live.ts";
 
-function setup(o: { start?: { id: number } | null; access?: boolean } = {}) {
+function setup(o: { start?: { id: number } | { declined: true } | null; access?: boolean } = {}) {
   let over!: (x: { id: number; apps: string[]; why?: string }) => void;
   const bridge = {
     status: vi.fn(async () => ({ accessibility: o.access ?? true, screen: false })),
@@ -64,6 +64,9 @@ describe("working on this Mac", () => {
     const g = setup({ start: null });
     expect(await startMacWork({ ...who, onOver: vi.fn() }, g.bridge, g.deps)).toMatchObject({ problem: expect.stringMatching(/Click Bubble AI/) });
     expect(calls(g.api, "/end")).toHaveLength(1);
+    const no = setup({ start: { declined: true } });
+    expect(await startMacWork({ ...who, onOver: vi.fn() }, no.bridge, no.deps)).toEqual({ declined: true });
+    expect(calls(no.api, "/end")).toHaveLength(1);
     expect(await startMacWork({ ...who, onOver: vi.fn() }, undefined, g.deps)).toMatchObject({ problem: expect.stringMatching(/Mac app/) });
   });
 
