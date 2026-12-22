@@ -156,7 +156,10 @@ export class Sessions {
   onRunEvent(run: { id: string; status: string }, event: AgentEvent) {
     if (run.status !== "running") return;
     const a = this.working(run.id);
+    // the first word from its device is kept at once: a run that was begun is never quietly begun again (hub.ts, settleRuns)
+    const first = a.lastAt === a.startedAt;
     a.lastAt = now();
+    if (first) this.save(run.id, a);
     let text: string | null = null;
     if (event.type === "subagent") this.onSubAgent(a, event);
     else if (event.type === "tool_call") text = plainStep(event.name, event.input);

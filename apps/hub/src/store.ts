@@ -1278,6 +1278,21 @@ export class Store {
     return gone;
   }
 
+  /** Runs handed to a device and not over, as far as the hub knows. `begun`: the device said something about it. */
+  runningRunsForNode(nodeId: string) {
+    return this.db
+      .prepare(
+        "SELECT r.id, a.name AS agentName, act.last_at > act.started_at AS begun FROM runs r JOIN agents a ON a.id = r.agent_id LEFT JOIN run_activity act ON act.run_id = r.id LEFT JOIN chat_placements p ON p.agent_id = r.agent_id AND p.channel_id = r.channel_id AND r.kind IS NULL WHERE COALESCE(p.node_id, a.node_id) = ? AND r.status = 'running' ORDER BY r.created_at",
+      )
+      .all(nodeId) as { id: string; agentName: string; begun: 0 | 1 | null }[];
+  }
+
+  /** A run that never reached its device waits to be sent again. */
+  requeueRun(runId: string) {
+    this.db.prepare("UPDATE runs SET status = 'queued' WHERE id = ? AND status = 'running'").run(runId);
+    this.runChanged(runId);
+  }
+
   queuedRunsForNode(nodeId: string) {
     return this.db
       // a chat moved to another device (chat_placements) runs its replies there

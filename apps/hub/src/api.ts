@@ -1986,6 +1986,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     revokeSubjectTokens(db, "node", node.id);
     db.prepare("DELETE FROM tokens WHERE kind = 'agent' AND label = ?").run(`harness:${node.id}`);
     for (const comp of store.computersOnNode(node.id)) await hub.computers.remove(comp);
+    hub.deviceRemoved(node.id);
     store.deleteNode(node.id);
     return { ok: true };
   });

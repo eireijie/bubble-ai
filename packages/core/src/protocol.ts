@@ -227,6 +227,8 @@ export const NodeToHub = z.discriminatedUnion("type", [
     agents: z.array(z.string()),
     /** the Bubble AI version this device runs (missing from devices older than updates) */
     version: z.object({ commit: z.string().nullable(), date: z.string().nullable(), source: z.enum(["git", "app", "other"]).optional(), app: z.string().nullable().optional() }).optional(),
+    /** the runs it still has: working, waiting their turn, or finished and about to be reported (missing from older devices) */
+    runs: z.array(z.string()).optional(),
   }),
   /**
    * Models each installed harness offers on this device; sent after hello because it can take a few

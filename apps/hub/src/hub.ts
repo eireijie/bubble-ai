@@ -68,13 +68,22 @@ interface ClientConn {
   workspaceId: string;
   userId: string;
   sessionHash: string;
+  /** pings it hasn't answered */
+  missed: number;
 }
 
 interface NodeConn {
   socket: WebSocket;
   nodeId: string;
   workspaceId: string;
+  missed: number;
+  /** runs given to it on this connection */
+  given: Set<string>;
 }
+
+/** How often each connection is asked whether it's still there, and how many unanswered pings mean it isn't. */
+const BEAT_MS = 10_000;
+const MISSED_MAX = 2;
 
 interface LiveRun {
   parts: MessagePart[];
@@ -189,6 +198,9 @@ export class Hub {
   readonly widgets: Widgets;
   /** git operations waiting for a device to answer */
   private pendingGit = new Map<string, { resolve: (r: { ok: boolean; output: string }) => void; timer: ReturnType<typeof setTimeout> }>();
+  private beatTimer = setInterval(() => this.beat(), BEAT_MS);
+  /** runs sent a second time because their device never began them; not a third */
+  private resent = new Set<string>();
 
   constructor(
     readonly store: Store,
@@ -242,6 +254,7 @@ export class Hub {
     this.widgets = new Widgets(this);
     this.fcm = new Fcm(this);
     this.rememberPaused();
+    this.beatTimer.unref?.();
   }
 
   /** Pause is part of the capabilities a device last reported, so a hub restart still knows. */
@@ -349,8 +362,29 @@ export class Hub {
   }
 
   /** Stop handling events and drop every connection (before the database closes). */
+  /**
+   * A laptop that goes to sleep or changes Wi-Fi leaves a connection that looks open for many
+   * minutes. One that stops answering is dropped, so the device shows as offline, its work waits
+   * for it instead of vanishing, and it can connect again.
+   */
+  beat() {
+    for (const c of [...this.nodes.values(), ...this.clients]) {
+      if (c.missed >= MISSED_MAX) {
+        c.socket.terminate();
+        continue;
+      }
+      c.missed++;
+      if (c.socket.readyState === 1) c.socket.ping();
+    }
+  }
+
+  private listen(c: ClientConn | NodeConn) {
+    for (const heard of ["pong", "message"] as const) c.socket.on(heard, () => (c.missed = 0));
+  }
+
   shutdown() {
     this.closed = true;
+    clearInterval(this.beatTimer);
     this.sessions.shutdown();
     this.widgets.shutdown();
     void this.reach.cloudflare.close();
@@ -370,8 +404,9 @@ export class Hub {
   // --- browser clients ------------------------------------------------------
 
   addClient(socket: WebSocket, workspaceId: string, userId: string, sessionHash: string) {
-    const c = { socket, workspaceId, userId, sessionHash };
+    const c: ClientConn = { socket, workspaceId, userId, sessionHash, missed: 0 };
     this.clients.add(c);
+    this.listen(c);
     socket.on("close", () => this.clients.delete(c));
   }
 
@@ -707,8 +742,9 @@ export class Hub {
 
   addNode(socket: WebSocket, nodeId: string, workspaceId: string) {
     this.nodes.get(nodeId)?.socket.close(4000, "replaced by a newer connection");
-    const conn = { socket, nodeId, workspaceId };
+    const conn: NodeConn = { socket, nodeId, workspaceId, missed: 0, given: new Set() };
     this.nodes.set(nodeId, conn);
+    this.listen(conn);
     // how many VMs it hosts: with none, it doesn't fetch or build the VM image ahead of time
     this.send(conn, { type: "welcome", nodeId, vms: this.store.computersOnNode(nodeId).filter((c) => c.kind === "vm").length });
 
@@ -749,6 +785,7 @@ export class Hub {
       case "hello": {
         store.touchNode(conn.nodeId, msg.nodeName);
         this.updates.deviceConnected(conn.nodeId, msg.version);
+        if (msg.runs) this.settleRuns(conn, new Set(msg.runs));
         // last report said paused: refuse work until this connection's capabilities say it resumed
         if (store.nodeCapabilities(conn.nodeId)?.paused) this.pausedNodes.add(conn.nodeId);
         // agents made before any device could run them (first-run setup) get this one. Their queued
@@ -917,6 +954,7 @@ export class Hub {
       }
       case "run_done":
       case "run_failed": {
+        conn.given.delete(msg.runId);
         const run = this.ownedRun(conn, msg.runId);
         // a device reporting late (after a cancel, or twice) doesn't reopen a run that's over,
         // but a cancelled run's harness has stopped now, so its connection is free
@@ -1225,6 +1263,43 @@ export class Hub {
     if (!run || run.createdAt >= this.handedOutSince || this.store.agent(run.agentId)?.settings.connectionId !== connectionId) return false;
     if (this.models.row(connectionId)?.user_id !== this.store.node(conn.nodeId)?.ownerId) return false;
     return !run.finishedAt || Date.now() - Date.parse(run.finishedAt) <= RENEW_GRACE_MS;
+  }
+
+  /**
+   * A device came back and says which runs it still has. The hub thought it was working on others:
+   * one it never began goes out again (once), and one that was cut off says so in the chat, where
+   * the person can try again; doing it over by itself could send the same email twice. What was
+   * stopped while the device was away stops there now.
+   */
+  private settleRuns(conn: NodeConn, has: Set<string>) {
+    const device = this.store.node(conn.nodeId)?.name ?? "Its device";
+    for (const r of this.store.runningRunsForNode(conn.nodeId)) {
+      if (has.has(r.id) || conn.given.has(r.id)) continue;
+      if (!r.begun && !this.live.has(r.id) && !this.resent.has(r.id)) {
+        this.resent.add(r.id);
+        const run = this.store.run(r.id)!;
+        if (this.replying.get(this.replyKey(run))?.runId === r.id) this.replying.delete(this.replyKey(run));
+        this.store.requeueRun(r.id);
+        this.releaseConnection(r.id);
+      } else this.loseRun(conn.workspaceId, r.id, `${device} stopped or restarted while ${r.agentName} was working on this.`);
+    }
+    for (const id of has) {
+      const run = this.ownedRun(conn, id);
+      if (run && run.status !== "running" && run.status !== "queued") this.send(conn, { type: "cancel", runId: id });
+    }
+  }
+
+  private loseRun(workspaceId: string, runId: string, why: string) {
+    const run = this.store.run(runId);
+    if (run?.status === "running") this.finishRun(workspaceId, run, { error: why });
+  }
+
+  /** A device is being removed: what it was working on won't come back. */
+  deviceRemoved(nodeId: string) {
+    const node = this.store.node(nodeId);
+    const lost = this.store.runningRunsForNode(nodeId);
+    this.disconnectNode(nodeId);
+    if (node) for (const r of lost) this.loseRun(node.workspaceId, r.id, `${node.name} was removed while ${r.agentName} was working on this.`);
   }
 
   private ownedRun(conn: NodeConn, runId: string) {
@@ -1829,6 +1904,7 @@ export class Hub {
     }
     // mark it running before the (async) prompt build so it can't be dispatched twice
     this.store.setRunStatus(run.id, "running");
+    conn.given.add(run.id);
     if (!run.kind && !run.discussionId) this.replying.set(this.replyKey(run), { runId: run.id, nodeId: conn.nodeId, at: Date.now() });
     this.broadcast(conn.workspaceId, { type: "agent_status", agentId: agent.id, status: "busy" });
     if (run.kind === "background") this.background.started(run);

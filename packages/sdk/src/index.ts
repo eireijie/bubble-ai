@@ -1,6 +1,8 @@
 import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo, Session, SessionState, SessionStep, CustomWidget, WidgetContent } from "@bubble-ai/core";
 
 export interface WispClientOptions {
+  /** give up on a request after this long (default: wait) */
+  timeoutMs?: number;
   url: string; // hub base URL, e.g. http://localhost:4747
   token: string; // agent token, or node token + agentId
   agentId?: string;
@@ -41,6 +43,7 @@ export class WispClient {
         ...headers,
       },
       body: body === undefined ? undefined : body instanceof Uint8Array ? (body as unknown as BodyInit) : JSON.stringify(body),
+      ...(this.opts.timeoutMs ? { signal: AbortSignal.timeout(this.opts.timeoutMs) } : {}),
     });
     const text = await res.text();
     const data = text ? safeJson(text) : null;

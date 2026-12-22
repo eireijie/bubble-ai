@@ -43,6 +43,12 @@ import { DeviceMcp } from "./device-mcp.ts";
 const SIGN_IN_CHECK_MS = 20_000;
 /** How often a Mac looks again at its Apple permissions (someone may change them in System Settings). */
 const APPLE_CHECK_MS = 60_000;
+/** How often the connection to the hub is checked for life. */
+const BEAT_MS = 10_000;
+/** How long one question to the hub may take: after the computer slept, a kept-open connection can be dead and never answer. */
+const ASK_MS = 5_000;
+/** A run that can't reach the hub as it starts asks again for about 15 seconds before it gives up. */
+const REACH_MAX_WAIT_MS = 8_000;
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
 const BROWSER_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-browser.mjs", import.meta.url));
 
@@ -97,6 +103,8 @@ export interface NodeConfig {
   discoverHome?: string;
   /** don't get the VM image ready when connecting (it's fetched when the first VM starts instead) */
   noPrepare?: boolean;
+  /** how often the connection is checked for life; for tests */
+  beatMs?: number;
   /** the home folder whose harness configs Settings → Harnesses reads and changes (default: this user's); for tests */
   harnessHome?: string;
   /**
@@ -188,6 +196,11 @@ export class NodeDaemon {
   /** per agent and thread (newest run): what resuming its harness session in a terminal needs. Only in memory: it holds sign-ins */
   /** run results that couldn't be sent (the hub was away); sent as soon as it's back */
   private outbox: NodeToHub[] = [];
+  /** outcomes sent, each with the ping that went after it: until that's answered the hub may not have it */
+  private unconfirmed: { m: NodeToHub; ping: number }[] = [];
+  private pings = 0;
+  /** runs taken on and not reported as over yet */
+  private held = new Set<string>();
   /** when the hub replaced this connection with another one using the same token */
   private replaced: number[] = [];
   /** called once the hub turns this device's token down for good (the device was removed, say) */
@@ -223,7 +236,7 @@ export class NodeDaemon {
     this.sharedSignins = new SharedSignins((m) => this.send(m), (l) => this.log(l));
     this.local = this.readLocal();
     this.lock = new ScreenLock(cfg.dir, () => this.local.code);
-    this.api = new WispClient({ url: cfg.hub, token: cfg.token });
+    this.api = new WispClient({ url: cfg.hub, token: cfg.token, timeoutMs: ASK_MS });
     this.accounts = new HarnessAccounts(cfg.dir, { home: cfg.harnessHome });
     this.registry = registry ?? deviceAdapters(cfg.harnesses);
     this.fixedRegistry = !!registry;
@@ -478,6 +491,20 @@ export class NodeDaemon {
     const url = this.cfg.hub.replace(/^http/, "ws").replace(/\/+$/, "") + "/ws/node";
     const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.cfg.token}` } });
     this.ws = ws;
+    // a connection can die without closing (the computer slept, the Wi-Fi changed): ask, and start over when nothing answers
+    let heard = Date.now();
+    for (const sign of ["open", "message", "ping", "pong"]) ws.on(sign, () => (heard = Date.now()));
+    ws.on("pong", (data) => {
+      const answered = Number(data.toString());
+      this.unconfirmed = this.unconfirmed.filter((u) => u.ping > answered);
+    });
+    const beatMs = this.cfg.beatMs ?? BEAT_MS;
+    const beat = setInterval(() => {
+      if (Date.now() - heard > beatMs * 2.5) {
+        this.log("no answer from Bubble AI; connecting again");
+        ws.terminate();
+      } else this.ping(ws);
+    }, beatMs);
     ws.on("open", () => {
       this.backoff = 1000;
       this.failures = 0;
@@ -499,6 +526,9 @@ export class NodeDaemon {
       this.onMessage(msg);
     });
     ws.on("close", (code, reason) => {
+      clearInterval(beat);
+      // what it may not have heard is said again on the next connection; it ignores what it knows
+      this.outbox.unshift(...this.unconfirmed.splice(0).map((u) => u.m));
       // live views and tunnels belong to this connection; the hub asks again after a reconnect
       this.computers.stopAll();
       this.closeTunnels();
@@ -527,7 +557,7 @@ export class NodeDaemon {
           if (!url || this.stopped) return;
           this.log(`your Bubble AI moved to ${url}; connecting there`);
           this.cfg.hub = url;
-          this.api = new WispClient({ url, token: this.cfg.token });
+          this.api = new WispClient({ url, token: this.cfg.token, timeoutMs: ASK_MS });
           this.backoff = 1000;
         }).catch(() => {});
       }
@@ -537,13 +567,24 @@ export class NodeDaemon {
     ws.on("error", (err) => this.log(`connection error: ${err.message}`));
   }
 
+  private ping(ws: WebSocket) {
+    if (ws.readyState === WebSocket.OPEN) ws.ping(String(++this.pings));
+  }
+
   private send(m: NodeToHub) {
     // every failed run says why, as a code the chat turns into a fix (Install, Sign in, …)
     if (m.type === "run_failed") m = withReason(m);
-    if (this.ws?.readyState === WebSocket.OPEN) return this.ws.send(JSON.stringify(m));
+    if (m.type === "run_done" || m.type === "run_failed") this.held.delete(m.runId);
     // a run's outcome must reach the hub, or the agent stays "busy" there; so must a renewed sign-in (the old one
     // is dead once a harness renews it) and a finished model sign-in; everything else is a snapshot the hub asks for again
-    if (m.type === "run_done" || m.type === "run_failed" || m.type === "credential_refreshed" || m.type === "model_login_done" || m.type === "shared_signin_renewed") {
+    const must = m.type === "run_done" || m.type === "run_failed" || m.type === "credential_refreshed" || m.type === "model_login_done" || m.type === "shared_signin_renewed";
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(m));
+      if (!must) return;
+      this.unconfirmed.push({ m, ping: this.pings + 1 });
+      return this.ping(this.ws);
+    }
+    if (must) {
       this.outbox.push(m);
       if (this.outbox.length > 200) this.outbox.shift();
       if (m.type === "run_done" || m.type === "run_failed") this.log(`hub is away; will report ${m.runId} when it's back`);
@@ -566,9 +607,14 @@ export class NodeDaemon {
 
   private async onMessage(msg: HubToNode) {
     if (msg.type === "welcome") {
-      const agents = await this.api.request<Agent[]>("GET", "/api/node/agents").catch(() => [] as Agent[]);
+      const on = this.ws;
+      const agents = await this.reach(() => this.api.request<Agent[]>("GET", "/api/node/agents")).catch(() => [] as Agent[]);
+      // that connection is over: the next one says hello itself
+      if (this.stopped || this.ws !== on) return;
       this.log(`connected to ${this.cfg.hub} as "${this.cfg.name}" hosting ${agents.map((a) => "@" + a.handle).join(", ") || "no agents yet"}`);
-      this.send({ type: "hello", nodeName: this.cfg.name, agents: agents.map((a) => a.id), version: await version() });
+      const v = await version();
+      const owed = this.outbox.flatMap((m) => (m.type === "run_done" || m.type === "run_failed" ? [m.runId] : []));
+      this.send({ type: "hello", nodeName: this.cfg.name, agents: agents.map((a) => a.id), version: v, runs: [...this.held, ...owed] });
       this.flushOutbox();
       await this.sendCapabilities();
       // the hub may have restarted: say again which agents have their own screen on the shared computer
@@ -762,13 +808,23 @@ export class NodeDaemon {
         (err) => this.send({ type: "result", requestId: msg.requestId, ok: false, error: (err as Error).message }),
       );
     } else if (msg.type === "run") {
+      const { runId } = msg.run;
+      this.held.add(runId);
       if (this.local.paused) return this.send({ type: "run_failed", runId: msg.run.runId, error: `${this.cfg.name} is paused; ask again once someone resumes it there` });
       // one run at a time per agent so its harness session stays consistent
       const prev = this.queues.get(msg.run.agentId) ?? Promise.resolve();
       const next = prev.then(() => this.execute(msg.run));
-      this.queues.set(msg.run.agentId, next.catch(() => undefined));
+      this.queues.set(
+        msg.run.agentId,
+        next.catch((err) => {
+          if (this.held.has(runId)) this.send({ type: "run_failed", runId, error: (err as Error).message });
+        }),
+      );
     } else if (msg.type === "cancel") {
-      this.aborts.get(msg.runId)?.abort();
+      const abort = this.aborts.get(msg.runId);
+      if (abort) abort.abort();
+      // still waiting its turn, or being set up: it never starts
+      else if (this.held.has(msg.runId)) this.send({ type: "run_failed", runId: msg.runId, error: "cancelled" });
     } else if (msg.type === "steer") {
       const steer = this.steers.get(msg.runId);
       void Promise.resolve(steer?.(msg.text) ?? false)
@@ -798,12 +854,13 @@ export class NodeDaemon {
   }
 
   private async execute(run: RunRequest) {
+    if (!this.held.has(run.runId)) return; // stopped while it waited
     // `bubble-ai node pause` while this run waited its turn behind another: it doesn't start either
     if (this.local.paused) return this.send({ type: "run_failed", runId: run.runId, error: `${this.cfg.name} is paused; ask again once someone resumes it there` });
     if (this.stopped) return this.send({ type: "run_failed", runId: run.runId, error: `${this.cfg.name} was stopped before this run started` });
     let agents: Agent[];
     try {
-      agents = await this.api.request<Agent[]>("GET", "/api/node/agents");
+      agents = await this.reach(() => this.api.request<Agent[]>("GET", "/api/node/agents"));
     } catch (err) {
       // the hub didn't answer: say so, instead of claiming the agent isn't assigned here
       return this.send({ type: "run_failed", runId: run.runId, error: hubUnreachableMessage(this.cfg.name, this.cfg.hub, err) });
@@ -885,6 +942,7 @@ export class NodeDaemon {
         return this.send({ type: "run_failed", runId: run.runId, error: `couldn't use the ${providerLabel(run.credential.provider)} connection: ${(err as Error).message}` });
       }
     }
+    if (!this.held.has(run.runId)) return this.connectionDone(usedConnection);
     const abort = new AbortController();
     this.aborts.set(run.runId, abort);
     this.log(`@${agent.handle} (${adapter.label}) working on ${run.runId}${inside ? ` inside ${run.computer!.name}` : ""}`);
@@ -1489,10 +1547,22 @@ export class NodeDaemon {
     };
   }
 
+  /** Ask the hub, waiting out a short absence: it restarts for updates, and a run may have just begun. */
+  private async reach<T>(ask: () => Promise<T>): Promise<T> {
+    for (let wait = 500; ; wait *= 2) {
+      try {
+        return await ask();
+      } catch (err) {
+        if (err instanceof WispError || this.stopped || wait > REACH_MAX_WAIT_MS) throw err;
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  }
+
   private async harnessToken(agentId: string): Promise<string | null> {
     const known = this.agentTokens[agentId];
     if (known && (await this.tokenWorks(known))) return known;
-    const r = await this.api.request<{ token: string }>("POST", `/api/node/agents/${agentId}/token`).catch((err) => {
+    const r = await this.reach(() => this.api.request<{ token: string }>("POST", `/api/node/agents/${agentId}/token`)).catch((err) => {
       if (err instanceof WispError && err.status === 404) return null; // an older hub
       throw new Error(`the hub couldn't give this agent a token (${(err as Error).message}); try again in a moment`);
     });
@@ -1504,7 +1574,7 @@ export class NodeDaemon {
 
   /** Still valid (the agent wasn't moved, deleted or its tokens revoked)? */
   private async tokenWorks(token: string): Promise<boolean> {
-    const res = await fetch(`${this.cfg.hub.replace(/\/+$/, "")}/api/computers/mine`, { headers: { authorization: `Bearer ${token}` } }).catch(() => null);
+    const res = await fetch(`${this.cfg.hub.replace(/\/+$/, "")}/api/computers/mine`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(ASK_MS) }).catch(() => null);
     return !!res && res.status !== 401;
   }
 }

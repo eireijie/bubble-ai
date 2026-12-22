@@ -30,7 +30,8 @@ const standIn: HarnessAdapter = {
   id: "custom",
   label: "Stand-in",
   binary: "true",
-  async run(input) {
+  async run(input, onEvent) {
+    onEvent({ type: "session", id: "s" });
     const said = input.prompt.slice(input.prompt.lastIndexOf("New message"));
     const secs = Number(/wait (\d+)s/.exec(said)?.[1] ?? 0);
     for (const end = Date.now() + secs * 1000; Date.now() < end && !input.signal?.aborted; ) await sleep(50);
@@ -97,7 +98,12 @@ async function main(want: string[]) {
   };
   const nodes = async (): Promise<{ id: string; name: string; online: boolean }[]> => api("GET", "/api/nodes");
   const online = async (id: string) => !!(await nodes()).find((n) => n.id === id)?.online;
-  const runDevice = (name: string, link?: string) => start([FILE, "device", path.join(dir, name), name, ...(link ? [link] : [])]);
+  const devices: [string, Proc][] = [];
+  const runDevice = (name: string, link?: string) => {
+    const proc = start([FILE, "device", path.join(dir, name), name, ...(link ? [link] : [])]);
+    devices.push([name, proc]);
+    return proc;
+  };
   /** The whole way in: a link from Bubble AI, the code on both sides, Approve. */
   const join = async (name: string) => {
     const { url } = await api("POST", "/api/join/invites");
@@ -110,7 +116,7 @@ async function main(want: string[]) {
   };
   const agent = async (name: string, nodeId: string) => {
     const a = await api("POST", "/api/agents", { name, handle: name.toLowerCase(), harness: "custom", nodeId, greet: "later" });
-    const dm = await until("its chat", async () => (await api("GET", "/api/channels")).find((c: { kind: string; agentIds?: string[] }) => c.kind === "dm" && c.agentIds?.includes(a.id)));
+    const dm = await api("POST", `/api/dm/${a.id}`);
     return { id: a.id as string, dm: dm.id as string };
   };
   const say = (dm: string, body: string) => api("POST", `/api/channels/${dm}/messages`, { body });
@@ -144,6 +150,7 @@ async function main(want: string[]) {
     async hub() {
       await say(ada.dm, "task-restart wait 4s");
       await until("it to start", () => working(ada.id));
+      await sleep(500);
       hub.child.kill("SIGTERM");
       await hub.exit;
       await sleep(4500); // it finishes while the hub is away
@@ -155,7 +162,13 @@ async function main(want: string[]) {
       await hub.exit;
       await startHub();
       const again = await until("the answer from before", () => did(ada.dm, "task-kill")).catch(() => 0);
+      await say(ada.dm, "task-instant");
+      hub.child.kill("SIGKILL"); // before the device can have it, or just as it gets it
+      await hub.exit;
+      await startHub();
+      const instant = await until("the answer from before", () => did(ada.dm, "task-instant")).catch(() => 0);
       return [
+        [instant === 1, `work handed out in the hub's last moment still gets done, once (${instant}×)`],
         [answered === 1, `work finished while the hub was restarting is delivered (${answered}×)`],
         [again === 1, `and when the hub was killed (${again}×)`],
       ];
@@ -163,6 +176,7 @@ async function main(want: string[]) {
     async crash() {
       await say(ada.dm, "task-lost wait 60s");
       await until("it to start", () => working(ada.id));
+      await sleep(500);
       laptop.proc.child.kill("SIGKILL");
       await until("the device to show offline", async () => !(await online(laptop.id)));
       await say(ada.dm, "task-later");
@@ -171,7 +185,9 @@ async function main(want: string[]) {
       const later = await until("the next answer", () => did(ada.dm, "task-later"), 15_000).catch(() => 0);
       const talk = await said(ada.dm);
       const told = talk.slice(talk.findIndex((m) => m.text.includes("task-lost"))).filter((m) => m.who !== "user").map((m) => m.text.slice(0, 160));
+      const again = talk.some((m) => m.text.includes("task-lost") && m.who === "user") && talk.filter((m) => /did task-lost/.test(m.text)).length === 0;
       return [
+        [again, "work that was cut off isn't done over by itself"],
         [!!later, "a message sent while it was off is answered once it's back"],
         [!(await working(ada.id)), "the agent isn't stuck \"working\" on what was lost"],
         [told.some((t) => /stopped|lost|restart|interrupted|cut off/i.test(t)), `the chat says what happened to it (${JSON.stringify(told)})`],
@@ -274,6 +290,7 @@ async function main(want: string[]) {
     for (const c of children) c.kill("SIGKILL");
     await sleep(300);
   }
+  if (bad) for (const [name, p] of devices) console.log(`\n--- ${name}\n${p.out().split("\n").slice(-25).join("\n")}`);
   console.log(bad ? `\nSOMETHING FAILED (${dir})` : "\nall worked");
   if (!bad) await fs.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   process.exit(bad ? 1 : 0);
