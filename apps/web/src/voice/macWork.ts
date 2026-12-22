@@ -26,6 +26,8 @@ export interface BarLook {
   line: string;
   muted: boolean;
   ready: boolean;
+  /** you can type into it (even when it can't hear you) */
+  types: boolean;
   offline: boolean;
   level: number;
 }

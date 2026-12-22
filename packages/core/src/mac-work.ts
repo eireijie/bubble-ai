@@ -59,6 +59,25 @@ export const MacAnswer = z.object({
 });
 export type MacAnswer = z.infer<typeof MacAnswer>;
 
+/** Words on a button or menu command that buys, sends, publishes or removes something. */
+const FINAL = /\b(buy|purchase|pay|payment|check ?out|order now|place (?:your |my |the )?order|complete (?:your |the )?(?:order|purchase|booking)|confirm|donate|subscribe|unsubscribe|send|sends|post|publish|tweet|submit|transfer|withdraw|deposit|book now|reserve|delete|erase|remove|discard|empty trash|move to trash|deactivate|close account|cancel (?:order|subscription|booking|account)|sign (?:document|contract)|agree|accept|approve|authori[sz]e|deploy|merge|release|format|reset|log out|sign out)\b/i;
+/** Apps where Enter sends what was typed. */
+const ENTER_SENDS = /messages|mail|outlook|slack|discord|whatsapp|telegram|signal|messenger|teams|zoom|skype|wechat|line|chatgpt|claude/i;
+
+/**
+ * Does this step do something that can't be taken back? `name` is what the thing it presses says.
+ * It then needs its person's yes first (hub mac-work.ts), whatever the agent was told or thinks.
+ */
+export function isFinalStep(r: MacRequest, name: string, app: string): boolean {
+  if (r.op === "press") return FINAL.test(name);
+  if (r.op === "menu") return FINAL.test(r.path.at(-1) ?? "");
+  // sending by shortcut: cmd+enter anywhere, and Mail's own
+  if (r.op === "key" && /cmd|command|meta/i.test(r.keys) && /enter|return/i.test(r.keys)) return true;
+  const enter = r.op === "key" && /(?:^|\+)\s*(?:enter|return)$/i.test(r.keys.trim());
+  if (enter || (r.op === "type" && /[\r\n]/.test(r.text))) return ENTER_SENDS.test(app);
+  return r.op === "key" && /^(?:cmd|command)\+shift\+d$/i.test(r.keys.replace(/\s/g, "")) && /mail/i.test(app);
+}
+
 /** A window as the agent reads it: a line per thing, numbered the way press and fill take it. */
 export function lookText(a: MacAnswer): string {
   const quote = (s: string) => JSON.stringify(s);

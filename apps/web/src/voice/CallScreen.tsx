@@ -89,15 +89,14 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
   const offline = agent.status === "offline";
   useEffect(() => {
     setState(INITIAL_CALL);
-    // plain http (the phone apps on a home network) has no microphone at all: say so instead of trying
-    if (!micAvailable()) { setState({ ...INITIAL_CALL, error: MIC_NEEDS_SECURE, needsMic: true, phase: "error" }); return; }
-    if (offline) return;
+    // plain http (the phone apps on a home network) has no microphone at all: say so, even to an asleep agent
+    if (offline) { if (!micAvailable()) setState({ ...INITIAL_CALL, error: MIC_NEEDS_SECURE, needsMic: true, phase: "error" }); return; }
     let disposed = false;
     const unsubscribe = observeEvents((e) => session.current?.event(e));
     void api<VoiceSettings>("GET", "/api/voice/settings").then(async (settings) => {
       if (disposed) return;
-      const plan = listenPlan(settings);
-      if (plan.problem) { setState({ ...INITIAL_CALL, error: plan.problem, needsMic: true, phase: "error" }); return; }
+      // what stops it hearing you, if anything: you can still type
+      const deaf = micAvailable() ? listenPlan(settings).problem : MIC_NEEDS_SECURE;
       // the voice and speed are read at every reply, so changing them in the agent panel is heard right away
       let current: VoiceSpeaker | null = null;
       const speaker: VoiceSpeaker = {
@@ -134,7 +133,8 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
         },
       });
       session.current = call;
-      if (useStore.getState().connected) await call.start(); else call.disconnect();
+      if (deaf) call.cannotListen(deaf);
+      else if (useStore.getState().connected) await call.start(); else call.disconnect();
     }).catch((e) => { if (!disposed) setState((s) => ({ ...s, error: e.message, phase: "error" })); });
     return () => { disposed = true; unsubscribe(); session.current?.stop(); session.current = null; };
   }, [agent.id, channelId, offline, attempt, mention]);
@@ -326,7 +326,7 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
         {typing && <CallTyping name={agent.name} onSend={(t) => controls?.type(t) ?? false} onClose={() => setTyping(false)} />}
         <div role="group" aria-label="Call" className="flex justify-center gap-4 md:gap-5">
           <CallButton icon={<MuteIcon muted={state.muted} size={24} />} label={state.muted ? "Unmute" : "Mute"} on={state.muted} aria-pressed={state.muted} onClick={() => controls?.mute()} disabled={facts.offline || (!state.ready && !state.muted)} />
-          <CallButton icon={<Keyboard size={24} strokeWidth={1.7} />} label="Type" on={typing} aria-expanded={typing} onClick={() => setTyping((v) => !v)} disabled={facts.offline || !state.ready} />
+          <CallButton icon={<Keyboard size={24} strokeWidth={1.7} />} label="Type" on={typing} aria-expanded={typing} onClick={() => setTyping((v) => !v)} disabled={facts.offline || (!state.ready && !state.needsMic)} />
           <CallButton icon={<PhoneOff size={24} strokeWidth={1.8} />} label="End" end onClick={end} />
         </div>
       </footer>

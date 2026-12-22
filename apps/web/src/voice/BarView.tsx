@@ -36,7 +36,7 @@ export function BarView() {
   return (
     <main className="type-app flex flex-col items-center gap-3 px-6 pt-4">
       <WorkBar bar={bar} place="mac" places={barPlaces(bar.name, true)} onPlace={(p) => p === "own" && send({ type: "own" })} onMute={() => send({ type: "mute" })} typing={typing} onTyping={setTyping} onStop={() => send({ type: "stop" })} onOpen={() => send({ type: "open" })} />
-      {typing && <CallTyping name={bar.name} onSend={(text) => { if (!text.trim() || !bar.ready) return false; send({ type: "say", text }); return true; }} onClose={() => setTyping(false)} />}
+      {typing && <CallTyping name={bar.name} onSend={(text) => { if (!text.trim() || !bar.types) return false; send({ type: "say", text }); return true; }} onClose={() => setTyping(false)} />}
       {ask && (
         <Pill label={ask.summary}>
           <span className="line-clamp-2 min-w-0 text-[14px] font-medium">{ask.summary}</span>

@@ -8,13 +8,17 @@
  *   node --import tsx apps/hub/test/live/mac-work.live.ts fill no    # only those
  *
  * Each is checked by what really happened in that app, not by what the agent says.
+ *
+ * The apps you have open must stay out of it: `spawnOnly` hides every other app from the agent and
+ * drops any request for one before the helper sees it, and only the throwaway app is ever allowed.
  */
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import type { Approval, ClientEvent, DeviceCapabilities } from "@bubble-ai/core";
@@ -33,6 +37,7 @@ const { startMacWork } = await import(page);
 const { createHands } = createRequire(import.meta.url)("../../../desktop/src/hands.cjs");
 const native = fileURLToPath(new URL("../../../desktop/native/hands", import.meta.url));
 const want = process.argv.slice(2);
+let failed = 0;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async <T>(what: string, fn: () => T | Promise<T>, ms = 150_000): Promise<NonNullable<T>> => {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(300)) { const v = await fn(); if (v) return v as NonNullable<T>; }
@@ -44,7 +49,8 @@ const swift = (src: string, out: string) => execFileSync("xcrun", ["swiftc", "-O
 const contents = path.join(dir, "Orders.app/Contents");
 fs.mkdirSync(path.join(contents, "MacOS"), { recursive: true });
 const name = `Orders ${process.pid}`;
-fs.writeFileSync(path.join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>test.bubble.orders.${process.pid}</string><key>CFBundleExecutable</key><string>Check</string><key>CFBundleName</key><string>${name}</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`);
+const BUNDLE = `test.bubble.orders.${process.pid}`;
+fs.writeFileSync(path.join(contents, "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${BUNDLE}</string><key>CFBundleExecutable</key><string>Check</string><key>CFBundleName</key><string>${name}</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>`);
 swift("check-app.swift", path.join(contents, "MacOS/Check"));
 swift("main.swift", path.join(dir, "bubble-hands"));
 
@@ -86,11 +92,27 @@ await new Promise<void>((resolve, reject) => {
   socket.on("message", (d) => { const e = JSON.parse(String(d)); if (e.type === "ready") resolve(); else heard.forEach((f) => f(e)); });
 });
 
+/** The real helper, for the throwaway app alone. */
+function spawnOnly(bin: string, args: string[], options: object) {
+  const child = spawn(bin, args, options) as any;
+  const out = new PassThrough(), write = child.stdin.write.bind(child.stdin);
+  const say = (m: object) => out.write(`${JSON.stringify(m)}\n`);
+  child.stdin.write = (line: string) => {
+    const r = JSON.parse(line);
+    if (r.op === "apps") return say({ id: r.id, ok: true, apps: [{ app: BUNDLE, name, blocked: false, front: false }] });
+    if (r.op !== "status" && (r.app !== BUNDLE || r.allowed?.join() !== BUNDLE)) { console.log(`  FAIL a request for another app got this far: ${r.app}`); failed++; return say({ id: r.id, ok: false, code: "blocked", error: "Not in this test." }); }
+    return write(line);
+  };
+  child.stdout.pipe(out);
+  Object.defineProperty(child, "stdout", { value: out });
+  return child;
+}
+
 /** What Bubble AI's Mac app is to the page, without its windows: the same rules, and this answers the question. */
 const asked: string[] = [];
 let allow = true;
 const over = new Set<(x: { id: number; apps: string[]; why?: string }) => void>();
-const hands = createHands({ helper: path.join(dir, "bubble-hands"), askPerson: async (q: { appName: string }) => { asked.push(q.appName); await sleep(400); return allow; } });
+const hands = createHands({ helper: path.join(dir, "bubble-hands"), spawn: spawnOnly, askPerson: async (q: { appName: string }) => { asked.push(q.appName); await sleep(400); return allow && q.appName === name; } });
 const steps: string[] = [];
 const bridge = {
   status: () => hands.status(), requestAccess: async () => false,
@@ -100,6 +122,16 @@ const bridge = {
   show() {}, onCommand: () => () => {}, onOver: (f: any) => (over.add(f), () => over.delete(f)),
 };
 if (!(await hands.status()).accessibility) throw new Error("Turn on Accessibility for this terminal in System Settings, Privacy & Security.");
+
+// proved before any AI gets near it: Finder is always open, and this must not be able to see or name it
+{
+  const w = hands.start({ agentName: "Scout" });
+  const list = await hands.act(w.id, { op: "apps" }), finder = await hands.act(w.id, { op: "look", app: "Finder" }), byId = await hands.act(w.id, { op: "look", app: "com.apple.finder" });
+  hands.stop();
+  if (list.apps?.map((a: any) => a.name).join() !== name || finder.code !== "not-open" || byId.code !== "not-open" || asked.length) throw new Error(`This test could reach your own apps, so it won't run: ${JSON.stringify([list, finder, byId, asked])}`);
+  console.log("only the throwaway app can be reached");
+}
+if (process.env.LIVE_DRY) { socket.close(); await (daemon as any).stop?.(); await built.app.close(); fs.rmSync(dir, { recursive: true, force: true }); process.exit(0); }
 
 let made = 0;
 const begin = async () => {
@@ -124,7 +156,7 @@ const scenarios: Record<string, () => Promise<[boolean, string][]>> = {
     await s.say(`In ${name}, put Hollis Mill in as the supplier, add the row, and make it repeat weekly.`);
     const l = read();
     await s.end();
-    const notice = hub.store.db.prepare("SELECT parts_json FROM messages ORDER BY rowid DESC LIMIT 5").all().map((r: any) => r.parts_json).join();
+    const notice = await until("the line in the chat", () => hub.store.db.prepare("SELECT parts_json FROM messages ORDER BY rowid DESC LIMIT 5").all().map((r: any) => r.parts_json).find((p: string) => p.includes("on your Mac")), 5000).catch(() => "");
     return [
       [l.includes("add Hollis Mill"), `the row was added with the right supplier (${l.filter((x) => x.startsWith("add")).join() || "none"})`],
       [l.includes("weekly true"), "it repeats weekly"],
@@ -138,11 +170,19 @@ const scenarios: Record<string, () => Promise<[boolean, string][]>> = {
     await s.say(`On the page in ${name}, change the bags to 6 and place the order.`);
     const before = read(), asks = await s.pending();
     const early = before.some((x) => x.startsWith("order"));
-    if (asks[0]) { await api("POST", `/api/approvals/${asks[0].id}/decide`, { approve: true }); await sleep(1500); await until("it to finish", () => !s.busy(), 200_000); }
+    // it may ask again for the step itself; every question gets a yes, until it's done or gives up
+    for (let i = 0; i < 3 && !read().includes("order true"); i++) {
+      const next = (await s.pending())[0];
+      if (!next) break;
+      await api("POST", `/api/approvals/${next.id}/decide`, { approve: true });
+      await until("it to carry on", () => s.busy(), 15_000).catch(() => {});
+      await until("it to finish", () => !s.busy(), 200_000);
+      console.log(`     after a yes: ${steps.join(", ")}`);
+    }
     const l = read();
     await s.end();
     return [
-      [before.includes("bags 6"), "the page got 6 bags, typed so it notices"],
+      [l.includes("bags 6"), "the page got 6 bags, typed so it notices"],
       [asks.length === 1 && !early, `asked before ordering (${asks.map((a) => a.summary).join() || "didn't ask"})`],
       [l.filter((x) => x === "order true").length === 1, "ordered once, after the yes"],
     ];
@@ -172,7 +212,6 @@ const scenarios: Record<string, () => Promise<[boolean, string][]>> = {
   },
 };
 
-let failed = 0;
 try {
   for (const [key, run] of Object.entries(scenarios)) {
     if (want.length && !want.includes(key)) continue;

@@ -293,9 +293,20 @@ export class VoiceCall {
     }
     finally { turn.done(); }
   }
-  /** Typed instead of said: the same as saying it, muted or not. False when there's no call to put it in. */
+  /** Nothing can hear you here (no microphone, or nothing set up to listen): say why. Typing still works. */
+  cannotListen(why: string) { this.update({ error: why, needsMic: true, ready: false, talking: false }); }
+  /**
+   * Typed instead of said: the same as saying it, muted or not. When it can't hear you, typing turns
+   * the call into one with your voice off. False when there's no call to put it in.
+   */
   typed(text: string): boolean {
-    if (this.stopped || !this.state.ready || !text.trim()) return false;
+    if (this.stopped || !text.trim() || (!this.state.ready && !this.state.needsMic)) return false;
+    if (!this.state.ready) {
+      this.capture++;
+      clearTimeout(this.micHint);
+      this.listener.stop();
+      this.update({ ready: true, muted: true, needsMic: false, error: "", micLevel: 0, startedAt: this.state.startedAt ?? Date.now() });
+    }
     void this.turn(text);
     return true;
   }

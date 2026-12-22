@@ -117,7 +117,7 @@ function createHands({ helper, askPerson, onStep = () => {}, spawn = childProces
     if (!list.ok) return { problem: list };
     const want = name.trim().toLowerCase().replace(/\.app$/, "");
     const app = list.apps.find((a) => a.app.toLowerCase() === want) ?? list.apps.find((a) => a.name.toLowerCase() === want);
-    if (!app) return { problem: no("not-open", `${name} isn't open. These are: ${list.apps.filter((a) => !a.blocked).map((a) => a.name).join(", ") || "none"}. Ask your person to open it.`) };
+    if (!app) return { problem: no("not-open", `${name} isn't open. These are: ${list.apps.filter((a) => !a.blocked).map((a) => a.name).join(", ") || "none"}. Ask your person to open it; don't use another app instead.`) };
     if (app.blocked) return { problem: no("blocked", `${app.name} is off limits for agents. Ask your person to do that part.`) };
     return { app };
   }

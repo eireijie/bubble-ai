@@ -447,6 +447,23 @@ describe("typing into a call, and what it gets done", () => {
   });
 });
 
+describe("when it can't hear you", () => {
+  it("still takes typing, reads out the answer, and hears you again once you turn your voice on", async () => {
+    const f = fixture();
+    f.call.cannotListen("Add a key.");
+    expect(f.call.state).toMatchObject({ ready: false, needsMic: true, error: "Add a key.", phase: "error" });
+    expect(f.call.typed("Order six bags")).toBe(true); await f.settle();
+    expect(f.send).toHaveBeenCalledWith("Order six bags");
+    expect(f.call.state).toMatchObject({ ready: true, muted: true, needsMic: false, error: "", waiting: true });
+    f.call.event(posted(message("r", "Six bags, ordered."))); await f.settle();
+    expect(f.said()).toEqual(["Six bags, ordered."]);
+    await f.finish();
+    await f.call.mute(false);
+    expect(f.call.state).toMatchObject({ ready: true, muted: false });
+    f.call.stop();
+  });
+});
+
 describe("a yes to the question on screen", () => {
   it("isn't sent as a message, and what the agent says next is still read out", async () => {
     const answer = vi.fn((text: string) => text === "Yes");

@@ -6,7 +6,7 @@ import WebSocket from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createWispMcp } from "@bubble-ai/mcp";
-import { lookText, type MacAnswer } from "@bubble-ai/core";
+import { isFinalStep, lookText, type MacAnswer } from "@bubble-ai/core";
 import { WispClient } from "@bubble-ai/sdk";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
@@ -150,6 +150,54 @@ describe("working on a person's own Mac", () => {
     hub.store.updateAgent(agentId, { settings: before });
     for (const bad of [{ op: "click", x: 1, y: 2 }, { op: "look" }, { op: "fill", app: "Numbers", look: 1, n: 0, text: "x" }, { op: "menu", app: "Numbers", path: [] }]) await expect(agentApi.mac(bad as never)).rejects.toThrow();
     expect(mac.heard).toHaveLength(1);
+    await owner.request("POST", `/api/work/mac/${id}/end`, {});
+    mac.stop();
+  });
+});
+
+describe("a yes before what can't be taken back", () => {
+  it("knows it by what the button, command or key does", () => {
+    const press = { op: "press", app: "Shop", look: 1, n: 1 } as const;
+    for (const name of ["Place order", "Buy now", "Pay $128.40", "Send", "Post", "Delete", "Move to Trash", "Submit", "Confirm", "Sign out", "CHECKOUT"]) expect(isFinalStep(press, name, "Shop"), name).toBe(true);
+    for (const name of ["Add row", "Reply", "Next", "Search orders", "Order history", "Sender", "Postcode", "Bold", "Strong white", ""]) expect(isFinalStep(press, name, "Shop"), name).toBe(false);
+    expect(isFinalStep({ op: "menu", app: "Mail", path: ["Message", "Send"] }, "", "Mail")).toBe(true);
+    expect(isFinalStep({ op: "menu", app: "Pages", path: ["File", "Export as PDF…"] }, "", "Pages")).toBe(false);
+    expect(isFinalStep({ op: "key", app: "Messages", keys: "Enter" }, "", "Messages")).toBe(true);
+    expect(isFinalStep({ op: "type", app: "Slack", text: "On my way\n" }, "", "Slack")).toBe(true);
+    expect(isFinalStep({ op: "key", app: "Numbers", keys: "Enter" }, "", "Numbers")).toBe(false);
+    expect(isFinalStep({ op: "key", app: "Notes", keys: "cmd+Enter" }, "", "Notes")).toBe(true);
+    expect(isFinalStep({ op: "key", app: "Mail", keys: "cmd+shift+d" }, "", "Mail")).toBe(true);
+    expect(isFinalStep({ op: "key", app: "Pages", keys: "cmd+s" }, "", "Pages")).toBe(false);
+  });
+
+  it("stops the step until its person says yes in that chat, and one yes is one step", async () => {
+    const shop: MacAnswer = { ok: true, look: 5, app: "Shop", window: { title: "Cart" }, elements: [{ n: 1, role: "button", name: "Place order", depth: 1, press: true }, { n: 2, role: "button", name: "Add bag", depth: 1, press: true }] };
+    let fails = false;
+    const mac = await macApp(ownerToken, (r) => (r.op === "look" ? shop : fails ? { ok: false, code: "stale", error: "Look again." } : { ok: true }));
+    const yes = (over: object = {}) => {
+      const a = hub.store.createApproval({ workspaceId: hub.store.firstWorkspace()!.id, agentId, channelId: dm, threadId: null, summary: "Order six bags?", details: "", ...over } as never);
+      return (approve: boolean, by = ownerId) => hub.store.db.prepare("UPDATE approvals SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?").run(approve ? "approved" : "denied", by, new Date().toISOString(), a.id);
+    };
+    // a yes from before this began doesn't count
+    yes()(true);
+    await new Promise((r) => setTimeout(r, 20));
+    const { id } = await owner.request<any>("POST", "/api/work/mac", { agentId, channelId: dm });
+    const order = () => agentApi.mac({ op: "press", app: "Shop", look: 5, n: 1 }).then((a) => (a.ok ? "pressed" : "didn't work"), (e) => (/approval_request/.test(e.message) ? "ask first" : e.message));
+    await agentApi.mac({ op: "look", app: "Shop" });
+    expect((await agentApi.mac({ op: "press", app: "Shop", look: 5, n: 2 })).ok).toBe(true);
+    expect(await order()).toBe("ask first");
+    yes()(false);
+    expect(await order()).toBe("ask first");
+    yes({ channelId: memberDm })(true);
+    expect(await order()).toBe("ask first");
+    yes()(true, memberId);
+    expect(await order()).toBe("ask first");
+    expect(mac.heard.filter((h) => h.request.op === "press" && h.request.n === 1)).toHaveLength(0);
+    yes()(true);
+    // a press that didn't go through doesn't use it up
+    fails = true; expect(await order()).toBe("didn't work"); fails = false;
+    expect(await order()).toBe("pressed");
+    expect(await order()).toBe("ask first");
     await owner.request("POST", `/api/work/mac/${id}/end`, {});
     mac.stop();
   });

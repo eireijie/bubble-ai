@@ -67,7 +67,7 @@ export function WorkBar({ bar, place, places, onPlace, onMute, typing, onTyping,
       </span>
       <span className="flex shrink-0 items-center gap-2.5 max-md:gap-1.5">
         <button type="button" onClick={onMute} disabled={bar.offline || (!bar.ready && !bar.muted)} aria-pressed={!bar.muted} aria-label={bar.muted ? "Voice is off. Turn it on" : "Voice is on. Turn it off"} title={bar.muted ? "Turn voice on" : "Turn voice off"} className={cx(round, bar.muted && "text-faint!")}>{bar.muted ? <MicOff size={17} strokeWidth={1.75} /> : <Mic size={17} strokeWidth={1.75} />}</button>
-        <button type="button" onClick={() => onTyping(!typing)} disabled={bar.offline || !bar.ready} aria-expanded={typing} aria-label="Type instead" title="Type instead" className={cx(round, typing && "bg-ink! text-app!")}><Keyboard size={17} strokeWidth={1.75} /></button>
+        <button type="button" onClick={() => onTyping(!typing)} disabled={bar.offline || !bar.types} aria-expanded={typing} aria-label="Type instead" title="Type instead" className={cx(round, typing && "bg-ink! text-app!")}><Keyboard size={17} strokeWidth={1.75} /></button>
         <button type="button" onClick={onStop} aria-label={`Stop ${bar.name} and hang up`} title="Stop" className="call-btn grid size-9 shrink-0 place-items-center rounded-full bg-[#ff6b5e] text-[#230805] hover:bg-[#ff7d71] max-md:size-11"><Square size={14} strokeWidth={2} /></button>
       </span>
     </section>
