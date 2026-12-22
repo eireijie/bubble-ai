@@ -320,7 +320,7 @@ describe("the log", () => {
     await control(s);
     await s.desk.type(s.scout.id, undefined, "p".repeat(100));
     expect(s.desk.log().at(-1)).toMatchObject({ action: "type", ok: true, computer: "Office PC" });
-    expect(s.desk.log().at(-1)!.detail).toBe(`100 characters: "${"p".repeat(40)}…"`);
+    expect(s.desk.log().at(-1)!.detail).toBe("100 characters");
     for (let i = 0; i < 6; i++) await s.desk.key(s.scout.id, undefined, "enter");
     expect(s.desk.log()).toHaveLength(5);
     const file = path.join(s.dir, "activity.json");

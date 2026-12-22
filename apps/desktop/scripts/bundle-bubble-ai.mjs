@@ -32,7 +32,8 @@ const skip = (src) => !/[\\/](node_modules|test|\.DS_Store)([\\/]|$)/.test(path.
 const copy = (rel) => fs.cpSync(path.join(repo, rel), path.join(out, rel), { recursive: true, filter: skip });
 
 for (const rel of ["bin", "apps/hub", "apps/node", "apps/web/dist", "docker/computer", "docker/cloud-init.yaml", "install.sh", "install.ps1", "LICENSE"]) copy(rel);
-for (const pkg of fs.readdirSync(path.join(repo, "packages"))) copy(`packages/${pkg}`);
+// Bubble Remote is its own app
+for (const pkg of fs.readdirSync(path.join(repo, "packages"))) if (pkg !== "remote") copy(`packages/${pkg}`);
 
 // a better-sqlite3 with Node-API prebuilds, which load in any Node or Electron on every platform
 // (11.x is built per Node version and doesn't compile against this Electron's V8)

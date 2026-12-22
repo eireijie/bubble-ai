@@ -342,8 +342,8 @@ export class Desk {
   }
 
   type(agentId: string, ref: string | undefined, text: string, signal?: AbortSignal) {
-    const preview = text.length > 40 ? `${text.slice(0, 40)}…` : text;
-    return this.control(agentId, ref, "type", `${text.length} characters: ${JSON.stringify(preview)}`, signal, async (s) => {
+    // the log is a file on disk and this could be a password: how much was typed, not what
+    return this.control(agentId, ref, "type", `${text.length} character${text.length === 1 ? "" : "s"}`, signal, async (s) => {
       if (text.length > MAX_TYPE) throw new Refusal(`That's too much to type at once. Send at most ${MAX_TYPE} characters.`);
       const kvm = this.open.get(s.computer.id)!.kvm;
       let done = 0;
