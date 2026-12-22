@@ -72,15 +72,15 @@ export function namesList(names: string[]): string {
 /** Agents that can use it without asking right now (a one-time yes included, until it runs out). */
 export const holders = (e: Entry, agents: Named[]) => agents.filter((a) => e.grants.some((g) => g.agentId === a.id)).map((a) => a.name);
 
-/** The grey line under a name in the list. */
-export function subLabel(e: Entry, agents: Named[]): string {
+/** The grey line under a name in the list. `owner`: the person looking is the one who keeps these. */
+export function subLabel(e: Entry, agents: Named[], owner = true): string {
   if (e.type === "login") {
     // a login named after its site says who it signs in as instead of saying the site twice
     const line = e.name.toLowerCase() === e.site?.toLowerCase() ? (e.username ?? e.site ?? "") : (e.site ?? "");
     return e.source === "1password" ? `${line} · 1Password` : line;
   }
   if (e.type === "credential") return e.hosts[0] ?? e.keys.join(", ");
-  return namesList(holders(e, agents)) || "Only you";
+  return namesList(holders(e, agents)) || (owner ? "Only you" : "No agents");
 }
 
 export type Access = "always" | "ask" | "no";

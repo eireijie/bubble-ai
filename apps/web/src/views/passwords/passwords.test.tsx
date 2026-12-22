@@ -62,6 +62,8 @@ describe("the list", () => {
     expect(subLabel(by("Flour supplier"), agents)).toBe("flourco.com · 1Password");
     expect(subLabel(by("Stripe"), agents)).toBe("api.stripe.com");
     expect(subLabel(by("Alarm code"), agents)).toBe("Only you");
+    // someone who can't open it isn't "you"
+    expect(subLabel(by("Alarm code"), agents, false)).toBe("No agents");
     expect(subLabel({ ...by("Alarm code"), grants: [grant("a1"), grant("a2")] }, agents)).toBe("Atlas and Scout");
   });
 

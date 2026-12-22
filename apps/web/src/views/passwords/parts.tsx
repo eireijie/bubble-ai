@@ -11,7 +11,7 @@ export const TYPE_ICON: Record<VaultItemType, typeof KeyRound> = { login: KeyRou
 
 const icon = { strokeWidth: 1.75, "aria-hidden": true } as const;
 
-export function ItemList({ entries, agents, query, selected }: { entries: Entry[]; agents: Agent[]; query: string; selected: string | null }) {
+export function ItemList({ entries, agents, query, selected, owner = true }: { entries: Entry[]; agents: Agent[]; query: string; selected: string | null; owner?: boolean }) {
   const groups = groupsOf(entries, query);
   if (!groups.length) return <p className="px-3 pt-4 text-sm text-muted">Nothing matches</p>;
   return (
@@ -33,7 +33,7 @@ export function ItemList({ entries, agents, query, selected }: { entries: Entry[
                     <Icon size={17} {...icon} className="shrink-0 text-muted" />
                     <span className="min-w-0">
                       <span className="block truncate text-sm font-medium leading-5">{e.name}</span>
-                      <span className="block truncate text-[12px] leading-4 text-faint">{subLabel(e, agents)}</span>
+                      <span className="block truncate text-[12px] leading-4 text-faint">{subLabel(e, agents, owner)}</span>
                     </span>
                   </a>
                 </li>
@@ -184,7 +184,7 @@ export function ItemTitle({ entry: e, children }: { entry: Entry; children?: Rea
         <Icon size={20} {...icon} className="text-muted" />
       </span>
       <div className="min-w-0 flex-1">
-        <h2 className="truncate text-[17px] font-semibold leading-6">{e.name}</h2>
+        <h2 className="line-clamp-2 break-words text-[17px] font-semibold leading-6 md:line-clamp-1">{e.name}</h2>
         <p className="text-[13px] leading-[18px] text-muted">
           {promise(e.type)}
           {e.source === "1password" && " Change it in 1Password."}

@@ -154,7 +154,7 @@ export function PasswordsView({ itemId, onBack }: { itemId: string | null; onBac
             </label>
             {error && <div className="px-3 pt-2">{retry}</div>}
             <nav aria-label="Saved items" className="min-h-0 flex-1 overflow-y-auto pb-2">
-              <ItemList entries={entries} agents={agents} query={query} selected={selected?.id ?? null} />
+              <ItemList entries={entries} agents={agents} query={query} selected={selected?.id ?? null} owner={owner} />
             </nav>
             {sourceLine}
           </div>
