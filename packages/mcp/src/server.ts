@@ -6,6 +6,7 @@ import { z } from "zod";
 import { WispClient } from "@bubble-ai/sdk";
 import { registerDriveTools } from "./drive-tools.ts";
 import { registerSessionTools } from "./sessions.ts";
+import { registerWidgetTools } from "./widget-tools.ts";
 import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type DeviceListing, type DeviceSearch, type DeviceText, type Screenshot, type WindowPage } from "@bubble-ai/core";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -52,6 +53,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   );
 
   registerSessionTools(server, client, { text, safe });
+  registerWidgetTools(server, client, { text, safe, channel: resolveChannel });
 
   // --- chat -------------------------------------------------------------------
 
