@@ -19,6 +19,7 @@ import {
   driveRules,
   teamChain,
   type Actor,
+  type DriveAccess,
   type DriveEntry,
   type DriveTrashEntry,
   type DriveVersion,
@@ -269,7 +270,40 @@ export class Drive {
       ...store.agents(who.workspaceId).map((a) => [`agents/${a.id}`, a.name] as [string, string]),
       ...this.teams(who.workspaceId).map((t) => [`teams/${t.id}`, t.name] as [string, string]),
     ];
-    return all.filter(([root]) => who.exists(root) && atLeast(who.level(root), "read")).map(([root, name]) => this.rootEntry(who, root, name));
+    return this.counted(who.workspaceId, all.filter(([root]) => who.exists(root) && atLeast(who.level(root), "read")).map(([root, name]) => this.rootEntry(who, root, name)));
+  }
+
+  /** How much is directly inside each folder of a listing. */
+  private counted(workspaceId: string, entries: DriveEntry[]): DriveEntry[] {
+    const dirs = entries.filter((e) => e.kind === "folder");
+    if (!dirs.length) return entries;
+    const rows = this.db
+      .prepare(`SELECT parent_key, COUNT(*) AS items, SUM(kind = 'folder') AS folders FROM drive_items WHERE workspace_id = ? AND trashed_at IS NULL AND parent_key IN (${dirs.map(() => "?").join(",")}) GROUP BY parent_key`)
+      .all(workspaceId, ...dirs.map((e) => driveKey(e.path))) as { parent_key: string; items: number; folders: number }[];
+    const by = new Map(rows.map((r) => [r.parent_key, r]));
+    return entries.map((e) => (e.kind === "folder" ? { ...e, items: by.get(driveKey(e.path))?.items ?? 0, folders: by.get(driveKey(e.path))?.folders ?? 0 } : e));
+  }
+
+  /**
+   * Who can open the top folder a path is in, by the same rules every request goes through. Agents
+   * working for a person also reach that person's folder while they do: that isn't listed here.
+   */
+  access(who: Who, ref: string): DriveAccess {
+    const t = this.target(who, ref);
+    this.need(who, t.root, "read");
+    const store = this.hub.store;
+    const rules = driveRules(this.shape(who.workspaceId));
+    const out: DriveAccess = { root: t.root, people: [], agents: [] };
+    const add = (into: DriveAccess["people"], id: string, level: MemoryLevel) => {
+      if (atLeast(level, "read")) into.push({ id, level: atLeast(level, "edit") ? "edit" : "read" });
+    };
+    for (const m of store.members(who.workspaceId)) add(out.people, m.id, driveChecker({ actor: { kind: "user", id: m.id }, role: m.role }, rules)(t.root));
+    for (const a of store.agents(who.workspaceId)) {
+      const level = driveChecker(this.hub.access.agentViewer(a), rules)(t.root);
+      // Read only agents change their own folder and nothing else
+      add(out.agents, a.id, a.settings.access === "read-only" && t.root !== `agents/${a.id}` && atLeast(level, "read") ? "read" : level);
+    }
+    return out;
   }
 
   /** The item at a target the caller may read (or edit), or 404. */
@@ -314,7 +348,7 @@ export class Drive {
     const rows = this.db
       .prepare("SELECT * FROM drive_items WHERE workspace_id = ? AND parent_key = ? AND trashed_at IS NULL ORDER BY kind = 'file', name_key")
       .all(who.workspaceId, driveKey(at)) as Row[];
-    return { path: at, entries: rows.map((r) => this.entry(who, r)) };
+    return { path: at, entries: this.counted(who.workspaceId, rows.map((r) => this.entry(who, r))) };
   }
 
   search(who: Who, query: string, within?: string): DriveEntry[] {

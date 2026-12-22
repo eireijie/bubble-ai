@@ -27,6 +27,16 @@ export interface DriveEntry {
   updatedBy: Actor | null;
   /** what the person or agent asking may do with it */
   access: "read" | "edit";
+  /** folders, when listed: what's directly inside, and how many of those are folders */
+  items?: number;
+  folders?: number;
+}
+
+/** Who can open a top folder, and everything in it. */
+export interface DriveAccess {
+  root: string;
+  people: { id: string; level: "read" | "edit" }[];
+  agents: { id: string; level: "read" | "edit" }[];
 }
 
 export interface DriveTrashEntry {
