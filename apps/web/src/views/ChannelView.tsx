@@ -1826,10 +1826,20 @@ function startReply(m: Message, name: string, threadId?: string) {
   window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS, { detail: key }));
 }
 
+/** Put a file that's already uploaded in a chat's message box, ready to send (Files' "Share in a chat"). */
+export function attachToDraft(channelId: string, file: { id: string; name: string; size?: number }) {
+  const key = draftKey(channelId);
+  const d = readDraft(key);
+  const next = { ...d, files: [...d.files.filter((f) => f.id !== file.id), file] };
+  composerDrafts.set(key, next);
+  storeDraft(key, next);
+  draftListeners.forEach((notify) => notify());
+}
+
 const fileSize = (n?: number) => (n === undefined ? "" : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
 
 /** Speech to text in the message box, where the browser can do it. */
-function useDictation(onText: (text: string) => void, resetKey = "") {
+export function useDictation(onText: (text: string) => void, resetKey = "") {
   const [on, setOn] = useState(false);
   const rec = useRef<{ stop: () => void } | null>(null);
   const Ctor = typeof window !== "undefined" ? ((window as unknown as Record<string, unknown>).SpeechRecognition ?? (window as unknown as Record<string, unknown>).webkitSpeechRecognition) : undefined;
