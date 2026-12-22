@@ -67,7 +67,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, WKScriptM
   }
   @objc func answered(_ b: NSButton) { note("asked \(b.title)"); if let p = b.window { window.endSheet(p) } }
   @objc func bubble() { web.loadHTMLString("<title>Scout · Bubble AI</title><button>Allow</button><input aria-label='Note'>", baseURL: nil) }
-  @objc func address() { web.loadHTMLString("<title>Home</title><button>Allow</button>", baseURL: URL(string: "http://bubble.test:4747/")) }
+  @objc func address() { web.loadHTMLString("<title>Home</title><button>Allow</button>", baseURL: URL(string: "http://bubble.test:4747/")); window.makeFirstResponder(web) }
   func controlTextDidChange(_: Notification) { note("typing") }
   func userContentController(_: WKUserContentController, didReceive m: WKScriptMessage) { note("\(m.body)") }
 }

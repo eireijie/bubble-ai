@@ -43,7 +43,7 @@ const FINAL_START = ["post", "book", "order", "sign", "share", "call", "invite",
   "follow", "like", "unlike", "repost", "retweet", "unsend", "mark as spam", "bin", "turn off", "disable"];
 /** Plainly harmless, by how they begin. Anything a button says that is neither here nor above is asked about: it can't tell. */
 const FINE_WORDS = [
-  "cancel", "close", "dismiss", "skip", "not now", "later", "got it", "back", "go back", "go to", "next", "previous", "first", "last", "open", "choose", "select", "deselect", "pick", "browse", "done", "add", "search", "find", "clear search", "show", "hide", "view", "see", "read", "preview", "edit", "rename", "new", "create", "duplicate", "compose", "write", "insert", "draft", "attach", "save", "export", "more", "less", "load", "options?", "details?", "info", "about", "help", "learn", "menu", "sidebar", "toolbar", "toggle", "expand", "collapse", "minimi[sz]e", "maximi[sz]e", "zoom", "actual size", "full screen", "fullscreen", "refresh", "sort", "filters?", "group by", "lists?", "grid", "tables?", "columns?", "rows?", "tabs?", "home", "inbox", "mailboxes", "drafts", "all", "today", "tomorrow", "yesterday", "days?", "weeks?", "months?", "years?", "calendars?", "events?", "reminders?", "dates?", "time", "play", "pause", "increase", "decrease", "increment", "decrement", "plus", "minus", "bold", "italic", "underline", "strikethrough", "align", "fonts?", "text", "headings?", "bullets?", "indent", "outdent", "format", "colou?rs?", "charts?", "shapes?", "media", "sheets?", "undo", "redo", "archive", "flag", "unflag", "mute", "unmute", "pin", "unpin", "star", "unstar", "mark (as|all as) (un)?read", "get (new )?mail", "check mail",
+  "cancel", "close", "dismiss", "skip", "not now", "later", "got it", "back", "go back", "go to", "next", "previous", "first", "last", "open", "choose", "select", "deselect", "pick", "browse", "done", "add", "search", "find", "clear search", "show", "hide", "view", "see", "read", "preview", "edit", "rename", "new", "create", "duplicate", "compose", "write", "insert", "draft", "attach", "save", "export", "more", "less", "load more", "options?", "details?", "info", "about", "help", "learn", "menu", "sidebar", "toolbar", "toggle", "expand", "collapse", "minimi[sz]e", "maximi[sz]e", "zoom", "actual size", "full screen", "fullscreen", "refresh", "sort", "filters?", "group by", "lists?", "grid", "tables?", "columns?", "rows?", "tabs?", "home", "inbox", "mailboxes", "drafts", "all", "today", "tomorrow", "yesterday", "days?", "weeks?", "months?", "years?", "calendars?", "events?", "reminders?", "dates?", "time", "play", "pause", "increase", "decrease", "increment", "decrement", "plus", "minus", "bold", "italic", "underline", "strikethrough", "align", "fonts?", "text", "headings?", "bullets?", "indent", "outdent", "format", "colou?rs?", "charts?", "shapes?", "media", "sheets?", "undo", "redo", "archive", "flag", "unflag", "mute", "unmute", "pin", "unpin", "star", "unstar", "mark (as|all as) (un)?read", "get (new )?mail", "check mail",
   "products?", "categor(y|ies)", "collections?", "brands?", "shop", "store", "cart", "basket", "bag", "wish ?list", "favou?rites?", "bookmarks?", "reading list", "history", "downloads?", "extensions?", "profiles?", "notifications?", "messages?", "contacts?", "reviews?", "ratings?", "photos?", "images?", "videos?", "specs", "specifications?", "description", "ingredients", "sizes?", "size guide", "quantity", "qty", "compare", "x*[sml]$", "xx?l$", "small", "medium", "large", "one size", "black", "white", "gr[ea]y", "red", "blue", "green", "yellow", "orange", "purple", "pink", "brown", "beige", "navy", "silver", "gold",
   "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
   "abbrechen", "schliessen", "zuruck", "weiter", "sichern", "speichern", "suchen", "bearbeiten", "neu", "hinzufugen", "annuler", "fermer", "retour", "suivant", "enregistrer", "rechercher", "modifier", "nouveau", "ajouter", "cancelar", "cerrar", "fechar", "siguiente", "proximo", "guardar", "salvar", "buscar", "editar", "nuevo", "novo", "anadir", "agregar", "adicionar", "annulla", "chiudi", "avanti", "salva", "cerca", "modifica", "nuovo", "aggiungi", "annuleren", "sluiten", "volgende", "bewaar", "zoeken", "toevoegen", "avbryt", "stang", "spara", "sok", "anuluj", "zamknij", "dalej", "zapisz", "szukaj", "dodaj", "iptal", "kapat", "ileri", "kaydet", "ara", "ekle",
@@ -54,7 +54,7 @@ const FINE = begins(FINE_WORDS), FIRST = begins(FINAL_START);
 /** Numbers and signs: calculator keys, page numbers, days, + and −. An arrow may be Send. */
 const SIGNS = /^[\p{N}\s.,:+\-−–×÷=%<>‹›«»✕✖*/()]+$/u;
 /** Holds a word that asks, and isn't one: taken out before the rest is read, so it excuses only itself. */
-const HARMLESS = /(?<![\p{L}])(order #?\d+|reload (this )?page|order (history|by|number|details|status|date|summary|total)|sign in|call history|share price|start (date|time)|report (name|date|type)|clear (filters?|search|formatting)|(go )?forward (one|a) page|stop (editing|time)|release notes|installation (guide|instructions)|add to (cart|bag|basket)|(cancel|close) (search|editing|preview|window|tab|sidebar|menu|panel|dialog|pop-?up|file|document)|save for later)(?![\p{L}])/gu;
+const HARMLESS = /(?<![\p{L}])((?<!(cancel|close|place|submit) )order #?\d+|reload (this )?page|(?<!(cancel|close|place|submit) )order (history|by|number|details|status|date|summary|total)|sign in|call history|share price|start (date|time)|report (name|date|type)|clear (filters?|search(?! history)|formatting)|(go )?forward (one|a) page|stop (editing|time)|release notes|installation (guide|instructions)|add to (cart|bag|basket)|(cancel|close) (search|editing|preview|window|tab|sidebar|menu|panel|dialog|pop-?up|file|document)|save for later)(?![\p{L}])/gu;
 /** A browser's own buttons, and a price on a button that only fills the cart. */
 const ALONE = /^(forward|reload)$|^add to (cart|bag|basket)[^\p{L}]*$/u;
 /** "Cancel my plan" and "Close account" end something; "Cancel" and "Close" alone end only the question. */
@@ -71,9 +71,9 @@ function isFinalLabel(label) {
   if (SIGNS.test(w) || ALONE.test(w)) return false;
   if (!w || !/[\p{L}\p{N}]/u.test(w)) return true;
   if (/\p{L}/u.test(w.replace(/[a-z]/g, ""))) return true; // letters it can't read: not Latin
-  const left = rest(label);
-  return starts(left, FINAL) || FIRST.test(left) || ENDS.test(left) || MONEY.test(left);
+  return endsIt(label);
 }
+const endsIt = (label) => { const left = rest(label); return starts(left, FINAL) || FIRST.test(left) || ENDS.test(left); };
 /** Is it plainly harmless, all of it? A word that asks when it comes first asks here wherever it comes: "Save & post". */
 function isFine(label) {
   const w = plain(label), left = rest(label);
@@ -115,11 +115,13 @@ function judgePress(about, { writing, familiar }) {
   if (CALM.test(role)) return {};
   const count = w.split(" ").length;
   // a row is what a message or a file says; only a short one can be a command, or one about to move money
-  if (/^(row|cell)$/.test(role)) return w && !SIGNS.test(w) && (count <= 4 ? isFinalLabel(name) && !MONEY.test(w) || FIRST.test(w) : MONEY.test(w) && (FIRST.test(w) || starts(w.split(" ")[0], FINAL))) ? ask : {};
+  if (/^(row|cell)$/.test(role)) return w && !SIGNS.test(w) && (count <= 4 ? endsIt(name) : MONEY.test(w) && (FIRST.test(w) || starts(w.split(" ")[0], FINAL))) ? ask : {};
   // a headline that can be pressed: its words are what it's about, except the first ones
   const said = /^(link|heading)$/.test(role) && count > 6 ? w.split(" ").slice(0, 4).join(" ") : name;
   if (PICKS.test(role)) return w && isFinalLabel(said) ? ask : {};
   if (isFinalLabel(said)) return ask;
+  // a price on a button is what pressing it costs; on a link or a card it's what the thing costs
+  if (/^(button|menu item|menu button)$/.test(role) && MONEY.test(rest(name)) && !ALONE.test(w)) return ask;
   // what Return presses in a dialog is what the dialog is for, whatever it's called ("Close" under "Close your account?")
   if (about.dialog && about.isDefault && w !== "cancel") return ask;
   if (isFine(said)) return {};

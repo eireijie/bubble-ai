@@ -109,6 +109,7 @@ try {
   const own = await ask("look", { picture: false });
   check("won't read Bubble AI open in a browser", own.code === "blocked" && !own.elements, own);
   await ask("menu", { path: ["File", "Go to its address"] }); await sleep(600);
+  await look(); const page = await ask("about"); check("a page with no box in use isn't something to type in", !page.editable && (await ask("type", { text: "#" })).code === "bad", page);
   check("  or at its address, whatever the page is called", (await ask("look", { picture: false, avoid: ["bubble.test:4747"] })).code === "blocked" && (await ask("look", { picture: false })).ok);
   check("stayed behind the whole time", !read().some((l) => l.startsWith("CAME TO THE FRONT")), read());
 } finally {

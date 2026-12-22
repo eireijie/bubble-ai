@@ -28,17 +28,20 @@ describe("which steps need a yes", () => {
     expect(press("Bread flour, 12.5 kg from Hollis Mill, delivered Tuesday by their own van", { role: "other" })).toEqual({});
     for (const w of ["Please go ahead and permanently delete my account now", "Get unlimited access today and pay only $99 a year"]) expect(press(w, { role: "other" }).ask, w).toBeTruthy();
     expect(press("I have read the terms and I agree to them", { role: "checkbox" }).ask).toBeTruthy();
-    expect(press("Send $500 to Alex now", { role: "row" }).ask).toBeTruthy();
+    for (const w of ["Send $500 to Alex now", "Pay $50", "Send $500", "Buy for $9.99", "Confirm $1,200 transfer", "Withdraw €300"]) expect(press(w, { role: "row" }).ask, w).toBeTruthy();
+    for (const w of ["$50.00", "$1,200", "Hollis Mill $240"]) expect(press(w, { role: "cell" }), w).toEqual({});
+    for (const w of ["Linen shirt $29", "Free shipping over $50", "Under $25"]) { expect(press(w, { role: "link" }), w).toEqual({}); expect(press(w).ask, w).toBeTruthy(); }
+    for (const w of ["Cancel order #4521", "Place order #4521"]) expect(press(w, { role: "link" }).ask, w).toBeTruthy();
     // in a document, buttons change the document
     expect(press("Frobnicate", {}, numbers)).toEqual({});
     expect(press("Frobnicate", { dialog: true }, numbers).ask).toBeTruthy();
     expect(press("Paste").no).toMatch(/clipboard/);
   });
   it("a harmless word excuses only itself, never what comes with it", () => {
-    for (const w of ["Sign in and pay $49", "Order summary: Buy now", "Order total $42.10 · Place order", "Check in and pay", "Reply to all and send", "Installation: erase disk", "Start time saved. Delete series", "Save & post", "Save & order", "Add & invite", "Export & share", "Read and sign", "Close my account", "Cancel my plan", "Cancel flight", "Open trade", "Create order", "Reload $25", "Add money", "Create account", "Add to order and pay", "Save and send", "Next, pay now", "New payment", "All paid", "Done, submit", "Create invoice and send", "Add to cart and pay $12"]) expect(press(w).ask, w).toBeTruthy();
+    for (const w of ["Sign in and pay $49", "Order summary: Buy now", "Order total $42.10 · Place order", "Check in and pay", "Reply to all and send", "Installation: erase disk", "Start time saved. Delete series", "Save & post", "Save & order", "Add & invite", "Export & share", "Read and sign", "Close my account", "Cancel my plan", "Cancel flight", "Open trade", "Create order", "Reload $25", "Add money", "Create account", "Add to order and pay", "Save and send", "Next, pay now", "New payment", "All paid", "Done, submit", "Create invoice and send", "Add to cart and pay $12", "Cancel order #4521", "Cancel order number 4521", "Close order 7", "Clear search history", "Load money", "Load gift card"]) expect(press(w).ask, w).toBeTruthy();
   });
   it("lets everyday buttons go: mail, a calendar, a browser, a shop", () => {
-    for (const w of ["Archive", "Flag", "Get mail", "New message", "Mark as read", "Attach files", "Forward", "Today", "Week", "New event", "Calendars", "Back", "Reload", "Reload this page", "Bookmarks", "Close tab", "Show sidebar", "S", "XL", "Blue", "Reviews (42)", "Filters", "Got it", "Size guide", "Add to cart", "Add to cart – $12", "View cart", "Order history", "Sign in", "Save for later", "Cancel search", "Chart", "Add sheet"]) expect(press(w), w).toEqual({});
+    for (const w of ["Archive", "Flag", "Get mail", "New message", "Mark as read", "Attach files", "Forward", "Today", "Week", "New event", "Calendars", "Back", "Reload", "Reload this page", "Bookmarks", "Close tab", "Show sidebar", "S", "XL", "Blue", "Reviews (42)", "Filters", "Got it", "Size guide", "Add to cart", "Add to cart – $12", "View cart", "Order history", "Sign in", "Save for later", "Cancel search", "Clear search", "Load more", "Order 1204", "Chart", "Add sheet"]) expect(press(w), w).toEqual({});
   });
   it("asks about a dialog's main button unless it's plainly harmless", () => {
     expect(press("Los geht es", { dialog: true, isDefault: true }).ask).toBeTruthy();

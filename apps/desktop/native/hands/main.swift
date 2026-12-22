@@ -288,12 +288,17 @@ func post(_ pid: pid_t, _ key: CGKeyCode, _ flags: CGEventFlags = [], text: Stri
     usleep(4000)
   }
 }
+/// A page itself isn't a box, even one that lets its text be selected: a key there may be a shortcut.
+func takesText(_ e: AXUIElement) -> Bool {
+  let role = str(e, kAXRoleAttribute) ?? ""
+  return textRoles.contains(role) || (role != "AXWebArea" && can(e, set: kAXSelectedTextRangeAttribute))
+}
 /// What has the focus in this app, when it's a box to type in and not a password's.
 /// A page in an app that isn't in front may not say what has it: then the box asked for has to say so itself.
 func typingInto(_ ax: AXUIElement, _ box: AXUIElement?) throws -> AXUIElement {
   guard let f = element(ax, kAXFocusedUIElementAttribute) ?? box.flatMap({ flag($0, kAXFocusedAttribute) == true ? $0 : nil }) else { throw fail("Nothing in that app is ready for typing. Say which box.", "bad") }
   if isSecret(f) || IsSecureEventInputEnabled() && str(f, kAXRoleAttribute) == nil { throw fail("That's a password box. Ask your person to fill it in.", "secret") }
-  guard textRoles.contains(str(f, kAXRoleAttribute) ?? "") || can(f, set: kAXSelectedTextRangeAttribute) else { throw fail("Nothing in that app is ready for typing. Say which box.", "bad") }
+  guard takesText(f) else { throw fail("Nothing in that app is ready for typing. Say which box.", "bad") }
   if inBubblePage(f) { throw ownPage }
   return f
 }
@@ -433,7 +438,7 @@ func about(_ ax: AXUIElement, _ on: AXUIElement?) throws -> [String: Any] {
   d["role"] = isSecret(e) ? "password box" : sub == "AXSwitch" ? "switch" : sub == "AXTabButton" ? "tab" : roleWords[role] ?? "other"
   d["name"] = label(e, role)
   if on == nil {
-    d["editable"] = !isSecret(e) && (textRoles.contains(role) || can(e, set: kAXSelectedTextRangeAttribute))
+    d["editable"] = !isSecret(e) && takesText(e)
     // the start of it to show, and a mark that changes when any of it does
     if !isSecret(e), let v = attr(e, kAXValueAttribute) as? String { d["value"] = short(v, 400); d["mark"] = "\(v.utf16.count) \(v.hashValue)" }
   }
