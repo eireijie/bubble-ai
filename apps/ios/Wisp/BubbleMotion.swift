@@ -6,23 +6,7 @@ import SwiftUI
  * BubbleEyes.swift and how a face behaves is BubbleFace below (2026-12-20, after the reference app's).
  */
 
-/** yaw (right +), pitch (up +), roll (clockwise +) in degrees */
-struct BubblePose: Equatable {
-  var yaw: Double
-  var pitch: Double
-  var roll: Double
-
-  /** at rest: the reference app's rest rotation, turned up and to the right with the face rolled anticlockwise */
-  static let rest = BubblePose(yaw: 33.293, pitch: 15.896, roll: -25.385)
-  static let front = BubblePose(yaw: 0, pitch: 0, roll: 0)
-
-  func mix(_ b: BubblePose, _ u: Double) -> BubblePose {
-    BubblePose(yaw: yaw + (b.yaw - yaw) * u, pitch: pitch + (b.pitch - pitch) * u, roll: roll + (b.roll - roll) * u)
-  }
-}
-
-enum BubbleMath {
-  static let d2r = Double.pi / 180
+extension BubbleMath {
   static let r2d = 180 / Double.pi
   static let tau = Double.pi * 2
 
@@ -42,17 +26,6 @@ enum BubbleMath {
     if s < 0.128 { return 1 }
     return 1 - ss((s - 0.128) / 0.13)
   }
-  struct Face {
-    /** the glass's bright centre (% of the box) and the rim's turn (degrees) */
-    var glassX, glassY, rimTurn: Double
-  }
-
-  /** Where the glass's shine and rim go for a pose: yaw (right +) and pitch (up +) in degrees. */
-  static func glassFor(yaw: Double, pitch: Double) -> Face {
-    let fx = sin(yaw * d2r) * cos(pitch * d2r), fy = sin(pitch * d2r)
-    return Face(glassX: 50 + fx * 16, glassY: 54 - fy * 14, rimTurn: yaw * 0.8)
-  }
-
   /** a squashy hop `u` of the way through: height (fraction of the radius) and squash */
   static func bounce(_ u: Double) -> (lift: Double, sx: Double, sy: Double) {
     let air = sin(Double.pi * u)
@@ -81,17 +54,7 @@ enum BubbleMath {
  * the idle clips in 0.35 s and plays them in turn (B, B, D, B, A; just B for a small one): small authored turns with
  * their blinks. A blink is 0.26 s. Back to rest it bridges again. Times are ms.
  */
-enum BubbleFace {
-  /**
-   * The soft rainbow rim of a round bubble by its radius in points (web: bubbleFace.ts softRim): clear
-   * inside, fading in from `from` to `to` of the radius, solid beyond. The fade is 12% of the radius and the
-   * solid 4% of it (a big bubble keeps 84% and 96%), with a floor of 1.4pt of fade and 1.2pt of solid.
-   */
-  static func softRim(radius R: CGFloat) -> (from: CGFloat, to: CGFloat) {
-    let solid = max(0.04 * R, 1.2), fade = max(0.12 * R, 1.4)
-    return (1 - (solid + fade) / R, 1 - solid / R)
-  }
-
+extension BubbleFace {
   /** bubbles under this many points play only the quiet clip */
   static let compactBelow: CGFloat = 48
 

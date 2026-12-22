@@ -4,5 +4,18 @@
 <dict>
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- the widgets read the app's last snapshot from here -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.ai.bubbleai.ios</string>
+	</array>
+	<!-- The order matters: the first group is where the app's own sign-in is kept, so the app's group
+	     must come first. The widget extension is in the second group only, and holds a token that
+	     can only read and answer what widgets show. WidgetBuildTests guards this. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)ai.bubbleai.ios</string>
+		<string>$(AppIdentifierPrefix)ai.bubbleai.shared</string>
+	</array>
 </dict>
 </plist>
