@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import { PDFDocument, StandardFonts, degrees } from "pdf-lib";
@@ -202,6 +203,22 @@ describe("editing", () => {
     const made = await edit(q1, [{ type: "text", page: 1, x: 10, y: 10, text: "copy" }], { to: "shared/pdf/beside-signed.pdf" });
     expect(made.data.path).toBe("shared/pdf/beside-signed.pdf");
     expect((await bytes(q1)).equals(original)).toBe(true);
+  });
+
+  it("takes another PDF's pages, sent along or from a file, even a large one", async () => {
+    const p = await put("plus.pdf", await plain());
+    const other = await PDFDocument.create();
+    other.addPage([200, 200]).drawText("added", { x: 10, y: 100 });
+    // well past the few megabytes an ordinary request may be
+    await other.attach(crypto.randomBytes(6 * 1024 * 1024), "big.bin");
+    const bytesOf = Buffer.from(await other.save());
+    const sent = await edit(p, [{ type: "add_pdf", at: 1, data: bytesOf.toString("base64") }]);
+    expect(sent.status, sent.data.error).toBe(200);
+    expect((await inspect(await bytes(p)))[0].text).toBe("added");
+    const source = await put("source.pdf", await plain());
+    expect((await edit(p, [{ type: "add_pdf", from: source }])).status).toBe(200);
+    expect((await edit(p, [{ type: "add_pdf" }])).status).toBe(400);
+    expect((await edit(p, [{ type: "add_pdf", from: "people/nobody/x.pdf" }])).status).toBe(403);
   });
 
   it("answers 409 to a stale version, and loses nothing when edits arrive together", async () => {
