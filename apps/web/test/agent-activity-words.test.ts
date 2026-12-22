@@ -5,6 +5,9 @@ describe("plain words for what an agent is doing", () => {
   it("names the current tool in a few plain words", () => {
     expect(activityPhrase("mcp__wisp__memory_search")).toBe("searching memory");
     expect(activityPhrase("mcp__wisp__computer_click")).toBe("using its computer");
+    // a connected app's name may have underscores, and isn't the tool
+    expect(activityPhrase("mcp__google_drive__create")).not.toBe("searching the web");
+    expect(activityPhrase("mcp__google_drive__read_file")).toBe("reading files");
     expect(activityPhrase("Edit")).toBe("editing files");
     expect(activityPhrase("apply_patch")).toBe("editing files");
     expect(activityPhrase("WebSearch")).toBe("searching the web");

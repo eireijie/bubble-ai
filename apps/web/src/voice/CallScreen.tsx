@@ -1,23 +1,20 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, ChevronRight, Mic, MicOff, PhoneOff } from "lucide-react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type ReactNode } from "react";
+import { ArrowUp, Check, ChevronDown, Keyboard, LoaderCircle, Mic, MicOff, Minimize2, PhoneOff, X } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api, observeEvents } from "../api.ts";
 import { useStore } from "../store.ts";
+import { cameThroughHistory, goBack, href } from "../router.ts";
 import { Ghost } from "../components/Ghost.tsx";
 import { cx } from "../components/ui.tsx";
-import { familyColor } from "../ghostFamily.ts";
 import { VoiceCall, INITIAL_CALL, type CallState } from "./call.ts";
 import { callFacts, type CallFacts } from "./facts.ts";
+import { jobNote, jobText, type CallJob } from "./jobs.ts";
+import { endCall, startCall, useLive, type CallLine, type CallWith } from "./live.ts";
 import { callPrefs, LANGUAGES, setCallPrefs, SPEEDS, speedLabel, useCallPrefs } from "./prefs.ts";
 import { explainsItself, MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
 import { createListener, createSpeaker, effectiveListen, inDesktopApp, listenPlan, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
 import "./voice.css";
-
-/** One line said on the call, for the transcript and the record left in the chat. */
-export interface CallLine { who: "you" | "agent"; text: string }
-/** What stays in the chat when a call ends. */
-export interface CallRecord { agentId: string; seconds: number; lines: CallLine[]; endedAt: number }
 
 /** What to do about a blocked microphone, in the words of the place Bubble AI is running. */
 export function micHelp(agentName: string, desktop = inDesktopApp()): string {
@@ -41,24 +38,30 @@ async function askForMicrophone() {
   } catch { /* the call tries the microphone again either way */ }
 }
 
-/** `mention`: a team call, where each thing said is addressed to the agent by its handle so it answers. */
-export function CallScreen({ agent, channelId, mention = false, onClose }: { agent: Agent; channelId: string; mention?: boolean; onClose(record?: CallRecord): void }) {
+/** Owns the call that is on: the microphone, the voice, and what they do. Shows nothing itself. */
+export function CallHost() {
+  const call = useLive((s) => s.call);
+  const agent = useStore((s) => s.agents.find((a) => a.id === call?.agentId));
+  // the agent was removed while you were talking to it
+  useEffect(() => { if (call && !agent) endCall(); }, [call, agent]);
+  return call && agent ? <OneCall key={call.id} agent={agent} channelId={call.channelId} mention={call.mention} /> : null;
+}
+
+function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: string; mention: boolean }) {
   const [state, setState] = useState(INITIAL_CALL);
-  const [seconds, setSeconds] = useState(0);
   const [attempt, setAttempt] = useState(0);
-  const call = useRef<VoiceCall | null>(null);
+  const session = useRef<VoiceCall | null>(null);
   const voiceRef = useRef(agent.settings.voice);
   voiceRef.current = agent.settings.voice;
   const connected = useStore((s) => s.connected);
-  const prefs = useCallPrefs();
   const offline = agent.status === "offline";
   useEffect(() => {
-    setState(INITIAL_CALL); setSeconds(0);
+    setState(INITIAL_CALL);
     // plain http (the phone apps on a home network) has no microphone at all: say so instead of trying
     if (!micAvailable()) { setState({ ...INITIAL_CALL, error: MIC_NEEDS_SECURE, needsMic: true, phase: "error" }); return; }
     if (offline) return;
     let disposed = false;
-    const unsubscribe = observeEvents((e) => call.current?.event(e));
+    const unsubscribe = observeEvents((e) => session.current?.event(e));
     void api<VoiceSettings>("GET", "/api/voice/settings").then(async (settings) => {
       if (disposed) return;
       const plan = listenPlan(settings);
@@ -72,7 +75,7 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
         prepare(text) { createSpeaker(settings.speak, voiceRef.current, agent.handle).prepare?.(text); },
       };
       const engine = effectiveListen(settings);
-      const session = new VoiceCall({
+      const call = new VoiceCall({
         agentId: agent.id, channelId, cloudListening: engine === "openai",
         // a cloud voice plays through the page, so echo cancellation covers it and any sound over it is
         // the person; the computer's own voice doesn't, so there the call waits to hear the words
@@ -89,104 +92,241 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
         },
         stopWork: (messageIds) => api("POST", "/api/voice/stop", { agentId: agent.id, channelId, messageIds: messageIds.slice(-50) }),
       });
-      call.current = session;
-      if (useStore.getState().connected) await session.start(); else session.disconnect();
-    }).catch((e) => { if (!disposed) setState((s) => ({ ...s, error: e.message })); });
-    return () => { disposed = true; unsubscribe(); call.current?.stop(); call.current = null; };
+      session.current = call;
+      if (useStore.getState().connected) await call.start(); else call.disconnect();
+    }).catch((e) => { if (!disposed) setState((s) => ({ ...s, error: e.message, phase: "error" })); });
+    return () => { disposed = true; unsubscribe(); session.current?.stop(); session.current = null; };
   }, [agent.id, channelId, offline, attempt, mention]);
+  useEffect(() => useLive.setState({ state }), [state]);
   useEffect(() => {
     const startedAt = state.startedAt;
     if (startedAt === null || offline) return;
-    const tick = () => setSeconds(Math.floor((Date.now() - startedAt) / 1000));
+    const tick = () => useLive.setState({ seconds: Math.floor((Date.now() - startedAt) / 1000) });
     tick();
     const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
   }, [state.startedAt, offline]);
   useEffect(() => {
-    if (!connected) call.current?.disconnect();
-    else if (call.current && !call.current.state.ready) void call.current.start();
+    if (!connected) session.current?.disconnect();
+    else if (session.current && !session.current.state.ready) void session.current.start();
   }, [connected]);
   // the transcript: a new line each time the speaker changes, the newest line follows its caption
-  const [lines, setLines] = useState<CallLine[]>([]);
   const said = (who: CallLine["who"], text: string) => {
     if (!text.trim()) return;
-    setLines((all) => (all.length && all[all.length - 1].who === who ? [...all.slice(0, -1), { who, text }] : [...all, { who, text }]));
+    useLive.setState(({ lines }) => ({ lines: lines.at(-1)?.who === who ? [...lines.slice(0, -1), { who, text }] : [...lines, { who, text }] }));
   };
   useEffect(() => said("you", state.userCaption), [state.userCaption]);
   useEffect(() => said("agent", state.agentCaption), [state.agentCaption]);
-  const close = () => {
-    call.current?.stop();
-    onClose(state.startedAt !== null || lines.length ? { agentId: agent.id, seconds, lines, endedAt: Date.now() } : undefined);
-  };
-  const retry = async () => {
-    if (state.needsMic) await askForMicrophone();
-    if (call.current) void call.current.start(); else setAttempt((n) => n + 1);
-  };
-  const toggleMute = () => void call.current?.mute(!state.muted);
-
-  const facts = callFacts({ agent, state, connected, seconds, showActivity: prefs.showActivity });
-  return <CallCard agent={agent} state={state} facts={facts} lines={lines} transcript={prefs.showTranscript} onMute={toggleMute} onRetry={retry} onEnd={close} />;
+  const needsMic = useRef(false);
+  needsMic.current = state.needsMic;
+  useEffect(() => {
+    useLive.setState({ controls: {
+      mute: () => void session.current?.mute(!session.current.state.muted),
+      retry: () => void (async () => {
+        if (needsMic.current) await askForMicrophone();
+        if (session.current) await session.current.start(); else setAttempt((n) => n + 1);
+      })(),
+      type: (text) => session.current?.typed(text) ?? false,
+    } });
+  }, []);
+  return null;
 }
 
-const BARS = [8, 14, 20, 12, 22, 16, 9, 18, 22, 13, 7, 17, 21, 11];
+/** The call that is on and how it looks now, for whatever shows it. */
+function useCallNow() {
+  const live = useLive();
+  const agent = useStore((s) => s.agents.find((a) => a.id === live.call?.agentId));
+  const connected = useStore((s) => s.connected);
+  const prefs = useCallPrefs();
+  if (!live.call || !agent) return null;
+  const state = live.state ?? INITIAL_CALL;
+  return { call: live.call, agent, state, lines: live.lines, controls: live.controls, prefs, facts: callFacts({ agent, state, connected, seconds: live.seconds, showActivity: prefs.showActivity }) };
+}
+
+const lookOf = (agent: Agent) => agent.settings.appearance ?? defaultAppearance(agent.handle);
+const moodOf = (f: CallFacts) => (f.offline ? "asleep" : f.phase === "working" || f.phase === "thinking" ? "working" : "awake");
+/** How loud whoever is talking is right now, 0 to 1. */
+const loudness = (s: CallState) => (s.muted || !s.ready ? 0 : Math.max(0, Math.min(1, s.speaking ? s.speechLevel : s.micLevel)));
+/** Said beside the timer only when it isn't plain from the page: "Muted", "Calling…". */
+const aside = (s: CallState, f: CallFacts) => (s.muted ? "Muted" : f.offline || f.phase === "connecting" || f.phase === "error" || f.paused || f.failed || f.micTrouble ? f.label : "");
+
+function MuteIcon({ muted, size }: { muted: boolean; size: number }) {
+  return muted ? <MicOff size={size} strokeWidth={1.7} /> : <Mic size={size} strokeWidth={1.7} />;
+}
+
+/** One round button of the call, with its word under it. */
+export function CallButton({ icon, label, on, end, ...p }: { icon: ReactNode; label: string; on?: boolean; end?: boolean } & Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children">) {
+  return (
+    <button type="button" {...p} className="group flex w-[76px] flex-col items-center gap-2 text-[12px] font-medium text-muted outline-none disabled:opacity-40">
+      <span className={cx("call-btn grid size-[60px] place-items-center rounded-full group-focus-visible:ring-2 group-focus-visible:ring-ink group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-app", end ? "bg-[#ff6b5e] text-[#230805] group-hover:bg-[#ff7d71]" : on ? "bg-ink text-app" : "call-well text-ink")}>{icon}</span>
+      {label}
+    </button>
+  );
+}
+
+/** What went wrong with the microphone or the connection, and what to do. Null while all is well. */
+export function CallTrouble({ agent, state, facts, onRetry }: { agent: Agent; state: CallState; facts: CallFacts; onRetry(): void }) {
+  const { micTrouble, failed, paused } = facts;
+  if (!micTrouble && !failed && !paused) return state.error ? <p role="alert" className="text-center text-[14px] leading-5 text-bad">{state.error}</p> : null;
+  return (
+    <div role="alert" className="flex max-w-[440px] flex-col items-center gap-3 text-center text-[14px] leading-5 text-muted">
+      <p>{micTrouble ? micCardText(agent.name, state.error) : failed ? state.error || "Couldn't connect just yet." : "On hold. The reply will be in chat."}</p>
+      <span className="flex gap-2">
+        {state.error !== MIC_NEEDS_SECURE && <button type="button" onClick={onRetry} className="btn btn-primary">{paused ? "Resume" : "Try again"}</button>}
+        {(failed || state.error === NEEDS_KEY_DESKTOP || state.error === NEEDS_KEY_BROWSER) && <a href="#/settings/voice" className="btn btn-secondary">Voice settings</a>}
+      </span>
+    </div>
+  );
+}
+
+/** What it got done on this call, newest last. */
+function Jobs({ jobs, className }: { jobs: CallJob[]; className?: string }) {
+  const shown = jobs.slice(-3);
+  if (!shown.length) return null;
+  return (
+    <ul aria-label="What it's doing" className={cx("w-full overflow-hidden rounded-[12px] bg-card text-[14px]", className)}>
+      {shown.map((j) => (
+        <li key={j.id} className="flex min-h-[46px] items-center gap-3 border-t border-line/70 px-4 first:border-t-0">
+          {j.state === "now" ? <LoaderCircle size={17} className="shrink-0 animate-spin text-info motion-reduce:animate-none" aria-hidden /> : j.state === "done" ? <Check size={17} className="shrink-0 text-ok" aria-hidden /> : <X size={17} className="shrink-0 text-bad" aria-hidden />}
+          <span className="min-w-0 shrink-0 max-w-[65%] truncate font-medium">{jobText(j)}</span>
+          <span className="ml-auto min-w-0 truncate text-[13px] text-faint">{jobNote(j)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Words instead of your voice, into the same call. Stays open until you close it. */
+function CallTyping({ name, onSend, onClose }: { name: string; onSend(text: string): boolean; onClose(): void }) {
+  const [text, setText] = useState("");
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => box.current?.focus(), []);
+  const send = (e: FormEvent) => { e.preventDefault(); if (onSend(text)) setText(""); };
+  return (
+    <form onSubmit={send} className="flex h-[46px] w-full max-w-[440px] items-center gap-2 rounded-full bg-card pl-4 pr-1.5">
+      <input ref={box} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }} aria-label={`Message ${name}`} placeholder={`Message ${name}`} className="min-w-0 flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-faint" />
+      <button type="submit" aria-label="Send" disabled={!text.trim()} className="grid size-[34px] shrink-0 place-items-center rounded-full bg-ink text-app disabled:opacity-30"><ArrowUp size={18} strokeWidth={2} /></button>
+    </form>
+  );
+}
+
+/** The bubble's size for this window: smaller on phones and in short windows. */
+function useBubbleSize() {
+  const pick = () => (window.innerHeight < 640 ? 112 : window.innerHeight < 760 || window.innerWidth < 768 ? 164 : 208);
+  const [size, setSize] = useState(pick);
+  useEffect(() => {
+    const on = () => setSize(pick());
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return size;
+}
 
 /**
- * The call: a bar floating under the agent's name pill. The ghost, a waveform, what's happening,
- * Mute and End. The chat stays readable under it (the message list makes room for the bar), and
- * what you both say lands there as messages; "Show transcript" (agent panel › More) also lists it here.
+ * The call's page (#/c/<chat>/call): a phone call with an agent. Its bubble, what you both say as
+ * it's said, and what it gets done meanwhile. Leaving the page keeps the call; End hangs up.
  */
-export function CallCard({ agent, state, facts, lines, transcript, onMute, onRetry, onEnd }: {
-  agent: Agent; state: CallState; facts: CallFacts; lines: CallLine[]; transcript: boolean;
-  onMute(): void; onRetry(): void; onEnd(): void;
-}) {
-  const { offline, phase, paused, failed, micTrouble, label, activity, timer } = facts;
-  const look = agent.settings.appearance ?? defaultAppearance(agent.handle);
-  const color = familyColor(look, agent.handle);
-  const level = state.speaking ? state.speechLevel : state.micLevel;
-  const quiet = offline || state.muted || !state.ready || phase === "connecting";
-  // with the transcript off, what it is doing ("Reading main.ts") takes the status line
-  const status = [state.muted ? "Muted" : offline ? `${agent.name} is asleep` : phase === "speaking" ? `${agent.name} is talking` : (!transcript && activity) || label, timer].filter(Boolean).join(" · ");
+export function CallPage({ who, name }: { who: CallWith; name: string }) {
+  const now = useCallNow();
+  const [typing, setTyping] = useState(false);
+  const size = useBubbleSize();
+  const chat = { view: "chat" as const, channelId: who.channelId, threadId: null };
+  const mine = now?.call.agentId === who.agentId && now.call.channelId === who.channelId;
+  useEffect(() => {
+    // Back or Forward onto a call that is over shows its chat; it never calls again by itself
+    if (!useLive.getState().call && cameThroughHistory()) location.replace(href(chat));
+    else startCall(who);
+  }, [who.agentId, who.channelId]);
+  const leave = () => goBack(chat);
+  const end = () => { endCall(); leave(); };
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented) goBack(chat); };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [who.channelId]);
+  if (!now || !mine) return <section aria-label={`Call with ${name}`} className="flex-1 bg-app" />;
+  const { agent, state, facts, lines, controls, prefs } = now;
+  const trouble = facts.micTrouble || facts.failed || facts.paused || !!state.error;
+  const small = [aside(state, facts), facts.timer].filter(Boolean).join(" · ");
+  const quiet = facts.offline ? `${agent.name} is asleep` : trouble ? "" : facts.label;
   return (
-    <section className="call-card absolute left-1/2 top-[var(--chat-top,calc(4.75rem+env(safe-area-inset-top)))] z-30 w-[min(400px,calc(100%-24px))] -translate-x-1/2 overflow-hidden rounded-[16px] border border-line2 bg-float shadow-float" aria-label={`Call with ${agent.name}`}>
-      <div className={cx("flex h-[72px] items-center gap-2.5 pl-3 pr-3.5", quiet && "call-muted")}>
-        <Ghost look={look} size={44} mood={offline ? "asleep" : phase === "working" || phase === "thinking" ? "working" : "awake"} talking={!offline && phase === "speaking"} label="" seed={agent.handle} />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="call-wave flex h-[22px] items-center gap-[3px]" aria-hidden style={{ "--amp": (0.45 + Math.min(1, level) * 0.55).toFixed(2) } as CSSProperties}>
-            {BARS.map((h, i) => <span key={i} className="call-bar w-[3px] rounded-[2px]" style={{ height: h, background: color, animationDelay: `-${((i * 0.13) % 0.9).toFixed(2)}s` }} />)}
-          </span>
-          <span className="truncate text-xs leading-4 text-muted" role="status">{status}</span>
+    <section aria-label={`Call with ${agent.name}`} className="type-app flex min-w-0 flex-1 flex-col bg-app">
+      <header className="grid shrink-0 grid-cols-[44px_1fr_44px] items-start px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+        <button type="button" onClick={leave} aria-label="Go back and keep talking" className="call-well grid size-11 place-items-center rounded-full text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink md:invisible"><ChevronDown size={22} strokeWidth={1.75} aria-hidden /></button>
+        <span className="flex min-w-0 flex-col items-center">
+          <h1 className="max-w-full truncate text-[17px] font-semibold leading-6">{agent.name}</h1>
+          <span className="h-5 text-[13px] leading-5 tabular-nums text-muted">{small}</span>
         </span>
-        <button type="button" onClick={onMute} aria-label={state.muted ? "Unmute" : "Mute"} aria-pressed={state.muted} title={state.muted ? "Unmute" : "Mute"} disabled={offline || (!state.ready && !state.muted)} className={cx("call-btn grid size-11 shrink-0 place-items-center rounded-full text-ink disabled:opacity-40", state.muted ? "bg-side-active" : "bg-hover hover:bg-side-active")}>{state.muted ? <MicOff size={19} strokeWidth={1.7} /> : <Mic size={19} strokeWidth={1.7} />}</button>
-        <button type="button" onClick={onEnd} aria-label="End call" title="End call" className="call-btn grid size-11 shrink-0 place-items-center rounded-full bg-[#e5484d] text-white hover:bg-[#d93d42]"><PhoneOff size={19} strokeWidth={1.8} /></button>
-      </div>
-
-      {(micTrouble || failed || paused) && (
-        <div className="flex flex-col gap-2.5 border-t border-line px-3.5 py-3 text-[13px] leading-5 text-muted" role="alert">
-          {micTrouble ? <p>{micCardText(agent.name, state.error)}</p> : failed ? <p>{state.error || "Couldn't connect just yet."}</p> : <p>On hold. The reply will be in chat.</p>}
-          <span className="flex gap-2">
-            {state.error !== MIC_NEEDS_SECURE && <button type="button" onClick={onRetry} className="h-8 rounded-[8px] bg-ink px-3.5 text-[13px] font-semibold text-panel">{paused ? "Resume" : "Try again"}</button>}
-            {(failed || state.error === NEEDS_KEY_DESKTOP || state.error === NEEDS_KEY_BROWSER) && <a href="#/settings/voice" onClick={onEnd} className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-line2 px-3.5 text-[13px] text-ink">Voice settings<ChevronRight size={14} aria-hidden /></a>}
-          </span>
-        </div>
-      )}
-
-      {transcript && (lines.length > 0 || !!activity) && (
-        <div className="call-lines flex max-h-[min(320px,45vh)] flex-col gap-2 overflow-y-auto border-t border-line px-3.5 pb-3.5 pt-3" aria-live="polite">
-          {lines.map((l, i) => (
-            <div key={i} className={cx("max-w-[340px] rounded-2xl px-[13px] py-[7px] text-[13px] leading-5", l.who === "you" ? "self-end bg-[var(--bubble-me)] text-[var(--bubble-me-ink)]" : "self-start bg-[var(--bubble-them)] text-ink")}>{l.text}</div>
-          ))}
-          {activity && (
-            <div className="flex items-center gap-[7px] self-start text-xs text-muted">
-              <Ghost look={look} size={18} mood="working" label="" seed={agent.handle} />
-              {activity}
+        <button type="button" onClick={leave} aria-label="Go back and keep talking" title="Go back and keep talking" className="grid size-9 place-items-center justify-self-end rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:invisible"><Minimize2 size={18} strokeWidth={1.75} /></button>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6">
+        <div className="my-auto flex w-full flex-col items-center gap-[26px] py-4">
+          <div className="relative grid shrink-0 place-items-center" style={{ width: size * 1.56, height: size * 1.56, "--lvl": loudness(state).toFixed(2) } as CSSProperties}>
+            <span aria-hidden className="call-ring absolute inset-0 rounded-full" />
+            <span aria-hidden className="call-ring is-near absolute inset-[14%] rounded-full" />
+            <span className="relative"><Ghost look={lookOf(agent)} size={size} mood={moodOf(facts)} talking={facts.phase === "speaking"} label="" seed={agent.handle} hero /></span>
+          </div>
+          {prefs.showTranscript && lines.length > 0 ? (
+            <Transcript lines={lines} />
+          ) : (
+            <div aria-live="polite" className="flex w-full max-w-[640px] flex-col items-center gap-2.5 text-center">
+              {state.userCaption && <p className="max-w-full text-balance text-[14px] leading-5 text-faint">“{state.userCaption}”</p>}
+              {state.agentCaption ? <p className="line-clamp-4 text-balance text-[24px] font-semibold leading-[1.32] md:text-[28px]">{state.agentCaption}</p> : quiet && <p className="text-[20px] font-medium text-muted">{quiet}</p>}
             </div>
           )}
+          <CallTrouble agent={agent} state={state} facts={facts} onRetry={() => controls?.retry()} />
+          {prefs.showActivity && <Jobs jobs={state.jobs} className="max-w-[440px]" />}
         </div>
-      )}
+      </div>
+      <footer className="flex shrink-0 flex-col items-center gap-5 px-4 pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1rem))] pt-3">
+        {typing && <CallTyping name={agent.name} onSend={(t) => controls?.type(t) ?? false} onClose={() => setTyping(false)} />}
+        <div role="group" aria-label="Call" className="flex justify-center gap-4 md:gap-5">
+          <CallButton icon={<MuteIcon muted={state.muted} size={24} />} label={state.muted ? "Unmute" : "Mute"} on={state.muted} aria-pressed={state.muted} onClick={() => controls?.mute()} disabled={facts.offline || (!state.ready && !state.muted)} />
+          <CallButton icon={<Keyboard size={24} strokeWidth={1.7} />} label="Type" on={typing} aria-expanded={typing} onClick={() => setTyping((v) => !v)} disabled={facts.offline || !state.ready} />
+          <CallButton icon={<PhoneOff size={24} strokeWidth={1.8} />} label="End" end onClick={end} />
+        </div>
+      </footer>
     </section>
   );
 }
 
+/** Everything said so far ("Show transcript"), following the newest line. */
+function Transcript({ lines }: { lines: CallLine[] }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { const el = box.current; if (el) el.scrollTop = el.scrollHeight; }, [lines]);
+  return (
+    <div ref={box} aria-live="polite" className="flex max-h-[min(320px,40vh)] w-full max-w-[560px] flex-col gap-2 overflow-y-auto">
+      {lines.map((l, i) => (
+        <div key={i} className={cx("max-w-[80%] rounded-2xl px-[13px] py-[7px] text-[14px] leading-5", l.who === "you" ? "self-end bg-[var(--bubble-me)] text-[var(--bubble-me-ink)]" : "self-start bg-[var(--bubble-them)] text-ink")}>{l.text}</div>
+      ))}
+    </div>
+  );
+}
+
+const BARS = [7, 13, 18, 11, 20, 14, 8];
+
+/** The call while you're anywhere else in the app: who, how long, Mute and End. The rest of it goes back to the call. */
+export function CallBar() {
+  const now = useCallNow();
+  if (!now) return null;
+  const { call, agent, state, facts, controls } = now;
+  const still = facts.offline || state.muted || !state.ready;
+  const small = [aside(state, facts), facts.timer].filter(Boolean).join(" · ");
+  return (
+    <section aria-label={`On a call with ${agent.name}`} className="call-bar-in relative mx-auto flex h-14 w-full max-w-[440px] items-center gap-2.5 rounded-full border border-line2 bg-float pl-2 pr-1.5 shadow-float">
+      <a href={href({ view: "chat", channelId: call.channelId, threadId: null, call: true })} aria-label={`Back to the call with ${agent.name}`} title="Back to the call" className="flex min-w-0 flex-1 items-center gap-2.5 rounded-full text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink">
+        <Ghost look={lookOf(agent)} size={40} mood={moodOf(facts)} talking={facts.phase === "speaking"} label="" seed={agent.handle} />
+        <span className="min-w-0 truncate text-[15px] font-semibold">{agent.name}</span>
+        <span className="shrink-0 text-[14px] tabular-nums text-muted" role="status">{small}</span>
+        <span className={cx("call-wave flex h-6 shrink-0 items-center gap-[3px]", still && "call-muted")} aria-hidden style={{ "--amp": (0.45 + loudness(state) * 0.55).toFixed(2) } as CSSProperties}>
+          {BARS.map((h, i) => <span key={i} className="call-bar w-[3px] rounded-[2px]" style={{ height: h, animationDelay: `-${((i * 0.13) % 0.9).toFixed(2)}s` }} />)}
+        </span>
+      </a>
+      <button type="button" onClick={() => controls?.mute()} aria-label={state.muted ? "Unmute" : "Mute"} aria-pressed={state.muted} title={state.muted ? "Unmute" : "Mute"} disabled={facts.offline || (!state.ready && !state.muted)} className={cx("call-btn grid size-11 shrink-0 place-items-center rounded-full disabled:opacity-40", state.muted ? "bg-ink text-app" : "call-well text-ink")}><MuteIcon muted={state.muted} size={19} /></button>
+      <button type="button" onClick={endCall} aria-label="End call" title="End call" className="call-btn grid size-11 shrink-0 place-items-center rounded-full bg-[#ff6b5e] text-[#230805] hover:bg-[#ff7d71]"><PhoneOff size={19} strokeWidth={1.8} /></button>
+    </section>
+  );
+}
 
 /**
  * How calls sound and what they show, for this person on this device: speed, language, the

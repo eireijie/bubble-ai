@@ -417,3 +417,32 @@ describe("its own voice and noises", () => {
     for (const words of ["yes", "no", "okay", "Uh, move it"]) expect(isNoise(words)).toBe(false);
   });
 });
+
+describe("typing into a call, and what it gets done", () => {
+  it("sends typed words the same way, even while muted, and refuses them when there's no call", async () => {
+    const f = fixture();
+    expect(f.call.typed("Hello")).toBe(false);
+    await f.call.start();
+    expect(f.call.typed("   ")).toBe(false);
+    await f.call.mute(true);
+    expect(f.call.typed("Order six bags")).toBe(true); await f.settle();
+    expect(f.send).toHaveBeenCalledWith("Order six bags");
+    expect(f.call.state).toMatchObject({ userCaption: "Order six bags", muted: true, waiting: true });
+    f.call.stop();
+    expect(f.call.typed("Too late")).toBe(false);
+  });
+  it("lists the work of this call, done once it answers and gone when you stop it", async () => {
+    const f = await started();
+    f.cb().final("Order flour"); await f.settle();
+    f.call.event(ran({ type: "tool_call", name: "WebSearch", input: { query: "flour" } }));
+    expect(f.call.state.jobs).toMatchObject([{ kind: "web-search", state: "now" }]);
+    f.call.event(posted(message("reply", "Ordered."))); await f.settle();
+    expect(f.call.state.jobs).toMatchObject([{ kind: "web-search", state: "done" }]);
+    f.cb().final("Now text Sam"); await f.settle();
+    f.call.event(ran({ type: "tool_call", name: "mcp__messages__send", input: {} }, { runId: "r2" }));
+    expect(f.call.state.jobs).toHaveLength(2);
+    f.cb().final("Stop"); await f.settle();
+    expect(f.call.state.jobs).toMatchObject([{ kind: "web-search", state: "done" }]);
+    f.call.stop();
+  });
+});

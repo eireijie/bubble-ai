@@ -8,6 +8,7 @@ import { closePopup, go, goBack, href, isDialogRoute, parseRoute, popupKey, popu
 import { useAppearance, type ModeChoice } from "./theme.ts";
 import { ChatList, NewChatPicker } from "./components/ChatList.tsx";
 import { Rail, homeChat, rememberChat } from "./components/Rail.tsx";
+import { useLive } from "./voice/live.ts";
 import { OfflineBanner, UpdatedBanner } from "./components/Banners.tsx";
 import { OrgList, useOrgs } from "./components/OrgSwitcher.tsx";
 import { ChannelBrowser } from "./components/Channels.tsx";
@@ -49,6 +50,8 @@ const FilesView = lazyView(() => import("./views/FilesView.tsx").then((m) => m.F
 const PasswordsView = lazyView(() => import("./views/PasswordsView.tsx").then((m) => m.PasswordsView));
 const WorkingView = lazyView(() => import("./views/WorkingView.tsx").then((m) => m.WorkingView));
 const SharedAgentView = lazyView(() => import("./views/SharedAgentView.tsx").then((m) => m.SharedAgentView));
+const CallHost = lazyView(() => import("./voice/CallScreen.tsx").then((m) => m.CallHost));
+const CallBar = lazyView(() => import("./voice/CallScreen.tsx").then((m) => m.CallBar));
 const CodeView = lazyView(() => import("./views/CodeView.tsx").then((m) => m.CodeView));
 const MarketplaceView = lazyView(() => import("./views/MarketplaceView.tsx").then((m) => m.MarketplaceView));
 const HelpView = lazyView(() => import("./views/HelpView.tsx").then((m) => m.HelpView));
@@ -181,6 +184,9 @@ function Workspace() {
   // Memory's graph asks for the whole window while it shows (it is a canvas you drag around)
   const [popFull, setPopFull] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // the call that is on goes with you: its page, or the small bar on every other one
+  const onCall = useLive((l) => l.call);
+  const onCallPage = asked.view === "chat" && !!asked.call && asked.channelId === onCall?.channelId;
 
   useEffect(() => {
     load().catch((e) => setError(e.message));
@@ -399,6 +405,12 @@ function Workspace() {
       <div className="titlebar-drag" aria-hidden />
       {!phone && <Rail route={route} popup={popped ? asked : null} />}
       <div className="flex-1 min-w-0 flex flex-col">
+        {onCall && !onCallPage && (
+          // above the page (and a pop-up's shade), so Mute and End are always in reach
+          <div className="relative z-[65] shrink-0 bg-app px-3 pb-2 pt-[max(0.625rem,env(safe-area-inset-top))] max-md:mb-[calc(-1*env(safe-area-inset-top))]">
+            <Suspense fallback={<div className="h-14" />}><CallBar /></Suspense>
+          </div>
+        )}
         <div className="relative flex-1 min-h-0 flex">
           <main ref={mainRef} inert={popped} className="app-main flex-1 min-w-0 min-h-0 flex flex-col bg-panel overflow-hidden">
             <OfflineBanner phone={phone} />
@@ -425,6 +437,7 @@ function Workspace() {
       </div>
       {dialogs}
       {pop}
+      {onCall && <Suspense fallback={null}><CallHost /></Suspense>}
     </div>
   );
 }

@@ -28,11 +28,18 @@ const WORDS: Record<WorkKind, { now: string; done: string; count?: (n: number) =
   other: { now: "working", done: "used a tool", count: (n) => (n === 1 ? "used a tool" : `used ${n} tools`) },
 };
 
+/** One kind of work in words: "searching the web" while it happens, "read 6 pages" once it's done. */
+export function kindWords(kind: WorkKind, now: boolean, count = 1): string {
+  const w = WORDS[kind];
+  return now ? w.now : count > 1 && w.count ? w.count(count) : w.done;
+}
+
 /** "mcp__wisp__memory_search" → "memory_search"; "WebFetch" → "webfetch". */
 export function toolKey(name: string): string {
   return name
     .replace(/^mcp__(?:wisp|warren)__/, "")
-    .replace(/^mcp__[^_]+__/, "")
+    // the server's own name may have underscores: "mcp__google_drive__create" is "create", not a web search
+    .replace(/^mcp__.+?__/, "")
     .replace(/^mcp__/, "")
     .replace(/^(?:wisp|warren)\./, "")
     .toLowerCase();

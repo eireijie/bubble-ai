@@ -1,7 +1,17 @@
-/* ---------- the call bar floating over the chat, and its options in the agent panel ---------- */
+/* ---------- a call: its page, the small bar over other pages, and its options in the agent panel ---------- */
 @keyframes call-bar { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
 @keyframes call-in { from { opacity: 0; transform: translateY(-8px) scale(0.97); } to { opacity: 1; transform: none; } }
-.call-card { animation: call-in 320ms var(--drawer) both; }
+.call-bar-in { animation: call-in 320ms var(--drawer) both; }
+/* two soft rings around the bubble that swell with whoever is talking (--lvl, 0 to 1) */
+.call-ring, .call-bar { background: var(--call-tint); }
+.call-ring { opacity: 0.08; }
+.call-ring.is-near { opacity: 0.13; }
+.call-well { background: var(--side-active); }
+.call-well:hover:not(:disabled) { background: color-mix(in srgb, var(--side-active) 88%, var(--ink)); }
+:root { --call-tint: var(--info); }
+:root[data-mode="dark"] { --call-tint: #6cc4ff; }
+.call-ring { transform: scale(calc(0.82 + 0.18 * var(--lvl, 0))); transition: transform 140ms ease-out; }
+.call-ring.is-near { transform: scale(calc(0.94 + 0.1 * var(--lvl, 0))); transition-duration: 90ms; }
 .call-wave { transform: scaleY(var(--amp, 1)); transition: transform 120ms ease-out; }
 .call-bar { transform-origin: center; animation: call-bar 0.9s ease-in-out infinite; }
 .call-muted .call-bar { animation: none; transform: scaleY(0.18); opacity: 0.45; }
@@ -14,5 +24,5 @@
 .call-range::-moz-range-thumb { width: 18px; height: 18px; border: 0; border-radius: 9px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 0.35); }
 @keyframes call-record-in { from { opacity: 0; transform: translateY(6px); } }
 .call-record { animation: call-record-in 320ms var(--drawer) both; }
-@media (prefers-reduced-motion: reduce) { .call-card, .call-bar, .call-record { animation: none; } .call-wave { transform: none; } }
-:root[data-motion="reduce"] :is(.call-card, .call-bar, .call-record) { animation: none; }
+@media (prefers-reduced-motion: reduce) { .call-bar-in, .call-bar, .call-record { animation: none; } .call-wave { transform: none; } .call-ring, .call-ring.is-near { transform: none; transition: none; } }
+:root[data-motion="reduce"] :is(.call-bar-in, .call-bar, .call-record) { animation: none; }

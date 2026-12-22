@@ -1,6 +1,7 @@
 import type { ClientEvent, Message } from "@bubble-ai/core";
 import type { ListenCallbacks, VoiceListener, VoiceSpeaker } from "./providers.ts";
 import { activityPhrase } from "../components/agentActivity.ts";
+import { dropJobs, endJobs, helperJob, startJob, type CallJob } from "./jobs.ts";
 import { isAcknowledgement, isNoise, isSpeechEcho, isStopCommand, plainWords, spokenReply, spokenSentences } from "./text.ts";
 
 const FILLER = "On it…";
@@ -39,8 +40,10 @@ export interface CallState {
   micLevel: number; speechLevel: number; userCaption: string; agentCaption: string; error: string; longWork: boolean;
   /** a short line for the tool the agent is using, empty when it is just thinking */
   activity: string; phase: CallPhase;
+  /** what it has got done during this call, oldest first */
+  jobs: CallJob[];
 }
-export const INITIAL_CALL: CallState = { ready: false, muted: false, speaking: false, talking: false, waiting: false, needsMic: false, startedAt: null, micLevel: 0, speechLevel: 0, userCaption: "", agentCaption: "", error: "", longWork: false, activity: "", phase: "connecting" };
+export const INITIAL_CALL: CallState = { ready: false, muted: false, speaking: false, talking: false, waiting: false, needsMic: false, startedAt: null, micLevel: 0, speechLevel: 0, userCaption: "", agentCaption: "", error: "", longWork: false, activity: "", phase: "connecting", jobs: [] };
 
 /** Owns one call. No browser or React dependency, so late callbacks and interruptions are testable. */
 export class VoiceCall {
@@ -252,6 +255,7 @@ export class VoiceCall {
   }
   /** Forget the work in hand: nothing more from it is shown or said. */
   private drop() {
+    this.update({ jobs: dropJobs(this.state.jobs) });
     this.runs.forEach((id) => this.dropped.add(id));
     this.runs.clear();
     this.pending = 0;
@@ -286,6 +290,12 @@ export class VoiceCall {
       if (!(await this.stopWork()) && working) { this.pending += working; this.update({ waiting: true }); }
     }
     finally { turn.done(); }
+  }
+  /** Typed instead of said: the same as saying it, muted or not. False when there's no call to put it in. */
+  typed(text: string): boolean {
+    if (this.stopped || !this.state.ready || !text.trim()) return false;
+    void this.turn(text);
+    return true;
   }
   private async turn(text: string) {
     text = text.trim();
@@ -348,7 +358,7 @@ export class VoiceCall {
     if (lastAgent > lastPerson) this.pending = 0;
     replies.forEach((m) => this.seen.add(m.id));
     this.markSeen(messages.at(-1));
-    this.update({ waiting: this.pending > 0, longWork: false });
+    this.update({ waiting: this.pending > 0, longWork: false, ...(this.pending ? {} : { jobs: endJobs(this.state.jobs) }) });
     if (this.pending) this.timers();
     else this.clearTimers();
     const newest = replies.at(-1);
@@ -375,9 +385,10 @@ export class VoiceCall {
         if (!this.state.talking) this.sayNew(spokenSentences(this.streamed, true), true);
         this.streamed = "";
         const line = toolLine(ev.name, ev.input);
-        this.update({ activity: line });
+        this.update({ activity: line, jobs: startJob(this.state.jobs, ev.name, ev.input) });
         this.watchTool(line);
-      } else if (ev.type === "tool_result") { clearTimeout(this.tool); this.update({ activity: "" }); }
+      } else if (ev.type === "subagent") { this.update({ jobs: helperJob(this.state.jobs, ev) }); }
+      else if (ev.type === "tool_result") { clearTimeout(this.tool); this.update({ activity: "" }); }
       else if (ev.type === "text") {
         clearTimeout(this.tool);
         if (this.streamRun !== e.runId) { this.streamed = ""; this.streamRun = e.runId; }
@@ -409,6 +420,7 @@ export class VoiceCall {
     this.clearTimers();
     this.runs.clear();
     const failed = m.parts.find((p) => p.type === "status" && p.text.startsWith("Run failed:"));
+    this.update({ jobs: endJobs(this.state.jobs, !!failed) });
     if (failed?.type === "status") { this.interrupt(); this.update({ error: failed.text }); return; }
     if (this.state.talking) this.update({ agentCaption: spokenReply(m.body) || DETAILS_IN_CHAT }); else this.sayReply(m.body);
   }

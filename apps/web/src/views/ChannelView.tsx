@@ -29,7 +29,7 @@ import { AgentHead, ChatHead } from "../components/AgentPill.tsx";
 import { usePageBackground } from "../chatBackground.ts";
 import { BannerSlot } from "../components/SuggestionBanner.tsx";
 import { linkPreviews, type LinkPreview } from "../linkPreview.ts";
-import type { CallRecord } from "../voice/CallScreen.tsx";
+import { useLive, type CallRecord } from "../voice/live.ts";
 import { takeDraft } from "../draft.ts";
 import { didThings, roundAction } from "../chatTint.ts";
 import { AgentPanel, panelSheet, type AgentPanelTab } from "../components/AgentPanel.tsx";
@@ -46,7 +46,7 @@ import { isNearBottom, openUnreadScrollTop, scrollTopForTarget, shouldFollowLate
 import { useChangedSinceMount, useFreshIds } from "../motion.ts";
 import { TeamInfo, type InfoTab } from "../components/TeamInfo.tsx";
 import { chatName, isGrouped, needsStamp, snippetOf, stampLabel, startsChat, toolLine } from "../chatFormat.ts";
-import { canRecognize, listenPlan, type VoiceSettings } from "../voice/providers.ts";
+import { canRecognize } from "../voice/providers.ts";
 import { AgentChatSetup } from "../components/AgentChatSetup.tsx";
 import { CheckbackLabel, ClosedLine, LoopParts } from "../components/Loops.tsx";
 import { isFirstChat } from "../components/onboarding/FirstChat.tsx";
@@ -58,7 +58,7 @@ type Side = { kind: "agent"; agentId: string; tab: AgentPanelTab } | { kind: "in
 
 /** The DM's own agent panel stays open across DMs once you open it. */
 // a call's screen is only needed while a call is on: a file of its own (lazy.tsx)
-const CallScreen = lazyView(() => import("../voice/CallScreen.tsx").then((m) => m.CallScreen));
+const CallPage = lazyView(() => import("../voice/CallScreen.tsx").then((m) => m.CallPage));
 
 function storedDmPanel(): AgentPanelTab | null {
   try {
@@ -76,16 +76,6 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   const setActive = useStore((s) => s.setActive);
   const loadChannel = useStore((s) => s.loadChannel);
   const names = useNames();
-  const [calling, setCalling] = useState(!!route.call);
-  const [voiceProblem, setVoiceProblem] = useState<string | null>(null);
-  const beginCall = async () => {
-    try {
-      const settings = await api<VoiceSettings>("GET", "/api/voice/settings");
-      const plan = listenPlan(settings);
-      if (plan.problem) { setVoiceProblem(plan.problem); return; }
-      setVoiceProblem(null); setCalling(true);
-    } catch { setVoiceProblem("Couldn't check voice setup. Open Voice settings or try again."); }
-  };
   const [bannerSlot, setBannerSlot] = useState<HTMLDivElement | null>(null);
   // how tall the suggestion floating under the header is, so the first message (or date) starts below it
   const [bannerH, setBannerH] = useState(0);
@@ -95,9 +85,9 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
     ro.observe(bannerSlot);
     return () => ro.disconnect();
   }, [bannerSlot]);
-  // the record a finished call leaves in the chat
-  const [callRecord, setCallRecord] = useState<(CallRecord & { channelId: string }) | null>(null);
-  useEffect(() => { setCalling(!!route.call); }, [route.channelId, route.call]);
+  // the record a finished call leaves in the chat, and whether one is on here now
+  const callRecord = useLive((l) => (l.record?.channelId === route.channelId ? l.record : null));
+  const onCall = useLive((l) => !!l.call && l.call.channelId === route.channelId);
   const [settings, setSettings] = useState<ChannelSettingsTab | null>(null);
 
   // a chat with an agent that was removed has no agent left in it: it's gone, not a chat with nobody
@@ -183,6 +173,13 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   const dmPanel = sideAgent && dmAgent && sideAgent.id === dmAgent.id ? (side as Extract<Side, { kind: "agent" }>).tab : null;
   const infoOpen = side?.kind === "info" && !route.threadId && channel.kind === "channel";
 
+  if (route.call && callee)
+    return (
+      <Suspense fallback={<div className="flex-1 bg-app" />}>
+        <CallPage key={`${channel.id}:${callee.id}`} who={{ agentId: callee.id, channelId: channel.id, mention: !dmAgent }} name={callee.name} />
+      </Suspense>
+    );
+
   return (
     // your bubbles are the Bubble AI violet in every chat, the same as on the iPhone and Android; the
     // chat's own background (chatBackground.ts) is painted behind it by .chat-wall
@@ -226,17 +223,11 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
         </div>
         <ChatSearchHost key={`search:${channel.id}`} channelId={channel.id} />
         <SoloAgent.Provider value={dmAgent?.id ?? null}>
-          <MessageList messageId={!route.threadId ? route.messageId : undefined} onDetails={openAgent} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} calling={calling && !!callee} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
+          <MessageList messageId={!route.threadId ? route.messageId : undefined} onDetails={openAgent} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
         </SoloAgent.Provider>
         {!channel.archivedAt && dmFull && <AgentChatSetup agent={dmFull} channelId={channel.id} workspaceId={channel.workspaceId} />}
-        {callRecord && callRecord.channelId === channel.id && callee && !calling && <CallRecordCard agent={callee} record={callRecord} onHide={() => setCallRecord(null)} />}
-        {calling && callee && (
-          <Suspense fallback={null}>
-            <CallScreen key={`${channel.id}:${callee.id}`} agent={callee} channelId={channel.id} mention={!dmAgent} onClose={(record) => { setCalling(false); if (record) setCallRecord({ ...record, channelId: channel.id }); if (route.call) go({ view: "chat", channelId: channel.id, threadId: null }); }} />
-          </Suspense>
-        )}
-        {voiceProblem && <div role="status" className="mx-4 mb-2 rounded-xl border border-line p-3 text-sm"><p>{voiceProblem}</p><a href="#/settings/voice" className="mt-1 inline-block font-medium underline">Set up voice</a><button type="button" className="ml-4 text-muted" onClick={() => setVoiceProblem(null)}>Dismiss</button></div>}
-        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={`Message ${dmAgent ? dmAgent.name : channel.name}`} onDetails={openAgent} onCall={callee && !calling ? () => void beginCall() : undefined} callName={callee?.name} /></div>}
+        {callRecord && callee && <CallRecordCard agent={callee} record={callRecord} onHide={() => useLive.setState({ record: null })} />}
+        {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={`Message ${dmAgent ? dmAgent.name : channel.name}`} onDetails={openAgent} onCall={callee && !onCall ? () => go({ view: "chat", channelId: channel.id, threadId: null, call: true }) : undefined} callName={callee?.name} /></div>}
         </BannerSlot.Provider>
       </div>
       {route.threadId && <ThreadPanel key={route.threadId} messageId={route.messageId} channelId={channel.id} rootId={route.threadId} agentId={dmAgent?.id} />}
@@ -449,7 +440,7 @@ function useMessageHistory(channelId: string, threadId: string | undefined, mess
   return { controls, error, prepended };
 }
 
-function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, messageId, calling, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; /** opens an agent's panel (what it's doing, Stop) */ onDetails?: (agentId: string) => void; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ calling?: boolean; /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
+function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, messageId, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; /** opens an agent's panel (what it's doing, Stop) */ onDetails?: (agentId: string) => void; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
   const messages = useStore((s) => s.messages[channel.id]);
   const replyCounts = useStore((s) => s.replyCounts);
   const me = useStore((s) => s.me);
@@ -615,7 +606,7 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
         ref={ref}
         className="chat-scroll h-full overflow-y-auto overscroll-x-none pb-2"
         // the header floats over the top of the list (and a call's bar under it): the first message starts below them
-        style={{ paddingTop: `calc(var(--chat-top) + ${calling ? 76 : topRoom + 8}px)` }}
+        style={{ paddingTop: `calc(var(--chat-top) + ${topRoom + 8}px)` }}
         onTouchStart={hold}
         onTouchMove={hold}
         onTouchEnd={release}

@@ -8,6 +8,7 @@ import { useMemo, useSyncExternalStore } from "react";
  *   #/vault[/<path>]                 memory vault
  *   #/agents[/<agentId>[/<tab>]]     agents and their settings
  *   #/about                          what agents remember about you
+ *   #/c/<chat>/call                  on a call with the chat's agent (it goes on after you leave the page)
  *   #/tasks                          work handed to agents, by status
  *   #/files[/<path>]                 files people and agents share: folders, docs and PDFs
  *   #/passwords[/<itemId>]           sign-ins, keys and private notes, and which agents may use them
@@ -381,8 +382,13 @@ export function goBack(fallback: Route): void {
   else go(fallback);
 }
 
+/** Was the page showing now reached with Back, Forward or a reload, rather than opened? */
+let throughHistory = false;
+export const cameThroughHistory = (): boolean => throughHistory;
+
 function transition(hash: string, push = false) {
   if (hash === currentHash) return;
+  throughHistory = !push && stateIdx() !== null;
   // moving through history: we are wherever the entry says, even if a guard sends us back
   if (!push && stateIdx() !== null) navIdx = stateIdx()!;
   if (!mayLeave()) {
@@ -404,6 +410,7 @@ if (typeof window !== "undefined") {
   noteAppHash();
   // first entry of this session (a reload keeps its index)
   const idx = stateIdx();
+  throughHistory = idx !== null;
   if (idx !== null) {
     navIdx = idx;
     loadHashes();
