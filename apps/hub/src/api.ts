@@ -65,7 +65,7 @@ import { VaultError, mentions as namesIn, notePath } from "@bubble-ai/vault";
 import { handedTo } from "./memory.ts";
 import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
-import { bearer, hashPassword, issueToken, resolveToken, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
+import { bearer, hashPassword, issueSignIn, issueToken, lastWorkspace, resolveToken, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
 import type { Hub } from "./hub.ts";
 import { HARNESS, registerComputerApi } from "./api-computers.ts";
 import { AGENT_TOKEN_TTL_MS } from "./db.ts";
@@ -83,7 +83,9 @@ import { registerBackgroundApi } from "./api-background.ts";
 import { registerWatchesApi } from "./api-watches.ts";
 import { registerLeadApi, workspaceLead } from "./lead.ts";
 import { registerJoinApi } from "./join.ts";
+import { registerDeviceSignInApi } from "./device-signin.ts";
 import { registerPairingApi } from "./pairing.ts";
+import { registerPasskeyApi } from "./passkeys.ts";
 import { registerReachApi } from "./api-reach.ts";
 import { registerLoginsApi } from "./api-logins.ts";
 import { registerVaultItemsApi } from "./api-vault-items.ts";
@@ -526,7 +528,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // the first organization keeps the vault the hub opened at startup
     opts.setupCode?.used();
     const ws = await createOrganization(hub, user, body.workspaceName, body.features);
-    return { token: issueToken(db, "session", user.id, ws.id, deviceLabel(req.headers["user-agent"])), user, workspace: ws };
+    return { token: issueSignIn(db, user.id, ws.id, deviceLabel(req.headers["user-agent"])), user, workspace: ws };
   });
 
   // Slow down password guessing: at most 10 failed logins per IP+email per 15 minutes. The list of
@@ -555,16 +557,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       return reply.code(401).send({ error: "wrong email or password" });
     }
     failures.delete(key);
-    // back into the organization they used last (their latest sign-in), else the first they joined
-    const ws = (db
-      .prepare(
-        `SELECT t.workspace_id FROM tokens t JOIN memberships m ON m.workspace_id = t.workspace_id AND m.user_id = t.subject_id
-         WHERE t.kind = 'session' AND t.subject_id = ? ORDER BY COALESCE(t.last_used, t.created_at) DESC LIMIT 1`,
-      )
-      .get(u.id) ??
-      db.prepare("SELECT m.workspace_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.created_at LIMIT 1").get(u.id)) as { workspace_id: string } | undefined;
+    const ws = lastWorkspace(db, u.id);
     if (!ws) return reply.code(403).send({ error: "not a member of any workspace" });
-    return { token: issueToken(db, "session", u.id, ws.workspace_id, deviceLabel(req.headers["user-agent"])) };
+    return { token: issueSignIn(db, u.id, ws, deviceLabel(req.headers["user-agent"])) };
   });
 
   app.post("/api/auth/logout", async (req) => {
@@ -3253,6 +3248,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerModApi(app, hub, { need, parse });
   registerJoinApi(app, hub, { need, parse });
   registerPairingApi(app, hub, { need, parse });
+  registerDeviceSignInApi(app, hub, { need, parse });
+  registerPasskeyApi(app, hub, { need, parse });
   registerReachApi(app, hub, { need, parse });
   registerLoginsApi(app, hub, { need, parse, requesterOf });
   registerVaultItemsApi(app, hub, { need, parse, requesterOf });

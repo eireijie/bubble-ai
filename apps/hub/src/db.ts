@@ -163,6 +163,13 @@ CREATE TABLE IF NOT EXISTS invites (
   created_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
   used_by TEXT, used_at TEXT, revoked INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS passkeys (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public_key BLOB NOT NULL, counter INTEGER NOT NULL DEFAULT 0, transports_json TEXT NOT NULL DEFAULT '[]',
+  rp_id TEXT NOT NULL, name TEXT NOT NULL, synced INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, last_used TEXT
+);
+CREATE INDEX IF NOT EXISTS passkeys_by_user ON passkeys(user_id);
 CREATE TABLE IF NOT EXISTS computer_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, computer_id TEXT NOT NULL REFERENCES computers(id) ON DELETE CASCADE,
   actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL
@@ -411,6 +418,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["runs", "requested_by", "TEXT"],
   ["tokens", "created_by", "TEXT"],
   ["tokens", "expires_at", "TEXT"],
+  ["tokens", "proved_at", "TEXT"],
   ["nodes", "role", "TEXT"],
   ["users", "preferred_name", "TEXT"],
   ["users", "timezone", "TEXT"],
