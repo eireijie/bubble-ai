@@ -169,7 +169,11 @@ export class Vault {
     return { path: p, title: parsed.title, tags: parsed.tags, links: parsed.links, frontmatter: parsed.frontmatter, content: raw, updatedAt: stat.mtimeMs };
   }
 
+  /** Applied to every note before it's saved (the hub hides known secrets with it); by default nothing changes. */
+  redact: (text: string) => string = (t) => t;
+
   async write(rel: string, content: string, author: CommitAuthor, message?: string): Promise<NoteMeta> {
+    content = this.redact(content);
     const p = notePath(rel);
     const abs = this.resolve(p);
     return this.saving([p], async () => {

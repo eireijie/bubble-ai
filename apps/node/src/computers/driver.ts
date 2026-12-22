@@ -38,7 +38,8 @@ export interface Driver {
   /** VMs: a localhost URL of the device it runs on, as its browser reaches that device */
   hostUrl?(url: string): Promise<string>;
   /** a shell command on the computer; undefined where agents use their own shell */
-  run?(command: string, timeoutSec: number): Promise<RunOutput>;
+  /** `secretEnv`: variables for this one command (Vault values), passed on stdin, never as arguments */
+  run?(command: string, timeoutSec: number, secretEnv?: Record<string, string>): Promise<RunOutput>;
   start?(onStatus?: (text: string) => void): Promise<void>;
   stop?(): Promise<void>;
   destroy?(): Promise<void>;
@@ -122,6 +123,7 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
     }
     case "run":
       if (!driver.run) throw new ActionError(`${driver.label} doesn't take shell commands from Bubble AI; use your own shell tool`);
+      if (a.secretEnv && Object.keys(a.secretEnv).length) return driver.run(a.command, a.timeout ?? 120, a.secretEnv);
       return driver.run(a.command, a.timeout ?? 120);
     case "start":
       await driver.start?.();

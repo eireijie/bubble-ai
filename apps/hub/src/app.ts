@@ -84,6 +84,8 @@ export async function buildHub(opts: HubOptions) {
   await vaults.openAll();
   const hub = new Hub(store, vaults);
   hubRef = hub;
+  // memory notes never keep a secret the hub knows about
+  vaults.redact = (wsId, text) => hub.redact(wsId, text);
   hub.id = stableHubId(path.resolve(opts.dataDir));
   hub.reach.cloudflare.configure(path.resolve(opts.dataDir));
   // tokens and passwords are kept encrypted; ones saved in plain text by earlier versions are sealed now
@@ -91,6 +93,9 @@ export async function buildHub(opts: HubOptions) {
   hub.models.sealSaved();
   hub.logins.sealSaved();
   hub.connectors.auth.sealSaved();
+  hub.connectors.sealSaved();
+  // "always use this login" lists from before the Vault become its grants
+  hub.vaultItems.adoptOldGrants();
   await hub.foldTeams();
   store.migrateTeamSteps();
   await hub.ensureBuiltinSkills(undefined, true);
