@@ -153,6 +153,9 @@ describe("which shell opens", () => {
     expect(deviceShell("main", { platform: "linux", env, has: () => true, socket: "bubble-ai-x" })).toMatchObject({ file: "tmux", args: ["-L", "bubble-ai-x", "new-session", "-A", "-s", "bubble-main", ...end("bubble-main")] });
     expect(deviceShell("main", { platform: "linux", env, has: () => false })).toMatchObject({ file: "/bin/sh", args: ["-l"] });
     expect(deviceShell("main", { platform: "win32", env, has: () => false }).file).toBe("powershell.exe");
+    // an AI app's setup screen on a person's computer: that app and nothing after it, and no tmux, whose own keys open a shell
+    for (const has of [() => true, () => false]) expect(deviceShell("codex-settings", { platform: "linux", env, has, launch: "codex", only: true })).toMatchObject({ file: "/bin/sh", args: ["-lc", "codex"] });
+    expect(deviceShell("codex-settings", { platform: "win32", env, has: () => false, launch: "codex", only: true }).args).toEqual(["-NoLogo", "-Command", "codex"]);
     // an agent's CLI in the pane, through a login shell so it's on PATH, then a shell when it quits
     expect(deviceShell("codex-1", { platform: "linux", env, has: () => true, launch: "codex" }).args).toEqual(["-L", "bubble-ai", "new-session", "-A", "-s", "bubble-codex-1", "'/bin/sh' -lc 'codex; exec '\\''/bin/sh'\\'' -l'", ...end("bubble-codex-1")]);
     expect(deviceShell("codex-1", { platform: "linux", env, has: () => false, launch: "codex" })).toMatchObject({ file: "/bin/sh", args: ["-lc", "codex; exec '/bin/sh' -l"] });

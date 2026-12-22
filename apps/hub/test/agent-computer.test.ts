@@ -4,6 +4,7 @@ vi.setConfig({ testTimeout: 30_000 });
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import { WispClient } from "@bubble-ai/sdk";
 import { buildHub } from "../src/app.ts";
 import { issueToken } from "../src/auth.ts";
@@ -34,7 +35,7 @@ let memberToken: string;
 const send = (token: string, method: string, p: string, body?: unknown) => fetch(url + p, { method, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: body === undefined ? undefined : JSON.stringify(body) });
 
 const caps = (vm: boolean, detail = "") => ({ platform: "linux", arch: "x64", memoryGb: 8, screen: { ok: false, detail: "" }, vm: { ok: vm, detail } });
-const macCaps = { platform: "darwin", arch: "arm64", memoryGb: 16, screen: { ok: true, detail: "" }, vm: { ok: true, detail: "" } };
+const macCaps = { platform: "darwin", arch: "arm64", memoryGb: 16, files: true, screen: { ok: false, detail: "" }, vm: { ok: true, detail: "" } };
 
 beforeAll(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), "wisp-agent-computer-"));
@@ -151,10 +152,13 @@ describe("switching an agent's computer", () => {
     const token = issueToken(hub.store.db, "agent", ada.id, ws, "test");
     const res = await fetch(url + "/api/computers/mine/act", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ action: { action: "screenshot" } }) });
     const body = await res.json();
-    // it goes through Use my computers (the owner's own computer, only for work they asked for),
-    // not "only agents that run on it can use its screen"
-    expect(res.status).toBe(403);
-    expect(body.error).toContain("only use it for things Me asked for");
+    // nobody's own screen is ever controlled from here, whatever they allowed
+    expect(res.status).toBe(410);
+    expect(body.error).toBe(HOST_CONTROL_REMOVED);
+    // its files go through Use my computers: only for work the owner asked for
+    const files = await fetch(url + "/api/computers/mine/act", { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, body: JSON.stringify({ action: { action: "fs_list", path: "~" }, on: laptop }) });
+    expect(files.status).toBe(403);
+    expect((await files.json()).error).toContain("only use it for things Me asked for");
   });
 
   it("needs the agent's grant for someone else's device", async () => {

@@ -134,12 +134,14 @@ function hostProblemFor(store: Store, workspaceId: string, nodeId: string, princ
  * A device marked for compute first, then the home device (the Bubble server), where agents' AI runs, so
  * the two are side by side. With neither able yet (an engine still installing, say) agents wait, and
  * this is why: the refusal for the device it would otherwise have used (403 when that's someone's
- * unshared device), else 409.
+ * unshared device), else 409. `asked`: a person asked for one just now, so any device they may use will do.
  */
-export function sharedHostFor(store: Store, workspaceId: string, principal: string | null): { nodeId: string } | { status: number; error: string } {
+export function sharedHostFor(store: Store, workspaceId: string, principal: string | null, asked = false): { nodeId: string } | { status: number; error: string } {
   const nodes = [...store.nodes(workspaceId)].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const home = homeDevice(store, workspaceId);
-  const order = [...nodes.filter((n) => n.kind === "compute"), ...nodes.filter((n) => n.id === home && n.kind !== "compute")];
+  // a thin device is never the server's stand-in: with one as home there's no server to wait for
+  const any = asked || isThinDevice(store, home);
+  const order = [...nodes.filter((n) => n.kind === "compute"), ...nodes.filter((n) => n.id === home && n.kind !== "compute"), ...(any ? nodes.filter((n) => n.kind !== "compute" && n.id !== home) : [])];
   for (const n of order) if (!hostProblemFor(store, workspaceId, n.id, principal)) return { nodeId: n.id };
   // nothing it may use: say why for the first device that could run one, if any
   const capable = order.find((n) => canRunVms(store, n.id) && !isThinDevice(store, n.id));
@@ -178,7 +180,7 @@ function makeShared(hub: Hub, workspaceId: string, nodeId: string, name: string)
  * device `create.by` may use (sharedHostFor; pass the person asking, or the agent's maker). If the
  * saved default is gone but another shared computer exists, that one becomes the default.
  */
-export function sharedComputer(hub: Hub, workspaceId: string, create: false | { by: string | null }): Computer | null {
+export function sharedComputer(hub: Hub, workspaceId: string, create: false | { by: string | null; asked?: boolean }): Computer | null {
   const { store } = hub;
   const id = store.setting(workspaceId, SHARED_KEY);
   const known = id ? store.computer(id) : undefined;
@@ -189,8 +191,9 @@ export function sharedComputer(hub: Hub, workspaceId: string, create: false | { 
     return other;
   }
   if (!create) return null;
-  const nodeId = sharedHost(store, workspaceId, sharedPrincipal(store, workspaceId, create.by));
-  if (!nodeId) return null;
+  const host = sharedHostFor(store, workspaceId, sharedPrincipal(store, workspaceId, create.by), create.asked);
+  if (!("nodeId" in host)) return null;
+  const { nodeId } = host;
   const made = makeShared(hub, workspaceId, nodeId, SHARED_NAME);
   store.setSetting(workspaceId, SHARED_KEY, made.id);
   return made;
@@ -201,9 +204,9 @@ export function sharedComputer(hub: Hub, workspaceId: string, create: false | { 
  * (403 for a device whose owner hasn't shared it, 409 when nothing can run one).
  */
 export function sharedComputerFor(hub: Hub, workspaceId: string, actorId: string): Computer {
-  const made = sharedComputer(hub, workspaceId, { by: actorId });
+  const made = sharedComputer(hub, workspaceId, { by: actorId, asked: true });
   if (made) return made;
-  const why = sharedHostFor(hub.store, workspaceId, actorId);
+  const why = sharedHostFor(hub.store, workspaceId, actorId, true);
   throw "nodeId" in why ? new ComputerError("None of your devices can run a computer yet.", 409) : new ComputerError(why.error, why.status);
 }
 
@@ -220,7 +223,7 @@ export function createSharedComputer(hub: Hub, workspaceId: string, actorId: str
     if (why) throw new ComputerError(why.error, why.status);
   } else {
     // where a new one would go, among the devices this person may use
-    const host = sharedHostFor(store, workspaceId, actorId);
+    const host = sharedHostFor(store, workspaceId, actorId, true);
     if (!("nodeId" in host)) throw new ComputerError(host.error, host.status);
     nodeId = host.nodeId;
   }

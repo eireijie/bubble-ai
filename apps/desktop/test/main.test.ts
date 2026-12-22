@@ -466,7 +466,9 @@ describe("personal screen control is removed", () => {
     expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
     expect(f.showMessageBox).not.toHaveBeenCalled(); expect(f.cfg).toEqual(before);
     expect(await f.handlers.get("permissions:request")!(hubEvent(f), "screen")).toBeNull();
-    expect(await f.handlers.get("permissions:request")!(hubEvent(f), "accessibility")).toBeNull();
+    // Accessibility is for working in this Mac's apps together: asking macOS for it changes nothing here
+    expect(await f.handlers.get("permissions:request")!(hubEvent(f), "accessibility")).toBe("asked");
+    expect(f.cfg).toEqual(before);
   });
   it("exposes pause and connection management but no screen/code menu", () => {
     const f = fixture(); f.main.init(); Object.assign(f.cfg, { hub: "https://hub", token: "t", shareScreen: true });

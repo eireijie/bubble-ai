@@ -1,11 +1,14 @@
-// Optional desktop audio and notification permissions. Personal screen/input control is not part of core.
+// The macOS permissions Bubble AI asks for, all optional: the microphone for calls, notifications, and
+// Accessibility for working in this Mac's apps together (work.cjs), which its person starts here and
+// allows app by app. Nobody controls this Mac's screen or input from anywhere else.
 
 /** @typedef {"granted" | "denied" | "not-determined" | "restricted" | "unknown"} Status */
 
-const IDS = ["microphone", "notifications"];
+const IDS = ["accessibility", "microphone", "notifications"];
 
 /** System Settings › Privacy & Security, pane by pane. */
 const PANE = {
+  accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
   microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
   notifications: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=ai.bubbleai.desktop",
 };
@@ -25,7 +28,10 @@ function permissionStatus({ platform, systemPreferences, notificationsAsked }) {
       return "unknown";
     }
   };
+  let trusted = false;
+  try { trusted = !!systemPreferences.isTrustedAccessibilityClient(false); } catch {}
   return {
+    accessibility: trusted ? "granted" : "not-determined",
     microphone: media("microphone"),
     notifications: notificationsAsked ? "granted" : "not-determined",
   };
@@ -45,7 +51,10 @@ async function requestPermission(id, { platform, systemPreferences, shell, deskt
   // a second click: macOS won't ask again, so the switch in System Settings it is
   const first = !asked.has(id);
   asked.add(id);
-  if (id === "microphone") {
+  if (id === "accessibility") {
+    // macOS shows its own question once, with a button to the right switch
+    if (first && !systemPreferences.isTrustedAccessibilityClient(true)) return "asked";
+  } else if (id === "microphone") {
     if (systemPreferences.getMediaAccessStatus("microphone") === "not-determined") {
       await systemPreferences.askForMediaAccess("microphone");
       return "asked";

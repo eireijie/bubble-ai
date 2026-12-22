@@ -25,13 +25,13 @@ describe("Let your agents use this Mac", () => {
     expect(welcomeScreen(null, { hasAgent: false, mac: false })).toBe("agent");
   });
 
-  it("lists the four permissions with Allow, and Continue waits for all of them", () => {
+  it("lists the permissions with Allow, and Continue waits for all of them", () => {
     const html = renderToStaticMarkup(createElement(ThisMacStep, { onDone: () => {} }));
     expect(html).toContain("Let your agents use this Mac");
-    for (const n of ["Screen Recording", "Accessibility", "Microphone", "Notifications"]) expect(html).toContain(`aria-label="Allow ${n}"`);
+    for (const n of ["Accessibility", "Microphone", "Notifications"]) expect(html).toContain(`aria-label="Allow ${n}"`);
     expect(html).toMatch(/<button type="button" disabled="" class="ob-primary[^"]*">Continue<\/button>/);
     expect(html).toContain("Not now");
-    expect(allAllowed({ screen: "granted", accessibility: "granted", microphone: "granted", notifications: "not-determined" })).toBe(false);
-    expect(allAllowed({ screen: "granted", accessibility: "granted", microphone: "granted", notifications: "granted" })).toBe(true);
+    expect(allAllowed({ accessibility: "granted", microphone: "granted", notifications: "not-determined" })).toBe(false);
+    expect(allAllowed({ accessibility: "granted", microphone: "granted", notifications: "granted" })).toBe(true);
   });
 });

@@ -8,7 +8,7 @@ import { AgentStep, JOBS, nextLook, saveNamedAgent, shapeOf, suggestedName } fro
 import { AIStep, checkAI, foundOn } from "./onboarding/AIStep.tsx";
 import { AdvancedSetup } from "./onboarding/AdvancedSetup.tsx";
 import { helloMessage, picksMessage, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
-import { AppleAppsStep, DeviceStep } from "./onboarding/DeviceSteps.tsx";
+import { AppleAppsStep, DeviceStep, deviceCan } from "./onboarding/DeviceSteps.tsx";
 import { MAC_ACCESS_PAGES } from "./onboarding/MacAccess.tsx";
 import { AwayStep, awayStepWanted, awayTicks } from "./onboarding/AwayStep.tsx";
 import { CanStep, WhereStep } from "./onboarding/AdvancedSteps.tsx";
@@ -79,16 +79,20 @@ describe("the first run is three screens", () => {
     expect(html).not.toMatch(/Advanced|Simple/);
   });
   it("This computer: one page, its name to edit, what it allows, Allow and Not now", () => {
-    const html = renderToStaticMarkup(createElement(DeviceStep, { name: "Juno", device: "Sam's MacBook", onAnswer: () => {} }));
+    const html = renderToStaticMarkup(createElement(DeviceStep, { name: "Juno", device: "Sam's MacBook", code: true, onAnswer: () => {} }));
     expect(html).toContain("Let Juno use this computer?");
     expect(html).toContain('value="Sam&#x27;s MacBook"');
-    for (const t of ["See your screen", "Do tasks for you", "Read and use your files", "Run code", "Allow", "Not now"]) expect(html).toContain(t);
+    for (const t of ["Read and use your files", "Run code", "Allow", "Not now"]) expect(html).toContain(t);
     expect((html.match(/class="dv-tile/g) ?? []).length).toBe(1);
     expect(html).not.toMatch(/Add this device|Shared desktop|No screen/);
+    // only what's true: nobody watches or controls this screen; working in your apps is done together, from the Mac app
+    expect(html).not.toMatch(/See your screen|Do tasks for you/);
+    expect(deviceCan({ apps: true, code: true }).map((d) => d.text)).toEqual(["Work in your apps with you", "Read and use your files", "Run code"]);
+    expect(deviceCan({ apps: false, code: false }).map((d) => d.text)).toEqual(["Read and use your files"]);
   });
-  it("macOS access: a page each, in order: screen, click and type, microphone, notifications", () => {
-    expect(MAC_ACCESS_PAGES.map((p) => p.id)).toEqual(["screen", "accessibility", "microphone", "notifications"]);
-    expect(MAC_ACCESS_PAGES.map((p) => p.title("Juno"))).toEqual(["Let Juno see your screen", "Let Juno click and type", "Turn on your microphone", "Get notified"]);
+  it("macOS access: a page each, in order: your apps, microphone, notifications", () => {
+    expect(MAC_ACCESS_PAGES.map((p) => p.id)).toEqual(["accessibility", "microphone", "notifications"]);
+    expect(MAC_ACCESS_PAGES.map((p) => p.title("Juno"))).toEqual(["Work with Juno in your apps", "Turn on your microphone", "Get notified"]);
   });
   it("Apple apps on a Mac: Messages, Calendar, Reminders, Contacts, all picked", () => {
     const html = renderToStaticMarkup(createElement(AppleAppsStep, { name: "Juno", device: "Sam's MacBook", onDone: () => {} }));

@@ -5,7 +5,7 @@ import { AppleIcon } from "../../components/AppleParts.tsx";
 import { cx } from "../../components/ui.tsx";
 import type { MacPermission, MacPermissions } from "../../desktop.ts";
 import { BubbleSlot } from "./Stage.tsx";
-import { CodeDemo, DoDemo, FilesDemo, SeeDemo } from "./DeviceDemos.tsx";
+import { CodeDemo, DoDemo, FilesDemo } from "./DeviceDemos.tsx";
 import "./devices.css";
 
 /**
@@ -14,18 +14,20 @@ import "./devices.css";
  *   1. Let the agent use this computer? Its name, what an agent can do on it (shown on a laptop as
  *      the real thing, one at a time), Allow adds it as a computer for agents (and, in the Mac app, asks for the macOS
  *      permissions those need). One page: adding it and allowing it were the same question.
- *   2. In the Mac app, after Allow: macOS's own permissions (Screen Recording, Accessibility…), live
+ *   2. In the Mac app, after Allow: macOS's own permissions (Accessibility, the microphone…), live
  *   3. A Mac: the Apple apps on it (Messages, Calendar…)
  */
 
 // --- 1. Let the agent use this computer -------------------------------------------------------------------------
 
-/** What it can do, each shown on the laptop as the real thing (DeviceDemos.tsx). */
-const CAN: { id: string; text: string; Demo: (p: { name: string }) => ReactNode }[] = [
-  { id: "see", text: "See your screen", Demo: SeeDemo },
-  { id: "do", text: "Do tasks for you", Demo: DoDemo },
+/**
+ * What it can do, each shown on the laptop as the real thing (DeviceDemos.tsx). Only what's true here:
+ * working in your apps is done together, from the Mac app; code runs here when its AI does.
+ */
+export const deviceCan = (o: { apps: boolean; code: boolean }): { id: string; text: string; Demo: (p: { name: string }) => ReactNode }[] => [
+  ...(o.apps ? [{ id: "do", text: "Work in your apps with you", Demo: DoDemo }] : []),
   { id: "files", text: "Read and use your files", Demo: FilesDemo },
-  { id: "code", text: "Run code", Demo: CodeDemo },
+  ...(o.code ? [{ id: "code", text: "Run code", Demo: CodeDemo }] : []),
 ];
 
 /** macOS permissions, read live: macOS answers in its own dialog or in System Settings. Mac app only. */
@@ -54,12 +56,14 @@ export function useMacPermissions(on: boolean) {
   return perms ? { state, ask } : null;
 }
 
-export function DeviceStep({ name, device, onAnswer, busy }: { name: string; device: string; onAnswer: (allow: boolean, deviceName: string) => void; busy?: boolean }) {
+export function DeviceStep({ name, device, code = false, onAnswer, busy }: { name: string; device: string; /** its AI runs on this computer */ code?: boolean; onAnswer: (allow: boolean, deviceName: string) => void; busy?: boolean }) {
+  const [CAN] = useState(() => deviceCan({ apps: typeof window !== "undefined" && !!window.wispDesktop?.work, code }));
   const [called, setCalled] = useState(device);
   const deviceName = called.trim() || device;
   // one at a time, in turn; a dot jumps to that one (and the timer starts over)
   const [on, setOn] = useState(0);
   useEffect(() => {
+    if (CAN.length < 2) return;
     const t = setTimeout(() => setOn((i) => (i + 1) % CAN.length), 3500);
     return () => clearTimeout(t);
   }, [on]);
@@ -99,7 +103,7 @@ export function DeviceStep({ name, device, onAnswer, busy }: { name: string; dev
         {CAN[on].text}
       </p>
       <span className="mt-2.5 flex items-center gap-1.5" role="group" aria-label={`What ${name} can do`}>
-        {CAN.map((d, i) => (
+        {CAN.length > 1 && CAN.map((d, i) => (
           <button key={d.id} type="button" aria-label={d.text} aria-current={i === on} onClick={() => setOn(i)} className="grid h-5 place-items-center px-0.5 outline-none">
             <i className={cx("block h-1.5 rounded-full transition-all duration-200", i === on ? "w-4 bg-ink" : "w-1.5 bg-line2")} />
           </button>

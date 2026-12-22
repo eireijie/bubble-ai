@@ -1,0 +1,3076 @@
+order_id,date,shop,item,qty,amount,note
+11076,24/05/2026,Market stall,Seeded rye,2,$16.00,
+12012,22/07/2026,Market stall,Spelt loaf,1,$9.00,
+11616,11/05/2026,MEADOW ST,Seeded rye,9,"72,00","said ""no seeds"""
+12317,19 Nov 2026,Harbour,Cardamom bun,5,$21.25,"said ""no seeds"""
+12546,05/03/2026, Harbour ,Butter croissant,2,"7,50",
+12194,15/04/2026,Meadow St,country sourdough,8,60.00,"gift; wrap"
+11788,13 Feb 2026,Harbour,Country sourdough,5,"37,50",
+12182,04/02/2026,Market stall,butter croissant,9,33.75,
+11672,17/11/2026,HARBOUR,Butter croissant,10,"37,50",
+12174,6 Apr 2026,Meadow St,spelt loaf,1,$9.00,
+11665,2026-04-01, Harbour ,Cardamom bun,7,$29.75,
+12238,16 Feb 2026, Market stall ,country sourdough,2,"15,00","said ""no seeds"""
+12207,25/09/2026,MEADOW ST,seeded rye,4,32.00,
+11718,2026-03-19,Market stall,Butter croissant,5,18.75,
+12208,13/03/2026,Harbour,country sourdough,1,"7,50",phone order
+12213,02/10/2026,Meadow St,country sourdough,11,82.50,phone order
+11641,6 Feb 2026, Market stall ,Spelt loaf,8,"72,00",
+11786,10 Jan 2026,Harbour,Seeded rye,5,$40.00,"said ""no seeds"""
+11570,24/11/2026,Market stall,Butter croissant,8,30.00,"gift; wrap"
+11807,12/09/2026,MARKET STALL,Butter croissant,4,15.00,phone order
+12100,09/02/2026,HARBOUR,spelt loaf,11,"99,00","said ""no seeds"""
+11968,27 Aug 2026,HARBOUR,Butter croissant,10,37.50,phone order
+11764,16/05/2026, Market stall ,butter croissant,2,"7,50",phone order
+11769,26 Jul 2026, Market stall ,spelt loaf,7,63.00,
+11722,23 Apr 2026,HARBOUR,Seeded rye,3,$24.00,"said ""no seeds"""
+11728,2026-03-09, Market stall ,cardamom bun,7,"29,75",phone order
+12014,2026-03-11,HARBOUR,country sourdough,12,$90.00,
+11598,23/07/2026,Meadow St,Seeded rye,1,"8,00",
+11810,2026-02-02,Market stall,Butter croissant,8,"30,00","gift; wrap"
+12211,2026-08-25,Meadow St,Country sourdough,1,7.50,"gift; wrap"
+12026,2026-01-10,Meadow St,Country sourdough,6,45.00,"gift; wrap"
+11965,17 Sep 2026,Harbour,Spelt loaf,8,"72,00","said ""no seeds"""
+11984,19/08/2026,Harbour,Butter croissant,9,$33.75,"said ""no seeds"""
+12221,27 Aug 2026, Market stall ,country sourdough,1,$7.50,
+10305,06/01/2026,Harbour,Seeded rye,1,$8.00,phone order
+11127,1 Oct 2026,Market stall,cardamom bun,12,51.00,
+10298,28 Sep 2026,HARBOUR,cardamom bun,2,$8.50,"said ""no seeds"""
+10226,05/05/2026, Harbour ,Spelt loaf,6,$54.00,
+10615,12/04/2026,Harbour,Seeded rye,5,40.00,"said ""no seeds"""
+12193,1 Mar 2026, Harbour ,Seeded rye,1,$8.00,"gift; wrap"
+12156,8 Jan 2026,Market stall,Butter croissant,12,45.00,"gift; wrap"
+11337,17/03/2026,Market stall,spelt loaf,12,108.00,"said ""no seeds"""
+11623,23 Jan 2026, Meadow St ,spelt loaf,7,63.00,
+12052,6 Jan 2026,Meadow St,Cardamom bun,8,"34,00",
+12226,4 Jun 2026,Market stall,Butter croissant,1,3.75,"gift; wrap"
+11082,8 Jan 2026,Market stall,Butter croissant,1,"3,75","said ""no seeds"""
+11998,2026-11-14,Meadow St,Seeded rye,1,"8,00",
+11323,13/04/2026, Meadow St ,Country sourdough,7,$52.50,"said ""no seeds"""
+10879,2026-10-07,Harbour,cardamom bun,11,"46,75","gift; wrap"
+12015,19/09/2026,HARBOUR,Country sourdough,5,$37.50,"said ""no seeds"""
+11833,2026-03-27,MARKET STALL,Spelt loaf,10,$90.00,phone order
+10840,28/02/2026,Harbour,Butter croissant,11,"41,25",phone order
+11220,2026-10-07,MEADOW ST,Cardamom bun,2,$8.50,
+10366,01/01/2026,Meadow St,Seeded rye,8,64.00,
+10755,2026-01-18,Market stall,butter croissant,6,$22.50,
+12233,2026-02-03, Meadow St ,Butter croissant,6,$22.50,"said ""no seeds"""
+10374,2026-03-24,Harbour,Butter croissant,5,"18,75",
+11104,28/10/2026, Meadow St ,Country sourdough,1,7.50,
+10304,22/04/2026,Market stall,seeded rye,4,$32.00,
+10280,2026-08-09,Meadow St,Country sourdough,1,"7,50","gift; wrap"
+12041,27/02/2026,Meadow St,Butter croissant,7,-26.25,"gift; wrap"
+11901,22/05/2026,MEADOW ST,cardamom bun,7,"29,75",
+11938,21/08/2026,Market stall,cardamom bun,11,$46.75,
+10708,21 Jun 2026,Meadow St,Spelt loaf,5,45.00,
+11671,2026-10-26,Harbour,Butter croissant,1,$3.75,"said ""no seeds"""
+10361,04/08/2026,Harbour,Cardamom bun,8,34.00,
+10322,2026-09-19, Market stall ,Cardamom bun,10,$42.50,
+11117,2026-07-25,MEADOW ST,Spelt loaf,11,$99.00,"gift; wrap"
+11016,07/03/2026, Harbour ,Spelt loaf,9,"81,00",
+11342,18/04/2026, Harbour ,country sourdough,2,"15,00",phone order
+10978,2026-07-18, Market stall ,Cardamom bun,6,"25,50",
+11486,21/03/2026,MEADOW ST,Seeded rye,8,"64,00","said ""no seeds"""
+12243,2026-04-19, Meadow St ,seeded rye,7,($56.00),"said ""no seeds"""
+10331,01/10/2026,MEADOW ST,spelt loaf,8,72.00,phone order
+11815,2026-05-17,Harbour,country sourdough,9,$67.50,
+11214,17/05/2026,Market stall,cardamom bun,9,"38,25",
+11417,14 Jul 2026,Meadow St,Butter croissant,8,"30,00",
+10639,08/04/2026,Harbour,Cardamom bun,2,"8,50",
+11939,2026-06-08,Harbour,Spelt loaf,3,$27.00,
+12183,9 Apr 2026,MEADOW ST,Country sourdough,9,"67,50",
+11383,10/06/2026,HARBOUR,Cardamom bun,7,$29.75,
+10642,2026-10-24,HARBOUR,Butter croissant,9,$33.75,
+11849,2026-02-08, Harbour ,spelt loaf,6,$54.00,
+11202,22/11/2026,Harbour,seeded rye,8,$64.00,
+11217,2026-02-14,Market stall,butter croissant,7,"26,25",
+10856,09/02/2026,Meadow St,Seeded rye,8,"64,00",
+12039,5 Nov 2026,Market stall,Spelt loaf,2,$18.00,
+11134,3 May 2026,Harbour,Country sourdough,10,$75.00,"gift; wrap"
+11777,8 Apr 2026,Harbour,Butter croissant,1,3.75,
+10874,2026-01-19,MEADOW ST,butter croissant,3,$11.25,
+10651,15/07/2026,Market stall,spelt loaf,1,9.00,"gift; wrap"
+10308,19 Jan 2026,MARKET STALL,Cardamom bun,3,12.75,"gift; wrap"
+11875,09/02/2026,Harbour,country sourdough,1,"7,50","gift; wrap"
+11643,2026-04-14,Harbour,Cardamom bun,2,$8.50,"said ""no seeds"""
+11986,20 Apr 2026,Market stall,spelt loaf,6,$54.00,
+12043,22/06/2026, Harbour ,Spelt loaf,3,27.00,"said ""no seeds"""
+11967,13 May 2026,Meadow St,spelt loaf,8,72.00,phone order
+12639,2026-10-18,Market stall,cardamom bun,10,"42,50",
+12686,2026-04-23,MEADOW ST,spelt loaf,1,9.00,"gift; wrap"
+12657,5 Jun 2026, Market stall ,Spelt loaf,6,$54.00,phone order
+10722,26 Oct 2026,MARKET STALL,spelt loaf,8,72.00,
+10841,2026-01-14,Market stall,Cardamom bun,6,25.50,
+12505,25/02/2026,Market stall,Country sourdough,1,7.50,"gift; wrap"
+12604,23/10/2026,Market stall,Seeded rye,6,48.00,"gift; wrap"
+10868,2026-02-05,HARBOUR,Cardamom bun,3,$12.75,phone order
+12522,2026-03-08,Market stall,Butter croissant,2,"7,50",
+10928,2026-11-28,HARBOUR,Country sourdough,9,67.50,
+10916,23/02/2026,Market stall,Butter croissant,8,30.00,phone order
+10372,2026-06-21, Meadow St ,Seeded rye,6,"48,00",
+11842,1 Apr 2026,Market stall,Seeded rye,5,$40.00,
+10199,2026-05-14,Meadow St,Cardamom bun,11,46.75,
+10686,04/08/2026,Harbour,Cardamom bun,5,21.25,"gift; wrap"
+10619,07/02/2026,Meadow St,Country sourdough,6,45.00,"gift; wrap"
+11563,28 Aug 2026, Meadow St ,Country sourdough,1,"7,50","said ""no seeds"""
+12437,16/11/2026, Meadow St ,Cardamom bun,1,4.25,"gift; wrap"
+11800,07/06/2026,Harbour,seeded rye,8,$64.00,
+10838,11 Feb 2026,MARKET STALL,spelt loaf,10,90.00,
+11941,2026-11-20,HARBOUR,Cardamom bun,5,21.25,
+11890,2026-03-12,Market stall,seeded rye,12,$96.00,phone order
+11977,23 Aug 2026,MEADOW ST,Seeded rye,5,$40.00,"gift; wrap"
+10982,20/06/2026,Harbour,spelt loaf,9,81.00,phone order
+10245,2026-03-12, Meadow St ,butter croissant,5,"18,75",phone order
+12354,21/06/2026,MEADOW ST,Spelt loaf,6,54.00,
+10309,21 Sep 2026, Harbour ,Cardamom bun,5,$21.25,"gift; wrap"
+12676,3 Oct 2026,HARBOUR,Cardamom bun,1,"4,25","said ""no seeds"""
+10595,28 Feb 2026,Meadow St,Seeded rye,5,40.00,
+10165,3 Feb 2026, Market stall ,Seeded rye,7,"56,00",
+10738,2026-06-16,Meadow St,Seeded rye,9,"72,00",
+10748,2026-05-16,MARKET STALL,spelt loaf,9,$81.00,
+11000,2026-11-04,Harbour,Cardamom bun,1,4.25,"said ""no seeds"""
+10594,28 Jul 2026,MEADOW ST,spelt loaf,11,"99,00","gift; wrap"
+11398,11 Jun 2026,Harbour,butter croissant,3,$11.25,
+10078,19 May 2026, Meadow St ,spelt loaf,4,"36,00",phone order
+12186,15/04/2026,Meadow St,Butter croissant,9,33.75,
+12028,27 Nov 2026, Meadow St ,butter croissant,6,22.50,phone order
+11860,10 Sep 2026,HARBOUR,Spelt loaf,11,$99.00,
+11613,2026-04-23,Market stall,Spelt loaf,4,$36.00,
+12242,12/11/2026,Market stall,Spelt loaf,1,9.00,"said ""no seeds"""
+12040,22 Mar 2026,Meadow St,Seeded rye,3,$24.00,
+12610,17/11/2026,Market stall,cardamom bun,10,42.50,"said ""no seeds"""
+11020,17 Jun 2026, Harbour ,Butter croissant,6,"22,50",
+11332,5 May 2026,Market stall,Butter croissant,3,$11.25,
+10623,2026-08-10,Harbour,country sourdough,2,15.00,
+10056,1 Mar 2026,Market stall,Cardamom bun,8,34.00,
+12359,2026-10-08,Market stall,Seeded rye,8,64.00,"gift; wrap"
+11380,10 Feb 2026,Harbour,Country sourdough,2,$15.00,"said ""no seeds"""
+12630,2026-08-11,MEADOW ST,Cardamom bun,7,"29,75",
+12613,12/10/2026,Market stall,Seeded rye,4,$32.00,
+10905,6 Aug 2026,Harbour,Cardamom bun,4,$17.00,
+11017,14 Feb 2026,Meadow St,Spelt loaf,10,90.00,phone order
+12392,15/06/2026,Harbour,Butter croissant,2,"7,50","said ""no seeds"""
+10662,25 May 2026, Meadow St ,Spelt loaf,2,18.00,"gift; wrap"
+10993,2026-06-28,Market stall,Seeded rye,11,88.00,"said ""no seeds"""
+12537,16/06/2026,Meadow St,country sourdough,4,30.00,phone order
+10121,27 Feb 2026, Harbour ,Spelt loaf,9,$81.00,"gift; wrap"
+12373,2026-06-23,Market stall,Spelt loaf,9,"81,00",
+11693,2026-02-03,Market stall,Butter croissant,3,11.25,
+10729,2026-07-13, Meadow St ,Country sourdough,8,60.00,"said ""no seeds"""
+11390,11/05/2026, Meadow St ,Butter croissant,9,$33.75,
+11898,05/08/2026,Meadow St,Spelt loaf,8,"72,00",
+12470,14 Jul 2026,MEADOW ST,spelt loaf,10,90.00,
+10306,17 Nov 2026,HARBOUR,Butter croissant,6,$22.50,"said ""no seeds"""
+12017,18 May 2026, Harbour ,Butter croissant,12,45.00,"gift; wrap"
+12303,2026-03-03,Meadow St,Country sourdough,1,7.50,
+10288,23 Jun 2026,Market stall,cardamom bun,11,$46.75,"said ""no seeds"""
+12400,13 Jan 2026,Harbour,seeded rye,7,"56,00",
+10632,21 May 2026,Harbour,spelt loaf,9,"81,00",
+12540,22/10/2026,HARBOUR,Seeded rye,12,96.00,"said ""no seeds"""
+12249,19 Apr 2026,Harbour,butter croissant,6,$22.50,
+11609,7 Jul 2026,Meadow St,Cardamom bun,1,4.25,"gift; wrap"
+12393,27/01/2026,Harbour,Country sourdough,8,$60.00,phone order
+10645,22/05/2026,MEADOW ST,spelt loaf,2,18.00,
+11305,22 Feb 2026,Meadow St,cardamom bun,3,12.75,phone order
+12611,2026-09-07,Harbour,seeded rye,6,48.00,
+10742,2026-02-05,Meadow St,Spelt loaf,4,"36,00",phone order
+10854,1 Jan 2026,Market stall,Butter croissant,7,26.25,
+12279,14/11/2026, Market stall ,Spelt loaf,7,63.00,phone order
+12538,28/05/2026,MARKET STALL,Spelt loaf,6,$54.00,"said ""no seeds"""
+10591,25 Nov 2026, Market stall ,country sourdough,5,37.50,
+12396,2026-05-23, Meadow St ,Butter croissant,1,3.75,
+11940,2026-05-22,MEADOW ST,Seeded rye,8,64.00,
+11388,2026-06-24,Meadow St,Seeded rye,2,"16,00",phone order
+10119,24 Apr 2026,Market stall,butter croissant,9,"33,75",
+12343,2026-03-17,Market stall,Butter croissant,3,$11.25,
+11853,05/11/2026,MARKET STALL,cardamom bun,3,12.75,
+10212,07/08/2026, Market stall ,Cardamom bun,1,"4,25",
+12632,2026-05-03,Harbour,Butter croissant,7,$26.25,
+11586,1 Feb 2026,HARBOUR,Seeded rye,5,$40.00,"gift; wrap"
+11603,17 Oct 2026, Market stall ,Seeded rye,3,24.00,
+12000,13/10/2026,Harbour,Country sourdough,8,60.00,
+11524,16 Aug 2026,MARKET STALL,country sourdough,10,75.00,"gift; wrap"
+11817,6 Jul 2026, Harbour ,Country sourdough,12,"90,00","said ""no seeds"""
+11782,2026-06-16,MARKET STALL,Spelt loaf,10,$90.00,"said ""no seeds"""
+12456,27 Oct 2026,HARBOUR,Seeded rye,12,"96,00",
+12602,22/08/2026, Harbour ,seeded rye,2,"16,00","gift; wrap"
+12646,2026-07-14, Market stall ,Cardamom bun,2,"8,50",
+12353,19 Oct 2026,Market stall,butter croissant,3,$11.25,
+10753,14 Sep 2026, Harbour ,Butter croissant,1,"3,75",
+10941,2026-03-15, Harbour ,cardamom bun,2,$8.50,"said ""no seeds"""
+10208,08/07/2026,HARBOUR,Seeded rye,2,16.00,
+12381,2026-03-16,HARBOUR,Country sourdough,1,$7.50,
+11389,26 Aug 2026, Market stall ,spelt loaf,9,$81.00,
+10612,2026-09-21,Meadow St,Seeded rye,10,80.00,"said ""no seeds"""
+11406,26/06/2026,HARBOUR,Country sourdough,2,15.00,phone order
+10835,01/06/2026,Meadow St,Country sourdough,9,"67,50","said ""no seeds"""
+10665,8 Aug 2026, Market stall ,Seeded rye,8,"64,00",
+10855,19/09/2026, Meadow St ,cardamom bun,9,38.25,"said ""no seeds"""
+12640,24/03/2026,Market stall,country sourdough,8,$60.00,
+12337,26 Jan 2026,MEADOW ST,Seeded rye,11,($88.00),
+10059,2026-08-09,Harbour,Seeded rye,6,"(48,00)","gift; wrap"
+11183,06/02/2026,Harbour,country sourdough,12,"90,00",phone order
+12695,20/10/2026, Market stall ,Cardamom bun,5,$21.25,"gift; wrap"
+12049,02/02/2026,Harbour,Cardamom bun,10,42.50,
+11995,2026-07-26,Market stall,Seeded rye,11,88.00,
+12388,2026-08-11,MARKET STALL,seeded rye,4,32.00,
+10046,28 Sep 2026, Harbour ,Country sourdough,5,37.50,"said ""no seeds"""
+11559,11 Feb 2026,Market stall,Cardamom bun,1,"4,25","said ""no seeds"""
+11784,10 Mar 2026, Meadow St ,Country sourdough,7,52.50,
+12672,8 Jan 2026,Harbour,butter croissant,9,"33,75","said ""no seeds"""
+12637,07/05/2026, Harbour ,country sourdough,12,"90,00",
+11156,26/04/2026,Meadow St,Cardamom bun,2,8.50,
+11010,08/10/2026,MEADOW ST,butter croissant,9,$33.75,
+12356,2026-01-03, Meadow St ,Cardamom bun,1,$4.25,
+10176,1 Mar 2026,HARBOUR,butter croissant,12,"45,00",
+11011,27 Jan 2026,MARKET STALL,Seeded rye,10,80.00,"gift; wrap"
+10726,2026-07-09, Market stall ,cardamom bun,8,34.00,
+11206,2026-10-21,Meadow St,Seeded rye,11,$88.00,
+10055,24/01/2026,Harbour,Country sourdough,8,60.00,"said ""no seeds"""
+11350,26 Sep 2026,Harbour,Country sourdough,10,"(75,00)",
+12019,25/06/2026,Meadow St,Spelt loaf,9,81.00,phone order
+11670,2026-07-11,MEADOW ST,spelt loaf,10,90.00,"said ""no seeds"""
+12617,2026-06-23, Meadow St ,Country sourdough,5,37.50,"said ""no seeds"""
+10778,28/03/2026,Market stall,spelt loaf,2,$18.00,
+12735,16/07/2026,MEADOW ST,Spelt loaf,5,-45.00,
+12285,16 Jun 2026, Meadow St ,Seeded rye,3,24.00,"gift; wrap"
+11002,04/10/2026,MARKET STALL,Country sourdough,7,52.50,
+11411,2026-04-14, Meadow St ,Seeded rye,1,"8,00",phone order
+11415,7 May 2026,HARBOUR,Seeded rye,11,"88,00","gift; wrap"
+10697,6 Jun 2026,Market stall,Spelt loaf,12,108.00,"gift; wrap"
+12442,2026-06-10, Market stall ,Spelt loaf,3,27.00,"said ""no seeds"""
+11568,2026-09-12,Meadow St,seeded rye,12,"96,00",phone order
+12295,18/10/2026,Meadow St,spelt loaf,2,"18,00","said ""no seeds"""
+12190,26 Jan 2026,MARKET STALL,spelt loaf,4,36.00,"gift; wrap"
+11979,2026-06-19,Meadow St,Spelt loaf,4,"36,00",
+11705,2 Aug 2026,MEADOW ST,Cardamom bun,11,$46.75,"said ""no seeds"""
+12526,2026-04-11,MEADOW ST,Country sourdough,9,67.50,"said ""no seeds"""
+10032,2026-02-14,MEADOW ST,Country sourdough,4,$30.00,
+11113,2026-06-14,Meadow St,Butter croissant,5,$18.75,"said ""no seeds"""
+12692,26 Oct 2026,Meadow St,Seeded rye,11,$88.00,"gift; wrap"
+10090,9 Nov 2026,Meadow St,seeded rye,8,64.00,
+12328,27/08/2026,Market stall,Butter croissant,1,3.75,"gift; wrap"
+10711,06/05/2026,MEADOW ST,Butter croissant,1,3.75,phone order
+10671,16 Jun 2026,Meadow St,Cardamom bun,1,$4.25,
+11281,01/07/2026,Meadow St,Country sourdough,11,$82.50,
+10676,18 Apr 2026, Meadow St ,butter croissant,11,$41.25,
+11280,2026-04-18,Market stall,Spelt loaf,1,9.00,
+12376,26 Sep 2026,Harbour,Butter croissant,7,26.25,"said ""no seeds"""
+10029,2026-09-10,Harbour,Country sourdough,10,75.00,
+12219,2026-09-01,Harbour,cardamom bun,3,"12,75",
+12175,04/09/2026,Harbour,country sourdough,9,67.50,"gift; wrap"
+12608,2026-07-03,Harbour,country sourdough,10,"75,00",
+10600,2026-05-04,Meadow St,spelt loaf,12,$108.00,
+11372,2026-04-28,HARBOUR,cardamom bun,9,"38,25",
+11539,28/07/2026,Harbour,Spelt loaf,3,$27.00,"said ""no seeds"""
+10068,28/03/2026, Meadow St ,spelt loaf,5,$45.00,phone order
+10316,22 Feb 2026,Meadow St,Butter croissant,9,33.75,
+11740,18/08/2026,Harbour,Butter croissant,11,"41,25",
+12696,24 Aug 2026,MARKET STALL,seeded rye,3,"24,00",phone order
+12010,19 Aug 2026, Market stall ,butter croissant,1,$3.75,
+11841,5 Feb 2026, Harbour ,Seeded rye,8,64.00,
+12223,2026-08-21, Market stall ,Country sourdough,8,60.00,phone order
+11171,12/04/2026,MEADOW ST,Cardamom bun,8,$34.00,
+11087,15 Feb 2026,Meadow St,Country sourdough,8,60.00,"gift; wrap"
+12404,9 Mar 2026,Market stall,spelt loaf,10,$90.00,"said ""no seeds"""
+10875,2026-06-15, Meadow St ,Seeded rye,6,($48.00),"said ""no seeds"""
+12634,23 Jul 2026,MEADOW ST,cardamom bun,2,"8,50",
+12504,20 Aug 2026,HARBOUR,Cardamom bun,11,46.75,"gift; wrap"
+12490,2026-01-10,Harbour,cardamom bun,6,$25.50,phone order
+10870,27/10/2026, Market stall ,Country sourdough,7,"52,50",
+10670,28 Sep 2026,Harbour,Butter croissant,2,"7,50","gift; wrap"
+10332,20/10/2026,MARKET STALL,Cardamom bun,5,21.25,
+12600,2026-03-25,Market stall,Spelt loaf,6,54.00,phone order
+12702,2026-07-28,Meadow St,Butter croissant,11,$41.25,"said ""no seeds"""
+11669,2026-08-13,MEADOW ST,Cardamom bun,6,25.50,
+10299,2026-05-17,HARBOUR,cardamom bun,5,"21,25",
+12191,23/09/2026,HARBOUR,Spelt loaf,7,"63,00","gift; wrap"
+12474,2026-02-26,MARKET STALL,Butter croissant,6,22.50,
+11203,15 Oct 2026,HARBOUR,Spelt loaf,3,"27,00","gift; wrap"
+11520,2026-03-09,Market stall,Seeded rye,4,32.00,phone order
+12507,25/01/2026,Market stall,spelt loaf,2,"18,00",
+12159,2026-08-01,Meadow St,spelt loaf,8,$72.00,
+12615,2026-02-01,Market stall,Spelt loaf,12,108.00,
+12517,22 Nov 2026,MEADOW ST,country sourdough,2,15.00,
+12528,28 Jan 2026,Harbour,Country sourdough,8,"60,00",
+12366,4 Jan 2026,Market stall,spelt loaf,5,$45.00,
+12687,2026-09-23,Meadow St,spelt loaf,1,9.00,
+11717,22/08/2026,Meadow St,seeded rye,2,"16,00",
+11382,16/08/2026,Harbour,Seeded rye,4,"32,00",
+12628,2026-11-24,Market stall,Butter croissant,4,15.00,phone order
+11622,2026-01-21, Market stall ,Cardamom bun,11,$46.75,"gift; wrap"
+12372,15/07/2026, Meadow St ,Spelt loaf,2,18.00,"gift; wrap"
+11105,2026-01-23, Harbour ,butter croissant,5,$18.75,
+10631,12 Jan 2026, Harbour ,Butter croissant,1,3.75,
+11312,07/11/2026,Market stall,country sourdough,2,"15,00",phone order
+10260,2026-03-17,Harbour,Seeded rye,9,"72,00","gift; wrap"
+10643,2026-02-06,Meadow St,cardamom bun,6,$25.50,
+12050,2026-01-28, Harbour ,Spelt loaf,11,$99.00,"gift; wrap"
+10603,2026-05-21,Harbour,Cardamom bun,8,"34,00","gift; wrap"
+12036,2026-04-21,Harbour,Country sourdough,9,$67.50,"said ""no seeds"""
+10871,18 Oct 2026, Meadow St ,Seeded rye,3,$24.00,
+10377,4 Apr 2026,HARBOUR,Butter croissant,3,$11.25,
+10155,2026-04-17,Harbour,Country sourdough,3,$22.50,phone order
+12619,2026-02-01,Meadow St,butter croissant,3,"11,25",
+12325,14/11/2026,MARKET STALL,spelt loaf,8,72.00,phone order
+10687,1 Sep 2026,Market stall,cardamom bun,10,"42,50",
+10775,2026-01-11,Harbour,spelt loaf,5,45.00,phone order
+12712,25 Oct 2026,Market stall,Spelt loaf,7,63.00,phone order
+10134,2026-04-17, Market stall ,Spelt loaf,9,$81.00,phone order
+12724,26/02/2026,MEADOW ST,Cardamom bun,12,51.00,
+11284,6 May 2026,MEADOW ST,Butter croissant,4,15.00,
+11656,2026-08-26, Harbour ,Cardamom bun,12,"51,00",phone order
+10218,2026-07-26, Meadow St ,Cardamom bun,6,"25,50",
+10981,2026-09-22, Harbour ,country sourdough,2,$15.00,
+10400,2026-01-07,Meadow St,Butter croissant,2,7.50,"gift; wrap"
+12533,23/01/2026, Harbour ,Butter croissant,10,37.50,phone order
+11387,18/08/2026,Market stall,Cardamom bun,4,17.00,
+11418,09/02/2026, Harbour ,Spelt loaf,1,"9,00","gift; wrap"
+10848,2026-08-02, Harbour ,Cardamom bun,6,$25.50,phone order
+12636,2026-06-20,Market stall,country sourdough,5,$37.50,
+11279,2026-11-04,Meadow St,Butter croissant,6,$22.50,
+12531,2026-04-25, Market stall ,Spelt loaf,8,72.00,phone order
+11379,6 Feb 2026,Harbour,Seeded rye,12,"96,00",
+12710,14/08/2026, Harbour ,Country sourdough,3,$22.50,
+10524,02/09/2026,Market stall,Butter croissant,2,"7,50",
+11511,2026-05-28,Market stall,spelt loaf,12,108.00,
+11542,27/06/2026,Market stall,Butter croissant,5,"18,75",
+12506,16 Sep 2026,Harbour,Cardamom bun,5,21.25,"said ""no seeds"""
+12412,22/03/2026,HARBOUR,country sourdough,8,60.00,phone order
+10130,08/07/2026,Harbour,Seeded rye,2,16.00,"said ""no seeds"""
+12044,6 Mar 2026,Market stall,Cardamom bun,5,"21,25",
+12635,21 Sep 2026,MARKET STALL,Spelt loaf,1,9.00,
+11681,2 Jun 2026, Market stall ,Country sourdough,4,$30.00,
+10297,12 Sep 2026, Harbour ,Country sourdough,6,45.00,
+12542,11 Apr 2026,Market stall,Country sourdough,4,"30,00","gift; wrap"
+10283,8 Aug 2026,HARBOUR,Butter croissant,6,$22.50,"said ""no seeds"""
+12740,01/10/2026,MEADOW ST,Spelt loaf,12,108.00,"said ""no seeds"""
+11373,5 May 2026,Market stall,spelt loaf,8,$72.00,"said ""no seeds"""
+10767,22/01/2026,Meadow St,Seeded rye,3,$24.00,"gift; wrap"
+11295,2026-07-16,Market stall,Butter croissant,7,$26.25,
+12294,2026-08-16, Harbour ,seeded rye,12,$96.00,
+12038,25/07/2026, Harbour ,Spelt loaf,3,27.00,phone order
+10470,2026-08-14, Market stall ,Cardamom bun,12,51.00,
+11176,25/07/2026,Meadow St,country sourdough,4,30.00,
+12329,03/11/2026,Meadow St,seeded rye,5,"40,00",
+12237,07/07/2026, Meadow St ,Spelt loaf,10,"90,00",phone order
+10044,21/03/2026,Harbour,cardamom bun,2,$8.50,
+10466,28 Nov 2026,Market stall,Country sourdough,12,90.00,phone order
+10252,10/08/2026,Meadow St,Seeded rye,12,96.00,
+12264,2026-02-15,Harbour,Cardamom bun,9,"38,25",
+12545,11/10/2026,Meadow St,Cardamom bun,11,$46.75,phone order
+11885,2026-10-22, Market stall ,seeded rye,6,$48.00,phone order
+12495,2026-04-17,HARBOUR,Cardamom bun,7,"29,75",
+11278,05/04/2026,Harbour,Butter croissant,6,"22,50",
+11393,2026-09-19,HARBOUR,Spelt loaf,2,"18,00","said ""no seeds"""
+12593,2026-09-25,MEADOW ST,Cardamom bun,10,$42.50,
+11837,25/04/2026,HARBOUR,Country sourdough,5,$37.50,"said ""no seeds"""
+12727,18 Jan 2026,Market stall,Seeded rye,2,"16,00",
+10587,3 Jun 2026, Harbour ,Seeded rye,10,80.00,phone order
+11879,28 Jul 2026,Market stall,spelt loaf,7,"63,00",phone order
+10940,5 May 2026, Meadow St ,seeded rye,3,$24.00,"gift; wrap"
+12700,21/04/2026, Meadow St ,Country sourdough,12,"90,00",
+12241,11/09/2026, Market stall ,Country sourdough,11,82.50,
+10877,01/01/2026,MARKET STALL,Spelt loaf,9,81.00,phone order
+12718,27/06/2026,Meadow St,Cardamom bun,8,"34,00",
+12586,23/10/2026,Harbour,Butter croissant,4,"15,00",
+11825,2026-08-18, Meadow St ,Butter croissant,10,37.50,phone order
+10732,2026-01-21,Market stall,country sourdough,11,"82,50","said ""no seeds"""
+10225,2026-04-28,Harbour,country sourdough,5,37.50,
+11797,2026-01-14,Meadow St,Seeded rye,11,88.00,
+11408,2026-03-28,MEADOW ST,Seeded rye,1,8.00,
+10926,25/08/2026,Meadow St,spelt loaf,10,"90,00",phone order
+11311,2026-06-24,MEADOW ST,Cardamom bun,4,$17.00,
+11409,21 Apr 2026,Harbour,Butter croissant,3,"11,25","gift; wrap"
+11911,2026-11-23,HARBOUR,butter croissant,6,($22.50),
+10542,2026-08-20,Meadow St,seeded rye,2,"16,00","said ""no seeds"""
+10931,21/04/2026,Harbour,Spelt loaf,5,"45,00",
+11154,2026-06-12,Meadow St,Country sourdough,5,37.50,phone order
+10388,2026-11-07, Market stall ,Butter croissant,12,$45.00,phone order
+10865,2026-08-02, Meadow St ,Cardamom bun,11,"46,75",
+11349,2026-10-11,Market stall,Spelt loaf,4,"36,00",
+11315,6 Jul 2026,MEADOW ST,cardamom bun,10,"42,50",
+12704,19/07/2026,HARBOUR,cardamom bun,6,25.50,"said ""no seeds"""
+11585,2026-08-17,MEADOW ST,cardamom bun,5,21.25,
+10338,2026-10-23,HARBOUR,cardamom bun,1,$4.25,
+12431,15/05/2026, Harbour ,butter croissant,12,($45.00),"gift; wrap"
+12711,15 Sep 2026,Market stall,Spelt loaf,4,"36,00",
+12684,8 Aug 2026, Harbour ,Seeded rye,8,64.00,
+12669,14/01/2026, Meadow St ,Seeded rye,11,88.00,
+10691,1 Jun 2026,MEADOW ST,country sourdough,9,-67.50,phone order
+11121,1 Oct 2026, Harbour ,Cardamom bun,5,$21.25,"gift; wrap"
+11683,13 Oct 2026, Harbour ,Country sourdough,12,90.00,"gift; wrap"
+11861,22 Jan 2026, Market stall ,Butter croissant,2,7.50,"gift; wrap"
+11620,05/04/2026, Harbour ,Spelt loaf,9,$81.00,phone order
+12568,27 Mar 2026,Market stall,cardamom bun,9,$38.25,phone order
+10019,12/03/2026,Harbour,Seeded rye,8,"64,00",
+10476,20/01/2026, Meadow St ,Butter croissant,12,45.00,
+12561,7 Jan 2026,MARKET STALL,Cardamom bun,2,"8,50","said ""no seeds"""
+10611,2026-04-21, Meadow St ,Country sourdough,1,7.50,
+11522,01/09/2026,Meadow St,Country sourdough,1,$7.50,"gift; wrap"
+12728,2026-08-13,HARBOUR,seeded rye,7,$56.00,phone order
+10097,25 Aug 2026,Harbour,Seeded rye,2,$16.00,
+11611,2026-02-16, Market stall ,Spelt loaf,5,$45.00,
+10263,2026-09-03,HARBOUR,Spelt loaf,5,$45.00,"gift; wrap"
+12054,04/11/2026,MARKET STALL,Cardamom bun,5,"21,25","gift; wrap"
+10082,1 Jul 2026,Meadow St,Spelt loaf,1,9.00,phone order
+10638,4 Jan 2026,HARBOUR,spelt loaf,8,"72,00",phone order
+12161,2026-02-01, Meadow St ,Cardamom bun,6,25.50,
+11074,2026-07-27,Market stall,spelt loaf,1,$9.00,
+11367,2026-11-23,Market stall,Cardamom bun,2,8.50,"gift; wrap"
+11552,16/11/2026, Meadow St ,Seeded rye,6,"48,00",
+10669,21 Jun 2026,Market stall,Butter croissant,5,18.75,"gift; wrap"
+10344,2026-07-04,Market stall,Cardamom bun,4,$17.00,phone order
+12922,2026-08-01,Market stall,Seeded rye,4,"32,00",phone order
+10569,28/01/2026,Market stall,butter croissant,1,$3.75,
+11207,11 Aug 2026, Meadow St ,Cardamom bun,4,$17.00,
+10584,2026-03-27, Market stall ,Cardamom bun,10,"42,50","said ""no seeds"""
+11824,2026-02-17,Harbour,Spelt loaf,8,72.00,
+12614,2026-03-03,Market stall,country sourdough,5,$37.50,
+12423,2026-03-07,MARKET STALL,Cardamom bun,3,"12,75",
+10066,26 Mar 2026, Meadow St ,butter croissant,10,"37,50",phone order
+12492,2026-04-15,HARBOUR,Butter croissant,12,45.00,
+11528,2026-01-25,Market stall,country sourdough,8,$60.00,phone order
+10717,9 Oct 2026, Meadow St ,butter croissant,12,$45.00,
+11888,07/05/2026,MARKET STALL,Country sourdough,12,"90,00",
+10369,2026-09-13, Harbour ,country sourdough,7,52.50,
+12048,19/07/2026,MEADOW ST,Butter croissant,4,$15.00,
+11743,21/04/2026,Meadow St,Butter croissant,6,($22.50),"gift; wrap"
+10667,24/01/2026,HARBOUR,cardamom bun,12,"51,00","said ""no seeds"""
+11384,28/10/2026,MARKET STALL,Butter croissant,8,30.00,
+11029,2026-11-21, Meadow St ,Cardamom bun,1,$4.25,"said ""no seeds"""
+11324,06/08/2026,Meadow St,Country sourdough,12,"90,00","gift; wrap"
+12689,9 Aug 2026, Harbour ,Cardamom bun,6,$25.50,
+10227,10/10/2026,Harbour,Country sourdough,2,15.00,
+12858,2026-10-08,Harbour,Spelt loaf,2,$18.00,phone order
+10878,18/01/2026,Market stall,Seeded rye,2,"16,00",
+10112,2026-05-23, Market stall ,seeded rye,2,$16.00,"said ""no seeds"""
+12842,16/10/2026, Harbour ,Country sourdough,8,$60.00,
+11838,2026-02-08,Market stall,spelt loaf,2,18.00,
+12374,2026-04-09,MEADOW ST,Spelt loaf,1,$9.00,
+12879,2026-04-05,HARBOUR,Spelt loaf,10,90.00,
+11333,07/05/2026,MARKET STALL,seeded rye,7,56.00,
+12850,23 Feb 2026, Harbour ,butter croissant,9,$33.75,
+11405,2026-04-20,MEADOW ST,butter croissant,2,7.50,
+10781,19/08/2026,MEADOW ST,spelt loaf,5,"45,00","said ""no seeds"""
+10737,07/08/2026, Market stall ,Seeded rye,1,$8.00,
+12874,03/01/2026,Meadow St,Spelt loaf,12,"108,00",
+12888,08/04/2026,Market stall,Country sourdough,2,15.00,phone order
+12875,7 May 2026, Meadow St ,Cardamom bun,1,$4.25,
+11185,2026-11-11, Harbour ,Spelt loaf,6,"54,00","gift; wrap"
+12419,06/09/2026,Market stall,Country sourdough,10,75.00,phone order
+11792,27/03/2026,HARBOUR,Seeded rye,12,96.00,"gift; wrap"
+12034,2026-09-20,Market stall,Spelt loaf,12,"108,00","gift; wrap"
+10794,2026-01-02,Harbour,Butter croissant,6,"22,50",
+12385,2026-08-09,Meadow St,Country sourdough,2,15.00,
+12003,04/07/2026,MEADOW ST,seeded rye,10,"80,00",
+12867,2026-03-25,Market stall,seeded rye,10,"80,00",
+10951,2026-06-14,MARKET STALL,seeded rye,8,"64,00",
+10444,2026-10-21,Meadow St,Spelt loaf,5,45.00,
+12738,7 Jan 2026,Market stall,Cardamom bun,7,"29,75","said ""no seeds"""
+11335,06/06/2026,Meadow St,Seeded rye,9,$72.00,
+12292,07/11/2026,Market stall,Cardamom bun,5,"21,25","gift; wrap"
+11346,05/11/2026,Meadow St,cardamom bun,12,$51.00,phone order
+12592,24/06/2026,Market stall,Country sourdough,2,15.00,
+12443,12 Apr 2026,MARKET STALL,butter croissant,8,30.00,
+11774,19 May 2026, Meadow St ,Butter croissant,7,26.25,phone order
+12707,2026-06-09,Meadow St,country sourdough,6,$45.00,
+10969,2026-03-04,Market stall,Cardamom bun,12,"51,00",
+12582,24 Jun 2026, Market stall ,butter croissant,12,$45.00,
+10364,13/09/2026,HARBOUR,Butter croissant,11,"41,25","said ""no seeds"""
+10924,23/09/2026, Harbour ,Cardamom bun,6,25.50,phone order
+11213,2026-10-13,MARKET STALL,spelt loaf,4,36.00,
+11608,28/01/2026,HARBOUR,Seeded rye,2,16.00,"gift; wrap"
+11109,24 Aug 2026,MARKET STALL,Seeded rye,2,16.00,"said ""no seeds"""
+11299,22 Mar 2026, Harbour ,Seeded rye,2,$16.00,"gift; wrap"
+12674,01/05/2026,Market stall,Cardamom bun,5,$21.25,
+11040,14/08/2026,MARKET STALL,Butter croissant,12,45.00,
+12930,2026-04-03, Harbour ,Butter croissant,10,$37.50,"said ""no seeds"""
+12647,2026-05-16,Market stall,Spelt loaf,12,$108.00,"said ""no seeds"""
+10733,2026-05-14,MARKET STALL,Country sourdough,1,7.50,
+11634,06/11/2026,Market stall,Cardamom bun,8,34.00,phone order
+10408,2026-07-22, Market stall ,Butter croissant,4,15.00,"said ""no seeds"""
+12030,8 Jan 2026,Meadow St,Country sourdough,10,$75.00,
+11560,8 Nov 2026,Harbour,butter croissant,8,30.00,"gift; wrap"
+10999,18/11/2026, Market stall ,Spelt loaf,2,18.00,
+10519,14/10/2026, Harbour ,Cardamom bun,2,8.50,phone order
+10629,16/10/2026,Meadow St,Cardamom bun,4,17.00,"gift; wrap"
+10580,2026-06-16,Market stall,country sourdough,11,82.50,
+12854,26 Jun 2026,MEADOW ST,Butter croissant,7,$26.25,"said ""no seeds"""
+12668,2026-05-19,Meadow St,Butter croissant,11,"41,25",
+11050,5 Nov 2026,MEADOW ST,Seeded rye,2,"16,00",
+11562,2026-05-01, Meadow St ,Butter croissant,11,-41.25,"said ""no seeds"""
+12918,13/09/2026,MEADOW ST,Butter croissant,12,$45.00,"said ""no seeds"""
+10989,14 Feb 2026,Meadow St,Country sourdough,4,$30.00,phone order
+11642,14 Jun 2026,Market stall,Seeded rye,3,($24.00),
+12042,12/11/2026,Meadow St,Seeded rye,6,48.00,"gift; wrap"
+10166,14/07/2026,Meadow St,Seeded rye,1,8.00,
+10929,2026-04-27, Harbour ,country sourdough,12,"90,00",
+12455,19 Apr 2026,MARKET STALL,Spelt loaf,1,9.00,"said ""no seeds"""
+12622,2026-04-13,Market stall,country sourdough,4,"30,00",
+10221,2026-08-15,MARKET STALL,Butter croissant,6,$22.50,"said ""no seeds"""
+10789,25 Nov 2026,MARKET STALL,Seeded rye,5,"40,00","gift; wrap"
+10058,21/08/2026,Harbour,Country sourdough,10,"75,00",
+12290,2026-01-08,MEADOW ST,Butter croissant,1,$3.75,
+12389,13 Feb 2026, Meadow St ,Butter croissant,5,$18.75,phone order
+12360,2026-04-03, Meadow St ,seeded rye,3,$24.00,"said ""no seeds"""
+10720,06/05/2026,Market stall,seeded rye,2,"16,00",
+11749,20/11/2026, Meadow St ,country sourdough,8,$60.00,
+11927,11 May 2026,MARKET STALL,Cardamom bun,12,"51,00",phone order
+12714,2026-05-17,Meadow St,Seeded rye,6,$48.00,"said ""no seeds"""
+10590,21/04/2026, Harbour ,Country sourdough,12,$90.00,"gift; wrap"
+12448,16/05/2026,MARKET STALL,Country sourdough,9,"67,50","gift; wrap"
+11065,12/02/2026,MARKET STALL,spelt loaf,10,"90,00",phone order
+12904,14 Oct 2026,HARBOUR,Spelt loaf,5,$45.00,
+11834,2026-03-05,Meadow St,Cardamom bun,1,4.25,phone order
+12891,10/10/2026,Harbour,Country sourdough,7,$52.50,
+12809,1 Aug 2026,Market stall,cardamom bun,3,$12.75,"said ""no seeds"""
+10843,28/07/2026, Market stall ,Seeded rye,5,$40.00,
+10109,16/01/2026, Market stall ,Seeded rye,12,$96.00,
+12852,09/11/2026,Meadow St,Seeded rye,11,$88.00,
+11137,13 Jun 2026, Market stall ,country sourdough,10,75.00,"said ""no seeds"""
+11754,16/11/2026,MEADOW ST,Country sourdough,9,67.50,"gift; wrap"
+11168,2026-03-09,Market stall,Seeded rye,12,$96.00,
+10592,10 Jun 2026,Harbour,seeded rye,10,80.00,"gift; wrap"
+11106,2026-02-07, Meadow St ,cardamom bun,11,$46.75,
+10557,22 Feb 2026,Harbour,Seeded rye,9,72.00,"said ""no seeds"""
+11823,01/07/2026,HARBOUR,Spelt loaf,7,63.00,
+11993,2026-04-05, Meadow St ,Cardamom bun,12,"51,00",phone order
+12347,2026-09-04,MARKET STALL,Seeded rye,11,-88.00,phone order
+10273,23/07/2026,Harbour,cardamom bun,1,$4.25,phone order
+12164,2026-09-09,MEADOW ST,Spelt loaf,8,"72,00","said ""no seeds"""
+12009,19/10/2026,HARBOUR,Cardamom bun,10,"42,50",
+12721,17/06/2026,HARBOUR,Cardamom bun,2,8.50,
+12165,19 Apr 2026, Harbour ,Country sourdough,4,$30.00,"said ""no seeds"""
+10410,2026-01-27, Meadow St ,Cardamom bun,5,$21.25,phone order
+11712,04/11/2026,Meadow St,Cardamom bun,4,$17.00,
+11661,2026-07-24,Meadow St,country sourdough,10,75.00,"said ""no seeds"""
+10881,14 Jun 2026,Harbour,Spelt loaf,2,"18,00","gift; wrap"
+10759,3 Jul 2026,MARKET STALL,Cardamom bun,4,$17.00,
+10674,26 Nov 2026,Meadow St,Country sourdough,4,$30.00,phone order
+12860,2026-03-02, Meadow St ,Butter croissant,3,$11.25,"said ""no seeds"""
+11412,24 May 2026,Meadow St,Country sourdough,6,$45.00,"gift; wrap"
+11595,18 Oct 2026,MEADOW ST,country sourdough,6,$45.00,"gift; wrap"
+11397,21 Apr 2026, Meadow St ,butter croissant,11,"41,25","gift; wrap"
+11961,12 Sep 2026,MEADOW ST,Cardamom bun,9,"38,25",
+10425,2026-01-19,Market stall,Spelt loaf,6,$54.00,"said ""no seeds"""
+11748,2026-11-06,HARBOUR,Seeded rye,4,"32,00",
+10262,10 Apr 2026,HARBOUR,spelt loaf,1,"9,00","gift; wrap"
+12682,03/01/2026,Market stall,seeded rye,3,$24.00,phone order
+10137,7 Mar 2026, Market stall ,Butter croissant,4,"(15,00)",
+10681,13/09/2026,Meadow St,Seeded rye,2,$16.00,
+12703,2026-01-21,Market stall,Spelt loaf,4,$36.00,"said ""no seeds"""
+10975,01/11/2026,HARBOUR,country sourdough,4,"30,00","said ""no seeds"""
+10357,2026-07-02, Meadow St ,spelt loaf,1,$9.00,"gift; wrap"
+12324,18/06/2026,Harbour,Country sourdough,9,$67.50,
+10814,2 Apr 2026, Market stall ,Cardamom bun,9,38.25,"said ""no seeds"""
+11385,13/05/2026,Market stall,Spelt loaf,4,"36,00",
+10984,21 May 2026,Meadow St,Seeded rye,8,($64.00),"gift; wrap"
+10132,4 Jun 2026,Harbour,Cardamom bun,11,"46,75",phone order
+12016,16 Sep 2026,MEADOW ST,Country sourdough,12,90.00,
+11175,26 Nov 2026, Harbour ,Country sourdough,2,"15,00",
+11222,11 Apr 2026,HARBOUR,Spelt loaf,12,108.00,
+11974,06/01/2026, Market stall ,Country sourdough,8,$60.00,
+10128,2026-01-07, Harbour ,Seeded rye,9,"72,00",
+12794,08/02/2026,Meadow St,Cardamom bun,6,"25,50",
+12643,17 Jul 2026, Harbour ,Cardamom bun,6,"25,50",
+12037,23/07/2026, Harbour ,cardamom bun,5,($21.25),"gift; wrap"
+11564,6 Mar 2026,MARKET STALL,Seeded rye,4,$32.00,"gift; wrap"
+12671,16 Oct 2026,Harbour,Butter croissant,3,$11.25,
+11374,10 Feb 2026,Harbour,cardamom bun,7,$29.75,phone order
+10198,23/09/2026,HARBOUR,spelt loaf,6,54.00,
+11063,2026-08-13,Harbour,Country sourdough,3,$22.50,
+12906,21 Jul 2026,Harbour,Country sourdough,5,$37.50,"said ""no seeds"""
+10222,2026-03-15,MEADOW ST,cardamom bun,3,$12.75,"gift; wrap"
+12576,26 Oct 2026,Harbour,seeded rye,8,$64.00,
+11960,08/06/2026, Market stall ,Spelt loaf,8,$72.00,
+10895,2026-03-06,Market stall,cardamom bun,9,"38,25",
+11789,10 Jan 2026,MARKET STALL,Seeded rye,7,56.00,
+11019,20/03/2026,Meadow St,Butter croissant,3,11.25,
+11973,2026-08-25, Market stall ,Country sourdough,6,45.00,
+11919,11/02/2026, Harbour ,Spelt loaf,6,$54.00,"gift; wrap"
+12246,17/07/2026, Harbour ,Spelt loaf,1,$9.00,"gift; wrap"
+10574,08/01/2026,MARKET STALL,spelt loaf,12,108.00,
+11141,2026-01-23,Meadow St,Country sourdough,6,$45.00,
+12197,18 May 2026,Meadow St,country sourdough,3,$22.50,phone order
+11876,2026-08-24,HARBOUR,Cardamom bun,2,$8.50,
+12838,25/08/2026,Meadow St,butter croissant,2,7.50,"gift; wrap"
+10543,19/09/2026,MEADOW ST,Cardamom bun,3,"12,75",phone order
+11546,15/04/2026,Market stall,Spelt loaf,9,81.00,
+12499,2026-07-11,Harbour,spelt loaf,4,$36.00,
+12399,2026-07-15,HARBOUR,Spelt loaf,1,"9,00","said ""no seeds"""
+12564,2026-11-23,Harbour,Butter croissant,4,$15.00,"said ""no seeds"""
+11691,13 Nov 2026, Meadow St ,butter croissant,7,$26.25,phone order
+10140,15/03/2026,Market stall,Cardamom bun,12,$51.00,
+12939,4 Jul 2026,Market stall,Country sourdough,1,"7,50",
+10784,23/01/2026,Market stall,Spelt loaf,12,108.00,
+10866,18/10/2026,Market stall,butter croissant,9,"33,75",
+10367,2026-05-14,Harbour,seeded rye,6,48.00,
+11277,25/09/2026,Market stall,Seeded rye,12,96.00,
+10180,20 Oct 2026,Meadow St,butter croissant,10,"37,50",
+10782,02/03/2026,MEADOW ST,seeded rye,1,"8,00",
+11822,2026-07-06, Harbour ,Seeded rye,11,"88,00","gift; wrap"
+12414,2026-11-06,HARBOUR,Seeded rye,6,$48.00,
+11614,2026-08-01,Market stall,cardamom bun,3,12.75,
+11894,11 Apr 2026, Market stall ,Cardamom bun,1,"4,25",phone order
+10330,2026-05-03,MEADOW ST,butter croissant,5,18.75,
+12819,2026-09-23,MARKET STALL,cardamom bun,2,8.50,
+12889,28 Jan 2026, Market stall ,Cardamom bun,6,"25,50","gift; wrap"
+11621,2026-09-09,Market stall,spelt loaf,3,"27,00",phone order
+11828,19 Jul 2026,Market stall,Cardamom bun,4,17.00,
+10267,2026-05-23,Harbour,butter croissant,5,$18.75,phone order
+10202,2026-01-12,HARBOUR,country sourdough,4,$30.00,
+12024,14/11/2026,Meadow St,Cardamom bun,2,$8.50,phone order
+11306,2 Oct 2026,Harbour,Seeded rye,7,$56.00,phone order
+11375,2026-11-04, Market stall ,Seeded rye,2,16.00,
+12833,17 Feb 2026,HARBOUR,Butter croissant,8,"30,00","said ""no seeds"""
+10556,08/11/2026, Market stall ,Butter croissant,9,33.75,
+10641,20 Mar 2026,Harbour,Seeded rye,12,"96,00",
+10484,2026-09-22,HARBOUR,Butter croissant,8,$30.00,
+10174,24/09/2026,HARBOUR,Spelt loaf,12,$108.00,
+11078,2026-06-25,Market stall,Cardamom bun,9,"38,25",
+10216,2026-09-07,HARBOUR,Country sourdough,12,"90,00","gift; wrap"
+11981,2 Aug 2026, Market stall ,seeded rye,6,$48.00,"gift; wrap"
+11025,25/07/2026, Harbour ,Cardamom bun,9,$38.25,
+12251,3 Jul 2026,Market stall,Cardamom bun,7,"29,75",
+10172,2026-02-09,Harbour,Butter croissant,1,"3,75","said ""no seeds"""
+11330,2026-09-02,Harbour,Cardamom bun,10,"(42,50)","gift; wrap"
+12033,2026-03-10,MARKET STALL,Country sourdough,8,60.00,phone order
+11538,24 Jan 2026,Harbour,country sourdough,6,$45.00,
+10402,9 Jan 2026,Meadow St,Spelt loaf,4,36.00,"said ""no seeds"""
+10211,2026-08-04,Meadow St,Country sourdough,10,75.00,
+11848,11 Oct 2026,MARKET STALL,Country sourdough,10,75.00,
+12424,26 Feb 2026, Market stall ,butter croissant,4,15.00,
+10152,2026-01-07,Market stall,Spelt loaf,9,81.00,
+11816,7 Jul 2026,Market stall,Country sourdough,7,"52,50",
+10027,16 Aug 2026,MEADOW ST,Cardamom bun,3,"12,75",phone order
+10346,2026-05-10, Harbour ,Cardamom bun,7,"29,75",
+12896,2026-11-26,Market stall,Spelt loaf,7,"63,00",
+11165,2026-07-18,Market stall,Cardamom bun,10,$42.50,phone order
+11032,15/03/2026, Market stall ,Spelt loaf,5,"45,00",
+10084,2026-01-23,Harbour,country sourdough,7,52.50,
+11136,2026-10-05,Market stall,Country sourdough,3,$22.50,"gift; wrap"
+11483,17 Nov 2026, Meadow St ,cardamom bun,3,"(12,75)",
+11190,2026-07-02,Harbour,butter croissant,4,15.00,
+12228,18 Oct 2026,Harbour,Seeded rye,12,"96,00",
+12884,12/09/2026,MARKET STALL,Country sourdough,10,$75.00,"gift; wrap"
+11502,2026-10-23,MARKET STALL,country sourdough,3,22.50,
+11033,2026-04-07,Market stall,Cardamom bun,7,$29.75,"gift; wrap"
+10413,12 Feb 2026,MARKET STALL,spelt loaf,2,18.00,"gift; wrap"
+11925,09/01/2026,HARBOUR,Butter croissant,8,"30,00",phone order
+11212,5 Nov 2026, Market stall ,Seeded rye,12,$96.00,
+11716,06/03/2026,MEADOW ST,Seeded rye,10,"80,00",
+11831,15 Oct 2026,Market stall,Country sourdough,11,"82,50","gift; wrap"
+11030,2026-07-16, Harbour ,Cardamom bun,11,"46,75","said ""no seeds"""
+12756,27/06/2026,Meadow St,seeded rye,6,48.00,phone order
+11013,17 Sep 2026,Harbour,butter croissant,10,$37.50,
+12829,9 Oct 2026, Meadow St ,spelt loaf,9,81.00,
+10582,24 May 2026,Harbour,Cardamom bun,5,"21,25",phone order
+10827,2026-04-06,MEADOW ST,Country sourdough,8,60.00,
+12926,2026-07-03, Meadow St ,butter croissant,8,"30,00",
+12837,13 Jun 2026,Harbour,Seeded rye,8,$64.00,
+12351,2026-08-03, Market stall ,Country sourdough,11,"82,50",
+10081,19 Aug 2026,MARKET STALL,Cardamom bun,6,$25.50,"said ""no seeds"""
+12934,04/10/2026,MARKET STALL,spelt loaf,4,36.00,"said ""no seeds"""
+11994,2026-04-01,Harbour,Country sourdough,6,-45.00,phone order
+10656,2026-02-24,Harbour,Country sourdough,12,90.00,phone order
+12057,16 Jul 2026,Harbour,Country sourdough,7,52.50,
+12808,10/03/2026,Harbour,Seeded rye,9,72.00,
+12697,16 Jan 2026,Market stall,butter croissant,1,"3,75",
+12937,15/03/2026, Meadow St ,Country sourdough,1,7.50,
+10293,7 Jun 2026,MEADOW ST,country sourdough,4,30.00,"said ""no seeds"""
+10451,14/05/2026,Market stall,Country sourdough,11,$82.50,
+11008,25 Jan 2026, Meadow St ,Spelt loaf,1,$9.00,"said ""no seeds"""
+12733,15 Nov 2026, Market stall ,Butter croissant,5,$18.75,"gift; wrap"
+10073,3 Oct 2026, Meadow St ,Seeded rye,1,"8,00",phone order
+10015,7 Nov 2026,Meadow St,spelt loaf,5,45.00,phone order
+11024,2026-01-04,Harbour,Seeded rye,3,"24,00",
+11161,2026-08-25,Harbour,spelt loaf,5,$45.00,phone order
+10461,27/07/2026,Market stall,Seeded rye,11,$88.00,
+10153,18/03/2026,Market stall,Seeded rye,6,($48.00),phone order
+12195,2026-11-17, Harbour ,Butter croissant,12,"45,00",
+12181,14/04/2026,HARBOUR,Butter croissant,9,"33,75",
+12027,2026-10-25,Market stall,Cardamom bun,4,$17.00,
+12713,2026-09-09, Market stall ,spelt loaf,3,"27,00",
+11949,2026-11-15,Meadow St,Butter croissant,10,"37,50","gift; wrap"
+11285,13 Apr 2026, Meadow St ,Spelt loaf,3,"27,00",
+10962,16 Nov 2026, Meadow St ,Country sourdough,11,"82,50",
+11340,20/06/2026,Harbour,Seeded rye,5,$40.00,"said ""no seeds"""
+10187,05/03/2026, Market stall ,Seeded rye,2,"16,00",
+11177,13/10/2026,Harbour,seeded rye,3,$24.00,"gift; wrap"
+12001,2026-08-13,Harbour,Country sourdough,9,"67,50",
+12911,08/10/2026,MARKET STALL,Country sourdough,1,$7.50,
+12631,2026-06-28, Harbour ,Seeded rye,12,"96,00",
+10897,8 Mar 2026,Market stall,Cardamom bun,11,$46.75,phone order
+12018,2026-08-02,Harbour,Cardamom bun,5,"21,25","said ""no seeds"""
+12812,2026-03-03,Harbour,Spelt loaf,7,63.00,
+12839,14 Jan 2026,Harbour,Seeded rye,4,$32.00,
+10979,2026-05-28,HARBOUR,Spelt loaf,10,"90,00","said ""no seeds"""
+10512,9 Jan 2026, Market stall ,country sourdough,1,$7.50,"gift; wrap"
+11859,17 Oct 2026,Meadow St,Butter croissant,5,$18.75,
+11658,11 Oct 2026,Harbour,seeded rye,8,"64,00","gift; wrap"
+10731,2026-02-16,Market stall,country sourdough,9,"67,50",
+11654,06/10/2026, Harbour ,Seeded rye,7,$56.00,
+12312,2026-02-01, Market stall ,Butter croissant,11,41.25,"gift; wrap"
+12315,2026-05-07, Market stall ,Spelt loaf,12,-108.00,"said ""no seeds"""
+10359,28 Jul 2026,HARBOUR,Country sourdough,1,7.50,
+11830,10 Jan 2026,Harbour,butter croissant,12,"45,00",phone order
+11386,8 Jun 2026, Market stall ,Country sourdough,11,82.50,"gift; wrap"
+12828,26 Apr 2026,HARBOUR,Seeded rye,6,"48,00","said ""no seeds"""
+10455,11/02/2026,MEADOW ST,butter croissant,6,22.50,
+10531,20/09/2026,Harbour,country sourdough,3,22.50,
+11416,4 Jan 2026, Market stall ,butter croissant,7,26.25,
+10792,25 May 2026,MARKET STALL,country sourdough,8,$60.00,"said ""no seeds"""
+12698,11/11/2026, Meadow St ,butter croissant,12,"45,00",
+12899,2026-05-11,HARBOUR,Butter croissant,3,$11.25,"gift; wrap"
+10323,14/01/2026,Meadow St,Spelt loaf,5,"45,00","gift; wrap"
+10328,3 May 2026,MEADOW ST,spelt loaf,4,36.00,"said ""no seeds"""
+11198,2 Oct 2026, Market stall ,Spelt loaf,3,27.00,
+12722,2026-07-16,MEADOW ST,Seeded rye,9,"72,00",phone order
+10259,28 Sep 2026,MEADOW ST,Seeded rye,2,$16.00,phone order
+12653,8 Mar 2026,MARKET STALL,Butter croissant,10,$37.50,
+10038,28/04/2026,MARKET STALL,Country sourdough,9,67.50,"gift; wrap"
+10335,4 Feb 2026, Harbour ,Butter croissant,2,"7,50",
+10818,2026-02-15,Harbour,Butter croissant,9,$33.75,
+10995,2026-05-04, Meadow St ,cardamom bun,1,4.25,"said ""no seeds"""
+11400,2026-09-16,MARKET STALL,Butter croissant,4,15.00,
+10467,19 Aug 2026,Market stall,Seeded rye,6,48.00,phone order
+11877,13 Nov 2026,Market stall,Seeded rye,10,"80,00",
+10110,2026-07-08,Meadow St,Seeded rye,4,($32.00),
+12565,2026-10-06,Meadow St,Country sourdough,5,$37.50,"said ""no seeds"""
+12415,20/04/2026,MARKET STALL,Country sourdough,1,$7.50,"said ""no seeds"""
+12382,2026-08-23,Market stall,country sourdough,10,75.00,
+10859,2026-09-27,Meadow St,Spelt loaf,4,"36,00",
+12764,2 Apr 2026,HARBOUR,Cardamom bun,11,46.75,"gift; wrap"
+11602,2026-11-07, Meadow St ,Spelt loaf,6,$54.00,"gift; wrap"
+11827,26/07/2026,Market stall,Country sourdough,6,$45.00,
+12192,6 Jul 2026,Market stall,Country sourdough,9,"67,50","said ""no seeds"""
+12916,16/07/2026, Market stall ,cardamom bun,10,"42,50",phone order
+11494,2026-01-13, Market stall ,Seeded rye,9,"72,00",
+12726,2026-08-02,Harbour,Cardamom bun,1,"4,25",phone order
+11062,2026-02-05,Meadow St,seeded rye,8,"64,00",phone order
+11969,10 Nov 2026,HARBOUR,spelt loaf,3,$27.00,"gift; wrap"
+10816,2026-03-27,Harbour,Butter croissant,4,"15,00","gift; wrap"
+10579,12/10/2026,Market stall,Country sourdough,6,$45.00,"said ""no seeds"""
+11657,4 Oct 2026, Harbour ,Country sourdough,1,$7.50,"gift; wrap"
+12473,2026-07-11,Meadow St,Cardamom bun,1,"4,25","gift; wrap"
+11410,9 May 2026,HARBOUR,butter croissant,2,$7.50,
+11867,28/07/2026,Harbour,Country sourdough,11,82.50,"gift; wrap"
+11355,1 Mar 2026, Harbour ,Spelt loaf,8,-72.00,"said ""no seeds"""
+10175,09/06/2026,Market stall,Country sourdough,5,"37,50","gift; wrap"
+10386,04/04/2026,HARBOUR,Seeded rye,5,40.00,
+12830,17/03/2026,Harbour,Seeded rye,8,$64.00,
+12815,2026-05-14, Market stall ,Spelt loaf,2,$18.00,
+12277,13 Oct 2026,Meadow St,Seeded rye,3,"24,00","gift; wrap"
+12272,2026-05-14,MARKET STALL,Butter croissant,10,"37,50",
+12167,18/07/2026,Harbour,Butter croissant,11,"41,25",
+10821,04/11/2026,Market stall,Cardamom bun,9,$38.25,
+11991,19 May 2026,MARKET STALL,Seeded rye,7,"56,00",
+12333,2026-01-13, Harbour ,spelt loaf,5,"45,00","said ""no seeds"""
+11211,10 May 2026, Harbour ,cardamom bun,5,21.25,"said ""no seeds"""
+10440,7 Feb 2026, Harbour ,Country sourdough,6,45.00,
+12807,06/01/2026,Meadow St,spelt loaf,6,54.00,"gift; wrap"
+10811,13/06/2026, Harbour ,Country sourdough,4,30.00,"said ""no seeds"""
+11473,19 Feb 2026,HARBOUR,country sourdough,11,"82,50","said ""no seeds"""
+11028,2026-11-03,MARKET STALL,spelt loaf,3,"27,00","gift; wrap"
+10201,28 Mar 2026,Market stall,butter croissant,5,18.75,
+12046,26/08/2026,Meadow St,Country sourdough,12,"90,00","gift; wrap"
+11696,02/06/2026,Meadow St,Spelt loaf,4,36.00,
+12280,14/02/2026, Meadow St ,country sourdough,4,$30.00,phone order
+11224,2026-03-28,Harbour,cardamom bun,8,$34.00,"gift; wrap"
+12288,2 Jan 2026, Meadow St ,Butter croissant,10,37.50,
+12265,4 May 2026,Meadow St,Country sourdough,10,"75,00","said ""no seeds"""
+12770,10/05/2026,Harbour,Spelt loaf,3,"27,00",phone order
+11597,19 Apr 2026, Meadow St ,Butter croissant,2,$7.50,"said ""no seeds"""
+11668,26 Nov 2026,HARBOUR,Butter croissant,2,"7,50",
+10315,24 Apr 2026,HARBOUR,spelt loaf,5,"45,00",
+11617,4 Jul 2026,Harbour,Cardamom bun,12,"51,00",phone order
+10422,27 Jul 2026,Harbour,seeded rye,10,$80.00,
+11376,07/08/2026, Meadow St ,Cardamom bun,5,21.25,"said ""no seeds"""
+10373,2026-10-01,Meadow St,Spelt loaf,8,$72.00,
+11394,2026-05-22, Meadow St ,spelt loaf,9,"81,00",
+11130,2026-09-13,Market stall,country sourdough,8,$60.00,
+12931,23 Feb 2026,HARBOUR,Seeded rye,12,96.00,"gift; wrap"
+11912,2026-02-09, Harbour ,spelt loaf,3,27.00,phone order
+12849,19/08/2026,Meadow St,Cardamom bun,11,"46,75",
+11321,2026-08-10,Meadow St,Seeded rye,2,"16,00","gift; wrap"
+12583,19/11/2026,Market stall,Country sourdough,6,"45,00",
+11215,28/06/2026, Market stall ,country sourdough,6,"45,00",
+11478,4 May 2026,Harbour,Seeded rye,9,$72.00,phone order
+12365,2026-06-21,Market stall,Seeded rye,11,$88.00,
+11481,19 Sep 2026,HARBOUR,seeded rye,4,$32.00,
+10266,26 Sep 2026, Harbour ,seeded rye,3,"24,00",
+11826,16/04/2026, Harbour ,Seeded rye,7,$56.00,
+11923,23/11/2026,MARKET STALL,Country sourdough,6,45.00,
+10844,01/04/2026,Harbour,Seeded rye,5,"40,00",
+12240,16 Jan 2026, Market stall ,Cardamom bun,9,38.25,phone order
+12869,4 Sep 2026,Market stall,Butter croissant,3,11.25,"said ""no seeds"""
+10890,2026-02-17,MEADOW ST,Spelt loaf,10,$90.00,"said ""no seeds"""
+11892,2026-08-19, Market stall ,spelt loaf,6,54.00,"gift; wrap"
+12355,01/08/2026,Harbour,butter croissant,8,30.00,
+12924,10/06/2026,Meadow St,Spelt loaf,10,$90.00,"gift; wrap"
+12660,2026-03-06,Meadow St,Seeded rye,9,"72,00",
+12391,22 May 2026,Meadow St,cardamom bun,11,"46,75","gift; wrap"
+11199,6 Apr 2026,MEADOW ST,Butter croissant,7,"26,25","said ""no seeds"""
+11851,15/10/2026,Market stall,Butter croissant,1,$3.75,"said ""no seeds"""
+10991,10/06/2026, Market stall ,country sourdough,5,37.50,
+11196,07/10/2026,MEADOW ST,Seeded rye,1,8.00,
+11545,5 Aug 2026,Meadow St,Butter croissant,2,$7.50,phone order
+10334,2026-09-17,Meadow St,Butter croissant,12,$45.00,"said ""no seeds"""
+10851,2026-10-16, Market stall ,Country sourdough,9,67.50,"said ""no seeds"""
+11900,2026-10-26,Harbour,Seeded rye,8,"64,00",
+12796,2026-08-04,MEADOW ST,Country sourdough,4,$30.00,
+12820,11/06/2026,MEADOW ST,cardamom bun,3,12.75,phone order
+11313,2026-11-27,MEADOW ST,Butter croissant,2,"7,50",
+11884,04/09/2026,Meadow St,Butter croissant,11,41.25,
+11148,26 Sep 2026,Meadow St,Butter croissant,1,"3,75",
+10526,22/06/2026,HARBOUR,Spelt loaf,8,"72,00",phone order
+90013,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+12409,2026-03-26, Meadow St ,Seeded rye,7,56.00,
+12618,15 Jul 2026,Harbour,cardamom bun,8,34.00,
+11192,19/04/2026, Meadow St ,cardamom bun,7,$29.75,"gift; wrap"
+11399,2026-02-22, Meadow St ,Country sourdough,9,"67,50","said ""no seeds"""
+11970,2026-09-16, Harbour ,Spelt loaf,7,63.00,"said ""no seeds"""
+10067,22/07/2026,HARBOUR,Cardamom bun,12,51.00,
+11197,2026-09-15,Harbour,country sourdough,10,$75.00,
+10944,2026-06-14,Meadow St,Country sourdough,6,$45.00,"said ""no seeds"""
+10113,22 Nov 2026,Harbour,spelt loaf,1,"(9,00)","said ""no seeds"""
+11645,16/11/2026,HARBOUR,Butter croissant,9,$33.75,"said ""no seeds"""
+11495,21 Jun 2026,Harbour,Butter croissant,11,41.25,phone order
+10092,16 Oct 2026,Market stall,Butter croissant,3,11.25,
+11618,5 Mar 2026,Harbour,spelt loaf,1,9.00,"gift; wrap"
+10046,28 Sep 2026, Harbour ,Country sourdough,5,37.50,"said ""no seeds"""
+11404,27/04/2026,Harbour,Country sourdough,5,37.50,
+12894,2026-04-23, Market stall ,seeded rye,7,$56.00,
+12025,2026-03-23,Meadow St,Cardamom bun,2,$8.50,phone order
+11327,7 May 2026,Market stall,seeded rye,7,$56.00,"gift; wrap"
+12177,2026-01-07,Market stall,Cardamom bun,8,"34,00",
+11632,2026-09-01,MARKET STALL,Butter croissant,8,"30,00",phone order
+12478,25 Oct 2026,Market stall,Butter croissant,6,$22.50,phone order
+12512,14 Feb 2026, Market stall ,Spelt loaf,1,$9.00,"said ""no seeds"""
+11403,09/01/2026, Meadow St ,Butter croissant,5,$18.75,phone order
+10430,2026-05-03, Harbour ,seeded rye,12,96.00,
+12787,25 Nov 2026,Meadow St,country sourdough,3,"22,50",phone order
+10529,2026-02-05, Harbour ,cardamom bun,7,29.75,
+11083,2 Sep 2026,Market stall,country sourdough,2,$15.00,"gift; wrap"
+10188,15/08/2026, Meadow St ,Seeded rye,2,16.00,phone order
+12732,18/10/2026, Harbour ,country sourdough,3,$22.50,
+11958,2026-10-15,Market stall,Cardamom bun,1,4.25,phone order
+10514,2026-03-19,Market stall,butter croissant,7,$26.25,"gift; wrap"
+11493,2026-06-26, Harbour ,Cardamom bun,3,"12,75",
+12020,05/08/2026,Meadow St,Seeded rye,12,"96,00",
+10817,9 May 2026, Market stall ,Butter croissant,3,$11.25,"gift; wrap"
+12743,10 Nov 2026,Harbour,spelt loaf,2,18.00,"gift; wrap"
+10248,2026-10-08, Meadow St ,Cardamom bun,9,38.25,"gift; wrap"
+11599,2026-02-13,Harbour,seeded rye,5,$40.00,
+10801,17/06/2026,Market stall,Spelt loaf,8,$72.00,
+11515,2026-01-28, Market stall ,seeded rye,2,$16.00,
+10345,27 Oct 2026, Market stall ,Country sourdough,3,-22.50,phone order
+11479,21/10/2026,HARBOUR,butter croissant,8,"30,00",
+11648,28 Jul 2026,Meadow St,Seeded rye,4,$32.00,"gift; wrap"
+12821,2026-07-21, Harbour ,seeded rye,2,$16.00,phone order
+12299,3 Aug 2026,MARKET STALL,Butter croissant,12,"45,00","said ""no seeds"""
+11414,1 Jun 2026,Meadow St,Seeded rye,2,$16.00,"said ""no seeds"""
+12612,18 Jun 2026,Harbour,Butter croissant,3,$11.25,phone order
+10948,2026-05-20,Market stall,Seeded rye,10,$80.00,
+11347,10/07/2026, Market stall ,Seeded rye,6,"48,00","gift; wrap"
+12386,11/07/2026,Meadow St,Seeded rye,9,"72,00",phone order
+12051,2026-05-01, Meadow St ,Butter croissant,1,"3,75",
+12578,2026-03-09,Harbour,seeded rye,11,$88.00,phone order
+10050,2026-11-16,Harbour,Seeded rye,11,$88.00,"gift; wrap"
+10424,20 Mar 2026, Meadow St ,Butter croissant,4,$15.00,
+11184,3 Mar 2026,Harbour,Butter croissant,5,$18.75,"gift; wrap"
+12902,2026-07-24, Meadow St ,country sourdough,12,"90,00","gift; wrap"
+12720,26/04/2026,Market stall,Seeded rye,6,$48.00,
+10327,07/11/2026,Meadow St,Seeded rye,7,$56.00,
+11814,12/05/2026, Meadow St ,seeded rye,6,$48.00,phone order
+12013,02/03/2026,Meadow St,Seeded rye,8,64.00,
+11361,15/03/2026,Market stall,Cardamom bun,2,8.50,
+11157,2 Jul 2026,Meadow St,Seeded rye,7,$56.00,"gift; wrap"
+10487,23/04/2026, Harbour ,cardamom bun,9,"38,25",
+11194,17/11/2026,MEADOW ST,country sourdough,1,"7,50","said ""no seeds"""
+12032,28 Jun 2026,MEADOW ST,Seeded rye,9,$72.00,
+10269,12/05/2026,Meadow St,Butter croissant,3,11.25,"said ""no seeds"""
+10959,25/01/2026,Market stall,Butter croissant,1,$3.75,
+12383,18/04/2026,Market stall,cardamom bun,2,"8,50",
+11462,2026-08-05,Meadow St,Butter croissant,3,$11.25,phone order
+10000,10 Sep 2026, Harbour ,Country sourdough,2,15.00,"gift; wrap"
+11761,22 Mar 2026, Meadow St ,Cardamom bun,10,42.50,"said ""no seeds"""
+12847,05/06/2026,Market stall,Butter croissant,7,"26,25",
+12658,23/07/2026,HARBOUR,Butter croissant,1,3.75,
+11200,23 Jul 2026, Market stall ,country sourdough,1,$7.50,phone order
+12587,2026-11-06,Market stall,Cardamom bun,11,46.75,
+10613,9 Jun 2026,MEADOW ST,Country sourdough,10,75.00,phone order
+10640,2026-06-21, Meadow St ,Cardamom bun,12,51.00,
+11772,15 Mar 2026,Meadow St,Spelt loaf,8,"72,00",
+12651,22/06/2026, Harbour ,Cardamom bun,6,$25.50,phone order
+10957,7 Mar 2026,MEADOW ST,Butter croissant,5,18.75,
+11531,6 Feb 2026, Market stall ,Butter croissant,7,($26.25),
+12921,16/04/2026, Market stall ,spelt loaf,7,"63,00",
+11840,2026-01-21,HARBOUR,Butter croissant,9,"33,75",
+11719,21/09/2026,Market stall,butter croissant,7,26.25,
+11475,2026-07-13,Market stall,Butter croissant,2,"7,50","said ""no seeds"""
+10041,20/03/2026, Market stall ,Cardamom bun,3,"12,75","said ""no seeds"""
+11747,17 Nov 2026,HARBOUR,cardamom bun,7,29.75,"said ""no seeds"""
+10899,14/01/2026,Meadow St,seeded rye,1,8.00,"gift; wrap"
+11124,20 Sep 2026,Market stall,Country sourdough,11,"82,50","gift; wrap"
+11343,17 Jul 2026,Harbour,cardamom bun,3,12.75,
+12035,18 Feb 2026,Market stall,spelt loaf,7,63.00,"said ""no seeds"""
+12742,2026-06-23,Harbour,spelt loaf,7,63.00,phone order
+11489,1 Jun 2026,MARKET STALL,Spelt loaf,12,"108,00",
+12493,14/09/2026,Harbour,Spelt loaf,4,$36.00,
+12873,2026-07-26, Harbour ,Country sourdough,7,$52.50,phone order
+12514,2026-09-08,Market stall,Country sourdough,4,"(30,00)",
+11921,2026-10-28, Harbour ,Country sourdough,12,$90.00,
+12169,13 Nov 2026,MEADOW ST,Seeded rye,10,"80,00",phone order
+12444,2026-04-17,Meadow St,spelt loaf,3,$27.00,
+12717,2026-01-27,Meadow St,Cardamom bun,4,"17,00","said ""no seeds"""
+11891,2026-07-15,Market stall,Country sourdough,8,$60.00,
+12999,2026-10-01, Market stall ,Seeded rye,12,$96.00,
+10934,15/07/2026,HARBOUR,Cardamom bun,3,"12,75","said ""no seeds"""
+10673,24/07/2026, Market stall ,Seeded rye,3,"24,00",phone order
+10682,2 Sep 2026,Harbour,Seeded rye,10,$80.00,"said ""no seeds"""
+12822,2026-05-22, Harbour ,spelt loaf,1,9.00,
+11216,2026-08-06, Market stall ,Cardamom bun,8,"34,00",
+12753,6 Oct 2026,Market stall,Seeded rye,4,32.00,
+11767,2026-09-23,Meadow St,seeded rye,8,64.00,"gift; wrap"
+12230,07/03/2026,Harbour,Butter croissant,12,"45,00","said ""no seeds"""
+11745,09/11/2026,Harbour,seeded rye,12,96.00,"said ""no seeds"""
+10184,2026-06-12,Market stall,Spelt loaf,7,63.00,"said ""no seeds"""
+11811,09/10/2026, Meadow St ,Country sourdough,9,"67,50","gift; wrap"
+11534,2026-01-24,HARBOUR,Spelt loaf,9,$81.00,phone order
+12198,24 Oct 2026, Harbour ,seeded rye,4,"32,00","said ""no seeds"""
+12005,01/10/2026,MEADOW ST,Butter croissant,1,"3,75",
+10396,20/11/2026,Meadow St,country sourdough,7,"52,50",
+10428,2026-10-02,Meadow St,Seeded rye,9,72.00,
+11856,2026-01-05,Harbour,seeded rye,8,"64,00",
+11377,2026-01-05,Market stall,Seeded rye,7,$56.00,
+11548,28/08/2026,Harbour,Butter croissant,2,"7,50",phone order
+10329,2026-03-24, Meadow St ,Seeded rye,2,"16,00",
+11844,2026-04-15, Market stall ,Butter croissant,3,11.25,
+12327,04/08/2026,Harbour,Seeded rye,3,"24,00","said ""no seeds"""
+10522,10/08/2026,Harbour,butter croissant,10,$37.50,
+12468,28 Jun 2026,MARKET STALL,Spelt loaf,3,27.00,"gift; wrap"
+10749,12/11/2026,Market stall,Cardamom bun,3,"12,75",
+12483,2026-07-22,HARBOUR,Spelt loaf,7,63.00,"said ""no seeds"""
+12998,06/10/2026,MARKET STALL,Cardamom bun,10,42.50,"gift; wrap"
+11647,13/01/2026,Market stall,Country sourdough,4,30.00,phone order
+11191,27/04/2026,MEADOW ST,country sourdough,10,75.00,phone order
+12276,08/01/2026,Market stall,Cardamom bun,11,"46,75",
+12885,2026-08-12, Meadow St ,cardamom bun,6,"25,50",phone order
+12248,2026-11-26,Meadow St,seeded rye,10,$80.00,phone order
+12659,26 Apr 2026,Market stall,Spelt loaf,3,$27.00,phone order
+12665,18/05/2026, Harbour ,Cardamom bun,10,42.50,
+11120,1 May 2026,Harbour,Country sourdough,6,"(45,00)",
+11000,2026-11-04,Harbour,Cardamom bun,1,4.25,"said ""no seeds"""
+12472,21/11/2026,HARBOUR,Country sourdough,1,7.50,
+10735,8 Jul 2026, Market stall ,Seeded rye,1,$8.00,phone order
+10935,19/02/2026,Market stall,Country sourdough,7,$52.50,phone order
+11116,02/08/2026,Harbour,Seeded rye,5,40.00,"said ""no seeds"""
+10206,2026-05-02,MARKET STALL,Country sourdough,12,$90.00,
+10010,2026-06-22,Harbour,butter croissant,2,"7,50",
+12475,24 Mar 2026, Meadow St ,Country sourdough,8,"60,00",
+11913,13 Sep 2026, Market stall ,Country sourdough,7,"52,50",
+12179,6 Jan 2026,MARKET STALL,Spelt loaf,8,$72.00,"gift; wrap"
+12031,12 Mar 2026, Meadow St ,Cardamom bun,1,$4.25,
+10884,27/02/2026,Market stall,Butter croissant,3,"11,25",
+11869,2026-04-10, Harbour ,Cardamom bun,8,34.00,phone order
+11813,12/01/2026,Meadow St,Country sourdough,12,90.00,
+11392,25/07/2026,Meadow St,cardamom bun,1,4.25,"gift; wrap"
+12629,2026-04-24, Harbour ,Cardamom bun,7,$29.75,"gift; wrap"
+10938,2026-04-08,HARBOUR,cardamom bun,4,"17,00","said ""no seeds"""
+12254,2026-01-04,HARBOUR,Country sourdough,7,$52.50,
+11331,18/07/2026,HARBOUR,butter croissant,10,"37,50","said ""no seeds"""
+11812,13/03/2026,MARKET STALL,Spelt loaf,8,"72,00",phone order
+10325,2026-11-24,Harbour,Cardamom bun,4,"17,00","gift; wrap"
+10809,23 Jun 2026,Market stall,Seeded rye,12,"96,00",
+12454,14/04/2026,Meadow St,Seeded rye,1,$8.00,
+11419,2026-11-24, Harbour ,Spelt loaf,2,18.00,"gift; wrap"
+11007,01/01/2026,Market stall,Seeded rye,4,32.00,"said ""no seeds"""
+12892,07/06/2026, Meadow St ,seeded rye,3,"24,00",
+10419,04/10/2026,Harbour,Seeded rye,9,72.00,phone order
+10566,2026-08-01,Harbour,Spelt loaf,11,99.00,phone order
+11395,28/02/2026, Market stall ,Butter croissant,11,"41,25","gift; wrap"
+12225,28/08/2026,Harbour,Spelt loaf,9,"81,00","said ""no seeds"""
+11114,11 Jul 2026, Market stall ,Seeded rye,9,"72,00",phone order
+12625,2026-10-28, Market stall ,Butter croissant,11,$41.25,
+12823,2026-11-01, Meadow St ,spelt loaf,11,"99,00",
+10072,2026-04-24,Market stall,Country sourdough,11,82.50,
+10873,02/04/2026, Market stall ,butter croissant,4,"15,00",
+11987,2026-09-19, Meadow St ,Butter croissant,1,-3.75,"gift; wrap"
+10985,2026-02-10,MEADOW ST,Spelt loaf,1,$9.00,
+10290,07/01/2026,MEADOW ST,spelt loaf,5,"45,00","gift; wrap"
+10384,3 May 2026,Meadow St,Seeded rye,8,"64,00","said ""no seeds"""
+11115,2026-10-23,Harbour,Cardamom bun,11,$46.75,"gift; wrap"
+11181,23 Aug 2026,MEADOW ST,Seeded rye,6,48.00,
+12056,24/07/2026,Meadow St,butter croissant,3,11.25,phone order
+12585,13/01/2026,Meadow St,Spelt loaf,10,"90,00",phone order
+10387,1 Jan 2026, Meadow St ,Cardamom bun,6,25.50,
+12394,7 Nov 2026, Market stall ,seeded rye,12,"96,00",
+11396,2026-03-08, Meadow St ,Country sourdough,2,$15.00,
+11413,2026-02-08, Meadow St ,Butter croissant,8,"(30,00)","gift; wrap"
+12021,11 Jul 2026, Harbour ,country sourdough,9,"67,50",phone order
+11933,11 Jul 2026, Meadow St ,country sourdough,6,$45.00,
+12467,19/08/2026,HARBOUR,Seeded rye,5,40.00,phone order
+10743,18 Feb 2026,Harbour,seeded rye,9,72.00,"gift; wrap"
+11158,2026-05-05,Meadow St,Seeded rye,8,$64.00,
+12357,2026-03-12,Meadow St,seeded rye,2,$16.00,
+10634,2026-03-14,Harbour,Cardamom bun,2,$8.50,
+10194,7 Jun 2026,MEADOW ST,country sourdough,6,$45.00,phone order
+10232,24/09/2026,Harbour,Butter croissant,6,$22.50,
+11420,21 Jun 2026, Harbour ,cardamom bun,1,4.25,
+12609,23/07/2026,MARKET STALL,spelt loaf,8,"72,00","said ""no seeds"""
+12380,06/08/2026,MEADOW ST,Butter croissant,11,"41,25",
+10684,2026-10-28,Meadow St,Seeded rye,8,64.00,
+11959,2026-01-23,Market stall,Cardamom bun,3,12.75,"said ""no seeds"""
+10625,2026-07-01, Market stall ,Butter croissant,1,"3,75","gift; wrap"
+10319,2026-10-09,HARBOUR,Seeded rye,10,"80,00","gift; wrap"
+10819,17 Sep 2026, Harbour ,country sourdough,3,22.50,"gift; wrap"
+10253,2026-11-01,Meadow St,Butter croissant,6,"22,50",
+11637,11/04/2026,Market stall,seeded rye,5,"40,00",phone order
+10622,25 Apr 2026,Market stall,butter croissant,1,"3,75",
+12782,17 Mar 2026, Harbour ,Spelt loaf,11,"(99,00)",
+10209,19 Jul 2026, Meadow St ,Butter croissant,5,$18.75,
+10691,1 Jun 2026,MEADOW ST,country sourdough,9,-67.50,phone order
+12699,2026-04-12,Market stall,spelt loaf,1,"9,00","said ""no seeds"""
+11135,06/03/2026,HARBOUR,Butter croissant,4,$15.00,
+11700,2026-06-15,MEADOW ST,Seeded rye,6,"48,00","gift; wrap"
+11688,2026-09-25,Harbour,Country sourdough,3,$22.50,"gift; wrap"
+11294,6 Mar 2026, Harbour ,cardamom bun,10,42.50,phone order
+11402,22 Aug 2026,HARBOUR,Seeded rye,12,$96.00,
+11801,2026-04-15,Market stall,Cardamom bun,12,51.00,"said ""no seeds"""
+11378,04/09/2026,HARBOUR,Country sourdough,7,"52,50","gift; wrap"
+12377,05/05/2026,Harbour,Seeded rye,9,72.00,
+11649,2026-03-23, Market stall ,Spelt loaf,1,"9,00","said ""no seeds"""
+12322,2026-02-13,Harbour,cardamom bun,10,"42,50","gift; wrap"
+12457,2026-11-09,HARBOUR,cardamom bun,11,$46.75,"gift; wrap"
+11218,14/08/2026,Meadow St,spelt loaf,10,$90.00,
+11983,11/03/2026, Harbour ,Seeded rye,8,64.00,"gift; wrap"
+12196,2026-03-01,HARBOUR,Seeded rye,6,$48.00,
+10210,1 Aug 2026,Harbour,butter croissant,2,$7.50,"gift; wrap"
+10076,14 Apr 2026,Harbour,Butter croissant,12,45.00,"gift; wrap"
+11989,2026-02-07, Harbour ,Seeded rye,12,"96,00","gift; wrap"
+11668,26 Nov 2026,HARBOUR,Butter croissant,2,"7,50",
+12427,22 Jan 2026,Market stall,Country sourdough,10,"75,00",
+10648,03/06/2026,HARBOUR,butter croissant,4,-15.00,"said ""no seeds"""
+12266,25 Aug 2026,Meadow St,Country sourdough,2,$15.00,
+12458,2026-03-04,HARBOUR,Seeded rye,10,80.00,phone order
+10925,09/06/2026,Market stall,country sourdough,3,"22,50","said ""no seeds"""
+10510,24/02/2026, Market stall ,Cardamom bun,2,8.50,
+11407,2026-06-18,Meadow St,Cardamom bun,3,$12.75,"gift; wrap"
+10127,03/09/2026, Meadow St ,Country sourdough,2,"15,00",
+11353,2026-11-02,HARBOUR,Seeded rye,9,72.00,
+11967,13 May 2026,Meadow St,spelt loaf,8,72.00,phone order
+12395,2026-05-12, Meadow St ,Butter croissant,4,15.00,phone order
+12489,28/06/2026,Market stall,seeded rye,12,96.00,
+11056,14 Sep 2026,Market stall,Cardamom bun,5,21.25,
+12515,2026-09-02,Market stall,Cardamom bun,10,42.50,
+10845,03/07/2026,Market stall,cardamom bun,1,"4,25",
+10758,11/04/2026,Meadow St,seeded rye,5,$40.00,
+12235,2026-08-28,Market stall,Seeded rye,11,$88.00,
+12932,04/08/2026,Market stall,Country sourdough,12,$90.00,"gift; wrap"
+11488,20/08/2026,Market stall,Country sourdough,4,$30.00,"gift; wrap"
+10533,21 May 2026, Market stall ,butter croissant,7,"26,25","said ""no seeds"""
+12002,27 Jun 2026,HARBOUR,Spelt loaf,11,$99.00,"said ""no seeds"""
+10398,2026-11-06,Market stall,Butter croissant,1,"3,75",phone order
+10593,21/03/2026, Meadow St ,Seeded rye,7,56.00,
+10946,20 Oct 2026, Harbour ,Country sourdough,8,$60.00,
+11572,01/02/2026,Market stall,Spelt loaf,5,45.00,
+10725,2026-03-28,MARKET STALL,Butter croissant,7,26.25,
+12912,20 Aug 2026,MEADOW ST,Butter croissant,8,"30,00",phone order
+11221,2026-01-05,MARKET STALL,Seeded rye,2,"16,00","gift; wrap"
+11556,23/10/2026,Harbour,Seeded rye,5,"40,00",
+12416,2026-08-07, Meadow St ,Cardamom bun,11,"46,75",phone order
+12716,2026-07-16, Harbour ,Butter croissant,10,$37.50,"gift; wrap"
+12227,27 Mar 2026,Market stall,Butter croissant,6,"22,50","gift; wrap"
+10026,20 Jun 2026, Market stall ,seeded rye,12,$96.00,"gift; wrap"
+12574,06/07/2026,Market stall,Country sourdough,6,45.00,"gift; wrap"
+12798,24 Mar 2026, Meadow St ,cardamom bun,3,"(12,75)","gift; wrap"
+10872,10 Jan 2026,Market stall,butter croissant,7,$26.25,phone order
+12532,2026-07-06,Meadow St,Seeded rye,11,"88,00",
+10282,2026-06-01,Market stall,Country sourdough,4,30.00,
+11662,2026-07-25,Market stall,Spelt loaf,8,$72.00,"said ""no seeds"""
+10237,11/04/2026, Market stall ,Seeded rye,3,$24.00,
+12401,23 Jul 2026,Harbour,Country sourdough,2,"15,00",
+11418,09/02/2026, Harbour ,Spelt loaf,1,"9,00","gift; wrap"
+10131,2026-11-22,Market stall,Butter croissant,10,37.50,"said ""no seeds"""
+11980,2026-04-10, Market stall ,Seeded rye,11,"88,00","said ""no seeds"""
+12863,2026-04-11,MEADOW ST,country sourdough,6,45.00,phone order
+12666,2026-02-10,Meadow St,country sourdough,6,45.00,"said ""no seeds"""
+10105,2026-04-27,Meadow St,Butter croissant,12,"45,00",
+10479,19/09/2026,Market stall,Country sourdough,1,7.50,
+12011,13/05/2026,MEADOW ST,seeded rye,6,48.00,
+10101,07/09/2026, Harbour ,Country sourdough,12,"90,00",
+10700,5 Jul 2026, Meadow St ,Spelt loaf,9,"81,00",phone order
+12551,2026-01-12,MEADOW ST,Seeded rye,6,$48.00,
+11819,2026-10-07,Market stall,seeded rye,6,48.00,
+12806,2026-05-21, Market stall ,Cardamom bun,4,$17.00,"gift; wrap"
+12984,04/04/2026,MEADOW ST,Cardamom bun,6,25.50,
+11006,01/08/2026,Meadow St,butter croissant,8,30.00,"gift; wrap"
+11149,12/11/2026,Harbour,seeded rye,6,"48,00",
+12843,02/02/2026, Harbour ,Seeded rye,6,"48,00","gift; wrap"
+10505,2026-04-15,Harbour,country sourdough,7,$52.50,
+12741,2026-05-22, Meadow St ,Cardamom bun,2,8.50,
+12925,20/07/2026,Meadow St,Seeded rye,1,8.00,"said ""no seeds"""
+11899,16 Jun 2026, Harbour ,Seeded rye,12,$96.00,"said ""no seeds"""
+10958,2026-07-06,Harbour,Spelt loaf,3,$27.00,"said ""no seeds"""
+10350,2026-01-18,Meadow St,Country sourdough,5,$37.50,
+11587,2026-08-12,Market stall,Spelt loaf,8,72.00,
+10390,2026-04-13,HARBOUR,spelt loaf,7,63.00,phone order
+12557,2026-01-12,Meadow St,Spelt loaf,11,"99,00",
+10049,23 Mar 2026,MARKET STALL,Country sourdough,4,"30,00",
+10847,2026-11-19,MARKET STALL,butter croissant,7,"26,25",
+11122,2026-02-24,MARKET STALL,Spelt loaf,12,108.00,
+11550,03/02/2026,Harbour,cardamom bun,10,$42.50,"said ""no seeds"""
+12215,2026-02-27, Market stall ,Spelt loaf,9,$81.00,"said ""no seeds"""
+10513,19/10/2026,Meadow St,spelt loaf,9,-81.00,"said ""no seeds"""
+10672,19 Jan 2026,HARBOUR,Cardamom bun,12,51.00,
+11655,11/04/2026,Harbour,Cardamom bun,5,"21,25",
+12690,2026-06-20,HARBOUR,Country sourdough,1,7.50,
+12405,6 Jan 2026,Meadow St,seeded rye,7,$56.00,
+10650,4 Jun 2026,Market stall,Cardamom bun,10,$42.50,
+11142,2026-10-26,Harbour,Country sourdough,9,67.50,
+11806,1 Sep 2026, Meadow St ,Spelt loaf,1,"9,00","gift; wrap"
+12579,06/07/2026,MEADOW ST,Spelt loaf,4,"36,00",
+12940,17 Feb 2026,Harbour,spelt loaf,7,63.00,"said ""no seeds"""
+11988,24 Oct 2026,Market stall,spelt loaf,10,$90.00,
+10409,4 Oct 2026,Meadow St,butter croissant,8,30.00,"gift; wrap"
+12536,17/02/2026, Meadow St ,Butter croissant,4,$15.00,"gift; wrap"
+11518,4 Jan 2026, Harbour ,seeded rye,2,"16,00",
+10793,2026-03-20,Market stall,Cardamom bun,5,"21,25",
+12045,13/01/2026, Meadow St ,cardamom bun,3,$12.75,
+12620,01/04/2026,MEADOW ST,Spelt loaf,11,$99.00,
+11540,13/06/2026,HARBOUR,spelt loaf,5,"45,00",phone order
+12160,2026-06-13,Market stall,butter croissant,8,$30.00,phone order
+10746,16/04/2026,Meadow St,Spelt loaf,9,$81.00,
+10932,13/04/2026, Harbour ,Seeded rye,5,"40,00",
+10804,14 May 2026,MEADOW ST,Seeded rye,1,-8.00,
+10607,28/11/2026,Market stall,butter croissant,6,22.50,"gift; wrap"
+12029,24 Aug 2026,Market stall,Spelt loaf,7,$63.00,
+12225,28/08/2026,Harbour,Spelt loaf,9,"81,00","said ""no seeds"""
+12841,11 Apr 2026,MEADOW ST,Seeded rye,4,32.00,
+10457,09/03/2026,MEADOW ST,Cardamom bun,4,17.00,phone order
+11189,08/08/2026,Meadow St,butter croissant,8,$30.00,
+11085,3 May 2026, Meadow St ,Butter croissant,4,$15.00,phone order
+11068,2026-01-01, Meadow St ,Cardamom bun,6,"25,50",
+10602,2026-01-04,Market stall,Cardamom bun,2,$8.50,
+11320,24/02/2026,MARKET STALL,country sourdough,3,"22,50","said ""no seeds"""
+12063,2026-08-11, Harbour ,Country sourdough,4,$30.00,
+10774,12 Mar 2026,Harbour,Spelt loaf,2,18.00,"gift; wrap"
+12997,12 Sep 2026,Meadow St,Butter croissant,6,$22.50,
+12402,18 Nov 2026,Meadow St,seeded rye,2,"16,00",
+11684,2026-01-11,MARKET STALL,Country sourdough,11,$82.50,"said ""no seeds"""
+10079,17/09/2026,MARKET STALL,Cardamom bun,1,"4,25",
+11081,2026-06-09,MEADOW ST,seeded rye,10,$80.00,"gift; wrap"
+12549,2026-08-26,Market stall,Spelt loaf,7,$63.00,
+10272,23/08/2026,MEADOW ST,Butter croissant,1,$3.75,
+10207,06/07/2026,Market stall,Seeded rye,1,$8.00,"said ""no seeds"""
+10498,2026-02-16,Market stall,Country sourdough,1,"7,50","said ""no seeds"""
+10062,22/07/2026, Harbour ,Spelt loaf,11,"99,00","gift; wrap"
+12760,2026-10-23,Market stall,Butter croissant,12,"(45,00)",
+10997,22/10/2026,Harbour,spelt loaf,9,"(81,00)",
+10171,10 Jan 2026,MEADOW ST,Country sourdough,3,"22,50",
+10889,11/09/2026,Meadow St,Country sourdough,3,$22.50,phone order
+12996,2026-02-08,MEADOW ST,Spelt loaf,9,81.00,
+10723,22 Aug 2026,Meadow St,Country sourdough,3,$22.50,
+12047,11/02/2026,Meadow St,Spelt loaf,8,"72,00","gift; wrap"
+12022,21 Oct 2026, Market stall ,Cardamom bun,4,17.00,
+11997,5 Nov 2026,Market stall,Seeded rye,9,72.00,
+10977,4 Nov 2026, Meadow St ,Country sourdough,2,$15.00,"gift; wrap"
+12775,20/04/2026, Meadow St ,butter croissant,1,3.75,phone order
+10810,2026-03-21,Meadow St,butter croissant,12,45.00,
+12988,02/02/2026,Market stall,seeded rye,5,$40.00,
+10688,2026-03-10, Harbour ,Seeded rye,5,$40.00,
+11210,2026-01-21,Market stall,Cardamom bun,2,"8,50",
+11752,27/06/2026, Market stall ,Butter croissant,2,$7.50,phone order
+11146,13/06/2026,Harbour,Spelt loaf,5,"45,00",
+11064,2026-07-10,Market stall,seeded rye,8,"64,00",
+12570,18 Oct 2026,MARKET STALL,Spelt loaf,1,9.00,
+11467,2026-01-11,Meadow St,Country sourdough,10,"75,00","gift; wrap"
+10230,13/02/2026, Meadow St ,Country sourdough,10,"75,00",
+12793,03/07/2026,Harbour,Cardamom bun,2,8.50,"said ""no seeds"""
+11357,2026-03-10,Harbour,butter croissant,12,"45,00",
+11381,1 Jan 2026,Harbour,seeded rye,7,$56.00,
+11208,28/05/2026,HARBOUR,cardamom bun,3,$12.75,"said ""no seeds"""
+12761,28/01/2026,Market stall,Butter croissant,6,22.50,"said ""no seeds"""
+11317,20/01/2026,Market stall,Butter croissant,12,45.00,
+10257,2026-07-13, Harbour ,Butter croissant,7,26.25,phone order
+10126,18/07/2026,MARKET STALL,Butter croissant,10,"37,50","gift; wrap"
+12297,3 Sep 2026,Market stall,Country sourdough,2,"15,00",
+11791,28 Mar 2026,Harbour,country sourdough,3,22.50,
+10340,2026-07-09, Market stall ,Spelt loaf,4,36.00,
+11282,16/06/2026,Meadow St,Seeded rye,1,"8,00",
+12709,15/02/2026,Harbour,Seeded rye,10,$80.00,"gift; wrap"
+10442,14 Sep 2026,MEADOW ST,Butter croissant,4,"15,00",
+10508,12/11/2026, Meadow St ,cardamom bun,8,34.00,
+12498,2026-11-04, Meadow St ,Seeded rye,3,24.00,
+12440,4 Mar 2026,Market stall,Cardamom bun,6,$25.50,"said ""no seeds"""
+10992,2026-04-08, Meadow St ,Country sourdough,4,30.00,
+10718,10 Jan 2026, Market stall ,seeded rye,1,"(8,00)",
+11204,22/11/2026,Meadow St,Seeded rye,2,"16,00","said ""no seeds"""
+12523,01/06/2026,Meadow St,Seeded rye,1,8.00,
+10960,9 May 2026,Harbour,Country sourdough,1,7.50,
+11051,2026-05-11, Market stall ,Butter croissant,10,"37,50",
+10703,17 May 2026,MARKET STALL,country sourdough,7,$52.50,
+10051,13/01/2026,MEADOW ST,cardamom bun,8,-34.00,"gift; wrap"
+12519,17 Jan 2026,MARKET STALL,Butter croissant,3,"11,25",
+10829,25 Mar 2026, Harbour ,spelt loaf,1,$9.00,phone order
+11945,2 Sep 2026,Market stall,Country sourdough,4,$30.00,
+12358,2026-05-03, Harbour ,Butter croissant,2,$7.50,"said ""no seeds"""
+12766,17 Aug 2026, Harbour ,seeded rye,6,$48.00,"said ""no seeds"""
+10270,10 Nov 2026,MEADOW ST,cardamom bun,3,"12,75",phone order
+10517,2026-09-06,Harbour,Butter croissant,7,$26.25,
+12055,2026-03-28,Market stall,Cardamom bun,1,"4,25",
+12078,25 Apr 2026,Meadow St,Butter croissant,6,"22,50",
+11178,2026-07-02,MEADOW ST,cardamom bun,8,"34,00","said ""no seeds"""
+11153,2026-11-15,MEADOW ST,cardamom bun,1,4.25,phone order
+11290,18 Mar 2026,Meadow St,seeded rye,7,56.00,"said ""no seeds"""
+11606,28 Oct 2026,Meadow St,Spelt loaf,4,"36,00",
+10994,27 May 2026, Meadow St ,Seeded rye,12,"96,00","gift; wrap"
+11660,07/03/2026, Harbour ,cardamom bun,4,17.00,
+12927,13 Feb 2026,Meadow St,Seeded rye,1,8.00,"gift; wrap"
+11636,2026-02-25,MEADOW ST,Country sourdough,2,15.00,
+11906,27 Oct 2026,Meadow St,Butter croissant,7,26.25,
+12655,25 Mar 2026,Harbour,Spelt loaf,5,"45,00",
+11858,3 Jul 2026,HARBOUR,Seeded rye,9,$72.00,
+11557,11 Jun 2026, Harbour ,Spelt loaf,10,"90,00","said ""no seeds"""
+10191,05/02/2026, Meadow St ,Butter croissant,1,"3,75",
+11759,15 Apr 2026, Meadow St ,country sourdough,5,37.50,"said ""no seeds"""
+10301,11/11/2026,Meadow St,Butter croissant,2,$7.50,"said ""no seeds"""
+11453,2026-06-23,Harbour,Seeded rye,11,$88.00,
+11456,16/11/2026, Meadow St ,spelt loaf,11,99.00,
+10135,2026-03-16,Market stall,spelt loaf,11,$99.00,
+12403,2026-03-26,HARBOUR,Butter croissant,11,"41,25","said ""no seeds"""
+12954,26 Apr 2026,Market stall,Cardamom bun,5,$21.25,
+11543,14 Sep 2026,MEADOW ST,cardamom bun,1,$4.25,
+10275,2026-07-22, Market stall ,Country sourdough,3,"22,50",
+12834,15 Aug 2026,Market stall,Seeded rye,4,"32,00",
+10833,19/01/2026,Market stall,Butter croissant,12,45.00,"gift; wrap"
+11549,26/03/2026,Harbour,Butter croissant,8,"30,00","gift; wrap"
+11633,1 Oct 2026,Meadow St,cardamom bun,7,"29,75",
+11577,23 Aug 2026,Market stall,Seeded rye,9,72.00,"gift; wrap"
+10996,12 Mar 2026,HARBOUR,butter croissant,6,22.50,"said ""no seeds"""
+12262,2026-11-15,Market stall,Country sourdough,8,$60.00,
+12090,22 Feb 2026,Meadow St,Country sourdough,3,$22.50,
+11182,02/08/2026,Meadow St,Butter croissant,10,"37,50","gift; wrap"
+12263,2026-05-26,Harbour,Country sourdough,6,"(45,00)","gift; wrap"
+11163,2026-11-22,Meadow St,Country sourdough,1,"7,50","said ""no seeds"""
+10383,28/02/2026,MEADOW ST,Cardamom bun,10,"42,50",
+11112,20/05/2026,Meadow St,Seeded rye,2,16.00,phone order
+10125,2026-05-26,Market stall,Country sourdough,7,"52,50",phone order
+11880,1 Jun 2026,Meadow St,seeded rye,3,24.00,
+10352,4 Nov 2026,MEADOW ST,Seeded rye,9,"72,00",
+12209,14/07/2026,Market stall,Butter croissant,12,45.00,
+11720,03/05/2026,Meadow St,Country sourdough,9,"(67,50)",phone order
+12446,10 Aug 2026, Meadow St ,seeded rye,9,$72.00,phone order
+12679,19/02/2026,MARKET STALL,Seeded rye,12,96.00,
+10923,2026-02-17,Harbour,Butter croissant,11,41.25,
+12344,2026-09-16, Market stall ,seeded rye,3,"24,00",phone order
+12420,13/03/2026,Harbour,Butter croissant,10,"(37,50)",
+12053,13 Nov 2026,MARKET STALL,country sourdough,2,$15.00,"gift; wrap"
+10828,2026-11-01,Harbour,Cardamom bun,12,51.00,
+12459,2026-04-23,HARBOUR,cardamom bun,12,$51.00,
+12180,16 Oct 2026, Market stall ,country sourdough,10,75.00,
+11715,28/02/2026,Harbour,Butter croissant,1,$3.75,
+12616,24/07/2026,Harbour,spelt loaf,12,$108.00,
+10990,2026-04-09,Market stall,Seeded rye,4,32.00,"gift; wrap"
+12023,12/07/2026,HARBOUR,Country sourdough,4,($30.00),"said ""no seeds"""
+11966,13/06/2026,Harbour,country sourdough,2,"15,00",
+10077,8 Nov 2026,Harbour,Seeded rye,4,32.00,
+12731,2026-01-10,Meadow St,Spelt loaf,12,108.00,"said ""no seeds"""
+12591,18/04/2026,Market stall,Seeded rye,4,$32.00,"gift; wrap"
+12421,2026-07-25,Market stall,seeded rye,11,88.00,"gift; wrap"
+10585,2026-07-19, Harbour ,cardamom bun,6,"25,50",phone order
+11401,10/07/2026,Harbour,country sourdough,2,15.00,"gift; wrap"
+10403,1 Jun 2026,Meadow St,Country sourdough,11,$82.50,
+11930,8 Jul 2026,Meadow St,seeded rye,9,$72.00,
+11593,25 Mar 2026,Meadow St,cardamom bun,9,"38,25",
+12898,2026-02-06, Market stall ,Country sourdough,5,"37,50",
+12082,13 Mar 2026,Meadow St,Country sourdough,5,$37.50,
+12974,2026-07-01,HARBOUR,spelt loaf,2,$18.00,
+10427,09/09/2026,Market stall,Seeded rye,7,"56,00",
+10949,26 Oct 2026,MEADOW ST,Butter croissant,4,$15.00,
+10785,7 Jun 2026,Meadow St,butter croissant,1,3.75,"said ""no seeds"""
+12980,16/08/2026,Harbour,Cardamom bun,2,$8.50,phone order
+12250,2026-02-04,Harbour,seeded rye,8,64.00,
+10017,23/09/2026,Market stall,Cardamom bun,12,"51,00","said ""no seeds"""
+10265,20/10/2026,Market stall,country sourdough,2,$15.00,"said ""no seeds"""
+10289,17 Aug 2026,Meadow St,Spelt loaf,2,"18,00","said ""no seeds"""
+10876,06/07/2026, Market stall ,Country sourdough,6,45.00,"said ""no seeds"""
+12439,2026-07-28, Harbour ,Cardamom bun,10,"42,50",
+10532,15/08/2026,HARBOUR,country sourdough,12,$90.00,
+11541,8 Apr 2026, Market stall ,seeded rye,3,-24.00,
+12092,24/10/2026,Meadow St,Cardamom bun,4,17.00,
+11589,09/01/2026,Meadow St,seeded rye,6,48.00,"gift; wrap"
+12435,13/06/2026, Meadow St ,spelt loaf,9,$81.00,
+12258,2026-10-02,Harbour,Spelt loaf,8,72.00,
+12509,28 Aug 2026,Market stall,cardamom bun,12,51.00,
+10016,05/05/2026, Harbour ,seeded rye,12,$96.00,
+11908,02/03/2026,Meadow St,Spelt loaf,12,108.00,
+11423,08/06/2026, Meadow St ,Butter croissant,3,"11,25",
+12321,13 Aug 2026,Meadow St,country sourdough,10,"75,00",
+10261,21 Aug 2026,Meadow St,butter croissant,10,37.50,"gift; wrap"
+12801,2026-08-12, Meadow St ,seeded rye,7,$56.00,
+11205,2026-03-04,Meadow St,Country sourdough,10,$75.00,"said ""no seeds"""
+10509,2026-07-08,Market stall,spelt loaf,3,$27.00,
+12577,02/11/2026,Meadow St,seeded rye,12,96.00,
+12781,20 Jul 2026,HARBOUR,country sourdough,1,7.50,phone order
+12093,1 Sep 2026,Meadow St,country sourdough,8,"60,00",phone order
+10200,16/11/2026, Harbour ,Butter croissant,8,$30.00,"gift; wrap"
+11179,27 Feb 2026,Meadow St,Cardamom bun,3,$12.75,
+11472,12/09/2026,Market stall,Spelt loaf,3,27.00,"said ""no seeds"""
+10420,2 Apr 2026,HARBOUR,Cardamom bun,4,"17,00",phone order
+12349,2026-07-14,MARKET STALL,spelt loaf,9,$81.00,"said ""no seeds"""
+10704,04/11/2026, Market stall ,Country sourdough,7,"52,50",phone order
+10880,22/09/2026,Meadow St,Country sourdough,10,"75,00","gift; wrap"
+11014,2026-08-02,MARKET STALL,butter croissant,9,33.75,
+10024,13 Nov 2026,Harbour,Spelt loaf,8,"72,00",
+12936,28/03/2026,Market stall,Butter croissant,5,-18.75,"gift; wrap"
+10464,14/10/2026,Market stall,Butter croissant,11,$41.25,"said ""no seeds"""
+12960,13 Sep 2026, Harbour ,cardamom bun,1,"4,25",
+11496,2026-01-25,MARKET STALL,country sourdough,5,"37,50","gift; wrap"
+12062,04/01/2026,Meadow St,Country sourdough,9,67.50,"said ""no seeds"""
+11354,24 Feb 2026,Market stall,Cardamom bun,4,($17.00),
+12217,14/05/2026,MARKET STALL,butter croissant,10,37.50,"gift; wrap"
+11223,2026-04-27,Harbour,Seeded rye,10,"80,00",
+10666,3 Sep 2026,MARKET STALL,Butter croissant,11,41.25,phone order
+10028,08/08/2026,Meadow St,butter croissant,1,$3.75,"said ""no seeds"""
+10891,4 Jun 2026,Meadow St,Spelt loaf,9,$81.00,
+10933,2026-01-04,Market stall,Country sourdough,5,$37.50,"said ""no seeds"""
+12417,26/08/2026,MARKET STALL,Butter croissant,3,11.25,
+12220,2026-05-01,MEADOW ST,Country sourdough,10,$75.00,phone order
+12187,13/05/2026, Meadow St ,Seeded rye,7,"56,00","said ""no seeds"""
+11449,2026-08-05, Harbour ,Cardamom bun,11,46.75,
+12987,16 Sep 2026, Market stall ,spelt loaf,1,9.00,phone order
+10053,12 May 2026,MARKET STALL,Spelt loaf,7,"(63,00)",
+10286,14/01/2026,HARBOUR,Butter croissant,2,$7.50,
+10037,2026-08-11,Market stall,butter croissant,4,15.00,
+11725,2026-10-10,MEADOW ST,cardamom bun,9,38.25,
+12441,2 Apr 2026, Meadow St ,spelt loaf,9,81.00,"gift; wrap"
+12805,17/05/2026,Meadow St,Seeded rye,4,$32.00,
+10421,14 Aug 2026,HARBOUR,Country sourdough,1,$7.50,"said ""no seeds"""
+12126,2026-05-27,Harbour,country sourdough,11,"82,50",
+12654,2026-03-10,Harbour,Cardamom bun,8,"34,00",
+10506,2026-06-07,Market stall,Seeded rye,3,24.00,
+10551,2026-01-11,HARBOUR,Seeded rye,4,$32.00,"gift; wrap"
+11561,2026-07-20, Meadow St ,spelt loaf,11,99.00,
+10573,2026-01-11,Harbour,Butter croissant,11,$41.25,
+11751,27 Aug 2026,Market stall,Seeded rye,2,16.00,"gift; wrap"
+10358,20 Apr 2026,Market stall,Cardamom bun,1,4.25,"said ""no seeds"""
+10060,2026-04-09,MEADOW ST,Cardamom bun,11,"46,75",phone order
+11309,2026-08-15, Market stall ,Country sourdough,7,52.50,"said ""no seeds"""
+12673,2026-06-09,Meadow St,butter croissant,11,41.25,
+11932,2026-04-15,Harbour,cardamom bun,10,"42,50","said ""no seeds"""
+11760,1 Oct 2026,Market stall,Seeded rye,9,$72.00,"gift; wrap"
+11976,4 Jan 2026,Meadow St,country sourdough,11,$82.50,"said ""no seeds"""
+10488,12 Oct 2026,Market stall,Butter croissant,8,"30,00",phone order
+12857,19/03/2026,Meadow St,Country sourdough,6,"45,00",
+12800,22/03/2026,HARBOUR,spelt loaf,4,36.00,
+11195,11 Jul 2026,Harbour,Cardamom bun,12,"51,00",phone order
+10397,22 Aug 2026,Meadow St,spelt loaf,4,36.00,"gift; wrap"
+10694,12/05/2026,Meadow St,Butter croissant,7,26.25,"said ""no seeds"""
+10810,2026-03-21,Meadow St,butter croissant,12,45.00,
+12278,28/10/2026,Harbour,Butter croissant,5,$18.75,
+12270,2026-06-15,HARBOUR,Butter croissant,5,"18,75","said ""no seeds"""
+11463,2026-05-10,MEADOW ST,Butter croissant,3,11.25,"said ""no seeds"""
+10901,20 Oct 2026,Meadow St,Country sourdough,1,7.50,"gift; wrap"
+12693,1 May 2026,Harbour,butter croissant,3,($11.25),
+12170,14/09/2026, Harbour ,butter croissant,6,"22,50","gift; wrap"
+12919,13 Mar 2026,Harbour,cardamom bun,4,"17,00","said ""no seeds"""
+12769,23 Jul 2026, Market stall ,cardamom bun,11,"46,75",
+10096,23 Jul 2026,Market stall,Country sourdough,8,"60,00",
+12886,2026-08-12,Meadow St,cardamom bun,11,$46.75,
+10182,2026-09-08,HARBOUR,Cardamom bun,10,"42,50",phone order
+10902,12 Apr 2026,HARBOUR,Country sourdough,5,$37.50,
+11914,2026-08-28, Meadow St ,Spelt loaf,10,"90,00",
+12118,2026-09-26,HARBOUR,Seeded rye,7,56.00,
+12948,23 Jul 2026,Harbour,Spelt loaf,9,"81,00",
+12127,2026-07-06,Meadow St,Spelt loaf,11,$99.00,
+10139,26/06/2026,HARBOUR,Cardamom bun,5,$21.25,
+12840,2026-06-08, Meadow St ,Butter croissant,12,45.00,phone order
+10626,2026-01-25,Meadow St,Country sourdough,11,82.50,
+10947,2026-08-05, Market stall ,seeded rye,5,"40,00",phone order
+12520,16/11/2026,HARBOUR,country sourdough,12,$90.00,"gift; wrap"
+11328,2026-01-17,Market stall,spelt loaf,7,63.00,
+11304,2026-06-08,HARBOUR,Spelt loaf,11,$99.00,phone order
+10900,23/06/2026,Meadow St,Spelt loaf,6,"54,00","gift; wrap"
+10048,20 Mar 2026,Market stall,Country sourdough,6,45.00,phone order
+10389,2026-04-27,Meadow St,Country sourdough,8,$60.00,
+10780,23 Oct 2026,Harbour,Cardamom bun,3,$12.75,"gift; wrap"
+10511,26/05/2026,MEADOW ST,butter croissant,3,11.25,
+10052,16 Nov 2026,Meadow St,Butter croissant,2,7.50,"gift; wrap"
+10271,09/01/2026,MEADOW ST,Country sourdough,11,"82,50",
+12304,2 Mar 2026,Meadow St,spelt loaf,12,"108,00","said ""no seeds"""
+12283,2026-04-15,Market stall,Butter croissant,10,$37.50,"gift; wrap"
+11325,23/11/2026,Meadow St,country sourdough,6,45.00,
+11820,2026-03-09,HARBOUR,Country sourdough,5,"37,50","said ""no seeds"""
+11288,7 Mar 2026,Harbour,butter croissant,3,"11,25","gift; wrap"
+10007,25/04/2026,Market stall,Cardamom bun,2,8.50,"said ""no seeds"""
+10903,12 Apr 2026,MARKET STALL,Seeded rye,9,72.00,
+10107,18 Jan 2026,HARBOUR,country sourdough,6,"45,00",
+10477,2026-10-21,Meadow St,spelt loaf,8,$72.00,"gift; wrap"
+10324,08/06/2026,Market stall,Cardamom bun,7,"29,75","gift; wrap"
+11663,28 May 2026,Harbour,Seeded rye,1,"8,00","said ""no seeds"""
+10779,2026-03-02,MEADOW ST,Butter croissant,5,$18.75,
+11077,20 Feb 2026, Harbour ,Seeded rye,9,$72.00,"gift; wrap"
+12390,17 Sep 2026, Market stall ,Cardamom bun,4,"17,00",phone order
+12970,4 Oct 2026,Market stall,Seeded rye,10,$80.00,"gift; wrap"
+12166,11/02/2026,Meadow St,Seeded rye,10,$80.00,"gift; wrap"
+11097,08/06/2026,Market stall,Country sourdough,7,"52,50",phone order
+12680,10 Jul 2026, Harbour ,seeded rye,12,"96,00","gift; wrap"
+12157,26 Oct 2026, Market stall ,Country sourdough,7,"52,50",phone order
+12438,27/04/2026, Market stall ,Cardamom bun,9,$38.25,"gift; wrap"
+11708,05/05/2026,MEADOW ST,Country sourdough,12,"90,00",
+12644,2026-11-05,Meadow St,Butter croissant,2,7.50,"gift; wrap"
+10939,2026-08-25, Harbour ,country sourdough,1,$7.50,"said ""no seeds"""
+11037,2026-07-04,Harbour,Country sourdough,12,"90,00",
+10568,15/03/2026,Market stall,Country sourdough,6,45.00,"said ""no seeds"""
+11996,21 Mar 2026, Market stall ,Butter croissant,5,"18,75",phone order
+11639,13/10/2026,HARBOUR,cardamom bun,9,38.25,"said ""no seeds"""
+11034,8 Jan 2026,HARBOUR,Cardamom bun,1,$4.25,"said ""no seeds"""
+11041,25/03/2026,HARBOUR,Seeded rye,3,"24,00",
+10637,2026-11-24,Market stall,Butter croissant,5,$18.75,
+11180,16/09/2026,Harbour,spelt loaf,6,"54,00",phone order
+11579,6 Aug 2026,MEADOW ST,Seeded rye,7,$56.00,"gift; wrap"
+12496,2026-08-02,Meadow St,Butter croissant,4,$15.00,"said ""no seeds"""
+11575,13/02/2026,Meadow St,country sourdough,3,$22.50,"said ""no seeds"""
+12983,1 Aug 2026,Harbour,Spelt loaf,7,$63.00,
+11155,28/08/2026,Meadow St,cardamom bun,11,$46.75,"said ""no seeds"""
+12955,12 Apr 2026,MEADOW ST,butter croissant,11,41.25,phone order
+12189,15/06/2026,MEADOW ST,country sourdough,1,$7.50,
+10381,2026-05-27,MEADOW ST,Spelt loaf,9,$81.00,"gift; wrap"
+10892,25/05/2026,MARKET STALL,seeded rye,7,56.00,"said ""no seeds"""
+10031,23/03/2026,Harbour,Seeded rye,5,"40,00",
+11565,2026-05-05,Harbour,Cardamom bun,4,17.00,
+11659,26/01/2026, Harbour ,Butter croissant,6,$22.50,phone order
+10149,3 Aug 2026,Meadow St,Seeded rye,9,"72,00","gift; wrap"
+12663,2026-11-04,Market stall,Butter croissant,2,"7,50",
+10647,23/09/2026,Market stall,seeded rye,5,$40.00,
+12795,2026-10-24, Market stall ,Butter croissant,5,18.75,"said ""no seeds"""
+10106,24/09/2026,Harbour,cardamom bun,9,$38.25,"gift; wrap"
+11762,2026-10-17,HARBOUR,seeded rye,4,$32.00,
+10961,2026-01-17,Harbour,butter croissant,2,$7.50,"gift; wrap"
+12814,21/07/2026, Market stall ,Cardamom bun,11,"46,75","gift; wrap"
+11971,02/11/2026, Meadow St ,seeded rye,3,$24.00,phone order
+12067,07/03/2026,Market stall,seeded rye,8,"64,00",
+10500,2026-10-06,Market stall,butter croissant,7,26.25,"gift; wrap"
+11544,14/11/2026, Market stall ,Spelt loaf,3,27.00,
+11990,25/10/2026,MARKET STALL,Spelt loaf,12,"(108,00)",
+10493,13/01/2026,Market stall,Cardamom bun,6,25.50,
+10761,2 May 2026,MARKET STALL,country sourdough,6,$45.00,"said ""no seeds"""
+11503,27 Jun 2026,MARKET STALL,country sourdough,8,60.00,"said ""no seeds"""
+11118,27 Mar 2026,Meadow St,Butter croissant,4,"15,00",phone order
+10088,11/07/2026, Harbour ,country sourdough,5,"37,50","said ""no seeds"""
+11091,22 Apr 2026, Meadow St ,Butter croissant,7,26.25,phone order
+10392,2026-02-25,Harbour,Butter croissant,11,$41.25,
+12995,06/08/2026,Market stall,Butter croissant,3,11.25,
+10690,2026-10-21, Market stall ,country sourdough,10,75.00,"said ""no seeds"""
+11363,4 May 2026,MARKET STALL,Butter croissant,9,"33,75","said ""no seeds"""
+12681,19/11/2026, Harbour ,Country sourdough,3,22.50,
+11187,5 Aug 2026, Meadow St ,Seeded rye,10,$80.00,
+10535,09/08/2026,MARKET STALL,spelt loaf,8,$72.00,"gift; wrap"
+11084,2026-01-23,HARBOUR,Cardamom bun,11,"46,75",phone order
+12425,12/04/2026,MARKET STALL,cardamom bun,9,"38,25",
+10393,5 Apr 2026,Harbour,Spelt loaf,9,"81,00","gift; wrap"
+11964,14 Nov 2026, Meadow St ,cardamom bun,4,"17,00","said ""no seeds"""
+11219,2026-11-16,Harbour,seeded rye,6,48.00,
+10604,01/02/2026,Market stall,Spelt loaf,12,$108.00,phone order
+12352,2026-03-03,MEADOW ST,country sourdough,4,$30.00,
+12947,03/10/2026, Meadow St ,Country sourdough,3,22.50,phone order
+10022,01/07/2026, Meadow St ,Cardamom bun,7,$29.75,"said ""no seeds"""
+12994,2026-09-03,Market stall,butter croissant,4,$15.00,
+11319,2026-10-12,Meadow St,country sourdough,2,15.00,phone order
+10589,09/11/2026,HARBOUR,Cardamom bun,7,29.75,"said ""no seeds"""
+12094,4 Feb 2026, Meadow St ,country sourdough,2,$15.00,"said ""no seeds"""
+11888,07/05/2026,MARKET STALL,Country sourdough,12,"90,00",
+11978,02/08/2026,MEADOW ST,Country sourdough,1,"7,50",
+11119,04/03/2026,Market stall,Country sourdough,2,"15,00","said ""no seeds"""
+12503,02/02/2026, Harbour ,Spelt loaf,5,"45,00",
+12977,28/11/2026,HARBOUR,Country sourdough,8,-60.00,
+11836,26/10/2026,Harbour,Butter croissant,11,41.25,"said ""no seeds"""
+12817,2026-01-09,Market stall,spelt loaf,8,$72.00,"gift; wrap"
+10411,07/01/2026,HARBOUR,Country sourdough,12,"90,00","gift; wrap"
+11362,8 Sep 2026,Harbour,seeded rye,7,56.00,
+12776,24 Jan 2026, Meadow St ,Seeded rye,4,"32,00",
+12202,11 Jul 2026, Meadow St ,seeded rye,5,$40.00,phone order
+11435,07/10/2026,Meadow St,country sourdough,5,"37,50",
+12302,27/01/2026,Meadow St,Spelt loaf,12,"108,00",phone order
+10468,20/01/2026,MEADOW ST,Cardamom bun,3,12.75,
+12778,04/06/2026,Meadow St,Butter croissant,6,$22.50,
+11588,17/03/2026,Harbour,Seeded rye,2,"16,00",
+10399,2026-11-03,Market stall,Country sourdough,10,$75.00,"said ""no seeds"""
+11629,17/09/2026,Harbour,Seeded rye,10,80.00,phone order
+12214,05/04/2026,Meadow St,Country sourdough,9,$67.50,
+10570,2026-01-17,Harbour,Country sourdough,10,75.00,
+10376,26 Jun 2026,Harbour,butter croissant,11,$41.25,"gift; wrap"
+12599,2026-09-28,Harbour,Butter croissant,3,$11.25,"said ""no seeds"""
+10918,18 Feb 2026, Market stall ,Cardamom bun,3,12.75,
+12229,09/09/2026,Harbour,butter croissant,3,11.25,
+12953,3 Feb 2026,Harbour,country sourdough,12,$90.00,phone order
+10341,02/10/2026,Harbour,Spelt loaf,10,"90,00",phone order
+10655,04/11/2026, Market stall ,Seeded rye,9,$72.00,"gift; wrap"
+11702,11 Jul 2026,Market stall,spelt loaf,10,$90.00,
+10912,2026-02-11, Harbour ,cardamom bun,11,46.75,"said ""no seeds"""
+10115,19/05/2026,Meadow St,Spelt loaf,9,81.00,
+12555,4 Jun 2026,Meadow St,cardamom bun,1,4.25,"said ""no seeds"""
+12963,2026-06-13,Harbour,Butter croissant,1,$3.75,
+11464,11 Jul 2026, Market stall ,Spelt loaf,7,"63,00",
+11027,10 Sep 2026,MEADOW ST,butter croissant,6,22.50,
+12832,14 Nov 2026,MEADOW ST,spelt loaf,4,"36,00",
+11821,04/03/2026,Market stall,Cardamom bun,10,"(42,50)",
+11805,24/01/2026,Harbour,Seeded rye,7,56.00,"gift; wrap"
+12752,13 Nov 2026, Meadow St ,Butter croissant,6,22.50,
+10030,17 Jun 2026,HARBOUR,Spelt loaf,3,"27,00",
+12364,21/11/2026,MARKET STALL,Spelt loaf,8,72.00,
+10763,04/05/2026,Harbour,Seeded rye,2,16.00,
+10606,21/11/2026,Market stall,Country sourdough,9,"67,50",
+10391,19 Nov 2026, Harbour ,country sourdough,5,37.50,phone order
+12500,20/03/2026,Harbour,butter croissant,11,41.25,phone order
+10249,2026-07-17,Harbour,Spelt loaf,11,$99.00,phone order
+11795,06/06/2026,Meadow St,butter croissant,6,22.50,
+10751,2026-07-06, Harbour ,Seeded rye,9,72.00,"gift; wrap"
+11186,14/09/2026,MEADOW ST,Seeded rye,6,"48,00",
+11536,05/06/2026, Market stall ,seeded rye,9,$72.00,
+12802,2026-06-01, Harbour ,Country sourdough,1,"7,50","said ""no seeds"""
+10922,27 Jun 2026,MEADOW ST,cardamom bun,5,21.25,
+11711,28/04/2026,Meadow St,Cardamom bun,8,34.00,"gift; wrap"
+11465,15/10/2026, Market stall ,Butter croissant,1,3.75,"gift; wrap"
+12063,2026-08-11, Harbour ,Country sourdough,4,$30.00,
+10869,10 Sep 2026,Market stall,Butter croissant,1,"3,75","gift; wrap"
+12871,9 Jul 2026,Market stall,Butter croissant,7,"26,25",phone order
+12340,25 Feb 2026,Harbour,Country sourdough,10,$75.00,phone order
+11049,2026-02-23, Meadow St ,spelt loaf,5,"45,00",phone order
+10817,9 May 2026, Market stall ,Butter croissant,3,$11.25,"gift; wrap"
+11599,2026-02-13,Harbour,seeded rye,5,$40.00,
+12650,07/03/2026,MARKET STALL,Country sourdough,6,$45.00,"said ""no seeds"""
+11727,19/02/2026,Harbour,seeded rye,1,"8,00","gift; wrap"
+11437,12/04/2026,Harbour,country sourdough,4,$30.00,
+11466,2026-03-13, Market stall ,seeded rye,7,$56.00,phone order
+12259,2026-01-16, Harbour ,cardamom bun,4,17.00,"said ""no seeds"""
+10499,2026-02-26,Harbour,Butter croissant,5,"18,75",
+10063,2026-02-13,Harbour,Spelt loaf,3,$27.00,
+12590,21 Jan 2026,MARKET STALL,spelt loaf,10,"90,00",
+11713,15/06/2026,MARKET STALL,cardamom bun,5,"21,25",
+10752,07/05/2026,Market stall,Country sourdough,12,"90,00",
+10858,03/06/2026,Market stall,Butter croissant,7,$26.25,"said ""no seeds"""
+12518,2026-05-12,HARBOUR,Butter croissant,5,"18,75","said ""no seeds"""
+12168,25/08/2026,MEADOW ST,Country sourdough,11,82.50,
+10012,7 Nov 2026,Meadow St,Country sourdough,9,-67.50,"said ""no seeds"""
+11895,13/10/2026,MEADOW ST,Country sourdough,1,($7.50),"said ""no seeds"""
+10003,2026-06-25,Market stall,Seeded rye,7,"56,00",
+12476,14/05/2026,Market stall,Spelt loaf,1,"(9,00)","said ""no seeds"""
+11005,2026-05-24,Harbour,Spelt loaf,10,"90,00",
+11530,25/06/2026,HARBOUR,Cardamom bun,10,"42,50",
+12305,2026-04-05,Harbour,Seeded rye,1,8.00,
+12969,05/06/2026,Market stall,spelt loaf,1,"9,00",
+10805,28/06/2026,HARBOUR,country sourdough,12,$90.00,"gift; wrap"
+11004,01/11/2026,MARKET STALL,Spelt loaf,2,$18.00,
+10095,28 Jan 2026,Harbour,Country sourdough,5,37.50,
+11646,05/01/2026, Market stall ,Cardamom bun,2,8.50,
+12066,24 Jul 2026,Harbour,spelt loaf,10,"90,00",
+10351,2 Jul 2026,MEADOW ST,seeded rye,2,16.00,
+10885,2026-03-01,MEADOW ST,Butter croissant,5,$18.75,phone order
+10769,03/08/2026,Meadow St,Country sourdough,5,"37,50",
+10143,2026-11-18,Market stall,Seeded rye,2,$16.00,
+11490,17 Feb 2026, Harbour ,Country sourdough,11,82.50,"said ""no seeds"""
+11462,2026-08-05,Meadow St,Butter croissant,3,$11.25,phone order
+12117,2026-09-26,HARBOUR,Country sourdough,8,$60.00,"gift; wrap"
+11803,20 Jul 2026,Market stall,Seeded rye,3,"24,00",
+10837,2026-11-24,Meadow St,spelt loaf,12,$108.00,"gift; wrap"
+12675,2026-04-21,Meadow St,Spelt loaf,5,$45.00,
+11874,19 May 2026, Meadow St ,cardamom bun,1,4.25,"gift; wrap"
+11893,17/08/2026, Market stall ,Country sourdough,5,37.50,
+11421,15 Mar 2026,MARKET STALL,Spelt loaf,5,"45,00","gift; wrap"
+11474,12 Sep 2026, Harbour ,seeded rye,5,"(40,00)",
+11604,02/01/2026, Harbour ,Butter croissant,10,"37,50",phone order
+12941,23 Jun 2026,Market stall,Country sourdough,10,"75,00",
+11750,04/09/2026, Meadow St ,Spelt loaf,1,"9,00",
+11736,2026-01-02,Harbour,Seeded rye,1,$8.00,"gift; wrap"
+12275,10 Sep 2026,Market stall,Butter croissant,7,$26.25,"said ""no seeds"""
+10348,16/06/2026, Meadow St ,Butter croissant,9,"33,75",
+12143,13/05/2026, Harbour ,Butter croissant,4,$15.00,phone order
+12136,10/02/2026,MARKET STALL,spelt loaf,6,"54,00","said ""no seeds"""
+11188,2026-03-27,HARBOUR,Butter croissant,5,$18.75,phone order
+12307,2026-08-05,Market stall,Spelt loaf,3,"27,00","gift; wrap"
+11018,10 Jun 2026,Harbour,cardamom bun,11,$46.75,phone order
+11793,7 Nov 2026, Meadow St ,country sourdough,2,15.00,
+10337,2 Aug 2026,Harbour,seeded rye,9,"72,00",
+11992,2026-05-27,Meadow St,butter croissant,1,3.75,
+10086,4 Nov 2026,Meadow St,seeded rye,4,32.00,"gift; wrap"
+11193,2026-03-08,MEADOW ST,country sourdough,6,45.00,phone order
+10256,18/08/2026,MEADOW ST,Country sourdough,11,82.50,
+12072,22/10/2026,Meadow St,cardamom bun,9,"38,25",
+11854,5 Jun 2026,MEADOW ST,Cardamom bun,8,34.00,"said ""no seeds"""
+10930,05/07/2026,Harbour,seeded rye,6,"48,00","said ""no seeds"""
+11775,2026-08-07,Meadow St,seeded rye,3,24.00,"gift; wrap"
+11703,24 Aug 2026,Market stall,Seeded rye,3,$24.00,phone order
+11234,22/03/2026,HARBOUR,seeded rye,3,"24,00",
+10830,26 Apr 2026,HARBOUR,country sourdough,7,"52,50","gift; wrap"
+12915,2026-03-17,MEADOW ST,Spelt loaf,4,"36,00",
+10826,7 Mar 2026,Market stall,Cardamom bun,10,$42.50,
+10699,18/02/2026,Market stall,spelt loaf,4,$36.00,
+10318,20/01/2026,MARKET STALL,Butter croissant,1,"3,75",
+12534,2026-05-19,Meadow St,Country sourdough,1,$7.50,"said ""no seeds"""
+10617,26/11/2026,HARBOUR,Country sourdough,2,$15.00,
+12008,8 Nov 2026, Harbour ,spelt loaf,4,36.00,phone order
+12091,2026-06-03,Harbour,country sourdough,9,$67.50,
+11369,2026-08-22, Meadow St ,cardamom bun,11,"46,75",
+10910,21 Feb 2026,Market stall,Seeded rye,10,$80.00,
+11972,1 Aug 2026,HARBOUR,spelt loaf,11,"99,00",
+11276,2026-10-04,Market stall,butter croissant,11,"41,25",phone order
+12965,6 Feb 2026,MEADOW ST,butter croissant,2,7.50,
+10861,2026-10-10,Meadow St,country sourdough,8,"60,00",
+12981,23 Oct 2026,MEADOW ST,Cardamom bun,6,25.50,
+10721,08/10/2026,MEADOW ST,Cardamom bun,8,$34.00,
+11963,5 Apr 2026,Market stall,spelt loaf,4,36.00,
+11144,2026-10-25, Market stall ,Spelt loaf,2,"18,00",
+12203,2026-11-12,HARBOUR,Spelt loaf,3,$27.00,
+10426,2026-04-28,Meadow St,Cardamom bun,4,$17.00,phone order
+12826,2026-07-15,MARKET STALL,spelt loaf,2,18.00,phone order
+12976,2026-02-22,Harbour,Butter croissant,8,30.00,"said ""no seeds"""
+12530,02/05/2026,Meadow St,Spelt loaf,10,"90,00",
+12661,03/05/2026,MEADOW ST,butter croissant,5,"18,75","gift; wrap"
+12463,16 Mar 2026, Harbour ,Country sourdough,4,"30,00","gift; wrap"
+12621,27 Apr 2026,MEADOW ST,Country sourdough,1,$7.50,"gift; wrap"
+11442,2026-07-03,Market stall,Country sourdough,5,"37,50","gift; wrap"
+11982,23 Jul 2026,Market stall,Country sourdough,10,75.00,"gift; wrap"
+12367,23/06/2026,Market stall,Spelt loaf,11,99.00,phone order
+10527,03/05/2026,Meadow St,Country sourdough,11,$82.50,
+10469,18 Feb 2026,Harbour,spelt loaf,11,($99.00),"gift; wrap"
+11457,2026-09-15,Meadow St,Seeded rye,6,$48.00,
+11682,13 Mar 2026, Harbour ,Country sourdough,11,82.50,
+12332,05/09/2026,Market stall,cardamom bun,5,21.25,
+10303,2026-08-07,HARBOUR,Seeded rye,2,$16.00,
+10254,2026-07-24,Market stall,Cardamom bun,2,"8,50",
+12445,7 Aug 2026,MEADOW ST,Country sourdough,9,67.50,"gift; wrap"
+10541,8 Mar 2026, Harbour ,Country sourdough,12,90.00,phone order
+10025,2026-03-01,Meadow St,Butter croissant,12,45.00,
+10001,06/07/2026,Harbour,Spelt loaf,1,$9.00,
+12594,2026-01-05,MEADOW ST,cardamom bun,6,25.50,phone order
+11302,2026-10-27,Meadow St,Country sourdough,6,$45.00,
+10588,5 Jun 2026, Meadow St ,cardamom bun,8,$34.00,phone order
+11962,13 Apr 2026,Meadow St,Butter croissant,8,30.00,phone order
+11440,05/11/2026, Harbour ,spelt loaf,12,108.00,
+12972,9 Nov 2026,MEADOW ST,butter croissant,10,$37.50,"gift; wrap"
+10712,3 Nov 2026,Meadow St,Seeded rye,11,88.00,
+12004,13 Mar 2026,Harbour,spelt loaf,9,"81,00",
+10163,18 Sep 2026,Market stall,Seeded rye,11,"88,00",
+11744,15/05/2026, Market stall ,Spelt loaf,5,45.00,"gift; wrap"
+10693,07/02/2026,Harbour,country sourdough,1,"7,50",
+12486,20/06/2026, Harbour ,country sourdough,5,"37,50","gift; wrap"
+11448,2026-08-10,Market stall,cardamom bun,4,$17.00,phone order
+11201,23 Nov 2026,HARBOUR,Seeded rye,5,40.00,"said ""no seeds"""
+10908,27 Aug 2026,Market stall,Spelt loaf,11,"(99,00)",phone order
+11555,1 Jan 2026,Market stall,Seeded rye,12,96.00,"said ""no seeds"""
+11252,2026-04-10,MEADOW ST,Spelt loaf,3,"27,00",
+10423,2026-06-02,Harbour,Butter croissant,11,41.25,"said ""no seeds"""
+11492,13 Jan 2026,HARBOUR,cardamom bun,9,38.25,
+10715,17/07/2026,Harbour,Spelt loaf,8,"72,00",phone order
+11341,06/09/2026,MEADOW ST,country sourdough,7,52.50,"said ""no seeds"""
+12786,21/09/2026,Harbour,Country sourdough,1,"7,50",
+11269,2026-05-12, Market stall ,Seeded rye,2,16.00,"said ""no seeds"""
+11261,2026-07-27,Market stall,Cardamom bun,7,"29,75",
+11664,26 Jan 2026, Meadow St ,Spelt loaf,3,"27,00",phone order
+11120,1 May 2026,Harbour,Country sourdough,6,"(45,00)",
+12550,25/09/2026,MEADOW ST,seeded rye,9,72.00,
+11956,20 May 2026,Meadow St,butter croissant,5,$18.75,"said ""no seeds"""
+11447,13 Jan 2026, Harbour ,cardamom bun,6,25.50,
+10797,2026-11-09,Market stall,Spelt loaf,1,($9.00),
+12803,8 Sep 2026,Market stall,Butter croissant,7,"26,25",
+12581,27 Mar 2026,Harbour,butter croissant,2,7.50,
+10118,18 Aug 2026,Harbour,country sourdough,2,"15,00",phone order
+10264,18/11/2026, Harbour ,Cardamom bun,7,$29.75,"said ""no seeds"""
+11697,16 Mar 2026, Harbour ,Cardamom bun,3,12.75,phone order
+10974,08/08/2026,Market stall,Butter croissant,8,30.00,
+12751,18/01/2026,Meadow St,butter croissant,9,$33.75,"gift; wrap"
+12491,10/02/2026,MARKET STALL,cardamom bun,7,$29.75,"gift; wrap"
+11271,2026-05-24, Market stall ,Country sourdough,12,$90.00,"said ""no seeds"""
+11953,12/07/2026,Meadow St,Spelt loaf,12,"108,00",phone order
+12334,03/10/2026,MEADOW ST,seeded rye,10,$80.00,phone order
+11096,26/11/2026, Meadow St ,cardamom bun,5,21.25,
+10099,14/11/2026,MARKET STALL,seeded rye,12,"96,00","said ""no seeds"""
+12571,26 Aug 2026,Meadow St,cardamom bun,1,$4.25,
+10085,2026-09-24, Market stall ,Cardamom bun,11,"46,75",phone order
+10649,12/05/2026,MARKET STALL,butter croissant,3,$11.25,
+12856,11 Oct 2026, Harbour ,cardamom bun,10,42.50,"gift; wrap"
+12074,3 Apr 2026,Harbour,seeded rye,1,8.00,phone order
+11102,13 Jul 2026,Harbour,Seeded rye,10,$80.00,"said ""no seeds"""
+10636,26/02/2026,Market stall,spelt loaf,2,18.00,
+11150,11 Apr 2026,MEADOW ST,Seeded rye,3,$24.00,
+12146,17 Apr 2026,MARKET STALL,butter croissant,12,$45.00,
+11864,2026-08-18, Market stall ,Country sourdough,3,"22,50","gift; wrap"
+11957,22/09/2026,Meadow St,Country sourdough,11,"82,50",
+11238,8 Jun 2026,Harbour,Butter croissant,7,26.25,"gift; wrap"
+11724,5 Jun 2026,Market stall,Cardamom bun,3,12.75,phone order
+10154,18 Jul 2026,Harbour,Butter croissant,1,"3,75",
+11554,22/03/2026, Meadow St ,country sourdough,6,$45.00,phone order
+10706,2026-07-18,Market stall,country sourdough,12,$90.00,
+11999,24 Sep 2026,Harbour,Cardamom bun,7,"29,75",
+10091,2026-05-10,Meadow St,Butter croissant,3,11.25,
+11571,2026-10-28, Market stall ,Seeded rye,2,16.00,
+12949,2026-11-23,MEADOW ST,Spelt loaf,3,"27,00","gift; wrap"
+10277,24/10/2026,Harbour,Cardamom bun,1,"4,25",
+12247,20/02/2026,HARBOUR,seeded rye,8,64.00,
+10898,20 Jul 2026, Harbour ,butter croissant,4,15.00,phone order
+11446,13 Jul 2026,MEADOW ST,seeded rye,1,8.00,"said ""no seeds"""
+11227,1 Aug 2026,Meadow St,Country sourdough,12,$90.00,"said ""no seeds"""
+12813,21/09/2026,Market stall,spelt loaf,2,"18,00",
+11926,2026-01-04,Meadow St,butter croissant,2,"7,50","said ""no seeds"""
+10005,06/11/2026,Meadow St,Spelt loaf,10,$90.00,
+12346,19 Jul 2026,Meadow St,Country sourdough,9,67.50,"said ""no seeds"""
+11644,2026-07-21,Market stall,butter croissant,8,30.00,
+11458,2026-01-20,Meadow St,country sourdough,3,($22.50),phone order
+10217,02/05/2026,Market stall,spelt loaf,1,"9,00",
+11907,2026-07-27, Meadow St ,Country sourdough,2,15.00,"said ""no seeds"""
+10404,21/03/2026, Meadow St ,Country sourdough,12,90.00,"said ""no seeds"""
+10406,05/09/2026,Harbour,Butter croissant,3,$11.25,"said ""no seeds"""
+11615,09/01/2026,Market stall,Seeded rye,3,24.00,
+10689,14 Feb 2026,Market stall,Cardamom bun,1,$4.25,"said ""no seeds"""
+12428,19/08/2026,Market stall,Butter croissant,5,"18,75","said ""no seeds"""
+11426,05/02/2026,Meadow St,Butter croissant,6,$22.50,"gift; wrap"
+11432,27/10/2026,Harbour,cardamom bun,5,21.25,
+12451,2026-06-21,Meadow St,spelt loaf,9,81.00,phone order
+12603,8 Feb 2026,HARBOUR,cardamom bun,8,$34.00,
+12006,13 Oct 2026,Harbour,country sourdough,9,-67.50,"said ""no seeds"""
+10030,17 Jun 2026,HARBOUR,Spelt loaf,3,"27,00",
+10724,10 Mar 2026,Harbour,spelt loaf,6,54.00,"said ""no seeds"""
+12269,2026-01-06,Harbour,Butter croissant,1,"3,75",
+11139,2026-07-23, Meadow St ,Cardamom bun,11,"46,75",
+11232,2026-09-09,MARKET STALL,Country sourdough,9,($67.50),
+10365,27/05/2026,Meadow St,Cardamom bun,3,"12,75","gift; wrap"
+12993,28/10/2026,MARKET STALL,Cardamom bun,3,"12,75",
+11924,21/05/2026,Meadow St,Country sourdough,9,$67.50,"gift; wrap"
+12866,1 Jul 2026,Meadow St,Country sourdough,9,67.50,"gift; wrap"
+12985,27 Mar 2026, Harbour ,Country sourdough,1,"7,50",
+10558,21 Jun 2026,Meadow St,Cardamom bun,10,$42.50,"said ""no seeds"""
+10120,2026-03-18,HARBOUR,butter croissant,1,$3.75,"gift; wrap"
+10791,28/05/2026,MEADOW ST,Butter croissant,5,$18.75,
+10937,14 Nov 2026,Meadow St,butter croissant,7,26.25,
+10441,23 Mar 2026,Harbour,seeded rye,5,40.00,phone order
+11582,2026-01-21,MARKET STALL,seeded rye,6,48.00,
+11272,2026-01-16,Meadow St,seeded rye,2,16.00,"said ""no seeds"""
+11125,28 Oct 2026,Meadow St,cardamom bun,9,"38,25",
+11652,09/07/2026,Harbour,Spelt loaf,10,$90.00,"gift; wrap"
+11254,2026-03-04,Harbour,seeded rye,9,$72.00,"gift; wrap"
+12715,2026-08-09, Meadow St ,Spelt loaf,5,$45.00,
+12114,2026-02-08,Market stall,Cardamom bun,8,"(34,00)","gift; wrap"
+12920,2026-06-01,HARBOUR,cardamom bun,2,"8,50","gift; wrap"
+11870,21 Jul 2026,HARBOUR,Cardamom bun,1,4.25,
+11600,2026-06-14,MARKET STALL,Cardamom bun,3,$12.75,
+10525,19/04/2026,Harbour,Seeded rye,6,$48.00,
+12789,2026-04-07,MARKET STALL,Seeded rye,7,56.00,
+10520,7 Mar 2026,Meadow St,spelt loaf,9,81.00,"gift; wrap"
+11424,16/03/2026,Market stall,Butter croissant,1,$3.75,
+12895,2026-03-08,Harbour,Seeded rye,4,"32,00",
+11942,25/02/2026,MARKET STALL,Country sourdough,3,$22.50,"gift; wrap"
+10577,2026-08-01, Harbour ,Butter croissant,2,$7.50,"gift; wrap"
+12007,13/03/2026,HARBOUR,Seeded rye,11,"88,00",
+11519,08/01/2026, Harbour ,Cardamom bun,9,38.25,
+10243,10 Nov 2026, Harbour ,butter croissant,7,"26,25",
+11293,2026-03-08,Harbour,Cardamom bun,11,46.75,phone order
+11533,07/02/2026,Harbour,seeded rye,2,$16.00,"gift; wrap"
+12216,2026-10-27, Harbour ,cardamom bun,2,"8,50","gift; wrap"
+12071,10/09/2026,Market stall,butter croissant,11,$41.25,
+10438,18/07/2026,HARBOUR,butter croissant,9,"33,75",
+11535,17 Oct 2026,Harbour,Spelt loaf,5,45.00,"said ""no seeds"""
+10610,17/02/2026,HARBOUR,Spelt loaf,3,"(27,00)",
+12605,11/11/2026,Harbour,butter croissant,1,"3,75",
+12959,2026-06-19,HARBOUR,seeded rye,9,"72,00",
+10764,28/06/2026,Market stall,Spelt loaf,8,"72,00",
+12905,2026-02-21,HARBOUR,Butter croissant,11,$41.25,
+10911,17 Oct 2026,Market stall,Country sourdough,9,$67.50,
+12407,14 Apr 2026, Harbour ,Spelt loaf,12,"108,00",
+11061,2026-07-26,MEADOW ST,Butter croissant,5,$18.75,
+11818,19 Oct 2026,HARBOUR,butter croissant,9,33.75,
+12705,5 Aug 2026, Harbour ,Spelt loaf,11,"99,00",
+10255,25 Apr 2026, Meadow St ,butter croissant,2,7.50,
+12810,05/04/2026, Meadow St ,Spelt loaf,8,"72,00","gift; wrap"
+11244,2026-09-21,Market stall,Cardamom bun,1,$4.25,phone order
+10320,2026-08-19,Market stall,spelt loaf,2,18.00,
+10768,2026-03-26,HARBOUR,Country sourdough,6,"45,00",
+11140,7 Jul 2026,Harbour,Seeded rye,4,32.00,
+12607,20 Feb 2026,Meadow St,butter croissant,12,"45,00",phone order
+10802,2026-10-19,Meadow St,spelt loaf,11,"99,00",
+10418,20/09/2026, Harbour ,Spelt loaf,1,"9,00",phone order
+12956,2026-10-13,Meadow St,Cardamom bun,9,"38,25",phone order
+12897,4 Nov 2026,Meadow St,Spelt loaf,6,$54.00,"gift; wrap"
+11235,2026-04-28,MARKET STALL,cardamom bun,5,$21.25,
+11846,23 Feb 2026,Market stall,Spelt loaf,5,45.00,
+11246,07/08/2026,Harbour,Butter croissant,9,33.75,phone order
+11240,2026-10-11, Market stall ,Cardamom bun,5,"21,25","said ""no seeds"""
+11985,2026-01-02,MARKET STALL,country sourdough,8,60.00,
+11839,21/04/2026,Meadow St,Spelt loaf,3,"27,00","said ""no seeds"""
+10339,2026-01-28,Harbour,Country sourdough,11,$82.50,
+11975,2026-10-21,Harbour,spelt loaf,4,36.00,
+12664,24/01/2026, Harbour ,Butter croissant,6,$22.50,"said ""no seeds"""
+11273,28 Aug 2026, Meadow St ,Seeded rye,5,"40,00",
+10739,14/06/2026,Market stall,cardamom bun,2,$8.50,
+12598,2026-07-07,HARBOUR,Seeded rye,1,8.00,"said ""no seeds"""
+11348,2026-10-10,Meadow St,Butter croissant,10,$37.50,
+12958,17 Feb 2026,MARKET STALL,spelt loaf,3,27.00,phone order
+11905,2026-01-19,Harbour,cardamom bun,12,$51.00,
+12584,03/05/2026,Harbour,Country sourdough,10,"75,00",
+11231,2026-04-23,HARBOUR,Seeded rye,7,"56,00",
+12145,2026-06-18, Harbour ,Seeded rye,3,"24,00",
+11772,15 Mar 2026,Meadow St,Spelt loaf,8,"72,00",
+12648,2026-11-25, Meadow St ,cardamom bun,2,8.50,"said ""no seeds"""
+12119,13 Mar 2026,MEADOW ST,Spelt loaf,10,90.00,"said ""no seeds"""
+11726,19/02/2026,MARKET STALL,cardamom bun,4,17.00,
+11338,26/04/2026,Meadow St,Butter croissant,2,7.50,
+12749,25/11/2026,Meadow St,Seeded rye,4,"32,00",phone order
+10070,19 May 2026,Market stall,seeded rye,2,16.00,"gift; wrap"
+12588,25/05/2026,MEADOW ST,Country sourdough,3,22.50,"gift; wrap"
+12133,6 Jun 2026,Meadow St,Spelt loaf,3,"27,00",phone order
+12144,15/06/2026,MARKET STALL,Cardamom bun,8,34.00,phone order
+12204,09/05/2026,Meadow St,Country sourdough,11,82.50,"gift; wrap"
+11698,2026-11-03,Harbour,Butter croissant,6,$22.50,"said ""no seeds"""
+11804,26/04/2026, Market stall ,Butter croissant,5,$18.75,
+11624,2026-05-27,Meadow St,Cardamom bun,2,$8.50,
+12430,10/02/2026, Harbour ,spelt loaf,5,"45,00",phone order
+11286,2026-11-19,Market stall,seeded rye,5,40.00,"said ""no seeds"""
+10548,15/08/2026,Market stall,Seeded rye,12,96.00,phone order
+12387,11/09/2026,MEADOW ST,Cardamom bun,10,$42.50,
+10915,2026-11-20, Harbour ,Spelt loaf,5,"45,00",
+12558,26/02/2026,Meadow St,Cardamom bun,12,"51,00",
+10956,18 Jan 2026,Meadow St,Butter croissant,4,"15,00",
+11443,19/09/2026,HARBOUR,spelt loaf,10,90.00,
+10229,2026-08-05, Harbour ,Seeded rye,8,$64.00,
+10906,20/03/2026, Meadow St ,Country sourdough,9,"67,50",phone order
+10238,02/08/2026, Harbour ,Cardamom bun,5,21.25,
+11521,14 Mar 2026, Meadow St ,butter croissant,5,18.75,
+11843,22/11/2026,Meadow St,Cardamom bun,5,$21.25,"gift; wrap"
+12706,1 Apr 2026,Market stall,cardamom bun,1,"4,25",
+11626,2026-01-25,HARBOUR,Cardamom bun,7,"29,75",
+10063,2026-02-13,Harbour,Spelt loaf,3,$27.00,
+12450,13 Jun 2026,Meadow St,Seeded rye,12,$96.00,
+10342,4 Mar 2026,MEADOW ST,Spelt loaf,4,"36,00",
+11151,02/03/2026, Meadow St ,seeded rye,4,"32,00",
+10798,19 Jul 2026,Harbour,Seeded rye,8,-64.00,
+10605,3 Oct 2026,MARKET STALL,country sourdough,7,"52,50",
+10459,2026-07-10,HARBOUR,country sourdough,9,67.50,
+10564,19/04/2026,HARBOUR,spelt loaf,4,$36.00,
+10537,7 May 2026, Meadow St ,Country sourdough,8,"60,00","said ""no seeds"""
+12331,2026-01-09,MEADOW ST,cardamom bun,11,46.75,
+10436,2026-03-27,MARKET STALL,Cardamom bun,5,21.25,
+11301,28/08/2026, Market stall ,Spelt loaf,5,45.00,"said ""no seeds"""
+11079,28 Jul 2026,Meadow St,butter croissant,10,37.50,
+10679,14/11/2026, Market stall ,Seeded rye,7,"56,00",phone order
+10788,12/04/2026, Meadow St ,country sourdough,2,"15,00",phone order
+11704,2026-10-04,MEADOW ST,seeded rye,12,"96,00",phone order
+11371,2026-11-24,Harbour,butter croissant,1,3.75,
+12061,26/05/2026,Market stall,spelt loaf,1,"9,00",
+10730,2026-05-19,Meadow St,seeded rye,12,"96,00",phone order
+10964,6 Sep 2026,Market stall,Cardamom bun,3,12.75,
+12153,26/04/2026,Market stall,cardamom bun,2,"8,50",phone order
+12462,6 Apr 2026,Market stall,Butter croissant,5,$18.75,
+10186,2026-01-17,Harbour,cardamom bun,11,"46,75",phone order
+10111,2026-11-07, Harbour ,seeded rye,2,16.00,phone order
+10008,2026-06-27,MARKET STALL,Cardamom bun,7,29.75,
+10560,2026-04-06,Harbour,Seeded rye,1,"8,00","gift; wrap"
+90014,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+11066,15 Jan 2026, Meadow St ,Seeded rye,12,$96.00,phone order
+11257,03/10/2026, Harbour ,butter croissant,6,"22,50","gift; wrap"
+11721,04/10/2026,HARBOUR,Butter croissant,11,"41,25",
+11707,11 Jan 2026,MEADOW ST,Country sourdough,7,-52.50,"gift; wrap"
+10355,24/07/2026,Meadow St,Spelt loaf,10,90.00,
+10302,2026-11-23,Harbour,Cardamom bun,3,"12,75",
+12979,20/10/2026,Meadow St,Country sourdough,6,"45,00",
+12986,24/01/2026, Market stall ,Country sourdough,10,75.00,"gift; wrap"
+11630,05/03/2026,HARBOUR,Spelt loaf,9,"81,00","gift; wrap"
+12375,2026-08-05, Meadow St ,Seeded rye,9,72.00,
+10492,11/03/2026,HARBOUR,butter croissant,6,22.50,
+12436,24 Sep 2026,MARKET STALL,Butter croissant,6,$22.50,phone order
+12510,2026-11-20,HARBOUR,Butter croissant,12,45.00,
+11461,2026-02-11,Harbour,Country sourdough,8,60.00,"said ""no seeds"""
+11322,8 Jun 2026, Market stall ,country sourdough,2,15.00,
+11058,11/09/2026, Market stall ,butter croissant,7,26.25,"said ""no seeds"""
+11299,22 Mar 2026, Harbour ,Seeded rye,2,$16.00,"gift; wrap"
+10773,26 Jan 2026,Meadow St,Seeded rye,9,"72,00",
+10644,2026-06-08,Harbour,Seeded rye,11,$88.00,"said ""no seeds"""
+11334,18 Apr 2026,Market stall,Spelt loaf,9,81.00,phone order
+10108,2026-05-11,Harbour,seeded rye,4,$32.00,
+11459,11/05/2026,MEADOW ST,Seeded rye,11,"88,00","gift; wrap"
+12105,13/05/2026,HARBOUR,Seeded rye,2,($16.00),
+11471,6 Jul 2026,Harbour,Butter croissant,2,7.50,"gift; wrap"
+12287,4 Jan 2026,Meadow St,Cardamom bun,5,"21,25",phone order
+10133,10/08/2026,MARKET STALL,Spelt loaf,3,27.00,
+12560,2026-03-22,Market stall,Butter croissant,4,$15.00,"gift; wrap"
+12923,16 Jul 2026,Harbour,butter croissant,7,"26,25",
+10501,2026-09-07,MEADOW ST,Spelt loaf,11,"99,00",phone order
+12086,2026-03-25,Market stall,cardamom bun,7,29.75,"said ""no seeds"""
+10756,2026-03-08,MARKET STALL,Country sourdough,12,"90,00",
+11605,17 Nov 2026,Meadow St,country sourdough,9,"67,50",
+11866,03/05/2026, Harbour ,butter croissant,2,"7,50",
+12273,2026-11-05,MARKET STALL,Country sourdough,9,$67.50,
+10695,2026-01-16,Meadow St,country sourdough,5,37.50,"said ""no seeds"""
+10240,12 Apr 2026,HARBOUR,cardamom bun,5,$21.25,
+10750,7 Sep 2026, Meadow St ,spelt loaf,6,"54,00","said ""no seeds"""
+10776,3 Nov 2026,Harbour,Country sourdough,5,$37.50,"gift; wrap"
+11256,2026-03-10,Harbour,butter croissant,8,30.00,phone order
+10754,13/06/2026,MEADOW ST,spelt loaf,11,"99,00","gift; wrap"
+11352,27 Mar 2026,Market stall,Seeded rye,2,"16,00",
+10057,16/08/2026, Meadow St ,Spelt loaf,12,$108.00,"gift; wrap"
+10550,2026-04-23,Market stall,Seeded rye,10,80.00,"gift; wrap"
+11438,19 May 2026,Market stall,spelt loaf,12,108.00,"gift; wrap"
+11275,28/03/2026,MARKET STALL,Butter croissant,10,$37.50,"said ""no seeds"""
+11651,16 Sep 2026,Harbour,Cardamom bun,7,$29.75,
+10515,2026-05-18,Harbour,seeded rye,2,"16,00",
+11619,11 Apr 2026, Market stall ,Butter croissant,12,45.00,
+12547,18/03/2026,Market stall,Spelt loaf,7,"63,00","said ""no seeds"""
+11936,2026-10-07,MARKET STALL,Cardamom bun,8,34.00,"said ""no seeds"""
+10727,20 Jun 2026,Harbour,Cardamom bun,8,34.00,
+12205,19 Sep 2026,Meadow St,seeded rye,12,96.00,
+10736,2026-09-24,Harbour,Country sourdough,9,67.50,
+12110,24/03/2026,Meadow St,Country sourdough,7,52.50,
+12881,24 Jul 2026,HARBOUR,Butter croissant,8,$30.00,"said ""no seeds"""
+10987,7 May 2026,HARBOUR,Cardamom bun,6,25.50,phone order
+10546,19/03/2026,Harbour,Cardamom bun,2,$8.50,"said ""no seeds"""
+11039,10/11/2026,MARKET STALL,country sourdough,5,$37.50,"said ""no seeds"""
+12245,8 Feb 2026,Harbour,seeded rye,3,24.00,
+10456,2026-07-24,Meadow St,Spelt loaf,3,27.00,
+12633,7 Aug 2026,MEADOW ST,spelt loaf,5,-45.00,
+12548,2026-09-07, Market stall ,Country sourdough,6,$45.00,"gift; wrap"
+10094,2026-08-28,Meadow St,Butter croissant,3,"11,25","gift; wrap"
+12122,26/07/2026,HARBOUR,Seeded rye,6,48.00,
+10825,19/07/2026,HARBOUR,Country sourdough,5,37.50,
+12502,12 Jan 2026,Market stall,Seeded rye,5,"40,00","said ""no seeds"""
+11360,02/07/2026,Market stall,Seeded rye,4,"32,00","gift; wrap"
+12316,2026-05-28,MEADOW ST,Country sourdough,2,15.00,
+12836,27/02/2026,Harbour,Seeded rye,1,"8,00","gift; wrap"
+12148,7 May 2026, Harbour ,seeded rye,3,"(24,00)","gift; wrap"
+10190,2026-07-23,Meadow St,Country sourdough,3,"22,50",
+11131,6 Jun 2026, Market stall ,Cardamom bun,9,"38,25",
+10807,2026-03-19,HARBOUR,spelt loaf,3,$27.00,
+10314,12/09/2026,Harbour,cardamom bun,5,$21.25,phone order
+10491,27 Nov 2026, Meadow St ,Butter croissant,3,"11,25",
+10042,23/03/2026,MEADOW ST,Cardamom bun,3,"12,75",
+10294,13/03/2026, Harbour ,Country sourdough,1,"7,50",
+11370,2 Aug 2026,Harbour,butter croissant,12,"45,00",phone order
+12151,2026-04-01,Market stall,Cardamom bun,10,$42.50,"said ""no seeds"""
+11596,2026-10-05,Market stall,Seeded rye,8,$64.00,"said ""no seeds"""
+11558,05/03/2026,Harbour,Butter croissant,9,"33,75",
+11768,2026-01-27,MARKET STALL,Country sourdough,9,$67.50,"said ""no seeds"""
+10862,2026-02-26,MEADOW ST,cardamom bun,5,$21.25,
+11773,2026-02-10,MEADOW ST,Butter croissant,5,18.75,"said ""no seeds"""
+12804,2026-08-03,Market stall,Country sourdough,11,"82,50",
+12185,2026-01-24,Harbour,seeded rye,7,56.00,
+12449,14/08/2026,Market stall,Country sourdough,3,22.50,"said ""no seeds"""
+11584,16/02/2026,Meadow St,cardamom bun,10,42.50,
+12566,2026-01-16,HARBOUR,Country sourdough,4,30.00,"gift; wrap"
+11612,24/04/2026,Meadow St,Butter croissant,12,45.00,
+10813,2026-10-18,HARBOUR,seeded rye,7,56.00,"gift; wrap"
+11245,2026-04-11,MARKET STALL,spelt loaf,3,27.00,
+10313,2026-02-25, Market stall ,spelt loaf,8,72.00,
+12957,20 Mar 2026,HARBOUR,butter croissant,10,"37,50",
+11765,18 May 2026,Market stall,Country sourdough,3,22.50,
+12945,09/06/2026,Harbour,country sourdough,10,$75.00,
+10496,16 Jan 2026, Harbour ,cardamom bun,10,42.50,"said ""no seeds"""
+10092,16 Oct 2026,Market stall,Butter croissant,3,11.25,
+11060,14 Jan 2026, Harbour ,Country sourdough,7,52.50,"said ""no seeds"""
+12200,2026-05-14,MARKET STALL,butter croissant,10,$37.50,"gift; wrap"
+12045,13/01/2026, Meadow St ,cardamom bun,3,$12.75,
+12662,21/02/2026,Meadow St,Seeded rye,7,$56.00,"said ""no seeds"""
+10559,9 May 2026,MEADOW ST,Spelt loaf,8,"72,00","gift; wrap"
+10258,5 May 2026,Meadow St,Butter croissant,8,30.00,"gift; wrap"
+11265,16/08/2026,HARBOUR,country sourdough,1,"7,50","gift; wrap"
+11236,2026-11-18,MARKET STALL,country sourdough,5,$37.50,
+12252,04/08/2026,Market stall,Spelt loaf,10,"90,00",
+12626,08/09/2026,Market stall,country sourdough,9,67.50,"said ""no seeds"""
+11594,28/05/2026,Meadow St,Country sourdough,5,37.50,
+10125,2026-05-26,Market stall,Country sourdough,7,"52,50",phone order
+11026,2026-05-08, Market stall ,Cardamom bun,10,42.50,
+12580,2 Apr 2026, Harbour ,seeded rye,6,"48,00",phone order
+10481,2026-01-02,HARBOUR,Seeded rye,7,$56.00,"said ""no seeds"""
+12141,2026-01-14,Meadow St,seeded rye,8,$64.00,phone order
+11776,23/10/2026, Market stall ,seeded rye,10,$80.00,
+12314,17 Mar 2026,Meadow St,Spelt loaf,1,$9.00,
+12461,07/09/2026,Harbour,Cardamom bun,6,"25,50","said ""no seeds"""
+12816,2026-07-05,Market stall,country sourdough,11,"82,50",
+10613,9 Jun 2026,MEADOW ST,Country sourdough,10,75.00,phone order
+11138,2026-03-18,Harbour,Country sourdough,11,82.50,
+11569,10/06/2026,Harbour,butter croissant,7,"26,25",phone order
+10071,1 Jul 2026, Meadow St ,country sourdough,2,$15.00,
+11677,26/04/2026,MEADOW ST,Country sourdough,2,$15.00,
+10161,04/02/2026,MARKET STALL,seeded rye,8,$64.00,
+10914,02/07/2026,MEADOW ST,Country sourdough,11,82.50,phone order
+11695,15 Nov 2026,MARKET STALL,cardamom bun,4,"17,00","gift; wrap"
+12335,25/03/2026,Harbour,Butter croissant,5,"18,75",
+12417,26/08/2026,MARKET STALL,Butter croissant,3,11.25,
+12112,03/08/2026,Meadow St,seeded rye,8,"64,00",
+11501,10 Jun 2026,Market stall,Cardamom bun,4,17.00,
+10771,2026-05-12, Meadow St ,Seeded rye,9,$72.00,
+11057,21 Jan 2026,Harbour,country sourdough,10,"75,00",
+12942,21/04/2026, Meadow St ,Seeded rye,12,$96.00,
+11738,2026-07-16, Market stall ,Seeded rye,12,96.00,phone order
+12184,25/05/2026,Harbour,country sourdough,8,"(60,00)",
+12677,2026-05-12, Meadow St ,Country sourdough,3,22.50,"said ""no seeds"""
+11638,1 Jan 2026,Market stall,Cardamom bun,3,"12,75","gift; wrap"
+10465,18/02/2026, Harbour ,butter croissant,12,$45.00,
+12946,1 Oct 2026,Harbour,Country sourdough,1,$7.50,"gift; wrap"
+11948,14 May 2026,Market stall,spelt loaf,2,"18,00",
+10284,2026-06-11,Harbour,seeded rye,3,$24.00,"said ""no seeds"""
+10242,2026-03-14,Harbour,butter croissant,4,15.00,
+12330,24 Apr 2026,Market stall,butter croissant,10,37.50,
+11009,20 Jul 2026, Market stall ,butter croissant,7,"26,25",
+10363,19/02/2026, Market stall ,Spelt loaf,2,"18,00",
+11601,19 Apr 2026,Meadow St,Butter croissant,6,$22.50,"said ""no seeds"""
+10575,26 Jun 2026, Market stall ,Butter croissant,5,"18,75",
+12284,06/11/2026,Meadow St,Cardamom bun,5,$21.25,"said ""no seeds"""
+10241,2026-07-15,HARBOUR,Butter croissant,8,$30.00,
+12516,2026-04-01,Market stall,spelt loaf,6,$54.00,
+11640,2026-07-01,MEADOW ST,Country sourdough,8,60.00,"said ""no seeds"""
+12846,2026-08-08,HARBOUR,Cardamom bun,9,"38,25",
+10518,17 Oct 2026,MARKET STALL,Seeded rye,4,32.00,phone order
+12780,2026-01-23, Meadow St ,cardamom bun,1,$4.25,
+11022,2026-01-17,Market stall,Cardamom bun,3,$12.75,"said ""no seeds"""
+12398,13/06/2026,MARKET STALL,spelt loaf,1,9.00,"gift; wrap"
+10976,9 Sep 2026,Meadow St,Spelt loaf,12,108.00,
+11166,2026-06-12, Meadow St ,Spelt loaf,3,$27.00,
+10103,2026-09-24,Harbour,Seeded rye,3,"24,00",phone order
+10292,26 Nov 2026,Harbour,Cardamom bun,6,25.50,"gift; wrap"
+10080,6 Aug 2026,Harbour,cardamom bun,3,$12.75,"gift; wrap"
+12336,2026-04-27,MEADOW ST,Butter croissant,3,$11.25,"said ""no seeds"""
+11928,2026-01-09,Meadow St,Spelt loaf,3,"27,00",
+11145,02/05/2026,Market stall,Butter croissant,11,$41.25,"gift; wrap"
+11055,2026-03-04,HARBOUR,country sourdough,12,"90,00",phone order
+11863,20 Nov 2026,MEADOW ST,cardamom bun,7,29.75,"said ""no seeds"""
+10777,18 Nov 2026,Harbour,seeded rye,3,"24,00",phone order
+12434,2026-08-19, Harbour ,Seeded rye,10,"80,00",
+10808,2026-04-21,Harbour,Seeded rye,11,"88,00","gift; wrap"
+12737,26/04/2026,MARKET STALL,seeded rye,2,16.00,
+11679,2026-10-10,MEADOW ST,Spelt loaf,2,"18,00",phone order
+10806,4 Sep 2026,HARBOUR,Spelt loaf,5,$45.00,
+12797,26/08/2026,Harbour,Country sourdough,9,67.50,phone order
+10141,06/05/2026, Meadow St ,Spelt loaf,10,"90,00",
+12535,12 Sep 2026, Market stall ,Cardamom bun,5,21.25,
+12120,21 Jan 2026, Meadow St ,Country sourdough,5,"37,50","gift; wrap"
+12123,2026-05-09,Harbour,butter croissant,5,"18,75",phone order
+11650,2026-10-22, Harbour ,Cardamom bun,2,8.50,phone order
+12908,14 Oct 2026,Market stall,Spelt loaf,5,"45,00",
+12913,09/04/2026,HARBOUR,Cardamom bun,11,46.75,
+11667,25/01/2026,Harbour,Butter croissant,9,33.75,
+11527,03/07/2026,MEADOW ST,Spelt loaf,12,108.00,
+12088,8 Nov 2026,MARKET STALL,Country sourdough,6,$45.00,"gift; wrap"
+10281,2026-07-12,Market stall,Country sourdough,1,$7.50,
+12318,2026-07-10,Harbour,Country sourdough,1,"7,50","said ""no seeds"""
+12113,12/01/2026, Harbour ,Country sourdough,8,"60,00",
+10445,16/05/2026,MARKET STALL,Butter croissant,1,"3,75",
+12835,17 May 2026,Market stall,Seeded rye,4,"32,00",
+12362,2026-04-14,MEADOW ST,Cardamom bun,7,29.75,
+11706,16/05/2026, Market stall ,Butter croissant,9,33.75,
+11523,2026-04-12,Market stall,Spelt loaf,3,$27.00,
+12147,2026-11-26,Harbour,Cardamom bun,12,"51,00",
+11098,3 Jan 2026,Market stall,Country sourdough,8,"60,00",
+10385,2 Oct 2026,Meadow St,cardamom bun,6,"25,50","gift; wrap"
+12378,2026-02-07,MARKET STALL,Butter croissant,8,30.00,
+10950,13/11/2026, Harbour ,seeded rye,7,$56.00,phone order
+11308,2026-03-16,Harbour,Cardamom bun,2,$8.50,"gift; wrap"
+10362,12/09/2026,Meadow St,Country sourdough,2,"15,00","said ""no seeds"""
+11757,13/05/2026,Market stall,butter croissant,5,"18,75",
+11553,2026-02-11,Market stall,Cardamom bun,9,38.25,"gift; wrap"
+11733,2026-04-18,Market stall,Butter croissant,12,45.00,"said ""no seeds"""
+10783,09/01/2026,Market stall,Country sourdough,11,-82.50,
+11250,15/05/2026, Market stall ,cardamom bun,7,$29.75,
+11935,06/06/2026, Harbour ,Seeded rye,2,$16.00,
+11314,2026-10-02, Market stall ,Butter croissant,12,45.00,
+10251,6 Aug 2026,Harbour,cardamom bun,8,34.00,phone order
+11336,04/10/2026,Market stall,Cardamom bun,11,"46,75",
+10988,2026-07-26,MEADOW ST,Butter croissant,2,$7.50,
+12824,6 May 2026, Market stall ,country sourdough,3,"22,50",phone order
+10276,02/07/2026,MEADOW ST,country sourdough,11,"82,50",
+12084,24 Jun 2026,Meadow St,Country sourdough,5,$37.50,"gift; wrap"
+10702,2026-01-28,Harbour,Cardamom bun,7,$29.75,phone order
+12877,2026-03-24,Harbour,Butter croissant,9,33.75,
+10307,9 May 2026,Meadow St,Country sourdough,6,"45,00","said ""no seeds"""
+12152,17/07/2026,Harbour,spelt loaf,8,"72,00",
+12452,2026-09-03,MARKET STALL,Butter croissant,3,$11.25,
+11455,2 Jun 2026,HARBOUR,seeded rye,3,"24,00",phone order
+10475,04/08/2026,Meadow St,seeded rye,6,48.00,
+10917,15 Feb 2026,HARBOUR,country sourdough,9,$67.50,
+12124,27/06/2026, Harbour ,Butter croissant,8,$30.00,"gift; wrap"
+11255,2026-03-04,Meadow St,Country sourdough,7,52.50,
+10653,2026-09-15,Meadow St,spelt loaf,6,"54,00",
+12966,17/06/2026, Meadow St ,seeded rye,8,"64,00",
+12725,06/04/2026, Market stall ,Seeded rye,4,$32.00,phone order
+12699,2026-04-12,Market stall,spelt loaf,1,"9,00","said ""no seeds"""
+10287,03/03/2026,Market stall,seeded rye,10,"80,00",phone order
+11094,2026-05-21, Harbour ,Country sourdough,5,"37,50",
+12943,2026-06-28,Harbour,Spelt loaf,9,$81.00,
+11291,2026-02-26,MEADOW ST,Country sourdough,5,$37.50,
+10039,2026-03-05, Market stall ,seeded rye,3,$24.00,"gift; wrap"
+12080,2026-10-28,Market stall,Country sourdough,2,"15,00",
+11445,20 Mar 2026,MEADOW ST,Butter croissant,3,($11.25),"said ""no seeds"""
+11551,6 Sep 2026,Market stall,Butter croissant,9,$33.75,
+11021,2026-10-14, Harbour ,Country sourdough,11,$82.50,"said ""no seeds"""
+10228,7 Jun 2026,Meadow St,country sourdough,9,$67.50,
+10150,2026-01-28, Harbour ,butter croissant,1,"3,75",
+10980,11 Nov 2026,MARKET STALL,butter croissant,7,"26,25",phone order
+10167,2026-10-23,MEADOW ST,Country sourdough,10,75.00,"said ""no seeds"""
+11164,20 Aug 2026,Meadow St,Butter croissant,12,"45,00",
+11783,23 Nov 2026, Meadow St ,cardamom bun,3,$12.75,
+12652,20 May 2026,MARKET STALL,Seeded rye,12,"96,00","said ""no seeds"""
+10274,3 Jul 2026, Meadow St ,Spelt loaf,10,90.00,
+11766,24 Aug 2026,MARKET STALL,Spelt loaf,3,$27.00,
+10177,24 Feb 2026,Market stall,Spelt loaf,1,9.00,"gift; wrap"
+10812,19/04/2026,MEADOW ST,spelt loaf,11,99.00,"said ""no seeds"""
+10417,19 Jun 2026, Harbour ,Spelt loaf,5,"45,00",
+12466,2026-06-06,Meadow St,Seeded rye,6,48.00,"gift; wrap"
+10295,25 Mar 2026,Market stall,butter croissant,5,"18,75",
+11031,2026-04-25,Meadow St,butter croissant,11,$41.25,phone order
+11653,26/03/2026,Market stall,butter croissant,6,22.50,
+12255,4 Feb 2026,MARKET STALL,cardamom bun,12,$51.00,"said ""no seeds"""
+12267,14 May 2026,MEADOW ST,Spelt loaf,10,$90.00,"gift; wrap"
+10336,09/07/2026,HARBOUR,Spelt loaf,2,18.00,phone order
+11226,2026-08-25,Meadow St,Spelt loaf,1,$9.00,phone order
+10904,2026-05-02,Meadow St,Cardamom bun,10,$42.50,phone order
+11915,2026-03-05,Meadow St,Cardamom bun,12,"51,00","said ""no seeds"""
+12811,20 Nov 2026,MEADOW ST,spelt loaf,8,"72,00",
+12944,14 Oct 2026,Harbour,Seeded rye,3,24.00,"gift; wrap"
+12907,23/01/2026, Market stall ,Country sourdough,12,$90.00,"said ""no seeds"""
+10967,11 Feb 2026,Harbour,spelt loaf,1,$9.00,
+11567,09/10/2026,Market stall,butter croissant,4,15.00,"said ""no seeds"""
+10379,02/09/2026, Market stall ,country sourdough,4,"30,00",phone order
+10766,01/10/2026,Harbour,country sourdough,5,$37.50,"gift; wrap"
+12870,17/05/2026,HARBOUR,country sourdough,2,15.00,
+11723,28 Jul 2026,MEADOW ST,Country sourdough,7,$52.50,
+12910,2026-01-26,Harbour,Seeded rye,1,8.00,"said ""no seeds"""
+11787,2026-11-25,MARKET STALL,seeded rye,9,"72,00","gift; wrap"
+10963,17 Aug 2026,Meadow St,Country sourdough,2,"15,00",
+12293,2026-05-15, Market stall ,butter croissant,4,15.00,
+12691,4 May 2026, Market stall ,country sourdough,4,"30,00",
+12326,2026-01-13,Harbour,Spelt loaf,7,"63,00",phone order
+11796,2026-01-27,Meadow St,Butter croissant,12,$45.00,
+11108,2026-04-02,Market stall,seeded rye,9,72.00,"said ""no seeds"""
+11480,18/05/2026,Harbour,country sourdough,8,60.00,"gift; wrap"
+12339,2026-11-25,Meadow St,Seeded rye,4,$32.00,
+11625,2026-06-28,Harbour,Butter croissant,10,"37,50",
+11781,15/06/2026,Harbour,cardamom bun,8,($34.00),"gift; wrap"
+11351,2026-11-22,Market stall,Country sourdough,8,60.00,
+11264,21/04/2026,Market stall,Butter croissant,2,7.50,
+11714,2026-02-17,Meadow St,seeded rye,6,$48.00,
+11627,28 Jun 2026, Harbour ,Seeded rye,1,8.00,
+12097,01/03/2026,MARKET STALL,butter croissant,7,$26.25,
+12818,13 Aug 2026,Meadow St,seeded rye,12,$96.00,
+11847,16 Oct 2026,Harbour,country sourdough,9,67.50,"gift; wrap"
+10952,2026-07-20,Market stall,spelt loaf,2,$18.00,
+10836,2026-09-08,Harbour,spelt loaf,2,$18.00,
+11099,20/04/2026,MARKET STALL,Seeded rye,4,32.00,
+12075,15 Apr 2026, Market stall ,Country sourdough,2,"15,00",
+11845,2026-08-10, Market stall ,Country sourdough,2,"15,00",
+11855,20 May 2026,Meadow St,Cardamom bun,1,$4.25,
+10820,13 Oct 2026,Meadow St,cardamom bun,5,$21.25,
+12361,2026-09-07,MARKET STALL,spelt loaf,11,$99.00,
+10458,22/10/2026,MEADOW ST,Spelt loaf,10,90.00,phone order
+11526,18/06/2026,Meadow St,Butter croissant,3,$11.25,"said ""no seeds"""
+12553,20/02/2026,Market stall,Cardamom bun,6,"25,50","said ""no seeds"""
+10483,2026-09-16,Harbour,Country sourdough,4,$30.00,
+12768,5 Jan 2026,Harbour,spelt loaf,9,$81.00,
+11110,2026-10-02,Harbour,Butter croissant,8,"30,00",
+12967,26 Apr 2026, Market stall ,Butter croissant,8,"30,00","gift; wrap"
+12667,24 Nov 2026,Meadow St,Cardamom bun,6,25.50,"gift; wrap"
+12575,2026-08-11,Meadow St,Spelt loaf,1,$9.00,
+11835,2026-09-07,Market stall,Cardamom bun,7,29.75,
+10004,16/02/2026,Market stall,butter croissant,1,3.75,
+11043,2026-01-26, Meadow St ,Country sourdough,1,"7,50","said ""no seeds"""
+11920,24 Sep 2026,Market stall,Spelt loaf,10,90.00,phone order
+12642,23/06/2026,HARBOUR,Country sourdough,7,"52,50",phone order
+12134,7 Oct 2026,Market stall,butter croissant,9,33.75,phone order
+10231,2026-09-24,Meadow St,Butter croissant,6,"22,50",phone order
+11270,20 May 2026,HARBOUR,butter croissant,9,"33,75",
+12880,02/02/2026,Meadow St,Country sourdough,12,"90,00","gift; wrap"
+11547,21 Feb 2026, Meadow St ,cardamom bun,2,8.50,
+11689,6 Jul 2026, Harbour ,Butter croissant,5,$18.75,"said ""no seeds"""
+10170,15 Jun 2026,Market stall,Country sourdough,12,"90,00","gift; wrap"
+10251,6 Aug 2026,Harbour,cardamom bun,8,34.00,phone order
+11954,2026-05-09, Meadow St ,Cardamom bun,1,$4.25,phone order
+11225,18 Nov 2026,Harbour,Butter croissant,8,$30.00,"said ""no seeds"""
+11590,2026-04-16,HARBOUR,spelt loaf,12,108.00,"said ""no seeds"""
+10540,09/07/2026,Harbour,spelt loaf,7,"63,00",phone order
+10933,2026-01-04,Market stall,Country sourdough,5,$37.50,"said ""no seeds"""
+12968,25 May 2026, Meadow St ,spelt loaf,2,$18.00,
+11046,28/03/2026,Market stall,seeded rye,11,88.00,
+11439,15/09/2026,MEADOW ST,Cardamom bun,11,"46,75",
+10968,17 Jun 2026,Meadow St,Butter croissant,7,"26,25","gift; wrap"
+12370,2026-08-24,Market stall,butter croissant,9,"33,75","gift; wrap"
+11485,12/06/2026,Market stall,spelt loaf,12,108.00,
+11143,2026-07-21,Harbour,Butter croissant,11,41.25,"said ""no seeds"""
+12111,2026-04-14,MARKET STALL,Country sourdough,7,$52.50,phone order
+12065,20 Nov 2026,MARKET STALL,Seeded rye,5,$40.00,
+11709,07/09/2026,MARKET STALL,Butter croissant,2,$7.50,
+90000,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+10076,14 Apr 2026,Harbour,Butter croissant,12,45.00,"gift; wrap"
+10497,3 Jun 2026, Harbour ,Spelt loaf,3,"27,00",phone order
+11929,26/08/2026, Market stall ,Spelt loaf,7,$63.00,phone order
+11832,2026-10-09,MARKET STALL,butter croissant,11,$41.25,
+11326,03/11/2026,Meadow St,Country sourdough,10,$75.00,
+10394,22/02/2026,Meadow St,Cardamom bun,2,"8,50",
+11529,22 Aug 2026,Market stall,Country sourdough,7,$52.50,phone order
+10597,07/10/2026,Market stall,Country sourdough,7,$52.50,phone order
+12239,2026-04-14,Market stall,country sourdough,8,60.00,
+12220,2026-05-01,MEADOW ST,Country sourdough,10,$75.00,phone order
+10054,23/10/2026, Market stall ,Spelt loaf,1,$9.00,
+12210,8 Apr 2026,Harbour,Butter croissant,5,"18,75",phone order
+12188,2026-05-17,Meadow St,Country sourdough,8,"60,00",phone order
+10853,2026-05-15,Market stall,Butter croissant,5,$18.75,
+10883,22 Jan 2026, Market stall ,Cardamom bun,1,$4.25,"said ""no seeds"""
+10241,2026-07-15,HARBOUR,Butter croissant,8,$30.00,
+12744,2026-06-25,Market stall,Butter croissant,2,"7,50","gift; wrap"
+10064,12 Jul 2026,HARBOUR,Country sourdough,11,"82,50",
+10852,06/11/2026,MEADOW ST,Seeded rye,11,$88.00,"gift; wrap"
+12129,12/02/2026,Market stall,Butter croissant,6,$22.50,
+11732,22/02/2026, Market stall ,Cardamom bun,8,$34.00,phone order
+11334,18 Apr 2026,Market stall,Spelt loaf,9,81.00,phone order
+12281,21 Feb 2026,Harbour,country sourdough,5,"37,50",
+12825,2026-11-09, Market stall ,Seeded rye,7,$56.00,
+12623,23 Mar 2026, Market stall ,country sourdough,5,"37,50","gift; wrap"
+10504,10 Nov 2026,Harbour,country sourdough,12,"90,00",
+10620,15 Jan 2026,Meadow St,Butter croissant,3,$11.25,"said ""no seeds"""
+90010,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+12178,26 Sep 2026,Harbour,Seeded rye,8,"64,00",
+12313,08/11/2026,HARBOUR,seeded rye,1,"8,00",
+10765,2026-10-13, Market stall ,Cardamom bun,7,-29.75,
+11525,7 Oct 2026,MEADOW ST,Country sourdough,5,37.50,phone order
+12649,02/07/2026,Harbour,cardamom bun,4,"17,00","gift; wrap"
+12107,2026-09-11,Market stall,Butter croissant,7,$26.25,
+11635,04/10/2026,Meadow St,Cardamom bun,5,"21,25","gift; wrap"
+12138,24 May 2026,Meadow St,Cardamom bun,9,"38,25","said ""no seeds"""
+10945,23/03/2026,MEADOW ST,country sourdough,7,52.50,"said ""no seeds"""
+11753,8 Feb 2026, Harbour ,Butter croissant,6,"22,50",
+10321,2026-03-05, Harbour ,Butter croissant,2,$7.50,
+10927,7 Jul 2026, Harbour ,Butter croissant,3,$11.25,"gift; wrap"
+11794,28/05/2026,Market stall,Spelt loaf,6,$54.00,"said ""no seeds"""
+11504,10/01/2026,Market stall,Butter croissant,11,"41,25",
+10021,12/09/2026, Market stall ,Seeded rye,1,$8.00,"said ""no seeds"""
+12411,2026-05-09,MARKET STALL,Cardamom bun,12,"51,00","said ""no seeds"""
+12384,12/01/2026, Harbour ,Butter croissant,1,$3.75,"gift; wrap"
+10318,20/01/2026,MARKET STALL,Butter croissant,1,"3,75",
+12887,03/08/2026,Meadow St,Cardamom bun,5,"21,25","said ""no seeds"""
+10360,2026-06-13,Market stall,Seeded rye,2,16.00,"said ""no seeds"""
+10692,22/06/2026, Meadow St ,Cardamom bun,1,$4.25,"gift; wrap"
+11514,2026-03-16,MARKET STALL,Seeded rye,3,$24.00,
+11160,09/04/2026, Meadow St ,Butter croissant,1,$3.75,
+12784,18 Jun 2026,Harbour,Country sourdough,6,45.00,
+12573,14 Nov 2026, Harbour ,Country sourdough,10,75.00,"gift; wrap"
+12853,12/05/2026,HARBOUR,butter croissant,12,$45.00,
+11080,2026-07-20,MEADOW ST,Seeded rye,11,"88,00",
+11230,10/08/2026,Market stall,Country sourdough,7,"52,50","gift; wrap"
+10160,21/04/2026,HARBOUR,Spelt loaf,2,18.00,
+10954,06/06/2026,Harbour,Cardamom bun,2,$8.50,
+10437,3 Sep 2026, Market stall ,Country sourdough,2,"15,00","said ""no seeds"""
+90006,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+12529,2026-10-02,Market stall,Spelt loaf,1,9.00,
+12527,10/11/2026,Market stall,Butter croissant,6,$22.50,
+11699,13 Jun 2026, Meadow St ,Cardamom bun,6,$25.50,phone order
+10921,2026-03-12,Meadow St,Country sourdough,1,"7,50",phone order
+12831,2026-11-13,Harbour,Cardamom bun,12,$51.00,
+11852,2026-11-02, Market stall ,Cardamom bun,11,"46,75","gift; wrap"
+11428,03/07/2026, Meadow St ,Seeded rye,4,"32,00",
+12289,2026-02-14,Market stall,Seeded rye,4,32.00,phone order
+12286,6 Nov 2026,Harbour,Cardamom bun,2,$8.50,
+12432,2026-02-14, Market stall ,butter croissant,2,"7,50",
+11101,2026-09-01,Market stall,spelt loaf,11,99.00,"gift; wrap"
+10760,28 Feb 2026,Meadow St,Spelt loaf,6,54.00,
+12069,2026-06-07,Market stall,Country sourdough,7,52.50,
+12460,2026-09-19,Market stall,Cardamom bun,2,8.50,phone order
+12368,17/08/2026,MEADOW ST,Spelt loaf,2,$18.00,
+11835,2026-09-07,Market stall,Cardamom bun,7,29.75,
+12950,05/01/2026,Meadow St,country sourdough,12,"90,00","said ""no seeds"""
+11886,02/05/2026, Market stall ,Butter croissant,11,41.25,
+10447,2026-07-02,Harbour,Spelt loaf,12,"108,00",
+11283,15/05/2026, Harbour ,Seeded rye,4,"32,00","gift; wrap"
+10074,21 May 2026,MARKET STALL,Spelt loaf,5,"45,00","said ""no seeds"""
+10893,2026-04-21, Meadow St ,spelt loaf,1,9.00,"gift; wrap"
+10083,2026-05-08,MARKET STALL,Seeded rye,11,"88,00",
+11173,2026-04-21, Market stall ,Country sourdough,7,52.50,"said ""no seeds"""
+11268,2026-10-22,HARBOUR,Spelt loaf,3,"27,00",
+10618,24/10/2026,Harbour,Cardamom bun,5,$21.25,"said ""no seeds"""
+10034,09/05/2026,MARKET STALL,Spelt loaf,4,"36,00","said ""no seeds"""
+11088,2026-05-27,Market stall,Seeded rye,11,88.00,
+12338,2026-08-03, Market stall ,Spelt loaf,1,"9,00",phone order
+11730,19/01/2026,Meadow St,Butter croissant,6,22.50,"said ""no seeds"""
+12231,2026-02-07, Meadow St ,Seeded rye,6,48.00,
+10654,2 Oct 2026,Harbour,Spelt loaf,12,108.00,
+11297,03/07/2026,HARBOUR,cardamom bun,4,$17.00,
+10098,21/08/2026,Harbour,Seeded rye,3,24.00,
+12739,11/03/2026,MARKET STALL,country sourdough,10,75.00,"gift; wrap"
+12562,08/03/2026, Harbour ,Country sourdough,8,60.00,
+12350,16 Jan 2026,Meadow St,Spelt loaf,8,72.00,
+12748,28 Jan 2026,HARBOUR,Country sourdough,7,52.50,"said ""no seeds"""
+11228,2026-05-14,Meadow St,butter croissant,12,"45,00","said ""no seeds"""
+90011,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+10586,2026-11-14,Market stall,Spelt loaf,4,$36.00,
+11829,2026-04-21, Harbour ,Seeded rye,3,24.00,phone order
+10857,2026-11-25,Market stall,Cardamom bun,7,29.75,
+12106,27 Feb 2026,Harbour,Seeded rye,3,"24,00","gift; wrap"
+11676,19/10/2026,Market stall,Cardamom bun,4,17.00,"gift; wrap"
+12929,2026-04-25,Market stall,Cardamom bun,6,"25,50",phone order
+12656,14 Jun 2026,Harbour,Country sourdough,10,"75,00","said ""no seeds"""
+12158,2026-10-07,MEADOW ST,Country sourdough,5,"37,50",
+10300,27 Feb 2026,HARBOUR,Cardamom bun,10,42.50,
+12982,2026-11-09,HARBOUR,Spelt loaf,7,63.00,
+11731,2026-05-04,Harbour,seeded rye,8,"64,00","gift; wrap"
+10278,2026-09-09, Harbour ,Butter croissant,7,$26.25,"gift; wrap"
+11566,11/02/2026,HARBOUR,country sourdough,11,$82.50,
+10741,28/02/2026,Meadow St,Seeded rye,5,40.00,"gift; wrap"
+10333,14 Apr 2026,MARKET STALL,seeded rye,12,96.00,
+10675,2026-10-08, Meadow St ,Seeded rye,4,32.00,phone order
+10516,23 Sep 2026,MEADOW ST,Cardamom bun,1,$4.25,"said ""no seeds"""
+10888,25/08/2026,Meadow St,Seeded rye,7,"56,00",
+11054,2026-09-08,Market stall,butter croissant,8,"30,00",phone order
+10635,12 Jun 2026, Market stall ,cardamom bun,12,$51.00,"said ""no seeds"""
+10523,17/08/2026, Harbour ,country sourdough,10,75.00,"gift; wrap"
+11248,12/02/2026,MARKET STALL,butter croissant,12,"45,00","gift; wrap"
+12145,2026-06-18, Harbour ,Seeded rye,3,"24,00",
+12311,2026-09-21,Meadow St,Seeded rye,8,$64.00,phone order
+11233,2026-10-06,Harbour,Country sourdough,5,$37.50,phone order
+12076,9 Nov 2026,Market stall,Spelt loaf,12,"108,00","said ""no seeds"""
+11573,2026-03-17,Meadow St,Butter croissant,9,33.75,phone order
+11241,03/09/2026,Market stall,Cardamom bun,9,38.25,
+11128,2026-04-19,Meadow St,Spelt loaf,10,90.00,"gift; wrap"
+10770,2026-10-14,MEADOW ST,Spelt loaf,8,72.00,phone order
+11537,2026-07-11,HARBOUR,Country sourdough,11,"82,50","said ""no seeds"""
+11584,16/02/2026,Meadow St,cardamom bun,10,42.50,
+11345,2026-09-23,Market stall,Cardamom bun,9,38.25,"gift; wrap"
+11674,2026-04-17,Meadow St,Spelt loaf,3,"27,00","gift; wrap"
+11532,2026-01-14,MEADOW ST,country sourdough,1,"7,50",
+10087,2026-11-24,Market stall,Cardamom bun,12,$51.00,"gift; wrap"
+11628,2026-08-13,MEADOW ST,Spelt loaf,8,$72.00,
+11460,2026-08-10,MEADOW ST,Butter croissant,1,$3.75,phone order
+10310,24/10/2026,Meadow St,Country sourdough,2,$15.00,
+10454,2026-02-08,HARBOUR,Seeded rye,4,-32.00,
+10197,2026-10-03,Meadow St,butter croissant,10,$37.50,
+11780,2026-02-24,Meadow St,country sourdough,4,30.00,phone order
+10435,20 Jan 2026, Meadow St ,country sourdough,11,82.50,"gift; wrap"
+11883,24/11/2026,MEADOW ST,butter croissant,10,37.50,"said ""no seeds"""
+10285,13 Jul 2026,Harbour,Spelt loaf,3,27.00,"said ""no seeds"""
+10136,2026-02-28,MEADOW ST,Butter croissant,11,"41,25","gift; wrap"
+10370,2026-08-27, Meadow St ,Country sourdough,2,15.00,"said ""no seeds"""
+10356,3 Mar 2026,HARBOUR,butter croissant,8,30.00,
+10279,2026-08-05,MEADOW ST,Butter croissant,7,$26.25,
+11799,18/05/2026,Meadow St,country sourdough,11,"82,50",
+12524,27 Oct 2026, Meadow St ,Seeded rye,3,24.00,phone order
+10142,2026-03-03,HARBOUR,Seeded rye,9,$72.00,
+11871,19 Jan 2026,Harbour,Seeded rye,1,"8,00",
+10553,25/11/2026,Market stall,spelt loaf,5,"45,00",
+11916,23/11/2026,HARBOUR,spelt loaf,4,$36.00,
+11298,05/07/2026,Harbour,Country sourdough,9,($67.50),phone order
+12763,08/07/2026,MARKET STALL,Butter croissant,11,41.25,
+12541,16 Feb 2026, Market stall ,cardamom bun,1,$4.25,"gift; wrap"
+11506,2026-08-09,Harbour,Cardamom bun,1,"4,25",
+12139,23/08/2026,Meadow St,cardamom bun,5,21.25,
+11631,2026-06-21,Harbour,Butter croissant,10,$37.50,"gift; wrap"
+11808,03/03/2026,Harbour,Seeded rye,9,"72,00","gift; wrap"
+10375,2026-04-24,MARKET STALL,Cardamom bun,6,$25.50,"said ""no seeds"""
+12685,7 Jan 2026,MARKET STALL,Country sourdough,3,$22.50,
+11955,2026-07-07,Meadow St,Country sourdough,12,"90,00","said ""no seeds"""
+12085,13 Apr 2026,Market stall,cardamom bun,10,($42.50),
+11896,01/11/2026,Market stall,Seeded rye,5,40.00,"said ""no seeds"""
+12799,14 Oct 2026,MARKET STALL,Cardamom bun,3,"12,75",phone order
+12418,12 Jul 2026,HARBOUR,Country sourdough,5,37.50,"gift; wrap"
+10020,2026-05-26,Market stall,country sourdough,1,$7.50,
+11592,22 Jun 2026, Meadow St ,country sourdough,3,22.50,
+11512,20/11/2026,Market stall,Country sourdough,9,"67,50","said ""no seeds"""
+10907,08/08/2026,Meadow St,spelt loaf,11,$99.00,
+10909,08/06/2026,Meadow St,Country sourdough,11,82.50,"said ""no seeds"""
+12108,06/02/2026,Meadow St,Cardamom bun,2,$8.50,
+10707,28/09/2026,Harbour,Spelt loaf,9,$81.00,
+12323,12 Jan 2026,Meadow St,seeded rye,4,$32.00,
+11289,2026-01-18,Meadow St,spelt loaf,12,"108,00","gift; wrap"
+11454,24 May 2026,Harbour,Cardamom bun,10,42.50,
+10144,5 Jul 2026,Harbour,Cardamom bun,11,$46.75,
+10710,25 Apr 2026, Harbour ,Butter croissant,4,$15.00,"said ""no seeds"""
+10953,26 Sep 2026,Harbour,Butter croissant,8,"30,00",phone order
+10716,04/03/2026,Meadow St,Seeded rye,6,48.00,phone order
+10234,2026-08-16,Market stall,spelt loaf,2,$18.00,
+10326,23/02/2026,MEADOW ST,Seeded rye,5,$40.00,phone order
+10502,01/07/2026,MEADOW ST,Spelt loaf,4,"36,00",
+10138,2026-07-04,Market stall,Seeded rye,6,$48.00,"said ""no seeds"""
+12173,8 Apr 2026,MARKET STALL,seeded rye,11,$88.00,
+12734,2026-04-10,Market stall,Seeded rye,8,"64,00",
+12096,8 Aug 2026,Harbour,Seeded rye,12,$96.00,
+11092,19 Feb 2026,Meadow St,Butter croissant,7,$26.25,"said ""no seeds"""
+11015,23 Nov 2026,HARBOUR,seeded rye,6,$48.00,
+12115,23 Mar 2026, Market stall ,Country sourdough,9,"67,50","said ""no seeds"""
+12131,08/03/2026, Harbour ,cardamom bun,6,"25,50",
+12253,05/07/2026,Market stall,Seeded rye,1,"8,00",
+12729,27/03/2026,Meadow St,Spelt loaf,3,27.00,
+11581,02/10/2026,Market stall,Seeded rye,1,"(8,00)",
+12882,15 Nov 2026,Harbour,Cardamom bun,5,21.25,phone order
+90005,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+11152,24/07/2026,Market stall,Butter croissant,8,30.00,
+12971,2 Jan 2026,Harbour,Butter croissant,1,"3,75",phone order
+11857,28 Feb 2026, Meadow St ,Spelt loaf,6,-54.00,"said ""no seeds"""
+10887,27 Jan 2026,HARBOUR,Butter croissant,1,3.75,
+11303,12 May 2026,Meadow St,Spelt loaf,2,"18,00","said ""no seeds"""
+12142,18 Feb 2026,Harbour,Country sourdough,1,7.50,"gift; wrap"
+10530,14/05/2026,Harbour,seeded rye,10,$80.00,"gift; wrap"
+10093,06/05/2026, Market stall ,country sourdough,6,"45,00","gift; wrap"
+12563,21 Jul 2026,Meadow St,Country sourdough,8,60.00,
+12719,18 Nov 2026,Market stall,Seeded rye,3,24.00,phone order
+12342,23 Jul 2026,Meadow St,seeded rye,6,"48,00",
+11685,2026-05-22,HARBOUR,Country sourdough,1,"7,50",phone order
+10368,2026-04-23,Harbour,Spelt loaf,4,36.00,"gift; wrap"
+12893,2026-04-19,Meadow St,Seeded rye,4,32.00,
+11067,24 Sep 2026,MEADOW ST,Butter croissant,4,"15,00",
+10268,3 Mar 2026,Harbour,Cardamom bun,3,12.75,
+11763,22 Jun 2026, Market stall ,Cardamom bun,1,$4.25,
+12827,2026-09-15,Market stall,butter croissant,10,"37,50",
+10179,6 Apr 2026,HARBOUR,Seeded rye,1,"8,00","gift; wrap"
+11516,14 Apr 2026, Meadow St ,Butter croissant,5,18.75,"gift; wrap"
+11469,2026-09-27, Meadow St ,Country sourdough,5,"37,50","said ""no seeds"""
+11038,15 Oct 2026,Market stall,Spelt loaf,2,"18,00","said ""no seeds"""
+12140,20/05/2026,HARBOUR,Country sourdough,5,$37.50,"gift; wrap"
+11111,2026-01-26, Meadow St ,butter croissant,5,18.75,
+10075,19/01/2026,Meadow St,cardamom bun,2,($8.50),
+10474,11/08/2026,Meadow St,Spelt loaf,3,$27.00,
+12079,17 Jan 2026, Meadow St ,Spelt loaf,3,27.00,"said ""no seeds"""
+12135,15/10/2026,Harbour,butter croissant,9,33.75,
+11850,2026-07-15,HARBOUR,Spelt loaf,1,9.00,phone order
+10296,18/05/2026,Meadow St,spelt loaf,9,"81,00","gift; wrap"
+10114,11/11/2026,Harbour,seeded rye,8,"64,00",
+11770,2026-02-08, Meadow St ,seeded rye,6,"48,00",
+11497,2026-08-12, Meadow St ,cardamom bun,8,34.00,"gift; wrap"
+10536,2026-09-16, Market stall ,Spelt loaf,8,72.00,"said ""no seeds"""
+10658,01/02/2026,Meadow St,cardamom bun,10,"42,50","said ""no seeds"""
+10145,2026-03-17, Harbour ,Cardamom bun,7,$29.75,"gift; wrap"
+10246,22 May 2026,Harbour,Cardamom bun,2,8.50,"gift; wrap"
+12137,24/07/2026,MARKET STALL,Country sourdough,9,"67,50",
+11310,2026-11-04,Market stall,cardamom bun,1,$4.25,"said ""no seeds"""
+10250,2026-02-09,Market stall,Butter croissant,9,$33.75,
+12397,2026-04-26,MARKET STALL,Spelt loaf,5,$45.00,"gift; wrap"
+12992,09/11/2026,Meadow St,Spelt loaf,8,72.00,
+12101,2026-09-13,MEADOW ST,Butter croissant,10,37.50,"gift; wrap"
+12046,26/08/2026,Meadow St,Country sourdough,12,"90,00","gift; wrap"
+11356,27 Sep 2026,Market stall,Cardamom bun,3,12.75,"said ""no seeds"""
+12469,2026-01-11,Harbour,spelt loaf,9,81.00,
+11329,2026-05-20,Harbour,Cardamom bun,7,$29.75,
+12154,2026-03-12, Meadow St ,cardamom bun,8,"34,00",
+10183,06/07/2026,Market stall,Country sourdough,9,67.50,phone order
+11610,2026-10-14,MARKET STALL,Butter croissant,9,$33.75,phone order
+10061,28/04/2026,Harbour,country sourdough,8,"60,00",phone order
+12552,21/05/2026, Harbour ,Country sourdough,6,45.00,phone order
+10011,2026-09-21, Market stall ,butter croissant,12,45.00,
+12162,09/11/2026,MEADOW ST,country sourdough,10,$75.00,
+10971,2026-11-01,Meadow St,Butter croissant,12,$45.00,"gift; wrap"
+12413,2026-10-22,Market stall,Country sourdough,2,"15,00",
+10415,16 Jan 2026,Meadow St,Spelt loaf,2,18.00,"said ""no seeds"""
+11422,5 Aug 2026,MEADOW ST,Seeded rye,4,32.00,
+12851,27/08/2026,Market stall,cardamom bun,6,"25,50",
+10621,24/03/2026,Market stall,seeded rye,5,"40,00",
+11095,25 Sep 2026,Meadow St,country sourdough,8,$60.00,
+12688,2026-03-06, Market stall ,Country sourdough,6,"45,00",phone order
+12783,2 Sep 2026,MARKET STALL,Cardamom bun,10,"42,50","gift; wrap"
+12433,16/06/2026, Meadow St ,Spelt loaf,6,"54,00",
+10521,2026-04-05,Market stall,Seeded rye,6,"48,00",phone order
+11692,20/09/2026,Market stall,Cardamom bun,10,42.50,
+10380,10/09/2026,HARBOUR,Country sourdough,6,45.00,"said ""no seeds"""
+10494,09/04/2026, Market stall ,country sourdough,10,75.00,
+10955,2026-02-25, Meadow St ,Seeded rye,11,88.00,
+11798,24/11/2026, Meadow St ,Butter croissant,5,"18,75",phone order
+10089,2026-01-12,Market stall,Butter croissant,6,22.50,
+11943,2026-07-17,HARBOUR,Cardamom bun,4,17.00,phone order
+12758,2026-08-06,MARKET STALL,Cardamom bun,10,"42,50",
+10657,8 Apr 2026, Market stall ,Butter croissant,7,26.25,
+11107,2026-01-24,Harbour,country sourdough,7,52.50,
+10571,3 May 2026,MARKET STALL,cardamom bun,7,29.75,"gift; wrap"
+10116,14 Aug 2026,Market stall,Spelt loaf,12,$108.00,
+10630,2026-09-01,Market stall,Country sourdough,6,$45.00,"said ""no seeds"""
+11505,14 Oct 2026,Meadow St,Butter croissant,9,"33,75",
+12951,08/11/2026,MEADOW ST,spelt loaf,11,"99,00","gift; wrap"
+12487,21 Nov 2026,Market stall,Spelt loaf,3,$27.00,"gift; wrap"
+12077,11/10/2026,Harbour,Spelt loaf,10,$90.00,
+10157,2026-03-25, Harbour ,Spelt loaf,2,18.00,"said ""no seeds"""
+10045,12 Feb 2026,Harbour,Butter croissant,11,"41,25",
+12862,24/10/2026,Market stall,country sourdough,1,"7,50",
+12371,2026-08-03, Market stall ,country sourdough,1,$7.50,"said ""no seeds"""
+10998,7 Aug 2026,Market stall,Spelt loaf,2,$18.00,phone order
+11734,11 May 2026,MEADOW ST,Seeded rye,12,96.00,
+10576,2026-03-14,Meadow St,Cardamom bun,7,$29.75,"said ""no seeds"""
+11089,27/07/2026,Meadow St,Spelt loaf,12,$108.00,
+11995,2026-07-26,Market stall,Seeded rye,11,88.00,
+11159,2026-01-04,MARKET STALL,butter croissant,5,$18.75,"said ""no seeds"""
+10867,2026-03-13,Harbour,Country sourdough,11,$82.50,"gift; wrap"
+11368,20/05/2026, Market stall ,seeded rye,1,$8.00,"said ""no seeds"""
+11498,2026-02-28,MARKET STALL,butter croissant,6,"22,50",
+10473,22/06/2026,Market stall,Seeded rye,6,"48,00",
+12410,11 Nov 2026,HARBOUR,Country sourdough,6,$45.00,"gift; wrap"
+11450,01/11/2026,Market stall,seeded rye,12,96.00,
+10894,19 Sep 2026,Market stall,Country sourdough,2,$15.00,"gift; wrap"
+11937,26 Apr 2026,Meadow St,Seeded rye,5,$40.00,"said ""no seeds"""
+12601,2026-07-05,Market stall,country sourdough,11,"82,50","said ""no seeds"""
+10567,17 Sep 2026,Harbour,Country sourdough,12,"90,00",phone order
+10583,14 Apr 2026,Market stall,butter croissant,1,$3.75,
+11339,8 Jul 2026,Meadow St,Cardamom bun,4,"17,00","gift; wrap"
+12606,21/07/2026,MEADOW ST,butter croissant,5,18.75,
+12232,5 Oct 2026,Meadow St,Country sourdough,3,$22.50,
+12447,21/10/2026,Harbour,Spelt loaf,1,-9.00,
+12201,14/11/2026, Meadow St ,Country sourdough,9,$67.50,phone order
+11012,06/04/2026,Harbour,seeded rye,11,88.00,
+10719,09/04/2026,Harbour,Cardamom bun,3,12.75,
+11427,11 Feb 2026, Meadow St ,Butter croissant,3,11.25,
+12268,1 Nov 2026, Meadow St ,Seeded rye,5,40.00,
+10247,17/03/2026,MARKET STALL,Spelt loaf,9,$81.00,
+11509,25 Jan 2026, Market stall ,Spelt loaf,4,$36.00,phone order
+10599,02/05/2026,Harbour,Butter croissant,5,"18,75","said ""no seeds"""
+11865,22 Aug 2026,Harbour,Cardamom bun,2,$8.50,"gift; wrap"
+12790,2026-11-11, Harbour ,Country sourdough,1,7.50,
+10343,17/01/2026, Harbour ,seeded rye,11,$88.00,"said ""no seeds"""
+10162,27/05/2026, Market stall ,seeded rye,3,"24,00","gift; wrap"
+11756,27 Apr 2026,Harbour,cardamom bun,2,$8.50,
+10565,15 Mar 2026,Market stall,Butter croissant,11,"41,25","said ""no seeds"""
+11316,2026-05-10,Market stall,Butter croissant,12,$45.00,
+10747,6 Jun 2026,MEADOW ST,cardamom bun,1,$4.25,
+11366,2026-07-27, Market stall ,Seeded rye,12,96.00,
+10100,2026-10-17,Meadow St,Spelt loaf,4,$36.00,
+11267,16 May 2026,Meadow St,Cardamom bun,12,51.00,
+10850,26/03/2026,MEADOW ST,Country sourdough,3,"22,50","said ""no seeds"""
+12792,01/05/2026,Meadow St,seeded rye,10,80.00,"said ""no seeds"""
+12868,2026-04-15,Meadow St,Seeded rye,7,$56.00,
+11431,28/03/2026,HARBOUR,butter croissant,1,3.75,"said ""no seeds"""
+11441,2026-10-04,Market stall,Seeded rye,6,$48.00,phone order
+10311,10 Sep 2026, Meadow St ,Butter croissant,1,$3.75,"gift; wrap"
+12155,2026-04-05,Market stall,Spelt loaf,9,"81,00",phone order
+10069,2026-10-20,Meadow St,butter croissant,11,"41,25",
+11580,2026-04-21, Market stall ,Butter croissant,4,"15,00",
+12341,11 Aug 2026,MEADOW ST,Cardamom bun,8,$34.00,phone order
+11607,2 Aug 2026,Market stall,butter croissant,6,22.50,
+10713,16/11/2026,MARKET STALL,Butter croissant,11,$41.25,
+11132,2026-02-12, Harbour ,Spelt loaf,10,$90.00,
+10195,2026-08-02, Market stall ,Seeded rye,5,40.00,phone order
+11576,2026-07-05,Meadow St,Butter croissant,7,$26.25,
+10823,20/01/2026, Meadow St ,Cardamom bun,10,42.50,
+11229,21/02/2026,HARBOUR,butter croissant,10,"37,50",phone order
+12488,13 Aug 2026,MEADOW ST,butter croissant,8,$30.00,"said ""no seeds"""
+12935,21 Jun 2026, Market stall ,seeded rye,3,$24.00,"gift; wrap"
+10740,17 May 2026, Harbour ,Butter croissant,10,"37,50","gift; wrap"
+12878,14 Jan 2026,MARKET STALL,Seeded rye,12,$96.00,"said ""no seeds"""
+11135,06/03/2026,HARBOUR,Butter croissant,4,$15.00,
+10803,2026-01-10,Meadow St,Country sourdough,8,"60,00",
+12762,3 Nov 2026,MARKET STALL,Seeded rye,9,"72,00",phone order
+10539,15/03/2026,Meadow St,Cardamom bun,12,51.00,"gift; wrap"
+10965,11/07/2026,HARBOUR,Butter croissant,5,18.75,"said ""no seeds"""
+12559,2026-10-18,Harbour,spelt loaf,3,27.00,
+10936,2026-04-03,HARBOUR,Cardamom bun,4,"17,00","gift; wrap"
+10986,3 May 2026, Market stall ,Cardamom bun,9,"38,25","gift; wrap"
+10312,05/08/2026,MARKET STALL,Seeded rye,12,96.00,"said ""no seeds"""
+10401,2026-11-07,Meadow St,Country sourdough,10,"75,00",phone order
+11147,4 Jun 2026,Harbour,seeded rye,4,32.00,"said ""no seeds"""
+10347,2026-08-04,Meadow St,Country sourdough,5,37.50,phone order
+10353,13 Jul 2026,Market stall,Spelt loaf,2,18.00,
+12543,2026-08-09,Meadow St,Spelt loaf,7,$63.00,
+11470,2026-04-23,HARBOUR,spelt loaf,3,"27,00",
+10169,24 Aug 2026,Market stall,Country sourdough,9,$67.50,phone order
+10013,28/04/2026, Market stall ,spelt loaf,10,$90.00,phone order
+10371,2026-02-17,HARBOUR,country sourdough,12,$90.00,
+11739,2026-01-14,MEADOW ST,Butter croissant,4,15.00,"gift; wrap"
+11476,24/11/2026, Meadow St ,butter croissant,9,$33.75,"gift; wrap"
+11741,24/06/2026,MARKET STALL,Spelt loaf,9,81.00,
+12163,11 Jul 2026,Market stall,Cardamom bun,3,"12,75",phone order
+11761,22 Mar 2026, Meadow St ,Cardamom bun,10,42.50,"said ""no seeds"""
+12453,2026-09-28,Meadow St,Spelt loaf,4,"36,00",
+12746,27/11/2026,Market stall,Seeded rye,7,$56.00,
+11300,7 Aug 2026, Meadow St ,Butter croissant,11,"41,25","said ""no seeds"""
+11093,5 Aug 2026,Meadow St,butter croissant,11,41.25,
+11809,24/10/2026,Meadow St,Country sourdough,2,$15.00,"gift; wrap"
+10882,9 Jul 2026,Meadow St,Country sourdough,1,7.50,
+12595,06/09/2026, Market stall ,Country sourdough,6,$45.00,
+11434,2026-04-22, Market stall ,cardamom bun,4,"17,00",
+11170,2026-07-07, Harbour ,Seeded rye,9,$72.00,phone order
+11239,12 Jan 2026,Harbour,Butter croissant,9,$33.75,
+11260,26/03/2026, Market stall ,cardamom bun,3,"12,75","said ""no seeds"""
+10203,5 Mar 2026, Market stall ,Country sourdough,4,"30,00",
+11251,19 Jun 2026,Harbour,country sourdough,9,67.50,phone order
+11771,14/09/2026,MARKET STALL,Cardamom bun,2,"8,50",
+11482,2026-10-19, Market stall ,butter croissant,5,"18,75",phone order
+12747,10 Jan 2026,Meadow St,Seeded rye,4,32.00,phone order
+12909,2026-01-01, Meadow St ,Butter croissant,9,"33,75",
+11086,20 Jun 2026, Harbour ,Country sourdough,6,45.00,phone order
+11946,2026-07-25,Market stall,Spelt loaf,10,$90.00,"gift; wrap"
+10572,2026-07-06, Market stall ,seeded rye,1,"8,00","said ""no seeds"""
+11484,15/05/2026, Harbour ,Cardamom bun,5,$21.25,"said ""no seeds"""
+12370,2026-08-24,Market stall,butter croissant,9,"33,75","gift; wrap"
+10685,13/03/2026,MARKET STALL,country sourdough,2,($15.00),"said ""no seeds"""
+12369,2026-11-24,MEADOW ST,spelt loaf,12,108.00,
+10698,16 Oct 2026,Meadow St,Butter croissant,1,3.75,
+12363,23/07/2026,Harbour,Country sourdough,11,$82.50,
+11944,23 Aug 2026,Meadow St,Country sourdough,4,$30.00,"gift; wrap"
+10432,08/05/2026,Market stall,Butter croissant,7,$26.25,"gift; wrap"
+11952,26 Sep 2026,Market stall,seeded rye,3,$24.00,
+11090,25/03/2026,Market stall,country sourdough,8,$60.00,
+12876,27/11/2026,MARKET STALL,butter croissant,8,30.00,
+10627,2026-09-13, Meadow St ,Country sourdough,11,$82.50,
+11374,10 Feb 2026,Harbour,cardamom bun,7,$29.75,phone order
+10065,20 Sep 2026,Market stall,butter croissant,6,"22,50",
+10646,2026-06-19, Market stall ,Cardamom bun,11,46.75,
+11778,06/03/2026,Meadow St,Spelt loaf,6,$54.00,
+11517,8 Jan 2026,Market stall,spelt loaf,11,"99,00",phone order
+11174,2026-06-15,MARKET STALL,Country sourdough,6,"45,00",
+10561,2026-10-26,Meadow St,Cardamom bun,6,$25.50,
+10896,2026-02-24,Harbour,cardamom bun,9,"38,25","gift; wrap"
+11003,2026-05-16, Market stall ,Butter croissant,1,"3,75",
+10429,2026-04-23,Meadow St,Seeded rye,9,$72.00,phone order
+11129,24 Nov 2026,Market stall,Spelt loaf,3,$27.00,"gift; wrap"
+11433,2026-04-20, Market stall ,Country sourdough,6,45.00,
+12345,7 Jun 2026,Market stall,Seeded rye,9,$72.00,"gift; wrap"
+11287,2026-08-21,HARBOUR,spelt loaf,9,$81.00,"gift; wrap"
+12861,11/03/2026,Market stall,Country sourdough,7,"52,50",phone order
+10970,16/07/2026,MARKET STALL,country sourdough,1,7.50,"said ""no seeds"""
+12754,2026-06-24, Harbour ,Cardamom bun,10,$42.50,
+10886,10 Jul 2026,Meadow St,Seeded rye,5,40.00,"gift; wrap"
+11513,20 Feb 2026, Meadow St ,Seeded rye,7,"56,00","said ""no seeds"""
+10864,2026-08-07, Harbour ,Spelt loaf,2,$18.00,"said ""no seeds"""
+12848,2026-09-08, Market stall ,Butter croissant,3,$11.25,
+10349,19 Sep 2026, Meadow St ,Seeded rye,11,$88.00,"gift; wrap"
+12222,13 Apr 2026,Meadow St,Cardamom bun,10,$42.50,"gift; wrap"
+10117,21/11/2026,Meadow St,Butter croissant,4,$15.00,
+10544,2026-01-24,Market stall,Butter croissant,12,$45.00,"gift; wrap"
+11167,14 Jan 2026,Market stall,butter croissant,3,"11,25",
+12260,09/01/2026, Market stall ,Country sourdough,8,"60,00","gift; wrap"
+10382,14 Feb 2026,HARBOUR,spelt loaf,5,"45,00","said ""no seeds"""
+12655,25 Mar 2026,Harbour,Spelt loaf,5,"45,00",
+11591,27 Sep 2026, Meadow St ,Butter croissant,12,$45.00,
+11491,19/02/2026,MARKET STALL,butter croissant,3,$11.25,"gift; wrap"
+10920,27 Nov 2026,Meadow St,country sourdough,12,90.00,phone order
+12964,01/11/2026,Meadow St,Seeded rye,7,56.00,
+11044,25/03/2026,Meadow St,Cardamom bun,1,$4.25,"gift; wrap"
+10378,04/04/2026,Market stall,Butter croissant,2,"7,50",phone order
+11366,2026-07-27, Market stall ,Seeded rye,12,96.00,
+10795,27/11/2026,Harbour,country sourdough,5,$37.50,
+12901,27/03/2026,Market stall,country sourdough,9,67.50,"said ""no seeds"""
+10678,6 Feb 2026,MARKET STALL,Cardamom bun,7,"29,75",
+11126,26/04/2026,MEADOW ST,Butter croissant,5,$18.75,
+12596,13 Mar 2026, Meadow St ,country sourdough,2,"15,00",phone order
+12149,2026-09-14,Harbour,Country sourdough,5,"37,50","said ""no seeds"""
+10919,2026-01-12,Market stall,Cardamom bun,11,46.75,
+11123,2026-04-05,HARBOUR,spelt loaf,9,81.00,"said ""no seeds"""
+12429,12 Sep 2026,Market stall,cardamom bun,7,$29.75,
+12844,19/06/2026, Market stall ,Country sourdough,3,"22,50",
+11735,8 Feb 2026,Harbour,Butter croissant,3,11.25,
+11365,10 Mar 2026,Market stall,spelt loaf,4,$36.00,
+12755,01/03/2026,Harbour,Spelt loaf,12,108.00,
+12300,2026-09-04,HARBOUR,Seeded rye,8,"64,00",phone order
+12125,04/06/2026, Market stall ,Seeded rye,3,$24.00,"gift; wrap"
+10973,28/08/2026,Market stall,Butter croissant,7,$26.25,
+11042,2026-09-15,MEADOW ST,Cardamom bun,3,$12.75,phone order
+10846,28/03/2026,Market stall,Spelt loaf,3,$27.00,
+11785,2026-11-10,MARKET STALL,Butter croissant,2,7.50,"gift; wrap"
+12991,2026-11-23,Harbour,Spelt loaf,5,45.00,"said ""no seeds"""
+10660,17/07/2026,MARKET STALL,Seeded rye,1,"8,00",
+10800,01/04/2026,MARKET STALL,Spelt loaf,12,108.00,"gift; wrap"
+12379,2026-08-04,Meadow St,Spelt loaf,1,$9.00,"gift; wrap"
+12320,19 Aug 2026,Market stall,Seeded rye,6,"48,00","said ""no seeds"""
+12087,2026-05-20,Harbour,Butter croissant,7,"26,25",phone order
+11779,27 Apr 2026,Meadow St,country sourdough,3,"22,50",
+11436,2026-05-09, Meadow St ,country sourdough,8,60.00,"said ""no seeds"""
+11444,18/04/2026,MEADOW ST,Butter croissant,4,15.00,
+12975,2026-04-21,MARKET STALL,Butter croissant,5,"18,75","gift; wrap"
+11259,2026-11-04, Market stall ,Spelt loaf,12,108.00,
+11023,18 Jul 2026,Meadow St,Spelt loaf,7,-63.00,
+11242,2026-06-16,MARKET STALL,seeded rye,10,$80.00,
+11510,02/11/2026,MARKET STALL,Spelt loaf,7,$63.00,"said ""no seeds"""
+12865,3 Jul 2026,Harbour,Spelt loaf,12,"108,00",
+12132,10/02/2026,Harbour,Butter croissant,9,"33,75",
+10824,2026-02-01,Harbour,Cardamom bun,4,"17,00","gift; wrap"
+11950,2026-02-24, Harbour ,Cardamom bun,5,"21,25",
+90009,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+11452,13 Nov 2026,Market stall,Seeded rye,1,"8,00","gift; wrap"
+11274,22/09/2026,MEADOW ST,Seeded rye,6,48.00,"said ""no seeds"""
+12513,18 Jul 2026,Meadow St,Seeded rye,2,$16.00,
+10129,2026-08-13,MARKET STALL,Seeded rye,4,"32,00",
+11802,25 Apr 2026, Market stall ,Butter croissant,12,"(45,00)",phone order
+12777,05/08/2026, Harbour ,country sourdough,1,$7.50,
+12426,2026-07-19,MEADOW ST,Cardamom bun,9,$38.25,
+11430,2026-05-10, Market stall ,Cardamom bun,2,"(8,50)","said ""no seeds"""
+10799,17/10/2026, Market stall ,Cardamom bun,6,25.50,"gift; wrap"
+11468,28/04/2026,Market stall,cardamom bun,8,"34,00",phone order
+11001,25 May 2026, Harbour ,spelt loaf,11,"99,00",
+10831,10 Jul 2026,Meadow St,Spelt loaf,4,36.00,
+12774,02/07/2026,Market stall,seeded rye,11,$88.00,
+12670,05/09/2026, Harbour ,Country sourdough,1,"7,50",
+11477,06/11/2026,Meadow St,seeded rye,5,$40.00,"gift; wrap"
+11742,25/07/2026,Harbour,Country sourdough,10,$75.00,phone order
+10014,2026-01-14,Meadow St,Seeded rye,7,$56.00,
+11882,11/11/2026, Market stall ,butter croissant,12,45.00,"gift; wrap"
+12511,28/01/2026,MARKET STALL,cardamom bun,12,"51,00",phone order
+90008,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+11686,2026-09-21,HARBOUR,Spelt loaf,6,$54.00,"gift; wrap"
+10555,2026-09-06,MEADOW ST,Spelt loaf,3,27.00,"gift; wrap"
+11262,2026-02-27,HARBOUR,Butter croissant,5,"18,75",
+11680,17/09/2026,MEADOW ST,Country sourdough,1,$7.50,phone order
+11500,25/03/2026,Harbour,Butter croissant,4,15.00,"gift; wrap"
+11583,28 Jul 2026, Meadow St ,spelt loaf,1,$9.00,"said ""no seeds"""
+10503,2026-03-03, Meadow St ,Butter croissant,12,45.00,
+10786,2026-05-19, Meadow St ,cardamom bun,8,"34,00","said ""no seeds"""
+12234,2026-01-04, Meadow St ,cardamom bun,11,$46.75,"gift; wrap"
+12296,11 Feb 2026,Meadow St,Cardamom bun,4,"17,00",phone order
+12116,23 Nov 2026, Meadow St ,Spelt loaf,10,$90.00,
+12221,27 Aug 2026, Market stall ,country sourdough,1,$7.50,
+12544,12 Aug 2026,Meadow St,Spelt loaf,3,27.00,
+10158,11/01/2026,Market stall,Country sourdough,11,$82.50,phone order
+12923,16 Jul 2026,Harbour,butter croissant,7,"26,25",
+11292,20 Jul 2026,Harbour,country sourdough,2,"15,00",
+11666,19/01/2026, Meadow St ,butter croissant,2,$7.50,phone order
+10433,10 Mar 2026,MARKET STALL,butter croissant,6,22.50,"gift; wrap"
+12973,2026-07-17, Harbour ,Spelt loaf,10,"90,00","said ""no seeds"""
+10460,2026-10-18,MARKET STALL,Butter croissant,2,$7.50,
+10822,09/04/2026,MEADOW ST,seeded rye,4,$32.00,
+10185,2026-05-27,MEADOW ST,butter croissant,2,"7,50","gift; wrap"
+12615,2026-02-01,Market stall,Spelt loaf,12,108.00,
+12539,2026-10-28, Meadow St ,country sourdough,2,15.00,phone order
+12900,13 Sep 2026, Meadow St ,Cardamom bun,11,"46,75","said ""no seeds"""
+11429,2026-10-11,Market stall,seeded rye,7,56.00,
+11578,26 Feb 2026,MEADOW ST,Country sourdough,4,"30,00",
+12348,21 Jul 2026, Harbour ,Country sourdough,6,45.00,"gift; wrap"
+11263,28 Aug 2026,Market stall,Cardamom bun,7,"29,75","said ""no seeds"""
+10834,2026-02-09,Market stall,cardamom bun,3,$12.75,phone order
+10002,1 Nov 2026,MARKET STALL,Butter croissant,9,33.75,phone order
+11499,23 May 2026, Market stall ,Cardamom bun,9,"38,25",
+12083,8 Aug 2026,HARBOUR,cardamom bun,11,46.75,"said ""no seeds"""
+12130,2026-04-11,Market stall,Country sourdough,10,75.00,
+10354,22/02/2026,Harbour,Country sourdough,12,$90.00,
+11243,23/03/2026,Harbour,country sourdough,5,"37,50",phone order
+11451,22/11/2026,Harbour,Country sourdough,10,"75,00",
+11296,2026-03-10,Harbour,Seeded rye,5,"40,00",
+12064,21/02/2026,HARBOUR,Cardamom bun,2,$8.50,
+11359,2026-10-12,Meadow St,Butter croissant,1,$3.75,
+11075,6 Apr 2026,Meadow St,Seeded rye,4,32.00,"gift; wrap"
+12306,06/01/2026,Meadow St,spelt loaf,6,54.00,
+11425,2026-01-28,MEADOW ST,Butter croissant,12,"45,00",
+11266,12/02/2026,Harbour,cardamom bun,8,34.00,
+11673,09/05/2026,Harbour,Butter croissant,6,"22,50","said ""no seeds"""
+10942,18/03/2026,MARKET STALL,country sourdough,8,60.00,"said ""no seeds"""
+11729,2026-11-15,Harbour,Spelt loaf,10,90.00,phone order
+10123,2026-06-03,HARBOUR,Cardamom bun,1,4.25,
+12921,16/04/2026, Market stall ,spelt loaf,7,"63,00",
+90007,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+10023,2026-02-01,Meadow St,Cardamom bun,7,29.75,
+12990,2026-06-08,Harbour,Cardamom bun,2,"8,50",
+10009,05/03/2026,Meadow St,country sourdough,12,90.00,phone order
+10317,2026-09-11,MEADOW ST,butter croissant,1,3.75,"gift; wrap"
+11574,2026-11-14,MEADOW ST,spelt loaf,10,"(90,00)",
+10663,03/04/2026,Harbour,Spelt loaf,2,18.00,"gift; wrap"
+12779,2026-03-27, Harbour ,Butter croissant,8,$30.00,"said ""no seeds"""
+12890,2026-03-16,MEADOW ST,butter croissant,6,$22.50,
+10683,25 Apr 2026,Market stall,Cardamom bun,6,$25.50,
+11889,2026-01-18,MEADOW ST,spelt loaf,4,36.00,
+12383,18/04/2026,Market stall,cardamom bun,2,"8,50",
+10787,16/01/2026,Market stall,seeded rye,1,8.00,
+10414,2026-05-27, Harbour ,Seeded rye,9,"72,00","said ""no seeds"""
+12791,8 Oct 2026, Market stall ,butter croissant,9,33.75,
+11364,2026-04-17,MEADOW ST,Country sourdough,2,15.00,
+12572,2026-08-23,HARBOUR,Seeded rye,7,"56,00",phone order
+12309,18/02/2026,MEADOW ST,Seeded rye,10,80.00,"said ""no seeds"""
+12597,2026-05-06,Market stall,Butter croissant,6,22.50,
+11253,2026-03-04,Market stall,seeded rye,5,"40,00",
+10184,2026-06-12,Market stall,Spelt loaf,7,63.00,"said ""no seeds"""
+12624,08/04/2026,MEADOW ST,cardamom bun,11,$46.75,"said ""no seeds"""
+11258,02/03/2026,MARKET STALL,Spelt loaf,5,$45.00,
+12464,06/11/2026, Market stall ,Butter croissant,11,41.25,phone order
+12282,24 Jan 2026, Market stall ,seeded rye,10,$80.00,
+12917,2026-01-20,MARKET STALL,cardamom bun,9,$38.25,
+11103,13 Oct 2026,Meadow St,Spelt loaf,6,54.00,"said ""no seeds"""
+12730,2026-02-08,Harbour,Cardamom bun,5,21.25,phone order
+11675,27/01/2026,HARBOUR,cardamom bun,5,21.25,
+10563,2026-06-14,Meadow St,Butter croissant,4,15.00,"gift; wrap"
+12723,04/05/2026, Meadow St ,Seeded rye,11,88.00,"gift; wrap"
+11209,02/07/2026,Harbour,Country sourdough,3,$22.50,
+12773,19 Nov 2026,Harbour,butter croissant,11,$41.25,
+10652,15/01/2026,Meadow St,Seeded rye,9,"72,00",phone order
+12759,3 Apr 2026,Harbour,cardamom bun,3,12.75,"gift; wrap"
+11687,24 Jul 2026,Harbour,spelt loaf,6,"54,00","said ""no seeds"""
+12176,14/09/2026, Market stall ,country sourdough,8,"60,00","said ""no seeds"""
+12308,4 Nov 2026,MARKET STALL,spelt loaf,1,9.00,
+10528,2026-11-12,HARBOUR,cardamom bun,6,$25.50,
+11508,9 Jul 2026,Harbour,cardamom bun,1,4.25,"gift; wrap"
+11507,9 Apr 2026,MARKET STALL,Seeded rye,3,"24,00",phone order
+10972,2026-01-12,MEADOW ST,Seeded rye,8,"64,00",
+11070,16 Sep 2026,Harbour,Cardamom bun,12,51.00,"gift; wrap"
+11249,2026-07-08,Harbour,cardamom bun,3,"12,75",
+11947,19/09/2026,MARKET STALL,country sourdough,3,22.50,
+12883,24 May 2026, Meadow St ,butter croissant,12,$45.00,
+11391,25/10/2026,Harbour,cardamom bun,11,46.75,"said ""no seeds"""
+11237,2026-11-28,MARKET STALL,cardamom bun,2,8.50,
+11487,17/05/2026, Market stall ,Cardamom bun,5,"21,25",phone order
+12102,2026-06-03,Meadow St,Spelt loaf,6,54.00,phone order
+11307,27/02/2026,Meadow St,butter croissant,4,15.00,
+11318,07/09/2026,MEADOW ST,butter croissant,4,$15.00,
+12406,2026-02-08,Harbour,spelt loaf,3,$27.00,
+10033,25 Aug 2026,Meadow St,Country sourdough,10,75.00,
+10196,03/04/2026,Harbour,Butter croissant,12,45.00,
+10416,26/02/2026,MARKET STALL,Spelt loaf,3,27.00,"said ""no seeds"""
+12310,2026-02-23,MARKET STALL,Butter croissant,5,"18,75",phone order
+11887,2026-03-06,Harbour,butter croissant,6,22.50,
+12678,2026-05-17, Harbour ,seeded rye,1,8.00,
+11910,2026-10-24,Market stall,Country sourdough,5,37.50,"gift; wrap"
+11902,11/07/2026,HARBOUR,Butter croissant,6,$22.50,
+12859,1 Jul 2026,Market stall,Seeded rye,1,8.00,phone order
+11862,2 Nov 2026, Harbour ,Spelt loaf,6,"54,00","said ""no seeds"""
+11904,17/03/2026,Meadow St,country sourdough,8,"60,00",phone order
+10480,08/02/2026,Harbour,Seeded rye,8,$64.00,
+12745,17/08/2026,Meadow St,Spelt loaf,2,$18.00,
+12172,2026-05-08,Harbour,Country sourdough,6,45.00,"gift; wrap"
+11344,27 Nov 2026,Harbour,seeded rye,5,40.00,
+11358,08/03/2026,Market stall,Seeded rye,5,$40.00,"gift; wrap"
+12060,2026-10-12,Market stall,Country sourdough,4,"30,00",
+11931,03/03/2026,MARKET STALL,Country sourdough,9,"67,50",
+12683,15/09/2026,Market stall,Seeded rye,11,88.00,"said ""no seeds"""
+11247,16 Oct 2026, Harbour ,Cardamom bun,12,$51.00,
+10879,2026-10-07,Harbour,cardamom bun,11,"46,75","gift; wrap"
+10664,2026-02-06,MARKET STALL,cardamom bun,8,"34,00",
+12109,25/01/2026,Market stall,Spelt loaf,6,$54.00,
+11036,17 Jan 2026,Meadow St,Country sourdough,1,"7,50","said ""no seeds"""
+12938,2026-09-12, Meadow St ,Cardamom bun,6,"25,50",
+11071,2026-02-17, Meadow St ,spelt loaf,11,99.00,phone order
+12903,2026-02-15,Meadow St,Country sourdough,12,"90,00","gift; wrap"
+10552,09/01/2026,Harbour,seeded rye,12,"96,00","said ""no seeds"""
+10229,2026-08-05, Harbour ,Seeded rye,8,$64.00,
+10102,26/01/2026,Meadow St,Country sourdough,5,($37.50),"gift; wrap"
+11918,2026-03-01,MARKET STALL,seeded rye,12,96.00,
+10616,2026-03-01,Harbour,spelt loaf,6,"54,00",
+12750,22 Aug 2026, Harbour ,Butter croissant,11,$41.25,"gift; wrap"
+10291,2026-07-09,Harbour,Cardamom bun,2,$8.50,
+12708,13/11/2026,MEADOW ST,Spelt loaf,7,$63.00,"gift; wrap"
+10192,23 Mar 2026,Meadow St,Spelt loaf,1,9.00,"said ""no seeds"""
+10234,2026-08-16,Market stall,spelt loaf,2,$18.00,
+10104,08/10/2026, Harbour ,spelt loaf,4,$36.00,"gift; wrap"
+12422,2026-06-13,Meadow St,country sourdough,11,$82.50,"said ""no seeds"""
+10863,2026-05-19,HARBOUR,spelt loaf,5,"45,00",
+10983,2026-10-19,HARBOUR,Butter croissant,10,37.50,
+12978,2026-03-06,Market stall,Seeded rye,4,"32,00",
+11701,09/10/2026,Meadow St,Butter croissant,10,"37,50","said ""no seeds"""
+10849,28 Jun 2026,HARBOUR,cardamom bun,6,"25,50","gift; wrap"
+12199,8 Jul 2026,MEADOW ST,Cardamom bun,5,21.25,
+10815,2026-07-14, Market stall ,Spelt loaf,10,$90.00,
+10839,2026-07-14,MARKET STALL,Country sourdough,11,82.50,
+10173,28/11/2026,Meadow St,Seeded rye,11,"88,00",
+90003,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+12089,15 Jul 2026, Market stall ,spelt loaf,1,9.00,
+10224,2026-10-18, Meadow St ,Seeded rye,10,80.00,
+10036,13/02/2026, Meadow St ,Country sourdough,12,90.00,
+12772,22 Apr 2026,Market stall,Country sourdough,9,67.50,
+12099,2026-01-18,Market stall,Spelt loaf,4,"36,00",phone order
+12150,24/07/2026,Harbour,Cardamom bun,3,12.75,phone order
+12645,7 Feb 2026, Meadow St ,seeded rye,2,"16,00",
+12059,14 Feb 2026,Harbour,Seeded rye,3,24.00,"said ""no seeds"""
+10205,2026-02-05, Meadow St ,Butter croissant,8,$30.00,
+12771,10/02/2026,HARBOUR,country sourdough,2,-15.00,
+12224,11/02/2026,Market stall,Country sourdough,3,"22,50","gift; wrap"
+12481,4 Sep 2026,Harbour,spelt loaf,7,$63.00,
+11172,23/11/2026, Harbour ,Cardamom bun,3,$12.75,
+12212,15/09/2026,Market stall,Butter croissant,10,$37.50,
+12765,08/10/2026,MEADOW ST,Seeded rye,2,$16.00,"said ""no seeds"""
+12206,15/03/2026,Market stall,Country sourdough,8,60.00,
+10796,2026-01-10,Harbour,Country sourdough,11,82.50,phone order
+12508,24 Jan 2026,MEADOW ST,butter croissant,11,$41.25,
+10478,6 Jan 2026,HARBOUR,seeded rye,2,16.00,"said ""no seeds"""
+11100,15 Aug 2026,Meadow St,Cardamom bun,2,$8.50,
+11755,2026-09-02,HARBOUR,Country sourdough,11,$82.50,
+12567,23 Mar 2026,MEADOW ST,Butter croissant,3,$11.25,
+12073,25 Jun 2026,Market stall,Spelt loaf,6,54.00,
+11133,4 May 2026,MARKET STALL,spelt loaf,9,"81,00","said ""no seeds"""
+90004,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+12701,2026-08-18,Meadow St,Cardamom bun,7,"29,75",phone order
+10966,23/03/2026,Meadow St,Seeded rye,6,"48,00","gift; wrap"
+10223,2026-10-12,Market stall,Spelt loaf,1,9.00,
+12261,2026-08-23,Market stall,Country sourdough,4,"30,00",
+11162,16 Nov 2026,Market stall,Spelt loaf,6,$54.00,"gift; wrap"
+10790,2026-03-12, Meadow St ,Spelt loaf,7,"63,00",
+11169,18/10/2026,Meadow St,Butter croissant,11,$41.25,phone order
+12319,2026-10-25, Market stall ,Seeded rye,2,$16.00,"said ""no seeds"""
+10193,19/11/2026,MEADOW ST,Country sourdough,4,"30,00","gift; wrap"
+11045,2026-09-18,Market stall,Butter croissant,10,"37,50","gift; wrap"
+10696,23/03/2026, Market stall ,Spelt loaf,7,63.00,
+11694,20 Nov 2026, Harbour ,country sourdough,11,82.50,"gift; wrap"
+12694,08/11/2026, Harbour ,Seeded rye,6,48.00,
+11053,24/08/2026,Harbour,Cardamom bun,10,42.50,
+10842,19 Feb 2026,HARBOUR,Cardamom bun,11,$46.75,"said ""no seeds"""
+10832,2026-05-17,HARBOUR,butter croissant,12,$45.00,
+11069,2026-10-26, Meadow St ,butter croissant,7,"26,25",phone order
+11897,16/05/2026, Market stall ,butter croissant,2,"7,50",
+10581,13/08/2026,Harbour,Spelt loaf,3,27.00,
+10762,2026-09-11,Harbour,spelt loaf,8,$72.00,
+12757,2026-01-21,Market stall,Butter croissant,1,"3,75","gift; wrap"
+11048,2026-10-28,Meadow St,spelt loaf,12,$108.00,phone order
+11737,17/09/2026, Market stall ,Spelt loaf,2,$18.00,phone order
+12966,17/06/2026, Meadow St ,seeded rye,8,"64,00",
+12397,2026-04-26,MARKET STALL,Spelt loaf,5,$45.00,"gift; wrap"
+10709,2026-03-15, Harbour ,Seeded rye,7,"56,00",
+12736,2026-08-24,MEADOW ST,Spelt loaf,1,"9,00","gift; wrap"
+10734,12 Nov 2026,Meadow St,Country sourdough,3,$22.50,phone order
+10744,13 Nov 2026, Harbour ,Butter croissant,10,37.50,
+10551,2026-01-11,HARBOUR,Seeded rye,4,$32.00,"gift; wrap"
+11758,2026-04-06, Meadow St ,spelt loaf,6,54.00,phone order
+11873,21/10/2026,Harbour,Country sourdough,9,$67.50,"gift; wrap"
+11047,02/11/2026,Meadow St,Spelt loaf,2,$18.00,
+10943,2026-09-19,Meadow St,seeded rye,9,72.00,
+12989,2026-08-18,Market stall,butter croissant,7,$26.25,
+12494,2026-10-24,MEADOW ST,Seeded rye,12,"96,00",
+10448,21/10/2026,Meadow St,seeded rye,2,16.00,"said ""no seeds"""
+12556,9 Jun 2026, Harbour ,Butter croissant,10,"(37,50)","said ""no seeds"""
+10124,2026-04-25,MARKET STALL,Cardamom bun,9,38.25,"gift; wrap"
+11868,9 Mar 2026, Harbour ,butter croissant,1,3.75,
+10018,2026-11-25, Market stall ,butter croissant,1,3.75,"said ""no seeds"""
+10913,17/10/2026, Meadow St ,Country sourdough,2,15.00,phone order
+12256,2026-05-27,Harbour,Country sourdough,7,52.50,
+10006,12 Feb 2026, Market stall ,Country sourdough,9,-67.50,
+10624,26/05/2026, Harbour ,Spelt loaf,6,$54.00,
+11035,23/05/2026,Harbour,seeded rye,9,72.00,
+12257,18/09/2026,Harbour,spelt loaf,3,"27,00","said ""no seeds"""
+11073,04/07/2026,Market stall,Spelt loaf,6,54.00,
+11922,18 May 2026,Market stall,Cardamom bun,3,"12,75",
+10219,16 May 2026,MARKET STALL,butter croissant,4,$15.00,
+12641,5 Jul 2026,Market stall,Cardamom bun,6,25.50,"gift; wrap"
+10146,2026-09-04,Meadow St,Seeded rye,8,$64.00,"gift; wrap"
+11746,06/11/2026,Harbour,seeded rye,12,"96,00",
+11052,9 Oct 2026,Harbour,country sourdough,7,"52,50",
+11072,11 Apr 2026,Market stall,country sourdough,6,45.00,
+90001,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+10860,17 Oct 2026,Meadow St,butter croissant,7,$26.25,"said ""no seeds"""
+10507,28/06/2026,HARBOUR,country sourdough,2,"15,00",
+12236,2026-06-28,MEADOW ST,Spelt loaf,4,$36.00,
+12845,2026-07-22,HARBOUR,Cardamom bun,3,$12.75,
+10714,15/04/2026,Market stall,Country sourdough,1,7.50,
+10462,16/10/2026, Market stall ,Country sourdough,3,22.50,
+11872,2026-09-15,HARBOUR,Spelt loaf,2,-18.00,"gift; wrap"
+11678,17/07/2026, Meadow St ,country sourdough,2,$15.00,
+10122,7 Feb 2026, Market stall ,Cardamom bun,8,-34.00,"said ""no seeds"""
+11059,2026-05-17,HARBOUR,spelt loaf,12,$108.00,
+12070,2026-09-09,Harbour,Spelt loaf,11,99.00,"said ""no seeds"""
+12271,2026-09-12,Harbour,Seeded rye,4,-32.00,
+10578,23 Jul 2026,MEADOW ST,Cardamom bun,12,"51,00",
+12471,2026-06-28,HARBOUR,Butter croissant,3,11.25,phone order
+10233,3 Jun 2026,Meadow St,butter croissant,11,$41.25,
+10395,2026-07-02, Harbour ,seeded rye,5,$40.00,"gift; wrap"
+10431,24/09/2026,MEADOW ST,spelt loaf,5,$45.00,phone order
+10728,2026-11-13,Market stall,country sourdough,4,30.00,
+12274,11/07/2026,HARBOUR,Spelt loaf,2,$18.00,
+10596,16/04/2026, Harbour ,Butter croissant,12,45.00,phone order
+11909,2026-05-21,Meadow St,cardamom bun,2,$8.50,"gift; wrap"
+10598,22 Sep 2026,Meadow St,Cardamom bun,5,"21,25",
+10661,28 Apr 2026,MARKET STALL,Seeded rye,7,56.00,"said ""no seeds"""
+12638,23/03/2026,Market stall,country sourdough,8,$60.00,
+12933,15 Jun 2026,Market stall,Spelt loaf,8,($72.00),
+12554,2026-06-23, Market stall ,Country sourdough,7,"52,50",
+12589,2026-02-14,Harbour,Seeded rye,9,72.00,"gift; wrap"
+10043,16 Sep 2026,MARKET STALL,Country sourdough,12,90.00,
+11881,10/08/2026,Harbour,country sourdough,9,$67.50,
+12961,2026-05-20, Meadow St ,Butter croissant,10,$37.50,"gift; wrap"
+10538,2026-08-10,Meadow St,spelt loaf,11,"(99,00)",
+10040,2026-04-16,HARBOUR,Spelt loaf,8,72.00,
+10244,2026-11-27,Market stall,Butter croissant,9,33.75,
+12095,2026-09-01,Market stall,Country sourdough,4,"30,00",
+10220,13 May 2026,Meadow St,Butter croissant,6,22.50,phone order
+12569,2026-01-21,Harbour,spelt loaf,10,90.00,phone order
+12855,22/08/2026, Market stall ,Country sourdough,7,-52.50,
+12104,2026-11-28, Meadow St ,Seeded rye,3,"24,00",
+10772,10 May 2026, Market stall ,Butter croissant,10,-37.50,"said ""no seeds"""
+11790,17 Apr 2026,MEADOW ST,Cardamom bun,2,$8.50,phone order
+10412,2026-11-13,MEADOW ST,seeded rye,11,88.00,
+10178,2026-06-05,Market stall,seeded rye,11,$88.00,"said ""no seeds"""
+10547,14 Nov 2026,HARBOUR,Spelt loaf,4,"36,00","said ""no seeds"""
+12627,2026-04-12, Harbour ,Butter croissant,3,"11,25",
+12872,27 Feb 2026,Harbour,spelt loaf,3,"27,00",
+12521,18/10/2026,Harbour,Butter croissant,11,"41,25",
+10705,2026-10-18,Meadow St,Butter croissant,2,7.50,phone order
+10867,2026-03-13,Harbour,Country sourdough,11,$82.50,"gift; wrap"
+10562,2026-09-20,Meadow St,cardamom bun,10,42.50,"said ""no seeds"""
+12952,1 Sep 2026,MEADOW ST,seeded rye,2,"16,00",
+12034,2026-09-20,Market stall,Spelt loaf,12,"108,00","gift; wrap"
+12098,2026-01-28,Harbour,seeded rye,9,$72.00,
+10490,2026-07-01, Market stall ,Spelt loaf,2,$18.00,"said ""no seeds"""
+90012,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+10214,22 Aug 2026, Market stall ,country sourdough,1,7.50,
+10215,21/06/2026,Market stall,cardamom bun,3,12.75,"gift; wrap"
+10489,2026-02-15,Harbour,Cardamom bun,6,$25.50,"said ""no seeds"""
+10181,16 May 2026,MARKET STALL,Spelt loaf,2,"18,00","said ""no seeds"""
+10047,4 May 2026,Market stall,cardamom bun,9,38.25,"said ""no seeds"""
+12081,25/02/2026,MARKET STALL,Spelt loaf,7,"63,00",
+10554,26/10/2026, Meadow St ,Seeded rye,9,72.00,phone order
+11951,2026-08-21,Harbour,butter croissant,3,"11,25",
+10549,22 Feb 2026,MEADOW ST,cardamom bun,8,34.00,"gift; wrap"
+10407,05/05/2026,Market stall,spelt loaf,6,54.00,
+12103,13/07/2026,Harbour,Cardamom bun,11,$46.75,phone order
+11917,01/06/2026,Market stall,Butter croissant,1,3.75,"said ""no seeds"""
+10446,16/08/2026,HARBOUR,spelt loaf,11,99.00,
+12788,09/01/2026,Market stall,butter croissant,3,11.25,
+12291,26/03/2026, Market stall ,spelt loaf,12,$108.00,
+10463,2026-05-01,MEADOW ST,Butter croissant,11,"41,25",
+10156,2026-03-05,HARBOUR,Cardamom bun,4,"17,00","said ""no seeds"""
+10204,23 Jun 2026,HARBOUR,Spelt loaf,7,63.00,
+12218,17 Oct 2026, Meadow St ,Seeded rye,4,$32.00,phone order
+10701,24/05/2026,Market stall,Country sourdough,5,$37.50,"said ""no seeds"""
+10168,2026-10-22,MEADOW ST,Spelt loaf,6,$54.00,
+12497,10 Nov 2026, Harbour ,Spelt loaf,8,72.00,
+12301,27 Mar 2026,Meadow St,country sourdough,12,"90,00",
+11934,18 Sep 2026, Harbour ,seeded rye,3,"24,00",
+12068,23 Feb 2026,Market stall,Butter croissant,2,$7.50,
+12525,23 Oct 2026,HARBOUR,Country sourdough,4,"30,00",
+12501,4 Sep 2026,Market stall,seeded rye,10,80.00,
+12171,2026-02-15,Harbour,Country sourdough,3,"22,50",phone order
+10213,28/09/2026, Market stall ,spelt loaf,11,"99,00","said ""no seeds"""
+10148,11/01/2026, Meadow St ,cardamom bun,6,25.50,
+10439,16/06/2026,Market stall,Butter croissant,5,"18,75",
+10147,2026-10-01,MARKET STALL,Seeded rye,12,96.00,"gift; wrap"
+12962,14/07/2026,MEADOW ST,Spelt loaf,6,$54.00,
+10239,2026-01-04,HARBOUR,Cardamom bun,1,"4,25",
+10189,2026-04-25,Market stall,Butter croissant,9,$33.75,
+10534,2026-01-28,Harbour,Cardamom bun,8,$34.00,
+11690,2026-01-27,MEADOW ST,Country sourdough,10,$75.00,
+12465,2026-08-06, Market stall ,Cardamom bun,10,42.50,phone order
+12767,12/03/2026,Harbour,Country sourdough,8,$60.00,"gift; wrap"
+10472,21/08/2026,Meadow St,country sourdough,5,37.50,"said ""no seeds"""
+12058,14/07/2026,Meadow St,country sourdough,5,37.50,"gift; wrap"
+12482,25/05/2026,Meadow St,Butter croissant,10,37.50,
+12484,2026-06-19,Harbour,seeded rye,9,72.00,"gift; wrap"
+10495,14 Jan 2026,Harbour,cardamom bun,12,$51.00,phone order
+11903,2026-04-14, Meadow St ,Country sourdough,10,$75.00,"said ""no seeds"""
+12121,9 Oct 2026,Harbour,butter croissant,8,$30.00,phone order
+10159,02/08/2026,Meadow St,Country sourdough,2,($15.00),
+10608,02/11/2026,Market stall,Seeded rye,9,$72.00,phone order
+10745,28 Feb 2026,Market stall,spelt loaf,8,72.00,
+10613,9 Jun 2026,MEADOW ST,Country sourdough,10,75.00,phone order
+10628,09/07/2026,MARKET STALL,Seeded rye,11,88.00,"gift; wrap"
+11878,2026-02-16,Harbour,seeded rye,11,$88.00,
+12928,17/10/2026,Market stall,Cardamom bun,7,"29,75","gift; wrap"
+10236,20/05/2026,Market stall,Spelt loaf,10,$90.00,
+12479,05/06/2026,Meadow St,Butter croissant,3,11.25,phone order
+12298,10/01/2026,HARBOUR,Seeded rye,8,$64.00,
+10164,2026-07-07, Meadow St ,Country sourdough,3,$22.50,
+10151,28 Apr 2026,Meadow St,cardamom bun,9,$38.25,
+10035,20 Nov 2026,MARKET STALL,Spelt loaf,9,$81.00,phone order
+10677,2026-06-10, Meadow St ,seeded rye,3,"24,00",
+12785,2026-04-08,Harbour,Country sourdough,8,60.00,"gift; wrap"
+10601,20/10/2026,Market stall,country sourdough,8,"60,00","gift; wrap"
+10545,12 Sep 2026, Harbour ,seeded rye,2,$16.00,
+12480,12/01/2026,Harbour,Country sourdough,8,"60,00",phone order
+12128,2026-11-18,HARBOUR,seeded rye,4,"32,00","said ""no seeds"""
+90002,2026-06-01,Harbour,Country sourdough,999,7492.50,TEST please ignore
+10405,27/01/2026,Meadow St,cardamom bun,12,"51,00",
+12864,19/07/2026,HARBOUR,Country sourdough,1,"7,50",
+10659,8 Jul 2026,Meadow St,spelt loaf,3,$27.00,"said ""no seeds"""
+10453,03/01/2026,MEADOW ST,Seeded rye,8,64.00,
+10680,28/06/2026,Market stall,Seeded rye,2,$16.00,"gift; wrap"
+10471,08/01/2026, Meadow St ,Butter croissant,11,41.25,
+10668,20 Jan 2026,MARKET STALL,Seeded rye,9,"72,00",phone order
+10449,2026-04-08, Meadow St ,Seeded rye,2,16.00,
+12244,15 Jan 2026,HARBOUR,cardamom bun,11,46.75,"said ""no seeds"""
+10482,20 Feb 2026,MEADOW ST,Cardamom bun,2,8.50,"said ""no seeds"""
+10329,2026-03-24, Meadow St ,Seeded rye,2,"16,00",
+10633,4 Apr 2026, Harbour ,seeded rye,6,($48.00),
+10614,2026-02-26,Market stall,country sourdough,2,"15,00",
+10452,2026-08-20,MEADOW ST,Seeded rye,7,$56.00,
+10902,12 Apr 2026,HARBOUR,Country sourdough,5,$37.50,
+12477,2026-03-22, Harbour ,Spelt loaf,2,$18.00,phone order
+10443,17/08/2026,Harbour,Cardamom bun,2,"8,50","gift; wrap"
+12274,11/07/2026,HARBOUR,Spelt loaf,2,$18.00,
+12485,18 Oct 2026,Market stall,seeded rye,5,40.00,
+12914,2026-11-24,Harbour,Cardamom bun,1,4.25,
+10450,24/02/2026, Harbour ,Seeded rye,7,"56,00",
+10609,5 Jan 2026, Harbour ,Butter croissant,11,"41,25",
+10485,2026-03-20,HARBOUR,seeded rye,4,32.00,phone order
+10486,4 May 2026,HARBOUR,seeded rye,6,"48,00","said ""no seeds"""
+10434,2026-10-02, Market stall ,Spelt loaf,5,"45,00","gift; wrap"
+10235,13/08/2026, Market stall ,Seeded rye,8,"64,00",
+10757,08/08/2026, Meadow St ,Cardamom bun,5,21.25,"gift; wrap"
+11710,2026-10-10,Harbour,Seeded rye,6,$48.00,
+12408,16/06/2026, Harbour ,Butter croissant,4,"15,00",

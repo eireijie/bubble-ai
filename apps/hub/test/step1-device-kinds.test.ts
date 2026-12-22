@@ -125,6 +125,9 @@ describe("explicit device kinds", () => {
     hub.store.updateAgent(waiting.id, { settings: { ...hub.store.agent(waiting.id)!.settings, waitsForDevice: true } });
     expect(placeWaitingAgents(hub, ws, b)).toEqual([]);
     expect(hub.store.agent(waiting.id)!.nodeId).toBeNull();
+    // nor does it go to whichever device connects: only the Bubble server's own
+    expect(placeWaitingAgents(hub, ws, c)).toEqual([]);
+    hub.store.setSetting(ws, HOME_KEY, c);
     expect(placeWaitingAgents(hub, ws, c)).toContain(waiting.id);
   });
 

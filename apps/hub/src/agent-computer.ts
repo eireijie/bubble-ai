@@ -69,17 +69,17 @@ export function sharedProblem(hub: Hub, agent: Agent): string | null {
   const maker = agent.settings.createdBy;
   if (maker && store.role(ws, maker) !== "owner") return "Only an owner's agents can use the shared computer.";
   if (agent.settings.runIn === "computer") return `@${agent.handle} runs inside a computer of its own.`;
-  if (!agent.nodeId) return "Waiting for the Bubble server to connect.";
+  if (!agent.nodeId && !sharedComputers(store, ws).length) return "Waiting for the Bubble server to connect.";
   // with several, one beside its AI does
   const known = sharedComputers(store, ws).find((c) => c.nodeId === agent.nodeId) ?? sharedComputer(hub, ws, false);
   if (known) {
-    if (known.nodeId !== agent.nodeId) return `The shared computer is on ${nodeName(hub, known.nodeId)}, but @${agent.handle} runs on ${nodeName(hub, agent.nodeId)}.`;
+    if (agent.nodeId && known.nodeId !== agent.nodeId) return `The shared computer is on ${nodeName(hub, known.nodeId)}, but @${agent.handle} runs on ${nodeName(hub, agent.nodeId)}.`;
     return null;
   }
   const host = sharedHost(store, ws, sharedPrincipal(store, ws, maker));
   if (host === agent.nodeId) return null;
   const home = homeDevice(store, ws);
-  if (home !== agent.nodeId) return `@${agent.handle} doesn't run on the Bubble server, where the shared computer goes.`;
+  if (!home || home !== agent.nodeId) return `@${agent.handle} doesn't run on the Bubble server, where the shared computer goes.`;
   const name = nodeName(hub, home);
   if (!hub.isNodeOnline(home)) return `${name} isn't connected right now.`;
   const caps = store.nodeCapabilities(home);
@@ -241,8 +241,9 @@ export function setAgentComputer(hub: Hub, agentId: string, pick: ComputerPick, 
     if (named && a.nodeId && named.nodeId !== a.nodeId) throw new ComputerError("That shared computer is on a different device from this agent.", 409);
     const why = named ? null : sharedProblem(hub, a);
     const shared = named ?? (why ? null : (sharedComputers(store, ws).find((c) => c.nodeId === a.nodeId) ?? sharedComputer(hub, ws, { by: actorId })));
-    if (shared && shared.nodeId === a.nodeId) {
-      store.updateAgent(a.id, { computerId: shared.id, settings: base });
+    // one whose AI has no device yet runs beside it
+    if (shared && (a.nodeId ?? shared.nodeId) === shared.nodeId) {
+      store.updateAgent(a.id, { nodeId: shared.nodeId, computerId: shared.id, settings: base });
       if (shared.status === "stopped" || shared.status === "error") hub.computers.startInBackground(shared);
     } else {
       // it keeps working on the server, and gets the shared computer once it can run there

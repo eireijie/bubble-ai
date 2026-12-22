@@ -248,7 +248,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   else if (screen === "goals" && agent)
     page = <YoursStep name={called} about={about} onAbout={setAbout} known={known} onKnown={setKnown} onNext={() => void saveYours()} busy={busy} />;
   else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} />;
-  else if (screen === "device" && agent && mine) page = <DeviceStep name={called} device={deviceLabel} onAnswer={(allow, name) => void deviceDone(allow, name)} busy={busy} />;
+  else if (screen === "device" && agent && mine) page = <DeviceStep name={called} device={deviceLabel} code={agent.nodeId === mine.id} onAnswer={(allow, name) => void deviceDone(allow, name)} busy={busy} />;
   else if (screen === "access" && agent) page = <MacAccessStep name={called} id={accessAt} onPage={(p) => (setDir(1), setAccessAt(p))} onDone={() => goTo(macHere ? "apple" : "ai")} busy={busy} />;
   else if (screen === "apple" && agent) page = <AppleAppsStep name={called} device={deviceLabel} onDone={(apps) => void appleDone(apps)} busy={busy} />;
   else if (screen === "apps" && agent) page = <AppsStep name={called} channelId={sent?.channelId ?? chatId} after={sent?.messageId ?? agent.settings.setup?.picks?.messageId ?? null} onApple={appleOn} onReading={setReading} onDone={() => toChat({ path, on: [], off: [] })} />;

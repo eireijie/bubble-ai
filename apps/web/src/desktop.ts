@@ -10,7 +10,7 @@ export interface DesktopUpdate {
 }
 
 /** The first run's macOS permissions (Windows and Linux report every one as granted). */
-export type MacPermission = "screen" | "accessibility" | "microphone" | "notifications";
+export type MacPermission = "accessibility" | "microphone" | "notifications";
 export interface MacPermissions {
   platform: string;
   /** this computer's name ("Yug's MacBook") */

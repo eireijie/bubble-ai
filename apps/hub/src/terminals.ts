@@ -80,7 +80,11 @@ export class Terminals {
   /** Why this person can't open a terminal on it, or null when they can. */
   refusal(c: Computer, userId: string, settings?: boolean): { status: number; error: string } | null {
     // on a person's own device only an AI app's own setup screen opens (Advanced on its setup page), never a shell
-    if (c.kind === "device" && !settings) return { status: 410, error: HOST_CONTROL_REMOVED };
+    if (c.kind === "device") {
+      if (!settings) return { status: 410, error: HOST_CONTROL_REMOVED };
+      const owner = this.hub.computers.ownerOf(c);
+      return owner === userId ? null : { status: 403, error: `Only ${owner ? (this.hub.store.user(owner)?.name ?? "its owner") : "its owner"} can set up apps on ${c.name}.` };
+    }
     if (c.kind === "window") return { status: 400, error: `${c.name} is a browser window, so it has no terminal.` };
     if (!settings && !featureOn(this.hub.store, c.workspaceId, "code")) return { status: 403, error: "Code isn't added. Add it in the Marketplace." };
     if (c.kind === "orgo") return { status: 400, error: "Terminals on cloud computers aren't ready yet." };

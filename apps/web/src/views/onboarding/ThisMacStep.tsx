@@ -1,18 +1,17 @@
 import { useEffect, useState } from "react";
-import { Bell, Check, Laptop, Mic, Monitor, MousePointerClick } from "lucide-react";
+import { Bell, Check, Laptop, Mic, MousePointerClick } from "lucide-react";
 import { SetupLink } from "../../components/SetupShell.tsx";
 import type { MacPermission, MacPermissions } from "../../desktop.ts";
 import { BubbleSlot } from "./Stage.tsx";
 
 /** The rows, in the order macOS users expect them (2026-11-27 canvas, Setup board). */
-export const MAC_PERMISSIONS: { id: MacPermission; name: string; why: string; Icon: typeof Monitor }[] = [
-  { id: "screen", name: "Screen Recording", why: "So agents can see what they are doing", Icon: Monitor },
-  { id: "accessibility", name: "Accessibility", why: "So agents can click and type", Icon: MousePointerClick },
+export const MAC_PERMISSIONS: { id: MacPermission; name: string; why: string; Icon: typeof Mic }[] = [
+  { id: "accessibility", name: "Accessibility", why: "To work in your apps together", Icon: MousePointerClick },
   { id: "microphone", name: "Microphone", why: "For calls and dictation", Icon: Mic },
   { id: "notifications", name: "Notifications", why: "So you hear when an agent needs you", Icon: Bell },
 ];
 
-/** All four allowed: Continue is on. */
+/** All of them allowed: Continue is on. */
 export const allAllowed = (s: Partial<Record<MacPermission, string>> | undefined) => MAC_PERMISSIONS.every((p) => s?.[p.id] === "granted");
 
 /** Shown only in the desktop app on a Mac (WelcomeView decides). */

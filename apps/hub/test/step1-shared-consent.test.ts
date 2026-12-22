@@ -143,8 +143,10 @@ describe("a shared computer needs the device owner's say-so on every path", () =
     adoptShared(hub, ws);
     expect(onPrivate()).toEqual([]);
     expect(hub.store.computers(ws)).toHaveLength(before);
-    // the second owner's own agent on their own device does get one there
+    // nor on the second owner's own device by itself (only on the Bubble server): there it takes asking for one
     const olas = madeBy(hub.store.createAgent({ workspaceId: ws, handle: "olas", name: "Ola's", harness: "codex", nodeId: owner2Dev }).id, owner2Id);
+    expect(shareOnDemand(hub, olas.id)).toBeNull();
+    expect((await owner2.request("POST", "/api/computers/shared")).nodeId).toBe(owner2Dev);
     expect(shareOnDemand(hub, olas.id)?.nodeId).toBe(owner2Dev);
     expect(hub.store.computersOnNode(memberDev)).toEqual([]);
     await clearShared();
