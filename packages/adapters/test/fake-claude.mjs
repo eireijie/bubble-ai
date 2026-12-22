@@ -4,7 +4,8 @@
 // JSON: { pid, turn, heard, history, resume, model, run } so tests can see which process answered,
 // what it remembers, and which run Bubble AI's tools would name (from BUBBLE_RUN_FILE in the MCP config).
 // Messages: "crash" exits mid-turn; "hang" waits for an interrupt; "ask" asks the host to approve a tool;
-// "fail" ends the turn with an error result. FAKE_CLAUDE_LOG: file to append "start <pid> <args>" to.
+// "fail" ends the turn with an error result; "bg" starts a background sub-agent, ends with a result, then
+// finishes it and says more with a second result (as Claude Code does); "bg-hang" never finishes it. FAKE_CLAUDE_LOG: file to append "start <pid> <args>" to.
 import fs from "node:fs";
 import readline from "node:readline";
 
@@ -79,6 +80,20 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (heard === "ask") {
     waiting = { kind: "ask", id: `ask-${turn}` };
     send({ type: "control_request", request_id: waiting.id, request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" } } });
+    return;
+  }
+  if (heard === "bg" || heard === "bg-hang") {
+    send({ type: "assistant", message: { id: `a-${turn}`, content: [{ type: "tool_use", id: "toolu_bg", name: "Agent", input: { subagent_type: "general-purpose", description: "wait a bit", run_in_background: true } }] } });
+    send({ type: "system", subtype: "task_started", task_id: "task_1", tool_use_id: "toolu_bg", subagent_type: "general-purpose", description: "wait a bit", task_type: "local_agent", is_backgrounded: true });
+    send({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: "toolu_bg", content: "Async agent launched successfully." }] }, parent_tool_use_id: null });
+    finish("Launched.");
+    if (heard === "bg-hang") return;
+    setTimeout(() => {
+      send({ type: "assistant", message: { id: `c-${turn}`, content: [{ type: "text", text: "KIWI" }] }, parent_tool_use_id: "toolu_bg" });
+      send({ type: "system", subtype: "task_notification", task_id: "task_1", tool_use_id: "toolu_bg", status: "completed", usage: { total_tokens: 42 } });
+      turn++;
+      finish("The background agent returned KIWI.");
+    }, 150);
     return;
   }
   if (heard === "fail") {

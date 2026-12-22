@@ -21,8 +21,18 @@ rl.on("line", (line) => {
     if (m.method === "thread/start") note("thread/started", { thread: { id: thread } });
     return;
   }
+  // FAKE_CODEX_MODE=steer: the turn waits for more words, then answers with them
+  if (m.method === "turn/steer") {
+    if (m.params.expectedTurnId !== "turn_1") return send({ id: m.id, error: { message: "no such turn" } });
+    send({ id: m.id, result: { turnId: "turn_1" } });
+    const t = { threadId: thread, turnId: "turn_1" };
+    note("item/completed", { ...t, item: { type: "agentMessage", id: "s1", text: `Heard: ${m.params.input[0].text}` } });
+    note("turn/completed", { threadId: thread, turn: { id: "turn_1", status: "completed", error: null } });
+    return;
+  }
   if (m.method === "turn/start") {
     send({ id: m.id, result: { turn: { id: "turn_1", status: "inProgress" } } });
+    if (process.env.FAKE_CODEX_MODE === "steer") return;
     const t = { threadId: thread, turnId: "turn_1" };
     note("item/started", { ...t, item: { type: "agentMessage", id: "a1", text: "" } });
     note("item/agentMessage/delta", { ...t, itemId: "a1", delta: "Looking " });

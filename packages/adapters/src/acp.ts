@@ -6,6 +6,7 @@ import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunResult } from "./types.ts";
 import { commandVersion, killProcessTree, launched, spawnCommand, stopProcess, versionLine, type KillOptions } from "./process.ts";
+import { acpSubAgents } from "./subagents.ts";
 
 /**
  * Agent Client Protocol (https://agentclientprotocol.com): JSON-RPC 2.0 over stdio, one JSON
@@ -209,7 +210,11 @@ function contentText(c: Json): string {
  * Translate one session/update into Bubble AI events. `tools` remembers each tool call's name so
  * results can be matched to it. Exported for tests.
  */
-export function parseAcpUpdate(update: Json, tools = new Map<string, string>()): AdapterEvent[] {
+export function parseAcpUpdate(update: Json, tools = new Map<string, string>(), agents = new Map<string, string[]>()): AdapterEvent[] {
+  return [...parseAcpMessage(update, tools), ...acpSubAgents(update, agents)];
+}
+
+function parseAcpMessage(update: Json, tools: Map<string, string>): AdapterEvent[] {
   switch (update?.sessionUpdate) {
     case "agent_message_chunk": {
       const t = contentText(update.content);
@@ -339,6 +344,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
       const l = await launched(input, cmd.command, cmd.args, input.env);
       const child = spawnCommand(l.command, l.args, { cwd: l.cwd, env: { ...process.env, ...l.env }, stdio: ["pipe", "pipe", "pipe"] });
       const tools = new Map<string, string>();
+      const agents = new Map<string, string[]>();
       let text = "";
       let prompting = false;
       let sessionId: string | null = null;
@@ -347,7 +353,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         child,
         (method, params) => {
           if (method !== "session/update" || !prompting || (sessionId && params?.sessionId !== sessionId)) return;
-          for (const e of parseAcpUpdate(params.update, tools)) {
+          for (const e of parseAcpUpdate(params.update, tools, agents)) {
             if (e.type === "text") text += e.text;
             onEvent(e);
           }

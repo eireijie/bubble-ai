@@ -47,6 +47,11 @@ export interface RunInput {
   launch?: (l: Launch) => Launch | Promise<Launch>;
   env?: Record<string, string>;
   signal?: AbortSignal;
+  /**
+   * Called by an adapter whose app takes more words while it works, once the run is under way, with
+   * how to send them (resolves false when the app wouldn't take them).
+   */
+  onSteerable?: (steer: (text: string) => Promise<boolean>) => void;
   /** reasoning effort; null/undefined = harness default */
   effort?: string | null;
   /** what the agent may do on this device; defaults to "edit" */

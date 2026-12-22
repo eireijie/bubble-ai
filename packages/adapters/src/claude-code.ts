@@ -5,6 +5,7 @@ import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunPlace, RunResult } from "./types.ts";
 import { CLAUDE_BUILTINS, claudeCommands, claudeInitCommands, commandsIn, skillsIn } from "./commands.ts";
 import { RunFiles, commandVersion, launched, runJsonl } from "./process.ts";
+import { ClaudeSubAgents } from "./subagents.ts";
 
 const PERMISSION_MODE: Record<AccessLevel, string> = { "read-only": "plan", edit: "acceptEdits", full: "bypassPermissions" };
 
@@ -219,6 +220,9 @@ export class ClaudeTurn {
   error: string | null = null;
   /** the turn's `result` line has arrived */
   done = false;
+  private subAgents = new ClaudeSubAgents();
+  /** a sub-agent finished after the `result`, so Claude Code is about to say more */
+  private followUp = false;
   private toolNames = new Map<string, string>();
   private streamed = new Set<string>();
   private lastAssistant: any = null;
@@ -233,7 +237,21 @@ export class ClaudeTurn {
     this.sessionId = input.sessionId ?? null;
   }
 
+  /** sub-agents still working in the background */
+  get agentsRunning() {
+    return this.subAgents.running.size;
+  }
+
+  /** A `result` came but the turn isn't over: background sub-agents, or what Claude Code says once they're in. */
+  get more() {
+    return !this.error && (this.followUp || this.agentsRunning > 0);
+  }
+
   line(m: any) {
+    const running = this.agentsRunning;
+    for (const e of this.subAgents.line(m)) this.onEvent(e);
+    if (m.type === "result") this.followUp = false;
+    else if (this.done && this.agentsRunning < running) this.followUp = true;
     for (const e of parseClaudeLine(m, this.toolNames, this.streamed)) {
       if (e.type === "session") this.sessionId = e.id;
       this.onEvent(e);
@@ -241,7 +259,8 @@ export class ClaudeTurn {
     if (m.type === "system" && m.subtype === "init") this.init = m;
     const compacted = claudeCompactNotice(m);
     if (compacted) this.onEvent({ type: "notice", text: compacted });
-    if (m.type === "assistant" && m.message?.usage) this.lastAssistant = m;
+    // a sub-agent's context isn't the agent's
+    if (m.type === "assistant" && m.message?.usage && !m.parent_tool_use_id) this.lastAssistant = m;
     if (m.type === "rate_limit_event") this.plan = claudePlan(m.rate_limit_info) ?? this.plan;
     if (m.type === "result") {
       this.done = true;
@@ -327,8 +346,10 @@ export function claudePlan(info: any): PlanUsage | undefined {
 export function parseClaudeLine(m: any, toolNames = new Map<string, string>(), streamed = new Set<string>()): AdapterEvent[] {
   const out: AdapterEvent[] = [];
   if (m.type === "system" && m.subtype === "init" && m.session_id) out.push({ type: "session", id: m.session_id });
+  // what a sub-agent writes isn't the agent's reply; only its tool calls show
+  const nested = !!m.parent_tool_use_id;
   // a message whose text already arrived piece by piece isn't sent again when it completes
-  if (m.type === "stream_event") {
+  if (m.type === "stream_event" && !nested) {
     const e = m.event;
     if (e?.type === "message_start" && e.message?.id) streamed.add(e.message.id);
     if (e?.type === "content_block_delta" && e.delta?.type === "text_delta" && e.delta.text) out.push({ type: "text", text: e.delta.text });
@@ -336,7 +357,7 @@ export function parseClaudeLine(m: any, toolNames = new Map<string, string>(), s
   if (m.type === "assistant" && Array.isArray(m.message?.content)) {
     const sent = streamed.has(m.message.id);
     for (const c of m.message.content) {
-      if (c.type === "text" && c.text && !sent) out.push({ type: "text", text: c.text });
+      if (c.type === "text" && c.text && !sent && !nested) out.push({ type: "text", text: c.text });
       if (c.type === "tool_use") {
         toolNames.set(c.id, c.name);
         out.push({ type: "tool_call", name: c.name, input: c.input });
