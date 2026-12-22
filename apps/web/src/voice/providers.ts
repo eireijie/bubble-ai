@@ -45,6 +45,8 @@ const recognitionClass = () => {
 // The desktop app has no speech service behind the browser's recognition: it listens through the Mac's
 // own recogniser (native.ts) where it has one, else through OpenAI (with a key).
 export const inDesktopApp = () => typeof window !== "undefined" && !!window.wispDesktop;
+/** What listening without a key is called here: the desktop app hears you itself on a Mac that can, a browser does it for the page. Null where only an online service can. */
+export const listenHere = (): string | null => (!inDesktopApp() ? "On this device" : listenBridge() ? "On this Mac" : null);
 export function canRecognize() { return !inDesktopApp() && !!recognitionClass(); }
 export const hasOpenaiKey = (settings: Pick<VoiceSettings, "openaiKey">) => !!settings.openaiKey;
 /** The engine that will really listen, and what to set up when none can. */

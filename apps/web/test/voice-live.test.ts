@@ -3,7 +3,7 @@ import type { ClientEvent, Message } from "@bubble-ai/core";
 import { VoiceCall } from "../src/voice/call.ts";
 import { isNoise, isSpeechEcho, isStopCommand, spokenSentences } from "../src/voice/text.ts";
 import { explainsItself, NEEDS_KEY_DESKTOP, planListening } from "../src/voice/engine.ts";
-import { createListener, effectiveListen, listenPlan, type ListenCallbacks } from "../src/voice/providers.ts";
+import { createListener, effectiveListen, listenHere, listenPlan, type ListenCallbacks } from "../src/voice/providers.ts";
 import type { ListenBridge, ListenEvent } from "../src/voice/native.ts";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -444,5 +444,16 @@ describe("typing into a call, and what it gets done", () => {
     f.cb().final("Stop"); await f.settle();
     expect(f.call.state.jobs).toMatchObject([{ kind: "web-search", state: "done" }]);
     f.call.stop();
+  });
+});
+
+describe("Settings → Voice", () => {
+  it("offers listening on this Mac when the Mac app can, and only OpenAI when it can't", () => {
+    vi.stubGlobal("window", {});
+    expect(listenHere()).toBe("On this device");
+    vi.stubGlobal("window", { wispDesktop: { listen: {} } });
+    expect(listenHere()).toBe("On this Mac");
+    vi.stubGlobal("window", { wispDesktop: {} });
+    expect(listenHere()).toBeNull();
   });
 });
