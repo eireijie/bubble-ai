@@ -218,7 +218,8 @@ describe("editing", () => {
     const source = await put("source.pdf", await plain());
     expect((await edit(p, [{ type: "add_pdf", from: source }])).status).toBe(200);
     expect((await edit(p, [{ type: "add_pdf" }])).status).toBe(400);
-    expect((await edit(p, [{ type: "add_pdf", from: "people/nobody/x.pdf" }])).status).toBe(403);
+    // a file that isn't there, or that the caller may not open, is simply not found
+    expect((await edit(p, [{ type: "add_pdf", from: "people/nobody/x.pdf" }])).status).toBe(404);
   });
 
   it("answers 409 to a stale version, and loses nothing when edits arrive together", async () => {
