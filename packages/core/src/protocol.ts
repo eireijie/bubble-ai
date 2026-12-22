@@ -431,6 +431,8 @@ export type ClientEvent =
   | { type: "flows_changed"; channelId: string }
   /** notes were changed outside Bubble AI (Obsidian, a git pull or push) */
   | { type: "memory_changed" }
+  /** a drive file or folder was added, changed, moved or removed; reload what you're showing */
+  | { type: "drive_changed" }
   /** someone's model connections changed (added, removed, renamed, plan usage); refetch GET /api/model-connections */
   | { type: "model_connections_changed" }
   /** a model sign-in moved on (sent to the person who started it only) */

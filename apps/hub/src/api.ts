@@ -91,6 +91,7 @@ import { registerReachApi } from "./api-reach.ts";
 import { registerLoginsApi } from "./api-logins.ts";
 import { registerVaultItemsApi } from "./api-vault-items.ts";
 import { registerStorageApi } from "./api-storage.ts";
+import { registerDriveApi } from "./api-drive.ts";
 import { registerAppleApi } from "./api-apple.ts";
 import { registerDeviceAppsApi } from "./api-device-apps.ts";
 import { DRAFT_TITLE, registerTeamDraftApi } from "./team-drafts.ts";
@@ -3258,6 +3259,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerLoginsApi(app, hub, { need, parse, requesterOf });
   registerVaultItemsApi(app, hub, { need, parse, requesterOf });
   registerStorageApi(app, hub, { need, parse, requesterOf, channelVisible, dataDir: opts.dataDir, filesDir: opts.filesDir });
+  registerDriveApi(app, hub, { need, parse, requesterOf, channelVisible, dataDir: opts.dataDir, filesDir: opts.filesDir });
   registerAppleApi(app, hub, { need, parse, requesterOf, dataDir: opts.dataDir });
   registerDeviceAppsApi(app, hub, { need, parse, requesterOf });
   registerTeamDraftApi(app, hub, { need, parse });

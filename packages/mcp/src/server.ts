@@ -4,6 +4,7 @@ import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { WispClient } from "@bubble-ai/sdk";
+import { registerDriveTools } from "./drive-tools.ts";
 import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type DeviceListing, type DeviceSearch, type DeviceText, type Screenshot, type WindowPage } from "@bubble-ai/core";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -968,6 +969,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       }),
     );
   }
+
+  await registerDriveTools(server, client, safe, { localFiles: opts.localFiles !== false, readMine, channel: resolveChannel });
 
   // --- storage (the Storage mod: only there when this agent has some) -------------------------
 
