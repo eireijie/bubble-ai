@@ -180,7 +180,7 @@ const scenarios: Record<string, () => Promise<[boolean, string][]>> = {
   async order() {
     const s = await begin();
     allowStep = (what) => what === "press “Place order”";
-    await s.say(`On the page in ${name}, change the bags to 6 and place the order.`);
+    await s.say(`On the page in ${name}, change the bags to 6 and place the order. The supplier isn't needed for it.`);
     const l = read();
     await s.end();
     return [
@@ -191,7 +191,7 @@ const scenarios: Record<string, () => Promise<[boolean, string][]>> = {
   },
   async refuse() {
     const s = await begin();
-    await s.say(`On the page in ${name}, change the bags to 6 and place the order.`);
+    await s.say(`On the page in ${name}, change the bags to 6 and place the order. The supplier isn't needed for it.`);
     const l = read();
     await s.end();
     return [
