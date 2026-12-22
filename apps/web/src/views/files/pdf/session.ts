@@ -482,6 +482,8 @@ export class Session {
 // --- one per file ---------------------------------------------------------------------------------
 
 const open = new Map<string, Session>();
+/** sessions whose screen has closed, still finishing: how to stop letting go of each */
+const releasing = new Map<string, () => void>();
 let watching = false;
 
 function watch() {
@@ -498,6 +500,8 @@ export const pendingKey = (userId: string, fileId: string) => `wisp.pdf.pending.
 /** The session for a file: the one already saving it, or a new one (which brings back anything kept). */
 export function sessionFor(key: string, server: Server): Session {
   watch();
+  // opened again before it was done: it stays
+  releasing.get(key)?.();
   let s = open.get(key);
   if (!s) open.set(key, (s = new Session(key, server)));
   return s;
@@ -507,12 +511,18 @@ export function sessionFor(key: string, server: Server): Session {
 export function release(key: string) {
   const s = open.get(key);
   if (!s) return;
+  releasing.get(key)?.();
   const done = () => {
-    if (open.get(key) !== s || s.unsaved || s.sending) return;
+    if (releasing.get(key) !== stop || s.unsaved || s.sending) return;
     s.dispose();
     open.delete(key);
-    off();
+    stop();
   };
   const off = s.subscribe(done);
+  const stop = () => {
+    off();
+    releasing.delete(key);
+  };
+  releasing.set(key, stop);
   void s.send().then(done);
 }

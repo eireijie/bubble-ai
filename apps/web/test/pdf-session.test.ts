@@ -1,6 +1,6 @@
 /** Saving an open PDF: small batches, a version on each, and nothing lost when it doesn't go through. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DELAY, Session, type Loaded, type Server, type Store } from "../src/views/files/pdf/session.ts";
+import { DELAY, release, Session, sessionFor, type Loaded, type Server, type Store } from "../src/views/files/pdf/session.ts";
 import type { Sheet, Step, Values } from "../src/views/files/pdf/model.ts";
 
 /** A server holding one file: its version, its fields, and how many pages of marks it has taken. */
@@ -165,6 +165,27 @@ describe("saving", () => {
     expect([s.state, s.stuck, s.error]).toEqual(["error", true, "That picture isn't a PNG or JPG."]);
     await s.undo();
     expect([s.state, s.unsaved]).toEqual(["idle", false]);
+  });
+});
+
+describe("closing the screen", () => {
+  it("goes on saving, and keeps the same one when the file is opened again before that", async () => {
+    const f = fakeServer();
+    const first = sessionFor("again", f.server);
+    await first.load(loaded(f));
+    f.state.down = true;
+    first.add(fill("Name", "Maya"));
+    release("again");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sessionFor("again", f.server)).toBe(first);
+    f.state.down = false;
+    await first.retry();
+    // it's on screen again: saving doesn't let it go
+    expect(sessionFor("again", f.server)).toBe(first);
+    release("again");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sessionFor("again", f.server)).not.toBe(first);
+    expect(f.state.values.Name).toBe("Maya");
   });
 });
 
