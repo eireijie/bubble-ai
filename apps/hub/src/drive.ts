@@ -46,6 +46,8 @@ export interface Who {
   level(root: string): MemoryLevel;
   /** whether a top folder belongs to someone or something that's still here */
   exists(root: string): boolean;
+  /** an agent set to Read only: it changes files in its own folder and nowhere else */
+  readOnly: boolean;
 }
 
 /** A path inside the drive: its top folder ("shared", "people/usr_1") and the names under it. */
@@ -167,20 +169,27 @@ export class Drive {
     const check = driveChecker(viewer, rules, workingFor);
     const here = new Set(["shared", ...shape.people.map((p) => `people/${p.id}`), ...shape.agents.map((a) => `agents/${a.id}`), ...shape.teams.map((t) => `teams/${t.id}`)]);
     const exists = (root: string) => here.has(root);
+    const readOnly = actor.kind === "agent" && this.hub.store.agent(actor.id)?.settings.access === "read-only";
+    const allowed = (root: string): MemoryLevel => {
+      const level = check(root);
+      return readOnly && root !== `agents/${actor.id}` && atLeast(level, "read") ? "read" : level;
+    };
     return {
       workspaceId,
       actor,
       role: viewer.role,
       requester: actor.kind === "user" ? actor.id : workingFor ? requester : null,
       // a folder whose person, agent or team is gone is only for owners to sort out
-      level: (root) => (exists(root) ? check(root) : viewer.role === "owner" ? "manage" : "none"),
+      level: (root) => (exists(root) ? allowed(root) : viewer.role === "owner" ? "manage" : "none"),
       exists,
+      readOnly,
     };
   }
 
   private need(who: Who, root: string, level: "read" | "edit") {
     if (atLeast(who.level(root), level)) return;
     if (who.role === "guest" && level === "edit") throw new DriveError("Guests can open files but not change them.", 403);
+    if (who.readOnly && level === "edit" && atLeast(who.level(root), "read")) throw new DriveError("You're set to Read only, so you can only change files in me/. A person can change that on your page (Permissions).", 403);
     throw new DriveError(level === "read" ? "You don't have access to that folder." : "You can't change files in that folder.", 403);
   }
 

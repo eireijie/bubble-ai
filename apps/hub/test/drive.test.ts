@@ -335,6 +335,29 @@ describe("who may open what", () => {
     expect((await list(scoutForMem)).data.entries.map((e: any) => e.path).sort()).toEqual([`agents/${t.scout.id}`, `people/${t.mem.id}`, "shared"]);
   });
 
+  it("lets an agent set to Read only look anywhere it could, and change only its own folder", async () => {
+    await save(t.owner, "shared/recipe.md", "rye");
+    const access = (level: string) => t.call(t.owner, "PATCH", `/api/agents/${t.scout.id}`, { settings: { access: level } });
+    expect((await access("read-only")).status).toBe(200);
+    try {
+      expect((await doc(scout, "shared/recipe.md")).data.text).toBe("rye");
+      expect((await list(scout, "shared")).data.entries.find((e: any) => e.name === "recipe.md").access).toBe("read");
+      const refused = [
+        await save(scout, "shared/recipe.md", "wheat", { ifVersion: 1 }),
+        await save(scout, "shared/new.md", "x"),
+        await save(scout, "person/new.md", "x"),
+        await post(scout, "/api/drive/move", { path: "shared/recipe.md", to: "me/recipe.md" }),
+        await post(scout, "/api/drive/trash", { path: "shared/recipe.md" }),
+      ];
+      for (const r of refused) expect([r.status, r.data.error]).toEqual([403, expect.stringContaining("Read only")]);
+      expect((await save(scout, "me/copy.md", "rye")).status).toBe(200);
+    } finally {
+      await access("edit");
+    }
+    expect((await save(scout, "shared/recipe.md", "wheat", { ifVersion: 1 })).status).toBe(200);
+    await post(t.owner, "/api/drive/trash", { path: "shared/recipe.md" });
+  });
+
   it("goes by whoever asked for what the agent is doing now", async () => {
     const dm = t.hub.store.dmChannel(t.workspaceId, t.mem.id, t.scout.id);
     const run = t.hub.store.createRun({ agentId: t.scout.id, channelId: dm.id, threadId: null, triggerMessageId: "msg_x", hop: 0, requestedBy: t.mem.id });

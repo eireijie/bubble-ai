@@ -1,6 +1,6 @@
 // Voice calls: stopping what an agent is doing for the person on the call, and telling the agent's
-// next run that it was stopped. No AI app Bubble AI runs can take new words into a run that has
-// started, so talking over an agent stops the run and asks again.
+// next run that it was stopped. Most AI apps can't take new words into a run that has started (Codex
+// can: sessions.ts), so talking over an agent stops the run and asks again, the same with every app.
 import type { Message } from "@bubble-ai/core";
 import type { Hub } from "./hub.ts";
 import type { Store } from "./store.ts";
