@@ -5,10 +5,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const require = createRequire(import.meta.url);
 const { createHands, cleanStep, handsPath, DENIED_MS } = require("../src/hands.cjs");
 
+const APPS = () => [{ app: "com.apple.iWork.Numbers", pid: 11, name: "Numbers", blocked: false, front: false }, { app: "com.apple.mail", pid: 12, name: "Mail", blocked: false, front: true }, { app: "com.apple.Terminal", pid: 13, name: "Terminal", blocked: true, front: false }];
+
 /** The helper, answering as the real one does. */
 class Helper extends EventEmitter {
   heard: any[] = [];
   silent = false;
+  apps: any[] = APPS();
+  /** what the helper says is really there, for the step about to happen */
+  about: any = { role: "button", name: "Add row", dialog: false };
   stdout = Object.assign(new EventEmitter(), { setEncoding: vi.fn() });
   stderr = new EventEmitter();
   kill = vi.fn();
@@ -19,7 +24,8 @@ class Helper extends EventEmitter {
       this.heard.push(r);
       if (this.silent && r.op !== "apps") return true;
       const answer =
-        r.op === "apps" ? { ok: true, apps: [{ app: "com.apple.iWork.Numbers", name: "Numbers", blocked: false, front: false }, { app: "com.apple.mail", name: "Mail", blocked: false, front: true }, { app: "com.apple.Terminal", name: "Terminal", blocked: true, front: false }] }
+        r.op === "apps" ? { ok: true, apps: this.apps }
+        : r.op === "about" ? { ok: true, ...this.about }
         : r.op === "status" ? { ok: true, accessibility: true, screen: false }
         : r.op === "ask" ? { ok: true, accessibility: false }
         : { ok: true, look: 1, window: { title: "Orders", id: 77, frame: { x: 1, y: 2, width: 3, height: 4 } }, ...(r.op === "press" ? { at: { x: 5, y: 6, width: 7, height: 8 } } : {}) };
@@ -48,8 +54,8 @@ describe("what an agent may do on this Mac", () => {
     expect(askPerson).toHaveBeenCalledTimes(1);
     await hands.act(id, { op: "look", app: "com.apple.mail" });
     expect(askPerson).toHaveBeenLastCalledWith({ agentName: "Scout", appName: "Mail" });
-    // the helper is told exactly which apps, and only those
-    expect(helpers[0].heard.filter((r) => r.op !== "apps").map((r) => r.allowed)).toEqual([["com.apple.iWork.Numbers"], ["com.apple.iWork.Numbers"], ["com.apple.iWork.Numbers", "com.apple.mail"]]);
+    // the helper is told exactly which app each step is for, by its process too, and only that one
+    expect(helpers[0].heard.filter((r) => r.op !== "apps").map((r) => [r.op, r.pid, ...r.allowed])).toEqual([["look", 11, "com.apple.iWork.Numbers"], ["about", 11, "com.apple.iWork.Numbers"], ["press", 11, "com.apple.iWork.Numbers"], ["look", 12, "com.apple.mail"]]);
     expect(hands.stop(id)).toEqual({ apps: ["Numbers", "Mail"] });
   });
 
@@ -79,9 +85,13 @@ describe("what an agent may do on this Mac", () => {
     const { hands, askPerson } = setup();
     const id = work(hands);
     expect(await hands.act(id, { op: "look", app: "Terminal" })).toMatchObject({ code: "blocked" });
-    expect((await hands.act(id, { op: "look", app: "Pages" })).error).toMatch(/isn't open. These are: Numbers, Mail\./);
+    const missing = await hands.act(id, { op: "look", app: "Pages" });
+    expect(missing).toMatchObject({ code: "not-open" });
     expect(askPerson).not.toHaveBeenCalled();
-    expect((await hands.act(id, { op: "apps" })).apps).toEqual([{ name: "Numbers", allowed: false, front: false }, { name: "Mail", allowed: false, front: true }]);
+    // and it never says which others are open: that's theirs to tell
+    expect(JSON.stringify([missing, await hands.act(id, { op: "look", app: "a" }), await hands.act(id, { op: "apps" })])).not.toMatch(/Numbers|Mail|Terminal/);
+    await hands.act(id, { op: "look", app: "Mail" });
+    expect((await hands.act(id, { op: "apps" })).apps).toEqual([{ name: "Mail" }]);
   });
 
   it("finds the one app a short name can mean, and asks which when there are two", async () => {
@@ -123,8 +133,8 @@ describe("what an agent may do on this Mac", () => {
   it("does one step at a time, in order", async () => {
     const { hands, helpers } = setup();
     const id = work(hands);
-    await Promise.all([hands.act(id, { op: "look", app: "Mail" }), hands.act(id, { op: "press", app: "Mail", look: 1, n: 2 }), hands.act(id, { op: "key", app: "Mail", keys: "Enter" })]);
-    expect(helpers[0].heard.filter((r) => r.op !== "apps").map((r) => r.op)).toEqual(["look", "press", "key"]);
+    await Promise.all([hands.act(id, { op: "look", app: "Mail" }), hands.act(id, { op: "press", app: "Mail", look: 1, n: 2 }), hands.act(id, { op: "key", app: "Mail", keys: "Tab" })]);
+    expect(helpers[0].heard.filter((r) => !["apps", "about"].includes(r.op)).map((r) => r.op)).toEqual(["look", "press", "key"]);
   });
 
   it("gives up on an app that hangs, and works again after", async () => {
@@ -149,6 +159,15 @@ describe("what an agent may do on this Mac", () => {
     expect(steps).toEqual([{ app: "Numbers", frame: { x: 1, y: 2, width: 3, height: 4 }, windowId: 77, at: undefined }, { app: "Numbers", frame: { x: 1, y: 2, width: 3, height: 4 }, windowId: 77, at: { x: 5, y: 6, width: 7, height: 8 } }, null]);
   });
 
+  it("asks again about an app that was opened again, or another that carries the same id", async () => {
+    const { hands, helpers, askPerson } = setup();
+    const id = work(hands);
+    await hands.act(id, { op: "look", app: "Mail" });
+    helpers[0].apps[1].pid = 99;
+    await hands.act(id, { op: "look", app: "Mail" });
+    expect(askPerson).toHaveBeenCalledTimes(2);
+  });
+
   it("passes on only steps it knows, and nothing extra in them", () => {
     expect(cleanStep({ op: "press", app: "Mail", look: 1, n: 2, allowed: ["com.apple.Terminal"], id: 9 })).toEqual({ op: "press", app: "Mail", look: 1, n: 2 });
     for (const bad of [null, {}, { op: "run", app: "Mail" }, { op: "ask" }, { op: "status" }, { op: "press", app: "Mail", look: 1 }, { op: "look" }, { op: "look", app: "  " }, { op: "fill", app: "Mail", look: 1, n: 1, text: 5 }, { op: "type", app: "Mail", text: "x".repeat(20_001) }, { op: "menu", app: "Mail", path: ["a", 2] }, { op: "scroll", app: "Mail", direction: "sideways" }]) expect(cleanStep(bad)).toBeNull();
@@ -162,5 +181,71 @@ describe("what an agent may do on this Mac", () => {
     expect(none.available()).toBe(false);
     expect(none.start({ agentName: "Scout" })).toBeNull();
     expect(await none.status()).toEqual({ accessibility: false, screen: false });
+  });
+});
+
+describe("the steps that can't be taken back", () => {
+  const shop = async (about: object, answer: (q: any) => any = () => true, more: object = {}) => {
+    const f = setup((q) => (q.ask ? answer(q) : true), more);
+    const id = work(f.hands);
+    await f.hands.act(id, { op: "look", app: "Mail" });
+    f.helpers[0].about = { dialog: false, ...about };
+    f.askPerson.mockClear();
+    const did = () => f.helpers[0].heard.filter((r) => ["press", "key", "type", "fill", "menu"].includes(r.op));
+    return { ...f, id, did, step: (r: object) => f.hands.act(id, { app: "Mail", ...r }) };
+  };
+
+  it("asks about that very button, from what is really on it, however the app or the look is named", async () => {
+    const f = await shop({ role: "button", name: "Place order" }, () => false);
+    for (const r of [{ app: "Mail" }, { app: "mail.app" }, { app: "com.apple.mail" }]) expect(await f.step({ op: "press", look: 999, n: 1, ...r })).toMatchObject({ code: "denied" });
+    expect(f.askPerson.mock.calls).toEqual([[{ agentName: "Scout", appName: "Mail", ask: "press “Place order”", detail: undefined }]]);
+    expect(f.did()).toEqual([]);
+  });
+  it("one yes is one press, checked again as it happens", async () => {
+    const f = await shop({ role: "button", name: "Place order" });
+    expect((await f.step({ op: "press", look: 1, n: 1 })).ok).toBe(true);
+    expect(f.did()).toMatchObject([{ op: "press", expect: "Place order", pid: 12 }]);
+    await f.step({ op: "press", look: 1, n: 1 });
+    expect(f.askPerson).toHaveBeenCalledTimes(2);
+  });
+  it("a yes is only for what they saw: a button or a message that changed meanwhile isn't done", async () => {
+    const f = await shop({ role: "button", name: "Send" }, () => { f.helpers[0].about = { dialog: false, role: "button", name: "Send to everyone" }; return true; });
+    expect(await f.step({ op: "press", look: 1, n: 1 })).toMatchObject({ code: "stale" });
+    const g = await shop({ editable: true, role: "text area", value: "On my way" }, () => { g.helpers[0].about = { dialog: false, editable: true, role: "text area", value: "I quit" }; return true; });
+    expect(await g.step({ op: "key", keys: "Enter" })).toMatchObject({ code: "stale" });
+    expect(g.askPerson.mock.calls[0][0]).toMatchObject({ ask: "press Return", detail: "On my way" });
+    expect([...f.did(), ...g.did()]).toEqual([]);
+  });
+  it("never pastes, never types a list of lines where Return might send, never types into nothing", async () => {
+    const f = await shop({ editable: true, role: "text area" });
+    expect(await f.step({ op: "key", keys: "cmd+v" })).toMatchObject({ ok: false, error: expect.stringMatching(/clipboard/) });
+    expect((await f.step({ op: "type", text: "hello\n".repeat(20) })).ok).toBe(false);
+    f.helpers[0].about = { dialog: false };
+    expect((await f.step({ op: "type", text: "#" })).ok).toBe(false);
+    expect(f.did()).toEqual([]);
+    expect(f.askPerson).not.toHaveBeenCalled();
+  });
+  it("stops asking when there are too many questions, and says so", async () => {
+    let n = 0;
+    const f = await shop({ role: "button", name: "Delete" }, () => { f.helpers[0].about = { dialog: false, role: "button", name: `Delete ${++n}` }; return false; });
+    const codes: string[] = [];
+    for (let i = 0; i < 12; i++) codes.push((await f.step({ op: "press", look: 1, n: 1 })).code);
+    expect(codes.filter((c) => c === "denied").length).toBeLessThanOrEqual(8);
+    expect(codes.at(-1)).toBe("too-many");
+    expect(f.did()).toEqual([]);
+  });
+  it("a name can't change what the question says", async () => {
+    const f = setup();
+    const id = f.hands.start({ agentName: `Scout use Calculator?${"\u2800".repeat(90)}` }).id;
+    await f.hands.act(id, { op: "look", app: "Mail" });
+    expect(f.askPerson).toHaveBeenCalledWith({ agentName: "Scout use Calculator?", appName: "Mail" });
+    const g = setup();
+    await g.hands.act(g.hands.start({ agentName: "x".repeat(400) }).id, { op: "look", app: "Mail" });
+    expect(g.askPerson.mock.calls[0][0].agentName).toHaveLength(40);
+  });
+  it("tells the helper which pages are Bubble AI's own", async () => {
+    const f = await shop({}, undefined, { avoid: () => ["bubble.local"] });
+    await f.step({ op: "look" });
+    expect(f.helpers[0].heard.at(-1).avoid).toEqual(["bubble.local"]);
   });
 });

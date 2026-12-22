@@ -157,6 +157,7 @@ const work = require("./work.cjs")({
   mainWindow: mainWin,
   origin: () => hubOrigin,
   show: () => { if (!quitting) showWindow(); },
+  changed: () => refresh(),
   log: (line) => fs.appendFile(path.join(logDir, "work.log"), `${new Date().toISOString()} ${line}\n`, () => {}),
 });
 
@@ -176,6 +177,7 @@ function createWindow() {
     ...TITLE_BAR,
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false, additionalArguments: [...(listen.available() ? ["--bubble-listen"] : []), ...(work.available() ? ["--bubble-hands"] : [])] }, // so notifications keep coming while the window is hidden
   }));
+  work.watch(win);
   win.once("ready-to-show", () => win?.show());
   const remember = () => {
     if (!win || win.isMinimized() || win.isFullScreen()) return;
@@ -876,6 +878,7 @@ function trayMenu() {
   const running = deviceBy === "service" || device.running();
   const isDevice = running || deviceHere(n);
   return Menu.buildFromTemplate([
+    ...work.menu(),
     { label: hubLine(), enabled: false },
     { label: deviceLine(), enabled: false },
     { type: "separator" },

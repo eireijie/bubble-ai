@@ -171,6 +171,12 @@ export const RunRequest = z.object({
    */
   context: z.string().max(400_000).optional(),
   hop: z.number().int(),
+  /**
+   * Its person is working with the agent on their own Mac (mac-work.ts). `macKey` proves a call comes
+   * from this very request: the device adds it to the request's id for the agent's tools, and nobody
+   * else is told it.
+   */
+  macKey: z.string().max(100).optional(),
   /** start a new harness session instead of continuing this conversation's (background checks) */
   fresh: z.boolean().optional(),
   /**

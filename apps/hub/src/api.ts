@@ -94,7 +94,7 @@ import { registerLoginsApi } from "./api-logins.ts";
 import { registerVaultItemsApi } from "./api-vault-items.ts";
 import { registerStorageApi } from "./api-storage.ts";
 import { registerDriveApi } from "./api-drive.ts";
-import { registerMacWorkApi } from "./mac-work.ts";
+import { registerMacWorkApi, splitRunKey } from "./mac-work.ts";
 import { registerAppleApi } from "./api-apple.ts";
 import { registerDeviceAppsApi } from "./api-device-apps.ts";
 import { DRAFT_TITLE, registerTeamDraftApi } from "./team-drafts.ts";
@@ -258,6 +258,7 @@ export interface RegisterOptions {
 }
 
 export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOptions) {
+  app.addHook("onRequest", async (req) => splitRunKey(req));
   const { store } = hub;
   /** The memory vault of the caller's organization. */
   const vaultOf = (c: Caller) => hub.vault(c.workspaceId);

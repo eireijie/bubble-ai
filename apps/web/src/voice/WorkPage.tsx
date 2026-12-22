@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, Hand, Keyboard, Laptop, Loader2, Lock, Mic, MicOff, Monitor, MousePointer2, Square } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
 import { api } from "../api.ts";
@@ -25,9 +25,10 @@ const MAC = { key: "mac" as const, label: "This Mac", icon: <Laptop size={15} ar
 
 /**
  * The strip across the top while you work together: who, what was said, where it's working, and
- * voice, typing and Stop. The same over its own computer and over your Mac's screen.
+ * voice, typing and Stop. Over your Mac's screen the Mac app draws the same strip itself
+ * (apps/desktop/src/work-bar.html): change both together.
  */
-export function WorkBar({ bar, place, places, onPlace, onMute, typing, onTyping, onStop, onOpen, className }: {
+export function WorkBar({ bar, place, places, onPlace, onMute, typing, onTyping, onStop, className }: {
   bar: BarLook;
   place: WorkPlace;
   places: { key: WorkPlace; label: string; icon: ReactNode }[];
@@ -36,17 +37,14 @@ export function WorkBar({ bar, place, places, onPlace, onMute, typing, onTyping,
   typing: boolean;
   onTyping(on: boolean): void;
   onStop(): void;
-  /** the bubble opens Bubble AI's window (over your Mac only) */
-  onOpen?(): void;
   className?: string;
 }) {
   const here = places.find((p) => p.key === place);
   const still = bar.offline || bar.muted || !bar.ready;
   const round = "call-btn call-well grid size-9 shrink-0 place-items-center rounded-full text-ink disabled:opacity-40 max-md:size-11";
-  const face = <Ghost look={bar.look} size={58} mood={bar.mood} talking={bar.talking} label="" seed={bar.handle} />;
   return (
     <section aria-label={`Working with ${bar.name}`} className={cx("flex min-h-[78px] w-full max-w-[850px] items-center gap-3.5 rounded-[39px] border border-line2 bg-float py-2 pl-2.5 pr-3.5 text-ink shadow-float max-md:gap-2.5", className)}>
-      {onOpen ? <button type="button" onClick={onOpen} aria-label="Open Bubble AI" title="Open Bubble AI" className="shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ink">{face}</button> : face}
+      <Ghost look={bar.look} size={58} mood={bar.mood} talking={bar.talking} label="" seed={bar.handle} />
       <div className="min-w-0 flex-1" aria-live="polite">
         {bar.said && <p className="truncate text-[12px] leading-[18px] text-faint">“{bar.said}”</p>}
         <p className="line-clamp-2 text-[15px] font-medium leading-[21px]">{bar.line}</p>
@@ -174,13 +172,11 @@ function NoComputer({ agent }: { agent: Agent }) {
 /** While it works on this Mac, or before it can: what's needed, or that it's under way. */
 function MacPanel({ agent, mac, onGo, onStop }: { agent: Agent; mac: MacPlace; onGo(): void; onStop(): void }) {
   const [asked, setAsked] = useState(false);
-  // System Settings is another app: this goes on by itself once the switch there is on and you're back
-  // here (the Mac app only starts it from the window that's in use)
-  const go = useRef(onGo);
-  go.current = onGo;
+  // System Settings is another app: once the switch there is on, this offers Start. The Mac app only
+  // starts on a click made here, so it never begins by itself while you're still over there
   useEffect(() => {
     if (mac.state !== "access") return;
-    const timer = setInterval(() => void (document.hasFocus() && macBridge()?.status().then((s) => { if (s?.accessibility) go.current(); }, () => {})), 1500);
+    const timer = setInterval(() => void macBridge()?.status().then((s) => { if (s?.accessibility) useLive.setState((l) => (l.mac.state === "access" ? { mac: { state: "ready" } } : {})); }, () => {}), 1500);
     return () => clearInterval(timer);
   }, [mac.state]);
   return (
@@ -190,6 +186,11 @@ function MacPanel({ agent, mac, onGo, onStop }: { agent: Agent; mac: MacPlace; o
           <p className="text-[17px] font-semibold">Let Bubble AI work in your apps</p>
           <p className="text-[14px] leading-5 text-muted">Turn on Bubble AI under Accessibility. You’ll still be asked about each app.</p>
           <button type="button" onClick={() => { setAsked(true); void macBridge()?.requestAccess(); }} className="btn btn-primary">{asked ? "Ask again" : "Open System Settings"}</button>
+        </>
+      ) : mac.state === "ready" ? (
+        <>
+          <p className="text-[17px] font-semibold">{agent.name} can work on this Mac now</p>
+          <button type="button" onClick={onGo} className="btn btn-primary">Start</button>
         </>
       ) : mac.state === "problem" ? (
         <>

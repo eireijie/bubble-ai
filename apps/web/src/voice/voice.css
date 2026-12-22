@@ -29,5 +29,3 @@
 .call-record { animation: call-record-in 320ms var(--drawer) both; }
 @media (prefers-reduced-motion: reduce) { .call-bar-in, .call-bar, .call-record { animation: none; } .call-wave { transform: none; } .call-ring, .call-ring.is-near { transform: none; transition: none; } }
 :root[data-motion="reduce"] :is(.call-bar-in, .call-bar, .call-record) { animation: none; }
-/* the strip's own window over the Mac's screen: nothing behind it */
-html.work-bar, .work-bar body, .work-bar #root { background: transparent !important; overflow: hidden; }

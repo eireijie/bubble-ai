@@ -8,8 +8,13 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: transparent; }
   body { display: grid; place-items: center; font: 14px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; -webkit-font-smoothing: antialiased; color: #f2f2f2; user-select: none; cursor: default; }
-  .pill { display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); min-height: 50px; padding: 7px 7px 7px 20px; border: 1px solid #454545; border-radius: 26px; background: rgb(24 24 24 / 0.97); box-shadow: 0 8px 26px rgb(0 0 0 / 0.45); }
-  p { margin: 0 8px 0 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  .pill { display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); min-height: 50px; padding: 8px 8px 8px 20px; border: 1px solid #454545; border-radius: 26px; background: rgb(24 24 24 / 0.97); box-shadow: 0 8px 26px rgb(0 0 0 / 0.45); }
+  /* never cut short: every name in it already has a length limit */
+  div.q { margin: 0 8px 0 0; min-width: 0; overflow-wrap: anywhere; }
+  p { margin: 0; }
+  b { font-weight: 650; }
+  #detail { margin-top: 2px; font-size: 13px; color: #a8a8a8; }
+  [hidden] { display: none; }
   button { flex: none; height: 34px; padding: 0 15px; border-radius: 99px; border: 1px solid #454545; background: transparent; color: #f2f2f2; font: inherit; font-weight: 500; }
   button.yes { border-color: transparent; background: #f2f2f2; color: #121212; }
   button:hover { background: #2a2a2a; }
@@ -19,7 +24,7 @@
 </head>
 <body>
 <div class="pill" role="alertdialog" aria-labelledby="q">
-  <p id="q"></p>
+  <div class="q"><p id="q"></p><p id="detail" hidden></p></div>
   <button type="button" class="yes" id="yes">Allow</button>
   <button type="button" id="no">Not now</button>
 </div>

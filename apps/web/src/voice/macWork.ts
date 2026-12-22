@@ -14,7 +14,7 @@ export interface MacBridge {
   onCommand(fn: (c: BarCommand) => void): () => void;
   onOver(fn: (o: { id: number; apps: string[]; why?: string }) => void): () => void;
 }
-/** The call as the strip at the top shows it. */
+/** The call as the strip at the top shows it (on your Mac, work-bar.html: who and where are the Mac app's own words). */
 export interface BarLook {
   name: string;
   handle: string;
@@ -87,7 +87,7 @@ export async function startMacWork(o: { agentId: string; agentName: string; chan
 }
 
 /** Where the work on this Mac stands, for the page and the strip. */
-export type MacPlace = { state: "off" } | { state: "access" } | { state: "starting" } | { state: "on" } | { state: "problem"; text: string };
+export type MacPlace = { state: "off" } | { state: "access" } | { state: "ready" } | { state: "starting" } | { state: "on" } | { state: "problem"; text: string };
 
 let running: { stop(): void } | null = null;
 let turn = 0;
@@ -102,7 +102,7 @@ export async function goToMac(o: { agentId: string; agentName: string; channelId
   if (mine !== turn) return;
   if (!access?.accessibility) return set({ state: "access" });
   set({ state: "starting" });
-  const w = await startMacWork({ ...o, onOver: (why) => { running = null; set(why ? { state: "problem", text: why } : { state: "off" }); } });
+  const w = await startMacWork({ ...o, onOver: (why) => { running = null; set(why ? { state: "problem", text: why } : { state: useLive.getState().place === "mac" ? "ready" : "off" }); } });
   if ("problem" in w) return set({ state: "problem", text: w.problem });
   // left while it was starting
   if (mine !== turn) return w.stop();

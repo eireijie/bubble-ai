@@ -20,7 +20,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const showNotification = vi.fn();
   const showMessageBox = vi.fn();
   const updater = { menu: () => [], start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
-  const work = { available: () => false, ready: vi.fn(), stop: vi.fn() };
+  const work = { available: () => false, ready: vi.fn(), stop: vi.fn(), watch: vi.fn(), menu: () => [] };
   const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn() };
   class Window extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {

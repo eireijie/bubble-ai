@@ -69,12 +69,6 @@ contextBridge.exposeInMainWorld("wispDesktop", {
         },
       }
     : {}),
-  // the strip itself (#/bar)
-  workBar: {
-    onState: (fn) => { const off = on("work:state", fn); ipcRenderer.send("work:ready"); return off; },
-    command: (command) => ipcRenderer.send("work:command", command),
-    ignoreMouse: (ignore) => ipcRenderer.send("work:ignore", ignore),
-  },
   removal: {
     available: () => ipcRenderer.invoke("removal:available"),
     open: () => ipcRenderer.invoke("removal:open"),
@@ -145,6 +139,11 @@ if (location.protocol === "file:")
 if (location.protocol === "file:") {
   contextBridge.exposeInMainWorld("wispWorkAsk", { answer: (yes) => ipcRenderer.send("work-ask:answer", yes) });
   contextBridge.exposeInMainWorld("wispWorkOutline", { onDraw: (fn) => on("work-outline:draw", fn) });
+  contextBridge.exposeInMainWorld("wispWorkBar", {
+    onState: (fn) => { const off = on("work-bar:state", fn); ipcRenderer.send("work-bar:ready"); return off; },
+    command: (command) => ipcRenderer.send("work-bar:command", command),
+    ignoreMouse: (ignore) => ipcRenderer.send("work-bar:ignore", ignore),
+  });
 }
 
 if (location.protocol === "file:")

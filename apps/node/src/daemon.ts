@@ -988,7 +988,11 @@ export class NodeDaemon {
     let mcp: McpServerSpec | undefined, browser: McpServerSpec | undefined;
     try {
       // a bare run only answers: no tools of any kind, so their descriptions cost nothing
-      if (!run.bare) mcp = inside ? await this.vmMcpSpec(agent.id, run.runId, vm!) : await this.mcpSpec(agent.id, run.runId);
+      // its person is working with it on their Mac: the request's name carries its key, and the tools start
+      // afresh (BUBBLE_MAC), since an app kept open between messages started without the ones for that
+      const named = run.macKey ? `${run.runId}.${run.macKey}` : run.runId;
+      if (!run.bare) mcp = inside ? await this.vmMcpSpec(agent.id, named, vm!) : await this.mcpSpec(agent.id, named);
+      if (mcp && run.macKey) mcp = { ...mcp, env: { ...mcp.env, BUBBLE_MAC: "1" } };
       // the VM's Chrome as page-element tools, run inside the VM either way
       if (vm && !run.bare) {
         const browserBin = vm.user === "warren" ? "warren-browser-mcp" : "wisp-browser-mcp";

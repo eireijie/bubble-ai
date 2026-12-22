@@ -89,6 +89,19 @@ describe("choosing This Mac", () => {
     leaveMac();
     expect(useLive.getState().mac).toEqual({ state: "off" });
   });
+  it("offers Start again when it ends while you're still on that page, never a wait that goes nowhere", async () => {
+    const f = setup();
+    vi.stubGlobal("window", { wispDesktop: { work: f.bridge } });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => ({ id: "w1" }), text: async () => '{"id":"w1"}' })));
+    useLive.setState({ place: "mac" });
+    await goToMac(who);
+    expect(useLive.getState().mac).toEqual({ state: "on" });
+    f.over({ id: 7, apps: [] });
+    expect(useLive.getState().mac).toEqual({ state: "ready" });
+    await goToMac(who);
+    f.over({ id: 7, apps: [], why: "This Mac was locked, so the work on it ended." });
+    expect(useLive.getState().mac).toMatchObject({ state: "problem" });
+  });
   it("does nothing where the app can't", async () => {
     vi.stubGlobal("window", {});
     await goToMac(who);

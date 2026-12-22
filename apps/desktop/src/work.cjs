@@ -1,15 +1,20 @@
-// What you see while an agent works in the apps on this Mac: the strip at the top (the web app's
-// own page, like the desk buddy), an outline around the window it's in, and the question about each
-// new app. The question is this file's own page, never the hub's, so only a click here allows an app.
-const { BrowserWindow, ipcMain, powerMonitor, screen } = require("electron");
+// What you see while an agent works in the apps on this Mac: the strip at the top, an outline around
+// the window it's in, and the questions. All three are this app's own pages, never the hub's: the
+// hub's page only sends the words of the call to show, so it can't hide the strip, fake its Stop or
+// answer a question. Starting needs a real click in Bubble AI's window.
+const { BrowserWindow, app, ipcMain, powerMonitor, screen } = require("electron");
 const path = require("node:path");
 const { createHands } = require("./hands.cjs");
+const { familiarLanguage, shown } = require("./final-step.cjs");
 const { isPage, mainFrameUrl, onOrigin } = require("./trust.cjs");
 
 const ASK_PAGE = path.join(__dirname, "work-ask.html");
 const OUTLINE_PAGE = path.join(__dirname, "work-outline.html");
+const BAR_PAGE = path.join(__dirname, "work-bar.html");
 const BAR = { width: 900, height: 380 };
-const ASK = { width: 620, height: 92 };
+const ASK = { width: 660, height: 150 };
+/** Starting counts as asked for by the person this soon after they clicked or pressed a key in Bubble AI. */
+const CLICK_MS = 5000;
 /** A question nobody answers goes away; the agent asks out loud instead. */
 const ASK_MS = 120_000;
 /** A click right as the question appears was meant for what was there before it. */
@@ -23,13 +28,28 @@ function rect(f) {
   return ok && f.width >= 40 && f.height >= 40 ? { x: Math.round(f.x), y: Math.round(f.y), width: Math.round(f.width), height: Math.round(f.height) } : null;
 }
 
-module.exports = function workOnMac({ helper, mainWindow, origin, show, log = () => {}, askMs = ASK_MS, readMs = READ_MS }) {
+/** The words of the call as the strip may show them: nothing else from the page gets through. */
+function words(state) {
+  const b = state?.bar ?? {}, a = state?.ask;
+  const color = (c) => (typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? c : undefined);
+  return {
+    said: shown(b.said, 200), line: shown(b.line, 300), muted: b.muted === true, ready: b.ready === true, types: b.types === true, offline: b.offline === true, talking: b.talking === true,
+    level: Number.isFinite(b.level) ? Math.max(0, Math.min(1, b.level)) : 0, color: color(b.look?.color), color2: color(b.look?.color2),
+    ask: a && typeof a.id === "string" && a.id.length <= 100 ? { id: a.id, summary: shown(a.summary, 200), plain: a.plain === true, spoken: a.spoken === true } : null,
+  };
+}
+
+module.exports = function workOnMac({ helper, mainWindow, origin, show, changed = () => {}, log = () => {}, askMs = ASK_MS, readMs = READ_MS }) {
   let bar = null;
   let ask = null;
   let outline = null;
   let outlineTimer = null;
   let lastState = null;
   let agentName = "";
+  /** the app it worked in last, for the strip */
+  let using = "";
+  /** when the person last clicked or pressed a key in Bubble AI's window */
+  let touchedAt = 0;
   /** the app window was put away while the strip is up, and comes back after */
   let hidMain = false;
 
@@ -54,11 +74,11 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, log = ()
   // --- the question ---------------------------------------------------------------------------
   /** @type {{ answer: (yes: boolean | null) => void, at: number } | null} */
   let question = null;
-  function askPerson({ agentName: agent, appName }) {
+  function askPerson({ agentName: agent, appName, ask: what, detail }) {
     question?.answer(null);
     return new Promise((resolve) => {
       const a = area();
-      const win = (ask = new BrowserWindow({ ...FLOATING, ...(process.platform === "darwin" ? { type: "panel" } : {}), width: ASK.width, height: ASK.height, x: Math.round(a.x + (a.width - ASK.width) / 2), y: Math.round(a.y + a.height - ASK.height - 28), acceptFirstMouse: true, title: "Bubble AI", webPreferences: web() }));
+      const win = (ask = new BrowserWindow({ ...FLOATING, ...(process.platform === "darwin" ? { type: "panel" } : {}), width: ASK.width, height: ASK.height, x: Math.round(a.x + (a.width - ASK.width) / 2), y: Math.round(a.y + a.height - ASK.height - 8), acceptFirstMouse: true, title: "Bubble AI", webPreferences: web() }));
       locked(win);
       everywhere(win, "pop-up-menu");
       const timer = setTimeout(() => done(null), askMs);
@@ -73,7 +93,7 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, log = ()
       const mine = (question = { answer: done, at: Infinity });
       win.once("ready-to-show", () => { if (question === mine) { win.showInactive(); mine.at = Date.now(); } });
       win.once("closed", () => done(null));
-      win.loadFile(ASK_PAGE, { query: { agent, app: appName } }).catch((e) => { log(`work: ${e.message}`); done(null); });
+      win.loadFile(ASK_PAGE, { query: { agent, app: appName, ...(what ? { what } : {}), ...(detail ? { detail } : {}) } }).catch((e) => { log(`work: ${e.message}`); done(null); });
     });
   }
   ipcMain.on("work-ask:answer", (e, yes) => {
@@ -87,6 +107,7 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, log = ()
     if (outline && !outline.isDestroyed()) outline.hide();
   }
   function onStep(step) {
+    if (step && step.app !== using) { using = step.app; tellBar(); }
     const f = step && rect(step.frame);
     // no number: the window is on another desktop or minimized, and there's nothing to put a line around
     if (!f || !Number.isInteger(step.windowId)) return hideOutline();
@@ -111,22 +132,31 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, log = ()
     outlineTimer = setTimeout(hideOutline, OUTLINE_MS);
   }
 
-  const hands = createHands({ helper, askPerson, onStep, log });
+  /** Bubble AI's own addresses: an agent must not use Bubble AI itself through a browser. */
+  const avoid = () => {
+    try { const { hostname, host } = new URL(origin()); return [hostname === "localhost" || hostname === "127.0.0.1" ? host : hostname, "localhost:4747", "127.0.0.1:4747"]; } catch { return ["localhost:4747", "127.0.0.1:4747"]; }
+  };
+  const hands = createHands({ helper, askPerson, onStep, avoid, familiar: () => familiarLanguage(app?.getPreferredSystemLanguages?.()), log });
 
   // --- the strip ------------------------------------------------------------------------------
+  const fromBar = (e) => !!bar && isPage(mainFrameUrl(e, bar) ?? "", BAR_PAGE);
+  function tellBar() {
+    if (bar && !bar.isDestroyed()) bar.webContents.send("work-bar:state", { ...words(lastState), name: agentName, using });
+  }
   function openBar() {
     const a = area();
     const width = Math.min(BAR.width, a.width);
-    bar = new BrowserWindow({ ...FLOATING, ...(process.platform === "darwin" ? { type: "panel" } : {}), width, height: BAR.height, x: Math.round(a.x + (a.width - width) / 2), y: a.y, title: "Bubble AI", webPreferences: web() });
+    bar = new BrowserWindow({ ...FLOATING, ...(process.platform === "darwin" ? { type: "panel" } : {}), width, height: BAR.height, x: Math.round(a.x + (a.width - width) / 2), y: a.y, acceptFirstMouse: true, title: "Bubble AI", webPreferences: web() });
     const win = bar;
-    locked(win, (url) => onOrigin(url, origin()));
+    locked(win);
     everywhere(win, "floating");
-    // only the strip itself takes clicks; the page says when the pointer is on it
+    // only the strip itself takes clicks; its page says when the pointer is on it
     win.setIgnoreMouseEvents(true, { forward: true });
     win.once("ready-to-show", () => { if (!win.isDestroyed()) win.showInactive(); });
     win.webContents.on("render-process-gone", () => stop("The strip at the top closed, so the work on this Mac ended."));
     win.once("closed", () => { if (bar === win) stop(); });
-    win.loadURL(`${origin()}/#/bar`).catch((e) => log(`work: ${e.message}`));
+    // no strip, no work: it must never go on unseen
+    win.loadFile(BAR_PAGE).catch((e) => { log(`work: ${e.message}`); if (bar === win) stop("The strip at the top couldn't open, so nothing was started."); });
   }
 
   /** Over, for whatever reason: nothing more is done here, and Bubble AI's own window comes back. */
@@ -139,29 +169,32 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, log = ()
     const b = bar;
     bar = null;
     lastState = null;
+    using = "";
     gone(b);
     gone(outline);
     outline = null;
     if (hidMain) { hidMain = false; show(); }
+    changed();
     mainWindow()?.webContents.send("work:over", { id, apps: over.apps, ...(why ? { why } : {}) });
     return over;
   }
 
   const fromHub = (e) => onOrigin(mainFrameUrl(e, mainWindow()) ?? "", origin());
-  const fromBar = (e) => !!bar && onOrigin(mainFrameUrl(e, bar) ?? "", origin());
   ipcMain.handle("work:status", (e) => (fromHub(e) && hands.available() ? hands.status() : null));
   ipcMain.handle("work:access", (e) => (fromHub(e) && hands.available() ? hands.requestAccess() : null));
   ipcMain.handle("work:start", (e, o) => {
     const main = mainWindow();
-    // someone has to be here: it starts from Bubble AI's window while it's the one in use
-    if (!fromHub(e) || !main || !main.isFocused()) return null;
+    // someone has to be here: it starts right after a real click or key in Bubble AI's window, never by itself
+    if (!fromHub(e) || !main || !main.isFocused() || Date.now() - touchedAt > CLICK_MS) return null;
+    touchedAt = 0;
     stop();
     const work = hands.start({ agentName: o?.agentName });
     if (!work) return null;
-    agentName = typeof o?.agentName === "string" ? o.agentName.slice(0, 120) : "";
+    agentName = shown(o?.agentName, 40) || "Your agent";
     openBar();
     hidMain = true;
     main.hide();
+    changed();
     return work;
   });
   ipcMain.handle("work:act", (e, id, request) => (fromHub(e) ? hands.act(id, request) : null));
@@ -170,11 +203,11 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, log = ()
   ipcMain.on("work:state", (e, state) => {
     if (!fromHub(e) || !state || typeof state !== "object") return;
     lastState = state;
-    bar?.webContents.send("work:state", state);
+    tellBar();
   });
-  ipcMain.on("work:ready", (e) => { if (fromBar(e) && lastState) bar.webContents.send("work:state", lastState); });
-  ipcMain.on("work:ignore", (e, ignore) => { if (fromBar(e) && typeof ignore === "boolean") bar.setIgnoreMouseEvents(ignore, { forward: true }); });
-  ipcMain.on("work:command", (e, command) => {
+  ipcMain.on("work-bar:ready", (e) => { if (fromBar(e)) tellBar(); });
+  ipcMain.on("work-bar:ignore", (e, ignore) => { if (fromBar(e) && typeof ignore === "boolean") bar.setIgnoreMouseEvents(ignore, { forward: true }); });
+  ipcMain.on("work-bar:command", (e, command) => {
     if (!fromBar(e) || !command || typeof command.type !== "string") return;
     // stopping doesn't wait for the page: this Mac is let go of first
     if (command.type === "stop" || command.type === "own") stop();
@@ -184,13 +217,23 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, log = ()
 
   return {
     available: hands.available,
-    /** this Mac was locked or is going to sleep: whoever is at it next didn't allow anything */
+    /** Hear the person's own clicks and keys in Bubble AI's window (they come from macOS, not from the page). */
+    watch(win) {
+      const touched = () => { touchedAt = Date.now(); };
+      win.webContents.on("input-event", (_e, input) => { if (["mouseDown", "mouseUp", "rawKeyDown", "keyDown"].includes(input?.type)) touched(); });
+      win.webContents.on("before-input-event", (_e, input) => { if (input?.type === "keyDown") touched(); });
+    },
+    /** For the menu bar icon: a Stop that is there whatever the windows show. */
+    menu: () => (hands.current() === null ? [] : [{ label: `Stop ${agentName} on This Mac`, click: () => { stop(); mainWindow()?.webContents.send("work:command", { type: "stop" }); } }, { type: "separator" }]),
+    /** this Mac was locked, is going to sleep, or someone else is signing in: whoever is at it next didn't allow anything */
     ready() {
       powerMonitor?.on?.("lock-screen", () => stop("This Mac was locked, so the work on it ended."));
       powerMonitor?.on?.("suspend", () => stop("This Mac went to sleep, so the work on it ended."));
+      powerMonitor?.on?.("user-did-resign-active", () => stop("Someone else signed in to this Mac, so the work on it ended."));
     },
     /** Bubble AI's page went away, or the app is quitting */
     stop,
   };
 };
 module.exports.rect = rect;
+module.exports.words = words;

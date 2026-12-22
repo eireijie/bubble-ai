@@ -1371,6 +1371,11 @@ export class Hub {
     return { from: { kind: "user", id: a.decidedBy }, text: `${a.status === "approved" ? done : `Don't do "${a.summary}".`}${note}` };
   }
 
+  /** Who set this run off by answering the agent's question, if that's how it began. */
+  answeredBy(runId: string): Actor | undefined {
+    return this.approvalAnswers.get(runId)?.from;
+  }
+
   /**
    * A person answered an agent's card. The card itself shows Allowed or Denied, so nothing new goes
    * into the chat: the agent hears `text` in a run of its own that starts from its card. Without a
@@ -1952,9 +1957,10 @@ export class Hub {
         // on a moved chat: its own session on that device, started once with the handoff notes
         const placed = this.placements.forRun(run, this.chatOfRun(run));
         if (placed.handoff) prompt = `${placed.handoff}\n\n---\n\n${prompt}`;
+        const macKey = this.macWork.handTo(run);
         this.send(conn, {
           type: "run",
-          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(placed.conversation ? { conversation: placed.conversation } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
+          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(macKey ? { macKey } : {}), ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(placed.conversation ? { conversation: placed.conversation } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
         });
       },
       // the prompt couldn't be built (a vault read failed, say): say so like any other failure
@@ -2663,7 +2669,7 @@ export class Hub {
       `When you learn something lasting about a person (a preference, a plan, something they did, a small detail they mention), save it right away with memory_remember. They can see and edit all of it in Bubble AI. Never save passwords, keys or other secrets.`,
       background ? "" : `When someone asks you to change how Bubble AI works for them (how often you check in, quiet hours, what to watch, adding or removing a Marketplace item like Apple or Code), do it with settings_read and settings_change instead of sending them to Settings.`,
       this.computerSection(agent.id),
-      background ? "" : this.macWork.promptLines(agent, run?.requestedBy ?? null, channelId),
+      run ? this.macWork.promptLines({ id: run.id, agentId: agent.id, requestedBy: run.requestedBy ?? null, channelId, triggerMessageId: triggerId, kind: run.kind }) : "",
       skills ? `\n${skills}` : "",
       connectors ? `\n${connectors}` : "",
       storage ? `\n${storage}` : "",

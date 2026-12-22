@@ -187,7 +187,8 @@ export function registerSessionsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const { agentId, channelId, threadId } = f.row;
     const working = store.run(f.row.runId)!;
     // words added to a run act with the authority of whoever it's for, so only they can add to it
-    const mayAdd = f.row.status === "running" && !f.row.kind && (f.row.requestedBy === c.actor.id || c.viewer.role === "owner");
+    // (and nobody else at all while it's working on that person's own Mac)
+    const mayAdd = f.row.status === "running" && !f.row.kind && (f.row.requestedBy === c.actor.id || (c.viewer.role === "owner" && !hub.macWork.holds(f.row.runId)));
     const message = hub.postMessage({ channelId, threadId, author: c.actor, body: inChat(f.row, body.text), route: false, onBehalfOf: c.actor.id });
     if (mayAdd && (await hub.sessions.steer(working, message.body))) return { delivery: "added", messageId: message.id, message: "Added to what it's doing now." };
     const runId = hub.wake(agentId, message, c.workspaceId, threadId, c.actor.id);

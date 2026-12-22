@@ -36,14 +36,12 @@ hands.stdout.setEncoding("utf8").on("data", (d) => {
 const ask = (op, more = {}) => new Promise((resolve) => { waiting.set(++id, resolve); hands.stdin.write(`${JSON.stringify({ id, op, app: BUNDLE, allowed: [BUNDLE], ...more })}\n`); });
 let failed = 0;
 const check = (what, ok, extra) => { console.log(`${ok ? "ok  " : "FAIL"} ${what}${ok || extra === undefined ? "" : `: ${JSON.stringify(extra).slice(0, 300)}`}`); if (!ok) failed++; };
-const front = async () => (await ask("apps")).apps.find((a) => a.front)?.app;
 
 try {
   const status = await ask("status");
   if (!status.accessibility) throw new Error("Turn on Accessibility for this terminal in System Settings, Privacy & Security, then run it again.");
   execFileSync("open", ["-g", "-n", path.join(dir, "Check.app"), "--args", log]);
   for (let i = 0; i < 60 && !read().includes("ready"); i++) await sleep(100);
-  const before = await front();
   let seen;
   const look = async () => (seen = await ask("look", { picture: false }));
   const find = (name, role) => seen.elements?.find((e) => e.name === name && (!role || e.role === role));
@@ -76,13 +74,39 @@ try {
   check("won't touch an app nobody allowed", (await ask("look", { allowed: [] })).code === "not-allowed");
   check("won't touch System Settings even when allowed", (await ask("look", { app: "com.apple.systempreferences", allowed: ["com.apple.systempreferences"] })).code === "blocked");
   check("won't touch Bubble AI itself", (await ask("look", { app: "ai.bubbleai.desktop", allowed: ["ai.bubbleai.desktop"] })).code === "blocked");
-  check("types Enter and keys without the keyboard", (await ask("key", { keys: "Enter" })).ok && !(await ask("key", { keys: "banana" })).ok);
-  check("stayed behind the whole time", !read().includes("CAME TO THE FRONT"), read());
-  console.log(`     in front before: ${before}, after: ${await front()}`);
+  const pid = Number(read().find((l) => l.startsWith("pid ")).slice(4));
+  check("works in that very process, not another with its name", (await ask("look", { pid })).ok && (await ask("look", { pid: process.pid })).code === "not-open");
+  await look();
+  const button = await ask("about", { look: seen.look, n: find("Add row").n });
+  check("says what a button really is before it's pressed", button.role === "button" && button.name === "Add row" && button.dialog === false, button);
+  check("  and won't press it once it says something else", (await ask("press", { ...on("Add row"), expect: "Add a row" })).code === "stale");
+  check("keeps off the app's own menu", !(await ask("menu", { path: ["Check", "Settings"] })).ok && !read().includes("menu Settings"));
+  const enter = await ask("key", { keys: "Enter" }); check("types Enter and keys without the keyboard", enter.ok && !(await ask("key", { keys: "banana" })).ok, enter);
+  // a tab takes the typing from the text box into the password box
+  const moved = await ask("type", { ...on("Supplier"), text: "Mill\tletmein" });
+  await sleep(150);
+  check("stops typing when it moves into a password box", !moved.ok && /Stopped after/.test(moved.error), moved);
+ 
+  await ask("menu", { path: ["File", "Ask"] }); await sleep(500); await look();
+  const go = await ask("about", { look: seen.look, n: find("Go", "button")?.n ?? 1 });
+  check("knows a dialog, and its main button", go.name === "Go" && go.dialog === true && go.isDefault === true, { go, seen: seen.elements?.slice(0, 4) });
+  await ask("press", on("Cancel")); await sleep(400);
+  await ask("menu", { path: ["File", "Choose a file"] });
+  let picker; for (let i = 0; i < 15 && picker?.code !== "file-picker"; i++) { await sleep(200); picker = await ask("look", { picture: false }); }
+  check("won't read a window for choosing files", picker.code === "file-picker" && !picker.elements, picker);
+  const down = await ask("key", { keys: "Down" }), escape = await ask("key", { keys: "Escape" });
+  check("  nor type in it, but Escape closes it", down.code === "file-picker" && escape.ok, { down, escape });
+  for (let i = 0; i < 15 && !read().includes("picker closed"); i++) await sleep(100);
+  await ask("menu", { path: ["File", "Go to Bubble AI"] }); await sleep(600);
+  const own = await ask("look", { picture: false });
+  check("won't read Bubble AI open in a browser", own.code === "blocked" && !own.elements, own);
+  await ask("menu", { path: ["File", "Go to its address"] }); await sleep(600);
+  check("  or at its address, whatever the page is called", (await ask("look", { picture: false, avoid: ["bubble.test:4747"] })).code === "blocked" && (await ask("look", { picture: false })).ok);
+  check("stayed behind the whole time", !read().some((l) => l.startsWith("CAME TO THE FRONT")), read());
 } finally {
   hands.stdin.end();
-  const pid = Number(read().find((l) => l.startsWith("pid "))?.slice(4));
-  try { if (pid) process.kill(pid); } catch {}
+  const app = Number(read().find((l) => l.startsWith("pid "))?.slice(4));
+  try { if (app) process.kill(app); } catch {}
   await sleep(300);
   fs.rmSync(dir, { recursive: true, force: true });
 }

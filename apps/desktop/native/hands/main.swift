@@ -17,15 +17,23 @@ import UniformTypeIdentifiers
 
 // MARK: what it won't touch
 
-/// Apps that hold secrets, change this Mac, or run commands: working in one would be more than working in one app.
+/// Apps that hold secrets, change this Mac, run commands, reach other computers or drive other agents:
+/// working in one would be more than working in one app.
 let never: Set<String> = [
+  "com.apple.finder", "com.apple.AppStore", "com.apple.ScreenSharing", "com.apple.ScreenContinuity", "com.apple.dt.Xcode", "com.apple.archiveutility", "com.apple.SoftwareUpdate",
+  "com.apple.RemoteDesktop", "com.apple.ColorSyncUtility", "com.apple.audio.AudioMIDISetup", "com.apple.AppleScriptUtility", "com.apple.FolderActionsSetup",
   "com.apple.systempreferences", "com.apple.keychainaccess", "com.apple.Passwords", "com.apple.SecurityAgent", "com.apple.loginwindow",
   "com.apple.Terminal", "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts", "com.apple.ActivityMonitor", "com.apple.Console",
   "com.apple.DiskUtility", "com.apple.installer", "com.apple.MigrateAssistant", "com.apple.BootCampAssistant", "com.apple.DirectoryUtility", "com.apple.wallet",
   "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty", "co.zeit.hyper", "com.github.wez.wezterm",
   "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.dashlane.dashlanephonefinal", "com.lastpass.LastPass", "org.keepassxc.keepassxc", "in.sinew.Enpass-Desktop",
+  "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.visualstudio.code.oss", "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed", "com.panic.Nova", "com.sublimetext.4", "com.google.android.studio", "com.google.antigravity",
+  "com.anthropic.claudefordesktop", "com.openai.chat", "com.openai.codex", "com.lmstudio.lmstudio", "com.ollama.ollama", "ai.perplexity.mac",
+  "com.raycast.macos", "com.runningwithcrayons.Alfred", "org.hammerspoon.Hammerspoon", "com.hegenberg.BetterTouchTool", "com.stairways.keyboardmaestro.editor", "com.contextsformac.Contexts",
+  "com.carriez.rustdesk", "com.microsoft.rdc.macos", "com.utmapp.UTM", "com.docker.docker", "dev.kdrag0n.MacVirt", "com.tailscale.ipn.macos", "io.tailscale.ipn.macsys",
+  "com.nordsec.nordpass", "me.proton.pass.electron", "com.keepersecurity.passwordmanager", "com.roboform.desktop", "com.markmcguill.strongbox.mac", "com.markmcguill.strongbox", "com.exodus.wallet", "io.exodus", "com.ledger.live", "com.electron.trezor-suite",
 ]
-let neverPrefix = ["ai.bubbleai.", "com.agilebits.", "com.1password.", "com.apple.security.", "com.apple.systemuiserver"]
+let neverPrefix = ["ai.bubbleai.", "com.jetbrains.", "com.teamviewer.", "com.anydesk.", "com.philandro.anydesk", "com.realvnc.", "com.parallels.", "com.vmware.", "org.virtualbox.", "com.citrix.", "com.todesktop.", "com.lastpass.", "com.dashlane.", "com.bitwarden.", "org.keepass", "com.warp", "dev.warp.", "com.agilebits.", "com.1password.", "com.apple.security.", "com.apple.systemuiserver"]
 func refused(_ bundle: String) -> Bool { never.contains(bundle) || neverPrefix.contains { bundle.lowercased().hasPrefix($0.lowercased()) } }
 
 struct Problem: Error { let text: String; let code: String }
@@ -85,11 +93,45 @@ var looks = 0
 /// Chrome, Electron and the like only describe their pages once something asks them to.
 var opened = Set<pid_t>()
 
-func target(_ bundle: String, _ allowed: Set<String>) throws -> (NSRunningApplication, AXUIElement) {
+/// Bubble AI open in a browser: an agent must not press Allow for itself there. Its addresses, set with each request.
+var avoid = Set<String>()
+func isBubblePage(_ e: AXUIElement) -> Bool {
+  guard str(e, kAXRoleAttribute) == "AXWebArea" else { return false }
+  if let u = attr(e, "AXURL") as? URL, let host = u.host?.lowercased() { if avoid.contains(host) || avoid.contains("\(host):\(u.port ?? (u.scheme == "https" ? 443 : 80))") { return true } }
+  return (str(e, kAXTitleAttribute) ?? str(e, kAXDescriptionAttribute) ?? "").localizedCaseInsensitiveContains("Bubble AI")
+}
+func inBubblePage(_ e: AXUIElement) -> Bool {
+  var at: AXUIElement? = e
+  for _ in 0..<80 { guard let x = at else { return false }; if isBubblePage(x) { return true }; at = element(x, kAXParentAttribute) }
+  return false
+}
+let ownPage = fail("That's Bubble AI itself, open in a browser. It's off limits: what you may do is your person's to allow.", "blocked")
+
+/// The window, and a sheet over it when there is one.
+func sheet(_ w: AXUIElement) -> AXUIElement? { elements(w, kAXChildrenAttribute).first { str($0, kAXRoleAttribute) == kAXSheetRole as String } }
+func isDialog(_ w: AXUIElement) -> Bool { sheet(w) != nil || str(w, kAXRoleAttribute) == kAXSheetRole as String || flag(w, kAXModalAttribute) == true || ["AXDialog", "AXSystemDialog"].contains(str(w, kAXSubroleAttribute) ?? "") }
+/// Open and Save panels show every file on this Mac, which nobody allowed by allowing this app.
+func filePicker(_ w: AXUIElement) -> AXUIElement? {
+  [w, sheet(w)].compactMap { $0 }.first { x in ["open-panel", "save-panel"].contains { (str(x, "AXIdentifier") ?? "").lowercased().contains($0) } }
+}
+func cancelButton(in e: AXUIElement, _ depth: Int = 0) -> AXUIElement? {
+  guard depth < 8 else { return nil }
+  let kids = elements(e, kAXChildrenAttribute).prefix(60)
+  return kids.first { str($0, kAXRoleAttribute) == kAXButtonRole as String && str($0, "AXIdentifier") == "CancelButton" } ?? kids.lazy.compactMap { cancelButton(in: $0, depth + 1) }.first
+}
+func noFilePicker(_ w: AXUIElement) throws {
+  if filePicker(w) != nil {
+    throw fail("A window for choosing a file is open, and it shows their files. Ask your person to choose, or press Escape to close it.", "file-picker")
+  }
+}
+
+func target(_ bundle: String, _ allowed: Set<String>, _ pid: Int?) throws -> (NSRunningApplication, AXUIElement) {
   guard !refused(bundle) else { throw fail("That app is off limits. Ask your person to do it themselves.", "blocked") }
   guard allowed.contains(bundle) else { throw fail("Your person hasn't allowed that app.", "not-allowed") }
   guard AXIsProcessTrusted() else { throw fail("Bubble AI needs Accessibility turned on in System Settings, Privacy & Security.", "no-permission") }
-  guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first(where: { !$0.isTerminated }) else { throw fail("That app isn't open. Ask your person to open it.", "not-open") }
+  // the very one they were asked about: another app can carry the same bundle id
+  let app = pid.flatMap { NSRunningApplication(processIdentifier: pid_t($0)) } ?? (pid == nil ? NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first { !$0.isTerminated } : nil)
+  guard let app, !app.isTerminated, app.bundleIdentifier == bundle else { throw fail("That app isn't open. Ask your person to open it.", "not-open") }
   let ax = AXUIElementCreateApplication(app.processIdentifier)
   AXUIElementSetMessagingTimeout(ax, 3)
   if opened.insert(app.processIdentifier).inserted {
@@ -128,9 +170,11 @@ func value(_ e: AXUIElement, _ role: String) -> String? {
   return nil
 }
 
-func look(_ bundle: String, _ allowed: Set<String>, picture: Bool) throws -> [String: Any] {
-  let (app, ax) = try target(bundle, allowed)
+func look(_ bundle: String, _ allowed: Set<String>, _ pid: Int?, picture: Bool) throws -> [String: Any] {
+  let (app, ax) = try target(bundle, allowed, pid)
   let window = try mainWindow(ax)
+  try noFilePicker(window)
+  var own = false
   let area = frame(window) ?? .zero
   let end = Date().addingTimeInterval(2.5)
   var items: [AXUIElement] = [], out: [[String: Any]] = [], cut = false, visited = 0
@@ -159,6 +203,7 @@ func look(_ bundle: String, _ allowed: Set<String>, picture: Bool) throws -> [St
     visited += 1
     if visited > 6000 || out.count >= 700 || depth > 60 || Date() > end { cut = true; return }
     let role = str(e, kAXRoleAttribute) ?? ""
+    if role == "AXWebArea", isBubblePage(e) { own = true; return }
     if role != kAXWindowRole { add(e, role, depth) }
     // what a text box or a button is made of says nothing more
     if textRoles.contains(role) || role == kAXButtonRole || role == kAXStaticTextRole { return }
@@ -167,10 +212,11 @@ func look(_ bundle: String, _ allowed: Set<String>, picture: Bool) throws -> [St
     for k in rows.isEmpty ? elements(e, kAXChildrenAttribute) : rows { walk(k, depth + 1) }
   }
   walk(window, 0)
+  if own { throw ownPage }
   looks += 1
   seen = Seen(look: looks, pid: app.processIdentifier, window: window, items: items)
   var answer: [String: Any] = ["look": looks, "app": app.localizedName ?? bundle, "window": describe(window, app.processIdentifier), "elements": out, "cut": cut]
-  if let sheet = elements(window, kAXChildrenAttribute).first(where: { str($0, kAXRoleAttribute) == kAXSheetRole as String }) { answer["sheet"] = str(sheet, kAXTitleAttribute) ?? "A sheet is open" }
+  if let over = sheet(window) { answer["sheet"] = short(str(over, kAXTitleAttribute) ?? "A sheet is open", 200) }
   if picture, CGPreflightScreenCaptureAccess(), let id = windowId(app.processIdentifier, area), let data = photograph(id) { answer["image"] = data.base64EncodedString() }
   return answer
 }
@@ -178,7 +224,7 @@ func look(_ bundle: String, _ allowed: Set<String>, picture: Bool) throws -> [St
 /// Its title, where it is, and its number, so Bubble AI can draw an outline right above it.
 func describe(_ w: AXUIElement, _ pid: pid_t) -> [String: Any] {
   let area = frame(w) ?? .zero
-  var d: [String: Any] = ["title": str(w, kAXTitleAttribute) ?? "", "frame": json(area)]
+  var d: [String: Any] = ["title": short(str(w, kAXTitleAttribute) ?? "", 200), "frame": json(area)]
   if let id = windowId(pid, area) { d["id"] = Int(id) }
   return d
 }
@@ -240,13 +286,25 @@ func post(_ pid: pid_t, _ key: CGKeyCode, _ flags: CGEventFlags = [], text: Stri
     usleep(4000)
   }
 }
-/// Keys go to the app alone, never through this Mac's keyboard. A password box is its person's to fill.
-func typeKeys(_ pid: pid_t, _ ax: AXUIElement, _ text: String) throws {
-  if let f = element(ax, kAXFocusedUIElementAttribute), isSecret(f) { throw fail("That's a password box. Ask your person to fill it in.", "secret") }
+/// What has the focus in this app, when it's a box to type in and not a password's.
+/// A page in an app that isn't in front may not say what has it: then the box asked for has to say so itself.
+func typingInto(_ ax: AXUIElement, _ box: AXUIElement?) throws -> AXUIElement {
+  guard let f = element(ax, kAXFocusedUIElementAttribute) ?? box.flatMap({ flag($0, kAXFocusedAttribute) == true ? $0 : nil }) else { throw fail("Nothing in that app is ready for typing. Say which box.", "bad") }
+  if isSecret(f) || IsSecureEventInputEnabled() && str(f, kAXRoleAttribute) == nil { throw fail("That's a password box. Ask your person to fill it in.", "secret") }
+  guard textRoles.contains(str(f, kAXRoleAttribute) ?? "") || can(f, set: kAXSelectedTextRangeAttribute) else { throw fail("Nothing in that app is ready for typing. Say which box.", "bad") }
+  if inBubblePage(f) { throw ownPage }
+  return f
+}
+/// Keys go to the app alone, never through this Mac's keyboard. Every character is checked first: a
+/// tab, or the app itself, can move the typing into a password box half way through.
+func typeKeys(_ pid: pid_t, _ ax: AXUIElement, _ box: AXUIElement?, _ text: String) throws {
+  var typed = 0
   for ch in text {
-    if ch == "\n" || ch == "\r\n" { post(pid, CGKeyCode(kVK_Return)) }
-    else if ch == "\t" { post(pid, CGKeyCode(kVK_Tab)) }
+    do { _ = try typingInto(ax, box) } catch let p as Problem { throw typed == 0 ? p : fail("Stopped after \(typed) characters: the typing moved somewhere else. Look again. \(p.text)", p.code) }
+    if ch == "\n" || ch == "\r\n" || ch == "\r" { post(pid, CGKeyCode(kVK_Return)); usleep(40_000) }
+    else if ch == "\t" { post(pid, CGKeyCode(kVK_Tab)); usleep(40_000) }
     else { post(pid, 0, text: String(ch)) }
+    typed += 1
   }
 }
 
@@ -260,6 +318,9 @@ func same(_ a: String?, _ b: String) -> Bool { (a ?? "").replacingOccurrences(of
 func fill(_ pid: pid_t, _ ax: AXUIElement, _ e: AXUIElement, _ text: String) throws -> String? {
   guard !isSecret(e) else { throw fail("That's a password box. Ask your person to fill it in.", "secret") }
   guard textRoles.contains(str(e, kAXRoleAttribute) ?? "") else { throw fail("That isn't something to type in.", "refused") }
+  if inBubblePage(e) { throw ownPage }
+  // in a page, Return may send what's there: a text with lines goes in whole or not at all
+  let lines = text.contains(where: \.isNewline)
   let now = { attr(e, kAXValueAttribute) as? String }
   let byKeys = {
     AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
@@ -268,14 +329,14 @@ func fill(_ pid: pid_t, _ ax: AXUIElement, _ e: AXUIElement, _ text: String) thr
     // everything in it is picked, so typing replaces it
     var all = CFRange(location: 0, length: (now() ?? "").utf16.count)
     if all.length > 0, let v = AXValueCreate(.cfRange, &all) { AXUIElementSetAttributeValue(e, kAXSelectedTextRangeAttribute as CFString, v) }
-    if text.isEmpty { post(pid, CGKeyCode(kVK_Delete)) } else { try typeKeys(pid, ax, text) }
+    if text.isEmpty { post(pid, CGKeyCode(kVK_Delete)) } else { try typeKeys(pid, ax, e, text) }
     usleep(80_000)
   }
   // a web page only notices typing; an app's own box takes its new text in one go
-  if inWeb(e) { try byKeys(); if same(now(), text) { return now() } }
+  if inWeb(e), !lines { try byKeys(); if same(now(), text) { return now() } }
   try? check(AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString), "type there")
   usleep(40_000)
-  if !same(now(), text), !inWeb(e) { try byKeys() }
+  if !same(now(), text), !inWeb(e), !lines { try byKeys() }
   guard same(now(), text) else { throw fail("The text didn't go in as asked. It now says: \(short(now() ?? "", 200))", "refused") }
   return now()
 }
@@ -299,7 +360,10 @@ func press(_ pid: pid_t, _ ax: AXUIElement, keys: String) throws {
     }
   }
   guard let key else { throw fail("Say which key, for example Enter or cmd+s.", "bad") }
-  if let f = element(ax, kAXFocusedUIElementAttribute), isSecret(f) { throw fail("A password box is in use. Ask your person to finish there.", "secret") }
+  if let f = element(ax, kAXFocusedUIElementAttribute) {
+    if isSecret(f) { throw fail("A password box is in use. Ask your person to finish there.", "secret") }
+    if inBubblePage(f) { throw ownPage }
+  }
   post(pid, CGKeyCode(key), flags)
 }
 
@@ -307,7 +371,8 @@ func press(_ pid: pid_t, _ ax: AXUIElement, keys: String) throws {
 func choose(_ ax: AXUIElement, _ path: [String]) throws {
   guard let bar = element(ax, kAXMenuBarAttribute) else { throw fail("That app has no menus.", "refused") }
   let plain = { (s: String) in s.lowercased().replacingOccurrences(of: "...", with: "…").trimmingCharacters(in: .whitespaces) }
-  var here = Array(elements(bar, kAXChildrenAttribute).dropFirst())
+  // not the Apple menu, nor the app's own (Settings, Services, Quit)
+  var here = Array(elements(bar, kAXChildrenAttribute).dropFirst(2))
   for (i, name) in path.enumerated() {
     guard let next = here.first(where: { plain(str($0, kAXTitleAttribute) ?? "") == plain(name) }) else {
       throw fail("There's no \"\(short(name, 60))\" there. It has: \(short(here.compactMap { str($0, kAXTitleAttribute) }.joined(separator: ", "), 600))", "bad")
@@ -322,6 +387,25 @@ func choose(_ ax: AXUIElement, _ path: [String]) throws {
     }
     here = elements(next, kAXChildrenAttribute).flatMap { elements($0, kAXChildrenAttribute) }
   }
+}
+
+/// What a step is about to touch, read right now, for Bubble AI to judge before it happens.
+func about(_ ax: AXUIElement, _ on: AXUIElement?) throws -> [String: Any] {
+  let w = try? mainWindow(ax)
+  var d: [String: Any] = ["dialog": w.map(isDialog) ?? false]
+  let e = on ?? element(ax, kAXFocusedUIElementAttribute)
+  guard let e else { return d }
+  if inBubblePage(e) { throw ownPage }
+  let role = str(e, kAXRoleAttribute) ?? ""
+  let sub = str(e, kAXSubroleAttribute) ?? ""
+  d["role"] = isSecret(e) ? "password box" : sub == "AXSwitch" ? "switch" : sub == "AXTabButton" ? "tab" : roleWords[role] ?? "other"
+  d["name"] = label(e, role)
+  if on == nil {
+    d["editable"] = !isSecret(e) && (textRoles.contains(role) || can(e, set: kAXSelectedTextRangeAttribute))
+    if !isSecret(e), let v = attr(e, kAXValueAttribute) as? String { d["value"] = short(v, 400) }
+  }
+  for box in [w, w.flatMap(sheet)].compactMap({ $0 }) { if let main = element(box, kAXDefaultButtonAttribute), CFEqual(main, e) { d["isDefault"] = true } }
+  return d
 }
 
 func scroll(_ pid: pid_t, _ e: AXUIElement, _ direction: String, _ pages: Double) throws {
@@ -347,7 +431,8 @@ func scroll(_ pid: pid_t, _ e: AXUIElement, _ direction: String, _ pages: Double
 
 func handle(_ r: [String: Any]) throws -> [String: Any] {
   let op = r["op"] as? String ?? "", bundle = r["app"] as? String ?? ""
-  let allowed = Set(r["allowed"] as? [String] ?? [])
+  let allowed = Set(r["allowed"] as? [String] ?? []), which = r["pid"] as? Int
+  avoid = Set((r["avoid"] as? [String] ?? []).map { $0.lowercased() })
   switch op {
   case "status":
     return ["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()]
@@ -358,15 +443,26 @@ func handle(_ r: [String: Any]) throws -> [String: Any] {
   case "apps":
     let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
     let list = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.bundleIdentifier != nil }
-    return ["apps": list.map { ["app": $0.bundleIdentifier!, "name": $0.localizedName ?? $0.bundleIdentifier!, "blocked": refused($0.bundleIdentifier!), "front": $0.processIdentifier == front] as [String: Any] }]
+    return ["apps": list.map { ["app": $0.bundleIdentifier!, "pid": Int($0.processIdentifier), "name": $0.localizedName ?? $0.bundleIdentifier!, "blocked": refused($0.bundleIdentifier!), "front": $0.processIdentifier == front] as [String: Any] }]
   case "look":
-    return try look(bundle, allowed, picture: r["picture"] as? Bool ?? true)
+    return try look(bundle, allowed, which, picture: r["picture"] as? Bool ?? true)
   default: break
   }
-  let (app, ax) = try target(bundle, allowed)
+  let (app, ax) = try target(bundle, allowed, which)
   let pid = app.processIdentifier
   var on: AXUIElement?
   if let n = r["n"] as? Int { on = try item(pid, r["look"] as? Int ?? -1, n) }
+  if let on, inBubblePage(on) { throw ownPage }
+  if let w = try? mainWindow(ax), let picker = filePicker(w) {
+    // Escape is its Cancel button (it's drawn by another program, so a key sent to this app doesn't reach it); nothing else is done in one
+    guard op == "key", ["escape", "esc"].contains((r["keys"] as? String)?.lowercased() ?? "") else { if op == "about" { return ["dialog": true] }; try noFilePicker(w); return [:] }
+    guard let cancel = element(picker, kAXCancelButtonAttribute) ?? cancelButton(in: picker) else { throw fail("That window has no Cancel button. Ask your person to close it.", "file-picker") }
+    try check(AXUIElementPerformAction(cancel, kAXPressAction as CFString), "close that")
+    return [:]
+  }
+  if op == "about" { return try about(ax, on) }
+  // they were asked about what it said then: it still has to say so now
+  if let e = on, let was = r["expect"] as? String, label(e, str(e, kAXRoleAttribute) ?? "") != was { throw fail("That changed before it could be pressed. Look again.", "stale") }
   var said: [String: Any] = [:]
   switch op {
   case "press":
@@ -385,8 +481,7 @@ func handle(_ r: [String: Any]) throws -> [String: Any] {
   case "type":
     guard let text = r["text"] as? String, !text.isEmpty else { throw fail("Say what to type.", "bad") }
     if let e = on { guard !isSecret(e) else { throw fail("That's a password box. Ask your person to fill it in.", "secret") }; AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(60_000) }
-    guard element(ax, kAXFocusedUIElementAttribute) != nil else { throw fail("Nothing in that app is ready for typing. Say which box.", "bad") }
-    try typeKeys(pid, ax, text)
+    try typeKeys(pid, ax, on, text)
   case "key":
     try press(pid, ax, keys: r["keys"] as? String ?? "")
   case "menu":

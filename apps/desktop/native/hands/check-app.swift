@@ -34,9 +34,18 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, WKScriptM
       """, baseURL: nil)
     let bar = NSMenu(), first = NSMenuItem(), file = NSMenuItem(title: "File", action: nil, keyEquivalent: "")
     first.submenu = NSMenu(title: "Check"); let m = NSMenu(title: "File"); m.addItem(withTitle: "Export as PDF…", action: #selector(exported), keyEquivalent: "").target = self
+    m.addItem(withTitle: "Choose a file", action: #selector(choose), keyEquivalent: "").target = self
+    m.addItem(withTitle: "Ask", action: #selector(askThem), keyEquivalent: "").target = self
+    m.addItem(withTitle: "Go to Bubble AI", action: #selector(bubble), keyEquivalent: "").target = self
+    m.addItem(withTitle: "Go to its address", action: #selector(address), keyEquivalent: "").target = self
+    first.submenu!.addItem(withTitle: "Settings", action: #selector(exported), keyEquivalent: "").target = self
     let more = NSMenuItem(title: "Share", action: nil, keyEquivalent: ""); more.submenu = NSMenu(title: "Share"); more.submenu!.addItem(withTitle: "Mail", action: #selector(exported), keyEquivalent: "").target = self; m.addItem(more)
     file.submenu = m; bar.addItem(first); bar.addItem(file); NSApp.mainMenu = bar
-    NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in note("CAME TO THE FRONT") }
+    NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+      // how long ago a real mouse or key was used: someone switching apps while this runs isn't the hands' doing
+      let idle = [CGEventType.leftMouseDown, .leftMouseUp, .keyDown, .keyUp, .flagsChanged].map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 99
+      note(idle < 1.5 ? "was brought to the front by hand" : String(format: "CAME TO THE FRONT, %.1f s after a real key or click", idle))
+    }
     window.orderBack(nil)
     note("pid \(ProcessInfo.processInfo.processIdentifier)")
     DispatchQueue.main.asyncAfter(deadline: .now() + (CommandLine.arguments.count > 2 ? Double(CommandLine.arguments[2]) ?? 55 : 55)) { NSApp.terminate(nil) }
@@ -47,6 +56,18 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, WKScriptM
   @objc func addRow() { note("add \(supplier.stringValue)") }
   @objc func ticked(_ b: NSButton) { note("weekly \(b.state == .on)") }
   @objc func exported(_ m: NSMenuItem) { note("menu \(m.title)") }
+  @objc func choose() { NSOpenPanel().beginSheetModal(for: window) { _ in note("picker closed") } }
+  @objc func askThem() {
+    // a sheet of its own: NSAlert brings its app to the front
+    let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 260, height: 90), styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+    let go = NSButton(title: "Go", target: self, action: #selector(answered)); go.frame = NSRect(x: 140, y: 20, width: 90, height: 30); go.keyEquivalent = "\r"; p.contentView!.addSubview(go)
+    let no = NSButton(title: "Cancel", target: self, action: #selector(answered)); no.frame = NSRect(x: 30, y: 20, width: 90, height: 30); p.contentView!.addSubview(no)
+    p.defaultButtonCell = go.cell as? NSButtonCell
+    window.beginSheet(p)
+  }
+  @objc func answered(_ b: NSButton) { note("asked \(b.title)"); if let p = b.window { window.endSheet(p) } }
+  @objc func bubble() { web.loadHTMLString("<title>Scout · Bubble AI</title><button>Allow</button><input aria-label='Note'>", baseURL: nil) }
+  @objc func address() { web.loadHTMLString("<title>Home</title><button>Allow</button>", baseURL: URL(string: "http://bubble.test:4747/")) }
   func controlTextDidChange(_: Notification) { note("typing") }
   func userContentController(_: WKUserContentController, didReceive m: WKScriptMessage) { note("\(m.body)") }
 }

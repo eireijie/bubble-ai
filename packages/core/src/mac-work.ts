@@ -1,9 +1,10 @@
 /**
  * Working together on a person's own Mac: they start it at that Mac, in Bubble AI's Mac app, and
  * allow each app there with a click. The agent then reads one app's window and fills, presses and
- * types in it, without the pointer and without bringing it to the front. The Mac app decides what
- * is allowed (apps/desktop/src/hands.cjs); the hub only passes requests along, for the one agent,
- * chat and person it was started for.
+ * types in it, without the pointer and without bringing it to the front. Everything about what is
+ * allowed, and the yes before a step that can't be undone, is decided in the Mac app
+ * (apps/desktop/src/hands.cjs), which trusts nothing the hub or the page says. The hub only passes
+ * steps along, for the one person, agent, chat and request it was started for.
  */
 import { z } from "zod";
 
@@ -46,10 +47,11 @@ export const MacAnswer = z.object({
   /** why not, in a sentence the agent can act on */
   error: z.string().max(1500).optional(),
   code: z.string().max(40).optional(),
-  apps: z.array(z.object({ name: z.string().max(200), allowed: z.boolean(), front: z.boolean().optional() })).max(200).optional(),
+  /** the apps they allowed; which others are open is theirs to say */
+  apps: z.array(z.object({ name: z.string().max(200) })).max(200).optional(),
   look: z.number().int().optional(),
   app: z.string().max(200).optional(),
-  window: z.object({ title: z.string().max(1000) }).passthrough().optional(),
+  window: z.object({ title: z.string().transform((t) => t.slice(0, 300)) }).passthrough().optional(),
   sheet: z.string().max(500).optional(),
   elements: z.array(MacElement).max(1000).optional(),
   cut: z.boolean().optional(),
@@ -58,25 +60,6 @@ export const MacAnswer = z.object({
   image: z.string().max(4_000_000).optional(),
 });
 export type MacAnswer = z.infer<typeof MacAnswer>;
-
-/** Words on a button or menu command that buys, sends, publishes or removes something. */
-const FINAL = /\b(buy|purchase|pay|payment|check ?out|order now|place (?:your |my |the )?order|complete (?:your |the )?(?:order|purchase|booking)|confirm|donate|subscribe|unsubscribe|send|sends|post|publish|tweet|submit|transfer|withdraw|deposit|book now|reserve|delete|erase|remove|discard|empty trash|move to trash|deactivate|close account|cancel (?:order|subscription|booking|account)|sign (?:document|contract)|agree|accept|approve|authori[sz]e|deploy|merge|release|format|reset|log out|sign out)\b/i;
-/** Apps where Enter sends what was typed. */
-const ENTER_SENDS = /messages|mail|outlook|slack|discord|whatsapp|telegram|signal|messenger|teams|zoom|skype|wechat|line|chatgpt|claude/i;
-
-/**
- * Does this step do something that can't be taken back? `name` is what the thing it presses says.
- * It then needs its person's yes first (hub mac-work.ts), whatever the agent was told or thinks.
- */
-export function isFinalStep(r: MacRequest, name: string, app: string): boolean {
-  if (r.op === "press") return FINAL.test(name);
-  if (r.op === "menu") return FINAL.test(r.path.at(-1) ?? "");
-  // sending by shortcut: cmd+enter anywhere, and Mail's own
-  if (r.op === "key" && /cmd|command|meta/i.test(r.keys) && /enter|return/i.test(r.keys)) return true;
-  const enter = r.op === "key" && /(?:^|\+)\s*(?:enter|return)$/i.test(r.keys.trim());
-  if (enter || (r.op === "type" && /[\r\n]/.test(r.text))) return ENTER_SENDS.test(app);
-  return r.op === "key" && /^(?:cmd|command)\+shift\+d$/i.test(r.keys.replace(/\s/g, "")) && /mail/i.test(app);
-}
 
 /** A window as the agent reads it: a line per thing, numbered the way press and fill take it. */
 export function lookText(a: MacAnswer): string {

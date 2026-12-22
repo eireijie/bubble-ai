@@ -1,10 +1,12 @@
 // An agent working in the apps on this Mac, while its person is at it. What is allowed is decided
-// here, in the Mac app, never by the page or the hub: each app is allowed by a click on this app's
-// own question (work.cjs), for this one piece of work only. The bubble-hands helper (native/hands)
-// does the work and checks the allowed apps again on its side.
+// here, in the Mac app, never by the page, the hub or the agent: each app, and each step that can't be
+// undone (final-step.cjs), is allowed by a click on this app's own question (work.cjs), for this one
+// piece of work only. The bubble-hands helper (native/hands) does the work, says what is really
+// there, and checks the allowed apps again on its side.
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { judge, shown } = require("./final-step.cjs");
 
 /** Where the helper is, or null when this build or computer has none (then only the agent's own computer is offered). */
 function handsPath({ platform = process.platform, resourcesPath = process.resourcesPath, packaged = false, exists = fs.existsSync } = {}) {
@@ -17,6 +19,10 @@ function handsPath({ platform = process.platform, resourcesPath = process.resour
 const STEP_MS = 20_000;
 /** After "Not now", the same app isn't asked about again for this long. */
 const DENIED_MS = 10 * 60_000;
+/** After "Not now" to one step, the same one isn't asked about again right away. */
+const STEP_DENIED_MS = 60_000;
+/** Question after question wears people down until they click yes: more than this many in two minutes, and it stops asking. */
+const MAX_QUESTIONS = 8;
 const MAX_TEXT = 20_000;
 
 const str = (v, max) => (typeof v === "string" && v.trim() && v.length <= max ? v : undefined);
@@ -45,17 +51,20 @@ const no = (code, error) => ({ ok: false, code, error });
 /**
  * @param {{
  *   helper: string | null,
- *   askPerson: (q: { agentName: string, appName: string }) => Promise<boolean | null>,
+ *   askPerson: (q: { agentName: string, appName: string, ask?: string, detail?: string }) => Promise<boolean | null>,
+ *   avoid?: () => string[], familiar?: () => boolean,
  *   onStep?: (step: { app: string, frame?: object, windowId?: number, at?: object } | null) => void,
  *   spawn?: typeof childProcess.spawn, now?: () => number, stepMs?: number, log?: (line: string) => void,
- * }} o  `askPerson`: true for Allow, false for Not now, null when nobody answered
+ * }} o  `askPerson`: true for Allow, false for Not now, null when nobody answered; with `ask`, about one step
+ *   ("press “Place order”"), otherwise about the app. `avoid`: Bubble AI's own addresses, off limits in a browser.
+ *   `familiar`: this Mac is set to a language whose words final-step.cjs knows.
  */
-function createHands({ helper, askPerson, onStep = () => {}, spawn = childProcess.spawn, now = Date.now, stepMs = STEP_MS, log = () => {} }) {
+function createHands({ helper, askPerson, avoid = () => [], familiar = () => true, onStep = () => {}, spawn = childProcess.spawn, now = Date.now, stepMs = STEP_MS, log = () => {} }) {
   let child = null;
   let buffered = "";
   let lastId = 0;
   const waiting = new Map();
-  /** @type {{ id: number, agentName: string, allowed: Set<string>, denied: Map<string, number>, used: Map<string, string>, queue: Promise<unknown> } | null} */
+  /** @type {{ id: number, agentName: string, allowed: Map<string, { bundle: string, name: string }>, denied: Map<string, number>, asked: number[], used: Map<string, string>, queue: Promise<unknown> } | null} */
   let work = null;
   let works = 0;
 
@@ -120,38 +129,70 @@ function createHands({ helper, askPerson, onStep = () => {}, spawn = childProces
     if (!app && want.length >= 3) {
       // "Excel" is Microsoft Excel, when only one open app can be meant; the question names it in full
       const like = list.apps.filter((a) => a.name.toLowerCase().split(/[\s\-_]+/).join(" ").includes(want) || ` ${want} `.includes(` ${a.name.toLowerCase()} `));
-      if (like.length > 1) return { problem: no("not-open", `Which one: ${like.map((a) => a.name).join(" or ")}? Use its full name.`) };
+      if (like.length > 1) return { problem: no("not-open", `More than one open app could be "${shown(name, 60)}". Ask your person for its full name.`) };
       app = like[0];
     }
-    if (!app) return { problem: no("not-open", `${name} isn't open. These are: ${list.apps.filter((a) => !a.blocked).map((a) => a.name).join(", ") || "none"}. Ask your person to open it; don't use another app instead.`) };
+    // which others are open is theirs to say
+    if (!app) return { problem: no("not-open", `${shown(name, 60)} isn't open, or goes by another name. Ask your person; don't use another app instead.`) };
     if (app.blocked) return { problem: no("blocked", `${app.name} is off limits for agents. Ask your person to do that part.`) };
     return { app };
   }
 
+  /** Ask, unless it was just answered, or there have been too many questions. Returns null for yes, else what to tell the agent. */
+  async function permit(w, key, forMs, question, refused) {
+    const said = w.denied.get(key);
+    if (said !== undefined && now() - said < forMs) return no("denied", refused);
+    w.asked = w.asked.filter((t) => now() - t < 120_000);
+    if (w.asked.length >= MAX_QUESTIONS) return no("too-many", "They've been asked a lot just now. Stop, and talk it through with them first.");
+    w.asked.push(now());
+    const yes = await askPerson({ agentName: w.agentName, ...question });
+    if (work !== w) return over();
+    if (yes === null) return no("no-answer", "They haven't answered the question on their Mac. Ask them out loud, then try again.");
+    if (!yes) { w.denied.set(key, now()); return no("denied", refused); }
+    w.denied.delete(key);
+    return null;
+  }
+
   async function step(w, request) {
     if (work !== w) return over();
-    if (request.op === "apps") {
-      const list = await tell({ op: "apps" });
-      return list.ok ? { ok: true, apps: list.apps.filter((a) => !a.blocked).map((a) => ({ name: a.name, allowed: w.allowed.has(a.app), front: !!a.front })) } : list;
-    }
+    if (request.op === "apps") return { ok: true, apps: [...w.allowed.values()].map((a) => ({ name: a.name })) };
     const { app, problem } = await find(request.app);
     if (problem) return problem;
     if (work !== w) return over();
-    if (!w.allowed.has(app.app)) {
-      const said = w.denied.get(app.app);
-      if (said !== undefined && now() - said < DENIED_MS) return no("denied", `They said not now to ${app.name}. Carry on without it, and don't ask again unless they bring it up.`);
-      const yes = await askPerson({ agentName: w.agentName, appName: app.name });
-      if (work !== w) return over();
-      if (yes === null) return no("no-answer", `They haven't answered whether you can use ${app.name}. Ask them out loud, then try again.`);
-      if (!yes) { w.denied.set(app.app, now()); return no("denied", `They said not now to ${app.name}. Carry on without it, or ask what they'd like instead.`); }
-      w.denied.delete(app.app);
-      w.allowed.add(app.app);
+    // this very app, not another that carries the same id; opened again, it's asked about again
+    const which = `${app.app}#${app.pid}`;
+    const appName = shown(app.name, 60) || app.app;
+    if (!w.allowed.has(which)) {
+      const refusal = await permit(w, which, DENIED_MS, { appName }, `They said not now to ${appName}. Carry on without it, and don't ask again unless they bring it up.`);
+      if (refusal) return refusal;
+      w.allowed.set(which, { bundle: app.app, name: appName });
     }
-    const answer = await tell({ ...request, app: app.app, allowed: [...w.allowed] });
+    const at = { app: app.app, pid: app.pid, allowed: [app.app], avoid: avoid() };
+    let expect;
+    if (!["look", "scroll", "fill"].includes(request.op)) {
+      const look = () => tell({ ...at, op: "about", ...(request.n ? { look: request.look, n: request.n } : {}) });
+      const about = await look();
+      if (!about.ok) return about;
+      if (work !== w) return over();
+      if (request.n && about.editable === undefined) about.editable = /text box|text area|search box|combo box/.test(about.role);
+      const verdict = judge(request, about, { bundle: app.app, familiar: familiar() });
+      if (verdict.no) return no(verdict.code, verdict.no);
+      if (request.op === "press") expect = about.name;
+      if (verdict.ask) {
+        const refusal = await permit(w, `${which}:${verdict.ask}`, STEP_DENIED_MS, { appName, ask: verdict.ask, detail: verdict.detail }, `They said not now to that (${verdict.ask}). Don't look for another way to do it; ask what they'd like instead.`);
+        if (refusal) return refusal;
+        // their yes was to what was there when they were asked
+        const after = await look();
+        if (work !== w) return over();
+        if (!after.ok) return after;
+        if (after.role !== about.role || after.name !== about.name || after.value !== about.value || after.dialog !== about.dialog) return no("stale", "That changed while they were deciding. Look again.");
+      }
+    }
+    const answer = await tell({ ...request, ...at, ...(expect !== undefined ? { expect } : {}) });
     if (work !== w) return over();
     if (answer.ok) {
-      w.used.set(app.app, app.name);
-      onStep({ app: app.name, frame: answer.window?.frame, windowId: answer.window?.id, at: answer.at });
+      w.used.set(app.app, appName);
+      onStep({ app: appName, frame: answer.window?.frame, windowId: answer.window?.id, at: answer.at });
     }
     return answer;
   }
@@ -169,7 +210,7 @@ function createHands({ helper, askPerson, onStep = () => {}, spawn = childProces
     start({ agentName }) {
       if (!helper) return null;
       this.stop();
-      work = { id: ++works, agentName: str(agentName, 120) ?? "Your agent", allowed: new Set(), denied: new Map(), used: new Map(), queue: Promise.resolve() };
+      work = { id: ++works, agentName: shown(agentName, 40) || "your agent", allowed: new Map(), denied: new Map(), asked: [], used: new Map(), queue: Promise.resolve() };
       return { id: work.id };
     },
     current: () => work?.id ?? null,

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const filename = fileURLToPath(new URL("../src/work.cjs", import.meta.url));
 const dir = filename.slice(0, filename.lastIndexOf("/"));
-const ASK = pathToFileURL(`${dir}/work-ask.html`).href;
+const ASK = pathToFileURL(`${dir}/work-ask.html`).href, BAR = pathToFileURL(`${dir}/work-bar.html`).href;
 
 function fixture(o: { helper?: string | null; focused?: boolean } = {}) {
   const handlers = new Map<string, (...a: any[]) => any>();
@@ -39,17 +39,20 @@ function fixture(o: { helper?: string | null; focused?: boolean } = {}) {
   const module = { exports: null as any };
   runInNewContext(readFileSync(filename, "utf8"), {
     module, URL, URLSearchParams, process: { ...process, platform: "darwin" }, __dirname: dir, setTimeout, clearTimeout, Date,
-    require: (name: string) => (name === "electron" ? { BrowserWindow: Window, ipcMain: ipc, powerMonitor: power, screen } : name === "./hands.cjs" ? { createHands: (x: any) => { given = x; return hands; } } : real(name)),
+    require: (name: string) => (name === "electron" ? { BrowserWindow: Window, app: { getPreferredSystemLanguages: () => ["en-US"] }, ipcMain: ipc, powerMonitor: power, screen } : name === "./hands.cjs" ? { createHands: (x: any) => { given = x; return hands; } } : real(name)),
   });
   const main = new Window({});
   main.webContents.mainFrame.url = "http://hub/#/c/dm/screen";
   const show = vi.fn();
   const work = module.exports({ helper: o.helper === undefined ? "/h" : o.helper, mainWindow: () => main, origin: () => "http://hub", show, readMs: 0 });
   work.ready();
+  work.watch(main);
+  /** the person clicks in Bubble AI's window */
+  const click = () => main.webContents.emit("input-event", {}, { type: "mouseUp" });
   const from = (w: Window) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
   const invoke = (name: string, w: Window, ...a: unknown[]) => handlers.get(name)!(from(w), ...a);
   const send = (name: string, w: Window, ...a: unknown[]) => ipc.emit(name, from(w), ...a);
-  return { work, main, windows, hands, given, show, invoke, send, power, start: () => invoke("work:start", main, { agentName: "Scout" }), bar: () => windows.find((w) => w.webContents.mainFrame.url === "http://hub/#/bar" && !w.dead), ask: () => windows.findLast((w) => w.webContents.mainFrame.url.startsWith(ASK) && !w.dead) };
+  return { work, main, windows, hands, given, show, invoke, send, power, click, start: () => { click(); return invoke("work:start", main, { agentName: "Scout" }); }, bar: () => windows.find((w) => w.webContents.mainFrame.url === BAR && !w.dead), ask: () => windows.findLast((w) => w.webContents.mainFrame.url.startsWith(ASK) && !w.dead) };
 }
 afterEach(() => vi.useRealTimers());
 
@@ -67,6 +70,62 @@ describe("working on this Mac, the windows", () => {
     expect(f.start()).toEqual({ id: 1 });
     expect(f.main.hide).toHaveBeenCalled();
     expect(f.bar()!.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: true });
+  });
+
+  it("starts only right after a real click there, and one click starts one piece of work", () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    // the page asks by itself (focus it can ask for; a click it can't make)
+    expect(f.invoke("work:start", f.main, { agentName: "Scout" })).toBeNull();
+    f.main.webContents.emit("input-event", {}, { type: "mouseMove" });
+    expect(f.invoke("work:start", f.main, { agentName: "Scout" })).toBeNull();
+    f.click();
+    vi.advanceTimersByTime(6000);
+    expect(f.invoke("work:start", f.main, { agentName: "Scout" })).toBeNull();
+    f.main.webContents.emit("before-input-event", {}, { type: "keyDown" });
+    expect(f.invoke("work:start", f.main, { agentName: "Scout" })).toEqual({ id: 1 });
+    expect(f.invoke("work:start", f.main, { agentName: "Other" })).toBeNull();
+  });
+
+  it("the strip is the app's own page: the hub only fills in the words, and can't draw or replace it", () => {
+    const f = fixture();
+    f.start();
+    const bar = f.bar()!;
+    expect(bar.loadURL).not.toHaveBeenCalled();
+    const state = { bar: { name: "Someone else", said: "a\u202eb\n" + "x".repeat(900), line: "<b>hi</b>", ready: true, types: true, level: 9, look: { color: "url(http://evil)", photo: "http://evil" }, html: "<script>" }, ask: { id: "a1", summary: "Order?", plain: true, spoken: true }, using: "Nothing" };
+    f.send("work:state", f.main, state);
+    const [channel, sent] = bar.webContents.send.mock.calls.at(-1)!;
+    expect(channel).toBe("work-bar:state");
+    expect(sent).toMatchObject({ name: "Scout", using: "", line: "<b>hi</b>", level: 1, color: undefined, ask: { id: "a1", summary: "Order?", plain: true, spoken: true } });
+    expect(sent.said).toHaveLength(200);
+    expect(sent.said.startsWith("a b x")).toBe(true);
+    expect(JSON.stringify(sent)).not.toMatch(/evil|script|Someone else/);
+    // which app it's in comes from the work itself
+    f.given.onStep({ app: "Numbers" });
+    expect(bar.webContents.send.mock.calls.at(-1)![1].using).toBe("Numbers");
+    // another page can't speak for the strip or fill it
+    const sends = bar.webContents.send.mock.calls.length;
+    f.send("work:state", bar, state);
+    f.send("work-bar:command", f.main, { type: "stop" });
+    expect(bar.webContents.send.mock.calls).toHaveLength(sends);
+    expect(f.hands.stop).not.toHaveBeenCalled();
+    const js = readFileSync(`${dir}/work-bar.js`, "utf8"), html = readFileSync(`${dir}/work-bar.html`, "utf8");
+    expect(js).not.toMatch(/innerHTML|insertAdjacent|outerHTML/);
+    expect(js).toContain("e.isTrusted");
+    expect(html).toMatch(/default-src 'none'/);
+  });
+
+  it("the menu bar has a Stop of its own while it's on", () => {
+    const f = fixture();
+    expect(f.work.menu()).toEqual([]);
+    f.start();
+    const [stop] = f.work.menu();
+    expect(stop.label).toBe("Stop Scout on This Mac");
+    stop.click();
+    expect(f.hands.stop).toHaveBeenCalled();
+    // the page hears it just as from the strip's own Stop, so the call ends too
+    expect(f.main.webContents.send.mock.calls.map((c: any[]) => c[0])).toEqual(["work:over", "work:command"]);
+    expect(f.work.menu()).toEqual([]);
   });
 
   it("only its own question allows an app: not the hub's page, not the strip, not another file", async () => {
@@ -106,7 +165,7 @@ describe("working on this Mac, the windows", () => {
     const f = fixture();
     f.start();
     const bar = f.bar()!;
-    f.send("work:command", bar, { type: "stop" });
+    f.send("work-bar:command", bar, { type: "stop" });
     expect(f.hands.stop).toHaveBeenCalled();
     expect(bar.dead).toBe(true);
     expect(f.show).toHaveBeenCalled();
@@ -115,18 +174,18 @@ describe("working on this Mac, the windows", () => {
     // and nothing from a window that isn't the strip counts
     f.start();
     f.hands.stop.mockClear();
-    f.send("work:command", f.main, { type: "stop" });
+    f.send("work-bar:command", f.main, { type: "stop" });
     expect(f.hands.stop).not.toHaveBeenCalled();
   });
 
   it("ends when the Mac locks or sleeps, and when the strip closes", () => {
-    for (const how of ["lock-screen", "suspend", "closed"] as const) {
+    for (const how of ["lock-screen", "suspend", "user-did-resign-active", "closed"] as const) {
       const f = fixture();
       f.start();
       if (how === "closed") f.bar()!.destroy(); else f.power.emit(how);
       expect(f.hands.stop).toHaveBeenCalled();
       expect(f.bar()).toBeUndefined();
-      expect(f.main.webContents.send.mock.calls.at(-1)![1].why ?? "").toMatch(how === "lock-screen" ? /locked/ : how === "suspend" ? /sleep/ : /^$/);
+      expect(f.main.webContents.send.mock.calls.at(-1)![1].why ?? "").toMatch(how === "lock-screen" ? /locked/ : how === "suspend" ? /sleep/ : how === "closed" ? /^$/ : /signed in/);
     }
   });
 

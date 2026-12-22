@@ -25,10 +25,10 @@ export function registerMacTools(server: McpServer, client: WispClient, person: 
 
   server.registerTool(
     "mac_apps",
-    { description: `The apps open on ${person}'s Mac right now, and which they've allowed you to use.`, inputSchema: {} },
+    { description: `The apps on ${person}'s Mac they've allowed you to use so far. Which others are open is theirs to tell you.`, inputSchema: {} },
     safe(async () => {
       const apps = (await ask({ op: "apps" })).apps ?? [];
-      return { content: [{ type: "text", text: apps.length ? apps.map((a) => `${a.name}${a.front ? " (they're in it now)" : ""}${a.allowed ? ": allowed" : ""}`).join("\n") : "No apps are open that you can work in." }] };
+      return { content: [{ type: "text", text: apps.length ? apps.map((a) => a.name).join("\n") : `None yet. Look at the one ${person} named and they'll be asked to allow it.` }] };
     }),
   );
   server.registerTool(
@@ -45,6 +45,7 @@ export function registerMacTools(server: McpServer, client: WispClient, person: 
       description: [
         `One step in an app on ${person}'s Mac; you get the window back afterwards. ${person} keeps the pointer and keyboard.`,
         "press: a button, link, row or checkbox (n). fill: replace what a box says (n, text). type: add text where typing goes, or in box n. key: Enter, Tab, Escape or a shortcut such as cmd+s. menu: a menu command by its path, [\"File\", \"Export as PDF…\"]. scroll: direction, pages, and n for what to scroll.",
+        `The last step of anything that buys, sends, posts, deletes or can't be undone: ${person}'s Mac asks them to allow that very step, so say out loud what it will do first. If they say not now, stop and ask what they'd like.`,
         "n and look come from the latest look.",
       ].join(" "),
       inputSchema: {
