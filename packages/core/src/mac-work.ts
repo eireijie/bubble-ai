@@ -15,7 +15,6 @@ const LOOK = z.number().int().min(1);
 const TEXT = z.string().max(20_000);
 
 export const MacRequest = z.discriminatedUnion("op", [
-  z.object({ op: z.literal("apps") }),
   z.object({ op: z.literal("look"), app: APP, picture: z.boolean().optional() }),
   z.object({ op: z.literal("press"), app: APP, look: LOOK, n: NUM }),
   z.object({ op: z.literal("fill"), app: APP, look: LOOK, n: NUM, text: TEXT }),
@@ -47,8 +46,6 @@ export const MacAnswer = z.object({
   /** why not, in a sentence the agent can act on */
   error: z.string().max(1500).optional(),
   code: z.string().max(40).optional(),
-  /** the apps they allowed; which others are open is theirs to say */
-  apps: z.array(z.object({ name: z.string().max(200) })).max(200).optional(),
   look: z.number().int().optional(),
   app: z.string().max(200).optional(),
   window: z.object({ title: z.string().transform((t) => t.slice(0, 300)) }).passthrough().optional(),

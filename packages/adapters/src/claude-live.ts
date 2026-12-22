@@ -208,7 +208,8 @@ export class ClaudeLiveSession {
       killTimer.unref?.();
     };
     try {
-      if (this.runFile) await fsp.writeFile(this.runFile, runId ?? "", { mode: 0o600 });
+      // as its tools were given it: the name may carry a key that proves it's this very request (mac-work.ts)
+      if (this.runFile) await fsp.writeFile(this.runFile, input.mcp?.env?.BUBBLE_RUN ?? runId ?? "", { mode: 0o600 });
       if (signal?.aborted) throw new Error("cancelled");
       signal?.addEventListener("abort", onAbort, { once: true });
       this.child.stdin.write(userLine(input.prompt, this.sessionId));

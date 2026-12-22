@@ -32,12 +32,12 @@ describe("working on this Mac", () => {
     const f = setup(), onOver = vi.fn();
     const w = await startMacWork({ ...who, onOver }, f.bridge, f.deps);
     expect(f.bridge.start).toHaveBeenCalledWith({ agentName: "Scout" });
-    f.hear({ type: "mac_request", workId: "someone-else", requestId: "r0", request: { op: "apps" } });
-    f.hear({ type: "mac_request", workId: "w1", requestId: "r1", request: { op: "apps" } });
+    f.hear({ type: "mac_request", workId: "someone-else", requestId: "r0", request: { op: "look" } });
+    f.hear({ type: "mac_request", workId: "w1", requestId: "r1", request: { op: "look" } });
     f.hear({ type: "mac_request", workId: "w1", requestId: "r2", request: { op: "boom" } });
     await vi.waitFor(() => expect(f.api.mock.calls.filter((c) => c[1].includes("/answers/"))).toHaveLength(2));
-    expect(f.bridge.act.mock.calls).toEqual([[7, { op: "apps" }], [7, { op: "boom" }]]);
-    expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w1/answers/r1", { ok: true, value: "apps" });
+    expect(f.bridge.act.mock.calls).toEqual([[7, { op: "look" }], [7, { op: "boom" }]]);
+    expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w1/answers/r1", { ok: true, value: "look" });
     expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w1/answers/r2", expect.objectContaining({ ok: false }));
     (w as { stop(): void }).stop();
     await vi.waitFor(() => expect(onOver).toHaveBeenCalledOnce());
@@ -73,9 +73,9 @@ describe("working on this Mac", () => {
     await startMacWork({ ...who, onOver: vi.fn() }, f.bridge, f.deps);
     f.restart();
     await vi.advanceTimersByTimeAsync(20_000);
-    f.hear({ type: "mac_request", workId: "w2", requestId: "r1", request: { op: "apps" } });
+    f.hear({ type: "mac_request", workId: "w2", requestId: "r1", request: { op: "look" } });
     await vi.advanceTimersByTimeAsync(0);
-    expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w2/answers/r1", { ok: true, value: "apps" });
+    expect(f.api).toHaveBeenCalledWith("POST", "/api/work/mac/w2/answers/r1", { ok: true, value: "look" });
   });
 });
 

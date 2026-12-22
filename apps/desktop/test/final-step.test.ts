@@ -9,8 +9,8 @@ const key = (keys: string, about: object = {}, where: object = shop) => judge({ 
 
 describe("which steps need a yes", () => {
   it("knows words that buy, send, publish, remove or agree, in the languages it covers", () => {
-    for (const w of ["Place order", "Buy now", "PAY $128.40", "Send", "Send Later", "Post", "Post reply", "Delete", "Don’t Save", "Don't Save", "Move to Trash", "Submit", "Confirm", "Sign out", "Checkout", "I agree", "OK", "Continue", "Löschen", "Envoyer", "Enviar", "Elimina", "Verwijderen", "Skicka", "Usuń", "Sil", "Jetzt kaufen", "Zahlungspflichtig bestellen", "Ne pas enregistrer", "D\u200belete", "Ｄelete"]) expect(isFinalLabel(w), w).toBe(true);
-    for (const w of ["Add row", "Next", "Search orders", "Order history", "Orders", "Sender", "Postcode", "Bold", "Strong white", "Bookmark", "Sign in", "Blog post", "Cancel", "Close", "Save", "Start date"]) expect(isFinalLabel(w), w).toBe(false);
+    for (const w of ["Place order", "Buy now", "PAY $128.40", "Send", "Send Later", "Post", "Post reply", "Delete", "Don’t Save", "Don't Save", "Move to Trash", "Submit", "Confirm", "Sign out", "Checkout", "I agree", "OK", "Continue", "Löschen", "Envoyer", "Enviar", "Elimina", "Verwijderen", "Skicka", "Usuń", "Sil", "Jetzt kaufen", "Zahlungspflichtig bestellen", "Sell all", "Decline", "Go live", "Repost", "Follow", "Force push", "RSVP Yes", "Upload", "Ne pas enregistrer", "D\u200belete", "Ｄelete"]) expect(isFinalLabel(w), w).toBe(true);
+    for (const w of ["Add row", "Next", "Search orders", "Order history", "Orders", "Sender", "Postcode", "Bold", "Strong white", "Following", "Likes", "Archive", "Uploads", "Bookmark", "Sign in", "Blog post", "Cancel", "Close", "Save", "Start date"]) expect(isFinalLabel(w), w).toBe(false);
   });
   it("asks when it can't tell: no words, or letters it can't read", () => {
     for (const w of ["", "  ", "\u2800", "→", "削除", "Удалить", "حذف"]) expect(isFinalLabel(w), JSON.stringify(w)).toBe(true);

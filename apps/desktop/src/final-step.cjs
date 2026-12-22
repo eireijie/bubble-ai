@@ -36,7 +36,11 @@ const FINAL = [
   "kup", "zamow", "zaplac", "wyslij", "usun", "opublikuj", "potwierd", "podpisz", "akceptuj", "nie zapisuj", "zastap", "drukuj", "satin al", "siparis", "odeme", "gonder", "=sil", "yayinla", "onayla",
 ];
 /** Only when the words begin with it: "Post" sends, "Blog post" doesn't. */
-const FINAL_START = ["post", "book", "order", "sign", "share", "call", "invite", "reply all", "update", "upgrade", "clear", "close account", "cancel order", "cancel subscription", "cancel booking", "cancel account", "cancel plan", "move to", "ok", "yes", "continue", "proceed", "finish", "join", "leave", "report", "quit", "run", "execute", "start", "stop", "save and", "schedule", "forward", "save & send"];
+const FINAL_START = ["post", "book", "order", "sign", "share", "call", "invite", "reply all", "update", "upgrade", "clear", "close account", "cancel order", "cancel subscription", "cancel booking", "cancel account", "cancel plan", "move to", "ok", "yes", "continue", "proceed", "finish", "join", "leave", "report", "quit", "run", "execute", "start", "stop", "save and", "schedule", "forward", "save & send",
+  "sell", "trade", "swap", "convert", "request money", "venmo", "zelle", "redeem", "claim", "tip", "renew", "add card", "complete", "okay",
+  "reject", "decline", "deny", "rsvp", "going", "not going", "maybe", "e-sign", "esign",
+  "unpublish", "push", "force push", "rollback", "roll back", "commit and push", "upload", "go live", "broadcast", "facetime", "hang up", "end call",
+  "follow", "like", "unlike", "repost", "retweet", "unsend", "mark as spam", "bin", "turn off", "disable"];
 const FINE = /^(cancel|close|back|next|previous|open|choose|done|add|search|find|go back|show|hide|edit|new|create|save|save as|export|more|options|details|help|select|insert|abbrechen|annuler|cancelar|annulla|annuleren|avbryt|anuluj|iptal|zuruck|retour|weiter|suivant|siguiente|sichern|speichern|enregistrer|guardar|salva|bewaar|spara|zapisz|kaydet)\b/;
 const UPDATED = /^(order history|orders?$|order (by|number|details|status|date)|sign in|call history|share price|bookmark|updates?$|start date|start time|report (name|date|type)|clear (filter|search|formatting)|forward (one|page)|stop (editing|time))/;
 

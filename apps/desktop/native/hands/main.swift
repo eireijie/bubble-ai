@@ -402,7 +402,8 @@ func about(_ ax: AXUIElement, _ on: AXUIElement?) throws -> [String: Any] {
   d["name"] = label(e, role)
   if on == nil {
     d["editable"] = !isSecret(e) && (textRoles.contains(role) || can(e, set: kAXSelectedTextRangeAttribute))
-    if !isSecret(e), let v = attr(e, kAXValueAttribute) as? String { d["value"] = short(v, 400) }
+    // the start of it to show, and a mark that changes when any of it does
+    if !isSecret(e), let v = attr(e, kAXValueAttribute) as? String { d["value"] = short(v, 400); d["mark"] = "\(v.utf16.count) \(v.hashValue)" }
   }
   for box in [w, w.flatMap(sheet)].compactMap({ $0 }) { if let main = element(box, kAXDefaultButtonAttribute), CFEqual(main, e) { d["isDefault"] = true } }
   return d

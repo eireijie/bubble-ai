@@ -34,7 +34,6 @@ function cleanStep(r) {
   const app = str(r.app, 200), look = int(r.look), n = int(r.n);
   const at = { ...(look ? { look } : {}), ...(n ? { n } : {}) };
   switch (r.op) {
-    case "apps": return { op: "apps" };
     case "look": return app ? { op: "look", app, picture: r.picture === true } : null;
     case "press": return app && look && n ? { op: "press", app, ...at } : null;
     case "fill": return app && look && n && typeof r.text === "string" && r.text.length <= MAX_TEXT ? { op: "fill", app, ...at, text: r.text } : null;
@@ -64,7 +63,7 @@ function createHands({ helper, askPerson, avoid = () => [], familiar = () => tru
   let buffered = "";
   let lastId = 0;
   const waiting = new Map();
-  /** @type {{ id: number, agentName: string, allowed: Map<string, { bundle: string, name: string }>, denied: Map<string, number>, asked: number[], used: Map<string, string>, queue: Promise<unknown> } | null} */
+  /** @type {{ id: number, agentName: string, allowed: Set<string>, denied: Map<string, number>, asked: number[], used: Map<string, string>, queue: Promise<unknown> } | null} */
   let work = null;
   let works = 0;
 
@@ -155,7 +154,6 @@ function createHands({ helper, askPerson, avoid = () => [], familiar = () => tru
 
   async function step(w, request) {
     if (work !== w) return over();
-    if (request.op === "apps") return { ok: true, apps: [...w.allowed.values()].map((a) => ({ name: a.name })) };
     const { app, problem } = await find(request.app);
     if (problem) return problem;
     if (work !== w) return over();
@@ -165,7 +163,7 @@ function createHands({ helper, askPerson, avoid = () => [], familiar = () => tru
     if (!w.allowed.has(which)) {
       const refusal = await permit(w, which, DENIED_MS, { appName }, `They said not now to ${appName}. Carry on without it, and don't ask again unless they bring it up.`);
       if (refusal) return refusal;
-      w.allowed.set(which, { bundle: app.app, name: appName });
+      w.allowed.add(which);
     }
     const at = { app: app.app, pid: app.pid, allowed: [app.app], avoid: avoid() };
     let expect;
@@ -185,7 +183,7 @@ function createHands({ helper, askPerson, avoid = () => [], familiar = () => tru
         const after = await look();
         if (work !== w) return over();
         if (!after.ok) return after;
-        if (after.role !== about.role || after.name !== about.name || after.value !== about.value || after.dialog !== about.dialog) return no("stale", "That changed while they were deciding. Look again.");
+        if (after.role !== about.role || after.name !== about.name || after.value !== about.value || after.mark !== about.mark || after.dialog !== about.dialog) return no("stale", "That changed while they were deciding. Look again.");
       }
     }
     const answer = await tell({ ...request, ...at, ...(expect !== undefined ? { expect } : {}) });
@@ -210,7 +208,7 @@ function createHands({ helper, askPerson, avoid = () => [], familiar = () => tru
     start({ agentName }) {
       if (!helper) return null;
       this.stop();
-      work = { id: ++works, agentName: shown(agentName, 40) || "your agent", allowed: new Map(), denied: new Map(), asked: [], used: new Map(), queue: Promise.resolve() };
+      work = { id: ++works, agentName: shown(agentName, 40) || "your agent", allowed: new Set(), denied: new Map(), asked: [], used: new Map(), queue: Promise.resolve() };
       return { id: work.id };
     },
     current: () => work?.id ?? null,

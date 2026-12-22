@@ -24,18 +24,10 @@ export function registerMacTools(server: McpServer, client: WispClient, person: 
   };
 
   server.registerTool(
-    "mac_apps",
-    { description: `The apps on ${person}'s Mac they've allowed you to use so far. Which others are open is theirs to tell you.`, inputSchema: {} },
-    safe(async () => {
-      const apps = (await ask({ op: "apps" })).apps ?? [];
-      return { content: [{ type: "text", text: apps.length ? apps.map((a) => a.name).join("\n") : `None yet. Look at the one ${person} named and they'll be asked to allow it.` }] };
-    }),
-  );
-  server.registerTool(
     "mac_look",
     {
-      description: `Read one app's window on ${person}'s Mac as numbered lines (buttons, boxes, text). The first time you use an app, ${person} is asked to allow it, so say why out loud first. Set picture when how it looks matters.`,
-      inputSchema: { app: z.string().describe('the app\'s name, e.g. "Numbers"'), picture: z.boolean().optional() },
+      description: `Read one app's window on ${person}'s Mac as numbered lines (buttons, boxes, text). When they say where something is ("in Orders", "on my sheet"), that's the app: look at it straight away, by the name they used; their Mac asks them to allow it the first time, and you're told if it isn't open. Set picture when how it looks matters.`,
+      inputSchema: { app: z.string().describe('the app\'s name as they said it, e.g. "Numbers"'), picture: z.boolean().optional() },
     },
     safe(async ({ app, picture }) => look(app, "", !!picture)),
   );

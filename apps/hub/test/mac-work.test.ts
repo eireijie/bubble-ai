@@ -105,20 +105,20 @@ describe("working on a person's own Mac", () => {
     for (const o of others) {
       expect(o.key).toBeUndefined();
       expect((await o.api.macWork()).on).toBe(false);
-      await expect(o.api.mac({ op: "apps" })).rejects.toThrow(/Nobody is working/);
+      await expect(o.api.mac({ op: "look", app: "Numbers" })).rejects.toThrow(/Nobody is working/);
     }
     // whoever holds the agent's token: no request, the right one without its key, with a wrong key, or with that key on another
     for (const named of [undefined, mine.id, `${mine.id}.`, `${mine.id}.${"x".repeat(32)}`, `${others[0].id}.${mine.key}`]) {
-      await expect(new WispClient({ url, token: agentToken, runId: named }).mac({ op: "apps" })).rejects.toThrow(/Nobody is working/);
+      await expect(new WispClient({ url, token: agentToken, runId: named }).mac({ op: "look", app: "Numbers" })).rejects.toThrow(/Nobody is working/);
     }
     // the inner name for the key can't be sent from outside
-    const sneaky = await fetch(url + "/api/work/mac/act", { method: "POST", headers: { authorization: `Bearer ${agentToken}`, "content-type": "application/json", "x-wisp-run": mine.id, "x-bubble-run-key": mine.key! }, body: JSON.stringify({ op: "apps" }) });
+    const sneaky = await fetch(url + "/api/work/mac/act", { method: "POST", headers: { authorization: `Bearer ${agentToken}`, "content-type": "application/json", "x-wisp-run": mine.id, "x-bubble-run-key": mine.key! }, body: JSON.stringify({ op: "look", app: "Numbers" }) });
     expect(sneaky.status).toBe(409);
     expect(mac.heard).toEqual([]);
-    expect((await mine.api.mac({ op: "apps" })).ok).toBe(true);
+    expect((await mine.api.mac({ op: "look", app: "Numbers" })).ok).toBe(true);
     // finished: the key is no good any more
     hub.store.setRunStatus(mine.id, "done");
-    await expect(mine.api.mac({ op: "apps" })).rejects.toThrow(/Nobody is working/);
+    await expect(mine.api.mac({ op: "look", app: "Numbers" })).rejects.toThrow(/Nobody is working/);
     await end(id);
     mac.stop();
   });
@@ -159,7 +159,7 @@ describe("working on a person's own Mac", () => {
   it("nobody else can act, end it or answer for it", async () => {
     const { id } = await share();
     const { api } = ask(ownerId, dm);
-    expect((await call("POST", "/api/work/mac/act", ownerToken, { op: "apps" })).status).toBe(403);
+    expect((await call("POST", "/api/work/mac/act", ownerToken, { op: "look", app: "Numbers" })).status).toBe(403);
     expect((await call("POST", `/api/work/mac/${id}/end`, memberToken, { apps: ["Numbers"] })).status).toBe(200);
     expect((await api.macWork()).on).toBe(true);
     expect((await call("POST", `/api/work/mac/${id}/answers/nope`, memberToken, { ok: true })).status).toBe(404);
@@ -250,7 +250,7 @@ describe("the agent's tools for it", () => {
     // someone else's request at the same time isn't even told about them
     expect((await (await connect(ask(memberId, memberDm).api)).listTools()).tools.some((t) => t.name.startsWith("mac_"))).toBe(false);
     client = await connect(ask(ownerId, dm).api);
-    expect((await client.listTools()).tools.filter((t) => t.name.startsWith("mac_")).map((t) => t.name).sort()).toEqual(["mac_apps", "mac_do", "mac_look"]);
+    expect((await client.listTools()).tools.filter((t) => t.name.startsWith("mac_")).map((t) => t.name).sort()).toEqual(["mac_do", "mac_look"]);
     const filled = await client.callTool({ name: "mac_do", arguments: { app: "Numbers", do: "fill", look: 3, n: 2, text: "Green Gate" } });
     expect(words(filled)).toMatch(/It now says "Green Gate"[\s\S]*Look 3 at Numbers/);
     expect(mac.heard.map((h) => h.request.op)).toEqual(["fill", "look"]);

@@ -89,9 +89,8 @@ describe("what an agent may do on this Mac", () => {
     expect(missing).toMatchObject({ code: "not-open" });
     expect(askPerson).not.toHaveBeenCalled();
     // and it never says which others are open: that's theirs to tell
-    expect(JSON.stringify([missing, await hands.act(id, { op: "look", app: "a" }), await hands.act(id, { op: "apps" })])).not.toMatch(/Numbers|Mail|Terminal/);
-    await hands.act(id, { op: "look", app: "Mail" });
-    expect((await hands.act(id, { op: "apps" })).apps).toEqual([{ name: "Mail" }]);
+    expect(JSON.stringify([missing, await hands.act(id, { op: "look", app: "a" })])).not.toMatch(/Numbers|Mail|Terminal/);
+    expect(await hands.act(id, { op: "apps" })).toMatchObject({ ok: false });
   });
 
   it("finds the one app a short name can mean, and asks which when there are two", async () => {
@@ -214,7 +213,11 @@ describe("the steps that can't be taken back", () => {
     const g = await shop({ editable: true, role: "text area", value: "On my way" }, () => { g.helpers[0].about = { dialog: false, editable: true, role: "text area", value: "I quit" }; return true; });
     expect(await g.step({ op: "key", keys: "Enter" })).toMatchObject({ code: "stale" });
     expect(g.askPerson.mock.calls[0][0]).toMatchObject({ ask: "press Return", detail: "On my way" });
-    expect([...f.did(), ...g.did()]).toEqual([]);
+    // also when it changed further on than the question shows
+    const h = await shop({ editable: true, role: "text area", value: "Dear all…", mark: "900 1" }, () => { h.helpers[0].about.mark = "900 2"; return true; });
+    h.helpers[0].about = { ...h.helpers[0].about };
+    expect(await h.step({ op: "key", keys: "Enter" })).toMatchObject({ code: "stale" });
+    expect([...f.did(), ...g.did(), ...h.did()]).toEqual([]);
   });
   it("never pastes, never types a list of lines where Return might send, never types into nothing", async () => {
     const f = await shop({ editable: true, role: "text area" });
