@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DriveEntry, DriveTrashEntry } from "@bubble-ai/core/src/drive.ts";
 import { useFileActions } from "./actions.tsx";
-import { askable, askMessage } from "./doc/AskBar.tsx";
+import { askable, askMessage } from "./AskAgent.tsx";
 import { DocView, saveWords } from "./doc/DocView.tsx";
 import { Column, openFolders, shownRoots } from "./Column.tsx";
 import { FolderView } from "./FolderView.tsx";
@@ -136,7 +136,7 @@ describe("asking an agent", () => {
     expect(askable(agents, "people/usr_sam/x.md", "usr_me", null)).toEqual([]);
   });
   it("sends the words with the doc's path", () => {
-    expect(askMessage("  Add Saturday ", "people/usr_me/Rota.md", "agt_atlas", who)).toBe("Add Saturday\n\nThe doc: `person/Rota.md`");
+    expect(askMessage("  Add Saturday ", "doc", "people/usr_me/Rota.md", "agt_atlas", who)).toBe("Add Saturday\n\nThe doc: `person/Rota.md`");
   });
 });
 

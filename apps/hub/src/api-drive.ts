@@ -33,6 +33,8 @@ const size = z.number().finite().min(1).max(20_000);
 const page = z.number().int().min(1).max(MAX_PDF_PAGES);
 const spot = { page, x: num, y: num };
 const box = { ...spot, width: size, height: size };
+/** A PDF of up to 20 MB sent along with an edit, as base64. */
+const MAX_SENT_PDF = 28_000_000;
 const tint = z.string().regex(/^#?[0-9a-fA-F]{6}$/, "a colour like #ff8800").optional();
 const PDF_OP = z.discriminatedUnion("type", [
   z.object({ type: z.literal("fill"), fields: z.record(z.union([z.string().max(20_000), z.boolean(), z.array(z.string().max(2000)).max(100)])) }),
@@ -43,6 +45,8 @@ const PDF_OP = z.discriminatedUnion("type", [
   // the picture comes as base64 (`data`, what a signature pad gives) or from a file (`image`: a drive path or an attachment's id)
   z.object({ type: z.literal("image"), ...spot, width: size, height: size.optional(), data: z.string().max(4_000_000).optional(), image: REF.optional() }),
   z.object({ type: z.literal("add_page"), at: page.optional(), width: size.optional(), height: size.optional() }),
+  // the pages of another PDF, given like a picture: base64 or a file (a drive path or an attachment's id)
+  z.object({ type: z.literal("add_pdf"), at: page.optional(), data: z.string().max(MAX_SENT_PDF).optional(), from: REF.optional() }),
   z.object({ type: z.literal("delete_pages"), pages: z.array(page).min(1).max(MAX_PDF_PAGES) }),
   z.object({ type: z.literal("reorder"), order: z.array(page).min(1).max(MAX_PDF_PAGES) }),
   z.object({ type: z.literal("rotate"), pages: z.array(page).min(1).max(MAX_PDF_PAGES).optional(), degrees: z.number().int().min(-270).max(270) }),
@@ -69,8 +73,8 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   };
 
   /** One route: who's asking, the input checked, and drive errors turned into answers. */
-  const route = <S extends z.ZodTypeAny>(method: "get" | "post" | "put" | "delete", url: string, schema: S, fn: (who: Who, input: z.output<S>, c: Caller, req: FastifyRequest, reply: FastifyReply) => unknown) =>
-    app[method](url, async (req, reply) => {
+  const route = <S extends z.ZodTypeAny>(method: "get" | "post" | "put" | "delete", url: string, schema: S, fn: (who: Who, input: z.output<S>, c: Caller, req: FastifyRequest, reply: FastifyReply) => unknown, options: { bodyLimit?: number } = {}) =>
+    app[method](url, options, async (req, reply) => {
       const c = need(req, reply);
       if (!c) return;
       const input = parse(schema, (method === "get" || method === "delete" ? req.query : req.body) ?? {}, reply);
@@ -234,12 +238,17 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       const f = await pdfFile(who, b.path);
       if (b.ifVersion !== undefined && b.ifVersion !== f.entry.version) throw new DriveError("This file changed since you opened it. Load it again, then save.", 409, { version: f.entry.version });
       const hide = (s: string) => (who.actor.kind === "agent" ? hub.redact(who.workspaceId, s) : s);
+      /** bytes sent along, or a file the caller may open */
+      const given = async (data: string | undefined, file: string | undefined, what: string) => {
+        if (!data === !file) throw new DriveError(`Give the ${what}, one of them.`);
+        return data ? Buffer.from(data, "base64") : file!.startsWith("file_") ? (await attachment(who, c, file!)).data : (await drive.read(who, file!)).data;
+      };
       const ops: PdfOp[] = [];
       for (const op of b.ops) {
         if (op.type === "image") {
-          if (!op.data === !op.image) throw new DriveError("Give the picture as data or image, one of them.");
-          const data = op.data ? Buffer.from(op.data, "base64") : op.image!.startsWith("file_") ? (await attachment(who, c, op.image!)).data : (await drive.read(who, op.image!)).data;
-          ops.push({ type: "image", page: op.page, x: op.x, y: op.y, width: op.width, height: op.height, data });
+          ops.push({ type: "image", page: op.page, x: op.x, y: op.y, width: op.width, height: op.height, data: await given(op.data, op.image, "picture as data or image") });
+        } else if (op.type === "add_pdf") {
+          ops.push({ type: "add_pdf", at: op.at, data: await given(op.data, op.from, "PDF as data or from") });
         } else if (op.type === "text") ops.push({ ...op, text: hide(op.text) });
         else if (op.type === "fill") ops.push({ type: "fill", fields: Object.fromEntries(Object.entries(op.fields).map(([k, v]) => [k, typeof v === "string" ? hide(v) : v])) });
         else ops.push(op);
@@ -249,6 +258,7 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       if (b.to) return drive.write(who, b.to, out, { mime: "application/pdf" });
       return drive.write(who, f.entry.path, out, { ifVersion: f.entry.version!, mime: "application/pdf", source: "pdf_edit" });
     }),
+    { bodyLimit: MAX_SENT_PDF + 2 * 1024 * 1024 },
   );
 
   route("post", "/api/drive/pdf/merge", z.object({ paths: z.array(REF).min(2).max(50), to: REF }), async (who, b) => {

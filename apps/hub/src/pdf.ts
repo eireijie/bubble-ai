@@ -44,6 +44,7 @@ export type PdfOp =
   | { type: "whiteout"; page: number; x: number; y: number; width: number; height: number }
   | { type: "image"; page: number; x: number; y: number; width: number; height?: number; data: Uint8Array }
   | { type: "add_page"; at?: number; width?: number; height?: number }
+  | { type: "add_pdf"; at?: number; data: Uint8Array }
   | { type: "delete_pages"; pages: number[] }
   | { type: "reorder"; order: number[] }
   | { type: "rotate"; pages?: number[]; degrees: number }
@@ -159,7 +160,7 @@ export async function loadPdf(bytes: Uint8Array): Promise<PDFDocument> {
     if (e instanceof EncryptedPDFError || /encrypted/i.test((e as Error).message)) throw new PdfError("This PDF is password-protected. Remove the password, then add it again.");
     throw damaged;
   }
-  if (!pages) throw damaged;
+  if (!pages) throw new PdfError("This PDF has no pages.");
   if (pages > MAX_PDF_PAGES) throw new PdfError(`This PDF has more than ${MAX_PDF_PAGES} pages, too many to edit here.`, 413);
   return doc;
 }
@@ -167,8 +168,21 @@ export async function loadPdf(bytes: Uint8Array): Promise<PDFDocument> {
 /** The document's form, without adding an empty one to a PDF that has none. */
 const formOf = (doc: PDFDocument): PDFForm | null => (doc.catalog.getAcroForm() ? doc.getForm() : null);
 
-function geometry(page: PDFPage) {
-  const box = page.getCropBox();
+/** The part of the page a viewer shows: the crop box, kept inside the media box. */
+function shownBox(page: PDFPage) {
+  // either box may be given from any two opposite corners
+  const flat = (b: { x: number; y: number; width: number; height: number }) => ({ x0: Math.min(b.x, b.x + b.width), y0: Math.min(b.y, b.y + b.height), x1: Math.max(b.x, b.x + b.width), y1: Math.max(b.y, b.y + b.height) });
+  const media = flat(page.getMediaBox());
+  const crop = flat(page.getCropBox());
+  const x = Math.max(media.x0, crop.x0);
+  const y = Math.max(media.y0, crop.y0);
+  const width = Math.min(media.x1, crop.x1) - x;
+  const height = Math.min(media.y1, crop.y1) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : { x: media.x0, y: media.y0, width: media.x1 - media.x0, height: media.y1 - media.y0 };
+}
+
+export function geometry(page: PDFPage) {
+  const box = shownBox(page);
   const r = (((page.getRotation().angle % 360) + 360) % 360) as 0 | 90 | 180 | 270;
   const turned = r === 90 || r === 270;
   return {
@@ -328,6 +342,31 @@ function ownAttributes(page: PDFPage) {
   }
 }
 
+/** Another PDF, ready to have its pages copied: filled-in forms become fixed text first, since fields don't survive copying. */
+async function addable(bytes: Uint8Array): Promise<PDFDocument> {
+  try {
+    const doc = await loadPdf(bytes);
+    return formOf(doc)?.getFields().length ? await PDFDocument.load(await editPdf(bytes, [{ type: "flatten" }])) : doc;
+  } catch (e) {
+    if (e instanceof PdfError) throw new PdfError(`The PDF you're adding can't be used. ${e.message}`, e.status);
+    throw new PdfError("The PDF you're adding is damaged.");
+  }
+}
+
+/** Take out the form fields that sit on pages about to go, so no field is left without a page. */
+function dropFields(doc: PDFDocument, pages: number[]) {
+  const form = formOf(doc);
+  if (!form) return;
+  const going = new Set(pages.flatMap((n) => doc.getPages()[n - 1].node.Annots()?.asArray() ?? []));
+  for (const field of form.getFields()) {
+    const widgets = field.acroField.getWidgets();
+    const gone = widgets.map((w, i) => (going.has(doc.context.getObjectRef(w.dict)!) ? i : -1)).filter((i) => i >= 0);
+    if (!gone.length) continue;
+    if (gone.length === widgets.length) form.removeField(field);
+    else for (const i of gone.reverse()) field.acroField.removeWidget(i);
+  }
+}
+
 async function apply(doc: PDFDocument, fonts: PdfFonts, op: PdfOp): Promise<void> {
   switch (op.type) {
     case "fill": {
@@ -394,10 +433,19 @@ async function apply(doc: PDFDocument, fonts: PdfFonts, op: PdfOp): Promise<void
       doc.insertPage(at - 1, [op.width ?? like.width, op.height ?? like.height]);
       return;
     }
+    case "add_pdf": {
+      const at = op.at ?? doc.getPageCount() + 1;
+      if (at < 1 || at > doc.getPageCount() + 1) throw new PdfError(`New pages can go at 1 to ${doc.getPageCount() + 1}.`);
+      const added = await addable(op.data);
+      if (doc.getPageCount() + added.getPageCount() > MAX_PDF_PAGES) throw new PdfError(`A PDF can't have more than ${MAX_PDF_PAGES} pages here.`, 413);
+      (await doc.copyPages(added, added.getPageIndices())).forEach((page, i) => doc.insertPage(at - 1 + i, page));
+      return;
+    }
     case "delete_pages": {
       const gone = [...new Set(op.pages)].sort((a, b) => b - a);
       for (const n of gone) pageAt(doc, n);
       if (gone.length >= doc.getPageCount()) throw new PdfError("A PDF needs at least one page.");
+      dropFields(doc, gone);
       for (const n of gone) doc.removePage(n - 1);
       return;
     }

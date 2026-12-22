@@ -1,14 +1,15 @@
-/** Put the doc in a chat's message box, as itself or as a PDF. */
+/** Put a file from Files in a chat's message box, ready to send. */
 import { useState } from "react";
 import { Users } from "lucide-react";
 import type { DriveEntry } from "@bubble-ai/core/src/drive.ts";
-import { AgentAvatar, cx, Modal } from "../../../components/ui.tsx";
-import { useStore } from "../../../store.ts";
-import { attachToDraft } from "../../ChannelView.tsx";
-import { drive } from "../driveApi.ts";
-import { chatFor, openChat } from "./chats.ts";
+import { AgentAvatar, Modal } from "../../components/ui.tsx";
+import { useStore } from "../../store.ts";
+import { attachToDraft } from "../ChannelView.tsx";
+import { chatFor, openChat } from "./doc/chats.ts";
+import { drive } from "./driveApi.ts";
 
-export function ShareDialog({ entry, onClose }: { entry: DriveEntry; onClose: () => void }) {
+/** `offerPdf`: a doc, which can also go as a PDF. */
+export function SendToChat({ entry, before, offerPdf = false, onClose }: { entry: DriveEntry; before?(): Promise<unknown>; offerPdf?: boolean; onClose(): void }) {
   const agents = useStore((s) => s.agents);
   const channels = useStore((s) => s.channels);
   const teams = channels.filter((c) => c.kind === "channel" && !c.archivedAt);
@@ -19,6 +20,7 @@ export function ShareDialog({ entry, onClose }: { entry: DriveEntry; onClose: ()
     setBusy(true);
     setError(null);
     try {
+      await before?.();
       const channelId = await chat();
       attachToDraft(channelId, await drive.share(entry.id ?? entry.path, channelId, asPdf));
       onClose();
@@ -30,11 +32,13 @@ export function ShareDialog({ entry, onClose }: { entry: DriveEntry; onClose: ()
   };
   const row = "flex w-full items-center gap-3 min-h-11 px-2 rounded-[8px] text-sm text-left hover:bg-hover disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-ring";
   return (
-    <Modal title="Share in a chat" onClose={onClose}>
-      <label className="flex items-center gap-2.5 min-h-11 text-sm">
-        <input type="checkbox" checked={asPdf} onChange={(e) => setAsPdf(e.target.checked)} className="size-4 accent-(--ink)" />
-        Send as a PDF
-      </label>
+    <Modal title="Send to a chat" onClose={onClose}>
+      {offerPdf && (
+        <label className="flex items-center gap-2.5 min-h-11 text-sm">
+          <input type="checkbox" checked={asPdf} onChange={(e) => setAsPdf(e.target.checked)} className="size-4 accent-(--ink)" />
+          Send as a PDF
+        </label>
+      )}
       {error && (
         <p role="alert" className="pb-2 text-sm text-bad">
           {error}
@@ -52,7 +56,7 @@ export function ShareDialog({ entry, onClose }: { entry: DriveEntry; onClose: ()
         {teams.map((c) => (
           <li key={c.id}>
             <button type="button" disabled={busy} className={row} onClick={() => void share(async () => c.id)}>
-              <span className={cx("grid size-6 place-items-center text-muted")} aria-hidden>
+              <span className="grid size-6 place-items-center text-muted" aria-hidden>
                 <Users size={16} />
               </span>
               <span className="truncate">{c.name}</span>

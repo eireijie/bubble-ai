@@ -13,11 +13,11 @@ import { fail, notify } from "../notice.tsx";
 import { crumbs, displayName, freeName, parentOf, resolveIn, type Who } from "../paths.ts";
 import { Bar, Blank, fileHref, PointMenu, Quiet, ToolButton, under, type MenuAt, type MenuItem } from "../parts.tsx";
 import { PeopleDialog } from "../PeopleButton.tsx";
-import { AskBar } from "./AskBar.tsx";
+import { AskAgent } from "../AskAgent.tsx";
 import { draftKeyFor, readDraft, writeDraft } from "./drafts.ts";
 import { LinkDialog } from "./LinkDialog.tsx";
 import { Saver, type Choice, type SaveState } from "./saver.ts";
-import { ShareDialog } from "./Share.tsx";
+import { SendToChat } from "../SendToChat.tsx";
 import { Surface, type Command } from "./surface.ts";
 import { VersionsDialog } from "./Versions.tsx";
 
@@ -360,11 +360,11 @@ export function DocView({ entry, who, version, onBack, changed }: DocViewProps) 
         </p>
       </div>
 
-      {first.data && !readOnly && <AskBar entry={entry} who={who} before={saved} />}
+      {first.data && !readOnly && <AskAgent entry={entry} who={who} thing="doc" before={saved} className="absolute left-1/2 -translate-x-1/2 bottom-[18px] w-[min(560px,calc(100%-32px))]" />}
 
       {menu && <PointMenu at={menu} onClose={() => setMenu(null)} />}
       {linking && <LinkDialog initial={linking.href} onClose={() => setLinking(null)} onApply={linking.apply} />}
-      {sharing && <ShareDialog entry={entry} onClose={() => setSharing(false)} />}
+      {sharing && <SendToChat entry={entry} offerPdf before={saved} onClose={() => setSharing(false)} />}
       {people && <PeopleDialog path={entry.path} who={who} access={entry.access} onClose={() => setPeople(false)} />}
       {history && (
         <VersionsDialog
