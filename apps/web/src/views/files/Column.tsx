@@ -35,7 +35,7 @@ function Row({ to, selected, indent = 0, icon, name, count, strong, drop, childr
   const [over, setOver] = useState(false);
   return (
     <a href={to} aria-current={selected ? "page" : undefined} {...dropOn(drop ?? null, setOver)} style={{ paddingLeft: 10 + indent * 22 }} className={cx(row, selected ? "bg-(--selected)" : "hover:bg-hover", over && "ring-2 ring-info")}>
-      <span className="grid w-4 shrink-0 place-items-center text-muted" aria-hidden>
+      <span className="flex w-4 h-4 shrink-0 items-center justify-center text-muted" aria-hidden>
         {icon}
       </span>
       <span className={cx("min-w-0 flex-1 truncate", strong && "font-semibold")}>{name}</span>

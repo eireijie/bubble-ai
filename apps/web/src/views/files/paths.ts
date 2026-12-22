@@ -174,3 +174,8 @@ export function parseCsv(text: string, delimiter = ",", max = 500): { rows: stri
   if (cell || row.length) rows.push([...row, cell]);
   return { rows, cut: false };
 }
+
+/** Folders first, by name; then files, the latest changed first. */
+export function inOrder<T extends { kind: string; name: string; updatedAt: string | null }>(entries: T[]): T[] {
+  return [...entries].sort((a, b) => Number(b.kind === "folder") - Number(a.kind === "folder") || (a.kind === "folder" ? 0 : (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "")) || a.name.localeCompare(b.name, undefined, { numeric: true }));
+}

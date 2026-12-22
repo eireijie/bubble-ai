@@ -12,7 +12,7 @@ import { DocView } from "./files/doc/DocView.tsx";
 import { FolderView } from "./files/FolderView.tsx";
 import { useDriveVersion, useLoad, useWho } from "./files/hooks.ts";
 import { Notices } from "./files/notice.tsx";
-import { isDocName, isDrivePath, isRoot, kindOf, parentOf, placeOf } from "./files/paths.ts";
+import { inOrder, isDocName, isDrivePath, isRoot, kindOf, parentOf, placeOf } from "./files/paths.ts";
 import { Bar, Blank, fileHref, Quiet } from "./files/parts.tsx";
 import { PdfEditor } from "./files/PdfEditor.tsx";
 import { ComputerView, StorageView } from "./files/Places.tsx";
@@ -58,7 +58,7 @@ export function FilesView({ path, onBack }: { path: string | null; onBack?: () =
   const folder = entry ? (isFile ? parentOf(entry.path) : entry.path) : "shared";
   const fallback = roots.data?.find((r) => r.path === "shared");
   const target = entry ? (entry.access === "edit" ? folder : null) : fallback?.access === "edit" ? "shared" : null;
-  const list = useLoad(entry && !isFile ? `list:${entry.path}` : null, () => drive.list(entry!.path).then((r) => r.entries), changes);
+  const list = useLoad(entry && !isFile ? `list:${entry.path}` : null, () => drive.list(entry!.path).then((r) => inOrder(r.entries)), changes);
 
   const [creating, setCreating] = useState<"doc" | "folder" | null>(null);
   const create = creating && target && (

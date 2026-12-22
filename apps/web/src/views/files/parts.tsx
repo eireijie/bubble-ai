@@ -38,7 +38,7 @@ export function Bar({ crumbs, onBack, children }: { crumbs: (Crumb | { name: str
       )}
       <nav aria-label="Where this is" className="min-w-0 flex items-center gap-2 text-sm">
         {crumbs.map((c, i) => (
-          <span key={i} className={cx("flex items-center gap-2 min-w-0", i < last && "max-md:hidden", i < last - 2 && "hidden")}>
+          <span key={i} className={cx("flex items-center gap-2 min-w-0", i < last && "max-md:hidden", i < last - 1 && "hidden")}>
             {i === last ? (
               <h1 className="truncate font-semibold text-sm max-md:text-base">{c.name}</h1>
             ) : (

@@ -88,7 +88,7 @@ export function Uploads() {
             </button>
           </div>
           {u.state === "up" && (
-            <div className="mt-1.5 h-1 rounded-full bg-chip" role="progressbar" aria-label={`Uploading ${u.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(u.part * 100)}>
+            <div className="mt-1.5 h-1 rounded-full bg-(--selected)" role="progressbar" aria-label={`Uploading ${u.name}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(u.part * 100)}>
               <div className="h-full rounded-full bg-ink" style={{ width: `${u.part * 100}%` }} />
             </div>
           )}

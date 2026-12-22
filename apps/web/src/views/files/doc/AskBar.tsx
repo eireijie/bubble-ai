@@ -91,7 +91,7 @@ export function AskBar({ entry, who, before }: { entry: DriveEntry; who: Who; be
       </button>
       <input value={words} onChange={(e) => setWords(e.target.value)} placeholder={`Ask ${agent.name} to change this doc`} aria-label={`Ask ${agent.name} to change this doc`} enterKeyHint="send" className="min-w-0 flex-1 bg-transparent text-sm max-md:text-base outline-none placeholder:text-faint" />
       {dictation.supported && (
-        <button type="button" className={cx(round, dictation.on ? "bg-ink text-panel" : "bg-chip text-muted hover:text-ink")} aria-label={dictation.on ? "Stop dictating" : "Dictate"} aria-pressed={dictation.on} title={dictation.on ? "Stop dictating" : "Dictate"} onClick={dictation.toggle}>
+        <button type="button" className={cx(round, dictation.on ? "bg-ink text-panel" : "bg-(--selected) text-muted hover:text-ink")} aria-label={dictation.on ? "Stop dictating" : "Dictate"} aria-pressed={dictation.on} title={dictation.on ? "Stop dictating" : "Dictate"} onClick={dictation.toggle}>
           {dictation.on ? <Square size={12} fill="currentColor" /> : <Mic size={14} />}
         </button>
       )}
