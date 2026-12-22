@@ -36,7 +36,7 @@ export function NameDialog({ title, label, initial = "", action, onClose, onSubm
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose} className="max-md:h-11">
+          <Button type="button" variant="ghost" onClick={onClose} className="max-md:h-11">
             Cancel
           </Button>
           <Button variant="primary" type="submit" disabled={busy || !cleanName(name)} className="max-md:h-11">
@@ -96,7 +96,7 @@ export function MoveDialog({ entry, who, onClose, onMove }: { entry: DriveEntry;
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose} className="max-md:h-11">
+          <Button type="button" variant="ghost" onClick={onClose} className="max-md:h-11">
             Cancel
           </Button>
           <Button variant="primary" onClick={move} disabled={busy || !at || at === parentOf(entry.path)} className="max-md:h-11">

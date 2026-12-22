@@ -18,11 +18,11 @@ export function LinkDialog({ initial, onClose, onApply }: { initial: string; onC
         <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="Web address" aria-label="Web address" autoFocus inputMode="url" enterKeyHint="done" autoCapitalize="none" autoCorrect="off" />
         <div className="flex justify-end gap-2">
           {initial && (
-            <Button variant="ghost" onClick={() => done("")} className="mr-auto max-md:h-11">
+            <Button type="button" variant="ghost" onClick={() => done("")} className="mr-auto max-md:h-11">
               Remove link
             </Button>
           )}
-          <Button variant="ghost" onClick={onClose} className="max-md:h-11">
+          <Button type="button" variant="ghost" onClick={onClose} className="max-md:h-11">
             Cancel
           </Button>
           <Button variant="primary" type="submit" disabled={!url.trim()} className="max-md:h-11">

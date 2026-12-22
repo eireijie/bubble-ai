@@ -118,7 +118,7 @@ export function FilesView({ path, onBack }: { path: string | null; onBack?: () =
   };
 
   return (
-    <div className="relative flex flex-1 h-full min-w-0 min-h-0" onDragOver={noDrop} onDrop={noDrop}>
+    <div data-files className="relative flex flex-1 h-full min-w-0 min-h-0" onDragOver={noDrop} onDrop={noDrop}>
       <Column
         who={who}
         path={place.kind === "drive" ? (isFile ? folder : at) : ""}

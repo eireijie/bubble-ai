@@ -525,9 +525,12 @@ export class Surface {
     }
     let blocks: Block[] = [];
     if (html) {
-      const clean = DOMPurify.sanitize(html, { ALLOWED_TAGS: PASTE_TAGS, ALLOWED_ATTR: ["href", "src", "alt", "title", "style", "start"], ALLOW_DATA_ATTR: false });
+      // data-src is how a picture copied from a doc says where it lives
+      const clean = DOMPurify.sanitize(html, { ALLOWED_TAGS: PASTE_TAGS, ALLOWED_ATTR: ["href", "src", "alt", "title", "style", "start", "data-src"], ALLOW_DATA_ATTR: false });
       // parsed apart from the page: nothing in it loads or runs
       const body = new DOMParser().parseFromString(clean, "text/html").body;
+      // a picture from somewhere else is only worth keeping if its address works from here
+      for (const img of Array.from(body.querySelectorAll("img"))) if (!img.hasAttribute("data-src") && !/^https?:/i.test(img.getAttribute("src") ?? "")) img.remove();
       blocks = readBlocks(body as unknown as DomNode, { collapse: true }).map((s: Shown) => s.block);
     }
     if (!blocks.length && text) blocks = parseDoc(text);

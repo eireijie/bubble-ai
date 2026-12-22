@@ -96,6 +96,8 @@ export function Column({ who, path, selected, roots, places, trashCount, version
   const found = useLoad(query ? `search:${query}` : null, () => drive.search(query), version);
   const input = useRef<HTMLInputElement>(null);
   const open = openFolders(path);
+  // guests can't throw anything away or bring it back
+  const guest = useStore((s) => s.me?.role === "guest");
   const storage = places.filter((p) => p.kind === "storage");
   const computers = places.filter((p) => p.kind === "computer");
   return (
@@ -184,9 +186,11 @@ export function Column({ who, path, selected, roots, places, trashCount, version
         )}
       </nav>
 
-      <div className="shrink-0 border-t border-line py-2 safe-bottom">
-        <Row to={fileHref("trash")} selected={selected === "trash"} icon={<Trash2 size={16} strokeWidth={1.75} />} name="Trash" count={trashCount ?? undefined} />
-      </div>
+      {!guest && (
+        <div className="shrink-0 border-t border-line py-2 safe-bottom">
+          <Row to={fileHref("trash")} selected={selected === "trash"} icon={<Trash2 size={16} strokeWidth={1.75} />} name="Trash" count={trashCount ?? undefined} />
+        </div>
+      )}
     </aside>
   );
 }

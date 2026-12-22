@@ -10,6 +10,7 @@ import { useWriting, type Loaded } from "./hooks.ts";
 import { crumbs, displayName, folderSize, kindOf, sizeLabel, whenLabel, type Who } from "./paths.ts";
 import { Bar, Blank, FileIcon, fileHref, PointMenu, Quiet, ToolButton, under, type MenuAt, type MenuItem } from "./parts.tsx";
 import { PeopleButton } from "./PeopleButton.tsx";
+import { useIsPhone } from "../memory/parts.tsx";
 import { addUploads, dropOn } from "./uploads.tsx";
 
 export const GRID_KEY = "wisp.files.grid";
@@ -100,6 +101,7 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
   const [over, setOver] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const actions = useFileActions(who, path, changed);
+  const phone = useIsPhone();
   const writing = useWriting(list.data);
   const { clock } = usePrefs();
   const edit = access === "edit";
@@ -138,7 +140,6 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
   const barMenu = (): MenuItem[] => {
     // the folder itself: its entry as it would be listed, for rename, move and Trash
     const self: DriveEntry = { id: null, path, name: trail.at(-1)?.name ?? "", kind: "folder", size: null, mime: null, version: null, createdAt: null, updatedAt: null, updatedBy: null, access };
-    const phone = window.matchMedia("(max-width: 767px)").matches;
     const make: MenuItem[] =
       edit && phone
         ? [
@@ -246,7 +247,7 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
                   </span>
                   <span className="block px-3 py-2">
                     <span className="block truncate text-sm font-medium">{displayName(e.name)}</span>
-                    <span className="block truncate text-xs text-muted">{e.id && writing.has(e.id) ? <Writing agentId={writing.get(e.id)!} /> : [whenLabel(e.updatedAt, new Date(), clock), meta(e)].filter(Boolean).join(" · ")}</span>
+                    <span className="block truncate text-xs text-muted">{e.id && writing.has(e.id) ? <Writing agentId={writing.get(e.id)!} /> : meta(e)}</span>
                   </span>
                 </a>
                 <span className="absolute top-1 right-1 rounded-[8px] bg-panel/90 opacity-0 group-hover:opacity-100 focus-within:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100">{more(e)}</span>
