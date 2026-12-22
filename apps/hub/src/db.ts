@@ -173,6 +173,24 @@ CREATE TABLE IF NOT EXISTS files (
   sha256 TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
   uploader_kind TEXT NOT NULL, uploader_id TEXT NOT NULL, channel_id TEXT, created_at TEXT NOT NULL
 );
+-- the drive (drive.ts): folders and files; bytes live under <data>/drive, named by their hash
+CREATE TABLE IF NOT EXISTS drive_items (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  path TEXT NOT NULL, path_key TEXT NOT NULL, parent_key TEXT NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('file','folder')), mime TEXT, size INTEGER, sha256 TEXT, version INTEGER,
+  updated_by_kind TEXT NOT NULL, updated_by_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  trashed_at TEXT, trash_id TEXT, trashed_by_kind TEXT, trashed_by_id TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS drive_items_live ON drive_items(workspace_id, path_key) WHERE trashed_at IS NULL;
+CREATE INDEX IF NOT EXISTS drive_items_parent ON drive_items(workspace_id, parent_key);
+CREATE INDEX IF NOT EXISTS drive_items_trash ON drive_items(workspace_id, trash_id);
+CREATE TABLE IF NOT EXISTS drive_versions (
+  item_id TEXT NOT NULL REFERENCES drive_items(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+  sha256 TEXT NOT NULL, size INTEGER NOT NULL, mime TEXT NOT NULL, by_kind TEXT NOT NULL, by_id TEXT NOT NULL,
+  at TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', kept INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (item_id, version)
+);
+CREATE INDEX IF NOT EXISTS drive_versions_blob ON drive_versions(sha256);
 CREATE TABLE IF NOT EXISTS connectors (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('mcp-stdio','mcp-http','secret')), catalog_id TEXT,
