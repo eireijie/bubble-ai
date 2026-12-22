@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#fefdfc" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Bubble AI" />
@@ -30,19 +30,44 @@
           root.dataset.text = s === "small" || s === "large" ? s : "default";
           if (localStorage.getItem("wisp.motion") === "reduce") root.dataset.motion = "reduce";
         } catch (e) {}
-        if (m === "dark") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#191714");
+        if (m === "dark") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#121212");
       })();
     </script>
     <style>
       html { background: #fff; color: #a3a3a3; }
-      html[data-mode="dark"] { background: #191714; color: #6b6b6b; }
+      html[data-mode="dark"] { background: #121212; color: #6b6b6b; }
+      /* only when loading takes a moment: a quick start goes straight to the app */
+      .mark { opacity: 0; animation: mark-in 0.2s ease-out 0.35s forwards; }
+      @keyframes mark-in { to { opacity: 1; } }
+      .mark .base { fill: #f7f7f5; }
+      .mark .eye { fill: #141414; }
+      .mark stop:is(.g0, .g1, .g2) { stop-color: #8fb4ff; }
+      .mark .g0 { stop-opacity: 0.14; } .mark .g1 { stop-opacity: 0.3; } .mark .g2 { stop-opacity: 0.52; }
+      html[data-mode="dark"] .mark .base { fill: #161616; }
+      html[data-mode="dark"] .mark .eye { fill: #f4f4f2; }
+      html[data-mode="dark"] .mark .g0 { stop-opacity: 0.18; } html[data-mode="dark"] .mark .g1 { stop-opacity: 0.34; } html[data-mode="dark"] .mark .g2 { stop-opacity: 0.56; }
     </style>
   </head>
   <body>
     <div id="root">
       <div role="status" style="position: fixed; inset: 0; display: grid; place-items: center">
-        <svg viewBox="22 10 76 104" width="88" height="88" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path class="loader-draw" pathLength="100" d="M30 60 C30 32 44 18 60 18 C76 18 90 32 90 60 L90 96 Q85 104 80 96 Q75 88 70 96 Q65 104 60 96 Q55 88 50 96 Q45 104 40 96 Q35 88 30 96 Z" />
+        <!-- the app's own mark (AppMark in components/ui.tsx), the size its loader draws it, so one takes over from the other -->
+        <svg class="mark" viewBox="0 0 64 64" width="72" height="72" aria-hidden="true">
+          <defs>
+            <radialGradient id="mark-g" cx="32" cy="28.8" r="51.2" gradientUnits="userSpaceOnUse">
+              <stop offset="0" class="g0" /><stop offset=".7" class="g1" /><stop offset="1" class="g2" />
+            </radialGradient>
+            <linearGradient id="mark-r" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stop-color="#bf86ff" /><stop offset=".25" stop-color="#ff7cc4" /><stop offset=".45" stop-color="#7fb0ff" /><stop offset=".65" stop-color="#6fe8c0" /><stop offset=".82" stop-color="#ffe27a" /><stop offset="1" stop-color="#ff9c80" />
+            </linearGradient>
+            <radialGradient id="mark-h"><stop offset="0" stop-color="#fff" stop-opacity=".75" /><stop offset="1" stop-color="#fff" stop-opacity="0" /></radialGradient>
+          </defs>
+          <circle class="base" cx="32" cy="32" r="32" />
+          <circle fill="url(#mark-g)" cx="32" cy="32" r="32" />
+          <ellipse fill="url(#mark-h)" cx="19.84" cy="12.8" rx="8.96" ry="4.48" />
+          <circle cx="32" cy="32" r="31.04" fill="none" stroke="url(#mark-r)" stroke-width="1.92" />
+          <ellipse class="eye" cx="24.64" cy="29.28" rx="5.44" ry="10.72" />
+          <ellipse class="eye" cx="44.48" cy="29.28" rx="5.44" ry="10.72" />
         </svg>
       </div>
     </div>
