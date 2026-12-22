@@ -4,6 +4,13 @@
 // command, and the answer in pieces. FAKE_CODEX_MODE=no-server exits like a Codex without one.
 import readline from "node:readline";
 
+// FAKE_CODEX_REFUSES=a,b: those models aren't this account's; the one asked for is `-c model="x"`, else the config's
+const refuses = (process.env.FAKE_CODEX_REFUSES ?? "").split(",").filter(Boolean);
+if (process.argv[2] === "debug" && refuses.length) {
+  process.stdout.write(JSON.stringify({ models: [["gpt-c", 3], ["gpt-b", 1], ["gpt-hidden", 0], ["gpt-a", 2]].map(([slug, priority]) => ({ slug, priority, display_name: slug.toUpperCase(), visibility: slug === "gpt-hidden" ? "hide" : "list" })) }));
+  process.exit(0);
+}
+const asked = process.argv.map((a) => /^model="(.+)"$/.exec(a)?.[1]).find(Boolean) ?? process.env.FAKE_CODEX_DEFAULT;
 if (process.argv[2] !== "app-server" || process.env.FAKE_CODEX_MODE === "no-server") {
   process.stderr.write(`error: unrecognized subcommand '${process.argv[2]}'\n`);
   process.exit(2);
@@ -33,6 +40,12 @@ rl.on("line", (line) => {
   if (m.method === "turn/start") {
     send({ id: m.id, result: { turn: { id: "turn_1", status: "inProgress" } } });
     if (process.env.FAKE_CODEX_MODE === "steer") return;
+    if (refuses.includes(asked)) {
+      const message = JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message: `The '${asked}' model is not supported when using Codex with a ChatGPT account.`, code: "model_not_found" } });
+      note("error", { threadId: thread, error: { message }, willRetry: false });
+      note("turn/completed", { threadId: thread, turn: { id: "turn_1", status: "failed", error: { message } } });
+      return;
+    }
     const t = { threadId: thread, turnId: "turn_1" };
     note("item/started", { ...t, item: { type: "agentMessage", id: "a1", text: "" } });
     note("item/agentMessage/delta", { ...t, itemId: "a1", delta: "Looking " });

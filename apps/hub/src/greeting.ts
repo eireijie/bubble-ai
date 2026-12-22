@@ -170,6 +170,16 @@ const greetRun = (hub: Hub, agentId: string) => hub.store.db.prepare("SELECT id 
 export type GreetResult = { status: "already"; messageId: string | null } | { status: "writing"; runId: string } | { status: "sent"; messageId: string } | { status: "skipped" } | { status: "signin" };
 
 /**
+ * Why the agent couldn't write its own hello, in plain words, when its last try failed or ran out of
+ * time (Bubble AI's plain hello stands in then); null when it did, or hasn't tried on this AI.
+ */
+function helloProblem(hub: Hub, agent: Agent, userId: string): string | null {
+  const last = hub.store.db.prepare("SELECT status, error FROM runs WHERE agent_id = ? AND kind = 'greet' ORDER BY created_at DESC, rowid DESC LIMIT 1").get(agent.id) as { status: string; error: string | null } | undefined;
+  if (last?.status === "failed") return hub.explainFailure(agent, last.error ?? "", userId);
+  return last?.status === "cancelled" ? `${harnessLabel(agent.harness)} took too long to answer.` : null;
+}
+
+/**
  * The last hello run failed because its AI's sign-in had expired (a status check can still say
  * "signed in", as Claude Code does for an OAuth session it can't refresh). Its channel, so the
  * hello can be tried again once the person signs in.
@@ -220,6 +230,9 @@ export function greetWithMemory(hub: Hub, agent: Agent, userId: string, retry = 
     if (s.greetingId) {
       if (retry && !(s.greetingVerified && s.greetingRoute === greetingRoute(agent)) && hub.agentAvailable(agent) && !hub.signInNeeded(agent) && !hub.connectionWithheld(agent) && !hub.whyNotAllowed(agent, userId) && !hub.limits.reached(agent)) {
         store.updateAgent(agent.id, { settings: { setup: { ...s, greetingId: undefined } } });
+        // Bubble AI's stand-in hello makes way for the agent's own, unless they've already talked
+        const standIn = s.greetingVerified ? undefined : store.message(s.greetingId);
+        if (standIn && store.messages(s.channelId, { limit: 2 }).length === 1) hub.removeMessage(standIn);
         return startGreetRun(hub, store.agent(agent.id)!, s.channelId, userId);
       }
       return { status: "already", messageId: s.greetingId };
@@ -503,7 +516,11 @@ export function registerSetupApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!body) return;
     const welcome = body.offline ? greetNewAgent(hub, agent, c.actor.id, true) : null;
     const result: GreetResult = body.offline ? (welcome ? { status: "sent", messageId: welcome.id } : { status: "already", messageId: agent.settings.setup?.greetingId ?? null }) : greetWithMemory(hub, agent, c.actor.id, !!body.retry);
-    return { ...result, verified: !!hub.store.agent(agent.id)?.settings.setup?.greetingVerified && hub.store.agent(agent.id)?.settings.setup?.greetingRoute === greetingRoute(agent) };
+    const setup = hub.store.agent(agent.id)?.settings.setup;
+    const verified = !!setup?.greetingVerified && setup.greetingRoute === greetingRoute(agent);
+    // a hello Bubble AI said for it isn't the AI working: say why it couldn't
+    const problem = !verified && !body.offline && (result.status === "already" || result.status === "sent") ? helloProblem(hub, agent, c.actor.id) : null;
+    return { ...result, verified, ...(problem ? { problem } : {}) };
   });
 
   /** What the agent read in the person's apps before its hello (setup.read): for that person only, since it can hold names from their texts. */

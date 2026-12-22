@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CHANNEL_SETTINGS, builtinRules, channelTeams, covers, pickReviewer, teamChain, teamOf, teamProblem, LoopGuard, parseMentions, parseSubjectKey, accessChecker, signInProblem, plainFailure, aiToolMissing, startupRules, subjectKey, type AccessRule, type Channel, type ChannelTeam, type Viewer } from "../src/index.ts";
+import { modelRefused, DEFAULT_CHANNEL_SETTINGS, builtinRules, channelTeams, covers, pickReviewer, teamChain, teamOf, teamProblem, LoopGuard, parseMentions, parseSubjectKey, accessChecker, signInProblem, plainFailure, aiToolMissing, startupRules, subjectKey, type AccessRule, type Channel, type ChannelTeam, type Viewer } from "../src/index.ts";
 
 describe("parseMentions", () => {
   it("finds handles, ignores emails and code", () => {
@@ -201,6 +201,20 @@ describe("plainFailure", () => {
     expect(plainFailure("Error: ENOENT: no such file or directory, open '/x/y'")).toContain("Try again");
     expect(plainFailure("harness crashed\n    at foo (/a/b.js:1:1)")).toBe("harness crashed");
     expect(plainFailure("")).toBe("It stopped before it finished.");
+  });
+  it("says what a service's error says, never its code", () => {
+    const refused = JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message: "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.", code: "model_not_found" } });
+    expect(modelRefused(refused)).toBe("gpt-6.3-astra");
+    expect(plainFailure(refused, "codex")).toBe("Codex can't use gpt-6.3-astra with this account. Choose another model.");
+    expect(modelRefused("There's an issue with the selected model (claude-x-9). It may not exist or you may not have access to it.")).toBeNull();
+    expect(modelRefused("You do not have access to model gpt-9-pro")).toBe("gpt-9-pro");
+    expect(modelRefused("The model `gpt-9` does not exist")).toBe("gpt-9");
+    expect(modelRefused("Your repo's data model is fine; file not in the folder")).toBeNull();
+    expect(plainFailure('API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded, try again soon"}}')).toBe("Overloaded, try again soon");
+    expect(plainFailure('400 {"detail":"Bad request"}')).toBe("Bad request");
+    expect(plainFailure('{"error":{"message":"{\\"error\\":{\\"message\\":\\"Inner words\\"}}"}}')).toBe("Inner words");
+    expect(plainFailure('boom {"error":{"message":"Cut \\"off\\" here","co')).toBe('Cut "off" here');
+    expect(plainFailure("unexpected token { in config")).toBe("unexpected token { in config");
   });
   it("says once, plainly, when the AI tool isn't on the device", () => {
     expect(aiToolMissing("spawn codex ENOENT")).toBe(true);

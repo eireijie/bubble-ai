@@ -238,6 +238,21 @@ describe("a failed sign-in does not finish", () => {
     expect(stages).toEqual(["signin", "hello"]);
     expect(greets).toBe(3);
   });
+  it("isn't ready when Bubble AI had to say hello for it: says why, and only the first ask tries again", async () => {
+    const asked: unknown[] = [];
+    let greets = 0;
+    const api = vi.fn(async (m: string, _p: string, body?: unknown) => (m === "GET" ? { signedIn: true } : (asked.push(body), ++greets < 2 ? { status: "writing" } : { status: "already", verified: false, problem: "Codex can't use gpt-9 with this account. Choose another model." })));
+    const r = await checkAI(o, () => true, () => {}, { api: api as never, wait: async () => {}, now: () => 0 });
+    expect(r).toEqual({ ok: false, problem: "Codex can't use gpt-9 with this account. Choose another model." });
+    expect(asked).toEqual([{ retry: true }, { retry: false }]);
+  });
+  it("introduces the person once, even when they do it themselves", () => {
+    expect(helloMessage("Juno", "Maya Fields", "I'm Maya. I run a bakery.")).toBe("Hi Juno. I'm Maya. I run a bakery.");
+    expect(helloMessage("Juno", "Maya Fields", "my name’s maya and I bake")).toBe("Hi Juno. my name’s maya and I bake");
+    expect(helloMessage("Juno", "Maya Fields", "I run a bakery.")).toBe("Hi Juno, I'm Maya. I run a bakery.");
+    expect(helloMessage("Juno", "May", "I'm Maya's sister")).toBe("Hi Juno, I'm May. I'm Maya's sister");
+    expect(helloMessage("Juno", "Zoë (QA)", "I'm Zoë, hi")).toBe("Hi Juno. I'm Zoë, hi");
+  });
   it("says nothing once nobody is waiting", async () => {
     expect(await checkAI(o, () => false, () => {}, io(() => ({ signedIn: true })))).toBeNull();
   });

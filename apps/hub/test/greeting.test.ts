@@ -415,15 +415,30 @@ describe("verified first conversation", () => {
     const signIn = vi.spyOn(hub, "signInNeeded").mockReturnValue(null);
     await owner.request("POST", `/api/agents/${id}/greet`, {});
     await idle();
-    expect(await owner.request("POST", `/api/agents/${id}/greet`, {})).toMatchObject({ status: "already", verified: false });
-    const count = said(id).length;
+    // and says why, for whoever is setting it up
+    expect(await owner.request("POST", `/api/agents/${id}/greet`, {})).toMatchObject({ status: "already", verified: false, problem: "Synthetic inference failure" });
+    expect(said(id)).toHaveLength(1);
     onReply = async () => "Hello from a real test harness run";
     expect(await owner.request("POST", `/api/agents/${id}/greet`, { retry: true })).toMatchObject({ status: "writing", verified: false });
     await idle();
-    expect(await owner.request("POST", `/api/agents/${id}/greet`, {})).toMatchObject({ status: "already", verified: true });
-    expect(said(id).length).toBeGreaterThan(count);
+    const real = await owner.request<Record<string, unknown>>("POST", `/api/agents/${id}/greet`, {});
+    expect(real).toMatchObject({ status: "already", verified: true });
+    expect(real.problem).toBeUndefined();
+    // one hello, its own: the stand-in made way
+    expect(said(id).map((m) => m.body)).toEqual(["Hello from a real test harness run"]);
     hub.store.updateAgent(id, { model: "a-different-model" });
     expect(await owner.request("POST", `/api/agents/${id}/greet`, {})).toMatchObject({ verified: false });
+    // once they've talked, trying again takes nothing away
+    onReply = async () => { throw new Error("Synthetic inference failure"); };
+    const talked = await make("readiness-talked", { greet: "later" });
+    await owner.request("POST", `/api/agents/${talked}/greet`, {});
+    await idle();
+    onReply = async () => "Sure";
+    await answer(talked, "Hi there");
+    const before = said(talked).map((m) => m.body);
+    await owner.request("POST", `/api/agents/${talked}/greet`, { retry: true });
+    await idle();
+    expect(said(talked).map((m) => m.body).slice(0, before.length)).toEqual(before);
     signIn.mockRestore();
   });
   it("keeps a Simple introduction to at most three replies", async () => {

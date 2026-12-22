@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { codex, codexAppServerArgs, codexServerEvent, newServerRunState, parseCodexLine, withoutImages, type AdapterEvent } from "../src/index.ts";
@@ -23,6 +25,42 @@ describe("Codex through its app server", () => {
     // the picture a tool returned isn't kept as base64 in the message
     expect(JSON.stringify(events)).not.toContain("iVBORw0KGgo");
     expect(events.find((e) => e.type === "usage")).toMatchObject({ inputTokens: 220, cachedInputTokens: 140, outputTokens: 19 });
+  });
+
+  describe("when Codex's own settings name a model this account can't use", () => {
+    const refused = async (refuses: string, extra: Record<string, unknown> = {}, config = 'model = "gpt-old"\n[x]\nmodel = "no"\n') => {
+      const home = await fs.mkdtemp(path.join(os.tmpdir(), "codex-home-"));
+      await fs.writeFile(path.join(home, "config.toml"), config);
+      process.env.FAKE_CODEX_REFUSES = refuses;
+      const env = { CODEX_HOME: home, FAKE_CODEX_REFUSES: refuses, FAKE_CODEX_DEFAULT: "gpt-old" };
+      const go = async () => {
+        const events: AdapterEvent[] = [];
+        const result = await { ...codex, binary: FAKE }.run({ prompt: "hi", cwd: process.cwd(), env, ...extra }, (e) => events.push(e)).then((r) => r.finalText, (e: Error) => e);
+        return { result, events, said: events.filter((e) => e.type === "status").map((e) => (e as { text: string }).text), errors: events.filter((e) => e.type === "error").length };
+      };
+      return { go, end: () => (delete process.env.FAKE_CODEX_REFUSES, fs.rm(home, { recursive: true, force: true })) };
+    };
+    it("uses the best one it can, says so once, and goes straight to it next time", async () => {
+      const t = await refused("gpt-old,gpt-b");
+      expect(await t.go()).toMatchObject({ result: "A red triangle on yellow.", said: ["This account can't use gpt-old. Using GPT-A."], errors: 0 });
+      expect(await t.go()).toMatchObject({ result: "A red triangle on yellow.", said: [], errors: 0 });
+      await t.end();
+    }, 60_000);
+    it("never swaps a model a person picked, or another service's", async () => {
+      const picked = await refused("gpt-mine", { model: "gpt-mine" });
+      expect((await picked.go()).result).toMatchObject({ message: expect.stringContaining("gpt-mine") });
+      await picked.end();
+      const other = await refused("gpt-old", {}, 'model = "gpt-old"\nmodel_provider = "mine"\n');
+      expect((await other.go()).result).toBeInstanceOf(Error);
+      await other.end();
+    }, 60_000);
+    it("says so when none of them work", async () => {
+      const t = await refused("gpt-old,gpt-a,gpt-b,gpt-c");
+      const r = await t.go();
+      expect(r.result).toMatchObject({ message: expect.stringContaining("gpt-old") });
+      expect(r).toMatchObject({ said: [], errors: 1 });
+      await t.end();
+    }, 60_000);
   });
 
   it("falls back to codex exec when this Codex has no app server", async () => {

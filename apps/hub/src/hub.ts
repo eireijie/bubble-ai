@@ -1235,7 +1235,7 @@ export class Hub {
     const inVm = agent.settings.runIn === "computer" && !!agent.computerId;
     const device = inVm ? this.store.computer(agent.computerId!)?.name : agent.nodeId ? this.store.node(agent.nodeId)?.name : undefined;
     if (reason !== "error") return runFailureLine(reason, agent.harness, device);
-    const first = plainFailure(error).split(/\n|(?<=[.!?])\s/)[0]?.trim() ?? "";
+    const first = plainFailure(error, agent.harness, device).split(/\n|(?<=[.!?])\s/)[0]?.trim() ?? "";
     if (!first || /^(cancelled|stopped)/i.test(first)) return "";
     const line = first.length > 140 ? `${first.slice(0, 139).trimEnd()}…` : first;
     return /[.!?…]$/.test(line) ? line : `${line}.`;
