@@ -52,7 +52,7 @@ import { MacWork } from "./mac-work.ts";
 import { ChatPlacements } from "./chat-placement.ts";
 import { Sessions } from "./sessions.ts";
 import { Widgets } from "./widgets.ts";
-import { stoppedWorkNote } from "./voice-stop.ts";
+import { saysStop, stopTypedWork, stoppedWorkNote } from "./voice-stop.ts";
 
 const CONTEXT_MESSAGES = 20;
 /** How long a reply on a device holds back the next one in its chat before the chat is let go (a device that lost the run). */
@@ -1617,6 +1617,8 @@ export class Hub {
       this.answerCommand(agent, msg, threadId);
       return null;
     }
+    // "stop" in the chat stops what they had it doing there, as talking over it does on a call
+    stopTypedWork(this, msg, { agentId, threadId });
     const { runId, folded } = this.startReply(agentId, msg, threadId, requestedBy);
     if (msg.author.kind === "user") {
       this.background.heardFrom(agentId, msg.author.id);
@@ -2727,6 +2729,7 @@ export class Hub {
         ? `Your own shell and file tools can read anywhere and reach the web, but change files only in your working folder (and folders the person named at the device). To save or change a file anywhere else on a computer, use device_write or device_copy with that device's name. Apps that keep their data elsewhere, a browser above all, won't start from your shell: for a web page you need to see, click through or screenshot, use the computer tools.`
         : "",
       background ? "" : `To hand work to another agent, use task_delegate; its result comes back to you in this chat by itself, so end your turn instead of waiting. To run a team that works in steps, use team_run. To ask another agent a quick question, start a message with its @handle and ask ("@luna what number did you give?"). Mentioning agents anywhere else, or telling them things, wakes nobody: don't thank or acknowledge other agents.`,
+      background ? "" : `Files is where you and people here keep documents: drive_list, drive_read (dest_dir copies a file to your computer, for a big one you want to work on), drive_write (docs are .md), pdf_read and pdf_edit. Put a report or a long table in a doc there and say the short version in chat. To send a doc as a PDF, call drive_share_to_chat with as_pdf; don't make the PDF yourself.`,
       background ? "" : `To send a file you made (a report, an image, a spreadsheet), call file_upload with its path; it's attached to your reply. Only say a file is attached after file_upload succeeded.`,
       asks.length
         ? `Before any of these that nobody asked for in so many words: ${asks.join("; ")}, ask first with approval_request and end your turn; you'll be woken with the answer. Ask about anything else that's hard to undo, too. device_delete asks by itself (a card listing the files): don't ask again first.`
@@ -2765,7 +2768,7 @@ export class Hub {
       discussion ? `\n${discussion}` : "",
       background,
       background ? "" : trigger.replyTo ? `\nThis message replies to ${this.displayName(trigger.replyTo.author)}'s earlier message${trigger.replyTo.deleted ? " (since deleted)" : `: "${trigger.replyTo.snippet}"`}.` : "",
-      background || !isVoiceMessage(trigger) ? "" : `\n${VOICE_CALL_NOTE}${"id" in trigger ? stoppedWorkNote(store, agent.id, trigger) : ""}`,
+      background || !isVoiceMessage(trigger) ? ("id" in trigger && saysStop(trigger.body) ? stoppedWorkNote(store, agent.id, trigger) : "") : `\n${VOICE_CALL_NOTE}${"id" in trigger ? stoppedWorkNote(store, agent.id, trigger) : ""}`,
       background ? "" : newMessages(this.displayName(trigger.author), folded, { ...trigger, body: command?.via === "prompt" && !folded.length ? skillRequest(command.name, command.args) : trigger.body }, edits) + taskInstructions(store, agent.id, trigger) + taskReportFor(this, agent.id, trigger),
     ]
       .filter(Boolean)

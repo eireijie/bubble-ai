@@ -17,7 +17,7 @@
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --ground: #121212; --panel: #191919; --card: #212121; --control: #2b2b2b; --control-line: rgb(255 255 255 / 0.1);
+      --ground: #121212; --panel: #121212; --card: #212121; --control: #2b2b2b; --control-line: rgb(255 255 255 / 0.1);
       --ink: #f2f2f2; --muted: #a1a1a1; --faint: #8e8e8e; --line: rgb(255 255 255 / 0.07);
       --accent: #f2f2f2; --accent-ink: #121212; --chip: #2b2b2b; --blue: #0a84ff; --link: #9ec5ff;
       --bad: #ff6b6b; --ok: #5bd68a; --tile: #2f2f2f; --off: #3c3c3c;
@@ -168,8 +168,7 @@
   .seg[data-on=""]::before { opacity: 0; }
   #welcome { position: relative; }
   #pick-mark { position: absolute; left: 0; right: 0; border: 1px solid var(--ink); border-radius: 8px; pointer-events: none; transition: top 450ms cubic-bezier(0.22, 1, 0.36, 1), height 450ms cubic-bezier(0.22, 1, 0.36, 1); }
-  #welcome .choice[aria-pressed="true"] { border-color: var(--ink); }
-  #pick-mark { display: none; }
+  #welcome .choice[aria-pressed="true"] { border-color: var(--line); }
   /* what the host says on the first screen, beside it */
   .say { position: absolute; z-index: 2; max-width: 196px; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font-size: 13px; line-height: 1.35; box-shadow: 0 6px 18px rgb(0 0 0 / 0.08); animation: say 450ms cubic-bezier(0.22, 1, 0.36, 1) both; }
   @keyframes say { from { opacity: 0; translate: 0 6px; } }
@@ -305,22 +304,29 @@
   </div>
   <header>
     <div>
-      <h1 id="title">Start your Bubble</h1>
-      <p id="subtitle">Meet your agents here. Add cloud hosting or another device later.</p>
+      <h1 id="title">Where should your agents live?</h1>
+      <p id="subtitle"></p>
     </div>
   </header>
 
   <div id="welcome" class="choices" hidden>
+    <div class="q">
+      <p id="q-on">On all day?</p>
+      <div class="seg" role="radiogroup" aria-labelledby="q-on">
+        <button type="button" role="radio" data-q="on" data-v="no">No</button>
+        <button type="button" role="radio" data-q="on" data-v="yes">Yes</button>
+      </div>
+    </div>
     <span id="pick-mark" aria-hidden="true"></span>
-    <button class="choice" id="pick-create" aria-pressed="false">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 20h20"/></svg>
-      <span class="text"><strong>On this computer<span class="tag rec" id="rec-self" hidden>Recommended</span></strong><span>No Bubble hosting fee · runs while awake</span><span class="why" id="why-self" hidden>Because this computer stays on.</span></span>
-    </button>
     <button class="choice" id="pick-cloud" aria-pressed="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9.5a4.25 4.25 0 0 1-.5 8.5Z"/></svg>
-      <span class="text"><strong>Cloud<span class="tag rec" id="rec-cloud" hidden>Recommended</span></strong><span>Optional cloud hosting · estimated $24/mo</span><span class="why" id="why-cloud" hidden></span></span>
+      <span class="text"><strong>Cloud<span class="tag rec" id="rec-cloud" hidden>Recommended</span></strong><span>Always on · about $24/mo</span><span class="why" id="why-cloud" hidden></span></span>
     </button>
-    <label class="here"><input type="checkbox" id="use-here" role="switch" checked /><span>Run AI programs on this device (no screen control)</span></label>
+    <button class="choice" id="pick-create" aria-pressed="false">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 20h20"/></svg>
+      <span class="text"><strong>Self-Host<span class="tag rec" id="rec-self" hidden>Recommended</span></strong><span>Free · while it's awake</span><span class="why" id="why-self" hidden>Because this computer stays on.</span></span>
+    </button>
+    <label class="here"><input type="checkbox" id="use-here" role="switch" checked /><span>Let agents use this computer</span></label>
     <div class="push"></div>
     <button class="primary wide" id="welcome-go">Continue</button>
     <button class="link wide" id="pick-join">Join a Bubble AI I already have</button>
@@ -498,7 +504,7 @@
     const on = $(choice === "cloud" ? "pick-cloud" : "pick-create");
     // next frame, once the screen is shown and laid out (straight away where there are no frames)
     (window.requestAnimationFrame?.bind(window) ?? ((fn) => fn()))(() => Object.assign($("pick-mark").style, { top: `${on.offsetTop}px`, height: `${on.offsetHeight}px` }));
-    $("welcome-go").textContent = `Continue with ${choice === "cloud" ? "Cloud" : "this computer"}`;
+    $("welcome-go").textContent = `Continue with ${choice === "cloud" ? "Cloud" : "Self-Host"}`;
     window.dispatchEvent(new Event("wisp:scene"));
   }
   document.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => {
@@ -656,7 +662,7 @@
 
   function goWelcome() {
     stopJoin();
-    $("title").textContent = "Start your Bubble";
+    $("title").textContent = "Where should your agents live?";
     $("subtitle").textContent = "";
     show("welcome");
   }
@@ -743,9 +749,9 @@
   };
   // what each provider asks of the person, and its 4 GB price for the list (the real prices come from its API)
   const HOW = {
-    digitalocean: { note: "Sign in with your provider account.", from: "$24", foot: "Bubble AI only asks to create, see and delete servers. The sign-in ends when setup does." },
-    hetzner: { note: "European regions. Connect with an API token.", from: "€5.99", step1: "New? Hetzner may ask for an ID check before your first server.", step2: "In your project, open Security, API tokens. Make one with Read & Write and copy it.", foot: "The token stays in this window and is gone when setup ends." },
-    vultr: { note: "Choose a region. Connect with an API key.", from: "$20", step1: "New? Vultr asks for a card when you sign up.", step2: "Open Account, API. Turn the API on, allow this computer’s public IP address, and copy the key.", foot: "The key stays in this window and is gone when setup ends." },
+    digitalocean: { note: "Sign in. Same price everywhere.", from: "$24", foot: "Bubble AI only asks to create, see and delete servers. The sign-in ends when setup does." },
+    hetzner: { note: "Cheapest in Europe. Paste an API token.", from: "€5.99", step1: "New? Hetzner may ask for an ID check before your first server.", step2: "In your project, open Security, API tokens. Make one with Read & Write and copy it.", foot: "The token stays in this window and is gone when setup ends." },
+    vultr: { note: "Same price everywhere. Paste an API key.", from: "$20", step1: "New? Vultr asks for a card when you sign up.", step2: "Open Account, API. Turn the API on, allow all IPv4 and IPv6 addresses, and copy the key.", foot: "The key stays in this window and is gone when setup ends." },
   };
 
   async function goCloud() {

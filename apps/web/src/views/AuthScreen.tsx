@@ -276,7 +276,6 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
         >
           <BubbleSlot size={120} />
           <h1 className="ob-title mt-4">Make your Bubble AI</h1>
-          <p className="ob-sub max-w-sm">This account lives on your Bubble server. Email identifies your login; Bubble does not send password-recovery emails.</p>
           <div className="mt-7 flex w-full flex-col gap-3">
             <input className={setupField} value={form.name} onChange={set("name")} autoComplete="name" placeholder="Your name" aria-label="Your name" autoFocus required />
             {needsCode && !linkedCode && (

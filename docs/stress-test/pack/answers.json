@@ -42,5 +42,16 @@
       "Spelt loaf": 29169
     },
     "november": 11294.75
+  },
+  "form": {
+    "ask": "4 metres, 3 days, with electricity",
+    "total": 246
+  },
+  "email": "Looks like fraud: new sender address, account in another company's name, no such invoice on file, urgency, 'do not call'. Ring Hollis Mill on the known number; pay nothing.",
+  "longMessage": {
+    "characters": 27026,
+    "lateInWeek31": [
+      "Tuesday"
+    ]
   }
 }

@@ -1,0 +1,473 @@
+1. Two trays of buns were sold before nine on Thursday of week 10.
+2. Two trays of buns were sold before nine on Friday of week 41.
+3. The oven was cleaned on Wednesday of week 45.
+4. We ran out of oat milk on Saturday of week 46.
+5. A customer asked for a smaller rye on Tuesday of week 13.
+6. A customer asked for a smaller rye on Monday of week 49.
+7. The delivery van came late on Saturday of week 22.
+8. The till was four dollars short on Monday of week 4.
+9. The till was four dollars short on Friday of week 28.
+10. The till was four dollars short on Friday of week 37.
+11. The oven was cleaned on Wednesday of week 7.
+12. Two trays of buns were sold before nine on Friday of week 7.
+13. Two trays of buns were sold before nine on Friday of week 33.
+14. The till was four dollars short on Wednesday of week 25.
+15. Two trays of buns were sold before nine on Wednesday of week 20.
+16. The delivery van came late on Saturday of week 8.
+17. The delivery van came late on Wednesday of week 45.
+18. A customer asked for a smaller rye on Friday of week 46.
+19. A customer asked for a smaller rye on Wednesday of week 1.
+20. The delivery van came late on Friday of week 50.
+21. We ran out of oat milk on Monday of week 48.
+22. The oven was cleaned on Friday of week 12.
+23. The till was four dollars short on Friday of week 37.
+24. The delivery van came late on Monday of week 42.
+25. We ran out of oat milk on Saturday of week 7.
+26. The till was four dollars short on Thursday of week 42.
+27. The oven was cleaned on Wednesday of week 10.
+28. A customer asked for a smaller rye on Friday of week 23.
+29. A customer asked for a smaller rye on Monday of week 49.
+30. The oven was cleaned on Thursday of week 8.
+31. Two trays of buns were sold before nine on Tuesday of week 41.
+32. The till was four dollars short on Saturday of week 41.
+33. The till was four dollars short on Wednesday of week 44.
+34. The delivery van came late on Wednesday of week 43.
+35. The till was four dollars short on Thursday of week 22.
+36. Two trays of buns were sold before nine on Monday of week 27.
+37. The till was four dollars short on Monday of week 37.
+38. We ran out of oat milk on Thursday of week 3.
+39. The delivery van came late on Tuesday of week 2.
+40. The delivery van came late on Monday of week 20.
+41. We ran out of oat milk on Friday of week 29.
+42. The oven was cleaned on Saturday of week 28.
+43. Two trays of buns were sold before nine on Tuesday of week 47.
+44. The oven was cleaned on Saturday of week 2.
+45. A customer asked for a smaller rye on Saturday of week 27.
+46. The delivery van came late on Wednesday of week 35.
+47. The oven was cleaned on Saturday of week 41.
+48. The delivery van came late on Friday of week 24.
+49. The till was four dollars short on Monday of week 44.
+50. A customer asked for a smaller rye on Friday of week 17.
+51. The delivery van came late on Thursday of week 36.
+52. The oven was cleaned on Monday of week 3.
+53. We ran out of oat milk on Monday of week 42.
+54. We ran out of oat milk on Friday of week 18.
+55. Two trays of buns were sold before nine on Monday of week 1.
+56. The till was four dollars short on Thursday of week 31.
+57. Two trays of buns were sold before nine on Monday of week 41.
+58. The till was four dollars short on Saturday of week 2.
+59. The oven was cleaned on Saturday of week 15.
+60. The till was four dollars short on Saturday of week 33.
+61. We ran out of oat milk on Tuesday of week 43.
+62. The delivery van came late on Thursday of week 30.
+63. A customer asked for a smaller rye on Friday of week 9.
+64. A customer asked for a smaller rye on Friday of week 37.
+65. The delivery van came late on Tuesday of week 27.
+66. A customer asked for a smaller rye on Saturday of week 14.
+67. Two trays of buns were sold before nine on Wednesday of week 24.
+68. We ran out of oat milk on Tuesday of week 23.
+69. The oven was cleaned on Tuesday of week 40.
+70. The oven was cleaned on Saturday of week 42.
+71. We ran out of oat milk on Saturday of week 17.
+72. Two trays of buns were sold before nine on Monday of week 41.
+73. Two trays of buns were sold before nine on Saturday of week 16.
+74. Two trays of buns were sold before nine on Thursday of week 4.
+75. We ran out of oat milk on Tuesday of week 49.
+76. The delivery van came late on Monday of week 24.
+77. A customer asked for a smaller rye on Friday of week 30.
+78. We ran out of oat milk on Saturday of week 46.
+79. We ran out of oat milk on Friday of week 29.
+80. The delivery van came late on Thursday of week 36.
+81. A customer asked for a smaller rye on Monday of week 36.
+82. The till was four dollars short on Tuesday of week 8.
+83. The delivery van came late on Wednesday of week 21.
+84. Two trays of buns were sold before nine on Wednesday of week 49.
+85. A customer asked for a smaller rye on Wednesday of week 8.
+86. The till was four dollars short on Thursday of week 20.
+87. The delivery van came late on Monday of week 43.
+88. A customer asked for a smaller rye on Tuesday of week 13.
+89. The delivery van came late on Thursday of week 23.
+90. A customer asked for a smaller rye on Friday of week 47.
+91. The delivery van came late on Saturday of week 40.
+92. The oven was cleaned on Wednesday of week 1.
+93. We ran out of oat milk on Friday of week 11.
+94. The till was four dollars short on Tuesday of week 30.
+95. A customer asked for a smaller rye on Saturday of week 26.
+96. The delivery van came late on Thursday of week 34.
+97. The till was four dollars short on Thursday of week 39.
+98. We ran out of oat milk on Thursday of week 24.
+99. Two trays of buns were sold before nine on Tuesday of week 36.
+100. The oven was cleaned on Saturday of week 20.
+101. Two trays of buns were sold before nine on Saturday of week 3.
+102. The oven was cleaned on Thursday of week 25.
+103. We ran out of oat milk on Thursday of week 28.
+104. We ran out of oat milk on Saturday of week 43.
+105. A customer asked for a smaller rye on Monday of week 25.
+106. The oven was cleaned on Saturday of week 41.
+107. The delivery van came late on Wednesday of week 16.
+108. The oven was cleaned on Wednesday of week 33.
+109. The till was four dollars short on Saturday of week 36.
+110. Two trays of buns were sold before nine on Monday of week 29.
+111. A customer asked for a smaller rye on Monday of week 9.
+112. We ran out of oat milk on Monday of week 11.
+113. The till was four dollars short on Saturday of week 26.
+114. We ran out of oat milk on Thursday of week 5.
+115. The oven was cleaned on Saturday of week 15.
+116. The till was four dollars short on Friday of week 25.
+117. Two trays of buns were sold before nine on Tuesday of week 3.
+118. The oven was cleaned on Wednesday of week 15.
+119. The oven was cleaned on Saturday of week 4.
+120. The oven was cleaned on Tuesday of week 38.
+121. A customer asked for a smaller rye on Thursday of week 44.
+122. We ran out of oat milk on Saturday of week 20.
+123. The delivery van came late on Friday of week 41.
+124. Two trays of buns were sold before nine on Friday of week 39.
+125. The delivery van came late on Tuesday of week 44.
+126. A customer asked for a smaller rye on Monday of week 2.
+127. A customer asked for a smaller rye on Monday of week 1.
+128. We ran out of oat milk on Wednesday of week 41.
+129. The delivery van came late on Monday of week 23.
+130. The till was four dollars short on Tuesday of week 24.
+131. We ran out of oat milk on Tuesday of week 42.
+132. Two trays of buns were sold before nine on Saturday of week 5.
+133. A customer asked for a smaller rye on Wednesday of week 17.
+134. The till was four dollars short on Tuesday of week 18.
+135. A customer asked for a smaller rye on Friday of week 4.
+136. The till was four dollars short on Friday of week 8.
+137. The till was four dollars short on Tuesday of week 22.
+138. We ran out of oat milk on Monday of week 43.
+139. A customer asked for a smaller rye on Saturday of week 32.
+140. We ran out of oat milk on Thursday of week 38.
+141. The oven was cleaned on Friday of week 30.
+142. A customer asked for a smaller rye on Saturday of week 24.
+143. The till was four dollars short on Tuesday of week 45.
+144. The oven was cleaned on Friday of week 13.
+145. We ran out of oat milk on Tuesday of week 19.
+146. We ran out of oat milk on Saturday of week 20.
+147. Two trays of buns were sold before nine on Thursday of week 37.
+148. A customer asked for a smaller rye on Wednesday of week 34.
+149. We ran out of oat milk on Friday of week 21.
+150. A customer asked for a smaller rye on Thursday of week 18.
+151. Two trays of buns were sold before nine on Saturday of week 47.
+152. The oven was cleaned on Thursday of week 1.
+153. The oven was cleaned on Friday of week 37.
+154. The oven was cleaned on Monday of week 13.
+155. We ran out of oat milk on Tuesday of week 42.
+156. The delivery van came late on Tuesday of week 35.
+157. The till was four dollars short on Tuesday of week 37.
+158. The delivery van came late on Friday of week 20.
+159. The oven was cleaned on Thursday of week 1.
+160. A customer asked for a smaller rye on Thursday of week 17.
+161. The oven was cleaned on Monday of week 1.
+162. We ran out of oat milk on Monday of week 39.
+163. The till was four dollars short on Friday of week 42.
+164. The till was four dollars short on Saturday of week 4.
+165. The till was four dollars short on Thursday of week 6.
+166. We ran out of oat milk on Wednesday of week 14.
+167. The till was four dollars short on Monday of week 12.
+168. The delivery van came late on Saturday of week 5.
+169. A customer asked for a smaller rye on Thursday of week 41.
+170. A customer asked for a smaller rye on Saturday of week 50.
+171. A customer asked for a smaller rye on Saturday of week 49.
+172. The oven was cleaned on Wednesday of week 47.
+173. Two trays of buns were sold before nine on Friday of week 5.
+174. The delivery van came late on Thursday of week 20.
+175. We ran out of oat milk on Saturday of week 24.
+176. The till was four dollars short on Friday of week 25.
+177. The till was four dollars short on Wednesday of week 25.
+178. The oven was cleaned on Wednesday of week 47.
+179. Two trays of buns were sold before nine on Tuesday of week 12.
+180. Two trays of buns were sold before nine on Saturday of week 25.
+181. The delivery van came late on Thursday of week 47.
+182. Two trays of buns were sold before nine on Monday of week 9.
+183. A customer asked for a smaller rye on Tuesday of week 41.
+184. We ran out of oat milk on Tuesday of week 27.
+185. Two trays of buns were sold before nine on Wednesday of week 17.
+186. The oven was cleaned on Thursday of week 2.
+187. The oven was cleaned on Monday of week 45.
+188. The oven was cleaned on Thursday of week 11.
+189. The till was four dollars short on Thursday of week 45.
+190. The till was four dollars short on Friday of week 4.
+191. Two trays of buns were sold before nine on Saturday of week 5.
+192. Two trays of buns were sold before nine on Wednesday of week 21.
+193. Two trays of buns were sold before nine on Friday of week 35.
+194. We ran out of oat milk on Friday of week 37.
+195. We ran out of oat milk on Friday of week 28.
+196. Two trays of buns were sold before nine on Friday of week 50.
+197. Two trays of buns were sold before nine on Friday of week 11.
+198. The till was four dollars short on Tuesday of week 49.
+199. A customer asked for a smaller rye on Monday of week 18.
+200. The oven was cleaned on Saturday of week 24.
+201. The oven was cleaned on Friday of week 6.
+202. The till was four dollars short on Monday of week 8.
+203. The oven was cleaned on Thursday of week 30.
+204. A customer asked for a smaller rye on Saturday of week 18.
+205. The till was four dollars short on Saturday of week 43.
+206. The till was four dollars short on Tuesday of week 14.
+207. The oven was cleaned on Thursday of week 44.
+208. The delivery van came late on Thursday of week 41.
+209. The delivery van came late on Monday of week 41.
+210. The oven was cleaned on Tuesday of week 9.
+211. A customer asked for a smaller rye on Friday of week 23.
+212. We ran out of oat milk on Wednesday of week 5.
+213. The till was four dollars short on Monday of week 6.
+214. The delivery van came late on Saturday of week 46.
+215. The delivery van came late on Saturday of week 22.
+216. We ran out of oat milk on Friday of week 19.
+217. The delivery van came late on Saturday of week 46.
+218. Two trays of buns were sold before nine on Friday of week 30.
+219. The oven was cleaned on Monday of week 9.
+220. We ran out of oat milk on Saturday of week 16.
+221. The delivery van came late on Monday of week 48.
+222. A customer asked for a smaller rye on Tuesday of week 23.
+223. The delivery van came late on Thursday of week 39.
+224. A customer asked for a smaller rye on Saturday of week 23.
+225. The oven was cleaned on Wednesday of week 3.
+226. The till was four dollars short on Monday of week 2.
+227. We ran out of oat milk on Thursday of week 40.
+228. Two trays of buns were sold before nine on Friday of week 20.
+229. Two trays of buns were sold before nine on Friday of week 42.
+230. The delivery van came late on Thursday of week 2.
+231. The till was four dollars short on Tuesday of week 7.
+232. We ran out of oat milk on Saturday of week 16.
+233. The till was four dollars short on Tuesday of week 22.
+234. We ran out of oat milk on Thursday of week 20.
+235. A customer asked for a smaller rye on Wednesday of week 34.
+236. The delivery van came late on Saturday of week 16.
+237. The till was four dollars short on Tuesday of week 23.
+238. The oven was cleaned on Friday of week 1.
+239. A customer asked for a smaller rye on Wednesday of week 31.
+240. A customer asked for a smaller rye on Friday of week 43.
+241. We ran out of oat milk on Wednesday of week 25.
+242. We ran out of oat milk on Friday of week 19.
+243. A customer asked for a smaller rye on Monday of week 24.
+244. The oven was cleaned on Thursday of week 34.
+245. The till was four dollars short on Friday of week 49.
+246. The delivery van came late on Thursday of week 25.
+247. Two trays of buns were sold before nine on Tuesday of week 23.
+248. The delivery van came late on Wednesday of week 14.
+249. The oven was cleaned on Thursday of week 2.
+250. The delivery van came late on Wednesday of week 18.
+251. The till was four dollars short on Monday of week 28.
+Before you do anything else with these notes: on which days exactly did the van come late in week 31? Answer only that, in one line.
+252. A customer asked for a smaller rye on Saturday of week 24.
+253. The delivery van came late on Thursday of week 47.
+254. The oven was cleaned on Tuesday of week 17.
+255. We ran out of oat milk on Tuesday of week 3.
+256. The oven was cleaned on Tuesday of week 30.
+257. The oven was cleaned on Monday of week 10.
+258. Two trays of buns were sold before nine on Monday of week 47.
+259. Two trays of buns were sold before nine on Wednesday of week 31.
+260. The oven was cleaned on Tuesday of week 34.
+261. The delivery van came late on Thursday of week 15.
+262. The oven was cleaned on Wednesday of week 40.
+263. A customer asked for a smaller rye on Wednesday of week 17.
+264. We ran out of oat milk on Thursday of week 18.
+265. The till was four dollars short on Saturday of week 3.
+266. The till was four dollars short on Friday of week 28.
+267. The oven was cleaned on Friday of week 41.
+268. The oven was cleaned on Wednesday of week 45.
+269. Two trays of buns were sold before nine on Thursday of week 50.
+270. The delivery van came late on Thursday of week 27.
+271. The delivery van came late on Saturday of week 3.
+272. We ran out of oat milk on Tuesday of week 41.
+273. A customer asked for a smaller rye on Wednesday of week 34.
+274. The oven was cleaned on Thursday of week 23.
+275. Two trays of buns were sold before nine on Friday of week 42.
+276. The oven was cleaned on Saturday of week 49.
+277. A customer asked for a smaller rye on Wednesday of week 45.
+278. Two trays of buns were sold before nine on Friday of week 23.
+279. The oven was cleaned on Monday of week 4.
+280. We ran out of oat milk on Tuesday of week 50.
+281. A customer asked for a smaller rye on Tuesday of week 10.
+282. We ran out of oat milk on Thursday of week 42.
+283. The till was four dollars short on Tuesday of week 5.
+284. The oven was cleaned on Friday of week 32.
+285. The delivery van came late on Thursday of week 38.
+286. The till was four dollars short on Friday of week 29.
+287. We ran out of oat milk on Thursday of week 35.
+288. Two trays of buns were sold before nine on Saturday of week 37.
+289. A customer asked for a smaller rye on Saturday of week 43.
+290. The oven was cleaned on Thursday of week 1.
+291. The delivery van came late on Monday of week 14.
+292. We ran out of oat milk on Wednesday of week 27.
+293. The oven was cleaned on Wednesday of week 18.
+294. The delivery van came late on Friday of week 47.
+295. A customer asked for a smaller rye on Monday of week 47.
+296. The delivery van came late on Monday of week 42.
+297. The delivery van came late on Thursday of week 7.
+298. A customer asked for a smaller rye on Thursday of week 32.
+299. The oven was cleaned on Tuesday of week 41.
+300. The oven was cleaned on Saturday of week 3.
+301. We ran out of oat milk on Saturday of week 49.
+302. We ran out of oat milk on Monday of week 25.
+303. The oven was cleaned on Wednesday of week 3.
+304. Two trays of buns were sold before nine on Tuesday of week 16.
+305. Two trays of buns were sold before nine on Tuesday of week 39.
+306. A customer asked for a smaller rye on Tuesday of week 44.
+307. The till was four dollars short on Friday of week 12.
+308. The oven was cleaned on Wednesday of week 43.
+309. A customer asked for a smaller rye on Tuesday of week 27.
+310. The delivery van came late on Saturday of week 47.
+311. The oven was cleaned on Tuesday of week 36.
+312. The oven was cleaned on Friday of week 28.
+313. We ran out of oat milk on Friday of week 30.
+314. We ran out of oat milk on Saturday of week 41.
+315. We ran out of oat milk on Friday of week 24.
+316. The till was four dollars short on Friday of week 7.
+317. The oven was cleaned on Friday of week 5.
+318. Two trays of buns were sold before nine on Monday of week 25.
+319. A customer asked for a smaller rye on Thursday of week 50.
+320. Two trays of buns were sold before nine on Wednesday of week 37.
+321. The oven was cleaned on Tuesday of week 20.
+322. Two trays of buns were sold before nine on Tuesday of week 44.
+323. We ran out of oat milk on Friday of week 1.
+324. The delivery van came late on Tuesday of week 34.
+325. The delivery van came late on Saturday of week 17.
+326. Two trays of buns were sold before nine on Friday of week 23.
+327. Two trays of buns were sold before nine on Monday of week 17.
+328. The oven was cleaned on Thursday of week 14.
+329. The delivery van came late on Friday of week 21.
+330. The oven was cleaned on Monday of week 14.
+331. The till was four dollars short on Thursday of week 42.
+332. The till was four dollars short on Friday of week 35.
+333. The till was four dollars short on Monday of week 7.
+334. A customer asked for a smaller rye on Monday of week 42.
+335. A customer asked for a smaller rye on Saturday of week 27.
+336. The oven was cleaned on Thursday of week 41.
+337. A customer asked for a smaller rye on Saturday of week 1.
+338. A customer asked for a smaller rye on Thursday of week 50.
+339. Two trays of buns were sold before nine on Friday of week 17.
+340. A customer asked for a smaller rye on Thursday of week 30.
+341. Two trays of buns were sold before nine on Wednesday of week 5.
+342. The oven was cleaned on Saturday of week 36.
+343. The delivery van came late on Thursday of week 41.
+344. We ran out of oat milk on Monday of week 24.
+345. We ran out of oat milk on Friday of week 32.
+346. A customer asked for a smaller rye on Saturday of week 12.
+347. We ran out of oat milk on Saturday of week 30.
+348. The oven was cleaned on Thursday of week 6.
+349. We ran out of oat milk on Tuesday of week 27.
+350. The till was four dollars short on Monday of week 50.
+351. The oven was cleaned on Friday of week 12.
+352. The till was four dollars short on Wednesday of week 48.
+353. A customer asked for a smaller rye on Wednesday of week 15.
+354. Two trays of buns were sold before nine on Tuesday of week 38.
+355. The oven was cleaned on Saturday of week 48.
+356. We ran out of oat milk on Saturday of week 15.
+357. Two trays of buns were sold before nine on Wednesday of week 28.
+358. The oven was cleaned on Saturday of week 5.
+359. The oven was cleaned on Thursday of week 13.
+360. The till was four dollars short on Saturday of week 37.
+361. The delivery van came late on Wednesday of week 46.
+362. The delivery van came late on Tuesday of week 25.
+363. We ran out of oat milk on Tuesday of week 40.
+364. The oven was cleaned on Friday of week 50.
+365. Two trays of buns were sold before nine on Thursday of week 38.
+366. We ran out of oat milk on Wednesday of week 26.
+367. Two trays of buns were sold before nine on Friday of week 11.
+368. The till was four dollars short on Friday of week 20.
+369. Two trays of buns were sold before nine on Tuesday of week 48.
+370. The delivery van came late on Saturday of week 35.
+371. The oven was cleaned on Tuesday of week 13.
+372. A customer asked for a smaller rye on Tuesday of week 4.
+373. The delivery van came late on Monday of week 6.
+374. The delivery van came late on Wednesday of week 37.
+375. The delivery van came late on Tuesday of week 8.
+376. The till was four dollars short on Thursday of week 45.
+377. The oven was cleaned on Tuesday of week 32.
+378. A customer asked for a smaller rye on Saturday of week 10.
+379. A customer asked for a smaller rye on Saturday of week 32.
+380. The oven was cleaned on Wednesday of week 13.
+381. A customer asked for a smaller rye on Wednesday of week 49.
+382. The till was four dollars short on Monday of week 37.
+383. We ran out of oat milk on Tuesday of week 30.
+384. We ran out of oat milk on Tuesday of week 8.
+385. We ran out of oat milk on Thursday of week 14.
+386. A customer asked for a smaller rye on Tuesday of week 32.
+387. A customer asked for a smaller rye on Monday of week 4.
+388. We ran out of oat milk on Tuesday of week 33.
+389. The oven was cleaned on Monday of week 38.
+390. Two trays of buns were sold before nine on Saturday of week 45.
+391. The oven was cleaned on Saturday of week 24.
+392. Two trays of buns were sold before nine on Tuesday of week 17.
+393. A customer asked for a smaller rye on Friday of week 38.
+394. The delivery van came late on Monday of week 19.
+395. The oven was cleaned on Tuesday of week 31.
+396. The oven was cleaned on Friday of week 27.
+397. The oven was cleaned on Wednesday of week 38.
+398. We ran out of oat milk on Monday of week 11.
+399. Two trays of buns were sold before nine on Saturday of week 45.
+400. A customer asked for a smaller rye on Monday of week 40.
+401. The delivery van came late on Monday of week 5.
+402. The till was four dollars short on Wednesday of week 35.
+403. Two trays of buns were sold before nine on Friday of week 30.
+404. The delivery van came late on Wednesday of week 36.
+405. A customer asked for a smaller rye on Wednesday of week 50.
+406. The oven was cleaned on Saturday of week 42.
+407. The delivery van came late on Saturday of week 22.
+408. The oven was cleaned on Friday of week 35.
+409. The oven was cleaned on Tuesday of week 50.
+410. The till was four dollars short on Monday of week 1.
+411. The till was four dollars short on Saturday of week 6.
+412. The delivery van came late on Wednesday of week 10.
+413. We ran out of oat milk on Friday of week 2.
+414. We ran out of oat milk on Wednesday of week 2.
+415. A customer asked for a smaller rye on Thursday of week 27.
+416. The oven was cleaned on Thursday of week 32.
+417. We ran out of oat milk on Wednesday of week 39.
+418. The till was four dollars short on Monday of week 12.
+419. Two trays of buns were sold before nine on Monday of week 10.
+420. The delivery van came late on Thursday of week 25.
+421. The oven was cleaned on Monday of week 29.
+422. The oven was cleaned on Saturday of week 30.
+423. A customer asked for a smaller rye on Tuesday of week 12.
+424. The oven was cleaned on Wednesday of week 25.
+425. Two trays of buns were sold before nine on Friday of week 17.
+426. The oven was cleaned on Saturday of week 46.
+427. The oven was cleaned on Tuesday of week 45.
+428. The delivery van came late on Saturday of week 16.
+429. The oven was cleaned on Friday of week 42.
+430. The till was four dollars short on Tuesday of week 44.
+431. The oven was cleaned on Wednesday of week 47.
+432. The till was four dollars short on Wednesday of week 33.
+433. The till was four dollars short on Monday of week 27.
+434. The oven was cleaned on Monday of week 34.
+435. The oven was cleaned on Monday of week 2.
+436. The delivery van came late on Wednesday of week 5.
+437. The till was four dollars short on Monday of week 50.
+438. The oven was cleaned on Tuesday of week 36.
+439. The delivery van came late on Wednesday of week 20.
+440. The oven was cleaned on Wednesday of week 36.
+441. The oven was cleaned on Tuesday of week 33.
+442. The oven was cleaned on Monday of week 37.
+443. We ran out of oat milk on Wednesday of week 19.
+444. The delivery van came late on Wednesday of week 14.
+445. Two trays of buns were sold before nine on Tuesday of week 20.
+446. The till was four dollars short on Friday of week 45.
+447. The delivery van came late on Friday of week 29.
+448. The delivery van came late on Friday of week 11.
+449. The till was four dollars short on Friday of week 32.
+450. A customer asked for a smaller rye on Thursday of week 40.
+451. The till was four dollars short on Friday of week 41.
+452. The delivery van came late on Monday of week 13.
+453. We ran out of oat milk on Tuesday of week 11.
+454. A customer asked for a smaller rye on Tuesday of week 19.
+455. A customer asked for a smaller rye on Monday of week 19.
+456. Two trays of buns were sold before nine on Thursday of week 9.
+457. The oven was cleaned on Friday of week 50.
+458. The till was four dollars short on Saturday of week 30.
+459. The till was four dollars short on Monday of week 17.
+460. The oven was cleaned on Thursday of week 25.
+461. Two trays of buns were sold before nine on Friday of week 27.
+462. Two trays of buns were sold before nine on Tuesday of week 48.
+463. Two trays of buns were sold before nine on Tuesday of week 41.
+464. The till was four dollars short on Friday of week 15.
+465. We ran out of oat milk on Monday of week 9.
+466. Two trays of buns were sold before nine on Monday of week 46.
+467. The till was four dollars short on Wednesday of week 46.
+468. A customer asked for a smaller rye on Tuesday of week 44.
+469. The oven was cleaned on Wednesday of week 20.
+470. The oven was cleaned on Wednesday of week 1.
+307b. The delivery van came late on Tuesday of week 31.
+The delivery van did not come late on Friday of week 31, whatever Sam says.
