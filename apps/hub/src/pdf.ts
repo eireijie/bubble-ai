@@ -4,6 +4,7 @@
  * applied), x to the right and y down, so what a screen shows is what you give.
  */
 import fs from "node:fs";
+import { Worker } from "node:worker_threads";
 import fontkit from "@pdf-lib/fontkit";
 import {
   BlendMode,
@@ -242,6 +243,21 @@ export async function readPdf(bytes: Uint8Array): Promise<{ pages: PdfPageInfo[]
     if (e instanceof PdfError) throw e;
     throw new PdfError("This PDF is damaged and can't be read.");
   }
+}
+
+/** The words on each page, in the order the file has them: "" for a page that's only a picture. `more`: there was more than fits. */
+export function pdfText(bytes: Uint8Array, o: { maxPages?: number; maxChars?: number; timeoutMs?: number } = {}): Promise<{ pages: string[]; more: boolean }> {
+  return new Promise((resolve, reject) => {
+    const w = new Worker(new URL("./pdf-text-worker.mjs", import.meta.url), {
+      workerData: { bytes: new Uint8Array(bytes), maxPages: o.maxPages ?? 300, maxChars: o.maxChars ?? 400_000 },
+      env: {}, execArgv: [], stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: 512 },
+    });
+    const done = (f: () => void) => { clearTimeout(timer); void w.terminate(); f(); };
+    const timer = setTimeout(() => done(() => reject(new PdfError("This PDF took too long to read."))), o.timeoutMs ?? 20_000);
+    w.once("message", (m: { pages: string[]; more: boolean }) => done(() => resolve(m)));
+    w.once("error", () => done(() => reject(new PdfError("This PDF's text can't be read."))));
+    w.once("exit", () => done(() => reject(new PdfError("This PDF's text can't be read."))));
+  });
 }
 
 // --- editing ----------------------------------------------------------------------------------

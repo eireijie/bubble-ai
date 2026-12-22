@@ -157,12 +157,21 @@ export async function registerDriveTools(
   const pdfTools = [
     server.registerTool(
       "pdf_read",
-      { description: "A drive PDF's page sizes and form fields (not its text).", inputSchema: { path: where } },
-      safe(async ({ path: p }: { path: string }) => {
-        const r = await client.drivePdf(p);
+      { description: "What a drive PDF says, page by page, with its page sizes and form fields. from_page: start there, for a long one.", inputSchema: { path: where, from_page: z.number().int().min(1).optional() } },
+      safe(async ({ path: p, from_page }: { path: string; from_page?: number }) => {
+        // a PDF whose words can't be read still has its pages and boxes
+        const r = await client.drivePdf(p, true).catch(() => client.drivePdf(p));
         const pages = r.pages.map((g) => `${g.page}: ${g.width}x${g.height}${g.rotation ? ` turned ${g.rotation}` : ""}`).join(", ");
         const fields = r.fields.map((f) => `${f.name} (${f.type}${f.readOnly ? ", read-only" : ""}${f.options ? `: ${f.options.join("|")}` : ""}) = ${JSON.stringify(f.value)}`).join("\n");
-        return text(`${r.entry.path} (version ${r.entry.version}), pages ${pages}\n${frameOutside(`the form in ${r.entry.name}`, fields || "No form fields.")}`);
+        const from = from_page ?? 1;
+        let words = "", next = 0;
+        for (let n = from; n <= (r.text?.pages.length ?? 0) && !next; n++) {
+          const page = `--- page ${n}\n${r.text!.pages[n - 1] || "(no text: a picture or a scan)"}\n`;
+          if (words && words.length + page.length > MAX_SHOWN) next = n; else words += page.slice(0, MAX_SHOWN);
+        }
+        const said = !r.text ? "Its text can't be read." : words.trim() || "There's no such page.";
+        const more = next ? `\n(more from from_page ${next})` : r.text?.more ? "\n(there's more than can be shown)" : "";
+        return text(`${r.entry.path} (version ${r.entry.version}), pages ${pages}\n${frameOutside(`the PDF ${r.entry.name}`, `${said}\n\nForm fields:\n${fields || "none"}`)}${more}`);
       }),
     ),
     server.registerTool(

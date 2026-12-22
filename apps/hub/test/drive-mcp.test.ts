@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { pdfText } from "../src/pdf.ts";
 import { PDFDocument } from "pdf-lib";
 import { createWispMcp } from "@bubble-ai/mcp/src/server.ts";
 import { WispClient } from "@bubble-ai/sdk";
@@ -167,6 +168,32 @@ describe("pdf tools", () => {
     expect((await scout.call("pdf_read", { path: "me/both.pdf" })).text).toContain("pages 1: 612x792, 2: 612x792");
     expect((await scout.call("pdf_edit", { path: "me/w9.pdf", ops: [{ type: "explode" }] })).isError).toBe(true);
     expect((await scout.call("pdf_edit", { path: "me/w9.pdf" })).text).toContain("give ops or merge");
+  });
+
+  it("say what's written on each page, hide known secrets in it, and say when there's nothing to read", async () => {
+    t.hub.vaultItems.passingThrough(t.workspaceId, "tulip-field-4242");
+    const doc = await PDFDocument.create();
+    const one = doc.addPage([595, 842]);
+    one.drawText("Invoice 2041", { x: 50, y: 700 });
+    one.drawText("Total $188.00", { x: 50, y: 680 });
+    doc.addPage([595, 842]).drawText("Gate code tulip-field-4242", { x: 50, y: 700 });
+    doc.addPage([595, 842]);
+    await fs.writeFile(path.join(work, "invoice.pdf"), await doc.save());
+    await scout.call("drive_write", { path: "me/invoice.pdf", local_path: path.join(work, "invoice.pdf") });
+    const { text } = await scout.call("pdf_read", { path: "me/invoice.pdf" });
+    expect(text).toMatch(/--- page 1\nInvoice 2041\nTotal \$188\.00\n--- page 2\nGate code \[hidden\]\n--- page 3\n\(no text: a picture or a scan\)/);
+    expect(text).not.toContain("tulip-field-4242");
+    expect((await scout.call("pdf_read", { path: "me/invoice.pdf", from_page: 2 })).text).not.toContain("Invoice 2041");
+  });
+
+  it("a file that can't be read or takes too long is given up on, and the hub carries on", async () => {
+    await expect(pdfText(new Uint8Array([1, 2, 3]))).rejects.toThrow(/can't be read/);
+    const doc = await PDFDocument.create();
+    doc.addPage().drawText("Hi");
+    const bytes = await doc.save();
+    await expect(pdfText(bytes, { timeoutMs: 1 })).rejects.toThrow(/too long/);
+    expect(await pdfText(bytes)).toEqual({ pages: ["Hi"], more: false });
+    expect(await pdfText(bytes, { maxChars: 1 })).toEqual({ pages: ["H"], more: true });
   });
 
   it("don't show field values the agent shouldn't see", async () => {

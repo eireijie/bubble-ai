@@ -61,6 +61,8 @@ console.log("installing production dependencies");
 run(npm, ["install", "--omit=dev", "--no-audit", "--no-fund", ...(arch ? [`--cpu=${arch}`] : [])], out, arch ? { npm_config_arch: arch, npm_config_target_arch: arch } : {});
 
 fs.rmSync(path.join(out, "package-lock.json"), { force: true });
+// pdfjs brings a drawing engine (about 30 MB) for turning pages into pictures; the hub only reads their words
+fs.rmSync(path.join(out, "node_modules", "@napi-rs"), { recursive: true, force: true });
 
 // The hub can't start without Git (its vault is a git repository) and the Hermes installer clones
 // with it, but Windows doesn't come with Git, a bare Linux desktop often doesn't either, and a Mac

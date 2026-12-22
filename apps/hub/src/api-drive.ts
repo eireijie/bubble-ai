@@ -13,7 +13,7 @@ import { INLINE_FILE, fileName, type Caller } from "./api.ts";
 import { markdownToPdf } from "./doc-pdf.ts";
 import { Drive, DriveError, mimeFor, type Who } from "./drive.ts";
 import type { Hub } from "./hub.ts";
-import { MAX_PDF_PAGES, PdfError, editPdf, mergePdfs, readPdf, type PdfOp } from "./pdf.ts";
+import { MAX_PDF_PAGES, PdfError, editPdf, mergePdfs, pdfText, readPdf, type PdfOp } from "./pdf.ts";
 
 interface Helpers {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { user?: boolean; owner?: boolean; member?: boolean }): Caller | null;
@@ -226,9 +226,10 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     return f;
   };
 
-  route("get", "/api/drive/pdf", z.object({ path: REF }), async (who, q) => {
+  /** `text=1`: the words on each page too */
+  route("get", "/api/drive/pdf", z.object({ path: REF, text: z.literal("1").optional() }), async (who, q) => {
     const f = await pdfFile(who, q.path);
-    const info = await readPdf(f.data);
+    const info = { ...(await readPdf(f.data)), ...(q.text ? { text: await pdfText(f.data) } : {}) };
     // field values are text like any other: agents don't see known secrets in them
     return { entry: f.entry, ...(who.actor.kind === "agent" ? hub.vaultItems.redactor(who.workspaceId).deep(info) : info) };
   });

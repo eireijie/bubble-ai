@@ -502,8 +502,9 @@ export class WispClient {
   driveShare(path: string, channelId: string, asPdf = false) {
     return this.request<{ id: string; name: string; size: number }>("POST", "/api/drive/share", { path, channelId, ...(asPdf ? { asPdf } : {}) });
   }
-  drivePdf(path: string) {
-    return this.request<{ entry: DriveEntry; pages: PdfPageInfo[]; fields: PdfFieldInfo[] }>("GET", `/api/drive/pdf?path=${encodeURIComponent(path)}`);
+  /** `text`: the words on each page as well */
+  drivePdf(path: string, text = false) {
+    return this.request<{ entry: DriveEntry; pages: PdfPageInfo[]; fields: PdfFieldInfo[]; text?: { pages: string[]; more: boolean } }>("GET", `/api/drive/pdf?path=${encodeURIComponent(path)}${text ? "&text=1" : ""}`);
   }
   drivePdfEdit(path: string, ops: Record<string, unknown>[], opts: { to?: string; ifVersion?: number } = {}) {
     return this.request<DriveEntry>("POST", "/api/drive/pdf/edit", { path, ops, ...opts });
