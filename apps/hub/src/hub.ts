@@ -49,6 +49,7 @@ import { adoptShared, mayShareOnDemand, placeWaitingAgents } from "./shared-comp
 import { defaultDeviceUse } from "./device-defaults.ts";
 import { DeviceUse } from "./device-use.ts";
 import { ChatPlacements } from "./chat-placement.ts";
+import { stoppedWorkNote } from "./voice-stop.ts";
 
 const CONTEXT_MESSAGES = 20;
 /** How long a reply on a device holds back the next one in its chat before the chat is let go (a device that lost the run). */
@@ -2636,7 +2637,7 @@ export class Hub {
       discussion ? `\n${discussion}` : "",
       background,
       background ? "" : trigger.replyTo ? `\nThis message replies to ${this.displayName(trigger.replyTo.author)}'s earlier message${trigger.replyTo.deleted ? " (since deleted)" : `: "${trigger.replyTo.snippet}"`}.` : "",
-      background || !isVoiceMessage(trigger) ? "" : `\n${VOICE_CALL_NOTE}`,
+      background || !isVoiceMessage(trigger) ? "" : `\n${VOICE_CALL_NOTE}${"id" in trigger ? stoppedWorkNote(store, agent.id, trigger) : ""}`,
       background ? "" : newMessages(this.displayName(trigger.author), folded, { ...trigger, body: command?.via === "prompt" && !folded.length ? skillRequest(command.name, command.args) : trigger.body }, edits) + taskInstructions(store, agent.id, trigger) + taskReportFor(this, agent.id, trigger),
     ]
       .filter(Boolean)
