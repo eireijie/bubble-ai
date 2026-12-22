@@ -33,8 +33,16 @@ export async function checkMod(input: unknown, sample: ModSample = {}): Promise<
   const parsed = ModPackage.safeParse(input);
   if (!parsed.success) return { ok: false, error: `The package isn't valid: ${parsed.error.issues.slice(0, 6).map((i) => `${i.path.join(".") || "package"}: ${i.message}`).join("; ")}` };
   const pkg = parsed.data;
+  if (Object.keys(sample.fields ?? {}).length > 8) return { ok: false, error: "At most 8 fields are passed to a mod." };
+  const first = await runRounds(pkg, sample);
+  if (!first.ok || !first.requests.some((r) => r.method === "memory.read")) return first;
+  // the other way a read can come back: there's no such note yet
+  const missing = await runRounds(pkg, sample, true);
+  return missing.ok ? first : { ok: false, error: `When a note it reads doesn't exist (its result's data is null): ${missing.error}` };
+}
+
+async function runRounds(pkg: ModPackage, sample: ModSample, noNotes = false): Promise<ModCheck> {
   const fields = sample.fields ?? {};
-  if (Object.keys(fields).length > 8) return { ok: false, error: "At most 8 fields are passed to a mod." };
   const asked: ModOutput["requests"] = [];
   let results = sample.results ?? [];
   for (let round = 0; round < 4; round++) {
@@ -57,7 +65,7 @@ export async function checkMod(input: unknown, sample: ModSample = {}): Promise<
       if (r.method === "memory.write" && r.content === undefined) return { ok: false, error: `The memory.write request "${r.id}" needs content.` };
     }
     asked.push(...output.requests);
-    results = output.requests.map((r) => ({ id: r.id, data: sampleData(r) }));
+    results = output.requests.map((r) => ({ id: r.id, data: noNotes && r.method === "memory.read" ? null : sampleData(r) }));
   }
   return { ok: false, error: "It asks for memory again and again. Once i.results has what was asked for, return the view without requests (at most 3 rounds)." };
 }

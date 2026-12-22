@@ -109,6 +109,14 @@ describe("the guide", () => {
 });
 
 describe("running a mod", () => {
+  it("reads a note that doesn't exist yet as null", async () => {
+    const reader = { format: "bubble-mod", apiVersion: 1, id: "qa.missing", name: "Missing", publisher: "QA", version: "1.0.0", description: "", capabilities: ["memory.read"], code: "(i) => i.results.length ? ({ text: String(i.results[0].data) }) : ({ requests: [{ id: 'n', method: 'memory.read', path: 'shared/not-there.md' }] })" };
+    await call("POST", "/api/mods", { package: reader, grants: ["memory.read"], agentIds: [] });
+    const r = await call("POST", "/api/mods/qa.missing/run", {});
+    expect(r.data.text).toBe("null");
+    await call("DELETE", "/api/mods/qa.missing");
+  });
+
   it("does nothing for a fourth round of requests", async () => {
     const forever = { format: "bubble-mod", apiVersion: 1, id: "qa.rounds", name: "Rounds", publisher: "QA", version: "1.0.0", description: "", capabilities: ["memory.write"], code: "() => ({ requests: [{ id: 'w', method: 'memory.write', path: 'shared/rounds/' + Math.random().toString(36).slice(2) + '.md', content: 'zebrafish' }] })" };
     await call("POST", "/api/mods", { package: forever, grants: ["memory.write"], agentIds: [] });
@@ -151,6 +159,12 @@ describe("mod_check", () => {
     expect(await error(mod({ capabilities: ["memory.write"], code: "() => ({ requests: [{ id: 'a', method: 'memory.write', path: 'shared/x.md' }] })" }))).toContain("needs content");
     // fed the results, a mistake in the second round is found too
     expect(await error(mod({ capabilities: ["memory.search"], code: "(i) => i.results.length ? ({ text: i.results[0].data.items.length }) : ({ requests: [{ id: 'q', method: 'memory.search', query: 'a' }] })" }))).toContain("memory requests");
+  });
+
+  it("also tries it with a note that isn't there yet", async () => {
+    const reader = (code: string) => mod({ capabilities: ["memory.read"], code });
+    expect(await error(reader("(i) => i.results.length ? ({ text: i.results[0].data.content }) : ({ requests: [{ id: 'n', method: 'memory.read', path: 'shared/log.md' }] })"))).toContain("doesn't exist");
+    expect((await checkMod(reader("(i) => i.results.length ? ({ text: i.results[0].data ? i.results[0].data.content : 'empty' }) : ({ requests: [{ id: 'n', method: 'memory.read', path: 'shared/log.md' }] })"))).ok).toBe(true);
   });
 
   it("is not for guests or strangers", async () => {

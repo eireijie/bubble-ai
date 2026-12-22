@@ -112,8 +112,10 @@ export function registerModApi(app: FastifyInstance, hub: Hub, { need, parse, re
           if (!granted || granted.hash !== mod.hash || (c.actor.kind === "agent" && !granted.agentIds.includes(c.actor.id)) || !granted.grants.includes(request.method)) throw new Error(`Permission required: ${request.method}. Ask a workspace owner to review this mod.`);
           const url = request.method === "memory.search" ? `/api/vault/search?q=${encodeURIComponent(request.query ?? "")}&limit=10` : `/api/vault/note${request.method === "memory.read" ? `?path=${encodeURIComponent(request.path ?? "")}` : ""}`;
           const response = await app.inject({ method: request.method === "memory.write" ? "PUT" : "GET", url, headers, ...(request.method === "memory.write" ? { payload: { path: request.path, content: request.content, message: `Mod ${id}` } } : {}) });
-          if (response.statusCode >= 400) throw new Error(`Memory request refused (${response.statusCode})`);
-          const data = response.json();
+          // a note that isn't there yet reads as null, so a mod can start one
+          const missing = request.method === "memory.read" && response.statusCode === 404;
+          if (response.statusCode >= 400 && !missing) throw new Error(`Memory request refused (${response.statusCode})`);
+          const data = missing ? null : response.json();
           const serialized = JSON.stringify(data);
           if (serialized.length > 32_000) throw new Error("Memory result too large; request a smaller note");
           results.push({ id: request.id, data });

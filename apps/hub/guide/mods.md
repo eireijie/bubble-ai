@@ -54,7 +54,7 @@ Return `requests`; Bubble AI does them and calls the function again with the sam
 | method | needs | data |
 | --- | --- | --- |
 | memory.search | query | up to 10 of `{ "path", "title", "snippet" }` |
-| memory.read | path | `{ "path", "title", "content", "frontmatter" }` |
+| memory.read | path | `{ "path", "title", "content", "frontmatter" }`, or null when there is no such note yet: handle that |
 | memory.write | path, content | `{ "path" }`; replaces the whole note |
 
 Paths are full ones such as "shared/list.md" (no `me/`). Each method must be in `capabilities` and granted by the owner, and runs with the access of whoever opened the mod, so a note they can't read or edit is refused. One result may be up to 32,000 characters. Writes happen one at a time and are not undone if something later fails; don't write again while handling a write's result.
