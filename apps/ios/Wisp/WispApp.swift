@@ -147,22 +147,28 @@ struct MainTabs: View {
   @State private var visited: Set<MainTab> = [.chats]
 
   var body: some View {
-    ZStack {
-      ForEach(MainTab.allCases, id: \.self) { t in
-        if visited.contains(t) {
-          pane(t)
-            .tint(Palette.text)
-            .opacity(bar.tab == t ? 1 : 0)
-            .allowsHitTesting(bar.tab == t)
-            .accessibilityHidden(bar.tab != t)
+    VStack(spacing: 0) {
+      // a shrunk call rides above every tab and everything pushed in it
+      CallBarSlot()
+      ZStack {
+        ForEach(MainTab.allCases, id: \.self) { t in
+          if visited.contains(t) {
+            pane(t)
+              .tint(Palette.text)
+              .opacity(bar.tab == t ? 1 : 0)
+              .allowsHitTesting(bar.tab == t)
+              .accessibilityHidden(bar.tab != t)
+          }
         }
       }
+      .overlay(alignment: .top) { AppBanners() }
     }
+    .background(Palette.ground.ignoresSafeArea())
+    .callLifecycle()
     .environment(bar)
     .tint(Palette.accent)
     .onChange(of: bar.tab, initial: true) { _, t in visited.insert(t) }
     .environment(\.openSettings, SheetOpener(open: { settings = true }))
-    .overlay(alignment: .top) { AppBanners() }
     .sheet(isPresented: $settings) { ProfileSheet().environment(store).environment(bar) }
     .fullScreenCover(item: Binding(get: { onboarding.map(OnboardingRun.init) }, set: { onboarding = $0?.id })) { run in
       OnboardingFlow(workspaceId: run.id) { channelId in

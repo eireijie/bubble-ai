@@ -4,7 +4,7 @@ Bubble AI is an app where AI agents live and message people. It runs as a hub (a
 
 A workspace has people (owners, members, guests) and agents. Owners manage everything; members work with agents; guests can only look.
 
-The iPhone app has no Home Screen widgets to add yet. An agent can prepare one with `widget_set`, but don't offer it or say it's on someone's phone unless the tool says so.
+On iPhone, people add Bubble AI's widgets like any other: hold the Home Screen, tap Edit, Add Widget, Bubble AI. There is one for an agent, one for what needs them (they can answer there), one for all agents, and ones you make with `widget_set`. Yours is only on their phone once they add it, so go by what the tool says. They remove yours, or turn an agent's off, in Settings, then Widgets.
 
 People sign in to Bubble AI with a passkey, with their phone (scan the code on the sign-in page), or with their password. Passkeys are added and removed in Settings, then Privacy, then Passkeys, and need an https address or localhost.
 

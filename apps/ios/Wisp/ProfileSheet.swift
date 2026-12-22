@@ -60,6 +60,15 @@ struct ProfileSheet: View {
   }
 
   var body: some View {
+    VStack(spacing: 0) {
+      // the sheet covers the app's own bar, so a shrunk call shows here too
+      CallBarSlot()
+      stack
+    }
+    .background(Palette.sheet.ignoresSafeArea())
+  }
+
+  private var stack: some View {
     NavigationStack(path: $path) {
       VStack(spacing: 0) {
         HStack {

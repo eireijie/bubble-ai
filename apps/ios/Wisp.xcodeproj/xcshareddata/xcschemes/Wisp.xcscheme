@@ -21,6 +21,20 @@
                ReferencedContainer = "container:Wisp.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "YES"
+            buildForProfiling = "YES"
+            buildForArchiving = "YES"
+            buildForAnalyzing = "YES">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "B204F770F46FCDCA66A8D4BB"
+               BuildableName = "WispWidgets.appex"
+               BlueprintName = "WispWidgets"
+               ReferencedContainer = "container:Wisp.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction

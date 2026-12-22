@@ -27,6 +27,8 @@ final class VoicePreview: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDe
   func toggle(id: String, engine: String, agent: Agent, language: String, store: Store) async {
     if playing == id { stop(); return }
     stop()
+    // a sample would take the speaker and microphone from a call
+    if store.call != nil { error = "You're on a call. Listen to voices after it ends."; return }
     let mine = generation
     playing = id
     error = nil

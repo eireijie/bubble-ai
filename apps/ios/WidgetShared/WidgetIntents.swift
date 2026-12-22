@@ -53,6 +53,8 @@ struct PickCustomWidgetIntent: WidgetConfigurationIntent {
 struct AnswerNeedIntent: AppIntent {
   static let title: LocalizedStringResource = "Answer"
   static let isDiscoverable = false
+  /** never from a locked phone */
+  static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
   @Parameter(title: "Request") var needId: String
   @Parameter(title: "Choice") var choiceId: String

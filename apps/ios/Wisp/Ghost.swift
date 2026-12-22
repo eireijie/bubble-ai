@@ -347,16 +347,6 @@ struct PersonAvatar: View {
   }
 }
 
-extension Color {
-  init(hex: String) {
-    var v: UInt64 = 0
-    Scanner(string: hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))).scanHexInt64(&v)
-    self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
-  }
-}
-
-
-
 /**
  * An agent's face when its look is a photo (round 11, board 12): the hub file in a circle. Loaded
  * once per file id and kept for the session. Works without a Store in the environment (shows a plain
