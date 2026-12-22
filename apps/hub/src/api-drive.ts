@@ -43,6 +43,8 @@ const PDF_OP = z.discriminatedUnion("type", [
   // the picture comes as base64 (`data`, what a signature pad gives) or from a file (`image`: a drive path or an attachment's id)
   z.object({ type: z.literal("image"), ...spot, width: size, height: size.optional(), data: z.string().max(4_000_000).optional(), image: REF.optional() }),
   z.object({ type: z.literal("add_page"), at: page.optional(), width: size.optional(), height: size.optional() }),
+  // the pages of another PDF, given like a picture: base64 or a file (a drive path or an attachment's id)
+  z.object({ type: z.literal("add_pdf"), at: page.optional(), data: z.string().max(4_000_000).optional(), from: REF.optional() }),
   z.object({ type: z.literal("delete_pages"), pages: z.array(page).min(1).max(MAX_PDF_PAGES) }),
   z.object({ type: z.literal("reorder"), order: z.array(page).min(1).max(MAX_PDF_PAGES) }),
   z.object({ type: z.literal("rotate"), pages: z.array(page).min(1).max(MAX_PDF_PAGES).optional(), degrees: z.number().int().min(-270).max(270) }),
@@ -222,12 +224,17 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       const f = await pdfFile(who, b.path);
       if (b.ifVersion !== undefined && b.ifVersion !== f.entry.version) throw new DriveError("This file changed since you opened it. Load it again, then save.", 409, { version: f.entry.version });
       const hide = (s: string) => (who.actor.kind === "agent" ? hub.redact(who.workspaceId, s) : s);
+      /** bytes sent along, or a file the caller may open */
+      const given = async (data: string | undefined, file: string | undefined, what: string) => {
+        if (!data === !file) throw new DriveError(`Give the ${what}, one of them.`);
+        return data ? Buffer.from(data, "base64") : file!.startsWith("file_") ? (await attachment(who, c, file!)).data : (await drive.read(who, file!)).data;
+      };
       const ops: PdfOp[] = [];
       for (const op of b.ops) {
         if (op.type === "image") {
-          if (!op.data === !op.image) throw new DriveError("Give the picture as data or image, one of them.");
-          const data = op.data ? Buffer.from(op.data, "base64") : op.image!.startsWith("file_") ? (await attachment(who, c, op.image!)).data : (await drive.read(who, op.image!)).data;
-          ops.push({ type: "image", page: op.page, x: op.x, y: op.y, width: op.width, height: op.height, data });
+          ops.push({ type: "image", page: op.page, x: op.x, y: op.y, width: op.width, height: op.height, data: await given(op.data, op.image, "picture as data or image") });
+        } else if (op.type === "add_pdf") {
+          ops.push({ type: "add_pdf", at: op.at, data: await given(op.data, op.from, "PDF as data or from") });
         } else if (op.type === "text") ops.push({ ...op, text: hide(op.text) });
         else if (op.type === "fill") ops.push({ type: "fill", fields: Object.fromEntries(Object.entries(op.fields).map(([k, v]) => [k, typeof v === "string" ? hide(v) : v])) });
         else ops.push(op);
