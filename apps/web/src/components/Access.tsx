@@ -7,7 +7,7 @@ import { useStore } from "../store.ts";
 import { Button, Input, cx } from "./ui.tsx";
 
 export function awayEnabled(info: AccessInfo | null): boolean {
-  return !!info?.publicUrl || info?.cloudflare?.state === "running" || onPublicAddress();
+  return !!info?.publicUrl || info?.cloudflare?.state === "running" || !!info?.ownUrl || onPublicAddress();
 }
 
 /**

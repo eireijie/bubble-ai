@@ -65,6 +65,48 @@ const SHORT: Record<string, string> = { minimal: "Min", medium: "Med", xhigh: "X
 export const effortShort = (e: string, many: boolean) => (many ? (SHORT[e] ?? effortLabel(e)) : effortLabel(e));
 
 /** "GPT-6-Luna" → "GPT-6 Luna". */
+/** A model id in words: its maker (the first word), its line (the words without numbers) and its version. */
+function modelWords(id: string): { maker: string; line: string; version: number[] } {
+  const words = id.toLowerCase().split(/[-_:/\s]+/).filter(Boolean);
+  const version: number[] = [];
+  const rest: string[] = [];
+  words.forEach((w, i) => {
+    if (/^\d{8}$/.test(w)) return; // a release date
+    // "llama3.2": a name with its version stuck on
+    const stuck = i === 0 ? /^([a-z]+)(\d+(?:\.\d+)*)$/.exec(w) : null;
+    if (stuck) {
+      rest.push(stuck[1]!);
+      version.push(...stuck[2]!.split(".").map(Number));
+    } else if (/^\d+(\.\d+)*$/.test(w) && rest.length) version.push(...w.split(".").map(Number));
+    else rest.push(w);
+  });
+  return { maker: rest[0] ?? id, line: rest.join("-"), version };
+}
+
+/**
+ * The newest model in each line, for a short list: "gpt-6.1-sol" over "gpt-6-sol", and nothing from an
+ * older generation of the same maker ("gpt-5.6-terra" once there's a GPT-6). A model's line is its id
+ * without the version numbers (and dates); its maker is the first word. Models without a version stay.
+ * Keeps the given order.
+ */
+export function latestModels<T extends { id: string }>(models: T[]): T[] {
+  const parse = modelWords;
+  const newer = (a: number[], b: number[]) => {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+    return false;
+  };
+  const parsed = models.map((m) => ({ m, ...parse(m.id) }));
+  const topOfLine = new Map<string, number[]>();
+  const topMajor = new Map<string, number>();
+  for (const p of parsed) {
+    if (!p.version.length) continue;
+    const top = topOfLine.get(p.line);
+    if (!top || newer(p.version, top)) topOfLine.set(p.line, p.version);
+    topMajor.set(p.maker, Math.max(topMajor.get(p.maker) ?? -1, p.version[0]!));
+  }
+  return parsed.filter((p) => !p.version.length || (!newer(topOfLine.get(p.line)!, p.version) && p.version[0] === topMajor.get(p.maker))).map((p) => p.m);
+}
+
 export const prettyModel = (label: string) => label.replace(/(\d)-(?=[A-Z])/g, "$1 ");
 
 /** Which provider a harness signs in to on its own, for the grey name next to a model it runs on its own login. */
@@ -168,7 +210,8 @@ export function connectWays(p: ModelProviderInfo): ("oauth" | "key")[] {
   return p.signIn?.length ? ["oauth", "key"] : ["key"];
 }
 
-export const PROVIDERS = Object.values(MODEL_PROVIDER_INFO);
+/** The model companies (not an app's own account, like Cursor's: those are only on that app's setup). */
+export const PROVIDERS = Object.values(MODEL_PROVIDER_INFO).filter((p) => !p.app);
 
 /** The site a sign-in opens, without the scheme: "claude.ai". */
 export const siteName = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
@@ -217,6 +260,8 @@ export function useHarnessComputers(): { computers: HarnessComputer[] | null; er
 export interface ConnectionModelList {
   models: ConnectionModel[];
   efforts: string[];
+  /** the harness's own default, when it says */
+  defaultModel?: string;
 }
 
 /**
@@ -228,9 +273,9 @@ export function connectionModelList(connectionId: string, harness: string, agent
   const key = `${connectionId}|${harness}|${agentId ?? ""}`;
   let p = modelCache.get(key);
   if (!p) {
-    const mine: Promise<ConnectionModelList> = api<{ models: ConnectionModel[]; efforts?: string[] }>("GET", `/api/model-connections/${connectionId}/models?harness=${encodeURIComponent(harness)}${agentId ? `&agent=${agentId}` : ""}`).then((r) => {
+    const mine: Promise<ConnectionModelList> = api<{ models: ConnectionModel[]; efforts?: string[]; defaultModel?: string }>("GET", `/api/model-connections/${connectionId}/models?harness=${encodeURIComponent(harness)}${agentId ? `&agent=${agentId}` : ""}`).then((r) => {
       if (!r.models.length && modelCache.get(key) === mine) modelCache.delete(key);
-      return { models: r.models, efforts: r.efforts ?? [] };
+      return { models: r.models, efforts: r.efforts ?? [], ...(r.defaultModel ? { defaultModel: r.defaultModel } : {}) };
     });
     mine.catch(() => modelCache.get(key) === mine && modelCache.delete(key));
     modelCache.set(key, mine);

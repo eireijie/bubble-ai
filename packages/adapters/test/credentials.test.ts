@@ -267,3 +267,62 @@ describe("a harness's version, as one short line", () => {
     expect(versionLine("  \n")).toBeNull();
   });
 });
+
+describe("handing an Other AI (any OpenAI-style address) to the apps that take one", () => {
+  const deepseek = cred("custom", "key", { baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", key: "sk-ds-1" });
+  const ollama = cred("custom", "key", { baseUrl: "http://localhost:11434/v1/", model: "llama3.2" });
+  const at = { fs: localCredentialFs, baseHome: "/unused", connectionHome: "/unused" };
+
+  it("points Goose's OpenAI provider at the address", async () => {
+    expect((await prepareCredential("goose", deepseek, at)).env).toEqual({ GOOSE_PROVIDER: "openai", OPENAI_HOST: "https://api.deepseek.com", OPENAI_BASE_PATH: "v1/chat/completions", OPENAI_API_KEY: "sk-ds-1", GOOSE_MODEL: "deepseek-chat" });
+    // a local one needs no key, but Goose wants one set
+    expect((await prepareCredential("goose", ollama, at)).env).toMatchObject({ OPENAI_HOST: "http://localhost:11434", OPENAI_API_KEY: "none", GOOSE_MODEL: "llama3.2" });
+  });
+
+  it("gives OpenCode a provider of its own for the address", async () => {
+    const env = (await prepareCredential("opencode", deepseek, at)).env;
+    expect(env.CUSTOM_API_KEY).toBe("sk-ds-1");
+    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).toEqual({ provider: { custom: { npm: "@ai-sdk/openai-compatible", name: "Other AI", options: { baseURL: "https://api.deepseek.com/v1", apiKey: "{env:CUSTOM_API_KEY}" }, models: { "deepseek-chat": { name: "deepseek-chat" } } } }, model: "custom/deepseek-chat" });
+  });
+
+  it("sets Hermes to its custom provider, and Qwen Code to the address", async () => {
+    const baseHome = await base("hermes-other", { "config.yaml": "model:\n  provider: anthropic\n  default: claude\n", ".env": "ANTHROPIC_API_KEY=old\nOTHER=1\n" });
+    const connectionHome = path.join(dir, "conns", "mc_other", "hermes");
+    const h = await prepareCredential("hermes", deepseek, { fs: localCredentialFs, baseHome, connectionHome });
+    expect(h.env).toEqual({ HERMES_HOME: connectionHome });
+    const yaml = await read(path.join(connectionHome, "config.yaml"));
+    expect(yaml).toMatch(/provider: custom/);
+    expect(yaml).toMatch(/default: deepseek-chat/);
+    expect(yaml).toMatch(/base_url: "?https:\/\/api\.deepseek\.com\/v1"?/);
+    expect(yaml).toMatch(/key_env: CUSTOM_API_KEY/);
+    expect(await read(path.join(connectionHome, ".env"))).toBe("OTHER=1\nCUSTOM_API_KEY=sk-ds-1\n");
+    const q = await prepareCredential("qwen", ollama, { fs: localCredentialFs, baseHome: await base("qwen-other", {}), connectionHome: path.join(dir, "conns", "mc_other", "qwen") });
+    expect(q.env).toMatchObject({ OPENAI_API_KEY: "none", OPENAI_BASE_URL: "http://localhost:11434/v1", OPENAI_MODEL: "llama3.2" });
+  });
+
+  it("points Codex at the address over the Responses API, and refuses one without it", async () => {
+    const env = (await prepareCredential("codex", ollama, at)).env;
+    expect(env).toEqual({ CUSTOM_API_KEY: "none", CUSTOM_BASE_URL: "http://localhost:11434/v1" });
+    const args = codexConnectionArgs({ provider: "custom", kind: "key" }, env);
+    expect(args).toContain(`model_provider="custom"`);
+    expect(args).toContain(`model_providers.custom.base_url="http://localhost:11434/v1"`);
+    expect(args).toContain(`model_providers.custom.wire_api="responses"`);
+    const old = cred("custom", "key", { baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", key: "k", responses: false });
+    await expect(prepareCredential("codex", old, at)).rejects.toThrow(/Responses API/);
+  });
+
+  it("gives Pi a models.json of its own with a custom provider", async () => {
+    const baseHome = await base("pi-other", { "settings.json": "{\"theme\":\"dark\"}" });
+    const connectionHome = path.join(dir, "conns", "mc_other", "pi");
+    const p = await prepareCredential("pi", { ...deepseek, model: "custom/deepseek-chat" }, { fs: localCredentialFs, baseHome, connectionHome });
+    expect(p.env).toEqual({ PI_CODING_AGENT_DIR: connectionHome, CUSTOM_API_KEY: "sk-ds-1" });
+    expect(JSON.parse(await read(path.join(connectionHome, "models.json")))).toEqual({ providers: { custom: { name: "Other AI", baseUrl: "https://api.deepseek.com/v1", api: "openai-completions", apiKey: "$CUSTOM_API_KEY", models: [{ id: "deepseek-chat" }] } } });
+    expect(await read(path.join(connectionHome, "settings.json"))).toBe("{\"theme\":\"dark\"}");
+    // Pi's other providers still just take a key
+    expect((await prepareCredential("pi", cred("openrouter", "key", { key: "sk-or-1" }), at)).env).toEqual({ OPENROUTER_API_KEY: "sk-or-1" });
+  });
+
+  it("says plainly when the connection has no address", async () => {
+    await expect(prepareCredential("goose", cred("custom", "key", { model: "m" }), at)).rejects.toThrow(/no address/);
+  });
+});

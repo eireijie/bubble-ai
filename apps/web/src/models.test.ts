@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api.ts";
 import { useStore } from "./store.ts";
-import { connectionModels, forgetConnectionModels, harnessSwitch } from "./models.ts";
+import { connectionModels, forgetConnectionModels, harnessSwitch, latestModels } from "./models.ts";
 
 vi.mock("./api.ts", () => ({ api: vi.fn() }));
 vi.mock("./notifications.ts", () => ({ notifyOn: vi.fn() }));
@@ -60,5 +60,18 @@ describe("connectionModels", () => {
     useStore.setState((s) => ({ modelsVersion: s.modelsVersion + 1 }));
     await connectionModels("mc1", "hermes");
     expect(api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("latestModels", () => {
+  const ids = (list: string[]) => latestModels(list.map((id) => ({ id }))).map((m) => m.id);
+  it("keeps the newest of each line, and nothing from an older generation", () => {
+    expect(ids(["gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5"])).toEqual(["gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"]);
+  });
+  it("reads versions split by dashes, and ignores release dates", () => {
+    expect(ids(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2", "claude-opus-5-1", "claude-sonnet-4-5-20250929"])).toEqual(["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"]);
+  });
+  it("keeps models with no version, and each maker on its own", () => {
+    expect(ids(["llama3.2", "llama3.1", "qwen2.5:1.5b", "my-model", "gemini-3.1-pro", "gemini-3-flash"])).toEqual(["llama3.2", "qwen2.5:1.5b", "my-model", "gemini-3.1-pro", "gemini-3-flash"]);
   });
 });

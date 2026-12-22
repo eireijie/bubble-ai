@@ -108,10 +108,10 @@ describe("Bubble AI first launch", () => {
 
   it("goes back to Self-Host with the reason when the server doesn't start", async () => {
     const f = fixture({});
-    f.setup.create.mockResolvedValueOnce({ ok: false, error: "The server didn't start.", log: "port in use" });
+    f.setup.create.mockResolvedValueOnce({ ok: false, error: "It didn't answer within 90 seconds.", log: "port in use" });
     await f.element("create-go").onclick();
     expect(f.element("create").hidden).toBe(false);
-    expect(f.element("create-error").textContent).toBe("The server didn't start.");
+    expect(f.element("create-error").textContent).toBe("It didn't answer within 90 seconds.");
     expect(f.element("log").textContent).toBe("port in use");
   });
 
@@ -237,7 +237,7 @@ describe("Back and Escape", () => {
 
   it("Escape while the server starts does nothing; after it fails, Escape goes back to the first page", async () => {
     const f = fixture({});
-    f.setup.create.mockResolvedValueOnce({ ok: false, error: "The server didn't start." });
+    f.setup.create.mockResolvedValueOnce({ ok: false, error: "It stopped while starting." });
     f.element("pick-create").onclick();
     const starting = f.element("welcome-go").onclick();
     f.esc();

@@ -27,6 +27,10 @@ interface Ticket {
   launch?: string;
   /** the model sign-in that CLI uses: the one agent runs on that computer use */
   credential?: RunCredential;
+  /** the harness's own settings screen, from its setup page: needs no Code mod */
+  settings?: boolean;
+  /** that screen is one agent's setup: the device opens it on that agent's account */
+  agentId?: string;
 }
 
 /** The owner took an agent's keyboard: its harness session for this thread. */
@@ -48,6 +52,7 @@ interface Open {
   /** the person closed the pane, so the shell stops too */
   end: boolean;
   takeover?: Takeover;
+  settings?: boolean;
 }
 
 /** A pane's name, as the device will name its shell: lowercase letters, digits and dashes. */
@@ -69,8 +74,8 @@ export class Terminals {
   constructor(private hub: Hub) {}
 
   /** Why this person can't open a terminal on it, or null when they can. */
-  refusal(c: Computer, userId: string): { status: number; error: string } | null {
-    if (!featureOn(this.hub.store, c.workspaceId, "code")) return { status: 403, error: "Code isn't added. Add it in the Marketplace." };
+  refusal(c: Computer, userId: string, settings?: boolean): { status: number; error: string } | null {
+    if (!settings && !featureOn(this.hub.store, c.workspaceId, "code")) return { status: 403, error: "Code isn't added. Add it in the Marketplace." };
     if (c.kind === "orgo") return { status: 400, error: "Terminals on cloud computers aren't ready yet." };
     if (!this.hub.computers.canUseShell(c, userId)) {
       const node = c.nodeId ? this.hub.store.node(c.nodeId) : undefined;
@@ -81,15 +86,15 @@ export class Terminals {
   }
 
   /** A one-time link to open the terminal named `session` on a computer, good for a minute. */
-  ticket(c: Computer, userId: string, session: string, code?: string, takeover?: Takeover, launch?: string, credential?: RunCredential | null): string {
-    const no = this.refusal(c, userId);
+  ticket(c: Computer, userId: string, session: string, code?: string, takeover?: Takeover, launch?: string, credential?: RunCredential | null, settings?: boolean, agentId?: string): string {
+    const no = this.refusal(c, userId, settings && !!launch);
     if (no) throw new ComputerError(no.error, no.status);
     const kind = this.hub.computers.codeKind(c);
     if (c.kind === "device" && kind && !code) throw new ComputerError(`Enter ${c.name}'s ${kind === "pin" ? "PIN" : "password"}. It was picked at the device, and Bubble AI doesn't keep it.`, 403);
     if (!this.hub.computers.online(c)) throw new ComputerError(`${c.name} is offline: its device isn't connected`, 503);
     this.sweep();
     const t = crypto.randomBytes(24).toString("base64url");
-    this.tickets.set(t, { computerId: c.id, workspaceId: c.workspaceId, userId, session: sessionName(session), code: c.kind === "device" ? code : undefined, expires: Date.now() + TICKET_MS, takeover, launch, ...(launch && credential ? { credential } : {}) });
+    this.tickets.set(t, { computerId: c.id, workspaceId: c.workspaceId, userId, session: sessionName(session), code: c.kind === "device" ? code : undefined, expires: Date.now() + TICKET_MS, takeover, launch, ...(launch && credential ? { credential } : {}), ...(launch && settings ? { settings: true, ...(agentId ? { agentId } : {}) } : {}) });
     return t;
   }
 
@@ -99,11 +104,11 @@ export class Terminals {
     if (ticket) this.tickets.delete(ticket);
     const c = this.hub.store.computer(computerId);
     if (!t || t.expires < Date.now() || t.computerId !== computerId || !c || c.workspaceId !== t.workspaceId) return socket.close(4401, "unauthorized");
-    const no = this.refusal(c, t.userId);
+    const no = this.refusal(c, t.userId, t.settings);
     if (no) return socket.close(4403, no.error.slice(0, 120));
     if (!c.nodeId) return socket.close(4400, "no device");
     const termId = TERM_PREFIX + crypto.randomBytes(12).toString("base64url");
-    const o: Open = { socket, nodeId: c.nodeId, computerId: c.id, workspaceId: c.workspaceId, userId: t.userId, ready: false, queue: [], queued: 0, end: false, takeover: t.takeover };
+    const o: Open = { socket, nodeId: c.nodeId, computerId: c.id, workspaceId: c.workspaceId, userId: t.userId, ready: false, queue: [], queued: 0, end: false, takeover: t.takeover, settings: t.settings };
     // a new pane on a taken keyboard: whatever was counting down to hand it back stops
     const held = t.takeover && this.hub.keyboard.get(t.takeover.agentId);
     if (held && held.timer) {
@@ -125,13 +130,13 @@ export class Terminals {
     });
     const cols = Math.max(2, Math.min(1000, Math.floor(size.cols) || 80));
     const rows = Math.max(1, Math.min(500, Math.floor(size.rows) || 24));
-    if (!this.hub.sendToNode(c.nodeId, { type: "term_open", termId, computer: this.hub.computers.spec(c), session: t.session, cols, rows, code: t.code, ...(t.takeover ? { takeover: t.takeover } : {}), ...(t.launch ? { launch: t.launch } : {}), ...(t.credential ? { credential: t.credential } : {}), ...(t.launch && !t.credential ? harnessOn(this.hub, c, t.launch) : {}) })) {
+    if (!this.hub.sendToNode(c.nodeId, { type: "term_open", termId, computer: this.hub.computers.spec(c), session: t.session, cols, rows, code: t.code, ...(t.takeover ? { takeover: t.takeover } : {}), ...(t.launch ? { launch: t.launch } : {}), ...(t.settings ? { settings: true } : {}), ...(t.agentId ? { agentId: t.agentId } : {}), ...(t.credential ? { credential: t.credential } : {}), ...(t.launch && !t.credential ? harnessOn(this.hub, c, t.launch) : {}) })) {
       this.open.delete(termId);
       return socket.close(4503, "device offline");
     }
     // the CLI may renew a rotating sign-in; the device sends the new one back, and it's kept
     if (t.credential) this.handedOut.add(`${c.nodeId}:${t.credential.connectionId}`);
-    this.hub.computers.log(c, { kind: "user", id: t.userId }, t.takeover ? `Took the keyboard from @${this.hub.store.agent(t.takeover.agentId)?.handle ?? "an agent"}` : `Opened a terminal (${t.session})`);
+    this.hub.computers.log(c, { kind: "user", id: t.userId }, t.takeover ? `Took the keyboard from @${this.hub.store.agent(t.takeover.agentId)?.handle ?? "an agent"}` : t.settings ? `Opened ${t.launch}'s settings` : `Opened a terminal (${t.session})`);
   }
 
   /** Text frames from the browser: a new size, or closing the pane for good. */
@@ -188,7 +193,7 @@ export class Terminals {
     for (const [termId, o] of this.open) {
       if (o.workspaceId !== workspaceId) continue;
       const c = this.hub.store.computer(o.computerId);
-      const no = c ? this.refusal(c, o.userId) : { error: "the computer was removed" };
+      const no = c ? this.refusal(c, o.userId, o.settings) : { error: "the computer was removed" };
       if (!no) continue;
       this.open.delete(termId);
       // the shell stops too: a terminal nobody may open shouldn't keep running

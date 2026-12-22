@@ -28,6 +28,8 @@ export interface AccessInfo {
   tailscale: TailscaleInfo;
   download: string;
   hubPlatform: string;
+  /** an address the owner already has for this hub (a cloud server, their own domain) */
+  ownUrl?: string | null;
   /** Optional until Cloudflare reach support is installed. */
   cloudflare?: {
     state: "missing" | "stopped" | "starting" | "running" | "error";

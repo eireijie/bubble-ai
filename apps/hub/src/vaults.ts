@@ -18,13 +18,17 @@ interface Opened {
 export class Vaults {
   private others = new Map<string, Opened>();
   private opening = new Map<string, Promise<Vault>>();
+  /** What every note is passed through before it's saved: the hub hides known secrets (Hub.redact). */
+  redact: (workspaceId: string, text: string) => string = (_ws, t) => t;
 
   constructor(
     private dataDir: string,
     readonly primary: Vault,
     private store: Store,
     private onChange: (workspaceId: string) => void = () => {},
-  ) {}
+  ) {
+    primary.redact = (t) => this.redact(this.primaryWorkspaceId() ?? "", t);
+  }
 
   /** The organization that owns the original vault: the first one made on this hub. */
   primaryWorkspaceId(): string | undefined {
@@ -64,6 +68,7 @@ export class Vaults {
         const db = new Database(path.join(dir, "vault-index.db"));
         db.pragma("journal_mode = WAL");
         const vault = new Vault(path.join(dir, "vault"), db);
+        vault.redact = (t) => this.redact(workspaceId, t);
         try {
           await vault.init();
         } catch (e) {

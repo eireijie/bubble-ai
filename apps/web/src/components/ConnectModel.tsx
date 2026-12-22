@@ -6,7 +6,6 @@ import { useStore } from "../store.ts";
 import { PROVIDERS, connectWays, siteName } from "../models.ts";
 import { cx } from "./ui.tsx";
 import { PasswordInput } from "./PasswordInput.tsx";
-import { SegBar } from "./RunParts.tsx";
 import { canReadClipboard, pasteHereLine, readClipboard } from "../harness-signin.ts";
 import { copyText } from "../clipboard.ts";
 
@@ -15,7 +14,7 @@ import { copyText } from "../clipboard.ts";
  * shows a link and a code here) or an API key the hub checks with the provider. Every agent can
  * then use it, on any computer, in any harness that runs it.
  */
-export function ConnectModel({ provider: fixed, big, onDone }: { provider?: ModelProvider; big?: boolean; onDone: (connectionId: string | null) => void }) {
+export function ConnectModel({ provider: fixed, big, bare, keyOnly, onDone }: { provider?: ModelProvider; big?: boolean; /** no longer changes anything: every connect form is the plain one */ bare?: boolean; /** for an app that can only use a key (Pi can't use a Claude sign-in) */ keyOnly?: boolean; onDone: (connectionId: string | null) => void }) {
   const [provider, setProvider] = useState<ModelProvider | null>(fixed ?? null);
   if (!provider)
     return (
@@ -29,25 +28,27 @@ export function ConnectModel({ provider: fixed, big, onDone }: { provider?: Mode
         ))}
       </div>
     );
-  return <ConnectProvider key={provider} provider={provider} big={big} onDone={onDone} />;
+  return <ConnectProvider key={provider} provider={provider} big={big} keyOnly={keyOnly} onDone={onDone} />;
 }
 
-function ConnectProvider({ provider, big, onDone }: { provider: ModelProvider; big?: boolean; onDone: (connectionId: string | null) => void }) {
+function ConnectProvider({ provider, big, keyOnly, onDone }: { provider: ModelProvider; big?: boolean; keyOnly?: boolean; onDone: (connectionId: string | null) => void }) {
   const info = MODEL_PROVIDER_INFO[provider];
-  const ways = connectWays(info);
-  const [way, setWay] = useState(ways[0]);
+  if (provider === "custom") return <OtherAIForm onDone={onDone} />;
+  const ways = keyOnly ? (["key"] as const) : connectWays(info);
+  const [way, setWay] = useState<"oauth" | "key">(ways[0]);
   return (
-    <div className="space-y-3">
-      {ways.length > 1 && <SegBar label="How to connect" value={way} options={[["oauth", "Sign in"], ["key", "API key"]]} onChange={setWay} big={big} />}
-      {way === "oauth" ? <SignIn provider={provider} big={big} onDone={onDone} onKey={() => setWay("key")} /> : <KeyForm provider={provider} big={big} onDone={onDone} />}
-      <p className="px-1 text-[12px] leading-snug text-faint">Connect once. Every agent can use {info.label}, on any computer and in any harness that runs it.</p>
+    <div className="flex w-full flex-col items-stretch">
+      {way === "oauth" ? <SignIn provider={provider} onDone={onDone} /> : <KeyForm provider={provider} onDone={onDone} />}
+      {ways.length > 1 && (
+        <button type="button" onClick={() => setWay(way === "oauth" ? "key" : "oauth")} className="ob-quiet mt-3 self-center">
+          {way === "oauth" ? "Use an API key instead" : `Sign in with ${info.label} instead`}
+        </button>
+      )}
     </div>
   );
 }
 
-const card = "rounded-xl border border-line bg-card px-3.5 py-3";
-
-function SignIn({ provider, big, onDone, onKey }: { provider: ModelProvider; big?: boolean; onDone: (connectionId: string | null) => void; onKey: () => void }) {
+function SignIn({ provider, onDone }: { provider: ModelProvider; onDone: (connectionId: string | null) => void }) {
   const info = MODEL_PROVIDER_INFO[provider];
   const [loginId, setLoginId] = useState<string | null>(null);
   const [first, setFirst] = useState<ModelLogin | null>(null);
@@ -129,90 +130,65 @@ function SignIn({ provider, big, onDone, onKey }: { provider: ModelProvider; big
     if (problem) setChecking(false);
   }, [problem]);
   const site = siteName(login?.url ?? info.site);
-  const btn = cx("inline-flex items-center gap-1.5 rounded-lg px-3 font-medium", big ? "h-10 text-[15px]" : "h-8 text-[13px]");
 
-  if (error && !login)
-    return (
-      <div className={cx(card, "space-y-2.5")}>
-        <p className="text-[13px] leading-snug text-bad">{error}</p>
-        <div className="flex gap-2">
-          <button type="button" onClick={() => setAttempt((a) => a + 1)} className={cx(btn, "bg-chip hover:bg-hover")}>
+  // one thing to do at a time, no box around it
+    const failed = (error && !login) || login?.status === "failed";
+    if (failed)
+      return (
+        <div className="flex flex-col items-center gap-3 text-center">
+          <p role="alert" className="text-[13.5px] leading-snug text-bad">{login?.error ?? error ?? "The sign-in stopped."}</p>
+          <button type="button" onClick={() => (setLoginId(null), setAttempt((a) => a + 1))} className="ob-primary h-11 w-full">
             Try again
           </button>
-          <button type="button" onClick={onKey} className={cx(btn, "bg-chip hover:bg-hover")}>
-            Use an API key
-          </button>
         </div>
-      </div>
-    );
-
-  if (login?.status === "failed")
-    return (
-      <div className={cx(card, "space-y-2.5")}>
-        <p className="text-[13px] leading-snug text-bad">{login.error ?? "The sign-in stopped."}</p>
-        <button type="button" onClick={() => (setLoginId(null), setAttempt((a) => a + 1))} className={cx(btn, "bg-chip hover:bg-hover")}>
-          Try again
+      );
+    if (login?.status === "done") return <p className="text-center text-[14px] text-ok">Connected</p>;
+    if (!login?.url)
+      return (
+        <button type="button" disabled className="ob-primary h-11 w-full">
+          <Loader2 size={15} className="animate-spin" aria-hidden /> Starting
         </button>
-      </div>
-    );
-
-  if (login?.status === "done")
+      );
     return (
-      <div className={card}>
-        <p className={cx(big ? "text-[15px]" : "text-[13px]")}>Connected.</p>
-      </div>
-    );
-
-  return (
-    <div className={cx(card, "space-y-3")} aria-live="polite">
-      {!login?.url ? (
-        <p className="flex items-center gap-2 text-[13px] text-muted">
-          <Loader2 size={14} className="animate-spin" /> Starting the sign-in…
-        </p>
-      ) : (
-        <>
-          <p className={cx("text-ink/90", big ? "text-[15px]" : "text-[13px]")}>{login.code ? "Open the link and enter this code." : login.wantsInput ? pasteHereLine(harnessLabel(login.harness), site) : "Open the link and sign in."}</p>
-          {login.code && <div className={cx("font-mono font-semibold tracking-[0.12em] select-all", big ? "text-[26px]" : "text-[22px]")}>{login.code}</div>}
-          <div className="flex flex-wrap gap-2">
-            <a href={login.url} target="_blank" rel="noreferrer" className={cx(btn, "bg-accent text-accent-ink hover:bg-accent/90")}>
-              Open {site}
-              <ExternalLink size={13} />
-            </a>
-            {login.code && (
-              <button type="button" onClick={copy} className={cx(btn, "bg-chip hover:bg-hover")}>
-                {copied ? "Copied" : "Copy code"}
+      <div className="flex flex-col items-stretch gap-3" aria-live="polite">
+        {login.code ? (
+          <button type="button" onClick={copy} className="mb-1 flex flex-col items-center gap-1 rounded-xl py-2 hover:bg-hover" aria-label={`Code ${login.code}, copy it`}>
+            <span className="font-mono text-[28px] font-semibold tracking-[0.14em] select-all">{login.code}</span>
+            <span className="text-[12.5px] text-muted">{copied ? "Copied" : "Tap to copy, then enter it there"}</span>
+          </button>
+        ) : null}
+        <a href={login.url} target="_blank" rel="noreferrer" className="ob-primary h-11 w-full">
+          {login.wantsInput || login.code ? `Open ${site}` : `Sign in on ${site}`}
+          <ExternalLink size={14} aria-hidden />
+        </a>
+        {login.wantsInput ? (
+          <form onSubmit={send} className="ob-codebox flex h-11 items-center">
+            <input value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={`Paste the code from ${site}`} aria-label={`Code from ${site}`} autoComplete="off" spellCheck={false} className="h-full min-w-0 flex-1 bg-transparent px-3.5 text-[14px] outline-none" />
+            {canReadClipboard() && !paste.trim() ? (
+              <button type="button" onClick={() => void readClipboard().then((t) => t && setPaste(t))} className="mr-1.5 h-8 rounded-md px-3 text-[13px] font-medium text-muted hover:bg-hover hover:text-ink">
+                Paste
+              </button>
+            ) : (
+              <button type="submit" disabled={!paste.trim() || sending || (checking && !problem)} className="mr-1.5 inline-flex h-8 items-center gap-1.5 rounded-md bg-ink px-3 text-[13px] font-semibold text-panel disabled:opacity-40">
+                {sending || (checking && !problem) ? <Loader2 size={13} className="animate-spin" aria-label="Checking" /> : "Connect"}
               </button>
             )}
-          </div>
-          {login.wantsInput && (
-            <form onSubmit={send} className="flex gap-2">
-              <input value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="Paste the code here" aria-label="Code from the sign-in page" autoComplete="off" spellCheck={false} className={cx("min-w-0 flex-1 rounded-lg border border-control-line bg-control px-3 font-mono outline-none focus:border-ring", big ? "h-10 text-[15px]" : "h-8 text-[13px]")} />
-              {canReadClipboard() && !paste.trim() && (
-                <button type="button" onClick={() => void readClipboard().then((t) => t && setPaste(t))} className={cx(btn, "bg-chip hover:bg-hover")}>
-                  Paste
-                </button>
-              )}
-              <button type="submit" disabled={!paste.trim() || sending} className={cx(btn, "bg-chip hover:bg-hover disabled:opacity-50")}>
-                {sending ? <Loader2 size={13} className="animate-spin" /> : "Send"}
-              </button>
-            </form>
-          )}
-          {(problem || error) && (
-            <p role="alert" className="text-[12px] leading-snug text-bad">
-              {problem ?? error}
-            </p>
-          )}
-          <p className="flex items-center gap-2 text-[12px] text-muted">
-            {checking && !problem ? <Loader2 size={12} className="animate-spin" /> : <span className="m-wait size-1.5 rounded-full bg-warn" aria-hidden />}
-            {checking && !problem ? "Checking the code…" : "Waiting for you to finish…"}
+          </form>
+        ) : (
+          <p className="flex items-center justify-center gap-2 text-[12.5px] text-muted">
+            <Loader2 size={12} className="animate-spin" aria-hidden /> Connects by itself once you're signed in
           </p>
-        </>
-      )}
-    </div>
-  );
+        )}
+        {(problem || error) && (
+          <p role="alert" className="text-center text-[12.5px] leading-snug text-bad">
+            {problem ?? error}
+          </p>
+        )}
+      </div>
+    );
 }
 
-function KeyForm({ provider, big, onDone }: { provider: ModelProvider; big?: boolean; onDone: (connectionId: string | null) => void }) {
+function KeyForm({ provider, onDone }: { provider: ModelProvider; onDone: (connectionId: string | null) => void }) {
   const info = MODEL_PROVIDER_INFO[provider];
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -232,27 +208,137 @@ function KeyForm({ provider, big, onDone }: { provider: ModelProvider; big?: boo
       setBusy(false);
     }
   };
-  return (
-    <form onSubmit={submit} className={cx(card, "space-y-2.5")}>
+    return (
+    <form onSubmit={submit} className="flex flex-col items-stretch gap-3">
       <PasswordInput
         value={key}
         onChange={(e) => (setKey(e.target.value), setError(null))}
-        placeholder={info.keyPrefix ? `${info.keyPrefix}…` : `${info.label} API key`}
+        placeholder={`${info.label} API key`}
         aria-label={`${info.label} API key`}
         autoComplete="off"
         spellCheck={false}
-        className={cx("w-full rounded-lg border border-control-line bg-control px-3 font-mono outline-none focus:border-ring", big ? "h-11 text-[15px]" : "h-9 text-[13px]")}
+        className="ob-codebox h-11 w-full px-3.5 text-[14px] outline-none"
       />
-      {error && <p className="text-[12px] leading-snug text-bad">{error}</p>}
-      <div className="flex items-center gap-3">
-        <button type="submit" disabled={!key.trim() || busy} className={cx("inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 font-medium text-accent-ink disabled:opacity-50", big ? "h-10 text-[15px]" : "h-8 text-[13px]")}>
-          {busy && <Loader2 size={13} className="animate-spin" />}
-          {busy ? "Checking" : "Connect"}
-        </button>
-        <a href={info.keyUrl} target="_blank" rel="noreferrer" className="text-[12px] text-muted hover:text-ink">
-          Get a key
+      {error && <p role="alert" className="text-center text-[12.5px] leading-snug text-bad">{error}</p>}
+      <button type="submit" disabled={!key.trim() || busy} className="ob-primary h-11 w-full">
+        {busy && <Loader2 size={14} className="animate-spin" aria-hidden />}
+        {busy ? "Checking" : "Connect"}
+      </button>
+      {info.keyUrl ? (
+        <a href={info.keyUrl} target="_blank" rel="noreferrer" className="ob-quiet inline-flex items-center self-center text-muted!">
+          Get a key from {siteName(info.keyUrl)}
         </a>
+      ) : null}
+    </form>
+    );
+}
+
+/**
+ * Other AI (owner, 2026-12-08: "every single model, even ones we don't know about"): any AI that
+ * answers the OpenAI-style API. A few known ones fill in the address; anything else is typed. Its
+ * models are read from the address once it's filled in; a local one the hub can't reach is typed.
+ */
+export const OTHER_AI_PRESETS: { id: string; label: string; baseUrl: string; key: boolean; model?: string; keyUrl?: string }[] = [
+  { id: "deepseek", label: "DeepSeek", baseUrl: "https://api.deepseek.com/v1", key: true, model: "deepseek-chat", keyUrl: "https://platform.deepseek.com/api_keys" },
+  { id: "ollama", label: "Ollama", baseUrl: "http://localhost:11434/v1", key: false },
+  { id: "lmstudio", label: "LM Studio", baseUrl: "http://localhost:1234/v1", key: false },
+  { id: "groq", label: "Groq", baseUrl: "https://api.groq.com/openai/v1", key: true, keyUrl: "https://console.groq.com/keys" },
+  { id: "together", label: "Together", baseUrl: "https://api.together.xyz/v1", key: true, keyUrl: "https://api.together.ai/settings/api-keys" },
+  { id: "other", label: "Other", baseUrl: "", key: true },
+];
+
+function OtherAIForm({ onDone }: { onDone: (connectionId: string | null) => void }) {
+  const [preset, setPreset] = useState(OTHER_AI_PRESETS[0]);
+  const [baseUrl, setBaseUrl] = useState(OTHER_AI_PRESETS[0].baseUrl);
+  const [key, setKey] = useState("");
+  const [model, setModel] = useState(OTHER_AI_PRESETS[0].model ?? "");
+  const [models, setModels] = useState<string[]>([]);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const field = "ob-codebox h-11 w-full px-3.5 text-[14px] outline-none";
+  const pick = (p: (typeof OTHER_AI_PRESETS)[number]) => {
+    setPreset(p);
+    setBaseUrl(p.baseUrl);
+    setModel(p.model ?? "");
+    setModels([]);
+    setNote(null);
+    setError(null);
+  };
+  // its models, once there's an address (and a key, when it needs one)
+  const looked = useRef("");
+  useEffect(() => {
+    const at = baseUrl.trim();
+    if (!/^https?:\/\/.+/.test(at) || (preset.key && preset.id !== "other" && !key.trim())) return;
+    const ask = `${at}|${key.trim()}`;
+    const t = setTimeout(() => {
+      if (looked.current === ask) return;
+      looked.current = ask;
+      void api<{ models: string[]; reached: boolean; local?: boolean }>("POST", "/api/model-connections/other", { baseUrl: at, ...(key.trim() ? { key: key.trim() } : {}), look: true })
+        .then((r) => {
+          setModels(r.models);
+          if (r.models.length && !r.models.includes(model)) setModel(r.models[0]);
+          setNote(r.reached ? null : r.local ? "Couldn't reach it from here. That's fine if it runs on the agent's computer: type the model's name." : "Couldn't reach it. Check the address; it usually ends in /v1.");
+          setError(null);
+        })
+        .catch((err) => setError((err as Error).message.replace(/^key: /, "").replace(/^./, (c) => c.toUpperCase())));
+    }, 500);
+    return () => clearTimeout(t);
+  }, [baseUrl, key, preset.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!baseUrl.trim() || !model.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const c = await api<ModelConnection>("POST", "/api/model-connections/other", { baseUrl: baseUrl.trim(), model: model.trim(), ...(key.trim() ? { key: key.trim() } : {}), ...(preset.id !== "other" ? { label: preset.label } : {}) });
+      onDone(c.id);
+    } catch (err) {
+      const m = (err as Error).message.replace(/^(key|baseUrl|model): /, "");
+      setError(m.charAt(0).toUpperCase() + m.slice(1));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} className="flex flex-col items-stretch gap-3">
+      <div role="radiogroup" aria-label="Which AI" className="flex flex-wrap justify-center gap-1.5">
+        {OTHER_AI_PRESETS.map((p) => (
+          <button key={p.id} type="button" role="radio" aria-checked={preset.id === p.id} onClick={() => pick(p)} className={cx("h-7 rounded-full px-3 text-[12.5px] font-medium", preset.id === p.id ? "bg-ink text-panel" : "text-muted shadow-[inset_0_0_0_1px_var(--line2)] hover:text-ink")}>
+            {p.label}
+          </button>
+        ))}
       </div>
+      {preset.id === "other" || !preset.baseUrl ? (
+        <input value={baseUrl} onChange={(e) => (setBaseUrl(e.target.value), setError(null))} placeholder="https://…/v1" aria-label="Address" autoComplete="off" spellCheck={false} className={field} />
+      ) : (
+        <p className="truncate text-center text-[12.5px] text-faint">{baseUrl.replace(/^https?:\/\//, "")}</p>
+      )}
+      {preset.key && (
+        <PasswordInput value={key} onChange={(e) => (setKey(e.target.value), setError(null))} placeholder={preset.id === "other" ? "API key (if it needs one)" : `${preset.label} API key`} aria-label="API key" autoComplete="off" spellCheck={false} className={field} />
+      )}
+      {models.length ? (
+        <select value={model} onChange={(e) => setModel(e.target.value)} aria-label="Model" className={cx(field, "appearance-auto")}>
+          {models.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <input value={model} onChange={(e) => setModel(e.target.value)} placeholder={preset.id === "ollama" ? "Model, like llama3.2" : "Model name"} aria-label="Model" autoComplete="off" spellCheck={false} className={field} />
+      )}
+      {note && <p className="text-center text-[12.5px] leading-snug text-muted">{note}</p>}
+      {error && <p role="alert" className="text-center text-[12.5px] leading-snug text-bad">{error}</p>}
+      <button type="submit" disabled={!baseUrl.trim() || !model.trim() || busy} className="ob-primary h-11 w-full">
+        {busy && <Loader2 size={14} className="animate-spin" aria-hidden />}
+        {busy ? "Checking" : "Connect"}
+      </button>
+      {preset.keyUrl && (
+        <a href={preset.keyUrl} target="_blank" rel="noreferrer" className="ob-quiet inline-flex items-center self-center text-muted!">
+          Get a key from {siteName(preset.keyUrl)}
+        </a>
+      )}
     </form>
   );
 }

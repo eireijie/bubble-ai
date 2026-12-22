@@ -297,6 +297,8 @@ export class HarnessAccounts {
 export function loginCommand(harness: string, provider?: string): { command: string; args: string[] } | { manual: string[] } {
   if (harness === "codex") return { command: "codex", args: ["login", "--device-auth"] };
   if (harness === "kimi") return { command: "kimi", args: ["login"] };
+  // prints "visit https://github.com/login/device and enter code XXXX-XXXX" without a terminal
+  if (harness === "copilot") return { command: "copilot", args: ["login", "--device-code"] };
   if (harness === "hermes") {
     if (!provider) throw new Error("pick the provider to sign in to");
     return { command: "hermes", args: ["auth", "add", provider] };

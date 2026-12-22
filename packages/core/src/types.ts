@@ -185,7 +185,7 @@ export interface AgentSetup {
   /** what its hello read from their apps just before (hub glance.ts): each app, and words the UI can underline */
   read?: { app: string; terms: string[] }[];
   /** what the person picked on Make it yours, sent as their first message (hub setup-picks.ts); answered once the agent replied */
-  picks?: { messageId: string; goals: string[]; answered?: boolean };
+  picks?: { messageId: string; goals: string[]; answered?: boolean; /** set up from a Mac: the agent may suggest its Apple apps too */ mac?: boolean; /** answered by Bubble AI's backup list, not the agent: sending it again is allowed */ backup?: boolean };
   done: boolean;
 }
 
@@ -548,6 +548,8 @@ export interface ConnectSuggestion {
   why: string;
   /** always recommended (Composio): shown with a "Recommended" mark */
   recommended?: boolean;
+  /** an app reached through Composio ("composio:metaads"): connected by picking it inside Composio */
+  via?: "composio";
 }
 
 /** An agent asking a person's OK before it acts ("Send these 3 intros?"). */

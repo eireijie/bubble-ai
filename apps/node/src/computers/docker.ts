@@ -490,7 +490,7 @@ export class DockerVm implements Driver {
           screen: (id) => this.screen(id),
           inVm: (display, argv, opts) => this.inVm(display, argv, opts),
           sh: (display) => this.sh(display),
-          shell: (command, timeoutSec, display) => this.shell(command, timeoutSec, display),
+          shell: (command, timeoutSec, display, secretEnv) => this.shell(command, timeoutSec, display, secretEnv),
           inspectAt: (x, y, port) => this.inspectAt(x, y, port),
           fillLogin: (login, port) => this.fillLogin(login, port),
           vncPort: (port) => this.vncPort(port),
@@ -696,9 +696,13 @@ export class DockerVm implements Driver {
     throw new ActionError("the VM started but its desktop didn't come up within a minute and a half");
   }
 
-  private async shell(command: string, timeoutSec: number, display = MAIN_DISPLAY): Promise<RunOutput> {
+  private async shell(command: string, timeoutSec: number, display = MAIN_DISPLAY, secretEnv?: Record<string, string>): Promise<RunOutput> {
     await this.ready();
-    const r = await exec(this.bin, ["exec", "-i", "-u", this.user, "-w", this.home, "-e", `DISPLAY=:${display}`, this.name, "bash", "-lc", command], { timeoutMs: timeoutSec * 1000 });
+    // Vault values arrive on stdin (NUL-separated NAME=value) and are exported for this one command only:
+    // `ps` on this device or in the VM shows the command, never them
+    const env = secretEnv && Object.keys(secretEnv).length ? Object.entries(secretEnv).map(([k, v]) => `${k}=${v.replace(/\0/g, "")}\0`).join("") : null;
+    const argv = env ? ["bash", "-lc", 'while IFS= read -r -d "" kv; do export "$kv"; done; exec </dev/null; eval "$1"', "bash", command] : ["bash", "-lc", command];
+    const r = await exec(this.bin, ["exec", "-i", "-u", this.user, "-w", this.home, "-e", `DISPLAY=:${display}`, this.name, ...argv], { timeoutMs: timeoutSec * 1000, ...(env ? { input: env } : {}) });
     const output = (r.stdout.toString() + (r.stderr ? `\n${r.stderr}` : "")).trim();
     return { exitCode: r.code, output: output.length > 50_000 ? output.slice(0, 25_000) + "\n…\n" + output.slice(-25_000) : output };
   }
@@ -713,7 +717,7 @@ export class DockerVm implements Driver {
   type = (text: string) => this.desktop.type(text);
   key = (c: Parameters<X11Driver["key"]>[0]) => this.desktop.key(c);
   open = (target: string) => this.desktop.open(target);
-  run = (command: string, timeoutSec: number) => this.shell(command, timeoutSec);
+  run = (command: string, timeoutSec: number, secretEnv?: Record<string, string>) => this.shell(command, timeoutSec, MAIN_DISPLAY, secretEnv);
 
   async start() {
     await this.ready();
