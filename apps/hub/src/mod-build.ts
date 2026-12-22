@@ -34,6 +34,9 @@ export async function checkMod(input: unknown, sample: ModSample = {}): Promise<
   if (!parsed.success) return { ok: false, error: `The package isn't valid: ${parsed.error.issues.slice(0, 6).map((i) => `${i.path.join(".") || "package"}: ${i.message}`).join("; ")}` };
   const pkg = parsed.data;
   if (Object.keys(sample.fields ?? {}).length > 8) return { ok: false, error: "At most 8 fields are passed to a mod." };
+  // code escaped once too often still runs, but shows "\\n" and strips every r and n a person types
+  const twice = /\\\\[nrtsdw]/.exec(pkg.code);
+  if (twice) return { ok: false, error: `The code has ${twice[0]} (two backslashes) near "${pkg.code.slice(Math.max(0, twice.index - 25), twice.index + 15).trim()}". It was escaped twice: it would show or match a backslash and a letter, not a new line, tab or space. Send the code with one backslash there. For a real backslash use String.fromCharCode(92).` };
   const first = await runRounds(pkg, sample);
   if (!first.ok || !first.requests.some((r) => r.method === "memory.read")) return first;
   // the other way a read can come back: there's no such note yet

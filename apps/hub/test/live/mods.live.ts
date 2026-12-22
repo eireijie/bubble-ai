@@ -29,6 +29,7 @@ async function main() {
   await built.app.listen({ port: 0, host: "127.0.0.1" });
   const base = `http://127.0.0.1:${(built.app.server.address() as { port: number }).port}`;
   let owner = "";
+  let worked = !!process.env.LIVE_ASK;
   const api = async <T = any>(method: string, url: string, body?: unknown): Promise<T> => {
     const res = await fetch(base + url, { method, headers: { ...(body !== undefined ? { "content-type": "application/json" } : {}), ...(owner ? { authorization: `Bearer ${owner}` } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
     const data = (await res.json()) as T;
@@ -86,7 +87,10 @@ async function main() {
         const fields = Object.fromEntries(open.fields.map((f: { id: string }) => [f.id, "Wrote the report"]));
         const act = await api("POST", `/api/mods/${mod.package.id}/run`, { event: open.actions[0].id, fields, }).catch((e: Error) => e.message);
         console.log(`${open.actions[0].id} →`, JSON.stringify(act));
-        console.log("shared/standup.md →", JSON.stringify(await api("GET", "/api/vault/note?path=shared%2Fstandup.md").then((n) => n.content).catch((e: Error) => e.message)));
+        const note: string = await api("GET", "/api/vault/note?path=shared%2Fstandup.md").then((n) => n.content).catch((e: Error) => e.message);
+        console.log("shared/standup.md →", JSON.stringify(note));
+        // the plain request is checked by what's in the note; another LIVE_ASK is for reading
+        if (!process.env.LIVE_ASK) worked = note.split("\n").some((l) => /^[-*\s\d:.,]*.*Wrote the report\s*$/.test(l)) && !note.includes("\\n");
       }
       // let the agent answer the yes before closing
       await sleep(3000);
@@ -99,7 +103,8 @@ async function main() {
     await daemon.stop();
     await built.app.close();
   }
-  process.exit(0);
+  console.log(worked ? "worked" : "DID NOT WORK");
+  process.exit(worked ? 0 : 1);
 }
 
 void main().catch((err) => {

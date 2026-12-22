@@ -25,7 +25,7 @@ Only these fields; anything else is refused.
 | version | three numbers, "1.0.0" |
 | description | up to 240 characters: what it does, for the owner |
 | capabilities | a list from "memory.search", "memory.read", "memory.write"; [] if none |
-| code | up to 64,000 characters: one function expression, `(input) => ({ … })` |
+| code | up to 64,000 characters: one function expression, `(input) => ({ … })`. A new line in it is one backslash and an n; two backslashes means it was escaped twice and is refused |
 
 ## Input
 

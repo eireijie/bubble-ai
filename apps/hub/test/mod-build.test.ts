@@ -161,6 +161,13 @@ describe("mod_check", () => {
     expect(await error(mod({ capabilities: ["memory.search"], code: "(i) => i.results.length ? ({ text: i.results[0].data.items.length }) : ({ requests: [{ id: 'q', method: 'memory.search', query: 'a' }] })" }))).toContain("memory requests");
   });
 
+  it("refuses code that was escaped twice, which would run but lose every r and n", async () => {
+    const once = mod({ code: String.raw`(i) => ({ title: "x", text: (i.fields.did || "").replace(/[\r\n]+/g, " ") + "\nend" })` });
+    expect(await checkMod(once, { fields: { did: "Wrote the report" } })).toMatchObject({ ok: true, output: { text: "Wrote the report\nend" } });
+    const twice = { ...once, code: once.code.replaceAll("\\", "\\\\") };
+    expect(await checkMod(twice, { fields: { did: "Wrote the report" } })).toMatchObject({ ok: false, error: expect.stringMatching(/two backslashes.*one backslash/) });
+  });
+
   it("also tries it with a note that isn't there yet", async () => {
     const reader = (code: string) => mod({ capabilities: ["memory.read"], code });
     expect(await error(reader("(i) => i.results.length ? ({ text: i.results[0].data.content }) : ({ requests: [{ id: 'n', method: 'memory.read', path: 'shared/log.md' }] })"))).toContain("doesn't exist");
