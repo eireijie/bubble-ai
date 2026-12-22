@@ -42,6 +42,36 @@ export function issueToken(db: Db, kind: TokenKind, subjectId: string, workspace
   return token;
 }
 
+/**
+ * A sign-in someone just proved with a password, a passkey or their own invite. It remembers when, so
+ * something sensitive soon after needs no second proof. Sign-ins made from another one (a paired phone,
+ * switching organization) don't count: whoever holds a stolen one could make those too.
+ */
+export function issueSignIn(db: Db, userId: string, workspaceId: string, label = ""): string {
+  const token = issueToken(db, "session", userId, workspaceId, label);
+  db.prepare("UPDATE tokens SET proved_at = ? WHERE hash = ?").run(now(), sha(token));
+  return token;
+}
+
+/** When the person behind this sign-in last proved it was them; null when it was made from another sign-in. */
+export function provedAt(db: Db, token: string | undefined): number | null {
+  if (!token) return null;
+  const row = db.prepare("SELECT proved_at FROM tokens WHERE hash = ? AND kind = 'session'").get(sha(token)) as { proved_at: string | null } | undefined;
+  return row?.proved_at ? Date.parse(row.proved_at) : null;
+}
+
+/** The organization someone lands in when they sign in: the one they used last, else the first they joined. */
+export function lastWorkspace(db: Db, userId: string): string | null {
+  const row = (db
+    .prepare(
+      `SELECT t.workspace_id FROM tokens t JOIN memberships m ON m.workspace_id = t.workspace_id AND m.user_id = t.subject_id
+       WHERE t.kind = 'session' AND t.subject_id = ? ORDER BY COALESCE(t.last_used, t.created_at) DESC LIMIT 1`,
+    )
+    .get(userId) ??
+    db.prepare("SELECT m.workspace_id FROM memberships m JOIN workspaces w ON w.id = m.workspace_id WHERE m.user_id = ? ORDER BY w.created_at LIMIT 1").get(userId)) as { workspace_id: string } | undefined;
+  return row?.workspace_id ?? null;
+}
+
 export function resolveToken(db: Db, token: string | undefined): Principal | null {
   if (!token) return null;
   const row = db.prepare("SELECT kind, subject_id, workspace_id, created_by, expires_at FROM tokens WHERE hash = ?").get(sha(token)) as
