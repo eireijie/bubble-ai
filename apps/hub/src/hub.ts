@@ -1328,7 +1328,7 @@ export class Hub {
     return this.vaultItems.redactor(workspaceId).redact(text);
   }
 
-  postMessage(m: { channelId: string; threadId?: string | null; author: Actor; body: string; parts?: MessagePart[]; hop?: number; replyToId?: string | null; route?: boolean; replyInThread?: boolean; onBehalfOf?: string | null; conversationId?: string | null; contextId?: string | null; startsChat?: boolean }): Message {
+  postMessage(m: { channelId: string; threadId?: string | null; author: Actor; body: string; parts?: MessagePart[]; hop?: number; replyToId?: string | null; route?: boolean; /** its author wrote this themselves, just now: not a line the hub or an agent put in their name */ typed?: boolean; replyInThread?: boolean; onBehalfOf?: string | null; conversationId?: string | null; contextId?: string | null; startsChat?: boolean }): Message {
     const channel = this.store.channel(m.channelId);
     if (!channel) throw new Error("channel not found");
     // a secret pasted or echoed into chat is never kept or shown: people and agents alike
@@ -1339,6 +1339,7 @@ export class Hub {
     // a person's "/new" is the first message of a new chat, so no harness session is carried into it
     const startsChat = m.startsChat ?? (m.author.kind === "user" && m.author.id !== "system" && !m.threadId && startsNewChat(m.body));
     const msg = this.store.insertMessage({ ...m, startsChat, conversationId: m.conversationId ?? this.workingChat(m) ?? setupChat(this, m), contextId: m.contextId ?? this.repliedChat(m) });
+    if (m.typed && msg.author.kind === "user") this.macWork.wrote(msg.id);
     if (channel.kind === "dm" && m.author.kind === "user" && m.author.id !== "system") {
       this.loops.personWrote(channel.id);
       // before it's routed, so the reply's prompt has it

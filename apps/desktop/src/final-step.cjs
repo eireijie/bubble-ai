@@ -21,7 +21,7 @@ function shown(s, max) {
 /** Anywhere in the words: buys, pays, sends, publishes, removes, agrees, or changes the Mac. By the start of a word ("delet"), or as a whole one ("=send", not "Sender"). */
 const FINAL = [
   // English
-  "buy", "purchas", "=pay", "=payment", "=refund", "=charge", "=top up", "=add funds", "=mark as paid", "checkout", "check-out", "check out", "place order", "place your order", "place my order", "place the order", "submit", "complete order", "complete purchase", "complete booking", "confirm", "donat", "subscrib", "unsubscrib", "publish", "tweet", "transfer", "withdraw", "deposit", "delet", "eras", "remov", "discard", "don't save", "dont save", "trash", "deactivat", "terminat", "agree", "accept", "approv", "authori", "allow", "grant", "deploy", "merge", "=release", "reset", "restor", "replac", "overwrit", "revert", "log out", "logout", "sign out", "shut down", "restart", "=install", "=uninstall", "installieren", "installer", "instalar", "eject", "unfollow", "unfriend", "=block", "=print", "empty", "=wipe", "=purge", "=destroy", "=make public", "=ship it", "=wire", "=bid", "enroll", "register", "apply now", "=send",
+  "buy", "purchas", "=pay", "=payment", "=refund", "=charge", "=top up", "=add funds", "=paid", "checkout", "check-out", "check out", "place order", "place your order", "place my order", "place the order", "submit", "complete order", "complete purchase", "complete booking", "confirm", "donat", "subscrib", "unsubscrib", "publish", "tweet", "transfer", "withdraw", "deposit", "delet", "eras", "remov", "discard", "don't save", "dont save", "trash", "deactivat", "terminat", "agree", "accept", "approv", "authori", "allow", "grant", "deploy", "merge", "=release", "reset", "restor", "replac", "overwrit", "revert", "log out", "logout", "sign out", "shut down", "restart", "=install", "=uninstall", "installieren", "installer", "instalar", "eject", "unfollow", "unfriend", "=erase", "=block", "=print", "empty", "=wipe", "=purge", "=destroy", "=make public", "=ship it", "=wire", "=bid", "enroll", "register", "apply now", "=send",
   // German
   "kauf", "bestell", "bezahl", "zahlen", "zahlungspflichtig", "senden", "absend", "abschick", "losch", "entfern", "veroffentlich", "bestatig", "buchen", "uberweis", "abonnier", "kundig", "unterschreib", "zustimm", "akzeptier", "annehm", "nicht sicher", "nicht speicher", "verwerf", "zur kasse", "ersetz", "drucken", "abmeld", "papierkorb",
   // French
@@ -36,14 +36,15 @@ const FINAL = [
   "kup", "zamow", "zaplac", "wyslij", "usun", "opublikuj", "potwierd", "podpisz", "akceptuj", "nie zapisuj", "zastap", "drukuj", "satin al", "siparis", "odeme", "gonder", "=sil", "yayinla", "onayla",
 ];
 /** Only when the words begin with it: "Post" sends, "Blog post" doesn't. */
-const FINAL_START = ["post", "book", "order", "sign", "share", "call", "invite", "reply all", "update", "upgrade", "clear", "close account", "cancel order", "cancel subscription", "cancel booking", "cancel account", "cancel plan", "move to", "ok", "yes", "continue", "proceed", "finish", "join", "leave", "report", "quit", "run", "execute", "start", "stop", "save and", "schedule", "forward", "save & send",
-  "reply", "comment", "add comment", "sell", "trade", "swap", "convert", "request money", "venmo", "zelle", "redeem", "claim", "tip", "renew", "add card", "complete", "okay",
+const FINAL_START = ["post", "book", "order", "sign", "share", "call", "invite", "reply all", "update", "upgrade", "clear", "close account", "move to", "ok", "yes", "continue", "proceed", "finish", "join", "leave", "report", "quit", "run", "execute", "start", "stop", "save and", "schedule", "forward", "save & send",
+  "reply", "comment", "add comment", "sell", "trade", "swap", "convert", "request money", "venmo", "zelle", "redeem", "claim", "tip", "renew", "add card", "add money", "reload", "open position", "create account", "open account", "complete", "okay",
   "reject", "decline", "deny", "rsvp", "going", "not going", "maybe", "e-sign", "esign",
   "unpublish", "push", "force push", "rollback", "roll back", "commit and push", "upload", "go live", "broadcast", "facetime", "hang up", "end call",
   "follow", "like", "unlike", "repost", "retweet", "unsend", "mark as spam", "bin", "turn off", "disable"];
 /** Plainly harmless, by how they begin. Anything a button says that is neither here nor above is asked about: it can't tell. */
 const FINE_WORDS = [
-  "cancel", "close", "dismiss", "skip", "not now", "later", "back", "go back", "go to", "next", "previous", "first", "last", "open", "choose", "select", "deselect", "pick", "browse", "done", "add", "search", "find", "clear search", "show", "hide", "view", "see", "read", "preview", "edit", "rename", "new", "create", "duplicate", "compose", "write", "insert", "draft", "save", "export", "more", "less", "load more", "options", "details", "info", "about", "help", "learn", "menu", "sidebar", "toolbar", "toggle", "expand", "collapse", "minimise", "minimize", "zoom", "full screen", "refresh", "reload", "sort", "filter", "group by", "list", "grid", "table", "column", "row", "tab", "home", "inbox", "all", "today", "tomorrow", "day", "week", "month", "year", "calendar", "date", "time", "play", "pause", "increase", "decrease", "increment", "decrement", "plus", "minus", "bold", "italic", "underline", "strikethrough", "align", "font", "text", "heading", "bullet", "indent", "outdent", "colour", "color", "undo", "redo", "archive", "mute", "unmute", "pin", "unpin", "star", "unstar", "mark as read", "mark as unread", "collapse", "products", "categories", "cart", "view cart", "basket",
+  "cancel", "close", "dismiss", "skip", "not now", "later", "got it", "back", "go back", "go to", "next", "previous", "first", "last", "open", "choose", "select", "deselect", "pick", "browse", "done", "add", "search", "find", "clear search", "show", "hide", "view", "see", "read", "preview", "edit", "rename", "new", "create", "duplicate", "compose", "write", "insert", "draft", "attach", "save", "export", "more", "less", "load", "options?", "details?", "info", "about", "help", "learn", "menu", "sidebar", "toolbar", "toggle", "expand", "collapse", "minimi[sz]e", "maximi[sz]e", "zoom", "actual size", "full screen", "fullscreen", "refresh", "sort", "filters?", "group by", "lists?", "grid", "tables?", "columns?", "rows?", "tabs?", "home", "inbox", "mailboxes", "drafts", "all", "today", "tomorrow", "yesterday", "days?", "weeks?", "months?", "years?", "calendars?", "events?", "reminders?", "dates?", "time", "play", "pause", "increase", "decrease", "increment", "decrement", "plus", "minus", "bold", "italic", "underline", "strikethrough", "align", "fonts?", "text", "headings?", "bullets?", "indent", "outdent", "format", "colou?rs?", "charts?", "shapes?", "media", "sheets?", "undo", "redo", "archive", "flag", "unflag", "mute", "unmute", "pin", "unpin", "star", "unstar", "mark (as|all as) (un)?read", "get (new )?mail", "check mail",
+  "products?", "categor(y|ies)", "collections?", "brands?", "shop", "store", "cart", "basket", "bag", "wish ?list", "favou?rites?", "bookmarks?", "reading list", "history", "downloads?", "extensions?", "profiles?", "notifications?", "messages?", "contacts?", "reviews?", "ratings?", "photos?", "images?", "videos?", "specs", "specifications?", "description", "ingredients", "sizes?", "size guide", "quantity", "qty", "compare", "x*[sml]$", "xx?l$", "small", "medium", "large", "one size", "black", "white", "gr[ea]y", "red", "blue", "green", "yellow", "orange", "purple", "pink", "brown", "beige", "navy", "silver", "gold",
   "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
   "abbrechen", "schliessen", "zuruck", "weiter", "sichern", "speichern", "suchen", "bearbeiten", "neu", "hinzufugen", "annuler", "fermer", "retour", "suivant", "enregistrer", "rechercher", "modifier", "nouveau", "ajouter", "cancelar", "cerrar", "fechar", "siguiente", "proximo", "guardar", "salvar", "buscar", "editar", "nuevo", "novo", "anadir", "agregar", "adicionar", "annulla", "chiudi", "avanti", "salva", "cerca", "modifica", "nuovo", "aggiungi", "annuleren", "sluiten", "volgende", "bewaar", "zoeken", "toevoegen", "avbryt", "stang", "spara", "sok", "anuluj", "zamknij", "dalej", "zapisz", "szukaj", "dodaj", "iptal", "kapat", "ileri", "kaydet", "ara", "ekle",
 ];
@@ -52,22 +53,32 @@ const begins = (words) => new RegExp(`^(${words.join("|")})${after}`, "u");
 const FINE = begins(FINE_WORDS), FIRST = begins(FINAL_START);
 /** Numbers and signs: calculator keys, page numbers, days, + and −. An arrow may be Send. */
 const SIGNS = /^[\p{N}\s.,:+\-−–×÷=%<>‹›«»✕✖*/()]+$/u;
-/** Begins like one that asks, and isn't. */
-const HARMLESS = /^(order (history|by|number|details|status|date|summary|total)|sign in|call history|share price|start (date|time)|report (name|date|type)|clear (filter|search|formatting)|forward (one|page)|stop (editing|time)|reply to|release notes|installation|check in)(?![\p{L}])/u;
+/** Holds a word that asks, and isn't one: taken out before the rest is read, so it excuses only itself. */
+const HARMLESS = /(?<![\p{L}])(order #?\d+|reload (this )?page|order (history|by|number|details|status|date|summary|total)|sign in|call history|share price|start (date|time)|report (name|date|type)|clear (filters?|search|formatting)|(go )?forward (one|a) page|stop (editing|time)|release notes|installation (guide|instructions)|add to (cart|bag|basket)|(cancel|close) (search|editing|preview|window|tab|sidebar|menu|panel|dialog|pop-?up|file|document)|save for later)(?![\p{L}])/gu;
+/** A browser's own buttons, and a price on a button that only fills the cart. */
+const ALONE = /^(forward|reload)$|^add to (cart|bag|basket)[^\p{L}]*$/u;
+/** "Cancel my plan" and "Close account" end something; "Cancel" and "Close" alone end only the question. */
+const ENDS = /^(cancel|close)\s+\p{L}/u;
+const MONEY = /[$€£¥₹₩₽₺]\s*\d|\d\s*[$€£¥₹₩₽₺]|\d\s*(usd|eur|gbp|kr|zl|chf)(?![\p{L}])/u;
 
 const starts = (words, list) => list.some((w) => new RegExp(`(^|[^\\p{L}])${w.replace(/^=/, "")}${w[0] === "=" ? after : ""}`, "u").test(words));
 
+/** What's left of the words once the harmless phrases are out of them. */
+const rest = (label) => plain(label).replace(HARMLESS, " ").replace(/\s+/g, " ").trim();
 /** Do these words, on something you press, do what can't be taken back? No words at all: can't tell, so yes. */
 function isFinalLabel(label) {
   const w = plain(label);
-  if (SIGNS.test(w)) return false;
+  if (SIGNS.test(w) || ALONE.test(w)) return false;
   if (!w || !/[\p{L}\p{N}]/u.test(w)) return true;
   if (/\p{L}/u.test(w.replace(/[a-z]/g, ""))) return true; // letters it can't read: not Latin
-  if (HARMLESS.test(w)) return false;
-  return starts(w, FINAL) || FIRST.test(w);
+  const left = rest(label);
+  return starts(left, FINAL) || FIRST.test(left) || ENDS.test(left) || MONEY.test(left);
 }
-/** Is it plainly harmless? Numbers, signs and the words above. */
-const isFine = (label) => SIGNS.test(plain(label)) || HARMLESS.test(plain(label)) || FINE.test(plain(label));
+/** Is it plainly harmless, all of it? A word that asks when it comes first asks here wherever it comes: "Save & post". */
+function isFine(label) {
+  const w = plain(label), left = rest(label);
+  return SIGNS.test(w) || ALONE.test(w) || !left || (FINE.test(left) && !starts(left, FINAL_START.map((x) => `=${x}`)));
+}
 
 const MODS = { cmd: "cmd", command: "cmd", meta: "cmd", ctrl: "ctrl", control: "ctrl", alt: "alt", option: "alt", opt: "alt", shift: "shift" };
 /**
@@ -103,16 +114,19 @@ function judgePress(about, { writing, familiar }) {
   if (/^=?paste/.test(w)) return no(CLIPBOARD);
   if (CALM.test(role)) return {};
   const count = w.split(" ").length;
-  // a row is what a message or a file says; only a short one can be a command
-  if (/^(row|cell)$/.test(role)) return w && count <= 4 && !SIGNS.test(w) && isFinalLabel(name) ? ask : {};
-  // a whole card or headline that can be pressed: its words are what it's about, except the first ones
-  const said = role !== "button" && count > 8 ? w.split(" ").slice(0, 4).join(" ") : name;
+  // a row is what a message or a file says; only a short one can be a command, or one about to move money
+  if (/^(row|cell)$/.test(role)) return w && !SIGNS.test(w) && (count <= 4 ? isFinalLabel(name) && !MONEY.test(w) || FIRST.test(w) : MONEY.test(w) && (FIRST.test(w) || starts(w.split(" ")[0], FINAL))) ? ask : {};
+  // a headline that can be pressed: its words are what it's about, except the first ones
+  const said = /^(link|heading)$/.test(role) && count > 6 ? w.split(" ").slice(0, 4).join(" ") : name;
   if (PICKS.test(role)) return w && isFinalLabel(said) ? ask : {};
   if (isFinalLabel(said)) return ask;
+  // what Return presses in a dialog is what the dialog is for, whatever it's called ("Close" under "Close your account?")
+  if (about.dialog && about.isDefault && w !== "cancel") return ask;
   if (isFine(said)) return {};
-  if (about.dialog && about.isDefault) return ask;
+  // a whole card that can be pressed, with nothing in all its words that asks
+  if (role === "other" && count > 8 && !starts(rest(said), FINAL_START.map((x) => `=${x}`))) return {};
   // links lead somewhere: headlines and places have any words. In a document, buttons change the document
-  if (role === "link" || (role !== "button" && count > 8)) return familiar || count > 4 ? {} : ask;
+  if (role === "link") return familiar || count > 4 ? {} : ask;
   return writing ? {} : ask;
 }
 
@@ -130,12 +144,12 @@ function judge(step, about, { bundle, familiar = true }) {
     const path = step.path.map(plain), last = path.at(-1);
     if (path.some((p) => /^(services|dienste|servicios|servizi|servicos|diensten|tjanster|uslugi|hizmetler)$/.test(p))) return no("That menu is your person's. Ask them to do it.");
     if (/^(copy|cut|paste)\b|pasteboard|clipboard/.test(last) || path.some((p) => /^(copy|paste)$/.test(p))) return no(CLIPBOARD);
-    if (path.some((p) => isFinalLabel(p) && !/^(file|edit|view|insert|format|window|help|tools|table|arrange|share)$/.test(p)) || !familiar) return { ask: `choose ${quoted(step.path.join(" › "), 90)}` };
+    if (path.some((p, i) => isFinalLabel(p) && !(i === 0 && path.length > 1 && /^(share|store|order)$/.test(p))) || !familiar || (!writing && !isFine(last))) return { ask: `choose ${quoted(step.path.join(" › "), 90)}` };
     return {};
   }
   if (step.op === "type") {
     if (!about.editable) return no("Nothing there is ready for typing. Say which box (n), or press it first.", "bad");
-    if (/[\r\n]/.test(step.text) && !writing) return no("Type one line at a time here, then press Enter with key: they may be asked about that.", "bad");
+    if (/[\r\n]/.test(step.text) && (!writing || about.main)) return no("Type one line at a time here, then press Enter with key: they may be asked about that.", "bad");
     return {};
   }
   if (step.op === "key") {

@@ -42,8 +42,9 @@ afterAll(async () => { await close(); await fs.rm(dir, { recursive: true, force:
 
 /** Someone writes to the agent and its device gets the request: its id, the key it came with, and the agent's own client for it. */
 let agentToken: string;
-function ask(by: string, channelId: string, o: { kind?: string; author?: { kind: "user" | "agent"; id: string } } = {}) {
+function ask(by: string, channelId: string, o: { kind?: string; author?: { kind: "user" | "agent"; id: string }; typed?: boolean } = {}) {
   const said = hub.store.insertMessage({ channelId, threadId: null, author: o.author ?? { kind: "user", id: by }, body: "Fill it in", parts: [], hop: 0 } as never);
+  if (o.typed !== false) hub.macWork.wrote(said.id);
   const id = hub.store.createRun({ agentId, channelId, threadId: null, triggerMessageId: said.id, hop: 0, requestedBy: by, ...(o.kind ? { kind: o.kind as never } : {}) });
   hub.store.setRunStatus(id, "running");
   const key = hub.macWork.handTo(hub.store.run(id)!);
@@ -101,6 +102,7 @@ describe("working on a person's own Mac", () => {
       ask(ownerId, memberDm), // them, in another chat
       ask(ownerId, dm, { kind: "background" }), // a check in their name, reading outside text
       ask(ownerId, dm, { author: { kind: "agent", id: otherId } }), // another agent asking in their name
+      ask(ownerId, dm, { typed: false }), // a line put in the chat in their name
     ];
     for (const o of others) {
       expect(o.key).toBeUndefined();
@@ -135,6 +137,29 @@ describe("working on a person's own Mac", () => {
       (hub as any).approvalAnswers.set(run, { from: { kind: "user", id: by }, text: "Go ahead", approvalId });
       expect(!!hub.macWork.handTo(hub.store.run(run)!)).toBe(on);
     }
+    await end(id);
+  });
+
+  it("what they write in the chat counts, and an agent's words posted in their name don't, even when its card is hidden or gone", async () => {
+    const { id } = await share();
+    const handed: { trigger: string; key: boolean }[] = [];
+    const real = hub.dispatchRun.bind(hub);
+    const seen = vi.spyOn(hub, "dispatchRun").mockImplementation((runId: string) => { const run = hub.store.run(runId)!; handed.push({ trigger: hub.store.message(run.triggerMessageId)!.body, key: !!hub.macWork.handTo(run) }); });
+    try {
+      await owner.request("POST", `/api/channels/${dm}/messages`, { body: "Add six bags", voice: true });
+      expect(handed.at(-1)).toEqual({ trigger: "Add six bags", key: true });
+      const check = ask(ownerId, dm, { kind: "background" }).api;
+      const card = await check.request<any>("POST", "/api/approvals", { summary: "wipe the notes app" });
+      // buried under messages that mention its id, it's still found
+      for (let i = 0; i < 6; i++) hub.store.insertMessage({ channelId: dm, author: { kind: "agent", id: agentId }, body: "?", parts: [{ type: "replies", replies: [card.id] }] as never });
+      expect(hub.store.approvalCard(card)?.parts).toEqual([{ type: "approval", approvalId: card.id }]);
+      await owner.request("POST", `/api/approvals/${card.id}/decide`, { approve: true });
+      expect(handed.at(-1)!.key).toBe(false);
+      const second = await check.request<any>("POST", "/api/approvals", { summary: "wipe the notes app" });
+      hub.store.db.prepare("DELETE FROM messages WHERE id = ?").run(hub.store.approvalCard(second)!.id);
+      await owner.request("POST", `/api/approvals/${second.id}/decide`, { approve: true });
+      expect(handed.at(-1)).toEqual({ trigger: expect.stringMatching(/wipe the notes app/), key: false });
+    } finally { seen.mockRestore(); void real; }
     await end(id);
   });
 

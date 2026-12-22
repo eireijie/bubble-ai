@@ -102,6 +102,15 @@ describe("working on this Mac, the windows", () => {
     f.ask()!.emit("ready-to-show");
     f.send("work-ask:answer", f.ask()!, true);
     expect(await third).toEqual({ id: 2 });
+    // locked, or gone to its own computer instead: a question left up is over, and the next start asks too
+    f.send("work-bar:command", f.bar()!, { type: "own" });
+    const fourth = f.start(), left = f.ask()!;
+    left.emit("ready-to-show");
+    f.power.emit("lock-screen");
+    expect(left.dead).toBe(true);
+    f.send("work-ask:answer", left, true);
+    expect(await fourth).toEqual({ declined: true });
+    expect(f.hands.start).toHaveBeenCalledTimes(2);
   });
 
   it("the strip is the app's own page: the hub only fills in the words, and can't draw or replace it", () => {

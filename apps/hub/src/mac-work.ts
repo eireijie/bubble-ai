@@ -53,6 +53,8 @@ interface Waiting { workId: string; resolve(a: MacAnswer): void; reject(e: Error
 export class MacWork {
   private works = new Map<string, Work>();
   private waiting = new Map<string, Waiting>();
+  /** what people wrote or said in a chat themselves, lately: only that sets an agent to work on their Mac */
+  private typed = new Set<string>();
   constructor(private hub: Hub, private now: () => number = Date.now, private answerMs = ANSWER_MS) {}
 
   /** The Mac app is ready (or still there). One at a time per person: new work ends the old. */
@@ -102,7 +104,8 @@ export class MacWork {
   private workFor(run: Asked): Work | null {
     if (run.kind || !run.requestedBy) return null;
     const answer = run.id ? this.hub.answered(run.id) : undefined;
-    const said = answer?.from ?? (run.triggerMessageId ? this.hub.store.message(run.triggerMessageId)?.author : undefined);
+    // a line put in the chat in their name (a button's, or one an agent worded) isn't them asking
+    const said = answer?.from ?? (run.triggerMessageId && this.typed.has(run.triggerMessageId) ? this.hub.store.message(run.triggerMessageId)?.author : undefined);
     if (said?.kind !== "user" || said.id !== run.requestedBy) return null;
     const w = this.open(run.agentId, run.requestedBy, run.channelId);
     return w && (!answer || (answer.approvalId && w.asked.has(answer.approvalId))) ? w : null;
@@ -120,6 +123,12 @@ export class MacWork {
     const key = crypto.randomBytes(24).toString("base64url");
     w.runs.set(run.id, key);
     return key;
+  }
+
+  /** They wrote this message themselves, just now. */
+  wrote(messageId: string) {
+    this.typed.add(messageId);
+    if (this.typed.size > 5000) this.typed.delete(this.typed.values().next().value!);
   }
 
   /** A request asked its person something: if it's on their Mac, their answer carries on there. */

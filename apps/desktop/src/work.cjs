@@ -165,10 +165,11 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, changed 
 
   /** Over, for whatever reason: nothing more is done here, and Bubble AI's own window comes back. */
   function stop(why) {
+    // a question left up is over too, the one about starting as well: whoever answers it later didn't see this
+    question?.answer(null);
     const id = hands.current();
     if (id === null) return { apps: [] };
     const over = hands.stop();
-    question?.answer(null);
     hideOutline();
     const b = bar;
     bar = null;
@@ -220,7 +221,7 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, changed 
   ipcMain.on("work-bar:command", (e, command) => {
     if (!fromBar(e) || !command || typeof command.type !== "string") return;
     // stopping doesn't wait for the page: this Mac is let go of first
-    if (command.type === "stop") stoppedAt = Date.now();
+    if (command.type === "stop" || command.type === "own") stoppedAt = Date.now();
     if (command.type === "stop" || command.type === "own") stop();
     if (command.type === "open") { hidMain = false; show(); }
     mainWindow()?.webContents.send("work:command", command);

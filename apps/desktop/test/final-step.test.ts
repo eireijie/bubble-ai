@@ -23,17 +23,28 @@ describe("which steps need a yes", () => {
     for (const w of ["Odeslat", "Lähetä", "Kirim", "Trimite", "Frobnicate"]) expect(press(w).ask, w).toBeTruthy();
     for (const w of ["Add bag", "Next", "Today", "Compose", "Abbrechen", "Guardar"]) expect(press(w), w).toEqual({});
     for (const role of ["pop-up menu", "tab", "picture", "text", "radio button", "disclosure", "other", "checkbox", "menu item", "link"]) expect(press("Send", { role }).ask, role).toBeTruthy();
-    // a card that can be pressed is a button too; a long one is read by how it starts
+    // a card that can be pressed is a button too, and all its words are read
     for (const w of ["Post", "OK", "Order now", "Frobnicate"]) expect(press(w, { role: "other" }).ask, w).toBeTruthy();
-    expect(press("Bread flour, 12.5 kg from Hollis Mill, delivered Tuesday and paid monthly", { role: "other" })).toEqual({});
+    expect(press("Bread flour, 12.5 kg from Hollis Mill, delivered Tuesday by their own van", { role: "other" })).toEqual({});
+    for (const w of ["Please go ahead and permanently delete my account now", "Get unlimited access today and pay only $99 a year"]) expect(press(w, { role: "other" }).ask, w).toBeTruthy();
+    expect(press("I have read the terms and I agree to them", { role: "checkbox" }).ask).toBeTruthy();
+    expect(press("Send $500 to Alex now", { role: "row" }).ask).toBeTruthy();
     // in a document, buttons change the document
     expect(press("Frobnicate", {}, numbers)).toEqual({});
     expect(press("Frobnicate", { dialog: true }, numbers).ask).toBeTruthy();
     expect(press("Paste").no).toMatch(/clipboard/);
   });
+  it("a harmless word excuses only itself, never what comes with it", () => {
+    for (const w of ["Sign in and pay $49", "Order summary: Buy now", "Order total $42.10 · Place order", "Check in and pay", "Reply to all and send", "Installation: erase disk", "Start time saved. Delete series", "Save & post", "Save & order", "Add & invite", "Export & share", "Read and sign", "Close my account", "Cancel my plan", "Cancel flight", "Open trade", "Create order", "Reload $25", "Add money", "Create account", "Add to order and pay", "Save and send", "Next, pay now", "New payment", "All paid", "Done, submit", "Create invoice and send", "Add to cart and pay $12"]) expect(press(w).ask, w).toBeTruthy();
+  });
+  it("lets everyday buttons go: mail, a calendar, a browser, a shop", () => {
+    for (const w of ["Archive", "Flag", "Get mail", "New message", "Mark as read", "Attach files", "Forward", "Today", "Week", "New event", "Calendars", "Back", "Reload", "Reload this page", "Bookmarks", "Close tab", "Show sidebar", "S", "XL", "Blue", "Reviews (42)", "Filters", "Got it", "Size guide", "Add to cart", "Add to cart – $12", "View cart", "Order history", "Sign in", "Save for later", "Cancel search", "Chart", "Add sheet"]) expect(press(w), w).toEqual({});
+  });
   it("asks about a dialog's main button unless it's plainly harmless", () => {
     expect(press("Los geht es", { dialog: true, isDefault: true }).ask).toBeTruthy();
-    expect(press("Save", { dialog: true, isDefault: true })).toEqual({});
+    for (const w of ["Close", "Done", "Save"]) expect(press(w, { dialog: true, isDefault: true }).ask, w).toBeTruthy();
+    for (const w of ["Close", "Done", "Save"]) expect(press(w, { dialog: true }), w).toEqual({});
+    expect(press("Cancel", { dialog: true, isDefault: true })).toEqual({});
   });
   it("doesn't ask about ordinary things: boxes, rows, tabs, links, ticking a box", () => {
     expect(press("Repeat weekly", { role: "checkbox" })).toEqual({});
@@ -51,6 +62,8 @@ describe("which steps need a yes", () => {
     expect(menu(["File", "Print…"]).ask).toBeTruthy();
     expect(menu(["Edit", "Delete"]).ask).toBeTruthy();
     expect(menu(["Format", "Bold"])).toEqual({});
+    expect(menu(["Conversation", "Frobnicate"]).ask).toBeTruthy();
+    expect(menu(["Table", "Frobnicate"], {}, numbers)).toEqual({});
     expect(menu(["Shop", "Services", "New Terminal at Folder"]).no).toBeTruthy();
     for (const p of [["Edit", "Paste"], ["Edit", "Copy"], ["Edit", "Paste and Match Style"], ["Edit", "Paste", "Paste Special"]]) expect(menu(p).no, p.join()).toMatch(/clipboard/);
   });
@@ -93,6 +106,7 @@ describe("which steps need a yes", () => {
     expect(type("Hi", {}).no).toBeTruthy();
     expect(type("a\nb", { editable: true }, chat).no).toBeTruthy();
     expect(type("a\tb\nc", { editable: true }, numbers)).toEqual({});
+    expect(type("a\nb", { editable: true, main: "Delete" }, numbers).no).toBeTruthy();
   });
 });
 

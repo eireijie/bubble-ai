@@ -1060,7 +1060,7 @@ export class Store {
 
   /** The message in chat that shows an approval's card (its Approve / Deny), if one was posted. */
   approvalCard(approval: { id: string; channelId: string }): Message | undefined {
-    const rows = this.db.prepare("SELECT * FROM messages WHERE channel_id = ? AND deleted_at IS NULL AND parts_json LIKE ? ORDER BY created_at DESC LIMIT 5").all(approval.channelId, `%${approval.id}%`) as MessageRow[];
+    const rows = this.db.prepare("SELECT * FROM messages WHERE channel_id = ? AND deleted_at IS NULL AND parts_json LIKE ? ORDER BY created_at DESC LIMIT 5").all(approval.channelId, `%"approvalId":"${approval.id}"%`) as MessageRow[];
     return rows.map(toMessage).find((m) => m.parts.some((p) => p.type === "approval" && p.approvalId === approval.id));
   }
 
