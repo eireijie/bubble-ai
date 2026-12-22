@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bell, BookOpen, ChevronLeft, ChevronRight, Ellipsis, Hand, LayoutGrid, Library, Loader2, Maximize2, MessageCircle, Monitor, Pencil, Plug, Settings2, Clock, Eye, Video, X } from "lucide-react";
+import { Bell, BookOpen, ChevronLeft, ChevronRight, Ellipsis, Hand, LayoutGrid, Library, Loader2, Maximize2, MessageCircle, Monitor, Pencil, Plug, Settings2, Share, Clock, Eye, Video, X } from "lucide-react";
+import { ShareAgent } from "../components/ShareAgent.tsx";
+import { mayShare } from "../agentShare.ts";
 import { harnessInfo, harnessLabel, type Agent, type Connector, type Routine, type Skill } from "@bubble-ai/core";
 import { defaultAppearance, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
@@ -136,8 +138,29 @@ export function ShortProfile({ agent }: { agent: Agent }) {
   const working = Object.values(live).some((r) => r.agentId === agent.id) || agent.status === "busy";
   const routinesOn = routines?.filter((r) => r.enabled).length ?? 0;
   const notify = dm ? dm.notify !== "mute" : true;
+  // Share is there for whoever the hub lets share it (the same people who can change it)
+  const [canShare, setCanShare] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    let on = true;
+    if (canEdit) void mayShare(agent.id).then((may) => on && setCanShare(may));
+    return () => {
+      on = false;
+    };
+  }, [agent.id, canEdit]);
+  const shareSheet = sharing && (
+    <ShareAgent
+      agent={agent}
+      onClose={() => {
+        setSharing(false);
+        moreButton.current?.focus();
+      }}
+    />
+  );
   const menu = [
     { label: "Who can message", icon: <MessageCircle size={15} />, onSelect: () => go({ view: "agents", agentId: agent.id, tab: "access" }) },
+    ...(canShare && canEdit ? [{ label: "Share", icon: <Share size={15} />, onSelect: () => setSharing(true) }] : []),
     ...(canEdit ? ["divider" as const, { label: `Remove ${agent.name}`, danger: true, onSelect: () => go({ view: "agents", agentId: agent.id, tab: "remove" }) }] : []),
   ];
   if (phone) {
@@ -149,7 +172,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
             align="right"
             items={menu}
             trigger={(open, toggle) => (
-              <button type="button" onClick={toggle} aria-expanded={open} className="gl r11-circle" aria-label={`More for ${agent.name}`}>
+              <button ref={moreButton} type="button" onClick={toggle} aria-expanded={open} className="gl r11-circle" aria-label={`More for ${agent.name}`}>
                 <Ellipsis size={19} strokeWidth={2} />
               </button>
             )}
@@ -193,6 +216,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
           <Row icon={<LayoutGrid size={18} strokeWidth={1.8} />} label="All settings" href={to(agent, "more")} />
         </div>
         <p className="r11-note">Model, instructions, permissions, who can message it, voice, background checks. Everything in one list.</p>
+        {shareSheet}
       </div>
     );
   }
@@ -205,7 +229,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
           align="right"
           items={menu}
           trigger={(open, toggle) => (
-            <button type="button" onClick={toggle} aria-expanded={open} className="pf-ib" aria-label={`More for ${agent.name}`}>
+            <button ref={moreButton} type="button" onClick={toggle} aria-expanded={open} className="pf-ib" aria-label={`More for ${agent.name}`}>
               <Ellipsis size={16} strokeWidth={2} />
             </button>
           )}
@@ -262,6 +286,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
       </Row>
       <Row icon={<LayoutGrid size={16} strokeWidth={1.8} />} label="All settings" href={to(agent, "more")} />
       <div className="pb-6" />
+      {shareSheet}
     </div>
   );
 }

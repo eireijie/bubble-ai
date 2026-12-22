@@ -1059,6 +1059,12 @@ export function CreateAgent({ nodes, onClose, onCreated, nodeId: startOn, bringI
                   {busy && <Loader2 size={16} className="animate-spin" />}
                   {external ? "Create invitation" : "Create"}
                 </Button>
+                {/* or one somebody shared (#/shared) */}
+                {compact && !invite && !onCreated && (
+                  <button type="button" className={cx(QUIET, "-mb-1.5 h-10 w-full justify-center max-md:h-11")} disabled={busy || !!created} onClick={() => (onClose(), go({ view: "shared", code: null }))}>
+                    From a link or file
+                  </button>
+                )}
               </div>
             </div>
           </form>
