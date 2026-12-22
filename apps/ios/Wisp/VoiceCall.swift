@@ -18,6 +18,8 @@ struct CallState: Equatable {
   var longWork = false
   /** a short line for the tool the agent is using ("Reading main.ts"), empty when it is just thinking */
   var activity = ""
+  /** what the agent has been getting done during this call, oldest first */
+  var steps: [CallStep] = []
 
   /** What the call is doing right now, for the screen to show. */
   var phase: CallPhase {
@@ -43,9 +45,33 @@ struct CallRunEvent {
   var text: String?
   var tool: String?
   var file: String?
+  /** what a search was for */
+  var detail: String? = nil
+}
+
+/** One thing the agent did or is doing during a call. */
+struct CallStep: Identifiable, Equatable {
+  enum State { case running, done, failed }
+  let id: Int
+  var tool: String
+  /** "Searching the web" */
+  var label: String
+  var detail: String?
+  var state = State.running
+
+  var title: String { state == .done ? CallActivity.past(label) : label }
+  var trailing: String? { detail ?? (state == .running ? "Now" : nil) }
 }
 
 enum CallActivity {
+  /** the same line once it's over: "Searching the web" -> "Searched the web" */
+  static func past(_ line: String) -> String {
+    let words = ["Using": "Used", "Updating": "Updated", "Searching": "Searched", "Editing": "Edited", "Reading": "Read", "Looking": "Looked", "Running": "Ran", "Browsing": "Browsed", "Sending": "Sent", "Checking": "Checked", "Asking": "Asked"]
+    let first = line.prefix { $0 != " " }
+    guard let done = words[String(first)] else { return line }
+    return done + line.dropFirst(first.count)
+  }
+
   /** "Reading main.ts", "Searching the web": a short line for the tool the agent just started. */
   static func line(tool name: String, file: String?) -> String {
     let t = ToolLine.key(name)
@@ -315,6 +341,7 @@ final class VoiceCallSession {
     let lastPerson = all.lastIndex { $0.author.kind == .user && $0.author.id != "system" }
     if catchUp, let a = lastAgent, a > (lastPerson ?? -1) { pending = 0 }
     markSeen(all.last)
+    if let last = replies.last { update { Self.settle(&$0, as: failure(last) == nil ? .done : .failed) } }
     update { $0.waiting = pending > 0; if !replies.isEmpty || pending == 0 { $0.longWork = false } }
     if pending > 0 { if filler == nil || filler?.isCancelled == true { startTimers() } } else { clearTimers() }
     guard had > 0, pending == 0, let newest = replies.last else { return }
@@ -335,7 +362,10 @@ final class VoiceCallSession {
 
   /** The agent's run while it happens: what tool it is using, and its first sentence as soon as it is whole. */
   func event(_ e: CallRunEvent) {
-    if stopped || !state.ready || pending == 0 || e.agentId != agentId || e.channelId != channelId || e.threadId != nil { return }
+    if stopped || e.agentId != agentId || e.channelId != channelId || e.threadId != nil { return }
+    // the list keeps filling after a reply, or during a pause: the work goes on either way
+    if state.startedAt != nil { track(e) }
+    if !state.ready || pending == 0 { return }
     switch e.type {
     case "tool_call": update { $0.activity = CallActivity.line(tool: e.tool ?? "", file: e.file) }
     case "tool_result": update { $0.activity = "" }
@@ -353,6 +383,36 @@ final class VoiceCallSession {
       } else if !state.speaking { update { $0.agentCaption = excerpt; $0.activity = "" } }
     default: break
     }
+  }
+
+  private static let stepsKept = 20
+  @ObservationIgnored private var stepCount = 0
+
+  private func track(_ e: CallRunEvent) {
+    switch e.type {
+    case "tool_call":
+      let line = CallActivity.line(tool: e.tool ?? "", file: e.file)
+      // "Working" says nothing a person can use
+      guard line != "Working" else { return }
+      let tool = ToolLine.key(e.tool ?? "")
+      update {
+        // the same thing again (file after file) stays one row
+        if let last = $0.steps.last, last.label == line, last.detail == e.detail { $0.steps[$0.steps.count - 1].state = .running; return }
+        stepCount += 1
+        $0.steps.append(CallStep(id: stepCount, tool: tool, label: line, detail: e.detail))
+        if $0.steps.count > Self.stepsKept { $0.steps.removeFirst() }
+      }
+    case "tool_result":
+      let tool = ToolLine.key(e.tool ?? "")
+      update { if let i = $0.steps.lastIndex(where: { $0.tool == tool && $0.state == .running }) { $0.steps[i].state = .done } }
+    case "error":
+      update { Self.settle(&$0, as: .failed) }
+    default: break
+    }
+  }
+
+  private static func settle(_ state: inout CallState, as end: CallStep.State) {
+    for i in state.steps.indices where state.steps[i].state == .running { state.steps[i].state = end }
   }
 
   /** The connection to the hub dropped. The agent keeps working; reconnecting resumes the call. */

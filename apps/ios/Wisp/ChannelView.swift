@@ -16,7 +16,6 @@ struct ChannelView: View {
   var draft = ""
   @State private var error: String?
   @State private var loadingEarlier = false
-  @State private var call: CallController?
   @State private var showDetails = false
   @State private var showTeam = false
   @State private var noEarlier = false
@@ -162,18 +161,12 @@ struct ChannelView: View {
         if current.archivedAt == nil, let agent = store.dmAgent(current), agent.signIn != nil { AgentSignInBar(agent: agent).padding(.bottom, 4) }
         // its harness isn't on the device it runs on: every reply would fail, so say it and offer Install
         if current.archivedAt == nil, let agent = store.dmAgent(current), let node = store.missingHarness(agent) { HarnessMissingBar(agent: agent, node: node).padding(.bottom, 4) }
-        // a call shrunk from full screen sits under the top bar
-        if let call, !call.expanded { CallBar(call: call).transition(reduceMotion ? .opacity : .scale(scale: 0.92, anchor: .top).combined(with: .move(edge: .top)).combined(with: .opacity)) }
-      }.animation(Motion.pick(Motion.pop, reduceMotion), value: call?.expanded)
+      }
     }
-    .callLifecycle(call)
     .navigationDestination(isPresented: $showDetails) {
       if let agent = store.dmAgent(current) { AgentPage(agent: agent) } else { TeamInfoPage(channel: current) }
     }
     .navigationDestination(isPresented: $showTeam) { ChannelTeamScreen(channel: current) }
-    .fullScreenCover(isPresented: Binding(get: { call?.expanded == true }, set: { if !$0 { call?.expanded = false } })) {
-      if let call { CallScreen(call: call) }
-    }
     .sheet(item: $tool) { ChatToolSheet(tool: $0, channelId: channel.id) }
     .sheet(isPresented: $searching) { ChatSearchSheet(messages: list) { jumpTo = $0 } }
     .navigationDestination(item: $screen) { ComputerDetail(computerId: $0) }
@@ -234,8 +227,8 @@ struct ChannelView: View {
   private var composer: some View {
     Composer(placeholder: placeholder, channelId: channel.id, refresh: list.count, draft: draft, attachTrigger: attachTrigger, send: { text, files, replyTo in
             try await store.send(text, in: channel.id, files: files, replyTo: replyTo)
-          }, onModelCommand: store.dmAgent(current).map { _ in { showRun = true } }, callLive: call != nil,
-          onCall: store.dmAgent(current) != nil && canCall && call == nil ? { startCall() } : nil, callName: store.dmAgent(current)?.name,
+          }, onModelCommand: store.dmAgent(current).map { _ in { showRun = true } },
+          onCall: canCall && store.call == nil ? { startCall() } : nil, callName: store.dmAgent(current)?.name,
           onFocus: { on in withAnimation(Motion.pick(Motion.soft, reduceMotion)) { typing = on } })
     .tourTarget("composer")
     // Show me around starts from the chat that's open
@@ -243,17 +236,9 @@ struct ChannelView: View {
     .onDisappear { if TourRun.shared.openChannel == channel.id { TourRun.shared.openChannel = nil } }
   }
 
-  /** only really leaving the chat hangs up; opening a thread, the profile or the full-screen call doesn't */
-  private var hangUpWhenLeaving: some View {
-    LeavingWatcher { if let call { call.end(store: store); self.call = nil } }.frame(width: 0, height: 0)
-  }
-
   private func startCall() {
-    guard let agent = store.dmAgent(current), call == nil else { return }
-    let started = CallController(agent: agent, channel: current)
-    started.onHangUp = { call = nil }
-    call = started
-    Task { await started.begin(store: store) }
+    guard let agent = store.dmAgent(current) else { return }
+    store.startCall(agent: agent, channel: current)
   }
 
   private var placeholder: String {
@@ -319,7 +304,6 @@ struct ChannelView: View {
       }
     }
     .background(alignment: .top) { HeaderBackdrop() }
-    .background { hangUpWhenLeaving }
   }
 }
 
@@ -706,7 +690,7 @@ struct Composer: View {
   /** a plain "/model" opens the model sheet after it's sent */
   var onModelCommand: (() -> Void)? = nil
   /** a call is on: dictating would take the microphone and speaker away from it */
-  var callLive = false
+  private var callLive: Bool { store.call != nil }
   /** a 1:1 chat: with the field empty, the round button calls the agent instead of sending */
   var onCall: (() -> Void)? = nil
   var callName: String? = nil
@@ -1102,21 +1086,3 @@ enum ComposerMentions {
   }
 }
 
-/** Tells when its screen is popped or dismissed, not when something is pushed or presented over it. */
-private struct LeavingWatcher: UIViewControllerRepresentable {
-  var onLeave: () -> Void
-  func makeUIViewController(context: Context) -> Probe { Probe() }
-  func updateUIViewController(_ probe: Probe, context: Context) { probe.onLeave = onLeave }
-
-  final class Probe: UIViewController {
-    var onLeave: () -> Void = {}
-    override func viewDidDisappear(_ animated: Bool) {
-      super.viewDidDisappear(animated)
-      var node: UIViewController? = self
-      while let current = node {
-        if current.isMovingFromParent || current.isBeingDismissed { onLeave(); return }
-        node = current.parent
-      }
-    }
-  }
-}

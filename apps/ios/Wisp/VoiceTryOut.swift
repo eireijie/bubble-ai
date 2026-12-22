@@ -102,7 +102,7 @@ struct VoiceTryOutView: View {
           }
           if model.micTesting { ProgressView(value: model.micLevel).tint(Palette.statusOnline).accessibilityHidden(true) }
           Button(model.micTesting ? "Listening…" : "Test microphone") { Task { await model.testMicrophone() } }
-            .buttonStyle(.pill(.secondary)).disabled(model.micTesting).accessibilityIdentifier("voice-test-mic")
+            .buttonStyle(.pill(.secondary)).disabled(model.micTesting || store.call != nil).accessibilityIdentifier("voice-test-mic")
           outcome(model.micResult)
         }.padding(.horizontal, 18).padding(.vertical, 14)
         VStack(alignment: .leading, spacing: 10) {
@@ -111,10 +111,11 @@ struct VoiceTryOutView: View {
             Text("Plays a short sentence").font(.system(size: 13)).foregroundStyle(Palette.faint)
           }
           Button(model.speakerTesting ? "Playing…" : "Test speaker") { Task { await model.testSpeaker(engine: speak, hub: VoiceHub(api: { try store.connection() })) } }
-            .buttonStyle(.pill(.secondary)).disabled(model.speakerTesting).accessibilityIdentifier("voice-test-speaker")
+            .buttonStyle(.pill(.secondary)).disabled(model.speakerTesting || store.call != nil).accessibilityIdentifier("voice-test-speaker")
           outcome(model.speakerResult)
         }.padding(.horizontal, 18).padding(.vertical, 14)
       }
+      if store.call != nil { CardHint("You're on a call. Test after it ends.") }
       if !store.agents.isEmpty {
         CardLabel("Each agent's voice")
         CardGroup {
@@ -126,7 +127,8 @@ struct VoiceTryOutView: View {
         }
       }
     }
-    .onDisappear { model.stop(); CallAudio.deactivate() }
+    // never hand the audio back while a call is using it
+    .onDisappear { model.stop(); if store.call == nil { CallAudio.deactivate() } }
     .sheet(item: $editing) { AgentVoiceSheet(agent: $0).environment(store) }
   }
 
