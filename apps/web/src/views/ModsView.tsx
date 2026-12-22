@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ModPackage, type InstalledMod, type ModCapability, type ModOutput } from "@bubble-ai/core";
 import { api } from "../api.ts";
-import { go } from "../router.ts";
+import { goBack } from "../router.ts";
 import { useStore } from "../store.ts";
 import { saveBlob } from "../save.ts";
 import { RemoveConfirm } from "../components/MarketParts.tsx";
@@ -65,7 +65,7 @@ export function ModsView() {
   };
   return <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-7">
     <div className="mx-auto max-w-3xl space-y-5">
-      <button type="button" className={button} onClick={() => go({ view: "marketplace" })}>Back to Marketplace</button>
+      <button type="button" className={button} onClick={() => goBack({ view: "marketplace" })}>Back</button>
       <div><h1 className="text-2xl font-bold">Community mods</h1><p className="mt-2 text-sm leading-6 text-muted">Small tools made by you and the community. Code runs in a limited JavaScript sandbox, with the memory permissions you approve. Agents can use only mods assigned to them.</p></div>
       {error && <p role="alert" className="rounded-xl border border-bad/40 p-3 text-sm text-bad">{error}</p>}
       {owner && <div className="flex flex-wrap gap-2">

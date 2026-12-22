@@ -71,7 +71,7 @@ import {
 import { api, observeEvents } from "../api.ts";
 import { useStore } from "../store.ts";
 import { markFeature, setFeatures, useFeatures } from "../features.ts";
-import { go, href, SETTINGS_CLOSING, type MarketSection, type Route } from "../router.ts";
+import { go, goBack, href, SETTINGS_CLOSING, type MarketSection, type Route } from "../router.ts";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { Button, Loader, Menu, cx } from "../components/ui.tsx";
 import { AppTile, Dlg, FactRow, Item, ItemHead, NeedDot, Panel, RemoveBtn, RemoveConfirm, Rows, TextBtn, Tile, matchWords, queryWords, sectionWord, type AddSection } from "../components/MarketParts.tsx";
@@ -504,6 +504,8 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
     if (routed && !d && appKey) go(listRoute);
     setLocal(d);
   };
+  /** An item's Back: what was opened here just closes; one with its own address goes to the page before it, wherever that was. */
+  const leaveDetail = () => (local ? setLocal(null) : goBack(listRoute));
 
   // --- skills ---
   const skillItems: SkillItem[] = useMemo(
@@ -1239,7 +1241,7 @@ export function MarketplaceView({ section, app: appKey = null, onBack, embedded 
       {detail || (routed && appKey) ? (
         <>
           <div className="flex shrink-0 items-center gap-3 px-[22px] pt-5 max-md:px-4 max-md:pt-[max(1rem,env(safe-area-inset-top))]">
-            <button type="button" className="grid size-[34px] place-items-center rounded-full text-ink outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40" aria-label="Back to Marketplace" onClick={() => setDetail(null)}>
+            <button type="button" className="grid size-[34px] place-items-center rounded-full text-ink outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40" aria-label="Back" onClick={leaveDetail}>
               <ChevronLeft size={20} aria-hidden />
             </button>
             <span className="flex-1" />

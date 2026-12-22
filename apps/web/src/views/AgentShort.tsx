@@ -543,9 +543,9 @@ export function ComputerStage({ agent, computer: given, full = false, onClose }:
           <X size={18} strokeWidth={2} />
         </button>
       ) : (
-        <a href={to(agent, "overview")} className="r11-stage-btn r11-circle" aria-label={`Back to ${agent.name}`}>
+        <BackButton fallback={{ view: "agents", agentId: agent.id, tab: "overview" }} className="r11-stage-btn r11-circle">
           <ChevronLeft size={19} strokeWidth={2} />
-        </a>
+        </BackButton>
       )}
       <span className="pointer-events-none absolute inset-x-16 flex items-center justify-center gap-[7px] truncate font-semibold">
         <AgentAvatar agent={agent} size={26} />
