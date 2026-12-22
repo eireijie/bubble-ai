@@ -48,6 +48,23 @@ export class ComputerError extends Error {
   }
 }
 
+/** The last thing an agent did on a computer. `point`: where its pointer is, as a fraction of the screen. */
+export interface ComputerActivity {
+  agentId: string;
+  text: string;
+  at: string;
+  point?: { x: number; y: number };
+}
+
+/** Where on the screen an action happened, 0 to 1 each way; null when it has no place, or doesn't say how big its picture was. */
+export function pointOf(action: ComputerAction): { x: number; y: number } | null {
+  const a = action as { x?: number; y?: number; toX?: number; toY?: number; space?: { width: number; height: number } };
+  const x = a.toX ?? a.x, y = a.toY ?? a.y;
+  if (x === undefined || y === undefined || !a.space?.width || !a.space.height) return null;
+  const part = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000;
+  return { x: part(x / a.space.width), y: part(y / a.space.height) };
+}
+
 /** What browsers get: the stored computer plus who's on it and how to watch it. */
 export type ComputerView = Computer & {
   online: boolean;
@@ -60,7 +77,7 @@ export type ComputerView = Computer & {
   transport: "vnc" | "frames";
   agents: string[];
   /** the last thing an agent did on it, for "Working" badges */
-  activity: { agentId: string; text: string; at: string } | null;
+  activity: ComputerActivity | null;
   /**
    * The shared computer, when it gives each agent a screen of its own: the agents whose screen is up
    * now. Absent where agents share one screen (any other computer, or an older VM image).
@@ -113,7 +130,7 @@ export class Computers {
   private tunnels = new Map<string, { socket: WebSocket; nodeId: string; computerId: string; ready: boolean; queue: Uint8Array[] }>();
   private tickets = new Map<string, Ticket>();
   private sessionViews = new Map<WebSocket, Ticket>();
-  private activity = new Map<string, { agentId: string; text: string; at: string }>();
+  private activity = new Map<string, ComputerActivity>();
   private lastBroadcast = new Map<string, number>();
   private lastLog = new Map<string, { who: string; text: string; at: number }>();
   /** when each computer was last used, and how many actions on it are under way, for stopping idle VMs */
@@ -564,7 +581,9 @@ export class Computers {
       else this.frames.set(c.id, frame);
     }
     if (by.kind === "agent") {
-      this.activity.set(c.id, { agentId: by.id, text: describe(action), at: now() });
+      // looking doesn't move its pointer: it stays where it last clicked
+      const point = pointOf(action) ?? this.activity.get(c.id)?.point;
+      this.activity.set(c.id, { agentId: by.id, text: describe(action), at: now(), ...(point ? { point } : {}) });
       this.changed(c.id, true);
       // on a person's own screen even looking is worth recording
       if (action.action !== "status" && (action.action !== "screenshot" || c.kind === "device")) this.log(c, by, describe(action));

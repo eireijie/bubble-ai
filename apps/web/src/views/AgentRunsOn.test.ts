@@ -34,6 +34,16 @@ describe("Runs on", () => {
     expect(currentPlace(agent, [], null)).toBeNull();
   });
 
+  it("offers a window of its own only where the device has a browser for it, and marks the one it's on", () => {
+    const able = { ...mac, capabilities: { ...mac.capabilities, window: { ok: true, detail: "Uses Google Chrome", browser: "Google Chrome" } } };
+    const list = places({ agent, nodes: [able, box], computers: [], agents, sharedId: null, isOwner: true, advanced: false });
+    expect(list.filter((p) => p.how.kind === "window").map((p) => [p.key, p.title])).toEqual([["window:mac", "Its own window on Mac"]]);
+    const win = { id: "w1", kind: "window", nodeId: "box", name: "Nova's window", agents: ["a1"], config: {} } as any;
+    expect(currentPlace({ ...agent, computerId: "w1" }, [win], null)).toBe("window:box");
+    // still listed when that device can't make another
+    expect(keys({ agent: { ...agent, computerId: "w1" }, nodes: [box], computers: [win], agents, sharedId: null, isOwner: true, advanced: false })).toContain("window:box");
+  });
+
   it("lists other computers only in Advanced, but always the one it's on", () => {
     expect(keys({ agent, nodes: [mac], computers: [cloud], agents, sharedId: null, isOwner: true, advanced: false })).not.toContain("c:o1");
     expect(keys({ agent, nodes: [mac], computers: [cloud], agents, sharedId: null, isOwner: true, advanced: true })).toContain("c:o1");

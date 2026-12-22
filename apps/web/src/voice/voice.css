@@ -8,6 +8,9 @@
 .call-ring.is-near { opacity: 0.13; }
 .call-well { background: var(--side-active); }
 .call-well:hover:not(:disabled) { background: color-mix(in srgb, var(--side-active) 88%, var(--ink)); }
+/* the plain surface around the window you watch it work in */
+.work-desk { background: #e6e4e0; }
+:root[data-mode="dark"] .work-desk { background: #252525; }
 :root { --call-tint: var(--info); }
 :root[data-mode="dark"] { --call-tint: #6cc4ff; }
 .call-ring { transform: scale(calc(0.82 + 0.18 * var(--lvl, 0))); transition: transform 140ms ease-out; }

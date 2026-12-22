@@ -1,6 +1,6 @@
 import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Cloud, KeyRound, Laptop, Loader2, Monitor, Plus, Power, Users } from "lucide-react";
+import { AppWindow, Check, Cloud, KeyRound, Laptop, Loader2, Monitor, Plus, Power, Users } from "lucide-react";
 import { harnessLabel, runsInVm, type Agent } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
@@ -23,7 +23,7 @@ export interface Place {
   disabled?: boolean;
   /** the device it runs on there, when picking this moves it */
   nodeId: string | null;
-  how: { kind: "shared"; computerId?: string } | { kind: "own" } | { kind: "screen" } | { kind: "none" } | { kind: "computer"; id: string };
+  how: { kind: "shared"; computerId?: string } | { kind: "own" } | { kind: "window" } | { kind: "screen" } | { kind: "none" } | { kind: "computer"; id: string };
 }
 
 const isShared = (c: ComputerInfo, sharedId: string | null) => c.id === sharedId || !!(c.config as { shared?: boolean }).shared;
@@ -42,6 +42,7 @@ export function currentPlace(agent: Pick<Agent, "computerId" | "nodeId" | "setti
       return list.length > 1 && list[0]!.id !== c.id ? `shared:${c.id}` : "shared";
     }
     if (c.kind === "vm") return `own:${c.nodeId}`;
+    if (c.kind === "window") return `window:${c.nodeId}`;
     if (c.kind === "device") return `screen:${c.nodeId}`;
     return `c:${c.id}`;
   }
@@ -81,6 +82,8 @@ export function places({ agent, nodes, computers, agents, sharedId, isOwner, adv
     const off = d.online ? "" : " (offline)";
     const ownHere = current && current.kind === "vm" && !isShared(current, sharedId) && current.nodeId === d.id;
     if (d.capabilities?.vm.ok !== false || ownHere) out.push({ key: `own:${d.id}`, title: `Its own computer${on}`, sub: ownHere ? current!.name : `A new computer${one ? ` on ${d.name}` : ""}${off}`, icon: <Monitor size={16} />, nodeId: d.id, how: { kind: "own" } });
+    const windowHere = current?.kind === "window" && current.nodeId === d.id;
+    if (d.capabilities?.window?.ok || windowHere) out.push({ key: `window:${d.id}`, title: `Its own window${on}`, sub: `A browser of its own, apart from yours${off}`, icon: <AppWindow size={16} />, nodeId: d.id, how: { kind: "window" } });
     out.push({ key: `none:${d.id}`, title: one ? "No computer" : `${d.name}, no computer`, sub: `Answers from ${d.name}${off}, no screen of its own`, icon: <Power size={16} />, nodeId: d.id, how: { kind: "none" } });
   }
   const listed = new Set(out.map((p) => p.key));
@@ -132,9 +135,11 @@ export function RunsOn({ agent, nodes, problem, fix }: { agent: Agent; nodes: De
       else if (how.kind === "none") await patch({ computerId: null, settings: { headless: true } });
       else if (how.kind === "screen") throw new Error(HOST_CONTROL_REMOVED); else {
         // its own: one it had before on that device, else a new one; a harness that comes with the computer moves in with it
-        const mine = computers.find((c) => c.kind === "vm" && !isShared(c, mode.sharedComputerId) && c.agents.length === 0 && c.nodeId === p.nodeId && c.name === `${agent.name}'s computer`);
-        const c = mine ?? (await api<ComputerInfo>("POST", "/api/computers", { kind: "vm", nodeId: p.nodeId, name: `${agent.name}'s computer` }));
-        await patch({ computerId: c.id, ...(runsInVm(agent.harness) && !agent.settings.runIn ? { settings: { runIn: "computer" } } : {}) });
+        const kind = how.kind === "window" ? "window" : "vm";
+        const name = kind === "window" ? `${agent.name}'s window` : `${agent.name}'s computer`;
+        const mine = computers.find((c) => c.kind === kind && !isShared(c, mode.sharedComputerId) && c.agents.length === 0 && c.nodeId === p.nodeId && c.name === name);
+        const c = mine ?? (await api<ComputerInfo>("POST", "/api/computers", { kind, nodeId: p.nodeId, name }));
+        await patch({ computerId: c.id, ...(kind === "vm" && runsInVm(agent.harness) && !agent.settings.runIn ? { settings: { runIn: "computer" } } : {}) });
       }
       await refresh();
     } catch (e) {

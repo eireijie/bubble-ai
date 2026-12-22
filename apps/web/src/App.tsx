@@ -403,7 +403,8 @@ function Workspace() {
   return (
     <div ref={shellRef} className="app-shell h-full flex overflow-hidden bg-app">
       <div className="titlebar-drag" aria-hidden />
-      {!phone && <Rail route={route} popup={popped ? asked : null} />}
+      {/* working on a screen together takes the whole window */}
+      {!phone && !(route.view === "chat" && route.screen) && <Rail route={route} popup={popped ? asked : null} />}
       <div className="flex-1 min-w-0 flex flex-col">
         {onCall && !onCallPage && (
           // above the page (and a pop-up's shade), so Mute and End are always in reach

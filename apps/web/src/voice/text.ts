@@ -64,6 +64,18 @@ export function isStopCommand(text: string): boolean {
   return /^(?:(?:ok|okay|hey|no|oh) )?(?:stop|wait|never ?mind)(?: (?:stop|wait))*(?: please)?$/.test(plainWords(text).join(" "));
 }
 
+/**
+ * A plain yes or no to the question on screen, and nothing else: "yes", "go ahead", "yes please",
+ * "not yet". Anything longer is something to say to the agent, never an answer given for the person.
+ */
+export function spokenAnswer(text: string): "yes" | "no" | null {
+  const said = plainWords(text).join(" ");
+  const manners = "(?: please| thanks| thank you)?";
+  if (new RegExp(`^(?:(?:yes|yeah|yep|yup|sure)(?: (?:go ahead|do it|go for it))?|go ahead|do it|go for it|allow it|allow)${manners}$`).test(said)) return "yes";
+  if (new RegExp(`^(?:(?:no|nope|nah)(?: (?:not yet|not now|dont|dont do it|hold off))?|not yet|not now|dont|dont do it|do not|hold off)${manners}$`).test(said)) return "no";
+  return null;
+}
+
 /** "Okay, thanks": nothing new is being asked, so it mustn't stop the work it is said over. */
 export const isAcknowledgement = (text: string) =>
   /^(?:(?:ok|okay|thanks|thank you|got it|cool|great|nice|perfect|alright|all right|sounds good) ?)+$/.test(plainWords(text).join(" "));

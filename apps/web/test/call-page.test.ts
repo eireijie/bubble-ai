@@ -8,14 +8,16 @@ vi.stubGlobal("window", { innerWidth: 1440, innerHeight: 900, addEventListener()
 import { CallBar, CallPage } from "../src/voice/CallScreen.tsx";
 import { INITIAL_CALL, callPhase, type CallState } from "../src/voice/call.ts";
 import { dropJobs, endJobs, helperJob, jobNote, jobText, startJob, type CallJob } from "../src/voice/jobs.ts";
-import { endCall, startCall, useLive } from "../src/voice/live.ts";
+import { askAnsweredBy, askIsSpoken, endCall, hideAsk, showAsk, startCall, useLive } from "../src/voice/live.ts";
+import { askFrom, plainAsk } from "../src/voice/ask.tsx";
+import { spokenAnswer } from "../src/voice/text.ts";
 import { useStore } from "../src/store.ts";
 
 const scout = { id: "a1", name: "Scout", handle: "scout", status: "online", settings: {} };
 const who = { agentId: "a1", channelId: "dm1", mention: false };
 const live = (patch: Partial<CallState> = {}): CallState => { const s = { ...INITIAL_CALL, ready: true, startedAt: 1000, ...patch }; return { ...s, phase: callPhase(s) }; };
 beforeEach(() => { useStore.setState({ agents: [scout] as never, connected: true }); });
-afterEach(() => { useLive.setState({ call: null, state: null, seconds: 0, lines: [], controls: null, record: null }); });
+afterEach(() => { useLive.setState({ call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [], record: null }); });
 // a server render reads a store's first state, so the call is put there too
 const draw = (what: "page" | "bar") => {
   const had = [useLive, useStore].map((s) => { const first = s.getInitialState() as object; const was = { ...first }; Object.assign(first, s.getState()); return () => Object.assign(first, was); });
@@ -112,5 +114,54 @@ describe("what it gets done on a call", () => {
   it("copes with odd input", () => {
     for (const input of [null, 3, "x", { url: "not a url" }, { file_path: "" }, { query: 5 }]) for (const name of ["WebFetch", "Read", "WebSearch", ""]) expect(() => words(startJob([], name, input))).not.toThrow();
     expect(startJob(Array.from({ length: 30 }, (_, i) => ({ id: i, kind: "read" as const, key: `${i}`, detail: "", count: 1, state: "done" as const })), "WebSearch").length).toBe(20);
+  });
+});
+
+describe("answering its question out loud", () => {
+  const at = (ms: number) => new Date(ms).toISOString();
+  it("takes only a plain yes or no", () => {
+    for (const t of ["Yes.", "yeah", "Go ahead", "yes please", "Yes, go ahead.", "do it"]) expect(spokenAnswer(t)).toBe("yes");
+    for (const t of ["No", "not yet", "No, don't", "hold off please", "not now"]) expect(spokenAnswer(t)).toBe("no");
+    for (const t of ["yes but only three bags", "is that the yes button", "no idea what that means", "okay", "", "stop", "yes or no", "I said yes to Sam", "don't ask me again"]) expect(spokenAnswer(t)).toBeNull();
+  });
+  it("needs the question to be from this call, on screen for a moment, with nothing else said since", () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      startCall(who);
+      useLive.setState({ state: live({ startedAt: 1_000_000 }) });
+      expect(askAnsweredBy(true)).toBeNull();
+      // one left from yesterday
+      showAsk("old", at(1000), true);
+      vi.advanceTimersByTime(5000);
+      expect(askIsSpoken(useLive.getState())).toBe(false);
+      expect(askAnsweredBy(true)).toBeNull();
+      // one asked just now
+      showAsk("new", at(1_004_000), true);
+      expect(askAnsweredBy(true)).toBeNull();
+      vi.advanceTimersByTime(1300);
+      expect(askAnsweredBy(true)).toBe("new");
+      useLive.setState({ state: live({ startedAt: 1_000_000, muted: true }) });
+      expect(askAnsweredBy(true)).toBeNull();
+      useLive.setState({ state: live({ startedAt: 1_000_000 }) });
+      // you changed the subject: a later yes isn't about it, even if it leaves the screen and comes back
+      expect(askAnsweredBy(false)).toBeNull();
+      hideAsk("new");
+      showAsk("new", at(1_004_000), true);
+      vi.advanceTimersByTime(1300);
+      expect(askAnsweredBy(true)).toBeNull();
+      // one with a draft to read is never answered by voice
+      showAsk("draft", at(1_006_000), false);
+      vi.advanceTimersByTime(1300);
+      expect(askAnsweredBy(true)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it("shows the newest question of this agent in this chat, and none to guests", () => {
+    const a = (id: string, over: object = {}) => ({ id, agentId: "a1", channelId: "dm1", status: "pending", createdAt: `2026-01-0${id}`, summary: id, ...over }) as never;
+    const all = { 1: a("1"), 2: a("2"), 3: a("3", { status: "approved" }), 4: a("4", { agentId: "a2" }), 5: a("5", { channelId: "dm2" }) };
+    expect(askFrom(all, "a1", "dm1", "owner")?.id).toBe("2");
+    expect(askFrom(all, "a1", "dm1", "guest")).toBeNull();
+    expect(plainAsk(a("1"))).toBe(true);
+    expect(plainAsk(a("1", { apple: {} }))).toBe(false);
+    expect(plainAsk(a("1", { login: {} }))).toBe(false);
   });
 });

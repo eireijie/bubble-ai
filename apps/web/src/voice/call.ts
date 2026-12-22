@@ -99,6 +99,8 @@ export class VoiceCall {
     refresh?(threads: string[]): Promise<void>;
     /** stop what the agent is doing for the person in this chat, including in these messages' threads */
     stopWork?(messageIds: string[]): Promise<unknown>;
+    /** these words answered the question on screen, so they aren't sent as a message */
+    answer?(text: string): boolean;
   }) {
     this.markSeen(this.conversation().at(-1));
     this.listener = options.listener({
@@ -297,10 +299,22 @@ export class VoiceCall {
     void this.turn(text);
     return true;
   }
+  /** You answered what it asked (out loud, or with a button): it goes on from there, and its reply is part of the call. */
+  answered(text = "") {
+    if (this.stopped || !this.state.ready) return;
+    this.interrupt();
+    this.pending = Math.max(1, this.pending);
+    this.newReply();
+    this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: true, longWork: false, error: "" });
+    this.timers();
+  }
+  /** Stop what it's doing; the call goes on. */
+  stopWorking() { void this.halt(""); }
   private async turn(text: string) {
     text = text.trim();
     if (!text) return;
     if (isStopCommand(text)) return this.halt(text);
+    if (this.options.answer?.(text)) return this.answered(text);
     // Talking over an agent that is still working replaces what it was asked: it is stopped and asked
     // again. (No AI app here can take new words into a run that has started.)
     const replaces = !!this.options.stopWork && this.pending > 0;

@@ -139,6 +139,8 @@ interface Props {
   onTakeControl?: () => void;
   /** you did something while in control (so the hub knows you're still using it) */
   onActivity?: () => void;
+  /** each new picture's size, and the page in front in an agent's own window (screens that arrive as pictures only) */
+  onFrame?: (f: { width: number; height: number; page?: { url: string; title: string } }) => void;
   /** on the shared computer, this agent's own screen (each agent has one there); otherwise the computer's screen */
   agentId?: string;
 }
@@ -147,7 +149,7 @@ interface Props {
  * The computer's screen, live. VMs and cloud computers stream over VNC (noVNC); a device's own
  * screen streams frames through the hub. Input only goes through while you have control.
  */
-export const LiveScreen = forwardRef<LiveScreenHandle, Props>(function LiveScreen({ computer, control, noRing, onInput, compact, onTakeControl, onActivity, agentId }, ref) {
+export const LiveScreen = forwardRef<LiveScreenHandle, Props>(function LiveScreen({ computer, control, noRing, onInput, compact, onTakeControl, onActivity, onFrame, agentId }, ref) {
   const [state, setState] = useState<"connecting" | "live" | "closed" | "error" | "code">("connecting");
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -159,6 +161,8 @@ export const LiveScreen = forwardRef<LiveScreenHandle, Props>(function LiveScree
   const controlRef = useRef(control);
   const inputRef = useRef(onInput);
   const activityRef = useRef(onActivity);
+  const frameRef = useRef(onFrame);
+  frameRef.current = onFrame;
   controlRef.current = control;
   inputRef.current = onInput;
   activityRef.current = onActivity;
@@ -245,6 +249,7 @@ export const LiveScreen = forwardRef<LiveScreenHandle, Props>(function LiveScree
           if (msg.type === "frame" && img.current) {
             img.current.src = `data:image/jpeg;base64,${msg.image}`;
             frameSize.current = { width: msg.width, height: msg.height };
+            frameRef.current?.({ width: msg.width, height: msg.height, page: msg.page });
             setState("live");
           } else if (msg.type === "computer") {
             useStore.setState((s) => ({ computers: s.computers.map((c) => (c.id === msg.computer.id ? msg.computer : c)) }));

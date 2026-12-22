@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { ArrowUp, Check, ChevronDown, Keyboard, LoaderCircle, Mic, MicOff, Minimize2, PhoneOff, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Keyboard, LoaderCircle, Mic, MicOff, Minimize2, Monitor, PhoneOff, X } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api, observeEvents } from "../api.ts";
@@ -9,10 +9,12 @@ import { Ghost } from "../components/Ghost.tsx";
 import { cx } from "../components/ui.tsx";
 import { VoiceCall, INITIAL_CALL, type CallState } from "./call.ts";
 import { callFacts, type CallFacts } from "./facts.ts";
+import { AskPill, answerAsk, askFrom, plainAsk } from "./ask.tsx";
 import { jobNote, jobText, type CallJob } from "./jobs.ts";
-import { endCall, startCall, useLive, type CallLine, type CallWith } from "./live.ts";
+import { askAnsweredBy, endCall, startCall, useLive, type CallLine, type CallWith } from "./live.ts";
 import { callPrefs, LANGUAGES, setCallPrefs, SPEEDS, speedLabel, useCallPrefs } from "./prefs.ts";
 import { explainsItself, MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
+import { spokenAnswer } from "./text.ts";
 import { createListener, createSpeaker, effectiveListen, inDesktopApp, listenPlan, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
 import "./voice.css";
 
@@ -91,6 +93,15 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
           await Promise.all([loadChannel(channelId), ...threads.map((root) => loadThread(channelId, root))]);
         },
         stopWork: (messageIds) => api("POST", "/api/voice/stop", { agentId: agent.id, channelId, messageIds: messageIds.slice(-50) }),
+        answer: (text) => {
+          const said = spokenAnswer(text);
+          const id = askAnsweredBy(!!said);
+          const ask = id ? useStore.getState().approvals[id] : undefined;
+          if (!said || !ask || ask.status !== "pending" || !plainAsk(ask)) return false;
+          // the question comes back if this didn't arrive, so it can be answered again
+          void answerAsk(ask, said === "yes").catch((e) => setState((s) => ({ ...s, error: `Couldn't send your answer: ${(e as Error).message}` })));
+          return true;
+        },
       });
       session.current = call;
       if (useStore.getState().connected) await call.start(); else call.disconnect();
@@ -127,26 +138,29 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
         if (session.current) await session.current.start(); else setAttempt((n) => n + 1);
       })(),
       type: (text) => session.current?.typed(text) ?? false,
+      answered: () => session.current?.answered(),
+      stopWork: () => session.current?.stopWorking(),
     } });
   }, []);
   return null;
 }
 
 /** The call that is on and how it looks now, for whatever shows it. */
-function useCallNow() {
+export function useCallNow() {
   const live = useLive();
   const agent = useStore((s) => s.agents.find((a) => a.id === live.call?.agentId));
   const connected = useStore((s) => s.connected);
   const prefs = useCallPrefs();
+  const ask = useStore((s) => (live.call ? askFrom(s.approvals, live.call.agentId, live.call.channelId, s.me?.role) : null));
   if (!live.call || !agent) return null;
   const state = live.state ?? INITIAL_CALL;
-  return { call: live.call, agent, state, lines: live.lines, controls: live.controls, prefs, facts: callFacts({ agent, state, connected, seconds: live.seconds, showActivity: prefs.showActivity }) };
+  return { call: live.call, agent, state, lines: live.lines, controls: live.controls, prefs, ask, facts: callFacts({ agent, state, connected, seconds: live.seconds, showActivity: prefs.showActivity }) };
 }
 
-const lookOf = (agent: Agent) => agent.settings.appearance ?? defaultAppearance(agent.handle);
-const moodOf = (f: CallFacts) => (f.offline ? "asleep" : f.phase === "working" || f.phase === "thinking" ? "working" : "awake");
+export const lookOf = (agent: Agent) => agent.settings.appearance ?? defaultAppearance(agent.handle);
+export const moodOf = (f: CallFacts) => (f.offline ? "asleep" : f.phase === "working" || f.phase === "thinking" ? "working" : "awake");
 /** How loud whoever is talking is right now, 0 to 1. */
-const loudness = (s: CallState) => (s.muted || !s.ready ? 0 : Math.max(0, Math.min(1, s.speaking ? s.speechLevel : s.micLevel)));
+export const loudness = (s: CallState) => (s.muted || !s.ready ? 0 : Math.max(0, Math.min(1, s.speaking ? s.speechLevel : s.micLevel)));
 /** Said beside the timer only when it isn't plain from the page: "Muted", "Calling…". */
 const aside = (s: CallState, f: CallFacts) => (s.muted ? "Muted" : f.offline || f.phase === "connecting" || f.phase === "error" || f.paused || f.failed || f.micTrouble ? f.label : "");
 
@@ -197,7 +211,7 @@ function Jobs({ jobs, className }: { jobs: CallJob[]; className?: string }) {
 }
 
 /** Words instead of your voice, into the same call. Stays open until you close it. */
-function CallTyping({ name, onSend, onClose }: { name: string; onSend(text: string): boolean; onClose(): void }) {
+export function CallTyping({ name, onSend, onClose }: { name: string; onSend(text: string): boolean; onClose(): void }) {
   const [text, setText] = useState("");
   const box = useRef<HTMLInputElement>(null);
   useEffect(() => box.current?.focus(), []);
@@ -245,19 +259,22 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
     return () => window.removeEventListener("keydown", on);
   }, [who.channelId]);
   if (!now || !mine) return <section aria-label={`Call with ${name}`} className="flex-1 bg-app" />;
-  const { agent, state, facts, lines, controls, prefs } = now;
+  const { agent, state, facts, lines, controls, prefs, ask } = now;
   const trouble = facts.micTrouble || facts.failed || facts.paused || !!state.error;
   const small = [aside(state, facts), facts.timer].filter(Boolean).join(" · ");
   const quiet = facts.offline ? `${agent.name} is asleep` : trouble ? "" : facts.label;
   return (
     <section aria-label={`Call with ${agent.name}`} className="type-app flex min-w-0 flex-1 flex-col bg-app">
-      <header className="grid shrink-0 grid-cols-[44px_1fr_44px] items-start px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
+      <header className="grid shrink-0 grid-cols-[80px_1fr_80px] items-start px-4 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <button type="button" onClick={leave} aria-label="Go back and keep talking" className="call-well grid size-11 place-items-center rounded-full text-ink outline-none focus-visible:ring-2 focus-visible:ring-ink md:invisible"><ChevronDown size={22} strokeWidth={1.75} aria-hidden /></button>
         <span className="flex min-w-0 flex-col items-center">
           <h1 className="max-w-full truncate text-[17px] font-semibold leading-6">{agent.name}</h1>
           <span className="h-5 text-[13px] leading-5 tabular-nums text-muted">{small}</span>
         </span>
-        <button type="button" onClick={leave} aria-label="Go back and keep talking" title="Go back and keep talking" className="grid size-9 place-items-center justify-self-end rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:invisible"><Minimize2 size={18} strokeWidth={1.75} /></button>
+        <span className="flex justify-end gap-1">
+          <a href={href({ ...chat, call: true, screen: true })} aria-label={`Watch ${agent.name} work on a screen`} title={`Watch ${agent.name} work on a screen`} className="grid size-9 place-items-center rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:size-11"><Monitor size={18} strokeWidth={1.75} /></a>
+          <button type="button" onClick={leave} aria-label="Go back and keep talking" title="Go back and keep talking" className="grid size-9 place-items-center rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ink max-md:hidden"><Minimize2 size={18} strokeWidth={1.75} /></button>
+        </span>
       </header>
       <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6">
         <div className="my-auto flex w-full flex-col items-center gap-[26px] py-4">
@@ -279,6 +296,7 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
         </div>
       </div>
       <footer className="flex shrink-0 flex-col items-center gap-5 px-4 pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1rem))] pt-3">
+        {ask && <AskPill ask={ask} onAnswered={() => controls?.answered()} />}
         {typing && <CallTyping name={agent.name} onSend={(t) => controls?.type(t) ?? false} onClose={() => setTyping(false)} />}
         <div role="group" aria-label="Call" className="flex justify-center gap-4 md:gap-5">
           <CallButton icon={<MuteIcon muted={state.muted} size={24} />} label={state.muted ? "Unmute" : "Mute"} on={state.muted} aria-pressed={state.muted} onClick={() => controls?.mute()} disabled={facts.offline || (!state.ready && !state.muted)} />

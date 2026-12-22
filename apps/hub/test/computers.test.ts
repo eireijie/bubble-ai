@@ -1,3 +1,4 @@
+import { pointOf } from "../src/computers.ts";
 import { issueToken, resolveToken, revokeToken, sha } from "../src/auth.ts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
@@ -944,5 +945,16 @@ describe("Orgo", () => {
     await owner.request("DELETE", `/api/computers/${cloud.id}`);
     expect(orgoCalls.at(-1)).toMatchObject({ method: "DELETE" });
     expect((await owner.agents()).find((a) => a.id === scout.id)!.computerId).toBeNull();
+  });
+});
+
+describe("where an agent's pointer is", () => {
+  it("is a fraction of the picture it saw, the end of a drag, and nothing for actions with no place", () => {
+    const space = { width: 1280, height: 800 };
+    expect(pointOf({ action: "click", x: 640, y: 200, space })).toEqual({ x: 0.5, y: 0.25 });
+    expect(pointOf({ action: "drag", x: 0, y: 0, toX: 1280, toY: 800, space })).toEqual({ x: 1, y: 1 });
+    expect(pointOf({ action: "click", x: 5000, y: -5, space })).toEqual({ x: 1, y: 0 });
+    expect(pointOf({ action: "click", x: 5, y: 5 })).toBeNull();
+    expect(pointOf({ action: "type", text: "hi" })).toBeNull();
   });
 });

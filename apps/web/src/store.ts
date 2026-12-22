@@ -88,7 +88,7 @@ export type ComputerInfo = Computer & {
   code: "pin" | "password" | null;
   transport: "vnc" | "frames";
   agents: string[];
-  activity: { agentId: string; text: string; at: string } | null;
+  activity: { agentId: string; text: string; at: string; /** where its pointer is, as a fraction of the screen */ point?: { x: number; y: number } } | null;
   /** the shared computer, when each agent has a screen of its own: the agents whose screen is up now (absent: one screen for all) */
   screens?: string[];
 };

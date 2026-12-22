@@ -7,7 +7,15 @@ export interface CallLine { who: "you" | "agent"; text: string }
 export interface CallRecord { agentId: string; seconds: number; lines: CallLine[]; endedAt: number }
 /** Who the call is with, and in which chat what's said lands. `mention`: a team's chat, where the agent is addressed by its handle. */
 export interface CallWith { agentId: string; channelId: string; mention: boolean }
-export interface CallControls { mute(): void; retry(): void; type(text: string): boolean }
+export interface CallControls {
+  mute(): void;
+  retry(): void;
+  type(text: string): boolean;
+  /** you answered its question with a button */
+  answered(): void;
+  /** stop what it's doing; the call goes on */
+  stopWork(): void;
+}
 
 /**
  * The one call this window has. It belongs to the app, not to a page: CallHost owns the microphone
@@ -20,12 +28,16 @@ interface Live {
   seconds: number;
   lines: CallLine[];
   controls: CallControls | null;
+  /** the question on screen now: when it was asked, and since when it's been showing. `plain`: a yes or no is a whole answer */
+  ask: { id: string; askedAt: number; plain: boolean; shownAt: number } | null;
+  /** questions you said something else after: only their buttons answer them now */
+  talkedPast: string[];
   /** the last finished call, shown in its chat until it's hidden */
   record: (CallRecord & { channelId: string }) | null;
 }
-export const useLive = create<Live>(() => ({ call: null, state: null, seconds: 0, lines: [], controls: null, record: null }));
+export const useLive = create<Live>(() => ({ call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [], record: null }));
 
-const NONE = { call: null, state: null, seconds: 0, lines: [], controls: null };
+const NONE = { call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [] };
 let lastId = 0;
 
 /** Start a call. One at a time: a call with someone else ends first and leaves its record. */
@@ -42,4 +54,33 @@ export function endCall() {
   if (!call) return;
   const happened = !!state?.startedAt || lines.length > 0;
   useLive.setState({ ...NONE, ...(happened ? { record: { agentId: call.agentId, channelId: call.channelId, seconds, lines, endedAt: Date.now() } } : {}) });
+}
+
+/** A question has to have been on screen this long before a "yes" can be meant for it. */
+const READ_MS = 1200;
+
+/** The question came on screen, or left it. */
+export const showAsk = (id: string, askedAt: string, plain: boolean) => useLive.setState((s) => ({ ask: { id, askedAt: Date.parse(askedAt), plain, shownAt: Date.now() }, talkedPast: s.talkedPast }));
+export const hideAsk = (id: string) => useLive.setState((s) => (s.ask?.id === id ? { ask: null } : {}));
+
+/**
+ * Can the question on screen still be answered out loud? Only while it's listening, and only one
+ * asked during this call with nothing else said since: a "yes" must never reach a question you may
+ * have forgotten. Its buttons always work.
+ */
+export function askIsSpoken({ ask, state, talkedPast }: Pick<Live, "ask" | "state" | "talkedPast">): boolean {
+  if (!ask?.plain || !state?.ready || state.muted || state.startedAt === null || talkedPast.includes(ask.id)) return false;
+  // the hub's clock can be a little behind this one
+  return ask.askedAt >= state.startedAt - 5000;
+}
+
+/** You said something. The question's id when it was a yes or no to it; anything else you say leaves it to its buttons. */
+export function askAnsweredBy(isAnswer: boolean): string | null {
+  const live = useLive.getState();
+  if (!live.ask) return null;
+  if (!isAnswer) {
+    if (!live.talkedPast.includes(live.ask.id)) useLive.setState({ talkedPast: [...live.talkedPast, live.ask.id] });
+    return null;
+  }
+  return askIsSpoken(live) && Date.now() - live.ask.shownAt >= READ_MS ? live.ask.id : null;
 }

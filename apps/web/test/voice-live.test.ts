@@ -9,7 +9,7 @@ import type { ListenBridge, ListenEvent } from "../src/voice/native.ts";
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 /** A call whose speech finishes only when the test says so, and whose hub can stop work. */
-function fixture(o: { cutOnVoice?: boolean; messages?: Message[] } = {}) {
+function fixture(o: { cutOnVoice?: boolean; messages?: Message[]; answer?: (text: string) => boolean } = {}) {
   vi.useFakeTimers();
   let cb!: ListenCallbacks;
   let done = () => {};
@@ -20,7 +20,7 @@ function fixture(o: { cutOnVoice?: boolean; messages?: Message[] } = {}) {
   const stopWork = vi.fn(async (_ids: string[]) => { order.push("stop"); });
   const threads: Record<string, Message[]> = {};
   const call = new VoiceCall({
-    agentId: "ghost", channelId: "dm", cloudListening: false, cutOnVoice: o.cutOnVoice, speaker, send, stopWork, update: () => {},
+    agentId: "ghost", channelId: "dm", cloudListening: false, cutOnVoice: o.cutOnVoice, answer: o.answer, speaker, send, stopWork, update: () => {},
     listener: (callbacks) => { cb = callbacks; return { start: async () => {}, stop: () => {} }; },
     messages: () => o.messages ?? [], thread: (id) => threads[id] ?? [], refresh: async () => {},
   });
@@ -443,6 +443,23 @@ describe("typing into a call, and what it gets done", () => {
     expect(f.call.state.jobs).toHaveLength(2);
     f.cb().final("Stop"); await f.settle();
     expect(f.call.state.jobs).toMatchObject([{ kind: "web-search", state: "done" }]);
+    f.call.stop();
+  });
+});
+
+describe("a yes to the question on screen", () => {
+  it("isn't sent as a message, and what the agent says next is still read out", async () => {
+    const answer = vi.fn((text: string) => text === "Yes");
+    const f = await started({ answer });
+    f.cb().final("Yes"); await f.settle();
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.call.state).toMatchObject({ userCaption: "Yes", waiting: true });
+    f.call.event(posted(message("done", "Ordered for Tuesday."))); await f.settle();
+    expect(f.said()).toContain("Ordered for Tuesday.");
+    f.cb().final("Thanks, what else?"); await f.settle();
+    expect(f.send).toHaveBeenCalledWith("Thanks, what else?");
+    f.cb().final("Stop"); await f.settle();
+    expect(answer).not.toHaveBeenCalledWith("Stop");
     f.call.stop();
   });
 });

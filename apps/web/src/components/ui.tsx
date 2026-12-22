@@ -2,7 +2,7 @@ import { shareOrigin, useAccess } from "../access.ts";
 import { LAYER } from "./layers.ts";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { type Agent } from "@bubble-ai/core";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { Ghost, type GhostMood } from "./Ghost.tsx";
@@ -338,7 +338,7 @@ export function timeAgo(iso: string): string {
 }
 
 /** A small dropdown menu. Closes on outside click, Escape, or choosing an item. */
-export function Menu({ trigger, items, align = "left", up = false }: { trigger: (open: boolean, toggle: () => void) => ReactNode; items: ({ label: string; icon?: ReactNode; onSelect: () => void; danger?: boolean } | "divider")[]; align?: "left" | "right"; up?: boolean }) {
+export function Menu({ trigger, items, align = "left", up = false }: { trigger: (open: boolean, toggle: () => void) => ReactNode; items: ({ label: string; icon?: ReactNode; onSelect: () => void; danger?: boolean; /** one of a set to pick from: whether it's the one now */ checked?: boolean } | "divider")[]; align?: "left" | "right"; up?: boolean }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -396,7 +396,8 @@ export function Menu({ trigger, items, align = "left", up = false }: { trigger: 
               ) : (
                 <button
                   key={it.label}
-                  role="menuitem"
+                  role={it.checked === undefined ? "menuitem" : "menuitemradio"}
+                  aria-checked={it.checked}
                   aria-label={it.label}
                   onClick={() => {
                     setOpen(false);
@@ -406,6 +407,7 @@ export function Menu({ trigger, items, align = "left", up = false }: { trigger: 
                 >
                   {it.icon && <span className={cx("shrink-0", !it.danger && "text-muted")}>{it.icon}</span>}
                   <span className="min-w-0 break-words">{it.label}</span>
+                  {it.checked && <Check size={16} className="ml-auto shrink-0" aria-hidden />}
                 </button>
               ),
             )}

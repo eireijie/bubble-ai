@@ -58,6 +58,7 @@ type Side = { kind: "agent"; agentId: string; tab: AgentPanelTab } | { kind: "in
 
 /** The DM's own agent panel stays open across DMs once you open it. */
 // a call's screen is only needed while a call is on: a file of its own (lazy.tsx)
+const WorkPage = lazyView(() => import("../voice/WorkPage.tsx").then((m) => m.WorkPage));
 const CallPage = lazyView(() => import("../voice/CallScreen.tsx").then((m) => m.CallPage));
 
 function storedDmPanel(): AgentPanelTab | null {
@@ -176,7 +177,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   if (route.call && callee)
     return (
       <Suspense fallback={<div className="flex-1 bg-app" />}>
-        <CallPage key={`${channel.id}:${callee.id}`} who={{ agentId: callee.id, channelId: channel.id, mention: !dmAgent }} name={callee.name} />
+        {route.screen ? <WorkPage key={`${channel.id}:${callee.id}`} who={{ agentId: callee.id, channelId: channel.id, mention: !dmAgent }} name={callee.name} /> : <CallPage key={`${channel.id}:${callee.id}`} who={{ agentId: callee.id, channelId: channel.id, mention: !dmAgent }} name={callee.name} />}
       </Suspense>
     );
 

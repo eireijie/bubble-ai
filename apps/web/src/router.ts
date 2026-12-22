@@ -9,6 +9,7 @@ import { useMemo, useSyncExternalStore } from "react";
  *   #/agents[/<agentId>[/<tab>]]     agents and their settings
  *   #/about                          what agents remember about you
  *   #/c/<chat>/call                  on a call with the chat's agent (it goes on after you leave the page)
+ *   #/c/<chat>/screen                on a call while watching the agent work on a screen, and steering it
  *   #/tasks                          work handed to agents, by status
  *   #/files[/<path>]                 files people and agents share: folders, docs and PDFs
  *   #/passwords[/<itemId>]           sign-ins, keys and private notes, and which agents may use them
@@ -38,7 +39,7 @@ import { useMemo, useSyncExternalStore } from "react";
 export type Route =
   | { view: "buddy" }
   | { view: "authorize"; requestId: string }
-  | { view: "chat"; channelId: string | null; threadId: string | null; messageId?: string; call?: boolean }
+  | { view: "chat"; channelId: string | null; threadId: string | null; messageId?: string; call?: boolean; /** the call's other page: working on a screen together (#/c/<chat>/screen) */ screen?: boolean }
   | { view: "dashboard" }
   | { view: "vault"; path: string | null }
   | { view: "agents"; agentId: string | null; tab?: AgentTab | null }
@@ -167,7 +168,7 @@ export function parseRoute(hash: string): Route {
     case "c": {
       const messageIndex = parts[2] === "t" ? 4 : parts[2] === "call" ? 3 : 2;
       const messageId = parts[messageIndex] === "m" ? parts[messageIndex + 1] : undefined;
-      return { view: "chat", channelId: parts[1] ?? null, threadId: parts[2] === "t" ? (parts[3] ?? null) : null, ...(parts[2] === "call" ? { call: true } : {}), ...(messageId ? { messageId } : {}) };
+      return { view: "chat", channelId: parts[1] ?? null, threadId: parts[2] === "t" ? (parts[3] ?? null) : null, ...(parts[2] === "call" ? { call: true } : parts[2] === "screen" ? { call: true, screen: true } : {}), ...(messageId ? { messageId } : {}) };
     }
     default:
       return { view: "chat", channelId: null, threadId: null };
@@ -223,7 +224,7 @@ export function href(r: Route): string {
     case "more":
       return "#/more";
     case "chat":
-      return r.channelId ? `#/c/${r.channelId}${r.call ? "/call" : r.threadId ? `/t/${r.threadId}` : ""}${r.messageId ? `/m/${encodeURIComponent(r.messageId)}` : ""}` : "#/";
+      return r.channelId ? `#/c/${r.channelId}${r.screen ? "/screen" : r.call ? "/call" : r.threadId ? `/t/${r.threadId}` : ""}${r.messageId ? `/m/${encodeURIComponent(r.messageId)}` : ""}` : "#/";
   }
 }
 
