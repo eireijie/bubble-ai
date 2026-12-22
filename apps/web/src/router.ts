@@ -21,6 +21,7 @@ import { useMemo, useSyncExternalStore } from "react";
  *   #/connectors, #/skills           older addresses of the marketplace (installed apps, skills)
  *   #/settings[/<page>[/<item>]]     the Profile (no page), and your settings and the organization's (see SETTINGS_PAGES); a pop-up on desktops; <item> opens one thing in a page (a skill)
  *   #/join/<code>                    accept an invite (signed out)
+ *   #/signin/<id>/<scan>             on a signed-in phone: allow another screen to sign in (its QR code opens this)
  *   #/authorize/<requestId>          let an app (Grok, ChatGPT, Claude…) connect as an agent (the hub's /oauth/authorize sends people here)
  *   #/welcome[/intro]                first-run onboarding; /intro opens on "what Bubble AI is"
  *   #/help                           help: finish setup, why a helper isn't answering, words you'll see
@@ -37,6 +38,7 @@ import { useMemo, useSyncExternalStore } from "react";
 export type Route =
   | { view: "buddy" }
   | { view: "authorize"; requestId: string }
+  | { view: "signin"; id: string; scan: string }
   | { view: "chat"; channelId: string | null; threadId: string | null; messageId?: string; call?: boolean }
   | { view: "dashboard" }
   | { view: "vault"; path: string | null }
@@ -87,6 +89,8 @@ export function parseRoute(hash: string): Route {
   switch (parts[0]) {
     case "buddy":
       return { view: "buddy" };
+    case "signin":
+      return parts[1] && parts[2] ? { view: "signin", id: parts[1], scan: parts[2] } : { view: "dashboard" };
     case "authorize":
       return parts[1] ? { view: "authorize", requestId: parts[1] } : { view: "dashboard" };
     case "dashboard":
@@ -137,6 +141,8 @@ export function parseRoute(hash: string): Route {
       // devices live inside Computers now
       return { view: "computers", computerId: null, ...(parts[1] ? { deviceId: parts[1] } : {}) };
     case "settings": {
+      // Passwords was a settings sheet (1Password only); it's a screen of its own now
+      if (parts[1] === "logins") return { view: "passwords", itemId: null };
       // Mods, Apple, Storage and Desk buddy were settings pages; they are Marketplace items now
       if (parts[1] === "mods") return { view: "marketplace", section: "mods" };
       if (parts[1] === "apple" || parts[1] === "storage" || parts[1] === "buddy") return { view: "marketplace", section: null, app: `m:${parts[1]}` };
@@ -177,6 +183,8 @@ export function href(r: Route): string {
   switch (r.view) {
     case "buddy":
       return "#/buddy";
+    case "signin":
+      return `#/signin/${encodeURIComponent(r.id)}/${encodeURIComponent(r.scan)}`;
     case "authorize":
       return `#/authorize/${encodeURIComponent(r.requestId)}`;
     case "dashboard":

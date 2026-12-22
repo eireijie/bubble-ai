@@ -27,6 +27,8 @@ export interface SettingRow {
   route: SettingsPage;
   /** opens its own sheet inside the page, instead of holding its control on the row */
   sheet?: boolean;
+  /** opens a screen of its own, outside Settings (the router sends the row's old address there too) */
+  opens?: "passwords";
   noGuests?: boolean;
   /** only while this mod is on */
   feature?: FeatureKey;
@@ -36,7 +38,7 @@ export interface SettingRow {
   away?: "profile" | "memory";
 }
 
-type Opts = Pick<SettingRow, "sheet" | "noGuests" | "feature" | "mod" | "away">;
+type Opts = Pick<SettingRow, "sheet" | "opens" | "noGuests" | "feature" | "mod" | "away">;
 const row = (page: Five, id: string, label: string, route: SettingsPage, words: string, opts: Opts = {}): SettingRow => ({ id, page, label, route, words, ...opts });
 const A: Opts = { noGuests: true };
 
@@ -70,7 +72,7 @@ export const ROWS: SettingRow[] = [
   row("agents", "tools", "AI on each computer", "harnesses", "harness harnesses install claude code codex hermes gemini kimi config setup acp", { ...A, sheet: true }),
   row("agents", "skills", "Skills", "skills", "learned teach built in import", { ...A, sheet: true }),
   row("agents", "apps", "Apps", "apps", "connected apps connectors integrations gmail slack", { ...A, sheet: true }),
-  row("agents", "logins", "Passwords", "logins", "logins password manager 1password credentials accounts sign in", { ...A, sheet: true }),
+  row("agents", "logins", "Passwords", "logins", "logins password manager 1password credentials accounts sign in keys notes vault", { ...A, opens: "passwords" }),
   row("agents", "outside", "Outside apps", "connections", "mcp token tokens chatgpt grok claude connect another app outside agents public address", { ...A, sheet: true }),
   row("agents", "lead", "Lead agent", "agents", "default nobody assigned", A),
   row("agents", "makers", "Agents making agents", "agents", "leads create agents sub-agents", A),
@@ -87,6 +89,7 @@ export const ROWS: SettingRow[] = [
   row("computers", "cloud", "Orgo cloud", "devices", "api key cloud computers", { ...A, sheet: true }),
 
   row("privacy", "password", "Password", "security", "change password security", { sheet: true }),
+  row("privacy", "passkeys", "Passkeys", "security", "passkey touch id face id windows hello security key sign in", { sheet: true }),
   row("privacy", "sessions", "Signed in", "security", "sessions devices sign out everywhere", { sheet: true }),
   row("privacy", "people", "People", "people", "invite members guests roles temporary password", { ...A, sheet: true, feature: "invite" }),
   // the Memory group: who sees what, where it's kept, Obsidian and backups (Memory's View › Settings opens it)

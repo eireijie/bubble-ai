@@ -54,6 +54,7 @@ const MarketplaceView = lazyView(() => import("./views/MarketplaceView.tsx").the
 const HelpView = lazyView(() => import("./views/HelpView.tsx").then((m) => m.HelpView));
 const BuddyView = lazyView(() => import("./views/BuddyView.tsx").then((m) => m.BuddyView));
 const AuthorizeView = lazyView(() => import("./views/AuthorizeView.tsx").then((m) => m.AuthorizeView));
+const SignInApprovalView = lazyView(() => import("./views/SignInApprovalView.tsx").then((m) => m.SignInApprovalView));
 
 /** The file the page at this address needs, so it can be fetched while the data is still on its way. */
 export const preloadRoute = (route: Route): Promise<void> => viewFor(route)?.preload() ?? Promise.resolve();
@@ -61,7 +62,7 @@ function viewFor(route: Route): Pick<LazyView<object>, "preload"> | null {
   const views: Partial<Record<Route["view"], Pick<LazyView<object>, "preload">>> = {
     more: YouPage, vault: VaultView, agents: AgentsView, you: YouPage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
     computers: ComputersView, tasks: TasksView, code: CodeView, marketplace: MarketplaceView, connectors: MarketplaceView, skills: MarketplaceView,
-    help: HelpView, buddy: BuddyView, authorize: AuthorizeView,
+    help: HelpView, buddy: BuddyView, authorize: AuthorizeView, signin: SignInApprovalView,
   };
   return views[route.view] ?? null;
 }
@@ -96,6 +97,7 @@ function Routed({ route }: { route: Route }) {
       />
     );
   if (route.view === "authorize") return <AuthorizeView requestId={route.requestId} />;
+  if (route.view === "signin") return <SignInApprovalView id={route.id} scan={route.scan} />;
   return <Workspace />;
 }
 
@@ -347,6 +349,7 @@ function Workspace() {
         return <HelpView onBack={phone ? toYou : undefined} />;
       case "buddy":
       case "authorize":
+      case "signin":
         return null;
     }
   };
