@@ -73,8 +73,8 @@ export function passkeySite(req: Pick<FastifyRequest, "headers" | "protocol" | "
   }
   const host = site.hostname;
   const local = host === "localhost" || host.endsWith(".localhost");
-  if (net.isIP(host.replace(/^\[|\]$/g, ""))) return { ok: false, reason: "Passkeys need an address with a name." };
-  if (site.protocol !== "https:" && !local) return { ok: false, reason: "Passkeys need a secure (https) address." };
+  if (net.isIP(host.replace(/^\[|\]$/g, ""))) return { ok: false, reason: "Passkeys don't work at an address made of numbers. Open Bubble AI at its web address instead." };
+  if (site.protocol !== "https:" && !local) return { ok: false, reason: "Passkeys need a secure address, one that starts with https." };
   return { ok: true, rpId: host, origin: site.origin };
 }
 
