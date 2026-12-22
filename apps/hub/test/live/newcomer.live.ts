@@ -52,6 +52,8 @@ async function main() {
   };
   owner = (await api("POST", "/api/setup", { email: "lab@example.com", name: "Alex", password: `lab-${Date.now()}-pw`, features: "everything", workspaceName: "Lab" })).token;
   const me = (store.db.prepare("SELECT id FROM users").get() as { id: string }).id;
+  // as the sign-up page does, so "tomorrow" is this person's tomorrow
+  await api("PATCH", "/api/me", { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
   const { node, token } = await api("POST", "/api/nodes", { name: "this-computer" });
 
   class Host extends ComputerHost {
@@ -89,7 +91,10 @@ async function main() {
     await sleep(500);
     return words(a.dm).slice(before).join("\n");
   };
-  const notes = async (q: string) => (await api("GET", `/api/vault/search?q=${encodeURIComponent(q)}`)) as unknown;
+  const notes = async (q: string) => {
+    const found = (await api("GET", `/api/vault/search?q=${encodeURIComponent(q)}`)) as { path: string }[];
+    return Promise.all(found.map(async ({ path: p }) => ({ path: p, content: (await api("GET", `/api/vault/note?path=${encodeURIComponent(p)}`)).content as string })));
+  };
   const other = (ai: string) => AIS.find((x) => x !== ai) ?? ai;
   const short = (t: string) => t.replace(/\s+/g, " ").slice(0, 160);
 
@@ -108,12 +113,13 @@ async function main() {
     async memory() {
       const [first, second] = [await make("Ada", AIS[0]), await make("Bo", other(AIS[0]))];
       await ask(first, "Please remember this for everyone here: our flour supplier is Old Mill, and orders close on Wednesdays at 3pm.");
-      const saved = JSON.stringify(await notes("Old Mill"));
+      const saved = await notes("Old Mill");
       const told = await ask(second, "By when do I need to get the flour order in, and who with?");
       await ask(second, "Old Mill changed it: orders now close on Tuesdays at noon.");
       const after = await ask(first, "Remind me, when do flour orders close?");
       return [
-        [/Old Mill/.test(saved), "it is in the memory vault"],
+        [saved.some((n) => n.path.startsWith("shared/") && /Old Mill/.test(n.content)), `it is in the memory vault (${saved.map((n) => n.path).join(", ") || "nothing found"})`],
+        [(await notes("Old Mill")).filter((n) => /Old Mill/.test(n.content)).length === saved.length, "the correction went into the same note"],
         [/Wednesday/i.test(told) && /Old Mill/i.test(told), `an agent on another AI knew it (${short(told)})`],
         [/Tuesday/i.test(after), `the first agent has the correction (${short(after)})`],
       ];

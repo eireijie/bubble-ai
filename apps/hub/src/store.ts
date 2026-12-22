@@ -1064,6 +1064,12 @@ export class Store {
     return rows.map(toMessage).find((m) => m.parts.some((p) => p.type === "approval" && p.approvalId === approval.id));
   }
 
+  /** When this agent last said something in this chat (or thread); null if it never has. */
+  lastSpoke(agentId: string, channelId: string, threadId: string | null): string | null {
+    const row = this.db.prepare("SELECT MAX(created_at) AS at FROM messages WHERE channel_id = ? AND thread_id IS ? AND author_kind = 'agent' AND author_id = ? AND deleted_at IS NULL").get(channelId, threadId, agentId) as { at: string | null };
+    return row.at;
+  }
+
   /** Top-level messages of a channel (newest last), or replies in a thread when threadId is given. */
   messages(channelId: string, opts: { threadId?: string | null; before?: string; limit?: number } = {}): Message[] {
     const limit = Math.min(opts.limit ?? 50, 200);

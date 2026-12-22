@@ -2526,7 +2526,7 @@ export class Hub {
       : "";
     const when = (iso: string) => new Date(iso).toLocaleString("en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: tz ?? "UTC" });
     const asks = agentPolicy(this, agent.workspaceId).askBefore.map((k) => ASK_BEFORE_TEXT[k]);
-    const [soul, memory, routines] = await Promise.all([this.soul(agent.id), this.memory.sections(agent, { person, query: trigger.body }), this.routines.promptSection(agent.id, trigger)]);
+    const [soul, memory, routines] = await Promise.all([this.soul(agent.id), this.memory.sections(agent, { person, query: trigger.body, spokeAt: store.lastSpoke(agent.id, channelId, threadId) }), this.routines.promptSection(agent.id, trigger)]);
     // its first chat with this person: the setup questions while it's going, what they said after
     const setup =
       user && agent.settings.setup?.userId === user.id
