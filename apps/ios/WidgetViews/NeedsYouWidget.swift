@@ -33,7 +33,7 @@ struct NeedsYouWidgetView: View {
             if data.stale { StaleNote(asOf: data.asOf) }
             else if more > 0 { Text("+\(more) more").font(.caption).foregroundStyle(Palette.muted) }
           }
-          Text(need.text).font(.subheadline).foregroundStyle(Palette.text).lineLimit(2)
+          Text(need.text).font(.subheadline).foregroundStyle(Palette.text).lineLimit(2).multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true).privacySensitive()
         }
         .contentShape(Rectangle())

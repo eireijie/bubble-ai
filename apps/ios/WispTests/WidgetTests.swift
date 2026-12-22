@@ -263,7 +263,7 @@ final class WidgetTests: XCTestCase {
 
   @MainActor
   func testDoesNothingWithoutAWidgetExtension() async {
-    XCTAssertFalse(WidgetSync.hasExtension)
+    XCTAssertTrue(WidgetSync.hasExtension, "this build carries one now")
     let reloads = Counter()
     let sync = sync(enabled: false, reloads: reloads) { _ in XCTFail("no requests"); return (500, Data(), [:]) }
     await sync.signedIn(api: API(base: URL(string: "http://widgets.test")!, token: "session"))

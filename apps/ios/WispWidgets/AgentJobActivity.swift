@@ -22,7 +22,7 @@ struct AgentJobActivity: Widget {
           bubble(36).accessibilityElement().accessibilityLabel(face.attributes.agentName)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          JobClock(face: face).font(.subheadline.weight(.semibold)).frame(width: 62, alignment: .trailing)
+          JobClock(face: face).font(.subheadline.weight(.semibold)).frame(width: face.clockWidth, alignment: .trailing)
         }
         DynamicIslandExpandedRegion(.center) {
           Text(face.attributes.agentName).font(.subheadline.weight(.semibold)).lineLimit(1)

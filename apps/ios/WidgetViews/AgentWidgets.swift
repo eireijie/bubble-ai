@@ -80,13 +80,14 @@ struct AgentsWidgetView: View {
         if data.stale { StaleNote(asOf: data.asOf) }
         else { Text(summary(snapshot.counts)).font(.caption).foregroundStyle(Palette.muted) }
       }
-      .padding(.bottom, large ? 8 : 4)
-      ForEach(shown) { agent in
-        Link(destination: WidgetLink.agent(agent).url) { row(agent) }
-          .frame(maxHeight: large && shown.count > 2 ? .infinity : nil)
-        if !large || shown.count <= 2 { Spacer(minLength: large ? 14 : 2).frame(maxHeight: large ? 14 : .infinity) }
+      .padding(.bottom, large ? 14 : 6)
+      // large rows sit at the board's spacing and close up as more are shown; medium shares its height
+      VStack(spacing: large ? (shown.count > 4 ? 14 : 20) : 8) {
+        ForEach(shown) { agent in
+          Link(destination: WidgetLink.agent(agent).url) { row(agent) }
+        }
       }
-      if large && shown.count <= 2 { Spacer(minLength: 0) }
+      Spacer(minLength: 0)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .widgetTextLimit()

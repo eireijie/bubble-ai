@@ -7,7 +7,7 @@ enum WidgetTimelines {
    * reached leaves the last snapshot in place, which the plan marks stale in time.
    */
   static func plan(store: WidgetStore = WidgetStore(), keychain: WidgetKeychain = WidgetKeychain(), now: Date = .now,
-    client: (WidgetCredential) -> WidgetClient = { WidgetClient(credential: $0) }) async -> WidgetPlan {
+    client: @Sendable (WidgetCredential) -> WidgetClient = { WidgetClient(credential: $0) }) async -> WidgetPlan {
     var offline = false
     if let credential = keychain.load() {
       do {

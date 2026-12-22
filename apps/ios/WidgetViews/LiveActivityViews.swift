@@ -9,6 +9,8 @@ struct JobFace {
   var stale = false
 
   var ended: Bool { ["done", "failed", "stopped"].contains(state.state) }
+  /** a running clock takes all the width it's given: only as much as the digits need */
+  var clockWidth: CGFloat { (state.ended ?? Date()).timeIntervalSince(state.started) >= 3600 ? 68 : 48 }
   var tint: Color {
     switch state.state {
     case "waiting": WidgetColors.needs
@@ -87,12 +89,13 @@ struct JobCardView: View {
         StillBubble(look: face.attributes.look, seed: face.bubbleSeed, size: 44, photo: face.photo)
         VStack(alignment: .leading, spacing: 2) {
           Text(face.attributes.agentName).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).lineLimit(1)
-          Text(face.line).font(.subheadline).foregroundStyle(face.state.state == "working" ? Palette.muted : face.tint).lineLimit(2).privacySensitive()
+          Text(face.line).font(.subheadline).foregroundStyle(face.state.state == "working" ? Palette.muted : face.tint).lineLimit(2)
+            .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true).privacySensitive()
           if face.stale { Text("May be out of date").font(.caption2).foregroundStyle(Palette.faint) }
         }
         Spacer(minLength: 4)
         VStack(alignment: .trailing, spacing: 2) {
-          JobClock(face: face).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).frame(width: 62, alignment: .trailing)
+          JobClock(face: face).font(.subheadline.weight(.semibold)).foregroundStyle(Palette.text).frame(width: face.clockWidth, alignment: .trailing)
           if let symbol = face.symbol { Image(systemName: symbol).font(.caption).foregroundStyle(face.tint).accessibilityHidden(true) }
         }
       }
