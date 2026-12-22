@@ -114,13 +114,13 @@ struct WelcomeView: View {
 
 /** The welcome screen's colours, light and dark (the canvas's Calm phone). */
 enum WelcomeInk {
-  static let ground = Color(light: 0xF5F5F7, dark: 0x0E0E11)
-  static let groundLift = Color(light: 0xFBFBFD, dark: 0x17161C)
-  static let word = Color(light: 0x141414, dark: 0xF4F4F2)
-  static let tag = Color(light: 0x6B6A72, dark: 0x9D9BA6)
-  static let button = Color(light: 0x141414, dark: 0xF4F4F2)
+  static let ground = Color(light: 0xF5F5F7, dark: 0x0E0E0E)
+  static let groundLift = Color(light: 0xFBFBFD, dark: 0x181818)
+  static let word = Color(light: 0x141414, dark: 0xF3F3F3)
+  static let tag = Color(light: 0x6B6A72, dark: 0x9F9F9F)
+  static let button = Color(light: 0x141414, dark: 0xF3F3F3)
   static let buttonText = Color(light: 0xFFFFFF, dark: 0x141414)
-  static let link = Color(light: 0x3A3940, dark: 0xD8D7DC)
+  static let link = Color(light: 0x3A3940, dark: 0xD9D9D9)
 }
 
 /**

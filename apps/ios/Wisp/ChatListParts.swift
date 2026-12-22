@@ -86,7 +86,7 @@ struct LogoStack: View {
           .frame(width: size * 0.6, height: size * 0.6)
           .frame(width: size, height: size)
           .background(Color.white, in: RoundedRectangle(cornerRadius: (size * 0.3).rounded(), style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: (size * 0.3).rounded(), style: .continuous).stroke(Color(light: 0xE4E4E8, dark: 0x2A2A2D), lineWidth: 1.5))
+          .overlay(RoundedRectangle(cornerRadius: (size * 0.3).rounded(), style: .continuous).stroke(Color(light: 0xE4E4E8, dark: 0x2B2B2B), lineWidth: 1.5))
       }
     }
     .accessibilityHidden(true)
@@ -102,7 +102,7 @@ struct LineTile: View {
       .font(.system(size: size * 0.43, weight: .regular))
       .foregroundStyle(Palette.text)
       .frame(width: size, height: size)
-      .background(Color(light: 0xFFFFFF, dark: 0x2C2C2E), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
+      .background(Color(light: 0xFFFFFF, dark: 0x2D2D2D), in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
       .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).strokeBorder(Color(light: 0x000000, lightAlpha: 0.08, dark: 0xFFFFFF, darkAlpha: 0.09)))
       .accessibilityHidden(true)
   }
@@ -117,7 +117,7 @@ extension View {
   func popGlass(radius: CGFloat = 15) -> some View {
     let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
     return self
-      .background(Color(light: 0xFAFAFC, lightAlpha: 0.74, dark: 0x222328, darkAlpha: 0.76), in: shape)
+      .background(Color(light: 0xFAFAFC, lightAlpha: 0.74, dark: 0x242424, darkAlpha: 0.76), in: shape)
       .background(.ultraThinMaterial, in: shape)
       .overlay(shape.strokeBorder(Color(light: 0xFFFFFF, lightAlpha: 0.8, dark: 0xFFFFFF, darkAlpha: 0.14)))
       .shadow(color: .black.opacity(0.18), radius: 16, y: 8)

@@ -664,7 +664,7 @@ function showCodeWindow(change) {
     title: change ? "Change Screen Code" : "Screen Code",
     icon: ICON,
     show: false,
-    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#18181b" : "#ffffff",
+    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff",
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
   });
   codeWin.setMenuBarVisibility(false);
@@ -746,7 +746,7 @@ function showRemovalWindow() {
     title: "Remove Bubble AI",
     icon: ICON,
     show: false,
-    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#18181b" : "#ffffff",
+    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff",
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
   });
   removeWin.setMenuBarVisibility(false);

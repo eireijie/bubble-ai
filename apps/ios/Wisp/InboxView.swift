@@ -92,7 +92,7 @@ struct InboxView: View {
         .font(.system(size: 13, weight: mode == value ? .semibold : .medium))
         .foregroundStyle(mode == value ? Palette.text : Palette.muted)
         .frame(maxWidth: .infinity).frame(height: 36)
-        .background { if mode == value { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x34343A)) } }
+        .background { if mode == value { Capsule().fill(Color(light: 0xFFFFFF, dark: 0x363636)) } }
         .contentShape(Capsule())
     }
     .buttonStyle(.plain)

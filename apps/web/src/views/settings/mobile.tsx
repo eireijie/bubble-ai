@@ -61,7 +61,7 @@ export function PhonePairing({ autoStart = false, compact = false }: { autoStart
       live.current = s.id;
       setStarted(s);
       setPairing(s);
-      const image = await QRCode.toDataURL(s.link, { margin: 1, width: 480, errorCorrectionLevel: "M", color: { dark: "#0b0b10", light: "#ffffff" } });
+      const image = await QRCode.toDataURL(s.link, { margin: 1, width: 480, errorCorrectionLevel: "M", color: { dark: "#0d0d0d", light: "#ffffff" } });
       if (current === generation.current) setQr(image);
     } catch (e) {
       if (current !== generation.current) return;

@@ -107,30 +107,30 @@
 }
 
 :root[data-mode="dark"] {
-  /* the greys Grok Bot uses in the dark: #121212 page, #0e0e0e sidebar, #1f1f1f bubbles */
+  /* neutral greys, no tint: #121212 page, #0e0e0e sidebar, #1f1f1f bubbles (like the reference app) */
   --wisp: oklch(0.764 0.150 290);
   --wisp-ink: oklch(0.200 0.050 290);
   --wisp-strong: oklch(0.764 0.150 290);
   --wisp-soft: oklch(0.764 0.150 290 / 0.16);
   --switch-on: oklch(0.764 0.150 290);
-  --app: oklch(0.199 0.012 285);
-  --panel: oklch(0.199 0.012 285);
-  --raised: oklch(0.270 0.014 285);
-  --selected: oklch(0.290 0.017 285);
+  --app: #121212;
+  --panel: #121212;
+  --raised: #1f1f1f;
+  --selected: #2a2a2a;
   --bg: var(--raised);
   --card: var(--raised);
   --control: var(--raised);
-  --control-line: oklch(0.360 0.012 285);
-  --side-hover: oklch(0.270 0.014 285 / 0.6);
+  --control-line: #333333;
+  --side-hover: rgb(31 31 31 / 0.6);
   --side-active: var(--selected);
-  --ink: oklch(0.954 0.004 285);
-  --muted: oklch(0.760 0.005 285);
-  --faint: oklch(0.600 0.006 285);
-  --line: oklch(0.360 0.012 285);
-  --line2: oklch(0.360 0.012 285);
-  --edge: oklch(0.360 0.012 285);
-  --input: oklch(0.360 0.012 285);
-  --hover: oklch(0.270 0.014 285);
+  --ink: #f2f2f2;
+  --muted: #b8b8b8;
+  --faint: #8c8c8c;
+  --line: #333333;
+  --line2: #333333;
+  --edge: #333333;
+  --input: #333333;
+  --hover: #1f1f1f;
   --chip: var(--raised);
   --code: var(--raised);
   --glass-bg: var(--raised);
@@ -223,6 +223,9 @@
 [data-theme="sky"][data-mode="dark"] {
   --accent: #38bdf8; --accent-text: #7dd3fc; --accent-soft: color-mix(in oklab, #38bdf8 16%, transparent); --ring: #38bdf8;
 }
+
+/* in the dark the greys stay neutral whatever the theme: only the accent follows it */
+[data-theme][data-mode="dark"] { --gc: 0; }
 
 @theme inline {
   --color-app: var(--app);
@@ -1104,9 +1107,9 @@ body.side-resizing iframe { pointer-events: none; }
 @media (prefers-reduced-transparency: reduce) {
   .lg-glass, .side.side-glass, .side.side-glass::before, .chat-walled .composer-box, .chat-walled .bubble.them { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
   :root { --lg-bg: #f4f4f6; --lg-bg-strong: #ffffff; --lg-on: #ffffff; }
-  :root[data-mode="dark"] { --lg-bg: #242426; --lg-bg-strong: #2c2c2e; --lg-on: #3a3a3c; }
+  :root[data-mode="dark"] { --lg-bg: #242424; --lg-bg-strong: #2c2c2c; --lg-on: #3a3a3a; }
   :root[data-chat-wall] .chat-walled { --bubble-them: #ffffff; }
-  :root[data-mode="dark"][data-chat-wall] .chat-walled { --bubble-them: #262628; }
+  :root[data-mode="dark"][data-chat-wall] .chat-walled { --bubble-them: #262626; }
 }
 
 /* the open chat's background (chatBackground.ts sets --chat-wall-light / -dark on the page) */
@@ -1122,9 +1125,9 @@ body.side-resizing iframe { pointer-events: none; }
 /* over a background (chatBackground.ts) the agent's bubbles are white glass (dark glass in dark); with none they stay as usual */
 .chat-walled { --chat-top: calc(max(0.5rem, env(safe-area-inset-top)) + 94px); }
 :root[data-chat-wall] .chat-walled { --bubble-them: rgb(255 255 255 / 0.92); }
-:root[data-mode="dark"][data-chat-wall] .chat-walled { --bubble-them: rgb(26 26 28 / 0.86); }
+:root[data-mode="dark"][data-chat-wall] .chat-walled { --bubble-them: rgb(26 26 26 / 0.86); }
 /* on a colour, a solid, lighter tint of it (a see-through fill doubles up where the tail meets the bubble) */
-:root[data-mode="dark"][data-chat-wall="color"] .chat-walled { --bubble-them: color-mix(in srgb, var(--chat-wall-tint-dark, #262f45) 40%, rgb(26 26 28) 60%); }
+:root[data-mode="dark"][data-chat-wall="color"] .chat-walled { --bubble-them: color-mix(in srgb, var(--chat-wall-tint-dark, #262626) 40%, rgb(26 26 26) 60%); }
 /* over a background in the dark, secondary text is a little brighter so it stays 4.5:1 on the
    colour, the agent's bubbles and the glass */
 :root[data-mode="dark"][data-chat-wall] .chat-walled, :root[data-mode="dark"][data-chat-wall] .side-glass, :root[data-mode="dark"][data-chat-wall] .mem-walled { --muted: rgb(245 245 245 / 0.8); --faint: rgb(245 245 245 / 0.74); }
@@ -1133,7 +1136,7 @@ body.side-resizing iframe { pointer-events: none; }
 :root[data-mode="dark"][data-chat-wall] .chat-walled .bubble.them { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.06); }
 /* the glass over a background (the name at the top, the composer) is as solid as the agent's bubbles, so it never fades into a bright photo */
 :root[data-chat-wall] .chat-walled { --lg-bg: rgb(255 255 255 / 0.88); --lg-bg-strong: rgb(255 255 255 / 0.94); }
-:root[data-mode="dark"][data-chat-wall] .chat-walled { --lg-bg: rgb(26 26 28 / 0.86); --lg-bg-strong: rgb(38 38 40 / 0.9); }
+:root[data-mode="dark"][data-chat-wall] .chat-walled { --lg-bg: rgb(26 26 26 / 0.86); --lg-bg-strong: rgb(38 38 38 / 0.9); }
 /* the small time and "new chat" lines sit on a solid pill over a background; the hairlines go */
 :root[data-chat-wall] .chat-walled .wall-pill { background: var(--lg-bg-strong); border-radius: 9999px; padding: 2px 8px; }
 :root[data-chat-wall] .chat-walled .wall-rule { visibility: hidden; }
@@ -1154,7 +1157,7 @@ body.side-resizing iframe { pointer-events: none; }
    a see-through tint over that same background, with one thin line down its right edge, and the chat
    has no box of its own. */
 :root { --wall: var(--chat-wall-light, var(--app)); --side-tint: rgb(0 0 0 / 0.06); --side-line: oklch(0.820 0.012 285); }
-:root[data-mode="dark"] { --wall: var(--chat-wall-dark, var(--app)); --side-tint: rgb(0 0 0 / 0.32); --side-line: oklch(0.360 0.012 285); }
+:root[data-mode="dark"] { --wall: var(--chat-wall-dark, var(--app)); --side-tint: rgb(0 0 0 / 0.32); --side-line: #333333; }
 /* a photo can be anything: a frosted veil keeps the sidebar's words readable on a bright one and a dark one */
 :root[data-chat-wall="photo"] { --side-tint: rgb(255 255 255 / 0.72); --side-line: rgb(0 0 0 / 0.14); }
 :root[data-mode="dark"][data-chat-wall="photo"] { --side-tint: rgb(0 0 0 / 0.56); --side-line: rgb(255 255 255 / 0.14); }
@@ -1190,7 +1193,7 @@ body.side-resizing iframe { pointer-events: none; }
 
 /* Connect apps (round 8): its liquid-glass pop-up, the soft pills, and the small stack of logos */
 :root { --go-bg: rgb(0 0 0 / 0.06); --stack-ring: #e4e4e8; --apps-glass: rgb(255 255 255 / 0.8); }
-:root[data-mode="dark"] { --go-bg: rgb(255 255 255 / 0.09); --stack-ring: #2a2a2d; --apps-glass: rgb(30 30 33 / 0.82); }
+:root[data-mode="dark"] { --go-bg: rgb(255 255 255 / 0.09); --stack-ring: #2a2a2a; --apps-glass: rgb(30 30 30 / 0.82); }
 .apps-glass {
   background: var(--apps-glass);
   -webkit-backdrop-filter: blur(40px) saturate(1.6);
@@ -1294,7 +1297,7 @@ body.side-resizing iframe { pointer-events: none; }
   --pop-line: rgb(0 0 0 / 0.08);
 }
 :root[data-mode="dark"] {
-  --pop-bg: color-mix(in srgb, var(--chat-wall-tint-dark, #262f45) 30%, rgb(34 35 40 / 0.76));
+  --pop-bg: color-mix(in srgb, var(--chat-wall-tint-dark, #262626) 30%, rgb(34 34 34 / 0.76));
   --pop-rim: rgb(255 255 255 / 0.14);
   --pop-edge: rgb(255 255 255 / 0.1);
   --pop-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.5), 0 12px 36px rgb(0 0 0 / 0.42);
@@ -1332,7 +1335,7 @@ body.side-resizing iframe { pointer-events: none; }
 @media (prefers-reduced-transparency: reduce) {
   :is(.m-menu, .m-glass, .pop-glass) { -webkit-backdrop-filter: none; backdrop-filter: none; }
   :root { --pop-bg: #f7f7f9; }
-  :root[data-mode="dark"] { --pop-bg: #26272c; }
+  :root[data-mode="dark"] { --pop-bg: #262626; }
 }
 
 /* plain buttons and fields shared by onboarding and the connect forms everywhere */
@@ -1347,5 +1350,5 @@ body.side-resizing iframe { pointer-events: none; }
 .ob-codebox:focus-within, input.ob-codebox:focus { box-shadow: inset 0 0 0 1px var(--ink); }
 /* Memory sits on the same window background as the chats (no panels of its own); over a photo its panes get the chat's solid glass so notes stay readable */
 :root[data-chat-wall="photo"] .mem-walled { background: rgb(255 255 255 / 0.8); -webkit-backdrop-filter: blur(30px) saturate(1.4); backdrop-filter: blur(30px) saturate(1.4); }
-:root[data-mode="dark"][data-chat-wall="photo"] .mem-walled { background: rgb(26 26 28 / 0.72); }
+:root[data-mode="dark"][data-chat-wall="photo"] .mem-walled { background: rgb(26 26 26 / 0.72); }
 @media (prefers-reduced-transparency: reduce) { :root[data-chat-wall="photo"] .mem-walled { -webkit-backdrop-filter: none; backdrop-filter: none; } }

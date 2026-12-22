@@ -549,7 +549,7 @@ struct CallBar: View {
   private func barButton(_ symbol: String, _ label: String, _ id: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: symbol).font(.system(size: 17)).foregroundStyle(Palette.text)
-        .frame(width: 44, height: 44).background(Circle().fill(Color(light: 0xE8E8EE, dark: 0x38383E)))
+        .frame(width: 44, height: 44).background(Circle().fill(Color(light: 0xE8E8EE, dark: 0x3A3A3A)))
     }.buttonStyle(.press).disabled(disabled).opacity(disabled ? 0.4 : 1)
       .accessibilityLabel(label).accessibilityIdentifier(id)
   }

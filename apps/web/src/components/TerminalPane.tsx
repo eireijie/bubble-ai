@@ -27,12 +27,12 @@ export interface ShellTarget {
 type Status = { state: "connecting" } | { state: "live" } | { state: "code"; error?: string } | { state: "ended"; text: string } | { state: "lost"; text: string; retry: boolean };
 
 const THEME = {
-  background: "#0c0c0e",
+  background: "#0d0d0d",
   foreground: "#e6e6ea",
   cursor: "#f2f2f4",
-  cursorAccent: "#0c0c0e",
-  selectionBackground: "#3a3a44",
-  black: "#1d1d21",
+  cursorAccent: "#0d0d0d",
+  selectionBackground: "#3d3d3d",
+  black: "#1e1e1e",
   brightBlack: "#6b6b75",
   red: "#ff6b6b",
   green: "#3fb950",
@@ -250,7 +250,7 @@ export function TerminalPane({
     <section
       onMouseDown={onFocus}
       aria-label={bare ? `${title ?? target.name}, ${label ?? session}` : undefined}
-      className={cx("m-pane relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[#0c0c0e]", !bare && "rounded-[10px] border", !bare && (focused ? "border-white/20" : "border-white/[.08]"))}
+      className={cx("m-pane relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-[#0d0d0d]", !bare && "rounded-[10px] border", !bare && (focused ? "border-white/20" : "border-white/[.08]"))}
     >
       {bare ? (
         <button type="button" onClick={close} aria-label="Close terminal" title="Close (ends the shell)" className="absolute right-1.5 top-1.5 z-10 grid h-7 w-7 place-items-center rounded-md text-[#6b6b75] transition-colors hover:bg-white/[.08] hover:text-[#f2f2f4]">
@@ -263,7 +263,7 @@ export function TerminalPane({
         <span className="truncate font-mono text-[11.5px] text-[#6b6b75]">{label ?? session}</span>
         <span className="flex-1" />
         {closeLabel ? (
-          <button type="button" onClick={close} className="-mr-1 inline-flex h-6 items-center rounded-md border border-white/[.09] bg-[#1d1d21] px-2 text-[11.5px] text-[#f2f2f4] transition-[background-color,transform] hover:bg-[#26262b] active:scale-[.96]">
+          <button type="button" onClick={close} className="-mr-1 inline-flex h-6 items-center rounded-md border border-white/[.09] bg-[#1e1e1e] px-2 text-[11.5px] text-[#f2f2f4] transition-[background-color,transform] hover:bg-[#282828] active:scale-[.96]">
             {closeLabel}
           </button>
         ) : (
@@ -290,7 +290,7 @@ function Overlay({ status, target, onCode, onRetry, fixes }: { status: Status; t
     setValue("");
   };
   return (
-    <div className="absolute inset-0 flex overflow-y-auto bg-[#0c0c0e]/85 px-6 py-3 text-center text-[12.5px] text-[#a1a1aa] m-fade-in">
+    <div className="absolute inset-0 flex overflow-y-auto bg-[#0d0d0d]/85 px-6 py-3 text-center text-[12.5px] text-[#a1a1aa] m-fade-in">
       {status.state === "connecting" ? (
         <span className="m-auto">Connecting…</span>
       ) : status.state === "code" ? (
@@ -302,7 +302,7 @@ function Overlay({ status, target, onCode, onRetry, fixes }: { status: Status; t
             inputMode={target.code === "pin" ? "numeric" : undefined}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            className="h-8 w-full rounded-md border border-white/[.12] bg-[#1d1d21] px-2.5 text-center font-mono text-[13px] text-[#f2f2f4] outline-none focus:border-white/30"
+            className="h-8 w-full rounded-md border border-white/[.12] bg-[#1e1e1e] px-2.5 text-center font-mono text-[13px] text-[#f2f2f4] outline-none focus:border-white/30"
           />
           {status.error && <span className="text-[#ff6b6b]">{status.error}</span>}
         </form>
@@ -312,11 +312,11 @@ function Overlay({ status, target, onCode, onRetry, fixes }: { status: Status; t
           {!(status.state === "lost" && status.retry) && (
             <div className="flex flex-wrap justify-center gap-2">
               {status.state === "lost" && fixes?.map((f) => (
-                <button key={f.label} type="button" onClick={f.onClick} className="inline-flex h-7 items-center rounded-md border border-white/[.09] bg-[#1d1d21] px-2.5 text-[#f2f2f4] transition-colors hover:bg-[#26262b] active:scale-[.97]">
+                <button key={f.label} type="button" onClick={f.onClick} className="inline-flex h-7 items-center rounded-md border border-white/[.09] bg-[#1e1e1e] px-2.5 text-[#f2f2f4] transition-colors hover:bg-[#282828] active:scale-[.97]">
                   {f.label}
                 </button>
               ))}
-              <button type="button" onClick={onRetry} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[.09] bg-[#1d1d21] px-2.5 text-[#f2f2f4] transition-colors hover:bg-[#26262b] active:scale-[.97]">
+              <button type="button" onClick={onRetry} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[.09] bg-[#1e1e1e] px-2.5 text-[#f2f2f4] transition-colors hover:bg-[#282828] active:scale-[.97]">
                 <RotateCw size={13} strokeWidth={2} />
                 {status.state === "ended" ? "Start a new shell" : "Try again"}
               </button>

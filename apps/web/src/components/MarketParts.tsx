@@ -97,7 +97,7 @@ export function AppTile({ name, category, icon, size = 40, entry }: { name: stri
 export function BrandTile({ logo, size = 40 }: { logo: BrandLogo; size?: number }) {
   const side = Math.round(size * 0.56);
   return (
-    <Tile size={size} className="bg-white ring-1 ring-black/10 dark:bg-[#2c2c2e] dark:ring-white/10">
+    <Tile size={size} className="bg-white ring-1 ring-black/10 dark:bg-[#2d2d2d] dark:ring-white/10">
       <svg viewBox="0 0 24 24" width={side} height={side} aria-hidden role="img">
         <path d={logo.path} fill={isDarkMark(logo.hex) ? "var(--ink)" : `#${logo.hex}`} />
       </svg>
