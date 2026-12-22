@@ -64,11 +64,6 @@ export function inside(r: Rect, page: Size): Rect {
 
 export const round = (n: number) => Math.round(n * 100) / 100;
 
-/** A place on screen (CSS pixels, from the page's top-left corner) as points on the page. */
-export function toPoints(px: number, py: number, scale: number): { x: number; y: number } {
-  return { x: px / scale, y: py / scale };
-}
-
 // --- zoom and pixels --------------------------------------------------------------------------
 
 export const MIN_ZOOM = 0.5;

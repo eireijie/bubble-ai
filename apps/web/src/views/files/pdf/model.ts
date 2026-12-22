@@ -3,7 +3,7 @@
  * not a number, so it still means the same page after pages are moved or deleted; numbers are worked
  * out only when the change is sent (toOps). Positions are points on the page as shown (geometry.ts).
  */
-import { inside, round, turnOf, turnRect, type Rect, type Size, type Turn } from "./geometry.ts";
+import { round, turnOf, turnRect, type Rect, type Size, type Turn } from "./geometry.ts";
 
 export type FieldValue = string | boolean | string[] | null;
 export type Values = Record<string, FieldValue>;
@@ -301,10 +301,6 @@ export async function rebase(was: Sheet[], wasValues: Values, fresh: Sheet[], va
 
 // --- form fields ----------------------------------------------------------------------------------
 
-export interface Placed extends Rect {
-  name: string;
-}
-
 /** Fields in reading order: top to bottom, and left to right along a row. */
 export function readingOrder<T extends Rect>(fields: T[]): T[] {
   const rows: { middle: number; height: number; fields: T[] }[] = [];
@@ -384,6 +380,3 @@ export function textBoxes(runs: Run[], from: { x: number; y: number }, to: { x: 
   });
   return out;
 }
-
-/** A new mark's box, kept on its page. */
-export const onPage = (r: Rect, sheet: Sheet): Rect => inside(r, sheet);

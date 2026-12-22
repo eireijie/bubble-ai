@@ -46,6 +46,8 @@ interface Kept {
 /** How long to wait before saving after each kind of change, and the longest anything waits. */
 export const DELAY = { fill: 1200, mark: 2500, page: 150, longest: 8000 };
 const RETRY = [2000, 5000, 15_000, 30_000, 60_000];
+/** Setting fields twice does no harm; anything else (a mark, a page) mustn't be sent twice. */
+const onlyFills = (steps: Step[]) => steps.every((s) => s.edits.every((e) => e.kind === "fill"));
 const delayFor = (step: Step) => DELAY[step.edits.some((e) => e.kind !== "fill" && e.kind !== "mark") ? "page" : step.edits.some((e) => e.kind === "mark") ? "mark" : "fill"];
 
 export interface Store {
@@ -156,7 +158,7 @@ export class Session {
     await this.inflight;
     let was: Kept | null = this.recovered;
     if (!was && this.loaded && (this.queue.length || this.clashes.length || file.version === this.version)) was = this.keep(0);
-    if (was && was.sending && file.version > was.version && (await this.server.madeByMe(was.version + 1).catch(() => false))) {
+    if (was && was.sending && !onlyFills(was.steps.slice(0, was.sending)) && file.version > was.version && (await this.server.madeByMe(was.version + 1).catch(() => false))) {
       // the last send did arrive, though we never heard
       const sent = was.steps.slice(0, was.sending);
       was = { ...was, version: was.version + 1, sheets: replay(was.sheets, sent), values: fieldValues(was.values, sent), steps: was.steps.slice(was.sending), sending: 0 };
@@ -409,7 +411,8 @@ export class Session {
     if (this.state !== "error" || this.inflight) return;
     const maybe = this.sentCount;
     let arrived = false;
-    if (maybe) {
+    // fields are simply sent again: if they did arrive, the version check brings the file back first
+    if (maybe && !onlyFills(this.queue.slice(0, maybe))) {
       try {
         arrived = await this.server.madeByMe(this.version + 1);
       } catch (e) {
