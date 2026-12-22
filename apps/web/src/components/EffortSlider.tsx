@@ -12,7 +12,7 @@ export const prettyModel = (label: string) => label.replace(/(\d)-(?=[A-Z])/g, "
  * between. Drag, click anywhere on the track, or use the arrow keys. `onChange` fires as soon as
  * the thumb lands on a new level, so callers that save should debounce.
  */
-export function EffortSlider({ levels, value, onChange, disabled, label = "Reasoning effort", size = "lg" }: { levels: string[]; value: string; onChange: (level: string) => void; disabled?: boolean; label?: string; size?: "lg" | "md" | "sm" }) {
+export function EffortSlider({ levels, value, onChange, disabled, label = "Reasoning effort", size = "lg", tone = "accent" }: { levels: string[]; value: string; onChange: (level: string) => void; disabled?: boolean; label?: string; size?: "lg" | "md" | "sm"; tone?: "accent" | "wisp" }) {
   const track = useRef<HTMLDivElement>(null);
   const [dragging, setDragging] = useState(false);
   const last = useRef(value); // the level we last reported, so a drag doesn't repeat it
@@ -67,11 +67,11 @@ export function EffortSlider({ levels, value, onChange, disabled, label = "Reaso
       className={cx("relative w-full rounded-full bg-chip select-none touch-none outline-none focus-visible:ring-2 focus-visible:ring-accent", disabled ? "opacity-50" : "cursor-pointer")}
     >
       {/* fill up to the thumb's center */}
-      <div className="absolute inset-y-0 left-0 rounded-full bg-accent transition-[width] duration-200 ease-out" style={{ width: `calc(${f} * (100% - ${h}) + ${h})` }} />
+      <div className={cx("absolute inset-y-0 left-0 rounded-full transition-[width] duration-200 ease-out", tone === "wisp" ? "bg-wisp" : "bg-accent")} style={{ width: `calc(${f} * (100% - ${h}) + ${h})` }} />
       {levels.map((l, i) => (
         <span
           key={l}
-          className={cx("absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full", size === "sm" ? "size-1" : "size-1.5", i <= index ? "bg-accent-ink/60" : "bg-faint")}
+          className={cx("absolute top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full", size === "sm" ? "size-1" : "size-1.5", i <= index ? (tone === "wisp" ? "bg-white/60" : "bg-accent-ink/60") : "bg-faint")}
           style={{ left: `calc(${i / steps} * (100% - ${h}) + ${h} / 2)` }}
           aria-hidden
         />

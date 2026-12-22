@@ -24,7 +24,7 @@ struct FollowupPillView: View {
           .lineLimit(1)
       }
       .font(.system(size: 13))
-      .foregroundStyle(pill.pending ? Color(light: 0x5F5F68, dark: 0xC7C7CC) : Palette.faint)
+      .foregroundStyle(pill.pending ? Color(light: 0x5F5F68, dark: 0xC9C9C9) : Palette.faint)
       .padding(.leading, 9).padding(.trailing, 11)
       .frame(height: 28)
       .background(Capsule().fill(Palette.sheet))

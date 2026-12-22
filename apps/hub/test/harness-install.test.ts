@@ -75,11 +75,14 @@ describe("installing a harness from Settings", () => {
     // Goose comes from its pinned release: one tap, no connection, no Hermes-sized wait
     await api("POST", `/api/nodes/${node.id}/install`, { harness: "goose" });
     expect(sent[3]).toEqual({ msg: { type: "install_harness", requestId: "rq", harness: "goose" }, timeoutMs: 16 * 60_000 });
-    // and a harness with only a copy-and-paste command (Cursor) is still refused, in plain words
-    r = await api("POST", `/api/nodes/${node.id}/install`, { harness: "cursor" });
+    // Cursor (pinned and hashed by Bubble AI since 2026-12-08) is one tap too
+    await api("POST", `/api/nodes/${node.id}/install`, { harness: "cursor" });
+    expect(sent[4].msg).toEqual({ type: "install_harness", requestId: "rq", harness: "cursor" });
+    // and a harness Bubble AI has no install for (Grok) is refused, in plain words
+    r = await api("POST", `/api/nodes/${node.id}/install`, { harness: "grok" });
     expect(r.status).toBe(400);
-    expect(r.data.error).toBe("Bubble AI can't install Cursor by itself. Install it on the device with its own installer, then press Check.");
-    expect(sent).toHaveLength(4);
+    expect(r.data.error).toBe("Bubble AI can't install Grok by itself. Install it on the device with its own installer, then press Check.");
+    expect(sent).toHaveLength(5);
   });
 
   it("offers Install in the chat when Hermes isn't on the device", () => {
@@ -87,6 +90,7 @@ describe("installing a harness from Settings", () => {
     const run = { id: "r1", triggerMessageId: "m1", discussionId: null };
     expect(hub.failurePart(agent as any, run as any, { error: "spawn hermes ENOENT" })).toMatchObject({ reason: "not_installed", fix: "install", harness: "hermes", nodeId: "n1" });
     expect(hub.failurePart({ ...agent, harness: "goose" } as any, run as any, { error: "spawn goose ENOENT" })).toMatchObject({ fix: "install", harness: "goose" });
-    expect(hub.failurePart({ ...agent, harness: "cursor" } as any, run as any, { error: "spawn cursor-agent ENOENT" })).not.toHaveProperty("fix");
+    expect(hub.failurePart({ ...agent, harness: "cursor" } as any, run as any, { error: "spawn cursor-agent ENOENT" })).toMatchObject({ fix: "install", harness: "cursor" });
+    expect(hub.failurePart({ ...agent, harness: "grok" } as any, run as any, { error: "spawn grok ENOENT" })).not.toHaveProperty("fix");
   });
 });

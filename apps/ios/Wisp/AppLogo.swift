@@ -151,7 +151,10 @@ struct SVGShape: Shape, Sendable {
     return path
   }
 
-  /** Reads a path's `d`: every SVG command, absolute or relative. Stops at anything it can't read. */
+  /**
+   * Reads a path's `d`: every SVG command, absolute or relative. Stops at anything it can't read, so a
+   * stray character never leaves it spinning (it runs on the main thread, inside `path(in:)`).
+   */
   static func parse(_ d: String) -> Path {
     var path = Path()
     let chars = Array(d)
@@ -160,7 +163,7 @@ struct SVGShape: Shape, Sendable {
     var cur = CGPoint.zero, start = CGPoint.zero, lastControl: CGPoint?
     var lastCmd: Character = " "
 
-    // any whitespace separates, "\r\n" (one Character in Swift) included
+    // any whitespace separates: "\r", and "\r\n" (one Character in Swift, never equal to "\n"), included
     func skip() { while i < chars.count, chars[i].isWhitespace || chars[i] == "," { i += 1 } }
     func number() -> CGFloat {
       skip()
@@ -197,7 +200,7 @@ struct SVGShape: Shape, Sendable {
       // no new letter: the last command repeats, which only works when a number follows (and never for Z)
       else if !(chars[i].isASCII && (chars[i].isNumber || "+-.".contains(chars[i]))) || "Zz".contains(cmd) { break }
       let rel = cmd.isLowercase
-      // only ASCII letters are commands ("ß".uppercased() is two characters)
+      // only ASCII letters are commands; Character("ß".uppercased()) would trap, "SS" being two characters
       switch cmd.isASCII ? Character(cmd.uppercased()) : " " {
       case "M":
         cur = point(rel); start = cur; path.move(to: cur)
@@ -228,7 +231,7 @@ struct SVGShape: Shape, Sendable {
         return path
       }
       lastCmd = cmd
-      // a stray character, or numbers after Z: nothing was read, so stop instead of spinning
+      // nothing was read this time round: stop rather than spin
       if i == before { break }
     }
     return path

@@ -30,24 +30,24 @@ extension Color {
 /** The design's colors. Dark is the design; light is its matching twin. */
 enum Palette {
   /** the page behind everything (chat list, chat) */
-  static let ground = Color(light: 0xFFFFFF, dark: 0x15151B)
+  static let ground = Color(light: 0xFFFFFF, dark: 0x121212)
   /** sheets and settings pages */
-  static let sheet = Color(light: 0xFFFFFF, dark: 0x15151B)
+  static let sheet = Color(light: 0xFFFFFF, dark: 0x121212)
   /** grouped rows and tiles */
-  static let card = Color(light: 0xECECF5, dark: 0x26262D)
+  static let card = Color(light: 0xECECF5, dark: 0x1F1F1F)
   /** glass circle buttons, pills, the tab bar */
-  static let control = Color(light: 0xECECF5, dark: 0x26262D)
+  static let control = Color(light: 0xECECF5, dark: 0x1F1F1F)
   /** search fields */
-  static let field = Color(light: 0xDFDFEC, dark: 0x2A2A34)
+  static let field = Color(light: 0xDFDFEC, dark: 0x2A2A2A)
   /** an agent's chat bubble */
-  static let bubble = Color(light: 0xECECF5, dark: 0x26262D)
-  static let text = Color(light: 0x0D0D0F, dark: 0xEFEFF2)
-  static let muted = Color(light: 0x424246, dark: 0xB0B1B4)
-  static let faint = Color(light: 0x696A6D, dark: 0x808084)
-  static let separator = Color(light: 0xC3C3CC, dark: 0x3C3C43)
-  static let hairline = Color(light: 0xC3C3CC, dark: 0x3C3C43)
+  static let bubble = Color(light: 0xECECF5, dark: 0x1F1F1F)
+  static let text = Color(light: 0x0D0D0F, dark: 0xF0F0F0)
+  static let muted = Color(light: 0x424246, dark: 0xB2B2B2)
+  static let faint = Color(light: 0x696A6D, dark: 0x818181)
+  static let separator = Color(light: 0xC3C3CC, dark: 0x333333)
+  static let hairline = Color(light: 0xC3C3CC, dark: 0x333333)
   /** the 1px edge on cards and panels */
-  static let cardBorder = Color(light: 0xC3C3CC, dark: 0x3C3C43)
+  static let cardBorder = Color(light: 0xC3C3CC, dark: 0x333333)
   /** the Bubble AI accent: checkmarks, switches, links and highlights (web --wisp-strong / --wisp) */
   static let accent = Color(light: 0x6D53C5, dark: 0xB2A0FF)
   /** your own message bubbles: Bubble AI violet with dark words (web --bubble-me) */
@@ -71,13 +71,13 @@ enum Palette {
   /** a problem, or recording */
   static let statusProblem = Color(light: 0xD92D3A, dark: 0xFF453A)
   /** offline and idle stay gray on purpose */
-  static let statusOffline = Color(light: 0x7C7C86, dark: 0x8E8E96)
+  static let statusOffline = Color(light: 0x7C7C86, dark: 0x919191)
   /** The same five colors as text (the pill words and status lines): 4.5:1 or better on white, the page ground and their own 16% tint in light; lighter in dark. */
   static let statusOnlineText = Color(light: 0x0F6F34, dark: 0x6EE58F)
   static let statusWorkingText = Color(light: 0x0A5CC4, dark: 0x7FB8FF)
   static let statusNeedsText = Color(light: 0x8F5200, dark: 0xFFC15C)
   static let statusProblemText = Color(light: 0xB3202C, dark: 0xFF8C85)
-  static let statusOfflineText = Color(light: 0x5F5F68, dark: 0xB4B4BC)
+  static let statusOfflineText = Color(light: 0x5F5F68, dark: 0xB7B7B7)
   /** @mentions */
   static let mention = tabAgents
   /** computer and device icons */

@@ -85,7 +85,7 @@ struct Bubble<Content: View>: View {
           // over a background: near-solid so the words stay readable on anything (92% white; 86% dark), blurred behind, with a faint edge
           ZStack {
             shape.fill(.ultraThinMaterial)
-            shape.fill(Color(light: 0xFFFFFF, lightAlpha: 0.92, dark: 0x1A1A1C, darkAlpha: 0.86))
+            shape.fill(Color(light: 0xFFFFFF, lightAlpha: 0.92, dark: 0x1B1B1B, darkAlpha: 0.86))
             shape.stroke(Color(light: 0x000000, lightAlpha: 0, dark: 0xFFFFFF, darkAlpha: 0.06), lineWidth: 1)
           }
           .shadow(color: Color(light: 0x000000, lightAlpha: 0.06, dark: 0x000000, darkAlpha: 0), radius: 1, y: 1)
@@ -141,7 +141,7 @@ extension View {
         .background {
           ZStack {
             Capsule().fill(.ultraThinMaterial)
-            Capsule().fill(Color(light: 0xFFFFFF, lightAlpha: 0.92, dark: 0x1A1A1C, darkAlpha: 0.86))
+            Capsule().fill(Color(light: 0xFFFFFF, lightAlpha: 0.92, dark: 0x1B1B1B, darkAlpha: 0.86))
             Capsule().stroke(Color(light: 0x000000, lightAlpha: 0, dark: 0xFFFFFF, darkAlpha: 0.06), lineWidth: 1)
           }
         }
@@ -239,6 +239,19 @@ struct PulseDots: View {
     }
     .onAppear { on = true }
     .accessibilityHidden(true)
+  }
+}
+
+/**
+ * The reply a run is writing, looked up by its id. Its own view, so only this row reads the streamed
+ * words: a chat's list holds just the run ids (Store.streamingIds) and isn't rebuilt for every word.
+ */
+struct LiveReplyRow: View {
+  @Environment(Store.self) private var store
+  var runId: String
+
+  var body: some View {
+    if let run = store.liveRuns[runId] { StreamingRow(run: run) }
   }
 }
 

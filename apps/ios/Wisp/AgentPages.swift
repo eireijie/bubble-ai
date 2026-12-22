@@ -473,7 +473,7 @@ struct AgentWatchingPage: View {
                   Button { stop(w.watchId) } label: {
                     Text("Stop").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.text)
                       .padding(.horizontal, 12).frame(height: 30)
-                      .background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2E2E32)))
+                      .background(Capsule().fill(Color(light: 0xE3E3EA, dark: 0x2F2F2F)))
                       .contentShape(Capsule())
                   }
                   .buttonStyle(.plain)

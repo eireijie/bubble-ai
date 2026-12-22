@@ -116,6 +116,22 @@ enum BubbleRim {
     keepIn(form, (size * 2).rounded() / 2, gap: 0).map { CGPoint(x: $0.x, y: $0.y) }
   }
 
+  /** the polygon the eyes are cut at in a full turn: the body's own outline, so an eye goes over the rim and is cut flush at the edge */
+  static func outerClip(_ form: BubbleForm) -> [CGPoint] {
+    body(form).map { CGPoint(x: $0.x, y: $0.y) }
+  }
+  /** how far a spin (degrees) is from a whole number of turns: 0 (not turning) to 1 (well into it), smooth */
+  static func turnAmount(_ spin: Double) -> Double {
+    let r = abs(spin).truncatingRemainder(dividingBy: 360)
+    let t = min(1, min(r, 360 - r) / 30)
+    return t * t * (3 - 2 * t)
+  }
+  /** the clip for the eyes with `spin` degrees of full turn on: the outline while turning, the rim's inner edge otherwise */
+  static func eyeClip(_ form: BubbleForm, _ size: CGFloat, spin: Double) -> [CGPoint] {
+    let r = abs(spin).truncatingRemainder(dividingBy: 360)
+    return min(r, 360 - r) < 0.5 ? clip(form, size) : outerClip(form)
+  }
+
   /** the soft floor under an eye's room d with gap g and knee k: d when well clear, easing to g as it nears, never below g */
   private static func floorAt(_ d: Double, _ g: Double, _ k: Double) -> Double {
     d >= g + k ? d : d <= g - k ? g : g + pow(d - g + k, 2) / (4 * k)
@@ -161,9 +177,12 @@ enum BubbleRim {
 
   /** the two eyes' outlines for a pose (a spin on top of it) and a face (`expr`, BubbleExpr), slid off the rim */
   static func placed(_ form: BubbleForm, _ size: CGFloat, _ pose: BubblePose, spin: Double = 0, blink: Double = 0, mode: BubbleEyes.Mode = .open, expr: BubbleExpr.Mix? = nil) -> [[CGPoint]?] {
-    let s = shift(form, size, pose, mode: mode, expr: expr)
+    // in a full turn the eyes travel to the body's outline: the slide fades out so it can't hold them back from the edge
+    let k = 1 - turnAmount(spin)
+    let raw = k > 0 ? shift(form, size, pose, mode: mode, expr: expr) : (x: 0.0, y: 0.0)
+    let s = (x: raw.x * k, y: raw.y * k)
     let turned = BubblePose(yaw: pose.yaw + spin, pitch: pose.pitch, roll: pose.roll)
-    return BubbleEyes.outlines(form, pose: turned, blink: blink, mode: mode, expr: expr).map { o in
+    return BubbleEyes.outlines(form, pose: turned, blink: blink, mode: mode, expr: expr, reach: turnAmount(spin)).map { o in
       o.map { $0.map { CGPoint(x: $0.x + s.x, y: $0.y + s.y) } }
     }
   }

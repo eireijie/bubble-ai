@@ -286,7 +286,7 @@ function Shells({ lead, note, store }: { lead?: ReactNode; note?: string | null;
       <Menu
         align="right"
         trigger={(_, toggle) => (
-          <button type="button" onClick={toggle} className={cx(btn, "border-[#f2f2f4] bg-[#f2f2f4] font-semibold text-[#0c0c0e] hover:bg-white")}>
+          <button type="button" onClick={toggle} className={cx(btn, "border-[#f2f2f4] bg-[#f2f2f4] font-semibold text-[#0d0d0d] hover:bg-white")}>
             <Plus size={14} strokeWidth={2} />
             New shell
           </button>
@@ -420,7 +420,7 @@ function Shells({ lead, note, store }: { lead?: ReactNode; note?: string | null;
         <footer className="flex h-8 shrink-0 items-center gap-1 overflow-hidden px-3 font-mono text-[11.5px]">
           {ws.tabs.length > 1 &&
             ws.tabs.map((t, i) => (
-              <span key={t.id} className={cx("group inline-flex h-[22px] max-w-[180px] items-center rounded-[5px] transition-colors", t.id === tab.id ? "bg-[#26262b] text-[#f2f2f4]" : "text-[#8e8e96] hover:bg-white/[.05] hover:text-[#d4d4d8]")}>
+              <span key={t.id} className={cx("group inline-flex h-[22px] max-w-[180px] items-center rounded-[5px] transition-colors", t.id === tab.id ? "bg-[#282828] text-[#f2f2f4]" : "text-[#8e8e96] hover:bg-white/[.05] hover:text-[#d4d4d8]")}>
                 <button type="button" onClick={() => setWs((w) => ({ ...w, active: t.id }))} className="truncate px-2" title={`Tab ${i + 1} (⌃B ${i + 1})`}>
                   {i + 1}:{tabName(t)}
                 </button>
@@ -456,10 +456,10 @@ function Shells({ lead, note, store }: { lead?: ReactNode; note?: string | null;
 /** A pane whose computer you can't open a terminal on any more (removed, or Code access changed). */
 function Gone({ onClose }: { onClose: () => void }) {
   return (
-    <div className="grid place-items-center rounded-[10px] border border-white/[.08] bg-[#0c0c0e] px-6 text-center text-[12.5px] text-[#8e8e96]">
+    <div className="grid place-items-center rounded-[10px] border border-white/[.08] bg-[#0d0d0d] px-6 text-center text-[12.5px] text-[#8e8e96]">
       <div className="flex flex-col items-center gap-2.5">
         <span>This computer isn't available for terminals any more.</span>
-        <button type="button" onClick={onClose} className="inline-flex h-7 items-center rounded-md border border-white/[.09] bg-[#1d1d21] px-2.5 text-[#f2f2f4] hover:bg-[#26262b]">
+        <button type="button" onClick={onClose} className="inline-flex h-7 items-center rounded-md border border-white/[.09] bg-[#1e1e1e] px-2.5 text-[#f2f2f4] hover:bg-[#282828]">
           Close pane
         </button>
       </div>

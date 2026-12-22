@@ -1,4 +1,5 @@
 import type { ClientEvent } from "@bubble-ai/core";
+import { heicAsJpeg, photoName } from "./photoName.ts";
 
 const TOKEN_KEY = "wisp.token";
 
@@ -58,7 +59,10 @@ export async function api<T = any>(method: string, path: string, body?: unknown,
   return data as T;
 }
 
-export async function uploadFile(file: File, channelId?: string) {
+export async function uploadFile(original: File, channelId?: string) {
+  const converted = await heicAsJpeg(original);
+  const name = photoName(converted.name, converted.type);
+  const file = name === converted.name ? converted : new File([converted], name, { type: converted.type });
   return api<{ id: string; name: string; size: number; mime: string }>("POST", "/api/files", undefined, {
     raw: file,
     headers: { "content-type": "application/octet-stream", "x-filename": encodeURIComponent(file.name), "x-mime-type": file.type || "application/octet-stream", ...(channelId ? { "x-channel-id": channelId } : {}) },

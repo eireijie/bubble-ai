@@ -228,11 +228,12 @@ export function Stage({
         <div ref={bub} className="ob-bubble" style={{ width: DRAWN, height: DRAWN, opacity: hidden ? 0 : 1 }} data-bub-main="">
           <div ref={body} className="ob-bubble-body">
             {onBubble ? (
-              <button type="button" onClick={onBubble} aria-label={bubbleLabel ?? "Change its colour"} className="block rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring/40">
-                <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" follow={false} interactive />
+              <button type="button" onClick={onBubble} aria-label={bubbleLabel ?? "Spin"} className="block rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring/40">
+                {/* follows the pointer anywhere on the page; a click turns it all the way round, like a sphere */}
+                <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero chase interactive="spin" />
               </button>
             ) : (
-              <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" follow={false} />
+              <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero chase />
             )}
           </div>
         </div>

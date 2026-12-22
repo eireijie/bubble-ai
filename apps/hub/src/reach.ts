@@ -162,6 +162,24 @@ export function explainTailscaleError(stderr: string, platform = process.platfor
   return t.split("\n").filter(Boolean).slice(-2).join(" ") || "Tailscale didn't answer.";
 }
 
+/**
+ * `tailscale up` refuses to run when the computer has any setting that isn't the command line's
+ * default (the Mac app turns on "Use Tailscale subnets", so most Macs do) and prints the same
+ * command restating every current setting. Those flags, to start it without changing anything;
+ * null for any other error. Never --reset, which would wipe the person's settings.
+ */
+export function restatedUpFlags(stderr: string): string[] | null {
+  if (!/requires mentioning all\s+non-default flags/i.test(stderr)) return null;
+  const line = stderr.split("\n").map((l) => l.trim()).find((l) => l.startsWith("tailscale up"));
+  if (!line) return null;
+  // the line is shell-quoted: split on spaces outside quotes, then drop the quotes
+  const words = (line.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) ?? []).map((w) => w.replace(/^(["'])(.*)\1$/, "$2").replace(/=(["'])(.*)\1$/, "=$2"));
+  // it echoes the flags it was given too; ours (--timeout) are added back by the caller
+  const flags = words.slice(2).filter((f) => !/^--timeout\b/.test(f));
+  if (flags.some((f) => !f.startsWith("--") || /^--reset\b/.test(f))) return null;
+  return flags;
+}
+
 export class Reach {
   private bin: string | null = null;
   private cache: { at: number; value: TailscaleStatus } | null = null;
@@ -169,6 +187,9 @@ export class Reach {
   private lastError: string | null = null;
   private serveConfig: unknown = null;
   readonly cloudflare: Cloudflare;
+  /** an address the owner already has for this hub (a cloud server, their own domain), saved in address.json */
+  private own: string | null = null;
+  private ownFile: string | null = null;
 
   constructor(
     private port: number,
@@ -227,10 +248,32 @@ export class Reach {
     return value;
   }
 
-  /** The address to give out, best first: Tailscale's https address when it's serving this hub. */
+  /** The address to give out, best first: Tailscale's https address when it's serving this hub, Cloudflare's, then the owner's own. */
   async publicUrl(): Promise<string | null> {
     const t = await this.tailscale();
-    return t.state === "running" && t.serving && t.dnsName ? `https://${t.dnsName}` : this.cloudflare.status().url;
+    return t.state === "running" && t.serving && t.dnsName ? `https://${t.dnsName}` : (this.cloudflare.status().url ?? this.own);
+  }
+
+  /** Read the owner's own address (address.json) from the hub's data folder. */
+  configureOwn(dataDir: string) {
+    this.ownFile = path.join(dataDir, "address.json");
+    try {
+      const url = JSON.parse(fs.readFileSync(this.ownFile, "utf8")).url;
+      this.own = typeof url === "string" ? url : null;
+    } catch { /* none saved */ }
+  }
+  ownAddress(): string | null {
+    return this.own;
+  }
+  /** Save (or clear, with null) an address the owner already has: https, nothing after the host. */
+  setOwnAddress(url: string | null) {
+    const origin = url ? httpOrigin(url) : null;
+    if (url && (!origin || !origin.startsWith("https://"))) throw new Error("Use the https address you open Bubble AI at, like https://bubble.example.com");
+    if (this.ownFile) {
+      if (origin) fs.writeFileSync(this.ownFile, JSON.stringify({ url: origin }), { mode: 0o600 });
+      else fs.rmSync(this.ownFile, { force: true });
+    }
+    this.own = origin;
   }
 
   /** The public address cloud apps connect to while the connector door is open. */
@@ -285,7 +328,10 @@ export class Reach {
                     ? closeDoor
                     : [["funnel", "--https=443", "off"], ["serve", "--bg", "--yes", target]];
     for (const args of steps) {
-      const r = await this.run(bin, args, action === "login" ? 12_000 : 20_000);
+      let r = await this.run(bin, args, action === "login" ? 12_000 : 20_000);
+      // starting it again with the settings it already has, restated (changes nothing)
+      const same = action === "up" && r.code !== 0 ? restatedUpFlags(r.stderr || r.stdout) : null;
+      if (same) r = await this.run(bin, ["up", ...same, "--timeout=15s"], 20_000);
       // a sign-in that's waiting for the browser "fails" with a timeout but has printed its link
       const link = (r.stdout + r.stderr).match(/https:\/\/login\.tailscale\.com\/a\/[\w-]+/)?.[0];
       if (action === "login" && link) {

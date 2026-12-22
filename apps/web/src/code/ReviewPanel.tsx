@@ -101,7 +101,7 @@ export function ReviewPanel({ task, tab, setTab, version, initial, act }: { task
   ];
 
   return (
-    <section aria-label="Review" className="flex h-[560px] max-h-[72vh] w-full flex-col overflow-hidden rounded-[12px] bg-[#0f0f11] text-[#f2f2f4]">
+    <section aria-label="Review" className="flex h-[560px] max-h-[72vh] w-full flex-col overflow-hidden rounded-[12px] bg-[#101010] text-[#f2f2f4]">
       <div role="tablist" className="flex h-12 shrink-0 items-end gap-[18px] border-b border-white/[.06] px-4">
         {tabs.map((t) => (
           <button
@@ -113,7 +113,7 @@ export function ReviewPanel({ task, tab, setTab, version, initial, act }: { task
             className={cx("h-[34px] border-b-2 px-0.5 text-[12.5px] transition-[color,border-color] duration-200", tab === t.id ? "border-[#f2f2f4] text-[#f2f2f4]" : "border-transparent text-[#a1a1aa] hover:text-[#f2f2f4]")}
           >
             {t.label}
-            {t.badge && <span className="ml-1.5 rounded-lg bg-[#26262b] px-[5px] text-[10.5px] text-[#a1a1aa]">{t.badge}</span>}
+            {t.badge && <span className="ml-1.5 rounded-lg bg-[#282828] px-[5px] text-[10.5px] text-[#a1a1aa]">{t.badge}</span>}
           </button>
         ))}
       </div>
@@ -170,7 +170,7 @@ function Changes({ task, piece, diff, error, file, setFile, act }: { task: CodeT
               </button>
             ))}
           </div>
-          <div className="mx-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-white/[.07] bg-[#0b0b0d]">
+          <div className="mx-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-white/[.07] bg-[#0c0c0c]">
             <div className="flex shrink-0 border-b border-white/[.06] px-2.5 py-1.5 text-[12px] text-[#a1a1aa]">
               <span className="truncate">{file?.split("/").pop()}</span>
             </div>
@@ -242,17 +242,17 @@ function Actions({ task, piece, empty, act }: { task: CodeTask; piece: TaskRow; 
     <div className="mt-3 flex shrink-0 flex-col gap-2 border-t border-white/[.06] p-3">
       {asking === "back" ? (
         <form onSubmit={sendBack} className="m-fade-in flex gap-2">
-          <input autoFocus value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setAsking(null))} placeholder={`What should ${builder?.name ?? "they"} change?`} className="h-7 min-w-0 flex-1 rounded-[7px] border border-white/[.12] bg-[#1d1d21] px-2.5 text-[12.5px] text-[#f2f2f4] outline-none focus:border-white/30" />
-          <button type="submit" disabled={busy || !note.trim()} className="inline-flex h-7 items-center rounded-[7px] border border-[#f2f2f4] bg-[#f2f2f4] px-2.5 text-[12.5px] font-semibold text-[#0c0c0e] active:scale-[.96] disabled:opacity-40">
+          <input autoFocus value={note} onChange={(e) => setNote(e.target.value)} onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), setAsking(null))} placeholder={`What should ${builder?.name ?? "they"} change?`} className="h-7 min-w-0 flex-1 rounded-[7px] border border-white/[.12] bg-[#1e1e1e] px-2.5 text-[12.5px] text-[#f2f2f4] outline-none focus:border-white/30" />
+          <button type="submit" disabled={busy || !note.trim()} className="inline-flex h-7 items-center rounded-[7px] border border-[#f2f2f4] bg-[#f2f2f4] px-2.5 text-[12.5px] font-semibold text-[#0d0d0d] active:scale-[.96] disabled:opacity-40">
             Send
           </button>
         </form>
       ) : (
         <div className="flex gap-2">
-          <button type="button" disabled={busy || empty} onClick={() => setAsking("merge")} title="⌘⇧M" className="inline-flex h-7 flex-1 items-center justify-center rounded-[7px] border border-[#f2f2f4] bg-[#f2f2f4] px-2.5 text-[12.5px] font-semibold text-[#0c0c0e] transition-[background-color,transform] hover:bg-white active:scale-[.96] disabled:opacity-40">
+          <button type="button" disabled={busy || empty} onClick={() => setAsking("merge")} title="⌘⇧M" className="inline-flex h-7 flex-1 items-center justify-center rounded-[7px] border border-[#f2f2f4] bg-[#f2f2f4] px-2.5 text-[12.5px] font-semibold text-[#0d0d0d] transition-[background-color,transform] hover:bg-white active:scale-[.96] disabled:opacity-40">
             Merge into {task.team.baseBranch}
           </button>
-          <button type="button" disabled={busy || !builder} onClick={() => setAsking("back")} title="⌘⇧B" className="inline-flex h-7 items-center rounded-[7px] border border-white/[.09] bg-[#1d1d21] px-2.5 text-[12.5px] text-[#f2f2f4] transition-[background-color,transform] hover:bg-[#26262b] active:scale-[.96] disabled:opacity-40">
+          <button type="button" disabled={busy || !builder} onClick={() => setAsking("back")} title="⌘⇧B" className="inline-flex h-7 items-center rounded-[7px] border border-white/[.09] bg-[#1e1e1e] px-2.5 text-[12.5px] text-[#f2f2f4] transition-[background-color,transform] hover:bg-[#282828] active:scale-[.96] disabled:opacity-40">
             Send back
           </button>
         </div>
@@ -294,7 +294,7 @@ function Files({ piece, diff, version }: { piece: TaskRow; diff: Diff | null; ve
         <button type="button" onClick={() => setOpen(null)} className="flex shrink-0 items-center gap-1.5 px-4 py-2.5 text-left text-[12px] text-[#a1a1aa] hover:text-[#f2f2f4]">
           ← <span className="truncate font-mono">{open.file}</span>
         </button>
-        <div className="mx-3 mb-3 min-h-0 flex-1 overflow-auto rounded-lg border border-white/[.07] bg-[#0b0b0d] py-1 font-mono text-[11.5px] leading-[1.65]">
+        <div className="mx-3 mb-3 min-h-0 flex-1 overflow-auto rounded-lg border border-white/[.07] bg-[#0c0c0c] py-1 font-mono text-[11.5px] leading-[1.65]">
           {open.binary ? (
             <p className="px-2.5 py-2 text-[#8e8e96]">Not a text file.</p>
           ) : (
@@ -369,7 +369,7 @@ function Checks({ task, piece }: { task: CodeTask; piece: TaskRow }) {
     }
   };
   const row = (key: string, name: string, note: string, tone: "ok" | "bad" | "run" | "warn" | "idle", body?: string) => (
-    <div key={key} className="rounded-lg border border-white/[.07] bg-[#141417]">
+    <div key={key} className="rounded-lg border border-white/[.07] bg-[#151515]">
       <button type="button" disabled={!body} onClick={() => setOpen((o) => (o === key ? null : key))} className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left">
         <span className={cx("h-2 w-2 shrink-0 rounded-full", tone === "run" && "m-code-pulse")} style={{ background: { ok: "#3fb950", bad: "#ff6b5e", run: "#4c9dff", warn: "#ffb340", idle: "#6b6b75" }[tone] }} />
         <span className="flex-1 text-[13px]">{name}</span>
@@ -388,7 +388,7 @@ function Checks({ task, piece }: { task: CodeTask; piece: TaskRow }) {
       })}
       {error && <p className="text-[12px] text-[#ff6b6b]">{error}</p>}
       {mine && (
-        <button type="button" disabled={running} onClick={run} className="mt-1 inline-flex h-7 items-center justify-center self-start rounded-[7px] border border-white/[.09] bg-[#1d1d21] px-2.5 text-[12.5px] text-[#f2f2f4] transition-[background-color,transform] hover:bg-[#26262b] active:scale-[.96] disabled:opacity-40">
+        <button type="button" disabled={running} onClick={run} className="mt-1 inline-flex h-7 items-center justify-center self-start rounded-[7px] border border-white/[.09] bg-[#1e1e1e] px-2.5 text-[12.5px] text-[#f2f2f4] transition-[background-color,transform] hover:bg-[#282828] active:scale-[.96] disabled:opacity-40">
           {results ? "Run again" : "Run checks"}
         </button>
       )}

@@ -215,7 +215,7 @@ export function codexArgs(input: RunInput, personalServers: string[] = [], perso
   if (input.fast) common.push("-c", `service_tier="priority"`);
   common.push(...codexSettingArgs(input.harnessSettings));
   if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers, personalSkills));
-  common.push(...codexConnectionArgs(input.connection));
+  common.push(...codexConnectionArgs(input.connection, input.env));
   common.push(...codexMcpConfig(input).overrides);
   // Bubble AI's standing instructions as Codex's own developer instructions, not part of the message
   if (input.system?.trim()) common.push("-c", `developer_instructions=${tomlString(input.system)}`);
@@ -228,8 +228,13 @@ export function codexArgs(input: RunInput, personalServers: string[] = [], perso
  * read from auth.json in the run's own CODEX_HOME, never the system keychain. An OpenAI key needs
  * nothing: `codex exec` reads CODEX_API_KEY. Exported for tests.
  */
-export function codexConnectionArgs(connection: RunInput["connection"]): string[] {
+export function codexConnectionArgs(connection: RunInput["connection"], env?: Record<string, string>): string[] {
   if (!connection) return [];
+  if (connection.provider === "custom" && env?.CUSTOM_BASE_URL) {
+    // an Other AI: its address, key in CUSTOM_API_KEY (Codex only speaks the Responses API to it)
+    const p = "model_providers.custom";
+    return ["-c", `model_provider="custom"`, "-c", `${p}.name="Other AI"`, "-c", `${p}.base_url=${JSON.stringify(env.CUSTOM_BASE_URL)}`, "-c", `${p}.env_key="CUSTOM_API_KEY"`, "-c", `${p}.wire_api="responses"`];
+  }
   if (connection.provider === "openrouter") {
     const p = "model_providers.openrouter";
     return ["-c", `model_provider="openrouter"`, "-c", `${p}.name="OpenRouter"`, "-c", `${p}.base_url="https://openrouter.ai/api/v1"`, "-c", `${p}.env_key="OPENROUTER_API_KEY"`, "-c", `${p}.wire_api="responses"`];

@@ -38,6 +38,8 @@ struct AgentNode: Decodable, Identifiable, Hashable {
   var ownerName: String?
   var mine: Bool?
   var shared: Bool?
+  /** the Bubble server's own device: agents' AI and the shared computer run here */
+  var home: Bool?
   var online: Bool
   var role: String?
   var paused: Bool?

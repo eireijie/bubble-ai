@@ -6,10 +6,10 @@ import SwiftUI
 
 enum MarketColor {
   /** a tile's neutral square */
-  static let tile = Color(light: 0xE9E9EF, dark: 0x2E2E32)
+  static let tile = Color(light: 0xE9E9EF, dark: 0x2F2F2F)
   /** the small "Add" button and a selected segment */
-  static let chip = Color(light: 0xE9E9EF, dark: 0x2E2E32)
-  static let segment = Color(light: 0xFFFFFF, dark: 0x3A3A3F)
+  static let chip = Color(light: 0xE9E9EF, dark: 0x2F2F2F)
+  static let segment = Color(light: 0xFFFFFF, dark: 0x3C3C3C)
   static let blueText = Color(light: 0x0A6FD6, dark: 0x5EA8FF)
   static let warn = Color(light: 0xB86E00, dark: 0xFBBF24)
 }

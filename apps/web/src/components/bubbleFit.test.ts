@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { Bubble } from "./Bubble.tsx";
 import { CLIPS, GAZE, IDLE_SEQ, REST_POSE, SMALL_AT, clipPose, clipTurn, softRim } from "./bubbleFace.ts";
 import { DASH, EYES, eyeOutlines, type Pose } from "./bubbleEyes.ts";
-import { bodyOutline, clipPolygon, edgeDist, eyeGap, eyeRoom, eyeShift, insidePoly, keepIn, placedEyes, rimInset } from "./bubbleRim.ts";
+import { bodyOutline, clipPolygon, edgeDist, eyeClip, eyeGap, eyeRoom, eyeShift, insidePoly, keepIn, outerClipPolygon, placedEyes, rimInset, turnAmount } from "./bubbleRim.ts";
 import { nodPitch, spinYaw } from "./bubbleMath.ts";
 
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
@@ -211,6 +211,33 @@ describe("the eyes, built the reference app's way, on each shape's own surface",
         for (const [x, y] of pts) expect(insidePoly(outlineOf(shape), x, y), `${shape} ${size}px clip point`).toBe(true);
       }
     }
+  });
+
+  it("in a full turn the eyes are cut at the body's outline, resting eyes still keep off the rim", () => {
+    const pts = (c: string) => [...c.matchAll(/([\d.]+)% ([\d.]+)%/g)].map((m) => [+m[1] / 100, +m[2] / 100] as Pt);
+    for (const shape of BUBBLE_SHAPES) {
+      for (const size of [24, 52, 150]) {
+        expect(eyeClip(shape, size, 0)).toBe(clipPolygon(shape, size));
+        expect(eyeClip(shape, size, 360)).toBe(clipPolygon(shape, size));
+        expect(eyeClip(shape, size, 180)).toBe(outerClipPolygon(shape));
+        // the outer clip is the body's outline: it reaches farther out than the rim's inner edge
+        const outer = pts(outerClipPolygon(shape)), inner = pts(clipPolygon(shape, size));
+        const reach = (p: Pt[]) => Math.max(...p.map(([x, y]) => Math.hypot(x - 0.5, y - 0.5)));
+        expect(reach(outer)).toBeGreaterThan(reach(inner));
+        // resting eyes sit inside the inner edge (with the gap), a turn halfway round puts eyes out past it, up to the edge
+        const rest = placedEyes(shape, size, [0, 0, 0], 0);
+        for (const o of rest) for (const [x, y] of o ?? []) expect(insidePoly(keepIn(shape, size, 0), x, y)).toBe(true);
+      }
+      // part-way round, some eye point is out in the rim or beyond (the eyes travel to the edge)
+      let out = 0;
+      for (let spin = 0; spin <= 360; spin += 1) {
+        for (const o of placedEyes(shape, 150, [...REST_POSE], spin)) for (const [x, y] of o ?? []) if (!insidePoly(keepIn(shape, 150, 0), x, y)) out++;
+      }
+      expect(out, shape).toBeGreaterThan(0);
+    }
+    expect(turnAmount(0)).toBe(0);
+    expect(turnAmount(360)).toBe(0);
+    expect(turnAmount(180)).toBe(1);
   });
 
   it("draws the eyes in the markup, at rest", () => {

@@ -252,6 +252,10 @@ export class Store {
     this.db.prepare("UPDATE nodes SET remote_desktop_json = ? WHERE id = ?").run(remote ? JSON.stringify(remote) : null, nodeId);
   }
 
+  setNodeName(nodeId: string, name: string) {
+    this.db.prepare("UPDATE nodes SET name = ? WHERE id = ?").run(name, nodeId);
+  }
+
   setNodeRole(nodeId: string, role: DeviceRole | null) {
     this.db.prepare("UPDATE nodes SET role = ? WHERE id = ?").run(role, nodeId);
   }

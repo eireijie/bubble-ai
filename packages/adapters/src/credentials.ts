@@ -76,6 +76,19 @@ const HERMES_CODEX_URL = "https://chatgpt.com/backend-api/codex";
  * Put a connection where `harness` reads it. Throws, in plain words, for a pairing the support
  * table (CREDENTIAL_SUPPORT) doesn't have, or a connection whose secret is missing what it needs.
  */
+/**
+ * An "Other AI" connection (any OpenAI-style address): where it is, the model, and its key. A local
+ * one (Ollama, LM Studio) needs no key, but apps want one set, so it gets a stand-in.
+ */
+function otherAI(cred: RunCredential): { baseUrl: string; model: string; key: string } | null {
+  if (cred.provider !== "custom") return null;
+  const s = cred.secret;
+  if (!s.baseUrl) throw new Error("the Other AI connection has no address; connect it again in Settings → Models");
+  const model = cred.model ?? s.model;
+  if (!model) throw new Error("the Other AI connection has no model; connect it again in Settings → Models");
+  return { baseUrl: s.baseUrl.replace(/\/+$/, ""), model, key: s.key || "none" };
+}
+
 export async function prepareCredential(harness: string, cred: RunCredential, at: CredentialPlaces): Promise<PreparedCredential> {
   const support = credentialSupport(harness, cred.provider, cred.kind);
   if (!support) throw new Error(`${harnessLabel(harness)} can't use ${withArticle(providerLabel(cred.provider))} ${cred.kind === "oauth" ? "sign-in" : "key"}`);
@@ -95,6 +108,11 @@ export async function prepareCredential(harness: string, cred: RunCredential, at
   }
 
   if (harness === "codex") {
+    const custom = otherAI(cred);
+    if (custom) {
+      if (s.responses === false) throw new Error("Codex can't use this Other AI: its address has no Responses API (Codex needs one). Pick another app for it");
+      return { env: { CUSTOM_API_KEY: custom.key, CUSTOM_BASE_URL: custom.baseUrl }, refreshed: none };
+    }
     if (cred.kind === "key") return { env: cred.provider === "openrouter" ? { OPENROUTER_API_KEY: need(s.key, "key") } : { CODEX_API_KEY: need(s.key, "key") }, refreshed: none };
     // a ChatGPT sign-in: auth.json in a CODEX_HOME of its own, with the agent's config.toml and skills
     const home = at.connectionHome;
@@ -122,6 +140,8 @@ export async function prepareCredential(harness: string, cred: RunCredential, at
 
   if (harness === "hermes") {
     const provider = hermesProvider(cred.provider, cred.kind)!;
+    const custom = otherAI(cred);
+    const runModel = cred.model ?? custom?.model;
     const home = at.connectionHome;
     // config.yaml picks the provider (it wins over any variable), the agent's other settings as they are
     const config = (await at.fs.read(at.fs.join(at.baseHome, "config.yaml"))) ?? "";
@@ -129,9 +149,11 @@ export async function prepareCredential(harness: string, cred: RunCredential, at
     try {
       edited = yamlSetScalar(config, ["model", "provider"], provider);
       // and the model the run uses, so a default left from another provider isn't sent to this one
-      if (cred.model) edited = yamlSetScalar(edited, ["model", "default"], cred.model);
+      if (runModel) edited = yamlSetScalar(edited, ["model", "default"], runModel);
+      // Other AI: its address, and the .env variable its key is in
+      if (custom) edited = yamlSetScalar(yamlSetScalar(edited, ["model", "base_url"], custom.baseUrl), ["model", "key_env"], "CUSTOM_API_KEY");
     } catch {
-      edited = `model:\n  provider: ${provider}\n${cred.model ? `  default: ${JSON.stringify(cred.model)}\n` : ""}`;
+      edited = `model:\n  provider: ${provider}\n${runModel ? `  default: ${JSON.stringify(runModel)}\n` : ""}${custom ? `  base_url: ${JSON.stringify(custom.baseUrl)}\n  key_env: CUSTOM_API_KEY\n` : ""}`;
     }
     await at.fs.write(at.fs.join(home, "config.yaml"), edited, 0o600);
     // its .env, without any model key in it (Hermes prefers .env over the environment), plus the connection's
@@ -141,7 +163,7 @@ export async function prepareCredential(harness: string, cred: RunCredential, at
       .join("\n")
       .trimEnd();
     const keyVar = support.env?.[0];
-    const value = cred.kind === "key" ? need(s.key, "key") : cred.provider === "anthropic" ? need(s.token, "token") : null;
+    const value = custom ? custom.key : cred.kind === "key" ? need(s.key, "key") : cred.provider === "anthropic" ? need(s.token, "token") : null;
     await at.fs.write(at.fs.join(home, ".env"), `${dotenv ? dotenv + "\n" : ""}${keyVar && value ? `${keyVar}=${value}\n` : ""}`, 0o600);
     // a sign-in Hermes renews itself goes in its credential pool (auth.json)
     const authFile = at.fs.join(home, "auth.json");
@@ -170,6 +192,58 @@ export async function prepareCredential(harness: string, cred: RunCredential, at
         return cred.provider === "openai" ? { auth: codexAuthFromHermes(s.auth ?? {}, now) } : { pool: { access_token: now.access_token, refresh_token: now.refresh_token, base_url: now.base_url, last_refresh: now.last_refresh } };
       },
     };
+  }
+  if (harness === "pi" && cred.provider === "custom") {
+    // an Other AI: a provider of its own in models.json, in a PI_CODING_AGENT_DIR of its own; its models are "custom/<model>"
+    const custom = otherAI(cred)!;
+    const home = at.connectionHome;
+    const id = (cred.model ?? custom.model).replace(/^custom\//, "");
+    const models = { providers: { custom: { name: "Other AI", baseUrl: custom.baseUrl, api: "openai-completions", apiKey: "$CUSTOM_API_KEY", models: [{ id }] } } };
+    await at.fs.write(at.fs.join(home, "models.json"), JSON.stringify(models, null, 2), 0o600);
+    await copyConfig(at, "settings.json");
+    for (const name of ["skills", "AGENTS.md", "extensions", "prompts"]) await at.fs.link(at.fs.join(at.baseHome, name), at.fs.join(home, name));
+    return { env: { PI_CODING_AGENT_DIR: home, CUSTOM_API_KEY: custom.key }, refreshed: none };
+  }
+
+  if (harness === "qwen") {
+    // a key only works with its auth type picked in settings.json: the agent's settings, with that set
+    const home = at.connectionHome;
+    const settings = parseJson(await at.fs.read(at.fs.join(at.baseHome, "settings.json"))) ?? {};
+    settings.security = { ...settings.security, auth: { ...settings.security?.auth, selectedType: "openai" } };
+    const custom = otherAI(cred);
+    const model = cred.model ?? custom?.model;
+    if (model) settings.model = { ...settings.model, name: model };
+    await at.fs.write(at.fs.join(home, "settings.json"), JSON.stringify(settings, null, 2), 0o600);
+    const base = custom ? custom.baseUrl : cred.provider === "openrouter" ? "https://openrouter.ai/api/v1" : null;
+    return { env: { QWEN_HOME: home, OPENAI_API_KEY: custom ? custom.key : need(s.key, "key"), ...(base ? { OPENAI_BASE_URL: base } : {}), ...(model ? { OPENAI_MODEL: model } : {}) }, refreshed: none };
+  }
+
+  // the rest take a key from the run's environment (2026-12-08: checked over ACP for each harness and provider)
+  if (cred.kind === "key" && support.how === "env") {
+    const custom = otherAI(cred);
+    if (custom && harness === "opencode") {
+      // a provider of its own, through the AI SDK's OpenAI-compatible package; its models are "custom/<model>"
+      const id = (cred.model ?? custom.model).replace(/^custom\//, "");
+      const provider = { npm: "@ai-sdk/openai-compatible", name: "Other AI", options: { baseURL: custom.baseUrl, apiKey: "{env:CUSTOM_API_KEY}" }, models: { [id]: { name: id } } };
+      return { env: { CUSTOM_API_KEY: custom.key, OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { custom: provider }, model: `custom/${id}` }) }, refreshed: none };
+    }
+    if (custom && harness === "goose") {
+      // Goose's OpenAI provider pointed at the address: host, then the path to chat completions
+      const u = new URL(custom.baseUrl);
+      const path = `${u.pathname.replace(/^\/+|\/+$/g, "")}/chat/completions`.replace(/^\//, "");
+      return { env: { GOOSE_PROVIDER: "openai", OPENAI_HOST: u.origin, OPENAI_BASE_PATH: path, OPENAI_API_KEY: custom.key, GOOSE_MODEL: cred.model ?? custom.model }, refreshed: none };
+    }
+    const key = need(s.key, "key");
+    if (harness === "opencode") {
+      const keyVar = support.env![0];
+      // without a model it runs OpenCode's own free one, not this key's (its models are "provider/model")
+      return { env: { [keyVar]: key, ...(cred.model ? { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: cred.model }) } : {}) }, refreshed: none };
+    }
+    if (harness === "goose") {
+      const keyVar = support.env![2];
+      return { env: { GOOSE_PROVIDER: cred.provider, [keyVar]: key, ...(cred.model ? { GOOSE_MODEL: cred.model } : {}) }, refreshed: none };
+    }
+    return { env: Object.fromEntries((support.env ?? []).map((v) => [v, key])), refreshed: none };
   }
   throw new Error(`${harnessLabel(harness)} can't use model connections yet`);
 }

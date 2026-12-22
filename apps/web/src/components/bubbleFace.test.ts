@@ -137,3 +137,34 @@ it("knows when the pointer is over a bubble (its box plus 4 px)", () => {
   expect(over(95, 50, 100, 40, 40)).toBe(false);
   expect(over(140, 84, 100, 40, 40)).toBe(true);
 });
+
+describe("chasing the pointer (the onboarding bubble)", () => {
+  // long enough for every idle clip, whichever it starts on
+  const all = IDLE_SEQ.reduce((n, c) => n + CLIPS[c].d * 1000, 0) + 2000;
+
+  it("looks the pointer's way through the whole idle order, without the clips' own spin", () => {
+    for (const shape of ["round", "egg"] as const)
+      for (const side of [-1, 1]) {
+        const f = freshFace(0, () => 0);
+        for (let t = 0; t <= all; t += 16) {
+          faceStep(f, t, true, [side, 0], shape, false, true);
+          if (t < 1000) continue;
+          expect(f.out[0] * side).toBeGreaterThan(20);
+          expect(Math.abs(f.spin)).toBeLessThan(1);
+        }
+      }
+  });
+
+  it("eases back to idling when the pointer leaves, with no jump", () => {
+    const f = freshFace(0, () => 0);
+    let t = 0;
+    for (; t <= 11000; t += 16) faceStep(f, t, true, [-1, 0], "egg", false, true);
+    let last = f.out[0];
+    for (; t <= 13000; t += 16) {
+      faceStep(f, t, true, null, "egg", false, true);
+      expect(Math.abs(f.out[0] - last)).toBeLessThan(12);
+      last = f.out[0];
+    }
+    expect(f.hold).toBe(0);
+  });
+});

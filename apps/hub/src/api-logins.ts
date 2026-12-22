@@ -60,7 +60,7 @@ export function registerLoginsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const c = need(req, reply, { owner: true });
     if (!c) return;
     const { itemId, agentId } = req.params as { itemId: string; agentId: string };
-    hub.logins.forget(c.workspaceId, itemId, agentId);
+    hub.logins.forget(c.workspaceId, itemId, agentId, c.actor.id);
     return { ok: true };
   });
 
@@ -75,6 +75,7 @@ export function registerLoginsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (!body) return;
     try {
       const r = await hub.logins.request(agent, body.site, body.account || undefined, h.requesterOf(c));
+      if ("vault" in r) return r.vault;
       if ("asked" in r) return { status: "asked", approvalId: r.asked, message: `Asked the person whether you may use the ${r.login.title} login. The card already asks them, so end your turn now without a reply; you'll get a message with their answer.` };
       return { status: r.filled.filled.length ? "filled" : "not_filled", message: hub.logins.say(r.login, r.filled) };
     } catch (err) {

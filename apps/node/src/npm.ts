@@ -67,7 +67,8 @@ export function withHarnessBin(bin: string, pathVar: string | undefined): string
 
 /** npm's arguments to install `pkg` into `prefix`, and nowhere else. */
 export function npmInstallArgs(prefix: string, pkg: string): string[] {
-  return ["install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", "--no-update-notifier", pkg];
+  // one harness may be more than one package ("@earendil-works/pi-coding-agent pi-acp")
+  return ["install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", "--no-update-notifier", ...pkg.split(/\s+/).filter(Boolean)];
 }
 
 /** What went wrong with an install, in plain words, from npm's output. */

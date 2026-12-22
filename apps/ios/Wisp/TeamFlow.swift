@@ -223,6 +223,8 @@ extension ChannelTeam {
   static func stepGraph(_ steps: [Step]) -> StepGraph {
     let ids = steps.map(\.id)
     let known = Set(ids)
+    // ids are meant to be unique, but a team saved by an older or buggy client may repeat one;
+    // Dictionary(uniqueKeysWithValues:) would crash the app on it, so the first one wins (as in byId)
     var outs = Dictionary(ids.map { ($0, [String]()) }, uniquingKeysWith: { a, _ in a })
     var ins = outs, back = outs
     let byId = Dictionary(steps.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

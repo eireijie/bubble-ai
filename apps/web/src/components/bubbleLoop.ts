@@ -20,7 +20,7 @@ import {
 } from "./bubbleMath.ts";
 import { blinkClosed, faceMoving, faceStep, freshFace, gaze, over as overBox, tapFace, COMPACT_BELOW, REST_POSE, type Face } from "./bubbleFace.ts";
 import { eyePath, type EyeMode } from "./bubbleEyes.ts";
-import { placedEyes } from "./bubbleRim.ts";
+import { eyeClip, placedEyes } from "./bubbleRim.ts";
 import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { seqLookAt, type SeqLook } from "./bubbleSequence.ts";
 import { dotPx, pop as popAt } from "./bubbleFx.ts";
@@ -59,8 +59,10 @@ export interface BubbleOpts {
   moving: boolean;
   /** turns toward the pointer while hovered */
   follow: boolean;
-  /** a click pokes it */
-  interactive: boolean;
+  /** with follow: turns toward the pointer anywhere on the page, not only over it (the onboarding bubble) */
+  chase?: boolean;
+  /** a click pokes it ("spin": every click is a full turn) */
+  interactive: boolean | "spin";
   /** the agent's sequences in a chat ("agentId|channelId") */
   seq: string | null;
   /** working with no sequence of its own: it shows the look for this state (bubbleWork.ts) */
@@ -222,6 +224,8 @@ function paint(l: Live, f: Frame) {
   // slid off the rim if the turn would put an eye on it (bubbleRim.ts); a spin goes on after, the clip at the rim catches it
   const outlines = placedEyes(o.shape, S, [f.yaw, f.pitch, roll], f.spin ?? 0, f.blink, mode, expr);
   const seen = !m || m.face;
+  // resting and small poses are cut at the rim's inner edge; in a full turn the eyes go right out to the body's outline
+  write(l, p.eyes[0]?.parentElement as SVGElement | null, "clip-path", eyeClip(o.shape, S, f.spin ?? 0));
   for (let i = 0; i < p.eyes.length && i < 2; i++) {
     const d = seen ? eyePath(outlines[i]) : "";
     if (p.eyes[i].getAttribute("d") !== d) p.eyes[i].setAttribute("d", d);
@@ -354,7 +358,7 @@ function still(l: Live) {
 function startPoke(l: Live, t: number) {
   if (!l.o.moving || motionReduced() || seqFor(l.o.seq)) return;
   l.pk = (l.pk + 1) % POKES.length;
-  l.poke = { kind: POKES[l.pk], at: t };
+  l.poke = { kind: l.o.interactive === "spin" ? "spin" : POKES[l.pk], at: t };
   wakeLoop();
 }
 
@@ -418,7 +422,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   if (t - l.rb >= 0.26) l.fm.release();
   l.fm.step(dt);
   if (l.painted && !playing && !hasPoke && now >= l.face.playUntil && !faceMoving(l.face, now) && !l.swapAt && t - l.rb >= 0.3 && !l.fm.moving) return false;
-  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW);
+  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW, !!o.chase);
   l.pose = [l.face.out[0], l.face.out[1], l.face.out[2], 1];
   l.cx += ((target ? target[0] * 2 : 0) - l.cx) * k;
   l.cy += ((target ? target[1] * 2 : 0) - l.cy) * k;
@@ -570,11 +574,11 @@ function loop(ms: number) {
       if (l.hover) l.hover = false;
       continue;
     }
-    // only the bubble under the pointer (its box plus 4 px) follows it
+    // only the bubble under the pointer (its box plus 4 px) follows it; a chasing one follows it anywhere
     if (dirty) {
       const r = l.p.root.getBoundingClientRect();
       l.rect = r;
-      l.hover = l.o.follow && !pointerGone && overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size);
+      l.hover = l.o.follow && !pointerGone && (!!l.o.chase || overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size));
     } else l.rect = aims(l, ms) ? l.p.root.getBoundingClientRect() : null;
   }
   for (const l of bubbles.values()) {

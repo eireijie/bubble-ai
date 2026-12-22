@@ -323,8 +323,10 @@ async function startLocalHub(onStarting = () => {}) {
   hub.start(found.node, found.wispDir, ["hub", "start"], { ...found.env, PORT: String(PORT) });
   hubBy = "app";
   if (await waitFor(LOCAL_HUB, 90_000)) return {};
+  // say what happened, not the page's title again
+  const problem = hub.state === "error" ? "It stopped while starting." : "It didn't answer within 90 seconds.";
   hub.stop();
-  return { problem: "The server didn't start.", log: hub.tail() };
+  return { problem, log: hub.tail() };
 }
 
 /** Find or start the hub for the saved choice, then show it. */
@@ -662,7 +664,7 @@ function showCodeWindow(change) {
     title: change ? "Change Screen Code" : "Screen Code",
     icon: ICON,
     show: false,
-    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#18181b" : "#ffffff",
+    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff",
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
   });
   codeWin.setMenuBarVisibility(false);
@@ -744,7 +746,7 @@ function showRemovalWindow() {
     title: "Remove Bubble AI",
     icon: ICON,
     show: false,
-    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#18181b" : "#ffffff",
+    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff",
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
   });
   removeWin.setMenuBarVisibility(false);

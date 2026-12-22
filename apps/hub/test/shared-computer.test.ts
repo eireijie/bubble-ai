@@ -56,19 +56,20 @@ describe("the shared computer", () => {
     expect(sharedSize(undefined)).toEqual({ cpus: 2, memoryGb: 2 });
   });
 
-  it("isn't made for a new agent unasked: it works on its device directly, and nothing starts", async () => {
-    expect(agentDefaults(hub.store, ws).computer).toBe("device");
+  it("is where a new agent works by default, on the server beside its AI, off until a task needs it", async () => {
+    expect(agentDefaults(hub.store, ws).computer).toBe("shared");
     const started = vi.spyOn(hub.computers, "startInBackground");
     const a = await owner.request("POST", "/api/agents", { handle: "plain", name: "Plain", harness: "custom", useDefaults: true });
-    const m = await member.request("POST", "/api/agents", { handle: "mplain", name: "MPlain", harness: "custom", useDefaults: true });
-    expect(a.computerId).toBeNull();
-    expect(a.nodeId).toBeTruthy();
-    expect(hub.store.agent(a.id)!.settings.headless).toBeUndefined();
-    expect(m.computerId).toBeNull();
-    expect(hub.store.setting(ws, SHARED_KEY)).toBeNull();
-    expect(hub.store.computers(ws).filter((c) => c.kind === "vm")).toEqual([]);
+    const shared = hub.store.setting(ws, SHARED_KEY)!;
+    expect(a.computerId).toBe(shared);
+    // its AI runs on the server, never on the device someone happened to set up from
+    expect(a.nodeId).toBe(home);
+    expect(hub.store.computer(shared)).toMatchObject({ kind: "vm", nodeId: home, status: "stopped" });
     expect(started).not.toHaveBeenCalled();
     started.mockRestore();
+    // cleaned up so the next tests start from no shared computer
+    await hub.computers.remove(hub.store.computer(shared)!);
+    hub.store.setSetting(ws, SHARED_KEY, null);
   });
 
   it("is made when a task needs a screen, for an owner's agent on the device that can run it", async () => {
