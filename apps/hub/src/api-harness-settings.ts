@@ -1,8 +1,10 @@
 import type { FastifyReply, FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { ACCOUNT_ID, HarnessAccountOp, HarnessSettingsChange, SETTINGS_HARNESSES, describeChange, harnessLabel, type HarnessSettings, type HarnessSkillFile } from "@bubble-ai/core";
+import { ACCOUNT_ID, HARNESS_IDS, HarnessAccountOp, harnessInfo, HarnessSettingsChange, SETTINGS_HARNESSES, describeChange, harnessLabel, type HarnessSettings, type HarnessSkillFile } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
+import { bearer, sha } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
+import { sessionName } from "./terminals.ts";
 import type { Hub } from "./hub.ts";
 
 interface Helpers {
@@ -85,6 +87,40 @@ export function registerHarnessSettingsApi(app: FastifyInstance, hub: Hub, h: He
     }
     // a sign-in can wait on a person typing a code, but each step answers right away
     return ask<unknown>(n.id, reply, (requestId) => ({ type: "harness_account", requestId, harness, action }), 30_000);
+  });
+
+  /**
+   * Advanced, on a harness's setup page: a terminal on your device running that harness's own setup
+   * or settings screen (HARNESSES[].settings, from Bubble AI's list). Needs no Code mod; the device's
+   * screen code still applies. One pane per harness, so opening it again picks up where it was.
+   */
+  app.post("/api/nodes/:id/harness-terminal/:harness", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const p = req.params as { id: string; harness: string };
+    const n = myDevice(c, p.id, reply);
+    if (!n) return;
+    const harness = parse(z.enum(HARNESS_IDS as [string, ...string[]]), p.harness, reply);
+    // `look`: only the computer it opens on (whether it asks for a code), before asking for the code;
+    // `agentId`: one agent's setup, so it opens on that agent's account and sign-in
+    const body = parse(z.object({ code: z.string().min(1).max(200).optional(), look: z.boolean().optional(), agentId: z.string().max(64).optional() }), req.body ?? {}, reply);
+    if (!harness || !body) return;
+    if (!harnessInfo(harness)?.settings) return reply.code(400).send({ error: `${harnessLabel(harness)} has no settings screen` });
+    const agent = body.agentId ? store.agent(body.agentId) : undefined;
+    if (body.agentId && (!agent || agent.workspaceId !== c.workspaceId || agent.nodeId !== n.id || agent.harness !== harness)) return reply.code(400).send({ error: `that agent doesn't use ${harnessLabel(harness)} on ${n.name}` });
+    // the device's own computer, made here like a first Watch or terminal makes it
+    const comp = store.computersOnNode(n.id).find((x) => x.kind === "device") ?? store.createComputer({ workspaceId: c.workspaceId, name: n.name, kind: "device", nodeId: n.id, config: {} });
+    hub.computers.changed(comp.id);
+    const target = { id: comp.id, name: comp.name, kind: comp.kind, nodeId: n.id, online: hub.computers.online(comp), code: hub.computers.codeKind(comp) };
+    if (body.look) return { target };
+    try {
+      const session = sessionName(agent ? `${harness}-setup-${agent.id}` : `${harness}-settings`);
+      const ticket = hub.terminals.ticket(comp, c.actor.id, session, body.code, undefined, harness, hub.terminalCredential(comp, c.actor.id, harness, agent), sha(bearer(req.headers.authorization)!), true, agent?.id);
+      return { session, target, url: `/ws/terminals/${comp.id}?ticket=${ticket}` };
+    } catch (err) {
+      if (err instanceof ComputerError) return reply.code(err.status).send({ error: err.message, target });
+      throw err;
+    }
   });
 
   /** One of a harness's skills, to add it to Bubble AI's skills and give it to other agents. */

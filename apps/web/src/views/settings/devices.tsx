@@ -8,8 +8,9 @@ import { useDevices } from "../../devices.ts";
 import { useComputerMode } from "../../computerMode.ts";
 import { href } from "../../router.ts";
 import { AddDeviceDialog } from "../../components/AddDevice.tsx";
-import { AwayFromHome, awayEnabled, connectorBlocker, connectorOrigin, enableTailscale } from "../../components/Access.tsx";
+import { awayEnabled, connectorBlocker, connectorOrigin, enableTailscale } from "../../components/Access.tsx";
 import { RoleIcon, roleLabel, roleOf } from "../deviceBits.tsx";
+import { AwayStep } from "../onboarding/AwayStep.tsx";
 import { Button, CopyBlock } from "../../components/ui.tsx";
 import { Row, Toggle } from "./parts.tsx";
 import { Group, SRow, rowDomId } from "./rows.tsx";
@@ -75,16 +76,26 @@ export function AwayRow({ expanded = false }: { expanded?: boolean }) {
     } else if (info?.tailscale.serving) {
       if (info.tailscale.funnel) await useAccessStore.getState().act("unfunnel");
       await useAccessStore.getState().act("unserve");
+    } else if (info?.ownUrl) {
+      await api("PUT", "/api/reach/address", { url: null });
+      await useAccessStore.getState().refresh(true);
     } else throw new Error("This Bubble AI already uses a public address.");
   };
   return (
     <>
-      <SRow id="away" value={on ? (cloudflare ? "Cloudflare" : info?.tailscale.serving ? "Tailscale" : "Public address") : !info && failed ? "Not available" : "Off"}>
+      <SRow id="away" value={on ? (cloudflare ? "Cloudflare" : info?.tailscale.serving ? "Tailscale" : info?.ownUrl ? "Your address" : "Public address") : !info && failed ? "Not available" : "Off"}>
+        {on && allowed && !setupAway ? (
+          <button type="button" onClick={() => setSetupAway(true)} className="mr-2 h-8 rounded-md px-2.5 text-[13px] font-medium text-muted hover:bg-hover hover:text-ink">
+            Change
+          </button>
+        ) : null}
         <Toggle label="Away from home" on={on} disabled={!allowed || busy} onChange={(value) => (value ? setSetupAway(true) : void run(turnOff))} />
       </SRow>
       {(setupAway || expanded) && (
         <div className="px-4 py-4">
-          <AwayFromHome onDone={() => setSetupAway(false)} />
+          <div className="flex justify-center">
+            <AwayStep settings onDone={() => setSetupAway(false)} />
+          </div>
         </div>
       )}
       {error && (

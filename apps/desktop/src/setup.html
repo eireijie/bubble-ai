@@ -715,7 +715,7 @@
       return afterServer("Opening your Bubble AI…");
     }
     show("create");
-    err("create-error", r?.error || "The server didn't start.");
+    err("create-error", r?.error || "Something stopped it on this computer.");
     if (r?.log) { $("log").hidden = false; $("log").textContent = r.log; }
   };
   $("create-go").onclick = startWisp;

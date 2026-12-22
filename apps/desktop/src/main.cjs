@@ -352,8 +352,10 @@ async function startLocalHub(onStarting = () => {}) {
   hub.start(found.node, found.wispDir, ["hub", "start"], { ...found.env, PORT: String(PORT) });
   hubBy = "app";
   if (await waitFor(LOCAL_HUB, 90_000)) return {};
+  // say what happened, not the page's title again
+  const problem = hub.state === "error" ? "It stopped while starting." : "It didn't answer within 90 seconds.";
   hub.stop();
-  return { problem: "The server didn't start.", log: hub.tail() };
+  return { problem, log: hub.tail() };
 }
 
 /** Find or start the hub for the saved choice, then show it. */

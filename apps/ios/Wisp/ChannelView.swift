@@ -35,6 +35,8 @@ struct ChannelView: View {
   /** scrolled up away from the newest message: the ↓ shows (round 11) */
   @State private var away = false
   @State private var jumpDown = 0
+  /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
+  @State private var follower = StreamFollower()
   /** the agent's panel (board 10): how far it has slid in, while dragging and once open */
   @State private var drag: CGFloat = 0
   @State private var panelOpen = false
@@ -48,106 +50,11 @@ struct ChannelView: View {
   private var inThreads: [Agent] { store.working(in: channel.id).filter { store.activityThread[$0.id] != nil } }
 
   var body: some View {
-    ScrollViewReader { proxy in
-    ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        if list.count >= 80 && !noEarlier {
-          Button(loadingEarlier ? "Loading…" : "Show earlier messages") {
-            loadingEarlier = true
-            Task {
-              do {
-                noEarlier = !(try await store.loadEarlier(channel.id))
-                error = nil
-              } catch { self.error = error.localizedDescription }
-              loadingEarlier = false
-            }
-          }
-          .disabled(loadingEarlier)
-          .font(.footnote)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 10)
-        }
-        if store.messages[channel.id] == nil {
-          ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
-        } else if list.isEmpty && store.streaming(in: channel.id, thread: nil).isEmpty {
-          EmptyChannel(channel: current, onAddAgent: { showTeam = true }, onAddFiles: { attachTrigger += 1 }, onInvite: { showDetails = true })
-        }
-        ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
-          let prev = i > 0 ? list[i - 1] : nil
-          let next = i + 1 < list.count ? list[i + 1] : nil
-          let chat = ChatFormat.startsChat(prev, m)
-          let stamp = chat || ChatFormat.needsStamp(prev, m)
-          if chat { ChatDivider(date: m.date, onContinue: continueAction(m.conversationId)) }
-          else if stamp { TimeDivider(date: m.date) }
-          MessageRow(message: m, compact: !stamp && ChatFormat.groups(prev, m), last: next == nil || ChatFormat.breaks(m, next!) || !ChatFormat.groups(m, next!), replies: store.replyCounts[m.id] ?? 0,
-            thread: ThreadRef(channelId: channel.id, rootId: m.id), working: inThreads.filter { store.activityThread[$0.id] == m.id || (store.activityPath[$0.id] ?? []).contains(m.id) })
-            .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
-        }
-        WorkingRows(channel: current)
-        ForEach(store.streaming(in: channel.id, thread: nil)) { StreamingRow(run: $0).workingArrival() }
-        Color.clear.frame(height: 1).id(Bottom.id)
-      }
-      .padding(.bottom, 8)
-      .messageArrivals(list.last?.id, settled: settled)
-      .messageArrivals(store.streaming(in: channel.id, thread: nil).map(\.id), settled: settled)
-    }
-    .defaultScrollAnchor(.bottom)
-    .onScrollGeometryChange(for: Bool.self) { g in
-      g.contentSize.height - (g.contentOffset.y + g.containerSize.height) > 320
-    } action: { _, now in
-      if now != away { withAnimation(.easeOut(duration: 0.15)) { away = now } }
-    }
-    .onChange(of: jumpDown) { Bottom.follow(proxy) }
-    .onChange(of: list.last?.id) { Bottom.follow(proxy) }
-    .onChange(of: store.liveLength) { Bottom.follow(proxy) }
-    // a lazy stack measures tall rows (a long reply) only as they're laid out, so the first scroll
-    // to the end can land past it and show nothing; settle on the real end once layout is done
-    .task(id: list.last?.id) {
-      try? await Task.sleep(for: .milliseconds(300))
-      Bottom.follow(proxy)
-    }
-    .environment(\.scrollToMessage) { id in
-      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
-      flashed = id
-      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
-    }
-    .onChange(of: jumpTo) { _, id in
-      guard let id else { return }
-      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
-      flashed = id
-      jumpTo = nil
-      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
-    }
-    .environment(\.flashedMessage, flashed)
-    }
-    .scrollDismissesKeyboard(.interactively)
-    .safeAreaInset(edge: .bottom) {
-      if current.archivedAt != nil {
-        ArchivedBar(channel: current)
-      } else {
-        VStack(spacing: 6) {
-          // a new agent's first chat: one-tap answers, pings after its first answer, and what it set up
-          if !typing {
-            SetupTourChat(channel: current)
-            FirstChatExtras(channel: current)
-          }
-          ActivityPill(channel: current)
-          // ↓ jumps to the newest message (board 10)
-          if away && !typing {
-            Button { jumpDown += 1 } label: {
-              Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-                .frame(width: 38, height: 38).glassCircle()
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Jump to the newest message")
-            .accessibilityIdentifier("chat-jump")
-            .transition(.opacity)
-          }
-          // one pill, as on the desktop (round 10); the model is changed from the agent's profile or /model
-          composer
-        }
-        .animation(.snappy, value: store.agents.filter { $0.status == .busy }.map(\.id))
-      }
+    // the messages over the message bar, in a plain stack: a bottom safe-area inset made SwiftUI measure every
+    // row of the lazy list again whenever the bar, the keyboard or the chat changed, and long chats hung the app
+    VStack(spacing: 0) {
+      messages
+      bottomBar
     }
     .toolbar(.hidden, for: .tabBar)
     .toolbar(.hidden, for: .navigationBar)
@@ -206,6 +113,126 @@ struct ChannelView: View {
                    access: { closePanel(); tool = .access(agent) }, contextTool: { closePanel(); tool = .context(agent) }, profile: { closePanel(); showDetails = true })
       }
     })
+  }
+
+  /** The messages, newest at the bottom. */
+  private var messages: some View {
+    ScrollViewReader { proxy in
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 0) {
+        if list.count >= 80 && !noEarlier {
+          Button(loadingEarlier ? "Loading…" : "Show earlier messages") {
+            loadingEarlier = true
+            Task {
+              do {
+                noEarlier = !(try await store.loadEarlier(channel.id))
+                error = nil
+              } catch { self.error = error.localizedDescription }
+              loadingEarlier = false
+            }
+          }
+          .disabled(loadingEarlier)
+          .font(.footnote)
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 10)
+        }
+        if store.messages[channel.id] == nil {
+          ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+        } else if list.isEmpty && store.streamingIds(in: channel.id, thread: nil).isEmpty {
+          EmptyChannel(channel: current, onAddAgent: { showTeam = true }, onAddFiles: { attachTrigger += 1 }, onInvite: { showDetails = true })
+        }
+        ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
+          let prev = i > 0 ? list[i - 1] : nil
+          let next = i + 1 < list.count ? list[i + 1] : nil
+          let chat = ChatFormat.startsChat(prev, m)
+          let stamp = chat || ChatFormat.needsStamp(prev, m)
+          if chat { ChatDivider(date: m.date, onContinue: continueAction(m.conversationId)) }
+          else if stamp { TimeDivider(date: m.date) }
+          MessageRow(message: m, compact: !stamp && ChatFormat.groups(prev, m), last: next == nil || ChatFormat.breaks(m, next!) || !ChatFormat.groups(m, next!), replies: store.replyCounts[m.id] ?? 0,
+            thread: ThreadRef(channelId: channel.id, rootId: m.id), working: inThreads.filter { store.activityThread[$0.id] == m.id || (store.activityPath[$0.id] ?? []).contains(m.id) })
+            .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
+        }
+        // the live part of the chat (working avatars, replies being written) reads the streamed words in its
+        // own child views; this body only sees which runs exist, so a streamed word doesn't rebuild the list above
+        WorkingRows(channel: current)
+        ForEach(store.streamingIds(in: channel.id, thread: nil), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
+        Color.clear.frame(height: 1).id(Bottom.id)
+      }
+      // 8 of its own + the 8 the bottom safe-area inset used to add as its default spacing (Bottom.barGap)
+      .padding(.bottom, 8 + Bottom.barGap)
+      .messageArrivals(list.last?.id, settled: settled)
+      .messageArrivals(store.streamingIds(in: channel.id, thread: nil), settled: settled)
+    }
+    .defaultScrollAnchor(.bottom)
+    // only band changes reach the action, and `away` is set without an animation: an animated change here
+    // went into the scroll view's own layout pass, which re-measured the lazy list on every flip
+    .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in
+      let now = ChatScroll.away(band, was: away)
+      if now != away { away = now }
+      follower.state.away = now
+    }
+    .followsStreaming(follower)
+    .background { StreamWatch(channelId: channel.id, thread: nil, proxy: proxy, follower: follower) }
+    .onChange(of: jumpDown) { follower.reset(); Bottom.follow(proxy) }
+    .onChange(of: list.last?.id) { follower.reset(); Bottom.follow(proxy) }
+    // a lazy stack measures tall rows (a long reply) only as they're laid out, so the first scroll
+    // to the end can land past it and show nothing; settle on the real end once layout is done
+    .task(id: list.last?.id) {
+      try? await Task.sleep(for: .milliseconds(300))
+      Bottom.follow(proxy)
+    }
+    .environment(\.scrollToMessage) { id in
+      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+      flashed = id
+      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
+    }
+    .onChange(of: jumpTo) { _, id in
+      guard let id else { return }
+      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+      flashed = id
+      jumpTo = nil
+      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
+    }
+    .environment(\.flashedMessage, flashed)
+    }
+    .scrollDismissesKeyboard(.interactively)
+    // ↓ jumps to the newest message (board 10); it floats over the list, so showing it never resizes the list
+    .overlay(alignment: .bottom) {
+      ZStack {
+        if away && !typing && current.archivedAt == nil {
+          Button { jumpDown += 1 } label: {
+            Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
+              .frame(width: 38, height: 38).glassCircle()
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel("Jump to the newest message")
+          .accessibilityIdentifier("chat-jump")
+          .padding(.bottom, 6)
+          .transition(.opacity)
+        }
+      }
+      // only the button fades; the animation is scoped to it, so it never reaches the list
+      .animation(.easeOut(duration: 0.15), value: away)
+    }
+  }
+
+  /** Under the messages: the message bar and what sits over it, or the archived note. */
+  @ViewBuilder private var bottomBar: some View {
+    if current.archivedAt != nil {
+      ArchivedBar(channel: current)
+    } else {
+      VStack(spacing: 6) {
+        // a new agent's first chat: one-tap answers, pings after its first answer, and what it set up
+        if !typing {
+          SetupTourChat(channel: current)
+          FirstChatExtras(channel: current)
+        }
+        ActivityPill(channel: current)
+        // one pill, as on the desktop (round 10); the model is changed from the agent's profile or /model
+        composer
+      }
+      .animation(.snappy, value: store.agents.filter { $0.status == .busy }.map(\.id))
+    }
   }
 
   private func closePanel() {
@@ -355,6 +382,8 @@ struct ThreadView: View {
   /** in a DM's thread, what the agent runs on: the same quiet line over the message box */
   @State private var run = RunInfo()
   @State private var showRun = false
+  /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
+  @State private var follower = StreamFollower()
 
   private var root: Message? { store.message(ref.rootId, in: ref.channelId) }
   private var replies: [Message] { store.threads[ref.rootId] ?? [] }
@@ -373,6 +402,36 @@ struct ThreadView: View {
   }
 
   var body: some View {
+    // the replies over the message bar, in a plain stack (not a bottom safe-area inset): see ChannelView
+    VStack(spacing: 0) {
+      messages
+      bottomBar
+    }
+    .toolbar(.hidden, for: .tabBar)
+    .toolbar(.hidden, for: .navigationBar)
+    .background { ChatWallView(background: store.background(of: store.channels.first { $0.id == ref.channelId })) }
+    .environment(\.hasWall, true)
+    .safeAreaInset(edge: .top, spacing: 0) { chrome.background(alignment: .top) { HeaderBackdrop() } }
+    .task(id: ref) {
+      settled = false
+      await load()
+      try? await Task.sleep(for: .milliseconds(300))
+      if !Task.isCancelled { settled = true }
+    }
+    .sheet(isPresented: $showRun) {
+      if let agent = dmAgent { RunSheet(agentId: agent.id, channelId: ref.channelId, info: run) }
+    }
+    .task(id: runKey) {
+      guard let agent = dmAgent else { return }
+      await run.load(store, agent: agent, channel: ref.channelId, thread: ref.rootId)
+    }
+    .onAppear { store.openThreads[ref.rootId] = ref.channelId }
+    .onDisappear { store.openThreads[ref.rootId] = nil }
+    .messageActionsHost()
+  }
+
+  /** The thread's root and its replies, newest at the bottom. */
+  private var messages: some View {
     ScrollViewReader { proxy in
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 0) {
@@ -415,15 +474,20 @@ struct ThreadView: View {
             composerThread: ref.rootId)
             .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
         }
-        ForEach(store.streaming(in: ref.channelId, thread: ref.rootId)) { StreamingRow(run: $0).workingArrival() }
+        ForEach(store.streamingIds(in: ref.channelId, thread: ref.rootId), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
+      .padding(.bottom, Bottom.barGap)
       .messageArrivals(replies.last?.id, settled: settled)
-      .messageArrivals(store.streaming(in: ref.channelId, thread: ref.rootId).map(\.id), settled: settled)
+      .messageArrivals(store.streamingIds(in: ref.channelId, thread: ref.rootId), settled: settled)
     }
     .defaultScrollAnchor(.bottom)
-    .onChange(of: replies.last?.id) { Bottom.follow(proxy) }
-    .onChange(of: store.liveLength) { Bottom.follow(proxy) }
+    .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in
+      follower.state.away = ChatScroll.away(band, was: follower.state.away)
+    }
+    .followsStreaming(follower)
+    .background { StreamWatch(channelId: ref.channelId, thread: ref.rootId, proxy: proxy, follower: follower) }
+    .onChange(of: replies.last?.id) { follower.reset(); Bottom.follow(proxy) }
     .environment(\.scrollToMessage) { id in
       withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
       flashed = id
@@ -432,41 +496,22 @@ struct ThreadView: View {
     .environment(\.flashedMessage, flashed)
     }
     .scrollDismissesKeyboard(.interactively)
-    .safeAreaInset(edge: .bottom) {
-      if channel?.archivedAt != nil {
-        ArchivedBar(channel: channel!)
-      } else {
-        VStack(spacing: 6) {
-          if let ch = channel { ActivityPill(channel: ch, thread: ref.rootId) }
-          VStack(alignment: .leading, spacing: 0) {
-            Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count) { text, files, replyTo in
-              try await store.send(text, in: ref.channelId, thread: ref.rootId, files: files, replyTo: replyTo)
-            }
+  }
+
+  /** Under the replies: the message bar, or the archived note. */
+  @ViewBuilder private var bottomBar: some View {
+    if let channel, channel.archivedAt != nil {
+      ArchivedBar(channel: channel)
+    } else {
+      VStack(spacing: 6) {
+        if let ch = channel { ActivityPill(channel: ch, thread: ref.rootId) }
+        VStack(alignment: .leading, spacing: 0) {
+          Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count) { text, files, replyTo in
+            try await store.send(text, in: ref.channelId, thread: ref.rootId, files: files, replyTo: replyTo)
           }
         }
       }
     }
-    .toolbar(.hidden, for: .tabBar)
-    .toolbar(.hidden, for: .navigationBar)
-    .background { ChatWallView(background: store.background(of: store.channels.first { $0.id == ref.channelId })) }
-    .environment(\.hasWall, true)
-    .safeAreaInset(edge: .top, spacing: 0) { chrome.background(alignment: .top) { HeaderBackdrop() } }
-    .task(id: ref) {
-      settled = false
-      await load()
-      try? await Task.sleep(for: .milliseconds(300))
-      if !Task.isCancelled { settled = true }
-    }
-    .sheet(isPresented: $showRun) {
-      if let agent = dmAgent { RunSheet(agentId: agent.id, channelId: ref.channelId, info: run) }
-    }
-    .task(id: runKey) {
-      guard let agent = dmAgent else { return }
-      await run.load(store, agent: agent, channel: ref.channelId, thread: ref.rootId)
-    }
-    .onAppear { store.openThreads[ref.rootId] = ref.channelId }
-    .onDisappear { store.openThreads[ref.rootId] = nil }
-    .messageActionsHost()
   }
 
   private var dmAgent: Agent? { channel.flatMap { store.dmAgent($0) } }
@@ -603,11 +648,222 @@ struct HandoffBrief: View {
   }
 }
 
+/** How a chat's scroll position is read. Pure, so it can be tested. */
+enum ChatScroll {
+  /**
+   * How far from the end a chat is, in three bands. A scroll-geometry watcher reports only band changes,
+   * not every point of scrolling, and the gap between `near` and `far` keeps the ↓ button from flickering
+   * when the lazy list's measured height wobbles around one threshold.
+   */
+  enum Band: Equatable { case near, between, far }
+
+  /** further than this from the end, the ↓ button shows */
+  static let awayOn: CGFloat = 360
+  /** closer than this, it goes again */
+  static let awayOff: CGFloat = 240
+
+  /** Points from what's on screen to the end of the content (0 at the end). */
+  static func distance(contentHeight: CGFloat, offsetY: CGFloat, containerHeight: CGFloat, bottomInset: CGFloat = 0) -> CGFloat {
+    contentHeight + bottomInset - (offsetY + containerHeight)
+  }
+
+  static func distance(_ g: ScrollGeometry) -> CGFloat {
+    distance(contentHeight: g.contentSize.height, offsetY: g.contentOffset.y, containerHeight: g.containerSize.height, bottomInset: g.contentInsets.bottom)
+  }
+
+  static func band(_ distance: CGFloat) -> Band {
+    distance > awayOn ? .far : distance < awayOff ? .near : .between
+  }
+
+  /** Away from the end, with hysteresis: far turns it on, near turns it off, in between keeps what it was. */
+  static func away(_ band: Band, was: Bool) -> Bool {
+    switch band {
+    case .far: true
+    case .near: false
+    case .between: was
+    }
+  }
+
+  /**
+   * When a reply streaming in should pull the chat to its end.
+   *
+   * It used to be every streamed chunk, animated, whether or not you were at the end. Each animated
+   * scroll made the lazy list lay out and estimate rows again, the next chunk started another, and on a
+   * long chat the main thread never caught up. Now:
+   * - at most one follow per `interval`; a chunk inside it asks for one follow when the interval ends;
+   * - none while you're away from the end, or after you've scrolled yourself until you're back at it;
+   * - none when the content's height hasn't changed since the last follow (nothing new below);
+   * - none once the height comes back to one it had at an earlier follow: the lazy list is flipping between
+   *   estimates (3594, 3649, 3594, ...), and chasing it is what hung the app. A new message, a send or the
+   *   ↓ button starts following again (`reset`).
+   */
+  struct StreamFollow: Equatable {
+    /** seconds between two follows */
+    static let interval: Double = 0.18
+    /** how many heights at past follows are remembered, to spot one coming back */
+    static let remembered = 6
+    /** this close to the end, a scroll of your own that stops there lets following start again */
+    static let atEnd: CGFloat = 32
+
+    enum Decision: Equatable {
+      /** scroll to the end now, without an animation */
+      case now
+      /** ask again after this many seconds (one follow when the interval ends) */
+      case after(Double)
+      case skip
+    }
+
+    /** the chat is away from its end (the ↓ button shows) */
+    var away = false
+    /** the content's height as last laid out */
+    var height: CGFloat = 0
+    /** you scrolled yourself while it streamed: leave the scroll to you */
+    private(set) var held = false
+    /** the height came back to an earlier one: stop until something real happens */
+    private(set) var looping = false
+    private(set) var lastFollow: Double = -.infinity
+    private(set) var followed: [CGFloat] = []
+
+    /** A streamed chunk arrived at `now` (seconds, any monotonic clock). */
+    mutating func chunk(at now: Double) -> Decision {
+      if away || held || looping { return .skip }
+      let wait = Self.interval - (now - lastFollow)
+      // within a millisecond is on time (clock arithmetic leaves a few 1e-16 s over)
+      if wait > 0.001 { return .after(wait) }
+      if let last = followed.last, height == last { return .skip }
+      if followed.contains(height) { looping = true; return .skip }
+      followed.append(height)
+      if followed.count > Self.remembered { followed.removeFirst() }
+      lastFollow = now
+      return .now
+    }
+
+    /** You started dragging the chat. */
+    mutating func userScrolled() { held = true }
+
+    /** A scroll stopped this far from the end: back at the end, following starts again. */
+    mutating func scrollStopped(distance: CGFloat) {
+      if distance <= Self.atEnd { held = false }
+    }
+
+    /** Something real happened (a new message, a send, the ↓ button): follow again from here. */
+    mutating func reset() {
+      held = false
+      looping = false
+      followed = []
+      lastFollow = -.infinity
+    }
+  }
+}
+
+/**
+ * Carries out ChatScroll.StreamFollow for one chat. A class kept in @State, so its bookkeeping changes
+ * while a reply streams without making SwiftUI redraw the chat.
+ */
+@MainActor final class StreamFollower {
+  var state = ChatScroll.StreamFollow()
+  private var pending: Task<Void, Never>?
+  /** the clock chunks are timed by (seconds, monotonic); tests pass their own */
+  private let clock: () -> Double
+
+  init(clock: @escaping () -> Double = { CACurrentMediaTime() }) {
+    self.clock = clock
+  }
+
+  /** a follow is waiting for the interval to end */
+  var hasPending: Bool { pending != nil }
+
+  /** A chunk of a reply streamed in here. */
+  func chunk(_ proxy: ScrollViewProxy) {
+    chunk { Bottom.jump(proxy) }
+  }
+
+  /** A chunk streamed in; `follow` scrolls to the end, now or when the interval ends (unless cancelled first). */
+  func chunk(follow: @escaping @MainActor () -> Void) {
+    switch state.chunk(at: clock()) {
+    case .now:
+      follow()
+    case .after(let wait):
+      guard pending == nil else { return }
+      pending = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(wait))
+        guard let self, !Task.isCancelled else { return }
+        self.pending = nil
+        self.chunk(follow: follow)
+      }
+    case .skip:
+      break
+    }
+  }
+
+  /**
+   * Drops a follow waiting for the interval to end, keeping what's been learned about this chat. For when the
+   * chat goes off screen: navigation can keep it alive, and a late follow would scroll a chat no one sees.
+   */
+  func cancel() {
+    pending?.cancel()
+    pending = nil
+  }
+
+  func reset() {
+    cancel()
+    state.reset()
+  }
+}
+
+/**
+ * Watches the words streaming into one chat (or thread) and hands each change to the follower. Its own view,
+ * so a streamed word re-runs this tiny body and not the chat's, which lists every message.
+ */
+struct StreamWatch: View {
+  @Environment(Store.self) private var store
+  var channelId: String
+  var thread: String?
+  var proxy: ScrollViewProxy
+  var follower: StreamFollower
+
+  var body: some View {
+    Color.clear.frame(width: 0, height: 0)
+      .onChange(of: store.liveLength(in: channelId, thread: thread)) { follower.chunk(proxy) }
+      // another conversation in the same view: what the follower knew (and any waiting follow) was the old one's
+      .onChange(of: "\(channelId)\u{1F}\(thread ?? "")") { follower.reset() }
+      .onDisappear { follower.cancel() }
+      .accessibilityHidden(true)
+  }
+}
+
+extension View {
+  /** Tells the follower the content's height and when you scroll yourself; nothing here redraws the chat. */
+  func followsStreaming(_ follower: StreamFollower) -> some View {
+    self
+      .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in follower.state.height = height }
+      .onScrollPhaseChange { _, phase, context in
+        if phase == .interacting { follower.state.userScrolled() }
+        else if phase == .idle { follower.state.scrollStopped(distance: ChatScroll.distance(context.geometry)) }
+      }
+  }
+}
+
 /** The end of a conversation, where new messages scroll into view. */
 enum Bottom {
   static let id = "bottom"
+
+  /**
+   * The space between the last message and the message bar that `.safeAreaInset(edge: .bottom)` added as
+   * its default spacing (measured: 8 pt on iOS 26). The bar now sits under the list in a VStack, so the
+   * list keeps that space as bottom padding instead, and nothing moves.
+   */
+  static let barGap: CGFloat = 8
+
   static func follow(_ proxy: ScrollViewProxy) {
     withAnimation(Motion.settle) { proxy.scrollTo(id, anchor: .bottom) }
+  }
+
+  /** To the end without an animation, for a reply streaming in. */
+  static func jump(_ proxy: ScrollViewProxy) {
+    var t = Transaction()
+    t.disablesAnimations = true
+    withTransaction(t) { proxy.scrollTo(id, anchor: .bottom) }
   }
 }
 

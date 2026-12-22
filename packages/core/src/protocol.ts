@@ -261,6 +261,12 @@ export const NodeToHub = z.discriminatedUnion("type", [
   z.object({ type: z.literal("run_done"), runId: z.string(), finalText: z.string() }),
   /** this run's AI app takes more words while it works (`steer`) */
   z.object({ type: z.literal("run_steerable"), runId: z.string() }),
+  /**
+   * The runs this device holds right now (working on, or waiting their turn behind another), sent on
+   * connect and every few minutes: a run the hub thinks is running here that isn't in the list was
+   * lost on the way (a dropped connection, a crash), and would otherwise hold its chat forever.
+   */
+  z.object({ type: z.literal("runs_held"), runIds: z.array(z.string().max(64)).max(1000) }),
   /** `reason` is why, as a code (see runFailureReason); devices from before it send none and the hub works it out */
   z.object({ type: z.literal("run_failed"), runId: z.string(), error: z.string(), reason: z.enum(RUN_FAILURE_REASONS).optional() }),
   z.object({ type: z.literal("git_done"), requestId: z.string(), ok: z.boolean(), output: z.string() }),
@@ -341,6 +347,10 @@ export const HubToNode = z.discriminatedUnion("type", [
     code: z.string().max(200).optional(),
     /** a harness's CLI to start in a plain shell (an id from HARNESSES) */
     launch: z.string().max(40).optional(),
+    /** start that harness's own settings screen (HARNESSES[].settings) instead of its CLI */
+    settings: z.boolean().optional(),
+    /** that screen is one agent's setup: it opens on that agent's account (its own folder) */
+    agentId: z.string().max(64).optional(),
     /** the model sign-in that CLI uses */
     credential: RunCredential.optional(),
     /** a VM's agents run that harness on this device, signed in there: its name */

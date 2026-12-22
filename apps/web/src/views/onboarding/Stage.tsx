@@ -197,9 +197,6 @@ export function Stage({
     };
   }, []);
 
-  // Each step starts at its heading, including after scrolling a long advanced step.
-  useLayoutEffect(() => { stageRef.current?.scrollTo({ top: 0, left: 0, behavior: "auto" }); }, [page]);
-
   const pages: (Page & { cls: string })[] = [
     ...(shown.prev ? [{ ...shown.prev, cls: shown.dir > 0 ? "ob-out-l" : "ob-out-r" }] : []),
     { id: page, el: children, cls: shown.prev ? (shown.dir > 0 ? "ob-in-r" : "ob-in-l") : "ob-in-first" },
@@ -217,7 +214,7 @@ export function Stage({
         aria-label="Back"
         tabIndex={onBack ? 0 : -1}
         aria-hidden={!onBack}
-        className="ob-back safe-top fixed left-4 top-4 z-10 grid size-9 place-items-center max-sm:left-3 max-sm:top-3 max-sm:size-11 rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="ob-back safe-top fixed left-4 top-4 z-10 grid size-[34px] place-items-center rounded-lg text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40"
         data-on={onBack ? "" : undefined}
       >
         <ChevronLeft size={18} />
@@ -231,11 +228,12 @@ export function Stage({
         <div ref={bub} className="ob-bubble" style={{ width: DRAWN, height: DRAWN, opacity: hidden ? 0 : 1 }} data-bub-main="">
           <div ref={body} className="ob-bubble-body">
             {onBubble ? (
-              <button type="button" onClick={onBubble} aria-label={bubbleLabel ?? "Change its colour"} className="block rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring/40">
-                <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" follow={false} interactive />
+              <button type="button" onClick={onBubble} aria-label={bubbleLabel ?? "Spin"} className="block rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring/40">
+                {/* follows the pointer anywhere on the page; a click turns it all the way round, like a sphere */}
+                <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero chase interactive="spin" />
               </button>
             ) : (
-              <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" follow={false} />
+              <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero chase />
             )}
           </div>
         </div>

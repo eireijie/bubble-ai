@@ -109,7 +109,17 @@ final class Store {
   var activityRun: [String: String] = [:]
   var activitySince: [String: Date] = [:]
   /** replies being written right now, by run, until the posted message replaces them */
-  var liveRuns: [String: LiveRun] = [:]
+  var liveRuns: [String: LiveRun] = [:] {
+    didSet {
+      let slots = LiveSlot.of(liveRuns)
+      if slots != liveSlots { liveSlots = slots }
+    }
+  }
+  /**
+   * Which runs are writing where, without their words: changes only when a run starts or ends. A chat's
+   * list reads this, not liveRuns, so a streamed word redraws the reply being written and not every message.
+   */
+  private(set) var liveSlots: [LiveSlot] = []
   /** the message each composer is replying to, by conversation (ComposerDrafts.key) */
   var replying: [String: ReplyTarget] = [:]
   var connected = false
@@ -747,6 +757,15 @@ final class Store {
     ended.end(store: self)
   }
 
+  /**
+   * Set what's known about an agent's work, only when it changed. A run event comes with every few words of a
+   * reply, and writing the same value back still tells SwiftUI it changed: the open chat reads these, so each
+   * chunk redrew its whole message list.
+   */
+  private func note<V: Equatable>(_ values: ReferenceWritableKeyPath<Store, [String: V]>, _ agentId: String, _ value: V?) {
+    if self[keyPath: values][agentId] != value { self[keyPath: values][agentId] = value }
+  }
+
   func handle(_ data: Data) {
     guard let env = try? Wire.decoder.decode(Envelope.self, from: data) else { return }
     let d = Wire.decoder
@@ -829,9 +848,9 @@ final class Store {
     case "run_event":
       guard let e = try? d.decode(RunEvent.self, from: data) else { return }
       onCallRunEvent?(CallRunEvent(runId: e.runId, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text, tool: e.event.name, file: e.event.file, detail: e.event.query.map { String($0.prefix(60)) }))
-      activityChannel[e.agentId] = e.channelId
-      activityThread[e.agentId] = e.threadId
-      activityPath[e.agentId] = e.threadPath ?? []
+      note(\.activityChannel, e.agentId, e.channelId)
+      note(\.activityThread, e.agentId, e.threadId)
+      note(\.activityPath, e.agentId, e.threadPath ?? [])
       if let run = e.runId, activityRun[e.agentId] != run {
         activityRun[e.agentId] = run
         activitySteps[e.agentId] = []
@@ -844,13 +863,13 @@ final class Store {
       }
       switch e.event.type {
       case "status":
-        activity[e.agentId] = e.event.text
+        note(\.activity, e.agentId, e.event.text)
         if let text = e.event.text, text != "started" { addStep(text, for: e.agentId) }
       case "tool_call":
         let line = CallActivity.line(tool: e.event.name ?? "", file: e.event.file)
-        activity[e.agentId] = line
+        note(\.activity, e.agentId, line)
         addStep(line, for: e.agentId)
-      case "text": activity[e.agentId] = "Writing…"
+      case "text": note(\.activity, e.agentId, "Writing…")
       default: break
       }
     case "features":

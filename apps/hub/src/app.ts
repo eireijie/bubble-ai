@@ -88,6 +88,7 @@ export async function buildHub(opts: HubOptions) {
   vaults.redact = (wsId, text) => hub.redact(wsId, text);
   hub.id = stableHubId(path.resolve(opts.dataDir));
   hub.reach.cloudflare.configure(path.resolve(opts.dataDir));
+  hub.reach.configureOwn(path.resolve(opts.dataDir));
   // tokens and passwords are kept encrypted; ones saved in plain text by earlier versions are sealed now
   hub.secrets.configure(path.resolve(opts.dataDir));
   hub.models.sealSaved();

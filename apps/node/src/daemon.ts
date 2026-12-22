@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
-import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent } from "@bubble-ai/adapters";
+import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, codexConnectionArgs } from "@bubble-ai/adapters";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
 import { MEMORY_ANSWER_MAX, memoryPrompt } from "@bubble-ai/core/src/memory-import.ts";
@@ -18,7 +18,7 @@ import { type RemoteDesktopConfig } from "./computers/remote-desktop.ts";
 import type { RustdeskConfig } from "./rustdesk.ts";
 import { detectRemoteApps } from "./remote-apps.ts";
 import { ScreenLock, type ScreenCode } from "./screen-lock.ts";
-import { Terminals, sessionName, shellQuote, vmShell } from "./terminals.ts";
+import { Terminals, deviceShell, sessionName, shellQuote, tmuxSocket, vmShell } from "./terminals.ts";
 import { HarnessLogins } from "./harness-login.ts";
 import { ModelLogins } from "./model-login.ts";
 import { importCodexSignin, SharedSignins } from "./shared-signin.ts";
@@ -27,10 +27,11 @@ import { screenSlug } from "./computers/agent-screens.ts";
 import { mcpBundle } from "./vm-tools.ts";
 import { NO_NODE, findNpmDir, harnessPrefix, npmInstall, prefixBin, withDir, withHarnessBin } from "./npm.ts";
 import { HERMES_PIN, hermesBinDir, installHermes } from "./hermes-install.ts";
-import { GOOSE_RELEASE, installRelease, type PinnedRelease } from "./release-install.ts";
+import { CURSOR_RELEASE, GOOSE_RELEASE, installRelease, type PinnedRelease } from "./release-install.ts";
+import { installUvTool } from "./uv-install.ts";
 
 /** Harnesses installed from a pinned GitHub release (HARNESSES[].install.installer "release"). */
-const RELEASES: Record<string, PinnedRelease> = { goose: GOOSE_RELEASE };
+const RELEASES: Record<string, PinnedRelease> = { goose: GOOSE_RELEASE, cursor: CURSOR_RELEASE };
 import { discoverAgents, readDiscovered } from "./discover.ts";
 import { agentFolder } from "./agent-dir.ts";
 import { cacheEnv, namedFolders } from "./agent-folders.ts";
@@ -41,6 +42,8 @@ import { DeviceMcp } from "./device-mcp.ts";
 
 /** How often a device looks again at whether its harnesses are signed in (someone may do it in a terminal). */
 const SIGN_IN_CHECK_MS = 20_000;
+/** How often the hub hears which runs are still here, so one lost on the way doesn't hold its chat. */
+const RUNS_HELD_MS = 2 * 60_000;
 /** How often a Mac looks again at its Apple permissions (someone may change them in System Settings). */
 const APPLE_CHECK_MS = 60_000;
 /** How often the connection to the hub is checked for life. */
@@ -130,6 +133,7 @@ export class NodeDaemon {
   private aborts = new Map<string, AbortController>();
   /** runs whose app takes more words while it works, and how to send them */
   private steers = new Map<string, (text: string) => Promise<boolean>>();
+  private heldTimer: ReturnType<typeof setInterval> | null = null;
   /** Claude Code processes kept per chat between messages, when that's on */
   private live: LiveSessions | null;
   /** agents whose harness is running right here (not in a VM), with how many runs each: they may use this screen */
@@ -311,20 +315,26 @@ export class NodeDaemon {
   private async openTerminal(msg: Extract<HubToNode, { type: "term_open" }>) {
     const { termId, computer } = msg;
     const closed = (error?: string, exited?: boolean) => this.send({ type: "term_closed", termId, error, exited });
-    if (computer.kind === "device" || msg.takeover) return closed(HOST_CONTROL_REMOVED);
+    if ((computer.kind === "device" && !(msg.settings && msg.launch)) || msg.takeover) return closed(HOST_CONTROL_REMOVED);
     if (this.local.paused) return closed("the device is paused");
-    if (computer.kind !== "vm") return closed("this computer has no terminal here");
+    if (computer.kind !== "vm" && computer.kind !== "device") return closed("this computer has no terminal here");
     const session = sessionName(msg.session);
-    const key = `vm:${computer.id}:${session}`;
+    const key = `${computer.kind}:${computer.id}:${session}`;
     const command = async () => {
       // a harness's CLI in the pane: only ones from Bubble AI's own list, by name
       const harness = msg.launch ? HARNESSES.find((h) => h.id === msg.launch) : undefined;
       if (msg.launch && !harness) throw new Error(`${msg.launch} isn't a harness Bubble AI knows`);
-      const vm = await this.computers.vm(computer);
-      if (!vm) throw new Error("this VM isn't on this device");
-      await vm.ready();
-      const pane = harness ? await this.terminalLaunch(harness.id, harness.binary, msg.credential, vm, computer.name, msg.harnessOn) : null;
-      const cmd = vmShell({ bin: vm.engine.bin, name: vm.name, user: vm.user, home: vm.home }, session, pane?.launch);
+      const vm = computer.kind === "vm" ? await this.computers.vm(computer) : null;
+      if (computer.kind === "vm" && !vm) throw new Error("this VM isn't on this device");
+      await vm?.ready();
+      // on this device itself only an AI app's own setup screen, never a shell or the app as people type it
+      if (!vm && !harness?.settings) throw new Error(HOST_CONTROL_REMOVED);
+      // its own settings screen (Advanced on its setup page), or the command people type (not its ACP adapter)
+      const run = harness ? (msg.settings ? harness.settings : undefined) ?? harness.cli ?? harness.binary : "";
+      // one agent's setup: on that agent's account (its own folder), not the shared one
+      const account = harness && msg.settings && msg.agentId && !vm ? this.accounts.accountOf(msg.agentId, harness.id) : undefined;
+      const pane = harness ? await this.terminalLaunch(harness.id, run, msg.credential, vm, computer.name, msg.harnessOn, account) : null;
+      const cmd = vm ? vmShell({ bin: vm.engine.bin, name: vm.name, user: vm.user, home: vm.home }, session, pane?.launch) : deviceShell(session, { launch: pane?.launch, only: true, socket: tmuxSocket(this.cfg.dir) });
       return { ...cmd, ended: pane?.ended };
     };
     const opening: { end?: boolean; gone?: boolean } = {};
@@ -357,7 +367,7 @@ export class NodeDaemon {
    * own sign-in there. A VM's harness with neither is said in plain words instead of opening its own
    * sign-in prompt.
    */
-  private async terminalLaunch(harness: string, binary: string, cred: RunCredential | undefined, vm: DockerVm | null, where: string, harnessOn?: string): Promise<{ launch: string; ended?: () => void }> {
+  private async terminalLaunch(harness: string, binary: string, cred: RunCredential | undefined, vm: DockerVm | null, where: string, harnessOn?: string, account?: string): Promise<{ launch: string; ended?: () => void }> {
     const label = harnessLabel(harness);
     const support = cred ? credentialSupport(harness, cred.provider, cred.kind) : null;
     // PowerShell has no `. file` for the variables: Windows CLIs use their own sign-in
@@ -367,19 +377,28 @@ export class NodeDaemon {
         if (harnessOn) throw new Error(`The agents on ${where} run ${label} on ${harnessOn}, signed in there. ${where} needs its own ${label} sign-in.`);
         throw new Error(`${label} isn't signed in on ${where}. Connect a model for it in Settings → Models, or sign in to ${label} once from an agent's page → Computer.`);
       }
-      return { launch: binary };
+      // an agent's own account: its folder's variable in front of the command (not on Windows' PowerShell)
+      const env = !vm && process.platform !== "win32" ? this.accounts.env(harness, account) : {};
+      return { launch: [...Object.entries(env).map(([k, v]) => `${k}=${shellQuote(v)}`), binary].join(" ") };
     }
     const id = safeId(cred.connectionId);
     this.keepConnections?.add(id);
     const files = vm ? vmCredentialFs(vm) : localCredentialFs;
-    const baseHome = vm ? `${vm.home}/${VM_HARNESS_DIR[harness] ?? ".config"}` : this.accounts.dir(harness, this.accounts.accountOf("", harness));
+    const baseHome = vm ? `${vm.home}/${VM_HARNESS_DIR[harness] ?? ".config"}` : this.accounts.dir(harness, account ?? this.accounts.accountOf("", harness));
     const connectionHome = vm ? `${vm.home}/.bubble-ai/connections/${id}/${harness}` : path.join(this.cfg.dir, "connections", id, harness);
     let prepared: PreparedCredential;
+    // flags after the command: Codex's provider entry for an Other AI or OpenRouter, as its runs get
+    let flags: string[] = [];
     try {
       prepared = await prepareCredential(harness, cred, { fs: files, baseHome, connectionHome });
-      // Codex's own screen reads a key only from auth.json (CODEX_API_KEY is for `codex exec`), so it
-      // gets one in the connection's folder, as `codex login --with-api-key` writes it
-      if (harness === "codex" && cred.kind === "key") {
+      // the agent's own account folder, unless the connection brings a folder of its own
+      if (!vm) prepared = { ...prepared, env: { ...this.accounts.env(harness, account), ...prepared.env } };
+      if (harness === "codex" && cred.kind === "key" && (cred.provider === "custom" || cred.provider === "openrouter")) {
+        const model = cred.provider === "custom" ? (cred.model ?? cred.secret.model) : undefined;
+        flags = [...codexConnectionArgs({ provider: cred.provider, kind: cred.kind }, prepared.env), ...(model ? ["-m", model] : [])];
+      } else if (harness === "codex" && cred.kind === "key") {
+        // Codex's own screen reads an OpenAI key only from auth.json (CODEX_API_KEY is for `codex exec`), so it
+        // gets one in the connection's folder, as `codex login --with-api-key` writes it
         if (cred.provider !== "openai") throw new Error(`Codex's own screen can't use ${withArticle(providerLabel(cred.provider))} key`);
         await files.write(files.join(connectionHome, "auth.json"), JSON.stringify({ auth_mode: "apikey", OPENAI_API_KEY: cred.secret.key }, null, 2), 0o600);
         for (const name of ["config.toml", "skills", "AGENTS.md", "rules", "prompts"]) await files.link(files.join(baseHome, name), files.join(connectionHome, name)).catch(() => {});
@@ -397,7 +416,7 @@ export class NodeDaemon {
         .refreshed()
         .then((secret) => secret && this.send({ type: "credential_refreshed", connectionId: cred.connectionId, terminal: true, secret }))
         .catch(() => {});
-    return { launch: `(. ${shellQuote(file)}; ${binary})`, ended };
+    return { launch: `(. ${shellQuote(file)}; ${[binary, ...flags.map(shellQuote)].join(" ")})`, ended };
   }
 
   /** A code was entered for this screen: tell its owner when it was wrong. */
@@ -484,6 +503,7 @@ export class NodeDaemon {
   async stop(wait = 5000) {
     this.stopped = true;
     if (this.signInTimer) clearInterval(this.signInTimer);
+    if (this.heldTimer) clearInterval(this.heldTimer);
     if (this.appleTimer) clearInterval(this.appleTimer);
     fs.unwatchFile(this.configFile, this.onLocalChange);
     for (const a of this.aborts.values()) a.abort();
@@ -653,6 +673,9 @@ export class NodeDaemon {
       this.send({ type: "hello", nodeName: this.cfg.name, agents: agents.map((a) => a.id), version: v, runs: [...this.held, ...owed], cut });
       if (cut.length) this.confirm(null, cut);
       this.flushOutbox();
+      this.sendHeld();
+      this.heldTimer ??= setInterval(() => this.sendHeld(), RUNS_HELD_MS);
+      this.heldTimer.unref?.();
       await this.sendCapabilities();
       // the hub may have restarted: say again which agents have their own screen on the shared computer
       void this.computers.resendAgentScreens?.().catch(() => {});
@@ -888,6 +911,11 @@ export class NodeDaemon {
         (err) => this.send({ type: "git_done", requestId: msg.requestId, ok: false, output: (err as Error).message }),
       );
     }
+  }
+
+  /** Tell the hub which runs are here (only while connected: on reconnect it hears it again first thing). */
+  private sendHeld() {
+    if (this.ws?.readyState === WebSocket.OPEN) this.send({ type: "runs_held", runIds: [...this.held] });
   }
 
   private async execute(run: RunRequest) {
@@ -1257,6 +1285,15 @@ export class NodeDaemon {
       const output = await installRelease(release, { dest: bin, device: this.cfg.name });
       process.env.PATH = withHarnessBin(bin, process.env.PATH);
       this.log(`installed ${release.label}`);
+      return output;
+    }
+    const uvPkg = harnessInfo(id)?.install?.uv;
+    if (uvPkg) {
+      const prefix = harnessPrefix(this.cfg.dir);
+      this.log(`installing ${harnessLabel(id)} (${uvPkg}) with uv into ${prefix}`);
+      const output = await installUvTool({ prefix, pkg: uvPkg, label: harnessLabel(id), device: this.cfg.name });
+      process.env.PATH = withHarnessBin(prefixBin(prefix), process.env.PATH);
+      this.log(`installed ${harnessLabel(id)}`);
       return output;
     }
     const pkg = harnessInfo(id)?.install?.npm;
@@ -1648,7 +1685,7 @@ export function commandExists(cmd: string): boolean {
 }
 
 /** Each VM harness's folder in the VM's home (where its settings are, for a connection's own folder to copy). */
-const VM_HARNESS_DIR: Record<string, string> = { "claude-code": ".claude", codex: ".codex", hermes: ".hermes", kimi: ".kimi-code" };
+const VM_HARNESS_DIR: Record<string, string> = { "claude-code": ".claude", codex: ".codex", hermes: ".hermes", kimi: ".kimi-code", pi: ".pi/agent" };
 
 function safeId(id: string): string {
   return id.replace(/[^\w-]/g, "");

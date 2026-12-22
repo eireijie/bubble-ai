@@ -5,7 +5,7 @@ import type { Caller } from "./api.ts";
 import { id } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
-import { KeyRejected, modelsForHarness } from "./model-connections.ts";
+import { KeyRejected, hasResponses, localAddress, modelsForHarness, otherModels } from "./model-connections.ts";
 
 interface Helpers {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { owner?: boolean; user?: boolean; member?: boolean }): Caller | null;
@@ -80,12 +80,54 @@ export function registerModelsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   });
 
   /** Connect an API key: checked with the provider first (a key it turns down isn't kept). */
+  /**
+   * Other AI: any AI that answers the OpenAI-style API at an address (DeepSeek, Groq, a local Ollama…),
+   * with its model, and a key when it needs one. Checked by asking it for its models; a local address
+   * the hub can't reach is kept anyway (the computer that runs the agent can).
+   */
+  app.post("/api/model-connections/other", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    // `look`: only the models it offers, to pick one, nothing kept
+    const body = parse(z.object({ baseUrl: z.string().trim().url().max(500).refine((u) => /^https?:\/\//.test(u), "an http(s) address"), model: z.string().trim().min(1).max(200).optional(), key: z.string().trim().max(4000).optional(), label: LABEL.optional(), look: z.boolean().optional() }).strict(), req.body, reply);
+    if (!body) return;
+    if (body.look) {
+      try {
+        return { models: (await otherModels(fetch, { baseUrl: body.baseUrl, key: body.key || undefined })).map((m) => m.id).slice(0, 300), reached: true };
+      } catch (err) {
+        if (err instanceof KeyRejected) return reply.code(400).send({ error: `key: ${err.message}` });
+        return { models: [], reached: false, local: localAddress(body.baseUrl) };
+      }
+    }
+    if (!body.model) return reply.code(400).send({ error: "model: pick the model to use" });
+    if (body.key && /\s/.test(body.key)) return reply.code(400).send({ error: "key: a key has no spaces in it" });
+    const baseUrl = body.baseUrl.replace(/\/+$/, "");
+    try {
+      await otherModels(fetch, { baseUrl, key: body.key || undefined });
+    } catch (err) {
+      if (err instanceof KeyRejected) return reply.code(400).send({ error: `key: ${err.message}` });
+      if (!localAddress(baseUrl)) return reply.code(400).send({ error: `baseUrl: couldn't reach it (${(err as Error).message}). Check the address; it usually ends in /v1.` });
+    }
+    const responses = await hasResponses(fetch, baseUrl, body.key || undefined);
+    const host = (() => {
+      try {
+        return new URL(baseUrl).hostname.replace(/^api\./, "");
+      } catch {
+        return "Other AI";
+      }
+    })();
+    const cid = hub.models.create({ workspaceId: c.workspaceId, userId: c.actor.id, provider: "custom", kind: "key", label: body.label ?? (localAddress(baseUrl) ? body.model! : host), secret: { baseUrl, model: body.model, ...(body.key ? { key: body.key } : {}), ...(responses === false ? { responses: false } : {}) } });
+    changed(c);
+    return view(c, cid);
+  });
+
   app.post("/api/model-connections", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
     const body = parse(z.object({ provider: ModelProviderId, kind: z.literal("key"), key: z.string().trim().min(8).max(4000), label: LABEL.optional() }).strict(), req.body, reply);
     if (!body) return;
     const info = MODEL_PROVIDER_INFO[body.provider];
+    if (body.provider === "custom") return reply.code(400).send({ error: "provider: an Other AI is connected with its address (POST /api/model-connections/other)" });
     if (/\s/.test(body.key)) return reply.code(400).send({ error: "key: a key has no spaces in it" });
     // an OpenRouter key in the Anthropic box, say: the most specific prefix the key has, when it's another provider's
     const ours = info.keyPrefix && body.key.startsWith(info.keyPrefix) ? info.keyPrefix.length : 0;
@@ -143,7 +185,12 @@ export function registerModelsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (q.agent && (!agent || agent.workspaceId !== c.workspaceId)) return reply.code(404).send({ error: "agent not found" });
     const harness = q.harness ?? agent?.harness ?? CREDENTIAL_SUPPORT.find((s) => s.provider === r.provider && s.kind === r.kind)?.harness ?? "";
     // a sign-in's list comes from the harness that runs it: the agent's, else any device's
-    const catalog = (agent ? hub.catalogFor({ ...agent, harness }) : undefined) ?? store.nodes(c.workspaceId).flatMap((n) => store.nodeCatalog(n.id)).find((h) => h.harness === harness);
+    let catalog = (agent ? hub.catalogFor({ ...agent, harness }) : undefined) ?? store.nodes(c.workspaceId).flatMap((n) => store.nodeCatalog(n.id)).find((h) => h.harness === harness);
+    // a ChatGPT sign-in runs the same models in any harness (Hermes uses Codex's): Codex's list when this one has none
+    if (!catalog?.models?.length && r.provider === "openai" && r.kind === "oauth" && harness !== "codex") {
+      const codex = store.nodes(c.workspaceId).flatMap((n) => store.nodeCatalog(n.id)).find((h) => h.harness === "codex" && h.models?.length);
+      if (codex) catalog = { ...codex, harness };
+    }
     // asking the provider again (on the owner's key) is for the owner, and not more than every FRESH_EVERY_MS
     const fresh = !!q.fresh && r.user_id === c.actor.id && Date.now() - (lastFresh.get(r.id) ?? 0) >= FRESH_EVERY_MS;
     if (fresh) lastFresh.set(r.id, Date.now());
@@ -152,7 +199,7 @@ export function registerModelsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       return null;
     });
     if (!models) return;
-    return { connectionId: r.id, provider: r.provider, harness, models: modelsForHarness(harness, r.provider, models), efforts: catalog?.efforts ?? [] };
+    return { connectionId: r.id, provider: r.provider, harness, models: modelsForHarness(harness, r.provider, models), efforts: catalog?.efforts ?? [], ...(catalog?.defaultModel ? { defaultModel: catalog.defaultModel } : {}) };
   });
 
   // --- signing in ------------------------------------------------------------------------------

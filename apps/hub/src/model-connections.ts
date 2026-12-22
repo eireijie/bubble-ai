@@ -143,13 +143,15 @@ export class ModelConnections {
       account: r.account,
       plan: r.plan,
       keyHint: r.kind === "key" && secret?.key ? keyHint(secret.key) : null,
+      ...(r.provider === "custom" ? { address: secret?.baseUrl ?? null, model: secret?.model ?? null } : {}),
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       lastUsedAt: r.last_used_at,
       lastError: r.last_error,
       usage: r.usage_json ? JSON.parse(r.usage_json) : null,
       usedBy,
-      harnesses: harnessesFor(r.provider, r.kind),
+      // Codex speaks only the Responses API to an Other AI
+      harnesses: harnessesFor(r.provider, r.kind).filter((h) => !(h === "codex" && r.provider === "custom" && secret?.responses === false)),
       mine: r.user_id === viewerId,
       sharedWith: r.shared_node_id ? { nodeId: r.shared_node_id, name: sharedName(this.db, r.shared_node_id) } : null,
     };
@@ -234,7 +236,8 @@ export class ModelConnections {
     const secret = this.secrets.open<ConnectionSecret>(r.secret_json);
     if (!secret) return [];
     let models: ConnectionModel[] | null = null;
-    if (r.kind === "key" && secret.key) models = await this.providerModels(r.provider, { key: secret.key });
+    if (r.provider === "custom") models = await otherModels(this.fetchFn, secret).catch(() => (secret.model ? [{ id: secret.model, label: secret.model }] : []));
+    else if (r.kind === "key" && secret.key) models = await this.providerModels(r.provider, { key: secret.key });
     else if (r.provider === "anthropic" && secret.token) models = await this.providerModels("anthropic", { oauthToken: secret.token }).catch(() => null);
     if (!models?.length) models = (catalog?.models ?? []).map((m) => ({ id: m.id, label: m.label, ...(m.description ? { description: m.description } : {}), ...(m.efforts ? { efforts: m.efforts } : {}), ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}), ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}) }));
     if (models.length) this.cache.set(cacheKey, { at: Date.now(), models });
@@ -296,18 +299,62 @@ export class ModelConnections {
       const data = await get("https://api.x.ai/v1/models", bearer);
       return (data.data ?? []).map((m: any) => ({ id: String(m.id), label: String(m.id) }));
     }
+    if (provider === "mistral") {
+      const data = await get("https://api.mistral.ai/v1/models", bearer);
+      return (data.data ?? []).filter((m: any) => m.capabilities?.completion_chat !== false).map((m: any) => ({ id: String(m.id), label: String(m.name ?? m.id) }));
+    }
     return [];
   }
 }
 
 export class KeyRejected extends Error {}
 
+/**
+ * An Other AI's models: its own list (GET <address>/models, the OpenAI-style one), the model picked
+ * first. One that can't be reached from here (a local Ollama on another computer) is just its model.
+ */
+export async function otherModels(fetchFn: typeof fetch, s: { baseUrl?: string; key?: string; model?: string }): Promise<{ id: string; label: string }[]> {
+  const base = (s.baseUrl ?? "").replace(/\/+$/, "");
+  const res = await fetchFn(`${base}/models`, { headers: s.key ? { authorization: `Bearer ${s.key}` } : {}, signal: AbortSignal.timeout(8_000) });
+  if (res.status === 401 || res.status === 403) throw new KeyRejected(`${res.status === 401 ? "the key wasn't accepted" : "the key isn't allowed to do that"} (it said ${res.status})`);
+  if (!res.ok) throw new Error(`it answered ${res.status}`);
+  const data = (await res.json()) as any;
+  const ids: string[] = (Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : []).map((m: any) => String(m.id ?? m.name ?? m.model ?? "")).filter(Boolean);
+  const all = s.model ? [s.model, ...ids.filter((x) => x !== s.model)] : ids;
+  return all.map((id) => ({ id, label: id }));
+}
+
+/**
+ * Whether an Other AI has the Responses API (POST <address>/responses), which Codex needs: an empty
+ * request comes back 400 or 422 where there is one, 404 or 405 where there isn't. Null when it
+ * can't be told (not reachable from here).
+ */
+export async function hasResponses(fetchFn: typeof fetch, baseUrl: string, key?: string): Promise<boolean | null> {
+  try {
+    const res = await fetchFn(`${baseUrl.replace(/\/+$/, "")}/responses`, { method: "POST", headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}) }, body: "{}", signal: AbortSignal.timeout(8_000) });
+    if (res.status === 404 || res.status === 405 || res.status === 501) return false;
+    return true;
+  } catch {
+    return null;
+  }
+}
+
+/** An address only the computer itself (or its own network) can reach: localhost, a LAN or Tailscale address, a .local name. */
+export function localAddress(url: string): boolean {
+  try {
+    const h = new URL(url).hostname.replace(/^\[|\]$/g, "");
+    return h === "localhost" || h.endsWith(".local") || h.endsWith(".localhost") || h === "::1" || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h) || /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h) || h.endsWith(".ts.net");
+  } catch {
+    return false;
+  }
+}
+
 function sharedName(db: Db, nodeId: string): string {
   return (db.prepare("SELECT name FROM nodes WHERE id = ?").get(nodeId) as { name?: string } | undefined)?.name ?? "a device";
 }
 
 function providerName(p: ModelProvider) {
-  return { anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter", google: "Google", xai: "xAI" }[p] ?? p;
+  return ({ anthropic: "Anthropic", openai: "OpenAI", openrouter: "OpenRouter", google: "Google", xai: "xAI", mistral: "Mistral", cursor: "Cursor", factory: "Factory", custom: "Other AI" } as Record<string, string>)[p] ?? p;
 }
 
 /**
@@ -317,5 +364,7 @@ function providerName(p: ModelProvider) {
  */
 export function modelsForHarness(harness: string, provider: ModelProvider, models: ConnectionModel[]): ConnectionModel[] {
   if (harness === "claude-code" && provider === "openrouter") return models.filter((m) => m.id.startsWith("anthropic/"));
+  // these name a model "provider/model" (OpenCode: "anthropic/claude-sonnet-5-5"; Pi the same)
+  if (harness === "opencode" || harness === "pi") return models.map((m) => ({ ...m, id: `${provider}/${m.id}` }));
   return models;
 }

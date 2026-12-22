@@ -28,7 +28,7 @@ import { VoiceChat } from "./AgentProfile.tsx";
 import { BOARD_COLORS } from "./lookWords.ts";
 import { mergeLook, uploadFace } from "../components/lookPhoto.tsx";
 import { useComputerMode } from "../computerMode.ts";
-import { agentReadiness, agentRunsOn, runsOnChoices, runsOnMove, useDevices } from "../devices.ts";
+import { agentReadiness, agentRunsOn, computerPick, runsOnChoices, useDevices } from "../devices.ts";
 import { RunsOnList } from "./NewAgentSheet.tsx";
 import { useWatching, watchingWord } from "./AgentWatches.tsx";
 import "../round11-agent.css";
@@ -302,7 +302,11 @@ function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const sharedId = useComputerMode().sharedComputerId;
-  const choices = useMemo(() => runsOnChoices(devices ?? [], computers, sharedId), [devices, computers, sharedId]);
+  const choices = useMemo(() => {
+    const list = runsOnChoices(devices ?? [], computers, sharedId);
+    // the shared computer is always a choice, even before the server has made it
+    return list.some((c) => c.key === "shared") ? list : [{ key: "shared", label: "Shared computer", sub: "Being set up", online: false, to: { kind: "shared" as const, computerId: "", nodeId: agent.nodeId } }, ...list];
+  }, [devices, computers, sharedId, agent.nodeId]);
   if (harnessInfo(agent.harness)?.protocol === "mcp") return null;
   const now = agentRunsOn(agent, computers, sharedId);
   const label = (now && choices.find((c) => c.key === now)?.label) ?? devices?.find((d) => d.id === agent.nodeId)?.name ?? (agent.nodeId ? "A device" : "No device yet");
@@ -313,7 +317,8 @@ function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
     setBusy(true);
     setError(null);
     try {
-      await api("PATCH", `/api/agents/${agent.id}`, runsOnMove(agent, pick.to, computers));
+      // only its computer changes; its AI stays on the Bubble server
+      await api("PUT", `/api/agents/${agent.id}/computer`, computerPick(pick.to, choices.filter((c) => c.to.kind === "shared").length > 1));
       await Promise.all([useStore.getState().refreshAgents(), useStore.getState().refreshComputers()]);
     } catch (e) {
       setError((e as Error).message);

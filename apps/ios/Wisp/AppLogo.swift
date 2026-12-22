@@ -139,7 +139,10 @@ struct SVGShape: Shape, Sendable {
     return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { m in Range(m.range(at: 1), in: text).map { String(text[$0]) } }
   }
 
-  /** Reads a path's `d`: every SVG command, absolute or relative. */
+  /**
+   * Reads a path's `d`: every SVG command, absolute or relative. Stops at anything it can't read, so a
+   * stray character never leaves it spinning (it runs on the main thread, inside `path(in:)`).
+   */
   static func parse(_ d: String) -> Path {
     var path = Path()
     let chars = Array(d)
@@ -148,7 +151,8 @@ struct SVGShape: Shape, Sendable {
     var cur = CGPoint.zero, start = CGPoint.zero, lastControl: CGPoint?
     var lastCmd: Character = " "
 
-    func skip() { while i < chars.count, chars[i] == " " || chars[i] == "," || chars[i] == "\n" || chars[i] == "\t" { i += 1 } }
+    // any whitespace separates: "\r", and "\r\n" (one Character in Swift, never equal to "\n"), included
+    func skip() { while i < chars.count, chars[i].isWhitespace || chars[i] == "," { i += 1 } }
     func number() -> CGFloat {
       skip()
       let from = i
@@ -156,7 +160,7 @@ struct SVGShape: Shape, Sendable {
       var dot = false
       while i < chars.count {
         let c = chars[i]
-        if c.isNumber { i += 1 }
+        if c.isASCII, c.isNumber { i += 1 }
         else if c == ".", !dot { dot = true; i += 1 }
         else if c == "e" || c == "E" { i += 1; if i < chars.count, chars[i] == "-" || chars[i] == "+" { i += 1 } }
         else { break }
@@ -166,8 +170,10 @@ struct SVGShape: Shape, Sendable {
     /** an arc's flags are single digits and may touch what follows */
     func flag() -> Bool {
       skip()
+      // a cut-off arc: stay at the end, so `number` never slices past it
+      guard i < chars.count else { return false }
       defer { i += 1 }
-      return i < chars.count && chars[i] == "1"
+      return chars[i] == "1"
     }
     func point(_ rel: Bool) -> CGPoint {
       let x = number(), y = number()
@@ -177,9 +183,13 @@ struct SVGShape: Shape, Sendable {
     while true {
       skip()
       guard i < chars.count else { break }
+      let before = i
       if chars[i].isLetter { cmd = chars[i]; i += 1 }
+      // no new letter: the last command repeats, which only works when a number follows (and never for Z)
+      else if !(chars[i].isASCII && (chars[i].isNumber || "+-.".contains(chars[i]))) || "Zz".contains(cmd) { break }
       let rel = cmd.isLowercase
-      switch Character(cmd.uppercased()) {
+      // only ASCII letters are commands; Character("ß".uppercased()) would trap, "SS" being two characters
+      switch cmd.isASCII ? Character(cmd.uppercased()) : " " {
       case "M":
         cur = point(rel); start = cur; path.move(to: cur)
         cmd = rel ? "l" : "L"
@@ -209,6 +219,8 @@ struct SVGShape: Shape, Sendable {
         return path
       }
       lastCmd = cmd
+      // nothing was read this time round: stop rather than spin
+      if i == before { break }
     }
     return path
   }

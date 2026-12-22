@@ -175,7 +175,7 @@ describe("connecting keys", () => {
     await expect(owner.request("POST", "/api/model-connections", { provider: "openrouter", kind: "key", key: "sk-or-bad-key-123" })).rejects.toThrow(/wasn't accepted/);
     await expect(owner.request("POST", "/api/model-connections", { provider: "anthropic", kind: "key", key: "sk-or-v1-looks-like-openrouter" })).rejects.toThrow(/looks like an OpenRouter key/);
     const c = await owner.request("POST", "/api/model-connections", { provider: "openrouter", kind: "key", key: "sk-or-v1-good-a91f" });
-    expect(c).toMatchObject({ provider: "openrouter", kind: "key", label: "OpenRouter key", keyHint: "a91f", mine: true, harnesses: ["claude-code", "codex", "hermes"] });
+    expect(c).toMatchObject({ provider: "openrouter", kind: "key", label: "OpenRouter key", keyHint: "a91f", mine: true, harnesses: ["claude-code", "codex", "hermes", "opencode", "pi", "qwen", "goose"] });
     const { connections } = await owner.request("GET", "/api/model-connections");
     expect(JSON.stringify(connections)).not.toContain("good-a91f");
     // someone else's are theirs alone
@@ -197,7 +197,7 @@ describe("connecting keys", () => {
 
   it("serves the providers and the support table", async () => {
     const r = await owner.request("GET", "/api/model-providers");
-    expect(r.providers.map((p: any) => p.id)).toEqual(["anthropic", "openai", "openrouter", "google", "xai"]);
+    expect(r.providers.map((p: any) => p.id)).toEqual(["anthropic", "openai", "openrouter", "google", "xai", "mistral", "cursor", "factory", "custom"]);
     expect(r.support.some((s: any) => s.harness === "codex" && s.provider === "openai" && s.kind === "oauth")).toBe(true);
   });
 });

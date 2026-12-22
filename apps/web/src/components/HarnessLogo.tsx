@@ -13,6 +13,13 @@ const LOGOS: Record<string, { file: string; mono?: boolean }> = {
   qwen: { file: "qwen-color" },
   openclaw: { file: "openclaw-color" },
   grok: { file: "grok", mono: true },
+  copilot: { file: "githubcopilot", mono: true },
+  pi: { file: "pi", mono: true },
+  droid: { file: "factory", mono: true },
+  vibe: { file: "mistral-color" },
+  // the AIs themselves, on the "Which AI" page (not apps)
+  "ai:openai": { file: "openai", mono: true },
+  "ai:openrouter": { file: "openrouter", mono: true },
 };
 
 /** Whether Bubble AI ships a brand mark for this harness. */
@@ -57,7 +64,7 @@ export function HarnessLogo({
 }
 
 /** A model provider's mark, from the same local brand files (OpenRouter has none: a plain plug). */
-const PROVIDER_LOGO: Record<string, string> = { anthropic: "claude-code", openai: "codex", google: "gemini", xai: "grok" };
+const PROVIDER_LOGO: Record<string, string> = { anthropic: "claude-code", openai: "ai:openai", openrouter: "ai:openrouter", google: "gemini", xai: "grok", mistral: "vibe", cursor: "cursor" };
 export function ProviderLogo({ provider, size = 20 }: { provider: string; size?: number }) {
   const harness = PROVIDER_LOGO[provider];
   return harness ? <HarnessLogo harness={harness} size={size} /> : <Plug size={size} strokeWidth={1.7} aria-hidden="true" className="shrink-0 text-muted" />;
