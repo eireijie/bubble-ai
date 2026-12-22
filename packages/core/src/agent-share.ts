@@ -55,6 +55,15 @@ export const AgentPackage = z
   .strict();
 export type AgentPackage = z.infer<typeof AgentPackage>;
 
+/** What never goes with a shared agent, said in every export report; anything else in `leftOut` is particular to that agent. */
+export const AGENT_SHARE_ALWAYS_LEFT_OUT: readonly string[] = [
+  "Its memory and notes, and what it knows about you",
+  "Chats, tasks and files",
+  "Keys, passwords, tokens and sign-ins, and connected apps' settings (only their names go)",
+  "Devices, computers and folders",
+  "Its permissions: whoever imports it starts from their own workspace's",
+];
+
 /** What an export hid or left behind, and what a person should still read before sharing. */
 export interface AgentShareReport {
   leftOut: string[];

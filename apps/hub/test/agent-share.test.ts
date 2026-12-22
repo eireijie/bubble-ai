@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { AGENT_PACKAGE_MAX_BYTES, defaultAppearance, soulPath, type AgentPackage } from "@bubble-ai/core";
+import { AGENT_PACKAGE_MAX_BYTES, AGENT_SHARE_ALWAYS_LEFT_OUT, defaultAppearance, soulPath, type AgentPackage } from "@bubble-ai/core";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
 
@@ -116,6 +116,7 @@ describe("sharing an agent: nothing private leaves", () => {
     for (const value of ["priya", "raman", "acme-private", "asia/kolkata", ownerId, agent.id, ws, nodeId, "wr_", '"access"']) expect(all, value).not.toContain(value.toLowerCase());
 
     expect(report.leftOut.join("\n")).toContain("memory");
+    expect(report.leftOut.slice(0, AGENT_SHARE_ALWAYS_LEFT_OUT.length)).toEqual(AGENT_SHARE_ALWAYS_LEFT_OUT);
     expect(report.leftOut.join("\n")).toContain('The mod "Leaky"');
     expect(report.hidden.map((h: any) => h.what)).toEqual(expect.arrayContaining(["an email address", "a file path", "a person's name", "a device's name", "a phone number"]));
     expect(report.warnings.some((w: any) => w.where === "its soul")).toBe(true);
@@ -281,6 +282,9 @@ describe("share codes", () => {
     const seen = await use(made.data.code.toLowerCase().replace(/-/g, " "));
     expect(seen.status).toBe(200);
     expect(seen.data.package.name).toBe("Ledger");
+    // whoever added it can tell whose code it is; a file says nothing about that
+    expect(seen.data.from).toBe(hub.store.user(ownerId)!.name);
+    expect((await call("POST", "/api/agents/share/inspect", { package: seen.data.package }, other.token)).data).not.toHaveProperty("from");
     const imported = await call("POST", "/api/agents/share/import", { code: made.data.code, hash: seen.data.plan.hash }, other.token);
     expect(imported.data, JSON.stringify(imported.data)).toHaveProperty("agent");
     const list = (await call("GET", `/api/agents/${agent.id}/share/codes`)).data;

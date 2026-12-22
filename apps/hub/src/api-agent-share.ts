@@ -150,7 +150,7 @@ export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, pa
   };
 
   /** The package in the request: the file's own, or the one a share code stands for. */
-  const source = (c: Caller, req: FastifyRequest, reply: FastifyReply, body: { package?: unknown; code?: string }): { pkg: AgentPackage; codeId?: string } | null => {
+  const source = (c: Caller, req: FastifyRequest, reply: FastifyReply, body: { package?: unknown; code?: string }): { pkg: AgentPackage; codeId?: string; from?: string } | null => {
     try {
       if ((body.package === undefined) === (body.code === undefined)) throw new ShareError("Send an agent file or a share code.");
       if (body.code === undefined) return { pkg: readPackage(body.package) };
@@ -162,7 +162,8 @@ export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, pa
       // a code stops working when whoever made it can no longer share from that workspace
       const role = row && store.role(row.workspace_id, row.created_by);
       if (!row || !role || role === "guest") throw new ShareError(BAD_CODE, 404);
-      return { pkg: readPackage(JSON.parse(row.package_json)), codeId: row.id };
+      // who made the code, so the person adding it can tell whose it is; a file says nothing
+      return { pkg: readPackage(JSON.parse(row.package_json)), codeId: row.id, from: store.user(row.created_by)?.name };
     } catch (err) {
       fail(reply, err);
       return null;
@@ -176,7 +177,7 @@ export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, pa
     if (!body) return;
     const found = source(c, req, reply, body);
     if (!found) return;
-    return { package: found.pkg, plan: planImport(hub, c.workspaceId, c.viewer.role === "owner", found.pkg) };
+    return { package: found.pkg, plan: planImport(hub, c.workspaceId, c.viewer.role === "owner", found.pkg), ...(found.from ? { from: found.from } : {}) };
   });
 
   app.post("/api/agents/share/import", async (req, reply) => {

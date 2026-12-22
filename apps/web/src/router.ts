@@ -280,7 +280,7 @@ export function isDialogRoute(r: Route): boolean {
   }
 }
 
-export type PopupSize = "large" | "medium" | "profile" | "apps" | "account";
+export type PopupSize = "large" | "medium" | "small" | "profile" | "apps" | "account";
 
 /**
  * How big a pop-up is (both as tall as what they hold, up to min(680, window - 96)): large 960 wide for Settings, Computers,
@@ -294,7 +294,9 @@ export function popupSize(r: Route): PopupSize {
   if (r.view === "settings" && !r.page) return "account";
   // Connect apps (round 8): its own 940 × 690 glass pop-up
   if (r.view === "marketplace" || r.view === "connectors" || r.view === "skills") return "apps";
-  if (r.view === "dashboard" || (r.view === "agents" && !r.agentId) || r.view === "help" || r.view === "about" || r.view === "shared") return "medium";
+  if (r.view === "dashboard" || (r.view === "agents" && !r.agentId) || r.view === "help" || r.view === "about") return "medium";
+  // one question, "Add <agent>?" (board Share): 520 wide
+  if (r.view === "shared") return "small";
   return "large";
 }
 

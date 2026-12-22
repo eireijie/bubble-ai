@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   AGENT_PACKAGE_FORMAT,
   AGENT_PACKAGE_MAX_BYTES,
+  AGENT_SHARE_ALWAYS_LEFT_OUT,
   AgentPackage,
   BUILTIN_SKILL_SLUGS,
   HARNESS_IDS,
@@ -35,14 +36,6 @@ export const packageHash = (pkg: AgentPackage) => crypto.createHash("sha256").up
 const withoutFrontMatter = (s: string) => s.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim();
 const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
 
-const LEFT_OUT = [
-  "Its memory and notes, and what it knows about you",
-  "Chats, tasks and files",
-  "Keys, passwords, tokens and sign-ins, and connected apps' settings (only their names go)",
-  "Devices, computers and folders",
-  "Its permissions: whoever imports it starts from their own workspace's",
-];
-
 /**
  * One agent as a package, with what was hidden and what to check. `readable` is the caller's own
  * memory access: notes they can't read don't leave through this. `without` holds what the person
@@ -51,7 +44,7 @@ const LEFT_OUT = [
 export async function exportAgent(hub: Hub, agent: Agent & { instructions: string }, readable: (path: string) => boolean, without = new Set<string>()): Promise<{ package: AgentPackage; report: AgentShareReport }> {
   const ws = agent.workspaceId;
   const scrub = new Scrubber(hub, ws);
-  const report: AgentShareReport = { leftOut: [...LEFT_OUT], hidden: [], warnings: [] };
+  const report: AgentShareReport = { leftOut: [...AGENT_SHARE_ALWAYS_LEFT_OUT], hidden: [], warnings: [] };
   /** Clean one piece of text, noting what was hidden in it and what still looks private. */
   const take = (where: string, text: string, max: number) => {
     const hidden = new Map<string, number>();

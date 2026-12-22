@@ -94,6 +94,8 @@ describe("hash routing", () => {
     for (const hash of ["#/marketplace", "#/marketplace/apps", "#/connectors", "#/skills"]) expect(size(hash), hash).toBe("apps");
     for (const hash of ["#/agents/agt1", "#/agents/agt1/look", "#/agents/agt1/settings"]) expect(size(hash), hash).toBe("profile");
     for (const hash of ["#/agents", "#/help", "#/about"]) expect(size(hash), hash).toBe("medium");
+    expect(size("#/working")).toBe("profile");
+    for (const hash of ["#/shared", "#/shared/AB12C-DE34F-GH56J-KM78N"]) expect(size(hash), hash).toBe("small");
     // the old Templates page is the Marketplace now
     expect(size("#/templates")).toBe("apps");
     expect(size("#/dashboard")).toBe("medium");
