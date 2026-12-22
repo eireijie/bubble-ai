@@ -21,6 +21,7 @@ export interface Upload {
 let list: Upload[] = [];
 let next = 0;
 const listeners = new Set<() => void>();
+const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 const emit = () => listeners.forEach((l) => l());
 const set = (key: number, change: Partial<Upload>) => {
   list = list.map((u) => (u.key === key ? { ...u, ...change } : u));
@@ -70,7 +71,7 @@ export async function keepBoth(u: Upload) {
 
 export function Uploads() {
   const shown = useSyncExternalStore(
-    (l) => (listeners.add(l), () => void listeners.delete(l)),
+    subscribe,
     uploads,
     uploads,
   );

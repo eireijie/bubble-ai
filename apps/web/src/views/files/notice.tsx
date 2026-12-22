@@ -13,6 +13,7 @@ let current: (Notice & { n: number }) | null = null;
 let n = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const listeners = new Set<() => void>();
+const subscribe = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
 const emit = () => listeners.forEach((l) => l());
 
 export function notify(notice: Notice | null) {
@@ -25,7 +26,7 @@ export const fail = (e: unknown) => notify({ text: (e as Error).message, bad: tr
 
 export function Notices() {
   const notice = useSyncExternalStore(
-    (l) => (listeners.add(l), () => void listeners.delete(l)),
+    subscribe,
     () => current,
     () => current,
   );
