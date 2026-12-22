@@ -117,6 +117,8 @@ export function DocView({ entry, who, version, onBack, changed }: DocViewProps) 
         save: (text, v) => drive.saveDoc(ref, text, v).then((e) => ({ version: e.version! })),
         load: async () => {
           const doc = await drive.readDoc(ref);
+          // their words mustn't replace a line with a word half typed in it
+          await s.settled();
           lastBy.current = doc.entry.updatedBy;
           return { text: doc.text, version: doc.entry.version! };
         },

@@ -11,7 +11,21 @@ export function useDriveVersion(): number {
   const [version, setVersion] = useState(0);
   const connected = useStore((s) => s.connected);
   const was = useRef(connected);
-  useEffect(() => observeEvents((e) => e.type === "drive_changed" && setVersion((v) => v + 1)), []);
+  useEffect(() => {
+    // a burst (an agent filing eighteen invoices) is looked at once
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const off = observeEvents((e) => {
+      if (e.type !== "drive_changed") return;
+      t ??= setTimeout(() => {
+        t = undefined;
+        setVersion((v) => v + 1);
+      }, 150);
+    });
+    return () => {
+      clearTimeout(t);
+      off();
+    };
+  }, []);
   useEffect(() => {
     if (connected && !was.current) setVersion((v) => v + 1);
     was.current = connected;

@@ -60,6 +60,7 @@ export class Surface {
   private redo: Snapshot[] = [];
   private lastPush = 0;
   private composing = false;
+  private waiting: (() => void)[] = [];
   private text = "";
   private off: (() => void)[] = [];
 
@@ -80,6 +81,7 @@ export class Surface {
     on("compositionend", () => {
       this.composing = false;
       this.changed();
+      for (const done of this.waiting.splice(0)) done();
     });
     on("keydown", (e) => this.keydown(e));
     on("change", (e) => this.tick(e));
@@ -90,6 +92,12 @@ export class Surface {
 
   destroy() {
     for (const off of this.off) off();
+    for (const done of this.waiting.splice(0)) done();
+  }
+
+  /** Resolves once no half-composed word is being typed (accents, Japanese, phone keyboards). */
+  settled(): Promise<void> {
+    return this.composing ? new Promise((done) => this.waiting.push(done)) : Promise.resolve();
   }
 
   // --- in and out --------------------------------------------------------------------------------
