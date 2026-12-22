@@ -94,6 +94,7 @@ import { registerLoginsApi } from "./api-logins.ts";
 import { registerVaultItemsApi } from "./api-vault-items.ts";
 import { registerStorageApi } from "./api-storage.ts";
 import { registerDriveApi } from "./api-drive.ts";
+import { registerMacWorkApi } from "./mac-work.ts";
 import { registerAppleApi } from "./api-apple.ts";
 import { registerDeviceAppsApi } from "./api-device-apps.ts";
 import { DRAFT_TITLE, registerTeamDraftApi } from "./team-drafts.ts";
@@ -3259,6 +3260,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerOnboardingApi(app, hub, { need, parse });
   registerWatchesApi(app, hub, { need, parse, requesterOf });
   registerSessionsApi(app, hub, { need, parse, channelVisible });
+  registerMacWorkApi(app, hub, { need, parse, channelVisible });
   registerWidgetsApi(app, hub, { need, parse, filesDir: opts.filesDir });
   registerLeadApi(app, hub, { need, parse });
   registerUpdateApi(app, hub, { need });

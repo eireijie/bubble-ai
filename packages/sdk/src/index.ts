@@ -1,4 +1,4 @@
-import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo, Session, SessionState, SessionStep, CustomWidget, WidgetContent } from "@bubble-ai/core";
+import type { MacAnswer, MacRequest, Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo, Session, SessionState, SessionStep, CustomWidget, WidgetContent } from "@bubble-ai/core";
 
 export interface WispClientOptions {
   /** give up on a request after this long (default: wait) */
@@ -184,6 +184,14 @@ export class WispClient {
    */
   computer<T = any>(action: ComputerAction, on?: { device: string; why?: string }) {
     return this.request<T>("POST", "/api/computers/mine/act", { action, ...(on ? { on: on.device, ...(on.why ? { why: on.why } : {}) } : {}) });
+  }
+  /** Is someone working with this agent on their own Mac right now? */
+  macWork() {
+    return this.request<{ on: boolean; person: string | null }>("GET", "/api/work/mac");
+  }
+  /** The next step there: read an app's window, or press, fill, type, scroll or use a menu in it. */
+  mac(request: MacRequest) {
+    return this.request<MacAnswer>("POST", "/api/work/mac/act", request);
   }
   /** Its person's devices this agent may use: on or asleep, OS, how it asks, and what it may do there (look, change, run). */
   devices() {

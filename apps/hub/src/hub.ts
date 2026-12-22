@@ -48,6 +48,7 @@ import { guestEvent } from "./guest-computers.ts";
 import { adoptShared, mayShareOnDemand, placeWaitingAgents } from "./shared-computer.ts";
 import { defaultDeviceUse } from "./device-defaults.ts";
 import { DeviceUse } from "./device-use.ts";
+import { MacWork } from "./mac-work.ts";
 import { ChatPlacements } from "./chat-placement.ts";
 import { Sessions } from "./sessions.ts";
 import { Widgets } from "./widgets.ts";
@@ -134,6 +135,7 @@ export class Hub {
   /** Code's terminals, relayed to devices */
   readonly terminals: Terminals;
   readonly deviceUse: DeviceUse;
+  readonly macWork: MacWork;
   /** chats moved to another device ("Move this chat?") */
   readonly placements: ChatPlacements;
   /** logins agents fill from the Vault or the person's password manager */
@@ -215,6 +217,7 @@ export class Hub {
     this.computers = new Computers(this);
     this.terminals = new Terminals(this);
     this.deviceUse = new DeviceUse(this);
+    this.macWork = new MacWork(this);
     this.placements = new ChatPlacements(this);
     this.logins = new Logins(this);
     this.vaultItems = new VaultItems(this);
@@ -2660,6 +2663,7 @@ export class Hub {
       `When you learn something lasting about a person (a preference, a plan, something they did, a small detail they mention), save it right away with memory_remember. They can see and edit all of it in Bubble AI. Never save passwords, keys or other secrets.`,
       background ? "" : `When someone asks you to change how Bubble AI works for them (how often you check in, quiet hours, what to watch, adding or removing a Marketplace item like Apple or Code), do it with settings_read and settings_change instead of sending them to Settings.`,
       this.computerSection(agent.id),
+      background ? "" : this.macWork.promptLines(agent, run?.requestedBy ?? null, channelId),
       skills ? `\n${skills}` : "",
       connectors ? `\n${connectors}` : "",
       storage ? `\n${storage}` : "",

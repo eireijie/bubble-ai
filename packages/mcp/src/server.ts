@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { WispClient } from "@bubble-ai/sdk";
 import { registerDriveTools } from "./drive-tools.ts";
+import { registerMacTools } from "./mac-tools.ts";
 import { registerSessionTools } from "./sessions.ts";
 import { registerWidgetTools } from "./widget-tools.ts";
 import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type DeviceListing, type DeviceSearch, type DeviceText, type Screenshot, type WindowPage } from "@bubble-ai/core";
@@ -542,6 +543,9 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   const computer = choices ? choices.own : await client.myComputer().catch(() => null);
   if (computer && computer.kind !== "device") registerComputerTools(server, client, computer, safe);
   else if (choices?.onDemand) registerComputerTools(server, client, { name: "the shared computer", kind: "vm" }, safe);
+  // working together on the person's own Mac: only while they're on it with this agent
+  const mac = await client.macWork().catch(() => null);
+  if (mac?.on) registerMacTools(server, client, mac.person ?? "your person", safe);
   // the person's own devices, used as if the agent ran on them: commands, files, moving a chat there
   if (choices?.devices.length) registerDeviceTools(server, client, safe, { localFiles: opts.localFiles !== false, readOnly: self.settings?.access === "read-only" });
 

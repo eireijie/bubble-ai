@@ -278,7 +278,7 @@ export function WorkingView({ onBack }: { onBack?: () => void }) {
       {asking &&
         toBody(
           <ConfirmDialog
-            title={`Stop all ${running}?`}
+            title={running === 1 ? "Stop it?" : `Stop all ${running}?`}
             body="Everything running or waiting its turn stops."
             confirm="Stop all"
             keep="Cancel"

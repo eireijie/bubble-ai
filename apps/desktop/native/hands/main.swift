@@ -1,0 +1,412 @@
+// bubble-hands: how an agent works in one app on this Mac while its person carries on in another.
+// One JSON request per line on stdin, one JSON answer per line on stdout. It reads an app's window
+// through macOS Accessibility and presses, fills and types there. It never moves the pointer, never
+// brings an app to the front, and never touches the app its person is in unless that's the app they
+// allowed. Bubble AI's main process starts it and decides which apps are allowed (hands.cjs); this
+// side checks that again, and has its own list of apps it won't touch for anyone.
+//
+//   {"id":1,"op":"look","app":"com.apple.TextEdit","allowed":["com.apple.TextEdit"]}
+//   {"id":1,"ok":true,"window":{...},"elements":[...]}
+
+import AppKit
+import ApplicationServices
+import Carbon.HIToolbox
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+// MARK: what it won't touch
+
+/// Apps that hold secrets, change this Mac, or run commands: working in one would be more than working in one app.
+let never: Set<String> = [
+  "com.apple.systempreferences", "com.apple.keychainaccess", "com.apple.Passwords", "com.apple.SecurityAgent", "com.apple.loginwindow",
+  "com.apple.Terminal", "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts", "com.apple.ActivityMonitor", "com.apple.Console",
+  "com.apple.DiskUtility", "com.apple.installer", "com.apple.MigrateAssistant", "com.apple.BootCampAssistant", "com.apple.DirectoryUtility", "com.apple.wallet",
+  "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty", "co.zeit.hyper", "com.github.wez.wezterm",
+  "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.dashlane.dashlanephonefinal", "com.lastpass.LastPass", "org.keepassxc.keepassxc", "in.sinew.Enpass-Desktop",
+]
+let neverPrefix = ["ai.bubbleai.", "com.agilebits.", "com.1password.", "com.apple.security.", "com.apple.systemuiserver"]
+func refused(_ bundle: String) -> Bool { never.contains(bundle) || neverPrefix.contains { bundle.lowercased().hasPrefix($0.lowercased()) } }
+
+struct Problem: Error { let text: String; let code: String }
+func fail(_ text: String, _ code: String = "failed") -> Problem { Problem(text: text, code: code) }
+
+// MARK: reading accessibility
+
+func attr(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
+  var v: CFTypeRef?
+  return AXUIElementCopyAttributeValue(e, name as CFString, &v) == .success ? v : nil
+}
+func str(_ e: AXUIElement, _ name: String) -> String? {
+  guard let s = attr(e, name) as? String else { return nil }
+  let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+  return t.isEmpty ? nil : t
+}
+func element(_ e: AXUIElement, _ name: String) -> AXUIElement? {
+  guard let v = attr(e, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
+  return (v as! AXUIElement)
+}
+func elements(_ e: AXUIElement, _ name: String) -> [AXUIElement] { attr(e, name) as? [AXUIElement] ?? [] }
+func flag(_ e: AXUIElement, _ name: String) -> Bool? { (attr(e, name) as? NSNumber)?.boolValue }
+func frame(_ e: AXUIElement) -> CGRect? {
+  var p = CGPoint.zero, s = CGSize.zero
+  guard let pv = attr(e, kAXPositionAttribute), let sv = attr(e, kAXSizeAttribute), CFGetTypeID(pv) == AXValueGetTypeID(), CFGetTypeID(sv) == AXValueGetTypeID(),
+    AXValueGetValue(pv as! AXValue, .cgPoint, &p), AXValueGetValue(sv as! AXValue, .cgSize, &s) else { return nil }
+  return CGRect(origin: p, size: s)
+}
+func can(_ e: AXUIElement, set name: String) -> Bool {
+  var ok = DarwinBoolean(false)
+  return AXUIElementIsAttributeSettable(e, name as CFString, &ok) == .success && ok.boolValue
+}
+func actions(_ e: AXUIElement) -> [String] {
+  var names: CFArray?
+  return AXUIElementCopyActionNames(e, &names) == .success ? names as? [String] ?? [] : []
+}
+func json(_ r: CGRect) -> [String: Any] { ["x": Int(r.minX.rounded()), "y": Int(r.minY.rounded()), "width": Int(r.width.rounded()), "height": Int(r.height.rounded())] }
+func short(_ s: String, _ n: Int) -> String { s.count > n ? String(s.prefix(n - 1)) + "…" : s }
+
+func isSecret(_ e: AXUIElement) -> Bool { str(e, kAXSubroleAttribute) == kAXSecureTextFieldSubrole as String }
+
+let textRoles: Set<String> = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole, "AXSearchField"]
+let roleWords: [String: String] = [
+  kAXButtonRole: "button", kAXTextFieldRole: "text box", kAXTextAreaRole: "text area", kAXCheckBoxRole: "checkbox", kAXRadioButtonRole: "radio button",
+  kAXPopUpButtonRole: "pop-up menu", kAXMenuButtonRole: "menu button", kAXComboBoxRole: "combo box", "AXSearchField": "search box", "AXLink": "link",
+  kAXSliderRole: "slider", kAXIncrementorRole: "stepper", kAXDisclosureTriangleRole: "disclosure", kAXTabGroupRole: "tabs", kAXRowRole: "row", kAXCellRole: "cell",
+  kAXStaticTextRole: "text", "AXHeading": "heading", kAXImageRole: "picture", kAXMenuItemRole: "menu item", kAXColorWellRole: "color", "AXDateTimeArea": "date",
+  kAXTableRole: "table", kAXOutlineRole: "outline", kAXListRole: "list", "AXWebArea": "web page", kAXSheetRole: "sheet",
+]
+
+// MARK: one app
+
+/// What the last look numbered, so "press 12" means the 12 the agent saw.
+struct Seen { let look: Int; let pid: pid_t; let window: AXUIElement; let items: [AXUIElement] }
+var seen: Seen?
+var looks = 0
+/// Chrome, Electron and the like only describe their pages once something asks them to.
+var opened = Set<pid_t>()
+
+func target(_ bundle: String, _ allowed: Set<String>) throws -> (NSRunningApplication, AXUIElement) {
+  guard !refused(bundle) else { throw fail("That app is off limits. Ask your person to do it themselves.", "blocked") }
+  guard allowed.contains(bundle) else { throw fail("Your person hasn't allowed that app.", "not-allowed") }
+  guard AXIsProcessTrusted() else { throw fail("Bubble AI needs Accessibility turned on in System Settings, Privacy & Security.", "no-permission") }
+  guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundle).first(where: { !$0.isTerminated }) else { throw fail("That app isn't open. Ask your person to open it.", "not-open") }
+  let ax = AXUIElementCreateApplication(app.processIdentifier)
+  AXUIElementSetMessagingTimeout(ax, 3)
+  if opened.insert(app.processIdentifier).inserted {
+    AXUIElementSetAttributeValue(ax, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+  }
+  return (app, ax)
+}
+
+func mainWindow(_ ax: AXUIElement) throws -> AXUIElement {
+  let all = elements(ax, kAXWindowsAttribute).filter { flag($0, kAXMinimizedAttribute) != true }
+  if let w = element(ax, kAXFocusedWindowAttribute) ?? element(ax, kAXMainWindowAttribute), flag(w, kAXMinimizedAttribute) != true { return w }
+  if let w = all.first(where: { str($0, kAXSubroleAttribute) == kAXStandardWindowSubrole as String }) ?? all.first { return w }
+  throw fail("It has no window on the desktop your person is looking at. It may be minimized, or on another desktop. Ask them to bring it here.", "no-window")
+}
+
+func label(_ e: AXUIElement, _ role: String) -> String {
+  if let t = str(e, kAXTitleAttribute) ?? str(e, kAXDescriptionAttribute) ?? str(e, kAXPlaceholderValueAttribute) { return short(t, 160) }
+  if let by = element(e, kAXTitleUIElementAttribute), let t = str(by, kAXValueAttribute) ?? str(by, kAXTitleAttribute) { return short(t, 160) }
+  if role == kAXStaticTextRole || role == "AXHeading", let v = str(e, kAXValueAttribute) { return short(v, 400) }
+  // a button that's only a picture often says what it does in its help
+  if let h = str(e, kAXHelpAttribute) { return short(h, 160) }
+  // a row or link is its words
+  if [kAXRowRole, kAXCellRole, "AXLink", kAXButtonRole].contains(role) {
+    let words = elements(e, kAXChildrenAttribute).prefix(6).compactMap { str($0, kAXValueAttribute) ?? str($0, kAXTitleAttribute) ?? str($0, kAXDescriptionAttribute) }
+    if !words.isEmpty { return short(words.joined(separator: " "), 160) }
+  }
+  return ""
+}
+
+func value(_ e: AXUIElement, _ role: String) -> String? {
+  if isSecret(e) { return nil }
+  guard let v = attr(e, kAXValueAttribute) else { return nil }
+  if role == kAXCheckBoxRole || role == kAXRadioButtonRole { return (v as? NSNumber).map { $0.intValue == 1 ? "on" : $0.intValue == 2 ? "mixed" : "off" } }
+  if let s = v as? String { return short(s, role == kAXTextAreaRole ? 2000 : 300) }
+  if let n = v as? NSNumber { return n.stringValue }
+  return nil
+}
+
+func look(_ bundle: String, _ allowed: Set<String>, picture: Bool) throws -> [String: Any] {
+  let (app, ax) = try target(bundle, allowed)
+  let window = try mainWindow(ax)
+  let area = frame(window) ?? .zero
+  let end = Date().addingTimeInterval(2.5)
+  var items: [AXUIElement] = [], out: [[String: Any]] = [], cut = false, visited = 0
+
+  func add(_ e: AXUIElement, _ role: String, _ depth: Int) {
+    let box = frame(e)
+    let editable = textRoles.contains(role) && can(e, set: kAXValueAttribute)
+    let does = actions(e)
+    let pressable = does.contains(kAXPressAction) || does.contains("AXOpen") || does.contains(kAXShowMenuAction) && role == kAXPopUpButtonRole
+    let name = label(e, role), said = value(e, role)
+    let words = role == kAXStaticTextRole || role == "AXHeading"
+    guard editable || pressable || (words && !name.isEmpty) || role == kAXRowRole && !name.isEmpty || isSecret(e) else { return }
+    items.append(e)
+    var item: [String: Any] = ["n": items.count, "role": isSecret(e) ? "password box" : roleWords[role] ?? role.replacingOccurrences(of: "AX", with: "").lowercased(), "name": name, "depth": depth]
+    if let said, said != name { item["value"] = said }
+    if editable && !isSecret(e) { item["edit"] = true }
+    if pressable { item["press"] = true }
+    if flag(e, kAXEnabledAttribute) == false { item["off"] = true }
+    if flag(e, kAXSelectedAttribute) == true { item["selected"] = true }
+    if flag(e, kAXFocusedAttribute) == true { item["focused"] = true }
+    // scrolled out of view: still there, said so
+    if let box, !area.intersects(box) { item["hidden"] = true }
+    out.append(item)
+  }
+  func walk(_ e: AXUIElement, _ depth: Int) {
+    visited += 1
+    if visited > 6000 || out.count >= 700 || depth > 60 || Date() > end { cut = true; return }
+    let role = str(e, kAXRoleAttribute) ?? ""
+    if role != kAXWindowRole { add(e, role, depth) }
+    // what a text box or a button is made of says nothing more
+    if textRoles.contains(role) || role == kAXButtonRole || role == kAXStaticTextRole { return }
+    // a long table: only the rows in view
+    let rows = elements(e, kAXVisibleRowsAttribute)
+    for k in rows.isEmpty ? elements(e, kAXChildrenAttribute) : rows { walk(k, depth + 1) }
+  }
+  walk(window, 0)
+  looks += 1
+  seen = Seen(look: looks, pid: app.processIdentifier, window: window, items: items)
+  var answer: [String: Any] = ["look": looks, "app": app.localizedName ?? bundle, "window": ["title": str(window, kAXTitleAttribute) ?? "", "frame": json(area)], "elements": out, "cut": cut]
+  if let sheet = elements(window, kAXChildrenAttribute).first(where: { str($0, kAXRoleAttribute) == kAXSheetRole as String }) { answer["sheet"] = str(sheet, kAXTitleAttribute) ?? "A sheet is open" }
+  if picture, CGPreflightScreenCaptureAccess(), let id = windowId(app.processIdentifier, area), let data = photograph(id) { answer["image"] = data.base64EncodedString() }
+  return answer
+}
+
+/// The window server's number for this window: the one of this app with the same frame.
+func windowId(_ pid: pid_t, _ area: CGRect) -> CGWindowID? {
+  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+  for w in list where (w[kCGWindowOwnerPID as String] as? pid_t) == pid && (w[kCGWindowLayer as String] as? Int) == 0 {
+    guard let b = w[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: b) else { continue }
+    if abs(r.minX - area.minX) < 2, abs(r.minY - area.minY) < 2, abs(r.width - area.width) < 2, abs(r.height - area.height) < 2 { return w[kCGWindowNumber as String] as? CGWindowID }
+  }
+  return nil
+}
+
+/// Only that window, even when other windows cover it; small enough to send.
+func photograph(_ id: CGWindowID) -> Data? {
+  let file = FileManager.default.temporaryDirectory.appendingPathComponent("bubble-hands-\(UUID().uuidString).png")
+  defer { try? FileManager.default.removeItem(at: file) }
+  let p = Process()
+  p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+  p.arguments = ["-x", "-o", "-l\(id)", "-t", "png", file.path]
+  p.standardError = FileHandle.nullDevice
+  p.standardOutput = FileHandle.nullDevice
+  guard (try? p.run()) != nil else { return nil }
+  p.waitUntilExit()
+  guard let src = CGImageSourceCreateWithURL(file as CFURL, nil),
+    let img = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 1280] as CFDictionary) else { return nil }
+  let out = NSMutableData()
+  guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+  CGImageDestinationAddImage(dest, img, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
+  return CGImageDestinationFinalize(dest) ? out as Data : nil
+}
+
+// MARK: doing things
+
+func item(_ pid: pid_t, _ look: Int, _ n: Int) throws -> AXUIElement {
+  guard let s = seen, s.pid == pid, s.look == look else { throw fail("The window may have changed. Look again first.", "stale") }
+  guard n >= 1, n <= s.items.count else { throw fail("There's no \(n) in that look. Look again.", "stale") }
+  let e = s.items[n - 1]
+  guard attr(e, kAXRoleAttribute) != nil else { throw fail("That's gone from the window. Look again.", "stale") }
+  return e
+}
+func check(_ err: AXError, _ what: String) throws {
+  switch err {
+  case .success: return
+  case .invalidUIElement: throw fail("That's gone from the window. Look again.", "stale")
+  case .cannotComplete: throw fail("The app didn't answer in time. It may be busy; look again in a moment.", "busy")
+  default: throw fail("The app wouldn't let Bubble AI \(what). Try another way, or ask your person.", "refused")
+  }
+}
+
+let source = CGEventSource(stateID: .privateState)
+func post(_ pid: pid_t, _ key: CGKeyCode, _ flags: CGEventFlags = [], text: String? = nil) {
+  for down in [true, false] {
+    guard let e = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { return }
+    e.flags = flags
+    if let text { var u = Array(text.utf16); e.keyboardSetUnicodeString(stringLength: u.count, unicodeString: &u) }
+    e.postToPid(pid)
+    usleep(4000)
+  }
+}
+/// Keys go to the app alone, never through this Mac's keyboard. A password box is its person's to fill.
+func typeKeys(_ pid: pid_t, _ ax: AXUIElement, _ text: String) throws {
+  if let f = element(ax, kAXFocusedUIElementAttribute), isSecret(f) { throw fail("That's a password box. Ask your person to fill it in.", "secret") }
+  for ch in text {
+    if ch == "\n" || ch == "\r\n" { post(pid, CGKeyCode(kVK_Return)) }
+    else if ch == "\t" { post(pid, CGKeyCode(kVK_Tab)) }
+    else { post(pid, 0, text: String(ch)) }
+  }
+}
+
+func inWeb(_ e: AXUIElement) -> Bool {
+  var at: AXUIElement? = e
+  for _ in 0..<60 { guard let x = at else { return false }; if str(x, kAXRoleAttribute) == "AXWebArea" { return true }; at = element(x, kAXParentAttribute) }
+  return false
+}
+func same(_ a: String?, _ b: String) -> Bool { (a ?? "").replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines) == b.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines) }
+
+func fill(_ pid: pid_t, _ ax: AXUIElement, _ e: AXUIElement, _ text: String) throws -> String? {
+  guard !isSecret(e) else { throw fail("That's a password box. Ask your person to fill it in.", "secret") }
+  guard textRoles.contains(str(e, kAXRoleAttribute) ?? "") else { throw fail("That isn't something to type in.", "refused") }
+  let now = { attr(e, kAXValueAttribute) as? String }
+  let byKeys = {
+    AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    usleep(60_000)
+    guard flag(e, kAXFocusedAttribute) == true else { return }
+    // everything in it is picked, so typing replaces it
+    var all = CFRange(location: 0, length: (now() ?? "").utf16.count)
+    if all.length > 0, let v = AXValueCreate(.cfRange, &all) { AXUIElementSetAttributeValue(e, kAXSelectedTextRangeAttribute as CFString, v) }
+    if text.isEmpty { post(pid, CGKeyCode(kVK_Delete)) } else { try typeKeys(pid, ax, text) }
+    usleep(80_000)
+  }
+  // a web page only notices typing; an app's own box takes its new text in one go
+  if inWeb(e) { try byKeys(); if same(now(), text) { return now() } }
+  try? check(AXUIElementSetAttributeValue(e, kAXValueAttribute as CFString, text as CFString), "type there")
+  usleep(40_000)
+  if !same(now(), text), !inWeb(e) { try byKeys() }
+  guard same(now(), text) else { throw fail("The text didn't go in as asked. It now says: \(short(now() ?? "", 200))", "refused") }
+  return now()
+}
+
+let keyCodes: [String: Int] = [
+  "enter": kVK_Return, "return": kVK_Return, "tab": kVK_Tab, "escape": kVK_Escape, "esc": kVK_Escape, "space": kVK_Space, "backspace": kVK_Delete, "delete": kVK_ForwardDelete,
+  "up": kVK_UpArrow, "down": kVK_DownArrow, "left": kVK_LeftArrow, "right": kVK_RightArrow, "home": kVK_Home, "end": kVK_End, "pageup": kVK_PageUp, "pagedown": kVK_PageDown,
+  "a": kVK_ANSI_A, "b": kVK_ANSI_B, "c": kVK_ANSI_C, "d": kVK_ANSI_D, "e": kVK_ANSI_E, "f": kVK_ANSI_F, "g": kVK_ANSI_G, "h": kVK_ANSI_H, "i": kVK_ANSI_I, "j": kVK_ANSI_J, "k": kVK_ANSI_K, "l": kVK_ANSI_L, "m": kVK_ANSI_M,
+  "n": kVK_ANSI_N, "o": kVK_ANSI_O, "p": kVK_ANSI_P, "q": kVK_ANSI_Q, "r": kVK_ANSI_R, "s": kVK_ANSI_S, "t": kVK_ANSI_T, "u": kVK_ANSI_U, "v": kVK_ANSI_V, "w": kVK_ANSI_W, "x": kVK_ANSI_X, "y": kVK_ANSI_Y, "z": kVK_ANSI_Z,
+  "0": kVK_ANSI_0, "1": kVK_ANSI_1, "2": kVK_ANSI_2, "3": kVK_ANSI_3, "4": kVK_ANSI_4, "5": kVK_ANSI_5, "6": kVK_ANSI_6, "7": kVK_ANSI_7, "8": kVK_ANSI_8, "9": kVK_ANSI_9,
+]
+func press(_ pid: pid_t, _ ax: AXUIElement, keys: String) throws {
+  var flags: CGEventFlags = [], key: Int?
+  for part in keys.lowercased().split(separator: "+").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+    switch part {
+    case "cmd", "command", "meta": flags.insert(.maskCommand)
+    case "ctrl", "control": flags.insert(.maskControl)
+    case "alt", "option", "opt": flags.insert(.maskAlternate)
+    case "shift": flags.insert(.maskShift)
+    default: guard key == nil, let k = keyCodes[part] else { throw fail("Bubble AI doesn't know the key \"\(short(part, 20))\".", "bad") }; key = k
+    }
+  }
+  guard let key else { throw fail("Say which key, for example Enter or cmd+s.", "bad") }
+  if let f = element(ax, kAXFocusedUIElementAttribute), isSecret(f) { throw fail("A password box is in use. Ask your person to finish there.", "secret") }
+  post(pid, CGKeyCode(key), flags)
+}
+
+/// "File" › "Export as PDF…": the way to a menu command without the pointer or a shortcut. The Apple menu isn't the app's.
+func choose(_ ax: AXUIElement, _ path: [String]) throws {
+  guard let bar = element(ax, kAXMenuBarAttribute) else { throw fail("That app has no menus.", "refused") }
+  let plain = { (s: String) in s.lowercased().replacingOccurrences(of: "...", with: "…").trimmingCharacters(in: .whitespaces) }
+  var here = Array(elements(bar, kAXChildrenAttribute).dropFirst())
+  for (i, name) in path.enumerated() {
+    guard let next = here.first(where: { plain(str($0, kAXTitleAttribute) ?? "") == plain(name) }) else {
+      throw fail("There's no \"\(short(name, 60))\" there. It has: \(short(here.compactMap { str($0, kAXTitleAttribute) }.joined(separator: ", "), 600))", "bad")
+    }
+    if i == path.count - 1 {
+      guard flag(next, kAXEnabledAttribute) != false else { throw fail("\"\(short(name, 60))\" is greyed out right now.", "refused") }
+      guard elements(next, kAXChildrenAttribute).isEmpty else { throw fail("\"\(short(name, 60))\" opens more. It has: \(short(elements(next, kAXChildrenAttribute).flatMap { elements($0, kAXChildrenAttribute) }.compactMap { str($0, kAXTitleAttribute) }.joined(separator: ", "), 600))", "bad") }
+      // the app may be slow to answer while a dialog opens: that isn't a failure
+      let err = AXUIElementPerformAction(next, kAXPressAction as CFString)
+      if err != .cannotComplete { try check(err, "choose that") }
+      return
+    }
+    here = elements(next, kAXChildrenAttribute).flatMap { elements($0, kAXChildrenAttribute) }
+  }
+}
+
+func scroll(_ pid: pid_t, _ e: AXUIElement, _ direction: String, _ pages: Double) throws {
+  let across = direction == "left" || direction == "right", back = direction == "up" || direction == "left"
+  var at: AXUIElement? = e
+  while let x = at {
+    if let bar = element(x, across ? kAXHorizontalScrollBarAttribute : kAXVerticalScrollBarAttribute), let v = (attr(bar, kAXValueAttribute) as? NSNumber)?.doubleValue {
+      // how much of what's inside shows at once, so a page is a page
+      let inside = elements(x, kAXContentsAttribute).compactMap(frame).map { across ? $0.width : $0.height }.max() ?? 0
+      let shown = frame(x).map { across ? $0.width : $0.height } ?? 0
+      let step = inside > shown && shown > 0 ? Double(shown / (inside - shown)) * 0.9 : 0.2
+      let next = max(0, min(1, v + (back ? -1 : 1) * step * pages))
+      guard abs(next - v) > 0.0001 else { throw fail(back ? "It's already at the start." : "It's already at the end.", "end") }
+      try check(AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, NSNumber(value: next)), "scroll")
+      return
+    }
+    at = element(x, kAXParentAttribute)
+  }
+  post(pid, CGKeyCode(across ? (back ? kVK_LeftArrow : kVK_RightArrow) : (back ? kVK_PageUp : kVK_PageDown)))
+}
+
+// MARK: requests
+
+func handle(_ r: [String: Any]) throws -> [String: Any] {
+  let op = r["op"] as? String ?? "", bundle = r["app"] as? String ?? ""
+  let allowed = Set(r["allowed"] as? [String] ?? [])
+  switch op {
+  case "status":
+    return ["accessibility": AXIsProcessTrusted(), "screen": CGPreflightScreenCaptureAccess()]
+  case "ask":
+    // macOS shows its own question and opens System Settings; the answer is the person's
+    let ok = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+    return ["accessibility": ok]
+  case "apps":
+    let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let list = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && !$0.isTerminated && $0.bundleIdentifier != nil }
+    return ["apps": list.map { ["app": $0.bundleIdentifier!, "name": $0.localizedName ?? $0.bundleIdentifier!, "blocked": refused($0.bundleIdentifier!), "front": $0.processIdentifier == front] as [String: Any] }]
+  case "look":
+    return try look(bundle, allowed, picture: r["picture"] as? Bool ?? true)
+  default: break
+  }
+  let (app, ax) = try target(bundle, allowed)
+  let pid = app.processIdentifier
+  var on: AXUIElement?
+  if let n = r["n"] as? Int { on = try item(pid, r["look"] as? Int ?? -1, n) }
+  var said: [String: Any] = [:]
+  switch op {
+  case "press":
+    guard let e = on else { throw fail("Say which number to press.", "bad") }
+    guard flag(e, kAXEnabledAttribute) != false else { throw fail("That's greyed out right now.", "refused") }
+    let does = actions(e)
+    if let a = [kAXPressAction as String, "AXOpen", kAXShowMenuAction as String, kAXPickAction as String].first(where: does.contains) {
+      // an app that opens a dialog doesn't answer until it closes: that isn't a failure
+      let err = AXUIElementPerformAction(e, a as CFString)
+      if err != .cannotComplete { try check(err, "press that") }
+    } else if can(e, set: kAXSelectedAttribute) { try check(AXUIElementSetAttributeValue(e, kAXSelectedAttribute as CFString, kCFBooleanTrue), "pick that") }
+    else { throw fail("That can only be clicked with the pointer, which is your person's. Ask them to click it, or find another way.", "needs-pointer") }
+  case "fill":
+    guard let e = on, let text = r["text"] as? String else { throw fail("Say which number, and the text.", "bad") }
+    if let v = try fill(pid, ax, e, text) { said["value"] = short(v, 300) }
+  case "type":
+    guard let text = r["text"] as? String, !text.isEmpty else { throw fail("Say what to type.", "bad") }
+    if let e = on { guard !isSecret(e) else { throw fail("That's a password box. Ask your person to fill it in.", "secret") }; AXUIElementSetAttributeValue(e, kAXFocusedAttribute as CFString, kCFBooleanTrue); usleep(60_000) }
+    guard element(ax, kAXFocusedUIElementAttribute) != nil else { throw fail("Nothing in that app is ready for typing. Say which box.", "bad") }
+    try typeKeys(pid, ax, text)
+  case "key":
+    try press(pid, ax, keys: r["keys"] as? String ?? "")
+  case "menu":
+    guard let path = r["path"] as? [String], !path.isEmpty, path.count <= 5 else { throw fail("Say the menu and the command, for example File, Save.", "bad") }
+    try choose(ax, path)
+  case "scroll":
+    guard let e = try on ?? Optional(mainWindow(ax)) else { throw fail("Say what to scroll.", "bad") }
+    try scroll(pid, e, r["direction"] as? String ?? "down", max(0.1, min(20, (r["pages"] as? NSNumber)?.doubleValue ?? 1)))
+  default:
+    throw fail("Bubble AI doesn't know how to \"\(short(op, 30))\".", "bad")
+  }
+  if let e = on, let f = frame(e) { said["at"] = json(f) }
+  if let w = try? mainWindow(ax), let f = frame(w) { said["window"] = ["title": str(w, kAXTitleAttribute) ?? "", "frame": json(f)] }
+  return said
+}
+
+func answer(_ line: String) {
+  guard let data = line.data(using: .utf8), let r = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let id = r["id"] as? Int else { return }
+  var said: [String: Any]
+  do { said = try handle(r); said["ok"] = true } catch let p as Problem { said = ["ok": false, "error": p.text, "code": p.code] } catch { said = ["ok": false, "error": "Something went wrong on this Mac.", "code": "failed"] }
+  said["id"] = id
+  if let out = try? JSONSerialization.data(withJSONObject: said), let s = String(data: out, encoding: .utf8) { print(s) }
+}
+
+setvbuf(stdout, nil, _IOLBF, 1 << 16)
+// the main loop keeps the list of open apps fresh; requests are read beside it and answered in order
+Thread.detachNewThread {
+  while let line = readLine(strippingNewline: true) { DispatchQueue.main.async { answer(line) } }
+  DispatchQueue.main.async { exit(0) }
+}
+RunLoop.main.run()
