@@ -58,7 +58,7 @@ export function registerAgentShareApi(app: FastifyInstance, hub: Hub, { need, pa
   };
 
   /** The agent, if this person may change it (the same people who can edit it). */
-  const editable = (c: Caller, req: FastifyRequest, reply: FastifyReply): Agent | null => {
+  const editable = (c: Caller, req: FastifyRequest, reply: FastifyReply): (Agent & { instructions: string }) | null => {
     const agent = store.agent((req.params as { id: string }).id);
     if (!agent || agent.workspaceId !== c.workspaceId) {
       reply.code(404).send({ error: "agent not found" });

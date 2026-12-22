@@ -48,7 +48,7 @@ const LEFT_OUT = [
  * memory access: notes they can't read don't leave through this. `without` holds what the person
  * unticked ("soul", "instructions", "skill:<name>", "routine:<name>", "mod:<id>").
  */
-export async function exportAgent(hub: Hub, agent: Agent, readable: (path: string) => boolean, without = new Set<string>()): Promise<{ package: AgentPackage; report: AgentShareReport }> {
+export async function exportAgent(hub: Hub, agent: Agent & { instructions: string }, readable: (path: string) => boolean, without = new Set<string>()): Promise<{ package: AgentPackage; report: AgentShareReport }> {
   const ws = agent.workspaceId;
   const scrub = new Scrubber(hub, ws);
   const report: AgentShareReport = { leftOut: [...LEFT_OUT], hidden: [], warnings: [] };
