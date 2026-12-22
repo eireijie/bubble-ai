@@ -174,12 +174,13 @@ function NoComputer({ agent }: { agent: Agent }) {
 /** While it works on this Mac, or before it can: what's needed, or that it's under way. */
 function MacPanel({ agent, mac, onGo, onStop }: { agent: Agent; mac: MacPlace; onGo(): void; onStop(): void }) {
   const [asked, setAsked] = useState(false);
-  // System Settings is another app: this goes on by itself once the switch there is on
+  // System Settings is another app: this goes on by itself once the switch there is on and you're back
+  // here (the Mac app only starts it from the window that's in use)
   const go = useRef(onGo);
   go.current = onGo;
   useEffect(() => {
     if (mac.state !== "access") return;
-    const timer = setInterval(() => void macBridge()?.status().then((s) => { if (s?.accessibility) go.current(); }, () => {}), 1500);
+    const timer = setInterval(() => void (document.hasFocus() && macBridge()?.status().then((s) => { if (s?.accessibility) go.current(); }, () => {})), 1500);
     return () => clearInterval(timer);
   }, [mac.state]);
   return (
