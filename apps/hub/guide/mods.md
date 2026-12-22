@@ -2,7 +2,7 @@
 
 A mod is a small tool inside Bubble AI: one JavaScript function that takes input and returns a simple view (text, input boxes, buttons), and can, with permission, search, read and write memory notes. Owners and members open it under Marketplace → More → Community mods; agents assigned to it use `mod_list` and `mod_run`.
 
-A mod cannot change Bubble AI's screens or settings, add themes, reach the internet, files, apps or devices, run by itself or on a timer, or keep secrets. For those, say so and suggest a connected app, a skill or a routine. (A routine can tell you to run a mod on a schedule.)
+A mod cannot change Bubble AI's screens or settings, add themes or colours (not even to its own view, which is plain text, boxes and buttons), reach the internet, files, apps or devices, run by itself or on a timer, or keep secrets. For those, say so and suggest a connected app, a skill or a routine. (A routine can tell you to run a mod on a schedule.)
 
 ## Making one
 
