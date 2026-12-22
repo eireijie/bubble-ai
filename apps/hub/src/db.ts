@@ -284,6 +284,14 @@ CREATE TABLE IF NOT EXISTS community_mods (
   package_json TEXT NOT NULL, hash TEXT NOT NULL, grants_json TEXT NOT NULL, agents_json TEXT NOT NULL,
   published INTEGER NOT NULL DEFAULT 0, installed_at TEXT NOT NULL, PRIMARY KEY(workspace_id,id)
 );
+-- A share code for an agent: only its hash, with the package as it was when the code was made.
+CREATE TABLE IF NOT EXISTS agent_share_codes (
+  id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  package_json TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL, revoked_at TEXT, uses INTEGER NOT NULL DEFAULT 0
+);
 -- State survives uninstall/reinstall; removing executable code never deletes a person's work.
 CREATE TABLE IF NOT EXISTS community_mod_state (
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, mod_id TEXT NOT NULL,
@@ -468,6 +476,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["approvals", "mods_json", "TEXT"],
   // an agent asking to move a chat to another device
   ["approvals", "move_json", "TEXT"],
+  // an agent asking to add or update a mod it wrote, with the package itself
+  ["approvals", "mod_json", "TEXT"],
   // last_run_at is when a run was requested; this is when one actually finished
   ["routines", "last_completed_at", "TEXT"],
   ["messages", "edited_at", "TEXT"],

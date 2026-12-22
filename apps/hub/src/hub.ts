@@ -1265,7 +1265,8 @@ export class Hub {
     const a = part?.type === "approval" ? this.store.approval(part.approvalId) : undefined;
     if (!a || a.status === "pending" || !a.decidedBy) return undefined;
     const note = a.note?.trim() ? ` ${a.note.trim()}` : "";
-    return { from: { kind: "user", id: a.decidedBy }, text: `${a.status === "approved" ? `Approved: go ahead with "${a.summary}".` : `Don't do "${a.summary}".`}${note}` };
+    const done = a.mod ? `Added: the mod "${a.mod.name}" is installed.` : `Approved: go ahead with "${a.summary}".`;
+    return { from: { kind: "user", id: a.decidedBy }, text: `${a.status === "approved" ? done : `Don't do "${a.summary}".`}${note}` };
   }
 
   /**
@@ -2198,7 +2199,8 @@ export class Hub {
     const part = m.parts.find((p) => p.type === "approval");
     const a = part && part.type === "approval" ? this.store.approval(part.approvalId) : undefined;
     if (!a) return withFiles(m, m.body);
-    return `${m.body}${a.details ? `\n${a.details}` : ""}\n(${a.status === "pending" ? "not answered yet" : a.status}${a.note ? `: ${a.note}` : ""})`;
+    // a mod's card holds its code, which would fill every later prompt; the agent wrote it
+    return `${m.body}${a.details && !a.mod ? `\n${a.details}` : ""}\n(${a.status === "pending" ? "not answered yet" : a.status}${a.note ? `: ${a.note}` : ""})`;
   }
 
   /**
@@ -2531,6 +2533,7 @@ export class Hub {
       teamNotes ? `\n${teamNotes}` : "",
       `Your memory vault: your private notes live under agents/${agent.id}/ (shorthand me/), shared notes under shared/, and people may give you other folders. Use the wisp MCP tools (memory_search, memory_read, memory_write, memory_remember, memory_share, memory_handoff) when they are available, and read your memory skill with memory_read({path: "me/skills/memory/SKILL.md"}) before saving. Vault paths are virtual paths on the Bubble server, never local filesystem paths; do not open them with shell or filesystem tools.`,
       background ? "" : `Your final reply is posted in the chat. Do the work first with your tools (run it, check it, look it up), then reply with what you did or found, briefly and plainly. Don't describe a plan you could just carry out.`,
+      background ? "" : `For questions about how Bubble AI works, or to make a mod (a small tool inside Bubble AI), call bubble_guide first instead of guessing.`,
       background ? "" : `Files people mention are usually in your working folder; look there first before searching the whole computer.`,
       // "Can edit files" (option B): the harness's own shell and file tools write only in the working folder and folders named at the device
       (agent.settings?.access ?? "edit") === "edit" && !this.runsInComputer(agent)

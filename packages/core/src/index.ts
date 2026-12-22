@@ -28,5 +28,6 @@ export * from "./outside.ts";
 export * from "./usage-limits.ts";
 export * from "./role-phrase.ts";
 export * from "./mods.ts";
+export * from "./agent-share.ts";
 export * from "./devices.ts";
 export * from "./agent-summary.ts";

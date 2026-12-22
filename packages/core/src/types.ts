@@ -589,6 +589,8 @@ export interface Approval {
   mods?: { mods: Partial<Record<import("./features.ts").FeatureKey, boolean>>; requestedBy: string } | null;
   /** set when an agent asks to move this chat to another device (its harness runs there from then on) */
   move?: ChatMoveRequest | null;
+  /** set when an agent asks to add or update a community mod it wrote: an owner decides */
+  mod?: import("./mods.ts").ModProposal | null;
 }
 
 /** An agent asking to run this chat on another device; only that device's owner answers. */

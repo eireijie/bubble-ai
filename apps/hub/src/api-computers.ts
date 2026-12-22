@@ -6,6 +6,7 @@ import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_I
 import type { Caller } from "./api.ts";
 import { ComputerError } from "./computers.ts";
 import { decideModsApproval } from "./api-background.ts";
+import { ProposalError, installProposal } from "./mod-build.ts";
 import { OrgoClient, OrgoError } from "./orgo.ts";
 import { TeachRefused, routineSlug } from "./routines.ts";
 import type { Hub } from "./hub.ts";
@@ -730,6 +731,22 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       const verdict = decideModsApproval(hub, a, body.approve);
       if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`, a.mods.requestedBy);
+      return decided;
+    }
+    if (a.mod) {
+      // code an agent wrote: adding it is an owner's call, like POST /api/mods
+      if (c.viewer.role !== "owner") return reply.code(403).send({ error: "Only owners can add mods" });
+      let verdict = `Don't add the mod "${a.mod.name}": nothing changed.`;
+      try {
+        // installs before the card is marked, so a yes that can't be done stays open
+        if (body.approve) verdict = installProposal(hub, a);
+      } catch (err) {
+        if (err instanceof ProposalError) return reply.code(err.status).send({ error: err.message });
+        throw err;
+      }
+      const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
+      hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
+      if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`, a.mod.requestedBy);
       return decided;
     }
     const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
