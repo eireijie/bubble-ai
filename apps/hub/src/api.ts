@@ -1392,6 +1392,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const run = store.run((req.params as { id: string }).id);
     if (!run || store.agent(run.agentId)?.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "run not found" });
+    // work in someone else's private chat isn't yours to see or stop
+    if (store.channel(run.channelId) && !channelVisible(c, run.channelId)) return reply.code(404).send({ error: "run not found" });
     return { ok: hub.cancelRun(run.id) };
   });
 

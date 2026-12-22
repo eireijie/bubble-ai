@@ -1245,6 +1245,9 @@ describe("privacy", () => {
     expect(inDm(hersRuns).length).toBe(inDm(mineRuns).length);
     for (const r of inDm(hersRuns)) expect([r.trigger, r.channelName]).toEqual([null, null]);
 
+    // nor can they stop it
+    expect((await api("POST", `/api/runs/${inDm(mineRuns)[0].id}/cancel`, undefined, eve)).status).toBe(404);
+
     const res = await fetch(base + "/api/files", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream", "x-filename": "plan.txt", "x-mime-type": "text/plain", "x-channel-id": dm.id }, body: "the plan" });
     const file = await res.json();
     expect((await api<any[]>("GET", "/api/files")).data.some((f) => f.id === file.id)).toBe(true);
