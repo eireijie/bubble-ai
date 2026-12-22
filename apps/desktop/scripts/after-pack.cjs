@@ -4,6 +4,18 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+/** The Mac app's speech helper for voice calls (build-listen.mjs), when this machine could build it. */
+function copyListenHelper(projectDir, platform, resources) {
+  const helper = path.join(projectDir, "build", "listen", "bubble-listen");
+  if (platform !== "darwin" || !fs.existsSync(helper)) return false;
+  const to = path.join(resources, "listen", "bubble-listen");
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(helper, to);
+  fs.chmodSync(to, 0o755);
+  return true;
+}
+exports.copyListenHelper = copyListenHelper;
+
 exports.default = async function afterPack(context) {
   const from = path.join(context.packager.info.projectDir, "build", "wisp-runtime");
   if (!fs.existsSync(path.join(from, "bin", "bubble-ai.mjs"))) throw new Error("Bubble AI isn't staged; run `npm run bundle -w @bubble-ai/desktop` first");
@@ -14,6 +26,7 @@ exports.default = async function afterPack(context) {
   const to = path.join(resources, "wisp");
   fs.rmSync(to, { recursive: true, force: true });
   fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true });
+  copyListenHelper(context.packager.info.projectDir, context.electronPlatformName, resources);
   // A Mac app signs every binary it carries, and native modules for other systems can't be signed or notarized.
   if (context.electronPlatformName === "darwin") {
     const prebuilds = path.join(to, "node_modules", "better-sqlite3", "prebuilds");
