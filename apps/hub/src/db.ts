@@ -468,6 +468,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["approvals", "mods_json", "TEXT"],
   // an agent asking to move a chat to another device
   ["approvals", "move_json", "TEXT"],
+  // an agent asking to add or update a mod it wrote, with the package itself
+  ["approvals", "mod_json", "TEXT"],
   // last_run_at is when a run was requested; this is when one actually finished
   ["routines", "last_completed_at", "TEXT"],
   ["messages", "edited_at", "TEXT"],

@@ -4,15 +4,24 @@ import { z } from "zod";
 import type { Caller } from "./api.ts";
 import type { Hub } from "./hub.ts";
 import { Mods, evaluateMod } from "./mods.ts";
+import { ProposalError, checkMod, proposeMod } from "./mod-build.ts";
+import { GUIDE_TOPICS, guideText } from "./guide.ts";
 
 type Helpers = {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { owner?: boolean; user?: boolean; member?: boolean; notGuest?: boolean }): Caller | null;
   parse<S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply): z.output<S> | null;
+  /** the person a caller works for */
+  requesterOf(c: Caller): string | null;
 };
 const Install = z.object({ package: ModPackage, grants: z.array(ModCapability).max(3), agentIds: z.array(z.string().max(80)).max(100).default([]) }).strict();
 const Run = z.object({ event: z.string().max(40).default("open"), fields: z.record(z.string().max(4000)).default({}) }).strict();
 
-export function registerModApi(app: FastifyInstance, hub: Hub, { need, parse }: Helpers) {
+const Sample = z.object({ event: z.string().max(40).optional(), fields: z.record(z.string().max(4000)).optional(), state: z.unknown().optional(), results: z.array(z.unknown()).max(4).optional() }).strict();
+/** `package` is checked by checkMod, so a mistake in it comes back in words the author can act on. */
+const Check = Sample.extend({ package: z.unknown() });
+const Propose = z.object({ package: z.unknown(), agents: z.array(z.string().max(40)).max(20).optional(), grants: z.array(ModCapability).max(3).optional(), why: z.string().max(500).optional(), sample: Sample.optional() }).strict();
+
+export function registerModApi(app: FastifyInstance, hub: Hub, { need, parse, requesterOf }: Helpers) {
   const mods = new Mods(hub.store.db);
   const running = new Set<string>();
   app.get("/api/mods", async (req, reply) => {
@@ -22,6 +31,31 @@ export function registerModApi(app: FastifyInstance, hub: Hub, { need, parse }: 
   app.get("/api/mods/registry", async (req, reply) => {
     const c = need(req, reply, { notGuest: true }); if (!c) return;
     return mods.list(c.workspaceId).filter(m => m.published).map(m => ({ package: m.package, hash: m.hash }));
+  });
+  // --- agents writing mods: read how, check it in the sandbox, then ask the owner -----------------
+  app.get("/api/guide/:topic", async (req, reply) => {
+    const c = need(req, reply); if (!c) return;
+    const topic = GUIDE_TOPICS.find(t => t === (req.params as { topic: string }).topic);
+    if (!topic) return reply.code(404).send({ error: `There's no such topic. Topics: ${GUIDE_TOPICS.join(", ")}.` });
+    return { topic, text: guideText(topic) };
+  });
+  app.post("/api/mods/check", async (req, reply) => {
+    const c = need(req, reply, { notGuest: true }); if (!c) return;
+    const body = parse(Check, req.body, reply); if (!body) return;
+    const { package: pkg, ...sample } = body;
+    return checkMod(pkg, sample);
+  });
+  app.post("/api/mods/propose", async (req, reply) => {
+    const c = need(req, reply); if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents only; owners add mods with POST /api/mods" });
+    const body = parse(Propose, req.body, reply); if (!body) return;
+    try {
+      const asked = await proposeMod(hub, hub.store.agent(c.actor.id)!, requesterOf(c), body as Parameters<typeof proposeMod>[3]);
+      return { approvalId: asked.approval.id, message: asked.message };
+    } catch (e) {
+      if (e instanceof ProposalError) return reply.code(e.status).send({ error: e.message });
+      throw e;
+    }
   });
   app.post("/api/mods", async (req, reply) => {
     const c = need(req, reply, { owner: true, user: true }); if (!c) return;
@@ -71,6 +105,7 @@ export function registerModApi(app: FastifyInstance, hub: Hub, { need, parse }: 
           mods.saveState(c.workspaceId, id, actor, output.state ?? state);
           return output;
         }
+        if (round === 3) break;
         results = [];
         for (const request of output.requests) {
           const granted = mods.get(c.workspaceId, id);

@@ -21,4 +21,16 @@ export const ModOutput = z.object({
   requests: z.array(z.object({ id: z.string().max(40), method: ModCapability, query: z.string().max(500).optional(), path: z.string().max(500).optional(), content: z.string().max(16_000).optional() }).strict()).max(4).default([]),
 }).strict();
 export type ModOutput = z.infer<typeof ModOutput>;
+/** A mod an agent asks the owner to add: the card shows its code, and a yes installs exactly that (`hash`). */
+export interface ModProposal {
+  id: string;
+  name: string;
+  version: string;
+  hash: string;
+  agentIds: string[];
+  grants: ModCapability[];
+  /** the installed code it was asked against; null for a new mod */
+  previousHash: string | null;
+  requestedBy: string | null;
+}
 export interface InstalledMod { package: ModPackage; hash: string; grants: ModCapability[]; agentIds: string[]; published: boolean; installedAt: string }

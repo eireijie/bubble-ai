@@ -531,12 +531,18 @@ export class Store {
 
   // --- approvals ------------------------------------------------------------
 
-  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"] }): Approval {
+  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"]; mod?: Approval["mod"] & { package: unknown } }): Approval {
     const approvalId = id("apr");
     this.db
-      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null);
+      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json, mod_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null, a.mod ? JSON.stringify(a.mod) : null);
     return this.approval(approvalId)!;
+  }
+
+  /** The package of a mod an agent asked for, as it was when it asked. */
+  approvalModPackage(approvalId: string): unknown {
+    const r = this.db.prepare("SELECT mod_json FROM approvals WHERE id = ?").get(approvalId) as { mod_json: string | null } | undefined;
+    return r?.mod_json ? JSON.parse(r.mod_json).package : null;
   }
 
   approval(approvalId: string): Approval | undefined {
@@ -1753,6 +1759,7 @@ type ApprovalRow = {
   device_json?: string | null;
   mods_json?: string | null;
   move_json?: string | null;
+  mod_json?: string | null;
 };
 
 function toApproval(r: ApprovalRow): Approval {
@@ -1776,6 +1783,8 @@ function toApproval(r: ApprovalRow): Approval {
     device: r.device_json ? JSON.parse(r.device_json) : null,
     mods: r.mods_json ? JSON.parse(r.mods_json) : null,
     move: r.move_json ? JSON.parse(r.move_json) : null,
+    // the package itself stays out of lists and events: the card's details already show its code
+    mod: r.mod_json ? (({ package: _package, ...rest }) => rest)(JSON.parse(r.mod_json)) : null,
   };
 }
 
