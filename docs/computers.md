@@ -4,12 +4,12 @@ Agents in Bubble AI work on computers of their own, the way people do. An agent 
 
 The usual computer is a **VM on one of your devices**: its own Linux desktop, separate from everything else on the device. In Welcome, **Where should it work** picks the shared computer. A device is connected from **Settings → Devices → Add a device**. The **Computers** page is where that VM shows up.
 
-There are three kinds of computer:
+There are three kinds of computer an agent can have:
 
 | Kind | What it is | Needs |
 | --- | --- | --- |
 | **VM on a device** | A Debian 13 desktop with a dock (Google Chrome, Terminal, Files) on one of your devices. Its own screen, files and sign-ins, so agents never touch yours. | Apple's `container` (Macs with Apple silicon), Docker (Docker Desktop, OrbStack, Colima, Docker Engine) or Podman. `bubble-ai setup` installs one. |
-| **Your own screen** | The screen of a device you connected, apps and all. Off unless you turn it on at that device; only you can see it, it opens with a code you pick there, and only agents that run on that device can use it. | macOS, Windows, or Linux with X11 (see below) |
+| **A window on a device** | A browser window of the agent's own on one of your devices, apart from your browser, sign-ins and screen. Public websites only; no files, apps or commands. You watch it, and take over, in Bubble AI. | Google Chrome, Microsoft Edge, Brave or Chromium on that device |
 | **Orgo cloud computer** | A Linux desktop from [orgo.ai](https://orgo.ai) that keeps running when your devices are off. | An Orgo API key in **Settings → Devices** |
 
 Several agents can share one computer. They share its files, browser and sign-ins, so they can hand work to each other.
@@ -43,52 +43,20 @@ Hermes and Kimi CLI run there over [ACP](adapters.md): Bubble AI starts `hermes 
 
 Harnesses that don't come with the VM (Gemini CLI, OpenCode…) run directly on the device, where only the device's owner can ask them for things.
 
-### Your own screen
+### Your own computer
 
-A device's own screen is its owner's: the person who connected the device. It's off until someone at the device turns it on, and nobody else in the workspace can see it, watch it, take control of it, or give it to an agent:
+Bubble AI has no way to control your own computer's screen, mouse or keyboard from somewhere else. A Bubble AI sign-in, yours or a stolen one, can't be used to reach it. An agent that runs on your device can use its files, and run commands, as far as its access allows; it can't use its screen.
 
-```bash
-bubble-ai node screen on     # on that device; `bubble-ai node screen off` turns it off again
-```
+**Together, on a Mac.** While you're at your Mac you can have an agent work in the apps there with you: in Bubble AI's Mac app, call the agent, open the screen page (top right) and pick **This Mac**. The strip at the top shows what it's doing; talk to it, type, or press Stop.
 
-Turning it on asks you to pick a **code**: a 6-digit PIN or a password (8 characters or more). Opening the screen from Bubble AI needs it. So someone who gets into your Bubble AI account still can't see or use your computer. The code is checked on the device, which keeps only a hash of it. The hub passes it along and never saves it. After 5 wrong codes in a row the device stops taking codes for 15 minutes (twice as long each time after that, up to a day), even after a restart, and you get a notification. One code entry opens the screen for a day at most.
+- It starts only from the Mac app's own window, while that window is the one in use, and ends on Stop, when you hang up, and when the Mac locks or sleeps.
+- The Mac app asks "Let Scout use Numbers?" about each app, every time you start. Only a click on that question counts: not your voice, not the web page, not the hub.
+- It reads the app's window and presses, fills and types there through macOS Accessibility. Your pointer stays yours and the app stays where it is, so you can carry on in another one. Things that need the pointer (drawing, some games) it can't do.
+- What can't be taken back (buy, send, publish, delete) is refused until you said yes to that step.
+- Password boxes, System Settings, Keychain, password managers, terminals and Bubble AI itself are always off limits.
+- macOS asks you to turn on Bubble AI under Accessibility the first time. Screen Recording isn't needed; if it's on, the agent can also ask for a picture of the window it's working in.
 
-```bash
-bubble-ai node screen code        # pick a new code (only at the device)
-bubble-ai node screen code off    # no code: your Bubble AI sign-in alone opens the screen
-```
-
-In the desktop app it's the menu bar menu: **Let Me Use This Screen from Bubble AI** asks for a code when there isn't one, and **Change Screen Code…** picks a new one.
-
-Then **Computers → Add computer → Your own screen**. Only agents that **run on that device** can use it: give one the screen as its computer on its **Computer** tab (Bubble AI refuses it for an agent that runs anywhere else). Even then it works only on things you asked for, directly or through other agents; an agent working on someone else's request is turned away. Agents on other devices or in VMs can't reach your screen at all. To have an agent work on a computer, run it on that computer. Everything done on it shows under **Activity** on its page.
-
-The code guards the screen from Bubble AI, not from what already runs on the device: an agent whose harness is running there uses the screen without it while it works.
-
-Use it when a task needs an app or file that only lives on your computer. For everything else, agents have their own VMs.
-
-- **macOS**: whatever starts `bubble-ai node` needs **Screen Recording** and **Accessibility** permission in System Settings → Privacy & Security: your terminal app (Terminal, iTerm…) if you run it there, or the Node binary if it runs in the background as a LaunchAgent. `bubble-ai doctor` prints which, and [Deploying](deploy.md#macos-launchagent) shows how to add the Node binary. Nothing else to install.
-- **Windows**: works out of the box (a PowerShell helper drives the mouse and keyboard).
-- **Linux**: an X11 session with `xdotool` and ImageMagick (`import`). Wayland isn't supported yet; use a VM instead.
-
-Live view streams screenshots (about two a second), unless you turn on **Remote Desktop**.
-
-### Remote Desktop
-
-`bubble-ai node screen on` offers it, or run `bubble-ai node screen remote` any time. It sets up a real VNC server for the screen, so live view is smooth instead of a few pictures a second:
-
-- **Linux (X11)**: installs `x11vnc` with your package manager (it shows the command and asks; sudo asks for your password), and `bubble-ai node` keeps it running while the screen is on.
-- **Windows**: installs TightVNC with `winget` as a Windows service (Windows asks for permission once). If TightVNC is already installed with its own settings, Bubble AI leaves it alone.
-- **macOS**: not yet, because Screen Sharing can't be made to listen on the Mac alone. Live view uses screenshots, and the code still protects the screen.
-
-The server only listens on the device itself (127.0.0.1), on port 5931, and gets a random password that never leaves the device. Bubble AI's device program signs in with it and relays the connection to the hub, and only after your code checks out. `bubble-ai node screen remote off` goes back to screenshots (the VNC server stays installed; Bubble AI just stops running and using it). `bubble-ai doctor` shows whether it's answering.
-
-If the device already runs a VNC server of its own, you can set its port on the computer instead, and Bubble AI relays that.
-
-`"noScreen": true` in `node.json` stops a device from ever offering its screen, whatever `bubble-ai node screen on` says. Shell commands from Bubble AI (`computer_run`) only run on a device's own screen when the device opted in with `--allow-full-access`.
-
-### A program that only lives on one computer
-
-Say a Windows POS app that exists only on the shop PC. Connect the shop PC as a device, add an agent that runs there, turn its screen on at the PC (`bubble-ai node screen on`), and give the agent that screen as its computer. It works there like it would on a VM, only for things you ask. Agents elsewhere hand it work with `task_delegate` instead of reaching in.
+How it's built: `apps/desktop/native/hands` (the helper, checked by `scripts/hands-check.mjs`), `apps/desktop/src/hands.cjs` and `work.cjs` (what is allowed, and the windows), `apps/hub/src/mac-work.ts` (passes each step to the one Mac app that started it). Windows and Linux don't have it.
 
 ### Orgo
 

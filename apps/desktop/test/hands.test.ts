@@ -84,6 +84,18 @@ describe("what an agent may do on this Mac", () => {
     expect((await hands.act(id, { op: "apps" })).apps).toEqual([{ name: "Numbers", allowed: false, front: false }, { name: "Mail", allowed: false, front: true }]);
   });
 
+  it("finds the one app a short name can mean, and asks which when there are two", async () => {
+    const { hands, askPerson } = setup();
+    const id = work(hands);
+    expect((await hands.act(id, { op: "look", app: "Number" })).ok).toBe(true);
+    expect(askPerson).toHaveBeenLastCalledWith({ agentName: "Scout", appName: "Numbers" });
+    expect((await hands.act(id, { op: "look", app: "Apple Mail" })).ok).toBe(true);
+    // a short name never reaches one that's off limits
+    expect(await hands.act(id, { op: "look", app: "termin" })).toMatchObject({ code: "blocked" });
+    // "m" could be anything
+    expect(await hands.act(id, { op: "look", app: "ma" })).toMatchObject({ code: "not-open" });
+  });
+
   it("a yes lasts for this work only", async () => {
     const { hands, askPerson } = setup();
     await hands.act(work(hands), { op: "look", app: "Mail" });

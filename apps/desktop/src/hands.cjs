@@ -116,7 +116,13 @@ function createHands({ helper, askPerson, onStep = () => {}, spawn = childProces
     const list = await tell({ op: "apps" });
     if (!list.ok) return { problem: list };
     const want = name.trim().toLowerCase().replace(/\.app$/, "");
-    const app = list.apps.find((a) => a.app.toLowerCase() === want) ?? list.apps.find((a) => a.name.toLowerCase() === want);
+    let app = list.apps.find((a) => a.app.toLowerCase() === want) ?? list.apps.find((a) => a.name.toLowerCase() === want);
+    if (!app && want.length >= 3) {
+      // "Excel" is Microsoft Excel, when only one open app can be meant; the question names it in full
+      const like = list.apps.filter((a) => a.name.toLowerCase().split(/[\s\-_]+/).join(" ").includes(want) || ` ${want} `.includes(` ${a.name.toLowerCase()} `));
+      if (like.length > 1) return { problem: no("not-open", `Which one: ${like.map((a) => a.name).join(" or ")}? Use its full name.`) };
+      app = like[0];
+    }
     if (!app) return { problem: no("not-open", `${name} isn't open. These are: ${list.apps.filter((a) => !a.blocked).map((a) => a.name).join(", ") || "none"}. Ask your person to open it; don't use another app instead.`) };
     if (app.blocked) return { problem: no("blocked", `${app.name} is off limits for agents. Ask your person to do that part.`) };
     return { app };
