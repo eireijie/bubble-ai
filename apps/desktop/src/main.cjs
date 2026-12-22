@@ -24,6 +24,7 @@ const { Discovery, JoinClient } = require("./join.cjs");
 const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
 const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = require("./trust.cjs");
 const downloads = require("./downloads.cjs");
+const { createListenBridge, helperPath } = require("./listen.cjs");
 
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
@@ -143,6 +144,13 @@ ipcMain.on("titlebar:colors", (e, bg, fg) => {
   try { win.setTitleBarOverlay({ color: bg, symbolColor: fg }); } catch {}
 });
 
+// Calls listen on this Mac through the bubble-listen helper, when this build has it.
+const listen = createListenBridge({
+  helper: helperPath({ platform: process.platform, packaged: !!app.isPackaged }),
+  send: (event) => mainWin()?.webContents.send("listen:event", event),
+  log: (line) => fs.appendFile(path.join(logDir, "listen.log"), `${new Date().toISOString()} ${line}\n`, () => {}),
+});
+
 function createWindow() {
   const b = config.bounds;
   const w = (win = new BrowserWindow({
@@ -157,7 +165,7 @@ function createWindow() {
     show: false,
     backgroundColor: "#ffffff",
     ...TITLE_BAR,
-    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false }, // so notifications keep coming while the window is hidden
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false, ...(listen.available() ? { additionalArguments: ["--bubble-listen"] } : {}) }, // so notifications keep coming while the window is hidden
   }));
   win.once("ready-to-show", () => win?.show());
   const remember = () => {
@@ -171,6 +179,8 @@ function createWindow() {
   win.on("close", (e) => {
     if (quitting) return;
     e.preventDefault();
+    // a call doesn't go on listening in a window that was closed
+    listen.stopAll("The window was closed, so the call stopped listening.");
     if (pendingCloudOpen) {
       keepPendingCloud();
       resumeOnShow = true;
@@ -182,6 +192,7 @@ function createWindow() {
   // device check and menus never touch a destroyed window) and open Bubble AI again in a new one.
   const gone = () => {
     if (win !== w) return;
+    listen.stopAll();
     win = null;
     if (quitting || removing) return;
     setTimeout(() => { if (!win && !quitting && !removing) showWindow(); }, 0);
@@ -207,6 +218,11 @@ function createWindow() {
       return { action: "deny" };
     });
   });
+  // a reload, another page or a crashed page ends its call's listening (a hash change doesn't)
+  win.webContents.on("did-start-navigation", (details, _url, isInPlace, isMainFrame) => {
+    if ((details.isMainFrame ?? isMainFrame) && !(details.isSameDocument ?? isInPlace)) listen.stopAll();
+  });
+  win.webContents.on("render-process-gone", () => listen.stopAll());
   win.webContents.on("will-navigate", (e, url) => {
     if (isPage(url, SETUP_PAGE) || onOrigin(url, hubOrigin)) return;
     e.preventDefault();
@@ -1225,6 +1241,10 @@ ipcMain.handle("microphone:open-settings", async (e) => {
   if (process.platform === "darwin") await shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone");
   else if (process.platform === "win32") await shell.openExternal("ms-settings:privacy-microphone");
 });
+// Call listening on this Mac: the hub's page only, like the microphone.
+ipcMain.handle("listen:start", (e, options) => (fromHub(e) ? listen.start(options) : null));
+ipcMain.handle("listen:audio", (e, id, bytes) => (fromHub(e) ? listen.audio(id, bytes) : false));
+ipcMain.on("listen:stop", (e, id) => { if (fromHub(e) && typeof id === "number") listen.stop(id); });
 // Notifications: after "Don't Allow", only the system's own switch turns them back on; open exactly that one.
 ipcMain.handle("notifications:open-settings", async (e) => {
   if (!fromHub(e)) return;
@@ -1312,6 +1332,7 @@ app.on("before-quit", (event) => {
   clearInterval(deviceStatusTimer);
   updater.stop();
   buddy.destroy();
+  listen.stopAll();
   hub.stop();
   device.stop();
 });

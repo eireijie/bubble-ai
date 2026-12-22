@@ -62,6 +62,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const downloads = { ...createRequire(import.meta.url)("../src/downloads.cjs"), saveFile: vi.fn(async (dir: string, name: string) => `${dir}/${name}`), handleDownloads: vi.fn() };
   const downloadFinished = vi.fn();
   Object.assign(app, { dock: { downloadFinished } });
+  const listen = { available: vi.fn(() => true), start: vi.fn(() => ({ id: 1 })), audio: vi.fn(async () => true), stop: vi.fn(), stopAll: vi.fn() };
   const config = { ...(pending ? { cloudPending: { server, key: "secret-key" } } : {}), ...saved };
   const filename = fileURLToPath(new URL("../src/main.cjs", import.meta.url));
   const require = createRequire(filename);
@@ -70,7 +71,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     expect(init.signal).toBeInstanceOf(AbortSignal);
     return { ok: true, json: async () => ({ token: "new-token", node: { id: "n" } }) };
   });
-  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device,
+  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { createWindow, startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device,
     init() { win = new BrowserWindow(); hubOrigin = 'https://hub'; config.device = true; },
     service() { deviceBy = 'service'; }, byApp() { deviceBy = 'app'; }, config };`;
   runInNewContext(code, {
@@ -91,10 +92,11 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       if (name === "./buddy.cjs") return () => buddy;
       if (name === "./updater.cjs") return { createUpdater: () => updater };
       if (name === "./downloads.cjs") return downloads;
+      if (name === "./listen.cjs") return { createListenBridge: () => listen, helperPath: () => "/helper" };
       return require(name);
     },
   });
-  return { main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
+  return { listen, main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
     savedConfig: () => JSON.parse(writeFileSync.mock.calls.at(-1)![1]),
     setupEvent: () => {
       const window = windows.at(-1)!;
@@ -589,5 +591,39 @@ describe("Download in the desktop app", () => {
     expect(dir()).toBe("/desktop-test");
     done("/desktop-test/x.zip", false);
     expect(f.showNotification).toHaveBeenCalled();
+  });
+});
+
+describe("call listening IPC", () => {
+  it("answers the hub's own page and nothing else", async () => {
+    const f = fixture();
+    f.main.init();
+    const window = f.windows[0];
+    const hub = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+    expect(await f.handlers.get("listen:start")!(hub, { language: "en-US" })).toEqual({ id: 1 });
+    expect(await f.handlers.get("listen:audio")!(hub, 1, new Uint8Array(2))).toBe(true);
+    const frame = { sender: window.webContents, senderFrame: { url: "https://hub/" } };
+    expect(await f.handlers.get("listen:start")!(frame, {})).toBeNull();
+    const setup = f.setupEvent();
+    expect(await f.handlers.get("listen:start")!(setup, {})).toBeNull();
+    expect(await f.handlers.get("listen:audio")!(setup, 1, new Uint8Array(2))).toBe(false);
+    expect(f.listen.start).toHaveBeenCalledTimes(1);
+    expect(f.listen.audio).toHaveBeenCalledTimes(1);
+  });
+  it("stops listening when the page reloads, crashes or is closed, but not on a hash change", () => {
+    const f = fixture();
+    f.main.createWindow();
+    const window = f.windows[0];
+    window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+    window.webContents.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+    expect(f.listen.stopAll).not.toHaveBeenCalled();
+    window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    expect(f.listen.stopAll).toHaveBeenCalledTimes(1);
+    window.webContents.emit("render-process-gone");
+    expect(f.listen.stopAll).toHaveBeenCalledTimes(2);
+    window.emit("close", { preventDefault: vi.fn() });
+    expect(f.listen.stopAll).toHaveBeenLastCalledWith(expect.stringContaining("window was closed"));
+    window.webContents.emit("destroyed");
+    expect(f.listen.stopAll).toHaveBeenCalledTimes(4);
   });
 });
