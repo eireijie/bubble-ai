@@ -1,4 +1,4 @@
-import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
+import type { Agent, AgentWatching, AppleApp, AppleLevel, AppleOp, Allowance, Approval, Channel, ComputerAction, ConnectionModel, DeviceApp, DriveEntry, PdfFieldInfo, PdfPageInfo, HarnessSettings, HarnessSettingsChange, Message, ModelConnection, ModelLogin, ModelProvider, Routine, Followup, ChatLoop, Skill, StorageEntry, StorageFolder, StorageService, VaultListing, Watch, WatchService, WatchServiceInfo } from "@bubble-ai/core";
 
 export interface WispClientOptions {
   url: string; // hub base URL, e.g. http://localhost:4747
@@ -398,12 +398,73 @@ export class WispClient {
       ...(channelId ? { "x-channel-id": channelId } : {}),
     });
   }
-  async downloadFile(id: string): Promise<{ data: Uint8Array; name: string; mime: string }> {
-    const res = await (this.opts.fetch ?? fetch)(`${this.url}/api/files/${id}`, { headers: { authorization: `Bearer ${this.opts.token}`, ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}) } });
-    if (!res.ok) throw new WispError(`download failed: ${res.status}`, res.status);
+  downloadFile(id: string) {
+    return this.download(`/api/files/${id}`, id);
+  }
+
+  private async download(path: string, fallback: string): Promise<{ data: Uint8Array; name: string; mime: string }> {
+    const res = await (this.opts.fetch ?? fetch)(this.url + path, { headers: { authorization: `Bearer ${this.opts.token}`, ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}) } });
+    if (!res.ok) throw new WispError(((safeJson(await res.text()) as { error?: string }).error) ?? `download failed: ${res.status}`, res.status);
     const cd = res.headers.get("content-disposition") ?? "";
-    const name = decodeURIComponent(cd.match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? id);
+    const name = decodeURIComponent(cd.match(/filename\*=UTF-8''([^;]+)/)?.[1] ?? fallback);
     return { data: new Uint8Array(await res.arrayBuffer()), name, mime: res.headers.get("content-type") ?? "application/octet-stream" };
+  }
+
+  // --- the drive: this workspace's folders of files, docs and PDFs ---
+  driveList(path = "") {
+    return this.request<{ path: string; entries: DriveEntry[] }>("GET", `/api/drive?path=${encodeURIComponent(path)}`);
+  }
+  driveSearch(q: string, path?: string) {
+    return this.request<{ entries: DriveEntry[] }>("GET", `/api/drive/search?q=${encodeURIComponent(q)}${path ? `&path=${encodeURIComponent(path)}` : ""}`);
+  }
+  driveInfo(path: string) {
+    return this.request<DriveEntry>("GET", `/api/drive/info?path=${encodeURIComponent(path)}`);
+  }
+  driveDownload(path: string, version?: number) {
+    return this.download(`/api/drive/file?path=${encodeURIComponent(path)}${version ? `&version=${version}` : ""}`, "file");
+  }
+  driveText(path: string) {
+    return this.request<{ entry: DriveEntry; text: string }>("GET", `/api/drive/doc?path=${encodeURIComponent(path)}`);
+  }
+  driveSaveText(path: string, text: string, opts: { ifVersion?: number; replace?: boolean } = {}) {
+    return this.request<DriveEntry>("PUT", "/api/drive/doc", { path, text, ...opts });
+  }
+  driveAppend(path: string, text: string) {
+    return this.request<DriveEntry>("POST", "/api/drive/doc/append", { path, text });
+  }
+  driveReplace(path: string, find: string, replace: string, opts: { all?: boolean; ifVersion?: number } = {}) {
+    return this.request<{ entry: DriveEntry; replaced: number }>("POST", "/api/drive/doc/edit", { path, find, replace, ...opts });
+  }
+  driveUpload(folder: string, name: string, data: Uint8Array, opts: { replace?: boolean; ifVersion?: number } = {}) {
+    const q = `path=${encodeURIComponent(folder)}${opts.replace ? "&replace=1" : ""}${opts.ifVersion !== undefined ? `&ifVersion=${opts.ifVersion}` : ""}`;
+    return this.request<DriveEntry>("POST", `/api/drive/upload?${q}`, data, { "content-type": "application/octet-stream", "x-filename": encodeURIComponent(name) });
+  }
+  /** Keep a chat attachment in the drive. */
+  driveImport(path: string, fileId: string, opts: { replace?: boolean; ifVersion?: number } = {}) {
+    return this.request<DriveEntry>("POST", "/api/drive/import", { path, fileId, ...opts });
+  }
+  driveMove(path: string, to: string) {
+    return this.request<DriveEntry>("POST", "/api/drive/move", { path, to });
+  }
+  driveTrash(path: string) {
+    return this.request<{ id: string; path: string }>("POST", "/api/drive/trash", { path });
+  }
+  /** A drive file as a chat attachment; post it with send()'s fileIds. */
+  driveShare(path: string, channelId: string, asPdf = false) {
+    return this.request<{ id: string; name: string; size: number }>("POST", "/api/drive/share", { path, channelId, ...(asPdf ? { asPdf } : {}) });
+  }
+  drivePdf(path: string) {
+    return this.request<{ entry: DriveEntry; pages: PdfPageInfo[]; fields: PdfFieldInfo[] }>("GET", `/api/drive/pdf?path=${encodeURIComponent(path)}`);
+  }
+  drivePdfEdit(path: string, ops: Record<string, unknown>[], opts: { to?: string; ifVersion?: number } = {}) {
+    return this.request<DriveEntry>("POST", "/api/drive/pdf/edit", { path, ops, ...opts });
+  }
+  drivePdfMerge(paths: string[], to: string) {
+    return this.request<DriveEntry>("POST", "/api/drive/pdf/merge", { paths, to });
+  }
+  /** Whether there's a PDF in reach (the PDF tools are only offered when there is). */
+  driveHasPdf() {
+    return this.request<{ pdf: boolean }>("GET", "/api/drive/agent").then((r) => r.pdf);
   }
 }
 
