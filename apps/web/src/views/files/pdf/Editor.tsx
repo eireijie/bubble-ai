@@ -64,6 +64,11 @@ const whiteoutKey = (fileId: string) => `wisp.pdf.whiteout.${fileId}`;
 
 const same = (a: FieldValue | undefined, b: FieldValue | undefined) => JSON.stringify(a ?? "") === JSON.stringify(b ?? "");
 
+/** A drag straight along a line still covers a line's height. */
+export function atLeast(r: Rect, height = 12): Rect {
+  return r.height >= height ? r : { ...r, y: r.y - (height - r.height) / 2, height };
+}
+
 function measurer(): (s: string) => number {
   const ctx = document.createElement("canvas").getContext("2d");
   if (!ctx) return (s) => s.length;
@@ -280,7 +285,7 @@ export default function Editor({ entry, onBack }: { entry: DriveEntry; onBack: (
     commit();
     let boxes: Rect[] = [];
     if (tool === "highlight" && doc && sheet.src !== null) boxes = textBoxes(await textRuns(doc.pdf, sheet.src, sheet.turn).catch(() => []), from, to, measurer());
-    if (!boxes.length) boxes = [between(from, to)];
+    if (!boxes.length) boxes = [atLeast(between(from, to))];
     const type = tool === "whiteout" ? "whiteout" : "highlight";
     const marks = await Promise.all(boxes.map((b) => mark(sheet, type, b)));
     step(...marks.map((m): Edit => ({ kind: "mark", mark: m })));
