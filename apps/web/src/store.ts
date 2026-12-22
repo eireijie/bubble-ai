@@ -5,6 +5,7 @@ import { api } from "./api.ts";
 import { notifyOn } from "./notifications.ts";
 import { agentColor } from "./components/ui.tsx";
 import { listOrgs, type Org } from "./orgs.ts";
+import { fillTimezone } from "./timezone.ts";
 import { agentReadiness } from "./devices.ts";
 
 export interface Me {
@@ -251,6 +252,7 @@ export const useStore = create<State>((set, get) => ({
     api<Approval[]>("GET", "/api/approvals?status=pending").then((list) => set((s) => ({ approvals: { ...s.approvals, ...Object.fromEntries(list.map((a) => [a.id, a])) } })), () => {});
     const [me, channels, sections, agents, members] = await first;
     set({ me, channels, sections, agents, members });
+    fillTimezone(me).then((user) => user && set((s) => (s.me?.user.id === user.id ? { me: { ...s.me, user } } : s)));
     get().refreshComputers();
     get().refreshOrgs();
   },
