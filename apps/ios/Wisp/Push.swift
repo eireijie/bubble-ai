@@ -48,12 +48,16 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: CheckbackPush.category, actions: [reply], intentIdentifiers: [])])
     // Apple's places: iOS may have relaunched the app just to say you crossed one
     AppleLocation.shared.launch(store: store)
+    WidgetSync.shared.watchActivities()
     return true
   }
 
-  /** A silent push: the hub asking where this phone is for an agent (Apple). */
+  /** A silent push: the hub asking where this phone is for an agent (Apple), or saying widgets changed. */
   func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-    guard let w = Route.payload(userInfo), w["kind"] as? String == "apple_location" else { return .noData }
+    guard let w = Route.payload(userInfo) else { return .noData }
+    // custom widgets changed, or a push the hub marked for a phone with widgets
+    if w["kind"] as? String == "widgets" || w["widgets"] as? Bool == true { return await WidgetSync.shared.refresh() ? .newData : .noData }
+    guard w["kind"] as? String == "apple_location" else { return .noData }
     return await AppleLocation.shared.report(requestId: w["requestId"] as? String) ? .newData : .failed
   }
 

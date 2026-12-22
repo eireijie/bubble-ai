@@ -17,12 +17,13 @@ struct WispApp: App {
         .appearance()
         .onAppear { BubbleTouch.install() }
         .onOpenURL { url in
-          if let link = PairLink(url.absoluteString) { store.pendingPair = link }
+          if let link = WidgetLink(url) { store.open(link) }
+          else if let link = PairLink(url.absoluteString) { store.pendingPair = link }
         }
     }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { store.resume(); AppleLocation.shared.appBecameActive(); BubbleTouch.install() }
-      if phase == .background { store.updateBadge() }
+      if phase == .background { store.updateBadge(); Task { await WidgetSync.shared.refresh() } }
     }
   }
 }

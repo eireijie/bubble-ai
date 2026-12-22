@@ -18,7 +18,8 @@ targets:
   Wisp:
     type: application
     platform: iOS
-    sources: [Wisp]
+    # WidgetShared is also what a widget extension will compile
+    sources: [Wisp, WidgetShared]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.bubbleai.ios
