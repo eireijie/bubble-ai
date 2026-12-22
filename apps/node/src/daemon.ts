@@ -395,6 +395,7 @@ export class NodeDaemon {
       this.log("paused: stopping agents and computers until `bubble-ai node resume`");
       for (const a of this.aborts.values()) a.abort("paused");
       void this.live?.closeAll();
+      void this.computers.closeWindows();
     }
     if (this.local.paused) this.terminals.killAll();
     if (this.local.paused || !this.local.shareScreen) {
@@ -459,8 +460,10 @@ export class NodeDaemon {
     this.closeTunnels();
     this.terminals.killAll();
     void this.deviceMcp.close();
+    const windows = this.computers.closeWindows();
     const end = Date.now() + wait;
     while (this.aborts.size && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    await windows;
     this.ws?.close();
   }
 

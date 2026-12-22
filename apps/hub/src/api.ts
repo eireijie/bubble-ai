@@ -487,7 +487,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   /** A computer this person may give an agent: someone else's own screen isn't one. */
   const canAssignComputer = (c: Caller, computerId: string) => {
     const comp = store.computer(computerId);
-    return !!comp && comp.workspaceId === c.workspaceId && hub.computers.canSee(comp, c.actor.id);
+    if (!comp || comp.workspaceId !== c.workspaceId) return false;
+    // a window carries its agent's sign-ins, so it goes only to agents of someone who can use it
+    return comp.kind === "window" ? hub.computers.canUse(comp, c.actor.id) : hub.computers.canSee(comp, c.actor.id);
   };
 
   /** A device's own screen only goes to agents that run on that device. */

@@ -4,10 +4,11 @@ import net from "node:net";
 import type { Duplex } from "node:stream";
 import os from "node:os";
 import path from "node:path";
-import { HOST_CONTROL_REMOVED, isFileAction, type ComputerAction, ComputerSpec, DeviceCapabilities, DeviceConfig } from "@bubble-ai/core";
+import { HOST_CONTROL_REMOVED, isFileAction, type ComputerAction, ComputerSpec, DeviceCapabilities, DeviceConfig, type WindowPage } from "@bubble-ai/core";
 import { ActionError, exec, has, perform, type Driver } from "./driver.ts";
 import { DockerVm, ENGINE_LABEL, detectEngine, ensureImage, imageExists, recipeTag, LOCAL_IMAGE, type Engine } from "./docker.ts";
 import { AgentScreen } from "./agent-screens.ts";
+import { AgentWindow, windowCapability } from "./agent-window.ts";
 import { deviceFiles } from "./device-files.ts";
 import { type RemoteDesktopConfig } from "./remote-desktop.ts";
 
@@ -89,7 +90,7 @@ export class ComputerHost {
         detail: image.state === "ready" ? `${ENGINE_LABEL[engine.kind]} is running and the VM image is ready` : image.state === "preparing" ? image.detail || "Getting the VM image ready…" : image.state === "failed" ? `Couldn't get the VM image ready: ${image.detail}` : `${ENGINE_LABEL[engine.kind]} is running; the first VM gets its image (a few minutes)`,
       };
     }
-    return { platform: process.platform, arch: process.arch, memoryGb: Math.round((os.totalmem() / 2 ** 30) * 10) / 10, screen: { ok: false, off: true, detail: HOST_CONTROL_REMOVED }, vm };
+    return { platform: process.platform, arch: process.arch, memoryGb: Math.round((os.totalmem() / 2 ** 30) * 10) / 10, screen: { ok: false, off: true, detail: HOST_CONTROL_REMOVED }, vm, window: windowCapability() };
   }
 
   /**
@@ -131,6 +132,8 @@ export class ComputerHost {
       vm.onScreens = (supported, agents) => this.opts.onAgentScreens?.(spec.id, supported, agents);
       if (vm.shared) this.sweepScreensSoon();
       d = vm;
+    } else if (spec.kind === "window") {
+      d = new AgentWindow({ dir: this.folder(spec), name: spec.name, onStatus: (status) => this.opts.onVmStatus?.(spec.id, status, "") });
     } else {
       d = deviceFilesDriver();
     }
@@ -138,12 +141,19 @@ export class ComputerHost {
     return d;
   }
 
+  /** Where a computer's own things live on this device. */
+  private folder(spec: ComputerSpec): string {
+    const name = spec.id.replace(/[^a-zA-Z0-9_.-]/g, "-");
+    if (!/[a-zA-Z0-9]/.test(name)) throw new ActionError("unknown computer");
+    return path.join(this.opts.dir, "computers", name);
+  }
+
   /**
    * The engine a VM lives in: the one it was made with (so a device with both Docker and Apple's
    * container keeps each VM where it is), else the one this device uses now, remembered from then on.
    */
   private async engineFor(spec: ComputerSpec): Promise<Engine | null> {
-    const file = path.join(this.opts.dir, "computers", spec.id.replace(/[^a-zA-Z0-9_.-]/g, "-"), "engine.json");
+    const file = path.join(this.folder(spec), "engine.json");
     let saved: Engine | null = null;
     try {
       saved = JSON.parse(fs.readFileSync(file, "utf8")) as Engine;
@@ -198,7 +208,7 @@ export class ComputerHost {
   }
 
   /** Stream the screen at `fps` until stopped; unchanged frames are skipped (with a keepalive every 5s). */
-  watch(spec: ComputerSpec, fps: number, onFrame: (f: { image: string; width: number; height: number }) => void, onError: (msg: string) => void) {
+  watch(spec: ComputerSpec, fps: number, onFrame: (f: { image: string; width: number; height: number; page?: WindowPage }) => void, onError: (msg: string) => void) {
     if (spec.kind === "device") { onError(HOST_CONTROL_REMOVED); return; }
     this.unwatch(spec.id);
     let stopped = false;
@@ -210,13 +220,16 @@ export class ComputerHost {
         try {
           const d = await this.driver(spec);
           const shot = await d.screenshot(LIVE_BOX);
+          const page = d instanceof AgentWindow ? await d.front() : undefined;
+          if (stopped) return;
           const hash = crypto.createHash("sha1").update(shot.jpeg).digest("hex");
           if (hash !== lastHash || Date.now() - lastSent > 5000) {
             lastHash = hash;
             lastSent = Date.now();
-            onFrame({ image: shot.jpeg.toString("base64"), width: shot.width, height: shot.height });
+            onFrame({ image: shot.jpeg.toString("base64"), width: shot.width, height: shot.height, ...(page ? { page } : {}) });
           }
         } catch (err) {
+          if (stopped) return;
           onError((err as Error).message);
           await new Promise((r) => setTimeout(r, 3000));
         }
@@ -272,6 +285,11 @@ export class ComputerHost {
       const supported = await d.agentScreens().catch(() => false);
       this.opts.onAgentScreens?.(id, supported, supported ? d.screenAgents() : []);
     }
+  }
+
+  /** Close agents' own windows here: this device was paused, or Bubble AI is closing on it. */
+  async closeWindows(): Promise<void> {
+    await Promise.all([...this.drivers.values()].map((d) => (d instanceof AgentWindow ? d.stop().catch(() => {}) : null)));
   }
 
   stopAll() {

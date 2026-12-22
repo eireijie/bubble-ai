@@ -75,6 +75,7 @@ export class Terminals {
   /** Why this person can't open a terminal on it, or null when they can. */
   refusal(c: Computer, userId: string): { status: number; error: string } | null {
     if (c.kind === "device") return { status: 410, error: HOST_CONTROL_REMOVED };
+    if (c.kind === "window") return { status: 400, error: `${c.name} is a browser window, so it has no terminal.` };
     if (!featureOn(this.hub.store, c.workspaceId, "code")) return { status: 403, error: "Code isn't added. Add it in the Marketplace." };
     if (c.kind === "orgo") return { status: 400, error: "Terminals on cloud computers aren't ready yet." };
     if (!this.hub.computers.canUseShell(c, userId)) {

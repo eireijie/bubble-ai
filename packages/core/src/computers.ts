@@ -5,11 +5,13 @@ import { AppleMacStatus } from "./apple.ts";
  * Agents work on computers, like people do. A computer is one of:
  *   device  the screen of a device running `bubble-ai node` (a laptop, a desktop, a server with a display)
  *   vm      a virtual computer that a device runs for its agents (a Linux desktop in Docker)
+ *   window  a browser window of an agent's own on a device: no desktop, shell or files of the device,
+ *           never shown on its screen, public websites only. Light, and needs nothing but Chrome or Edge
  *   orgo    a cloud computer from orgo.ai
  * Several agents can share one computer (its files, browser and sign-ins), and people can watch
  * it live and take control.
  */
-export type ComputerKind = "device" | "vm" | "orgo";
+export type ComputerKind = "device" | "vm" | "window" | "orgo";
 
 export interface VmConfig {
   /** container image; default is the one Bubble AI builds from docker/computer */
@@ -89,6 +91,8 @@ export const DeviceCapabilities = z.object({
     engine: z.string().max(60).optional(),
     image: z.enum(["ready", "preparing", "missing", "failed"]).optional(),
   }),
+  /** can this device give agents a browser window of their own? `browser`: the one it would use. Unset: an older device, which can't */
+  window: z.object({ ok: z.boolean(), detail: z.string().max(500), browser: z.string().max(60).optional() }).optional(),
   /** RustDesk is set up for this device (`bubble-ai node rustdesk`): its ID, for its owner to connect with. Its password stays in RustDesk */
   rustdesk: z.object({ id: z.string().max(40) }).optional(),
   /** other remote desktop apps found here (installed, or a VNC or Remote Desktop server answering), to suggest on the device's page */
@@ -260,7 +264,19 @@ export interface Screenshot {
   /** size of the image */
   width: number;
   height: number;
+  /** an agent's own window: the page in front. Its title, and what it said, are the website's words */
+  page?: WindowPage;
 }
+
+/** The page in front in an agent's own window. */
+export const WindowPage = z.object({
+  url: z.string().max(4000),
+  title: z.string().max(500),
+  tabs: z.number().int(),
+  /** what a pop-up on the page said since the last look; pop-ups are answered for it and don't show in pictures */
+  notice: z.string().max(500).optional(),
+});
+export type WindowPage = z.infer<typeof WindowPage>;
 
 /** Actions that move things between a person's device and a computer, not input on its screen. */
 export const TRANSFER_ACTIONS = ["clipboard_get", "clipboard_set", "files_list", "file_read", "file_write", "file_mkdir"] as const;

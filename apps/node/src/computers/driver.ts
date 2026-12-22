@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import type { Duplex } from "node:stream";
-import { AGENT_SCREEN, MAX_TRANSFER_BYTES, parseKeys, toScreen, type ComputerAction, type FileData, type KeyCombo, type LoginFillResult, type PageElement, type RunOutput, type Screenshot } from "@bubble-ai/core";
+import { AGENT_SCREEN, MAX_TRANSFER_BYTES, parseKeys, toScreen, type ComputerAction, type FileData, type KeyCombo, type LoginFillResult, type PageElement, type RunOutput, type Screenshot, type WindowPage } from "@bubble-ai/core";
 import type { Clipboard, Files } from "./transfer.ts";
 import type { DeviceFiles } from "./device-files.ts";
 
@@ -54,6 +54,8 @@ export interface Driver {
   inspectAt?(x: number, y: number): Promise<PageElement | null>;
   /** VMs: put a login into the page open in the browser people see, only if it's on `site` */
   fillLogin?(login: { site: string; username: string; password: string; otp?: string }): Promise<LoginFillResult>;
+  /** an agent's own window: the page in front */
+  page?(): Promise<WindowPage>;
   /** its clipboard, to copy and paste between it and people's devices */
   clipboard?: Clipboard;
   /** its files, to move them between it and people's devices */
@@ -70,7 +72,8 @@ export async function perform(driver: Driver, a: ComputerAction): Promise<unknow
   switch (a.action) {
     case "screenshot": {
       const shot = await driver.screenshot(AGENT_SCREEN);
-      return { image: shot.jpeg.toString("base64"), mime: "image/jpeg", width: shot.width, height: shot.height } satisfies Screenshot;
+      const page = await driver.page?.();
+      return { image: shot.jpeg.toString("base64"), mime: "image/jpeg", width: shot.width, height: shot.height, ...(page ? { page } : {}) } satisfies Screenshot;
     }
     case "click": {
       const p = await at(a.x, a.y, a.space);
