@@ -230,10 +230,10 @@ export function Stage({
             {onBubble ? (
               <button type="button" onClick={onBubble} aria-label={bubbleLabel ?? "Spin"} className="block rounded-full outline-none focus-visible:ring-4 focus-visible:ring-ring/40">
                 {/* follows the pointer anywhere on the page; a click turns it all the way round, like a sphere */}
-                <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero interactive="spin" />
+                <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero chase interactive="spin" />
               </button>
             ) : (
-              <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero />
+              <Bubble look={look} seed={seed} size={DRAWN} mood={mood} label="" hero chase />
             )}
           </div>
         </div>

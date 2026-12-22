@@ -93,6 +93,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const [name, setName] = useState(agent?.name ?? "");
   const called = agent?.name ?? (name || "your agent");
   const [busy, setBusy] = useState(false);
+  const [reading, setReading] = useState(false);
   // away from home: asked once the AI is picked, unless this hub already has an address (cloud, domain, Tailscale on)
   useAccess(0);
   const reach = useAccessStore((s) => s.info);
@@ -250,7 +251,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   else if (screen === "device" && agent && mine) page = <DeviceStep name={called} device={deviceLabel} onAnswer={(allow, name) => void deviceDone(allow, name)} busy={busy} />;
   else if (screen === "access" && agent) page = <MacAccessStep name={called} id={accessAt} onPage={(p) => (setDir(1), setAccessAt(p))} onDone={() => goTo(macHere ? "apple" : "ai")} busy={busy} />;
   else if (screen === "apple" && agent) page = <AppleAppsStep name={called} device={deviceLabel} onDone={(apps) => void appleDone(apps)} busy={busy} />;
-  else if (screen === "apps" && agent) page = <AppsStep name={called} channelId={sent?.channelId ?? chatId} after={sent?.messageId ?? agent.settings.setup?.picks?.messageId ?? null} onApple={appleOn} onDone={() => toChat({ path, on: [], off: [] })} />;
+  else if (screen === "apps" && agent) page = <AppsStep name={called} channelId={sent?.channelId ?? chatId} after={sent?.messageId ?? agent.settings.setup?.picks?.messageId ?? null} onApple={appleOn} onReading={setReading} onDone={() => toChat({ path, on: [], off: [] })} />;
   else if (screen === "ai" && agent)
     page = (
       <AIStep
@@ -295,7 +296,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
       dir={dir}
       look={screen === "agent" ? look : (agent?.settings.appearance ?? look)}
       seed={agent?.id}
-      mood={busy ? "working" : "awake"}
+      mood={busy || reading ? "working" : "awake"}
       progress={(at + 1) / (steps.length + 1)}
       onBack={onBack}
       onBubble={screen === "agent" ? () => {} : undefined}

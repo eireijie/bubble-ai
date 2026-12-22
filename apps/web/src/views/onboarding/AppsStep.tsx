@@ -19,8 +19,11 @@ const plain = (t: string) =>
  * stays under its reply in the chat. Waits for the answer, which Bubble AI fills in when the agent
  * can't give one.
  */
-export function AppsStep({ name, channelId, after, onApple, onDone }: { name: string; channelId: string | null; after: string | null; onApple?: (app: AppleApp) => Promise<void>; onDone: () => void }) {
+export function AppsStep({ name, channelId, after, onApple, onReading, onDone }: { name: string; channelId: string | null; after: string | null; onApple?: (app: AppleApp) => Promise<void>; onReading?: (reading: boolean) => void; onDone: () => void }) {
   const [answer, setAnswer] = useState<{ body: string; apps: ConnectSuggestion[] } | null>(null);
+  // while it reads, the bubble wears its working looks
+  useEffect(() => onReading?.(!answer && !!channelId), [answer, channelId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => onReading?.(false), []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!channelId) return;
     let live = true;

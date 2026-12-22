@@ -442,8 +442,10 @@ export function AIStep({ agentId, device, simple, onDone, onBusy }: { agentId: s
             <ChevronLeft size={15} aria-hidden />
             {aiName ?? "Models"}
           </button>
-        ) : null}
-        <h1 className="ob-title text-center">Choose a harness</h1>
+        ) : (
+          <BubbleSlot size={56} />
+        )}
+        <h1 className={`ob-title text-center ${simple ? "" : "mt-4"}`}>Choose a harness</h1>
         <ul role="list" aria-label="Harnesses" className="ai-list mt-7 w-full">
           {fits.map((id) => {
             const here = installed(id);

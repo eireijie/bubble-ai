@@ -59,6 +59,8 @@ export interface BubbleOpts {
   moving: boolean;
   /** turns toward the pointer while hovered */
   follow: boolean;
+  /** with follow: turns toward the pointer anywhere on the page, not only over it (the onboarding bubble) */
+  chase?: boolean;
   /** a click pokes it ("spin": every click is a full turn) */
   interactive: boolean | "spin";
   /** the agent's sequences in a chat ("agentId|channelId") */
@@ -570,11 +572,11 @@ function loop(ms: number) {
       if (l.hover) l.hover = false;
       continue;
     }
-    // only the bubble under the pointer (its box plus 4 px) follows it
+    // only the bubble under the pointer (its box plus 4 px) follows it; a chasing one follows it anywhere
     if (dirty) {
       const r = l.p.root.getBoundingClientRect();
       l.rect = r;
-      l.hover = l.o.follow && !pointerGone && overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size);
+      l.hover = l.o.follow && !pointerGone && (!!l.o.chase || overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size));
     } else l.rect = aims(l, ms) ? l.p.root.getBoundingClientRect() : null;
   }
   for (const l of bubbles.values()) {
