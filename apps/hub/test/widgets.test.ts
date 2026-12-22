@@ -337,6 +337,7 @@ describe("the snapshot", () => {
     expect(agentIn(s, atlas.id).line!.length).toBeLessThanOrEqual(60);
   });
 
+  // twenty agents take a few seconds to make: each starts its own memory notes
   it("stays under 8 KB for 20 agents with work, cards and widgets", async () => {
     const first = await working("Reconcile the supplier invoices for October and November", "Bookkeeper Bernadette");
     const call = await toolsFor(first.agent, first.run.runId);
@@ -351,7 +352,7 @@ describe("the snapshot", () => {
     expect(r.data.needsYou).toHaveLength(5);
     expect(r.data.counts.needsYou).toBe(6);
     expect(Buffer.byteLength(r.text)).toBeLessThan(8192);
-  });
+  }, 30_000);
 });
 
 describe("custom widgets", () => {
