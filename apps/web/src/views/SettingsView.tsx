@@ -21,7 +21,7 @@ import { MemoryFolderPage, ObsidianPage } from "./settings/memory.tsx";
 import { SkillsPage } from "./settings/skills.tsx";
 import { OutsideApps } from "./settings/devices.tsx";
 import { PhonePairing } from "./settings/mobile.tsx";
-import { LoginsPage } from "./settings/logins.tsx";
+import { PasskeysPage } from "./settings/passkeys.tsx";
 import { UsagePage } from "./settings/usage.tsx";
 import { AskAndChanges } from "./settings/changes.tsx";
 import { AgentDefaultsPage } from "./settings/defaults.tsx";
@@ -56,7 +56,6 @@ const SHEETS: Record<string, () => ReactNode> = {
   asks: () => <AskBeforePage />,
   accounts: () => <ModelsPage />,
   usage: () => <UsagePage />,
-  logins: () => <LoginsPage />,
   outside: () => (
     <>
       <OutsideApps />
@@ -83,6 +82,7 @@ const SHEETS: Record<string, () => ReactNode> = {
   phone: () => <PhonePairing compact />,
   cloud: () => <OrgoPage />,
   password: () => <PasswordForm />,
+  passkeys: () => <PasskeysPage />,
   sessions: () => <SessionsPage />,
   people: () => <PeoplePage />,
   "memory-access": () => <MemoryRules />,

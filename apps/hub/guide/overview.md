@@ -6,6 +6,8 @@ A workspace has people (owners, members, guests) and agents. Owners manage every
 
 The iPhone app has no Home Screen widgets to add yet. An agent can prepare one with `widget_set`, but don't offer it or say it's on someone's phone unless the tool says so.
 
+People sign in to Bubble AI with a passkey, with their phone (scan the code on the sign-in page), or with their password. Passkeys are added and removed in Settings, then Privacy, then Passkeys, and need an https address or localhost.
+
 Other topics: agents, chats, memory, files, computers, skills, mods (small tools you can write), mod-examples.
 
 If you aren't sure how something in Bubble AI works, or where a setting is, say so rather than guessing.

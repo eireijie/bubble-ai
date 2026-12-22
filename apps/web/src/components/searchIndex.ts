@@ -40,7 +40,8 @@ const PAGE_WORDS: Record<Five, string> = { you: "profile account me preferences 
 const SETTINGS_PLACES: Place[] = [
   // a page is also found by what it was called before (FIVE_OLD_LABEL)
   ...FIVE.map((p) => settings({ page: FIVE_ROUTE[p] }, FIVE_LABEL[p], [PAGE_WORDS[p], FIVE_OLD_LABEL[p]].filter(Boolean).join(" "), { noGuests: p === "agents" || p === "computers" })),
-  ...ROWS.map((r) => settings(rowTarget(r), r.label, r.words, { noGuests: r.noGuests, feature: r.feature })),
+  // a row that is a screen of its own (Passwords) is found under Settings and opens that screen
+  ...ROWS.map((r) => ({ ...settings(rowTarget(r), r.label, r.words, { noGuests: r.noGuests, feature: r.feature }), ...(r.opens ? { to: { view: r.opens, itemId: null } as Route } : {}) })),
 ];
 
 /** Each Marketplace item that was a mod (Apple, Storage, Tasks board…), by its name and words: its page in the Marketplace. Code has its own place. */

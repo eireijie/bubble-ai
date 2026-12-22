@@ -192,7 +192,7 @@ describe("a new agent speaks first", () => {
     expect(prompt).toContain("open each account's site in your computer's browser");
     expect(prompt).toContain("ask first; change nothing until they say yes");
     expect(prompt).toContain("Sign in only with login_fill");
-    expect(prompt).toContain("Settings → Logins");
+    expect(prompt).toContain("say they can in Passwords");
     expect(prompt).toContain("Never ask for a password in chat");
     expect(prompt).not.toContain("You don't have a computer");
   });

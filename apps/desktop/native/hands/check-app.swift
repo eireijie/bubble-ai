@@ -39,7 +39,7 @@ final class App: NSObject, NSApplicationDelegate, NSTextFieldDelegate, WKScriptM
     NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in note("CAME TO THE FRONT") }
     window.orderBack(nil)
     note("pid \(ProcessInfo.processInfo.processIdentifier)")
-    DispatchQueue.main.asyncAfter(deadline: .now() + 55) { NSApp.terminate(nil) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + (CommandLine.arguments.count > 2 ? Double(CommandLine.arguments[2]) ?? 55 : 55)) { NSApp.terminate(nil) }
   }
   func webView(_: WKWebView, didFinish _: WKNavigation!) { note("ready") }
   func numberOfRows(in _: NSTableView) -> Int { 200 }

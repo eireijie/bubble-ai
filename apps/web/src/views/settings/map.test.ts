@@ -17,7 +17,7 @@ describe("where the settings routes land", () => {
     ["agent-defaults", "agents", "thinks", true],
     ["harnesses", "agents", "tools", true],
     ["usage", "agents", "usage", true],
-    ["logins", "agents", "logins", true],
+    ["logins", "agents", "logins", false],
     ["apps", "agents", "apps", true],
     ["skills", "agents", "skills", true],
     ["connections", "agents", "outside", true],
@@ -56,6 +56,12 @@ describe("where the settings routes land", () => {
     expect(settingsLanding("skills", "s1")).toEqual({ page: "agents", row: "skills", sheet: true });
   });
 
+  it("opens Passwords, a screen of its own, from its row and its old settings address", () => {
+    expect(rowById("logins").opens).toBe("passwords");
+    expect(parseRoute("#/settings/logins")).toEqual({ view: "passwords", itemId: null });
+    expect(parseRoute("#/passwords/op:abc")).toEqual({ view: "passwords", itemId: "op:abc" });
+  });
+
   it("sends the old Mods, Apple, Storage and Desk buddy links to the Marketplace", () => {
     for (const old of ["#/mods", "#/settings/mods", "#/marketplace/mods"]) expect(parseRoute(old), old).toMatchObject({ view: "marketplace" });
     expect(parseRoute("#/settings/apple")).toEqual({ view: "marketplace", section: null, app: "m:apple" });
@@ -70,8 +76,8 @@ describe("settings rows", () => {
     for (const r of ROWS) {
       const to = rowTarget(r);
       expect(settingsLanding(to.page, to.item).row, r.id).toBe(r.id);
-      // and the address is one the router keeps whole
-      expect(href(parseRoute(href({ view: "settings", ...to })))).toBe(href({ view: "settings", ...to }));
+      // and the address is one the router keeps whole (a screen of its own is where it goes)
+      expect(href(parseRoute(href({ view: "settings", ...to })))).toBe(r.opens ? href({ view: r.opens, itemId: null }) : href({ view: "settings", ...to }));
     }
   });
 
@@ -95,7 +101,7 @@ describe("settings rows", () => {
 
   it("gives guests only what they can use: their profile, password and sign-ins, workspaces, About, Learn Bubble AI", () => {
     expect(fivePages(true, everything)).toEqual(["you", "privacy", "about", "learn"]);
-    expect(pageRows("privacy", true, everything).map((r) => r.id)).toEqual(["password", "sessions", "workspace"]);
+    expect(pageRows("privacy", true, everything).map((r) => r.id)).toEqual(["password", "passkeys", "sessions", "workspace"]);
     expect(fivePages(false, everything)).toEqual([...FIVE]);
   });
 
@@ -143,7 +149,7 @@ describe("one home each (2026-11-28 \"Profile holds everything\")", () => {
 
   it("opens Memory's settings at the Privacy page's Memory group, not a sheet", () => {
     expect(settingsLanding("security", MEMORY_GROUP)).toEqual({ page: "privacy", row: "memory-access", sheet: false });
-    expect(pageRows("privacy", false, everything).map((r) => r.id).slice(3, 7)).toEqual(["memory-access", "memory-folder", "obsidian", "backup"]);
+    expect(pageRows("privacy", false, everything).map((r) => r.id).slice(4, 8)).toEqual(["memory-access", "memory-folder", "obsidian", "backup"]);
   });
 
   it("lands the agent's Approvals link on Ask me before, and Connections' Turn it on on Outside apps", () => {

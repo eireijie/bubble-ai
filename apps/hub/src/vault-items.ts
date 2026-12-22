@@ -17,7 +17,8 @@ import { shareOnDemand } from "./shared-computer.ts";
  * every known secret hidden, as do chat, run updates, the computer log and memory (Hub.redact).
  *
  * Grants are kept by reference: `vault:<id>` for these items, `op:<id>` for a 1Password login
- * (logins.ts uses the same grants).
+ * (logins.ts uses the same grants). An agent with neither a grant nor a block asks with a card; a
+ * blocked one ("No") is refused outright.
  */
 
 type Row = {
@@ -101,6 +102,7 @@ export class VaultItems {
       keys: JSON.parse(r.keys_json),
       hosts: JSON.parse(r.hosts_json),
       grants: this.grants(r.workspace_id, vaultRef(r.id)),
+      blocked: this.blockedAgents(r.workspace_id, vaultRef(r.id)),
       createdBy: r.created_by,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -134,15 +136,15 @@ export class VaultItems {
       const password = input.password ?? prev?.secret.password ?? "";
       if (!password) throw new VaultError("a login needs a password");
       secret.password = password;
-      const totp = input.totp === null ? undefined : input.totp !== undefined ? totpSecretOf(input.totp) : prev?.secret.totp;
-      if (totp) {
-        try {
-          totpCode(totp);
-        } catch {
-          throw new VaultError("that one-time-code secret isn't valid (it's the base32 text, or an otpauth:// link)");
-        }
-        secret.totp = totp;
+      let totp: string | undefined;
+      try {
+        totp = input.totp === null ? undefined : input.totp !== undefined ? totpSecretOf(input.totp) : prev?.secret.totp;
+        if (totp) totpCode(totp);
+      } catch {
+        // a link that isn't one, or has no secret: the message never repeats what was typed
+        throw new VaultError("that one-time-code secret isn't valid (it's the base32 text, or an otpauth:// link)");
       }
+      if (totp) secret.totp = totp;
       hosts = [site];
       keys = ["username", "password"];
     } else if (input.type === "credential") {
@@ -195,6 +197,7 @@ export class VaultItems {
     if (!r) return;
     this.db.prepare("DELETE FROM vault_items WHERE id = ?").run(itemId);
     this.db.prepare("DELETE FROM vault_grants WHERE workspace_id = ? AND item_ref = ?").run(workspaceId, vaultRef(itemId));
+    this.db.prepare("DELETE FROM vault_blocks WHERE workspace_id = ? AND item_ref = ?").run(workspaceId, vaultRef(itemId));
     this.version++;
     this.audit(workspaceId, vaultRef(itemId), r.name, "delete", null, { kind: "user", id: userId });
   }
@@ -224,6 +227,8 @@ export class VaultItems {
     const agent = this.hub.store.agent(agentId);
     if (!agent || agent.workspaceId !== workspaceId) throw new VaultError("no such agent", 404);
     const until = untilMs ? new Date(Date.now() + untilMs).toISOString() : null;
+    // a yes (on the item or on a card) takes an earlier "No" back
+    this.unblock(workspaceId, ref, agentId);
     const standing = this.db.prepare("SELECT 1 FROM vault_grants WHERE workspace_id = ? AND item_ref = ? AND agent_id = ? AND until IS NULL").get(workspaceId, ref, agentId);
     if (standing && until) return;
     this.db
@@ -235,6 +240,35 @@ export class VaultItems {
   revoke(workspaceId: string, ref: string, name: string, agentId: string, by: { kind: "user" | "system"; id: string | null }) {
     const r = this.db.prepare("DELETE FROM vault_grants WHERE workspace_id = ? AND item_ref = ? AND agent_id = ?").run(workspaceId, ref, agentId);
     if (r.changes) this.audit(workspaceId, ref, name, "revoke", agentId, by);
+  }
+
+  // --- "No" -------------------------------------------------------------------------------------
+
+  blockedAgents(workspaceId: string, ref: string): string[] {
+    return (this.db.prepare("SELECT agent_id FROM vault_blocks WHERE workspace_id = ? AND item_ref = ? ORDER BY blocked_at").all(workspaceId, ref) as { agent_id: string }[]).map((b) => b.agent_id);
+  }
+
+  blocked(workspaceId: string, ref: string, agentId: string): boolean {
+    return !!this.db.prepare("SELECT 1 FROM vault_blocks WHERE workspace_id = ? AND item_ref = ? AND agent_id = ?").get(workspaceId, ref, agentId);
+  }
+
+  /** A person says this agent may never use the item: any grant goes, and it can't ask. */
+  block(workspaceId: string, ref: string, name: string, agentId: string, by: { kind: "user"; id: string }) {
+    const agent = this.hub.store.agent(agentId);
+    if (!agent || agent.workspaceId !== workspaceId) throw new VaultError("no such agent", 404);
+    this.revoke(workspaceId, ref, name, agentId, by);
+    const added = this.db.prepare("INSERT OR IGNORE INTO vault_blocks (workspace_id, item_ref, agent_id, blocked_by, blocked_at) VALUES (?, ?, ?, ?, ?)").run(workspaceId, ref, agentId, by.id, now());
+    if (added.changes) this.audit(workspaceId, ref, name, "denied", agentId, by, "set to No");
+  }
+
+  /** Back to "Ask me". */
+  unblock(workspaceId: string, ref: string, agentId: string) {
+    this.db.prepare("DELETE FROM vault_blocks WHERE workspace_id = ? AND item_ref = ? AND agent_id = ?").run(workspaceId, ref, agentId);
+  }
+
+  /** What an agent hears about an item it was told "No" for. */
+  refusal(what: string): VaultError {
+    return new VaultError(`A person chose not to let you use ${what}, so don't ask for it. Use computer_ask_human so they do this step themselves.`, 403);
   }
 
   /** Startup: the "always" list an earlier version kept in a setting becomes grants. Returns how many. */
@@ -307,7 +341,7 @@ export class VaultItems {
   /** vault_list: what the agent could use, by name, type and site, and whether it may now or must ask. */
   async forAgent(agent: Agent): Promise<VaultListing[]> {
     const ws = agent.workspaceId;
-    const out: VaultListing[] = this.list(ws).map((i) => ({
+    const out: VaultListing[] = this.list(ws).filter((i) => !i.blocked.includes(agent.id)).map((i) => ({
       ref: vaultRef(i.id),
       type: i.type,
       name: i.name,
@@ -318,7 +352,7 @@ export class VaultItems {
     }));
     // the password manager's logins, when one is connected (a token that stopped working lists none)
     const op = await this.hub.logins.list(ws).catch(() => []);
-    for (const l of op) out.push({ ref: `op:${l.id}`, type: "login", name: l.title, site: l.site, source: "1password", access: this.allowed(ws, `op:${l.id}`, agent.id) ? "granted" : "ask" });
+    for (const l of op) if (!this.blocked(ws, `op:${l.id}`, agent.id)) out.push({ ref: `op:${l.id}`, type: "login", name: l.title, site: l.site, source: "1password", access: this.allowed(ws, `op:${l.id}`, agent.id) ? "granted" : "ask" });
     // keys an owner connected as apps for this agent: used through these tools, unless nothing else works (visible)
     for (const k of this.hub.connectors.keysFor(agent.id)) out.push({ ref: `app:${k.id}`, type: "credential", name: k.name, site: k.hosts[0] ?? null, source: "app", access: "granted", keys: k.keys, hosts: k.hosts, visible: k.visible });
     return out;
@@ -339,7 +373,7 @@ export class VaultItems {
     if (bySite.length === 1) return bySite[0];
     const many = byName.length > 1 ? byName : bySite;
     if (many.length > 1) throw new VaultError(`More than one Vault item matches "${q}": ${many.map((r) => `${r.name} (vault:${r.id})`).join(", ")}. Call again with item set to one of the vault: references.`, 409);
-    throw new VaultError(`There's no Vault item "${q}". Call vault_list to see what there is; if what you need isn't there, ask the person to add it to the Vault.`, 404);
+    throw new VaultError(`There's no Vault item "${q}". Call vault_list to see what there is; if what you need isn't there, ask the person to add it in Passwords.`, 404);
   }
 
   /** Vault logins for a site, narrowed to an account when given. */
@@ -358,11 +392,12 @@ export class VaultItems {
     const ownerId = r.created_by && this.hub.store.user(r.created_by) ? r.created_by : this.ownerOf(agent.workspaceId);
     const who = (ownerId && this.hub.store.user(ownerId)?.name) || "the person who added it";
     const what = r.type === "login" ? `the ${r.name} login` : r.type === "credential" ? `the ${r.name} key` : `the ${r.name} note`;
+    if (this.blocked(agent.workspaceId, ref, agent.id)) throw this.refusal(what);
     const message = `This needs ${what} from ${who}: you don't have access to it. A card now asks them; end your turn without a reply and you'll get a message with their answer.`;
     const waiting = this.db.prepare("SELECT id FROM approvals WHERE agent_id = ? AND status = 'pending' AND json_extract(login_json, '$.itemId') = ?").get(agent.id, ref) as { id: string } | undefined;
     if (waiting) return { asked: waiting.id, message };
     const where = this.hub.whereIs(agent.id);
-    if (!where || !ownerId) throw new VaultError(`This needs ${what} from a person, and there's nobody to ask here. Ask the workspace owner to give you access in the Vault.`, 409);
+    if (!where || !ownerId) throw new VaultError(`This needs ${what} from a person, and there's nobody to ask here. Ask the workspace owner to give you access in Passwords.`, 409);
     const ask: LoginRequest = { itemId: ref, kind: r.type === "login" ? undefined : r.type, title: r.name, site: r.site ?? "", username: r.username ?? "", source: "bubble", ownerId, requestedBy };
     const approval = this.hub.store.createApproval({ workspaceId: agent.workspaceId, agentId: agent.id, ...where, summary: `Use ${what}`, details: why.slice(0, 500), login: ask });
     this.hub.postMessage({ ...where, author: { kind: "agent", id: agent.id }, body: r.type === "login" ? `Can I use your ${r.name} login?` : `Can I use ${what}?`, parts: [{ type: "approval", approvalId: approval.id }], route: false });
@@ -425,7 +460,7 @@ export class VaultItems {
     const hosts = r.hosts;
     const host = url.hostname.toLowerCase().replace(/^www\./, "");
     if (!hosts.some((h) => hostAllowed(host, h)))
-      throw new VaultError(hosts.length ? `${r.name} can only be sent to ${hosts.join(", ")}, not ${url.hostname}.` : `${r.name} isn't set up for requests: it names no website to send it to. Ask the person to add one in the Vault, or use vault_run.`, 403);
+      throw new VaultError(hosts.length ? `${r.name} can only be sent to ${hosts.join(", ")}, not ${url.hostname}.` : `${r.name} isn't set up for requests: it names no website to send it to. Ask the person to add one in Passwords, or use vault_run.`, 403);
     if (url.protocol !== "https:" && !(url.protocol === "http:" && LOCAL.has(host))) throw new VaultError(`Only https:// addresses get ${r.name}.`, 403);
     if (/\{\{/.test(req.url)) throw new VaultError("Put {{KEY}}s in headers or the body, not the address (addresses end up in logs).");
     const got = r.get(requestedBy, `send it to ${url.hostname}`);
@@ -481,7 +516,7 @@ export class VaultItems {
     const appId = q.startsWith("app:") ? q.slice(4) : this.hub.connectors.keysFor(agent.id).find((k) => k.name.toLowerCase() === q.toLowerCase())?.id;
     if (appId) {
       const key = this.hub.connectors.keyFor(agent.id, appId);
-      if (!key) throw new VaultError(`You don't have the key "${q}". Ask the person to give it to you on its page in Apps, or to add it to the Vault.`, 404);
+      if (!key) throw new VaultError(`You don't have the key "${q}". Ask the person to give it to you on its page in Apps, or to add it in Passwords.`, 404);
       return { ref: `app:${key.id}`, name: key.name, type: "credential", hosts: key.hosts, get: () => ({ ok: true, values: key.values }) };
     }
     const r = this.find(agent.workspaceId, q);
