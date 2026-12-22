@@ -126,6 +126,9 @@ describe("wisp-mcp", () => {
       "watch_list",
       "watch_start",
       "watch_stop",
+      "widget_list",
+      "widget_remove",
+      "widget_set",
     ]);
   });
 
