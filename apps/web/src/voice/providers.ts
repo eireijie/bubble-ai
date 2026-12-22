@@ -1,7 +1,8 @@
 import type { AgentSettings } from "@bubble-ai/core";
 import { getToken } from "../api.ts";
 import { voiceIndex } from "./text.ts";
-import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenPlan } from "./engine.ts";
+import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenEngine, type ListenPlan } from "./engine.ts";
+import { listenBridge, listenOnMac } from "./native.ts";
 
 export interface VoiceSettings {
   listen: "device" | "openai";
@@ -41,14 +42,15 @@ const recognitionClass = () => {
   const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 };
-// The desktop app has no speech service behind the browser's recognition, so it can only listen through OpenAI (with a key).
+// The desktop app has no speech service behind the browser's recognition: it listens through the Mac's
+// own recogniser (native.ts) where it has one, else through OpenAI (with a key).
 export const inDesktopApp = () => typeof window !== "undefined" && !!window.wispDesktop;
 export function canRecognize() { return !inDesktopApp() && !!recognitionClass(); }
 export const hasOpenaiKey = (settings: Pick<VoiceSettings, "openaiKey">) => !!settings.openaiKey;
 /** The engine that will really listen, and what to set up when none can. */
 export const listenPlan = (settings: Pick<VoiceSettings, "listen" | "openaiKey">): ListenPlan =>
-  planListening({ chosen: settings.listen, desktop: inDesktopApp(), recognition: !!recognitionClass(), hasKey: hasOpenaiKey(settings) });
-export const effectiveListen = (settings: Pick<VoiceSettings, "listen" | "openaiKey">): VoiceSettings["listen"] => listenPlan(settings).engine;
+  planListening({ chosen: settings.listen, desktop: inDesktopApp(), recognition: !!recognitionClass(), hasKey: hasOpenaiKey(settings), native: !!listenBridge() });
+export const effectiveListen = (settings: Pick<VoiceSettings, "listen" | "openaiKey">): ListenEngine => listenPlan(settings).engine;
 export function deviceVoices() { return window.speechSynthesis?.getVoices().slice().sort((a, b) => a.voiceURI.localeCompare(b.voiceURI)) ?? []; }
 
 async function voiceRequest(body: unknown, signal: AbortSignal): Promise<Response> {
@@ -123,6 +125,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
   let maxTurn: ReturnType<typeof setTimeout> | undefined;
   let idleRecording: ReturnType<typeof setInterval> | undefined;
   let talking = false, capturedSpeech = false;
+  let stopNative: (() => void) | undefined;
   let finishStarting: (() => void) | undefined;
   let transcriptions = Promise.resolve();
   const requests = new Set<AbortController>();
@@ -132,6 +135,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
     talking = false; capturedSpeech = false;
     if (recognition) { recognition.onstart = recognition.onend = recognition.onresult = recognition.onerror = null; recognition.abort(); recognition = undefined; }
     finishStarting?.(); finishStarting = undefined;
+    stopNative?.(); stopNative = undefined;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     recorder = undefined;
     requests.forEach((r) => r.abort()); requests.clear();
@@ -156,6 +160,18 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
           if (!talking && recorder?.state === "recording") recorder.stop();
         });
         if (!stream || !active || generation !== current) return;
+        if (engine === "native") {
+          const alive = () => active && current === generation;
+          const off = await listenOnMac({
+            bridge: listenBridge()!, stream, language: language() || navigator.language || "en-US", alive,
+            partial: (text) => { if (alive()) callbacks.partial(text); },
+            final: (text) => { if (alive()) { callbacks.partial(""); callbacks.final(text); } },
+            fail: (message) => { if (alive()) fail(message); },
+          });
+          if (!alive()) off();
+          else stopNative = off;
+          return;
+        }
         function beginRecording() {
           if (!stream || !active) return;
           const mime = ["audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));

@@ -25,6 +25,24 @@ contextBridge.exposeInMainWorld("wispDesktop", {
     request: () => ipcRenderer.invoke("microphone:request"),
     openSettings: () => ipcRenderer.invoke("microphone:open-settings"),
   },
+  // call listening on this Mac (absent when this build or computer has no helper)
+  ...(process.argv?.includes("--bubble-listen")
+    ? {
+        listen: {
+          /** { language } → { id }, or null when refused */
+          start: (options) => ipcRenderer.invoke("listen:start", options),
+          /** 16 kHz mono 16-bit PCM; resolves when taken, false once that call is over */
+          audio: (id, chunk) => ipcRenderer.invoke("listen:audio", id, chunk),
+          stop: (id) => ipcRenderer.send("listen:stop", id),
+          /** ready, partial, final, error, needs-language, each with its call's id; returns unsubscribe */
+          onEvent: (fn) => {
+            const listener = (_event, event) => fn(event);
+            ipcRenderer.on("listen:event", listener);
+            return () => ipcRenderer.removeListener("listen:event", listener);
+          },
+        },
+      }
+    : {}),
   removal: {
     available: () => ipcRenderer.invoke("removal:available"),
     open: () => ipcRenderer.invoke("removal:open"),

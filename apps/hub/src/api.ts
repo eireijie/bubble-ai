@@ -3242,7 +3242,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerMemoryStorageApi(app, hub, { need, parse, dataDir: opts.dataDir, started: opts.vault, restart: opts.restart });
   registerConnectorApi(app, hub, { need, parse, commitAuthor, deviceOwnerOf });
   registerModelsApi(app, hub, { need, parse });
-  registerVoiceApi(app, hub, { need });
+  registerVoiceApi(app, hub, { need, channelVisible });
   registerBackgroundApi(app, hub, { need, parse, requesterOf });
   registerSetupApi(app, hub, { need, parse });
   registerSetupPicksApi(app, hub, { need, parse });

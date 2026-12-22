@@ -10,7 +10,7 @@ import { familyColor } from "../ghostFamily.ts";
 import { VoiceCall, INITIAL_CALL, type CallState } from "./call.ts";
 import { callFacts, type CallFacts } from "./facts.ts";
 import { callPrefs, LANGUAGES, setCallPrefs, SPEEDS, speedLabel, useCallPrefs } from "./prefs.ts";
-import { MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
+import { explainsItself, MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
 import { createListener, createSpeaker, effectiveListen, inDesktopApp, listenPlan, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
 import "./voice.css";
 
@@ -28,7 +28,7 @@ export function micHelp(agentName: string, desktop = inDesktopApp()): string {
 }
 
 /** When no listening engine works, the card says what to set up instead of blaming the microphone. */
-export const micCardText = (agentName: string, error: string) => (error === NEEDS_KEY_DESKTOP || error === NEEDS_KEY_BROWSER || error === MIC_NEEDS_SECURE ? error : micHelp(agentName));
+export const micCardText = (agentName: string, error: string) => (explainsItself(error) ? error : micHelp(agentName));
 
 /** In the desktop app, ask the computer for the microphone, or open its Microphone settings when it was already refused. */
 async function askForMicrophone() {
@@ -71,14 +71,23 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
         // fetched audio is shared across speakers, so a fresh one can warm it up
         prepare(text) { createSpeaker(settings.speak, voiceRef.current, agent.handle).prepare?.(text); },
       };
+      const engine = effectiveListen(settings);
       const session = new VoiceCall({
-        agentId: agent.id, channelId, cloudListening: effectiveListen(settings) === "openai",
+        agentId: agent.id, channelId, cloudListening: engine === "openai",
+        // a cloud voice plays through the page, so echo cancellation covers it and any sound over it is
+        // the person; the computer's own voice doesn't, so there the call waits to hear the words
+        cutOnVoice: engine === "native" && settings.speak !== "device",
         listener: (cb) => createListener(settings, cb, () => callPrefs().language),
         speaker,
         send: (body) => api("POST", `/api/channels/${channelId}/messages`, { body: mention ? `@${agent.handle} ${body}` : body, voice: true }),
         update: setState,
         messages: () => useStore.getState().messages[channelId] ?? [],
-        refresh: () => useStore.getState().loadChannel(channelId),
+        thread: (rootId) => useStore.getState().threads[rootId] ?? [],
+        refresh: async (threads) => {
+          const { loadChannel, loadThread } = useStore.getState();
+          await Promise.all([loadChannel(channelId), ...threads.map((root) => loadThread(channelId, root))]);
+        },
+        stopWork: (messageIds) => api("POST", "/api/voice/stop", { agentId: agent.id, channelId, messageIds: messageIds.slice(-50) }),
       });
       call.current = session;
       if (useStore.getState().connected) await session.start(); else session.disconnect();

@@ -5,6 +5,7 @@ import { z } from "zod";
 import { isMasked, maskSecret } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import type { Hub } from "./hub.ts";
+import { stopVoiceWork } from "./voice-stop.ts";
 
 const settingsSchema = z.object({
   listen: z.enum(["device", "openai"]),
@@ -19,6 +20,7 @@ type Settings = z.infer<typeof settingsSchema>;
  * They never enter agent prompts, browser storage, or a provider URL supplied by a client. */
 export function registerVoiceApi(app: FastifyInstance, hub: Hub, h: {
   need(req: FastifyRequest, reply: FastifyReply, opts: { user: boolean }): Caller | null;
+  channelVisible(c: Caller, channelId: string): { id: string } | undefined;
 }) {
   const key = (c: Caller) => `voice.${c.actor.id}`;
   const read = (c: Caller): Settings => ({ ...defaults, ...JSON.parse(hub.store.setting(c.workspaceId, key(c)) ?? "{}") });
@@ -38,6 +40,18 @@ export function registerVoiceApi(app: FastifyInstance, hub: Hub, h: {
     if (next.speak === "elevenlabs" && !next.elevenlabsKey) return reply.code(400).send({ error: "Add your ElevenLabs key first" });
     hub.store.setSetting(c.workspaceId, key(c), JSON.stringify(next));
     return view(next);
+  });
+
+  // "Stop" on a call, or new words over an agent still working: its replies to this person here end.
+  // People stop only their own, so a guest on a call can too and can't stop anyone else's work.
+  app.post("/api/voice/stop", async (req, reply) => {
+    const c = h.need(req, reply, { user: true });
+    if (!c) return;
+    const body = z.object({ agentId: z.string().min(1).max(100), channelId: z.string().min(1).max(100), messageIds: z.array(z.string().max(100)).max(50).default([]) }).strict().safeParse(req.body);
+    if (!body.success) return reply.code(400).send({ error: "Say which agent and chat to stop." });
+    const channel = h.channelVisible(c, body.data.channelId);
+    if (!channel || hub.store.agent(body.data.agentId)?.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "That chat or agent isn't here." });
+    return { stopped: stopVoiceWork(hub, { ...body.data, userId: c.actor.id }) };
   });
 
   // Bound concurrent paid requests, payload size and upstream time. Provider errors are redacted.

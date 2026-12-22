@@ -47,6 +47,8 @@ declare global {
         status(): Promise<MacPermissions | null>;
         request(id: MacPermission): Promise<"asked" | "opened" | null>;
       };
+      /** listening for calls on this Mac itself (voice/native.ts); absent where the app can't */
+      listen?: import("./voice/native.ts").ListenBridge;
       /** the computer's own microphone permission for calls (macOS asks once; only System Settings changes it after) */
       microphone?: {
         status(): Promise<string>;
