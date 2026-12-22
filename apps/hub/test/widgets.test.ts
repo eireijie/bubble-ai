@@ -6,7 +6,7 @@ import path from "node:path";
 import WebSocket from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { WidgetSnapshot } from "@bubble-ai/core";
+import { defaultAppearance, type WidgetSnapshot } from "@bubble-ai/core";
 import { createWispMcp } from "@bubble-ai/mcp/src/server.ts";
 import { WispClient } from "@bubble-ai/sdk";
 import { buildHub } from "../src/app.ts";
@@ -477,6 +477,25 @@ describe("the widget's own sign-in", () => {
       socket.on("close", resolve);
     });
     expect(code).toBe(4401);
+  });
+
+  it("fetches an agent's photo, and no other file", async () => {
+    const atlas = await makeAgent("Atlas", false);
+    const token = await widgetToken();
+    const photo = () => api("GET", `/api/widgets/agents/${atlas.id}/photo`, undefined, token);
+    expect((await photo()).status).toBe(404);
+    const upload = async (mime: string) => {
+      const res = await fetch(url + "/api/files", { method: "POST", headers: { authorization: `Bearer ${ownerToken}`, "content-type": "application/octet-stream", "x-filename": "face", "x-mime-type": mime }, body: Buffer.from(`${mime} bytes`) });
+      return ((await res.json()) as { id: string }).id;
+    };
+    const wear = (file: string) => hub.store.updateAgent(atlas.id, { settings: { appearance: { ...defaultAppearance("atlas"), photo: `/api/files/${file}` } } });
+    const image = await upload("image/png");
+    wear(image);
+    expect(agentIn(await snapshot(token), atlas.id).look.photo).toBe(`/api/files/${image}`);
+    expect(await photo()).toMatchObject({ status: 200, text: "image/png bytes" });
+    expect((await api("GET", `/api/files/${image}`, undefined, token)).status).toBe(401);
+    wear(await upload("text/html"));
+    expect((await photo()).status).toBe(404);
   });
 
   it("is replaced by the next one and ends with the sign-in it came from", async () => {

@@ -151,6 +151,21 @@ final class WidgetTests: XCTestCase {
     XCTAssertEqual(store.load()?.body, body)
   }
 
+  func testKeepsPhotoLooksForTheWidget() async throws {
+    let store = WidgetStore(directory: temp)
+    let photo = WidgetLook(color: "#111111", photo: "/api/files/file_abc-1")
+    let body = try JSONEncoder().encode(WidgetSnapshot(agents: [WidgetAgent(id: "agt_1", name: "Atlas", look: photo, state: .idle)]))
+    let c = client { r in
+      r.url?.path == "/api/widgets/agents/agt_1/photo" ? (200, Data("png".utf8), [:]) : (200, body, [:])
+    }
+    _ = try await c.refresh(into: store)
+    let file = try XCTUnwrap(store.photoFile("/api/files/file_abc-1"))
+    XCTAssertEqual(try Data(contentsOf: file), Data("png".utf8))
+    for odd in ["/api/files/..", "/api/files/a%2F..", ""] { XCTAssertNil(store.photoFile(odd), odd) }
+    store.clear()
+    XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+  }
+
   func testRefreshSaysWhyItFailed() async throws {
     let store = WidgetStore(directory: temp)
     try store.save(try cache(t0))

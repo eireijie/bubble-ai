@@ -39,5 +39,13 @@ struct WidgetStore: Sendable {
     try JSONEncoder().encode(cache).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
 
-  func clear() { try? FileManager.default.removeItem(at: file) }
+  /** Where a photo look's picture is kept (`/api/files/<id>`), so a widget draws it without asking. */
+  func photoFile(_ photo: String) -> URL? {
+    let name = photo.split(separator: "/").last.map(String.init) ?? ""
+    guard !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else { return nil }
+    return directory.appendingPathComponent("photo-\(name)")
+  }
+
+  /** The snapshot and the photos. */
+  func clear() { try? FileManager.default.removeItem(at: directory) }
 }

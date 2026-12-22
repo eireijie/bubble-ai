@@ -53,9 +53,20 @@ struct WidgetClient: Sendable {
       try store.save(cache)
       return false
     }
-    guard (try? JSONDecoder().decode(WidgetSnapshot.self, from: data)) != nil else { throw Failure.refused("Update Bubble AI to see this.") }
+    guard let snapshot = try? JSONDecoder().decode(WidgetSnapshot.self, from: data) else { throw Failure.refused("Update Bubble AI to see this.") }
     try store.save(WidgetCache(etag: response.value(forHTTPHeaderField: "ETag"), fetchedAt: now, body: data))
+    await keepPhotos(snapshot, in: store)
     return had?.body != data
+  }
+
+  /** Fetch the photos not on disk yet. One that fails is tried again when the snapshot next changes. */
+  private func keepPhotos(_ snapshot: WidgetSnapshot, in store: WidgetStore) async {
+    for agent in snapshot.agents {
+      guard let file = agent.look.photo.flatMap(store.photoFile), !FileManager.default.fileExists(atPath: file.path),
+        let r = try? request("GET", "/api/widgets/agents/\(agent.id)/photo"), let (data, _) = try? await perform(r), data.count <= 5_000_000
+      else { continue }
+      try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
   }
 
   /** The request a tap on a choice makes. Only choices not marked `openInApp` make one. */
