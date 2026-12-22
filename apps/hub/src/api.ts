@@ -59,6 +59,7 @@ import {
   type AgentSettings,
   isStartKind,
   WATCH_SERVICES,
+  freshBubbleLook,
 } from "@bubble-ai/core";
 import { HOOK_MAX_BODY, newHookToken } from "./team-starts.ts";
 import { HOOK_PATH } from "./reach.ts";
@@ -1461,6 +1462,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       ...(requester ? { createdBy: requester } : {}),
       parentAgentId: maker.id,
       madeDepth: right.depth,
+      appearance: freshBubbleLook(store.agents(c.workspaceId).map((a) => a.settings.appearance ?? {})),
       ...(body.role.trim() ? { role: body.role.trim() } : {}),
     };
     let computerId: string | null = null;

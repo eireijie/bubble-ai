@@ -183,7 +183,7 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
           e.target.value = "";
         }}
       />
-      <div className="min-h-0 flex-1 overflow-y-auto safe-bottom">
+      <div className="@container min-h-0 flex-1 overflow-y-auto safe-bottom">
         {!entries && !list.error && <Quiet />}
         {list.error && <Blank text={list.error.message} action={{ label: "Try again", onClick: list.reload }} />}
         {entries && !entries.length && (
@@ -191,7 +191,7 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
         )}
         {entries && entries.length > 0 && !grid && (
           <table className="w-full table-fixed border-collapse text-sm">
-            <thead className="max-md:sr-only">
+            <thead className="@max-xl:sr-only">
               <tr className="h-9 text-left text-xs text-faint">
                 <th className="pl-6 pr-3 font-medium">Name</th>
                 <th className="w-[142px] pr-3 font-medium">Changed by</th>
@@ -206,9 +206,9 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
                   onContextMenu={openMenu(e)}
                   onClick={(ev) => !(ev.target as Element).closest("a,button") && location.assign(fileHref(e.path))}
                   {...dropOn(e.kind === "folder" && e.access === "edit" ? e.path : null, (on) => setOver(on ? e.path : null))}
-                  className={cx("group h-12 max-md:h-14 border-t border-line2 hover:bg-hover cursor-default", over === e.path && "bg-hover")}
+                  className={cx("group h-12 @max-xl:h-14 border-t border-line2 hover:bg-hover cursor-default", over === e.path && "bg-hover")}
                 >
-                  <td className="pl-6 max-md:pl-4 pr-3 overflow-hidden">
+                  <td className="pl-6 @max-xl:pl-4 pr-3 overflow-hidden">
                     <span className="flex items-center gap-3 min-w-0">
                       <FileIcon entry={e} />
                       <span className="min-w-0 flex-1">
@@ -218,20 +218,20 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
                           </a>
                           {e.id && writing.has(e.id) && <Writing agentId={writing.get(e.id)!} />}
                         </span>
-                        <span className="md:hidden flex items-center gap-1.5 text-xs text-muted min-w-0">
+                        <span className="@xl:hidden flex items-center gap-1.5 text-xs text-muted min-w-0">
                           <ChangedBy entry={e} size={14} />
                           {e.updatedAt && <span className="shrink-0">· {whenLabel(e.updatedAt, new Date(), clock)}</span>}
                           {meta(e) && <span className="shrink-0">· {meta(e)}</span>}
                         </span>
                       </span>
-                      <span className="shrink-0 md:-my-1">{more(e)}</span>
+                      <span className="shrink-0 @xl:-my-1">{more(e)}</span>
                     </span>
                   </td>
-                  <td className="max-md:hidden pr-3 overflow-hidden">
+                  <td className="@max-xl:hidden pr-3 overflow-hidden">
                     <ChangedBy entry={e} />
                   </td>
-                  <td className="max-md:hidden pr-3 whitespace-nowrap overflow-hidden text-ellipsis">{whenLabel(e.updatedAt, new Date(), clock)}</td>
-                  <td className="max-md:hidden pr-6 text-right text-muted tabular-nums whitespace-nowrap">{meta(e)}</td>
+                  <td className="@max-xl:hidden pr-3 whitespace-nowrap overflow-hidden text-ellipsis">{whenLabel(e.updatedAt, new Date(), clock)}</td>
+                  <td className="@max-xl:hidden pr-6 text-right text-muted tabular-nums whitespace-nowrap">{meta(e)}</td>
                 </tr>
               ))}
             </tbody>

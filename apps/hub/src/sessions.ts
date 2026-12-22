@@ -71,6 +71,8 @@ const oneLine = (s: string, n: number) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
+/** What was asked, without the marks that make text bold, code or a heading. */
+const plainLine = (s: string, n: number) => oneLine(s.replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/\*\*|__|~~|`+/g, ""), n);
 const active = (status: string) => status === "queued" || status === "running";
 const WITHOUT_A_MESSAGE: Record<string, string> = { greet: "Saying hello", background: "Checking in on its own", memory: "Tidying its memory", triage: "Sorting what changed" };
 
@@ -345,7 +347,7 @@ export class Sessions {
       threadId: row.threadId,
       channelName: channel.name,
       dm: channel.kind === "dm",
-      asked: trigger ? oneLine(trigger.body, ASKED_MAX) : (WITHOUT_A_MESSAGE[row.kind ?? ""] ?? ""),
+      asked: trigger ? plainLine(this.hub.vaultItems.redactor(workspaceId).deep(trigger.body), ASKED_MAX) : (WITHOUT_A_MESSAGE[row.kind ?? ""] ?? ""),
       state: row.state,
       note,
       app: { harness: agent.harness, label: harnessLabel(agent.harness), model: usage?.model ?? agent.model ?? null },

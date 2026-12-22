@@ -20,6 +20,10 @@ export function isRemoteImage(src: string): boolean {
 
 // Remote images would let any message make the viewer's browser fetch a tracking URL; show a link instead.
 let hooked = false;
+/** in a chat or a skill, an address like "pic.png" leads nowhere (a memory note's pictures may be beside it) */
+let nowhere = false;
+/** A picture address that points at nothing in a chat: no site, no leading slash. */
+export const leadsNowhere = (src: string) => !/^(data:image\/|blob:|https?:|\/)/i.test(src.trim());
 function hookImages() {
   if (hooked) return;
   hooked = true;
@@ -35,6 +39,10 @@ function hookImages() {
     if (node.nodeName !== "IMG") return;
     const src = node.getAttribute("src") ?? "";
     const srcset = node.getAttribute("srcset");
+    if (nowhere && leadsNowhere(src) && !srcset) {
+      node.replaceWith(node.ownerDocument.createTextNode((node.getAttribute("alt") ?? "").trim()));
+      return;
+    }
     if (!isRemoteImage(src) && !(srcset && /\bhttps?:|\/\//i.test(srcset))) return;
     let host = "";
     try { host = new URL(src, pageOrigin()).host; } catch { /* keep empty */ }
@@ -116,6 +124,7 @@ export function renderMarkdown(
   text = text.replace(/\u0000(\d+)\u0000/g, (_m, i: string) => stash[Number(i)]);
 
   hookImages();
+  nowhere = !opts.note;
   let html = opts.note ? noteBlocks(text) : (marked.parse(text, { async: false }) as string);
   // tasks tick from the page: each box knows which task in the note it is
   if (opts.note) {

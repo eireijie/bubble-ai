@@ -212,6 +212,21 @@ describe("what's listed", () => {
     expect(chat).not.toContain("explorer");
   });
 
+  it("says what was asked in plain words, and hides a secret made of the same marks or cut off at the end", async () => {
+    await owner.request("POST", "/api/vault/items", { type: "login", name: "Marks", site: "marks.test", password: "a**b__c`d-9931-xyz" });
+    const agent = await makeAgent();
+    await owner.send(agent.dm, "## Prices\n**Spelt** in `2027`, using a**b__c`d-9931-xyz");
+    await device.run("Prices");
+    const one = (await owner.request<{ sessions: Session[] }>("GET", "/api/sessions")).sessions.find((x) => x.agentId === agent.id)!.asked;
+    expect(one).toMatch(/^Prices Spelt in 2027, using /);
+    expect(one).not.toMatch(/9931|a\*\*b|ab/);
+    for (let pad = 120; pad < 141; pad += 4) {
+      const s = await makeAgent();
+      await owner.send(s.dm, `${"y".repeat(pad)} a**b__c\`d-9931-xyz`);
+      expect((await owner.request<{ sessions: Session[] }>("GET", "/api/sessions")).sessions.find((x) => x.agentId === s.id)!.asked, String(pad)).not.toMatch(/a\*|ab/);
+    }
+  });
+
   it("hides saved secrets in what was asked, in steps and in a sub-agent's task", async () => {
     await owner.request("POST", "/api/vault/items", { type: "login", name: "Shop", site: "shop.test", password: "pw-very-secret-1234" });
     const events = await watch(ownerToken);
