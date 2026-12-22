@@ -1,4 +1,4 @@
-/** What the hub does when a device's connection dies, comes back, or is taken away. */
+/** What the hub does with a device's runs, and when its connection dies, comes back, or is taken away. */
 import { afterAll, beforeAll, beforeEach, afterEach, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import type { AddressInfo } from "node:net";
@@ -162,6 +162,26 @@ it("stops on the device what was stopped while it was away", async () => {
   const second = await device([id]);
   await until(() => second.got.some((m) => m.type === "cancel" && m.runId === id));
   expect(run(id).status).toBe("cancelled");
+});
+
+it("says it used your computer once, after the answer", async () => {
+  await api("PATCH", `/api/agents/${agentId}`, { settings: { useDevices: { [nodeId]: "tell" } } });
+  const d = await device([]);
+  await ask();
+  const id = await given(d);
+  const said = () => hub.store.messages(dm, { limit: 20 }).map((m) => m.parts.find((p) => p.type === "notice")?.text ?? m.body);
+  for (const name of ["one", "two", "three"]) {
+    hub.deviceUse.noteUse(id, nodeId);
+    d.say({ type: "run_event", runId: id, event: { type: "tool_call", name, input: {} } });
+  }
+  await new Promise((r) => setTimeout(r, 100));
+  expect(said().filter((t) => t.includes("used your"))).toEqual([]);
+  d.say({ type: "run_done", runId: id, finalText: "All tidy." });
+  await until(() => said().some((t) => t.includes("used your")));
+  await new Promise((r) => setTimeout(r, 50));
+  const lines = said().filter((t) => t === "All tidy." || t.includes("used your"));
+  expect(lines).toHaveLength(2);
+  expect(lines.filter((t) => t.includes("used your laptop"))).toHaveLength(1);
 });
 
 it("changes nothing for an older device that doesn't say what it has", async () => {

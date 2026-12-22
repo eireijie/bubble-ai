@@ -68,6 +68,8 @@ export function registerWidgetsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const role = userId ? store.role(c.workspaceId, userId) : null;
     return userId && (role === "owner" || role === "member") ? { userId, role, channelId: run.channelId } : null;
   };
+  /** Whether a phone of theirs has a widget agents fill in; without one, nothing an agent makes shows anywhere. */
+  const onPhone = (userId: string, workspaceId: string) => widgets.placed(userId, workspaceId).includes("custom");
   const NOBODY = "You're not working for anyone right now, so there's nobody to make a widget for. Do it while you're answering them.";
 
   app.get("/api/widgets/snapshot", async (req, reply) => {
@@ -125,7 +127,7 @@ export function registerWidgetsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     if (c.actor.kind === "agent") {
       const to = workingFor(c, req);
       if (!to) return reply.code(409).send({ error: NOBODY });
-      return { widgets: widgets.list(c.workspaceId, to.userId, { agentId: c.actor.id }), off: widgets.turnedOff(to.userId).includes(c.actor.id) };
+      return { widgets: widgets.list(c.workspaceId, to.userId, { agentId: c.actor.id }), off: widgets.turnedOff(to.userId).includes(c.actor.id), onPhone: onPhone(to.userId, c.workspaceId) };
     }
     return {
       widgets: hub.vaultItems.redactor(c.workspaceId).deep(widgets.list(c.workspaceId, c.actor.id)),
@@ -166,7 +168,7 @@ export function registerWidgetsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       staleAfter: body.staleAfterMinutes ? new Date(Date.now() + body.staleAfterMinutes * 60_000).toISOString() : null,
     });
     if ("error" in made) return reply.code(409).send(made);
-    return made;
+    return { ...made, onPhone: onPhone(to.userId, c.workspaceId) };
   });
 
   app.delete("/api/widgets/:id", async (req, reply) => {

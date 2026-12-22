@@ -372,10 +372,10 @@ export class WispClient {
   }
   /** This agent's custom widgets on the phone of the person it's working for. */
   widgets() {
-    return this.request<{ widgets: CustomWidget[]; off: boolean }>("GET", "/api/widgets");
+    return this.request<{ widgets: CustomWidget[]; off: boolean; onPhone?: boolean }>("GET", "/api/widgets");
   }
   setWidget(w: { key: string; content: WidgetContent; channelId?: string; staleAfterMinutes?: number }) {
-    return this.request<{ widget: CustomWidget }>("PUT", "/api/widgets", w);
+    return this.request<{ widget: CustomWidget; onPhone?: boolean }>("PUT", "/api/widgets", w);
   }
   removeWidget(widgetId: string) {
     return this.request<{ ok: boolean }>("DELETE", `/api/widgets/${encodeURIComponent(widgetId)}`);

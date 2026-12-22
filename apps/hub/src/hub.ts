@@ -361,7 +361,6 @@ export class Hub {
     return [...[...notes.learned].flatMap((id) => part(id, "learned")), ...[...notes.used].filter((id) => !notes.learned.has(id)).flatMap((id) => part(id, "used"))];
   }
 
-  /** Stop handling events and drop every connection (before the database closes). */
   /**
    * A laptop that goes to sleep or changes Wi-Fi leaves a connection that looks open for many
    * minutes. One that stops answering is dropped, so the device shows as offline, its work waits
@@ -382,6 +381,7 @@ export class Hub {
     for (const heard of ["pong", "message"] as const) c.socket.on(heard, () => (c.missed = 0));
   }
 
+  /** Stop handling events and drop every connection (before the database closes). */
   shutdown() {
     this.closed = true;
     clearInterval(this.beatTimer);
@@ -940,12 +940,10 @@ export class Hub {
           const ran = usage.plan ? store.agent(run.agentId) : undefined;
           if (ran && usage.plan) this.limits.planSeen(ran, cid ?? null, usage.plan);
         }
-        // a person's own computer it used on "tell me after": it says so now, after the reply
-    queueMicrotask(() => this.deviceUse.runEnded(run));
         this.sessions.onRunEvent(run, msg.event);
         // a sub-agent is news about the run, never part of its reply
         if (msg.event.type === "subagent") return;
-    const live = this.live.get(run.id) ?? { parts: [], text: "" };
+        const live = this.live.get(run.id) ?? { parts: [], text: "" };
         collect(live, msg.event);
         this.live.set(run.id, live);
         // a background check works quietly: nothing shows in the DM unless it messages the person
@@ -998,6 +996,8 @@ export class Hub {
       // work nobody asked for says so once in the chat; a reply the person asked for shows the failure itself
       if (paused && run.kind && run.kind !== "greet" && run.requestedBy) this.limits.say(ranAs, run.requestedBy, paused);
     } else if (ranAs) this.limits.runWorked(ranAs, cid ?? null);
+    // a person's own computer it used on "tell me after": it says so now, after the reply
+    queueMicrotask(() => this.deviceUse.runEnded(run));
     const live = this.live.get(run.id) ?? { parts: [], text: "" };
     this.live.delete(run.id);
     // skills it learned or followed show under its reply (nothing when there's no reply)

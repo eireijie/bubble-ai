@@ -627,11 +627,13 @@ describe("refreshing the phone", () => {
     hub.widgets.pushEveryMs = 300;
     // no custom widget on a screen: nothing to wake it for
     await api("PUT", "/api/widgets/placed", { kinds: ["agents"] });
-    await set("1");
+    // and the agent is told it isn't showing, so it doesn't say it is
+    expect((await set("1")).text).toContain("isn't showing");
+    expect((await call("widget_list", {})).text).toContain("isn't showing");
     await pause();
     expect(silent()).toEqual([]);
     await api("PUT", "/api/widgets/placed", { kinds: ["custom"] });
-    await set("2");
+    expect((await set("2")).text).toContain("On their phone: n · number");
     await until(() => silent().length === 1);
     expect(silent()[0]).toMatchObject({ body: { aps: { "content-available": 1 }, wisp: { kind: "widgets" } }, headers: { "apns-priority": "5", "apns-topic": "ai.bubbleai.ios" } });
     await set("3");

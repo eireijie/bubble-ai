@@ -297,6 +297,7 @@ final class Store {
       phase = .ready
       connect()
       Task { await WidgetSync.shared.signedIn(api: api) }
+      Task { await fillTimeZone() }
       await refreshComputers()
       guard gen == session else { return }
       await refreshApprovals()

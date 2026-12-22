@@ -45,6 +45,8 @@ const SIGN_IN_CHECK_MS = 20_000;
 const APPLE_CHECK_MS = 60_000;
 /** How often the connection to the hub is checked for life. */
 const BEAT_MS = 10_000;
+/** Checks without an answer that mean it's gone. */
+const MISSED_MAX = 2;
 /** How long one question to the hub may take: after the computer slept, a kept-open connection can be dead and never answer. */
 const ASK_MS = 5_000;
 /** A run that can't reach the hub as it starts asks again for about 15 seconds before it gives up. */
@@ -492,18 +494,24 @@ export class NodeDaemon {
     const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.cfg.token}` } });
     this.ws = ws;
     // a connection can die without closing (the computer slept, the Wi-Fi changed): ask, and start over when nothing answers
-    let heard = Date.now();
-    for (const sign of ["open", "message", "ping", "pong"]) ws.on(sign, () => (heard = Date.now()));
+    let missed = 0;
+    for (const sign of ["open", "message", "ping", "pong"]) ws.on(sign, () => (missed = 0));
     ws.on("pong", (data) => {
       const answered = Number(data.toString());
       this.unconfirmed = this.unconfirmed.filter((u) => u.ping > answered);
     });
     const beatMs = this.cfg.beatMs ?? BEAT_MS;
+    let last = Date.now();
     const beat = setInterval(() => {
-      if (Date.now() - heard > beatMs * 2.5) {
+      // counted, not timed: a device that was only busy still has the answers waiting to be read
+      if (missed >= MISSED_MAX) {
         this.log("no answer from Bubble AI; connecting again");
-        ws.terminate();
-      } else this.ping(ws);
+        return ws.terminate();
+      }
+      // it slept (or was busy) through several checks: one more unanswered is enough
+      missed = Date.now() - last > beatMs * 3 ? MISSED_MAX : missed + 1;
+      last = Date.now();
+      this.ping(ws);
     }, beatMs);
     ws.on("open", () => {
       this.backoff = 1000;

@@ -90,6 +90,14 @@ it("connects again by itself when the hub goes quiet without closing", async () 
   await until(() => lines.length === 2);
 });
 
+it("keeps the connection when the device itself was too busy to look", async () => {
+  daemon.start();
+  await hello(0);
+  for (const end = Date.now() + 700; Date.now() < end; ); // seven checks' worth, blocking everything
+  await new Promise((r) => setTimeout(r, 400));
+  expect(lines).toHaveLength(1);
+});
+
 it("says which runs it still has, and repeats an answer the hub may not have heard", async () => {
   daemon.start();
   await hello(0);

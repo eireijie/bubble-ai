@@ -11,7 +11,9 @@ interface Helpers {
   channel: (ref: string) => Promise<{ id: string; name: string }>;
 }
 
-/** One widget as a line: what's on the phone now. */
+const NOT_SHOWN = "Saved, but it isn't showing: they have no Bubble AI widget on their iPhone. Tell them that, not that it's on their phone";
+
+/** One widget as a line: what it shows now. */
 export function widgetLine(w: CustomWidget): string {
   const shows =
     w.kind === "number" ? `${w.value}${w.caption ? ` (${w.caption})` : ""}`
@@ -54,8 +56,8 @@ export function registerWidgetTools(server: McpServer, client: WispClient, { tex
       const parsed = WIDGET_CONTENT.safeParse(given);
       if (!parsed.success) throw new Error(parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `a ${String(fields.kind)} widget has no ${i.keys.join(", ")}` : `${i.path.join(".")}: ${i.message}`)).join("; "));
       const channelId = chat ? (await channel(chat)).id : undefined;
-      const { widget } = await client.setWidget({ key, content: parsed.data, ...(channelId ? { channelId } : {}), ...(stale_after_minutes ? { staleAfterMinutes: stale_after_minutes } : {}) });
-      return text(`On their phone: ${widgetLine(widget)}`);
+      const { widget, onPhone } = await client.setWidget({ key, content: parsed.data, ...(channelId ? { channelId } : {}), ...(stale_after_minutes ? { staleAfterMinutes: stale_after_minutes } : {}) });
+      return text(`${onPhone ? "On their phone" : NOT_SHOWN}: ${widgetLine(widget)}`);
     }),
   );
 
@@ -65,7 +67,7 @@ export function registerWidgetTools(server: McpServer, client: WispClient, { tex
     safe(async () => {
       const r = await client.widgets();
       const lines = r.widgets.map(widgetLine).join("\n") || "You have no widgets for them.";
-      return text(r.off ? `They turned your widgets off, so these don't show.\n${lines}` : lines);
+      return text(r.off ? `They turned your widgets off, so these don't show.\n${lines}` : r.widgets.length && !r.onPhone ? `${NOT_SHOWN}:\n${lines}` : lines);
     }),
   );
 
