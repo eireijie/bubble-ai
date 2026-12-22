@@ -118,7 +118,7 @@ export class Hub {
   /** a run that posted an approval card: the card's message, which its tool calls join when it ends */
   private askedIn = new Map<string, string>();
   /** a run that brings an agent a person's answer to its card: who answered and what it's told */
-  private approvalAnswers = new Map<string, { from: Actor; text: string }>();
+  private approvalAnswers = new Map<string, { from: Actor; text: string; approvalId?: string }>();
   /** what each run posted with chat_send while it worked, so its final reply doesn't say it twice */
   private runPosts = new Map<string, string[]>();
   /** skills each run learned or read, shown under its reply */
@@ -1372,8 +1372,8 @@ export class Hub {
   }
 
   /** Who set this run off by answering the agent's question, if that's how it began. */
-  answeredBy(runId: string): Actor | undefined {
-    return this.approvalAnswers.get(runId)?.from;
+  answered(runId: string): { from: Actor; approvalId?: string } | undefined {
+    return this.approvalAnswers.get(runId);
   }
 
   /**
@@ -1390,7 +1390,7 @@ export class Hub {
       return;
     }
     const runId = this.store.createRun({ agentId: agent.id, channelId: card.channelId, threadId: card.threadId, triggerMessageId: card.id, hop: card.hop, requestedBy: requestedBy ?? (from.kind === "user" ? from.id : null) });
-    this.approvalAnswers.set(runId, { from, text });
+    this.approvalAnswers.set(runId, { from, text, approvalId: a.id });
     this.dispatchRun(runId);
   }
 

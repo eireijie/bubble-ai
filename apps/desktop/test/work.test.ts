@@ -57,34 +57,51 @@ function fixture(o: { helper?: string | null; focused?: boolean } = {}) {
 afterEach(() => vi.useRealTimers());
 
 describe("working on this Mac, the windows", () => {
-  it("starts only from Bubble AI's own page, in the window that's in use", () => {
+  it("starts only from Bubble AI's own page, in the window that's in use", async () => {
     const f = fixture();
     const stranger = f.windows[0];
     stranger.webContents.mainFrame.url = "https://evil.example/";
-    expect(f.start()).toBeNull();
+    expect(await f.start()).toBeNull();
     stranger.webContents.mainFrame.url = "http://hub/#/c/dm/screen";
     f.main.focused = false;
-    expect(f.start()).toBeNull();
+    expect(await f.start()).toBeNull();
     expect(f.hands.start).not.toHaveBeenCalled();
     f.main.focused = true;
-    expect(f.start()).toEqual({ id: 1 });
+    expect(await f.start()).toEqual({ id: 1 });
     expect(f.main.hide).toHaveBeenCalled();
     expect(f.bar()!.setIgnoreMouseEvents).toHaveBeenCalledWith(true, { forward: true });
   });
 
-  it("starts only right after a real click there, and one click starts one piece of work", () => {
+  it("starts only right after a real click there, and one click starts one piece of work", async () => {
     vi.useFakeTimers();
     const f = fixture();
     // the page asks by itself (focus it can ask for; a click it can't make)
-    expect(f.invoke("work:start", f.main, { agentName: "Scout" })).toBeNull();
+    expect(await f.invoke("work:start", f.main, { agentName: "Scout" })).toBeNull();
     f.main.webContents.emit("input-event", {}, { type: "mouseMove" });
-    expect(f.invoke("work:start", f.main, { agentName: "Scout" })).toBeNull();
+    expect(await f.invoke("work:start", f.main, { agentName: "Scout" })).toBeNull();
     f.click();
     vi.advanceTimersByTime(6000);
-    expect(f.invoke("work:start", f.main, { agentName: "Scout" })).toBeNull();
+    expect(await f.invoke("work:start", f.main, { agentName: "Scout" })).toBeNull();
     f.main.webContents.emit("before-input-event", {}, { type: "keyDown" });
-    expect(f.invoke("work:start", f.main, { agentName: "Scout" })).toEqual({ id: 1 });
-    expect(f.invoke("work:start", f.main, { agentName: "Other" })).toBeNull();
+    expect(await f.invoke("work:start", f.main, { agentName: "Scout" })).toEqual({ id: 1 });
+    expect(await f.invoke("work:start", f.main, { agentName: "Other" })).toBeNull();
+  });
+
+  it("after Stop, starting again takes a yes to the app's own question, not just any click", async () => {
+    const f = fixture();
+    await f.start();
+    f.send("work-bar:command", f.bar()!, { type: "stop" });
+    const again = f.start();
+    const ask = f.ask()!;
+    expect(new URL(ask.webContents.mainFrame.url).searchParams.get("start")).toBe("1");
+    ask.emit("ready-to-show");
+    f.send("work-ask:answer", ask, false);
+    expect(await again).toBeNull();
+    expect(f.hands.start).toHaveBeenCalledTimes(1);
+    const third = f.start();
+    f.ask()!.emit("ready-to-show");
+    f.send("work-ask:answer", f.ask()!, true);
+    expect(await third).toEqual({ id: 2 });
   });
 
   it("the strip is the app's own page: the hub only fills in the words, and can't draw or replace it", () => {
@@ -172,10 +189,11 @@ describe("working on this Mac, the windows", () => {
     expect(f.main.webContents.send.mock.calls.map((c: any[]) => c[0])).toEqual(["work:over", "work:command"]);
     expect(f.main.webContents.send).toHaveBeenCalledWith("work:over", { id: 1, apps: ["Numbers"] });
     // and nothing from a window that isn't the strip counts
-    f.start();
-    f.hands.stop.mockClear();
-    f.send("work-bar:command", f.main, { type: "stop" });
-    expect(f.hands.stop).not.toHaveBeenCalled();
+    const g = fixture();
+    g.start();
+    g.hands.stop.mockClear();
+    g.send("work-bar:command", g.main, { type: "stop" });
+    expect(g.hands.stop).not.toHaveBeenCalled();
   });
 
   it("ends when the Mac locks or sleeps, and when the strip closes", () => {

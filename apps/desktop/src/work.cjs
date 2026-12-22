@@ -15,6 +15,8 @@ const BAR = { width: 900, height: 380 };
 const ASK = { width: 660, height: 150 };
 /** Starting counts as asked for by the person this soon after they clicked or pressed a key in Bubble AI. */
 const CLICK_MS = 5000;
+/** After Stop here, starting again is this app's own question for a while: any click in the page would do otherwise. */
+const STOPPED_MS = 10 * 60_000;
 /** A question nobody answers goes away; the agent asks out loud instead. */
 const ASK_MS = 120_000;
 /** A click right as the question appears was meant for what was there before it. */
@@ -50,6 +52,8 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, changed 
   let using = "";
   /** when the person last clicked or pressed a key in Bubble AI's window */
   let touchedAt = 0;
+  /** when they last pressed Stop on the strip or in the menu bar */
+  let stoppedAt = -Infinity;
   /** the app window was put away while the strip is up, and comes back after */
   let hidMain = false;
 
@@ -74,7 +78,7 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, changed 
   // --- the question ---------------------------------------------------------------------------
   /** @type {{ answer: (yes: boolean | null) => void, at: number } | null} */
   let question = null;
-  function askPerson({ agentName: agent, appName, ask: what, detail }) {
+  function askPerson({ agentName: agent, appName, ask: what, detail, start }) {
     question?.answer(null);
     return new Promise((resolve) => {
       const a = area();
@@ -93,7 +97,7 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, changed 
       const mine = (question = { answer: done, at: Infinity });
       win.once("ready-to-show", () => { if (question === mine) { win.showInactive(); mine.at = Date.now(); } });
       win.once("closed", () => done(null));
-      win.loadFile(ASK_PAGE, { query: { agent, app: appName, ...(what ? { what } : {}), ...(detail ? { detail } : {}) } }).catch((e) => { log(`work: ${e.message}`); done(null); });
+      win.loadFile(ASK_PAGE, { query: { agent, ...(start ? { start: "1" } : { app: appName }), ...(what ? { what } : {}), ...(detail ? { detail } : {}) } }).catch((e) => { log(`work: ${e.message}`); done(null); });
     });
   }
   ipcMain.on("work-ask:answer", (e, yes) => {
@@ -182,12 +186,16 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, changed 
   const fromHub = (e) => onOrigin(mainFrameUrl(e, mainWindow()) ?? "", origin());
   ipcMain.handle("work:status", (e) => (fromHub(e) && hands.available() ? hands.status() : null));
   ipcMain.handle("work:access", (e) => (fromHub(e) && hands.available() ? hands.requestAccess() : null));
-  ipcMain.handle("work:start", (e, o) => {
+  ipcMain.handle("work:start", async (e, o) => {
     const main = mainWindow();
     // someone has to be here: it starts right after a real click or key in Bubble AI's window, never by itself
     if (!fromHub(e) || !main || !main.isFocused() || Date.now() - touchedAt > CLICK_MS) return null;
     touchedAt = 0;
     stop();
+    if (Date.now() - stoppedAt < STOPPED_MS) {
+      if ((await askPerson({ agentName: shown(o?.agentName, 40) || "your agent", start: true })) !== true || mainWindow() !== main || !fromHub(e)) return null;
+      stoppedAt = -Infinity;
+    }
     const work = hands.start({ agentName: o?.agentName });
     if (!work) return null;
     agentName = shown(o?.agentName, 40) || "Your agent";
@@ -210,6 +218,7 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, changed 
   ipcMain.on("work-bar:command", (e, command) => {
     if (!fromBar(e) || !command || typeof command.type !== "string") return;
     // stopping doesn't wait for the page: this Mac is let go of first
+    if (command.type === "stop") stoppedAt = Date.now();
     if (command.type === "stop" || command.type === "own") stop();
     if (command.type === "open") { hidMain = false; show(); }
     mainWindow()?.webContents.send("work:command", command);
@@ -224,7 +233,7 @@ module.exports = function workOnMac({ helper, mainWindow, origin, show, changed 
       win.webContents.on("before-input-event", (_e, input) => { if (input?.type === "keyDown") touched(); });
     },
     /** For the menu bar icon: a Stop that is there whatever the windows show. */
-    menu: () => (hands.current() === null ? [] : [{ label: `Stop ${agentName} on This Mac`, click: () => { stop(); mainWindow()?.webContents.send("work:command", { type: "stop" }); } }, { type: "separator" }]),
+    menu: () => (hands.current() === null ? [] : [{ label: `Stop ${agentName} on This Mac`, click: () => { stoppedAt = Date.now(); stop(); mainWindow()?.webContents.send("work:command", { type: "stop" }); } }, { type: "separator" }]),
     /** this Mac was locked, is going to sleep, or someone else is signing in: whoever is at it next didn't allow anything */
     ready() {
       powerMonitor?.on?.("lock-screen", () => stop("This Mac was locked, so the work on it ended."));

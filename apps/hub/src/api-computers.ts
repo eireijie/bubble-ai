@@ -628,6 +628,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const where = hub.whereIs(c.actor.id);
     if (!where) return reply.code(409).send({ error: "nobody to ask: this workspace has no owner" });
     const approval = store.createApproval({ workspaceId: c.workspaceId, agentId: c.actor.id, ...where, ...body });
+    hub.macWork.asking(c.actor.id, req, approval.id);
     hub.postMessage({ ...where, author: c.actor, body: `Can I go ahead? ${body.summary}`, parts: [{ type: "approval", approvalId: approval.id }], route: false });
     hub.broadcast(c.workspaceId, { type: "approval", approval }, hub.audience(approval.channelId));
     return approval;

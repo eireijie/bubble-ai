@@ -27,13 +27,13 @@ let never: Set<String> = [
   "com.apple.DiskUtility", "com.apple.installer", "com.apple.MigrateAssistant", "com.apple.BootCampAssistant", "com.apple.DirectoryUtility", "com.apple.wallet",
   "com.googlecode.iterm2", "dev.warp.Warp-Stable", "com.mitchellh.ghostty", "net.kovidgoyal.kitty", "org.alacritty", "co.zeit.hyper", "com.github.wez.wezterm",
   "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop", "com.dashlane.dashlanephonefinal", "com.lastpass.LastPass", "org.keepassxc.keepassxc", "in.sinew.Enpass-Desktop",
-  "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "com.visualstudio.code.oss", "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed", "com.panic.Nova", "com.sublimetext.4", "com.google.android.studio", "com.google.antigravity",
+  "com.microsoft.VSCode", "com.microsoft.VSCodeInsiders", "org.gnu.Emacs", "org.vim.MacVim", "com.qvacua.VimR", "com.barebones.bbedit", "com.panic.Transmit", "com.binarynights.ForkLift", "com.cocoatech.PathFinder", "com.visualstudio.code.oss", "com.vscodium", "com.todesktop.230313mzl4w4u92", "com.exafunction.windsurf", "dev.zed.Zed", "com.panic.Nova", "com.sublimetext.4", "com.google.android.studio", "com.google.antigravity",
   "com.anthropic.claudefordesktop", "com.openai.chat", "com.openai.codex", "com.lmstudio.lmstudio", "com.ollama.ollama", "ai.perplexity.mac",
   "com.raycast.macos", "com.runningwithcrayons.Alfred", "org.hammerspoon.Hammerspoon", "com.hegenberg.BetterTouchTool", "com.stairways.keyboardmaestro.editor", "com.contextsformac.Contexts",
   "com.carriez.rustdesk", "com.microsoft.rdc.macos", "com.utmapp.UTM", "com.docker.docker", "dev.kdrag0n.MacVirt", "com.tailscale.ipn.macos", "io.tailscale.ipn.macsys",
   "com.nordsec.nordpass", "me.proton.pass.electron", "com.keepersecurity.passwordmanager", "com.roboform.desktop", "com.markmcguill.strongbox.mac", "com.markmcguill.strongbox", "com.exodus.wallet", "io.exodus", "com.ledger.live", "com.electron.trezor-suite",
 ]
-let neverPrefix = ["ai.bubbleai.", "com.jetbrains.", "com.teamviewer.", "com.anydesk.", "com.philandro.anydesk", "com.realvnc.", "com.parallels.", "com.vmware.", "org.virtualbox.", "com.citrix.", "com.todesktop.", "com.lastpass.", "com.dashlane.", "com.bitwarden.", "org.keepass", "com.warp", "dev.warp.", "com.agilebits.", "com.1password.", "com.apple.security.", "com.apple.systemuiserver"]
+let neverPrefix = ["ai.bubbleai.", "com.binarynights.", "com.p5sys.jump.", "com.edovia.screens", "com.jetbrains.", "com.teamviewer.", "com.anydesk.", "com.philandro.anydesk", "com.realvnc.", "com.parallels.", "com.vmware.", "org.virtualbox.", "com.citrix.", "com.todesktop.", "com.lastpass.", "com.dashlane.", "com.bitwarden.", "org.keepass", "com.warp", "dev.warp.", "com.agilebits.", "com.1password.", "com.apple.security.", "com.apple.systemuiserver"]
 func refused(_ bundle: String) -> Bool { never.contains(bundle) || neverPrefix.contains { bundle.lowercased().hasPrefix($0.lowercased()) } }
 
 struct Problem: Error { let text: String; let code: String }
@@ -295,9 +295,21 @@ func typingInto(_ ax: AXUIElement, _ box: AXUIElement?) throws -> AXUIElement {
   if inBubblePage(f) { throw ownPage }
   return f
 }
+/// New lines and tabs, and no character an app takes for a key: U+0003 is Enter, U+F728 deletes.
+func onlyText(_ text: String) throws {
+  let bad = text.unicodeScalars.contains { u in
+    switch u.properties.generalCategory {
+    case .control: return !["\n", "\r", "\t"].contains(u)
+    case .privateUse, .lineSeparator, .paragraphSeparator: return true
+    default: return false
+    }
+  }
+  if bad { throw fail("That text has characters in it that aren't text. Write it again without them.", "bad") }
+}
 /// Keys go to the app alone, never through this Mac's keyboard. Every character is checked first: a
 /// tab, or the app itself, can move the typing into a password box half way through.
 func typeKeys(_ pid: pid_t, _ ax: AXUIElement, _ box: AXUIElement?, _ text: String) throws {
+  try onlyText(text)
   var typed = 0
   for ch in text {
     do { _ = try typingInto(ax, box) } catch let p as Problem { throw typed == 0 ? p : fail("Stopped after \(typed) characters: the typing moved somewhere else. Look again. \(p.text)", p.code) }
@@ -319,6 +331,7 @@ func fill(_ pid: pid_t, _ ax: AXUIElement, _ e: AXUIElement, _ text: String) thr
   guard !isSecret(e) else { throw fail("That's a password box. Ask your person to fill it in.", "secret") }
   guard textRoles.contains(str(e, kAXRoleAttribute) ?? "") else { throw fail("That isn't something to type in.", "refused") }
   if inBubblePage(e) { throw ownPage }
+  try onlyText(text)
   // in a page, Return may send what's there: a text with lines goes in whole or not at all
   let lines = text.contains(where: \.isNewline)
   let now = { attr(e, kAXValueAttribute) as? String }
@@ -350,13 +363,15 @@ let keyCodes: [String: Int] = [
 ]
 func press(_ pid: pid_t, _ ax: AXUIElement, keys: String) throws {
   var flags: CGEventFlags = [], key: Int?
-  for part in keys.lowercased().split(separator: "+").map({ $0.trimmingCharacters(in: .whitespaces) }) {
+  let parts = keys.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
+  for part in parts {
     switch part {
     case "cmd", "command", "meta": flags.insert(.maskCommand)
     case "ctrl", "control": flags.insert(.maskControl)
     case "alt", "option", "opt": flags.insert(.maskAlternate)
     case "shift": flags.insert(.maskShift)
-    default: guard key == nil, let k = keyCodes[part] else { throw fail("Bubble AI doesn't know the key \"\(short(part, 20))\".", "bad") }; key = k
+    // the key comes last, so a shortcut reads the same to whoever judged it
+    default: guard key == nil, part == parts.last, let k = keyCodes[part] else { throw fail("Bubble AI doesn't know the key \"\(short(part, 20))\".", "bad") }; key = k
     }
   }
   guard let key else { throw fail("Say which key, for example Enter or cmd+s.", "bad") }
@@ -389,13 +404,28 @@ func choose(_ ax: AXUIElement, _ path: [String]) throws {
   }
 }
 
+/// The last thing Bubble AI was told about, so the step after it lands on that very thing.
+var lastAbout: AXUIElement?
+var aboutToken = 0
+func stillThere(_ token: Int, _ e: AXUIElement?) -> Bool {
+  guard let e else { return token == 0 }
+  return token == aboutToken && lastAbout.map { CFEqual($0, e) } == true
+}
 /// What a step is about to touch, read right now, for Bubble AI to judge before it happens.
 func about(_ ax: AXUIElement, _ on: AXUIElement?) throws -> [String: Any] {
   let w = try? mainWindow(ax)
   var d: [String: Any] = ["dialog": w.map(isDialog) ?? false]
   let e = on ?? element(ax, kAXFocusedUIElementAttribute)
-  guard let e else { return d }
+  // what Return presses in that window, wherever the focus is
+  if on == nil, let main = [w.flatMap(sheet), w].compactMap({ $0 }).lazy.compactMap({ element($0, kAXDefaultButtonAttribute) }).first {
+    let words = label(main, kAXButtonRole)
+    d["main"] = words.isEmpty ? "a button with no name" : words
+  }
+  guard let e else { lastAbout = nil; d["token"] = 0; return d }
   if inBubblePage(e) { throw ownPage }
+  // the same thing keeps its token; a twin with the same words gets another
+  if lastAbout.map({ CFEqual($0, e) }) != true { lastAbout = e; aboutToken += 1 }
+  d["token"] = aboutToken
   let role = str(e, kAXRoleAttribute) ?? ""
   let sub = str(e, kAXSubroleAttribute) ?? ""
   d["role"] = isSecret(e) ? "password box" : sub == "AXSwitch" ? "switch" : sub == "AXTabButton" ? "tab" : roleWords[role] ?? "other"
@@ -463,6 +493,7 @@ func handle(_ r: [String: Any]) throws -> [String: Any] {
   }
   if op == "about" { return try about(ax, on) }
   // they were asked about what it said then: it still has to say so now
+  if let token = (r["token"] as? NSNumber)?.intValue, !stillThere(token, on ?? element(ax, kAXFocusedUIElementAttribute)) { throw fail("That changed before it could be pressed. Look again.", "stale") }
   if let e = on, let was = r["expect"] as? String, label(e, str(e, kAXRoleAttribute) ?? "") != was { throw fail("That changed before it could be pressed. Look again.", "stale") }
   var said: [String: Any] = [:]
   switch op {

@@ -6,7 +6,7 @@
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
-const { judge, shown } = require("./final-step.cjs");
+const { chord, isPlainText, judge, shown } = require("./final-step.cjs");
 
 /** Where the helper is, or null when this build or computer has none (then only the agent's own computer is offered). */
 function handsPath({ platform = process.platform, resourcesPath = process.resourcesPath, packaged = false, exists = fs.existsSync } = {}) {
@@ -22,7 +22,7 @@ const DENIED_MS = 10 * 60_000;
 /** After "Not now" to one step, the same one isn't asked about again right away. */
 const STEP_DENIED_MS = 60_000;
 /** Question after question wears people down until they click yes: more than this many in two minutes, and it stops asking. */
-const MAX_QUESTIONS = 8;
+const MAX_QUESTIONS = 12;
 const MAX_TEXT = 20_000;
 
 const str = (v, max) => (typeof v === "string" && v.trim() && v.length <= max ? v : undefined);
@@ -36,9 +36,9 @@ function cleanStep(r) {
   switch (r.op) {
     case "look": return app ? { op: "look", app, picture: r.picture === true } : null;
     case "press": return app && look && n ? { op: "press", app, ...at } : null;
-    case "fill": return app && look && n && typeof r.text === "string" && r.text.length <= MAX_TEXT ? { op: "fill", app, ...at, text: r.text } : null;
-    case "type": return app && typeof r.text === "string" && r.text && r.text.length <= MAX_TEXT ? { op: "type", app, ...at, text: r.text } : null;
-    case "key": return app && str(r.keys, 40) ? { op: "key", app, keys: r.keys } : null;
+    case "fill": return app && look && n && typeof r.text === "string" && r.text.length <= MAX_TEXT && isPlainText(r.text) ? { op: "fill", app, ...at, text: r.text } : null;
+    case "type": return app && typeof r.text === "string" && r.text && r.text.length <= MAX_TEXT && isPlainText(r.text) ? { op: "type", app, ...at, text: r.text } : null;
+    case "key": return app && chord(str(r.keys, 40)) ? { op: "key", app, keys: chord(r.keys) } : null;
     case "menu": return app && Array.isArray(r.path) && r.path.length >= 1 && r.path.length <= 5 && r.path.every((p) => str(p, 200)) ? { op: "menu", app, path: r.path } : null;
     case "scroll": return app && ["up", "down", "left", "right"].includes(r.direction) ? { op: "scroll", app, ...at, direction: r.direction, pages: typeof r.pages === "number" && r.pages > 0 ? Math.min(20, r.pages) : 1 } : null;
     default: return null;
@@ -46,6 +46,9 @@ function cleanStep(r) {
 }
 
 const no = (code, error) => ({ ok: false, code, error });
+/** Is this still what they were asked about: the very same thing, saying the same, with the same around it? */
+const ASKED_ABOUT = ["token", "role", "name", "value", "mark", "editable", "dialog", "main"];
+const same = (a, b) => ASKED_ABOUT.every((k) => a[k] === b[k]);
 
 /**
  * @param {{
@@ -166,16 +169,17 @@ function createHands({ helper, askPerson, avoid = () => [], familiar = () => tru
       w.allowed.add(which);
     }
     const at = { app: app.app, pid: app.pid, allowed: [app.app], avoid: avoid() };
-    let expect;
+    let expect = {};
     if (!["look", "scroll", "fill"].includes(request.op)) {
       const look = () => tell({ ...at, op: "about", ...(request.n ? { look: request.look, n: request.n } : {}) });
       const about = await look();
       if (!about.ok) return about;
       if (work !== w) return over();
-      if (request.n && about.editable === undefined) about.editable = /text box|text area|search box|combo box/.test(about.role);
-      const verdict = judge(request, about, { bundle: app.app, familiar: familiar() });
+      const editable = about.editable ?? (!!request.n && /text box|text area|search box|combo box/.test(about.role));
+      const verdict = judge(request, { ...about, editable }, { bundle: app.app, familiar: familiar() });
       if (verdict.no) return no(verdict.code, verdict.no);
-      if (request.op === "press") expect = about.name;
+      // the helper looks once more, right as it does it
+      if (request.op === "press" || request.op === "key") expect = { ...(about.token !== undefined ? { token: about.token } : {}), ...(request.op === "press" ? { expect: about.name } : {}) };
       if (verdict.ask) {
         const refusal = await permit(w, `${which}:${verdict.ask}`, STEP_DENIED_MS, { appName, ask: verdict.ask, detail: verdict.detail }, `They said not now to that (${verdict.ask}). Don't look for another way to do it; ask what they'd like instead.`);
         if (refusal) return refusal;
@@ -183,10 +187,10 @@ function createHands({ helper, askPerson, avoid = () => [], familiar = () => tru
         const after = await look();
         if (work !== w) return over();
         if (!after.ok) return after;
-        if (after.role !== about.role || after.name !== about.name || after.value !== about.value || after.mark !== about.mark || after.dialog !== about.dialog) return no("stale", "That changed while they were deciding. Look again.");
+        if (!same(after, about)) return no("stale", "That changed while they were deciding. Look again.");
       }
     }
-    const answer = await tell({ ...request, ...at, ...(expect !== undefined ? { expect } : {}) });
+    const answer = await tell({ ...request, ...at, ...expect });
     if (work !== w) return over();
     if (answer.ok) {
       w.used.set(app.app, appName);

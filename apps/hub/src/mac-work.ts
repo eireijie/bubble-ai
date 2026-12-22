@@ -38,6 +38,8 @@ interface Work {
   id: string; workspaceId: string; userId: string; agentId: string; channelId: string; seenAt: number;
   /** the requests it was handed to, each with the key its device got for it */
   runs: Map<string, string>;
+  /** the questions those requests asked: answering one carries on with the work */
+  asked: Set<string>;
 }
 /** What a request is, as far as this goes: who asked, where, and the message that set it off. */
 interface Asked { id?: string; agentId: string; requestedBy: string | null; channelId: string; triggerMessageId: string | null; kind?: string | null }
@@ -59,7 +61,7 @@ export class MacWork {
       if (w.agentId === o.agentId && w.channelId === o.channelId && w.workspaceId === o.workspaceId) { w.seenAt = this.now(); return { id: w.id }; }
       this.end(w.id);
     }
-    const w: Work = { id: id("mw"), ...o, seenAt: this.now(), runs: new Map() };
+    const w: Work = { id: id("mw"), ...o, seenAt: this.now(), runs: new Map(), asked: new Set() };
     this.works.set(w.id, w);
     return { id: w.id };
   }
@@ -94,12 +96,16 @@ export class MacWork {
 
   /**
    * The work this request is for: the person whose Mac it is just said it, in the chat they
-   * started from (or answered its question there). Not a routine, a follow-up or another agent asking in their name.
+   * started from, or answered a question it asked while on their Mac. Not a routine, a follow-up,
+   * another agent asking in their name, or a yes to a question something else put to them.
    */
   private workFor(run: Asked): Work | null {
     if (run.kind || !run.requestedBy) return null;
-    const said = (run.id ? this.hub.answeredBy(run.id) : undefined) ?? (run.triggerMessageId ? this.hub.store.message(run.triggerMessageId)?.author : undefined);
-    return said?.kind === "user" && said.id === run.requestedBy ? this.open(run.agentId, run.requestedBy, run.channelId) : null;
+    const answer = run.id ? this.hub.answered(run.id) : undefined;
+    const said = answer?.from ?? (run.triggerMessageId ? this.hub.store.message(run.triggerMessageId)?.author : undefined);
+    if (said?.kind !== "user" || said.id !== run.requestedBy) return null;
+    const w = this.open(run.agentId, run.requestedBy, run.channelId);
+    return w && (!answer || (answer.approvalId && w.asked.has(answer.approvalId))) ? w : null;
   }
 
   /**
@@ -114,6 +120,11 @@ export class MacWork {
     const key = crypto.randomBytes(24).toString("base64url");
     w.runs.set(run.id, key);
     return key;
+  }
+
+  /** A request asked its person something: if it's on their Mac, their answer carries on there. */
+  asking(agentId: string, req: Pick<FastifyRequest, "headers">, approvalId: string) {
+    this.forCall(agentId, req.headers["x-wisp-run"], req.headers[RUN_KEY])?.asked.add(approvalId);
   }
 
   /** Was this request handed someone's Mac? Then only that person adds words to it while it works. */

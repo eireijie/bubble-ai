@@ -49,13 +49,13 @@ Bubble AI has no way to control your own computer's screen, mouse or keyboard fr
 
 **Together, on a Mac.** While you're at your Mac you can have an agent work in the apps there with you: in Bubble AI's Mac app, call the agent, open the screen page (top right) and pick **This Mac**. The strip at the top shows what it's doing and in which app; talk to it, type, or press Stop (there, or in the menu bar).
 
-- It starts only right after a click or key in the Mac app's own window, and ends on Stop, when you hang up, and when the Mac locks, sleeps or switches to another user.
+- It starts only right after a click or key in the Mac app's own window (after Stop, the Mac app asks before it starts again), and ends on Stop, when you hang up, and when the Mac locks, sleeps or switches to another user.
 - Only the request you just made, in that chat, reaches your Mac. A routine, a background check, another agent, someone else the agent is answering at the same time, or anyone else holding the agent's token can't.
 - The Mac app asks "Let Scout use Numbers?" about each app, every time you start. Only a click on that question counts: not your voice, not the web page, not the hub.
 - It reads the app's window and presses, fills and types there through macOS Accessibility. Your pointer stays yours and the app stays where it is, so you can carry on in another one. Things that need the pointer (drawing, some games) it can't do.
-- Before a step that can't be taken back (buy, send, publish, delete, agree, Return outside a document) the Mac app asks about that very button: "Let Scout press “Place order” in Shop?". It reads the button itself, and a yes is good for that one press of what you saw. When it can't tell what a button does (no words, or a language it doesn't know), it asks.
+- Before a step that can't be taken back (buy, send, publish, delete, agree, Return outside a document) the Mac app asks about that very button: "Let Scout press “Place order” in Shop?". It reads the button itself, and a yes is good for that one press of what you saw. A button it doesn't know (no words, unusual ones, another language) is asked about too; only plainly harmless ones (Add, Next, Save, Search) and buttons inside a document go ahead. Links and rows open without asking unless their words say otherwise.
 - Your clipboard is never used: no copy, cut or paste.
-- Always off limits: password boxes, System Settings, Finder and windows for choosing files, Keychain and password managers, terminals and code editors, remote desktop and virtual machine apps, automation and other AI apps, and Bubble AI itself, also when it's open in a browser.
+- Always off limits: password boxes, System Settings, Finder, other file managers and windows for choosing files, Keychain and password managers, terminals and code editors, remote desktop and virtual machine apps, automation and other AI apps, and Bubble AI itself, also when it's open in a browser.
 - The strip, the outline and the questions are the Mac app's own windows. The hub only fills in the words of the call, so a hub that was broken into can't start this, hide it, answer for you or see which apps are open.
 - macOS asks you to turn on Bubble AI under Accessibility the first time. Screen Recording isn't needed; if it's on, the agent can also ask for a picture of the window it's working in.
 

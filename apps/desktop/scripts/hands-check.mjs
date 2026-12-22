@@ -82,6 +82,11 @@ try {
   check("  and won't press it once it says something else", (await ask("press", { ...on("Add row"), expect: "Add a row" })).code === "stale");
   check("keeps off the app's own menu", !(await ask("menu", { path: ["Check", "Settings"] })).ok && !read().includes("menu Settings"));
   const enter = await ask("key", { keys: "Enter" }); check("types Enter and keys without the keyboard", enter.ok && !(await ask("key", { keys: "banana" })).ok, enter);
+  await ask("fill", { look: seen.look, n: find("Supplier", "text box").n, text: "Mill" });
+  const box = await ask("about", { look: seen.look, n: find("Supplier", "text box").n }), again = await ask("about", { look: seen.look, n: find("Supplier", "text box").n });
+  check("the same thing keeps its token, another gets its own", box.token > 0 && box.token === again.token && (await ask("about", { look: seen.look, n: find("Add row").n })).token !== box.token, { box, again });
+  const focus = await ask("about"); check("  and a key goes only where it was asked about", (await ask("key", { keys: "right", token: focus.token })).ok && (await ask("key", { keys: "right", token: focus.token + 1 })).code === "stale", focus);
+  check("won't type a hidden Enter, or read a shortcut backwards", (await ask("type", { ...on("Supplier"), text: "x\u0003" })).code === "bad" && (await ask("fill", { ...on("Supplier"), text: "x\uf728" })).code === "bad" && (await ask("key", { keys: "enter+cmd" })).code === "bad");
   // a tab takes the typing from the text box into the password box
   const moved = await ask("type", { ...on("Supplier"), text: "Mill\tletmein" });
   await sleep(150);
@@ -90,6 +95,8 @@ try {
   await ask("menu", { path: ["File", "Ask"] }); await sleep(500); await look();
   const go = await ask("about", { look: seen.look, n: find("Go", "button")?.n ?? 1 });
   check("knows a dialog, and its main button", go.name === "Go" && go.dialog === true && go.isDefault === true, { go, seen: seen.elements?.slice(0, 4) });
+  const around = await ask("about"); check("  and what Return would press there", around.main === "Go", around);
+  check("  and won't press another thing than the one asked about", (await ask("press", { ...on("Cancel"), token: go.token })).code === "stale");
   await ask("press", on("Cancel")); await sleep(400);
   await ask("menu", { path: ["File", "Choose a file"] });
   let picker; for (let i = 0; i < 15 && picker?.code !== "file-picker"; i++) { await sleep(200); picker = await ask("look", { picture: false }); }

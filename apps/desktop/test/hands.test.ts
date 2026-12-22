@@ -228,12 +228,30 @@ describe("the steps that can't be taken back", () => {
     expect(f.did()).toEqual([]);
     expect(f.askPerson).not.toHaveBeenCalled();
   });
+  it("lands on the very thing they were asked about, not a twin that says the same", async () => {
+    const f = await shop({ role: "button", name: "Send", token: 4 });
+    expect((await f.step({ op: "press", look: 1, n: 1 })).ok).toBe(true);
+    expect(f.did()).toMatchObject([{ op: "press", token: 4, expect: "Send" }]);
+    const g = await shop({ role: "button", name: "Send", token: 4 }, () => { g.helpers[0].about = { dialog: false, role: "button", name: "Send", token: 5 }; return true; });
+    expect(await g.step({ op: "press", look: 1, n: 1 })).toMatchObject({ code: "stale" });
+    expect(await g.step({ op: "key", keys: "Enter" })).toMatchObject({ ok: true });
+    expect(g.did()).toMatchObject([{ op: "key", keys: "enter", token: 5 }]);
+  });
+  it("sends a shortcut on as it was judged, and drops text that hides a key", async () => {
+    const f = await shop({ editable: true, role: "text area", value: "Hi" }, () => false);
+    for (const keys of ["enter+cmd", "d+shift+cmd"]) expect(await f.step({ op: "key", keys })).toMatchObject({ code: "denied" });
+    expect((await f.step({ op: "key", keys: "v+cmd" })).ok).toBe(false);
+    for (const text of ["see you\u0003", "a\uf728"]) { expect((await f.step({ op: "type", text })).ok).toBe(false); expect((await f.step({ op: "fill", look: 1, n: 1, text })).ok).toBe(false); }
+    expect(f.did()).toEqual([]);
+    expect(cleanStep({ op: "key", app: "Mail", keys: "S+Command" })).toEqual({ op: "key", app: "Mail", keys: "cmd+s" });
+  });
   it("stops asking when there are too many questions, and says so", async () => {
     let n = 0;
     const f = await shop({ role: "button", name: "Delete" }, () => { f.helpers[0].about = { dialog: false, role: "button", name: `Delete ${++n}` }; return false; });
     const codes: string[] = [];
-    for (let i = 0; i < 12; i++) codes.push((await f.step({ op: "press", look: 1, n: 1 })).code);
-    expect(codes.filter((c) => c === "denied").length).toBeLessThanOrEqual(8);
+    for (let i = 0; i < 14; i++) codes.push((await f.step({ op: "press", look: 1, n: 1 })).code);
+    // twelve in all, with the one about the app
+    expect(codes.filter((c) => c === "denied")).toHaveLength(11);
     expect(codes.at(-1)).toBe("too-many");
     expect(f.did()).toEqual([]);
   });

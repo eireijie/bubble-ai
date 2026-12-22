@@ -123,12 +123,16 @@ describe("working on a person's own Mac", () => {
     mac.stop();
   });
 
-  it("their request works on when they answer its question, not when someone else does", async () => {
+  it("works on when they answer a question it asked there: not when someone else does, nor a yes to a card from a background check", async () => {
     const { id } = await share();
-    for (const [by, on] of [[ownerId, true], [memberId, false]] as const) {
+    const summary = { summary: "Tidy your notes app" };
+    const mine = await ask(ownerId, dm).api.request<any>("POST", "/api/approvals", summary);
+    hub.store.db.prepare("UPDATE runs SET status = 'done'").run();
+    const check = await ask(ownerId, dm, { kind: "background" }).api.request<any>("POST", "/api/approvals", summary);
+    for (const [by, approvalId, on] of [[ownerId, mine.id, true], [memberId, mine.id, false], [ownerId, check.id, false], [ownerId, undefined, false]] as const) {
       const card = hub.store.insertMessage({ channelId: dm, threadId: null, author: { kind: "agent", id: agentId }, body: "Which one?", parts: [], hop: 0 } as never);
       const run = hub.store.createRun({ agentId, channelId: dm, threadId: null, triggerMessageId: card.id, hop: 0, requestedBy: ownerId });
-      (hub as any).approvalAnswers.set(run, { from: { kind: "user", id: by }, text: "Go ahead" });
+      (hub as any).approvalAnswers.set(run, { from: { kind: "user", id: by }, text: "Go ahead", approvalId });
       expect(!!hub.macWork.handTo(hub.store.run(run)!)).toBe(on);
     }
     await end(id);
