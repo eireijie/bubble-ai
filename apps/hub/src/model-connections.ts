@@ -1,6 +1,7 @@
 import { CREDENTIAL_SUPPORT, ConnectionSecret, harnessesFor, keyHint, type ConnectionKind, type ConnectionModel, type HarnessCatalog, type ModelConnection, type ModelProvider, type PlanUsage, type RunCredential } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
+import { SecretBox } from "./secret-box.ts";
 
 /**
  * Model connections (models.ts): a person's sign-in or API key for a model provider, kept on the
@@ -62,14 +63,30 @@ export class ModelConnections {
     readonly db: Db,
     /** for tests: answer providers' model lists without the network */
     private fetchFn: typeof fetch = (...a) => fetch(...a),
+    readonly secrets: SecretBox = new SecretBox(),
   ) {}
+
+  /** Seal legacy rows in place after the hub configures its storage key. */
+  sealSaved(): number {
+    return this.db.transaction(() => {
+      let count = 0;
+      const rows = this.db.prepare("SELECT id, secret_json FROM model_connections").all() as Pick<Row, "id" | "secret_json">[];
+      for (const row of rows) {
+        const sealed = this.secrets.sealPlain(row.secret_json);
+        if (!sealed) continue;
+        this.db.prepare("UPDATE model_connections SET secret_json = ? WHERE id = ?").run(sealed, row.id);
+        count++;
+      }
+      return count;
+    })();
+  }
 
   create(c: { workspaceId: string; userId: string; provider: ModelProvider; kind: ConnectionKind; label: string; secret: ConnectionSecret; account?: string | null; plan?: string | null; sharedNodeId?: string | null }): string {
     const cid = id("mc");
     const t = now();
     this.db
       .prepare("INSERT INTO model_connections (id, workspace_id, user_id, provider, kind, label, account, plan, secret_json, created_at, updated_at, shared_node_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(cid, c.workspaceId, c.userId, c.provider, c.kind, c.label, c.account ?? null, c.plan ?? null, JSON.stringify(ConnectionSecret.parse(c.secret)), t, t, c.sharedNodeId ?? null);
+      .run(cid, c.workspaceId, c.userId, c.provider, c.kind, c.label, c.account ?? null, c.plan ?? null, this.secrets.pack(ConnectionSecret.parse(c.secret)), t, t, c.sharedNodeId ?? null);
     return cid;
   }
 
@@ -82,7 +99,7 @@ export class ModelConnections {
 
   /** Put a fresh copy of the device's sign-in in an existing shared connection (imported again). */
   replaceShared(connectionId: string, secret: ConnectionSecret, account: string | null, plan: string | null) {
-    this.db.prepare("UPDATE model_connections SET secret_json = ?, account = ?, plan = ?, last_error = NULL, updated_at = ? WHERE id = ?").run(JSON.stringify(ConnectionSecret.parse(secret)), account, plan, now(), connectionId);
+    this.db.prepare("UPDATE model_connections SET secret_json = ?, account = ?, plan = ?, last_error = NULL, updated_at = ? WHERE id = ?").run(this.secrets.pack(ConnectionSecret.parse(secret)), account, plan, now(), connectionId);
   }
 
   /**
@@ -117,7 +134,7 @@ export class ModelConnections {
 
   /** As people see it: never the secret (a key's last four characters at most). */
   view(r: Row, viewerId: string, usedBy: ModelConnection["usedBy"]): ModelConnection {
-    const secret = JSON.parse(r.secret_json) as ConnectionSecret;
+    const secret = this.secrets.open<ConnectionSecret>(r.secret_json);
     return {
       id: r.id,
       provider: r.provider,
@@ -125,7 +142,7 @@ export class ModelConnections {
       label: r.label,
       account: r.account,
       plan: r.plan,
-      keyHint: r.kind === "key" && secret.key ? keyHint(secret.key) : null,
+      keyHint: r.kind === "key" && secret?.key ? keyHint(secret.key) : null,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
       lastUsedAt: r.last_used_at,
@@ -149,13 +166,14 @@ export class ModelConnections {
 
   secret(connectionId: string): ConnectionSecret | null {
     const r = this.row(connectionId);
-    return r ? (JSON.parse(r.secret_json) as ConnectionSecret) : null;
+    return r ? this.secrets.open<ConnectionSecret>(r.secret_json) : null;
   }
 
   /** What a run carries to its device (RunRequest.credential). */
   credentialFor(connectionId: string): RunCredential | null {
     const r = this.row(connectionId);
-    return r ? { connectionId: r.id, provider: r.provider, kind: r.kind, secret: JSON.parse(r.secret_json) } : null;
+    const secret = this.secret(connectionId);
+    return r && secret ? { connectionId: r.id, provider: r.provider, kind: r.kind, secret } : null;
   }
 
   /**
@@ -166,11 +184,12 @@ export class ModelConnections {
   saveRenewed(connectionId: string, secret: ConnectionSecret) {
     const r = this.row(connectionId);
     if (!r || r.kind !== "oauth") return false;
-    const before = JSON.parse(r.secret_json) as ConnectionSecret;
+    const before = this.secret(connectionId);
+    if (!before) return false;
     const renewedAt = (s: ConnectionSecret) => Date.parse(String((s.auth ?? s.pool)?.last_refresh ?? ""));
     if (renewedAt(before) > renewedAt(secret)) return false;
     const next: ConnectionSecret = { ...before, ...(secret.auth ? { auth: secret.auth } : {}), ...(secret.pool ? { pool: secret.pool } : {}), ...(secret.token ? { token: secret.token } : {}) };
-    this.db.prepare("UPDATE model_connections SET secret_json = ?, updated_at = ?, last_error = NULL WHERE id = ?").run(JSON.stringify(ConnectionSecret.parse(next)), now(), connectionId);
+    this.db.prepare("UPDATE model_connections SET secret_json = ?, updated_at = ?, last_error = NULL WHERE id = ?").run(this.secrets.pack(ConnectionSecret.parse(next)), now(), connectionId);
     return true;
   }
 
@@ -196,7 +215,8 @@ export class ModelConnections {
 
   /** Whether the hub should run one agent at a time on it right now (see renewalDue). */
   oneAtATime(connectionId: string): boolean {
-    return this.rotates(connectionId) && renewalDue(JSON.parse(this.row(connectionId)!.secret_json));
+    const secret = this.secret(connectionId);
+    return !!secret && this.rotates(connectionId) && renewalDue(secret);
   }
 
   /**
@@ -211,7 +231,8 @@ export class ModelConnections {
     const cacheKey = r.kind === "key" ? connectionId : `${connectionId}:${catalog?.harness ?? ""}`;
     const hit = this.cache.get(cacheKey);
     if (hit && !opts.fresh && Date.now() - hit.at < MODELS_TTL_MS) return hit.models;
-    const secret = JSON.parse(r.secret_json) as ConnectionSecret;
+    const secret = this.secrets.open<ConnectionSecret>(r.secret_json);
+    if (!secret) return [];
     let models: ConnectionModel[] | null = null;
     if (r.kind === "key" && secret.key) models = await this.providerModels(r.provider, { key: secret.key });
     else if (r.provider === "anthropic" && secret.token) models = await this.providerModels("anthropic", { oauthToken: secret.token }).catch(() => null);

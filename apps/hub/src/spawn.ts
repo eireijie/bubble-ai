@@ -6,7 +6,7 @@ import { MAX_MADE_DEPTH, agentPolicy } from "./policy.ts";
 /**
  * Agents making agents (Settings → Agents; leads on by default, sub-agents off): a lead may create agents when
  * its team needs someone, and an agent a lead made may make sub-agents for pieces of its own work,
- * down to MAX_MADE_DEPTH. The organization caps how many agent-made agents exist at once.
+ * down to MAX_MADE_DEPTH. An agent's own `subAgents` setting overrides the workspace's choice for it. The organization caps how many agent-made agents exist at once.
  */
 
 /** Does this agent lead anything: a channel's team, or the organization (the lead an owner picked, else the one Bubble AI treats as lead)? */
@@ -27,8 +27,10 @@ export function spawnRight(hub: Hub, agent: Agent): { kind: "agent" | "sub-agent
   const depth = agent.settings.madeDepth ?? 0;
   let kind: "agent" | "sub-agent" | null = null;
   if (policy.leadsCreateAgents && isLead(hub, agent)) kind = "agent";
-  else if (policy.subAgents && agent.settings.parentAgentId) kind = "sub-agent";
+  // its own switch (settings.subAgents) beats the workspace's: on lets any agent make them, off never
+  else if (agent.settings.subAgents === true || (agent.settings.subAgents !== false && policy.subAgents && agent.settings.parentAgentId)) kind = "sub-agent";
   if (!kind) {
+    if (agent.settings.subAgents === false) return { why: "making sub-agents is switched off for you (your own setting)" };
     if (agent.settings.parentAgentId) return { why: "making sub-agents is switched off for this workspace (Settings → Agents)" };
     return { why: policy.leadsCreateAgents ? "only leads can create agents" : "agents creating agents is switched off for this workspace (Settings → Agents)" };
   }

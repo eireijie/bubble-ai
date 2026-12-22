@@ -1,14 +1,17 @@
 import { useState, type ReactNode } from "react";
-import { Building2, Check, Link2, Plus } from "lucide-react";
+import { Building2, Check, Link2, Plus, User } from "lucide-react";
+import type { WorkspaceKind } from "@bubble-ai/core";
+import { Segmented } from "../views/settings/parts.tsx";
 import { useStore } from "../store.ts";
-import { createOrg, joinOrg, orgSummary, switchOrg, type Org } from "../orgs.ts";
+import { createOrg, joinOrg, kindLabel, orgSummary, switchOrg, type Org } from "../orgs.ts";
 import { Button, Field, Input, Modal, Popover, cx } from "./ui.tsx";
 
-/** An organization's tile: a neutral rounded square with a line building, never a colored letter. */
-export function OrgTile({ size = 36 }: { org?: Pick<Org, "id" | "name">; home?: boolean; size?: number; round?: boolean }) {
+/** An organization's tile: a neutral rounded square with a line person (personal) or building (business), never a colored letter. */
+export function OrgTile({ org, size = 36 }: { org?: Pick<Org, "id" | "name"> & { kind?: WorkspaceKind }; home?: boolean; size?: number; round?: boolean }) {
+  const Icon = org?.kind === "personal" ? User : Building2;
   return (
     <span className="shrink-0 grid place-items-center bg-chip text-muted" style={{ width: size, height: size, borderRadius: size * 0.3 }} aria-hidden>
-      <Building2 size={size * 0.55} strokeWidth={1.7} />
+      <Icon size={size * 0.55} strokeWidth={1.7} />
     </span>
   );
 }
@@ -38,7 +41,7 @@ export function OrgList({ onDone, onNewOrg, plain }: { onDone: () => void; onNew
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // a hub without organizations lists none: then it's just this one
-  const list: Pick<Org, "id" | "name" | "role" | "current" | "unread">[] = orgs.length ? orgs : [{ id: me.workspace.id, name: me.workspace.name, role: me.role, current: true, unread: false }];
+  const list: Pick<Org, "id" | "name" | "role" | "current" | "unread" | "kind">[] = orgs.length ? orgs : [{ id: me.workspace.id, name: me.workspace.name, role: me.role, current: true, unread: false }];
 
   const pick = async (o: (typeof list)[number]) => {
     if (o.current || o.id === me.workspace.id) return onDone();
@@ -73,12 +76,12 @@ export function OrgList({ onDone, onNewOrg, plain }: { onDone: () => void; onNew
         return (
           <button key={o.id} role={item} disabled={!!busy} onClick={() => void pick(o)} className={cx(row, "min-h-[54px] disabled:opacity-60")}>
             <span className="relative">
-              <OrgTile size={36} />
+              <OrgTile org={o} size={36} />
               {o.unread && !isCurrent && <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-badge ring-2 ring-panel" aria-label="New messages" />}
             </span>
             <span className="flex-1 min-w-0">
               <span className="block font-medium truncate">{o.name}</span>
-              <span className="block text-xs text-faint truncate">{busy === o.id ? "Switching…" : ROLE[o.role]}</span>
+              <span className="block text-xs text-faint truncate">{busy === o.id ? "Switching…" : `${kindLabel(o.kind)} · ${ROLE[o.role]}`}</span>
             </span>
             {isCurrent && <Check size={18} strokeWidth={2.2} className="shrink-0 text-badge" aria-label="Current" />}
           </button>
@@ -135,9 +138,16 @@ export function OrgSwitcher({ trigger }: { trigger: (open: boolean, toggle: () =
   );
 }
 
+/** Personal / Business, for a segmented control. */
+export const WORKSPACE_KIND_OPTIONS: [WorkspaceKind, ReactNode][] = [
+  ["personal", "Personal"],
+  ["business", "Business"],
+];
+
 /** Name it, make it, and you're in it. */
 export function NewOrgDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState("");
+  const [kind, setKind] = useState<WorkspaceKind>("business");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   return (
@@ -150,16 +160,18 @@ export function NewOrgDialog({ onClose }: { onClose: () => void }) {
           setBusy(true);
           setError(null);
           try {
-            await createOrg(name);
+            await createOrg(name, undefined, kind);
           } catch (err) {
             setBusy(false);
             setError((err as Error).message);
           }
         }}
       >
-        <p className="text-sm text-muted">A separate place with its own agents, teams and memory. You can switch between workspaces any time.</p>
         <Field label="Name">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Studio" maxLength={60} />
+        </Field>
+        <Field label="Kind">
+          <Segmented label="Workspace kind" value={kind} onChange={setKind} options={WORKSPACE_KIND_OPTIONS} />
         </Field>
         {error && <p className="text-sm text-bad">{error}</p>}
         <div className="flex justify-end gap-2">

@@ -4,7 +4,7 @@ import type { Hub } from "./hub.ts";
 
 /**
  * "Use my computers" on by default for the owner's own devices: once an owner's computer shares its
- * files (on unless turned off at the device) or its screen, the agents that owner made may use it
+ * files (on unless turned off at the device), the agents that owner made may use it
  * and ask first ("ask": asked once, Allow / Not now), and so does every agent they make later. Only the owner's own
  * agents, only the owner's own devices, and only once per device: turning it off for an agent on
  * its Computer page (Use my computers) stays off.
@@ -12,20 +12,20 @@ import type { Hub } from "./hub.ts";
 
 const doneKey = (nodeId: string) => `devices.defaultUse.${nodeId}`;
 
-/** The workspace owner's devices whose screen agents can use now, or that already had their default. */
+/** The workspace owner's devices whose files agents can use now, or that already had their default. */
 function ownerDevices(hub: Hub, workspaceId: string, personId: string): string[] {
   const { store } = hub;
   if (store.role(workspaceId, personId) !== "owner") return [];
   return store
     .nodes(workspaceId)
-    .filter((n) => n.ownerId === personId && (screenOn(hub, n.id) || store.setting(workspaceId, doneKey(n.id)) === "true"))
+    .filter((n) => n.ownerId === personId && (filesOn(hub, n.id) || store.setting(workspaceId, doneKey(n.id)) === "true"))
     .map((n) => n.id);
 }
 
-/** Agents could use it now: its files or its screen are on at the device. */
-function screenOn(hub: Hub, nodeId: string): boolean {
+/** Agents could use it now: its files are on at the device. */
+function filesOn(hub: Hub, nodeId: string): boolean {
   const caps = hub.store.nodeCapabilities(nodeId);
-  return filesOpen(caps) || (!!caps?.screen.ok && !caps.screen.off);
+  return filesOpen(caps);
 }
 
 /**
@@ -46,13 +46,13 @@ export function newAgentDeviceUse(hub: Hub, workspaceId: string, personId: strin
 }
 
 /**
- * A device reported its files or screen on: the first time, the owner's agents get it ("ask"). Returns the
+ * A device reported its files on: the first time, the owner's agents get it ("ask"). Returns the
  * agents it changed. Safe to call on every capabilities report.
  */
 export function defaultDeviceUse(hub: Hub, nodeId: string): string[] {
   const { store } = hub;
   const node = store.node(nodeId);
-  if (!node?.ownerId || !screenOn(hub, nodeId)) return [];
+  if (!node?.ownerId || !filesOn(hub, nodeId)) return [];
   const ws = node.workspaceId;
   if (store.setting(ws, doneKey(nodeId)) === "true") return [];
   if (store.role(ws, node.ownerId) !== "owner") return [];

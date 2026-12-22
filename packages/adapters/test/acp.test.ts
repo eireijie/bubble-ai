@@ -64,12 +64,12 @@ describe("ACP adapter", () => {
     expect(received().some((m) => m.method === "session/new")).toBe(true);
   });
 
-  it("still runs when the agent refuses per-session MCP servers, and says so", async () => {
-    const { dir, adapter, env } = setup("reject-mcp");
+  it("stops before prompting when the agent refuses mandatory shared-memory tools", async () => {
+    const { dir, adapter, env, received } = setup("reject-mcp");
     const events: AdapterEvent[] = [];
-    const res = await adapter.run({ prompt: "x", cwd: dir, env, mcp }, (e) => events.push(e));
-    expect(res.finalText).toMatch(/^Hello world/);
+    await expect(adapter.run({ prompt: "x", cwd: dir, env, mcp }, (e) => events.push(e))).rejects.toThrow(/Shared memory is required/);
     expect(events.some((e) => e.type === "status" && /bubble-ai-mcp/.test(e.text))).toBe(true);
+    expect(received().some((m) => m.method === "session/prompt")).toBe(false);
   });
 
   it("starts the copy that comes with a VM when a launcher takes it there, not the device's own command", async () => {

@@ -409,6 +409,8 @@ export type ClientEvent =
   | { type: "sections_changed" }
   | { type: "channels_changed" }
   | { type: "agents_changed" }
+  /** an agent was let into (or out of) a workspace: who's visiting, and their names, changed */
+  | { type: "grants_changed" }
   /** your own prefs changed on the hub (the sidebar's first pin, round 16); refetch GET /api/me */
   | { type: "prefs_changed" }
   | { type: "lead_changed" }

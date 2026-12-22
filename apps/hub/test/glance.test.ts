@@ -245,7 +245,8 @@ describe("a first look at the person's apps", () => {
     hub.store.updateAgent(other, { settings: { setup: { ...o, read: [{ app: "GitHub", terms: [] }] } } });
     greetingWritten(hub, { agentId: other }, null);
     const plain = hub.store.message(hub.store.agent(other)!.settings.setup!.greetingId!)!;
-    expect(plain.body).toMatch(/^Hey, I'm Wren!/);
+    expect(plain.body).toContain("This is Bubble's welcome message");
+    expect(hub.store.agent(other)!.settings.setup!.greetingVerified).toBe(false);
     expect((plain.parts ?? []).some((p) => p.type === "notice")).toBe(false);
   });
 

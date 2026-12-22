@@ -372,7 +372,8 @@ describe("update request deadlines", () => {
       const u = updater.createUpdater({ app, refresh: vi.fn(), log: vi.fn(), notify });
       expect(await u.checkQuietly()).toEqual({ state: "current", detail: "", version: null, current: "0.0.1" });
       expect(notify).not.toHaveBeenCalled();
-      const dev = updater.createUpdater({ app: { ...app, isPackaged: false }, refresh: vi.fn(), log: vi.fn(), notify });
+      const dev = updater.createUpdater({ app: { ...app, isPackaged: false, getVersion: () => "44.7.2" }, refresh: vi.fn(), log: vi.fn(), notify });
+      expect(dev.status().current).toBe(createRequire(import.meta.url)("../package.json").version);
       expect(await dev.checkQuietly()).toMatchObject({ state: "unsupported", detail: expect.stringContaining("git pull") });
       expect(notify).not.toHaveBeenCalled();
     } finally {

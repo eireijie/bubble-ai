@@ -197,6 +197,9 @@ export function Stage({
     };
   }, []);
 
+  // Each step starts at its heading, including after scrolling a long advanced step.
+  useLayoutEffect(() => { stageRef.current?.scrollTo({ top: 0, left: 0, behavior: "auto" }); }, [page]);
+
   const pages: (Page & { cls: string })[] = [
     ...(shown.prev ? [{ ...shown.prev, cls: shown.dir > 0 ? "ob-out-l" : "ob-out-r" }] : []),
     { id: page, el: children, cls: shown.prev ? (shown.dir > 0 ? "ob-in-r" : "ob-in-l") : "ob-in-first" },
@@ -214,7 +217,7 @@ export function Stage({
         aria-label="Back"
         tabIndex={onBack ? 0 : -1}
         aria-hidden={!onBack}
-        className="ob-back safe-top fixed left-4 top-4 z-10 grid size-[34px] place-items-center rounded-lg text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="ob-back safe-top fixed left-4 top-4 z-10 grid size-9 place-items-center max-sm:left-3 max-sm:top-3 max-sm:size-11 rounded-full text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40"
         data-on={onBack ? "" : undefined}
       >
         <ChevronLeft size={18} />

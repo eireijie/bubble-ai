@@ -1,0 +1,150 @@
+{
+  "revision": "qa/full-audit host-control removal",
+  "scope": "fake node only; no screen/input/shell executed",
+  "records": [
+    {
+      "name": "owner creates built-in screen without RD login",
+      "method": "POST",
+      "path": "/api/computers",
+      "status": 410,
+      "error": "Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration."
+    },
+    {
+      "name": "unauthenticated lists computers",
+      "method": "GET",
+      "path": "/api/computers",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "unauthenticated captures owner screen",
+      "method": "GET",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/screen",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "unauthenticated controls owner screen",
+      "method": "POST",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/control",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "other member lists computers",
+      "method": "GET",
+      "path": "/api/computers",
+      "status": 200
+    },
+    {
+      "name": "other member captures owner screen",
+      "method": "GET",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/screen",
+      "status": 404,
+      "error": "computer not found"
+    },
+    {
+      "name": "other member controls owner screen",
+      "method": "POST",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/control",
+      "status": 404,
+      "error": "computer not found"
+    },
+    {
+      "name": "guest lists computers",
+      "method": "GET",
+      "path": "/api/computers",
+      "status": 403,
+      "error": "guests can't change agents or devices"
+    },
+    {
+      "name": "guest captures owner screen",
+      "method": "GET",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/screen",
+      "status": 403,
+      "error": "guests can't change agents or devices"
+    },
+    {
+      "name": "guest controls owner screen",
+      "method": "POST",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/control",
+      "status": 403,
+      "error": "guests can't change agents or devices"
+    },
+    {
+      "name": "owner takes control with only Bubble session",
+      "method": "POST",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/control",
+      "status": 410,
+      "error": "Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration."
+    },
+    {
+      "name": "owner takes screenshot without screen code or external login",
+      "method": "GET",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/screen",
+      "status": 410,
+      "error": "Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration."
+    },
+    {
+      "name": "owner sends input",
+      "method": "POST",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/act",
+      "status": 410,
+      "error": "Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration."
+    },
+    {
+      "name": "owner mints viewer ticket with remoteDesktop flag off",
+      "method": "POST",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/view",
+      "status": 410,
+      "error": "Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration."
+    },
+    {
+      "name": "owner shell ticket",
+      "method": "POST",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/terminal",
+      "status": 410,
+      "error": "Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration."
+    },
+    {
+      "name": "owner shell ticket while screen is OFF",
+      "method": "POST",
+      "path": "/api/computers/cmp_gGGDOwAI9VeB/terminal",
+      "status": 410,
+      "error": "Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration."
+    },
+    {
+      "name": "unauthenticated viewer socket without ticket",
+      "closeCode": 4401
+    },
+    {
+      "name": "unauthenticated terminal socket without ticket",
+      "closeCode": 4401
+    },
+    {
+      "name": "unauthenticated phone pairing creation",
+      "method": "POST",
+      "path": "/api/pair",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "unauthenticated node token",
+      "method": "POST",
+      "path": "/api/nodes/node_uqc5qlJpyRV7/token",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "unauthenticated join can request but not approve",
+      "method": "POST",
+      "path": "/api/join/requests",
+      "status": 201
+    },
+    {
+      "name": "no host viewer ticket can be issued",
+      "viewStatus": 410
+    }
+  ],
+  "dispatched": []
+}

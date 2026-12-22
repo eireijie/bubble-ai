@@ -4,10 +4,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Agent, ModelConnection } from "@bubble-ai/core";
 import { api } from "../api.ts";
-import { askableOn, finishedSteps, firstRunAgent, makeFirstAgent, NO_NODE, welcomeScreen } from "./WelcomeView.tsx";
+import { askableOn, finishedSteps, firstRunAgent, makeFirstAgent, NO_NODE, welcomeScreen, welcomeSteps } from "./WelcomeView.tsx";
 import { AgentStep, JOBS, nextLook, saveNamedAgent, shapeOf, suggestedName } from "./onboarding/AgentStep.tsx";
 import { AIStep, checkAI, foundOn } from "./onboarding/AIStep.tsx";
 import { introMessage, picksMessage, WhereStep, YoursStep, yoursInstructions } from "./onboarding/BubbleSetup.tsx";
+import { AdvancedStep, advancedGroups } from "./onboarding/AdvancedStep.tsx";
 import { AwayStep, awayStepWanted, awayTicks } from "./onboarding/AwayStep.tsx";
 import { lookOf, pointAgentAt } from "./onboarding/firstAgent.ts";
 import { TRACK } from "../components/SetupShell.tsx";
@@ -72,25 +73,58 @@ describe("the first run is three screens", () => {
     expect((html.match(/class="ob-swatch"/g) ?? []).length).toBe(6);
     expect(html).toContain("Continue");
     expect(html).not.toMatch(/Advanced|Simple/);
+    expect(html).toContain("Meet your agent");
+  });
+  it("Your agent: Simple / Advanced with one caption that follows the choice", () => {
+    const look = lookOf("#a59bff", "classic");
+    const render = (path: "simple" | "advanced") => renderToStaticMarkup(createElement(AgentStep, { workspaceId: "w1", person: "Sam Rivera", device, look, onLook: () => {}, onContinue: () => {}, path, onPath: () => {} }));
+    const simple = render("simple");
+    expect(simple).toMatch(/aria-checked="true"[^>]*>Simple</);
+    expect(simple).toContain(">Advanced<");
+    expect(simple).toContain("Chat in a minute");
+    expect(simple).not.toContain("Choose AI, devices and memory");
+    expect(simple).not.toMatch(/you're ready to chat|recommended|full control|memory vault/);
+    expect(render("advanced")).toContain("Choose AI, devices and memory");
+  });
+  it("Fine-tune your setup: three groups, every one of the nine destinations still reachable", () => {
+    const agent = { id: "a1" } as Agent;
+    const opened: unknown[] = [];
+    const html = renderToStaticMarkup(createElement(AdvancedStep, { agent, onOpen: (r) => opened.push(r), onNext: () => {} }));
+    expect(html).toContain("Fine-tune your setup");
+    expect(html).toContain("All optional.");
+    for (const g of ["AI", "Devices", "Memory and tools"]) expect(html).toContain(`aria-label="${g}"`);
+    const groups = advancedGroups(agent);
+    expect(groups.map((g) => g.rows.length)).toEqual([2, 3, 4]);
+    const rows = groups.flatMap((g) => g.rows);
+    expect(rows.map((r) => r.title)).toEqual(["AI and model", "Permissions", "Server and devices", "Agent computers", "Remote desktop app", "Memory vault", "Access rules", "Passwords", "Skills, apps and mods"]);
+    for (const r of rows) {
+      expect(html).toContain(`>${r.title.replace(/&/g, "&amp;")}<`);
+      expect(r.text.split(" ").length).toBeLessThanOrEqual(5);
+    }
+    expect(new Set(rows.map((r) => JSON.stringify(r.route))).size).toBe(9);
+    expect(rows[0].route).toEqual({ view: "agents", agentId: "a1", tab: "model" });
+    expect(rows[1].route).toEqual({ view: "agents", agentId: "a1", tab: "permissions" });
+    expect(html).toContain("Continue");
+    expect(html).not.toMatch(/Make room|change it later/);
   });
   it("Where it works: shared desktop (picked), my computer, no screen, one button", () => {
     const html = renderToStaticMarkup(createElement(WhereStep, { name: "Juno", where: "shared", onWhere: () => {}, sharedOk: true, onNext: () => {} }));
     expect(html).toContain("Where should Juno work?");
-    expect((html.match(/role="radio"/g) ?? []).length).toBe(3);
-    for (const t of ["Shared desktop", "A screen for each agent", "My computer", "Asks before using it", "No screen", "Chat and files only"]) expect(html).toContain(t);
+    expect((html.match(/role="radio"/g) ?? []).length).toBe(2);
+    for (const t of ["Private shared desktop", "A private screen per agent", "Chat and workspace files"]) expect(html).toContain(t);
     expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-shared"/);
     expect(html).not.toMatch(/Mac\b/);
   });
   it("Where it works: no shared desktop until a device can run one", () => {
-    const html = renderToStaticMarkup(createElement(WhereStep, { name: "Juno", where: "device", onWhere: () => {}, sharedOk: false, onNext: () => {} }));
+    const html = renderToStaticMarkup(createElement(WhereStep, { name: "Juno", where: "none", onWhere: () => {}, sharedOk: false, onNext: () => {} }));
     expect(html).toMatch(/disabled=""[^>]*data-testid="ob-where-shared"/);
-    expect(html).toContain("Needs Docker on a computer");
-    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-device"/);
+    expect(html).toContain("Needs a device with Docker");
+    expect(html).toMatch(/aria-checked="true"[^>]*data-testid="ob-where-none"/);
   });
   it("Which AI app: every harness Bubble AI can set up, each with its logo, and the three big ones first", () => {
     useStore.setState({ agents: [juno] });
     const html = renderToStaticMarkup(createElement(AIStep, { agentId: "a1", device, onDone: () => {} }));
-    expect(html).toContain("Which AI app runs Juno?");
+    expect(html).toContain("Choose Juno&#x27;s AI");
     for (const h of HARNESSES.filter((x) => x.protocol !== "mcp" && oneTapInstall(x.id))) expect(html).toContain(`>${h.label}<`);
     expect(html).toContain(">Goose<"); // one tap now: a pinned release
     // Cursor installs only by hand, so picking it here would only end in an error
@@ -100,7 +134,7 @@ describe("the first run is three screens", () => {
     expect(html.indexOf(">Claude Code<")).toBeLessThan(html.indexOf(">Gemini CLI<"));
     expect(html).toContain("Claude, ChatGPT, Grok, Gemini");
     expect(html).not.toMatch(/Something else|Step 3 of 3/);
-    expect(html).toContain("Set up later");
+    expect(html).toContain("Connect AI later");
     useStore.setState({ agents: [] });
   });
   it("suggests a name that isn't the person's own or taken, and jobs to pick from", () => {
@@ -160,11 +194,16 @@ describe("the agent exists from Your agent on", () => {
   it("Its AI points that same agent at what was chosen, installing a harness the device doesn't have", async () => {
     vi.mocked(api).mockResolvedValue({});
     await pointAgentAt({ id: "a1", name: "Juno", nodeId: "mac" }, device, "codex", "mc_1", []);
-    expect(api).toHaveBeenCalledExactlyOnceWith("PATCH", "/api/agents/a1", { harness: "codex", settings: { connectionId: "mc_1" } });
+    expect(api).toHaveBeenCalledExactlyOnceWith("PATCH", "/api/agents/a1", { harness: "codex", nodeId: "mac", settings: { runIn: "device", connectionId: "mc_1" } });
     vi.mocked(api).mockClear();
     await pointAgentAt({ id: "a1", name: "Juno", nodeId: null }, device, "kimi", null, []);
     expect(api).toHaveBeenNthCalledWith(1, "POST", "/api/nodes/mac/install", { harness: "kimi" });
-    expect(api).toHaveBeenLastCalledWith("PATCH", "/api/agents/a1", { harness: "kimi", nodeId: "mac", settings: { connectionId: null } });
+    expect(api).toHaveBeenLastCalledWith("PATCH", "/api/agents/a1", { harness: "kimi", nodeId: "mac", settings: { runIn: "device", connectionId: null } });
+  });
+  it("switches an existing AI to the selected device without retaining the other harness's model", async () => {
+    vi.mocked(api).mockResolvedValue({});
+    await pointAgentAt({ id: "a1", name: "Juno", nodeId: "old-device", harness: "opencode" }, device, "codex", null, []);
+    expect(api).toHaveBeenLastCalledWith("PATCH", "/api/agents/a1", { harness: "codex", model: null, nodeId: "mac", settings: { runIn: "device", connectionId: null, effort: null } });
   });
   it("gives it a computer of its own for an AI that only runs inside one", async () => {
     vi.mocked(api).mockResolvedValueOnce({ id: "vm1" }).mockResolvedValueOnce({});
@@ -194,10 +233,19 @@ describe("a failed sign-in does not finish", () => {
   it("is ready only once its hello has been said", async () => {
     const stages: string[] = [];
     let greets = 0;
-    const r = await checkAI(o, () => true, (s) => stages.push(s), io((m) => (m === "GET" ? { signedIn: true } : { status: ++greets < 3 ? "writing" : "sent" })));
+    const r = await checkAI(o, () => true, (s) => stages.push(s), io((m) => (m === "GET" ? { signedIn: true } : { status: ++greets < 3 ? "writing" : "sent", verified: greets >= 3 })));
     expect(r).toEqual({ ok: true });
     expect(stages).toEqual(["signin", "hello"]);
     expect(greets).toBe(3);
+  });
+  it("does not mistake a scripted welcome for working AI", async () => {
+    const result = await checkAI(o, () => true, () => {}, io(m => m === "GET" ? { signedIn: true } : { status: "sent", verified: false }));
+    expect(result).toMatchObject({ ok: false, problem: expect.stringContaining("hasn't answered") });
+  });
+  it("keeps Simple short and exposes controls only in Advanced", () => {
+    expect(welcomeSteps("simple", true)).toEqual(["agent", "ai"]);
+    expect(welcomeSteps("advanced", true)).toEqual(["agent", "ai", "where", "controls", "goals"]);
+    expect(welcomeSteps("advanced", false)).not.toContain("where");
   });
   it("says nothing once nobody is waiting", async () => {
     expect(await checkAI(o, () => false, () => {}, io(() => ({ signedIn: true })))).toBeNull();
@@ -327,7 +375,7 @@ describe("Introduce yourself: your first message", () => {
       createElement(YoursStep, { name: "Juno", person: "Sam", goals: ["days"], onGoals: () => {}, about: "", onAbout: () => {}, talk: "friendly", onTalk: () => {}, when: "morning", onWhen: () => {}, onNext: () => {} }),
     );
     expect(html).toContain("Introduce yourself to Juno");
-    expect(html).toContain("Tap what fits. It becomes your first message.");
+    expect(html).toContain("Tap what fits.");
     for (const t of ["I’d like help with", "About me", "Talk to me", "Check in"]) expect(html).toContain(t);
     expect(html).toMatch(/class="bubble me[^"]*" data-testid="intro-message">Hi Juno, I&#x27;m Sam\. I&#x27;d like help keeping my days on track\. Keep it friendly, and check in each morning\.</);
     expect(html).toContain("Send to Juno");
@@ -359,7 +407,7 @@ describe("Use Bubble AI away from home", () => {
   });
   it("has the three rows, the phone note, Continue and Only at home for now", () => {
     const html = renderToStaticMarkup(createElement(AwayStep, { onDone: () => {} }));
-    for (const t of ["Use Bubble AI away from home", "Install Tailscale on this", "Sign in to Tailscale", "Turn on your address", "Put Tailscale on your phone too, with the same account.", "Only at home for now"]) expect(html).toContain(t);
+    for (const t of ["Use Bubble AI away from home", "Install Tailscale on this", "Sign in to Tailscale", "Turn on your address", "Install Tailscale on your phone too.", "Only at home for now"]) expect(html).toContain(t);
     expect(html).toMatch(/<button type="button" disabled="" class="ob-primary[^"]*">Continue<\/button>/);
   });
 });

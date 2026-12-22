@@ -1,0 +1,37 @@
+{
+  "scope": "two distinct harness IDs/adapters with synthetic replies; no provider inference",
+  "calls": [
+    {
+      "harness": "claude-code",
+      "promptReceived": true
+    },
+    {
+      "harness": "codex",
+      "promptReceived": true
+    }
+  ],
+  "messages": [
+    {
+      "author": "user",
+      "body": "@alphaclaude please ask Beta to review the synthetic paper boat."
+    },
+    {
+      "author": "agent",
+      "body": "@betacodex, please review the synthetic paper boat. Reply once, without asking another agent."
+    },
+    {
+      "author": "agent",
+      "body": "Review complete: the paper boat is blue."
+    }
+  ],
+  "statuses": [
+    {
+      "harness": "claude-code",
+      "status": "done"
+    },
+    {
+      "harness": "codex",
+      "status": "done"
+    }
+  ]
+}

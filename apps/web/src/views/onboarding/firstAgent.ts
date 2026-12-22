@@ -103,7 +103,7 @@ export async function renameNamedAgent(agent: Pick<Agent, "id" | "name" | "handl
  * A harness that isn't on the device is installed there, or, when it only runs inside a computer,
  * the agent gets one of its own with the AI in it.
  */
-export async function pointAgentAt(agent: Pick<Agent, "id" | "name" | "nodeId">, device: DeviceInfo, harness: string, connectionId: string | null, computers: ComputerInfo[]): Promise<void> {
+export async function pointAgentAt(agent: Pick<Agent, "id" | "name" | "nodeId"> & Partial<Pick<Agent, "harness">>, device: DeviceInfo, harness: string, connectionId: string | null, computers: ComputerInfo[]): Promise<void> {
   const installed = device.harnesses?.some((h) => h.id === harness);
   const canVm = device.role !== "headless" && device.role !== "screen" && !!device.capabilities?.vm.ok;
   const inVm = !installed && runsInVm(harness) && canVm;
@@ -111,15 +111,18 @@ export async function pointAgentAt(agent: Pick<Agent, "id" | "name" | "nodeId">,
     await api("POST", `/api/nodes/${device.id}/install`, { harness });
     await api("POST", `/api/nodes/${device.id}/refresh`).catch(() => {});
   }
-  // made before any computer had connected: it works on this one now
-  const where = agent.nodeId ? {} : { nodeId: device.id };
+  // This is an explicit new AI choice. Use the device whose catalog/install path was selected,
+  // and do not carry another harness's model or effort into its first run.
+  const changed = !!agent.harness && agent.harness !== harness;
+  const model = changed ? { model: null } : {};
+  const effort = changed ? { effort: null } : {};
   if (inVm) {
     let computer = computers.find((c) => c.kind === "vm" && c.nodeId === device.id && (!c.agents.length || c.agents.includes(agent.id)));
     if (!computer) computer = await api<ComputerInfo>("POST", "/api/computers", { kind: "vm", nodeId: device.id, name: `${agent.name}'s desk`, cpus: 2, memoryGb: 4 });
-    await api("PATCH", `/api/agents/${agent.id}`, { harness, nodeId: device.id, computerId: computer.id, settings: { runIn: "computer", connectionId } });
+    await api("PATCH", `/api/agents/${agent.id}`, { harness, ...model, nodeId: device.id, computerId: computer.id, settings: { runIn: "computer", connectionId, ...effort } });
     return;
   }
-  await api("PATCH", `/api/agents/${agent.id}`, { harness, ...where, settings: { connectionId } });
+  await api("PATCH", `/api/agents/${agent.id}`, { harness, ...model, nodeId: device.id, settings: { runIn: "device", connectionId, ...effort } });
 }
 
 /** Claude Code or Codex on the person's computer, signed in through Bubble AI, can be asked for them. */

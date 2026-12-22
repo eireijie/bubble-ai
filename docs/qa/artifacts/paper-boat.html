@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blue Paper Boat</title>
+<style>
+  :root {
+    --sky-top: #7ec8f7;
+    --sky-bottom: #dff3ff;
+    --water: #2f7dd1;
+    --water-dark: #1f5fa8;
+    --sun: #ffd93b;
+    --text: #16324a;
+  }
+  body.night {
+    --sky-top: #0b1633;
+    --sky-bottom: #1c2f5e;
+    --water: #14305f;
+    --water-dark: #0d2148;
+    --sun: #f4f1de;
+    --text: #e8eefc;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    font-family: Georgia, "Times New Roman", serif;
+    background: linear-gradient(var(--sky-top), var(--sky-bottom));
+    color: var(--text);
+    transition: background 0.6s ease, color 0.6s ease;
+  }
+  h1 { font-size: 1.4rem; margin: 0; font-weight: normal; letter-spacing: 0.05em; }
+  button {
+    font: inherit;
+    padding: 8px 18px;
+    border: 2px solid var(--text);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+  }
+  button:hover { background: rgba(255, 255, 255, 0.15); }
+  .scene {
+    position: relative;
+    width: min(90vw, 560px);
+    height: 320px;
+    overflow: hidden;
+    border: 2px solid var(--text);
+    border-radius: 12px;
+  }
+  .sky { position: absolute; inset: 0; }
+  .star {
+    position: absolute;
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #fff;
+    opacity: 0;
+    transition: opacity 0.6s ease;
+  }
+  body.night .star { opacity: 0.9; }
+  .sun {
+    position: absolute;
+    top: 28px;
+    right: 40px;
+    width: 54px;
+    height: 54px;
+    border-radius: 50%;
+    background: var(--sun);
+    box-shadow: 0 0 30px rgba(255, 217, 59, 0.7);
+    transition: background 0.6s ease, box-shadow 0.6s ease;
+  }
+  body.night .sun { box-shadow: 0 0 20px rgba(244, 241, 222, 0.5); }
+  .water {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 110px;
+    background: var(--water);
+    transition: background 0.6s ease;
+  }
+  .water::before {
+    content: "";
+    position: absolute;
+    top: -8px;
+    left: 0;
+    right: 0;
+    height: 16px;
+    background: radial-gradient(circle at 20% 50%, transparent 60%, var(--water) 61%) 0 0 / 60px 16px repeat-x;
+  }
+  .boat {
+    position: absolute;
+    left: 50%;
+    bottom: 48px;
+    width: 220px;
+    transform: translateX(-50%);
+    animation: bob 3.2s ease-in-out infinite;
+  }
+  @keyframes bob {
+    0%, 100% { transform: translateX(-50%) translateY(0) rotate(-1.5deg); }
+    50% { transform: translateX(-50%) translateY(6px) rotate(1.5deg); }
+  }
+</style>
+</head>
+<body>
+<h1>Blue Paper Boat</h1>
+<button id="toggle" type="button">Switch to night</button>
+<div class="scene">
+  <div class="sky">
+    <span class="star" style="top:12%; left:14%"></span>
+    <span class="star" style="top:24%; left:32%"></span>
+    <span class="star" style="top:9%; left:55%"></span>
+    <span class="star" style="top:30%; left:70%"></span>
+    <span class="star" style="top:16%; left:86%"></span>
+    <span class="star" style="top:38%; left:45%"></span>
+    <span class="star" style="top:6%; left:72%"></span>
+    <div class="sun"></div>
+  </div>
+  <div class="water"></div>
+  <svg class="boat" viewBox="0 0 300 150" role="img" aria-label="A blue paper boat">
+    <polygon points="150,8 55,85 150,85" fill="#5ba3f0"/>
+    <polygon points="150,8 245,85 150,85" fill="#3a7fd5"/>
+    <line x1="150" y1="8" x2="150" y2="85" stroke="#1f5fa8" stroke-width="2"/>
+    <polygon points="35,85 265,85 212,140 88,140" fill="#3a7fd5"/>
+    <polygon points="35,85 265,85 212,140 150,140" fill="#2f6fc0"/>
+    <line x1="35" y1="85" x2="265" y2="85" stroke="#1f5fa8" stroke-width="3"/>
+  </svg>
+</div>
+<script>
+  var button = document.getElementById("toggle");
+  button.addEventListener("click", function () {
+    var night = document.body.classList.toggle("night");
+    button.textContent = night ? "Switch to day" : "Switch to night";
+  });
+</script>
+</body>
+</html>

@@ -33,7 +33,7 @@ type Server = { command?: unknown; args?: unknown; env?: unknown; url?: unknown;
 
 const claudeStatePath = (h: HarnessHomes) => {
   const home = h.home ?? os.homedir();
-  const dir = h.claudeDir ?? (h.home ? undefined : process.env.CLAUDE_CONFIG_DIR) ?? path.join(home, ".claude");
+  const dir = h.dirs?.["claude-code"] ?? h.claudeDir ?? (h.home ? undefined : process.env.CLAUDE_CONFIG_DIR) ?? path.join(home, ".claude");
   return path.join(dir === path.join(home, ".claude") ? home : dir, ".claude.json");
 };
 

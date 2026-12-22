@@ -29,8 +29,8 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
   return (
     <div className="flex w-full max-w-[600px] flex-col items-center">
       <BubbleSlot size={96} />
-      <h1 className="ob-title mt-5">How should {name} start?</h1>
-      <div role="radiogroup" aria-label="How it starts" className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+      <h1 className="ob-title">How should {name} start?</h1>
+      <div role="radiogroup" aria-label="How it starts" className="mt-6 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
         <button type="button" role="radio" aria-checked={path === "simple"} onClick={() => onPath("simple")} className="ob-tile flex flex-col gap-3 p-3">
           <div className="ob-demo ob-demo-simple" aria-hidden>
             <span className="msg m1" />
@@ -56,7 +56,7 @@ export function StartStep({ name, path, onPath, onNext }: { name: string; path: 
           </span>
         </button>
       </div>
-      <button type="button" onClick={onNext} className="ob-primary mt-9 w-full max-w-[280px]">
+      <button type="button" onClick={onNext} className="ob-primary mt-8 w-full max-w-[280px]">
         Continue
       </button>
     </div>
@@ -88,12 +88,12 @@ export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { na
   return (
     <div className="flex w-full max-w-[780px] flex-col items-center">
       <BubbleSlot size={96} />
-      <h1 className="ob-title mt-5">Where should {name} work?</h1>
-      <div role="radiogroup" aria-label="Where it works" className="mt-7 grid w-full grid-cols-1 gap-3 sm:grid-cols-3">
+      <h1 className="ob-title">Where should {name} work?</h1>
+      <div role="radiogroup" aria-label="Where it works" className="mt-6 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
         {tile(
           "shared",
-          "Shared desktop",
-          sharedOk ? "A screen for each agent" : "Needs Docker on a computer",
+          "Private shared desktop",
+          sharedOk ? "A private screen per agent" : "Needs a device with Docker",
           <div className="ob-demo-shared">
             <span className="box" />
             {[1, 2, 3].map((i) => (
@@ -110,24 +110,9 @@ export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { na
           !sharedOk,
         )}
         {tile(
-          "device",
-          "My computer",
-          "Asks before using it",
-          <div className="ob-demo-mine">
-            <span className="mon">
-              <span className="bar" />
-              <span className="win" />
-              <svg className="cur" viewBox="0 0 14 18">
-                <path d="M1 1l11 9H7l3 6-2 1-3-6-4 4z" fill="var(--ink)" stroke="var(--panel)" strokeWidth="1" />
-              </svg>
-              <span className="ask">Use your computer?</span>
-            </span>
-          </div>,
-        )}
-        {tile(
           "none",
-          "No screen",
-          "Chat and files only",
+          "Chat and workspace files",
+          "No desktop. Add one later.",
           <div className="ob-demo-none">
             <span className="msg m1" />
             <span className="msg me m2" />
@@ -139,7 +124,7 @@ export function WhereStep({ name, where, onWhere, sharedOk, onNext, busy }: { na
           </div>,
         )}
       </div>
-      <button type="button" onClick={onNext} disabled={busy} data-testid="ob-where-next" className="ob-primary mt-9 w-full max-w-[280px]">
+      <button type="button" onClick={onNext} disabled={busy} data-testid="ob-where-next" className="ob-primary mt-8 w-full max-w-[280px]">
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}
         Continue
       </button>
@@ -225,8 +210,8 @@ export function YoursStep({ name, person, goals, onGoals, about, onAbout, talk, 
   return (
     <div className="flex w-full max-w-[584px] flex-col items-center">
       <BubbleSlot size={60} />
-      <h1 className="ob-title mt-3">Introduce yourself to {name}</h1>
-      <p className="ob-sub mt-1! text-[14px]!">Tap what fits. It becomes your first message.</p>
+      <h1 className="ob-title">Introduce yourself to {name}</h1>
+      <p className="ob-sub">Tap what fits.</p>
       <div className="mt-[18px] w-full px-0.5 text-[12.5px] text-muted" id="ob-help">
         I’d like help with
       </div>

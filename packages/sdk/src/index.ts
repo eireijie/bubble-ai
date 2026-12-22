@@ -8,6 +8,8 @@ export interface WispClientOptions {
   runId?: string | (() => string | undefined);
   /** used instead of the global fetch, e.g. by the hub calling its own API in-process */
   fetch?: typeof fetch;
+  /** another workspace this agent was let into: every call goes there (the hub checks the grant each time) */
+  workspaceId?: string;
 }
 
 export class WispError extends Error {
@@ -34,6 +36,7 @@ export class WispClient {
         authorization: `Bearer ${this.opts.token}`,
         ...(this.opts.agentId ? { "x-wisp-agent": this.opts.agentId } : {}),
         ...(runId ? { "x-wisp-run": runId } : {}),
+        ...(this.opts.workspaceId ? { "x-bubble-workspace": this.opts.workspaceId } : {}),
         ...(body !== undefined && !(body instanceof Uint8Array) ? { "content-type": "application/json" } : {}),
         ...headers,
       },
@@ -45,6 +48,14 @@ export class WispClient {
     return data as T;
   }
 
+  /** The same agent, working in another workspace it was let into (reads chats and shared notes; posts and writes with an edit grant). */
+  inWorkspace(workspaceId: string): WispClient {
+    return new WispClient({ ...this.opts, workspaceId });
+  }
+  /** The other workspaces this agent was let into, and how far. */
+  otherWorkspaces() {
+    return this.request<{ id: string; name: string; access: "read" | "edit" }[]>("GET", "/api/agent/workspaces");
+  }
   me() {
     return this.request<{ kind: "user" | "agent"; agent?: Agent; workspace: { id: string; name: string } }>("GET", "/api/me");
   }

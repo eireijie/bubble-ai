@@ -11,7 +11,7 @@ import { VoiceCall, INITIAL_CALL, type CallState } from "./call.ts";
 import { callFacts, type CallFacts } from "./facts.ts";
 import { callPrefs, LANGUAGES, setCallPrefs, SPEEDS, speedLabel, useCallPrefs } from "./prefs.ts";
 import { MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
-import { createListener, createSpeaker, effectiveListen, inDesktopApp, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
+import { createListener, createSpeaker, effectiveListen, inDesktopApp, listenPlan, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
 import "./voice.css";
 
 /** One line said on the call, for the transcript and the record left in the chat. */
@@ -61,6 +61,8 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
     const unsubscribe = observeEvents((e) => call.current?.event(e));
     void api<VoiceSettings>("GET", "/api/voice/settings").then(async (settings) => {
       if (disposed) return;
+      const plan = listenPlan(settings);
+      if (plan.problem) { setState({ ...INITIAL_CALL, error: plan.problem, needsMic: true, phase: "error" }); return; }
       // the voice and speed are read at every reply, so changing them in the agent panel is heard right away
       let current: VoiceSpeaker | null = null;
       const speaker: VoiceSpeaker = {
@@ -154,7 +156,7 @@ export function CallCard({ agent, state, facts, lines, transcript, onMute, onRet
           {micTrouble ? <p>{micCardText(agent.name, state.error)}</p> : failed ? <p>{state.error || "Couldn't connect just yet."}</p> : <p>On hold. The reply will be in chat.</p>}
           <span className="flex gap-2">
             {state.error !== MIC_NEEDS_SECURE && <button type="button" onClick={onRetry} className="h-8 rounded-[8px] bg-ink px-3.5 text-[13px] font-semibold text-panel">{paused ? "Resume" : "Try again"}</button>}
-            {failed && <a href="#/settings/voice" onClick={onEnd} className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-line2 px-3.5 text-[13px] text-ink">Voice settings<ChevronRight size={14} aria-hidden /></a>}
+            {(failed || state.error === NEEDS_KEY_DESKTOP || state.error === NEEDS_KEY_BROWSER) && <a href="#/settings/voice" onClick={onEnd} className="inline-flex h-8 items-center gap-1 rounded-[8px] border border-line2 px-3.5 text-[13px] text-ink">Voice settings<ChevronRight size={14} aria-hidden /></a>}
           </span>
         </div>
       )}

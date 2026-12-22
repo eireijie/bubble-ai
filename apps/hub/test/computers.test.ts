@@ -1,3 +1,4 @@
+import { issueToken, resolveToken, revokeToken, sha } from "../src/auth.ts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import fs from "node:fs/promises";
 import net from "node:net";
@@ -371,54 +372,32 @@ describe("computers", () => {
     expect(code).toBe(4401);
   });
 
-  it("keeps a device's own screen to its owner and agents that run on it, only for the owner's work", async () => {
-    await expect(owner.request("POST", "/api/computers", { kind: "device", nodeId })).rejects.toThrow(/Let Me Use This Screen from Bubble AI/);
-    // `bubble-ai node screen on`, at the device
-    await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true }));
-    await waitFor(async () => (await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities?.screen.ok);
-    await expect(member.request("POST", "/api/computers", { kind: "device", nodeId })).rejects.toThrow(/only Me can use its screen/);
-    const screen = await owner.request("POST", "/api/computers", { kind: "device", nodeId });
-    expect(screen).toMatchObject({ ownerId: expect.any(String), kind: "device" });
-
-    // to anyone else it isn't there
-    expect((await member.request<any[]>("GET", "/api/computers")).map((c) => c.id)).not.toContain(screen.id);
-    await expect(member.request("GET", `/api/computers/${screen.id}`)).rejects.toThrow(/not found/);
-    await expect(member.request("POST", `/api/computers/${screen.id}/view`)).rejects.toThrow(/not found/);
-    await expect(member.request("POST", `/api/computers/${screen.id}/control`, { take: true })).rejects.toThrow(/not found/);
-    // and they can't hand it to an agent, or change an agent that runs on someone's device
-    await expect(member.request("PATCH", `/api/agents/${agentId}`, { computerId: screen.id })).rejects.toThrow(/only Me can change it/);
-
+  it("revokes unused viewer tickets and active VM viewers with their issuing session", async () => {
     const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm");
-    // nova runs on this device, so it can have the screen; an agent made by the owner works for the owner
-    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: screen.id });
-    await agentApi.computer({ action: "screenshot" });
+    const identity = resolveToken(hub.store.db, (owner as any).opts.token)!;
+    const token = issueToken(hub.store.db, "session", identity.subjectId, identity.workspaceId, "temporary viewer");
+    const viewer = new WispClient({ url, token });
+    const unopened = await viewer.request("POST", `/api/computers/${vm.id}/view`);
+    const opened = await viewer.request("POST", `/api/computers/${vm.id}/view`);
+    const socket = new WebSocket(url.replace("http", "ws") + opened.url);
+    await new Promise((r) => socket.once("open", r));
+    await new Promise((r) => socket.once("message", r));
+    const closed = new Promise<number>((r) => socket.once("close", r));
+    revokeToken(hub.store.db, token);
+    hub.disconnectRevokedSessions(identity.subjectId);
+    expect(await closed).toBe(4401);
+    const again = new WebSocket(url.replace("http", "ws") + unopened.url);
+    expect(await new Promise((r) => again.once("close", r))).toBe(4401);
+    // Revocation is also checked at redemption, without depending on a UI callback.
+    const other = issueToken(hub.store.db, "session", identity.subjectId, identity.workspaceId);
+    const ticket = await hub.computers.ticket(hub.store.computer(vm.id)!, identity.subjectId, undefined, undefined, sha(other));
+    revokeToken(hub.store.db, other);
+    expect(hub.computers.redeem(ticket, vm.id)).toBeNull();
+  });
 
-    // a member can't ask an agent that runs on someone else's device…
-    const general = (await owner.channels()).find((c) => c.name === "general")!;
-    await member.send(general.id, "@nova take a look at my screen");
-    await waitFor(async () => (await allMessages()).find((m) => m.parts.some((p) => p.type === "status" && p.text.includes("only Me can ask it"))));
-    // …and once the owner opens it up, it still can't use the owner's screen for them
-    await owner.request("PATCH", `/api/agents/${agentId}`, { settings: { anyoneCanAsk: true } });
-    let refused = "";
-    duringRun = async (input) => {
-      const harness = new WispClient({ url, token: input.mcp!.env.BUBBLE_TOKEN });
-      refused = await harness.computer({ action: "screenshot" }).then(() => "", (e: Error) => e.message);
-    };
-    const before = calls.length;
-    await member.send(general.id, "@nova take a look at the screen");
-    await waitFor(() => calls.length > before && refused);
-    expect(refused).toMatch(/only use it for things Me asked for/);
-    // for the owner it works
-    refused = "";
-    await owner.send(general.id, "@nova take a look at the screen");
-    await waitFor(() => calls.length > before + 1);
-    await waitFor(async () => !(await owner.agents()).find((a) => a.id === agentId && a.status === "busy"));
-    expect(refused).toBe("");
-    duringRun = null;
-
-    const log = await owner.request<any[]>("GET", `/api/computers/${screen.id}/log`);
-    expect(log.map((l) => l.text)).toEqual(expect.arrayContaining(["Looking at the screen"]));
-    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: vm.id, settings: { anyoneCanAsk: false } });
+  it("refuses host screen creation even for its owner", async () => {
+    await expect(owner.request("POST", "/api/computers", { kind: "device", nodeId })).rejects.toThrow(/no longer controls/);
+    await expect(member.request("POST", "/api/computers", { kind: "device", nodeId })).rejects.toThrow(/no longer controls/);
   });
 
   it("stops everything when someone pauses the device there", async () => {
@@ -437,25 +416,10 @@ describe("computers", () => {
     expect((await owner.request("GET", `/api/computers/${vm.id}`)).paused).toBe(false);
   });
 
-  it("streams a device's own screen as frames and takes input from whoever has control", async () => {
-    const screen = await owner.request("POST", "/api/computers", { kind: "device", nodeId });
-    expect(screen).toMatchObject({ kind: "device", transport: "frames", name: "box" });
-    expect((await owner.request("POST", "/api/computers", { kind: "device", nodeId })).id).toBe(screen.id);
-    const view = await owner.request("POST", `/api/computers/${screen.id}/view`);
-    const ws = new WebSocket(url.replace("http", "ws") + view.url);
-    const msgs: any[] = [];
-    ws.on("message", (d) => msgs.push(JSON.parse(String(d))));
-    await waitFor(() => msgs.find((m) => m.type === "frame"));
-    expect(msgs.find((m) => m.type === "frame")).toMatchObject({ width: 1280, height: 800 });
-
-    ws.send(JSON.stringify({ type: "input", action: { action: "click", x: 0.5, y: 0.5, space: { width: 1, height: 1 } } }));
-    await waitFor(() => msgs.find((m) => m.type === "error"));
-    await owner.request("POST", `/api/computers/${screen.id}/control`, { take: true });
-    ws.send(JSON.stringify({ type: "input", action: { action: "click", x: 0.5, y: 0.5, space: { width: 1, height: 1 } } }));
-    await waitFor(() => did.find((d) => d.computer === screen.id && d.op === "click"));
-    expect(did.find((d) => d.computer === screen.id && d.op === "click")!.args).toEqual([1280, 800, "left", 1]);
-    ws.close();
-    await owner.request("POST", `/api/computers/${screen.id}/control`, { take: false });
+  it("never advertises native screen control after a legacy screen-on setting", async () => {
+    await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true }));
+    await waitFor(async () => !(await owner.request<any[]>("GET", "/api/nodes"))[0].paused);
+    expect((await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities.screen).toMatchObject({ ok: false, off: true });
   });
 });
 
@@ -602,39 +566,14 @@ describe("logins from a password manager", () => {
   });
 });
 
-describe("a device's own screen, for agents", () => {
-  const screenOf = async () => owner.request("POST", "/api/computers", { kind: "device", nodeId });
-
-  it("only goes to agents that run on that device", async () => {
-    await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true }));
-    await waitFor(async () => (await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities?.screen.ok);
-    const screen = await screenOf();
-    // an agent that runs nowhere (or anywhere else) can't be given it
-    await expect(owner.request("POST", "/api/agents", { handle: "far", name: "Far", harness: "custom", computerId: screen.id })).rejects.toThrow(/Only agents that run on it can use its screen/);
-    const far = await owner.request("POST", "/api/agents", { handle: "far", name: "Far", harness: "custom" });
-    await expect(owner.request("PATCH", `/api/agents/${far.id}`, { computerId: screen.id })).rejects.toThrow(/run the agent on box/);
-    // nor can one that has it move away and keep it
-    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: screen.id });
-    await expect(owner.request("PATCH", `/api/agents/${agentId}`, { nodeId: null })).rejects.toThrow(/Only agents that run on it/);
-    // the old ways in are gone
-    await expect(owner.request("POST", `/api/computers/${screen.id}/lend`, { minutes: 60 })).rejects.toThrow();
-    await expect(agentApi.request("POST", "/api/computers/loans", { device: "box", reason: "x" })).rejects.toThrow();
-    const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm");
-    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: vm.id });
-  });
-});
+// Legacy host assignment and direct protocol attacks are covered by host-control-removed.test.ts.
 
 describe("RustDesk", () => {
-  it("shows a device's RustDesk ID to its owner only", async () => {
-    await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true, rustdesk: { id: "482117903" } }));
-    await waitFor(async () => (await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities?.rustdesk?.id === "482117903");
-    const theirs = (await member.request<any[]>("GET", "/api/nodes"))[0];
-    expect(theirs.capabilities.screen).toBeTruthy();
-    expect(theirs.capabilities.rustdesk).toBeUndefined();
-    // `bubble-ai node rustdesk off`
-    await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true }));
-    await waitFor(async () => !(await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities?.rustdesk);
-  });
+  it("ignores legacy automatic RustDesk enrollment", async () => {
+ await fs.writeFile(path.join(nodeDir,"node.json"),JSON.stringify({shareScreen:true,rustdesk:{id:"482117903"}}));
+ await new Promise(r=>setTimeout(r,1200));
+ expect((await owner.request<any[]>("GET","/api/nodes"))[0].capabilities?.rustdesk).toBeUndefined();
+});
 
   it("keeps the app its owner already uses to themselves, and checks what they enter", async () => {
     await expect(owner.request("PATCH", `/api/nodes/${nodeId}`, { remoteDesktop: { app: "rdp", value: "javascript:alert(1)" } })).rejects.toThrow(/computer name or address/);
@@ -647,65 +586,7 @@ describe("RustDesk", () => {
   });
 });
 
-describe("a screen's code", () => {
-  const nodeJson = async (cfg: object) => fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify(cfg));
-  // the device's own screen (made once, then the same one comes back)
-  const screenOf = async () => owner.request("POST", "/api/computers", { kind: "device", nodeId });
-
-  it("opens the screen only with the code picked at the device, which the device checks", async () => {
-    await nodeJson({ shareScreen: true, screenCode: hashCode("pin", "246810") });
-    await waitFor(async () => (await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities?.screen.code === "pin");
-    const screen = await screenOf();
-
-    // signed in as its owner isn't enough
-    await expect(owner.request("POST", `/api/computers/${screen.id}/view`)).rejects.toThrow(/Enter box's PIN/);
-    await expect(owner.request("POST", `/api/computers/${screen.id}/view`, { code: "111111" })).rejects.toThrow(/Wrong PIN. 4 tries left/);
-    await expect(owner.request("GET", `/api/computers/${screen.id}/screen?maxAge=1000`)).rejects.toThrow(/locked with its code/);
-    const view = await owner.request("POST", `/api/computers/${screen.id}/view`, { code: "246810" });
-    const ws = new WebSocket(url.replace("http", "ws") + view.url);
-    const msgs: any[] = [];
-    ws.on("message", (d) => msgs.push(JSON.parse(String(d))));
-    await waitFor(() => msgs.find((m) => m.type === "frame"));
-    // while it's open, its thumbnail works too; once the viewer leaves, the device closes it again
-    await owner.request("GET", `/api/computers/${screen.id}/screen?maxAge=1000`);
-    ws.close();
-    await waitFor(() => owner.request("GET", `/api/computers/${screen.id}/screen?maxAge=1000`).then(() => false, (e: Error) => /locked/.test(e.message)));
-  });
-
-  it("lets an agent that runs on the device use it while it works, without the code", async () => {
-    const screen = await screenOf();
-    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: screen.id });
-    // outside a run on the device, the code still guards it
-    await expect(agentApi.computer({ action: "screenshot" })).rejects.toThrow(/locked with its code/);
-    let seen = "";
-    duringRun = async (input) => {
-      const harness = new WispClient({ url, token: input.mcp!.env.BUBBLE_TOKEN });
-      seen = await harness.computer<{ width: number }>({ action: "screenshot" }).then((s) => `${s.width}`, (e: Error) => e.message);
-    };
-    const before = calls.length;
-    const general = (await owner.channels()).find((c) => c.name === "general")!;
-    await owner.send(general.id, "@nova look at the screen");
-    await waitFor(() => calls.length > before && seen);
-    expect(seen).toMatch(/^\d+$/);
-    duringRun = null;
-    await waitFor(async () => !(await owner.agents()).find((a) => a.id === agentId && a.status === "busy"));
-    await expect(agentApi.computer({ action: "screenshot" })).rejects.toThrow(/locked with its code/);
-    const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm");
-    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: vm.id });
-  });
-
-  it("stops taking codes after too many wrong ones, and tells its owner", async () => {
-    const screen = await screenOf();
-    for (let i = 0; i < 4; i++) await expect(owner.request("POST", `/api/computers/${screen.id}/view`, { code: "000000" })).rejects.toThrow(/Wrong PIN/);
-    await expect(owner.request("POST", `/api/computers/${screen.id}/view`, { code: "000000" })).rejects.toThrow(/Too many wrong codes/);
-    await expect(owner.request("POST", `/api/computers/${screen.id}/view`, { code: "246810" })).rejects.toThrow(/Too many wrong codes/);
-    await waitFor(async () => (await owner.request<any[]>("GET", `/api/computers/${screen.id}/log`)).find((l) => /stopped taking codes/.test(l.text)));
-    // done: no code again, and the count cleared
-    await fs.rm(path.join(nodeDir, "screen-lock.json"), { force: true });
-    await nodeJson({ shareScreen: true });
-    await waitFor(async () => !(await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities?.screen.code);
-  });
-});
+// Screen codes cannot re-enable personal control; see host-control-removed.test.ts.
 
 describe("routines", () => {
   it("runs a routine on its schedule, once per minute, with its steps in the prompt", async () => {
@@ -853,7 +734,7 @@ describe("Orgo", () => {
     // the live view goes through the hub, which signs in to the screen itself: neither the API key nor the VNC password reaches browsers
     const view = await owner.request("POST", `/api/computers/${cloud.id}/view`);
     expect(view).toMatchObject({ transport: "vnc", direct: false, url: expect.stringMatching(new RegExp(`^/ws/computers/${cloud.id}/vnc\\?ticket=`)) });
-    expect(JSON.stringify(view)).not.toContain("pw");
+    expect(JSON.stringify(view)).not.toContain("qa-vnc-secret-42");
     expect(JSON.stringify(await owner.request("GET", "/api/computers"))).not.toContain("sk_good");
     const ws = new WebSocket(url.replace("http", "ws") + view.url);
     const frames: Buffer[] = [];

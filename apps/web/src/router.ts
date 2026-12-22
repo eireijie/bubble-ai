@@ -58,7 +58,7 @@ export const SETTINGS_PAGES = ["profile", "preferences", "notifications", "usage
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
 /** Settings pages that were merged into another: an old link lands on the page that holds them now. */
 export const SETTINGS_REDIRECTS: Record<string, SettingsPage> = { models: "harnesses", runtimes: "harnesses", computers: "devices", mobile: "devices" };
-export const MARKET_SECTIONS = ["all", "apps", "skills", "agents", "teams", "devices", "installed"] as const;
+export const MARKET_SECTIONS = ["all", "apps", "skills", "agents", "teams", "devices", "installed", "mods"] as const;
 export type MarketSection = (typeof MARKET_SECTIONS)[number];
 
 /** Sent just before Settings (popped over a page) closes back to that page, so the page can tell a close from a visit. */
@@ -86,7 +86,7 @@ export function parseRoute(hash: string): Route {
       return { view: "dashboard" };
     case "marketplace":
       // what were mods are Marketplace items now: the old address opens the Marketplace
-      if (parts[1] === "mods") return { view: "marketplace", section: null };
+      if (parts[1] === "mods") return { view: "marketplace", section: "mods" };
     {
       // "/for/<agentId>" at the end: adding for one agent (on the list and on an app's page)
       const forAt = parts.length >= 3 && parts[parts.length - 2] === "for" ? parts.length - 2 : -1;
@@ -122,7 +122,7 @@ export function parseRoute(hash: string): Route {
       return { view: "computers", computerId: null, ...(parts[1] ? { deviceId: parts[1] } : {}) };
     case "settings": {
       // Mods, Apple, Storage and Desk buddy were settings pages; they are Marketplace items now
-      if (parts[1] === "mods") return { view: "marketplace", section: null };
+      if (parts[1] === "mods") return { view: "marketplace", section: "mods" };
       if (parts[1] === "apple" || parts[1] === "storage" || parts[1] === "buddy") return { view: "marketplace", section: null, app: `m:${parts[1]}` };
       const page = SETTINGS_PAGES.find((p) => p === parts[1]) ?? SETTINGS_REDIRECTS[parts[1] ?? ""] ?? null;
       // one thing inside a page, e.g. a skill: #/settings/skills/<id>
@@ -292,14 +292,79 @@ const subscribe = (on: () => void) => {
   return () => void listeners.delete(on);
 };
 
+/**
+ * In-app history. Every entry this app session creates carries an increasing index in
+ * history.state (NAV_KEY, merged into whatever state is already there). The index tells where we
+ * are, so Back only calls history.back() when the previous entry is one of ours: never out of the
+ * app, into another site or a blank tab. An entry with no index is a new one the browser made (an
+ * <a href="#/..."> click), so it is tagged one past the current.
+ */
+const NAV_KEY = "bubbleNav";
+let navIdx = 0;
+const stateIdx = (): number | null => {
+  const s = typeof history === "undefined" ? null : (history.state as Record<string, unknown> | null);
+  const n = s && typeof s === "object" ? s[NAV_KEY] : null;
+  return typeof n === "number" ? n : null;
+};
+function tagEntry(idx: number) {
+  navIdx = idx;
+  if (typeof history === "undefined" || typeof history.replaceState !== "function") return;
+  const s = history.state;
+  history.replaceState({ ...(s && typeof s === "object" ? s : {}), [NAV_KEY]: idx }, "", location.pathname + location.search + location.hash);
+}
+/** The hash at each in-session history index, so closing a pop-up can find the page under it. */
+const hashAt = new Map<number, string>();
+// kept in sessionStorage (per tab, survives a refresh) so closePopup still finds the pop-up entries after one
+const HASHES_KEY = "bubbleNavHashes";
+function saveHashes() {
+  try {
+    sessionStorage.setItem(HASHES_KEY, JSON.stringify([...hashAt]));
+  } catch {
+    // storage unavailable: closing a pop-up after a refresh falls back to replacing the entry
+  }
+}
+function loadHashes() {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(HASHES_KEY) ?? "[]") as unknown;
+    if (Array.isArray(raw)) for (const e of raw) if (Array.isArray(e) && typeof e[0] === "number" && typeof e[1] === "string") hashAt.set(e[0], e[1]);
+  } catch {
+    // unreadable: start empty
+  }
+}
+function syncNav() {
+  const idx = stateIdx();
+  if (idx !== null) navIdx = idx;
+  else {
+    tagEntry(navIdx + 1);
+    // a new entry cuts off whatever was ahead of it
+    for (const k of [...hashAt.keys()]) if (k >= navIdx) hashAt.delete(k);
+  }
+  hashAt.set(navIdx, currentHash);
+  saveHashes();
+}
+
+/** Can Back go to the page before this one inside the app? False on a deep link opened fresh. */
+export function canGoBack(): boolean {
+  return navIdx > 0;
+}
+
+/** Back to the previous page; with none inside the app (a deep link), go to `fallback`. */
+export function goBack(fallback: Route): void {
+  if (canGoBack()) history.back();
+  else go(fallback);
+}
+
 function transition(hash: string, push = false) {
   if (hash === currentHash) return;
+  // moving through history: we are wherever the entry says, even if a guard sends us back
+  if (!push && stateIdx() !== null) navIdx = stateIdx()!;
   if (!mayLeave()) {
     if (!push) history.replaceState(history.state, "", location.pathname + location.search + currentHash);
     return;
   }
   if (push) location.hash = hash;
   currentHash = location.hash;
+  syncNav();
   noteAppHash();
   listeners.forEach((on) => on());
 }
@@ -310,6 +375,29 @@ function noteAppHash() {
 }
 if (typeof window !== "undefined") {
   noteAppHash();
+  // first entry of this session (a reload keeps its index)
+  const idx = stateIdx();
+  if (idx !== null) {
+    navIdx = idx;
+    loadHashes();
+    // entries ahead of this one may belong to a page that has since gone
+    for (const k of [...hashAt.keys()]) if (k > navIdx) hashAt.delete(k);
+    // refreshed on a pop-up: the page under it is the nearest earlier entry that isn't one
+    if (lastAppHash === null || lastAppHash === undefined) {
+      for (let i = navIdx - 1; i >= 0; i--) {
+        const h = hashAt.get(i);
+        if (h !== undefined && !isDialogRoute(parseRoute(h))) {
+          lastAppHash = h || "#/";
+          break;
+        }
+      }
+    }
+  } else {
+    tagEntry(0);
+    hashAt.clear();
+  }
+  hashAt.set(navIdx, currentHash);
+  saveHashes();
   const on = () => transition(location.hash);
   window.addEventListener("hashchange", on);
   window.addEventListener("popstate", on);
@@ -322,7 +410,28 @@ export function appHashBeforeSettings(): string {
 /** Close the pop-up: back to the page under it (pages that care hear SETTINGS_CLOSING first). */
 export function closePopup(): void {
   window.dispatchEvent(new Event(SETTINGS_CLOSING));
-  location.hash = appHashBeforeSettings();
+  const target = appHashBeforeSettings();
+  const norm = (h: string) => h || "#/";
+  // the nearest earlier entry that isn't a pop-up: when it is the page under this one, pop the pop-up entries off the Back stack
+  for (let i = navIdx - 1; i >= 0; i--) {
+    const h = hashAt.get(i);
+    if (h === undefined || isDialogRoute(parseRoute(h))) continue;
+    if (norm(h) === norm(target)) history.go(i - navIdx);
+    else replaceHash(target);
+    return;
+  }
+  replaceHash(target);
+}
+
+/** Show `hash` in place of the current entry (no new Back step), asking first when something would be lost. */
+function replaceHash(hash: string) {
+  if (hash === currentHash || !mayLeave()) return;
+  history.replaceState(history.state, "", location.pathname + location.search + hash);
+  currentHash = location.hash;
+  hashAt.set(navIdx, currentHash);
+  saveHashes();
+  noteAppHash();
+  listeners.forEach((on) => on());
 }
 
 export function useRoute(): Route {

@@ -1,0 +1,154 @@
+{
+  "baseline": "31fbf5b2",
+  "scope": "fake node only; no screen/input/shell executed",
+  "records": [
+    {
+      "name": "owner creates built-in screen without RD login",
+      "method": "POST",
+      "path": "/api/computers",
+      "status": 200
+    },
+    {
+      "name": "unauthenticated lists computers",
+      "method": "GET",
+      "path": "/api/computers",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "unauthenticated captures owner screen",
+      "method": "GET",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/screen",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "unauthenticated controls owner screen",
+      "method": "POST",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/control",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "other member lists computers",
+      "method": "GET",
+      "path": "/api/computers",
+      "status": 200
+    },
+    {
+      "name": "other member captures owner screen",
+      "method": "GET",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/screen",
+      "status": 404,
+      "error": "computer not found"
+    },
+    {
+      "name": "other member controls owner screen",
+      "method": "POST",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/control",
+      "status": 404,
+      "error": "computer not found"
+    },
+    {
+      "name": "guest lists computers",
+      "method": "GET",
+      "path": "/api/computers",
+      "status": 403,
+      "error": "guests can't change agents or devices"
+    },
+    {
+      "name": "guest captures owner screen",
+      "method": "GET",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/screen",
+      "status": 403,
+      "error": "guests can't change agents or devices"
+    },
+    {
+      "name": "guest controls owner screen",
+      "method": "POST",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/control",
+      "status": 403,
+      "error": "guests can't change agents or devices"
+    },
+    {
+      "name": "owner takes control with only Bubble session",
+      "method": "POST",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/control",
+      "status": 200
+    },
+    {
+      "name": "owner takes screenshot without screen code or external login",
+      "method": "GET",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/screen",
+      "status": 200
+    },
+    {
+      "name": "owner sends input",
+      "method": "POST",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/act",
+      "status": 200
+    },
+    {
+      "name": "owner mints viewer ticket with remoteDesktop flag off",
+      "method": "POST",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/view",
+      "status": 200
+    },
+    {
+      "name": "owner shell ticket",
+      "method": "POST",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/terminal",
+      "status": 200
+    },
+    {
+      "name": "owner shell ticket while screen is OFF",
+      "method": "POST",
+      "path": "/api/computers/cmp_NVXD4-FGRqDc/terminal",
+      "status": 200
+    },
+    {
+      "name": "unauthenticated viewer socket without ticket",
+      "closeCode": 4401
+    },
+    {
+      "name": "unauthenticated terminal socket without ticket",
+      "closeCode": 4401
+    },
+    {
+      "name": "unauthenticated phone pairing creation",
+      "method": "POST",
+      "path": "/api/pair",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "unauthenticated node token",
+      "method": "POST",
+      "path": "/api/nodes/node_U1-7NhRSMOnt/token",
+      "status": 401,
+      "error": "unauthorized"
+    },
+    {
+      "name": "unauthenticated join can request but not approve",
+      "method": "POST",
+      "path": "/api/join/requests",
+      "status": 201
+    },
+    {
+      "name": "viewer ticket still redeems after issuing session is revoked",
+      "redeems": true
+    }
+  ],
+  "dispatched": [
+    {
+      "type": "computer",
+      "action": "screenshot",
+      "kind": "device"
+    },
+    {
+      "type": "computer",
+      "action": "type",
+      "kind": "device"
+    }
+  ]
+}

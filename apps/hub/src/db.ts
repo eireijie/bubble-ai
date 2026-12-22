@@ -272,6 +272,19 @@ CREATE TABLE IF NOT EXISTS changes (
 );
 CREATE INDEX IF NOT EXISTS changes_by_user ON changes(workspace_id, user_id, created_at);
 -- what each chat run was asked and which tools it used, so the hub sees an agent doing the same kind of task again
+CREATE TABLE IF NOT EXISTS community_mods (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, id TEXT NOT NULL,
+  package_json TEXT NOT NULL, hash TEXT NOT NULL, grants_json TEXT NOT NULL, agents_json TEXT NOT NULL,
+  published INTEGER NOT NULL DEFAULT 0, installed_at TEXT NOT NULL, PRIMARY KEY(workspace_id,id)
+);
+-- State survives uninstall/reinstall; removing executable code never deletes a person's work.
+CREATE TABLE IF NOT EXISTS community_mod_state (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, mod_id TEXT NOT NULL,
+  actor TEXT NOT NULL, state_json TEXT NOT NULL, PRIMARY KEY(workspace_id,mod_id,actor)
+);
+CREATE TABLE IF NOT EXISTS auto_memory_state (
+  key TEXT PRIMARY KEY, value_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS task_shapes (
   run_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   words TEXT NOT NULL, tools TEXT NOT NULL, created_at TEXT NOT NULL
@@ -326,6 +339,17 @@ CREATE TABLE IF NOT EXISTS chat_placements (
   node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE, stamp TEXT NOT NULL, handoff TEXT NOT NULL DEFAULT '',
   handoff_pending INTEGER NOT NULL DEFAULT 0, moved_from TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, channel_id)
+);
+CREATE TABLE IF NOT EXISTS agent_workspace_grants (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  access TEXT NOT NULL CHECK (access IN ('read','edit')), granted_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, workspace_id)
+);
+CREATE TABLE IF NOT EXISTS visitor_names (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, agent_id TEXT NOT NULL,
+  name TEXT NOT NULL, handle TEXT NOT NULL, appearance_json TEXT, from_workspace_id TEXT NOT NULL, from_workspace_name TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, agent_id)
 );
 CREATE TABLE IF NOT EXISTS handoff_reads (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, path TEXT NOT NULL, read_at TEXT NOT NULL,
@@ -450,6 +474,10 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["skills", "learned_by", "TEXT"],
   ["skills", "uses", "INTEGER NOT NULL DEFAULT 0"],
   ["skills", "last_used_at", "TEXT"],
+  // whose a workspace is: "personal" or "business" (null until set; the oldest counts as personal)
+  ["workspaces", "kind", "TEXT"],
+  // what a device is for: "server" | "compute" | "personal" | "thin" (null: worked out from the home device)
+  ["nodes", "kind", "TEXT"],
 ];
 
 /** How long a connection token for an agent lasts (POST /api/agents/:id/token). */
@@ -473,6 +501,7 @@ export function openDb(file: string): Database.Database {
   migrateGroups(db);
   migrateNodeOwners(db);
   if (added.has("nodes.role")) migrateNodeRoles(db);
+  if (added.has("workspaces.kind")) migrateWorkspaceKinds(db);
   migrateTaskAssignee(db);
   migrateSkillSources(db);
   migrateLoans(db);
@@ -623,6 +652,13 @@ function migrateSkillSources(db: Database.Database) {
 /** Devices from before they had a role: the ones already running agents' VMs do that. */
 function migrateNodeRoles(db: Database.Database) {
   db.prepare(`UPDATE nodes SET role = 'vms' WHERE role IS NULL AND EXISTS (SELECT 1 FROM computers c WHERE c.node_id = nodes.id AND c.kind = 'vm')`).run();
+}
+
+/** Workspaces from before they had a kind: the oldest is the person's own, the rest are businesses. */
+function migrateWorkspaceKinds(db: Database.Database) {
+  const first = db.prepare("SELECT id FROM workspaces ORDER BY created_at, rowid LIMIT 1").get() as { id: string } | undefined;
+  if (!first) return;
+  db.prepare("UPDATE workspaces SET kind = CASE WHEN id = ? THEN 'personal' ELSE 'business' END WHERE kind IS NULL").run(first.id);
 }
 
 /** Devices from before they had owners belong to the workspace's first owner. */

@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight } from "lucide-react";
-import type { Agent } from "@bubble-ai/core";
+import { harnessInfo, type Agent } from "@bubble-ai/core";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { useStore } from "../store.ts";
 import { agentMood } from "../ghostMood.ts";
 import { Ghost, type GhostMood } from "./Ghost.tsx";
 import { cx } from "./ui.tsx";
+import { agentReadiness, useDevices } from "../devices.ts";
 import { seqKey } from "./bubbleDirector.ts";
 
 const MOOD_TEXT: Partial<Record<GhostMood, string>> = { working: "working", thinking: "thinking", waiting: "needs you", error: "having trouble", asleep: "asleep", done: "done", awake: "online" };
@@ -87,11 +88,19 @@ export function AgentHead({ agent, channelId, open, onClick }: { agent: Agent; /
   const base = useStore((s) => agentMood(agent, s.approvals, s.computers));
   const look = agent.settings?.appearance ?? defaultAppearance(agent.handle);
   // the pill is just the name and › (round 11, board 10); the bubble's face shows how it is, and screen readers hear it
-  const line = STATUS_LINE[base] ?? null;
+  const devices = useDevices();
+  const readiness = agentReadiness(agent, devices);
+  const line = base === "working" || base === "thinking" || base === "waiting" || base === "error"
+    ? STATUS_LINE[base] ?? null
+    : !agent.nodeId && harnessInfo(agent.harness)?.protocol !== "mcp" ? "Not set up"
+    : !devices ? "Checking connection…"
+    : !readiness.ready ? (/offline|paused/i.test(readiness.problem ?? "") ? "Offline" : "Setup needed")
+    : agent.status === "offline" ? "Offline" : "Ready";
   return (
     <ChatHead
       avatar={<Ghost look={look} size={46} mood={base} interactive label={agent.name} seed={agent.handle} seq={channelId ? seqKey(agent.id, channelId) : null} />}
       name={agent.name}
+      line={line}
       open={open}
       onClick={onClick}
       label={`${agent.name}${line ? `, ${line.toLowerCase()}` : ""}. Open ${agent.name}'s profile`}

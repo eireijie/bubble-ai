@@ -37,6 +37,7 @@ interface Recognition extends EventTarget {
   start(): void; abort(): void;
 }
 const recognitionClass = () => {
+  if (typeof window === "undefined") return undefined;
   const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 };

@@ -177,9 +177,19 @@ export function AboutPage() {
 /** What's new: what the next update brings, one line each. */
 export function WhatsNewPage() {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
-    api<UpdateInfo>("POST", "/api/updates/check").then(setInfo, () => api<UpdateInfo>("GET", "/api/updates").then(setInfo, () => {}));
+    let live = true;
+    const timer = setTimeout(() => { if (live) { setLoading(false); setProblem("The update check is taking too long. You can keep using Bubble."); } }, 12_000);
+    api<UpdateInfo>("POST", "/api/updates/check")
+      .catch(() => api<UpdateInfo>("GET", "/api/updates"))
+      .then(value => { if (live) { setInfo(value); setProblem(null); } }, () => { if (live) setProblem("Couldn’t load release notes. Try again when your server is connected."); })
+      .finally(() => { clearTimeout(timer); if (live) setLoading(false); });
+    return () => { live = false; clearTimeout(timer); };
   }, []);
   const changes = info?.check?.changes ?? [];
-  return <Card>{changes.length ? changes.map((line) => <Row key={line} label={subject(line)} />) : <Row label={info ? "Nothing new right now" : "Loading…"} />}</Card>;
+  return <div className="space-y-3"><Card>{changes.length ? changes.map((line) => <Row key={line} label={subject(line)} />) : <Row label={loading ? "Loading release notes…" : problem ?? "Nothing new right now"} />}</Card>
+    {problem && <p className="px-1 text-sm text-muted">This installation includes named agents, shared memory, skills and routines. <a className="underline" href={`${GITHUB_URL}/commits/main`} target="_blank" rel="noreferrer">Read the project changelog</a></p>}
+  </div>;
 }

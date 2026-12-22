@@ -193,8 +193,8 @@ export function DashboardView({ onBack, popover = false }: { onBack?: () => void
           <div data-tour="needs-you" className="flex items-center gap-3 py-3">
             <MotionMark size={40} mood="drift" />
             <div>
-              <p className="text-[14px] font-semibold leading-5">All caught up</p>
-              <p className="text-[13px] leading-5 text-muted">Nothing needs you.</p>
+              <p className="text-[14px] font-semibold leading-5">{agents.length ? "All caught up" : "Meet your first agent"}</p>
+              <p className="text-[13px] leading-5 text-muted">{agents.length ? "Nothing needs you." : <a href={href({ view: "welcome" })} className="underline">Create your first agent</a>}</p>
             </div>
           </div>
         )}
@@ -253,8 +253,8 @@ export function DashboardView({ onBack, popover = false }: { onBack?: () => void
               <div data-tour="needs-you" className="flex flex-col items-center gap-3 text-center">
                 <MotionMark size={88} mood="drift" />
                 <div>
-                  <p className="text-[17px] font-semibold leading-6">All caught up</p>
-                  <p className="text-[15px] leading-6 text-muted">Nothing needs you.</p>
+                  <p className="text-[17px] font-semibold leading-6">{agents.length ? "All caught up" : "Meet your first agent"}</p>
+                  <p className="text-[15px] leading-6 text-muted">{agents.length ? "Nothing needs you." : <a href={href({ view: "welcome" })} className="underline">Create your first agent</a>}</p>
                 </div>
               </div>
             </div>

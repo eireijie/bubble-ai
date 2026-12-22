@@ -133,6 +133,8 @@ interface State {
   modelsVersion: number;
   /** bumped when skills or connectors change on the hub (an agent learned one, someone switched who has it) */
   skillsVersion: number;
+  /** bumps when an agent is let into or out of a workspace, so visitor lists and names reload */
+  grantsVersion: number;
   /** model sign-ins this person started, as the hub reports them on the socket */
   modelLogins: Record<string, ModelLogin>;
   /** the New task dialog is open */
@@ -224,6 +226,7 @@ export const useStore = create<State>((set, get) => ({
   memoryVersion: 0,
   modelsVersion: 0,
   skillsVersion: 0,
+  grantsVersion: 0,
   modelLogins: {},
   newTaskOpen: false,
   newChatOpen: false,
@@ -380,7 +383,7 @@ export const useStore = create<State>((set, get) => ({
     // after a reconnect, catch up on anything missed
     if (connected && !wasConnected) {
       const { activeChannel, threadChannels } = get();
-      set((s) => ({ live: {}, routinesVersion: s.routinesVersion + 1, backgroundVersion: s.backgroundVersion + 1, changesVersion: s.changesVersion + 1, tasksVersion: s.tasksVersion + 1, flowsVersion: s.flowsVersion + 1, memoryVersion: s.memoryVersion + 1, modelsVersion: s.modelsVersion + 1, skillsVersion: s.skillsVersion + 1 }));
+      set((s) => ({ live: {}, routinesVersion: s.routinesVersion + 1, backgroundVersion: s.backgroundVersion + 1, changesVersion: s.changesVersion + 1, tasksVersion: s.tasksVersion + 1, flowsVersion: s.flowsVersion + 1, memoryVersion: s.memoryVersion + 1, modelsVersion: s.modelsVersion + 1, skillsVersion: s.skillsVersion + 1, grantsVersion: s.grantsVersion + 1 }));
       if (activeChannel) get().loadChannel(activeChannel).catch(() => {});
       for (const [rootId, channelId] of Object.entries(threadChannels)) get().loadThread(channelId, rootId).catch(() => {});
       get().refreshAgents().catch(() => {});
@@ -517,6 +520,8 @@ export const useStore = create<State>((set, get) => ({
       set((s) => ({ memoryVersion: s.memoryVersion + 1 }));
     } else if (e.type === "skills_changed") {
       set((s) => ({ skillsVersion: s.skillsVersion + 1 }));
+    } else if (e.type === "grants_changed") {
+      set((s) => ({ grantsVersion: s.grantsVersion + 1 }));
     } else if (e.type === "model_connections_changed") {
       set((s) => ({ modelsVersion: s.modelsVersion + 1 }));
     } else if (e.type === "model_login") {

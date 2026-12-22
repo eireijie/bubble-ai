@@ -10,6 +10,7 @@ import { BubbleField } from "../components/BubbleField.tsx";
 import { Ghost } from "../components/Ghost.tsx";
 import { Button, cx } from "../components/ui.tsx";
 import { SaveBar } from "./SettingsParts.tsx";
+import { looksFromWords } from "./lookWords.ts";
 import "./look-rows.css";
 
 /** What each option is called on screen. The option lists come from core, so they always match the hub. */
@@ -71,6 +72,52 @@ function LookGroup({ label, children }: { label: string; children: ReactNode }) 
     <div role="radiogroup" aria-label={label} className="space-y-2">
       <div className="px-0.5 text-[12px] font-semibold text-muted">{label}</div>
       {children}
+    </div>
+  );
+}
+
+/**
+ * Describe a look in a few words and pick one of four (Bubble look, and New agent → More options →
+ * Look). No form of its own, so it can sit inside another: Enter or Show draws the four.
+ */
+export function DescribeLook({ look, onPick, hint = true, size = 52 }: { look: GhostAppearance; onPick: (look: GhostAppearance) => void; hint?: boolean; size?: number }) {
+  const [words, setWords] = useState("");
+  const [options, setOptions] = useState<GhostAppearance[] | null>(null);
+  const show = () => {
+    if (words.trim()) setOptions(looksFromWords(words));
+  };
+  const same = (o: GhostAppearance) => JSON.stringify(o) === JSON.stringify(look);
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex gap-2">
+        <input
+          value={words}
+          onChange={(e) => setWords(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            // inside New agent's form, Enter draws looks instead of creating the agent
+            e.preventDefault();
+            show();
+          }}
+          placeholder="A calm green bubble with freckles"
+          aria-label="Describe its look"
+          maxLength={120}
+          className="h-10 min-w-0 flex-1 rounded-[12px] bg-hover px-3 text-[15px] text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-ring/40 max-sm:h-11"
+        />
+        <button type="button" onClick={show} disabled={!words.trim()} className="r11-done h-10! disabled:opacity-40 max-sm:h-11!">
+          Show
+        </button>
+      </div>
+      {options && (
+        <div role="radiogroup" aria-label="Pick one" className="grid grid-cols-4 gap-2">
+          {options.map((o, i) => (
+            <button key={i} type="button" role="radio" aria-checked={same(o)} aria-label={`Look ${i + 1}`} onClick={() => onPick(o)} className={cx("grid aspect-square place-items-center rounded-[14px] outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40", same(o) && "shadow-[inset_0_0_0_2px_var(--ink)]")}>
+              <Ghost look={o} size={size} animate={false} ambient={false} label="" />
+            </button>
+          ))}
+        </div>
+      )}
+      {!options && hint && <p className="text-[13px] text-muted">A few words: a colour, a hat, glasses, a smile. Pick from four.</p>}
     </div>
   );
 }
@@ -256,6 +303,10 @@ export function LookEditorScreen({ initial, name, onSave, onBack, saving = false
       <div className="flex justify-center">
         <LookEditor value={look} onChange={setLook} name={who} />
       </div>
+      <section aria-label="Describe a look" className="mx-auto w-full max-w-[420px] space-y-1.5">
+        <h2 className="text-[13px] font-medium text-muted">Or describe it</h2>
+        <DescribeLook look={look} onPick={(o) => setLook(withParts(o, who))} />
+      </section>
     </div>
   );
 }

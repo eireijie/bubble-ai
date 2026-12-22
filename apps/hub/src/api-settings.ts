@@ -270,9 +270,10 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.patch("/api/workspace", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const body = parse(z.object({ name: z.string().trim().min(1).max(60) }), req.body, reply);
+    const body = parse(z.object({ name: z.string().trim().min(1).max(60), kind: z.enum(["personal", "business"]) }).partial(), req.body, reply);
     if (!body) return;
-    store.renameWorkspace(c.workspaceId, body.name);
+    if (body.name) store.renameWorkspace(c.workspaceId, body.name);
+    if (body.kind) store.setWorkspaceKind(c.workspaceId, body.kind);
     return store.workspace(c.workspaceId);
   });
 

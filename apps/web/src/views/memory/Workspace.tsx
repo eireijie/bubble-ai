@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { goBack } from "../../router.ts";
 import { Clock, ExternalLink, FilePlus, FileText, Folder, Hash, PanelLeft, PanelRight, Plus, Search, Send, Settings2, Share2, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
@@ -334,7 +335,7 @@ export function Workspace({
       <button className={toggleBtn} onClick={() => (showLeft ? setLayout({ left: false }) : openLeft())} aria-label={showLeft ? "Hide the side panel" : "Show the side panel"} title={showLeft ? "Hide the side panel" : "Show the side panel"}>
         <PanelLeft size={15} />
       </button>
-      <button className={toggleBtn} onClick={() => history.back()} aria-label="Back" title="Back">
+      <button className={toggleBtn} onClick={() => goBack({ view: "vault", path: null })} aria-label="Back" title="Back">
         <ChevronLeft size={15} />
       </button>
       <button className={toggleBtn} onClick={() => history.forward()} aria-label="Forward" title="Forward">

@@ -4,8 +4,8 @@ import { api, uploadFile } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { resolveComputer } from "../agentComputer.ts";
 import { Composer } from "./ChannelView.tsx";
-import { AgentDetail, mergeSavedFields, type NodeInfo } from "./AgentSettings.tsx";
-import { AGENT_NAMES, CreateAgent, ImportAgent, autoHandle, nameProblem, sampleGreeting, suggestName } from "./CreateAgent.tsx";
+import { AgentDetail, ThinksWith, mergeSavedFields, type NodeInfo } from "./AgentSettings.tsx";
+import { AGENT_NAMES, CreateAgent, ImportAgent, autoHandle, nameProblem, runsOnLine, sampleGreeting, suggestName } from "./CreateAgent.tsx";
 import { openDm } from "../openDm.ts";
 import { setChannelPrefs } from "../components/Channels.tsx";
 import { BackgroundPanel } from "./AgentBackground.tsx";
@@ -13,6 +13,7 @@ import { AskBeforePage } from "./settings/workspace.tsx";
 import { LiveScreen, ScreenThumb } from "../components/Screen.tsx";
 import { mayLeave } from "../router.ts";
 import type { Agent } from "@bubble-ai/core";
+import type { GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 
 // Run component handlers and effects without adding a DOM/test-renderer dependency.
 // Child elements stay unrendered; each mounted component has its own hook state.
@@ -416,8 +417,10 @@ describe("new agent sheet", () => {
     const suggested = field(m.tree, "Name").props.value as string;
     expect(AGENT_NAMES).toContain(suggested);
     expect(suggested).not.toBe("Nova");
-    // in view: who it is, its look rows, what it does and its AI on one row
-    for (const label of ["Handle", "What it does", "Model", "Effort", "Start from"]) expect(field(m.tree, label)).toBeDefined();
+    // in view: who it is, its look rows, its AI and model, and where it runs
+    for (const label of ["Handle", "Model"]) expect(field(m.tree, label)).toBeDefined();
+    // template, role and effort moved under More options
+    for (const label of ["What it does", "Effort", "Start from"]) expect(field(m.tree, label)).toBeUndefined();
     expect(named(m.tree, "LookRows")).toBeDefined();
     // the rest is folded under More options, whose closed row says what's picked
     expect(field(m.tree, "Instructions")).toBeUndefined();
@@ -427,6 +430,7 @@ describe("new agent sheet", () => {
     expect(find(more.props.children, (el) => el.props.className === "na-more-sum")!.props.children).toMatch(/^Computer: The shared computer( · Only me)?$/);
     more.props.onClick();
     expect(field(m.render(), "Instructions")).toBeDefined();
+    for (const label of ["What it does", "Effort", "Start from"]) expect(field(m.tree, label)).toBeDefined();
     expect(named(m.tree, "PlacePicker").props.value).toEqual({ kind: "auto" });
     // the defaults' AI is the one picked, and every AI it can run with is in the picker
     const ai = named(m.tree, "AiPicker");
@@ -481,7 +485,6 @@ describe("new agent sheet", () => {
     expect(named(tree, "Ghost").props.size).toBeLessThan(100);
     // the title and close come first on a phone
     expect(find(tree, (el) => el.type === "h1")!.props.children).toBe("New agent");
-    expect(field(tree, "What it does")).toBeDefined();
     field(tree, "Change its look").props.onClick();
     expect(named(m.render(), "LookEditorScreen")).toBeDefined();
   });
@@ -558,6 +561,9 @@ describe("new agent sheet", () => {
     field(m.tree, "Handle").props.onChange({ target: { value: "scout" } });
     expect(alertLine(m)).toBeUndefined();
     field(m.render(), "Name").props.onChange({ target: { value: "Scout" } });
+    // template, role and effort are under More options
+    moreOptions(m).props.onClick();
+    m.render();
     // a template fills in what it does and turns on its apps that are here
     find(m.render(), (el) => el.props.role === "radio" && el.props["aria-checked"] === false && find(el.props.children, (c) => c.props.children === "Work") !== undefined)!.props.onClick();
     expect(field(m.render(), "What it does").props.value).toBe("Keep work moving");
@@ -565,8 +571,6 @@ describe("new agent sheet", () => {
     // pick the AI and its effort here
     named(m.render(), "AiPicker").props.onPick("claude-code");
     field(m.render(), "Effort").props.onChange({ target: { value: "high" } });
-    // the rest under More options
-    moreOptions(m).props.onClick();
     expect(find(m.render(), (el) => el.type.name === "Chip" && el.props.children === "Mail")!.props.on).toBe(true);
     field(m.render(), "Instructions").props.onChange({ target: { value: "Look twice." } });
     find(m.render(), (el) => el.type.name === "Chip" && el.props.children === "Charts")!.props.onClick();
@@ -588,10 +592,10 @@ describe("new agent sheet", () => {
     const m = mount(() => CreateAgent({ nodes: [device("node")], onClose() {}, template: "code" }));
     await tick();
     m.render();
-    expect(field(m.tree, "What it does").props.value).toBe("Help with my code");
-    // its apps are folded under More options
+    // its apps are folded under More options, with the role
     expect(find(moreOptions(m).props.children, (el) => el.props.className === "na-more-sum")!.props.children).toContain("1 app");
     moreOptions(m).props.onClick();
+    expect(field(m.render(), "What it does").props.value).toBe("Help with my code");
     expect(find(m.render(), (el) => el.type.name === "Chip" && el.props.children === "GitHub")!.props.on).toBe(true);
     named(m.render(), "AiPicker").props.onPick("claude-code");
     submit(m);
@@ -635,6 +639,206 @@ describe("new agent sheet", () => {
   });
 });
 
+describe("New agent from the + menu (compact)", () => {
+  const mac = { ...device("mac"), name: "Maya's MacBook Air", harnesses: [{ id: "codex", accounts: { default: true }, models: [{ id: "gpt-6-luna", label: "GPT-6 Luna" }, { id: "gpt-6.1-sol", label: "GPT-6.1 Sol" }] }] } as unknown as NodeInfo;
+  const hub = (defaults: unknown) =>
+    vi.mocked(api).mockImplementation(async (method, path) => {
+      if (path === "/api/settings/agent-defaults") return defaults;
+      if (method === "POST" && path === "/api/agents") return { ...agent, id: "new" };
+      return [];
+    });
+  const creates = () => vi.mocked(api).mock.calls.filter((c) => c[0] === "POST" && c[1] === "/api/agents");
+  const submit = (m: Mounted) => find(m.render(), (el) => el.type === "form")!.props.onSubmit({ preventDefault() {} });
+  const createButton = (m: Mounted) => find(m.render(), (el) => el.type.name === "Button" && el.props.type === "submit")!;
+  const moreOptions = (m: Mounted) => find(m.render(), (el) => el.type === "button" && String(el.props.className).startsWith("na-more"))!;
+
+  it("shows AI app, model and where it runs, with one More options that holds the look and the rest", async () => {
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac" });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [mac], onClose() {} }));
+    await tick();
+    m.render();
+    expect(named(m.tree, "AiPicker").props.value).toBe("codex");
+    expect(field(m.tree, "Model").props.value).toBe("gpt-6-luna");
+    const runs = find(m.tree, (el) => el.type === "button" && String(el.props.title).startsWith("Runs on"))!;
+    expect(runs.props.title).toBe("Runs on Maya's MacBook Air directly");
+    // exactly one disclosure by that name, and the look, role, instructions and the rest are folded in it
+    expect(find(m.tree, (el) => el.type === "button" && el.props["aria-expanded"] !== undefined && String(el.props.className).startsWith("na-more"))).toBeDefined();
+    for (const folded of ["LookRows", "PlacePicker"]) expect(named(m.tree, folded)).toBeUndefined();
+    for (const label of ["What it does", "Instructions", "Effort"]) expect(field(m.tree, label)).toBeUndefined();
+    moreOptions(m).props.onClick();
+    m.render();
+    expect(named(m.tree, "LookRows")).toBeDefined();
+    expect(named(m.tree, "PlacePicker")).toBeDefined();
+    for (const label of ["What it does", "Instructions", "Effort", "Start from"]) expect(field(m.tree, label)).toBeDefined();
+    // bringing one in and making a team stay reachable
+    for (const text of ["Make it a team", "Bring one in"]) expect(find(m.tree, (el) => el.type === "button" && el.props.children === text)).toBeDefined();
+  });
+
+  it("creates with the harness and model it shows, sent explicitly", async () => {
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac" });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [mac], onClose() {} }));
+    await tick();
+    m.render();
+    // a different model picked in the sheet is the one sent
+    field(m.tree, "Model").props.onChange({ target: { value: "gpt-6.1-sol" } });
+    m.render();
+    submit(m);
+    await tick();
+    expect(creates()).toHaveLength(1);
+    expect(creates()[0][2]).toMatchObject({ useDefaults: true, harness: "codex", model: "gpt-6.1-sol" });
+  });
+
+  it("describes a look under More options → Look, keeping the name and model, and creates with it", async () => {
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac" });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [mac], onClose() {}, initialName: "Pip" }));
+    await tick();
+    m.render();
+    field(m.tree, "Model").props.onChange({ target: { value: "gpt-6.1-sol" } });
+    m.render();
+    expect(named(m.tree, "DescribeLook")).toBeUndefined();
+    moreOptions(m).props.onClick();
+    m.render();
+    const describe = named(m.tree, "DescribeLook");
+    expect(describe).toBeDefined();
+    const described = { color: "#5fe08a", hat: "beanie", parts: true } as const;
+    describe.props.onPick(described);
+    m.render();
+    expect(named(m.tree, "DescribeLook").props.look).toMatchObject(described);
+    expect(field(m.tree, "Name").props.value).toBe("Pip");
+    expect(field(m.tree, "Model").props.value).toBe("gpt-6.1-sol");
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ name: "Pip", model: "gpt-6.1-sol", settings: { appearance: described } });
+  });
+
+  it("Auto is sent as Auto (null), never left out for the hub to fill with a saved model", async () => {
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac" });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [mac], onClose() {} }));
+    await tick();
+    m.render();
+    expect(field(m.tree, "Model").props.value).toBe("gpt-6-luna");
+    field(m.tree, "Model").props.onChange({ target: { value: "" } });
+    m.render();
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ useDefaults: true, harness: "codex", model: null });
+    expect(creates()[0][2]).toHaveProperty("model", null);
+  });
+
+  it("switching AI app shows that app's saved model, and sends what it shows", async () => {
+    const both = { ...mac, harnesses: [...(mac.harnesses ?? []), { id: "hermes", accounts: { default: true }, models: [{ id: "hermes-4", label: "Hermes 4" }] }] } as unknown as NodeInfo;
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac", models: { hermes: "hermes-4" } });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [both], onClose() {} }));
+    await tick();
+    m.render();
+    named(m.tree, "AiPicker").props.onPick("hermes");
+    m.render();
+    // the model saved for Hermes is the one shown, not a blank "Auto" hiding it
+    expect(field(m.tree, "Model").props.value).toBe("hermes-4");
+    // picking Auto there really is Auto
+    field(m.tree, "Model").props.onChange({ target: { value: "" } });
+    m.render();
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ harness: "hermes", model: null });
+  });
+
+  it("an AI app with nothing saved starts on Auto and sends null", async () => {
+    const both = { ...mac, harnesses: [...(mac.harnesses ?? []), { id: "hermes", accounts: { default: true }, models: [{ id: "hermes-4", label: "Hermes 4" }] }] } as unknown as NodeInfo;
+    hub({ harness: "codex", model: "gpt-6-luna", computer: "device", nodeId: "mac" });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [both], onClose() {} }));
+    await tick();
+    m.render();
+    named(m.tree, "AiPicker").props.onPick("hermes");
+    m.render();
+    expect(field(m.tree, "Model").props.value).toBe("");
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ harness: "hermes", model: null });
+  });
+
+  it("with no default AI, asks for one: nothing is picked unseen and Create waits", async () => {
+    hub({ harness: null, model: null, computer: "none", nodeId: null });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [device("bare")], onClose() {} }));
+    await tick();
+    m.render();
+    const ai = named(m.tree, "AiPicker");
+    expect(ai.props.value).toBe("");
+    expect(ai.props.placeholder).toBe("Choose an AI app…");
+    expect(field(m.tree, "Model").props.disabled).toBe(true);
+    expect(createButton(m).props.disabled).toBe(true);
+    submit(m);
+    await tick();
+    expect(creates()).toHaveLength(0);
+    named(m.tree, "AiPicker").props.onPick("claude-code");
+    m.render();
+    expect(named(m.tree, "AiPicker").props.value).toBe("claude-code");
+    expect(createButton(m).props.disabled).toBe(false);
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ harness: "claude-code" });
+  });
+
+  it("keeps the name, look, AI and model when More options opens", async () => {
+    hub({ harness: "codex", model: null, computer: "device", nodeId: "mac" });
+    const m = mount(() => CreateAgent({ compact: true, nodes: [mac], onClose() {}, initialName: "Pip" }));
+    await tick();
+    m.render();
+    field(m.tree, "Name").props.onChange({ target: { value: "Rowan" } });
+    field(m.render(), "Model").props.onChange({ target: { value: "gpt-6.1-sol" } });
+    const look = named(m.render(), "Ghost").props.look;
+    moreOptions(m).props.onClick();
+    m.render();
+    expect(field(m.tree, "Name").props.value).toBe("Rowan");
+    expect(field(m.tree, "Model").props.value).toBe("gpt-6.1-sol");
+    expect(named(m.tree, "AiPicker").props.value).toBe("codex");
+    expect(named(m.tree, "Ghost").props.look).toEqual(look);
+    expect(named(m.tree, "LookRows").props.value).toEqual(look);
+    submit(m);
+    await tick();
+    expect(creates()[0][2]).toMatchObject({ name: "Rowan", harness: "codex", model: "gpt-6.1-sol" });
+  });
+});
+
+describe("Model row with the device offline", () => {
+  const saved = { ...agent, model: "claude-sonnet-5-5" } as Agent;
+  const open = async () => {
+    vi.mocked(api).mockImplementation(async (_method, path) => (path === "/api/agents/a/models" ? { device: { name: "Mac", online: false }, catalog: null } : []));
+    const m = mount(() => ThinksWith({ agent: saved, nodes: [device("node")] }));
+    await tick();
+    m.render();
+    return m;
+  };
+
+  it("reads the saved model as itself and keeps Advanced closed", async () => {
+    const m = await open();
+    const model = field(m.tree, "Model");
+    expect(model.props.value).toBe("claude-sonnet-5-5");
+    const options = (model.props.children as any[]).flat().filter(isValidElement).map((o: any) => [o.props.value, o.props.children]);
+    expect(options).toContainEqual(["claude-sonnet-5-5", "Sonnet 5.5"]);
+    expect(named(m.tree, "AdvancedRows").props.start).toBe(false);
+  });
+
+  it("opens the custom editing only when Other model… is picked", async () => {
+    const m = await open();
+    field(m.tree, "Model").props.onChange({ target: { value: "__custom" } });
+    m.render();
+    expect(field(m.tree, "Model").props.value).toBe("__custom");
+    expect(named(m.tree, "AdvancedRows").props.start).toBe(true);
+  });
+});
+
+describe("Runs on in one line", () => {
+  it("uses the device once, and a computer only when it adds something", () => {
+    expect(runsOnLine("Maya's MacBook Air", "")).toBe("Maya's MacBook Air");
+    expect(runsOnLine("Maya's MacBook Air", "Its own computer")).toBe("Maya's MacBook Air · Its own computer");
+    // a computer named like the device, or already saying it, is not repeated
+    expect(runsOnLine("Maya's MacBook Air", "Maya's MacBook Air")).toBe("Maya's MacBook Air");
+    expect(runsOnLine("Maya's MacBook Air", "maya's macbook air directly")).toBe("maya's macbook air directly");
+    expect(runsOnLine(undefined, "Computer later")).toBe("Computer later");
+  });
+});
+
 describe("screen regressions", () => {
   it("W18: removes a previously loaded thumbnail when refreshing fails", async () => {
     vi.useFakeTimers();
@@ -666,5 +870,26 @@ describe("screen regressions", () => {
     m.render();
     await tick();
     expect(api).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Describe a look", () => {
+  it("draws four from a few words on Enter without submitting the New agent form, and picks one", async () => {
+    const { DescribeLook } = await import("./LookEditor.tsx");
+    const onPick = vi.fn();
+    const m = mount(() => DescribeLook({ look: { color: "#4dabf7" } as GhostAppearance, onPick }));
+    m.render();
+    field(m.tree, "Describe its look").props.onChange({ target: { value: "a green bubble with a beanie" } });
+    m.render();
+    const enter = { key: "Enter", preventDefault: vi.fn() };
+    field(m.tree, "Describe its look").props.onKeyDown(enter);
+    expect(enter.preventDefault).toHaveBeenCalled();
+    m.render();
+    const picks = find(m.tree, (el) => el.props?.role === "radiogroup")!.props.children as { props: { onClick(): void } }[];
+    expect(picks).toHaveLength(4);
+    picks[2].props.onClick();
+    expect(onPick).toHaveBeenCalledTimes(1);
+    // and nothing inside it is a form (it sits inside New agent's)
+    expect(find(m.tree, (el) => el.type === "form")).toBeUndefined();
   });
 });

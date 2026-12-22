@@ -20,7 +20,7 @@ describe("computer picker", () => {
     const html = render();
     expect(html).toContain("Where should it work?");
     expect(html).toContain("Its own desktop on my-mac");
-    expect(html).toContain("My own screen");
+    expect(html).not.toContain("My own screen");
     expect(html).toContain("Decide later");
     expect(html).toContain("More options");
     expect(html).not.toContain("Choose later");

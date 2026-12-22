@@ -131,8 +131,8 @@ export function AwayStep({ onDone }: { onDone: () => void }) {
   return (
     <div className="flex w-full max-w-[488px] flex-col">
       <Globe size={30} strokeWidth={1.6} className="text-muted" aria-hidden />
-      <h1 className="ob-title mt-3.5 text-left!">Use Bubble AI away from home</h1>
-      <p className="ob-sub text-left!">Tailscale gives your agents a private address your phone can reach from anywhere.</p>
+      <h1 className="ob-title text-left!">Use Bubble AI away from home</h1>
+      <p className="ob-sub text-left!">A private address for your phone, via Tailscale.</p>
       <ul className="mt-5 border-b border-line">
         {rows.map((r) => (
           <li key={r.key} className="flex min-h-[62px] items-center gap-3.5 border-t border-line" style={{ opacity: r.ready || r.done ? 1 : 0.5 }} data-done={r.done || undefined}>
@@ -158,13 +158,13 @@ export function AwayStep({ onDone }: { onDone: () => void }) {
           </li>
         ))}
       </ul>
-      <p className="mt-3.5 text-[12.5px] text-muted">Put Tailscale on your phone too, with the same account.</p>
+      <p className="mt-3.5 text-[12.5px] text-muted">Install Tailscale on your phone too.</p>
       {error && (
         <p role="alert" className="mt-2 text-[13px] text-bad">
           {error}
         </p>
       )}
-      <div className="mt-10 flex flex-col items-center">
+      <div className="mt-8 flex flex-col items-center">
         <button type="button" disabled={!on} onClick={onDone} className="ob-primary w-full max-w-[280px]">
           Continue
         </button>
