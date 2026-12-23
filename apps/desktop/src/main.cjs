@@ -26,7 +26,7 @@ const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = 
 const downloads = require("./downloads.cjs");
 const { createDesktopSettings } = require("./desktop-settings.cjs");
 const launcherMenu = require("./launcher-menu.cjs");
-const { createChatWindows } = require("./chat-windows.cjs");
+const { createChatWindows, routeChat } = require("./chat-windows.cjs");
 const { createPointAndChat } = require("./point-and-chat.cjs");
 const { windowBounds } = require("./window-bounds.cjs");
 
@@ -90,8 +90,8 @@ const chatWindows = createChatWindows({
   config, save,
   origin: () => hubOrigin,
   fromMain: (e) => fromHub(e),
-  // Expand: the same chat in the main window
-  openInMain: ({ channelId }) => openInMain({ channelId }),
+  // Expand: the same chat in the main window, at the same place in it (a thread, a message)
+  openInMain: ({ channelId, route }) => openInMain({ channelId, route }),
   openExternal: (url) => shell.openExternal(url),
   background: () => (nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff"),
 });
@@ -1005,13 +1005,16 @@ function openInMain(request) {
   if (w && onOrigin(w.webContents.getURL(), hubOrigin)) w.webContents.send("launcher:pending");
 }
 
-/** Only what a page needs to open the chat: ids, a call, files. */
-function launchRequest({ agentId = null, channelId = null, call = false, files = null } = {}) {
+/** Only what a page needs to open the chat: ids, a call, files, and (from Expand) the place in that chat. */
+function launchRequest({ agentId = null, channelId = null, call = false, files = null, route = null } = {}) {
+  const chat = typeof channelId === "string" ? channelId : null;
   return {
     agentId: typeof agentId === "string" ? agentId : null,
-    channelId: typeof channelId === "string" ? channelId : null,
+    channelId: chat,
     call: call === true,
     files: Array.isArray(files) ? files.map((f) => ({ name: f.name, type: f.type, data: f.data })) : [],
+    // only an address inside that same chat
+    route: chat && routeChat(route) === chat ? route : null,
   };
 }
 
@@ -1084,6 +1087,11 @@ function makeTray() {
 const fromSetup = (e) => isPage(mainFrameUrl(e, mainWin()) ?? "", SETUP_PAGE);
 /** Device calls only from the hub the window opened, in its main frame. */
 const fromHub = (e) => onOrigin(mainFrameUrl(e, mainWin()) ?? "", hubOrigin);
+/**
+ * What a chat needs from the app (saving a download, the microphone for a call): the main window, or
+ * a small chat window's own page on the same hub. Settings, devices and removal stay main-window only.
+ */
+const fromChat = (e) => fromHub(e) || chatWindows.fromWindow(e);
 const setup = (name, fn) => ipcMain.handle(name, (e, ...args) => (fromSetup(e) ? fn(...args) : null));
 
 setup("setup:check", async () => {
@@ -1268,6 +1276,10 @@ function signInOnOpen(url, session) {
 
 /** Leave the current server for another: stop what this app runs for it first. */
 function switchTo(next) {
+  // the old server's chats, and anything about to open in one, go before its address does
+  chatWindows.closeAll();
+  pointer.cancel();
+  pendingLaunch = null;
   deviceOnline = false;
   stopWaiting();
   if (config.mode === "local" && next.mode !== "local") hub.stop();
@@ -1291,10 +1303,10 @@ ipcMain.on("badge", (_e, n) => {
 });
 ipcMain.handle("desktop:info", async () => ({ version: app.getVersion(), platform: process.platform, device: await readDeviceStatus() }));
 // Microphone for calls: macOS asks once, then only System Settings can change the answer.
-ipcMain.handle("microphone:status", (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "unknown"));
-ipcMain.handle("microphone:request", async (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.askForMediaAccess("microphone") : false));
+ipcMain.handle("microphone:status", (e) => (fromChat(e) && process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "unknown"));
+ipcMain.handle("microphone:request", async (e) => (fromChat(e) && process.platform === "darwin" ? systemPreferences.askForMediaAccess("microphone") : false));
 ipcMain.handle("microphone:open-settings", async (e) => {
-  if (!fromHub(e)) return;
+  if (!fromChat(e)) return;
   if (process.platform === "darwin") await shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone");
   else if (process.platform === "win32") await shell.openExternal("ms-settings:privacy-microphone");
 });
@@ -1366,7 +1378,7 @@ function downloaded(file, ok) {
 
 // the web app's Download: the bytes come over, get a free name in Downloads, and the page hears the name it got (or null)
 ipcMain.handle("file:save", async (e, name, bytes) => {
-  const data = fromHub(e) ? downloads.toBuffer(bytes) : null;
+  const data = fromChat(e) ? downloads.toBuffer(bytes) : null;
   if (!data) return null;
   try {
     const file = await downloads.saveFile(app.getPath("downloads"), name, data);

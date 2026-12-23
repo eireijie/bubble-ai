@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 
-const { SIZE, MIN, clampToArea, besideRect, requestKeys, createChatWindows } = createRequire(import.meta.url)("../src/chat-windows.cjs");
+const { SIZE, MIN, SAVE_AFTER, clampToArea, besideRect, requestKeys, routeChat, createChatWindows } = createRequire(import.meta.url)("../src/chat-windows.cjs");
 
 const AREA = { x: 0, y: 25, width: 1440, height: 875 };
 
@@ -146,13 +146,55 @@ describe("small single-chat windows", () => {
     expect(await f.handlers.get("chat-window:pin")!(f.from(w), true)).toBe(true);
     expect(w.setAlwaysOnTop).toHaveBeenLastCalledWith(true, "floating");
     w.setBounds({ x: 50, y: 60, width: 400, height: 600 });
-    w.emit("moved");
+    w.emit("close");
     expect(f.config.chatWindows["chat:c1"]).toEqual({ x: 50, y: 60, width: 400, height: 600, pinned: true });
     expect(f.save).toHaveBeenCalled();
     w.close();
     // opened again: where it was, still pinned
     f.cw.open(f.req({ channelId: "c1" }));
     expect(f.windows[1].options).toMatchObject({ x: 50, y: 60, width: 400, height: 600, alwaysOnTop: true });
+  });
+
+  it("remembers where it was moved on every system (Linux has no moved/resized), once it settles", () => {
+    vi.useFakeTimers();
+    try {
+      const f = fixture({ platform: "linux" });
+      f.cw.open(f.req({ channelId: "c1" }));
+      const w = f.windows[0];
+      f.save.mockClear();
+      w.setBounds({ x: 70, y: 80, width: 400, height: 600 });
+      w.emit("move");
+      w.emit("resize");
+      expect(f.save).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(SAVE_AFTER);
+      expect(f.save).toHaveBeenCalledOnce();
+      expect(f.config.chatWindows["chat:c1"]).toMatchObject({ x: 70, y: 80, width: 400, height: 600 });
+      // moved again and closed before it settled: saved as it closes, and nothing fires after
+      w.setBounds({ x: 90, y: 100, width: 400, height: 600 });
+      w.emit("move");
+      w.emit("close");
+      expect(f.config.chatWindows["chat:c1"]).toMatchObject({ x: 90, y: 100 });
+      w.close();
+      f.save.mockClear();
+      vi.advanceTimersByTime(SAVE_AFTER * 2);
+      expect(f.save).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("knows its own windows' pages, on their hub, in their main frame only", () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1" }));
+    const w = f.windows[0];
+    expect(f.cw.fromWindow(f.from(w))).toBe(true);
+    expect(f.cw.fromWindow({ sender: w.webContents, senderFrame: { url: "http://hub/" } })).toBe(false);
+    expect(f.cw.fromWindow({ sender: f.mainContents, senderFrame: {} })).toBe(false);
+    w.webContents.mainFrame.url = "https://evil.example/";
+    expect(f.cw.fromWindow(f.from(w))).toBe(false);
+    w.webContents.mainFrame.url = "http://hub/?compact=1#/c/c1";
+    w.close();
+    expect(f.cw.fromWindow(f.from(w))).toBe(false);
   });
 
   it("puts a remembered place that's now off screen back on it", () => {
@@ -185,6 +227,8 @@ describe("small single-chat windows", () => {
     f.cw.open(f.req({ channelId: "c1" }));
     const w = f.windows[0];
     f.listeners.get("chat-window:expand")!(f.from(w), "javascript:alert(1)");
+    // an address that doesn't decode is refused, not thrown
+    f.listeners.get("chat-window:expand")!(f.from(w), "#/c/%E0%A4%A");
     expect(f.openInMain).not.toHaveBeenCalled();
     f.listeners.get("chat-window:expand")!(f.from(w), "#/c/c1/t/t1");
     expect(f.openInMain).toHaveBeenCalledWith({ channelId: "c1", route: "#/c/c1/t/t1" });
@@ -219,5 +263,15 @@ describe("small single-chat windows", () => {
     f.cw.closeAll();
     expect(f.windows.every((w) => w.isDestroyed())).toBe(true);
     expect(f.cw.count()).toBe(0);
+  });
+});
+
+describe("the chat an address is in", () => {
+  it("is the decoded chat id of a chat address, else null", () => {
+    expect(routeChat("#/c/c1")).toBe("c1");
+    expect(routeChat("#/c/a%20b/t/t1")).toBe("a b");
+    expect(routeChat("#/settings")).toBeNull();
+    expect(routeChat("#/c/%E0%A4%A")).toBeNull();
+    expect(routeChat(42)).toBeNull();
   });
 });

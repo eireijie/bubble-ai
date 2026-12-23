@@ -13,7 +13,7 @@ vi.mock("./store.ts", () => ({ useStore: { getState: () => store.state } }));
 vi.mock("./api.ts", () => ({ api }));
 vi.mock("./router.ts", async (original) => ({ ...(await original<typeof import("./router.ts")>()), go: vi.fn() }));
 
-const { COMPOSER_FILES, expandRoute, holdFiles, launchChannel, launchFiles, runLaunch, takeHeldFiles } = await import("./desktopLaunch.ts");
+const { COMPOSER_FILES, expandRoute, holdFiles, launchChannel, launchFiles, launchTarget, runLaunch, takeHeldFiles } = await import("./desktopLaunch.ts");
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -41,7 +41,7 @@ describe("a chat the desktop launcher asks for", () => {
     const navigate = vi.fn();
     const files = [{ name: "shot.png", type: "image/png", data: new Uint8Array([1, 2, 3]) }];
     expect(await runLaunch({ agentId: "ada", channelId: null, call: true, files }, navigate)).toBe("dm-ada");
-    expect(navigate).toHaveBeenCalledWith("dm-ada", true);
+    expect(navigate).toHaveBeenCalledWith({ view: "chat", channelId: "dm-ada", threadId: null, call: true });
     expect(heard).toEqual(["dm-ada"]);
     const held = takeHeldFiles("dm-ada");
     expect(held.map((f) => [f.name, f.type, f.size])).toEqual([["shot.png", "image/png", 3]]);
@@ -62,5 +62,20 @@ describe("expanding a compact window", () => {
   it("opens the same chat (and its thread) in the main window, never the call", () => {
     expect(expandRoute({ view: "chat", channelId: "c1", threadId: null, call: true })).toBe("#/c/c1");
     expect(expandRoute({ view: "chat", channelId: "c1", threadId: "t9" })).toBe("#/c/c1/t/t9");
+  });
+
+  it("lands the main window on that thread, not the chat's top", () => {
+    expect(launchTarget({ route: "#/c/c1/t/t9", call: false }, "c1")).toEqual({ view: "chat", channelId: "c1", threadId: "t9" });
+    expect(launchTarget({ route: "#/c/c1", call: false }, "c1")).toEqual({ view: "chat", channelId: "c1", threadId: null });
+    // an address in another chat (or not a chat at all) falls back to the chat it opened
+    expect(launchTarget({ route: "#/c/other/t/t9", call: false }, "c1")).toEqual({ view: "chat", channelId: "c1", threadId: null });
+    expect(launchTarget({ route: "#/settings", call: false }, "c1")).toEqual({ view: "chat", channelId: "c1", threadId: null });
+    expect(launchTarget({ route: null, call: true }, "c1")).toEqual({ view: "chat", channelId: "c1", threadId: null, call: true });
+  });
+
+  it("opens an expanded thread through the launcher", async () => {
+    const navigate = vi.fn();
+    expect(await runLaunch({ agentId: null, channelId: "team", call: false, files: [], route: "#/c/team/t/t9" }, navigate)).toBe("team");
+    expect(navigate).toHaveBeenCalledWith({ view: "chat", channelId: "team", threadId: "t9" });
   });
 });

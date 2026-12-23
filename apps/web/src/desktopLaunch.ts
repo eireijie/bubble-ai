@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { api } from "./api.ts";
 import type { LaunchRequest } from "./desktop.ts";
-import { go, href, type Route } from "./router.ts";
+import { go, href, parseRoute, type Route } from "./router.ts";
 import { useStore } from "./store.ts";
 
 /**
@@ -48,12 +48,22 @@ export async function launchChannel(req: Pick<LaunchRequest, "agentId" | "channe
   return id;
 }
 
+type ChatRoute = Extract<Route, { view: "chat" }>;
+
+/** Where in the chat to land: the address Expand sent (its thread, its message) when it is in this chat, else the chat itself. */
+export function launchTarget(req: Pick<LaunchRequest, "route" | "call">, channelId: string): ChatRoute {
+  const asked = typeof req.route === "string" ? parseRoute(req.route) : null;
+  if (asked?.view === "chat" && asked.channelId === channelId)
+    return { view: "chat", channelId, threadId: asked.threadId, ...(asked.messageId ? { messageId: asked.messageId } : {}) };
+  return { view: "chat", channelId, threadId: null, ...(req.call ? { call: true } : {}) };
+}
+
 /** Open what the launcher asked for. Answers with the chat it opened, or null when there's none to open. */
-export async function runLaunch(req: LaunchRequest, navigate: (channelId: string, call: boolean) => void = (channelId, call) => go({ view: "chat", channelId, threadId: null, ...(call ? { call: true } : {}) })): Promise<string | null> {
+export async function runLaunch(req: LaunchRequest, navigate: (target: ChatRoute) => void = go): Promise<string | null> {
   const channelId = await launchChannel(req);
   if (!channelId) return null;
   holdFiles(channelId, launchFiles(req));
-  navigate(channelId, req.call);
+  navigate(launchTarget(req, channelId));
   return channelId;
 }
 

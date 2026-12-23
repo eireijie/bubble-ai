@@ -6,6 +6,8 @@ const { mainFrameUrl, onOrigin } = require("./trust.cjs");
 const SIZE = { width: 420, height: 620 };
 const MIN = { width: 340, height: 460 };
 const GAP = 12;
+/** A window's place is saved this long after it stops moving. */
+const SAVE_AFTER = 400;
 
 /** Keep a window inside the screen's usable area, shrinking it only when it can't fit. */
 function clampToArea(b, area) {
@@ -38,6 +40,16 @@ function requestKeys({ channelId, agentId }) {
 
 /** A chat address the main window may be sent to (a chat, a thread, a message in one). */
 const CHAT_ROUTE = /^#\/c\/[^?#\s/]+(?:\/(?:t|m)\/[^?#\s/]+)*$/;
+
+/** The chat an address is in, or null when it isn't a chat address (or doesn't decode). */
+function routeChat(route) {
+  if (typeof route !== "string" || !CHAT_ROUTE.test(route)) return null;
+  try {
+    return decodeURIComponent(route.split("/")[2]) || null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * @param {{
@@ -130,10 +142,21 @@ function createChatWindows(d) {
       win.show();
       win.focus();
     });
-    const save = () => remember(entry);
-    win.on("moved", save);
-    win.on("resized", save);
+    // "moved"/"resized" only fire on macOS and Windows: follow every move and resize (Linux too),
+    // saved once it settles, and once more as it closes
+    let settle = null;
+    const save = () => {
+      clearTimeout(settle);
+      settle = setTimeout(() => remember(entry), SAVE_AFTER);
+    };
+    win.on("move", save);
+    win.on("resize", save);
+    win.on("close", () => {
+      clearTimeout(settle);
+      remember(entry);
+    });
     win.on("closed", () => {
+      clearTimeout(settle);
       for (const k of entry.keys) if (byKey.get(k) === entry) byKey.delete(k);
       entry.keys.clear();
       byContents.delete(entry.webContents);
@@ -207,8 +230,9 @@ function createChatWindows(d) {
   // Expand: the same chat in the main window, and this one closes
   d.ipcMain.on("chat-window:expand", (e, route) => {
     const entry = entryFor(e);
-    if (!entry || typeof route !== "string" || !CHAT_ROUTE.test(route)) return;
-    d.openInMain({ channelId: decodeURIComponent(route.split("/")[2]), route });
+    const channelId = routeChat(route);
+    if (!entry || !channelId) return;
+    d.openInMain({ channelId, route });
     entry.win.close();
   });
   d.ipcMain.on("chat-window:close", (e) => entryFor(e)?.win.close());
@@ -221,6 +245,8 @@ function createChatWindows(d) {
   return {
     open,
     closeAll,
+    /** a call from one of these windows' own page, on the hub it was opened for (its main frame only) */
+    fromWindow: (e) => !!entryFor(e),
     /** how many are open (each once, whatever keys it's under) */
     count: () => new Set([...byKey.values()].filter((e) => !e.win.isDestroyed())).size,
     /** the window open for a chat or an agent, if any */
@@ -228,4 +254,4 @@ function createChatWindows(d) {
   };
 }
 
-module.exports = { SIZE, MIN, CHAT_ROUTE, clampToArea, besideRect, requestKeys, createChatWindows };
+module.exports = { SIZE, MIN, SAVE_AFTER, CHAT_ROUTE, routeChat, clampToArea, besideRect, requestKeys, createChatWindows };

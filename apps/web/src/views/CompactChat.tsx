@@ -37,7 +37,7 @@ export function CompactChat({ route }: { route: Route }) {
           if (!live || !r) return;
           setPinned(r.pinned);
           if (!r.request) return;
-          const id = await runLaunch(r.request, (channelId, call) => location.replace(href({ view: "chat", channelId, threadId: null, ...(call ? { call: true } : {}) })));
+          const id = await runLaunch(r.request, (target) => location.replace(href(target)));
           if (live && !id) setProblem("There's no agent to chat with yet.");
         },
         (e) => live && setProblem((e as Error).message),

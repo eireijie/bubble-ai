@@ -177,6 +177,8 @@ export interface LaunchRequest {
   channelId: string | null;
   call: boolean;
   files: { name: string; type: string; data: Uint8Array }[];
+  /** Expand from a compact window: the exact place in the chat (a thread, a message) to open */
+  route?: string | null;
 }
 
 /**

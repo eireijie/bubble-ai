@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 function fixture(pending = false, saved: Record<string, any> = {}, migrationDone: Promise<unknown> = Promise.resolve()) {
   const handlers = new Map<string, (...args: any[]) => any>();
+  const listeners = new Map<string, (...args: any[]) => any>();
   let ready: () => Promise<void> = async () => {};
   const app = Object.assign(new EventEmitter(), {
     getPath: () => "/desktop-test", getVersion: () => "0.0.1", requestSingleInstanceLock: () => true,
@@ -31,7 +32,9 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     loadFile = loadFile;
     loadURL = vi.fn(() => Promise.resolve());
     isMinimized = () => false;
-    isDestroyed = () => false;
+    destroyed = false;
+    isDestroyed = () => this.destroyed;
+    close = vi.fn(() => { this.destroyed = true; this.emit("closed"); });
     show = vi.fn(); focus = vi.fn(); hide = vi.fn(); setAlwaysOnTop = vi.fn(); setMenuBarVisibility = vi.fn();
     getBounds = () => ({ x: 0, y: 0, width: 420, height: 620 });
     constructor(public options: any = {}) { super(); windows.push(this); }
@@ -82,7 +85,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     process: { ...process, platform: "linux" }, setTimeout: vi.fn(), clearTimeout: vi.fn(), setInterval: vi.fn(), clearInterval: vi.fn(),
     require: (name: string) => {
       if (name === "electron") return { app, BrowserWindow: Window,
-        ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn), on: vi.fn() },
+        ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn), on: (name: string, fn: (...args: any[]) => any) => listeners.set(name, fn) },
         dialog: { showMessageBox }, Menu: { buildFromTemplate: (items: unknown[]) => items, setApplicationMenu: vi.fn() },
         nativeImage: { createFromPath: () => ({ resize: vi.fn() }), createFromBuffer: vi.fn(() => ({ dot: true })) }, Tray: class { on = vi.fn(); },
         globalShortcut,
@@ -100,7 +103,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       return require(name);
     },
   });
-  return { main: module.exports, cfg, app, updater, cloud, buddy, globalShortcut, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
+  return { main: module.exports, cfg, app, updater, cloud, buddy, globalShortcut, engine, handlers, listeners, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
     savedConfig: () => JSON.parse(writeFileSync.mock.calls.at(-1)![1]),
     setupEvent: () => {
       const window = windows.at(-1)!;
@@ -574,6 +577,21 @@ describe("Download in the desktop app", () => {
     expect(await f.handlers.get("file:save")!(hubEvent(f), "a.zip", new Uint8Array([1]).buffer)).toBeNull();
   });
 
+  it("saves from a pop-out chat window's own page too, but never hands it this computer's settings", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.chatWindows.open({ agentId: null, channelId: "c1", call: false, files: [] });
+    const chat = f.windows[1];
+    chat.webContents.mainFrame.url = "https://hub/?compact=1#/c/c1";
+    const from = { sender: chat.webContents, senderFrame: chat.webContents.mainFrame };
+    expect(await f.handlers.get("file:save")!(from, "a.zip", new Uint8Array([1]).buffer)).toBe("a.zip");
+    expect(await f.handlers.get("desktop-settings:state")!(from)).toBeNull();
+    expect(await f.handlers.get("removal:available")!(from)).toBe(false);
+    // a pop-out that wandered off the hub gets nothing
+    chat.webContents.mainFrame.url = "https://elsewhere.example/";
+    expect(await f.handlers.get("file:save")!(from, "b.zip", new Uint8Array([1]).buffer)).toBeNull();
+  });
+
   it("refuses pages other than the hub, and anything that isn't bytes", async () => {
     const f = fixture();
     f.main.init();
@@ -663,7 +681,7 @@ describe("the launcher: the menu bar icon and the desktop bubble share one small
     const chat = f.windows[1];
     expect(chat.loadURL).toHaveBeenCalledWith("https://hub/?compact=1#/");
     const take = await f.handlers.get("chat-window:take")!({ sender: chat.webContents, senderFrame: chat.webContents.mainFrame });
-    expect(take).toEqual({ request: { agentId: "ada", channelId: null, call: true, files: [] }, pinned: false });
+    expect(take).toEqual({ request: { agentId: "ada", channelId: null, call: true, files: [], route: null }, pinned: false });
     // the same agent again: the same window
     f.main.trayMenu().find((i: any) => i.label === "Ada").click();
     expect(f.windows).toHaveLength(2);
@@ -675,7 +693,36 @@ describe("the launcher: the menu bar icon and the desktop bubble share one small
     f.main.init();
     f.main.openInMain({ channelId: "c1" });
     expect(await f.handlers.get("launcher:take")!({ sender: {}, senderFrame: { url: "https://elsewhere/" } })).toBeNull();
-    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: null, channelId: "c1", call: false, files: [] });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: null, channelId: "c1", call: false, files: [], route: null });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toBeNull();
+  });
+
+  it("expands a pop-out's thread into the main window at that thread, not the chat's top", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.chatWindows.open({ agentId: null, channelId: "c1", call: false, files: [] });
+    const chat = f.windows[1];
+    chat.webContents.mainFrame.url = "https://hub/?compact=1#/c/c1/t/t1";
+    f.listeners.get("chat-window:expand")!({ sender: chat.webContents, senderFrame: chat.webContents.mainFrame }, "#/c/c1/t/t1");
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: null, channelId: "c1", call: false, files: [], route: "#/c/c1/t/t1" });
+    // an address in another chat never rides along
+    f.main.openInMain({ channelId: "c1", route: "#/c/c2/t/t1" });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toMatchObject({ channelId: "c1", route: null });
+  });
+
+  it("closes the old server's pop-outs and drops what was about to open when switching servers", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.chatWindows.open({ agentId: "ada", channelId: null, call: false, files: [] });
+    expect(f.main.chatWindows.count()).toBe(1);
+    f.main.openInMain({ channelId: "c1" });
+    // Create or Join Another Server: the main window shows setup, and a new server is made
+    const main = f.windows[0];
+    main.webContents.mainFrame.url = new URL("../src/setup.html", import.meta.url).href;
+    expect(await f.handlers.get("setup:create")!({ sender: main.webContents, senderFrame: main.webContents.mainFrame })).toEqual({ ok: true });
+    expect(f.main.chatWindows.count()).toBe(0);
+    expect(f.windows[1].close).toHaveBeenCalled();
+    f.windows[0].webContents.mainFrame.url = "http://localhost:4747/";
     expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toBeNull();
   });
 
