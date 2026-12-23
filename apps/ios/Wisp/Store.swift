@@ -111,6 +111,8 @@ final class Store {
     didSet {
       let slots = LiveSlot.of(liveRuns)
       if slots != liveSlots { liveSlots = slots }
+      let looks = LiveRun.looks(liveRuns)
+      if looks != liveLooks { liveLooks = looks }
     }
   }
   /**
@@ -118,6 +120,8 @@ final class Store {
    * list reads this, not liveRuns, so a streamed word redraws the reply being written and not every message.
    */
   private(set) var liveSlots: [LiveSlot] = []
+  /** what each agent's bubble shows while its run writes; like liveSlots, no words, so they don't redraw every picture of it */
+  private(set) var liveLooks: [String: BubbleState] = [:]
   /** the message each composer is replying to, by conversation (ComposerDrafts.key) */
   var replying: [String: ReplyTarget] = [:]
   var connected = false
@@ -409,7 +413,8 @@ final class Store {
   }
 
   private func recordCompletions(previous: [Agent]) {
-    let statuses = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0.status) })
+    // the first one wins: Dictionary(uniqueKeysWithValues:) traps on an id the hub sent twice
+    let statuses = Dictionary(previous.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
     completedUntil = completedUntil.filter { id, _ in agents.contains { $0.id == id && $0.status == .online } }
     for agent in agents where agent.status == .online && statuses[agent.id] == .busy {
       let until = Date().addingTimeInterval(4)
@@ -486,7 +491,7 @@ final class Store {
     let view: LiveView = try await fetch { try await $0.post("/api/computers/\(computer.id)/view", Body(code: code)) }
     var comps = URLComponents(url: api.base, resolvingAgainstBaseURL: false)!
     comps.scheme = comps.scheme == "https" ? "wss" : "ws"
-    guard let base = comps.url, let url = URL(string: view.url, relativeTo: base) else { throw API.Failure(status: 0, message: "The hub sent a live view this app doesn't understand.") }
+    guard let base = comps.url, let url = URL(string: view.url, relativeTo: base), ["ws", "wss"].contains(url.absoluteURL.scheme?.lowercased()) else { throw API.Failure(status: 0, message: "The hub sent a live view this app doesn't understand.") }
     let ws = URLSession.shared.webSocketTask(with: url.absoluteURL)
     ws.maximumMessageSize = 16 << 20 // a frame is a whole screenshot
     return (view, ws)
@@ -644,8 +649,14 @@ final class Store {
   /** Events missed while offline aren't replayed. Reload every collection those events maintain. */
   func refreshAfterReconnect() async {
     let gen = session
-    activity = [:]; activityChannel = [:]; activityThread = [:]; activityPath = [:]
-    activitySteps = [:]; activityRun = [:]; activitySince = [:]
+    // only what isn't empty already: writing [:] over [:] still redraws everything that reads it (see Store.note)
+    if !activity.isEmpty { activity = [:] }
+    if !activityChannel.isEmpty { activityChannel = [:] }
+    if !activityThread.isEmpty { activityThread = [:] }
+    if !activityPath.isEmpty { activityPath = [:] }
+    if !activitySteps.isEmpty { activitySteps = [:] }
+    if !activityRun.isEmpty { activityRun = [:] }
+    if !activitySince.isEmpty { activitySince = [:] }
     func refresh(_ work: () async throws -> Void) async {
       guard gen == session else { return }
       do { try await work() }

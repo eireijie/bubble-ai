@@ -384,11 +384,14 @@ final class ChatTests: XCTestCase {
     let requests = ManagementHTTPStub.requests.withLock { $0.filter { $0.url?.path == "/api/files/" + id } }
     XCTAssertEqual(requests.count, 1)
     XCTAssertEqual(requests.first?.value(forHTTPHeaderField: "Authorization"), "Bearer test")
-    let thumbnail = try XCTUnwrap(AttachmentThumbnail.image(at: url))
+    let first = await AttachmentThumbnail.image(at: url)
+    let thumbnail = try XCTUnwrap(first)
     XCTAssertEqual(thumbnail.cgImage?.width, AttachmentThumbnail.maxPixelSize)
     XCTAssertEqual(thumbnail.cgImage?.height, AttachmentThumbnail.maxPixelSize / 2)
-    XCTAssertTrue(AttachmentThumbnail.image(at: url) === thumbnail)
-    XCTAssertNil(AttachmentThumbnail.image(at: url.deletingLastPathComponent().appending(path: "missing.png")))
+    let again = await AttachmentThumbnail.image(at: url)
+    XCTAssertTrue(again === thumbnail)
+    let missing = await AttachmentThumbnail.image(at: url.deletingLastPathComponent().appending(path: "missing.png"))
+    XCTAssertNil(missing)
     for name in ["image.png", "image.jpeg", "image.JPG", "image.gif", "image.webp"] { XCTAssertTrue(UploadedFile.isImage(name)) }
     XCTAssertFalse(UploadedFile.isImage("report.pdf"))
   }
