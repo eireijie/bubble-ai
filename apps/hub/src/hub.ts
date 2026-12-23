@@ -89,6 +89,8 @@ interface NodeConn {
 
 /** How often each connection is asked whether it's still there, and how many unanswered pings mean it isn't. */
 const BEAT_MS = 10_000;
+/** How long after a start a known device may take to call in before it counts as offline. */
+const ARRIVE_MS = 10_000;
 const MISSED_MAX = 2;
 
 interface LiveRun {
@@ -210,6 +212,9 @@ export class Hub {
   /** git operations waiting for a device to answer */
   private pendingGit = new Map<string, { resolve: (r: { ok: boolean; output: string }) => void; timer: ReturnType<typeof setTimeout> }>();
   private beatTimer = setInterval(() => this.beat(), BEAT_MS);
+  /** Devices this hub knows that haven't called in since it started: for the first seconds that isn't "offline" yet. */
+  private arriving = new Set<string>();
+  private arrivingTimer: ReturnType<typeof setTimeout> | undefined;
   /** runs sent a second time because their device never began them; not a third */
   private resent = new Set<string>();
 
@@ -266,7 +271,31 @@ export class Hub {
     this.widgets = new Widgets(this);
     this.fcm = new Fcm(this);
     this.rememberPaused();
+    this.expectDevices();
     this.beatTimer.unref?.();
+  }
+
+  /** A hub that just started hears from its devices within a second or two; until then nobody can say they're off. */
+  private expectDevices() {
+    for (const { id } of this.store.db.prepare("SELECT id FROM nodes WHERE last_seen IS NOT NULL").all() as { id: string }[]) this.arriving.add(id);
+    if (!this.arriving.size) return;
+    this.arrivingTimer = setTimeout(() => this.stopExpecting(), ARRIVE_MS);
+    this.arrivingTimer.unref?.();
+  }
+
+  /** Whoever hasn't called in by now is offline. */
+  private stopExpecting() {
+    const missing = [...this.arriving];
+    this.arriving.clear();
+    for (const id of missing) {
+      for (const a of this.store.agentsOnNode(id)) this.broadcast(a.workspaceId, { type: "agent_status", agentId: a.id, status: "offline" });
+      for (const c of this.store.computersOnNode(id)) this.computers.changed(c.id);
+    }
+  }
+
+  /** Known to this hub, not connected yet, and the hub only just started. */
+  isNodeArriving(nodeId: string | null): boolean {
+    return !!nodeId && this.arriving.has(nodeId);
   }
 
   /** Pause is part of the capabilities a device last reported, so a hub restart still knows. */
@@ -397,6 +426,7 @@ export class Hub {
   shutdown() {
     this.closed = true;
     clearInterval(this.beatTimer);
+    clearTimeout(this.arrivingTimer);
     this.sessions.shutdown();
     this.widgets.shutdown();
     for (const t of this.replyRetry.values()) clearTimeout(t);
@@ -487,6 +517,7 @@ export class Hub {
 
   /** Drop a device's connection; with its token revoked it can't come back. */
   disconnectNode(nodeId: string) {
+    this.arriving.delete(nodeId);
     const conn = this.nodes.get(nodeId);
     if (!conn) return;
     this.nodes.delete(nodeId);
@@ -742,7 +773,7 @@ export class Hub {
   }
 
   agentStatus(agent: { id: string; nodeId: string | null }): "online" | "busy" | "offline" {
-    if (!this.isNodeOnline(agent.nodeId)) return "offline";
+    if (!this.isNodeOnline(agent.nodeId) && !this.isNodeArriving(agent.nodeId)) return "offline";
     return this.store.activeRunCount(agent.id) > 0 ? "busy" : "online";
   }
 
@@ -763,6 +794,7 @@ export class Hub {
     this.nodes.get(nodeId)?.socket.close(4000, "replaced by a newer connection");
     const conn: NodeConn = { socket, nodeId, workspaceId, missed: 0, given: new Set() };
     this.nodes.set(nodeId, conn);
+    this.arriving.delete(nodeId);
     this.listen(conn);
     // how many VMs it hosts: with none, it doesn't fetch or build the VM image ahead of time
     this.send(conn, { type: "welcome", nodeId, vms: this.store.computersOnNode(nodeId).filter((c) => c.kind === "vm").length });

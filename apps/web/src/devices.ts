@@ -26,6 +26,8 @@ export interface DeviceInfo {
   /** paused at the device (`bubble-ai node pause`) */
   paused?: boolean;
   online: boolean;
+  /** not online, but the hub only just started and it hasn't called in yet */
+  arriving?: boolean;
   lastSeen?: string | null;
   agents: string[];
   capabilities?: DeviceCapabilities | null;
@@ -54,7 +56,7 @@ export interface DeviceInfo {
 /** The devices list, refreshed every few seconds while mounted. */
 // One list and one poll for the whole app, however many parts of a screen ask for it: every
 // caller reads the same answer, and the poll runs at the fastest pace any of them asked for.
-const deviceList = { value: null as DeviceInfo[] | null, at: 0, loading: false, timer: undefined as ReturnType<typeof setInterval> | undefined, pace: 0 };
+const deviceList = { value: null as DeviceInfo[] | null, at: 0, loading: false, again: false, timer: undefined as ReturnType<typeof setInterval> | undefined, pace: 0 };
 const deviceWatchers = new Map<symbol, { intervalMs: number; tell: (d: DeviceInfo[] | null) => void }>();
 
 function loadDevices() {
@@ -73,7 +75,20 @@ function loadDevices() {
     )
     .finally(() => {
       deviceList.loading = false;
+      if (deviceList.again) refreshDevices();
     });
+}
+
+/** Something about a device changed: ask again now, when anyone is looking. An answer already on its way may be from before. */
+export function refreshDevices() {
+  deviceList.again = deviceList.loading;
+  if (!deviceList.loading && deviceWatchers.size) loadDevices();
+}
+
+/** An agent is on or off as its device is: when that isn't what the list says, the list is behind, so ask now rather than at the next poll. */
+export function heardFromAgent(agent: Pick<Agent, "nodeId"> | undefined, status: Agent["status"]) {
+  const device = agent && deviceList.value?.find((d) => d.id === agent.nodeId);
+  if (!device || device.online !== (status !== "offline")) refreshDevices();
 }
 
 function paceDevices() {
@@ -159,7 +174,7 @@ export function agentSignedIn(agent: Pick<Agent, "id" | "harness" | "settings" |
 
 /**
  * Can this agent do work yet? Only from what the hub already reports, and never a claim it can't
- * back up: while devices are loading, or the device or its harness list is unknown, it's ready.
+ * back up: while devices are loading or still calling in, or the device or its harness list is unknown, it's ready.
  * Agents that join from outside (mcp) and harnesses placed in a computer need no device install.
  */
 export function agentReadiness(agent: Pick<Agent, "id" | "nodeId" | "harness" | "settings" | "computerId"> & Partial<Pick<Agent, "signIn">>, devices: DeviceInfo[] | null): { ready: boolean; problem: string | null } {
@@ -168,7 +183,7 @@ export function agentReadiness(agent: Pick<Agent, "id" | "nodeId" | "harness" | 
   if (harnessInfo(agent.harness)?.protocol === "mcp") return ok;
   if (!agent.nodeId) return no("No device yet");
   const device = devices?.find((d) => d.id === agent.nodeId);
-  if (!device) return ok;
+  if (!device || (!device.online && device.arriving)) return ok;
   if (!device.online) return no(`${device.name} is offline`);
   if (device.paused) return no(`${device.name} is paused`);
   const reported = device.harnesses ?? [];

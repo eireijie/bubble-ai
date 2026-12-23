@@ -1,120 +1,340 @@
 import { useEffect, useRef, useState } from "react";
+import { ChevronLeft, FileUp, MoreHorizontal, Package, PencilLine, Plus } from "lucide-react";
 import { ModPackage, type InstalledMod, type ModCapability, type ModOutput } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { goBack } from "../router.ts";
 import { useStore } from "../store.ts";
 import { saveBlob } from "../save.ts";
-import { RemoveConfirm } from "../components/MarketParts.tsx";
+import { Add, AreaBox, Dlg, FactRow, Item, Label, Labeled, Panel, RemoveConfirm, Rows, Sec, Switch, TextBox, Tile } from "../components/MarketParts.tsx";
+import { AgentAvatar, Button, Menu, Problem } from "../components/ui.tsx";
 
 const STARTER: ModPackage = {
-  format: "bubble-mod", apiVersion: 1, id: "community.focus-counter", name: "Focus counter", publisher: "Your community", version: "1.0.0",
-  description: "Count completed focus sessions. A small editable mod with no memory permissions.", capabilities: [],
-  code: '(input) => { const count = Number(input.state || 0) + (input.event === "done" ? 1 : 0); return { title: "A little progress, every day", text: count + " focus sessions completed", state: count, actions: [{id:"done",label:"Finished a session"}] }; }',
+  format: "bubble-mod", apiVersion: 1, id: "community.focus-counter", name: "Focus counter", publisher: "You", version: "1.0.0",
+  description: "Counts the focus sessions you finish.", capabilities: [],
+  code: '(input) => { const count = Number(input.state || 0) + (input.event === "done" ? 1 : 0); return { title: "Focus counter", text: count + (count === 1 ? " session" : " sessions") + " finished", state: count, actions: [{id:"done",label:"Finished one"}] }; }',
 };
-const CAPABILITY: Record<ModCapability, string> = { "memory.search": "Search notes this caller can read", "memory.read": "Read notes this caller can read", "memory.write": "Create or edit notes this caller can edit" };
-const field = "w-full rounded-lg border border-line bg-card p-3 text-sm outline-none focus:border-ring";
-const button = "rounded-lg border border-line px-3 py-2 text-sm font-medium hover:bg-hover disabled:opacity-40";
 
-export function ModsView() {
-  const owner = useStore(s => s.me?.role === "owner");
-  const agents = useStore(s => s.agents);
-  const [mods, setMods] = useState<InstalledMod[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [source, setSource] = useState("");
-  const [draft, setDraft] = useState<ModPackage | null>(null);
-  const [grants, setGrants] = useState<ModCapability[]>([]);
-  const [agentIds, setAgentIds] = useState<string[]>([]);
-  const [selected, setSelected] = useState<InstalledMod | null>(null);
+/** What a mod may do with notes, in the words on its switches. It only ever reaches notes the person or agent using it can. */
+export const MOD_CAN: Record<ModCapability, string> = { "memory.search": "Search notes", "memory.read": "Read notes", "memory.write": "Write and change notes" };
+
+/** "Search notes, read notes", or that it reaches nothing of yours. */
+export const canLine = (grants: ModCapability[]) => {
+  const words = grants.map((g) => MOD_CAN[g]).join(", ");
+  return words ? words.charAt(0) + words.slice(1).replace(/, [A-Z]/g, (x) => x.toLowerCase()) : "Use only what it saves itself";
+};
+
+/** A mod's file as it was written, or what's wrong with it: one plain line, and the exact problem for whoever wrote it. */
+export function readMod(text: string): { mod: ModPackage } | { problem: string; details: string } {
+  try {
+    const read = ModPackage.safeParse(JSON.parse(text));
+    if (read.success) return { mod: read.data };
+    return { problem: "This isn't a mod Bubble AI can use.", details: read.error.issues.map((i) => `${i.path.join(".") || "file"}: ${i.message}`).join("\n") };
+  } catch (e) {
+    return { problem: "This isn't a mod Bubble AI can use.", details: (e as Error).message };
+  }
+}
+
+const MAX_FILE = 80_000;
+const asText = (mod: ModPackage) => JSON.stringify(mod, null, 2);
+
+/** The author's side of a mod: its code, folded away. */
+function Code({ mod }: { mod: ModPackage }) {
+  return (
+    <details className="px-1 text-[14px]">
+      <summary className="w-fit cursor-pointer select-none text-muted hover:text-ink">Show its code</summary>
+      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap wrap-anywhere rounded-[12px] bg-chip p-3 font-mono text-xs">{mod.code}</pre>
+    </details>
+  );
+}
+
+/** Before a mod is added, and later to change it: what it may reach, and which agents may use it. */
+function Access({ mod, before, busy, error, onClose, onSave }: { mod: ModPackage; before: InstalledMod | null; busy: boolean; error: string | null; onClose: () => void; onSave: (grants: ModCapability[], agentIds: string[]) => void }) {
+  const agents = useStore((s) => s.agents);
+  // new code asks again: only what was allowed for exactly this code stays on
+  const same = !!before && asText(before.package) === asText(mod);
+  const [grants, setGrants] = useState<ModCapability[]>(same ? before!.grants : []);
+  const [agentIds, setAgentIds] = useState<string[]>(same ? before!.agentIds : []);
+  const flip = <T,>(list: T[], v: T, on: boolean) => (on ? [...list, v] : list.filter((x) => x !== v));
+  return (
+    <Dlg
+      title={same ? mod.name : `${before ? "Update" : "Add"} ${mod.name}?`}
+      sub={`Made by ${mod.publisher}. Bubble AI hasn't checked who that is.`}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={busy} onClick={() => onSave(grants, agentIds)}>
+            {same ? "Save" : before ? "Update" : "Add"}
+          </Button>
+        </>
+      }
+    >
+      {mod.description && <p className="px-1 text-[14px] leading-5 text-muted">{mod.description}</p>}
+      {error && <Problem text={error} />}
+      <div className="space-y-1.5">
+        <Label>It can</Label>
+        {mod.capabilities.length ? (
+          <Panel>
+            {mod.capabilities.map((c) => (
+              <Item key={c} title={MOD_CAN[c]} right={<Switch label={MOD_CAN[c]} on={grants.includes(c)} onChange={(on) => setGrants(flip(grants, c, on))} />} />
+            ))}
+          </Panel>
+        ) : (
+          <p className="px-1 text-[14px]">{canLine([])}</p>
+        )}
+      </div>
+      {agents.length > 0 && (
+        <div className="space-y-1.5">
+          <Label>Agents that can use it</Label>
+          <Panel className="max-h-72 overflow-y-auto">
+            {agents.map((a) => (
+              <Item key={a.id} icon={<AgentAvatar agent={a} size={30} interactive={false} />} title={a.name} right={<Switch label={a.name} on={agentIds.includes(a.id)} onChange={(on) => setAgentIds(flip(agentIds, a.id, on))} />} />
+            ))}
+          </Panel>
+        </div>
+      )}
+      <Code mod={mod} />
+    </Dlg>
+  );
+}
+
+/** Write or paste a mod's file. */
+function Write({ start, onClose, onNext }: { start: string; onClose: () => void; onNext: (mod: ModPackage) => void }) {
+  const [text, setText] = useState(start);
+  const [wrong, setWrong] = useState<{ problem: string; details: string } | null>(null);
+  const next = () => {
+    const read = readMod(text);
+    if ("mod" in read) onNext(read.mod);
+    else setWrong(read);
+  };
+  return (
+    <Dlg
+      wide
+      title="Write a mod"
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!text.trim()} onClick={next}>
+            Next
+          </Button>
+        </>
+      }
+    >
+      {wrong && <Problem text={wrong.problem} details={wrong.details} />}
+      <AreaBox aria-label="The mod's file" value={text} onChange={(e) => (setText(e.target.value), setWrong(null))} spellCheck={false} className="min-h-72 font-mono text-xs!" />
+    </Dlg>
+  );
+}
+
+/** A mod in use: its words, its boxes and its buttons. */
+function Running({ mod, onClose }: { mod: InstalledMod; onClose: () => void }) {
   const [output, setOutput] = useState<ModOutput | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState<InstalledMod | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const load = () => api<InstalledMod[]>("GET", "/api/mods").then(setMods, e => setError(e.message));
-  useEffect(() => { void load(); }, []);
-  const preview = (text: string) => {
-    try { setDraft(ModPackage.parse(JSON.parse(text))); setSource(text); setGrants([]); setAgentIds([]); setError(null); }
-    catch { setError("That isn't a supported Bubble mod package (format bubble-mod, API version 1). Check its JSON and fields."); }
-  };
-  const install = async () => {
-    if (!draft || busy) return;
-    setBusy(true); setError(null);
-    try {
-      await api("POST", "/api/mods", { package: draft, grants, agentIds });
-      setDraft(null); setSource(""); await load();
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  };
-  const run = async (mod: InstalledMod, event = "open") => {
-    if (busy) return;
-    setSelected(mod); setBusy(true); setError(null);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const run = async (event: string) => {
+    setBusy(true);
+    setError(null);
     try {
       const result = await api<ModOutput>("POST", `/api/mods/${encodeURIComponent(mod.package.id)}/run`, { event, fields: event === "open" ? {} : fields });
-      setOutput(result); setFields(Object.fromEntries(result.fields.map(f => [f.id, f.value])));
-    } catch (e) { setError((e as Error).message); setOutput(null); }
-    finally { setBusy(false); }
+      setOutput(result);
+      setFields(Object.fromEntries(result.fields.map((f) => [f.id, f.value])));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
-  const change = async (method: string, mod: InstalledMod, action?: string) => {
-    setBusy(true); setError(null);
+  const opened = useRef(false);
+  useEffect(() => {
+    // once: opening can change what the mod remembers
+    if (opened.current) return;
+    opened.current = true;
+    void run("open");
+  }, []);
+  return (
+    <Dlg title={output?.title || mod.package.name} onClose={onClose}>
+      {error && <Problem text={error} />}
+      {!output && (busy ? <p role="status" className="px-1 text-[14px] text-muted">Opening…</p> : <Sec onClick={() => void run("open")}>Try again</Sec>)}
+      {output && (
+        <>
+          {output.text && <p className="whitespace-pre-wrap wrap-anywhere px-1 text-[14px] leading-[22px]">{output.text}</p>}
+          {output.fields.map((f) => (
+            <Labeled key={f.id} label={f.label}>
+              {(id) => <TextBox id={id} value={fields[f.id] ?? ""} onChange={(e) => setFields({ ...fields, [f.id]: e.target.value })} />}
+            </Labeled>
+          ))}
+          {output.actions.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {output.actions.map((a) => (
+                <Sec key={a.id} disabled={busy} onClick={() => void run(a.id)}>
+                  {a.label}
+                </Sec>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </Dlg>
+  );
+}
+
+/** Everything else there is to know about a mod, for someone who wants it. */
+function Details({ mod, onClose }: { mod: InstalledMod; onClose: () => void }) {
+  const agents = useStore((s) => s.agents);
+  const users = agents.filter((a) => mod.agentIds.includes(a.id)).map((a) => a.name);
+  return (
+    <Dlg title={mod.package.name} sub={mod.package.description} onClose={onClose}>
+      <Rows>
+        <FactRow label="It can" value={canLine(mod.grants)} wrap />
+        <FactRow label="Agents" value={users.join(", ") || "None"} wrap />
+        <FactRow label="Made by" value={`${mod.package.publisher} (not checked)`} wrap />
+        <FactRow label="Version" value={mod.package.version} />
+        {mod.published && <FactRow label="Listed for this workspace" value="Yes" />}
+        <FactRow label="Fingerprint" value={<span className="font-mono text-xs">{mod.hash}</span>} wrap />
+      </Rows>
+      <Code mod={mod.package} />
+    </Dlg>
+  );
+}
+
+type Open = { kind: "write"; start: string } | { kind: "access"; mod: ModPackage; before: InstalledMod | null } | { kind: "run" | "details" | "remove"; mod: InstalledMod };
+
+/** Community mods: small tools made by people, one row each. Everything about one is behind its "…". */
+export function ModsView() {
+  const owner = useStore((s) => s.me?.role === "owner");
+  const me = useStore((s) => s.me?.user.name);
+  const [mods, setMods] = useState<InstalledMod[] | null>(null);
+  const [problem, setProblem] = useState<{ text: string; details?: string } | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const load = () => api<InstalledMod[]>("GET", "/api/mods").then((m) => (setMods(m), setProblem(null)), (e) => setProblem({ text: e.message }));
+  useEffect(() => void load(), []);
+
+  const review = (mod: ModPackage) => {
+    setFailed(null);
+    setProblem(null);
+    setOpen({ kind: "access", mod, before: mods?.find((m) => m.package.id === mod.id) ?? null });
+  };
+  const choose = async (file: File) => {
+    if (file.size > MAX_FILE) return setProblem({ text: "That file is too big to be a mod." });
+    const read = readMod(await file.text().catch(() => ""));
+    if ("mod" in read) review(read.mod);
+    else setProblem({ text: read.problem, details: read.details });
+  };
+  const install = async (mod: ModPackage, grants: ModCapability[], agentIds: string[]) => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(null);
     try {
-      await api(method, `/api/mods/${encodeURIComponent(mod.package.id)}${action ? "/" + action : ""}`, {});
-      if (selected?.package.id === mod.package.id) { setSelected(null); setOutput(null); }
-      setRemoving(null); await load();
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+      await api("POST", "/api/mods", { package: mod, grants, agentIds });
+      setOpen(null);
+      await load();
+    } catch (e) {
+      setFailed((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   };
-  return <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-7">
-    <div className="mx-auto max-w-3xl space-y-5">
-      <button type="button" className={button} onClick={() => goBack({ view: "marketplace" })}>Back</button>
-      <div><h1 className="text-2xl font-bold">Community mods</h1><p className="mt-2 text-sm leading-6 text-muted">Small tools made by you and the community. Code runs in a limited JavaScript sandbox, with the memory permissions you approve. Agents can use only mods assigned to them.</p></div>
-      {error && <p role="alert" className="rounded-xl border border-bad/40 p-3 text-sm text-bad">{error}</p>}
-      {owner && <div className="flex flex-wrap gap-2">
-        <input ref={input} type="file" accept=".json,application/json" className="hidden" onChange={async e => {
-          const file = e.target.files?.[0]; if (!file) return;
-          if (file.size > 80_000) { setError("Mod packages must be smaller than 80 KB."); return; }
-          try { preview(await file.text()); } catch (problem) { setError((problem as Error).message); } finally { e.target.value = ""; }
-        }} />
-        <button type="button" className={button} onClick={() => input.current?.click()}>Import package</button>
-        <button type="button" className={button} onClick={() => preview(JSON.stringify(STARTER, null, 2))}>Make a starter mod</button>
-      </div>}
-      {owner && <details className="rounded-xl border border-line p-4" open={!!draft || undefined}>
-        <summary className="cursor-pointer text-sm font-semibold">Paste or edit a package</summary>
-        <textarea aria-label="Mod package JSON" className={`${field} mt-3 min-h-48 font-mono text-xs`} value={source} onChange={e => { setSource(e.target.value); setDraft(null); }} spellCheck={false} />
-        <button type="button" className={`${button} mt-2`} onClick={() => preview(source)}>Review package</button>
-        {draft && <div className="mt-4 space-y-3 text-sm">
-          <h2 className="font-semibold">{draft.name} · {draft.version}</h2><p>{draft.description}</p><p className="text-muted">Publisher: {draft.publisher} (unverified). Review the source above. Updates require a new version and a new permission review. Your existing mod data is kept.</p>
-          <fieldset className="space-y-2"><legend className="mb-2 font-semibold">Approve memory access</legend>
-            {!draft.capabilities.length && <p className="text-muted">No memory access requested. Only its own saved state.</p>}
-            {draft.capabilities.map(cap => <label key={cap} className="flex items-start gap-2"><input type="checkbox" checked={grants.includes(cap)} onChange={e => setGrants(e.target.checked ? [...grants, cap] : grants.filter(g => g !== cap))} />{CAPABILITY[cap]}</label>)}
-          </fieldset>
-          <fieldset className="space-y-2"><legend className="mb-2 font-semibold">Agents allowed to run it (optional)</legend>
-            {agents.map(a => <label key={a.id} className="flex items-center gap-2"><input type="checkbox" checked={agentIds.includes(a.id)} onChange={e => setAgentIds(e.target.checked ? [...agentIds, a.id] : agentIds.filter(id => id !== a.id))} />{a.name}</label>)}
-          </fieldset>
-          <div className="flex gap-2"><button type="button" className={button} disabled={busy} onClick={() => void install()}>Install with these permissions</button><button type="button" className={button} onClick={() => setDraft(null)}>Cancel</button></div>
-        </div>}
-      </details>}
-      {mods === null ? <p role="status">Loading mods… <button type="button" className="underline" onClick={() => void load()}>Retry</button></p> : !mods.length ? <p className="rounded-xl border border-dashed border-line p-5 text-sm text-muted">No community mods yet. Try the starter, or import a package someone shared with you.</p> : <div className="space-y-3">
-        {mods.map(mod => <article key={mod.package.id} className="space-y-3 rounded-xl border border-line p-4">
-          <div><h2 className="font-semibold">{mod.package.name} <span className="text-xs text-muted">{mod.package.version}</span></h2><p className="mt-1 text-sm text-muted">{mod.package.description}</p></div>
-          <p className="break-all font-mono text-xs text-muted" title="Content fingerprint, not a verified publisher signature">SHA-256: {mod.hash}</p>
-          <p className="text-xs text-muted">Approved: {mod.grants.join(", ") || "own state only"} · {mod.agentIds.length} agents</p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} disabled={busy} onClick={() => void run(mod)}>Open</button>
-            <button type="button" className={button} onClick={() => saveBlob(new Blob([JSON.stringify(mod.package, null, 2)], { type: "application/json" }), `${mod.package.id}.bubble-mod.json`)}>Download package</button>
-            {owner && <><button type="button" className={button} onClick={() => { preview(JSON.stringify(mod.package, null, 2)); setGrants(mod.grants); setAgentIds(mod.agentIds); }}>Permissions and update</button><button type="button" className={button} disabled={busy || mod.published} onClick={() => void change("POST", mod, "publish")}>{mod.published ? "Published to this workspace" : "Publish to workspace registry"}</button><button type="button" className={button} onClick={() => setRemoving(mod)}>Uninstall</button></>}
-          </div>
-        </article>)}
-      </div>}
-      {selected && <section aria-label={`Running ${selected.package.name}`} className="space-y-4 rounded-xl border border-line bg-card p-4">
-        <h2 className="text-lg font-semibold">{output?.title || selected.package.name}</h2>
-        {busy ? <p role="status">Running…</p> : output ? <>
-          <p className="whitespace-pre-wrap break-words text-sm">{output.text}</p>
-          {output.fields.map(f => <label key={f.id} className="block text-sm">{f.label}<input className={`${field} mt-1`} value={fields[f.id] ?? ""} onChange={e => setFields({ ...fields, [f.id]: e.target.value })} /></label>)}
-          <div className="flex flex-wrap gap-2">{output.actions.map(a => <button key={a.id} type="button" className={button} onClick={() => void run(selected, a.id)}>{a.label}</button>)}</div>
-        </> : <button type="button" className={button} onClick={() => void run(selected)}>Try again</button>}
-      </section>}
-      <p className="text-xs leading-5 text-muted">Workspace members can inspect installed package source. Publishing adds it to this workspace’s registry. Downloads contain code and metadata, never saved state or credentials. There is no public registry upload or automatic update. Uninstalling revokes execution and keeps saved state for reinstall.</p>
-      {removing && <RemoveConfirm name={removing.package.name} body="Its code and agent access will be removed. Saved mod data stays available if you reinstall this package ID." onCancel={() => setRemoving(null)} onRemove={() => void change("DELETE", removing)} />}
+  const change = async (method: "POST" | "DELETE", mod: InstalledMod, action = "") => {
+    setOpen(null);
+    try {
+      await api(method, `/api/mods/${encodeURIComponent(mod.package.id)}${action}`, {});
+      await load();
+    } catch (e) {
+      setProblem({ text: (e as Error).message });
+    }
+  };
+
+  const more = (mod: InstalledMod) => [
+    ...(owner ? [{ label: "Change access", onSelect: () => (setFailed(null), setOpen({ kind: "access" as const, mod: mod.package, before: mod })) }, { label: "Edit", onSelect: () => setOpen({ kind: "write" as const, start: asText(mod.package) }) }] : []),
+    { label: "Details", onSelect: () => setOpen({ kind: "details" as const, mod }) },
+    { label: "Save a copy", onSelect: () => saveBlob(new Blob([asText(mod.package)], { type: "application/json" }), `${mod.package.id}.bubble-mod.json`) },
+    ...(owner && !mod.published ? [{ label: "List for this workspace", onSelect: () => void change("POST", mod, "/publish") }] : []),
+    ...(owner ? (["divider", { label: "Remove", danger: true, onSelect: () => setOpen({ kind: "remove" as const, mod }) }] as const) : []),
+  ];
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center gap-2 px-[22px] pt-5 max-md:px-4 max-md:pt-[max(1rem,env(safe-area-inset-top))]">
+        <button type="button" className="-ml-2 grid size-[34px] place-items-center rounded-full text-ink outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40 max-md:size-11" aria-label="Back" onClick={() => goBack({ view: "marketplace" })}>
+          <ChevronLeft size={20} aria-hidden />
+        </button>
+        <h1 className="t-title min-w-0 flex-1 truncate">Community mods</h1>
+        {owner && (
+          <Menu
+            align="right"
+            items={[
+              { label: "Choose a file", icon: <FileUp size={15} />, onSelect: () => input.current?.click() },
+              { label: "Write one", icon: <PencilLine size={15} />, onSelect: () => setOpen({ kind: "write", start: asText({ ...STARTER, publisher: me ?? STARTER.publisher }) }) },
+            ]}
+            trigger={(shown, toggle) => (
+              <Add onClick={toggle} aria-expanded={shown} aria-haspopup="menu">
+                <Plus size={14} aria-hidden /> Add
+              </Add>
+            )}
+          />
+        )}
+        <input
+          ref={input}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) void choose(file);
+          }}
+        />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto w-full max-w-[592px] space-y-4 px-4 pt-5">
+          {problem && <Problem text={problem.text} details={problem.details} />}
+          {!mods && !problem && <p role="status" className="px-1 text-[14px] text-muted">Loading…</p>}
+          {!mods && problem && <Sec onClick={() => void load()}>Try again</Sec>}
+          {mods && !mods.length && <p className="px-1 text-[14px] text-muted">{owner ? "No mods yet. Ask an agent to make you one, or add a file someone sent you." : "No mods yet."}</p>}
+          {!!mods?.length && (
+            <Panel>
+              {mods.map((mod) => (
+                <Item
+                  key={mod.package.id}
+                  icon={
+                    <Tile>
+                      <Package size={19} strokeWidth={1.75} />
+                    </Tile>
+                  }
+                  title={<span className="line-clamp-2 whitespace-normal">{mod.package.name}</span>}
+                  children={<span className="line-clamp-2 text-sm text-faint">{mod.package.description}</span>}
+                  right={
+                    <span className="flex shrink-0 items-center gap-1">
+                      <Add aria-label={`Open ${mod.package.name}`} onClick={() => setOpen({ kind: "run", mod })}>
+                        Open
+                      </Add>
+                      <Menu
+                        align="right"
+                        items={more(mod)}
+                        trigger={(shown, toggle) => (
+                          <button type="button" className="ibtn max-md:size-11! pointer-coarse:size-11!" aria-label={`More for ${mod.package.name}`} title="More" aria-expanded={shown} aria-haspopup="menu" onClick={toggle}>
+                            <MoreHorizontal size={16} />
+                          </button>
+                        )}
+                      />
+                    </span>
+                  }
+                />
+              ))}
+            </Panel>
+          )}
+        </div>
+      </div>
+      {open?.kind === "write" && <Write start={open.start} onClose={() => setOpen(null)} onNext={review} />}
+      {open?.kind === "access" && <Access key={open.mod.id + open.mod.version} mod={open.mod} before={open.before} busy={busy} error={failed} onClose={() => setOpen(null)} onSave={(grants, agentIds) => void install(open.mod, grants, agentIds)} />}
+      {open?.kind === "run" && <Running mod={open.mod} onClose={() => setOpen(null)} />}
+      {open?.kind === "details" && <Details mod={open.mod} onClose={() => setOpen(null)} />}
+      {open?.kind === "remove" && <RemoveConfirm name={open.mod.package.name} body="It stops working for you and your agents. What it saved stays, in case you add it back." onCancel={() => setOpen(null)} onRemove={() => void change("DELETE", open.mod)} />}
     </div>
-  </div>;
+  );
 }

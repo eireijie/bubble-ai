@@ -191,7 +191,7 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
         )}
         {entries && entries.length > 0 && !grid && (
           <table className="w-full table-fixed border-collapse text-sm">
-            <thead className="@max-xl:sr-only">
+            <thead className="@max-3xl:sr-only">
               <tr className="h-9 text-left text-xs text-faint">
                 <th className="pl-6 pr-3 font-medium">Name</th>
                 <th className="w-[142px] pr-3 font-medium">Changed by</th>
@@ -206,32 +206,32 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
                   onContextMenu={openMenu(e)}
                   onClick={(ev) => !(ev.target as Element).closest("a,button") && location.assign(fileHref(e.path))}
                   {...dropOn(e.kind === "folder" && e.access === "edit" ? e.path : null, (on) => setOver(on ? e.path : null))}
-                  className={cx("group h-12 @max-xl:h-14 border-t border-line2 hover:bg-hover cursor-default", over === e.path && "bg-hover")}
+                  className={cx("group h-12 @max-3xl:h-14 border-t border-line2 hover:bg-hover cursor-default", over === e.path && "bg-hover")}
                 >
-                  <td className="pl-6 @max-xl:pl-4 pr-3 overflow-hidden">
+                  <td className="pl-6 @max-3xl:pl-4 pr-3 py-2 overflow-hidden">
                     <span className="flex items-center gap-3 min-w-0">
                       <FileIcon entry={e} />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2.5 min-w-0">
-                          <a data-row href={fileHref(e.path)} onKeyDown={keys(e)} title={e.name} className="truncate font-medium rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                          <a data-row href={fileHref(e.path)} onKeyDown={keys(e)} title={e.name} className="line-clamp-2 wrap-anywhere font-medium rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
                             {displayName(e.name)}
                           </a>
                           {e.id && writing.has(e.id) && <Writing agentId={writing.get(e.id)!} />}
                         </span>
-                        <span className="@xl:hidden flex items-center gap-1.5 text-xs text-muted min-w-0">
+                        <span className="@3xl:hidden flex items-center gap-1.5 text-xs text-muted min-w-0">
                           <ChangedBy entry={e} size={14} />
                           {e.updatedAt && <span className="shrink-0">· {whenLabel(e.updatedAt, new Date(), clock)}</span>}
                           {meta(e) && <span className="shrink-0">· {meta(e)}</span>}
                         </span>
                       </span>
-                      <span className="shrink-0 @xl:-my-1">{more(e)}</span>
+                      <span className="shrink-0 @3xl:-my-1">{more(e)}</span>
                     </span>
                   </td>
-                  <td className="@max-xl:hidden pr-3 overflow-hidden">
+                  <td className="@max-3xl:hidden pr-3 overflow-hidden">
                     <ChangedBy entry={e} />
                   </td>
-                  <td className="@max-xl:hidden pr-3 whitespace-nowrap overflow-hidden text-ellipsis">{whenLabel(e.updatedAt, new Date(), clock)}</td>
-                  <td className="@max-xl:hidden pr-6 text-right text-muted tabular-nums whitespace-nowrap">{meta(e)}</td>
+                  <td className="@max-3xl:hidden pr-3 whitespace-nowrap overflow-hidden text-ellipsis">{whenLabel(e.updatedAt, new Date(), clock)}</td>
+                  <td className="@max-3xl:hidden pr-6 text-right text-muted tabular-nums whitespace-nowrap">{meta(e)}</td>
                 </tr>
               ))}
             </tbody>
@@ -246,7 +246,7 @@ export function FolderView({ who, path, list, access, onBack, onNewDoc, onNewFol
                     <Thumb entry={e} />
                   </span>
                   <span className="block px-3 py-2">
-                    <span className="block truncate text-sm font-medium">{displayName(e.name)}</span>
+                    <span className="line-clamp-2 wrap-anywhere text-sm font-medium">{displayName(e.name)}</span>
                     <span className="block truncate text-xs text-muted">{e.id && writing.has(e.id) ? <Writing agentId={writing.get(e.id)!} /> : meta(e)}</span>
                   </span>
                 </a>

@@ -93,7 +93,7 @@ export function AgentHead({ agent, channelId, open, onClick }: { agent: Agent; /
   const line = base === "working" || base === "thinking" || base === "waiting" || base === "error"
     ? STATUS_LINE[base] ?? null
     : !agent.nodeId && harnessInfo(agent.harness)?.protocol !== "mcp" ? "Not set up"
-    : !devices ? "Checking connection…"
+    : !devices || devices.some((d) => d.id === agent.nodeId && !d.online && d.arriving) ? "Checking connection…"
     : !readiness.ready ? (/offline|paused/i.test(readiness.problem ?? "") ? "Offline" : "Setup needed")
     : agent.status === "offline" ? "Offline" : "Ready";
   return (

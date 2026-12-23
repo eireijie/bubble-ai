@@ -79,7 +79,7 @@ function BackOrClose({ back, label }: { back?: string; label: string }) {
 /** How its computer is doing, in a word, for the profile's Computer row. */
 export function computerWord(c: ComputerInfo | undefined, working: boolean): string {
   if (!c) return "None yet";
-  if (!c.online) return "Offline";
+  if (!c.online) return c.arriving ? "Connecting" : "Offline";
   if (c.paused) return "Paused";
   if (c.status === "starting") return "Starting";
   if (c.status === "stopped") return "Off";

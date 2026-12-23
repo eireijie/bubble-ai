@@ -34,7 +34,7 @@ const row = "flex items-center gap-2.5 h-8 max-md:h-11 pointer-coarse:h-11 mx-2 
 function Row({ to, selected, indent = 0, icon, name, count, strong, drop, children }: { to: string; selected?: boolean; indent?: number; icon: ReactNode; name: string; count?: number; strong?: boolean; drop?: string | null; children?: ReactNode }) {
   const [over, setOver] = useState(false);
   return (
-    <a href={to} aria-current={selected ? "page" : undefined} {...dropOn(drop ?? null, setOver)} style={{ paddingLeft: 10 + indent * 22 }} className={cx(row, selected ? "bg-(--selected)" : "hover:bg-hover", over && "ring-2 ring-info")}>
+    <a href={to} title={name} aria-current={selected ? "page" : undefined} {...dropOn(drop ?? null, setOver)} style={{ paddingLeft: 10 + indent * 22 }} className={cx(row, selected ? "bg-(--selected)" : "hover:bg-hover", over && "ring-2 ring-info")}>
       <span className="flex w-4 h-4 shrink-0 items-center justify-center text-muted" aria-hidden>
         {icon}
       </span>
@@ -145,7 +145,7 @@ export function Column({ who, path, selected, roots, places, trashCount, version
               <a key={e.path} href={fileHref(e.path)} onClick={() => setWords("")} className="flex items-start gap-2.5 mx-2 px-2.5 py-1.5 max-md:py-2.5 rounded-[8px] hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <FileIcon entry={e} size={16} className="mt-0.5" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[13px] max-md:text-[15px]">{displayName(e.name)}</span>
+                  <span className="line-clamp-2 wrap-anywhere text-[13px] max-md:text-[15px]">{displayName(e.name)}</span>
                   <span className="block truncate text-xs text-faint">
                     {crumbs(parentOf(e.path), who)
                       .map((c) => c.name)

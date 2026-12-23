@@ -6,7 +6,7 @@ import { notifyOn } from "./notifications.ts";
 import { agentColor } from "./components/ui.tsx";
 import { listOrgs, type Org } from "./orgs.ts";
 import { fillTimezone } from "./timezone.ts";
-import { agentReadiness } from "./devices.ts";
+import { agentReadiness, heardFromAgent } from "./devices.ts";
 
 export interface Me {
   kind: "user";
@@ -80,6 +80,8 @@ export interface LiveRun {
 /** A computer as the API returns it: who's on it, whether its device is online, how to watch it. */
 export type ComputerInfo = Computer & {
   online: boolean;
+  /** not online, but the hub only just started and its device hasn't called in yet */
+  arriving?: boolean;
   /** a device's own screen: whose it is (nobody else sees it) */
   ownerId: string | null;
   /** its device was paused there */
@@ -481,7 +483,9 @@ export const useStore = create<State>((set, get) => ({
       get().loadDiscussion(e.discussion.id);
     } else if (e.type === "agent_status") {
       // an agent created in another tab or through the API
-      if (!get().agents.some((a) => a.id === e.agentId)) get().refreshAgents();
+      const known = get().agents.find((a) => a.id === e.agentId);
+      if (!known) get().refreshAgents();
+      heardFromAgent(known, e.status);
       set((s) => ({
         agents: s.agents.map((a) => (a.id === e.agentId ? { ...a, status: e.status } : a)),
         live: e.status === "busy" ? s.live : Object.fromEntries(Object.entries(s.live).filter(([, r]) => r.agentId !== e.agentId)),
