@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@bubble-ai/core";
 import { ChannelView, Composer, chatHandoff, composerDrafts, onDraftsStorage, subscribeDrafts, syncDraftsFromStorage } from "./ChannelView.tsx";
-import { holdReplies, takeHeldReply } from "../desktopLaunch.ts";
+import { holdFiles, holdReplies, takeHeldFiles, takeHeldReply } from "../desktopLaunch.ts";
+import { uploadFile } from "../api.ts";
 
 const h = vi.hoisted(() => ({
   state: {} as any, refs: [] as { current: any }[], index: 0,
@@ -21,6 +22,7 @@ vi.mock("../store.ts", () => ({
   useNames: () => ({ agent: () => undefined }),
   usePrefs: () => ({ sendWith: "enter" }),
 }));
+vi.mock("../api.ts", async (original) => ({ ...await original<typeof import("../api.ts")>(), uploadFile: vi.fn() }));
 vi.mock("../theme.ts", () => ({ motionReduced: () => false }));
 vi.mock("../features.ts", () => ({ useFeature: () => false }));
 
@@ -383,5 +385,93 @@ describe("Expand from a pop-out: what its composers hand the main window", () =>
     // taken once; the thread's waits for the thread's composer
     expect(takeHeldReply("handoff", null)).toBeNull();
     expect(takeHeldReply("handoff", "t1")).toEqual({ ...reply, id: "m2" });
+  });
+});
+
+describe("files handed to a composer that is sending", () => {
+  const key = JSON.stringify(["handed", null]);
+  const store = new Map<string, string>();
+  const empty = { text: "", files: [], pending: [], sending: false, error: null, replyTo: null };
+  const render = () => {
+    h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
+    h.state.agents = []; h.state.me = { role: "owner" };
+    Composer({ channelId: "handed", placeholder: "hi" });
+    for (const effect of h.effects) try { effect(); } catch {}
+  };
+  const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: () => true, matchMedia: () => ({ matches: false }) });
+    vi.mocked(uploadFile).mockReset();
+    vi.mocked(uploadFile).mockImplementation(async (f: File) => ({ id: `id-${f.name}`, name: f.name, size: f.size }) as any);
+  });
+  afterEach(() => {
+    composerDrafts.delete(key);
+    takeHeldFiles("handed");
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps them held, with no error, while the message sends, and attaches them once it has", async () => {
+    composerDrafts.set(key, { ...empty, sending: true });
+    holdFiles("handed", [new File(["x"], "a.txt")]);
+    render();
+    await settle();
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(composerDrafts.get(key)?.error).toBeNull();
+    // still waiting for the composer, not lost
+    composerDrafts.set(key, { ...empty, sending: false });
+    render();
+    await settle();
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    expect(composerDrafts.get(key)?.files.map((f) => f.name)).toEqual(["a.txt"]);
+    expect(composerDrafts.get(key)?.error).toBeNull();
+  });
+
+  it("reports the chat busy in the gap after the send ends, until the files are taken", async () => {
+    composerDrafts.set(key, { ...empty, sending: true });
+    holdFiles("handed", [new File(["x"], "a.txt")]);
+    render();
+    composerDrafts.set(key, { ...empty, sending: false });
+    // the send is over but React hasn't re-run the effect yet
+    expect(chatHandoff("handed").busy).toBe(true);
+    const seen: boolean[] = [];
+    const stop = subscribeDrafts(() => seen.push(chatHandoff("handed").busy));
+    render();
+    stop();
+    // the take that follows notifies, and the chat is still busy (the upload is pending)
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(Boolean)).toBe(true);
+    await settle();
+    expect(chatHandoff("handed").busy).toBe(false);
+  });
+
+  it("never holds Expand up after a send that had no files waiting, or whose files went elsewhere", () => {
+    composerDrafts.set(key, { ...empty, sending: true });
+    render();
+    composerDrafts.set(key, { ...empty, sending: false });
+    expect(chatHandoff("handed").busy).toBe(false);
+    // files that waited for the send but were taken by something else: the waiting Expand still hears it's over
+    composerDrafts.set(key, { ...empty, sending: true });
+    holdFiles("handed", [new File(["x"], "a.txt")]);
+    render();
+    takeHeldFiles("handed");
+    composerDrafts.set(key, { ...empty, sending: false });
+    const seen: boolean[] = [];
+    const stop = subscribeDrafts(() => seen.push(chatHandoff("handed").busy));
+    render();
+    stop();
+    expect(seen).toEqual([false]);
+  });
+
+  it("says why when the 20-file limit is already full", async () => {
+    const files = Array.from({ length: 20 }, (_, i) => ({ id: `f${i}`, name: `f${i}`, size: 1 }));
+    store.set("wisp.drafts", JSON.stringify({ [key]: { text: "", files, replyTo: null } }));
+    syncDraftsFromStorage(true);
+    holdFiles("handed", [new File(["x"], "extra.txt")]);
+    render();
+    await settle();
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(composerDrafts.get(key)?.error).toBe("Attach up to 20 files per message.");
   });
 });

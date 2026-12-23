@@ -30,7 +30,7 @@ import { BannerSlot } from "../components/SuggestionBanner.tsx";
 import { linkPreviews, type LinkPreview } from "../linkPreview.ts";
 import type { CallRecord } from "../voice/CallScreen.tsx";
 import { takeDraft } from "../draft.ts";
-import { COMPOSER_FILES, COMPOSER_REPLY, takeHeldFiles, takeHeldReply } from "../desktopLaunch.ts";
+import { COMPOSER_FILES, COMPOSER_REPLY, hasHeldFiles, takeHeldFiles, takeHeldReply } from "../desktopLaunch.ts";
 import { didThings, roundAction } from "../chatTint.ts";
 import { AgentPanel, panelSheet, type AgentPanelTab } from "../components/AgentPanel.tsx";
 import { slashEnterAction } from "../slashCommand.ts";
@@ -1900,6 +1900,9 @@ function startReply(m: Message, name: string, threadId?: string) {
   window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS, { detail: key }));
 }
 
+/** Chats whose composer is holding back files from the desktop app until its message has sent (Expand waits for them too). */
+const filesAfterSend = new Set<string>();
+
 /**
  * What a chat's composers in this window hold that would go with it (Expand closes a pop-out): the
  * reply each had picked (not stored while nothing is typed), whether files are still going up or a
@@ -1907,7 +1910,7 @@ function startReply(m: Message, name: string, threadId?: string) {
  */
 export function chatHandoff(channelId: string) {
   const replies: { threadId: string | null; replyTo: ReplyTarget }[] = [];
-  let busy = false;
+  let busy = filesAfterSend.has(channelId);
   let errors = 0;
   for (const [key, d] of composerDrafts) {
     const [chat, threadId] = JSON.parse(key) as [string, string | null];
@@ -2028,16 +2031,29 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   useEffect(() => {
     if (threadId) return;
     const take = () => {
+      // attaching is refused while a message sends: leave the files where they are until it's done (this runs again then)
+      if (readDraft(draftKey(channelId)).sending) {
+        if (hasHeldFiles(channelId)) filesAfterSend.add(channelId);
+        return;
+      }
+      const waited = filesAfterSend.delete(channelId);
       const files = takeHeldFiles(channelId);
       if (files.length) {
-        void attachRef.current(files);
+        void attachRef.current(files); // says what it did to the draft at once, so a waiting Expand hears
         ta.current?.focus();
-      }
+      } else if (waited) draftListeners.forEach((notify) => notify());
     };
     take();
     const on = (e: Event) => (e as CustomEvent<string>).detail === channelId && take();
     window.addEventListener(COMPOSER_FILES, on);
     return () => window.removeEventListener(COMPOSER_FILES, on);
+  }, [channelId, threadId, sending]);
+  // a composer that goes away holds nothing back (not on every re-run: the gap after a send must stay busy until take() runs)
+  useEffect(() => {
+    if (threadId) return;
+    return () => {
+      if (filesAfterSend.delete(channelId)) draftListeners.forEach((notify) => notify());
+    };
   }, [channelId, threadId]);
 
   // a reply picked in a pop-out that was expanded here: this composer takes it up (the pop-out's is the newer choice)
@@ -2139,7 +2155,8 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     const sizeError = tooBig.length ? `${tooBig.length === 1 ? `"${tooBig[0].name}" is` : `${tooBig.length} files are`} over 100 MB, too large to attach.` : null;
     const selected = all.filter((f) => !tooBig.includes(f)).slice(0, Math.max(0, 20 - current.files.length - current.pending.length));
     if (!selected.length) {
-      if (sizeError) updateDraft((d) => ({ ...d, error: sizeError }));
+      // always say why nothing was attached (a waiting Expand also hears about it)
+      if (sizeError || tooBig.length < all.length) updateDraft((d) => ({ ...d, error: sizeError ?? "Attach up to 20 files per message." }));
       return;
     }
     const added = selected.map((f, i) => ({ key: `${Date.now()}-${i}`, name: f.name, size: f.size }));

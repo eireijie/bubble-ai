@@ -22,6 +22,9 @@ export function holdFiles(channelId: string, files: File[]) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(COMPOSER_FILES, { detail: channelId }));
 }
 
+/** Whether files wait for this chat's composer (they stay held). */
+export const hasHeldFiles = (channelId: string) => !!held.get(channelId)?.length;
+
 /** The files waiting for this chat's composer, once: they're gone after this. */
 export function takeHeldFiles(channelId: string): File[] {
   const files = held.get(channelId) ?? [];
