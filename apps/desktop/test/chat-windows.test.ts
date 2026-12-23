@@ -397,10 +397,10 @@ describe("a pop-out whose hub page won't load", () => {
     w.close();
     f.cw.open(f.req({ agentId: "a1" }));
     expect((await f.handlers.get("chat-window:take")!(f.from(f.windows[2]))).request.files).toHaveLength(0);
-    // a window that did load drops what it held, and switching servers drops everything
+    // a page that took what it held lets it go, and switching servers drops everything
     const g = fixture();
     g.cw.open(g.req({ agentId: "a2", files: [png] }));
-    g.windows[0].webContents.emit("did-finish-load");
+    await g.handlers.get("chat-window:take")!(g.from(g.windows[0]));
     g.windows[0].close();
     g.cw.open(g.req({ agentId: "a2" }));
     expect((await g.handlers.get("chat-window:take")!(g.from(g.windows[1]))).request.files).toHaveLength(0);
@@ -409,6 +409,16 @@ describe("a pop-out whose hub page won't load", () => {
     h.cw.closeAll();
     h.cw.open(h.req({ agentId: "a3" }));
     expect((await h.handlers.get("chat-window:take")!(h.from(h.windows[1]))).request.files).toHaveLength(0);
+  });
+
+  it("keeps what a loaded page never took (its workspace failed to load) for the next open", async () => {
+    const f = fixture();
+    f.cw.open(f.req({ agentId: "a1", files: [png], call: true }));
+    const w = f.windows[0];
+    w.webContents.emit("did-finish-load"); // the hub's page is up, but its workspace never loads, so nothing is taken
+    w.close();
+    f.cw.open(f.req({ agentId: "a1" }));
+    expect((await f.handlers.get("chat-window:take")!(f.from(f.windows[1]))).request).toMatchObject({ agentId: "a1", call: true, files: [png] });
   });
 });
 

@@ -7,7 +7,7 @@ const { mainFrameUrl, onOrigin, isPage } = require("./trust.cjs");
 const SIZE = { width: 420, height: 620 };
 const MIN = { width: 340, height: 460 };
 const GAP = 12;
-/** How many unloaded windows' requests are kept for the next open of the same chat. */
+/** How many closed windows' untaken requests are kept for the next open of the same chat. */
 const KEPT_MAX = 5;
 /** A window's place is saved this long after it stops moving. */
 const SAVE_AFTER = 400;
@@ -101,7 +101,7 @@ function createChatWindows(d) {
   const byKey = new Map();
   /** webContents → entry, for answering a window's own calls */
   const byContents = new Map();
-  /** key → a request a window closed on before its page ever loaded (files or a call), in memory only */
+  /** key → a request a window closed on before its page took it (files or a call), in memory only */
   const kept = new Map();
   let opened = 0;
   const offlinePage = d.offlinePage ?? path.join(__dirname, "chat-window-offline.html");
@@ -120,9 +120,11 @@ function createChatWindows(d) {
 
   const mergeRequests = (prev, next) => ({ ...next, call: !!(prev?.call || next.call), files: [...(prev?.files ?? []), ...(next.files ?? [])] });
 
+  // what a window closed on before its page took it: the hub page loading isn't enough (the workspace
+  // behind it can still fail), so only the page taking it, or a server switch, lets it go
   function keep(entry) {
     const p = entry.pending;
-    if (entry.loaded || entry.dropPending || !p || !(p.files?.length || p.call)) return;
+    if (entry.dropPending || !p || !(p.files?.length || p.call)) return;
     for (const k of entry.keys) {
       kept.set(k, p);
       if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value);
@@ -185,7 +187,7 @@ function createChatWindows(d) {
       webPreferences: { preload: d.preload, contextIsolation: true, sandbox: true, spellcheck: true },
     });
     const url = `${origin}/?compact=1#/${request.channelId ? `c/${encodeURIComponent(request.channelId)}` : ""}`;
-    const entry = { win, keys: new Set(keys), home, pinned, pending: request, webContents: win.webContents, url, loaded: false, failed: false, seq: 0 };
+    const entry = { win, keys: new Set(keys), home, pinned, pending: request, webContents: win.webContents, url, failed: false, seq: 0 };
     const why = (code) => (code === -106 ? "offline" : code === -7 || code === -118 ? "timeout" : "unreachable");
     const showOffline = (code) => {
       if (win.isDestroyed() || entry.failed) return;
@@ -205,9 +207,6 @@ function createChatWindows(d) {
     win.webContents.on("did-fail-load", (_e, code, _desc, failedUrl, isMainFrame) => {
       if (!isMainFrame || code === -3 || isPage(failedUrl ?? "", offlinePage)) return;
       showOffline(code);
-    });
-    win.webContents.on("did-finish-load", () => {
-      if (onOrigin(win.webContents.getURL?.() ?? win.webContents.mainFrame?.url ?? "", origin)) entry.loaded = true;
     });
     opened++;
     for (const k of keys) byKey.set(k, entry);
