@@ -13,7 +13,7 @@ vi.mock("./store.ts", () => ({ useStore: { getState: () => store.state } }));
 vi.mock("./api.ts", () => ({ api }));
 vi.mock("./router.ts", async (original) => ({ ...(await original<typeof import("./router.ts")>()), go: vi.fn() }));
 
-const { COMPOSER_FILES, expandRoute, holdFiles, launchChannel, launchFiles, launchTarget, runLaunch, takeHeldFiles } = await import("./desktopLaunch.ts");
+const { COMPOSER_FILES, expandRoute, holdFiles, launchChannel, launchFiles, launchTarget, mergeLaunch, runLaunch, takeHeldFiles } = await import("./desktopLaunch.ts");
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -85,5 +85,14 @@ describe("expanding a compact window", () => {
     const navigate = vi.fn();
     expect(await runLaunch({ agentId: null, channelId: "team", call: false, files: [], route: "#/c/team/t/t9" }, navigate)).toBe("team");
     expect(navigate).toHaveBeenCalledWith({ view: "chat", channelId: "team", threadId: "t9" });
+  });
+});
+
+describe("a failed request joined to the next", () => {
+  it("goes where the newer one says, with the earlier files first and a call either asked for", () => {
+    const a = { name: "a.txt", type: "text/plain", data: new Uint8Array([1]) };
+    const b = { name: "b.txt", type: "text/plain", data: new Uint8Array([2]) };
+    const merged = mergeLaunch({ agentId: "ada", channelId: null, call: true, files: [a] }, { agentId: null, channelId: "dm-ada", call: false, files: [b], route: null });
+    expect(merged).toEqual({ agentId: null, channelId: "dm-ada", call: true, files: [a, b], route: null });
   });
 });

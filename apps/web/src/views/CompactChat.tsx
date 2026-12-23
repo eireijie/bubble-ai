@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Maximize2, Pin, PinOff, X } from "lucide-react";
-import { expandRoute, runLaunch } from "../desktopLaunch.ts";
+import { expandRoute, mergeLaunch, runLaunch } from "../desktopLaunch.ts";
 import type { LaunchRequest } from "../desktop.ts";
 import { href, type Route } from "../router.ts";
 import { useNames, useStore } from "../store.ts";
@@ -34,37 +34,57 @@ export function CompactChat({ route }: { route: Route }) {
   const agentId = channel?.kind === "dm" ? (channel.name.split(":").pop() ?? null) : null;
   const title = agentId ? (names.agent(agentId)?.name ?? "Chat") : (channel?.name ?? "Bubble AI");
 
-  // a request that couldn't open its chat stays here (files and all) so Retry can run it again
-  const [failed, setFailed] = useState<{ req: LaunchRequest; reason: string } | null>(null);
+  // A request that couldn't open its chat stays here (files and all) so Retry can run it again. It is
+  // only ever let go by opening (Retry, or riding along with the next request) or by Dismiss: a newer
+  // request takes its files with it, and one failing while another is on its way still says so.
+  type Failure = { req: LaunchRequest; reason: string };
+  const [failed, showFailed] = useState<Failure | null>(null);
+  const failedNow = useRef<Failure | null>(null);
+  const setFailed = (f: Failure | null) => {
+    failedNow.current = f;
+    showFailed(f);
+  };
   const latest = useRef(0);
-  const launch = (req: LaunchRequest) => {
-    const mine = ++latest.current; // a newer request replaces this one's outcome
+  const live = useRef(true);
+  const launch = (next: LaunchRequest) => {
+    const held = failedNow.current;
+    const req = held ? mergeLaunch(held.req, next) : next;
+    const mine = ++latest.current; // only the newest says there's no agent; every failure is kept
     setFailed(null);
     setProblem(null);
     runLaunch(req, (target) => location.replace(href(target))).then(
-      (id) => { if (latest.current === mine && !id) setProblem("There's no agent to chat with yet."); },
-      (e) => { if (latest.current === mine) setFailed({ req, reason: failReason(e) }); },
+      (id) => { if (live.current && latest.current === mine && !id) setProblem("There's no agent to chat with yet."); },
+      (e) => {
+        if (!live.current) return;
+        const other = failedNow.current; // another request that failed meanwhile: both stay, as one
+        setFailed({ req: other ? mergeLaunch(other.req, req) : req, reason: failReason(e) });
+      },
     );
+  };
+  const retry = () => {
+    const f = failedNow.current;
+    if (!f) return;
+    setFailed(null);
+    launch(f.req);
   };
 
   // what this window was opened for (an agent's chat, files to attach, a call): taken once, and again when more arrives
   useEffect(() => {
     if (!bridge) return;
-    let live = true;
+    live.current = true;
     const take = () =>
       bridge.take().then(
         (r) => {
-          if (!live || !r) return;
+          if (!live.current || !r) return;
           setPinned(r.pinned);
           if (r.request) launch(r.request);
         },
-        (e) => live && setProblem((e as Error).message),
+        (e) => live.current && setProblem((e as Error).message),
       );
     void take();
     const off = bridge.onPending(() => void take());
     return () => {
-      live = false;
-      latest.current++;
+      live.current = false;
       off();
     };
   }, [bridge]);
@@ -109,7 +129,7 @@ export function CompactChat({ route }: { route: Route }) {
               Couldn't open that chat.
               {failed.reason && <> {failed.reason}</>}
             </span>
-            <button type="button" className="compact-retry" onClick={() => launch(failed.req)}>
+            <button type="button" className="compact-retry" onClick={retry}>
               Retry
             </button>
             <button type="button" className="compact-btn" onClick={() => setFailed(null)} aria-label="Dismiss" title="Dismiss">
@@ -127,7 +147,7 @@ export function CompactChat({ route }: { route: Route }) {
               Couldn't open this chat.
               {failed.reason && <> {failed.reason}</>}
             </p>
-            <button type="button" className="compact-retry" onClick={() => launch(failed.req)}>
+            <button type="button" className="compact-retry" onClick={retry}>
               Retry
             </button>
           </div>

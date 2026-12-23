@@ -58,6 +58,15 @@ export function launchTarget(req: Pick<LaunchRequest, "route" | "call">, channel
   return { view: "chat", channelId, threadId: null, ...(req.call ? { call: true } : {}) };
 }
 
+/**
+ * A request that couldn't open its chat, joined to the next one for the same window: the newer one
+ * says where to go, and the earlier one's files (and a call it asked for) come along, so nothing it
+ * carried is dropped because another request arrived.
+ */
+export function mergeLaunch(earlier: LaunchRequest, next: LaunchRequest): LaunchRequest {
+  return { ...next, call: earlier.call || next.call, files: [...(earlier.files ?? []), ...(next.files ?? [])] };
+}
+
 /** Open what the launcher asked for. Answers with the chat it opened, or null when there's none to open. */
 export async function runLaunch(req: LaunchRequest, navigate: (target: ChatRoute) => void = go): Promise<string | null> {
   const channelId = await launchChannel(req);

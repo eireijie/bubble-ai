@@ -98,6 +98,54 @@ describe("a compact window whose chat won't open", () => {
     expect(text(render())).not.toContain("Couldn't open this chat.");
   });
 
+  it("never drops a failed request's files: the next request takes them along", async () => {
+    api.mockRejectedValueOnce(new Error("Hub is offline")).mockResolvedValue({ id: "dm-new" });
+    await start();
+    // another file dropped on the same agent's window
+    const second = { agentId: "ada", channelId: null, call: false, files: [{ name: "b.txt", type: "text/plain", data: new Uint8Array([3]) }] };
+    (window as any).wispDesktop.chatWindow.take.mockResolvedValueOnce({ request: second, pinned: false });
+    pending!();
+    await flush();
+    expect(replaced).toEqual(["#/c/dm-new"]);
+    expect(takeHeldFiles("dm-new").map((f) => f.name)).toEqual(["a.txt", "b.txt"]);
+    expect(text(render())).not.toContain("Couldn't open");
+  });
+
+  it("keeps both requests' files when the next one fails too, and Retry sends them once each", async () => {
+    api.mockRejectedValueOnce(new Error("Hub is offline")).mockRejectedValueOnce(new Error("Still offline")).mockResolvedValue({ id: "dm-new" });
+    await start();
+    const second = { agentId: "ada", channelId: null, call: true, files: [{ name: "b.txt", type: "text/plain", data: new Uint8Array([3]) }] };
+    (window as any).wispDesktop.chatWindow.take.mockResolvedValueOnce({ request: second, pinned: false });
+    pending!();
+    await flush();
+    const tree = render();
+    expect(text(tree)).toContain("Still offline.");
+    find(tree, (n) => n.type === "button" && text(n) === "Retry").props.onClick();
+    await flush();
+    // one chat opened, as the call the second request asked for
+    expect(replaced).toEqual(["#/c/dm-new/call"]);
+    expect(takeHeldFiles("dm-new").map((f) => f.name)).toEqual(["a.txt", "b.txt"]);
+  });
+
+  it("still says an earlier request failed when a later one, started meanwhile, opens", async () => {
+    let fail!: (e: Error) => void;
+    api.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject))).mockResolvedValue({ id: "dm-new" });
+    await start();
+    const second = { agentId: "ada", channelId: null, call: false, files: [{ name: "b.txt", type: "text/plain", data: new Uint8Array([3]) }] };
+    (window as any).wispDesktop.chatWindow.take.mockResolvedValueOnce({ request: second, pinned: false });
+    pending!();
+    await flush();
+    expect(takeHeldFiles("dm-new").map((f) => f.name)).toEqual(["b.txt"]);
+    // the first, still on its way, fails now: said, and its file kept for Retry
+    fail(new Error("Hub is offline"));
+    await flush();
+    const tree = render();
+    expect(text(tree)).toContain("Couldn't open this chat. Hub is offline.");
+    find(tree, (n) => n.type === "button" && text(n) === "Retry").props.onClick();
+    await flush();
+    expect(takeHeldFiles("dm-new").map((f) => f.name)).toEqual(["a.txt"]);
+  });
+
   it("says so above a chat already open here, with Retry and a way to dismiss it", async () => {
     route = { view: "chat", channelId: "dm-ada", threadId: null };
     store.state.channels = [{ id: "dm-ada", kind: "dm", name: "dm:u1:ada" }];
