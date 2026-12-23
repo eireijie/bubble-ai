@@ -161,7 +161,8 @@ struct FieldCard: View {
       Text(label).font(.system(size: 13)).foregroundStyle(Palette.faint)
       Group {
         if lines.upperBound > 1 {
-          TextField(prompt, text: $text, axis: .vertical).lineLimit(lines)
+          // instructions run to thousands of words: never TextField(axis: .vertical) (see PlainTextBox)
+          PlainTextBox(placeholder: prompt, text: $text, font: monospaced ? .monospacedSystemFont(ofSize: 15, weight: .regular) : .systemFont(ofSize: 17), lines: lines, label: label, plain: lowercase)
         } else {
           TextField(prompt, text: $text)
         }

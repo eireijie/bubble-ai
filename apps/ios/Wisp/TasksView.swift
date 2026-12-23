@@ -364,7 +364,7 @@ struct TaskStatusEditor: View {
       Picker("Status", selection: $status) {
         Text("To do").tag("open"); Text("In progress").tag("in_progress"); Text("Done").tag("done"); Text("Failed").tag("failed")
       }
-      TextField("Result", text: $result, axis: .vertical).lineLimit(5...20)
+      PlainTextBox(placeholder: "Result", text: $result, font: .preferredFont(forTextStyle: .body), lines: 5...20)
       Text("The title, details and assignee are fixed once a task is handed off.").font(.footnote).foregroundStyle(.secondary)
     }.onAppear { status = task.status; result = task.result ?? "" }
   }
@@ -413,9 +413,8 @@ struct NewTaskView: View {
             TextField("What needs doing?", text: $title)
               .font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
               .focused($titleFocused).padding(.horizontal, 18).frame(height: 54)
-            TextField("Details", text: $brief, axis: .vertical)
-              .font(.system(size: 15)).foregroundStyle(Palette.text)
-              .lineLimit(4...10).padding(.horizontal, 18).padding(.vertical, 14).frame(minHeight: 110, alignment: .topLeading)
+            PlainTextBox(placeholder: "Details", text: $brief, lines: 4...10)
+              .padding(.horizontal, 18).padding(.vertical, 14).frame(minHeight: 110, alignment: .topLeading)
           }
           if let solo {
             Text("\(solo.name) will do this.").font(.system(size: 15)).foregroundStyle(Palette.text).padding(.horizontal, 6)

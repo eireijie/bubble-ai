@@ -42,10 +42,7 @@ struct ComputerClipboardView: View {
         }
 
         Section {
-          TextField("Paste text or a link here", text: $draft, axis: .vertical)
-            .lineLimit(3...8)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+          PlainTextBox(placeholder: "Paste text or a link here", text: $draft, font: .preferredFont(forTextStyle: .body), lines: 3...8, plain: true)
           Button("Paste from this iPhone", systemImage: "doc.on.clipboard") {
             if let text = UIPasteboard.general.string, !text.isEmpty { draft = text } else { message = ("Nothing copied on this iPhone", true) }
           }

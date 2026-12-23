@@ -58,6 +58,9 @@ struct SlashGroup: Identifiable {
 }
 
 enum SlashQuery {
+  /** compiled once: the message bar parses several times per key */
+  private static let regex = try? NSRegularExpression(pattern: #"^\s*(?:@([\w-]+)\s+)?/([\w:.-]*)\z"#)
+
   struct Parsed: Equatable {
     var handle: String?
     var query: String
@@ -65,7 +68,7 @@ enum SlashQuery {
 
   /** "/que" (or "@poopy /que") from the start of the message up to the caret, or nil when the menu shouldn't show. */
   static func parse(_ beforeCaret: String) -> Parsed? {
-    guard let regex = try? NSRegularExpression(pattern: #"^\s*(?:@([\w-]+)\s+)?/([\w:.-]*)\z"#) else { return nil }
+    guard let regex else { return nil }
     let ns = beforeCaret as NSString
     guard let m = regex.firstMatch(in: beforeCaret, range: NSRange(location: 0, length: ns.length)) else { return nil }
     let handle = m.range(at: 1).location == NSNotFound ? nil : ns.substring(with: m.range(at: 1)).lowercased()

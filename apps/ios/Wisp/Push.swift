@@ -43,6 +43,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
     // set before launch finishes, so a tap that opened the app is delivered
     UNUserNotificationCenter.current().delegate = self
+    #if DEBUG
+    HangMeter.shared.start()
+    #endif
     // an agent checking back: answer it from the notification
     let reply = UNTextInputNotificationAction(identifier: CheckbackPush.reply, title: "Reply", options: [], textInputButtonTitle: "Send", textInputPlaceholder: "Reply")
     UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: CheckbackPush.category, actions: [reply], intentIdentifiers: [])])
@@ -53,12 +56,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   }
 
   /** A silent push: the hub asking where this phone is for an agent (Apple), or saying widgets changed. */
-  func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-    guard let w = Route.payload(userInfo) else { return .noData }
+  func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+    guard let w = Route.payload(userInfo) else { return completionHandler(.noData) }
+    let kind = w["kind"] as? String
+    let request = w["requestId"] as? String
     // custom widgets changed, or a push the hub marked for a phone with widgets
-    if w["kind"] as? String == "widgets" || w["widgets"] as? Bool == true { return await WidgetSync.shared.refresh() ? .newData : .noData }
-    guard w["kind"] as? String == "apple_location" else { return .noData }
-    return await AppleLocation.shared.report(requestId: w["requestId"] as? String) ? .newData : .failed
+    let widgets = kind == "widgets" || w["widgets"] as? Bool == true
+    guard widgets || kind == "apple_location" else { return completionHandler(.noData) }
+    // not the `async` form: that calls the handler from any thread (see didReceive below)
+    Task { @MainActor in
+      if widgets { completionHandler(await WidgetSync.shared.refresh() ? .newData : .noData) }
+      else { completionHandler(await AppleLocation.shared.report(requestId: request) ? .newData : .failed) }
+    }
   }
 
   func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
@@ -90,15 +99,22 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
   }
 
-  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-    // typed into a check-back's Reply: send it to that chat without opening anything
-    if response.actionIdentifier == CheckbackPush.reply, let text = (response as? UNTextInputNotificationResponse)?.userText,
-       let channel = CheckbackPush.channel(response.notification.request.content.userInfo) {
-      await store.replyFromNotification(text, channelId: channel)
-      return
+  /**
+   * A tapped notification, or a reply typed into one. The completion-handler form, not `async`: Swift calls the
+   * handler of an async one from whatever thread it ends on, and UIKit ends the app if that isn't the main thread
+   * (a reply sent while the app is in the background).
+   */
+  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+    let info = response.notification.request.content.userInfo
+    let reply = response.actionIdentifier == CheckbackPush.reply ? (response as? UNTextInputNotificationResponse)?.userText : nil
+    let channel = CheckbackPush.channel(info), route = Route(info)
+    nonisolated(unsafe) let done = completionHandler
+    Task { @MainActor in
+      // typed into a check-back's Reply: send it to that chat without opening anything
+      if let reply, let channel { await store.replyFromNotification(reply, channelId: channel) }
+      else if let route { store.route = route }
+      done()
     }
-    guard let route = Route(response.notification.request.content.userInfo) else { return }
-    await MainActor.run { store.route = route }
   }
 }
 

@@ -32,7 +32,7 @@ struct AppleApprovalCard: View {
   @State private var draft = ""
   @State private var busy = false
   @State private var error: String?
-  @FocusState private var focused: Bool
+  @State private var focused = false
 
   private var pending: Bool { approval.status == "pending" }
   private var animation: Animation { Motion.pick(Motion.soft, reduceMotion) }
@@ -88,14 +88,10 @@ struct AppleApprovalCard: View {
 
   @ViewBuilder private func bubbleView(_ text: String) -> some View {
     if editing {
-      TextField("Text", text: $draft, axis: .vertical)
-        .lineLimit(1...8)
-        .font(.system(size: 15))
-        .focused($focused)
+      PlainTextBox(placeholder: "Text", text: $draft, font: .systemFont(ofSize: 15), lines: 1...8, focused: $focused, identifier: "apple-edit-text")
         .padding(.horizontal, 12).padding(.vertical, 9)
         .background(Palette.control, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Palette.accent, lineWidth: 1.5))
-        .accessibilityIdentifier("apple-edit-text")
         .onAppear { focused = true }
         .transition(.opacity)
     } else {

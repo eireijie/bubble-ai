@@ -243,6 +243,8 @@ struct SVGShape: Shape, Sendable {
     var delta = atan2((-y1 - cy1) / ry, (-x1 - cx1) / rx) - t1
     if sweep && delta < 0 { delta += 2 * .pi }
     if !sweep && delta > 0 { delta -= 2 * .pi }
+    // a radius too big to square makes this NaN, which Int() traps on
+    guard delta.isFinite, rx.isFinite, ry.isFinite, cx.isFinite, cy.isFinite else { path.addLine(to: p1); return }
     let n = max(1, Int(ceil(abs(delta) / (.pi / 2))))
     let step = delta / CGFloat(n), h = 4 / 3 * tan(step / 4)
     func at(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: c * rx * x - s * ry * y + cx, y: s * rx * x + c * ry * y + cy) }
