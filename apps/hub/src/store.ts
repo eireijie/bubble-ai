@@ -1,6 +1,7 @@
 import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
+import { safeApproval } from "./url-userinfo.ts";
 
 /** Runs nobody wrote a message for: a background check, or a memory pass after recent work. Both count against the background allowance. */
 /** `greet`: a new agent writing its own first hello (greeting.ts); posted like a reply, as the setup's first message. */
@@ -1671,8 +1672,12 @@ type ApprovalRow = {
   move_json?: string | null;
 };
 
+/**
+ * An approval as everyone reads it. A login card keeps a copy of the item's name and site from when it was
+ * asked, which an earlier build saved as it was: safeApproval shows it the way the Vault shows names.
+ */
 function toApproval(r: ApprovalRow): Approval {
-  return {
+  return safeApproval({
     id: r.id,
     workspaceId: r.workspace_id,
     agentId: r.agent_id,
@@ -1692,7 +1697,7 @@ function toApproval(r: ApprovalRow): Approval {
     device: r.device_json ? JSON.parse(r.device_json) : null,
     mods: r.mods_json ? JSON.parse(r.mods_json) : null,
     move: r.move_json ? JSON.parse(r.move_json) : null,
-  };
+  });
 }
 
 type RoutineRow = {

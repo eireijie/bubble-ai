@@ -5,7 +5,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
-import { cleanSavedName, hasEmbeddedCredentials, hasUserinfo, HIDDEN, safeName, scrubCredentials, stripUserinfo } from "../src/url-userinfo.ts";
+import { cleanSavedName, hasEmbeddedCredentials, hasUserinfo, HIDDEN, safeApproval, safeName, scrubCredentials, stripUserinfo } from "../src/url-userinfo.ts";
 import { encryptBackup } from "../src/vault-transfer.ts";
 
 /** A sign-in written into an address (https://user:secret@host) never lands in plain-text Vault metadata. */
@@ -681,10 +681,13 @@ describe("names an import cut at 200, with emoji, and real 200-character names",
       expect(cleanSavedName(real), tail).toBe(real);
     }
     // short names: real addresses show as they are; only a sign-in shape is hidden, and nothing is rewritten
-    for (const n of ["Router http://192.168.1.1:8080", "Dev http://localhost:3000", "Wiki https://wiki.example.com - note: shared", "Box http://[::1]:8080", "Gmail", "Site https://example.com:443"]) {
+    for (const n of ["Router http://192.168.1.1:8080", "Dev http://localhost:3000", "Box http://[::1]:8080", "Gmail", "Site https://example.com:443"]) {
       expect(safeName(n)).toBe(n);
       expect(cleanSavedName(n)).toBe(n);
     }
+    // a colon in an address's end that isn't a plain host and port could be `user:` and the start of a password
+    expect(safeName("Wiki https://wiki.example.com - note: shared")).toBe(`Wiki https://${HIDDEN}`);
+    expect(cleanSavedName("Wiki https://wiki.example.com - note: shared")).toBe("Wiki https://wiki.example.com - note: shared");
     expect(safeName("Server https://admin:hunter2")).toBe(`Server https://${HIDDEN}`);
     expect(cleanSavedName("Server https://admin:hunter2")).toBe("Server https://admin:hunter2");
     // shown names read the same shown again (an edit sending one back keeps the saved name)
@@ -734,5 +737,283 @@ describe("names an import cut at 200, with emoji, and real 200-character names",
     const ren = await b.call("PATCH", "/api/vault/items/port", b.owner, { name: "Renamed" });
     expect(ren.statusCode, ren.body).toBe(200);
     expect(savedName(b, "port")).toBe("Renamed");
+  });
+});
+
+describe("cut names whatever their length: trimmed cuts, an @ inside the password, no @host", () => {
+  // the reviewer's case: cut at 200 inside a password with spaces in it, then trimmed to 176
+  const TRIM_CUT = ("x".repeat(145) + " https://alice:p@SECRETFRAGMENT" + " ".repeat(80) + "@example.com").slice(0, 200).trim();
+  // an @ inside the password, the name short (the cut ended in spaces that were trimmed)
+  const AT_SHORT = "Box https://alice:p@SECRETFRAGMENT";
+  const AT_TWICE = "Box https://alice:p@SECRET@FRAGMENT";
+  const AT_FIRST = "Box https://@SECRETFRAGMENT";
+  const NO_HOST = "Box https://alice:SECRETFRAGMENT";
+  const noFragment = (text: string, where = "") => {
+    expect(text, where).not.toMatch(/SECRET|FRAGMENT|URLSECRET/);
+    expect(text, where).not.toContain("alice");
+  };
+  const insert = (b: Box, id: string, name: string) => {
+    const now = new Date().toISOString();
+    b.hub.store.db
+      .prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at, url, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(id, b.ws, "login", name, "example.com", "bob", "[]", "[]", b.hub.secrets.seal({ password: "pw-real" }), null, now, now, null, "[]");
+    b.hub.store.db
+      .prepare("INSERT INTO vault_audit (id, workspace_id, item_ref, item_name, action, agent_id, actor_kind, actor_id, detail, at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(`aud-${id}`, b.ws, `vault:${id}`, name, "create", null, "user", null, "", now);
+  };
+  const savedName = (b: Box, id: string) => (b.hub.store.db.prepare("SELECT name FROM vault_items WHERE id = ?").get(id) as { name: string }).name;
+
+  it("the reviewer's trimmed cut is what it says", () => {
+    expect(TRIM_CUT).toHaveLength(176);
+    expect(TRIM_CUT.endsWith("https://alice:p@SECRETFRAGMENT")).toBe(true);
+    // scrubbing only the sign-in leaves the password's rest reading as a host
+    expect(scrubCredentials(TRIM_CUT).endsWith("https://SECRETFRAGMENT")).toBe(true);
+  });
+
+  it("safeName hides, and cleanSavedName cuts back, every such name at any length", () => {
+    for (const n of [TRIM_CUT, AT_SHORT, AT_TWICE, AT_FIRST, NO_HOST]) {
+      noFragment(safeName(n), n);
+      expect(safeName(n).endsWith(`https://${HIDDEN}`), n).toBe(true);
+      // what startup saves never shows a fragment either, and reads the same shown again
+      noFragment(safeName(cleanSavedName(n)), n);
+      expect(safeName(safeName(n))).toBe(safeName(n));
+    }
+    expect(cleanSavedName(TRIM_CUT)).toBe("x".repeat(145) + " https://");
+    expect(cleanSavedName(AT_SHORT)).toBe("Box https://");
+    expect(cleanSavedName(AT_TWICE)).toBe("Box https://");
+    // no sign-in to take out: kept as saved, hidden when shown
+    expect(cleanSavedName(AT_FIRST)).toBe(AT_FIRST);
+    expect(cleanSavedName(NO_HOST)).toBe(NO_HOST);
+    // a complete sign-in with a path after it isn't at the end of the name: only the sign-in goes
+    expect(safeName("Bank https://alice:pw@example.com/login")).toBe("Bank https://example.com/login");
+    expect(cleanSavedName("Bank https://alice:pw@example.com/login")).toBe("Bank https://example.com/login");
+    // names that can't hold a sign-in still show
+    for (const n of ["Router http://192.168.1.1:8080", "Docs https://example.com is the site", "Plain https://example.com", "Dev (http://localhost:3000)"]) expect(safeName(n), n).toBe(n);
+    // a sign-in with only a username has no password to cut: just the username goes, the host stays
+    for (const [n, out] of [["https://git@github.com", "https://github.com"], ["Repo ssh://git@github.com", "Repo ssh://github.com"]]) {
+      expect(safeName(n), n).toBe(out);
+      expect(cleanSavedName(n), n).toBe(out);
+    }
+    // odd text whose shown form ends in another such address still reads the same shown again
+    for (const n of ["-ws://\u2026:b\t@\\http:http:http:", "a https://b:c@d https://e:f", "x http://:@ y http:a:b"]) expect(safeName(safeName(n)), JSON.stringify(n)).toBe(safeName(n));
+    // a dotless host:port can't be told from `user:secret`: hidden when shown, kept as saved
+    expect(safeName("NAS http://nas:5000")).toBe(`NAS http://${HIDDEN}`);
+    expect(cleanSavedName("NAS http://nas:5000")).toBe("NAS http://nas:5000");
+  });
+
+  it("no cut of a sign-in, trimmed or not, ever shows a piece of its password", () => {
+    const pass = "PWa@PWb PWc";
+    for (const prefix of ["", "x".repeat(20), "Bank (", "😀 "]) {
+      for (const pad of [0, 3, 40]) {
+        const full = `${prefix} https://alice:${pass}${" ".repeat(pad)}@example.com/login`;
+        const start = full.indexOf("alice:") + "alice:".length;
+        for (let k = start + 1; k <= full.length; k++) {
+          const cut = full.slice(0, k);
+          for (const name of [cut, cut.trim()]) {
+            // shown as saved, and as saved after startup (which keeps a name with no complete sign-in as it is)
+            expect(safeName(name), JSON.stringify(name)).not.toContain("PW");
+            expect(safeName(cleanSavedName(name)), JSON.stringify(name)).not.toContain("PW");
+            // startup never leaves a fragment where a complete sign-in was
+            if (hasEmbeddedCredentials(name)) expect(cleanSavedName(name), JSON.stringify(name)).not.toContain("PW");
+          }
+        }
+      }
+    }
+  });
+
+  it("every read hides them before startup runs, startup cuts them back, and an edit keeping the name doesn't uncover them", async () => {
+    const b = await makeBox();
+    const agentId = await agentFor(b);
+    insert(b, "trim", TRIM_CUT);
+    insert(b, "at", AT_SHORT);
+    insert(b, "nohost", NO_HOST);
+    for (const [where, text] of Object.entries({ ...(await surfaces(b, agentId)), items: JSON.stringify(await items(b)) })) noFragment(text, where);
+    for (const q of ["SECRET", "FRAGMENT", "alice"]) noFragment(JSON.stringify((await b.call("GET", `/api/vault/link-targets?q=${q}`, b.owner)).json()), `search ${q}`);
+    noFragment(b.hub.vaultItems.find(b.ws, "vault:trim").name);
+
+    // an edit that sends the name back as shown saves it cleaned, never scrubbed down to the fragment
+    const shownName = (await items(b)).find((i) => i.id === "at")!.name;
+    const res = await b.call("PATCH", "/api/vault/items/at", b.owner, { name: shownName, username: "carol" });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(savedName(b, "at")).toBe("Box https://");
+    noFragment(res.body);
+
+    expect(b.hub.vaultItems.scrubSaved()).toBe(1);
+    expect(savedName(b, "trim")).toBe("x".repeat(145) + " https://");
+    expect(savedName(b, "nohost")).toBe(NO_HOST);
+    expect(JSON.stringify(b.hub.store.db.prepare("SELECT name FROM vault_items WHERE id != 'nohost'").all())).not.toMatch(/SECRET|FRAGMENT/);
+    expect(JSON.stringify(b.hub.store.db.prepare("SELECT item_name FROM vault_audit WHERE item_ref != 'vault:nohost'").all())).not.toMatch(/SECRET|FRAGMENT/);
+    for (const [where, text] of Object.entries({ ...(await surfaces(b, agentId)), items: JSON.stringify(await items(b)) })) noFragment(text, where);
+    expect(b.hub.vaultItems.exportAll(b.ws).find((i) => i.id === "trim")!.name).toBe("x".repeat(145) + " https://");
+    expect(b.hub.vaultItems.scrubSaved()).toBe(0);
+  });
+});
+
+describe("approval cards an earlier build saved", () => {
+  const EMOJI_CUT = ("😀 https://alice:" + "SECRET".repeat(40) + "@example.com").slice(0, 200);
+  const TRIM_CUT = ("x".repeat(145) + " https://alice:p@SECRETFRAGMENT" + " ".repeat(80) + "@example.com").slice(0, 200).trim();
+  const RAW_SITE = "https://alice:URLSECRET@api.example.com";
+  const noFragment = (text: string, where = "") => {
+    expect(text, where).not.toMatch(/SECRET|FRAGMENT/);
+    expect(text, where).not.toContain("alice");
+  };
+  const setup = async () => {
+    const b = await makeBox();
+    const agentId = await agentFor(b);
+    const now = new Date().toISOString();
+    b.hub.store.db
+      .prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at, url, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run("emoji", b.ws, "login", EMOJI_CUT, RAW_SITE, "bob", "[]", "[]", b.hub.secrets.seal({ password: "pw-real" }), null, now, now, null, "[]");
+    const owner = (b.hub.store.db.prepare("SELECT user_id FROM memberships WHERE workspace_id = ? AND role = 'owner'").get(b.ws) as { user_id: string }).user_id;
+    const where = b.hub.whereIs(agentId)!;
+    const card = (itemId: string, title: string) =>
+      b.hub.store.createApproval({
+        workspaceId: b.ws,
+        agentId,
+        ...where,
+        summary: `Use the ${title} login`,
+        details: `sign in to ${RAW_SITE}`,
+        login: { itemId, title, site: RAW_SITE, username: "bob", source: "bubble", ownerId: owner, requestedBy: null },
+      });
+    const live = card("vault:emoji", EMOJI_CUT);
+    const gone = card("vault:deleted", TRIM_CUT);
+    const raw = (id: string) => JSON.stringify(b.hub.store.db.prepare("SELECT summary, details, login_json FROM approvals WHERE id = ?").get(id));
+    return { b, agentId, owner, where, live, gone, raw };
+  };
+
+  it("the saved cards hold the fragments (what an earlier build left)", async () => {
+    const { live, gone, raw } = await setup();
+    expect(raw(live.id)).toMatch(/SECRET/);
+    expect(raw(gone.id)).toMatch(/FRAGMENT/);
+    expect(raw(live.id)).toContain("URLSECRET");
+  });
+
+  it("reads, the API, decisions and the agent's answer never show them, before and after startup", async () => {
+    const { b, agentId, live, gone, raw } = await setup();
+    const check = async (stage: string) => {
+      noFragment(JSON.stringify((await b.call("GET", "/api/approvals", b.owner)).json()), `${stage} list`);
+      noFragment(JSON.stringify((await b.call("GET", `/api/approvals/${live.id}`, b.owner)).json()), `${stage} get live`);
+      noFragment(JSON.stringify((await b.call("GET", `/api/approvals/${gone.id}`, b.owner)).json()), `${stage} get gone`);
+      noFragment(JSON.stringify(b.hub.store.approvals(b.ws)), `${stage} store`);
+      // decide() reads what it's given as shown, even a card read straight from the row
+      const rawCard = (id: string) => {
+        const r = b.hub.store.db.prepare("SELECT * FROM approvals WHERE id = ?").get(id) as Record<string, string>;
+        return { ...b.hub.store.approval(id)!, summary: r.summary, details: r.details, login: JSON.parse(r.login_json) };
+      };
+      noFragment(await b.hub.vaultItems.decide(rawCard(live.id), false, false, "u"), `${stage} deny live`);
+      noFragment(await b.hub.vaultItems.decide(rawCard(gone.id), false, false, "u"), `${stage} deny gone`);
+      noFragment(await b.hub.vaultItems.decide(rawCard(gone.id), true, false, "u"), `${stage} allow gone`);
+      noFragment(JSON.stringify(b.hub.vaultItems.history(b.ws, undefined, 500)), `${stage} audit`);
+    };
+    await check("before startup");
+    // the card shows the item's site and name as the Vault shows them
+    const shown = (await b.call("GET", `/api/approvals/${live.id}`, b.owner)).json();
+    expect(shown.login.site).toBe("api.example.com");
+    expect(shown.details).toBe("sign in to api.example.com");
+    expect(shown.summary).toBe(`Use the 😀 https://${HIDDEN} login`);
+
+    // startup saves the cards as shown
+    b.hub.vaultItems.scrubSaved();
+    noFragment(raw(live.id), "saved live");
+    noFragment(raw(gone.id), "saved gone");
+    await check("after startup");
+    // and a second run has nothing left to do with them
+    const before = raw(live.id);
+    b.hub.vaultItems.scrubSaved();
+    expect(raw(live.id)).toBe(before);
+
+    // answering through the API: the decision and what the agent is told
+    const res = await b.call("POST", `/api/approvals/${live.id}/decide`, b.owner, { approve: false });
+    expect(res.statusCode, res.body).toBe(200);
+    noFragment(res.body, "decide");
+    await new Promise((r) => setTimeout(r, 50));
+    noFragment(JSON.stringify(b.hub.store.db.prepare("SELECT body FROM messages").all()), "messages");
+    void agentId;
+  });
+
+  it("an answer through the API before startup cleans them tells the agent nothing of them", async () => {
+    const { b, gone } = await setup();
+    const res = await b.call("POST", `/api/approvals/${gone.id}/decide`, b.owner, { approve: false });
+    expect(res.statusCode, res.body).toBe(200);
+    noFragment(res.body, "decide");
+    await new Promise((r) => setTimeout(r, 50));
+    noFragment(JSON.stringify(b.hub.store.db.prepare("SELECT body FROM messages").all()), "messages");
+    noFragment(JSON.stringify(b.hub.vaultItems.history(b.ws, undefined, 500)), "audit");
+  });
+
+  it("the background check's list of cards still waiting names them as shown", async () => {
+    const { b, agentId, where } = await setup();
+    const text = await b.hub.background.promptSection({ id: "run-x", agentId, channelId: where.channelId, requestedBy: null });
+    expect(text).toContain("Still waiting for an OK on:");
+    noFragment(text, "background prompt");
+  });
+
+  it("a summary with more than the name in it is shown as a name when that part could hold a sign-in", () => {
+    const base = { id: "a", workspaceId: "w", agentId: "g", channelId: "c", threadId: null, status: "pending", decidedBy: null, note: "", createdAt: "", decidedAt: null } as const;
+    const odd = { ...base, summary: "Use the x login https://alice:SECRET", details: "", login: { itemId: "vault:x", title: "x", site: "x.com", username: "bob", source: "bubble", ownerId: "o", requestedBy: null } };
+    noFragment(JSON.stringify(safeApproval(odd as any)));
+  });
+
+  it("safeApproval leaves other cards and clean cards alone", () => {
+    const base = { id: "a", workspaceId: "w", agentId: "g", channelId: "c", threadId: null, status: "pending", decidedBy: null, note: "", createdAt: "", decidedAt: null } as const;
+    const plain = { ...base, summary: "Open http://nas:5000", details: "run it", login: null };
+    expect(safeApproval(plain as any)).toBe(plain);
+    const clean = { ...base, summary: "Use the Gmail login", details: "sign in to gmail.com", login: { itemId: "vault:x", title: "Gmail", site: "gmail.com", username: "bob", source: "bubble", ownerId: "o", requestedBy: null } };
+    expect(safeApproval(clean as any)).toBe(clean);
+  });
+});
+
+describe("site and hosts an earlier build saved, with startup's clean-up skipped", () => {
+  const RAW = "https://alice:URLSECRET@api.example.com";
+  const noSecret = (text: string, where = "") => {
+    expect(text, where).not.toContain("URLSECRET");
+    expect(text, where).not.toContain("alice");
+  };
+  const setup = async () => {
+    const b = await makeBox();
+    const agentId = await agentFor(b);
+    const now = new Date().toISOString();
+    const ins = b.hub.store.db.prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at, url, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    ins.run("key", b.ws, "credential", "Api key", RAW, null, JSON.stringify([RAW]), '["KEY"]', b.hub.secrets.seal({ values: { KEY: "k-real" } }), null, now, now, null, "[]");
+    ins.run("site", b.ws, "login", "Api login", RAW, "bob", JSON.stringify([RAW]), '["username","password"]', b.hub.secrets.seal({ password: "pw-real" }), null, now, now, RAW + "/login", "[]");
+    return { b, agent: b.hub.store.agent(agentId)! };
+  };
+  const err = async (p: Promise<unknown>) => {
+    try {
+      await p;
+    } catch (e) {
+      return (e as Error).message;
+    }
+    throw new Error("expected it to fail");
+  };
+
+  it("a vault_fetch to another host is refused without naming the saved sign-in", async () => {
+    const { b, agent } = await setup();
+    const msg = await err(b.hub.vaultItems.fetch(agent, "vault:key", { url: "https://other.example.org/x", headers: { authorization: "{{KEY}}" } }, null));
+    noSecret(msg);
+    expect(msg).toContain("api.example.com");
+    // with no grant, a vault_fetch to its own host asks, and neither the answer nor the card hold it
+    const asked = await b.hub.vaultItems.fetch(agent, "vault:key", { url: "https://api.example.com/x", headers: { authorization: "{{KEY}}" } }, null);
+    expect(asked.status).toBe("asked");
+    noSecret(JSON.stringify(asked));
+    noSecret(JSON.stringify(b.hub.store.db.prepare("SELECT summary, details, login_json FROM approvals").all()), "approval rows");
+    noSecret(JSON.stringify(await b.hub.vaultItems.forAgent(agent)), "vault_list");
+    expect(JSON.stringify(b.hub.store.db.prepare("SELECT hosts_json FROM vault_items WHERE id = 'key'").get())).toContain("URLSECRET");
+  });
+
+  it("a login_fill without a grant puts up a card with the clean site", async () => {
+    const { b, agent } = await setup();
+    const asked = await b.hub.vaultItems.fillLogin(agent, "site", null);
+    expect(asked.status).toBe("asked");
+    noSecret(JSON.stringify(asked));
+    const rows = b.hub.store.db.prepare("SELECT summary, details, login_json FROM approvals").all() as { summary: string; details: string; login_json: string }[];
+    expect(rows).toHaveLength(1);
+    noSecret(JSON.stringify(rows), "approval rows");
+    expect(JSON.parse(rows[0].login_json).site).toBe("api.example.com");
+    expect(rows[0].details).toBe("sign in to api.example.com");
+    noSecret(JSON.stringify((await b.call("GET", "/api/approvals", b.owner)).json()), "approvals api");
+    noSecret(JSON.stringify(b.hub.vaultItems.history(b.ws, undefined, 500)), "audit");
+    noSecret(JSON.stringify(b.hub.vaultItems.loginsFor(b.ws, "api.example.com")), "loginsFor");
+    noSecret(JSON.stringify(b.hub.store.db.prepare("SELECT body FROM messages").all()), "messages");
   });
 });
