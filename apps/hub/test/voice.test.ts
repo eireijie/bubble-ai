@@ -79,7 +79,9 @@ describe("personal voice credentials and proxy", () => {
   });
   async function group(name: string, agentId: string, settings: object = {}) {
     const other = (await api("POST", "/api/agents", { handle: `${name}-two`, name: "Two", harness: "custom" })).json();
-    const room = (await api("POST", "/api/channels", { name, settings, members: [{ kind: "agent", id: agentId }, { kind: "agent", id: other.id }] })).json();
+    // every new channel is a team of at least two agents, so the room carries a two-agent chart with this one leading
+    const team = { nodes: [{ agentId, lead: true, x: 0, y: 0 }, { agentId: other.id, lead: false, x: 0, y: 0 }], edges: [{ from: agentId, to: other.id }] };
+    const room = (await api("POST", "/api/channels", { name, settings: { ...settings, team }, members: [{ kind: "agent", id: agentId }, { kind: "agent", id: other.id }] })).json();
     expect(room.id).toBeTruthy();
     return room as { id: string };
   }
@@ -98,9 +100,12 @@ describe("personal voice credentials and proxy", () => {
     const room = await group("voice-room", agent.id);
     expect((await api("PATCH", `/api/agents/${agent.id}`, { settings: { respondTo: "anyone" } })).statusCode).toBe(200);
     const theirs = (await api("POST", `/api/channels/${room.id}/messages`, { body: "@stopper count the files" }, second)).json();
-    expect((await api("POST", "/api/voice/stop", { agentId: agent.id, channelId: room.id })).json()).toEqual({ stopped: 0 });
+    // a team answers people in a thread under their message, so a stop names that message, as a call does;
+    // naming someone else's message still stops nothing of theirs
+    const inRoom = { agentId: agent.id, channelId: room.id, messageIds: [theirs.id] };
+    expect((await api("POST", "/api/voice/stop", inRoom)).json()).toEqual({ stopped: 0 });
     expect(built.hub.store.db.prepare("SELECT status FROM runs WHERE trigger_message_id = ?").get(theirs.id)).toEqual({ status: "queued" });
-    expect((await api("POST", "/api/voice/stop", { agentId: agent.id, channelId: room.id }, second)).json()).toEqual({ stopped: 1 });
+    expect((await api("POST", "/api/voice/stop", inRoom, second)).json()).toEqual({ stopped: 1 });
     expect(status()).toBe("queued");
     const chat = async () => (await api("GET", `/api/channels/${dm.id}/messages`)).json().messages.map((m: { id: string }) => m.id);
     const before = await chat();

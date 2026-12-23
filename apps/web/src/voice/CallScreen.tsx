@@ -12,6 +12,7 @@ import { callFacts, type CallFacts } from "./facts.ts";
 import { callPrefs, LANGUAGES, setCallPrefs, SPEEDS, speedLabel, useCallPrefs } from "./prefs.ts";
 import { explainsItself, MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
 import { createListener, createSpeaker, effectiveListen, inDesktopApp, listenPlan, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
+import { SpeechClips } from "./playback.ts";
 import "./voice.css";
 
 /** One line said on the call, for the transcript and the record left in the chat. */
@@ -58,17 +59,29 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
     if (!micAvailable()) { setState({ ...INITIAL_CALL, error: MIC_NEEDS_SECURE, needsMic: true, phase: "error" }); return; }
     if (offline) return;
     let disposed = false;
+    let dropAudio = () => {};
     const unsubscribe = observeEvents((e) => call.current?.event(e));
     void api<VoiceSettings>("GET", "/api/voice/settings").then(async (settings) => {
       if (disposed) return;
-      // the voice and speed are read at every reply, so changing them in the agent panel is heard right away
-      let current: VoiceSpeaker | null = null;
-      const speaker: VoiceSpeaker = {
-        speak(text, level) { current?.cancel(); current = createSpeaker(settings.speak, voiceRef.current, agent.handle, () => callPrefs().speed); return current.speak(text, level); },
-        cancel() { current?.cancel(); },
-        // fetched audio is shared across speakers, so a fresh one can warm it up
-        prepare(text) { createSpeaker(settings.speak, voiceRef.current, agent.handle).prepare?.(text); },
+      // the voice and speed are read at every reply, so changing them in the agent panel is heard right away;
+      // one speaker per voice, all sharing this call's audio, so a piece fetched ahead is the one that plays
+      // and a barge-in drops every piece still being made
+      const clips = new SpeechClips<ArrayBuffer>();
+      let current: { voice: string; speaker: VoiceSpeaker } | null = null;
+      const speakerNow = () => {
+        const voice = JSON.stringify(voiceRef.current ?? {});
+        if (current?.voice !== voice) {
+          current?.speaker.cancel();
+          current = { voice, speaker: createSpeaker(settings.speak, voiceRef.current, agent.handle, () => callPrefs().speed, { clips }) };
+        }
+        return current.speaker;
       };
+      const speaker: VoiceSpeaker = {
+        speak: (text, level) => speakerNow().speak(text, level),
+        cancel() { current?.speaker.cancel(); clips.abortPending(); },
+        prepare: (text) => speakerNow().prepare?.(text),
+      };
+      dropAudio = () => clips.clear();
       const engine = effectiveListen(settings);
       const session = new VoiceCall({
         agentId: agent.id, channelId, cloudListening: engine === "openai",
@@ -90,7 +103,7 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
       call.current = session;
       if (useStore.getState().connected) await session.start(); else session.disconnect();
     }).catch((e) => { if (!disposed) setState((s) => ({ ...s, error: e.message })); });
-    return () => { disposed = true; unsubscribe(); call.current?.stop(); call.current = null; };
+    return () => { disposed = true; unsubscribe(); call.current?.stop(); call.current = null; dropAudio(); };
   }, [agent.id, channelId, offline, attempt, mention]);
   useEffect(() => {
     const startedAt = state.startedAt;

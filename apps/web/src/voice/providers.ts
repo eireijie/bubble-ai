@@ -1,6 +1,7 @@
 import type { AgentSettings } from "@bubble-ai/core";
 import { getToken } from "../api.ts";
-import { voiceIndex } from "./text.ts";
+import { speechPieces, voiceIndex } from "./text.ts";
+import { playPieces, SpeechClips } from "./playback.ts";
 import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenEngine, type ListenPlan } from "./engine.ts";
 import { listenBridge, listenOnMac } from "./native.ts";
 
@@ -63,6 +64,10 @@ async function voiceRequest(body: unknown, signal: AbortSignal): Promise<Respons
 
 /** How long a pause ends a turn. Shorter cuts people off mid-thought; longer feels laggy. */
 const SILENCE_MS = 550;
+/** After the last words the browser heard, how long before the turn is sent: still words in the air… */
+export const END_AFTER_WORDS_MS = 400;
+/** …or words the browser has already called final (it has heard the silence after them). */
+export const END_AFTER_FINAL_MS = 150;
 
 /** Shared capture with echo cancellation, real mic levels, and short-silence detection. */
 class Microphone {
@@ -232,16 +237,19 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
           };
           rec.onresult = (e) => {
             if (!active || rec !== recognition) return;
-            text = Array.from(e.results).map((r) => r[0].transcript).join(" ").trim();
+            const results = Array.from(e.results);
+            text = results.map((r) => r[0].transcript).join(" ").trim();
             callbacks.partial(text);
             clearTimeout(timer);
+            // the recogniser has already decided the words are over: answer sooner (it waited for silence itself)
+            const settled = results.length > 0 && results[results.length - 1].isFinal;
             // Restart after committing so cumulative result indices cannot replay a turn.
             const finish = () => {
               if (!active || current !== generation || rec !== recognition) return;
-              if (talking) { timer = setTimeout(finish, 100); return; }
+              if (talking) { timer = setTimeout(finish, settled ? 60 : 100); return; }
               flush(); rec.onresult = null; rec.abort();
             };
-            timer = setTimeout(finish, 400);
+            timer = setTimeout(finish, settled ? END_AFTER_FINAL_MS : END_AFTER_WORDS_MS);
           };
           rec.onspeechend = () => { /* Results, including interim results, drive the silence timer. */ };
           rec.onerror = (e) => {
@@ -259,45 +267,48 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
   };
 }
 
-/** Split a reply into sentences so the first can play while the rest are still being made. */
+/**
+ * Split a reply into the pieces a service voices one at a time, so the first plays while the rest
+ * are still being made: sentences and long clauses (text.ts), tiny ones ("Sure.") folded into the next.
+ */
 export function speechChunks(text: string): string[] {
-  const parts = text.match(/\S[\s\S]*?(?:[.!?…]+["')\]]*(?=\s|$)|$)/g)?.map((p) => p.trim()).filter(Boolean) ?? [];
   const chunks: string[] = [];
-  // fold tiny pieces ("Sure.") into the next so playback doesn't stutter between requests
-  for (const p of parts) { if (chunks.length && chunks[chunks.length - 1].length < 24) chunks[chunks.length - 1] += ` ${p}`; else chunks.push(p); }
-  return chunks.length ? chunks : [text];
+  for (const p of speechPieces(text, true).pieces) { if (chunks.length && chunks[chunks.length - 1].length < 24) chunks[chunks.length - 1] += ` ${p}`; else chunks.push(p); }
+  // blank text is nothing to fetch (a request for it would only be refused)
+  return chunks.length ? chunks : text.trim() ? [text] : [];
 }
 
-/** Audio already fetched or on its way, shared by every speaker so a prefetch survives a voice change. */
-const audioCache = new Map<string, Promise<ArrayBuffer>>();
-function fetchAudio(provider: "openai" | "elevenlabs", voice: string, text: string): Promise<ArrayBuffer> {
-  const key = `${provider}|${voice}|${text}`;
-  let audio = audioCache.get(key);
-  if (!audio) {
-    // not tied to one playback: a cancelled reply can still leave its audio for the next
-    audio = voiceRequest({ kind: "speak", provider, text, voice }, new AbortController().signal).then((r) => r.arrayBuffer());
-    audio.catch(() => audioCache.delete(key));
-    audioCache.set(key, audio);
-    while (audioCache.size > 12) audioCache.delete(audioCache.keys().next().value!);
-  }
-  return audio;
+/** Used when a speaker isn't given its own (previews, tests); a call gives each of its speakers one set. */
+const sharedClips = new SpeechClips<ArrayBuffer>();
+function fetchAudio(clips: SpeechClips<ArrayBuffer>, provider: "openai" | "elevenlabs", voice: string, text: string): Promise<ArrayBuffer> {
+  return clips.get(`${provider}|${voice}|${text}`, (signal) => voiceRequest({ kind: "speak", provider, text, voice }, signal).then((r) => r.arrayBuffer()));
 }
 
-/** `speed` is read at every reply, so a change in the middle of a call is heard on the next one. */
-export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSettings["voice"], seed: string, speed: () => number = () => 1): VoiceSpeaker {
+export interface SpeakerOptions {
+  /** fetched audio for one call: what `prepare` starts, `speak` plays, and `cancel` drops when still on its way */
+  clips?: SpeechClips<ArrayBuffer>;
+}
+
+/**
+ * `speed` is read at every reply, so a change in the middle of a call is heard on the next one.
+ * Starting to speak stops whatever this speaker was saying; `cancel` (the person talked over it)
+ * also drops every piece of audio still being made, so nothing plays late or runs up a bill.
+ */
+export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSettings["voice"], seed: string, speed: () => number = () => 1, options: SpeakerOptions = {}): VoiceSpeaker {
   if (engine === "device") deviceVoices(); // Trigger asynchronous OS voice discovery before the first reply.
-  let cancelCurrent = () => {};
+  const clips = options.clips ?? sharedClips;
+  let stopPlaying = () => {};
   const cloudVoice = () => voices?.[engine as "openai" | "elevenlabs"] || (engine === "openai" ? OPENAI_VOICES[voiceIndex(seed, OPENAI_VOICES.length)] : ELEVEN_VOICES[voiceIndex(seed, ELEVEN_VOICES.length)].id);
   return {
-    cancel() { cancelCurrent(); cancelCurrent = () => {}; },
+    cancel() { stopPlaying(); stopPlaying = () => {}; clips.abortPending(); },
     prepare(text) {
       if (engine === "device" || !text.trim()) return;
       const voice = cloudVoice();
       // the first two pieces are enough to start; later ones are fetched while those play
-      speechChunks(text).slice(0, 2).forEach((chunk) => void fetchAudio(engine, voice, chunk).catch(() => {}));
+      speechChunks(text).slice(0, 2).forEach((chunk) => void fetchAudio(clips, engine, voice, chunk).catch(() => {}));
     },
     async speak(text, level) {
-      cancelCurrent();
+      stopPlaying();
       if (engine === "device") {
         if (!window.speechSynthesis) throw new Error("Speech playback isn't available in this browser. Captions are still here.");
         return new Promise<void>((resolve, reject) => {
@@ -313,7 +324,8 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
             finished = true; clearInterval(interval); level(0);
             if (error) reject(error); else resolve();
           };
-          cancelCurrent = () => { end(); window.speechSynthesis.cancel(); };
+          // the browser's speech queue is emptied too, so nothing queued behind it starts after a barge-in
+          stopPlaying = () => { end(); window.speechSynthesis.cancel(); };
           // Web Speech exposes word boundaries, not PCM. Use a quiet estimated mouth envelope.
           utterance.onstart = () => { let t = 0; interval = setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90); };
           utterance.onboundary = () => level(0.85);
@@ -323,33 +335,35 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
         });
       }
       const controller = new AbortController();
-      let context: AudioContext | undefined, source: AudioBufferSourceNode | undefined, frame = 0;
-      let finish: (() => void) | undefined;
-      cancelCurrent = () => { controller.abort(); source?.stop(); finish?.(); cancelAnimationFrame(frame); level(0); void context?.close().catch(() => {}); };
+      let context: AudioContext | undefined, frame = 0;
+      let source: AudioBufferSourceNode | undefined, finish: (() => void) | undefined;
+      stopPlaying = () => { controller.abort(); try { source?.stop(); } catch { /* not started yet */ } source?.disconnect(); finish?.(); cancelAnimationFrame(frame); level(0); void context?.close().catch(() => {}); };
       try {
         // Create/resume before awaiting the network so previews work with autoplay policies.
         context = new AudioContext();
         await context.resume();
         if (controller.signal.aborted) return;
+        const ctx = context;
         const voice = cloudVoice();
-        const chunks = speechChunks(text);
-        const analyser = context.createAnalyser(); analyser.fftSize = 512;
-        analyser.connect(context.destination);
+        const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
+        analyser.connect(ctx.destination);
         const data = new Float32Array(analyser.fftSize);
         const tick = () => { analyser.getFloatTimeDomainData(data); level(Math.min(1, Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length) * 5)); frame = requestAnimationFrame(tick); };
-        let next = fetchAudio(engine, voice, chunks[0]);
-        for (let i = 0; i < chunks.length; i++) {
-          const current = next;
-          // fetch the next sentence while this one plays, so there's no gap between them
-          if (i + 1 < chunks.length) { next = fetchAudio(engine, voice, chunks[i + 1]); next.catch(() => {}); }
-          // decodeAudioData detaches its input, and the cached copy may be played again
-          const buffer = await context.decodeAudioData((await current).slice(0));
-          if (controller.signal.aborted) return;
-          source = context.createBufferSource(); source.buffer = buffer; source.playbackRate.value = speed();
-          source.connect(analyser);
-          await new Promise<void>((resolve) => { finish = resolve; source!.onended = () => resolve(); source!.start(); if (!frame) tick(); });
-          if (controller.signal.aborted) return;
-        }
+        await playPieces({
+          pieces: speechChunks(text),
+          signal: controller.signal,
+          fetch: (piece) => fetchAudio(clips, engine, voice, piece),
+          play: async (clip, signal) => {
+            // decodeAudioData detaches its input, and the cached copy may be played again
+            const buffer = await ctx.decodeAudioData(clip.slice(0));
+            if (signal.aborted) return;
+            const node = source = ctx.createBufferSource(); node.buffer = buffer; node.playbackRate.value = speed();
+            node.connect(analyser);
+            await new Promise<void>((resolve) => { finish = resolve; node.onended = () => resolve(); node.start(); if (!frame) tick(); });
+            node.disconnect();
+            if (source === node) source = undefined;
+          },
+        });
       } catch (e) { if (!controller.signal.aborted) throw e; }
       finally { cancelAnimationFrame(frame); level(0); if (context?.state !== "closed") await context?.close().catch(() => {}); }
     },

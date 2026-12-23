@@ -157,13 +157,19 @@ export class VoiceCall {
     this.update({ muted, talking: false, userCaption: muted ? "" : this.state.userCaption });
     if (muted) { this.capture++; clearTimeout(this.micHint); this.listener.stop(); } else await this.start();
   }
+  /**
+   * Barge-in: everything stops at once. What is playing is cut, what was waiting to be said is
+   * forgotten (it was said "over" by the person, so it isn't said later either), and the speaker
+   * drops audio still being made. A drain loop still awaiting the cut piece sees the new `speech`
+   * number and ends without touching anything.
+   */
   interrupt() {
     if (this.playing) this.spokenAt = Date.now();
     this.speech++;
     this.queue = [];
     this.playing = null;
     this.options.speaker.cancel();
-    this.update({ speaking: false, speechLevel: 0 });
+    if (this.state.speaking || this.state.speechLevel) this.update({ speaking: false, speechLevel: 0 });
   }
   /** Say this after whatever is being said. */
   private enqueue(text: string, reply = false) {
@@ -199,9 +205,12 @@ export class VoiceCall {
   private sayNew(sentences: string[], done: boolean) {
     const fresh: string[] = [], keys: string[] = [];
     let length = this.saidLength;
+    // the finished reply can split a little differently from its stream (text before a tool was cut
+    // where the tool began): a piece whose words were all just said in a row isn't said again
+    const heard = ` ${[...this.said].join(" ")} `;
     for (const sentence of sentences) {
       const key = plainWords(sentence).join(" ");
-      if (!key || this.said.has(key) || keys.includes(key)) continue;
+      if (!key || this.said.has(key) || keys.includes(key) || heard.includes(` ${key} `)) continue;
       if (length && length + sentence.length > SPOKEN_LIMIT) break;
       length += sentence.length;
       fresh.push(sentence);
