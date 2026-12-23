@@ -20,6 +20,7 @@ import { TourOverlay } from "./components/tour/TourOverlay.tsx";
 import { DashboardView } from "./views/DashboardView.tsx";
 import { primeTasks } from "./notifications.ts";
 import { Loader, cx } from "./components/ui.tsx";
+import { inCompactFrame } from "./components/CompactFrame.tsx";
 import { enterDeskPane, enterPane, staggerRows, usePresence } from "./motion.ts";
 import { noteAppPage, setupProgress, useDismissed, useOnboarding } from "./onboarding.ts";
 import { useFeatures } from "./features.ts";
@@ -270,9 +271,12 @@ function Workspace() {
     if (popKey !== "vault") setPopFull(false);
   }, [popKey]);
 
+  // A pop-out keeps its drag bar and Close around these screens (CompactFrame is eager, so it shows
+  // even when the hub is down): otherwise a failed load leaves a window you can't move or close.
   if (error)
-    return (
-      <div className="h-full grid place-items-center p-6 text-center text-sm">
+    return inCompactFrame(
+      compact,
+      <div className={cx("h-full grid place-items-center p-6 text-center text-sm", compact && "flex-1")}>
         <div className="space-y-3">
           <p>Couldn't reach the Bubble AI hub: {error}</p>
           <button className="underline" onClick={() => location.reload()}>
@@ -284,12 +288,13 @@ function Workspace() {
             </button>
           )}
         </div>
-      </div>
+      </div>,
     );
-  if (!me) return <Loader launch />;
+  if (!me) return inCompactFrame(compact, <Loader launch />);
   if (compact)
+    // the chat brings its own frame (with Pin and Expand); until its chunk loads, the plain one stands in
     return (
-      <Suspense fallback={<Loader />}>
+      <Suspense fallback={inCompactFrame(true, <Loader />)}>
         <CompactChat route={asked} />
       </Suspense>
     );

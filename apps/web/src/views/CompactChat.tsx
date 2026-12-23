@@ -5,8 +5,8 @@ import type { LaunchRequest } from "../desktop.ts";
 import { href, type Route } from "../router.ts";
 import { useNames, useStore } from "../store.ts";
 import { Loader, cx } from "../components/ui.tsx";
+import { CompactFrame } from "../components/CompactFrame.tsx";
 import { ChannelView, chatHandoff, subscribeDrafts } from "./ChannelView.tsx";
-import "./compact.css";
 
 type ChatRoute = Extract<Route, { view: "chat" }>;
 
@@ -23,7 +23,6 @@ const failReason = (e: unknown) => {
  */
 export function CompactChat({ route }: { route: Route }) {
   const bridge = window.wispDesktop?.chatWindow;
-  const mac = window.wispDesktop?.platform === "darwin";
   const [pinned, setPinned] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const chat = route.view === "chat" && route.channelId ? route : null;
@@ -129,24 +128,23 @@ export function CompactChat({ route }: { route: Route }) {
     handingOff.current = stop;
   };
 
-  return (
-    <div className="compact-chat h-full flex flex-col bg-panel" data-mac={mac || undefined}>
-      <header className="compact-head">
-        <span className="compact-title truncate">{title}</span>
-        <button type="button" className={cx("compact-btn", pinned && "is-on")} onClick={togglePin} aria-pressed={pinned} aria-label={pinned ? "Unpin: let other windows cover it" : "Pin: keep it above other windows"} title={pinned ? "Unpin" : "Keep on top"}>
-          {pinned ? <PinOff size={15} strokeWidth={1.8} /> : <Pin size={15} strokeWidth={1.8} />}
-        </button>
-        <button type="button" className="compact-btn" onClick={expand} disabled={handing || (!chat && !lastChat.current)} aria-busy={handing || undefined} aria-label={handing ? "Opening in the main window once files finish uploading" : "Open in the main window"} title={handing ? "Finishing uploads…" : "Open in the main window"}>
-          <Maximize2 size={15} strokeWidth={1.8} />
-        </button>
-        {/* the Mac draws its own close button; Windows and Linux windows here have no frame */}
-        {!mac && (
-          <button type="button" className="compact-btn" onClick={() => bridge?.close()} aria-label="Close" title="Close">
-            <X size={16} strokeWidth={1.8} />
-          </button>
-        )}
-      </header>
-      <div className="relative flex-1 min-h-0 flex flex-col">
+  const actions = (
+    <>
+      <button type="button" className={cx("compact-btn", pinned && "is-on")} onClick={togglePin} aria-pressed={pinned} aria-label={pinned ? "Unpin: let other windows cover it" : "Pin: keep it above other windows"} title={pinned ? "Unpin" : "Keep on top"}>
+        {pinned ? <PinOff size={15} strokeWidth={1.8} /> : <Pin size={15} strokeWidth={1.8} />}
+      </button>
+      <button type="button" className="compact-btn" onClick={expand} disabled={handing || (!chat && !lastChat.current)} aria-busy={handing || undefined} aria-label={handing ? "Opening in the main window once files finish uploading" : "Open in the main window"} title={handing ? "Finishing uploads…" : "Open in the main window"}>
+        <Maximize2 size={15} strokeWidth={1.8} />
+      </button>
+    </>
+  );
+
+  // called, not rendered as an element: the frame has no hooks, and this keeps its buttons in this tree
+  return CompactFrame({
+    title,
+    actions,
+    children: (
+      <>
         {/* a request that failed while this window already shows a chat: said above it, not hidden behind it */}
         {chat && failed && (
           <div className="compact-failed" role="alert">
@@ -189,7 +187,7 @@ export function CompactChat({ route }: { route: Route }) {
         ) : (
           <Loader />
         )}
-      </div>
-    </div>
-  );
+      </>
+    ),
+  });
 }

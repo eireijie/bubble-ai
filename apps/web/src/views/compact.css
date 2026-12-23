@@ -1,5 +1,6 @@
-/* A compact single-chat window of the desktop app (CompactChat.tsx): a slim header you drag the
-   window by, then the chat. The Mac's own window buttons sit over the header's left end. */
+/* The frame of a compact single-chat window of the desktop app (components/CompactFrame.tsx, which
+   imports this so it's in the main bundle): a slim header you drag the window by, then the chat or
+   its loading/error screen. The Mac's own window buttons sit over the header's left end. */
 .compact-head {
   height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 2px;
   padding: 0 6px 0 14px; border-bottom: 1px solid var(--line); background: var(--panel);
