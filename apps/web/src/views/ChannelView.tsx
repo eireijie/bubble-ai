@@ -1763,8 +1763,12 @@ const emptyComposerDraft: ComposerDraft = { text: "", files: [], pending: [], se
 const composerDrafts = new Map<string, ComposerDraft>();
 const draftListeners = new Set<() => void>();
 const subscribeDrafts = (onChange: () => void) => {
+  if (!draftListeners.size && typeof window !== "undefined") window.addEventListener("storage", onDraftsStorage);
   draftListeners.add(onChange);
-  return () => { draftListeners.delete(onChange); };
+  return () => {
+    draftListeners.delete(onChange);
+    if (!draftListeners.size && typeof window !== "undefined") window.removeEventListener("storage", onDraftsStorage);
+  };
 };
 
 // Drafts survive a restart: what's typed, attached and replied to is kept per conversation in this browser.
@@ -1785,6 +1789,44 @@ function storeDraft(key: string, d: ComposerDraft) {
     else all[key] = { text: d.text, files: d.files, replyTo: d.replyTo };
     localStorage.setItem(DRAFTS_KEY, JSON.stringify(all));
   } catch {}
+}
+
+type StoredDrafts = Record<string, Pick<ComposerDraft, "text" | "files" | "replyTo"> | undefined>;
+const parseDrafts = (json: string | null): StoredDrafts | null => {
+  try {
+    return (JSON.parse(json ?? "{}") as StoredDrafts | null) ?? {};
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Another window of this app (a pop-out chat, the main window) changed the stored drafts: bring this
+ * window's copy in line. With `before` (the stored drafts before that change), only the drafts that
+ * change touched are taken, so one that lives only here (a reply picked, nothing typed) stays.
+ */
+export function syncDraftsFromStorage(before?: StoredDrafts | null) {
+  const all = parseDrafts(localStorage.getItem(DRAFTS_KEY));
+  if (!all) return false;
+  let changed = false;
+  for (const [key, cached] of composerDrafts) {
+    const d = all[key];
+    if (before && JSON.stringify(before[key]) === JSON.stringify(d)) continue;
+    const text = d?.text ?? "";
+    const files = d?.files ?? [];
+    const replyTo = d?.replyTo ?? null;
+    if (cached.text === text && JSON.stringify(cached.files) === JSON.stringify(files) && JSON.stringify(cached.replyTo) === JSON.stringify(replyTo)) continue;
+    // keep this window's uploads and send state; text, files and reply come from storage
+    composerDrafts.set(key, { ...cached, text, files, replyTo });
+    changed = true;
+  }
+  if (changed) draftListeners.forEach((notify) => notify());
+  return changed;
+}
+export function onDraftsStorage(e: Pick<StorageEvent, "key"> & Partial<Pick<StorageEvent, "oldValue">>) {
+  // null key: all of storage was cleared, every draft goes
+  if (e.key === null) syncDraftsFromStorage();
+  else if (e.key === DRAFTS_KEY) syncDraftsFromStorage(e.oldValue === undefined ? undefined : parseDrafts(e.oldValue));
 }
 
 function draftKey(channelId: string, threadId?: string | null) {

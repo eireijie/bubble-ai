@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@bubble-ai/core";
-import { ChannelView, Composer } from "./ChannelView.tsx";
+import { ChannelView, Composer, onDraftsStorage, syncDraftsFromStorage } from "./ChannelView.tsx";
 
 const h = vi.hoisted(() => ({
   state: {} as any, refs: [] as { current: any }[], index: 0,
@@ -157,5 +157,78 @@ describe("the message box", () => {
     expect(round.props["aria-label"]).toBe("Stop");
     expect(round.props.className).toContain("is-stop");
     h.state.live = {};
+  });
+});
+
+describe("composer drafts shared across windows", () => {
+  const store = new Map<string, string>();
+  const setStored = (value: unknown) => store.set("wisp.drafts", JSON.stringify(value));
+  const key = JSON.stringify(["sync-channel", null]);
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+  });
+  afterEach(() => { syncDraftsFromStorage(); vi.unstubAllGlobals(); });
+
+  const read = () => {
+    h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
+    h.state.agents = []; h.state.me = { role: "owner" };
+    const tree: any = Composer({ channelId: "sync-channel", placeholder: "hi" });
+    return find(tree, (n) => n.type === "textarea")?.props.value as string;
+  };
+
+  it("shows text typed in another window", () => {
+    expect(read()).toBe("");
+    setStored({ [key]: { text: "from popout", files: [], replyTo: null } });
+    expect(syncDraftsFromStorage()).toBe(true);
+    expect(read()).toBe("from popout");
+  });
+
+  it("empties the draft when it was sent or cleared elsewhere", () => {
+    setStored({ [key]: { text: "draft", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    expect(read()).toBe("draft");
+    store.set("wisp.drafts", "{}");
+    expect(syncDraftsFromStorage()).toBe(true);
+    expect(read()).toBe("");
+  });
+
+  it("changes nothing when the stored drafts match the cache", () => {
+    read();
+    setStored({ [key]: { text: "same", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    expect(syncDraftsFromStorage()).toBe(false);
+  });
+
+  it("storage events: only the drafts key (or a full clear) re-reads storage", () => {
+    syncDraftsFromStorage();
+    read();
+    setStored({ [key]: { text: "x", files: [], replyTo: null } });
+    onDraftsStorage({ key: "other" });
+    expect(read()).toBe("");
+    onDraftsStorage({ key: "wisp.drafts" });
+    expect(read()).toBe("x");
+    store.clear();
+    onDraftsStorage({ key: null });
+    expect(read()).toBe("");
+  });
+
+  it("takes only the drafts another window's change touched, so one kept only here stays", () => {
+    setStored({ [key]: { text: "mine", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    expect(read()).toBe("mine");
+    // another window edits a different chat's draft; this chat's stored entry is the same before and after
+    const before = { [key]: { text: "older", files: [], replyTo: null } };
+    setStored({ ...before, other: { text: "elsewhere", files: [], replyTo: null } });
+    onDraftsStorage({ key: "wisp.drafts", oldValue: JSON.stringify(before) });
+    expect(read()).toBe("mine");
+    // and when it does touch this chat's draft, that comes over
+    const prev = store.get("wisp.drafts")!;
+    setStored({ [key]: { text: "newer", files: [], replyTo: null } });
+    onDraftsStorage({ key: "wisp.drafts", oldValue: prev });
+    expect(read()).toBe("newer");
   });
 });
