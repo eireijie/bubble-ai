@@ -171,7 +171,7 @@ describe("composer drafts shared across windows", () => {
       setItem: (k: string, v: string) => void store.set(k, v),
     });
   });
-  afterEach(() => { store.clear(); syncDraftsFromStorage(); vi.unstubAllGlobals(); });
+  afterEach(() => { store.clear(); syncDraftsFromStorage(true); vi.unstubAllGlobals(); });
 
   const read = () => {
     h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
@@ -224,15 +224,13 @@ describe("composer drafts shared across windows", () => {
     setStored({ [key]: { text: "mine", files: [], replyTo: null } });
     syncDraftsFromStorage();
     expect(read()).toBe("mine");
-    // another window edits a different chat's draft; this chat's stored entry is the same before and after
-    const before = { [key]: { text: "older", files: [], replyTo: null } };
-    setStored({ ...before, other: { text: "elsewhere", files: [], replyTo: null } });
-    onDraftsStorage({ key: "wisp.drafts", oldValue: JSON.stringify(before) });
+    // another window edits a different chat's draft; this chat's stored entry is unchanged
+    setStored({ [key]: { text: "mine", files: [], replyTo: null }, other: { text: "elsewhere", files: [], replyTo: null } });
+    onDraftsStorage({ key: "wisp.drafts" });
     expect(read()).toBe("mine");
     // and when it does touch this chat's draft, that comes over
-    const prev = store.get("wisp.drafts")!;
     setStored({ [key]: { text: "newer", files: [], replyTo: null } });
-    onDraftsStorage({ key: "wisp.drafts", oldValue: prev });
+    onDraftsStorage({ key: "wisp.drafts" });
     expect(read()).toBe("newer");
     off();
   });
@@ -284,4 +282,65 @@ describe("composer drafts shared across windows", () => {
     expect(composerDrafts.get(key)?.replyTo).toEqual(reply);
   });
 
+  describe("undelivered changes from other windows", () => {
+    const other = JSON.stringify(["other-channel", null]);
+    const hello = { text: "hello", files: [], replyTo: null };
+
+    it("a draft another window cleared stays cleared after the last composer unmounts", () => {
+      const off = subscribeDrafts(() => {});
+      setStored({ [key]: hello });
+      onDraftsStorage({ key: "wisp.drafts" });
+      expect(read()).toBe("hello");
+      // cleared elsewhere; its storage event hasn't reached us
+      store.set("wisp.drafts", "{}");
+      off();
+      expect(remount()).toBe("");
+    });
+
+    it("a draft another window replaced shows the new text after remount", () => {
+      const off = subscribeDrafts(() => {});
+      setStored({ [key]: hello });
+      onDraftsStorage({ key: "wisp.drafts" });
+      expect(read()).toBe("hello");
+      setStored({ [key]: { ...hello, text: "replaced" } });
+      off();
+      expect(remount()).toBe("replaced");
+    });
+
+    it("a reply-only draft survives unsubscribe and resubscribe when storage didn't change", () => {
+      const off = subscribeDrafts(() => {});
+      read();
+      const reply = { id: "m1", name: "Ada", snippet: "hi" };
+      composerDrafts.set(key, { ...composerDrafts.get(key)!, replyTo: reply });
+      off();
+      subscribeDrafts(() => {})();
+      expect(composerDrafts.get(key)?.replyTo).toEqual(reply);
+    });
+
+    it("keeps uploads in flight when storage changes are reconciled", () => {
+      setStored({ [key]: hello });
+      syncDraftsFromStorage();
+      read();
+      composerDrafts.set(key, { ...composerDrafts.get(key)!, pending: [{ key: "p1", name: "a.png" }], sending: true, error: "oops" });
+      store.set("wisp.drafts", "{}");
+      expect(syncDraftsFromStorage()).toBe(true);
+      expect(composerDrafts.get(key)).toMatchObject({ text: "", pending: [{ key: "p1", name: "a.png" }], sending: true, error: "oops" });
+    });
+
+    it("our own write isn't another window's change, and an undelivered change to another draft still arrives", () => {
+      read();
+      composerDrafts.set(other, { ...composerDrafts.get(key)!, text: "other mine" });
+      // another window writes the other chat's draft; no event reaches us
+      setStored({ [other]: { text: "other theirs", files: [], replyTo: null } });
+      // we type in this chat through the composer: our write keeps the other window's entry in storage
+      h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
+      const tree: any = Composer({ channelId: "sync-channel", placeholder: "hi" });
+      find(tree, (n) => n.type === "textarea").props.onChange({ target: { value: "typed here", style: {} }, currentTarget: { value: "typed here", style: {} } });
+      expect(JSON.parse(store.get("wisp.drafts")!)[key].text).toBe("typed here");
+      // our own write doesn't clobber ours, and the other window's change still comes over
+      expect(read()).toBe("typed here");
+      expect(composerDrafts.get(other)?.text).toBe("other theirs");
+      composerDrafts.delete(other);
+    });
+  });
 });

@@ -1766,7 +1766,6 @@ export const subscribeDrafts = (onChange: () => void) => {
   if (!draftListeners.size) {
     // another window's changes weren't heard while nothing here listened: catch up first
     catchUpDrafts();
-    seenStored = undefined;
     if (typeof window !== "undefined") window.addEventListener("storage", onDraftsStorage);
   }
   draftListeners.add(onChange);
@@ -1774,54 +1773,45 @@ export const subscribeDrafts = (onChange: () => void) => {
     draftListeners.delete(onChange);
     if (draftListeners.size) return;
     if (typeof window !== "undefined") window.removeEventListener("storage", onDraftsStorage);
-    seenStored = readStored();
   };
 };
 
 /**
- * With no composer listening, other windows' changes go unheard: this keeps what the stored drafts
- * were when this window was last in step with them, so the next read or composer catches up on just
- * what changed since (a reply picked here, nothing typed, lives only here and stays).
+ * For each cached draft, the stored entry this window last took from storage or wrote there (undefined:
+ * storage had none). Unheard changes from other windows show up as a difference from it, per draft,
+ * so nothing is ever marked as caught up that wasn't (and a reply picked here, never stored, stays).
  */
-let seenStored: string | null | undefined;
-function readStored(): string | null | undefined {
-  try {
-    return localStorage.getItem(DRAFTS_KEY);
-  } catch {
-    return undefined;
-  }
-}
+const syncedEntries = new Map<string, string | undefined>();
+const entryJson = (d: StoredDraft | undefined) => (d ? JSON.stringify(d) : undefined);
 function catchUpDrafts() {
-  if (draftListeners.size) return;
-  const now = readStored();
-  if (now === undefined) return;
-  if (seenStored !== undefined && now !== seenStored) syncDraftsFromStorage(parseDrafts(seenStored) ?? undefined);
-  seenStored = now;
+  if (!draftListeners.size) syncDraftsFromStorage();
 }
 
 // Drafts survive a restart: what's typed, attached and replied to is kept per conversation in this browser.
 const DRAFTS_KEY = "wisp.drafts";
-function storedDraft(key: string): ComposerDraft | undefined {
+function storedDraft(key: string): { draft?: ComposerDraft; entry?: string } {
   try {
-    const all = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, Pick<ComposerDraft, "text" | "files" | "replyTo">>;
-    const d = all[key];
-    return d ? { ...emptyComposerDraft, text: d.text ?? "", files: d.files ?? [], replyTo: d.replyTo ?? null } : undefined;
+    const d = (JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as StoredDrafts | null)?.[key];
+    if (!d) return {};
+    return { draft: { ...emptyComposerDraft, text: d.text ?? "", files: d.files ?? [], replyTo: d.replyTo ?? null }, entry: entryJson(d) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 function storeDraft(key: string, d: ComposerDraft) {
   try {
     const all = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, unknown>;
-    if (!d.text.trim() && !d.files.length) delete all[key];
-    else all[key] = { text: d.text, files: d.files, replyTo: d.replyTo };
+    const entry = !d.text.trim() && !d.files.length ? undefined : { text: d.text, files: d.files, replyTo: d.replyTo };
+    if (entry) all[key] = entry;
+    else delete all[key];
     localStorage.setItem(DRAFTS_KEY, JSON.stringify(all));
-    // our own write, not another window's change
-    if (!draftListeners.size) seenStored = localStorage.getItem(DRAFTS_KEY);
+    // our own write, not another window's change; other drafts in storage stay as they were
+    syncedEntries.set(key, entryJson(entry));
   } catch {}
 }
 
-type StoredDrafts = Record<string, Pick<ComposerDraft, "text" | "files" | "replyTo"> | undefined>;
+type StoredDraft = Pick<ComposerDraft, "text" | "files" | "replyTo">;
+type StoredDrafts = Record<string, StoredDraft | undefined>;
 const parseDrafts = (json: string | null): StoredDrafts | null => {
   try {
     return (JSON.parse(json ?? "{}") as StoredDrafts | null) ?? {};
@@ -1832,16 +1822,24 @@ const parseDrafts = (json: string | null): StoredDrafts | null => {
 
 /**
  * Another window of this app (a pop-out chat, the main window) changed the stored drafts: bring this
- * window's copy in line. With `before` (the stored drafts before that change), only the drafts that
- * change touched are taken, so one that lives only here (a reply picked, nothing typed) stays.
+ * window's copy in line. Only drafts whose stored entry differs from what this window last synced are
+ * taken, so one that lives only here (a reply picked, nothing typed) stays. With `all`, every cached
+ * draft takes storage (all of storage was cleared).
  */
-export function syncDraftsFromStorage(before?: StoredDrafts | null) {
-  const all = parseDrafts(localStorage.getItem(DRAFTS_KEY));
-  if (!all) return false;
+export function syncDraftsFromStorage(all = false) {
+  let stored: StoredDrafts | null;
+  try {
+    stored = parseDrafts(localStorage.getItem(DRAFTS_KEY));
+  } catch {
+    return false;
+  }
+  if (!stored) return false;
   let changed = false;
   for (const [key, cached] of composerDrafts) {
-    const d = all[key];
-    if (before && JSON.stringify(before[key]) === JSON.stringify(d)) continue;
+    const d = stored[key];
+    const entry = entryJson(d);
+    if (!all && syncedEntries.get(key) === entry) continue;
+    syncedEntries.set(key, entry);
     const text = d?.text ?? "";
     const files = d?.files ?? [];
     const replyTo = d?.replyTo ?? null;
@@ -1853,10 +1851,10 @@ export function syncDraftsFromStorage(before?: StoredDrafts | null) {
   if (changed) draftListeners.forEach((notify) => notify());
   return changed;
 }
-export function onDraftsStorage(e: Pick<StorageEvent, "key"> & Partial<Pick<StorageEvent, "oldValue">>) {
+export function onDraftsStorage(e: Pick<StorageEvent, "key">) {
   // null key: all of storage was cleared, every draft goes
-  if (e.key === null) syncDraftsFromStorage();
-  else if (e.key === DRAFTS_KEY) syncDraftsFromStorage(e.oldValue === undefined ? undefined : parseDrafts(e.oldValue));
+  if (e.key === null) syncDraftsFromStorage(true);
+  else if (e.key === DRAFTS_KEY) syncDraftsFromStorage();
 }
 
 function draftKey(channelId: string, threadId?: string | null) {
@@ -1866,8 +1864,10 @@ function readDraft(key: string): ComposerDraft {
   catchUpDrafts();
   let d = composerDrafts.get(key);
   if (!d) {
-    d = storedDraft(key) ?? emptyComposerDraft;
+    const stored = storedDraft(key);
+    d = stored.draft ?? emptyComposerDraft;
     composerDrafts.set(key, d);
+    syncedEntries.set(key, stored.entry);
   }
   return d;
 }
