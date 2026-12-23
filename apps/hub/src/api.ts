@@ -57,6 +57,7 @@ import {
   isStartKind,
   WATCH_SERVICES,
 } from "@bubble-ai/core";
+import { formatVaultRef } from "@bubble-ai/core";
 import { HOOK_MAX_BODY, newHookToken } from "./team-starts.ts";
 import { HOOK_PATH } from "./reach.ts";
 import { VaultError, mentions as namesIn, notePath } from "@bubble-ai/vault";
@@ -85,6 +86,7 @@ import { registerPairingApi } from "./pairing.ts";
 import { registerReachApi } from "./api-reach.ts";
 import { registerLoginsApi } from "./api-logins.ts";
 import { registerVaultItemsApi } from "./api-vault-items.ts";
+import { registerVaultLinksApi } from "./api-vault-links.ts";
 import { registerStorageApi } from "./api-storage.ts";
 import { registerAppleApi } from "./api-apple.ts";
 import { registerDeviceAppsApi } from "./api-device-apps.ts";
@@ -2762,6 +2764,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
     const check = memory(c);
     const moved = await vaultOf(c).move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
+    hub.vaultLinks.rename(c.workspaceId, formatVaultRef("note", from), formatVaultRef("note", moved.path));
     const canRead = readable(c);
     return { ...moved, notRelinked: moved.notRelinked.filter(canRead) };
   });
@@ -2875,6 +2878,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const p = noteFor(c, (req.query as { path?: string }).path ?? "", "edit", reply);
     if (!p) return;
     await vaultOf(c).remove(p, commitAuthor(c));
+    hub.vaultLinks.forget(c.workspaceId, formatVaultRef("note", p));
     return { ok: true };
   });
 
@@ -3234,6 +3238,18 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerReachApi(app, hub, { need, parse });
   registerLoginsApi(app, hub, { need, parse, requesterOf });
   registerVaultItemsApi(app, hub, { need, parse, requesterOf });
+  registerVaultLinksApi(app, hub, {
+    need,
+    parse,
+    readable,
+    editable: (c) => {
+      const check = memory(c);
+      return (p) => atLeast(check(p).level, "edit") && mayShape(c, p);
+    },
+    vaultOf,
+    channelVisible,
+    backgroundIds: (ws) => backgroundFileIds(store, ws),
+  });
   registerStorageApi(app, hub, { need, parse, requesterOf, channelVisible, dataDir: opts.dataDir, filesDir: opts.filesDir });
   registerAppleApi(app, hub, { need, parse, requesterOf, dataDir: opts.dataDir });
   registerDeviceAppsApi(app, hub, { need, parse, requesterOf });

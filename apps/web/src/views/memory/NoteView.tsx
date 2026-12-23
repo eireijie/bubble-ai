@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bold, ChevronLeft, ExternalLink, FolderInput, Hash, History, Link2, List, Lock, Pencil, PencilLine, Share2, Trash2, Type, Waypoints, X, MoreHorizontal } from "lucide-react";
+import { Bold, KeyRound, ChevronLeft, ExternalLink, FolderInput, Hash, History, Link2, List, Lock, Pencil, PencilLine, Share2, Trash2, Type, Waypoints, X, MoreHorizontal } from "lucide-react";
 import { type MemoryLevel } from "@bubble-ai/core";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
@@ -11,6 +11,9 @@ import { MemoryGraph, kindColor, kindLabel, neighbourhood, type GraphData } from
 import { obsidianLink, onHubMachine, useMemoryStorage } from "../../obsidian.ts";
 import { Cards, MemoryDialog, noteName, baseName, iconBtn, menuRow, pageCol, pill, pillPrimary, whoIs, useIsPhone } from "./parts.tsx";
 import { bodyOnly, noteLinks, type NoteLink } from "./logic.ts";
+import { LinkPicker } from "./LinkedItems.tsx";
+import { tabForRef } from "./vaultLogic.ts";
+import { formatVaultRef, type LinkedItem } from "@bubble-ai/core";
 import { DeleteDialog, MoveDialog, RenameDialog } from "./NoteDialogs.tsx";
 
 export interface Note {
@@ -165,6 +168,13 @@ export function NoteView({
 
   /** A link opens its note (one nobody wrote yet starts it). Returns whether the click was on a link. */
   const followLink = (e: React.MouseEvent): boolean => {
+    const v = (e.target as HTMLElement).closest<HTMLElement>("[data-vaultref]");
+    if (v) {
+      e.preventDefault();
+      const tab = tabForRef(v.dataset.vaultref!);
+      if (tab) go({ view: "vault", path: tab });
+      return true;
+    }
     const a = (e.target as HTMLElement).closest<HTMLElement>("[data-wikilink]");
     if (!a) return false;
     e.preventDefault();
@@ -262,6 +272,7 @@ export function NoteView({
         setDraft={setDraft}
         saving={saving}
         dirty={dirty}
+        from={formatVaultRef("note", path)}
         onSave={save}
         onCancel={() => setDraft(null)}
       />
@@ -638,7 +649,7 @@ function Properties({ frontmatter, resolve }: { frontmatter: Record<string, stri
 }
 
 /** The plain editor: Markdown, with Cancel and Save on top and the formatting helpers behind one button. */
-function Editor({ draft, setDraft, saving, dirty, onSave, onCancel }: { draft: string; setDraft: (s: string) => void; saving: boolean; dirty: boolean; onSave: () => void; onCancel: () => void }) {
+function Editor({ draft, setDraft, saving, dirty, from, onSave, onCancel }: { from: string; draft: string; setDraft: (s: string) => void; saving: boolean; dirty: boolean; onSave: () => void; onCancel: () => void }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   /** Wrap the selection (or put a marker at the caret) and keep the caret in a useful place. */
   const edit = (before: string, after = "", fallback = "") => {
@@ -665,6 +676,20 @@ function Editor({ draft, setDraft, saving, dirty, onSave, onCancel }: { draft: s
     });
   };
   const bold = () => edit("**", "**", "bold");
+  const [picking, setPicking] = useState(false);
+  const caret = useRef<[number, number]>([0, 0]);
+  /** Put `[title](vault://…)` where the caret was. */
+  const insertItem = (item: LinkedItem) => {
+    const [s, e] = caret.current;
+    const title = item.title.replace(/[[\]\n]/g, " ").trim() || item.id;
+    const text = `[${title}](${item.ref})`;
+    setDraft(draft.slice(0, s) + text + draft.slice(e));
+    setPicking(false);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(s + text.length, s + text.length);
+    });
+  };
   return (
     <div className="h-full overflow-y-auto">
       <div className={cx(pageCol, "pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-9 pb-[max(1.5rem,env(safe-area-inset-bottom))]")}>
@@ -684,6 +709,14 @@ function Editor({ draft, setDraft, saving, dirty, onSave, onCancel }: { draft: s
               { label: "Bold", icon: <Bold size={16} />, onSelect: bold },
               { label: "List", icon: <List size={16} />, onSelect: () => lineStart("- ") },
               { label: "Link to a note", icon: <Link2 size={16} />, onSelect: () => edit("[[", "]]", "Note name") },
+              {
+                label: "Link to a vault item",
+                icon: <KeyRound size={16} />,
+                onSelect: () => {
+                  caret.current = [ref.current?.selectionStart ?? draft.length, ref.current?.selectionEnd ?? draft.length];
+                  setPicking(true);
+                },
+              },
               { label: "Heading", icon: <Hash size={16} />, onSelect: () => lineStart("## ") },
             ]}
           />
@@ -710,6 +743,7 @@ function Editor({ draft, setDraft, saving, dirty, onSave, onCancel }: { draft: s
           aria-label="Note text"
           className="w-full h-[min(68vh,640px)] resize-none rounded-[12px] bg-card px-4 py-3.5 font-mono text-[14px] leading-relaxed outline-none focus:ring-2 focus:ring-ring/30"
         />
+        {picking && <LinkPicker from={from} onClose={() => setPicking(false)} onPick={insertItem} />}
       </div>
     </div>
   );

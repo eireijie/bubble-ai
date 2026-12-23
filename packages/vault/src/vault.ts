@@ -111,6 +111,8 @@ export class Vault {
       CREATE INDEX IF NOT EXISTS vault_links_target ON vault_links(target);
       CREATE VIRTUAL TABLE IF NOT EXISTS vault_fts USING fts5(path UNINDEXED, title, body);
       CREATE TABLE IF NOT EXISTS vault_authors (hash TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS vault_refs (src TEXT NOT NULL, ref TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS vault_refs_ref ON vault_refs(ref);
     `);
     // front matter `type:` (person, project, decision…), added after the first release
     const cols = this.db.prepare("PRAGMA table_info(vault_notes)").all() as { name: string }[];
@@ -428,6 +430,18 @@ export class Vault {
     });
   }
 
+  /** The `vault://note|file|password/…` addresses written in a note's text, as written (a link to a file or password; see core's vault-refs). */
+  refsFrom(rel: string): string[] {
+    const rows = this.db.prepare("SELECT ref FROM vault_refs WHERE src = ? COLLATE NOCASE ORDER BY rowid").all(notePath(rel)) as { ref: string }[];
+    return rows.map((r) => r.ref);
+  }
+
+  /** The notes whose text holds this exact `vault://…` address, oldest path first; `allow` leaves out the ones the asker can't read. */
+  referencing(ref: string, allow?: (path: string) => boolean): string[] {
+    const rows = this.db.prepare("SELECT DISTINCT src FROM vault_refs WHERE ref = ? ORDER BY src").all(ref) as { src: string }[];
+    return rows.map((r) => r.src).filter((s) => !allow || allow(s));
+  }
+
   /** All notes, optionally only those `allow` accepts (used to apply access rules). */
   list(allow?: (path: string) => boolean): NoteMeta[] {
     const rows = this.db.prepare("SELECT path, title, tags, updated_at FROM vault_notes ORDER BY path").all() as Row[];
@@ -727,7 +741,7 @@ export class Vault {
   async reindex(alone = false): Promise<number> {
     const files = await walk(this.root);
     this.db.transaction(() => {
-      this.db.exec("DELETE FROM vault_notes; DELETE FROM vault_links; DELETE FROM vault_fts;");
+      this.db.exec("DELETE FROM vault_notes; DELETE FROM vault_links; DELETE FROM vault_fts; DELETE FROM vault_refs;");
     })();
     const batch: [string, string, number][] = [];
     let size = 0;
@@ -966,6 +980,8 @@ export class Vault {
       const ins = this.db.prepare("INSERT INTO vault_links (src, target) VALUES (?, ?)");
       for (const l of parsed.links) ins.run(p, l);
       this.db.prepare("INSERT INTO vault_fts (path, title, body) VALUES (?, ?, ?)").run(p, parsed.title, parsed.body);
+      const refs = this.db.prepare("INSERT INTO vault_refs (src, ref) VALUES (?, ?)");
+      for (const r of vaultRefsIn(raw)) refs.run(p, r);
     });
     tx();
     return { path: p, title: parsed.title, tags: parsed.tags, links: parsed.links, updatedAt };
@@ -979,6 +995,7 @@ export class Vault {
     this.db.prepare("DELETE FROM vault_notes WHERE path = ?").run(p);
     this.db.prepare("DELETE FROM vault_links WHERE src = ?").run(p);
     this.db.prepare("DELETE FROM vault_fts WHERE path = ?").run(p);
+    this.db.prepare("DELETE FROM vault_refs WHERE src = ?").run(p);
   }
 
   private commit(paths: string[], author: CommitAuthor, message: string) {
@@ -1208,6 +1225,13 @@ const isAttachment = (target: string) => /\.(png|jpe?g|gif|svg|webp|pdf|mp[34]|m
 
 /** Notes that run agents rather than hold knowledge (skills, souls): never suggested as links or merges. */
 const isMachinery = (p: string) => /(^|\/)skills\/[^/]+\/SKILL\.md$/i.test(p) || /(^|\/)SOUL\.md$/i.test(p);
+
+/** The `vault://note|file|password/…` addresses in a note's text, unique, without trailing sentence punctuation. */
+function vaultRefsIn(raw: string): string[] {
+  const out = new Set<string>();
+  for (const m of raw.matchAll(/vault:\/\/(?:note|file|password)\/[^\s)\]>"'`|]+/g)) out.add(m[0].replace(/[.,;:!?]+$/, ""));
+  return [...out];
+}
 
 /** A note's vault path: forward slashes, no leading slash, ending in .md. */
 export function notePath(rel: string): string {

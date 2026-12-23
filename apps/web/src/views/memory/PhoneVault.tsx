@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { ChevronLeft, Clock, History, Link2, ListTree, Plus, Search, Send, Share2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Clock, History, KeyRound, Link2, ListTree, Paperclip, Plus, Search, Send, Share2, X } from "lucide-react";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { go } from "../../router.ts";
@@ -14,7 +14,8 @@ import { NotePane, type NoteInfo } from "./NotePane.tsx";
 import { RightPanel, type RightTab } from "./RightPanel.tsx";
 import { type NoteMeta } from "./Sidebar.tsx";
 import { PhoneBar } from "./parts.tsx";
-import { GRAPH_TAB, wordCount } from "./vaultLogic.ts";
+import { FileItem, FilesPane, PasswordItem, PasswordsPane } from "./ItemPanes.tsx";
+import { FILES_TAB, GRAPH_TAB, PASSWORDS_TAB, wordCount } from "./vaultLogic.ts";
 
 type Panel = "search" | "handoffs" | "recent";
 /** A search asked for from a note (its Search button, a tag): the files screen opens on it. */
@@ -101,6 +102,18 @@ export function PhoneFiles({
           <button onClick={() => setPanel("search")} className="flex h-11 w-full items-center gap-2.5 rounded-[12px] bg-chip px-3.5 text-[15px] text-faint">
             <Search size={17} /> Search notes
           </button>
+          <div className="mt-3 overflow-hidden rounded-[12px] bg-card">
+            <button className="flex h-12 w-full items-center gap-3 px-3.5 text-left text-[15px] outline-none active:bg-hover" onClick={() => openNote(FILES_TAB)}>
+              <Paperclip size={18} className="text-muted" />
+              <span className="flex-1">Files</span>
+              <ChevronRight size={16} className="text-faint" />
+            </button>
+            <button className="flex h-12 w-full items-center gap-3 border-t border-line px-3.5 text-left text-[15px] outline-none active:bg-hover" onClick={() => openNote(PASSWORDS_TAB)}>
+              <KeyRound size={18} className="text-muted" />
+              <span className="flex-1">Passwords</span>
+              <ChevronRight size={16} className="text-faint" />
+            </button>
+          </div>
           <div className="mt-3 flex gap-2.5">
             <button className={card} onClick={() => setPanel("handoffs")}>
               <span className="flex w-full items-center justify-between">
@@ -252,6 +265,23 @@ export function PhoneNote({
           />
         </Sheet>
       )}
+    </div>
+  );
+}
+
+/** A list of files or passwords, or one of them, on a phone: a back bar, then the same views as the desktop tabs. */
+export function PhoneItem({ tab }: { tab: string }) {
+  const list = tab === FILES_TAB || tab === PASSWORDS_TAB;
+  const one = tab.startsWith("@file/") ? "File" : "Password";
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      <PhoneBar title={tab === FILES_TAB ? "Files" : tab === PASSWORDS_TAB ? "Passwords" : one} onBack={() => go({ view: "vault", path: list ? null : tab.startsWith("@file/") ? FILES_TAB : PASSWORDS_TAB })} />
+      <div className="flex min-h-0 flex-1 flex-col">
+        {tab === FILES_TAB && <FilesPane active={null} onOpen={openNote} />}
+        {tab === PASSWORDS_TAB && <PasswordsPane active={null} onOpen={openNote} />}
+        {tab.startsWith("@file/") && <FileItem key={tab} id={tab.slice(6)} onOpen={openNote} />}
+        {tab.startsWith("@password/") && <PasswordItem key={tab} id={tab.slice(10)} onOpen={openNote} />}
+      </div>
     </div>
   );
 }

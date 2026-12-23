@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { formatVaultRef } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
@@ -96,7 +97,9 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
     const c = need(req, reply, { owner: true });
     if (!c) return;
     // another workspace's item (or a made-up id) is simply not here
-    if (!v.remove(c.workspaceId, c.actor.id, (req.params as { id: string }).id)) return reply.code(404).send({ error: "no such item" });
+    const itemId = (req.params as { id: string }).id;
+    if (!v.remove(c.workspaceId, c.actor.id, itemId)) return reply.code(404).send({ error: "no such item" });
+    hub.vaultLinks.forget(c.workspaceId, formatVaultRef("password", itemId));
     return { ok: true };
   });
 

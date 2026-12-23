@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GRAPH_TAB, closeTab, handoffParty, linkText, plainSnippet, matchesNote, openInTabs, openLink, outline, parseQuery, retab, suggestNotes, toggleTask, wordCount } from "./vaultLogic.ts";
+import { FILES_TAB, PASSWORDS_TAB, isItemTab, refForTab, tabForRef, GRAPH_TAB, closeTab, handoffParty, linkText, plainSnippet, matchesNote, openInTabs, openLink, outline, parseQuery, retab, suggestNotes, toggleTask, wordCount } from "./vaultLogic.ts";
 
 describe("parseQuery / matchesNote", () => {
   it("reads operators, phrases and words", () => {
@@ -85,4 +85,21 @@ it("counts words and names handoff parties", () => {
 it("turns a note's line into plain words for a search result", () => {
   expect(plainSnippet("Owner: [[Sam]]. ## Tasks - [x] Pick hosting ([[cloudflare-pages|Cloudflare Pages]]) - [ ] Write **copy**")).toBe("Owner: Sam. Tasks Pick hosting (Cloudflare Pages) Write **copy**");
   expect(plainSnippet("> [!note] Handoff see [[Plan#Goals]]")).toBe("Handoff see Plan");
+});
+
+describe("vault item tabs", () => {
+  it("round-trips refs and tabs", () => {
+    for (const ref of ["vault://note/shared/a%20b.md", "vault://file/fil_1", "vault://password/vlt_1"]) expect(refForTab(tabForRef(ref)!)).toBe(ref);
+    expect(tabForRef("vault://note/shared/a%20b.md")).toBe("shared/a b.md");
+    expect(tabForRef("vault://file/fil_1")).toBe("@file/fil_1");
+    expect(tabForRef("vault://password/vlt_1")).toBe("@password/vlt_1");
+  });
+  it("gives null for garbage and for list tabs", () => {
+    for (const bad of ["", "nope", "vault://thing/x", "vault://note/../x.md", "vault://file/a b", "javascript:alert(1)"]) expect(tabForRef(bad)).toBeNull();
+    for (const t of [GRAPH_TAB, FILES_TAB, PASSWORDS_TAB, "@file/", "@password/a b", "@other", ""]) expect(refForTab(t)).toBeNull();
+  });
+  it("knows item tabs", () => {
+    expect(isItemTab(FILES_TAB) && isItemTab(PASSWORDS_TAB) && isItemTab("@file/x") && isItemTab("@password/x")).toBe(true);
+    expect(isItemTab(GRAPH_TAB) || isItemTab("shared/a.md")).toBe(false);
+  });
 });

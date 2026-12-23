@@ -1,3 +1,5 @@
+import { formatVaultRef, parseVaultRef } from "@bubble-ai/core";
+
 /** Pure helpers for the Obsidian-style Memory page: search terms, outlines, tasks, [[ suggestions and tabs. */
 
 export interface Query {
@@ -132,7 +134,10 @@ export function linkText(path: string, all: { path: string }[], title?: string):
 // ---- tabs ------------------------------------------------------------------------------------
 
 /** What a tab shows: a note's path, or the graph. */
-export const GRAPH_TAB = "@graph";
+export const GRAPH_TAB = "@graph";export const FILES_TAB = "@files";
+export const PASSWORDS_TAB = "@passwords";
+const FILE_PREFIX = "@file/";
+const PASSWORD_PREFIX = "@password/";
 export interface Tabs {
   list: string[];
   active: number;
@@ -166,6 +171,27 @@ export function retab(t: Tabs, from: string, to: string | null): Tabs {
   const list = [...t.list];
   list[i] = to;
   return { ...t, list };
+}
+
+/** The tab that shows a vault item (`vault://…`): a note's path, `@file/<id>` or `@password/<id>`; null for anything else. */
+export function tabForRef(ref: string): string | null {
+  const r = parseVaultRef(ref);
+  if (!r) return null;
+  return r.kind === "note" ? r.id : r.kind === "file" ? FILE_PREFIX + r.id : PASSWORD_PREFIX + r.id;
+}
+
+/** The inverse of tabForRef: the item's canonical ref; null for the graph, the Files and Passwords lists and anything unknown. */
+export function refForTab(tab: string): string | null {
+  if (tab.startsWith(FILE_PREFIX)) return parseVaultRef(formatVaultRef("file", tab.slice(FILE_PREFIX.length))) ? formatVaultRef("file", tab.slice(FILE_PREFIX.length)) : null;
+  if (tab.startsWith(PASSWORD_PREFIX)) return parseVaultRef(formatVaultRef("password", tab.slice(PASSWORD_PREFIX.length))) ? formatVaultRef("password", tab.slice(PASSWORD_PREFIX.length)) : null;
+  if (tab.startsWith("@")) return null;
+  const r = parseVaultRef(formatVaultRef("note", tab));
+  return r ? formatVaultRef("note", r.id) : null;
+}
+
+/** Tabs that show something other than a note: the Files and Passwords lists and single files and passwords. */
+export function isItemTab(tab: string): boolean {
+  return tab === FILES_TAB || tab === PASSWORDS_TAB || tab.startsWith(FILE_PREFIX) || tab.startsWith(PASSWORD_PREFIX);
 }
 
 // ---- handoffs ---------------------------------------------------------------------------------

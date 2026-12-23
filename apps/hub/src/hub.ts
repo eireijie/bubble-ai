@@ -6,6 +6,7 @@ import { Computers } from "./computers.ts";
 import { Terminals } from "./terminals.ts";
 import { Logins } from "./logins.ts";
 import { VaultItems } from "./vault-items.ts";
+import { VaultLinks } from "./vault-links.ts";
 import { Storage } from "./storage.ts";
 import { Apple } from "./apple.ts";
 import { Discussions } from "./discussions.ts";
@@ -137,6 +138,8 @@ export class Hub {
   readonly logins: Logins;
   /** the Vault's sealed logins, keys and notes, with who may use each */
   readonly vaultItems: VaultItems;
+  /** links drawn by hand between Vault notes, files and passwords */
+  readonly vaultLinks: VaultLinks;
   /** files on the person's own storage (Storage, a Marketplace item) */
   readonly storage: Storage;
   /** Messages, Contacts, Calendar, Reminders and Location (Apple, a Marketplace item) */
@@ -207,6 +210,7 @@ export class Hub {
     this.placements = new ChatPlacements(this);
     this.logins = new Logins(this);
     this.vaultItems = new VaultItems(this);
+    this.vaultLinks = new VaultLinks(this.store.db);
     this.storage = new Storage(this);
     this.apple = new Apple(this);
     this.routines = new Routines(this);

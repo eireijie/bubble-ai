@@ -17,13 +17,13 @@ export function parseNote(path: string, raw: string): ParsedNote {
     body = raw.slice(fm[0].length);
   }
   const links = new Set<string>();
+  // [[vault://password/…]] names a Vault item (indexed as a ref), not a note
+  const add = (target: string) => void (/^\s*vault:\/\//i.test(target) || links.add(normalizeTarget(target)));
   // like Obsidian, a [[link]] inside code is an example, not a link
-  for (const m of withoutCode(body).matchAll(/!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) {
-    links.add(normalizeTarget(m[1]));
-  }
+  for (const m of withoutCode(body).matchAll(/!?\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) add(m[1]);
   // links in front matter (`related: ["[[acme]]"]`) count too, as they do in Obsidian
   // (a target never starts with "[", so YAML like `[[[a]], [[b]]]` still finds a and b)
-  for (const m of (fm?.[1] ?? "").matchAll(/\[\[([^[\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) links.add(normalizeTarget(m[1]));
+  for (const m of (fm?.[1] ?? "").matchAll(/\[\[([^[\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g)) add(m[1]);
   const tags = new Set<string>();
   for (const m of body.replace(/```[\s\S]*?```/g, "").matchAll(/(^|\s)#([\w/-]+)/g)) if (/[^\d\W]/.test(m[2])) tags.add(m[2]); // "#1001" is an order number, not a tag
   const fmTags = frontmatter.tags;

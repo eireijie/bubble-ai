@@ -2,10 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { History, Link2, ListTree } from "lucide-react";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
+import { go } from "../../router.ts";
 import { cx } from "../../components/ui.tsx";
 import { MemoryGraph, neighbourhood, type GraphData } from "../../components/MemoryGraph.tsx";
 import { Blame, HistoryList, Segmented, type BlameBlock, type Commit } from "./NoteView.tsx";
 import { type NoteInfo } from "./NotePane.tsx";
+import { formatVaultRef } from "@bubble-ai/core";
+import { LinkedItems } from "./LinkedItems.tsx";
 import { outline } from "./vaultLogic.ts";
 
 export type RightTab = "links" | "outline" | "history";
@@ -158,6 +161,10 @@ function Links({ info, graph, readOnly, onOpen, onWrite, onChanged }: { info: No
           </div>
         </>
       )}
+
+      <div className="mt-4">
+        <LinkedItems itemRef={formatVaultRef("note", path)} canEdit={!readOnly} onOpen={(tab) => (tab.startsWith("@") ? go({ view: "vault", path: tab }) : onOpen(tab, false))} />
+      </div>
 
       {local && local.nodes.length > 1 && (
         <>
