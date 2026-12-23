@@ -28,30 +28,31 @@ function fixture(over: Record<string, any> = {}) {
     destroy() { this.destroyed = true; this.emit("closed"); }
   }
   const cropped: any[] = [];
-  const image = {
+  const image: any = {
     isEmpty: () => !!over.empty,
     getSize: () => ({ width: 2560, height: 1600 }),
     toJPEG: () => Buffer.from("jpeg"),
     crop: (r: any) => { cropped.push(r); return { toPNG: () => Buffer.from("png") }; },
   };
   let status = over.status ?? "granted";
-  const desktopCapturer = { getSources: vi.fn(async () => (over.noSources ? [] : [{ display_id: "1", thumbnail: image }, { display_id: "2", thumbnail: image }])) };
+  const desktopCapturer = { getSources: vi.fn(async () => (over.noSources ? [] : over.sources ?? [{ display_id: "1", thumbnail: image }, { display_id: "2", thumbnail: image }])) };
   const systemPreferences = { getMediaAccessStatus: vi.fn(() => status) };
   const dialog = { showMessageBox: vi.fn(async () => ({ response: over.response ?? 1 })) };
   const shell = { openExternal: vi.fn(async () => {}) };
   const onCapture = vi.fn();
   const activate = vi.fn();
-  const p = createPointAndChat({
+  const options = {
     BrowserWindow: Win,
-    screen: { getCursorScreenPoint: () => ({ x: 1500, y: 100 }), getDisplayNearestPoint: () => DISPLAY },
+    screen: { getCursorScreenPoint: () => ({ x: 1500, y: 100 }), getDisplayNearestPoint: () => DISPLAY, getAllDisplays: () => Array.from({ length: over.displayCount ?? 2 }, () => DISPLAY) },
     desktopCapturer, systemPreferences, dialog, shell,
     ipcMain: { handle: (n: string, fn: any) => handlers.set(n, fn), on: (n: string, fn: any) => listeners.set(n, fn) },
     platform: over.platform ?? "darwin", preload: "/preload.cjs", page: "/point-and-chat.html",
     windowBounds: async () => ({ windows: [{ x: 1500, y: 50, width: 600, height: 400 }], ordered: true }),
     onCapture, activate,
-  });
+  };
+  const p = createPointAndChat(options);
   const from = (w: Win) => ({ sender: w.webContents });
-  return { p, windows, handlers, listeners, desktopCapturer, systemPreferences, dialog, shell, onCapture, activate, cropped, from, grant: () => { status = "granted"; } };
+  return { p, options, image, windows, handlers, listeners, desktopCapturer, systemPreferences, dialog, shell, onCapture, activate, cropped, from, grant: () => { status = "granted"; } };
 }
 
 describe("pointing at part of the screen", () => {
@@ -97,8 +98,19 @@ describe("pointing at part of the screen", () => {
     const a = { display_id: "1" };
     const b = { display_id: "2" };
     expect(sourceFor([a, b], DISPLAY)).toBe(b);
-    expect(sourceFor([{ display_id: "" }], DISPLAY)).toEqual({ display_id: "" });
-    expect(sourceFor([], DISPLAY)).toBeNull();
+    expect(sourceFor([{ display_id: "" }], DISPLAY, 1)).toEqual({ display_id: "" });
+    expect(sourceFor([], DISPLAY, 1)).toBeNull();
+  });
+
+  it("never guesses a screen: no id match with several sources is null", () => {
+    expect(sourceFor([{ display_id: "" }, { display_id: "" }], DISPLAY, 1)).toBeNull();
+    expect(sourceFor([{ display_id: "7" }, { display_id: "8" }], DISPLAY, 2)).toBeNull();
+  });
+
+  it("takes the only source only when it is the only display too", () => {
+    const only = { display_id: "9" };
+    expect(sourceFor([only], DISPLAY, 1)).toBe(only);
+    expect(sourceFor([only], DISPLAY, 2)).toBeNull();
   });
 });
 
@@ -206,6 +218,69 @@ describe("the overlay", () => {
     f.p.cancel();
     await f.p.start();
     expect(f.windows).toHaveLength(2);
+  });
+});
+
+describe("an unclear screen", () => {
+  it("opens no overlay and says so when several pictures match none of the displays", async () => {
+    const log = vi.fn();
+    const f = fixture({ platform: "linux", sources: [{ display_id: "", thumbnail: {} }, { display_id: "", thumbnail: {} }] });
+    const p = createPointAndChat({ ...f.options, log });
+    await p.start();
+    expect(f.windows).toHaveLength(0);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("couldn't tell which screen"));
+    expect(f.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({ message: "Couldn't tell which screen to capture" }));
+    expect(f.shell.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("gives the same plain message on a Mac that already has permission", async () => {
+    const f = fixture({ sources: [{ display_id: "5", thumbnail: {} }, { display_id: "6", thumbnail: {} }] });
+    await f.p.start();
+    expect(f.windows).toHaveLength(0);
+    expect(f.dialog.showMessageBox).toHaveBeenCalledTimes(1);
+    expect(f.dialog.showMessageBox).toHaveBeenCalledWith(expect.objectContaining({ message: "Couldn't tell which screen to capture" }));
+  });
+});
+
+describe("cancelling while starting", () => {
+  it("opens nothing if cancelled during the permission question", async () => {
+    const f = fixture({ status: "not-determined" });
+    let release: () => void = () => {};
+    f.desktopCapturer.getSources.mockImplementationOnce(() => new Promise((r) => { release = () => { f.grant(); r([]); }; }));
+    const started = f.p.start();
+    f.p.cancel();
+    release();
+    await started;
+    expect(f.windows).toHaveLength(0);
+    expect(f.p.isOpen()).toBe(false);
+  });
+
+  it("opens nothing if cancelled while the screen picture is being taken", async () => {
+    const f = fixture();
+    let release: (v: any) => void = () => {};
+    f.desktopCapturer.getSources.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    const started = f.p.start();
+    await new Promise((r) => setImmediate(r));
+    f.p.cancel();
+    release([{ display_id: "2", thumbnail: f.image }]);
+    await started;
+    expect(f.windows).toHaveLength(0);
+    expect(f.p.isOpen()).toBe(false);
+  });
+
+  it("starts again fine after a cancel, even with the old start still pending", async () => {
+    const f = fixture();
+    let release: (v: any) => void = () => {};
+    f.desktopCapturer.getSources.mockImplementationOnce(() => new Promise((r) => { release = r; }));
+    const first = f.p.start();
+    await new Promise((r) => setImmediate(r));
+    f.p.cancel();
+    await f.p.start();
+    expect(f.windows).toHaveLength(1);
+    release([{ display_id: "2", thumbnail: f.image }]);
+    await first;
+    expect(f.windows).toHaveLength(1);
+    expect(f.p.isOpen()).toBe(true);
   });
 });
 

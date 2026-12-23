@@ -57,9 +57,14 @@ function windowAt(windows, p) {
   return windows.find((w) => p.x >= w.x && p.x < w.x + w.width && p.y >= w.y && p.y < w.y + w.height) ?? null;
 }
 
-/** The screen source for a display: by its id, else the only one there is. */
-function sourceFor(sources, display) {
-  return sources.find((s) => s.display_id === String(display.id)) ?? (sources.length === 1 ? sources[0] : null) ?? sources[0] ?? null;
+/**
+ * The screen source for a display: by its id, else the only source when there is only one display.
+ * Never a guess: with several screens and no matching id, null (the wrong monitor would be shown and cropped).
+ */
+function sourceFor(sources, display, displayCount = 1) {
+  const byId = sources.find((s) => s.display_id === String(display.id));
+  if (byId) return byId;
+  return sources.length === 1 && displayCount === 1 ? sources[0] : null;
 }
 
 /**
@@ -89,6 +94,8 @@ function createPointAndChat(d) {
   /** the overlay while it's up: its window, the still, the display and the windows on it */
   let active = null;
   let starting = false;
+  /** bumped by cancel(), so a start() still waiting on a dialog or the screen knows it was called off */
+  let generation = 0;
   const log = d.log ?? (() => {});
 
   /** macOS: ask once (looking at the screen is what makes it ask), else offer System Settings, kindly. */
@@ -122,13 +129,23 @@ function createPointAndChat(d) {
     if (a && !a.win.isDestroyed()) a.win.destroy();
   }
 
+  /** Call off pointing: close the overlay, and any start() still waiting never opens one. */
+  function cancel() {
+    generation++;
+    starting = false;
+    close();
+  }
+
   /** Start pointing: a still of the cursor's display, and the overlay over it. */
   async function start() {
     if (active && !active.win.isDestroyed()) return active.win.focus();
     if (starting) return;
     starting = true;
+    const gen = ++generation;
+    const stale = () => gen !== generation;
     try {
-      if (!(await allowed())) return;
+      const ok = await allowed();
+      if (stale() || !ok) return;
       const display = d.screen.getDisplayNearestPoint(d.screen.getCursorScreenPoint());
       const scale = display.scaleFactor || 1;
       const thumbnailSize = { width: Math.round(display.size.width * scale), height: Math.round(display.size.height * scale) };
@@ -137,19 +154,28 @@ function createPointAndChat(d) {
         d.desktopCapturer.getSources({ types: ["screen"], thumbnailSize }),
         d.windowBounds().catch(() => ({ windows: [], ordered: false })),
       ]);
-      const image = sourceFor(sources, display)?.thumbnail;
+      if (stale()) return;
+      const source = sourceFor(sources, display, d.screen.getAllDisplays().length);
+      if (!source && sources.length) {
+        // several screens and none is clearly this one: don't show or crop another monitor's picture
+        log("Point and Chat: couldn't tell which screen to capture");
+        await d.dialog.showMessageBox({ type: "warning", message: "Couldn't tell which screen to capture", detail: "Bubble AI couldn't match the screen under your cursor to a picture. Try again, or drag a file onto the bubble instead.", buttons: ["OK"] });
+        return;
+      }
+      const image = source?.thumbnail;
       if (!image || image.isEmpty()) {
         log("Point and Chat: the screen picture came back empty");
         if (d.platform === "darwin") await offerSettings();
         else await d.dialog.showMessageBox({ type: "warning", message: "Couldn't see the screen", detail: "Bubble AI couldn't take a picture of this screen. Try again, or drag a file onto the bubble instead.", buttons: ["OK"] });
         return;
       }
+      if (stale()) return;
       open(display, image, displayWindows(found, display.bounds));
     } catch (err) {
       log(`Point and Chat: ${err.message}`);
-      close();
+      if (!stale()) close();
     } finally {
-      starting = false;
+      if (!stale()) starting = false;
     }
   }
 
@@ -218,7 +244,7 @@ function createPointAndChat(d) {
   });
   d.ipcMain.on("point:cancel", (e) => fromOverlay(e) && close());
 
-  return { start, cancel: close, isOpen: () => !!active };
+  return { start, cancel, isOpen: () => !!active };
 }
 
 module.exports = { MIN_DRAG, normalizeRect, clampRect, selectionRect, cropRect, toScreen, displayWindows, windowAt, sourceFor, screenAccess, createPointAndChat };
