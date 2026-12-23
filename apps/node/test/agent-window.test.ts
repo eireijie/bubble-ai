@@ -64,7 +64,7 @@ const PAGE = `<!doctype html><title>Hollis Mill</title><style>body{margin:0;font
 <a style="top:140px" href="/second" target="_blank">Open</a>
 <button style="top:200px" onclick="document.title=confirm('Really order?')?'yes':'no'">Ask</button>
 <a style="top:260px" href="/list.csv" download>Download</a>
-<div style="height:3000px"></div><script>onscroll=()=>document.title='Scrolled '+Math.round(scrollY)</script>`;
+<div style="height:3000px;background:linear-gradient(#fff 800px,#00f 800px)"></div><script>onscroll=()=>document.title='Scrolled '+Math.round(scrollY)</script>`;
 
 describe.skipIf(!findBrowser())("an agent's window", () => {
   let dir: string;
@@ -156,6 +156,19 @@ describe.skipIf(!findBrowser())("an agent's window", () => {
     await win.scroll(600, 400, "down", 3);
     expect(await until(/^Scrolled [1-9]/)).toBeTruthy();
   }, 20_000);
+
+  it("shows what's in front after the page is scrolled, not the blank beyond its top", async () => {
+    // the browser itself reads the picture back: what colour is its middle?
+    const middle = async () => {
+      const { jpeg } = await win.screenshot({ width: 640, height: 400 });
+      const code = `createImageBitmap(new Blob([Uint8Array.from(atob("${jpeg.toString("base64")}"),(c)=>c.charCodeAt(0))])).then((b)=>{const x=new OffscreenCanvas(b.width,b.height).getContext("2d");x.drawImage(b,0,0);return [...x.getImageData(b.width/2,b.height/2,1,1).data].slice(0,3).map((n)=>Math.round(n/255)).join()})`;
+      return (await (win as any).ask("Runtime.evaluate", { expression: code, awaitPromise: true, returnByValue: true })).result.value;
+    };
+    await win.open(url());
+    expect(await middle()).toBe("1,1,1");
+    await win.scroll(600, 400, "down", 12);
+    await expect.poll(middle).toBe("0,0,1");
+  });
 
   it("a link that opens a new tab brings it to the front, and closing it goes back", async () => {
     await win.open(url());

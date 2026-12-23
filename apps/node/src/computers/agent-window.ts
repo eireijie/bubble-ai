@@ -361,7 +361,9 @@ export class AgentWindow implements Driver {
 
   async screenshot(box: Size = this.size): Promise<Shot> {
     const { width, height } = fitInto(this.size.width, this.size.height, box);
-    const { data } = await this.ask<{ data: string }>("Page.captureScreenshot", { format: "jpeg", quality: 75, clip: { x: 0, y: 0, ...this.size, scale: width / this.size.width }, captureBeyondViewport: false });
+    // the part to picture is measured from the top of the page, so a scrolled page needs to say how far down it is
+    const { cssVisualViewport: at } = await this.ask<{ cssVisualViewport: { pageX: number; pageY: number } }>("Page.getLayoutMetrics");
+    const { data } = await this.ask<{ data: string }>("Page.captureScreenshot", { format: "jpeg", quality: 75, clip: { x: at.pageX, y: at.pageY, ...this.size, scale: width / this.size.width }, captureBeyondViewport: false });
     return { jpeg: Buffer.from(data, "base64"), width, height };
   }
 
