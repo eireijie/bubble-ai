@@ -5,7 +5,7 @@ import { LoginError } from "./logins.ts";
 import { Redactor, hostAllowed, hostOf, totpCode, totpSecretOf } from "./redact.ts";
 import { SecretBox } from "./secret-box.ts";
 import { shareOnDemand } from "./shared-computer.ts";
-import { hasEmbeddedCredentials, hasUserinfo, scrubCredentials, scrubCutName, stripUserinfo } from "./url-userinfo.ts";
+import { cleanSavedName, hasEmbeddedCredentials, hasUserinfo, safeName, scrubCredentials, stripUserinfo } from "./url-userinfo.ts";
 
 /**
  * Bubble AI's own Vault: logins, app keys and settings, and private notes, sealed on the server with
@@ -97,6 +97,9 @@ export class VaultError extends LoginError {}
 
 export const vaultRef = (itemId: string) => `vault:${itemId}`;
 
+/** A row with its name as it may be shown (safeName). */
+const shown = (r: Row): Row => ({ ...r, name: safeName(r.name) });
+
 export class VaultItems {
   private redactors = new Map<string, { key: string; r: Redactor }>();
   /** secrets read from elsewhere (a 1Password password just filled), hidden for a while too */
@@ -110,8 +113,23 @@ export class VaultItems {
     return this.hub.store.db;
   }
 
-  private row(workspaceId: string, itemId: string): Row | undefined {
+  /** An item as saved. Its name may hold part of a sign-in an older import left in it: only update() reads it. */
+  private savedRow(workspaceId: string, itemId: string): Row | undefined {
     return this.db.prepare("SELECT * FROM vault_items WHERE id = ? AND workspace_id = ?").get(itemId, workspaceId) as Row | undefined;
+  }
+
+  /** An item with its name as it may be shown (safeName), for everything that names it to anyone. */
+  private row(workspaceId: string, itemId: string): Row | undefined {
+    const r = this.savedRow(workspaceId, itemId);
+    return r && shown(r);
+  }
+
+  /** Every item in a workspace, names as they may be shown. */
+  private rows(workspaceId: string, type?: VaultItemType): Row[] {
+    const all = (type
+      ? this.db.prepare("SELECT * FROM vault_items WHERE workspace_id = ? AND type = ?").all(workspaceId, type)
+      : this.db.prepare("SELECT * FROM vault_items WHERE workspace_id = ?").all(workspaceId)) as Row[];
+    return all.map(shown);
   }
 
   private secret(r: Row): Secret {
@@ -123,7 +141,7 @@ export class VaultItems {
     return {
       id: r.id,
       type: r.type,
-      name: scrubCredentials(r.name),
+      name: safeName(r.name),
       site: stripUserinfo(r.site),
       url: stripUserinfo(r.url),
       tags: JSON.parse(r.tags_json || "[]"),
@@ -235,14 +253,16 @@ export class VaultItems {
    * changed: nothing is written or audited. The audit line names the fields that changed, never a value.
    */
   update(workspaceId: string, userId: string, itemId: string, patch: Partial<Omit<VaultItemInput, "type">>): VaultItemSummary {
-    const r = this.row(workspaceId, itemId);
+    const r = this.savedRow(workspaceId, itemId);
     if (!r) throw new VaultError("no such item", 404);
     const prev = { row: r, secret: this.secret(r) };
+    // a name sent back as it was shown (safeName may hide part of it) keeps the saved one
+    const keepName = patch.name === undefined || patch.name.trim() === safeName(r.name);
     const masked = !patch.password || /^•+$/.test(patch.password);
     const s = this.shape(
       {
         type: r.type,
-        name: patch.name ?? scrubCredentials(r.name),
+        name: keepName ? scrubCredentials(r.name) : patch.name!,
         site: patch.site ?? stripUserinfo(r.site),
         url: patch.url !== undefined ? patch.url : stripUserinfo(r.url),
         username: patch.username !== undefined ? patch.username : r.username,
@@ -312,14 +332,17 @@ export class VaultItems {
 
   /**
    * Startup: take any `user:password@` an earlier build kept in an item's plain-text name, site, address
-   * or audit line out of it, and cut back a name an import cut short before taking one out (scrubCutName).
+   * or audit line out of it, and cut back a name an import cut short before taking one out, where that can
+   * only be a sign-in (cleanSavedName: a name that might be real is kept, and safeName hides it on reads).
+   * Names are checked in JavaScript, not by SQLite's length(), which counts emoji differently.
    * All in one transaction; a row whose saved metadata can't be read is cleaned as far as it can be and
    * never stops startup. Returns how many items changed.
    */
   scrubSaved(): number {
-    const items = this.db.prepare("SELECT id, name, site, url, hosts_json FROM vault_items WHERE name LIKE '%@%' OR site LIKE '%@%' OR url LIKE '%@%' OR hosts_json LIKE '%@%' OR length(name) = 200").all() as Pick<Row, "id" | "name" | "site" | "url" | "hosts_json">[];
-    const audits = this.db.prepare("SELECT id, item_name FROM vault_audit WHERE item_name LIKE '%@%' OR length(item_name) = 200").all() as { id: string; item_name: string | null }[];
-    const cleanName = (x: string) => scrubCutName(scrubCredentials(x));
+    // every address has a colon (https:…), so a name without one or an @ has nothing to clean
+    const items = this.db.prepare("SELECT id, name, site, url, hosts_json FROM vault_items WHERE name LIKE '%:%' OR name LIKE '%@%' OR site LIKE '%@%' OR url LIKE '%@%' OR hosts_json LIKE '%@%'").all() as Pick<Row, "id" | "name" | "site" | "url" | "hosts_json">[];
+    const audits = this.db.prepare("SELECT id, item_name FROM vault_audit WHERE item_name LIKE '%:%' OR item_name LIKE '%@%'").all() as { id: string; item_name: string | null }[];
+    const cleanName = (x: string) => cleanSavedName(x);
     const cleanHosts = (json: string | null): string => {
       let list: unknown;
       try {
@@ -442,14 +465,14 @@ export class VaultItems {
   audit(workspaceId: string, ref: string, itemName: string, action: VaultAuditLine["action"], agentId: string | null, by: { kind: "user" | "agent" | "system"; id: string | null }, detail = "") {
     this.db
       .prepare("INSERT INTO vault_audit (id, workspace_id, item_ref, item_name, action, agent_id, actor_kind, actor_id, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id("vau"), workspaceId, ref, scrubCredentials(itemName), action, agentId, by.kind, by.id, this.redactor(workspaceId).redact(detail).slice(0, 500), now());
+      .run(id("vau"), workspaceId, ref, safeName(itemName), action, agentId, by.kind, by.id, this.redactor(workspaceId).redact(detail).slice(0, 500), now());
   }
 
   history(workspaceId: string, ref?: string, limit = 100): VaultAuditLine[] {
     const rows = (ref
       ? this.db.prepare("SELECT * FROM vault_audit WHERE workspace_id = ? AND item_ref = ? ORDER BY at DESC, rowid DESC LIMIT ?").all(workspaceId, ref, limit)
       : this.db.prepare("SELECT * FROM vault_audit WHERE workspace_id = ? ORDER BY at DESC, rowid DESC LIMIT ?").all(workspaceId, limit)) as Record<string, string | null>[];
-    return rows.map((r) => ({ id: r.id!, itemRef: r.item_ref!, itemName: scrubCredentials(r.item_name!), action: r.action as VaultAuditLine["action"], agentId: r.agent_id, actorKind: r.actor_kind as VaultAuditLine["actorKind"], actorId: r.actor_id, detail: r.detail ?? "", at: r.at! }));
+    return rows.map((r) => ({ id: r.id!, itemRef: r.item_ref!, itemName: safeName(r.item_name!), action: r.action as VaultAuditLine["action"], agentId: r.agent_id, actorKind: r.actor_kind as VaultAuditLine["actorKind"], actorId: r.actor_id, detail: r.detail ?? "", at: r.at! }));
   }
 
   // --- redaction --------------------------------------------------------------------------------
@@ -508,8 +531,7 @@ export class VaultItems {
   find(workspaceId: string, item: string, type?: VaultItemType): Row {
     const q = item.trim();
     const bare = q.replace(/^vault:/, "");
-    let rows = this.db.prepare("SELECT * FROM vault_items WHERE workspace_id = ?").all(workspaceId) as Row[];
-    if (type) rows = rows.filter((r) => r.type === type);
+    const rows = this.rows(workspaceId, type);
     const byId = rows.find((r) => r.id === bare);
     if (byId) return byId;
     const byName = rows.filter((r) => r.name.toLowerCase() === q.toLowerCase());
@@ -524,7 +546,7 @@ export class VaultItems {
 
   /** Vault logins for a site, narrowed to an account when given. */
   loginsFor(workspaceId: string, site: string, account?: string): VaultItemSummary[] {
-    let rows = (this.db.prepare("SELECT * FROM vault_items WHERE workspace_id = ? AND type = 'login'").all(workspaceId) as Row[]).filter((r) => r.site && siteMatches(site, r.site));
+    let rows = this.rows(workspaceId, "login").filter((r) => r.site && siteMatches(site, r.site));
     if (account) rows = rows.filter((r) => (r.username ?? "").toLowerCase() === account.trim().toLowerCase() || r.name.toLowerCase() === account.trim().toLowerCase());
     return rows.map((r) => this.view(r));
   }
@@ -716,7 +738,9 @@ export class VaultItems {
 
   /** Every item with its saved values, for the owner's export. Writes no audit line itself: the export route writes one. */
   exportAll(workspaceId: string): Array<VaultItemSummary & { secret: { password?: string; totp?: string; values?: Record<string, string>; body?: string; notes?: string } }> {
-    return (this.db.prepare("SELECT * FROM vault_items WHERE workspace_id = ? ORDER BY name COLLATE NOCASE").all(workspaceId) as Row[]).map((r) => ({ ...this.view(r), secret: { ...this.secret(r) } }));
+    // the owner's own backup, every password in it: names as cleaned at startup (cleanSavedName), so a long real
+    // name survives a round trip; safeName's hiding is for what others see
+    return (this.db.prepare("SELECT * FROM vault_items WHERE workspace_id = ? ORDER BY name COLLATE NOCASE").all(workspaceId) as Row[]).map((r) => ({ ...this.view(r), name: cleanSavedName(r.name), secret: { ...this.secret(r) } }));
   }
 }
 

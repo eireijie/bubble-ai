@@ -28,7 +28,7 @@ type Hit = {
  * Every place in free text where an address carries a userinfo, and (`open`) the first address whose host
  * part runs to the end of the text without an @. Linear in the text's length, so a long name can't stall it.
  */
-function scan(text: string): { hits: Hit[]; open: { from: number; colon: boolean } | null } {
+function scan(text: string): { hits: Hit[]; open: { from: number; colon: boolean } | null; trailing: number | null } {
   // the parser drops tabs and line breaks anywhere; scan a copy without them and map back
   const map: number[] = [];
   let s = "";
@@ -61,6 +61,8 @@ function scan(text: string): { hits: Hit[]; open: { from: number; colon: boolean
   }
   const hits: Hit[] = [];
   let open: { from: number; colon: boolean } | null = null;
+  // where the first address that runs to the end of the text (no / \ ? # after it) starts, past its scheme
+  let trailing: number | null = null;
   let skipTo = 0;
   for (let c = s.indexOf(":"); c !== -1; c = s.indexOf(":", c + 1)) {
     if (c < skipTo) continue;
@@ -79,13 +81,14 @@ function scan(text: string): { hits: Hit[]; open: { from: number; colon: boolean
       from += 2;
     }
     if (from >= n) continue;
+    if (trailing === null && from > lastDelim) trailing = map[from]!;
     const at = lastAt[from]!;
     if (at > from) {
       hits.push({ from: map[from]!, at: map[at]! });
       skipTo = at + 1;
     } else if (at < 0 && from > lastDelim && !open) open = { from: map[from]!, colon: !!colonAhead[from] };
   }
-  return { hits, open };
+  return { hits, open, trailing };
 }
 
 const tryUrl = (raw: string): URL | null => {
@@ -154,15 +157,72 @@ export function stripUserinfo<T extends string | null | undefined>(raw: T): T {
   return (out === t ? raw : out) as T;
 }
 
+/** Longest a name gets: imports cut names to this many characters (JavaScript length, UTF-16 code units). */
+export const MAX_NAME = 200;
 /**
- * A name an earlier import cut at `max` characters before taking its sign-in out can end in
- * `https://user:secret…` with the `@host` cut off, which no longer reads as a sign-in. Only a name exactly
- * `max` long whose last address runs to the end with a colon after the scheme (user:password, not a plain
- * host) is read that way; that address is cut back to its scheme. Anything else is returned as it was.
+ * A name at least this long may be one an earlier import cut at MAX_NAME before taking its sign-in out, so
+ * it can end in `https://user:secret…` with the `@host` cut off. The margin covers a cut that ended in
+ * spaces later trimmed away. Lengths are JavaScript's (UTF-16 code units), the unit the cut was made in;
+ * SQLite's length() counts code points and reads a name with emoji in it as shorter.
  */
-export function scrubCutName<T extends string | null | undefined>(name: T, max = 200): T {
-  if (!name || name.length !== max) return name;
-  const { open } = scan(name);
-  if (!open?.colon) return name;
-  return name.slice(0, open.from) as T;
+const MAYBE_CUT = MAX_NAME - 10;
+/** What stands in for the part of a name that is hidden when it's shown. */
+export const HIDDEN = "…";
+
+/**
+ * Whether the end of an address whose host runs to the end of a name, read as `user:secret`, looks like a
+ * sign-in rather than a host and port or more of the name. `strict` (rewriting what's saved) only says yes
+ * when nothing else fits: a non-empty user, a non-empty secret that isn't a port. Otherwise (showing it) a
+ * number after a host with no dot in it (`alice:1234`) counts too.
+ */
+function signInShaped(tail: string, strict: boolean): boolean {
+  const c = tail.indexOf(":");
+  if (c < 0) return false;
+  const user = tail.slice(0, c);
+  const rest = tail.slice(c + 1);
+  // words before the colon (`example.com - note: …`) or an IPv6 host (`[::1]:8080`): not a sign-in
+  if (/\s/.test(user) || user.startsWith("[")) return false;
+  // a port: up to five digits not run into more letters or digits (`:443`, `:443.`, `:8080),`), or nothing yet
+  const port = /^(?:\d{1,5}(?![\p{L}\p{N}_])|(?=\s)|$)/u.test(rest);
+  if (strict) return !!user && !!rest && !port;
+  return !(port && (user.includes(".") || /^localhost$/i.test(user)));
+}
+
+/**
+ * A saved name as it may be shown to anyone: members, agents, the audit log, links and search. Any sign-in
+ * is taken out (scrubCredentials). A name long enough to be one an import cut (MAYBE_CUT) loses everything
+ * after the scheme of an address running to its end, since the cut may have kept part of a password even
+ * when what's left reads as a host or a port (`https://alice:p@ss…` reads as host `ss…`). A shorter name
+ * loses that part only when it's shaped like a sign-in. Only for showing: what's saved isn't changed.
+ */
+export function safeName<T extends string | null | undefined>(name: T): T {
+  if (!name) return name;
+  if (name.length >= MAYBE_CUT) {
+    const { trailing } = scan(name);
+    if (trailing !== null) return (scrubCredentials(name.slice(0, trailing)) + HIDDEN) as T;
+    return scrubCredentials(name);
+  }
+  const s = scrubCredentials(name);
+  const { open } = scan(s);
+  if (open?.colon && signInShaped(s.slice(open.from), false)) return (s.slice(0, open.from) + HIDDEN) as T;
+  return s as T;
+}
+
+/**
+ * A saved name with what can only be a sign-in taken out, for the startup clean-up. Any complete sign-in is
+ * scrubbed. A name long enough to be one an import cut (MAYBE_CUT) is also cut back to the scheme of an
+ * address running to its end when that address held a sign-in (what's after it may be part of the password)
+ * or ends in `user:secret` with a secret that isn't a port. Anything that could be a real name
+ * (`… https://example.com:443`) is kept as it is; safeName hides it when it's shown.
+ */
+export function cleanSavedName<T extends string | null | undefined>(name: T): T {
+  if (!name) return name;
+  if (name.length >= MAYBE_CUT) {
+    const { hits, trailing } = scan(name);
+    if (trailing !== null) {
+      const held = hits.some((h) => h.from >= trailing);
+      if (held || signInShaped(name.slice(trailing), true)) return scrubCredentials(name.slice(0, trailing)) as T;
+    }
+  }
+  return scrubCredentials(name);
 }

@@ -5,7 +5,7 @@ import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
-import { hasEmbeddedCredentials, hasUserinfo, scrubCredentials, stripUserinfo } from "../src/url-userinfo.ts";
+import { cleanSavedName, hasEmbeddedCredentials, hasUserinfo, HIDDEN, safeName, scrubCredentials, stripUserinfo } from "../src/url-userinfo.ts";
 import { encryptBackup } from "../src/vault-transfer.ts";
 
 /** A sign-in written into an address (https://user:secret@host) never lands in plain-text Vault metadata. */
@@ -625,5 +625,114 @@ describe("url-userinfo helpers, parser forms", () => {
       scrubCredentials(text);
       expect(performance.now() - t0).toBeLessThan(2000);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Names an earlier import cut at 200 JavaScript characters. SQLite's length() counts code points, so a name
+// with an emoji in it is 199 there; startup must not miss it, and reads must hide it even if startup didn't
+// clean it. A real name that happens to be 200 long and end in host:port must never be rewritten.
+
+describe("names an import cut at 200, with emoji, and real 200-character names", () => {
+  const EMOJI_CUT = ("😀 https://alice:" + "S".repeat(240) + "@example.com").slice(0, 200);
+  const PORT_200 = "a".repeat(176) + " https://example.com:443";
+  const AT_CUT = ("x".repeat(170) + " https://alice:p@ss" + "W".repeat(60) + "@example.com").slice(0, 200);
+  const NUM_CUT = ("x".repeat(170) + " https://alice:" + "1".repeat(60) + "@example.com").slice(0, 200);
+  const noFragment = (text: string, where = "") => {
+    expect(text, where).not.toMatch(/SSSS|WWWW|1111/);
+    expect(text, where).not.toContain("alice");
+  };
+  const insert = (b: Box, id: string, name: string, type = "login") => {
+    const now = new Date().toISOString();
+    b.hub.store.db
+      .prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at, url, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(id, b.ws, type, name, "example.com", "bob", "[]", "[]", b.hub.secrets.seal({ password: "pw-real" }), null, now, now, null, "[]");
+    b.hub.store.db
+      .prepare("INSERT INTO vault_audit (id, workspace_id, item_ref, item_name, action, agent_id, actor_kind, actor_id, detail, at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run(`aud-${id}`, b.ws, `vault:${id}`, name, "create", null, "user", null, "", now);
+  };
+  const savedName = (b: Box, id: string) => (b.hub.store.db.prepare("SELECT name FROM vault_items WHERE id = ?").get(id) as { name: string }).name;
+
+  it("the cases are what they say", async () => {
+    expect(EMOJI_CUT).toHaveLength(200);
+    expect(EMOJI_CUT).not.toContain("@");
+    expect(PORT_200).toHaveLength(200);
+    expect(AT_CUT).toHaveLength(200);
+    expect(NUM_CUT).toHaveLength(200);
+    const b = await makeBox();
+    // SQLite reads the emoji one as 199: the old length(name) = 200 check skipped it
+    expect((b.hub.store.db.prepare("SELECT length(?) AS n").get(EMOJI_CUT) as { n: number }).n).toBe(199);
+  });
+
+  it("safeName hides the cut part on reads; cleanSavedName only rewrites what can only be a sign-in", () => {
+    for (const cut of [EMOJI_CUT, AT_CUT, NUM_CUT]) {
+      noFragment(safeName(cut));
+      expect(safeName(cut).endsWith(`https://${HIDDEN}`)).toBe(true);
+      noFragment(cleanSavedName(cut));
+    }
+    expect(cleanSavedName(EMOJI_CUT)).toBe("😀 https://");
+    // a real 200-character name ending in host:port is kept as saved, and only hidden on reads
+    expect(cleanSavedName(PORT_200)).toBe(PORT_200);
+    expect(safeName(PORT_200)).toBe("a".repeat(176) + ` https://${HIDDEN}`);
+    expect(cleanSavedName("a".repeat(170) + " https://[::1]:8080")).toBe("a".repeat(170) + " https://[::1]:8080");
+    expect(cleanSavedName("a".repeat(170) + " https://example.com:443 notes")).toBe("a".repeat(170) + " https://example.com:443 notes");
+    for (const tail of ["https://example.com:443.", "https://example.com:8080,", "(https://example.com:443),", "https://example.com:443)", "http://192.168.1.10:8080."]) {
+      const real = "a".repeat(170) + " " + tail;
+      expect(cleanSavedName(real), tail).toBe(real);
+    }
+    // short names: real addresses show as they are; only a sign-in shape is hidden, and nothing is rewritten
+    for (const n of ["Router http://192.168.1.1:8080", "Dev http://localhost:3000", "Wiki https://wiki.example.com - note: shared", "Box http://[::1]:8080", "Gmail", "Site https://example.com:443"]) {
+      expect(safeName(n)).toBe(n);
+      expect(cleanSavedName(n)).toBe(n);
+    }
+    expect(safeName("Server https://admin:hunter2")).toBe(`Server https://${HIDDEN}`);
+    expect(cleanSavedName("Server https://admin:hunter2")).toBe("Server https://admin:hunter2");
+    // shown names read the same shown again (an edit sending one back keeps the saved name)
+    for (const n of [EMOJI_CUT, PORT_200, AT_CUT, NUM_CUT, "Server https://admin:hunter2", "Gmail", `Bank ${BAD_URL}`]) expect(safeName(safeName(n))).toBe(safeName(n));
+  });
+
+  it("reads hide an emoji-cut name before startup cleans it, and startup cleans it", async () => {
+    const b = await makeBox();
+    const agentId = await agentFor(b);
+    insert(b, "emoji", EMOJI_CUT);
+    insert(b, "atcut", AT_CUT);
+    expect(dbDump(b)).toMatch(/SSSS/);
+    // what startup would miss (or roll back) never shows: list, audit, links and search, the agent's listing
+    for (const [where, text] of Object.entries({ ...(await surfaces(b, agentId)), items: JSON.stringify(await items(b)) })) noFragment(text, where);
+    for (const q of ["alice", "SSSS", "WWWW"]) {
+      const found = (await b.call("GET", `/api/vault/link-targets?q=${q}`, b.owner)).json();
+      noFragment(JSON.stringify(found), `search ${q}`);
+    }
+    // an agent asking for it by the cut name doesn't find it, and messages name it as shown
+    expect(() => b.hub.vaultItems.find(b.ws, EMOJI_CUT)).toThrow();
+    noFragment(b.hub.vaultItems.find(b.ws, "vault:emoji").name);
+
+    expect(b.hub.vaultItems.scrubSaved()).toBe(2);
+    noFragment(dbDump(b));
+    expect(savedName(b, "emoji")).toBe("😀 https://");
+    for (const [where, text] of Object.entries(await surfaces(b, agentId))) noFragment(text, where);
+    expect(b.hub.vaultItems.scrubSaved()).toBe(0);
+  });
+
+  it("a real 200-character name ending in host:port is never rewritten, by startup, an edit or an export", async () => {
+    const b = await makeBox();
+    insert(b, "port", PORT_200);
+    expect(b.hub.vaultItems.scrubSaved()).toBe(0);
+    expect(savedName(b, "port")).toBe(PORT_200);
+    expect((b.hub.store.db.prepare("SELECT item_name FROM vault_audit WHERE id = 'aud-port'").get() as { item_name: string }).item_name).toBe(PORT_200);
+    // shown hidden, since it can't be told apart from a cut sign-in
+    const shown = (await items(b)).find((i) => i.id === "port")!;
+    expect(shown.name).toBe("a".repeat(176) + ` https://${HIDDEN}`);
+    // an edit that sends the name back as shown changes the username and keeps the saved name
+    const res = await b.call("PATCH", "/api/vault/items/port", b.owner, { name: shown.name, username: "carol" });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(savedName(b, "port")).toBe(PORT_200);
+    expect(res.json().username).toBe("carol");
+    // the owner's own backup keeps it whole
+    expect(b.hub.vaultItems.exportAll(b.ws).find((i) => i.id === "port")!.name).toBe(PORT_200);
+    // a new name is taken as typed
+    const ren = await b.call("PATCH", "/api/vault/items/port", b.owner, { name: "Renamed" });
+    expect(ren.statusCode, ren.body).toBe(200);
+    expect(savedName(b, "port")).toBe("Renamed");
   });
 });
