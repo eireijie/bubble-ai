@@ -151,7 +151,7 @@ export function tileStatus(t: Pick<ComputerTile, "kind" | "device" | "computer">
 }
 
 /** A device's own screen that's turned off at the device: only someone there can turn it on. */
-export const screenOffText = (name: string) => `${name}'s screen is off. Turn it on at ${name}: Let Me Use This Screen, in the Bubble AI menu.`;
+export const screenOffText = (name: string) => `${name}'s screen is off. Turn it on at ${name}: Use this screen from Bubble AI, in Settings › Devices.`;
 
 /**
  * Why Watch can't show a computer's screen right now, and whether Start fixes that; null when it

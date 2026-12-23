@@ -40,7 +40,7 @@ function permissionStatus({ platform, systemPreferences, notificationsAsked }) {
 
 /**
  * Should this computer's screen turn on for agents now? Only when nobody chose at the device yet
- * (the tray's "Let Me Use This Screen" writes shareScreen either way). On a Mac once agents can see
+ * (Settings › Devices' "Use this screen from Bubble AI" writes shareScreen either way). On a Mac once agents can see
  * it and use the mouse and keyboard (the person allowed those in macOS's own prompts); on Windows
  * and Linux only once the person said yes to consentPrompt on this device (node.screenConsent).
  */
@@ -67,13 +67,13 @@ function consentPrompt(kind = "new") {
   if (kind === "existing") {
     return {
       message: "Keep this device on for Bubble AI agents?",
-      detail: "Bubble AI agents can use this device: see its screen, move its mouse and type. An earlier version turned this on without asking. You can change it any time from the Bubble AI menu: Let Me Use This Screen from Bubble AI.",
+      detail: "Bubble AI agents can use this device: see its screen, move its mouse and type. An earlier version turned this on without asking. You can change it any time in Bubble AI: Settings › Devices › Use this screen from Bubble AI.",
       buttons: ["Keep on", "Turn off"],
     };
   }
   return {
     message: "Allow this device to be used in Bubble AI",
-    detail: "Bubble AI agents will be able to use this device (see its screen, move its mouse and type) if enabled. You can turn it off any time from the Bubble AI menu: Let Me Use This Screen from Bubble AI.",
+    detail: "Bubble AI agents will be able to use this device (see its screen, move its mouse and type) if enabled. You can turn it off any time in Bubble AI: Settings › Devices › Use this screen from Bubble AI.",
     buttons: ["Allow", "Not now"],
   };
 }

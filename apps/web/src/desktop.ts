@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { useStore } from "./store.ts";
 import { useFeature } from "./features.ts";
+// the light modules behind ui.tsx's agentColor: this file loads before any window exists (tests, the buddy)
+import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
+import { familyColor } from "./ghostFamily.ts";
 
 export interface DesktopUpdate {
   state: "idle" | "checking" | "current" | "downloading" | "ready" | "unsupported" | "error" | "timed-out";
@@ -122,8 +125,18 @@ declare global {
         /** install the downloaded update and open Bubble AI again */
         restart(): Promise<void>;
       };
+      /** a chat the launcher (menu bar icon, desktop bubble, Point and Chat) asked the window to open (older apps don't have it) */
+      launcher?: {
+        take(): Promise<LaunchRequest | null>;
+        onPending(fn: () => void): () => void;
+      };
       buddy: {
-        agents(agents: { id: string; name: string }[], leadId: string | null): void;
+        /** every agent, for the launcher's list; `on`: the Desk buddy item is added, so the bubble may show */
+        agents(agents: { id: string; name: string; color?: string }[], leadId: string | null, on?: boolean): void;
+        /** the launcher menu, at the cursor (older apps don't have it) */
+        menu?(): void;
+        /** files dropped on the bubble (older apps don't have it) */
+        drop?(files: { name: string; type: string; bytes: ArrayBuffer }[]): void;
         settings(): Promise<BuddySettings>;
         onSettings(fn: (settings: BuddySettings) => void): () => void;
         onPointer(fn: (point: { x: number; y: number } | null) => void): () => void;
@@ -136,15 +149,30 @@ declare global {
   }
 }
 
-/** Keep the tray current even when the buddy is turned off. With the Desk buddy feature off, the app hears no agents, so no buddy appears. */
+/** A chat the desktop app's launcher asked for: an agent's, or one chat; maybe a call; maybe with files attached. */
+export interface LaunchRequest {
+  agentId: string | null;
+  channelId: string | null;
+  call: boolean;
+  files: { name: string; type: string; data: Uint8Array }[];
+}
+
+/**
+ * Keep the launcher's agent list current (the menu bar icon and the desktop bubble list every agent,
+ * each in its colour). The bubble itself only shows while the Desk buddy item is added.
+ */
 export function useDesktopAgents() {
   const agents = useStore((s) => s.agents);
   const leadId = useStore((s) => s.lead?.lead ?? null);
   const buddy = useFeature("buddy");
   useEffect(() => {
-    window.wispDesktop?.buddy.agents(buddy ? agents.map(({ id, name }) => ({ id, name })) : [], buddy ? leadId : null);
+    window.wispDesktop?.buddy.agents(
+      agents.map((a) => ({ id: a.id, name: a.name, color: familyColor(a.settings?.appearance ?? defaultAppearance(a.handle ?? a.name), a.handle ?? a.name) })),
+      leadId,
+      buddy,
+    );
   }, [agents, leadId, buddy]);
-  useEffect(() => () => window.wispDesktop?.buddy.agents([], null), []);
+  useEffect(() => () => window.wispDesktop?.buddy.agents([], null, false), []);
 }
 
 export type DesktopInfo = { version: string; platform: string; device: boolean };

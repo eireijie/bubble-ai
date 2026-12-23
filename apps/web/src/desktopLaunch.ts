@@ -1,0 +1,78 @@
+import { useEffect } from "react";
+import { api } from "./api.ts";
+import type { LaunchRequest } from "./desktop.ts";
+import { go } from "./router.ts";
+import { useStore } from "./store.ts";
+
+/**
+ * The desktop app's launcher (the menu bar icon, the desktop bubble, Point and Chat) asks for a chat:
+ * an agent's, or one chat; maybe as a call; maybe with files to attach. This opens it with the chat
+ * you already have, and hands the files to its composer, which uploads them the usual way.
+ */
+
+/** Sent when files wait for a chat's composer; the detail is the chat's id. */
+export const COMPOSER_FILES = "wisp:composer-files";
+
+const held = new Map<string, File[]>();
+
+/** Keep files for a chat's composer until it takes them (it may not be on screen yet). */
+export function holdFiles(channelId: string, files: File[]) {
+  if (!files.length) return;
+  held.set(channelId, [...(held.get(channelId) ?? []), ...files]);
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(COMPOSER_FILES, { detail: channelId }));
+}
+
+/** The files waiting for this chat's composer, once: they're gone after this. */
+export function takeHeldFiles(channelId: string): File[] {
+  const files = held.get(channelId) ?? [];
+  held.delete(channelId);
+  return files;
+}
+
+/** The launcher's bytes as files the composer can upload. */
+export function launchFiles(req: Pick<LaunchRequest, "files">): File[] {
+  return (req.files ?? []).map((f) => new File([f.data as BlobPart], f.name, { type: f.type }));
+}
+
+type State = ReturnType<typeof useStore.getState>;
+
+/** The chat a request means: that chat if it's yours, else the agent's DM (made if there's none yet). No agent named: the lead, else the first. */
+export async function launchChannel(req: Pick<LaunchRequest, "agentId" | "channelId">, state: State = useStore.getState()): Promise<string | null> {
+  if (req.channelId && state.channels.some((c) => c.id === req.channelId)) return req.channelId;
+  const agentId = (req.agentId && state.agents.some((a) => a.id === req.agentId) ? req.agentId : null) ?? state.lead?.lead ?? state.agents[0]?.id ?? null;
+  if (!agentId) return null;
+  const existing = state.channels.find((c) => c.kind === "dm" && c.name.endsWith(`:${agentId}`));
+  if (existing) return existing.id;
+  const { id } = await api<{ id: string }>("POST", `/api/dm/${encodeURIComponent(agentId)}`);
+  await useStore.getState().refreshChannels();
+  return id;
+}
+
+/** Open what the launcher asked for. Answers with the chat it opened, or null when there's none to open. */
+export async function runLaunch(req: LaunchRequest, navigate: (channelId: string, call: boolean) => void = (channelId, call) => go({ view: "chat", channelId, threadId: null, ...(call ? { call: true } : {}) })): Promise<string | null> {
+  const channelId = await launchChannel(req);
+  if (!channelId) return null;
+  holdFiles(channelId, launchFiles(req));
+  navigate(channelId, req.call);
+  return channelId;
+}
+
+/** In the desktop app's main window: open each chat the launcher asks for, once the workspace has loaded. */
+export function useDesktopLaunches(ready: boolean) {
+  useEffect(() => {
+    const launcher = typeof window !== "undefined" ? window.wispDesktop?.launcher : undefined;
+    if (!ready || !launcher) return;
+    let live = true;
+    const take = () =>
+      launcher.take().then(
+        (req) => live && req && void runLaunch(req).catch(() => {}),
+        () => {},
+      );
+    void take();
+    const off = launcher.onPending(() => void take());
+    return () => {
+      live = false;
+      off();
+    };
+  }, [ready]);
+}

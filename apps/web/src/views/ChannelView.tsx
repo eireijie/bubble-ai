@@ -30,6 +30,7 @@ import { BannerSlot } from "../components/SuggestionBanner.tsx";
 import { linkPreviews, type LinkPreview } from "../linkPreview.ts";
 import type { CallRecord } from "../voice/CallScreen.tsx";
 import { takeDraft } from "../draft.ts";
+import { COMPOSER_FILES, takeHeldFiles } from "../desktopLaunch.ts";
 import { didThings, roundAction } from "../chatTint.ts";
 import { AgentPanel, panelSheet, type AgentPanelTab } from "../components/AgentPanel.tsx";
 import { slashEnterAction } from "../slashCommand.ts";
@@ -1918,6 +1919,24 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     if (threadId && window.matchMedia?.("(pointer: fine)").matches) ta.current?.focus({ preventScroll: true });
   }, [channelId, threadId]);
 
+  // files handed over by the desktop app (dropped on its bubble, a Point and Chat picture): attached here, ready to send
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+  useEffect(() => {
+    if (threadId) return;
+    const take = () => {
+      const files = takeHeldFiles(channelId);
+      if (files.length) {
+        void attachRef.current(files);
+        ta.current?.focus();
+      }
+    };
+    take();
+    const on = (e: Event) => (e as CustomEvent<string>).detail === channelId && take();
+    window.addEventListener(COMPOSER_FILES, on);
+    return () => window.removeEventListener(COMPOSER_FILES, on);
+  }, [channelId, threadId]);
+
   // "Add files" on the channel intro opens this composer's file picker; Reply on a message focuses its box
   useEffect(() => {
     const open = (e: Event) => {
@@ -1992,7 +2011,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     }
   }
 
-  async function attach(list: FileList | null) {
+  async function attach(list: FileList | File[] | null) {
     if (!list?.length) return;
     const current = getDraft();
     if (current.sending) {

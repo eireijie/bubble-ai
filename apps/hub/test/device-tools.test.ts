@@ -261,7 +261,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     expect((await call("device_read", { device: "Mac mini", path: "~/Documents/invoice-march.txt" })).text).toContain("Invoice 42");
     expect((await call("devices_list")).text).toMatch(/^Mac mini \(macOS\): online; allowed; deleting still asks first; you may look, change$/m);
     const shot = (await asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "Mac mini" }).then(() => "", (e: Error) => e.message))) as string;
-    expect(shot).toMatch(/Mac mini's screen is off for agents, so only its files can be used.*Let Me Use This Screen from Bubble AI/);
+    expect(shot).toMatch(/Mac mini's screen is off for agents, so only its files can be used.*Use this screen from Bubble AI/);
     // and files off: said plainly, at the hub and at the device
     await fs.writeFile(path.join(dir, "mac", "node.json"), JSON.stringify({ shareScreen: false, shareFiles: false }));
     (macDaemon as unknown as { onLocalChange: () => void }).onLocalChange();

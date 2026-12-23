@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent } from "react";
 import { Phone } from "lucide-react";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api, connectEvents, getToken } from "../api.ts";
@@ -13,6 +13,8 @@ import { agentVar } from "../components/ui.tsx";
 import "./buddy.css";
 
 const desktop = window.wispDesktop?.buddy;
+/** The hub's limit for one file (apps/hub/src/api.ts). */
+const MAX_DROP = 100 * 1024 * 1024;
 
 export function BuddyView() {
   const agents = useStore((s) => s.agents);
@@ -25,6 +27,8 @@ export function BuddyView() {
   const [leaving, setLeaving] = useState(false);
   const [controlsHovered, setControlsHovered] = useState(false);
   const [session, setSession] = useState(getToken);
+  // a file is being dragged over the bubble
+  const [dropping, setDropping] = useState(false);
   const reduced = useMotionReduced();
   const agent = agents.find((a) => a.id === settings.agentId) ?? agents[0];
   const selected = useRef(agent?.id);
@@ -227,11 +231,37 @@ export function BuddyView() {
       desktop?.open(href({ view: "chat", channelId: channel.id, threadId: null, call: true }));
     } catch { setLeaving(false); setNotice({ id: "call-error", agentId: agent.id, text: "Couldn't start a call. Open our chat to try again.", mood: "waiting", route: href({ view: "agents", agentId: agent.id }) }); }
   };
+  // a click (or right-click): the launcher menu, the same as the menu bar icon's; older apps open the chat
+  const launcher = (e?: ReactMouseEvent) => {
+    e?.preventDefault();
+    if (desktop?.menu) desktop.menu();
+    else void open();
+  };
+  // files dragged from another app: the bubble catches them and its agent's chat opens with them attached
+  const dragOver = (e: DragEvent) => {
+    if (!desktop?.drop || !Array.from(e.dataTransfer.types).includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    if (ignoring.current) {
+      ignoring.current = false;
+      desktop.ignoreMouse(false);
+    }
+    setDropping(true);
+  };
+  const drop = async (e: DragEvent) => {
+    e.preventDefault();
+    setDropping(false);
+    const files = Array.from(e.dataTransfer.files).filter((f) => f.size > 0 && f.size <= MAX_DROP).slice(0, 20);
+    if (!files.length || !desktop?.drop) return;
+    try {
+      desktop.drop(await Promise.all(files.map(async (f) => ({ name: f.name, type: f.type, bytes: await f.arrayBuffer() }))));
+    } catch {} // a file that went away while it was read: nothing to send
+  };
   const mood = !connected ? "asleep" : notice?.mood ?? agentMood(agent, approvals, computers);
   const author = agents.find((a) => a.id === notice?.agentId);
 
   return (
-    <div className="buddy-stage" data-raised={expanded && !reduced ? "true" : undefined} data-controls={controlsHovered ? "true" : undefined}>
+    <div className="buddy-stage" data-raised={expanded && !reduced ? "true" : undefined} data-controls={controlsHovered ? "true" : undefined} data-dropping={dropping ? "true" : undefined} onDragEnter={dragOver} onDragOver={dragOver} onDragLeave={() => setDropping(false)} onDrop={(e) => void drop(e)}>
       {expanded && (
         <div key={notice.id} data-buddy-hit role="group" aria-label={`${author?.name ?? "An agent"} says`} className="buddy-bubble" data-leaving={leaving ? "true" : undefined} style={agentVar(author)} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setHovered(true)} onBlur={() => setHovered(false)}>
           <span className="buddy-bubble-heading"><span className="buddy-author agent-ink">{author?.name ?? "An agent"}</span></span>
@@ -254,7 +284,8 @@ export function BuddyView() {
         onPointerCancel={() => { endDrag(); dragged.current = true; }}
         onLostPointerCapture={() => { if (drag.current) endDrag(); }}
         onClickCapture={(e) => { if (dragged.current) { e.preventDefault(); e.stopPropagation(); dragged.current = false; } }}
-        onClick={open}
+        onClick={launcher}
+        onContextMenu={launcher}
       >
         <Ghost look={agent?.settings.appearance ?? defaultAppearance(agent?.handle ?? "buddy")} size={116} mood={mood} interactive ambient={connected && (mood === "working" || expanded || hovered)} label={agent?.name ?? "Desk buddy"} />
       </button>

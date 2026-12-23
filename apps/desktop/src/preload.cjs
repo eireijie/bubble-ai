@@ -39,8 +39,21 @@ contextBridge.exposeInMainWorld("wispDesktop", {
     check: () => ipcRenderer.invoke("updates:check"),
     restart: () => ipcRenderer.invoke("updates:restart"),
   },
+  /** a chat the launcher (menu bar icon, desktop bubble, Point and Chat) asked the window to open */
+  launcher: {
+    take: () => ipcRenderer.invoke("launcher:take"),
+    onPending: (fn) => {
+      const listener = () => fn();
+      ipcRenderer.on("launcher:pending", listener);
+      return () => ipcRenderer.removeListener("launcher:pending", listener);
+    },
+  },
   buddy: {
-    agents: (agents, leadId) => ipcRenderer.send("buddy:agents", agents, leadId),
+    agents: (agents, leadId, on) => ipcRenderer.send("buddy:agents", agents, leadId, on),
+    /** the launcher menu, at the cursor */
+    menu: () => ipcRenderer.send("buddy:menu"),
+    /** files dropped on the bubble: [{ name, type, bytes }] */
+    drop: (files) => ipcRenderer.send("buddy:drop", files),
     settings: () => ipcRenderer.invoke("buddy:settings"),
     onSettings: (fn) => {
       const listener = (_event, settings) => fn(settings);

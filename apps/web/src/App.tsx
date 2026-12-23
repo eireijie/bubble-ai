@@ -26,6 +26,7 @@ import { useFeatures } from "./features.ts";
 import { useNoteTracker } from "./noteStatus.ts";
 import { usePageBackground } from "./chatBackground.ts";
 import { useDesktopAgents } from "./desktop.ts";
+import { useDesktopLaunches } from "./desktopLaunch.ts";
 import { LensFilters } from "./components/LensFilters.tsx";
 import { PhoneTabs, phoneTab } from "./components/PhoneTabs.tsx";
 import { lazyView, preloadViews, type LazyView } from "./lazy.tsx";
@@ -77,7 +78,7 @@ export function App() {
 function Routed({ route }: { route: Route }) {
   const [authed, setAuthed] = useState(() => !!getToken());
   useEffect(() => {
-    if (!authed && route.view !== "buddy") window.wispDesktop?.buddy.agents([], null);
+    if (!authed && route.view !== "buddy") window.wispDesktop?.buddy.agents([], null, false);
   }, [authed, route.view]);
   if (route.view === "buddy") return <BuddyView />;
   if (!authed)
@@ -190,6 +191,7 @@ function Workspace() {
   }, [userId]);
   useUnreadBadge();
   useDesktopAgents();
+  useDesktopLaunches(loaded);
   // round 8: one background behind the whole window. A chat puts its own on (ChannelView); every other
   // page on desktops shows the person's default
   usePageBackground(!phone && !!me && !(route.view === "chat" && route.channelId), null);

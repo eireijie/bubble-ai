@@ -20,11 +20,13 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const showNotification = vi.fn();
   const showMessageBox = vi.fn();
   const updater = { menu: () => [], start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
-  const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn(), state: vi.fn(() => ({ available: false, shown: true, agentId: null, agents: [], overFullscreen: null })), set: vi.fn() };
+  const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn(), state: vi.fn(() => ({ available: false, shown: true, agentId: null, agents: [], overFullscreen: null })), set: vi.fn(),
+    agents: vi.fn(() => [{ id: "ada", name: "Ada", color: "#ff8800" }]), agentId: vi.fn(() => "ada") };
+  const globalShortcut = { register: vi.fn(() => true), unregister: vi.fn(), isRegistered: vi.fn(() => false), unregisterAll: vi.fn() };
   class Window extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
       mainFrame: { url: "https://hub/" },
-      getURL: () => this.webContents.mainFrame.url, executeJavaScript, setWindowOpenHandler: vi.fn(),
+      getURL: () => this.webContents.mainFrame.url, executeJavaScript, setWindowOpenHandler: vi.fn(), send: vi.fn(),
     });
     loadFile = loadFile;
     loadURL = vi.fn();
@@ -70,7 +72,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     expect(init.signal).toBeInstanceOf(AbortSignal);
     return { ok: true, json: async () => ({ token: "new-token", node: { id: "n" } }) };
   });
-  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device,
+  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device, desktopSettings, openChat,
     init() { win = new BrowserWindow(); hubOrigin = 'https://hub'; config.device = true; },
     service() { deviceBy = 'service'; }, byApp() { deviceBy = 'app'; }, config };`;
   runInNewContext(code, {
@@ -80,11 +82,12 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       if (name === "electron") return { app, BrowserWindow: Window,
         ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn), on: vi.fn() },
         dialog: { showMessageBox }, Menu: { buildFromTemplate: (items: unknown[]) => items, setApplicationMenu: vi.fn() },
-        nativeImage: { createFromPath: () => ({ resize: vi.fn() }) }, Tray: class { on = vi.fn(); },
+        nativeImage: { createFromPath: () => ({ resize: vi.fn() }), createFromBuffer: vi.fn(() => ({ dot: true })) }, Tray: class { on = vi.fn(); },
+        globalShortcut,
         Notification: class { static isSupported = () => true; show = showNotification; },
         session: { defaultSession },
       };
-      if (name === "node:fs") return { readFileSync: () => JSON.stringify(config), mkdirSync: vi.fn(), writeFileSync, existsSync: () => false };
+      if (name === "node:fs") return { readFileSync: () => JSON.stringify(config), mkdirSync: vi.fn(), writeFileSync, existsSync: () => false, appendFile: vi.fn() };
       if (name === "./migration.cjs") return { createMigration: () => ({ prepare: () => ({ userData: "/desktop-test" }), migrateServices: () => migrationDone }) };
       if (name === "./engine.cjs") return engine;
       if (name === "./cloud.cjs") return cloud;
@@ -94,7 +97,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       return require(name);
     },
   });
-  return { main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
+  return { main: module.exports, cfg, app, updater, cloud, buddy, globalShortcut, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
     savedConfig: () => JSON.parse(writeFileSync.mock.calls.at(-1)![1]),
     setupEvent: () => {
       const window = windows.at(-1)!;
@@ -222,7 +225,7 @@ describe("another process running this computer's device", () => {
     await vi.waitFor(() => expect(f.main.deviceLine()).toBe("This computer: another copy of Bubble AI is connected in its place"));
     expect(f.main.device.start).toHaveBeenCalledTimes(1);
     // the screen switches still work: the other copy reads them from node.json
-    expect((f.main.trayMenu() as { label?: string; visible?: boolean }[]).find((i) => i.label === "Let Me Use This Screen from Bubble AI")?.visible).toBe(true);
+    expect(f.main.desktopSettings.state().device.isDevice).toBe(true);
 
     const g = await appDevice([]);
     g.engine.otherDevices.mockResolvedValue([6161]);
@@ -367,8 +370,8 @@ describe("pending cloud server dismissal", () => {
     await relaunched.ready();
     await vi.waitFor(() => expect(relaunched.windows[0].loadURL).toHaveBeenCalledWith("https://hub/"));
     expect(relaunched.loadFile).not.toHaveBeenCalled();
-    const entry = relaunched.main.trayMenu().find((i: any) => i.label === "Unfinished Cloud Server…");
-    entry.click();
+    expect(relaunched.main.desktopSettings.state().server.pendingCloud).toBe(true);
+    await relaunched.main.desktopSettings.act("pendingCloud");
     expect(relaunched.loadFile).toHaveBeenCalledWith(expect.anything(), { query: { state: JSON.stringify({ step: "cloud", server: f.server }) } });
     expect(JSON.stringify(relaunched.loadFile.mock.calls)).not.toContain("secret-key");
   });
@@ -391,7 +394,7 @@ describe("pending cloud server dismissal", () => {
     expect(await f.handlers.get("setup:cloud-delete")!(f.setupEvent(), "hetzner", "token", 42)).toEqual({ ok: true });
     expect(f.cloud.deleteServer).toHaveBeenCalledWith("token", 42, { provider: "hetzner" });
     expect(f.main.config.cloudPending).toBeUndefined();
-    expect(f.main.trayMenu().some((i: any) => i.label === "Unfinished Cloud Server…")).toBe(false);
+    expect(f.main.desktopSettings.state().server.pendingCloud).toBe(false);
   });
 
   it("does not let a hub page dismiss the pending server", async () => {
@@ -404,7 +407,7 @@ describe("pending cloud server dismissal", () => {
 
   it("only shows the pending server entry while the record exists", () => {
     const f = fixture();
-    expect(f.main.trayMenu().some((i: any) => i.label === "Unfinished Cloud Server…")).toBe(false);
+    expect(f.main.desktopSettings.state().server.pendingCloud).toBe(false);
   });
 });
 
@@ -527,25 +530,23 @@ describe("this computer's screen for agents", () => {
     f.main.init();
     Object.assign(f.cfg, { hub: "https://hub", token: "t", shareScreen: true });
     f.main.device.running.mockReturnValue(false); // the app's own device stopped: another process connected in its place
-    const visible = (label: string) => (f.main.trayMenu() as { label?: string; visible?: boolean }[]).find((i) => i.label === label)?.visible;
-    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(true);
-    expect(visible("Pick a Screen Code…")).toBe(true);
-    expect(visible("Pause Agents on This Computer")).toBe(true);
-    // the app isn't running it, so the menu still offers to connect (which takes it back)
-    expect((f.main.trayMenu() as { label?: string }[]).some((i) => i.label === "Connect This Computer for Agents…")).toBe(true);
+    const device = () => f.main.desktopSettings.state().device;
+    // the screen switch, its code and pausing all show in Settings
+    expect(device()).toMatchObject({ isDevice: true, shareScreen: true });
+    // the app isn't running it, so Settings still offers to connect (which takes it back)
+    expect(device().on).toBe(false);
     f.cfg.hub = "https://another-server";
-    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(false);
+    expect(device().isDevice).toBe(false);
     Object.assign(f.cfg, { hub: "https://hub" });
     f.main.config.device = false; // disconnected here: the token stays in node.json, the switches go
-    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(false);
+    expect(device().isDevice).toBe(false);
   });
 
-  it("turning it on from the tray doesn't pop up the screen code window", () => {
+  it("turning it on from Settings doesn't pop up the screen code window", async () => {
     const f = fixture();
     f.main.init();
     f.cfg.shareScreen = false;
-    const item = (f.main.trayMenu() as { label?: string; click?: (i: { checked: boolean }) => void }[]).find((i) => i.label === "Let Me Use This Screen from Bubble AI")!;
-    item.click!({ checked: true });
+    await f.main.desktopSettings.act("shareScreen", true);
     expect(f.cfg.shareScreen).toBe(true);
     expect(f.windows).toHaveLength(1);
   });
@@ -618,5 +619,59 @@ describe("the tray's switches in Bubble AI's own Settings", () => {
     await f.handlers.get("desktop-settings:act")!(hubEvent(f), "autoUpdate", false);
     expect(f.savedConfig().autoUpdate).toBe(false);
     expect(await f.handlers.get("desktop-settings:act")!(hubEvent(f), "autoUpdate", "no")).toBeNull();
+  });
+});
+
+describe("the launcher: the menu bar icon and the desktop bubble share one small menu", () => {
+  const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
+  const labels = (items: any[]) => items.map((i) => (i.type === "separator" ? "—" : i.label));
+
+  it("holds only the launcher: Point and Chat, voice, your agents, the bubble, Bubble, Settings and Quit", () => {
+    const f = fixture();
+    f.main.init();
+    expect(labels(f.main.trayMenu())).toEqual(["Point and Chat…", "Start Voice Chat", "—", "Ada", "—", "Open Bubble", "Settings…", "Quit"]);
+    const ada = f.main.trayMenu().find((i: any) => i.label === "Ada");
+    expect(ada.icon).toEqual({ dot: true });
+    // the device, the server and the switches moved to Settings
+    expect(labels(f.main.trayMenu()).some((l) => /Screen|Pause|Connect|Logs|Update/.test(l))).toBe(false);
+  });
+
+  it("takes Option+Space (Alt+Space elsewhere) for the whole computer, and gives it back on quit", async () => {
+    const f = fixture();
+    await f.ready();
+    expect(f.globalShortcut.register).toHaveBeenCalledWith("Alt+Space", expect.any(Function));
+    expect(f.main.trayMenu()[0]).toMatchObject({ accelerator: "Alt+Space", registerAccelerator: false });
+    f.app.emit("will-quit");
+    expect(f.globalShortcut.unregisterAll).toHaveBeenCalled();
+  });
+
+  it("keeps Point and Chat in the menu, without keys, when another app holds them", async () => {
+    const f = fixture();
+    f.globalShortcut.register.mockReturnValueOnce(false);
+    await f.ready();
+    expect(f.main.trayMenu()[0].label).toBe("Point and Chat…");
+    expect(f.main.trayMenu()[0].accelerator).toBeUndefined();
+  });
+
+  it("opens an agent's chat (or a call) in the window, which takes the request once, only from the hub", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.trayMenu().find((i: any) => i.label === "Start Voice Chat").click();
+    expect(await f.handlers.get("launcher:take")!({ sender: {}, senderFrame: { url: "https://elsewhere/" } })).toBeNull();
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: "ada", channelId: null, call: true, files: [] });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toBeNull();
+    f.main.openChat({ agentId: "ada", files: [{ name: "a.txt", type: "text/plain", data: Buffer.from("a") }] });
+    expect((await f.handlers.get("launcher:take")!(hubEvent(f))).files).toEqual([{ name: "a.txt", type: "text/plain", data: Buffer.from("a") }]);
+  });
+
+  it("shows or hides the bubble from the menu, while the Desk buddy item is added", () => {
+    const f = fixture();
+    f.main.init();
+    f.buddy.state.mockReturnValue({ available: true, shown: true, agentId: null, agents: [], overFullscreen: null });
+    const item = f.main.trayMenu().find((i: any) => i.label === "Hide Bubble on Desktop");
+    item.click();
+    expect(f.buddy.set).toHaveBeenCalledWith({ shown: false });
+    f.buddy.state.mockReturnValue({ available: true, shown: false, agentId: null, agents: [], overFullscreen: null });
+    expect(labels(f.main.trayMenu())).toContain("Show Bubble on Desktop");
   });
 });

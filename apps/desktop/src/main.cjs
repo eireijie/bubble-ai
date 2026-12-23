@@ -1,7 +1,7 @@
 // Bubble AI desktop: the workspace in its own window, plus what only an app on this computer can do:
 // run a hub here, connect this computer as a device for agents (one click, no token to copy), and
 // keep both going from the menu bar after the window closes.
-const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, session, shell, Notification, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, session, shell, Notification, systemPreferences } = require("electron");
 const permissions = require("./permissions.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -25,6 +25,7 @@ const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
 const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = require("./trust.cjs");
 const downloads = require("./downloads.cjs");
 const { createDesktopSettings } = require("./desktop-settings.cjs");
+const launcherMenu = require("./launcher-menu.cjs");
 
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
@@ -74,12 +75,10 @@ let deviceStatusTimer = null;
 let deviceWaiting = false; // added as soon as someone signs in
 const buddy = require("./buddy.cjs")({
   config, save, mainWindow: mainWin, refresh,
-  open: (route) => {
-    if (!hubOrigin) return;
-    showWindow();
-    if (onOrigin(win.webContents.getURL(), hubOrigin)) win.webContents.executeJavaScript(`location.hash = ${JSON.stringify(route)}`);
-    else win.loadURL(`${hubOrigin}/${route}`);
-  },
+  open: (route) => openRoute(route),
+  // a click on the bubble: the same launcher as the menu bar icon, over the bubble
+  launcher: (w) => Menu.buildFromTemplate(launcherItems()).popup({ window: w }),
+  dropped: (agentId, files) => openChat({ agentId, files }),
 });
 
 const logDir = app.getPath("logs");
@@ -235,6 +234,14 @@ function showWindow() {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+}
+
+/** Show Bubble AI at one of its addresses ("#/settings"), loading the hub first if the window shows something else. */
+function openRoute(route) {
+  if (!hubOrigin) return showWindow();
+  showWindow();
+  if (onOrigin(win.webContents.getURL(), hubOrigin)) win.webContents.executeJavaScript(`location.hash = ${JSON.stringify(route)}`);
+  else win.loadURL(`${hubOrigin}/${route}`);
 }
 
 function showSetup(state = {}) {
@@ -603,7 +610,7 @@ const deviceHere = (n) => !!(config.device && n.token && hubOrigin && sameOrigin
 function setDeviceFlag(key, on) {
   engine.writeNodeConfig(key === "shareScreen" ? { shareScreen: on, noScreen: on ? undefined : engine.readNodeConfig().noScreen } : { [key]: on });
   refresh();
-  // the code stays optional: "Pick a Screen Code…" in the same menu, never a window that pops up
+  // the code stays optional: Settings › Devices › Screen code, never a window that pops up
 }
 
 /** Which of the first run's permissions this computer gave Bubble AI. */
@@ -611,7 +618,7 @@ const permissionStatus = () => permissions.permissionStatus({ platform: process.
 
 /**
  * Once agents can see and use this computer (a Mac allowed Screen Recording and Accessibility),
- * its screen is on for them, unless someone at the device already chose (the tray's checkbox).
+ * its screen is on for them, unless someone at the device already chose (its switch in Settings › Devices).
  */
 function screenOnByDefault() {
   if (!permissions.screenShouldTurnOn({ platform: process.platform, node: engine.readNodeConfig(), perms: permissionStatus() })) return false;
@@ -624,7 +631,7 @@ let consentAsking = null;
 
 /**
  * Windows and Linux have no system prompt for agents using the screen, so ask once per device (a
- * second device joining later asks too) before it turns on. Not now leaves it off until the tray's checkbox.
+ * second device joining later asks too) before it turns on. Not now leaves it off until its switch in Settings › Devices.
  */
 function askDeviceConsent() {
   const kind = permissions.consentNeeded({ platform: process.platform, node: engine.readNodeConfig() });
@@ -675,7 +682,7 @@ function showCodeWindow(change) {
   codeWin.on("closed", () => {
     codeWin = null;
     if (!codeSaved && !change && !engine.readNodeConfig().screenCode)
-      notify("No code for this screen", "Your Bubble AI sign-in alone opens it. Pick one from the menu: Pick a Screen Code…");
+      notify("No code for this screen", "Your Bubble AI sign-in alone opens it. Pick one in Settings › Devices › Screen code.");
   });
   codeWin.loadFile(path.join(__dirname, "screen-code.html"), { query: { state: JSON.stringify({ change }) } });
 }
@@ -903,55 +910,75 @@ const hostOf = (u) => {
   }
 };
 
-/** Where other computers join a server running here: copy it from the menu to send to them. */
-function serverAddressItems() {
-  if (config.mode !== "local" || !hubOrigin) return [];
-  const addrs = reachableAddresses(PORT);
-  if (!addrs.length) return [];
-  return [
-    {
-      label: "Copy Bubble AI Address",
-      submenu: addrs.map((a) => ({ label: a.replace(/^http:\/\//, ""), click: () => (clipboard.writeText(a), notify("Bubble AI address copied", "Share this address with your other computers.")) })),
+// ---------------------------------------------------------------- the launcher (tray and desktop bubble)
+
+/** Point and Chat's keys, once the whole computer's shortcut was had (null: another app holds them). */
+let pointAndChatKeys = null;
+const dotIcon = launcherMenu.dotIcons(nativeImage);
+
+/** The one launcher menu, for the menu bar icon and the desktop bubble alike. */
+function launcherItems() {
+  const bubble = buddy.state();
+  return launcherMenu.launcherTemplate({
+    platform: process.platform,
+    agents: hubOrigin ? buddy.agents() : [],
+    bubble: { available: bubble.available, shown: bubble.shown },
+    pointAndChatKeys,
+    icon: dotIcon,
+    on: {
+      pointAndChat: () => pointAndChat(),
+      voiceChat: () => openChat({ agentId: buddy.agentId(), call: true }),
+      openAgent: (id) => openChat({ agentId: id }),
+      toggleBubble: (show) => buddy.set({ shown: show }),
+      openApp: () => (switchingFrom ? returnToServer() : showWindow()),
+      openSettings: () => openRoute("#/settings"),
+      quit: () => app.quit(),
     },
-  ];
+  });
 }
 
 function trayMenu() {
-  const n = engine.readNodeConfig();
-  const running = deviceBy === "service" || device.running();
-  const isDevice = running || deviceHere(n);
-  return Menu.buildFromTemplate([
-    { label: hubLine(), enabled: false },
-    { label: deviceLine(), enabled: false },
-    { type: "separator" },
-    { label: "Open Bubble AI", click: () => (switchingFrom ? returnToServer() : showWindow()) },
-    ...serverAddressItems(),
-    buddy.menu(),
-    { type: "separator" },
-    running || deviceWaiting
-      ? { label: deviceWaiting ? "Don't Make This Computer a Device" : "Disconnect This Computer for Agents…", enabled: deviceBy !== "service", click: () => stopDevice() }
-      : { label: "Connect This Computer for Agents…", enabled: !!hubOrigin, click: () => startDevice() },
-    { label: "Let Me Use This Screen from Bubble AI", type: "checkbox", visible: isDevice, checked: !!n.shareScreen && !n.noScreen, click: (i) => setDeviceFlag("shareScreen", i.checked) },
-    { label: n.screenCode ? "Change Screen Code…" : "Pick a Screen Code…", visible: isDevice && !!n.shareScreen && !n.noScreen, click: () => showCodeWindow(!!n.screenCode) },
-    { label: "Pause Agents on This Computer", type: "checkbox", visible: isDevice, checked: !!n.paused, click: (i) => setDeviceFlag("paused", i.checked) },
-    { type: "separator" },
-    ...(config.cloudPending ? [{ label: "Unfinished Cloud Server…", click: () => showPendingCloud() }] : []),
-    { label: "Create or Join Another Server…", click: () => showAnotherServer() },
-    ...updater.menu(),
-    { label: "Update Automatically", type: "checkbox", checked: config.autoUpdate !== false, click: (i) => ((config.autoUpdate = i.checked), save()) },
-    { label: "Show Logs", click: () => shell.openPath(logDir) },
-    { type: "separator" },
-    { label: "Quit Bubble AI", accelerator: "CmdOrCtrl+Q", click: () => app.quit() },
-  ]);
+  return Menu.buildFromTemplate(launcherItems());
 }
 
-function appMenu() {
-  const go = (route) => () => {
-    if (!hubOrigin) return;
-    showWindow();
-    if (onOrigin(win.webContents.getURL(), hubOrigin)) win.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`#/${route}`)}`);
-    else win.loadURL(`${hubOrigin}/#/${route}`);
+/** Point and Chat: for now, a chat with the bubble's agent (the capture overlay comes later). */
+function pointAndChat() {
+  openChat({ agentId: buddy.agentId() });
+}
+
+/**
+ * A chat the launcher asked for: an agent's (its DM), or one chat, maybe as a call, maybe with files
+ * attached. The window's page takes it (launcher:take) as soon as it can, so one that is still
+ * loading doesn't miss it.
+ */
+let pendingLaunch = null;
+function openChat(request) {
+  if (!hubOrigin) return showWindow();
+  pendingLaunch = launchRequest(request);
+  showWindow();
+  const w = mainWin();
+  if (w && onOrigin(w.webContents.getURL(), hubOrigin)) w.webContents.send("launcher:pending");
+}
+
+/** Only what a page needs to open the chat: ids, a call, files. */
+function launchRequest({ agentId = null, channelId = null, call = false, files = null } = {}) {
+  return {
+    agentId: typeof agentId === "string" ? agentId : null,
+    channelId: typeof channelId === "string" ? channelId : null,
+    call: call === true,
+    files: Array.isArray(files) ? files.map((f) => ({ name: f.name, type: f.type, data: f.data })) : [],
   };
+}
+
+ipcMain.handle("launcher:take", (e) => {
+  if (!fromHub(e)) return null;
+  const r = pendingLaunch;
+  pendingLaunch = null;
+  return r;
+});
+
+function appMenu() {
+  const go = (route) => () => { if (hubOrigin) openRoute(`#/${route}`); };
   const mac = process.platform === "darwin";
   return Menu.buildFromTemplate([
     ...(mac
@@ -1312,6 +1339,7 @@ app.whenReady().then(async () => {
   await migration.migrateServices(() => engine.runtime(config.wispDir));
   if (process.platform === "darwin" && fs.existsSync(ICON)) app.dock?.setIcon(nativeImage.createFromPath(ICON));
   Menu.setApplicationMenu(appMenu());
+  pointAndChatKeys = launcherMenu.registerShortcut(globalShortcut, launcherMenu.pointAndChatKeys(process.platform), () => pointAndChat(), (line) => fs.appendFile(path.join(logDir, "desktop.log"), `${new Date().toISOString()} ${line}\n`, () => {}));
   makeTray();
   buddy.ready();
   createWindow();
@@ -1327,6 +1355,8 @@ app.whenReady().then(async () => {
 
 app.on("activate", () => { if (startupComplete) showWindow(); });
 app.on("window-all-closed", () => {}); // stays in the menu bar
+// the whole computer's shortcuts go back as Bubble AI goes
+app.on("will-quit", () => globalShortcut?.unregisterAll());
 app.on("before-quit", (event) => {
   if (removalRunning) return event.preventDefault();
   if (!removing && updater.installOnQuit(event)) return;
