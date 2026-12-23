@@ -9,7 +9,8 @@ import Speech
 final class Dictation {
   private(set) var active = false
   var error: String?
-  @ObservationIgnored private let engine = AVAudioEngine()
+  /** a new one each time: an engine that has seen one microphone keeps its format, and a tap in the old format aborts the app once AirPods connect */
+  @ObservationIgnored private var engine = AVAudioEngine()
   @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
   @ObservationIgnored private var task: SFSpeechRecognitionTask?
   /** a start is waiting on permissions or the microphone; another tap must not begin a second one */
@@ -48,9 +49,12 @@ final class Dictation {
       let request = SFSpeechAudioBufferRecognitionRequest()
       request.shouldReportPartialResults = true
       self.request = request
+      engine = AVAudioEngine()
       let input = engine.inputNode
-      input.removeTap(onBus: 0)
-      input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in request.append(buffer) }
+      let format = input.outputFormat(forBus: 0)
+      // a microphone that isn't ready reports 0 Hz, and a tap on that aborts the app
+      guard format.sampleRate > 0, format.channelCount > 0 else { throw CallAudioError.noMicrophone }
+      Self.tap(input, format, into: request)
       engine.prepare()
       try engine.start()
       task = recognizer.recognitionTask(with: request) { [weak self] result, failure in
@@ -67,6 +71,15 @@ final class Dictation {
       stop()
       self.error = "Couldn't start the microphone."
     }
+  }
+
+  /**
+   * Sends what the microphone hears to the recognizer. Not on the main actor, on purpose: the audio thread calls
+   * the closure, and one written in a main-actor method belongs to the main actor, so Swift 6 ends the app at the
+   * first sound.
+   */
+  nonisolated static func tap(_ node: AVAudioNode, _ format: AVAudioFormat, into request: SFSpeechAudioBufferRecognitionRequest) {
+    node.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in request.append(buffer) }
   }
 
   /** the same check a voice call makes before it touches the microphone */

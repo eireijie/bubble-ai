@@ -74,7 +74,8 @@ final class VoiceActivityDetector: @unchecked Sendable {
 
 /** One AVAudioEngine tap on the microphone. Its callbacks run on the audio thread. */
 final class MicCapture: @unchecked Sendable {
-  private let engine = AVAudioEngine()
+  /** a new one each start, so its format is the current microphone's (AirPods may have connected since) */
+  private var engine = AVAudioEngine()
   private var tapped = false
 
   func start(onBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void, level: @escaping @Sendable (Double) -> Void,
@@ -83,6 +84,7 @@ final class MicCapture: @unchecked Sendable {
     // touching inputNode with no audio input (mic in use, route change, no hardware) aborts the app; say so instead
     let session = AVAudioSession.sharedInstance()
     guard session.isInputAvailable, !session.currentRoute.inputs.isEmpty || !(session.availableInputs ?? []).isEmpty else { throw CallAudioError.noMicrophone }
+    engine = AVAudioEngine()
     // echo cancellation, so the agent's own voice isn't heard as the person; not every device offers it
     var voiceProcessing = (try? engine.inputNode.setVoiceProcessingEnabled(true)) != nil
     do { try begin(onBuffer, level, activity) }
@@ -263,6 +265,8 @@ final class WavRecorder: @unchecked Sendable {
   private let lead = Int(rate * 0.6) * 2
 
   func append(_ buffer: AVAudioPCMBuffer) {
+    // all of it under the lock: `clear` drops the converter from another thread
+    lock.lock(); defer { lock.unlock() }
     if converter == nil || converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: target) }
     guard let converter else { return }
     let capacity = AVAudioFrameCount(Double(buffer.frameLength) * Self.rate / buffer.format.sampleRate) + 64
@@ -275,7 +279,6 @@ final class WavRecorder: @unchecked Sendable {
     }
     guard error == nil, out.frameLength > 0, let samples = out.int16ChannelData?[0] else { return }
     let bytes = Data(bytes: samples, count: Int(out.frameLength) * 2)
-    lock.lock(); defer { lock.unlock() }
     pcm.append(bytes)
     if !capturing && pcm.count > lead { pcm = pcm.suffix(lead) }
   }

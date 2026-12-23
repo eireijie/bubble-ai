@@ -109,13 +109,7 @@ struct ComputerFilesView: View {
       .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
         switch result {
         case .success(let urls):
-          send(urls.map { url in
-            { () throws -> (String, Data) in
-              let scoped = url.startAccessingSecurityScopedResource()
-              defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-              return (url.lastPathComponent, try Data(contentsOf: url))
-            }
-          })
+          send(urls.map { url in { (url.lastPathComponent, try await Store.read(url)) } })
         case .failure(let e): error = e.localizedDescription
         }
       }
@@ -170,8 +164,9 @@ struct ComputerFilesView: View {
 
   /** A photo or video from the library; photos that aren't already JPEG, PNG or GIF go as JPEG. */
   static func photo(_ item: PhotosPickerItem) async throws -> (String, Data) {
-    guard let data = try await item.loadTransferable(type: Data.self) else { throw API.Failure(status: 0, message: "Couldn't read that photo.") }
     let type = item.supportedContentTypes.first
+    let movie = type?.conforms(to: .movie) == true
+    guard let data = movie ? try await PickedMovie.data(item) : try await item.loadTransferable(type: Data.self) else { throw API.Failure(status: 0, message: "Couldn't read that \(movie ? "video" : "photo").") }
     let stamp = Store.stamp(Date())
     if type?.conforms(to: .image) == true, ![UTType.png, .gif, .jpeg].contains(where: { type?.conforms(to: $0) == true }), let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) {
       return ("Photo \(stamp).jpg", jpeg)

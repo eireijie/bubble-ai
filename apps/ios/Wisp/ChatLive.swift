@@ -21,6 +21,13 @@ struct LiveRun: Identifiable, Equatable {
     if type == "tool_call", let newTool { tool = newTool; file = newFile; calls += 1 }
     if type == "text", let new { text += new }
   }
+
+  /** What each working agent's bubble shows (its oldest run's tool, or writing), without any words (Store.liveLooks). */
+  static func looks(_ runs: [String: LiveRun]) -> [String: BubbleState] {
+    Dictionary(grouping: runs.values, by: \.agentId).mapValues { runs in
+      BubbleWork.state(tool: runs.min { $0.id < $1.id }?.tool, writing: runs.contains { !$0.text.isEmpty })
+    }
+  }
 }
 
 /** Where a run is writing, without its words (Store.liveSlots). */

@@ -76,7 +76,7 @@ enum ShelfLogic {
     return AppConnector(
       id: appId(nodeId, item), name: item.name, kind: item.transport == "http" ? "mcp-http" : "mcp-stdio",
       description: "From \(harnessName(item.harness)).", command: item.command, args: item.args, url: item.url,
-      headers: Dictionary(uniqueKeysWithValues: headers.map { ($0, "{{\(envName($0))}}") }), fields: fields)
+      headers: Dictionary(headers.map { ($0, "{{\(envName($0))}}") }, uniquingKeysWith: { first, _ in first }), fields: fields)
   }
 
   static func summary(_ item: ShelfItem) -> ConnectSummary {
