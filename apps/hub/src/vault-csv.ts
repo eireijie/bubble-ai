@@ -233,8 +233,9 @@ export function csvToItems(
     const totp = get("totp");
     if (totp) item.totp = totp;
     Object.assign(item, tagsOf(get("tags")));
+    // scrubbed again whole before the cut: the fallback is plain text too, and a cut could hide an @host
     name = name || item.site || (item.url ? hostnameOf(item.url) : "") || username || "Imported login";
-    item.name = name.slice(0, 200);
+    item.name = scrubCredentials(name).slice(0, 200);
     items.push(item);
   });
   return { items, invalid };

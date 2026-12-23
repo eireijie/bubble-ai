@@ -5,7 +5,7 @@ import { LoginError } from "./logins.ts";
 import { Redactor, hostAllowed, hostOf, totpCode, totpSecretOf } from "./redact.ts";
 import { SecretBox } from "./secret-box.ts";
 import { shareOnDemand } from "./shared-computer.ts";
-import { hasEmbeddedCredentials, hasUserinfo, scrubCredentials, stripUserinfo } from "./url-userinfo.ts";
+import { hasEmbeddedCredentials, hasUserinfo, scrubCredentials, scrubCutName, stripUserinfo } from "./url-userinfo.ts";
 
 /**
  * Bubble AI's own Vault: logins, app keys and settings, and private notes, sealed on the server with
@@ -175,6 +175,8 @@ export class VaultItems {
           u = new URL(input.url.trim());
         } catch {}
         if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) throw new VaultError("the address must start with http:// or https://");
+        // the parser rewrites forms like https:/user:pw@host into https://user:pw@host/: check what would be saved
+        if (u.username || u.password || hasUserinfo(u.href)) throw new VaultError(SIGN_IN_IN_ADDRESS);
         url = u.href;
       }
       username = (input.username ?? "").trim() || null;
@@ -310,22 +312,48 @@ export class VaultItems {
 
   /**
    * Startup: take any `user:password@` an earlier build kept in an item's plain-text name, site, address
-   * or audit line out of it. Returns how many items changed.
+   * or audit line out of it, and cut back a name an import cut short before taking one out (scrubCutName).
+   * All in one transaction; a row whose saved metadata can't be read is cleaned as far as it can be and
+   * never stops startup. Returns how many items changed.
    */
   scrubSaved(): number {
+    const items = this.db.prepare("SELECT id, name, site, url, hosts_json FROM vault_items WHERE name LIKE '%@%' OR site LIKE '%@%' OR url LIKE '%@%' OR hosts_json LIKE '%@%' OR length(name) = 200").all() as Pick<Row, "id" | "name" | "site" | "url" | "hosts_json">[];
+    const audits = this.db.prepare("SELECT id, item_name FROM vault_audit WHERE item_name LIKE '%@%' OR length(item_name) = 200").all() as { id: string; item_name: string | null }[];
+    const cleanName = (x: string) => scrubCutName(scrubCredentials(x));
+    const cleanHosts = (json: string | null): string => {
+      let list: unknown;
+      try {
+        list = JSON.parse(json ?? "[]");
+      } catch {
+        list = undefined;
+      }
+      // unreadable: keep it unless it could hold a sign-in, then it's dropped (view() can't read it either)
+      if (!Array.isArray(list)) return json?.includes("@") ? "[]" : (json ?? "[]");
+      if (!list.some((h) => typeof h !== "string" || hasUserinfo(h))) return json ?? "[]";
+      return JSON.stringify(list.filter((h): h is string => typeof h === "string").map((h) => (hasUserinfo(h) ? (hostOf(stripUserinfo(h) || "") ?? "") : h)).filter(Boolean));
+    };
     let n = 0;
-    for (const r of this.db.prepare("SELECT id, name, site, url, hosts_json FROM vault_items WHERE name LIKE '%@%' OR site LIKE '%@%' OR url LIKE '%@%' OR hosts_json LIKE '%@%'").all() as Pick<Row, "id" | "name" | "site" | "url" | "hosts_json">[]) {
-      const name = scrubCredentials(r.name);
-      const site = r.site && hasUserinfo(r.site) ? siteOf(stripUserinfo(r.site)) : r.site;
-      const url = stripUserinfo(r.url);
-      const hosts = JSON.stringify((JSON.parse(r.hosts_json) as string[]).map((h) => (hasUserinfo(h) ? (hostOf(stripUserinfo(h)) ?? "") : h)).filter(Boolean));
-      if (name === r.name && site === r.site && url === r.url && hosts === r.hosts_json) continue;
-      this.db.prepare("UPDATE vault_items SET name = ?, site = ?, url = ?, hosts_json = ? WHERE id = ?").run(name, site, url, hosts, r.id);
-      n++;
-    }
-    for (const a of this.db.prepare("SELECT id, item_name FROM vault_audit WHERE item_name LIKE '%://%@%'").all() as { id: string; item_name: string }[]) {
-      const name = scrubCredentials(a.item_name);
-      if (name !== a.item_name) this.db.prepare("UPDATE vault_audit SET item_name = ? WHERE id = ?").run(name, a.id);
+    try {
+      this.db.transaction(() => {
+        for (const r of items) {
+          const name = typeof r.name === "string" ? cleanName(r.name) : r.name;
+          const site = r.site && hasUserinfo(r.site) ? siteOf(stripUserinfo(r.site) || "") : r.site;
+          const url = r.url && hasUserinfo(r.url) ? stripUserinfo(r.url) || null : r.url;
+          const hosts = cleanHosts(r.hosts_json);
+          if (name === r.name && site === r.site && url === r.url && hosts === r.hosts_json) continue;
+          this.db.prepare("UPDATE vault_items SET name = ?, site = ?, url = ?, hosts_json = ? WHERE id = ?").run(name, site, url, hosts, r.id);
+          n++;
+        }
+        for (const a of audits) {
+          if (typeof a.item_name !== "string") continue;
+          const name = cleanName(a.item_name);
+          if (name !== a.item_name) this.db.prepare("UPDATE vault_audit SET item_name = ? WHERE id = ?").run(name, a.id);
+        }
+      })();
+    } catch (err) {
+      // rolled back as a whole; reads still scrub (view, history), so starting up matters more
+      console.warn(`[vault] couldn't clean sign-ins out of saved items: ${(err as Error).message}`);
+      return 0;
     }
     if (n) this.version++;
     return n;

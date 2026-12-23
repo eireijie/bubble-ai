@@ -28,11 +28,13 @@ type Dupes = z.infer<typeof DUPES>;
 
 /**
  * Files from other password managers can carry a sign-in inside an address (https://user:pass@host). It's
- * dropped from every plain-text field before anything is previewed, matched, saved or audited; the
- * password itself comes in through its own (sealed) field.
+ * dropped from every plain-text field before anything is previewed, matched, saved or audited, and before a
+ * long name is cut to size; the password itself comes in through its own (sealed) field.
  */
+const MAX_NAME = 200;
 const withoutUserinfo = (i: ImportItem): ImportItem => {
-  const out: ImportItem = { ...i, name: scrubCredentials(i.name) };
+  // the whole name is scrubbed before it's cut: cut first, an @host past the cut would hide the sign-in
+  const out: ImportItem = { ...i, name: scrubCredentials(i.name).slice(0, MAX_NAME) };
   if (i.url !== undefined) out.url = stripUserinfo(i.url) || undefined;
   if (i.site !== undefined) out.site = stripUserinfo(i.site) || undefined;
   if (i.hosts) out.hosts = i.hosts.map((h) => stripUserinfo(h));
@@ -166,7 +168,8 @@ export function registerVaultTransferApi(app: FastifyInstance, hub: Hub, h: Help
         if (type !== "login" && type !== "credential" && type !== "note") return void invalid.push({ row, reason: "unknown kind of item" });
         if (!name) return void invalid.push({ row, reason: "no name" });
         const tags = Array.isArray(r.tags) ? r.tags.filter((t): t is string => typeof t === "string") : undefined;
-        const it: ImportItem = { type, name: name.slice(0, 200), ...(tags?.length ? { tags } : {}) };
+        // the full name: withoutUserinfo takes any sign-in out of it before cutting it to size
+        const it: ImportItem = { type, name, ...(tags?.length ? { tags } : {}) };
         if (type === "login") {
           if (!str(r.password)) return void invalid.push({ row, reason: "no password in this item" });
           Object.assign(it, { site: str(r.site) || undefined, url: str(r.url) || undefined, username: str(r.username) || undefined, password: str(r.password), totp: str(r.totp) || undefined, notes: str(r.notes) || undefined });

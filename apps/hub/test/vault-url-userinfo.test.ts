@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -319,5 +319,311 @@ describe("url-userinfo helpers", () => {
     expect(hasEmbeddedCredentials("see https://u:p@example.com")).toBe(true);
     expect(hasEmbeddedCredentials("me@example.com")).toBe(false);
     expect(hasEmbeddedCredentials(null)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// Forms the URL parser reads as a sign-in even though they don't look like `https://user:pw@host`.
+// The marker is distinct from the older tests' secret; `leaks` catches the user and any piece of the password.
+
+const MARK = "SECRETxyz";
+const FORMS: Record<string, string> = {
+  "one slash": `https:/alice:${MARK}@example.com`,
+  "no slash": `https:alice:${MARK}@example.com`,
+  "http one slash": `http:/alice:${MARK}@example.com`,
+  backslash: `https:\\alice:${MARK}@example.com`,
+  "three slashes": `https:///alice:${MARK}@example.com`,
+  "space in password": "https://alice:SEC RETxyz@example.com",
+  "tab in password": "https://alice:SEC\tRETxyz@example.com",
+  "percent-encoded": "https://alice:SEC%20RETxyz@example.com",
+};
+const FORM_LIST = Object.entries(FORMS);
+const leaks = (text: string) => /alice|RETxyz|SEC%20|SEC RET|SEC\tRET/.test(text);
+const expectNoLeak = (s: Record<string, string>) => {
+  for (const [where, text] of Object.entries(s)) expect(leaks(text), `${where}: ${text.slice(0, 300)}`).toBe(false);
+};
+const dbDump = (b: Box) => JSON.stringify([b.hub.store.db.prepare("SELECT * FROM vault_items").all(), b.hub.store.db.prepare("SELECT * FROM vault_audit").all()]);
+const cell = (v: string) => `"${v.replace(/"/g, '""')}"`;
+const ENC = { passphrase: "a long passphrase" };
+const encFile = async (list: unknown[]) => JSON.stringify(await encryptBackup({ items: list as any }, ENC.passphrase, { N: 2 ** 14 }));
+const agentFor = async (b: Box) => {
+  const nodeId = (await b.call("POST", "/api/nodes", b.owner, { name: "box" })).json().node.id;
+  return (await b.call("POST", "/api/agents", b.owner, { handle: "larry", name: "Larry", harness: "custom", nodeId, greet: "later" })).json().id as string;
+};
+
+describe("create rejects every parser form of a sign-in", () => {
+  let b: Box;
+  beforeAll(async () => {
+    b = await makeBox();
+  });
+  for (const [label, form] of FORM_LIST) {
+    it(`${label}: as url, as site, inside a name`, async () => {
+      const bodies = [login({ url: form, site: "example.com" }), login({ site: form }), login({ name: `Bank <form> login ${form}` }), login({ name: `Bank ${form} login`, url: "https://example.com/" })];
+      for (const body of bodies) {
+        const r = await b.call("POST", "/api/vault/items", b.owner, body);
+        expect(r.statusCode, JSON.stringify(body) + r.body).toBeGreaterThanOrEqual(400);
+        expect(r.statusCode, r.body).toBeLessThan(500);
+        expect(r.json().error, r.body).toEqual(expect.any(String));
+        expect(leaks(r.body), r.body).toBe(false);
+      }
+      expect(await items(b)).toEqual([]);
+      expect(leaks(JSON.stringify(b.hub.vaultItems.history(b.ws, undefined, 500)))).toBe(false);
+      expect(leaks(dbDump(b))).toBe(false);
+    });
+  }
+});
+
+describe("edit rejects every parser form of a sign-in", () => {
+  it("url, site and name leave the clean login unchanged", async () => {
+    const b = await makeBox();
+    const made = await b.call("POST", "/api/vault/items", b.owner, login({ url: "https://example.com/login", site: "example.com" }));
+    expect(made.statusCode, made.body).toBe(200);
+    const [it] = await items(b);
+    const before = JSON.stringify(await items(b));
+    for (const [label, form] of FORM_LIST) {
+      for (const patch of [{ url: form }, { site: form }, { name: `Bank <form> login ${form}` }]) {
+        const r = await b.call("PATCH", `/api/vault/items/${it.id}`, b.owner, patch);
+        expect(r.statusCode, `${label} ${JSON.stringify(patch)} ${r.body}`).toBeGreaterThanOrEqual(400);
+        expect(r.statusCode, r.body).toBeLessThan(500);
+        expect(leaks(r.body), r.body).toBe(false);
+      }
+    }
+    expect(JSON.stringify(await items(b))).toBe(before);
+    expect(leaks(JSON.stringify(b.hub.vaultItems.history(b.ws, undefined, 500)))).toBe(false);
+    expect(leaks(dbDump(b))).toBe(false);
+  });
+});
+
+describe("CSV import strips every parser form", () => {
+  for (const [label, form] of FORM_LIST) {
+    it(`${label}: url column and name column; dry run, import, update`, async () => {
+      const b = await makeBox();
+      const agentId = await agentFor(b);
+      const csv = `name,url,username,password\n,${cell(form)},bob,pw-1\n${cell(`Bank ${form} login`)},https://other.example.org/,bob,pw-2\n`;
+      const dry = await b.call("POST", "/api/vault/import/csv", b.owner, { csv, dryRun: true });
+      expect(dry.statusCode, dry.body).toBe(200);
+      expect(leaks(dry.body), dry.body).toBe(false);
+      expect(await items(b)).toEqual([]);
+      const imp = await b.call("POST", "/api/vault/import/csv", b.owner, { csv });
+      expect(imp.statusCode, imp.body).toBe(200);
+      expect(leaks(imp.body), imp.body).toBe(false);
+      const upd = await b.call("POST", "/api/vault/import/csv", b.owner, { csv, duplicates: "update" });
+      expect(upd.statusCode, upd.body).toBe(200);
+      expect(leaks(upd.body), upd.body).toBe(false);
+      expectNoLeak({ ...(await surfaces(b, agentId)), items: JSON.stringify(await items(b)), db: dbDump(b) });
+    });
+  }
+});
+
+describe("encrypted import strips every parser form", () => {
+  for (const [label, form] of FORM_LIST) {
+    it(`${label}: url, site, name and credential hosts; dry run and real`, async () => {
+      const b = await makeBox();
+      const agentId = await agentFor(b);
+      const file = await encFile([
+        { type: "login", name: `Bank ${form} login`, url: form, site: form, username: "bob", password: "pw-1" },
+        { type: "login", name: "Other", url: form, site: "other.example.org", username: "bob", password: "pw-2" },
+        { type: "credential", name: "API", values: { KEY: "k-1" }, hosts: [form, "api.example.org"] },
+      ]);
+      const dry = await b.call("POST", "/api/vault/import/bubble", b.owner, { file, ...ENC, dryRun: true });
+      expect(dry.statusCode, dry.body).toBe(200);
+      expect(leaks(dry.body), dry.body).toBe(false);
+      expect(await items(b)).toEqual([]);
+      const imp = await b.call("POST", "/api/vault/import/bubble", b.owner, { file, ...ENC });
+      expect(imp.statusCode, imp.body).toBe(200);
+      expect(leaks(imp.body), imp.body).toBe(false);
+      expect((await items(b)).length).toBeGreaterThan(0);
+      const upd = await b.call("POST", "/api/vault/import/bubble", b.owner, { file, ...ENC, duplicates: "update" });
+      expect(leaks(upd.body), upd.body).toBe(false);
+      expectNoLeak({ ...(await surfaces(b, agentId)), items: JSON.stringify(await items(b)), db: dbDump(b) });
+    });
+  }
+});
+
+describe("rows an earlier build saved, in every parser form", () => {
+  for (const [label, form] of FORM_LIST) {
+    it(`${label}: name, url, site, hosts and audit are hidden on read and cleaned by scrubSaved`, async () => {
+      const b = await makeBox();
+      const agentId = await agentFor(b);
+      const now = new Date().toISOString();
+      const sealed = b.hub.secrets.seal({ password: "pw-real" });
+      const ins = b.hub.store.db.prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at, url, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+      ins.run("lgName", b.ws, "login", `Bank ${form} login`, "example.com", "bob", "[]", "[]", sealed, null, now, now, null, "[]");
+      ins.run("lgUrl", b.ws, "login", "Url", "example.com", "bob", "[]", "[]", sealed, null, now, now, form, "[]");
+      ins.run("lgSite", b.ws, "login", "Site", form, "bob", "[]", "[]", sealed, null, now, now, null, "[]");
+      ins.run("lgHosts", b.ws, "credential", "Hosts", null, null, JSON.stringify([form, "api.example.org"]), '["KEY"]', sealed, null, now, now, null, "[]");
+      b.hub.store.db
+        .prepare("INSERT INTO vault_audit (id, workspace_id, item_ref, item_name, action, agent_id, actor_kind, actor_id, detail, at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+        .run("audX", b.ws, "vault:lgName", `Bank ${form} login`, "create", null, "user", null, "", now);
+
+      const s = await surfaces(b, agentId);
+      expectNoLeak({ ...s, items: JSON.stringify(await items(b)) });
+      expect(leaks(dbDump(b)), "precondition: the rows really hold it").toBe(true);
+
+      expect(b.hub.vaultItems.scrubSaved()).toBeGreaterThan(0);
+      expect(leaks(dbDump(b)), dbDump(b).slice(0, 600)).toBe(false);
+      expectNoLeak({ ...(await surfaces(b, agentId)), items: JSON.stringify(await items(b)) });
+      expect(b.hub.vaultItems.scrubSaved()).toBe(0);
+    });
+  }
+});
+
+describe("a long sign-in whose @host is past character 200", () => {
+  const LONG = `Bank https://alice:${"S".repeat(300)}@example.com`;
+  const ok = (name: string) => {
+    expect(name).not.toMatch(/SSSS/);
+    expect(name).not.toContain("alice");
+  };
+
+  it("encrypted import: preview and saved name", async () => {
+    const b = await makeBox();
+    const file = await encFile([{ type: "login", name: LONG, username: "bob", password: "pw-1" }]);
+    const dry = await b.call("POST", "/api/vault/import/bubble", b.owner, { file, ...ENC, dryRun: true });
+    expect(dry.statusCode, dry.body).toBe(200);
+    expect(dry.body).not.toMatch(/SSSS|alice/);
+    ok(dry.json().preview[0].name);
+    const imp = await b.call("POST", "/api/vault/import/bubble", b.owner, { file, ...ENC });
+    expect(imp.statusCode, imp.body).toBe(200);
+    expect(imp.body).not.toMatch(/SSSS|alice/);
+    const list = await items(b);
+    expect(list).toHaveLength(1);
+    ok(list[0].name);
+    expect(JSON.stringify(b.hub.vaultItems.history(b.ws, undefined, 500))).not.toMatch(/SSSS|alice/);
+    expect(dbDump(b)).not.toMatch(/SSSS|alice/);
+  });
+
+  it("CSV import: long name column", async () => {
+    const b = await makeBox();
+    const csv = `name,url,username,password\n${cell(LONG)},https://example.com/,bob,pw-1\n`;
+    const dry = await b.call("POST", "/api/vault/import/csv", b.owner, { csv, dryRun: true });
+    expect(dry.statusCode, dry.body).toBe(200);
+    expect(dry.body).not.toMatch(/SSSS|alice/);
+    ok(dry.json().preview[0].name);
+    const imp = await b.call("POST", "/api/vault/import/csv", b.owner, { csv });
+    expect(imp.statusCode, imp.body).toBe(200);
+    const list = await items(b);
+    expect(list).toHaveLength(1);
+    ok(list[0].name);
+    expect(dbDump(b)).not.toMatch(/SSSS|alice/);
+  });
+
+  it("CSV import: empty name falls back to a username that is such an address", async () => {
+    const b = await makeBox();
+    const csv = `name,url,username,password\n,,${cell(`https://alice:${"S".repeat(300)}@example.com`)},pw-1\n`;
+    const dry = await b.call("POST", "/api/vault/import/csv", b.owner, { csv, dryRun: true });
+    expect(dry.statusCode, dry.body).toBe(200);
+    ok(dry.json().preview[0].name);
+    const imp = await b.call("POST", "/api/vault/import/csv", b.owner, { csv });
+    expect(imp.statusCode, imp.body).toBe(200);
+    for (const i of await items(b)) ok(i.name);
+    const audit = JSON.stringify(b.hub.store.db.prepare("SELECT item_name FROM vault_audit").all());
+    expect(audit).not.toMatch(/SSSS|alice/);
+  });
+
+  it("scrubSaved cuts a name an older import cut at exactly 200; leaves other names alone", async () => {
+    const b = await makeBox();
+    const now = new Date().toISOString();
+    const sealed = b.hub.secrets.seal({ password: "pw-real" });
+    const cut = LONG.slice(0, 200);
+    expect(cut).toHaveLength(200);
+    expect(cut).not.toContain("@");
+    const plain200 = "a".repeat(200);
+    const short = "https://example.com:8080";
+    const ins = b.hub.store.db.prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at, url, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
+    for (const [id, name] of [["cut", cut], ["plain", plain200], ["short", short]]) ins.run(id, b.ws, "login", name, "example.com", "bob", "[]", "[]", sealed, null, now, now, null, "[]");
+    b.hub.store.db
+      .prepare("INSERT INTO vault_audit (id, workspace_id, item_ref, item_name, action, agent_id, actor_kind, actor_id, detail, at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run("audCut", b.ws, "vault:cut", cut, "create", null, "user", null, "", now);
+    expect(b.hub.vaultItems.scrubSaved()).toBe(1);
+    const name = (id: string) => (b.hub.store.db.prepare("SELECT name FROM vault_items WHERE id = ?").get(id) as any).name as string;
+    ok(name("cut"));
+    expect(name("plain")).toBe(plain200);
+    expect(name("short")).toBe(short);
+    expect(JSON.stringify(b.hub.store.db.prepare("SELECT item_name FROM vault_audit").all())).not.toMatch(/SSSS|alice/);
+    expect(b.hub.vaultItems.scrubSaved()).toBe(0);
+  });
+});
+
+describe("scrubSaved is defensive", () => {
+  const insert = (b: Box, id: string, hosts: string) => {
+    const now = new Date().toISOString();
+    b.hub.store.db
+      .prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at, url, tags_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+      .run(id, b.ws, "credential", id, null, null, hosts, '["KEY"]', b.hub.secrets.seal({ KEY: "v" }), null, now, now, null, "[]");
+  };
+
+  it("a malformed hosts_json doesn't throw, the good row is cleaned, the bad one loses the secret", async () => {
+    const b = await makeBox();
+    insert(b, "bad", `[not json alice:${MARK}@x `);
+    insert(b, "good", JSON.stringify([`alice:${MARK}@api.example.com`, "keep.example.org"]));
+    let n = -1;
+    expect(() => {
+      n = b.hub.vaultItems.scrubSaved();
+    }).not.toThrow();
+    expect(n).toBeGreaterThan(0);
+    const hosts = (id: string) => (b.hub.store.db.prepare("SELECT hosts_json FROM vault_items WHERE id = ?").get(id) as any).hosts_json as string;
+    expect(leaks(hosts("bad"))).toBe(false);
+    expect(leaks(hosts("good"))).toBe(false);
+    expect(hosts("good")).toContain("keep.example.org");
+    expect(leaks(dbDump(b))).toBe(false);
+    expect(b.hub.vaultItems.scrubSaved()).toBe(0);
+  });
+
+  it("is one transaction: a failure part-way rolls every change back and doesn't throw", async () => {
+    const b = await makeBox();
+    const now = new Date().toISOString();
+    insert(b, "good", JSON.stringify([`alice:${MARK}@api.example.com`]));
+    b.hub.store.db
+      .prepare("INSERT INTO vault_audit (id, workspace_id, item_ref, item_name, action, agent_id, actor_kind, actor_id, detail, at) VALUES (?,?,?,?,?,?,?,?,?,?)")
+      .run("audT", b.ws, "vault:good", `Bank ${FORMS["one slash"]} login`, "create", null, "user", null, "", now);
+    b.hub.store.db.exec("CREATE TRIGGER boom BEFORE UPDATE ON vault_audit BEGIN SELECT RAISE(ABORT, 'boom'); END");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const before = dbDump(b);
+      let n = -1;
+      expect(() => {
+        n = b.hub.vaultItems.scrubSaved();
+      }).not.toThrow();
+      expect(n).toBe(0);
+      expect(dbDump(b)).toBe(before);
+    } finally {
+      warn.mockRestore();
+      b.hub.store.db.exec("DROP TRIGGER boom");
+    }
+    // with the fault gone it cleans normally
+    expect(b.hub.vaultItems.scrubSaved()).toBeGreaterThan(0);
+    expect(leaks(dbDump(b))).toBe(false);
+  });
+});
+
+describe("url-userinfo helpers, parser forms", () => {
+  for (const [label, form] of FORM_LIST) {
+    it(`${label}`, () => {
+      expect(hasUserinfo(form)).toBe(true);
+      expect(hasEmbeddedCredentials(`Name ${form} end`)).toBe(true);
+      expect(leaks(stripUserinfo(form)), stripUserinfo(form)).toBe(false);
+      const scrubbed = scrubCredentials(`Name ${form} end`);
+      expect(leaks(scrubbed), scrubbed).toBe(false);
+      expect(scrubbed).toContain("example.com");
+      expect(scrubbed.startsWith("Name ")).toBe(true);
+      expect(scrubbed.endsWith(" end")).toBe(true);
+    });
+  }
+
+  it("leaves things that aren't a sign-in untouched", () => {
+    for (const t of ["mail me@example.com please", "Gmail: me@gmail.com", "GitHub (https://github.com/) - bob@x.com", "https://example.com/a@b"]) {
+      expect(hasEmbeddedCredentials(t), t).toBe(false);
+      expect(scrubCredentials(t), t).toBe(t);
+    }
+    expect(hasUserinfo("https://example.com/a@b")).toBe(false);
+    expect(stripUserinfo("https://example.com/a@b")).toBe("https://example.com/a@b");
+  });
+
+  it("stays fast on hostile input", () => {
+    for (const text of ["https:".repeat(200000), "a".repeat(1_000_000) + "://x"]) {
+      const t0 = performance.now();
+      scrubCredentials(text);
+      expect(performance.now() - t0).toBeLessThan(2000);
+    }
   });
 });
