@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@bubble-ai/core";
-import { ChannelView, Composer, onDraftsStorage, syncDraftsFromStorage } from "./ChannelView.tsx";
+import { ChannelView, Composer, composerDrafts, onDraftsStorage, subscribeDrafts, syncDraftsFromStorage } from "./ChannelView.tsx";
 
 const h = vi.hoisted(() => ({
   state: {} as any, refs: [] as { current: any }[], index: 0,
@@ -171,7 +171,7 @@ describe("composer drafts shared across windows", () => {
       setItem: (k: string, v: string) => void store.set(k, v),
     });
   });
-  afterEach(() => { syncDraftsFromStorage(); vi.unstubAllGlobals(); });
+  afterEach(() => { store.clear(); syncDraftsFromStorage(); vi.unstubAllGlobals(); });
 
   const read = () => {
     h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
@@ -204,6 +204,8 @@ describe("composer drafts shared across windows", () => {
   });
 
   it("storage events: only the drafts key (or a full clear) re-reads storage", () => {
+    // a composer is mounted, so this window hears storage events (and needs no catching up)
+    const off = subscribeDrafts(() => {});
     syncDraftsFromStorage();
     read();
     setStored({ [key]: { text: "x", files: [], replyTo: null } });
@@ -214,9 +216,11 @@ describe("composer drafts shared across windows", () => {
     store.clear();
     onDraftsStorage({ key: null });
     expect(read()).toBe("");
+    off();
   });
 
   it("takes only the drafts another window's change touched, so one kept only here stays", () => {
+    const off = subscribeDrafts(() => {});
     setStored({ [key]: { text: "mine", files: [], replyTo: null } });
     syncDraftsFromStorage();
     expect(read()).toBe("mine");
@@ -230,5 +234,54 @@ describe("composer drafts shared across windows", () => {
     setStored({ [key]: { text: "newer", files: [], replyTo: null } });
     onDraftsStorage({ key: "wisp.drafts", oldValue: prev });
     expect(read()).toBe("newer");
+    off();
   });
+
+  // a composer mounting: it subscribes, then reads
+  const remount = () => { subscribeDrafts(() => {})(); return read(); };
+
+  it("an unmounted composer's cached draft doesn't outlive another window's change", () => {
+    setStored({ [key]: { text: "typed here", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    expect(read()).toBe("typed here");
+    // composer unmounted; another window sent it, and no storage event reached us
+    store.set("wisp.drafts", "{}");
+    expect(remount()).toBe("");
+    // or changed it
+    setStored({ [key]: { text: "typed here", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    setStored({ [key]: { text: "changed there", files: [], replyTo: null } });
+    expect(remount()).toBe("changed there");
+  });
+
+  it("a draft another window wrote while unmounted shows on remount", () => {
+    expect(read()).toBe("");
+    setStored({ [key]: { text: "written elsewhere", files: [], replyTo: null } });
+    expect(remount()).toBe("written elsewhere");
+  });
+
+  it("re-subscribing catches up, keeping uploads in flight here", () => {
+    setStored({ [key]: { text: "old", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    const unsub = subscribeDrafts(() => {});
+    read();
+    composerDrafts.set(key, { ...composerDrafts.get(key)!, pending: [{ key: "p1", name: "a.png" }], sending: true });
+    unsub();
+    store.set("wisp.drafts", "{}");
+    subscribeDrafts(() => {})();
+    expect(composerDrafts.get(key)).toMatchObject({ text: "", pending: [{ key: "p1", name: "a.png" }], sending: true });
+  });
+
+  it("a reply picked here with nothing typed survives a remount when no other window touched it", () => {
+    setStored({ other: { text: "other chat", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    read();
+    const reply = { id: "m1", name: "Ada", snippet: "hi" };
+    composerDrafts.set(key, { ...composerDrafts.get(key)!, replyTo: reply });
+    // another window changes a different conversation's draft while nothing here listens
+    setStored({ other: { text: "changed", files: [], replyTo: null } });
+    subscribeDrafts(() => {})();
+    expect(composerDrafts.get(key)?.replyTo).toEqual(reply);
+  });
+
 });

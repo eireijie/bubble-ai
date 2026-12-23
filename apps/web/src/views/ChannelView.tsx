@@ -1760,16 +1760,44 @@ interface ComposerDraft {
   replyTo: ReplyTarget | null;
 }
 const emptyComposerDraft: ComposerDraft = { text: "", files: [], pending: [], sending: false, error: null, replyTo: null };
-const composerDrafts = new Map<string, ComposerDraft>();
+export const composerDrafts = new Map<string, ComposerDraft>();
 const draftListeners = new Set<() => void>();
-const subscribeDrafts = (onChange: () => void) => {
-  if (!draftListeners.size && typeof window !== "undefined") window.addEventListener("storage", onDraftsStorage);
+export const subscribeDrafts = (onChange: () => void) => {
+  if (!draftListeners.size) {
+    // another window's changes weren't heard while nothing here listened: catch up first
+    catchUpDrafts();
+    seenStored = undefined;
+    if (typeof window !== "undefined") window.addEventListener("storage", onDraftsStorage);
+  }
   draftListeners.add(onChange);
   return () => {
     draftListeners.delete(onChange);
-    if (!draftListeners.size && typeof window !== "undefined") window.removeEventListener("storage", onDraftsStorage);
+    if (draftListeners.size) return;
+    if (typeof window !== "undefined") window.removeEventListener("storage", onDraftsStorage);
+    seenStored = readStored();
   };
 };
+
+/**
+ * With no composer listening, other windows' changes go unheard: this keeps what the stored drafts
+ * were when this window was last in step with them, so the next read or composer catches up on just
+ * what changed since (a reply picked here, nothing typed, lives only here and stays).
+ */
+let seenStored: string | null | undefined;
+function readStored(): string | null | undefined {
+  try {
+    return localStorage.getItem(DRAFTS_KEY);
+  } catch {
+    return undefined;
+  }
+}
+function catchUpDrafts() {
+  if (draftListeners.size) return;
+  const now = readStored();
+  if (now === undefined) return;
+  if (seenStored !== undefined && now !== seenStored) syncDraftsFromStorage(parseDrafts(seenStored) ?? undefined);
+  seenStored = now;
+}
 
 // Drafts survive a restart: what's typed, attached and replied to is kept per conversation in this browser.
 const DRAFTS_KEY = "wisp.drafts";
@@ -1788,6 +1816,8 @@ function storeDraft(key: string, d: ComposerDraft) {
     if (!d.text.trim() && !d.files.length) delete all[key];
     else all[key] = { text: d.text, files: d.files, replyTo: d.replyTo };
     localStorage.setItem(DRAFTS_KEY, JSON.stringify(all));
+    // our own write, not another window's change
+    if (!draftListeners.size) seenStored = localStorage.getItem(DRAFTS_KEY);
   } catch {}
 }
 
@@ -1833,6 +1863,7 @@ function draftKey(channelId: string, threadId?: string | null) {
   return JSON.stringify([channelId, threadId ?? null]);
 }
 function readDraft(key: string): ComposerDraft {
+  catchUpDrafts();
   let d = composerDrafts.get(key);
   if (!d) {
     d = storedDraft(key) ?? emptyComposerDraft;
