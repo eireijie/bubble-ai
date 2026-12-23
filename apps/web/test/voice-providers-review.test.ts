@@ -100,6 +100,29 @@ describe("neural engine falling back to this device's voice", () => {
     expect(listeners.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });
+  it("hanging up in the gap between voices arriving and the wait resuming speaks nothing", async () => {
+    const voices: FakeVoice[] = [];
+    const { spoken, synthesis, voiceschanged } = speech(voices, false);
+    const speaker = createSpeaker("neural", {}, "pip");
+    const speaking = speaker.speak("Cancelled words", () => {});
+    voices.push(online, local);
+    voiceschanged();
+    speaker.cancel(); // same tick: before the awaiting continuation runs
+    await expect(speaking).resolves.toBeUndefined();
+    expect(synthesis.speak).not.toHaveBeenCalled();
+    expect(spoken.map((s) => s.text)).not.toContain("Cancelled words");
+  });
+  it("a newer reply started in that gap is the only one spoken", async () => {
+    const voices: FakeVoice[] = [];
+    const { spoken, voiceschanged } = speech(voices, false);
+    const speaker = createSpeaker("neural", {}, "pip");
+    const first = speaker.speak("First", () => {});
+    voices.push(online, local);
+    voiceschanged();
+    const second = speaker.speak("Second", () => {});
+    await Promise.all([first, second]);
+    expect(spoken.map((s) => s.text)).toEqual(["Second"]);
+  });
   it("the plain device engine with no voices loaded still lets the browser use its default", async () => {
     const { spoken } = speech([], false);
     await createSpeaker("device", {}, "pip").speak("Hello there.", () => {});

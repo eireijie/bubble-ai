@@ -10,12 +10,16 @@ const TOOL_AFTER_MS = 3000;
 /** Only so much of one reply is read aloud; all of it is in the chat. */
 const SPOKEN_LIMIT = 600;
 const DETAILS_IN_CHAT = "I've put the details in our chat.";
+/** How long an utterance's cut waits for its final words after the caption is cleared. */
+const CUT_HOLD_MS = 1000;
 /** After the person stops talking, this long passes before a background update is said, so a pause for breath isn't talked into. */
 export const ANNOUNCE_GRACE_MS = 1200;
 /** Said when long work moves to the background and the call goes on. */
 export const BACKGROUND_LINE = "This is taking a while, so I'll keep at it in the background. Keep talking to me, or hang up; I'll message you when it's done.";
 
 type RunEvent = Extract<ClientEvent, { type: "run_event" }>;
+/** One stop of work (see VoiceCall.cancels). */
+type Cancel = { from: number };
 
 /** What the call is doing right now, for the screen to show. One value, never a combination. */
 export type CallPhase = "connecting" | "muted" | "listening" | "hearing" | "thinking" | "working" | "speaking" | "error";
@@ -56,7 +60,14 @@ export class VoiceCall {
   state = { ...INITIAL_CALL };
   private listener: VoiceListener;
   private stopped = false;
-  private pending = 0;
+  /**
+   * The turns whose answers the call waits for, oldest first. Each entry belongs to one turn, so a
+   * turn's failed send takes back only its own. (A negative number: work that couldn't be stopped
+   * when turn -n replaced it, still to answer.)
+   */
+  private awaiting: number[] = [];
+  /** turns whose message never reached the chat: nothing answers them */
+  private unsent = new Set<number>();
   private capture = 0;
   /** the text the agent has written since its last tool call */
   private streamed = "";
@@ -86,8 +97,12 @@ export class VoiceCall {
   private lastSeenAt = "";
   /** messages this call sent: replies in their threads are this call's too */
   private roots = new Set<string>();
-  /** words on their way to the chat, whose message id isn't back yet, and the turn that sent them */
-  private sending: { text: string; turn: number }[] = [];
+  /**
+   * Words on their way to the chat, whose message id isn't back yet, and the turn that sent them.
+   * `after` and `known`: the newest time and the messages in the chat when the send went out; its
+   * echo is newer than both, so an older message with the same words is never taken for it.
+   */
+  private sending: { text: string; turn: number; after: string; known: Set<string> }[] = [];
   /** the turn that sent each of this call's messages */
   private rootTurns = new Map<string, number>();
   /** voice turns so far: each request the person makes gets the next number */
@@ -99,24 +114,35 @@ export class VoiceCall {
   private busy = 0;
   private stopping = 0;
   /**
-   * Work was cancelled and the next voice message isn't known yet: no agent reply is an answer to the
-   * current request, because the hub posts a cancelled run's last words before it handles the stop.
+   * The stale-reply fence, kept as plain facts so every order of events gives the same answer.
+   * Each stop of work adds a cancellation; `from` is the first turn whose voice message reaches the
+   * hub after that stop (the replacing request, or after a "Stop" the next one). The hub gets one
+   * thing at a time (inOrder), so every later turn's message is after the stop too, and any of them
+   * shows where the cancelled work ends: a cancellation's cutoff is the earliest known message of a
+   * turn `from` or later. Until one is known, no agent reply is an answer (the hub posts a cancelled
+   * run's last words before it handles the stop, and its stream can still arrive); after, replies
+   * older than the cutoff are from the cancelled work. A stop that fails takes its cancellation back
+   * out, so the fence is exactly what it would be had that stop never been tried; a stop that works
+   * makes the cancellations before it redundant (its cutoff is never earlier), so they are dropped.
    */
-  private fence = false;
+  private cancels: Cancel[] = [];
+  /** when each turn's voice message was posted on the hub ("" when the hub gave no time: nothing to tell stale replies by) */
+  private turnAt = new Map<number, string>();
+  /** the newest message time this call has seen at the top of the chat */
+  private newest = "";
   /**
-   * The turn whose voice message lifts the fence: the request that replaced the cancelled work, or
-   * after a "Stop" the next one (0 until it starts). An earlier request's message, known late, is
-   * older than the stop and never lifts it.
+   * Agent replies turned away as stale. Each is let back in (readmit) once it no longer is: its
+   * stop failed, or the cutoff became known and it is newer.
    */
-  private fenceTurn = 0;
-  /** once the new voice message is known: replies posted before it are from cancelled work */
-  private cutoff = "";
-  /** agent replies turned away as stale, so they are never counted later */
-  private rejected = new Set<string>();
+  private rejected = new Map<string, Message>();
   /** the person's voice cut off speech (or something waiting to be said) during this utterance */
   private cutSpeech = false;
-  /** counts what the person said, so an utterance that ended without words can forget its cut */
-  private heard = 0;
+  /**
+   * The utterance's caption was cleared (an empty partial) while it held a cut: its final words may
+   * still come, a moment later, and use the cut until then. New words, new sound or this time
+   * passing mean a new utterance, which never inherits it.
+   */
+  private cutHeldUntil = 0;
   /**
    * Long work the call no longer waits on (background.ts). The microphone stays open: what the
    * person says meanwhile is asked beside it, and its progress and answer are said when nobody is talking.
@@ -153,27 +179,26 @@ export class VoiceCall {
       activity: (talking) => {
         if (this.stopped || this.state.muted || !this.state.ready) return;
         this.heardAt = Date.now();
+        if (talking) this.forgetHeldCut();
         this.update({ talking });
         if (talking && (options.cloudListening || options.cutOnVoice)) this.cutByVoice();
         if (!talking) this.announce();
       },
       partial: (text) => {
         if (this.stopped || this.state.muted || !this.state.ready || this.echo(text) || (text && isNoise(text))) return;
-        if (text) { this.heard++; this.heardAt = Date.now(); this.cutByVoice(); }
+        if (text) { this.forgetHeldCut(); this.heardAt = Date.now(); this.cutByVoice(); }
         this.update({ userCaption: text, talking: !!text });
         if (!text) {
           // The Mac's recogniser and OpenAI listening clear the caption just before they hand over the
-          // final words, so the cut is the final's to use: it is forgotten only when no words follow.
-          const heard = this.heard;
-          queueMicrotask(() => { if (heard === this.heard) this.cutSpeech = false; });
+          // final words, so the cut is the final's to use, if it comes soon and before anything new.
+          if (this.cutSpeech && !this.cutHeldUntil) this.cutHeldUntil = Date.now() + CUT_HOLD_MS;
           this.announce();
         }
       },
       final: (text) => {
         if (this.stopped || this.state.muted || !this.state.ready || this.echo(text)) return;
-        this.heard++;
         this.heardAt = Date.now();
-        if (isNoise(text)) { this.cutSpeech = false; if (this.state.talking) this.update({ talking: false }); this.announce(); return; }
+        if (isNoise(text)) { this.takeCut(); if (this.state.talking) this.update({ talking: false }); this.announce(); return; }
         void this.turn(text);
       },
       error: (error) => {
@@ -238,8 +263,16 @@ export class VoiceCall {
   }
   /** The person's voice cut in: like interrupt(), and remembered for this utterance, so a "Stop" knows speech was going on. */
   private cutByVoice() {
-    if (this.playing || this.queue.length) this.cutSpeech = true;
+    if (this.playing || this.queue.length) { this.cutSpeech = true; this.cutHeldUntil = 0; }
     this.interrupt();
+  }
+  /** A new utterance began: a cut held for the last one's final words is not this one's. */
+  private forgetHeldCut() { if (this.cutHeldUntil) { this.cutSpeech = false; this.cutHeldUntil = 0; } }
+  /** Whether this utterance cut speech; it is used up either way. */
+  private takeCut() {
+    const cut = this.cutSpeech && (!this.cutHeldUntil || Date.now() <= this.cutHeldUntil);
+    this.cutSpeech = false; this.cutHeldUntil = 0;
+    return cut;
   }
   /** Say this after whatever is being said. */
   private enqueue(text: string, reply = false, news = false) {
@@ -306,7 +339,7 @@ export class VoiceCall {
     if (!this.pending || !this.runs.size || this.stopping) return false;
     for (const id of this.runs) this.work.add(id, this.runThreads.get(id) ?? null, this.state.activity);
     this.runs.clear();
-    this.pending = 0;
+    this.awaiting = [];
     this.toolSeen = false;
     this.clearTimers();
     // anything more it writes is news about that work, not this call's next reply
@@ -401,11 +434,19 @@ export class VoiceCall {
     this.said.clear(); this.saidLength = 0; this.replyCaption = "";
     this.narrated.clear(); clearTimeout(this.tool);
   }
-  /** Forget the work in hand: nothing more from it is shown or said. `all`: the background work too. */
-  private drop(all = true) {
+  private get pending() { return this.awaiting.length; }
+  /** Wait for these turns' answers too (never for a turn whose message didn't reach the chat). */
+  private expect(turns: number[]) {
+    this.awaiting = [...new Set([...this.awaiting, ...turns.filter((t) => !this.unsent.has(t))])].sort((a, b) => a - b);
+  }
+  /** This many answers came: the oldest requests are answered. */
+  private answered(n = 1) { this.awaiting = this.awaiting.slice(Math.max(0, n)); }
+  /** Forget the work in hand: nothing more from it is shown or said. `all`: the background work too. Gives back the turns it was answering. */
+  private drop(all = true): number[] {
+    const turns = this.awaiting;
     this.runs.forEach((id) => this.dropped.add(id));
     this.runs.clear();
-    this.pending = 0;
+    this.awaiting = [];
     this.toolSeen = false;
     this.clearTimers();
     if (all && this.work.size) {
@@ -414,6 +455,7 @@ export class VoiceCall {
       this.workText.clear();
       this.syncWork();
     }
+    return turns;
   }
   private async stopWork(keep: string[] = []): Promise<boolean> {
     this.stopping++;
@@ -435,37 +477,61 @@ export class VoiceCall {
    * else is going on, it stops the background work too.
    */
   private async halt(text: string) {
-    const working = this.pending;
-    const foreground = working > 0 || !!this.playing || this.queue.length > 0 || this.cutSpeech;
-    this.cutSpeech = false;
+    const cut = this.takeCut();
+    const foreground = this.pending > 0 || !!this.playing || this.queue.length > 0 || cut;
     const all = !foreground || !this.work.size;
     const keep = all ? [] : this.work.runIds();
     this.interrupt();
-    this.drop(all);
+    const working = this.drop(all);
     this.newReply();
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: false, longWork: false, error: "" });
     // only speech was cut: there's nothing on the hub to stop
-    if (!this.options.stopWork || (!all && !working)) return this.announce();
-    const wasFenced = this.fenceState();
+    if (!this.options.stopWork || (!all && !working.length)) return this.announce();
     // the next request's message lifts it, not one already on its way
-    this.raiseFence(0);
+    const cancel = this.cancelFrom(this.turns + 1);
     const turn = this.inOrder();
     try {
       if (turn.before) await turn.before;
       // still working if it couldn't be stopped, so its answer is still to come
-      if (!(await this.stopWork(keep))) {
-        // (unless a request made since has taken the fence over)
-        if (this.fence && !this.fenceTurn) this.restoreFence(wasFenced);
-        if (working) { this.pending += working; this.update({ waiting: true }); }
-      }
+      if (!(await this.settle(cancel, keep, working))) this.update({ waiting: this.pending > 0 });
     }
     finally { turn.done(); }
+  }
+  /**
+   * Stop the work for this cancellation. If that worked, it stays, the ones before it are dropped,
+   * and so is every answer still awaited from before it (an earlier stop that failed may have put
+   * some back): that work is stopped now. If not, it is taken back and the work goes on, so the
+   * answers of `turns` are awaited again; replies turned away only because of it count for them now.
+   */
+  private async settle(cancel: Cancel, keep: string[], turns: number[]) {
+    const ok = await this.stopWork(keep);
+    const at = this.cancels.indexOf(cancel);
+    if (at >= 0) this.cancels.splice(ok ? 0 : at, ok ? at : 1);
+    if (ok) {
+      this.awaiting = this.awaiting.filter((t) => t >= cancel.from);
+      this.update({ waiting: this.pending > 0 });
+      return true;
+    }
+    this.expect(turns);
+    // (only as many as the old work owes: they are its answers, already in the chat, not said now)
+    const owed = this.awaiting.filter((t) => t < cancel.from).length;
+    this.answered(Math.min(owed, this.readmit().length));
+    return false;
+  }
+  /**
+   * Replies turned away that no longer are stale, oldest first: out of `rejected` for good. (Against
+   * a message the hub gave no time for, one turned away can't be placed before or after it: it stays.)
+   */
+  private readmit(): Message[] {
+    const back = [...this.rejected.values()].filter((m) => !this.stale(m, true)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    back.forEach((m) => this.rejected.delete(m.id));
+    return back;
   }
   private async turn(text: string) {
     text = text.trim();
     if (!text) return;
     if (isStopCommand(text)) return this.halt(text);
-    this.cutSpeech = false;
+    this.takeCut();
     // Talking over an agent that is already doing work (it reached for a tool) doesn't throw that work
     // away: it goes on in the background and the new words are asked beside it. A correction still
     // replaces it, as does talking over an agent that is only thinking.
@@ -487,39 +553,41 @@ export class VoiceCall {
     this.interrupt();
     if ((replaces || background) && isAcknowledgement(text)) { this.update({ userCaption: text, talking: false }); this.announce(); return; }
     const keep = aside ? this.work.runIds() : [];
-    const wasFenced = this.fenceState();
     const seq = ++this.turns;
-    // this request's message lifts the fence it raises, or one a "Stop" left for the next request
-    if (replaces) { this.drop(!aside); this.raiseFence(seq); }
-    else if (this.fence) this.fenceTurn = seq;
-    this.pending++;
+    // this request's message, or any later one, lifts the fence it raises
+    const replaced = replaces ? this.drop(!aside) : [];
+    const cancel = replaces ? this.cancelFrom(seq) : null;
+    this.expect([seq]);
     this.toolSeen = false;
     this.newReply();
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: true, longWork: false, error: "" });
     this.timers();
     const turn = this.options.stopWork ? this.inOrder() : null;
-    const sending = { text, turn: seq };
-    this.sending.push(sending);
+    let sending: (typeof this.sending)[number] | undefined;
     try {
       if (turn?.before) await turn.before;
       // the old work goes on if it couldn't be stopped, so its answer is still to come
-      if (replaces && !(await this.stopWork(keep))) { this.pending++; if (this.fenceTurn === seq) this.restoreFence(wasFenced); }
+      if (cancel) await this.settle(cancel, keep, replaced.length ? replaced : [-seq]);
+      // only from here can its echo come; anything already in the chat is older
+      const conversation = this.conversation();
+      sending = { text, turn: seq, after: conversation.reduce((at, m) => m.createdAt > at ? m.createdAt : at, this.newest), known: new Set(conversation.map((m) => m.id)) };
+      this.sending.push(sending);
       const posted = (await (aside ? this.options.send(text, { aside: true }) : this.options.send(text))) as { id?: unknown; createdAt?: unknown } | null | undefined;
       if (typeof posted?.id === "string") {
         this.roots.add(posted.id);
         this.rootTurns.set(posted.id, seq);
         // the new message is known: replies before it are from the work that was cancelled
         const at = typeof posted.createdAt === "string" ? posted.createdAt : this.options.messages?.().find((m) => m.id === posted.id)?.createdAt;
-        // (a hub that gives no time leaves nothing to tell stale replies by: no fence then)
-        if (at) this.liftFence(at, seq);
-        else if (this.fence && this.fenceTurn === seq && !this.stopping) this.fence = false;
+        this.postedAt(seq, at ?? "");
       }
     } catch (e) {
-      this.pending = Math.max(0, this.pending - 1);
+      // only this turn's answer is no longer coming
+      this.unsent.add(seq);
+      this.awaiting = this.awaiting.filter((t) => t !== seq);
       if (!this.pending) this.clearTimers();
       this.update({ error: `Couldn't send your voice message: ${(e as Error).message}`, waiting: this.pending > 0 });
     } finally {
-      this.sending.splice(this.sending.indexOf(sending), 1);
+      if (sending) this.sending.splice(this.sending.indexOf(sending), 1);
       turn?.done();
     }
   }
@@ -534,34 +602,58 @@ export class VoiceCall {
   private claim(m: Message) {
     if (m.threadId || m.author.kind !== "user" || m.author.id === "system" || !m.parts.some((p) => p.type === "status" && p.text === "Voice message")) return;
     // (the echo can also come after the request that sent it has answered, when its id is known)
-    const matching = this.sending.filter((s) => m.body === s.text || m.body.endsWith(` ${s.text}`));
+    const matching = this.sending.filter((s) => !s.known.has(m.id) && m.createdAt >= s.after && (m.body === s.text || m.body.endsWith(` ${s.text}`)));
     if (!this.roots.has(m.id) && !matching.length) return;
     this.roots.add(m.id);
     // which request it is: by id once known, else by its words when only one request on its way has them
     const turn = this.rootTurns.get(m.id) ?? (matching.length === 1 ? matching[0]!.turn : 0);
     if (!turn) return;
     this.rootTurns.set(m.id, turn);
-    this.liftFence(m.createdAt, turn);
+    this.postedAt(turn, m.createdAt);
   }
-  /** Only the message of the turn that owns the fence lifts it: an earlier request's is from before the stop. */
-  private liftFence(at: string, turn: number) {
-    if (!this.fence || turn !== this.fenceTurn) return;
-    this.cutoff = at;
-    this.fence = false;
+  private cancelFrom(from: number) { const cancel = { from }; this.cancels.push(cancel); return cancel; }
+  /**
+   * A turn's voice message is on the hub (a real time wins over none). A reply that came before this
+   * was known, and is newer than it, was turned away while fenced: it is an answer after all.
+   */
+  private postedAt(turn: number, at: string) {
+    if (at || !this.turnAt.has(turn)) this.turnAt.set(turn, at);
+    if (!this.rejected.size || this.stopped) return;
+    const back = this.readmit();
+    if (!back.length) return;
+    const had = this.pending;
+    this.answered(back.length);
+    this.update({ waiting: this.pending > 0 });
+    if (!had || this.pending) return;
+    this.clearTimers();
+    this.runs.clear();
+    this.answer(back.at(-1)!);
   }
-  private raiseFence(turn: number) { this.fence = true; this.fenceTurn = turn; }
-  private fenceState() { return { fence: this.fence, turn: this.fenceTurn }; }
-  private restoreFence(was: { fence: boolean; turn: number }) { this.fence = was.fence; this.fenceTurn = was.turn; }
+  /** Where a cancellation's work ends: its first message after the stop; undefined until one is known. */
+  private cutoff(cancel: Cancel) {
+    let cut: string | undefined;
+    for (const [turn, at] of this.turnAt) if (turn >= cancel.from && (cut === undefined || at < cut)) cut = at;
+    return cut;
+  }
+  /** Work was stopped and no message sent after it is known yet: nothing from the agent is an answer now. */
+  private fenced() { return this.cancels.some((c) => this.cutoff(c) === undefined); }
   /** After work was cancelled, a reply from before the new voice message isn't an answer to it. */
-  private stale(m: Message) {
-    return this.fence || (!!this.cutoff && m.createdAt < this.cutoff);
+  private stale(m: Message, untimed = false) {
+    return this.cancels.some((c) => { const cut = this.cutoff(c); return cut === undefined || (untimed && !cut) || m.createdAt < cut; });
+  }
+  /** An agent reply of this call's from work that was cancelled: seen, and never an answer unless its stop fails. */
+  private turnAway(m: Message) {
+    if (m.channelId !== this.options.channelId || !this.ours(m.threadId) || m.author.kind !== "agent" || m.author.id !== this.options.agentId || this.seen.has(m.id) || !this.stale(m)) return false;
+    this.seen.add(m.id);
+    this.rejected.set(m.id, m);
+    return true;
   }
   private markSeen(m: Message | undefined) {
-    if (m) { this.lastSeen = m.id; this.lastSeenAt = m.createdAt; }
+    if (m) { this.lastSeen = m.id; this.lastSeenAt = m.createdAt; if (m.createdAt > this.newest) this.newest = m.createdAt; }
   }
   private reconcile() {
     const messages = this.conversation();
-    if (this.fence) messages.forEach((m) => this.claim(m));
+    if (this.fenced()) messages.forEach((m) => this.claim(m));
     const index = messages.findIndex((m) => m.id === this.lastSeen);
     const fresh = index >= 0 ? messages.slice(index + 1) : messages.filter((m) => m.createdAt >= this.lastSeenAt);
     const threaded = [...this.roots].flatMap((root) => (this.options.thread?.(root) ?? []).filter((m) => m.threadId === root));
@@ -572,13 +664,13 @@ export class VoiceCall {
     const finished = new Set(answers.filter((m) => this.finishBackground(m)).map((m) => m.id));
     // replies to work that was cancelled are not answers to the current request
     const turnedAway = new Set(answers.filter((m) => !finished.has(m.id) && this.stale(m)).map((m) => m.id));
-    turnedAway.forEach((id) => { this.seen.add(id); this.rejected.add(id); });
+    answers.filter((m) => turnedAway.has(m.id)).forEach((m) => { this.seen.add(m.id); this.rejected.set(m.id, m); });
     const replies = answers.filter((m) => !finished.has(m.id) && !turnedAway.has(m.id));
     const pending = this.pending;
-    this.pending = Math.max(0, pending - replies.length);
+    this.answered(replies.length);
     const lastAgent = messages.map((m) => m.author.kind === "agent" && m.author.id === this.options.agentId && !finished.has(m.id) && !this.rejected.has(m.id) && !this.stale(m)).lastIndexOf(true);
     const lastPerson = messages.map((m) => m.author.kind === "user" && m.author.id !== "system").lastIndexOf(true);
-    if (lastAgent > lastPerson) this.pending = 0;
+    if (lastAgent > lastPerson) this.awaiting = [];
     replies.forEach((m) => this.seen.add(m.id));
     this.markSeen(messages.at(-1));
     this.update({ waiting: this.pending > 0, longWork: false });
@@ -604,10 +696,12 @@ export class VoiceCall {
     // background work is followed whether or not anything else is awaited
     if (e.type === "run_event" && this.work.has(e.runId) && this.oursRun(e)) return this.backgroundEvent(e);
     if (e.type === "message" && this.finishBackground(e.message)) return;
+    // cancelled work's reply is turned away even when nothing is awaited: should the stop fail, it counts then (settle)
+    if (e.type === "message" && this.cancels.length && this.turnAway(e.message)) return;
     if (!this.pending) return;
     if (e.type === "run_event" && this.oursRun(e)) {
-      // while work is being stopped, whatever still arrives is from it
-      if (this.stopping || this.dropped.has(e.runId)) return;
+      // while work is being stopped, or until a message sent after the stop is known, whatever still arrives is from it
+      if (this.stopping || this.fenced() || this.dropped.has(e.runId)) return;
       this.runs.add(e.runId);
       this.runThreads.set(e.runId, e.threadId ?? null);
       const ev = e.event;
@@ -637,20 +731,23 @@ export class VoiceCall {
       if (status?.type === "status") {
         this.update({ error: status.text });
         clearTimeout(this.filler);
-        if (status.text.startsWith("Not waking")) { this.pending = Math.max(0, this.pending - 1); clearTimeout(this.long); this.update({ waiting: this.pending > 0 }); }
+        if (status.text.startsWith("Not waking")) { this.answered(); clearTimeout(this.long); this.update({ waiting: this.pending > 0 }); }
       }
       return;
     }
-    if (m.author.kind !== "agent" || m.author.id !== this.options.agentId || this.seen.has(m.id)) return;
+    if (m.author.kind !== "agent" || m.author.id !== this.options.agentId || this.seen.has(m.id) || this.turnAway(m)) return;
     this.seen.add(m.id);
-    if (this.stale(m)) { this.rejected.add(m.id); return; }
     // an answer that crossed the stop on its way is to something the person has moved on from
     if (this.stopping) return;
-    this.pending = Math.max(0, this.pending - 1);
+    this.answered();
     this.update({ waiting: this.pending > 0, longWork: false });
     if (this.pending) return;
     this.clearTimers();
     this.runs.clear();
+    this.answer(m);
+  }
+  /** The answer the call waited for: said, or shown while the person talks. */
+  private answer(m: Message) {
     const failed = m.parts.find((p) => p.type === "status" && p.text.startsWith("Run failed:"));
     if (failed?.type === "status") { this.interrupt(); this.update({ error: failed.text }); return; }
     if (this.state.talking) this.update({ agentCaption: spokenReply(m.body) || DETAILS_IN_CHAT }); else this.sayReply(m.body);

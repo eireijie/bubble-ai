@@ -348,18 +348,17 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
     let candidates = localOnly ? offline() : deviceVoices();
     if (localOnly && !deviceVoices().length) {
       // the device hasn't listed its voices yet: never fall back to the browser's default (it may be an online one)
-      const cancelled = await new Promise<boolean>((resolve) => {
+      // hanging up (or a newer reply) after the wait ended but before this resumes must still count: the flag outlives the wait
+      const op = { cancelled: false };
+      await new Promise<void>((resolve) => {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const done = (stopped: boolean) => {
-          clearTimeout(timer); synthesis.removeEventListener?.("voiceschanged", onVoices); stopPlaying = () => {};
-          resolve(stopped);
-        };
-        const onVoices = () => { if (deviceVoices().length) done(false); };
+        const done = () => { clearTimeout(timer); synthesis.removeEventListener?.("voiceschanged", onVoices); resolve(); };
+        const onVoices = () => { if (deviceVoices().length) done(); };
         synthesis.addEventListener?.("voiceschanged", onVoices);
-        timer = setTimeout(() => done(false), VOICE_DISCOVERY_MS);
-        stopPlaying = () => done(true); // hanging up ends the wait, quietly
+        timer = setTimeout(done, VOICE_DISCOVERY_MS);
+        stopPlaying = () => { op.cancelled = true; done(); }; // ends the wait, quietly
       });
-      if (cancelled) return;
+      if (op.cancelled) return;
       candidates = offline();
     }
     if (localOnly && !candidates.length) throw new Error("This device has no offline voice for speech. Captions are still here.");

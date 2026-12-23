@@ -5,7 +5,7 @@ import type { ListenCallbacks } from "../src/voice/providers.ts";
 
 afterEach(() => { vi.useRealTimers(); });
 
-const T = (s: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, s)).toISOString();
+const T = (s: number) => new Date(Date.UTC(2026, 0, 1) + s * 1000).toISOString();
 const message = (id: string, body: string, over: Partial<Message> = {}): Message => ({ id, channelId: "dm", threadId: null, author: { kind: "agent", id: "ghost" }, body, parts: [], hop: 1, createdAt: T(0), ...over });
 const voice = (id: string, body: string, createdAt: string): Message => message(id, body, { author: { kind: "user", id: "me" }, parts: [{ type: "status", text: "Voice message" }] as Message["parts"], createdAt });
 const posted = (m: Message): ClientEvent => ({ type: "message", message: m });
@@ -18,14 +18,14 @@ function fixture(o: { messages?: Message[]; held?: boolean; cloudListening?: boo
   let cb!: ListenCallbacks;
   let done = () => {};
   const speaker = { speak: vi.fn((_t: string, _l: (v: number) => void) => new Promise<void>((resolve) => { done = resolve; })), cancel: vi.fn(() => done()), prepare: vi.fn() };
-  const gates: { stop: (() => void)[]; send: ((m: Message) => void)[] } = { stop: [], send: [] };
+  const gates: { stop: (() => void)[]; send: ((m: Message) => void)[]; stopFail: ((e: Error) => void)[]; sendFail: ((e: Error) => void)[] } = { stop: [], send: [], stopFail: [], sendFail: [] };
   let n = 0;
   const send = vi.fn((text: string, _o?: { aside?: boolean }) => {
     const id = `sent${++n}`;
     if (!o.held) return Promise.resolve({ id, createdAt: T(n) });
-    return new Promise<unknown>((resolve) => { gates.send.push((m) => resolve(m)); void text; });
+    return new Promise<unknown>((resolve, reject) => { gates.send.push((m) => resolve(m)); gates.sendFail.push(reject); void text; });
   });
-  const stopWork = vi.fn((_ids: string[], _keep?: string[]) => o.held ? new Promise<void>((resolve) => { gates.stop.push(resolve); }) : Promise.resolve());
+  const stopWork = vi.fn((_ids: string[], _keep?: string[]) => o.held ? new Promise<void>((resolve, reject) => { gates.stop.push(resolve); gates.stopFail.push(reject); }) : Promise.resolve());
   const threads: Record<string, Message[]> = {};
   const refresh = vi.fn(async (_t: string[]) => {});
   const messages = o.messages ?? [];
@@ -253,6 +253,243 @@ describe("reconnect with only background work (P2-5)", () => {
     await f.call.start();
     expect(f.refresh).toHaveBeenCalledWith(["sent1"]);
     expect(f.said().at(-1)).toBe("The photos are sorted.");
+    expect(f.call.state.background).toBe(0);
+    f.call.stop();
+  });
+});
+
+describe("final review: the fence after failed stops, history, streams and failed sends", () => {
+  const text = (t: string, over: object = {}) => ran({ type: "text", text: t }, over);
+  // B replaces A; C replaces B while B's stop is in flight; B's send lands; C's stop fails
+  it("a failed stop never leaves the fence to a turn that can no longer lift it (P1-1)", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle(); // A, turn 1
+    f.cb().final("Actually, put them in albums"); await f.settle(); // B, turn 2, replaces A
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(1))); await f.settle();
+    expect(f.stopWork).toHaveBeenCalledTimes(1); // B's stop, unresolved
+    f.cb().final("No, make one album per year"); await f.settle(); // C, turn 3, replaces B
+    f.gates.stop[0]!(); await f.settle(); // B's stop is done: B sends
+    f.gates.send[1]!(voice("sent2", "Actually, put them in albums", T(2))); await f.settle();
+    expect(f.stopWork).toHaveBeenCalledTimes(2); // C's stop
+    f.gates.stopFail[1]!(new Error("hub busy")); await f.settle(); // fails: B goes on
+    f.gates.send[2]!(voice("sent3", "No, make one album per year", T(3))); await f.settle();
+    f.call.event(posted(message("b", "Made the albums.", { createdAt: T(2.5) })));
+    expect(f.call.state.waiting).toBe(true);
+    f.call.event(posted(message("c", "One album per year it is.", { createdAt: T(3.5) })));
+    expect(f.said()).toEqual(["One album per year it is."]);
+    expect(f.call.state.waiting).toBe(false);
+    f.call.stop();
+  });
+  it("an older message with the replacement's words, seen on reconnect, doesn't lower the fence (P1-2)", async () => {
+    const f = fixture({ held: true, messages: [message("hi", "Hello there.", { createdAt: T(10) })] });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(11))); await f.settle();
+    f.cb().final("Put them in albums"); await f.settle(); // replaces turn 1
+    f.gates.stop[0]!(); await f.settle(); // its send is in flight
+    f.call.disconnect();
+    // history the reconnect brings in: an older call's request with the same words, and the cancelled answer
+    f.messages.unshift(voice("old", "Put them in albums", T(1)));
+    f.messages.push(message("stale", "Sorted them by date.", { createdAt: T(12) }));
+    await f.call.start();
+    expect(f.said()).toEqual([]);
+    expect(f.call.state.waiting).toBe(true);
+    f.gates.send[1]!(voice("sent2", "Put them in albums", T(13))); await f.settle();
+    f.call.event(posted(message("real", "Made the albums.", { createdAt: T(14) })));
+    expect(f.said()).toEqual(["Made the albums."]);
+    expect(f.call.state.waiting).toBe(false);
+    f.call.stop();
+  });
+  it("an older message with the same words already in the chat isn't taken for the echo either (P1-2)", async () => {
+    const f = fixture({ held: true, messages: [voice("old", "Put them in albums", T(1))] });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(11))); await f.settle();
+    f.cb().final("Put them in albums"); await f.settle();
+    f.gates.stop[0]!(); await f.settle();
+    f.call.event(posted(voice("old", "Put them in albums", T(1)))); // replayed over the socket
+    f.call.event(posted(message("stale", "Sorted them by date.", { createdAt: T(12) })));
+    expect(f.said()).toEqual([]);
+    f.call.event(posted(voice("sent2", "Put them in albums", T(13)))); // the real echo
+    f.call.event(posted(message("real", "Made the albums.", { createdAt: T(14) })));
+    expect(f.said()).toEqual(["Made the albums."]);
+    f.call.stop();
+  });
+  it("an old run's stream, first seen while the replacement waits to stop it, isn't spoken (P1-3)", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle(); // its send is unanswered
+    f.cb().final("Actually, put them in albums"); await f.settle(); // waits behind it to stop
+    f.call.event(text("Sorting them by date now. They are nearly done. "));
+    await f.settle();
+    expect(f.said()).toEqual([]);
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(1))); await f.settle();
+    f.call.event(text("Still sorting by date here. "));
+    f.gates.stop[0]!(); await f.settle();
+    f.call.event(text("And the last ones by date. "));
+    f.gates.send[1]!(voice("sent2", "Actually, put them in albums", T(2))); await f.settle();
+    expect(f.said()).toEqual([]);
+    f.call.event(text("Making the albums now. ", { runId: "r2" }));
+    await f.settle();
+    expect(f.said()).toEqual(["Making the albums now."]);
+    f.call.stop();
+  });
+  it("an earlier send's failure doesn't use up the replacement's answer (P2-4)", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.cb().final("Actually, put them in albums"); await f.settle(); // replaces turn 1
+    f.gates.sendFail[0]!(new Error("offline")); await f.settle(); // turn 1's send fails late
+    expect(f.call.state.waiting).toBe(true);
+    f.gates.stop[0]!(); await f.settle();
+    f.gates.send[1]!(voice("sent2", "Actually, put them in albums", T(2))); await f.settle();
+    f.call.event(posted(message("real", "Made the albums.", { createdAt: T(3) })));
+    expect(f.said()).toEqual(["Made the albums."]);
+    expect(f.call.state.waiting).toBe(false);
+    f.call.stop();
+  });
+  it("a Stop that fails doesn't wait on a request whose send had failed", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.cb().final("Stop"); await f.settle();
+    f.gates.sendFail[0]!(new Error("offline")); await f.settle();
+    f.gates.stopFail[0]!(new Error("hub busy")); await f.settle();
+    expect(f.call.state.waiting).toBe(false);
+    f.call.stop();
+  });
+  it("a Stop that fails keeps the stopped request's answer, and a later request still lifts the fence", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(1))); await f.settle();
+    f.cb().final("Stop"); await f.settle();
+    f.gates.stopFail[0]!(new Error("hub busy")); await f.settle();
+    expect(f.call.state.waiting).toBe(true);
+    f.call.event(posted(message("a", "Sorted them by date.", { createdAt: T(1.5) })));
+    expect(f.said()).toEqual(["Sorted them by date."]);
+    f.call.stop();
+  });
+});
+
+describe("final review: an old answer turned away while a stop that then fails was on its way", () => {
+  it("counts for the old request once the stop fails, so the replacement's answer is still spoken", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(1))); await f.settle();
+    f.cb().final("Actually, put them in albums"); await f.settle(); // its stop is on its way
+    f.call.event(posted(message("a", "Sorted them by date.", { createdAt: T(1.5) }))); // turned away for now
+    expect(f.said()).toEqual([]);
+    f.gates.stopFail[0]!(new Error("hub busy")); await f.settle(); // A goes on; its answer already came
+    f.gates.send[1]!(voice("sent2", "Actually, put them in albums", T(2))); await f.settle();
+    f.call.event(posted(message("b", "Made the albums.", { createdAt: T(3) })));
+    expect(f.said()).toEqual(["Made the albums."]);
+    expect(f.call.state.waiting).toBe(false);
+    f.call.stop();
+  });
+  it("after a Stop that fails, an answer turned away meanwhile ends the wait", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(1))); await f.settle();
+    f.cb().final("Stop"); await f.settle();
+    f.call.event(posted(message("a", "Sorted them by date.", { createdAt: T(1.5) })));
+    f.gates.stopFail[0]!(new Error("hub busy")); await f.settle();
+    expect(f.call.state.waiting).toBe(false);
+    f.call.stop();
+  });
+});
+
+describe("final review: follow-up interleavings of the new fence", () => {
+  // turn 2 replaces 1, turn 3 replaces 2 while 2's stop is on its way; 2's stop fails (1 is awaited
+  // again), then 3's stop works and stops 1 for good
+  it("a stop that works lets go of answers an earlier failed stop put back", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(1))); await f.settle();
+    f.cb().final("Actually, put them in albums"); await f.settle();
+    f.cb().final("No, make one album per year"); await f.settle();
+    f.gates.stopFail[0]!(new Error("hub busy")); await f.settle();
+    f.gates.send[1]!(voice("sent2", "Actually, put them in albums", T(2))); await f.settle();
+    f.gates.stop[1]!(); await f.settle(); // stops everything, turn 1's work too
+    f.gates.send[2]!(voice("sent3", "No, make one album per year", T(3))); await f.settle();
+    f.call.event(posted(message("c", "One album per year it is.", { createdAt: T(4) })));
+    expect(f.said()).toEqual(["One album per year it is."]);
+    expect(f.call.state.waiting).toBe(false);
+    f.call.stop();
+  });
+  it("two overlapping stops that both fail: the old answer turned away meanwhile still counts", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(1))); await f.settle();
+    f.cb().final("Actually, put them in albums"); await f.settle(); // turn 2's stop on its way
+    f.call.event(posted(message("r1", "Sorted them by date.", { createdAt: T(1.5) }))); // turned away
+    f.cb().final("No, make one album per year"); await f.settle(); // turn 3
+    f.gates.stopFail[0]!(new Error("hub busy")); await f.settle();
+    f.gates.send[1]!(voice("sent2", "Actually, put them in albums", T(2))); await f.settle();
+    f.gates.stopFail[1]!(new Error("hub busy")); await f.settle();
+    f.gates.send[2]!(voice("sent3", "No, make one album per year", T(3))); await f.settle();
+    f.call.event(posted(message("r2", "Made the albums.", { createdAt: T(4) })));
+    expect(f.call.state.waiting).toBe(true);
+    f.call.event(posted(message("r3", "One album per year it is.", { createdAt: T(5) })));
+    expect(f.said()).toEqual(["One album per year it is."]);
+    expect(f.call.state.waiting).toBe(false);
+    f.call.stop();
+  });
+  it("an answer that beats the replacement's message being known is let back in once it is", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(1))); await f.settle();
+    f.cb().final("Actually, put them in albums"); await f.settle();
+    f.gates.stop[0]!(); await f.settle(); // its send is in flight; no echo comes
+    f.call.event(posted(message("real", "Made the albums.", { createdAt: T(3) })));
+    expect(f.said()).toEqual([]);
+    f.gates.send[1]!(voice("sent2", "Actually, put them in albums", T(2))); await f.settle();
+    expect(f.said()).toEqual(["Made the albums."]);
+    expect(f.call.state.waiting).toBe(false);
+    f.call.stop();
+  });
+});
+
+describe("final review: a spoken Stop whose final words come a moment after the empty partial", () => {
+  async function speaking(f: F) {
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.call.event(read());
+    await vi.advanceTimersByTimeAsync(20_000);
+    await f.finish();
+    await vi.advanceTimersByTimeAsync(2000);
+    f.cb().final("What's the weather like"); await f.settle();
+    f.call.event(posted(message("a2", "It's sunny today.", { threadId: "sent2", createdAt: T(5) })));
+    await f.settle();
+    expect(f.call.state.speaking).toBe(true);
+    expect(f.call.state.background).toBe(1);
+  }
+  it("partial 'Stop', empty partial, a macrotask, then final 'Stop' keeps the background work", async () => {
+    const f = fixture();
+    await speaking(f);
+    f.cb().partial("Stop");
+    f.cb().partial("");
+    await new Promise<void>((resolve) => { setTimeout(resolve, 0); void vi.advanceTimersByTimeAsync(0); });
+    f.cb().final("Stop"); await f.settle();
+    expect(f.stopWork).not.toHaveBeenCalled();
+    expect(f.call.state.background).toBe(1);
+    f.call.stop();
+  });
+  it("new words right after the empty partial are a new utterance: the old cut isn't theirs", async () => {
+    const f = fixture();
+    await speaking(f);
+    f.cb().partial("Hold on"); // cuts the speech
+    f.cb().partial(""); // ended without a turn
+    f.cb().partial("Stop"); // a new utterance, nothing playing now
+    f.cb().final("Stop"); await f.settle();
+    expect(f.stopWork).toHaveBeenCalledTimes(1);
+    expect(f.stopWork.mock.calls[0]![1]).toBeUndefined();
     expect(f.call.state.background).toBe(0);
     f.call.stop();
   });
