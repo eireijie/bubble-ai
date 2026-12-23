@@ -9,7 +9,8 @@ import { cx } from "../components/ui.tsx";
 import { familyColor } from "../ghostFamily.ts";
 import { VoiceCall, INITIAL_CALL, type CallState } from "./call.ts";
 import { callFacts, type CallFacts } from "./facts.ts";
-import { callPrefs, LANGUAGES, setCallPrefs, SPEEDS, speedLabel, useCallPrefs } from "./prefs.ts";
+import { callPrefs, LANGUAGES, setCallPrefs, useCallPrefs } from "./prefs.ts";
+import { SpeedControl } from "./SpeedControl.tsx";
 import { explainsItself, MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
 import { createListener, createSpeaker, effectiveListen, inDesktopApp, listenPlan, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
 import { SpeechClips } from "./playback.ts";
@@ -72,7 +73,7 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
         const voice = JSON.stringify(voiceRef.current ?? {});
         if (current?.voice !== voice) {
           current?.speaker.cancel();
-          current = { voice, speaker: createSpeaker(settings.speak, voiceRef.current, agent.handle, () => callPrefs().speed, { clips }) };
+          current = { voice, speaker: createSpeaker(settings.speak, voiceRef.current, agent.handle, () => callPrefs().speed, { clips, language: () => callPrefs().language }) };
         }
         return current.speaker;
       };
@@ -214,15 +215,13 @@ export function CallCard({ agent, state, facts, lines, transcript, onMute, onRet
  */
 export function CallOptions() {
   const prefs = useCallPrefs();
-  const speedPct = ((prefs.speed - SPEEDS[0]) / (SPEEDS[SPEEDS.length - 1] - SPEEDS[0])) * 100;
   const check = "size-4 accent-[var(--wisp)]";
   return (
     <div className="flex flex-col gap-3 text-[14px]" role="group" aria-label="Calls">
-      <label className="flex items-center gap-3">
-        <span className="w-[52px] shrink-0">Speed</span>
-        <input type="range" min={0} max={SPEEDS.length - 1} step={1} value={Math.max(0, SPEEDS.indexOf(prefs.speed))} onChange={(e) => setCallPrefs({ speed: SPEEDS[Number(e.target.value)] })} aria-label="Speed" className="call-range min-w-0 flex-1" style={{ "--pct": `${speedPct}%` } as CSSProperties} />
-        <span className="w-10 shrink-0 text-right text-[13px] tabular-nums text-muted">{speedLabel(prefs.speed)}</span>
-      </label>
+      <div className="flex items-start gap-3">
+        <span className="w-[52px] shrink-0 pt-0.5">Speed</span>
+        <SpeedControl value={prefs.speed} onChange={(speed) => setCallPrefs({ speed })} className="flex-1" />
+      </div>
       <label className="flex items-center justify-between gap-3">
         <span>Language</span>
         <span className="relative">

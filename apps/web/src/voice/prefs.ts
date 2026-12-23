@@ -1,4 +1,7 @@
 import { useSyncExternalStore } from "react";
+import { SPEED_PRESETS, clampSpeed, speedLabel } from "./voices.ts";
+
+export { speedLabel };
 
 /** What a person sets for their own calls (the agent panel › More). Kept on this device. */
 export interface CallPrefs {
@@ -12,9 +15,12 @@ export interface CallPrefs {
   showTranscript: boolean;
 }
 export const DEFAULT_CALL_PREFS: CallPrefs = { speed: 1, language: "", showActivity: true, showTranscript: false };
-export const SPEEDS = [0.8, 1, 1.25, 1.5];
+/** The quick-pick speeds (any value from 0.75 to 2 is allowed). */
+export const SPEEDS: readonly number[] = SPEED_PRESETS;
 /** The languages a call can listen for; "" follows the browser (Auto-detect). */
-export const LANGUAGES: [string, string][] = [["", "Auto-detect"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["es-ES", "Spanish"], ["fr-FR", "French"], ["de-DE", "German"], ["it-IT", "Italian"], ["pt-BR", "Portuguese"], ["ja-JP", "Japanese"], ["ko-KR", "Korean"], ["zh-CN", "Chinese"], ["hi-IN", "Hindi"]];
+export const LANGUAGES: [string, string][] = [["", "Auto-detect"], ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["es-ES", "Spanish"], ["hi-IN", "Hindi"], ["gu-IN", "Gujarati"], ["fr-FR", "French"], ["de-DE", "German"], ["pt-BR", "Portuguese"], ["ja-JP", "Japanese"], ["ko-KR", "Korean"], ["zh-CN", "Mandarin"], ["ar-SA", "Arabic"], ["it-IT", "Italian"]];
+/** A saved language only counts when it is one of the list above. */
+const validLanguage = (l: unknown): string => (typeof l === "string" && LANGUAGES.some(([tag]) => tag === l) ? l : "");
 const KEY = "wisp-call-prefs";
 let cache: CallPrefs | null = null;
 const listeners = new Set<() => void>();
@@ -24,8 +30,8 @@ export function callPrefs(): CallPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? "{}") as Partial<CallPrefs>;
     cache = {
-      speed: SPEEDS.includes(raw.speed as number) ? (raw.speed as number) : 1,
-      language: typeof raw.language === "string" ? raw.language : "",
+      speed: clampSpeed(raw.speed),
+      language: validLanguage(raw.language),
       showActivity: raw.showActivity !== false,
       showTranscript: raw.showTranscript === true,
     };
@@ -33,18 +39,18 @@ export function callPrefs(): CallPrefs {
   return cache;
 }
 export function setCallPrefs(patch: Partial<CallPrefs>) {
-  cache = { ...callPrefs(), ...patch };
+  const next = { ...callPrefs(), ...patch };
+  cache = { ...next, speed: clampSpeed(next.speed), language: validLanguage(next.language) };
   try { localStorage.setItem(KEY, JSON.stringify(cache)); } catch { /* private window: the choice lasts until reload */ }
   listeners.forEach((l) => l());
 }
+/** Tests only: forget the in-memory copy so the next read goes back to localStorage. */
+export function resetCallPrefsForTests() { cache = null; }
 const subscribeCallPrefs = (cb: () => void) => (listeners.add(cb), () => { listeners.delete(cb); });
 const defaultCallPrefs = () => DEFAULT_CALL_PREFS;
 export function useCallPrefs(): CallPrefs {
   return useSyncExternalStore(subscribeCallPrefs, callPrefs, defaultCallPrefs);
 }
-
-/** "1x", "1.25x" */
-export const speedLabel = (speed: number) => `${speed}x`;
 
 /** The line under the timer for each phase. `paused` is a call that was running and lost its microphone. */
 export function phaseLabel(phase: string, paused: boolean): string {

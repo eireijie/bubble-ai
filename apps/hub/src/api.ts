@@ -167,7 +167,7 @@ const SETTINGS = z
     fast: z.boolean(),
     ownPlugins: z.boolean(),
     appearance: APPEARANCE,
-    voice: z.object({ device: z.string().max(300).optional(), openai: z.string().max(100).optional(), elevenlabs: z.string().max(100).optional() }).strict(),
+    voice: z.object({ device: z.string().max(300).optional(), openai: z.string().max(100).optional(), elevenlabs: z.string().max(100).optional(), neural: z.string().max(100).optional() }).strict(),
     headless: z.boolean(),
     anyoneCanAsk: z.boolean(),
     runIn: z.enum(["computer", "device"]),

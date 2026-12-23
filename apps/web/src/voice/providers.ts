@@ -1,13 +1,15 @@
-import type { AgentSettings } from "@bubble-ai/core";
+import { defaultNeuralVoice, isNeuralVoice, neuralVoiceLang, type AgentSettings } from "@bubble-ai/core";
 import { getToken } from "../api.ts";
 import { speechPieces, voiceIndex } from "./text.ts";
 import { playPieces, SpeechClips } from "./playback.ts";
+import { clampSpeed, pickDeviceVoice, speechLanguage, speedPlan, voiceMatchesLanguage, whisperLanguage } from "./voices.ts";
 import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenEngine, type ListenPlan } from "./engine.ts";
 import { listenBridge, listenOnMac } from "./native.ts";
 
 export interface VoiceSettings {
   listen: "device" | "openai";
-  speak: "device" | "openai" | "elevenlabs";
+  /** "neural": natural online voices through the hub, no key; this device's own voice when they can't be reached */
+  speak: "device" | "openai" | "elevenlabs" | "neural";
   openaiKey: string;
   elevenlabsKey: string;
 }
@@ -201,7 +203,9 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
                 let binary = "";
                 for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
                 if (!active || current !== generation) return;
-                const res = await voiceRequest({ kind: "listen", mime, audio: btoa(binary) }, request.signal);
+                // Whisper takes the language alone ("gu", not "gu-IN"); none lets it detect
+                const hint = whisperLanguage(language());
+                const res = await voiceRequest({ kind: "listen", mime, audio: btoa(binary), ...(hint ? { language: hint } : {}) }, request.signal);
                 const data = await res.json() as { text: string };
                 if (active && current === generation) { callbacks.partial(""); if (data.text.trim()) callbacks.final(data.text.trim()); }
               } catch (e) { if (!request.signal.aborted && current === generation) fail((e as Error).message); }
@@ -280,64 +284,100 @@ export function speechChunks(text: string): string[] {
 
 /** Used when a speaker isn't given its own (previews, tests); a call gives each of its speakers one set. */
 const sharedClips = new SpeechClips<ArrayBuffer>();
-function fetchAudio(clips: SpeechClips<ArrayBuffer>, provider: "openai" | "elevenlabs", voice: string, text: string): Promise<ArrayBuffer> {
-  return clips.get(`${provider}|${voice}|${text}`, (signal) => voiceRequest({ kind: "speak", provider, text, voice }, signal).then((r) => r.arrayBuffer()));
+type CloudEngine = "openai" | "elevenlabs" | "neural";
+function fetchAudio(clips: SpeechClips<ArrayBuffer>, provider: CloudEngine, voice: string, text: string, speed?: number): Promise<ArrayBuffer> {
+  // the speed is part of the audio when the service makes it, so it's part of the key
+  return clips.get(`${provider}|${voice}|${speed ?? 1}|${text}`, (signal) => voiceRequest({ kind: "speak", provider, text, voice, ...(speed !== undefined && speed !== 1 ? { speed } : {}) }, signal).then((r) => r.arrayBuffer()));
+}
+
+/** After natural voices fail, this device's own voice is used for a while before they're tried again. */
+export const NEURAL_RETRY_MS = 60_000;
+let neuralDownUntil = 0;
+const online = () => typeof navigator === "undefined" || navigator.onLine !== false;
+/** Whether natural voices are worth trying now: online, and they haven't just failed. */
+export const neuralAvailable = (now = Date.now()) => online() && now >= neuralDownUntil;
+export function markNeuralDown(now = Date.now()) { neuralDownUntil = now + NEURAL_RETRY_MS; }
+/** For tests: forget a past failure. */
+export function resetNeuralForTests() { neuralDownUntil = 0; }
+
+/**
+ * The natural voice for this agent in this language: the one picked for it when it speaks the
+ * language (or the call follows the browser), else a steady pick among that language's voices.
+ */
+export function neuralVoiceFor(saved: string | undefined, language: string, seed: string): string {
+  if (saved && isNeuralVoice(saved) && voiceMatchesLanguage(neuralVoiceLang(saved)!, language)) return saved;
+  return defaultNeuralVoice(language, seed).id;
 }
 
 export interface SpeakerOptions {
   /** fetched audio for one call: what `prepare` starts, `speak` plays, and `cancel` drops when still on its way */
   clips?: SpeechClips<ArrayBuffer>;
+  /** the call's language tag ("hi-IN"), "" to follow the browser: picks voices that speak it */
+  language?: () => string;
 }
 
 /**
- * `speed` is read at every reply, so a change in the middle of a call is heard on the next one.
- * Starting to speak stops whatever this speaker was saying; `cancel` (the person talked over it)
- * also drops every piece of audio still being made, so nothing plays late or runs up a bill.
+ * `speed` and `language` are read at every reply, so a change in the middle of a call is heard on the
+ * next one. The speed reaches each engine its own way (speedPlan): the service makes the audio at
+ * that speed (OpenAI, natural voices, so the pitch stays), ElevenLabs plays faster, the device's own
+ * voice takes it as its rate. Starting to speak stops whatever this speaker was saying; `cancel` (the
+ * person talked over it) also drops every piece of audio still being made, so nothing plays late or
+ * runs up a bill. Natural voices that can't be reached (offline, or the service failing) give way to
+ * this device's best voice for the language, mid-reply if need be: speech never stops for it.
  */
 export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSettings["voice"], seed: string, speed: () => number = () => 1, options: SpeakerOptions = {}): VoiceSpeaker {
-  if (engine === "device") deviceVoices(); // Trigger asynchronous OS voice discovery before the first reply.
+  if (engine === "device" || engine === "neural") deviceVoices(); // Trigger asynchronous OS voice discovery before the first reply.
   const clips = options.clips ?? sharedClips;
+  const language = () => speechLanguage(options.language?.() ?? "", typeof navigator === "undefined" ? undefined : navigator.language);
   let stopPlaying = () => {};
-  const cloudVoice = () => voices?.[engine as "openai" | "elevenlabs"] || (engine === "openai" ? OPENAI_VOICES[voiceIndex(seed, OPENAI_VOICES.length)] : ELEVEN_VOICES[voiceIndex(seed, ELEVEN_VOICES.length)].id);
+  const cloudVoice = () => engine === "neural" ? neuralVoiceFor(voices?.neural, language(), seed)
+    : voices?.[engine as "openai" | "elevenlabs"] || (engine === "openai" ? OPENAI_VOICES[voiceIndex(seed, OPENAI_VOICES.length)] : ELEVEN_VOICES[voiceIndex(seed, ELEVEN_VOICES.length)].id);
+  const useCloud = () => engine !== "device" && (engine !== "neural" || neuralAvailable());
+
+  /** This device's own voice: the one picked for the agent, else the best natural-sounding one for the language. */
+  const speakOnDevice = (text: string, level: (value: number) => void) => {
+    if (!window.speechSynthesis) return Promise.reject(new Error("Speech playback isn't available in this browser. Captions are still here."));
+    return new Promise<void>((resolve, reject) => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      const lang = language();
+      utterance.voice = pickDeviceVoice(deviceVoices(), { lang, seed, saved: voices?.device });
+      utterance.lang = utterance.voice?.lang || lang;
+      utterance.rate = speedPlan("device", speed()).utteranceRate ?? 1;
+      let interval: ReturnType<typeof setInterval> | undefined, finished = false;
+      const end = (error?: Error) => {
+        if (finished) return;
+        finished = true; clearInterval(interval); level(0);
+        if (error) reject(error); else resolve();
+      };
+      // the browser's speech queue is emptied too, so nothing queued behind it starts after a barge-in
+      stopPlaying = () => { end(); window.speechSynthesis.cancel(); };
+      // Web Speech exposes word boundaries, not PCM. Use a quiet estimated mouth envelope.
+      utterance.onstart = () => { let t = 0; interval = setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90); };
+      utterance.onboundary = () => level(0.85);
+      utterance.onend = () => end();
+      utterance.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));
+      window.speechSynthesis.speak(utterance);
+    });
+  };
+
   return {
     cancel() { stopPlaying(); stopPlaying = () => {}; clips.abortPending(); },
     prepare(text) {
-      if (engine === "device" || !text.trim()) return;
-      const voice = cloudVoice();
+      if (!useCloud() || !text.trim()) return;
+      const voice = cloudVoice(), plan = speedPlan(engine as CloudEngine, speed());
       // the first two pieces are enough to start; later ones are fetched while those play
-      speechChunks(text).slice(0, 2).forEach((chunk) => void fetchAudio(clips, engine, voice, chunk).catch(() => {}));
+      speechChunks(text).slice(0, 2).forEach((chunk) => void fetchAudio(clips, engine as CloudEngine, voice, chunk, plan.requestSpeed).catch(() => {}));
     },
     async speak(text, level) {
       stopPlaying();
-      if (engine === "device") {
-        if (!window.speechSynthesis) throw new Error("Speech playback isn't available in this browser. Captions are still here.");
-        return new Promise<void>((resolve, reject) => {
-          const utterance = new SpeechSynthesisUtterance(text);
-          const list = deviceVoices();
-          const local = list.filter((v) => v.lang.split("-")[0] === (navigator.language || "en").split("-")[0]);
-          const candidates = local.length ? local : list;
-          utterance.voice = list.find((v) => v.voiceURI === voices?.device) ?? candidates[voiceIndex(seed, candidates.length)] ?? null;
-          utterance.rate = 1.03 * speed();
-          let interval: ReturnType<typeof setInterval> | undefined, finished = false;
-          const end = (error?: Error) => {
-            if (finished) return;
-            finished = true; clearInterval(interval); level(0);
-            if (error) reject(error); else resolve();
-          };
-          // the browser's speech queue is emptied too, so nothing queued behind it starts after a barge-in
-          stopPlaying = () => { end(); window.speechSynthesis.cancel(); };
-          // Web Speech exposes word boundaries, not PCM. Use a quiet estimated mouth envelope.
-          utterance.onstart = () => { let t = 0; interval = setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90); };
-          utterance.onboundary = () => level(0.85);
-          utterance.onend = () => end();
-          utterance.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));
-          window.speechSynthesis.speak(utterance);
-        });
-      }
+      if (!useCloud()) return speakOnDevice(text, level);
+      const cloud = engine as CloudEngine;
       const controller = new AbortController();
       let context: AudioContext | undefined, frame = 0;
       let source: AudioBufferSourceNode | undefined, finish: (() => void) | undefined;
       stopPlaying = () => { controller.abort(); try { source?.stop(); } catch { /* not started yet */ } source?.disconnect(); finish?.(); cancelAnimationFrame(frame); level(0); void context?.close().catch(() => {}); };
+      const pieces = speechChunks(text);
+      let played = 0;
       try {
         // Create/resume before awaiting the network so previews work with autoplay policies.
         context = new AudioContext();
@@ -345,26 +385,36 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
         if (controller.signal.aborted) return;
         const ctx = context;
         const voice = cloudVoice();
+        const plan = speedPlan(cloud, speed());
         const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
         analyser.connect(ctx.destination);
         const data = new Float32Array(analyser.fftSize);
         const tick = () => { analyser.getFloatTimeDomainData(data); level(Math.min(1, Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length) * 5)); frame = requestAnimationFrame(tick); };
         await playPieces({
-          pieces: speechChunks(text),
+          pieces,
           signal: controller.signal,
-          fetch: (piece) => fetchAudio(clips, engine, voice, piece),
+          fetch: (piece) => fetchAudio(clips, cloud, voice, piece, plan.requestSpeed),
           play: async (clip, signal) => {
             // decodeAudioData detaches its input, and the cached copy may be played again
             const buffer = await ctx.decodeAudioData(clip.slice(0));
             if (signal.aborted) return;
-            const node = source = ctx.createBufferSource(); node.buffer = buffer; node.playbackRate.value = speed();
+            const node = source = ctx.createBufferSource(); node.buffer = buffer; node.playbackRate.value = clampSpeed(plan.playbackRate);
             node.connect(analyser);
             await new Promise<void>((resolve) => { finish = resolve; node.onended = () => resolve(); node.start(); if (!frame) tick(); });
             node.disconnect();
             if (source === node) source = undefined;
+            played++;
           },
         });
-      } catch (e) { if (!controller.signal.aborted) throw e; }
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        if (engine !== "neural") throw e;
+        // natural voices failed: the rest of this reply, and the next minute of them, use this device's voice
+        markNeuralDown();
+        cancelAnimationFrame(frame);
+        const rest = pieces.slice(played).join(" ");
+        if (rest) return speakOnDevice(rest, level);
+      }
       finally { cancelAnimationFrame(frame); level(0); if (context?.state !== "closed") await context?.close().catch(() => {}); }
     },
   };
