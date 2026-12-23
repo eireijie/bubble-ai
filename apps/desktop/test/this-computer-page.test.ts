@@ -67,6 +67,37 @@ describe("the This computer page", () => {
     expect(page.byLabel("Agents can use this computer")!.attrs.role).toBe("switch");
   });
 
+  it("shows the update status and checks for updates", async () => {
+    const check = vi.fn(async () => ({ state: "downloading", detail: "40%", version: "1.1.0", current: "1.0.0" }));
+    const updates = { status: vi.fn(async () => ({ state: "current", detail: "", version: null, current: "1.0.0" })), check, restart: vi.fn() };
+    const page = await load({ state: async () => base(), act: vi.fn(), updates });
+    expect(page.text()).toContain("Up to date");
+    expect(page.byText("Restart to update")).toBeUndefined();
+    page.byText("Check for updates")!.onclick();
+    await flush();
+    expect(check).toHaveBeenCalledOnce();
+    expect(page.text()).toContain("Downloading 40%");
+    expect(page.byText("Downloading…")!.disabled).toBe(true);
+  });
+
+  it("offers Restart to update only when one is ready", async () => {
+    const restart = vi.fn();
+    const updates = { status: async () => ({ state: "ready", detail: "", version: "1.1.0", current: "1.0.0" }), check: vi.fn(), restart };
+    const page = await load({ state: async () => base(), act: vi.fn(), updates });
+    expect(page.text()).toContain("Bubble AI 1.1.0 is ready");
+    expect(page.byText("Check for updates")).toBeUndefined();
+    page.byText("Restart to update")!.onclick();
+    await flush();
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it("words a failed check and skips the row without update support", async () => {
+    const err = await load({ state: async () => base(), act: vi.fn(), updates: { status: async () => ({ state: "error", detail: "offline", current: "1.0.0" }), check: vi.fn(), restart: vi.fn() } });
+    expect(err.text()).toContain("Couldn't check: offline");
+    const none = await load({ state: async () => base(), act: vi.fn() });
+    expect(none.text()).not.toContain("Updates");
+  });
+
   it("hides the screen, code and pause rows when this isn't a device", async () => {
     const s = base();
     s.device = { ...s.device, isDevice: false, shareScreen: false };

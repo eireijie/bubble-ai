@@ -183,7 +183,16 @@ function Workspace() {
   const [compact] = useState(isCompactWindow);
 
   useEffect(() => {
-    load().catch((e) => setError(e.message));
+    // the desktop app sends Settings to its own This computer window when this fails (the error screen has none)
+    const report = compact ? undefined : window.wispDesktop?.settings?.workspace;
+    report?.("loading");
+    load().then(
+      () => report?.("ready"),
+      (e) => {
+        report?.("failed");
+        setError(e.message);
+      },
+    );
     // the main window owns notifications and sounds; a compact window only keeps its chat current
     return connectEvents(compact ? (e) => handle(e, false) : handle, setConnected);
   }, [load, handle, setConnected, compact]);
@@ -269,6 +278,11 @@ function Workspace() {
           <button className="underline" onClick={() => location.reload()}>
             Retry
           </button>
+          {!compact && window.wispDesktop?.settings?.openThisComputer && (
+            <button className="underline ml-4" onClick={() => window.wispDesktop?.settings?.openThisComputer?.()}>
+              This computer settings
+            </button>
+          )}
         </div>
       </div>
     );

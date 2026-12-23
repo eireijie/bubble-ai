@@ -61,6 +61,7 @@
   let shown = "";
   let copied = false;
   let copiedTimer = 0;
+  let update = null; // the app's own update status, from the updater
 
   function el(tag, props, ...kids) {
     const e = document.createElement(tag);
@@ -96,6 +97,40 @@
     return s;
   }
 
+  // what the updater says, in the same words as Settings › About
+  function updateWords(u) {
+    switch (u.state) {
+      case "checking": return "Checking for updates…";
+      case "downloading": return "Downloading " + u.detail;
+      case "ready": return "Bubble AI " + u.version + " is ready";
+      case "current": return "Up to date";
+      case "unsupported": return u.detail || "Updates by hand";
+      case "error":
+      case "timed-out": return "Couldn't check" + (u.detail ? ": " + u.detail : "");
+      default: return "Not checked yet";
+    }
+  }
+  function updateControl(u) {
+    if (u.state === "ready") return button("Restart to update", () => updateAct(() => bridge.updates.restart()), busy);
+    if (u.state === "unsupported") return null;
+    const working = u.state === "checking" || u.state === "downloading";
+    return button(working ? (u.state === "downloading" ? "Downloading…" : "Checking…") : "Check for updates", () => updateAct(() => bridge.updates.check()), busy || working);
+  }
+  async function updateAct(call) {
+    busy = true;
+    errorLine.textContent = "";
+    draw();
+    try {
+      const next = await call();
+      if (next) update = next;
+    } catch (e) {
+      errorLine.textContent = (e && e.message) || "That didn't work.";
+    } finally {
+      busy = false;
+      draw();
+    }
+  }
+
   function copyControl(addresses) {
     if (!addresses.length) return null;
     if (copied) return el("span", { class: "copied", role: "status", text: "Copied" });
@@ -111,7 +146,7 @@
   }
 
   function draw(force) {
-    const json = JSON.stringify([state, busy, copied]);
+    const json = JSON.stringify([state, busy, copied, update]);
     if (!force && json === shown) return;
     shown = json;
     if (!state) return root.replaceChildren(el("p", { class: "empty", text: "Nothing to show here." }));
@@ -135,6 +170,7 @@
       ));
     }
     parts.push(group(
+      update ? row("Updates", updateControl(update), updateWords(update)) : null,
       row("Update automatically", sw("Update automatically", updates.auto, (on) => act("autoUpdate", on), busy)),
       row("Logs", button("Show logs", () => act("showLogs"), busy)),
     ));
@@ -144,6 +180,7 @@
   async function read() {
     if (!bridge || busy) return;
     try { state = await bridge.state(); } catch { return; }
+    try { update = (bridge.updates && (await bridge.updates.status())) || update; } catch {}
     draw();
   }
   async function act(action, value) {

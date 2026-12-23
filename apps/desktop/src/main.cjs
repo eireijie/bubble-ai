@@ -177,6 +177,8 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false }, // so notifications keep coming while the window is hidden
   }));
   win.once("ready-to-show", () => win?.show());
+  // a new page (a reload, another server) starts over; in-page and hash changes don't
+  w.webContents.on("did-navigate", () => { if (win === w) workspaceState = null; });
   const remember = () => {
     if (!win || win.isMinimized() || win.isFullScreen()) return;
     config.bounds = win.getNormalBounds();
@@ -258,16 +260,24 @@ function showWindow() {
  * does), so only a page that said "no" sends Settings to the app's own This computer window.
  */
 let signedIn = null;
+/**
+ * How the main window's workspace page is doing: "loading", "ready" or "failed" (its first load,
+ * which is what the "couldn't reach the hub" screen shows). null until it says, as with signedIn.
+ */
+let workspaceState = null;
 
 /**
  * Settings, from the launcher or the app menu: the workspace's own when it's open and signed in.
  * With no server, the server unreachable (the window shows setup), or nobody signed in, the app's own
  * This computer window instead, so the switches that keep running here are never out of reach.
+ * The same when the page loaded but its workspace didn't, or is still loading (a hub that never
+ * answers keeps it loading for good): neither screen has Settings to show.
  */
 function openSettings() {
   const w = mainWin();
   const onHub = !!hubOrigin && (!w || onOrigin(w.webContents.getURL(), hubOrigin));
-  if (onHub && signedIn !== false) return openRoute("#/settings");
+  const workspaceUp = workspaceState === null || workspaceState === "ready";
+  if (onHub && signedIn !== false && workspaceUp) return openRoute("#/settings");
   showThisComputer();
 }
 
@@ -354,6 +364,7 @@ function openHub(url, route = "") {
   if (hubOrigin && hubOrigin !== next) {
     chatWindows.closeAll();
     signedIn = null;
+    workspaceState = null;
   }
   hubOrigin = next;
   buddy.connect(hubOrigin);
@@ -1335,6 +1346,7 @@ function switchTo(next) {
   pointer.cancel();
   pendingLaunch = null;
   signedIn = null;
+  workspaceState = null;
   deviceOnline = false;
   stopWaiting();
   if (config.mode === "local" && next.mode !== "local") hub.stop();
@@ -1398,6 +1410,10 @@ ipcMain.handle("removal:open", async (e) => {
 ipcMain.handle("updates:status", (e) => (fromHub(e) ? updater.status() : null));
 ipcMain.handle("updates:check", (e) => (fromHub(e) ? updater.checkQuietly() : null));
 ipcMain.handle("updates:restart", (e) => (fromHub(e) ? updater.restart() : null));
+// the same from the app's own This computer window, which isn't the hub's page
+ipcMain.handle("this-computer:updates-status", (e) => (fromThisComputer(e) ? updater.status() : null));
+ipcMain.handle("this-computer:updates-check", (e) => (fromThisComputer(e) ? updater.checkQuietly() : null));
+ipcMain.handle("this-computer:updates-restart", (e) => (fromThisComputer(e) ? updater.restart() : null));
 // Settings › Devices and Settings › About: everything the menu bar icon used to hold, read and changed here
 const desktopSettings = createDesktopSettings({
   platform: process.platform,
@@ -1427,6 +1443,14 @@ ipcMain.handle("this-computer:act", (e, action, value) => (fromThisComputer(e) ?
 // the workspace page says whether someone is signed in (an older hub's page never says: taken as yes)
 ipcMain.on("desktop:signed-in", (e, on) => {
   if (fromHub(e) && typeof on === "boolean") signedIn = on;
+});
+// the workspace says how its load is going; until it's ready, Settings goes to the This computer window (an older page never says: taken as ready)
+ipcMain.on("desktop:workspace", (e, state) => {
+  if (fromHub(e) && ["loading", "ready", "failed"].includes(state)) workspaceState = state;
+});
+// the "couldn't reach the hub" screen's way to this computer's switches
+ipcMain.on("desktop:this-computer", (e) => {
+  if (fromChat(e)) showThisComputer();
 });
 setup("setup:this-computer", () => showThisComputer());
 ipcMain.handle("desktop:connect-device", (e, claim) => (fromHub(e) ? startDevice({ confirmed: !!claim, claim: claim && typeof claim.token === "string" ? { token: claim.token, name: String(claim.name || "") } : null }) : null));

@@ -35,6 +35,10 @@ contextBridge.exposeInMainWorld("wispDesktop", {
     act: (action, value) => ipcRenderer.invoke("desktop-settings:act", action, value),
     /** whether someone is signed in: Settings opens the app's own This computer window when not */
     signedIn: (on) => ipcRenderer.send("desktop:signed-in", on),
+    /** how the workspace's load is going ("loading", "ready", "failed"): Settings goes to This computer when it failed */
+    workspace: (state) => ipcRenderer.send("desktop:workspace", state),
+    /** open the app's own This computer window (from the screen shown when the hub can't be reached) */
+    openThisComputer: () => ipcRenderer.send("desktop:this-computer"),
   },
   updates: {
     status: () => ipcRenderer.invoke("updates:status"),
@@ -139,6 +143,11 @@ if (location.protocol === "file:")
   contextBridge.exposeInMainWorld("wispThisComputer", {
     state: () => ipcRenderer.invoke("this-computer:state"),
     act: (action, value) => ipcRenderer.invoke("this-computer:act", action, value),
+    updates: {
+      status: () => ipcRenderer.invoke("this-computer:updates-status"),
+      check: () => ipcRenderer.invoke("this-computer:updates-check"),
+      restart: () => ipcRenderer.invoke("this-computer:updates-restart"),
+    },
   });
 
 // Point and Chat's overlay (point-and-chat.html): the still to show, then the pick, or cancel

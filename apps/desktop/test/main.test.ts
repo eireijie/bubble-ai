@@ -20,7 +20,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const executeJavaScript = vi.fn(async (): Promise<string | null> => "session-token");
   const showNotification = vi.fn();
   const showMessageBox = vi.fn();
-  const updater = { menu: () => [], start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
+  const updater = { menu: () => [], status: vi.fn(() => ({ state: "current", detail: "", version: null, current: "1.0.0" })), checkQuietly: vi.fn(async () => ({ state: "checking", detail: "", version: null, current: "1.0.0" })), restart: vi.fn(), start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
   const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn(), state: vi.fn(() => ({ available: false, shown: true, agentId: null, agents: [], overFullscreen: null })), set: vi.fn(),
     agents: vi.fn(() => [{ id: "ada", name: "Ada", color: "#ff8800" }]), agentId: vi.fn(() => "ada") };
   const globalShortcut = { register: vi.fn(() => true), unregister: vi.fn(), isRegistered: vi.fn(() => false), unregisterAll: vi.fn() };
@@ -79,6 +79,8 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   });
   const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device, desktopSettings, openInMain, chatWindows,
     init() { win = new BrowserWindow(); hubOrigin = 'https://hub'; config.device = true; },
+    switchTo(next) { return switchTo(next); },
+    realWindow() { win = null; createWindow(); },
     service() { deviceBy = 'service'; }, byApp() { deviceBy = 'app'; }, config };`;
   runInNewContext(code, {
     module, __dirname: path.dirname(filename), URL, AbortSignal, fetch,
@@ -614,6 +616,103 @@ describe("this computer's switches when the workspace can't show them", () => {
     expect(await f.handlers.get("this-computer:state")!(from(f.windows[0]))).toBeNull();
     f.windows[0].webContents.mainFrame.url = pageUrl;
     expect(await f.handlers.get("this-computer:act")!(from(f.windows[0]), "autoUpdate", true)).toBeNull();
+  });
+
+  it("opens This computer instead of Settings once the workspace reports it failed to load", () => {
+    const f = fixture();
+    f.main.init();
+    const report = (state: any, e = from(f.windows[0])) => f.listeners.get("desktop:workspace")!(e, state);
+    report("failed");
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(2);
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    // still loading (a hub that never answers keeps it so): This computer as well
+    report("loading");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    // loaded after a retry: in-app Settings again
+    report("ready");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+  });
+
+  it("keeps Settings in the workspace when it is ready, or an older page never says", () => {
+    for (const state of [undefined, "ready"]) {
+      const f = fixture();
+      f.main.init();
+      if (state) f.listeners.get("desktop:workspace")!(from(f.windows[0]), state);
+      settingsItem(f).click();
+      expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+      expect(f.windows).toHaveLength(1);
+    }
+  });
+
+  it("ignores workspace reports from other senders and invalid values", () => {
+    const f = fixture();
+    f.main.init();
+    const report = f.listeners.get("desktop:workspace")!;
+    report({ sender: {}, senderFrame: { url: "https://elsewhere/" } }, "failed");
+    report(from(f.windows[0]), "broken");
+    report(from(f.windows[0]), true);
+    report(from(f.windows[0]), undefined);
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(1);
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+  });
+
+  it("forgets a failed load when the main window loads a new page", () => {
+    const f = fixture();
+    f.main.init();
+    f.main.realWindow(); // the one createWindow makes, with its navigation listener
+    const main = f.windows[1];
+    f.listeners.get("desktop:workspace")!(from(main), "failed");
+    main.webContents.emit("did-navigate");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(2);
+  });
+
+  it("forgets a failed load when switching servers", () => {
+    const f = fixture();
+    f.main.init();
+    f.listeners.get("desktop:workspace")!(from(f.windows[0]), "failed");
+    try { f.main.switchTo({ mode: "remote", hub: "https://hub" }); } catch {}
+    f.main.init();
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+  });
+
+  it("opens the This computer window from the workspace's error screen, for the hub's windows only", () => {
+    const f = fixture();
+    f.main.init();
+    const open = f.listeners.get("desktop:this-computer")!;
+    open({ sender: {}, senderFrame: { url: "https://elsewhere/" } });
+    expect(f.windows).toHaveLength(1);
+    open(from(f.windows[0]));
+    expect(f.windows).toHaveLength(2);
+    expect(f.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
+  });
+
+  it("answers update calls from the window's own page only", async () => {
+    const f = fixture();
+    f.main.init();
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), false);
+    settingsItem(f).click();
+    const local = f.windows[1];
+    for (const c of ["status", "check", "restart"]) expect(await f.handlers.get(`this-computer:updates-${c}`)!(from(local))).toBeNull();
+    local.webContents.mainFrame.url = pageUrl;
+    expect(await f.handlers.get("this-computer:updates-status")!(from(local))).toMatchObject({ state: "current" });
+    expect(await f.handlers.get("this-computer:updates-check")!(from(local))).toMatchObject({ state: "checking" });
+    await f.handlers.get("this-computer:updates-restart")!(from(local));
+    expect(f.updater.restart).toHaveBeenCalledOnce();
+    f.updater.restart.mockClear();
+    // the hub's page (even at the same file URL) and unknown senders get nothing
+    f.windows[0].webContents.mainFrame.url = pageUrl;
+    for (const c of ["status", "check", "restart"]) {
+      expect(await f.handlers.get(`this-computer:updates-${c}`)!(from(f.windows[0]))).toBeNull();
+      expect(await f.handlers.get(`this-computer:updates-${c}`)!({ sender: {}, senderFrame: { url: "https://elsewhere/" } })).toBeNull();
+    }
+    expect(f.updater.restart).not.toHaveBeenCalled();
   });
 
   it("opens from the setup page's unreachable screen", async () => {

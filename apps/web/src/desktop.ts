@@ -119,6 +119,10 @@ declare global {
         act(...action: DesktopSettingsAction): Promise<DesktopSettingsState | null>;
         /** whether someone is signed in here (older apps don't have it) */
         signedIn?(on: boolean): void;
+        /** how the workspace's load is going (older apps don't have it) */
+        workspace?(state: "loading" | "ready" | "failed"): void;
+        /** open the app's own This computer window (older apps don't have it) */
+        openThisComputer?(): void;
       };
       updates: {
         status(): Promise<DesktopUpdate | null>;
