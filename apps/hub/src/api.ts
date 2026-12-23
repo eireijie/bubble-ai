@@ -203,6 +203,13 @@ export function fileName(header: unknown): string {
   return name.replace(/[/\\]/g, "_").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 200) || "file";
 }
 
+/** An upload's type from its `x-mime-type` header: `type/subtype` in lower case with no parameters; anything odd is plain bytes. */
+export function fileMime(header: unknown): string {
+  const raw = typeof header === "string" ? header : "";
+  const m = raw.split(";")[0].trim().toLowerCase();
+  return /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/.test(m) ? m : "application/octet-stream";
+}
+
 /** A `?limit=` query value as a whole number within [1, max]; anything else (missing, "abc", 0, -5) means the default. */
 export function limitParam(raw: unknown, fallback: number, max: number): number {
   const n = Math.floor(Number(raw));
@@ -3159,14 +3166,15 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const buf = req.body as Buffer;
     if (!Buffer.isBuffer(buf) || !buf.length) return reply.code(400).send({ error: "send the file as application/octet-stream" });
     const name = fileName(req.headers["x-filename"]);
-    const mime = String(req.headers["x-mime-type"] ?? "application/octet-stream");
+    const mime = fileMime(req.headers["x-mime-type"]);
     const channelId = typeof req.headers["x-channel-id"] === "string" ? req.headers["x-channel-id"] : null;
     if (channelId && !channelVisible(c, channelId)) return reply.code(404).send({ error: "channel not found" });
     const sha = crypto.createHash("sha256").update(buf).digest("hex");
     const dest = path.join(opts.filesDir, sha.slice(0, 2), sha);
     if (!fs.existsSync(dest)) {
-      await fsp.mkdir(path.dirname(dest), { recursive: true });
-      await fsp.writeFile(dest, buf);
+      await fsp.mkdir(opts.filesDir, { recursive: true, mode: 0o700 });
+      await fsp.mkdir(path.dirname(dest), { recursive: true, mode: 0o700 });
+      await fsp.writeFile(dest, buf, { mode: 0o600 });
     }
     const file = store.insertFile({ workspaceId: c.workspaceId, sha256: sha, name, mime, size: buf.length, uploader: c.actor, channelId });
     // an agent sending a file while it answers: the file goes with its reply in that chat
@@ -3200,7 +3208,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     reply
       .header("content-type", inline ? f.mime : "application/octet-stream")
       .header("content-disposition", contentDisposition(inline ? "inline" : "attachment", f.name))
-      .header("x-content-type-options", "nosniff");
+      .header("x-content-type-options", "nosniff")
+      .header("cross-origin-resource-policy", "same-origin")
+      .header("x-download-options", "noopen");
     if (f.mime !== "application/pdf") reply.header("content-security-policy", "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self'");
     return reply.send(fs.createReadStream(path.join(opts.filesDir, f.sha256.slice(0, 2), f.sha256)));
   });

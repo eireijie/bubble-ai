@@ -8,11 +8,15 @@ import path from "node:path";
  * database (`storage.key`, mode 0600), readable only by the hub. Sealed values look like `v1:…`;
  * anything else is an old plain-text value, still read, and sealed by `migrate` at startup.
  *
- * Before `configure` (tests that build pieces without a data folder) nothing is sealed.
+ * Before `configure` (tests that build pieces without a data folder) `seal`/`unseal` use a random
+ * key kept only in memory (never written), so anything sealed there still isn't readable text;
+ * `pack` alone stays plain JSON in that state.
  */
 export class SecretBox {
   private dataDir = "";
   private key: Buffer | null = null;
+  /** made on first use when there's no data folder; never written anywhere */
+  private ephemeral: Buffer | null = null;
 
   configure(dataDir: string) {
     this.dataDir = dataDir;
@@ -25,9 +29,12 @@ export class SecretBox {
 
   private secretKey(): Buffer {
     if (this.key) return this.key;
-    if (!this.dataDir) throw new Error("secrets aren't configured");
+    if (!this.dataDir) return (this.ephemeral ??= crypto.randomBytes(32));
     const file = path.join(this.dataDir, "storage.key");
     if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(32).toString("base64"), { mode: 0o600, flag: "wx" });
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch {}
     this.key = Buffer.from(fs.readFileSync(file, "utf8").trim(), "base64");
     return this.key;
   }

@@ -31,8 +31,8 @@ const PATCH = z.object({
 
 /**
  * The Vault for people (owners add, change and give out items; members see what there is, never a
- * value) and its tools for agents (vault_list, vault_fetch, vault_run, vault_read). No route ever
- * returns a password, key or one-time-code secret.
+ * value) and its tools for agents (vault_list, vault_fetch, vault_run, vault_read). Only the owner-only,
+ * audited reveal route ever returns a password, key or one-time-code secret.
  */
 export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   const { need, parse } = h;
@@ -46,6 +46,7 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
   app.get("/api/vault/items", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
+    reply.header("cache-control", "no-store");
     const logins = hub.logins.status(c.workspaceId) ? await hub.logins.list(c.workspaceId).catch(() => []) : [];
     return {
       items: v.list(c.workspaceId),
@@ -57,6 +58,7 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
   app.post("/api/vault/items", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
+    reply.header("cache-control", "no-store");
     const body = parse(ITEM, req.body, reply);
     if (!body) return;
     try {
@@ -66,9 +68,21 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
     }
   });
 
+  app.post("/api/vault/items/:id/reveal", async (req, reply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    reply.header("cache-control", "no-store");
+    try {
+      return v.reveal(c.workspaceId, c.actor.id, (req.params as { id: string }).id);
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
   app.patch("/api/vault/items/:id", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
+    reply.header("cache-control", "no-store");
     const body = parse(PATCH, req.body, reply);
     if (!body) return;
     try {
@@ -81,7 +95,8 @@ export function registerVaultItemsApi(app: FastifyInstance, hub: Hub, h: Helpers
   app.delete("/api/vault/items/:id", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    v.remove(c.workspaceId, c.actor.id, (req.params as { id: string }).id);
+    // another workspace's item (or a made-up id) is simply not here
+    if (!v.remove(c.workspaceId, c.actor.id, (req.params as { id: string }).id)) return reply.code(404).send({ error: "no such item" });
     return { ok: true };
   });
 

@@ -39,7 +39,11 @@ function readSaved(dataDir: string): Saved {
 
 function writeSaved(dataDir: string, saved: Saved) {
   fs.mkdirSync(dataDir, { recursive: true });
-  fs.writeFileSync(path.join(dataDir, FILE), JSON.stringify(saved, null, 2) + "\n");
+  const file = path.join(dataDir, FILE);
+  fs.writeFileSync(file, JSON.stringify(saved, null, 2) + "\n", { mode: 0o600 });
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {}
 }
 
 /** "~/Notes" becomes an absolute path; anything relative is taken from where the hub runs. */

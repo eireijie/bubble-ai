@@ -3,6 +3,7 @@ import { id, now } from "./auth.ts";
 import type { Hub } from "./hub.ts";
 import { LoginError } from "./logins.ts";
 import { Redactor, hostAllowed, hostOf, totpCode, totpSecretOf } from "./redact.ts";
+import { SecretBox } from "./secret-box.ts";
 import { shareOnDemand } from "./shared-computer.ts";
 
 /**
@@ -170,7 +171,7 @@ export class VaultItems {
     const at = now();
     this.db
       .prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(itemId, workspaceId, input.type, s.name, s.site, s.username, JSON.stringify(s.hosts), JSON.stringify(s.keys), this.hub.secrets.pack(s.secret), userId, at, at);
+      .run(itemId, workspaceId, input.type, s.name, s.site, s.username, JSON.stringify(s.hosts), JSON.stringify(s.keys), this.hub.secrets.seal(s.secret), userId, at, at);
     this.version++;
     this.audit(workspaceId, vaultRef(itemId), s.name, "create", null, { kind: "user", id: userId });
     return this.get(workspaceId, itemId)!;
@@ -183,20 +184,45 @@ export class VaultItems {
     const prev = { row: r, secret: this.secret(r) };
     const s = this.shape({ type: r.type, name: patch.name ?? r.name, site: patch.site ?? r.site, username: patch.username !== undefined ? patch.username : r.username, password: patch.password || undefined, totp: patch.totp, values: patch.values, hosts: patch.hosts, body: patch.body }, prev);
     this.db
-      .prepare("UPDATE vault_items SET name = ?, site = ?, username = ?, hosts_json = ?, keys_json = ?, sealed = ?, updated_at = ? WHERE id = ?")
-      .run(s.name, s.site, s.username, JSON.stringify(s.hosts), JSON.stringify(s.keys), this.hub.secrets.pack(s.secret), now(), itemId);
+      .prepare("UPDATE vault_items SET name = ?, site = ?, username = ?, hosts_json = ?, keys_json = ?, sealed = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+      .run(s.name, s.site, s.username, JSON.stringify(s.hosts), JSON.stringify(s.keys), this.hub.secrets.seal(s.secret), now(), itemId, workspaceId);
     this.version++;
     this.audit(workspaceId, vaultRef(itemId), s.name, "update", null, { kind: "user", id: userId });
     return this.get(workspaceId, itemId)!;
   }
 
-  remove(workspaceId: string, userId: string, itemId: string) {
+  /** Startup: seal any item an older version left as plain text. Returns how many. */
+  sealSaved(): number {
+    let n = 0;
+    for (const r of this.db.prepare("SELECT id, sealed FROM vault_items").all() as { id: string; sealed: string }[]) {
+      if (SecretBox.isSealed(r.sealed)) continue;
+      const v = this.hub.secrets.open<Secret>(r.sealed);
+      if (!v) continue;
+      this.db.prepare("UPDATE vault_items SET sealed = ? WHERE id = ?").run(this.hub.secrets.seal(v), r.id);
+      n++;
+    }
+    if (n) this.version++;
+    return n;
+  }
+
+  /** The owner looks at an item's saved values. The only way out for a value; it leaves an audit line (never the value). */
+  reveal(workspaceId: string, userId: string, itemId: string): { id: string; type: VaultItemType; password?: string; totp?: string; values?: Record<string, string>; body?: string } {
     const r = this.row(workspaceId, itemId);
-    if (!r) return;
-    this.db.prepare("DELETE FROM vault_items WHERE id = ?").run(itemId);
+    if (!r) throw new VaultError("no such item", 404);
+    const s = this.secret(r);
+    this.audit(workspaceId, vaultRef(itemId), r.name, "reveal", null, { kind: "user", id: userId }, "");
+    return { id: r.id, type: r.type, ...s };
+  }
+
+  /** Delete an item and its grants. False when there's no such item in this workspace. */
+  remove(workspaceId: string, userId: string, itemId: string): boolean {
+    const r = this.row(workspaceId, itemId);
+    if (!r) return false;
+    this.db.prepare("DELETE FROM vault_items WHERE id = ? AND workspace_id = ?").run(itemId, workspaceId);
     this.db.prepare("DELETE FROM vault_grants WHERE workspace_id = ? AND item_ref = ?").run(workspaceId, vaultRef(itemId));
     this.version++;
     this.audit(workspaceId, vaultRef(itemId), r.name, "delete", null, { kind: "user", id: userId });
+    return true;
   }
 
   // --- grants -----------------------------------------------------------------------------------

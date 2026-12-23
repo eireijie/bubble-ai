@@ -46,7 +46,7 @@ export interface VaultAuditLine {
   id: string;
   itemRef: string;
   itemName: string;
-  action: "create" | "update" | "delete" | "grant" | "revoke" | "use" | "denied" | "asked";
+  action: "create" | "update" | "delete" | "grant" | "revoke" | "use" | "denied" | "asked" | "reveal" | "import" | "export";
   agentId: string | null;
   actorKind: "user" | "agent" | "system";
   actorId: string | null;

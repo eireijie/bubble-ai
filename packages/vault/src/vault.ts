@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { watch as watchDir, type FSWatcher } from "node:fs";
+import { lstatSync, realpathSync, watch as watchDir, type FSWatcher } from "node:fs";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -102,8 +102,9 @@ export class Vault {
    * `.trash/` are kept out of git and out of the index.
    */
   async init(): Promise<void> {
-    await fs.mkdir(this.root, { recursive: true });
-    await fs.mkdir(path.join(this.root, "shared"), { recursive: true });
+    // modes only apply to folders made here; an existing folder (an Obsidian vault) keeps its own
+    await fs.mkdir(this.root, { recursive: true, mode: 0o700 });
+    await fs.mkdir(path.join(this.root, "shared"), { recursive: true, mode: 0o700 });
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS vault_notes (path TEXT PRIMARY KEY, title TEXT, tags TEXT, updated_at INTEGER);
       CREATE TABLE IF NOT EXISTS vault_links (src TEXT, target TEXT);
@@ -145,13 +146,74 @@ export class Vault {
     return true;
   }
 
-  /** Resolve a vault-relative path safely, refusing anything that escapes the root. */
+  private realRootCache: string | null = null;
+
+  /** The root's canonical path (symlinks resolved), cached; recomputed when it can't be read. */
+  private realRoot(): string {
+    if (this.realRootCache) {
+      try {
+        lstatSync(this.realRootCache);
+        return this.realRootCache;
+      } catch {
+        this.realRootCache = null;
+      }
+    }
+    try {
+      this.realRootCache = realpathSync(this.root);
+    } catch {
+      throw new VaultError("invalid path", 400);
+    }
+    return this.realRootCache;
+  }
+
+  /** Resolve a vault-relative path safely, refusing anything that escapes the root, also through symlinks. */
   resolve(rel: string): string {
+    if (/[\u0000-\u001f\u007f]/.test(rel)) throw new VaultError("invalid path", 400);
     const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "");
     // dot folders (.git, .obsidian, .trash) belong to tools, not notes
     if (!clean || clean.split("/").some((p) => !p || p.startsWith("."))) throw new VaultError("invalid path", 400);
     const abs = path.resolve(this.root, clean);
     if (!abs.startsWith(path.resolve(this.root) + path.sep)) throw new VaultError("invalid path", 400);
+    const real = this.realRoot();
+    const inside = (p: string) => {
+      const r = path.relative(real, p);
+      return r === "" || (!r.startsWith("..") && !path.isAbsolute(r));
+    };
+    // the target itself, when it is a link: it must resolve (not dangle) to somewhere inside the vault
+    let isLink = false;
+    try {
+      isLink = lstatSync(abs).isSymbolicLink();
+    } catch {}
+    if (isLink) {
+      let target: string;
+      try {
+        target = realpathSync(abs);
+      } catch {
+        throw new VaultError("invalid path", 400);
+      }
+      if (!inside(target)) throw new VaultError("invalid path", 400);
+    }
+    // the deepest folder that exists above it: a linked folder must not lead outside
+    let up = path.dirname(abs);
+    for (;;) {
+      try {
+        if (!inside(realpathSync(up))) throw new VaultError("invalid path", 400);
+        break;
+      } catch (e) {
+        if (e instanceof VaultError) throw e;
+        const code = (e as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") throw new VaultError("invalid path", 400);
+        // a dangling link in the chain makes realpath fail with ENOENT too: refuse it
+        try {
+          if (lstatSync(up).isSymbolicLink()) throw new VaultError("invalid path", 400);
+        } catch (e2) {
+          if (e2 instanceof VaultError) throw e2;
+        }
+        const next = path.dirname(up);
+        if (next === up) throw new VaultError("invalid path", 400);
+        up = next;
+      }
+    }
     return abs;
   }
 
@@ -177,8 +239,8 @@ export class Vault {
     const p = notePath(rel);
     const abs = this.resolve(p);
     return this.saving([p], async () => {
-      await fs.mkdir(path.dirname(abs), { recursive: true });
-      await fs.writeFile(abs, content, "utf8");
+      await fs.mkdir(path.dirname(abs), { recursive: true, mode: 0o700 });
+      await fs.writeFile(abs, content, { encoding: "utf8", mode: 0o600 });
       const meta = this.indexNote(p, content, Date.now());
       await this.commit([p], author, message ?? `Update ${p}`);
       return meta;
@@ -352,7 +414,7 @@ export class Vault {
     }
     const moved = relinkIn(note.content, stored, b);
     return this.saving([a, b, ...edits.map((e) => e.path)], async () => {
-      await fs.mkdir(path.dirname(this.resolve(b)), { recursive: true });
+      await fs.mkdir(path.dirname(this.resolve(b)), { recursive: true, mode: 0o700 });
       await fs.rename(this.resolve(a), this.resolve(b));
       if (moved !== note.content) await fs.writeFile(this.resolve(b), moved, "utf8");
       for (const e of edits) await fs.writeFile(this.resolve(e.path), e.content, "utf8");
