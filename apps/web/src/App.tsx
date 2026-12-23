@@ -80,6 +80,8 @@ function Routed({ route }: { route: Route }) {
   const [authed, setAuthed] = useState(() => !!getToken());
   useEffect(() => {
     if (!authed && route.view !== "buddy") window.wispDesktop?.buddy.agents([], null, false);
+    // signed out, the app's Settings opens its own This computer window (this page can't show Settings)
+    if (route.view !== "buddy") window.wispDesktop?.settings?.signedIn?.(authed);
   }, [authed, route.view]);
   if (route.view === "buddy") return <BuddyView />;
   if (!authed)

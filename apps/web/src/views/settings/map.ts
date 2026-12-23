@@ -88,15 +88,16 @@ export const ROWS: SettingRow[] = [
   row("computers", "vm-size", "New computers", "devices", "size vm small medium large", A),
   row("computers", "pick", "Pick each agent's computer", "devices", "choose where agents run myself", A),
   row("computers", "cloud", "Orgo cloud", "devices", "api key cloud computers", { ...A, sheet: true }),
-  // this computer, in the desktop app: what its menu bar icon used to hold
-  row("computers", "this-server", "Server", "devices", "hub running joined copy address share other computers", { ...A, ...D }),
-  row("computers", "this-switch", "Create or join another server", "devices", "switch server hub cloud new join another unfinished", { ...A, ...D }),
-  row("computers", "this-device", "Agents can use this computer", "devices", "connect disconnect this computer device mac pc agents run here", { ...A, ...D }),
-  row("computers", "this-screen", "Use this screen from Bubble AI", "devices", "share screen remote watch this computer", { ...A, ...D }),
-  row("computers", "this-code", "Screen code", "devices", "pin password lock screen code", { ...A, ...D }),
-  row("computers", "this-pause", "Pause agents on this computer", "devices", "pause stop resume agents here", { ...A, ...D }),
-  row("computers", "this-bubble", "Bubble on desktop", "devices", "floating bubble desk companion show hide desktop launcher", { ...A, ...D }),
-  row("computers", "this-fullscreen", "Show over full-screen apps", "devices", "fullscreen bubble float spaces", { ...A, ...D }),
+  // this computer, in the desktop app: what its menu bar icon used to hold. They're this computer's, not
+  // the workspace's, so a guest has them too (signed out or offline, the app's own This computer window has them)
+  row("computers", "this-server", "Server", "devices", "hub running joined copy address share other computers", D),
+  row("computers", "this-switch", "Create or join another server", "devices", "switch server hub cloud new join another unfinished", D),
+  row("computers", "this-device", "Agents can use this computer", "devices", "connect disconnect this computer device mac pc agents run here", D),
+  row("computers", "this-screen", "Use this screen from Bubble AI", "devices", "share screen remote watch this computer", D),
+  row("computers", "this-code", "Screen code", "devices", "pin password lock screen code", D),
+  row("computers", "this-pause", "Pause agents on this computer", "devices", "pause stop resume agents here", D),
+  row("computers", "this-bubble", "Bubble on desktop", "devices", "floating bubble desk companion show hide desktop launcher", D),
+  row("computers", "this-fullscreen", "Show over full-screen apps", "devices", "fullscreen bubble float spaces", D),
 
   row("privacy", "password", "Password", "security", "change password security", { sheet: true }),
   row("privacy", "sessions", "Signed in", "security", "sessions devices sign out everywhere", { sheet: true }),

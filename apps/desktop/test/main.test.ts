@@ -558,6 +558,72 @@ describe("this computer's screen for agents", () => {
   });
 });
 
+describe("this computer's switches when the workspace can't show them", () => {
+  const settingsItem = (f: ReturnType<typeof fixture>) => f.main.trayMenu().find((i: any) => i.label === "Settings…");
+  const pageUrl = new URL("../src/this-computer.html", import.meta.url).href;
+  const from = (w: any) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
+
+  it("opens the workspace's Settings when it's open and signed in (or its page never says)", () => {
+    const f = fixture();
+    f.main.init();
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(1);
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), true);
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(1);
+  });
+
+  it("opens the app's own This computer window when signed out, with no server, or with the server unreachable", () => {
+    const f = fixture();
+    f.main.init();
+    // signed out: the workspace page said so
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), false);
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(2);
+    expect(f.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
+    // a page that isn't the hub can't say who's signed in
+    f.listeners.get("desktop:signed-in")!({ sender: {}, senderFrame: { url: "https://elsewhere/" } }, true);
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(2); // the same window comes forward
+    expect(f.windows[1].focus).toHaveBeenCalled();
+
+    // the hub unreachable: the main window shows the setup page
+    const g = fixture();
+    g.main.init();
+    g.windows[0].webContents.mainFrame.url = new URL("../src/setup.html", import.meta.url).href;
+    g.main.trayMenu().find((i: any) => i.label === "Settings…").click();
+    expect(g.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
+    expect(g.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+  });
+
+  it("answers the window's own page with this computer's state and changes, and nothing else", async () => {
+    const f = fixture();
+    f.main.init();
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), false);
+    settingsItem(f).click();
+    const local = f.windows[1];
+    // its page loading: not yet the page
+    expect(await f.handlers.get("this-computer:state")!(from(local))).toBeNull();
+    local.webContents.mainFrame.url = pageUrl;
+    const state = await f.handlers.get("this-computer:state")!(from(local));
+    expect(state).toMatchObject({ device: expect.any(Object), updates: { auto: true } });
+    expect(await f.handlers.get("this-computer:act")!(from(local), "autoUpdate", false)).toMatchObject({ updates: { auto: false } });
+    expect(await f.handlers.get("this-computer:act")!(from(local), "nonsense", true)).toBeNull();
+    // the hub's own page, or the page in another window, can't use it
+    expect(await f.handlers.get("this-computer:state")!(from(f.windows[0]))).toBeNull();
+    f.windows[0].webContents.mainFrame.url = pageUrl;
+    expect(await f.handlers.get("this-computer:act")!(from(f.windows[0]), "autoUpdate", true)).toBeNull();
+  });
+
+  it("opens from the setup page's unreachable screen", async () => {
+    const f = fixture();
+    f.main.init();
+    await f.handlers.get("setup:this-computer")!(f.setupEvent());
+    expect(f.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
+  });
+});
+
 describe("Download in the desktop app", () => {
   const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
 

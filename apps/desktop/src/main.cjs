@@ -38,6 +38,8 @@ const LOCAL_HUB = `http://localhost:${PORT}`;
 const CONFIG = path.join(app.getPath("userData"), "desktop.json");
 const ICON = path.join(__dirname, "..", "build", "icon.png");
 const SETUP_PAGE = path.join(__dirname, "setup.html");
+/** This computer's own switches, in a window of the app's own: no server, sign-in or workspace role needed. */
+const THIS_COMPUTER_PAGE = path.join(__dirname, "this-computer.html");
 const joinClient = new JoinClient({ fetchImpl: (...args) => fetch(...args), name: () => deviceName(), platform: process.platform });
 const discovery = new Discovery(() => {
   // Built apps carry production dependencies in Resources/wisp, outside app.asar.
@@ -251,6 +253,53 @@ function showWindow() {
   win.focus();
 }
 
+/**
+ * Whether the workspace page has someone signed in: null until it says (an older hub's page never
+ * does), so only a page that said "no" sends Settings to the app's own This computer window.
+ */
+let signedIn = null;
+
+/**
+ * Settings, from the launcher or the app menu: the workspace's own when it's open and signed in.
+ * With no server, the server unreachable (the window shows setup), or nobody signed in, the app's own
+ * This computer window instead, so the switches that keep running here are never out of reach.
+ */
+function openSettings() {
+  const w = mainWin();
+  const onHub = !!hubOrigin && (!w || onOrigin(w.webContents.getURL(), hubOrigin));
+  if (onHub && signedIn !== false) return openRoute("#/settings");
+  showThisComputer();
+}
+
+let thisComputerWin = null;
+function showThisComputer() {
+  if (thisComputerWin && !thisComputerWin.isDestroyed()) {
+    thisComputerWin.show();
+    return thisComputerWin.focus();
+  }
+  const w = (thisComputerWin = new BrowserWindow({
+    width: 460,
+    height: 640,
+    minWidth: 380,
+    minHeight: 420,
+    title: "This Computer",
+    icon: ICON,
+    show: false,
+    fullscreenable: false,
+    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff",
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
+  }));
+  w.setMenuBarVisibility?.(false);
+  w.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  w.webContents.on("will-navigate", (e) => e.preventDefault());
+  w.once("ready-to-show", () => !w.isDestroyed() && w.show());
+  w.on("closed", () => {
+    if (thisComputerWin === w) thisComputerWin = null;
+  });
+  if (process.platform === "darwin") app.dock?.show();
+  w.loadFile(THIS_COMPUTER_PAGE);
+}
+
 /** Show Bubble AI at one of its addresses ("#/settings"), loading the hub first if the window shows something else. */
 function openRoute(route) {
   if (!hubOrigin) return showWindow();
@@ -302,7 +351,10 @@ function openHub(url, route = "") {
   pendingCloudOpen = false;
   const next = new URL(url).origin;
   // another server's chats don't belong in this one's windows
-  if (hubOrigin && hubOrigin !== next) chatWindows.closeAll();
+  if (hubOrigin && hubOrigin !== next) {
+    chatWindows.closeAll();
+    signedIn = null;
+  }
   hubOrigin = next;
   buddy.connect(hubOrigin);
   ensureWindow();
@@ -949,7 +1001,7 @@ function launcherItems() {
       openAgent: (id) => openChatWindow({ agentId: id }),
       toggleBubble: (show) => buddy.set({ shown: show }),
       openApp: () => (switchingFrom ? returnToServer() : showWindow()),
-      openSettings: () => openRoute("#/settings"),
+      openSettings: () => openSettings(),
       quit: () => app.quit(),
     },
   });
@@ -1030,7 +1082,7 @@ function appMenu() {
   const mac = process.platform === "darwin";
   return Menu.buildFromTemplate([
     ...(mac
-      ? [{ label: "Bubble AI", submenu: [{ role: "about" }, { label: "Check for Updates…", click: () => updater.check() }, { type: "separator" }, { label: "Settings…", accelerator: "Cmd+,", click: go("settings") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] }]
+      ? [{ label: "Bubble AI", submenu: [{ role: "about" }, { label: "Check for Updates…", click: () => updater.check() }, { type: "separator" }, { label: "Settings…", accelerator: "Cmd+,", click: () => openSettings() }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] }]
       : []),
     { label: "File", submenu: [{ label: "Create or Join Another Server…", click: () => showAnotherServer() }, { type: "separator" }, mac ? { role: "close" } : { role: "quit" }] },
     { role: "editMenu" },
@@ -1085,6 +1137,8 @@ function makeTray() {
 
 /** Setup calls only from the app's own setup page in the main window, never from a hub's pages. */
 const fromSetup = (e) => isPage(mainFrameUrl(e, mainWin()) ?? "", SETUP_PAGE);
+/** This computer's calls only from its own window's own page. */
+const fromThisComputer = (e) => isPage(mainFrameUrl(e, thisComputerWin) ?? "", THIS_COMPUTER_PAGE);
 /** Device calls only from the hub the window opened, in its main frame. */
 const fromHub = (e) => onOrigin(mainFrameUrl(e, mainWin()) ?? "", hubOrigin);
 /**
@@ -1280,6 +1334,7 @@ function switchTo(next) {
   chatWindows.closeAll();
   pointer.cancel();
   pendingLaunch = null;
+  signedIn = null;
   deviceOnline = false;
   stopWaiting();
   if (config.mode === "local" && next.mode !== "local") hub.stop();
@@ -1366,6 +1421,14 @@ const desktopSettings = createDesktopSettings({
 });
 ipcMain.handle("desktop-settings:state", (e) => (fromHub(e) ? desktopSettings.state() : null));
 ipcMain.handle("desktop-settings:act", (e, action, value) => (fromHub(e) ? desktopSettings.act(action, value) : null));
+// the same switches from the app's own This computer window, whatever the server or sign-in
+ipcMain.handle("this-computer:state", (e) => (fromThisComputer(e) ? desktopSettings.state() : null));
+ipcMain.handle("this-computer:act", (e, action, value) => (fromThisComputer(e) ? desktopSettings.act(action, value) : null));
+// the workspace page says whether someone is signed in (an older hub's page never says: taken as yes)
+ipcMain.on("desktop:signed-in", (e, on) => {
+  if (fromHub(e) && typeof on === "boolean") signedIn = on;
+});
+setup("setup:this-computer", () => showThisComputer());
 ipcMain.handle("desktop:connect-device", (e, claim) => (fromHub(e) ? startDevice({ confirmed: !!claim, claim: claim && typeof claim.token === "string" ? { token: claim.token, name: String(claim.name || "") } : null }) : null));
 
 // ---------------------------------------------------------------- lifecycle

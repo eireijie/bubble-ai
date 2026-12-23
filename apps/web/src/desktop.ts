@@ -117,6 +117,8 @@ declare global {
       settings?: {
         state(): Promise<DesktopSettingsState | null>;
         act(...action: DesktopSettingsAction): Promise<DesktopSettingsState | null>;
+        /** whether someone is signed in here (older apps don't have it) */
+        signedIn?(on: boolean): void;
       };
       updates: {
         status(): Promise<DesktopUpdate | null>;

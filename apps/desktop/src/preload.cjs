@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld("wispDesktop", {
   settings: {
     state: () => ipcRenderer.invoke("desktop-settings:state"),
     act: (action, value) => ipcRenderer.invoke("desktop-settings:act", action, value),
+    /** whether someone is signed in: Settings opens the app's own This computer window when not */
+    signedIn: (on) => ipcRenderer.send("desktop:signed-in", on),
   },
   updates: {
     status: () => ipcRenderer.invoke("updates:status"),
@@ -109,6 +111,7 @@ if (location.protocol === "file:")
     cloudDelete: (provider, token, id) => ipcRenderer.invoke("setup:cloud-delete", provider, token, id),
     rustdeskStatus: () => ipcRenderer.invoke("setup:rustdesk-status"),
     rustdeskInstall: () => ipcRenderer.invoke("setup:rustdesk-install"),
+    thisComputer: () => ipcRenderer.invoke("setup:this-computer"),
     onCloudStep: (fn) => ipcRenderer.on("setup:cloud-step", (_event, step) => fn(step)),
   });
 
@@ -129,6 +132,13 @@ if (location.protocol === "file:")
 if (location.protocol === "file:")
   contextBridge.exposeInMainWorld("wispScreenCode", {
     save: (input) => ipcRenderer.invoke("screen-code:save", input),
+  });
+
+// the app's own This computer window (this-computer.html): this computer's switches, with no server or sign-in
+if (location.protocol === "file:")
+  contextBridge.exposeInMainWorld("wispThisComputer", {
+    state: () => ipcRenderer.invoke("this-computer:state"),
+    act: (action, value) => ipcRenderer.invoke("this-computer:act", action, value),
   });
 
 // Point and Chat's overlay (point-and-chat.html): the still to show, then the pick, or cancel

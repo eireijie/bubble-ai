@@ -215,6 +215,12 @@ export function AgentsFive() {
 
 export function ComputersFive() {
   const five = useContext(FiveContext);
+  // a guest's Computers page is only this computer, in the desktop app (the workspace's devices aren't theirs)
+  return five.guest ? <ThisComputerRows /> : <WorkspaceComputers />;
+}
+
+function WorkspaceComputers() {
+  const five = useContext(FiveContext);
   const { s, error, put, isOwner } = useComputerSettings();
   const off = !isOwner || !s;
   return (
