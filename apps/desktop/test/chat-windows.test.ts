@@ -420,6 +420,22 @@ describe("a pop-out whose hub page won't load", () => {
     f.cw.open(f.req({ agentId: "a1" }));
     expect((await f.handlers.get("chat-window:take")!(f.from(f.windows[1]))).request).toMatchObject({ agentId: "a1", call: true, files: [png] });
   });
+
+  it("keeps a pending call when files are dropped on the same agent before the page takes it", async () => {
+    const f = fixture();
+    f.cw.open(f.req({ agentId: "a1", call: true }));
+    const w = f.windows[0];
+    fail(w);
+    f.cw.open(f.req({ agentId: "a1", files: [png] }));
+    w.webContents.emit("did-finish-load");
+    expect((await f.handlers.get("chat-window:take")!(f.from(w))).request).toMatchObject({ agentId: "a1", call: true, files: [png] });
+    // and one that is already up gets both too
+    const g = fixture();
+    g.cw.open(g.req({ agentId: "a2", call: true }));
+    g.cw.open(g.req({ agentId: "a2", files: [png] }));
+    expect(g.windows[0].webContents.send).toHaveBeenCalledWith("chat-window:pending");
+    expect((await g.handlers.get("chat-window:take")!(g.from(g.windows[0]))).request).toMatchObject({ call: true, files: [png] });
+  });
 });
 
 describe("the chat an address is in", () => {

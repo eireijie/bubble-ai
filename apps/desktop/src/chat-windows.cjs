@@ -263,10 +263,9 @@ function createChatWindows(d) {
     if (!keys.length) keys.push("agent:lead");
     const existing = keys.map((k) => byKey.get(k)).find((e) => e && !e.win.isDestroyed());
     if (!existing) return create(request, keys, opts);
-    // already open: it takes the new files (or call), and comes forward
+    // already open: it takes the new files (or call) on top of any it hasn't taken yet, and comes forward
     if (request.files?.length || request.call) {
-      const prev = existing.pending;
-      existing.pending = { ...request, files: [...(prev?.files ?? []), ...(request.files ?? [])] };
+      existing.pending = mergeRequests(existing.pending, request);
       if (!existing.failed) existing.win.webContents.send("chat-window:pending");
     }
     // its page never came up: reselecting it tries again
