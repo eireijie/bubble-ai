@@ -30,7 +30,7 @@ import { BannerSlot } from "../components/SuggestionBanner.tsx";
 import { linkPreviews, type LinkPreview } from "../linkPreview.ts";
 import type { CallRecord } from "../voice/CallScreen.tsx";
 import { takeDraft } from "../draft.ts";
-import { COMPOSER_FILES, takeHeldFiles } from "../desktopLaunch.ts";
+import { COMPOSER_FILES, COMPOSER_REPLY, takeHeldFiles, takeHeldReply } from "../desktopLaunch.ts";
 import { didThings, roundAction } from "../chatTint.ts";
 import { AgentPanel, panelSheet, type AgentPanelTab } from "../components/AgentPanel.tsx";
 import { slashEnterAction } from "../slashCommand.ts";
@@ -1885,15 +1885,38 @@ function useComposerDraft(channelId: string, threadId?: string) {
   return [draft, update, get] as const;
 }
 
-/** Reply to a message: the composer of its conversation shows "Replying to …" and takes focus. */
-function startReply(m: Message, name: string, threadId?: string) {
-  const key = draftKey(m.channelId, threadId);
-  const d = readDraft(key);
-  const next = { ...d, replyTo: { id: m.id, name, snippet: snippetOf(m) } };
+/** A conversation's composer replies to this message from now on. */
+function setDraftReply(key: string, replyTo: ReplyTarget) {
+  const next = { ...readDraft(key), replyTo };
   composerDrafts.set(key, next);
   storeDraft(key, next);
   draftListeners.forEach((notify) => notify());
+}
+
+/** Reply to a message: the composer of its conversation shows "Replying to …" and takes focus. */
+function startReply(m: Message, name: string, threadId?: string) {
+  const key = draftKey(m.channelId, threadId);
+  setDraftReply(key, { id: m.id, name, snippet: snippetOf(m) });
   window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS, { detail: key }));
+}
+
+/**
+ * What a chat's composers in this window hold that would go with it (Expand closes a pop-out): the
+ * reply each had picked (not stored while nothing is typed), whether files are still going up or a
+ * message is on its way (those finish here first), and how many show an error.
+ */
+export function chatHandoff(channelId: string) {
+  const replies: { threadId: string | null; replyTo: ReplyTarget }[] = [];
+  let busy = false;
+  let errors = 0;
+  for (const [key, d] of composerDrafts) {
+    const [chat, threadId] = JSON.parse(key) as [string, string | null];
+    if (chat !== channelId) continue;
+    if (d.pending.length || d.sending) busy = true;
+    if (d.error) errors++;
+    if (d.replyTo) replies.push({ threadId, replyTo: d.replyTo });
+  }
+  return { replies, busy, errors };
 }
 
 const fileSize = (n?: number) => (n === undefined ? "" : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
@@ -2015,6 +2038,18 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     const on = (e: Event) => (e as CustomEvent<string>).detail === channelId && take();
     window.addEventListener(COMPOSER_FILES, on);
     return () => window.removeEventListener(COMPOSER_FILES, on);
+  }, [channelId, threadId]);
+
+  // a reply picked in a pop-out that was expanded here: this composer takes it up (the pop-out's is the newer choice)
+  useEffect(() => {
+    const take = () => {
+      const reply = takeHeldReply(channelId, threadId ?? null);
+      if (reply) setDraftReply(draftKey(channelId, threadId), reply);
+    };
+    take();
+    const on = (e: Event) => (e as CustomEvent<string>).detail === channelId && take();
+    window.addEventListener(COMPOSER_REPLY, on);
+    return () => window.removeEventListener(COMPOSER_REPLY, on);
   }, [channelId, threadId]);
 
   // "Add files" on the channel intro opens this composer's file picker; Reply on a message focuses its box

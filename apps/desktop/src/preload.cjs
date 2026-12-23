@@ -67,7 +67,8 @@ contextBridge.exposeInMainWorld("wispDesktop", {
     },
     identify: (ids) => ipcRenderer.send("chat-window:identify", ids),
     pin: (on) => ipcRenderer.invoke("chat-window:pin", on),
-    expand: (route) => ipcRenderer.send("chat-window:expand", route),
+    /** the chat in the main window, with the replies its composers had picked ({ replies }) */
+    expand: (route, handoff) => ipcRenderer.send("chat-window:expand", route, handoff),
     close: () => ipcRenderer.send("chat-window:close"),
   },
   buddy: {

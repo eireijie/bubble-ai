@@ -149,8 +149,8 @@ declare global {
         identify(ids: { channelId: string; agentId: string | null }): void;
         /** keep it above other apps; answers with what it is now */
         pin(on: boolean): Promise<boolean | null>;
-        /** this chat in the main window; this one closes */
-        expand(route: string): void;
+        /** this chat in the main window, with the replies its composers had picked (older apps ignore them); this one closes */
+        expand(route: string, handoff?: { replies: HandedReply[] }): void;
         close(): void;
       };
       buddy: {
@@ -185,6 +185,14 @@ export interface LaunchRequest {
   files: { name: string; type: string; data: Uint8Array }[];
   /** Expand from a compact window: the exact place in the chat (a thread, a message) to open */
   route?: string | null;
+  /** Expand from a compact window: the reply each of that chat's composers had picked */
+  replies?: HandedReply[];
+}
+
+/** A reply picked in one window's composer (top of the chat, or a thread), handed to another. */
+export interface HandedReply {
+  threadId: string | null;
+  replyTo: { id: string; name: string; snippet: string };
 }
 
 /**

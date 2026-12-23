@@ -903,6 +903,20 @@ describe("the launcher: the menu bar icon and the desktop bubble share one small
     expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toMatchObject({ channelId: "c1", route: null });
   });
 
+  it("passes the replies a pop-out's composers picked to the main window's page, checked again", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.chatWindows.open({ agentId: null, channelId: "c1", call: false, files: [] });
+    const chat = f.windows[1];
+    chat.webContents.mainFrame.url = "https://hub/?compact=1#/c/c1";
+    const replyTo = { id: "m1", name: "Ada", snippet: "hi" };
+    f.listeners.get("chat-window:expand")!({ sender: chat.webContents, senderFrame: chat.webContents.mainFrame }, "#/c/c1", { replies: [{ threadId: null, replyTo }, { threadId: 3, replyTo }] });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: null, channelId: "c1", call: false, files: [], route: "#/c/c1", replies: [{ threadId: null, replyTo }] });
+    // without a chat, nothing to reply in
+    f.main.openInMain({ agentId: "ada", replies: [{ threadId: null, replyTo }] });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).not.toHaveProperty("replies");
+  });
+
   it("closes the old server's pop-outs and drops what was about to open when switching servers", async () => {
     const f = fixture();
     f.main.init();

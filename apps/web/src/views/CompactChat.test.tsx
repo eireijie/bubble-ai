@@ -22,7 +22,12 @@ vi.mock("../store.ts", () => ({
 }));
 vi.mock("../api.ts", () => ({ api }));
 vi.mock("../components/ui.tsx", () => ({ Loader: () => null, cx: (...a: any[]) => a.filter(Boolean).join(" ") }));
-vi.mock("./ChannelView.tsx", () => ({ ChannelView: () => null }));
+const drafts = vi.hoisted(() => ({ handoff: { replies: [] as any[], busy: false, errors: 0 }, listeners: new Set<() => void>() }));
+vi.mock("./ChannelView.tsx", () => ({
+  ChannelView: () => null,
+  chatHandoff: () => drafts.handoff,
+  subscribeDrafts: (fn: () => void) => { drafts.listeners.add(fn); return () => void drafts.listeners.delete(fn); },
+}));
 vi.mock("./compact.css", () => ({}));
 
 const { CompactChat } = await import("./CompactChat.tsx");
@@ -43,6 +48,8 @@ let route: any = { view: "home" };
 const render = () => { h.i = 0; h.effects = []; return CompactChat({ route }); };
 
 beforeEach(() => {
+  drafts.handoff = { replies: [], busy: false, errors: 0 };
+  drafts.listeners.clear();
   h.slots = [];
   route = { view: "home" };
   replaced = [];
@@ -159,5 +166,51 @@ describe("a compact window whose chat won't open", () => {
     expect(find(render(), (n) => n.props?.role === "alert")).toBeNull();
     request.agentId = "ada";
     store.state.agents = [{ id: "ada" }];
+  });
+});
+
+describe("Expand", () => {
+  const reply = { threadId: null, replyTo: { id: "m1", name: "Ada", snippet: "hi" } };
+  const expandButton = (tree: any) => find(tree, (n) => n.type === "button" && /main window/.test(n.props["aria-label"] ?? ""));
+  const notify = () => [...drafts.listeners].forEach((fn) => fn());
+  beforeEach(() => {
+    route = { view: "chat", channelId: "dm-ada", threadId: "t1" };
+    store.state.channels = [{ id: "dm-ada", kind: "dm", name: "dm:u1:ada" }];
+  });
+
+  it("hands the main window the address and the replies its composers picked", () => {
+    drafts.handoff = { replies: [reply], busy: false, errors: 0 };
+    expandButton(render()).props.onClick();
+    expect((window as any).wispDesktop.chatWindow.expand).toHaveBeenCalledWith("#/c/dm-ada/t/t1", { replies: [reply] });
+  });
+
+  it("waits for files still going up, then goes with what they became", () => {
+    drafts.handoff = { replies: [], busy: true, errors: 0 };
+    expandButton(render()).props.onClick();
+    const expand = (window as any).wispDesktop.chatWindow.expand;
+    expect(expand).not.toHaveBeenCalled();
+    const waiting = expandButton(render());
+    expect(waiting.props.disabled).toBe(true);
+    expect(waiting.props.title).toBe("Finishing uploads…");
+    // pressing again while waiting doesn't start a second wait
+    waiting.props.onClick();
+    expect(drafts.listeners.size).toBe(1);
+    notify();
+    expect(expand).not.toHaveBeenCalled();
+    drafts.handoff = { replies: [reply], busy: false, errors: 0 };
+    notify();
+    expect(expand).toHaveBeenCalledOnce();
+    expect(expand).toHaveBeenCalledWith("#/c/dm-ada/t/t1", { replies: [reply] });
+    expect(drafts.listeners.size).toBe(0);
+  });
+
+  it("stays open when an upload fails meanwhile, so its error is seen here", () => {
+    drafts.handoff = { replies: [], busy: true, errors: 0 };
+    expandButton(render()).props.onClick();
+    drafts.handoff = { replies: [], busy: false, errors: 1 };
+    notify();
+    expect((window as any).wispDesktop.chatWindow.expand).not.toHaveBeenCalled();
+    expect(drafts.listeners.size).toBe(0);
+    expect(expandButton(render()).props.disabled).toBe(false);
   });
 });

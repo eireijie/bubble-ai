@@ -26,7 +26,7 @@ const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = 
 const downloads = require("./downloads.cjs");
 const { createDesktopSettings } = require("./desktop-settings.cjs");
 const launcherMenu = require("./launcher-menu.cjs");
-const { createChatWindows, routeChat } = require("./chat-windows.cjs");
+const { createChatWindows, handoffReplies, routeChat } = require("./chat-windows.cjs");
 const { createPointAndChat } = require("./point-and-chat.cjs");
 const { windowBounds } = require("./window-bounds.cjs");
 
@@ -93,7 +93,7 @@ const chatWindows = createChatWindows({
   origin: () => hubOrigin,
   fromMain: (e) => fromHub(e),
   // Expand: the same chat in the main window, at the same place in it (a thread, a message)
-  openInMain: ({ channelId, route }) => openInMain({ channelId, route }),
+  openInMain: ({ channelId, route, replies }) => openInMain({ channelId, route, replies }),
   openExternal: (url) => shell.openExternal(url),
   background: () => (nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff"),
 });
@@ -1069,10 +1069,12 @@ function openInMain(request) {
   if (w && onOrigin(w.webContents.getURL(), hubOrigin)) w.webContents.send("launcher:pending");
 }
 
-/** Only what a page needs to open the chat: ids, a call, files, and (from Expand) the place in that chat. */
-function launchRequest({ agentId = null, channelId = null, call = false, files = null, route = null } = {}) {
+/** Only what a page needs to open the chat: ids, a call, files, and (from Expand) the place in that chat and its composers' picked replies. */
+function launchRequest({ agentId = null, channelId = null, call = false, files = null, route = null, replies = null } = {}) {
   const chat = typeof channelId === "string" ? channelId : null;
+  const picked = chat ? handoffReplies({ replies }) : [];
   return {
+    ...(picked.length ? { replies: picked } : {}),
     agentId: typeof agentId === "string" ? agentId : null,
     channelId: chat,
     call: call === true,

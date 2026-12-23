@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@bubble-ai/core";
-import { ChannelView, Composer, composerDrafts, onDraftsStorage, subscribeDrafts, syncDraftsFromStorage } from "./ChannelView.tsx";
+import { ChannelView, Composer, chatHandoff, composerDrafts, onDraftsStorage, subscribeDrafts, syncDraftsFromStorage } from "./ChannelView.tsx";
+import { holdReplies, takeHeldReply } from "../desktopLaunch.ts";
 
 const h = vi.hoisted(() => ({
   state: {} as any, refs: [] as { current: any }[], index: 0,
@@ -342,5 +343,45 @@ describe("composer drafts shared across windows", () => {
       expect(composerDrafts.get(other)?.text).toBe("other theirs");
       composerDrafts.delete(other);
     });
+  });
+});
+
+describe("Expand from a pop-out: what its composers hand the main window", () => {
+  const store = new Map<string, string>();
+  const reply = { id: "m1", name: "Ada", snippet: "hi there" };
+  const top = JSON.stringify(["handoff", null]);
+  const thread = JSON.stringify(["handoff", "t1"]);
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: () => true, matchMedia: () => ({ matches: false }) });
+  });
+  afterEach(() => {
+    for (const k of [top, thread, JSON.stringify(["elsewhere", null])]) composerDrafts.delete(k);
+    takeHeldReply("handoff", null);
+    takeHeldReply("handoff", "t1");
+    vi.unstubAllGlobals();
+  });
+  const empty = { text: "", files: [], pending: [], sending: false, error: null, replyTo: null };
+
+  it("lists each composer's picked reply in that chat, and says when uploads or a send aren't done", () => {
+    composerDrafts.set(top, { ...empty, replyTo: reply });
+    composerDrafts.set(thread, { ...empty, pending: [{ key: "p", name: "a.png" }] });
+    composerDrafts.set(JSON.stringify(["elsewhere", null]), { ...empty, replyTo: { ...reply, id: "other" }, sending: true, error: "x" });
+    expect(chatHandoff("handoff")).toEqual({ replies: [{ threadId: null, replyTo: reply }], busy: true, errors: 0 });
+    composerDrafts.set(thread, { ...empty, replyTo: { ...reply, id: "m2" }, error: "Upload failed" });
+    expect(chatHandoff("handoff")).toEqual({ replies: [{ threadId: null, replyTo: reply }, { threadId: "t1", replyTo: { ...reply, id: "m2" } }], busy: false, errors: 1 });
+  });
+
+  it("the main window's composer takes up a reply handed to it, once, even with nothing typed", () => {
+    holdReplies("handoff", [{ threadId: null, replyTo: reply }, { threadId: "t1", replyTo: { ...reply, id: "m2" } }, { threadId: 5, replyTo: reply }, { threadId: null, replyTo: { id: "", name: "", snippet: "" } }]);
+    h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
+    h.state.agents = []; h.state.me = { role: "owner" };
+    Composer({ channelId: "handoff", placeholder: "hi" });
+    for (const effect of h.effects) try { effect(); } catch {}
+    expect(composerDrafts.get(top)?.replyTo).toEqual(reply);
+    // taken once; the thread's waits for the thread's composer
+    expect(takeHeldReply("handoff", null)).toBeNull();
+    expect(takeHeldReply("handoff", "t1")).toEqual({ ...reply, id: "m2" });
   });
 });

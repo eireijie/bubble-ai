@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { api } from "./api.ts";
-import type { LaunchRequest } from "./desktop.ts";
+import type { HandedReply, LaunchRequest } from "./desktop.ts";
 import { go, href, parseRoute, type Route } from "./router.ts";
 import { useStore } from "./store.ts";
 
@@ -27,6 +27,34 @@ export function takeHeldFiles(channelId: string): File[] {
   const files = held.get(channelId) ?? [];
   held.delete(channelId);
   return files;
+}
+
+/** Sent when a reply waits for one of a chat's composers; the detail is the chat's id. */
+export const COMPOSER_REPLY = "wisp:composer-reply";
+
+const heldReplies = new Map<string, HandedReply["replyTo"]>();
+const replyKey = (channelId: string, threadId: string | null) => JSON.stringify([channelId, threadId]);
+const isText = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
+
+/** Keep the replies Expand handed over for the chat's composers until each takes its own (it may not be on screen yet). */
+export function holdReplies(channelId: string, replies: unknown) {
+  if (!Array.isArray(replies)) return;
+  let held = false;
+  for (const r of replies.slice(0, 10) as Partial<HandedReply>[]) {
+    const t = r?.replyTo;
+    if (!(r?.threadId === null || isText(r?.threadId, 200)) || !t || !isText(t.id, 200) || !t.id || !isText(t.name, 200) || !isText(t.snippet, 500)) continue;
+    heldReplies.set(replyKey(channelId, r.threadId ?? null), { id: t.id, name: t.name, snippet: t.snippet });
+    held = true;
+  }
+  if (held && typeof window !== "undefined") window.dispatchEvent(new CustomEvent(COMPOSER_REPLY, { detail: channelId }));
+}
+
+/** The reply waiting for this composer (the chat's top, or a thread), once. */
+export function takeHeldReply(channelId: string, threadId: string | null): HandedReply["replyTo"] | null {
+  const key = replyKey(channelId, threadId);
+  const reply = heldReplies.get(key) ?? null;
+  heldReplies.delete(key);
+  return reply;
 }
 
 /** The launcher's bytes as files the composer can upload. */
@@ -72,6 +100,8 @@ export async function runLaunch(req: LaunchRequest, navigate: (target: ChatRoute
   const channelId = await launchChannel(req);
   if (!channelId) return null;
   holdFiles(channelId, launchFiles(req));
+  // replies picked in that same chat only (an unknown chat opens the agent's instead)
+  if (req.replies && channelId === req.channelId) holdReplies(channelId, req.replies);
   navigate(launchTarget(req, channelId));
   return channelId;
 }

@@ -13,7 +13,7 @@ vi.mock("./store.ts", () => ({ useStore: { getState: () => store.state } }));
 vi.mock("./api.ts", () => ({ api }));
 vi.mock("./router.ts", async (original) => ({ ...(await original<typeof import("./router.ts")>()), go: vi.fn() }));
 
-const { COMPOSER_FILES, expandRoute, holdFiles, launchChannel, launchFiles, launchTarget, mergeLaunch, runLaunch, takeHeldFiles } = await import("./desktopLaunch.ts");
+const { COMPOSER_FILES, expandRoute, holdFiles, launchChannel, launchFiles, launchTarget, mergeLaunch, runLaunch, takeHeldFiles, takeHeldReply } = await import("./desktopLaunch.ts");
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -94,5 +94,15 @@ describe("a failed request joined to the next", () => {
     const b = { name: "b.txt", type: "text/plain", data: new Uint8Array([2]) };
     const merged = mergeLaunch({ agentId: "ada", channelId: null, call: true, files: [a] }, { agentId: null, channelId: "dm-ada", call: false, files: [b], route: null });
     expect(merged).toEqual({ agentId: null, channelId: "dm-ada", call: true, files: [a, b], route: null });
+  });
+});
+
+describe("replies Expand hands over", () => {
+  const replyTo = { id: "m1", name: "Ada", snippet: "hi" };
+  it("are held for that chat's composers, and only when the chat itself opens", async () => {
+    const navigate = vi.fn();
+    expect(await runLaunch({ agentId: null, channelId: "team", call: false, files: [], route: "#/c/team/t/t9", replies: [{ threadId: "t9", replyTo }] }, navigate)).toBe("team");
+    expect(takeHeldReply("team", "t9")).toEqual(replyTo);
+    expect(takeHeldReply("team", "t9")).toBeNull();
   });
 });

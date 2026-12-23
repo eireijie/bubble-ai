@@ -5,7 +5,7 @@ import type { LaunchRequest } from "../desktop.ts";
 import { href, type Route } from "../router.ts";
 import { useNames, useStore } from "../store.ts";
 import { Loader, cx } from "../components/ui.tsx";
-import { ChannelView } from "./ChannelView.tsx";
+import { ChannelView, chatHandoff, subscribeDrafts } from "./ChannelView.tsx";
 import "./compact.css";
 
 type ChatRoute = Extract<Route, { view: "chat" }>;
@@ -99,9 +99,34 @@ export function CompactChat({ route }: { route: Route }) {
   }, [title]);
 
   const togglePin = () => void bridge?.pin(!pinned).then((on) => on !== null && setPinned(on), () => {});
+  // Expand hands the main window what lives only in this window: files still going up (or a message
+  // on its way) finish here first, then the replies its composers had picked go along with the address.
+  // An upload or send that fails meanwhile keeps the window open, so its error is seen here.
+  const [handing, setHanding] = useState(false);
+  const handingOff = useRef<(() => void) | null>(null);
+  useEffect(() => () => handingOff.current?.(), []);
   const expand = () => {
     const r = chat ?? lastChat.current;
-    if (r) bridge?.expand(expandRoute(r));
+    if (!r?.channelId || !bridge || handingOff.current) return;
+    const channelId = r.channelId;
+    const errorsBefore = chatHandoff(channelId).errors;
+    const go = () => {
+      const now = chatHandoff(channelId);
+      if (now.busy) return false;
+      if (now.errors <= errorsBefore) bridge.expand(expandRoute(r), { replies: now.replies });
+      return true;
+    };
+    if (go()) return;
+    setHanding(true);
+    const off = subscribeDrafts(() => {
+      if (handingOff.current === stop && go()) stop();
+    });
+    const stop = () => {
+      off();
+      handingOff.current = null;
+      setHanding(false);
+    };
+    handingOff.current = stop;
   };
 
   return (
@@ -111,7 +136,7 @@ export function CompactChat({ route }: { route: Route }) {
         <button type="button" className={cx("compact-btn", pinned && "is-on")} onClick={togglePin} aria-pressed={pinned} aria-label={pinned ? "Unpin: let other windows cover it" : "Pin: keep it above other windows"} title={pinned ? "Unpin" : "Keep on top"}>
           {pinned ? <PinOff size={15} strokeWidth={1.8} /> : <Pin size={15} strokeWidth={1.8} />}
         </button>
-        <button type="button" className="compact-btn" onClick={expand} disabled={!chat && !lastChat.current} aria-label="Open in the main window" title="Open in the main window">
+        <button type="button" className="compact-btn" onClick={expand} disabled={handing || (!chat && !lastChat.current)} aria-busy={handing || undefined} aria-label={handing ? "Opening in the main window once files finish uploading" : "Open in the main window"} title={handing ? "Finishing uploads…" : "Open in the main window"}>
           <Maximize2 size={15} strokeWidth={1.8} />
         </button>
         {/* the Mac draws its own close button; Windows and Linux windows here have no frame */}

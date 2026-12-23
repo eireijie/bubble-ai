@@ -237,6 +237,24 @@ describe("small single-chat windows", () => {
     expect(w.isDestroyed()).toBe(true);
   });
 
+  it("hands the main window the replies the pop-out's composers picked, only well-formed ones", () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1" }));
+    const w = f.windows[0];
+    const replyTo = { id: "m1", name: "Ada", snippet: "hi" };
+    f.listeners.get("chat-window:expand")!(f.from(w), "#/c/c1", {
+      replies: [
+        { threadId: null, replyTo },
+        { threadId: "t1", replyTo: { ...replyTo, id: "m2", extra: "dropped" } },
+        { threadId: "a/b", replyTo },
+        { threadId: null, replyTo: { id: "", name: "x", snippet: "y" } },
+        { threadId: null, replyTo: { id: "m3", name: "x", snippet: "y".repeat(501) } },
+        "nonsense",
+      ],
+    });
+    expect(f.openInMain).toHaveBeenCalledWith({ channelId: "c1", route: "#/c/c1", replies: [{ threadId: null, replyTo }, { threadId: "t1", replyTo: { ...replyTo, id: "m2" } }] });
+  });
+
   it("pops a chat out from the main window, and closes on the page's Close", async () => {
     const f = fixture();
     expect(await f.handlers.get("chat-window:open")!({ sender: f.mainContents }, "c3")).toBe(true);

@@ -54,6 +54,35 @@ function routeChat(route) {
   }
 }
 
+/** A short plain string, or null. */
+const shortText = (v, max, empty = false) => (typeof v === "string" && (empty || v.length > 0) && v.length <= max ? v : null);
+/** An id that's safe in an address: no slash, space or control character. */
+const plainId = (v) => {
+  const id = shortText(v, 200);
+  return id && !/[\/\s\u0000-\u001f\u007f]/.test(id) ? id : null;
+};
+
+/**
+ * What Expand hands the main window besides the address: the reply each of the chat's composers had
+ * picked (it isn't stored while nothing is typed, so it would go with the closing window). Only
+ * well-formed ones, a few at most: [{ threadId: string | null, replyTo: { id, name, snippet } }].
+ */
+function handoffReplies(handoff) {
+  const list = handoff && typeof handoff === "object" && Array.isArray(handoff.replies) ? handoff.replies : [];
+  const out = [];
+  for (const r of list.slice(0, 10)) {
+    if (!r || typeof r !== "object" || !r.replyTo || typeof r.replyTo !== "object") continue;
+    const threadId = r.threadId === null ? null : plainId(r.threadId);
+    if (r.threadId !== null && !threadId) continue;
+    const id = plainId(r.replyTo.id);
+    const name = shortText(r.replyTo.name, 200, true);
+    const snippet = shortText(r.replyTo.snippet, 500, true);
+    if (!id || name === null || snippet === null) continue;
+    out.push({ threadId, replyTo: { id, name, snippet } });
+  }
+  return out;
+}
+
 /**
  * @param {{
  *   BrowserWindow: any, screen: any, ipcMain: any,
@@ -61,7 +90,7 @@ function routeChat(route) {
  *   config: Record<string, any>, save: () => void,
  *   origin: () => string | null,
  *   fromMain: (e: any) => boolean,
- *   openInMain: (request: { channelId: string | null, route: string }) => void,
+ *   openInMain: (request: { channelId: string | null, route: string, replies?: ReturnType<typeof handoffReplies> }) => void,
  *   openExternal: (url: string) => void,
  *   background?: () => string,
  *   offlinePage?: string,
@@ -292,12 +321,13 @@ function createChatWindows(d) {
     const entry = entryFor(e);
     return entry && typeof on === "boolean" ? setPinned(entry, on) : null;
   });
-  // Expand: the same chat in the main window, and this one closes
-  d.ipcMain.on("chat-window:expand", (e, route) => {
+  // Expand: the same chat in the main window, with the replies its composers had picked, and this one closes
+  d.ipcMain.on("chat-window:expand", (e, route, handoff) => {
     const entry = entryFor(e);
     const channelId = routeChat(route);
     if (!entry || !channelId) return;
-    d.openInMain({ channelId, route });
+    const replies = handoffReplies(handoff);
+    d.openInMain({ channelId, route, ...(replies.length ? { replies } : {}) });
     entry.win.close();
   });
   d.ipcMain.on("chat-window:close", (e) => entryFor(e)?.win.close());
@@ -322,4 +352,4 @@ function createChatWindows(d) {
   };
 }
 
-module.exports = { SIZE, MIN, SAVE_AFTER, CHAT_ROUTE, routeChat, clampToArea, besideRect, requestKeys, createChatWindows };
+module.exports = { SIZE, MIN, SAVE_AFTER, CHAT_ROUTE, routeChat, handoffReplies, clampToArea, besideRect, requestKeys, createChatWindows };
