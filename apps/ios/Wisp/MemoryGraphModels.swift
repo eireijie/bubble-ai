@@ -138,7 +138,7 @@ enum FrontValue: Decodable, Hashable {
     let c = try decoder.singleValueContainer()
     if let s = try? c.decode(String.self) { self = .text(s) }
     else if let l = try? c.decode([String].self) { self = .list(l) }
-    else if let n = try? c.decode(Double.self) { self = .text(n == n.rounded() ? String(Int(n)) : String(n)) }
+    else if let n = try? c.decode(Double.self) { self = .text(Int(exactly: n).map(String.init) ?? String(n)) }
     else if let b = try? c.decode(Bool.self) { self = .text(b ? "true" : "false") }
     else { self = .text("") }
   }

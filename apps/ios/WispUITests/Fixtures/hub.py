@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Local hub for TourTests and DeclutterTests. Run on the Mac; the iOS simulator shares localhost."""
 import argparse
+import base64
+import hashlib
 import json
+import struct
+import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 USER = dict(id="u1", email="sam@example.test", name="Sam", preferredName="Sam", timezone="America/New_York")
 AGENT = dict(id="a1", name="Nova", handle="nova", harness="codex", nodeId="n1", computerId=None, model=None, groups=[], instructions="Research carefully.", settings={}, status="online")
@@ -71,13 +75,147 @@ def add_agent_data():
     DATA["/api/nodes"] = [dict(NODE, capabilities=dict(vm=dict(ok=True), screen=dict(ok=True)), discovered=[dict(key="sage", harness="claude-code", name="Sage", description="Reads and summarizes", path="~/.claude/agents/sage.md", hasSoul=True, memoryCount=2)])]
 
 
+def add_history(count, replies=0):
+    """A chat of `count` messages of very uneven heights, ending in "newest message" (JumpTests).
+    With `replies`, the message before the newest has a thread of that many, as uneven, ending in "newest reply"."""
+    start = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    paragraph = "The venue has a step-free entrance, a room for thirty, and catering from the place next door. "
+    messages = []
+    for i in range(count):
+        mine = i % 3 == 0
+        # mostly a line or two, now and then a long reply: what a lazy list guesses badly
+        body = "\n\n".join([paragraph * 3] * 6) if i % 7 == 3 else f"Message {i}: " + paragraph * (i % 3)
+        if i == count - 1:
+            body = "This is the newest message"
+        messages.append(dict(id=f"h{i}", channelId="c1", author=dict(kind="user" if mine else "agent", id="u1" if mine else "a1"), body=body, parts=[],
+                             createdAt=(start + timedelta(minutes=i)).strftime("%Y-%m-%dT%H:%M:%SZ")))
+    DATA["/api/channels/c1/messages"] = dict(messages=messages, replyCounts={})
+    if replies:
+        root = messages[-2]
+        thread = [root]
+        for i in range(replies):
+            body = "\n\n".join([paragraph * 3] * 6) if i % 7 == 3 else f"Reply {i}: " + paragraph * (i % 3)
+            if i == replies - 1:
+                body = "This is the newest reply"
+            thread.append(dict(id=f"r{i}", channelId="c1", threadId=root["id"], author=dict(kind="user" if i % 3 == 0 else "agent", id="u1" if i % 3 == 0 else "a1"), body=body, parts=[],
+                               createdAt=(start + timedelta(minutes=count + i)).strftime("%Y-%m-%dT%H:%M:%SZ")))
+        DATA["/api/channels/c1/messages"]["replyCounts"] = {root["id"]: replies}
+        Handler.thread = thread
+
+
+def add_real_history(count):
+    """A chat like the ones people have: long answers with headings, lists, tables, code, links and emoji, between
+    short lines, and one enormous message near the end (FreezeTests)."""
+    start = datetime(2026, 10, 1, tzinfo=timezone.utc)
+    prose = "The venue has a **step-free entrance**, a room for thirty, and `catering` from [next door](https://example.com/menu). "
+    table = "| Venue | Price | Seats |\n|---|---|---|\n" + "\n".join(f"| Hall {n} | ${n * 120} | {n * 10} |" for n in range(1, 16))
+    code = "```swift\n" + "\n".join(f"let value{n} = try await fetch(\"/api/items/{n}\") // 項目 {n}" for n in range(60)) + "\n```"
+    answer = "\n\n".join(["## What I found 🔎", prose * 6, "\n".join(f"- **Option {n}**: {prose}" for n in range(12)), table, code, prose * 8, "> " + prose * 3, "👨‍👩‍👧‍👦 " * 30])
+    messages = []
+    for i in range(count):
+        mine = i % 3 == 0
+        body = answer if i % 5 == 3 else f"See https://example.com/page-{i} and tell me 👍" if i % 5 == 1 else f"Message {i}: " + prose * (i % 4)
+        if i == count - 4:
+            body = "\n\n".join([answer] * 12)
+        if i == count - 1:
+            body = "This is the newest message"
+        messages.append(dict(id=f"h{i}", channelId="c1", author=dict(kind="user" if mine else "agent", id="u1" if mine else "a1"), body=body, parts=[],
+                             createdAt=(start + timedelta(minutes=i)).strftime("%Y-%m-%dT%H:%M:%SZ")))
+    DATA["/api/channels/c1/messages"] = dict(messages=messages, replyCounts={})
+
+
 class Handler(BaseHTTPRequestHandler):
+    streams = False
+    # how many pieces a streamed reply comes in, over two minutes
+    chunks = 1200
+    # the longest time the app's main thread didn't answer, and how many such stalls, since last asked (HangMeter)
+    hang = dict(worst=0, stalls=0)
+    quiet = False
+    arrivals = False
+    # seconds between two arriving messages
+    every = 14
+    paged = False
+    thread = []
+
+    def stream(self):
+        """A websocket on which Nova writes one long reply for two minutes: ten chunks a second (JumpTests), forty with --real."""
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+                          + base64.b64encode(hashlib.sha1(key.encode()).digest()).decode() + "\r\n\r\n").encode())
+        try:
+            for i in range(self.chunks):
+                words = f"Still writing, part {i}. " + ("\n\n" if i % 12 == 11 else "")
+                data = json.dumps(dict(type="run_event", runId="live1", agentId="a1", channelId="c1", threadId=None, event=dict(type="text", text=words))).encode()
+                size = bytes([len(data)]) if len(data) < 126 else bytes([126]) + struct.pack(">H", len(data))
+                self.wfile.write(b"\x81" + size + data)
+                self.wfile.flush()
+                time.sleep(120 / self.chunks)
+        except OSError:
+            pass
+        self.close_connection = True
+
+    def arrive(self):
+        """A websocket on which a new message lands every few seconds, from Nova and then from you (JumpTests)."""
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+                          + base64.b64encode(hashlib.sha1(key.encode()).digest()).decode() + "\r\n\r\n").encode())
+        try:
+            for i in range(1, 9):
+                time.sleep(self.every)
+                message = dict(id=f"new{i}", channelId="c1", author=dict(kind="agent", id="a1") if i % 2 else dict(kind="user", id="u1"), body=f"Arrived {i}", parts=[],
+                               createdAt=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+                data = json.dumps(dict(type="message", message=message)).encode()
+                size = bytes([len(data)]) if len(data) < 126 else bytes([126]) + struct.pack(">H", len(data))
+                self.wfile.write(b"\x81" + size + data)
+                self.wfile.flush()
+            while self.rfile.read(1):
+                pass
+        except OSError:
+            pass
+        self.close_connection = True
+
+    def silent(self):
+        """A websocket that says it's ready and then nothing, so no "Reconnecting" banner (screenshots)."""
+        key = self.headers["Sec-WebSocket-Key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+        self.wfile.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+                          + base64.b64encode(hashlib.sha1(key.encode()).digest()).decode() + "\r\n\r\n").encode())
+        try:
+            ready = b'{"type":"ready"}'
+            self.wfile.write(b"\x81" + bytes([len(ready)]) + ready)
+            self.wfile.flush()
+            while self.rfile.read(1):
+                pass
+        except OSError:
+            pass
+        self.close_connection = True
+
+    def history(self, query):
+        """The chat's (or a thread's) messages; with --paged, only the newest `limit` before `before`, as the hub does."""
+        page = DATA["/api/channels/c1/messages"]
+        messages = self.thread if "thread" in query else page["messages"]
+        if self.paged:
+            if "before" in query:
+                messages = [m for m in messages if m["createdAt"] < query["before"][0]]
+            messages = messages[-int(query.get("limit", ["80"])[0]):]
+        return dict(messages=messages, replyCounts=page["replyCounts"])
+
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/ws":
+            if self.streams:
+                return self.stream()
+            if self.arrivals:
+                return self.arrive()
+            if self.quiet:
+                return self.silent()
             self.send_error(426)
             return
         value = DATA.get(path)
+        if path == "/hang":
+            value = dict(Handler.hang)
+            Handler.hang.update(worst=0, stalls=0)
+        if path == "/api/channels/c1/messages":
+            value = self.history(parse_qs(urlparse(self.path).query))
         self.send_response(200 if value is not None else 404)
         self.send_header("Content-Type", "application/json")
         self.end_headers()
@@ -118,7 +256,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_error(404)
     def do_POST(self):
         path = urlparse(self.path).path
-        self.body()
+        sent = self.body()
+        if path == "/hang":
+            Handler.hang["worst"] = max(Handler.hang["worst"], sent.get("ms", 0))
+            Handler.hang["stalls"] += 1
+            print(datetime.now().strftime("%H:%M:%S"), "stall", sent.get("ms"), "ms", flush=True)
         if path.startswith("/api/changes/") and path.endswith("/undo"):
             for change in DATA["/api/changes"]:
                 if path == f"/api/changes/{change['id']}/undo":
@@ -133,7 +275,24 @@ if __name__ == "__main__":
     parser.add_argument("--port", type=int, default=18747)
     parser.add_argument("--empty", action="store_true")
     parser.add_argument("--agents", action="store_true", help="richer agent data: models, a computer, runs, people (for the agent screens)")
+    parser.add_argument("--history", type=int, default=0, help="fill the chat with this many messages (JumpTests)")
+    parser.add_argument("--real", action="store_true", help="with --history: long answers with tables, code, links and emoji instead (FreezeTests)")
+    parser.add_argument("--stream", action="store_true", help="an agent's reply streams into the chat (JumpTests)")
+    parser.add_argument("--thread", type=int, default=0, help="with --history: this many replies in a thread on one message")
+    parser.add_argument("--paged", action="store_true", help="honour limit and before, so Show earlier messages has something to load")
+    parser.add_argument("--arrive", action="store_true", help="a new message lands every few seconds (JumpTests)")
+    parser.add_argument("--every", type=int, default=14, help="with --arrive: seconds between messages; more than a test spends scrolling up, as each one brings the chat to its end")
+    parser.add_argument("--quiet", action="store_true", help="the websocket stays open and silent")
     args = parser.parse_args()
+    Handler.streams = args.stream
+    if args.real:
+        Handler.chunks = 4800
+    Handler.quiet = args.quiet
+    Handler.arrivals = args.arrive
+    Handler.every = args.every
+    Handler.paged = args.paged
+    if args.history:
+        add_real_history(args.history) if args.real else add_history(args.history, args.thread)
     if args.agents:
         add_agent_data()
     if args.empty:

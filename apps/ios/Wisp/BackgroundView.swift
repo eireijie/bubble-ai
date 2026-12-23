@@ -224,7 +224,7 @@ struct BackgroundView: View {
 
   private func allowanceRow(_ a: Allowance) -> some View {
     let mine = a.agents.first { $0.agentId == agent.id }
-    let share = a.dailyTokens.flatMap { daily in mine.map { Int((Double($0.tokens) / Double(daily) * 100).rounded()) } }
+    let share = a.dailyTokens.flatMap { daily in daily > 0 ? mine.map { Int((Double($0.tokens) / Double(daily) * 100).rounded()) } : nil }
     return HStack(spacing: 12) {
       Capsule().fill(Palette.separator).frame(width: 70, height: 8)
         .overlay(alignment: .leading) { Capsule().fill(agentTint(agent)).frame(width: 70 * min(1, Double(share ?? 0) / 100)) }

@@ -312,8 +312,7 @@ extension Store {
     #if DEBUG
     if let w = BubbleWork.debugWork, agent(agentId)?.status == .busy { return w }
     #endif
-    let runs = liveRuns.values.filter { $0.agentId == agentId }.sorted { $0.id < $1.id }
-    return BubbleWork.state(tool: runs.first?.tool, writing: runs.contains { !$0.text.isEmpty })
+    return liveLooks[agentId] ?? BubbleWork.state(tool: nil, writing: false)
   }
 }
 
@@ -409,7 +408,7 @@ struct LookPhoto: View {
     .accessibilityHidden(true)
     .task(id: id) {
       guard Self.loaded[id] == nil, let store else { return }
-      guard let url = try? await store.localFile(id, name: "face"), let picture = UIImage(contentsOfFile: url.path()) else { return }
+      guard let url = try? await store.localFile(id, name: "face"), let picture = await Picture.load(url, maxPixelSize: 512) else { return }
       Self.loaded[id] = picture
       image = picture
     }

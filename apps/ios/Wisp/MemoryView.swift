@@ -325,7 +325,7 @@ struct NoteEditor: View {
   @State private var content = ""
   @State private var message = ""
   @State private var action = FormAction()
-  @FocusState private var focused: Bool
+  @State private var focused = false
 
   private var valid: Bool { !path.trimmed.isEmpty && !path.trimmed.hasSuffix("/") && content.count <= 2_000_000 && message.count <= 200 }
   private var place: String { store.placeName(path).replacingOccurrences(of: "Shared with everyone", with: "Shared") }
@@ -345,10 +345,11 @@ struct NoteEditor: View {
         VStack(alignment: .leading, spacing: 12) {
           Text("Editing in \(place). Changes are saved as \(store.me?.preferredName ?? store.me?.name ?? "you").").font(.system(size: 13)).foregroundStyle(Palette.faint)
           if note == nil { TextField("Path", text: $path).textInputAutocapitalization(.never).autocorrectionDisabled().padding(14).background(Palette.card, in: RoundedRectangle(cornerRadius: 12)) }
-          TextEditor(text: $content).focused($focused).font(.system(size: 16, design: .monospaced)).foregroundStyle(Palette.text)
-            .scrollContentBackground(.hidden).frame(minHeight: 340).padding(12)
+          // a note can be pages long, and TextEditor measures all of it on every layout (see PlainTextBox)
+          PlainTextBox(placeholder: "", text: $content, font: .monospacedSystemFont(ofSize: 16, weight: .regular), lines: 17...22, focused: $focused, label: "Note content")
+            .padding(.horizontal, 17).padding(.vertical, 20)
             .background(Palette.card, in: RoundedRectangle(cornerRadius: Corner.card, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.cardBorder)).accessibilityLabel("Note content")
+    .overlay(RoundedRectangle(cornerRadius: Corner.card, style: .continuous).strokeBorder(Palette.cardBorder))
           TechnicalDetails(title: "More options") {
             TextField("Describe the change", text: $message).textFieldStyle(.roundedBorder)
           }.foregroundStyle(Palette.muted)

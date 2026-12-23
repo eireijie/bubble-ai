@@ -1,9 +1,67 @@
 # iPhone watchdog crash (0x8BADF00D) in long chats: fix notes
 
+Two rounds. The first (2026-12-21, below) made it rarer and shipped in 0.1.17. This one takes out what caused it.
+
+## 2026-12-23: the lists and the text box replaced
+
+Four reports from 0.1.17 (202612212327) on iOS 26.7.3, in six minutes on 2026-12-22, on four launches in a row. In
+each the chat had already frozen, and iOS ended the app as it was left:
+
+- two in `LazySubviewPlacements.updateValue` (`PositionState.mainID`, `motionVectors`): the chat's lazy list
+- two in `TextViewAdaptor._overrideSizeThatFits` → `enumerateCaretOffsets`: the message box, measuring the draft
+
+### What it does now
+
+- **The lists are plain stacks over a window of messages** (`MessageWindow.swift`), never lazy ones. A `LazyVStack`
+  anchored at the bottom guesses the heights of rows it hasn't built, and with rows this uneven it can go on
+  guessing. A plain stack measures everything it holds, so what it holds is bounded at both ends, by length of text as
+  well as number of messages: three pages, however long the chat and however far back you read.
+- **`PlaceKeeper` is the only thing that moves the scroll when the content changes size**, as UIKit sets the new size.
+  SwiftUI's own anchor does it differently on iOS 26 and 27. Never make a scroll anchor depend on where the scroll is:
+  that lays out without end.
+- **Boxes that can hold long text are TextKit 1** (`PlainTextBox.swift`). `TextField(axis: .vertical)` and `TextEditor`
+  are TextKit 2, and SwiftUI sizes them by walking every caret position of the text, several times per layout. Don't
+  use them for anything that can be long.
+- **One message is built at most 48 KB at a time** (`MarkdownText.shown`, "Show more"). The hub doesn't cap a reply.
+- **Pictures, files and videos are read and decoded away from the main thread**, and bounded (`Picture`, `Store.read`).
+
+### Measured
+
+The real chat screen on the iOS 26.5 simulator, built with release optimization: the longest the main thread was busy
+in one go (`ChatOpenTests`). iOS ends an app at 10 seconds.
+
+| | 0.1.17 | now |
+| --- | --- | --- |
+| Open a long chat with a 60,000-character draft | 59.7 s | 0.5 s |
+| Leave the app with that draft | 56.2 s | 0.6 s |
+| Leave the app from a long chat | 3.5 s | 0.6 s |
+
+### Crashes found by reading the code
+
+Not in any report, but each ended the app at once:
+
+- the microphone in the message box: the audio thread called a closure that belonged to the main actor
+  (`Dictation.tap`; `SuddenEndTests` fails without the fix)
+- a reply typed into a notification: UIKit's completion handler called off the main thread
+- places turned on: `CLMonitor` opened twice under one name at launch
+- a link to a picture with huge dimensions, and several long videos picked at once: out of memory
+- values that trapped: the same agent twice, a repeated header, a number too big for `Int`, a logo with a huge arc
+
+### Tests
+
+- `WindowScrollTests`: 400 messages scrolled up and down, thrown about, and jumped through; what's on screen must not
+  move by a point, and only a few pages may be built. Run it on every iOS version: 26 and 27 differ.
+- `ChatOpenTests`: how long the main thread is busy opening, leaving, reading back and typing.
+- `FreezeTests`, `JumpTests`, `ComposerStressTests`: the same with real gestures, against `Fixtures/hub.py`. The app
+  times its own main thread (`HangMeter`, debug builds with `BUBBLE_HANGS=1`).
+
+## 2026-12-21: the first round
+
+
 Branch `fix/ios-watchdog-crash`, from `origin/main` at `cc0f860a`. Pushed up to `d7bd2c8b` as draft PR #255;
 the review follow-ups below are local commits on top of it.
 
-## The crash
+### The crash
 
 Three TestFlight crash logs, build Wisp 0.1.16 (202612160040), iOS 26.7.3:
 

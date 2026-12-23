@@ -138,7 +138,8 @@ extension Store {
 
   func readChannel(_ id: String) async throws {
     try await fetch { try await $0.post("/api/channels/\(id)/read", ["at": Wire.now()]) }
-    if let i = channels.firstIndex(where: { $0.id == id }) { channels[i].unread = 0 }
+    // only when there was something unread: writing 0 over 0 redraws every message row (they read `channels`)
+    if let i = channels.firstIndex(where: { $0.id == id }), channels[i].unread != 0 { channels[i].unread = 0 }
   }
 
   func channelMembers(_ id: String) async throws -> [ChannelMember] {

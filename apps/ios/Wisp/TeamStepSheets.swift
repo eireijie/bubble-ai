@@ -280,11 +280,9 @@ private struct BigText: View {
   var id: String
   var limit = 8000
   var body: some View {
-    TextField(placeholder, text: Binding(get: { text }, set: { text = String($0.prefix(limit)) }), axis: .vertical)
-      .lineLimit(4...14)
-      .font(.system(size: 15)).foregroundStyle(Palette.text)
+    PlainTextBox(placeholder: placeholder, text: $text, lines: 4...14, identifier: id)
       .padding(18).frame(minHeight: 120, alignment: .topLeading)
-      .accessibilityIdentifier(id)
+      .onChange(of: text) { _, now in if now.count > limit { text = String(now.prefix(limit)) } }
   }
 }
 

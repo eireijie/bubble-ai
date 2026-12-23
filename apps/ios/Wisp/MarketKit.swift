@@ -247,7 +247,10 @@ struct MarketField: View {
       if let label { MarketLabel(label) }
       Group {
         if secure { RevealField(placeholder: placeholder, text: $text) }
-        else { TextField(placeholder, text: $text, axis: .vertical).lineLimit(lines) }
+        else if lines.upperBound > 1 {
+          // a skill can be pages long: never TextField(axis: .vertical) (see PlainTextBox)
+          PlainTextBox(placeholder: placeholder, text: $text, font: mono ? .monospacedSystemFont(ofSize: 15, weight: .regular) : .systemFont(ofSize: 15), lines: lines, label: label, plain: plain || mono)
+        } else { TextField(placeholder, text: $text) }
       }
       .font(.system(size: 15, design: mono ? .monospaced : .default))
       .textInputAutocapitalization(plain ? .never : nil)
