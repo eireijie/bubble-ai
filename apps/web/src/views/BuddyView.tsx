@@ -13,8 +13,22 @@ import { agentVar } from "../components/ui.tsx";
 import "./buddy.css";
 
 const desktop = window.wispDesktop?.buddy;
-/** The hub's limit for one file (apps/hub/src/api.ts). */
-const MAX_DROP = 100 * 1024 * 1024;
+/** What one drop may hold: the same limits as apps/desktop/src/attachments.cjs, which refuses anything over them. */
+export const DROP_LIMITS = { files: 20, each: 100 * 1024 * 1024, total: 200 * 1024 * 1024 };
+const MB = 1024 * 1024;
+
+/** Decide a drop before any bytes are read: the files to send, or why none are. Empty files are skipped. */
+export function checkDrop<T extends { size: number }>(files: T[]): { ok: true; files: T[] } | { ok: false; reason: string } {
+  if (files.length > DROP_LIMITS.files) return { ok: false, reason: `Up to ${DROP_LIMITS.files} files at a time.` };
+  const sendable = files.filter((f) => f.size > 0);
+  if (!sendable.length) return { ok: false, reason: files.length ? "Those files are empty." : "No files to send." };
+  if (sendable.some((f) => f.size > DROP_LIMITS.each)) return { ok: false, reason: `Files can be up to ${DROP_LIMITS.each / MB} MB each.` };
+  if (sendable.reduce((n, f) => n + f.size, 0) > DROP_LIMITS.total) return { ok: false, reason: `That's too much to drop at once — up to ${DROP_LIMITS.total / MB} MB in all.` };
+  return { ok: true, files: sendable };
+}
+
+/** A message on the bubble with no chat behind it, so no Open chat, Call or Review. */
+type PlainNotice = BuddyNotice & { plain?: true };
 
 export function BuddyView() {
   const agents = useStore((s) => s.agents);
@@ -22,7 +36,7 @@ export function BuddyView() {
   const approvals = useStore((s) => s.approvals);
   const computers = useStore((s) => s.computers);
   const [settings, setSettings] = useState<BuddySettings>({ agentId: null });
-  const [notice, setNotice] = useState<BuddyNotice | null>(null);
+  const [notice, setNotice] = useState<PlainNotice | null>(null);
   const [hovered, setHovered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [controlsHovered, setControlsHovered] = useState(false);
@@ -251,11 +265,15 @@ export function BuddyView() {
   const drop = async (e: DragEvent) => {
     e.preventDefault();
     setDropping(false);
-    const files = Array.from(e.dataTransfer.files).filter((f) => f.size > 0 && f.size <= MAX_DROP).slice(0, 20);
-    if (!files.length || !desktop?.drop) return;
+    if (!desktop?.drop) return;
+    const dropped = Array.from(e.dataTransfer.files);
+    if (!dropped.length) return;
+    const say = (id: string, text: string) => { setLeaving(false); setNotice({ id: `${id}:${Date.now()}`, agentId: selected.current ?? "", text, mood: "waiting", route: "", plain: true }); };
+    const checked = checkDrop(dropped);
+    if (!checked.ok) return say("drop-refused", checked.reason);
     try {
-      desktop.drop(await Promise.all(files.map(async (f) => ({ name: f.name, type: f.type, bytes: await f.arrayBuffer() }))));
-    } catch {} // a file that went away while it was read: nothing to send
+      desktop.drop(await Promise.all(checked.files.map(async (f) => ({ name: f.name, type: f.type, bytes: await f.arrayBuffer() }))));
+    } catch { say("drop-failed", "Couldn't read those files. Try dropping them again."); } // e.g. a file that went away while it was read
   };
   const mood = !connected ? "asleep" : notice?.mood ?? agentMood(agent, approvals, computers);
   const author = agents.find((a) => a.id === notice?.agentId);
@@ -266,11 +284,11 @@ export function BuddyView() {
         <div key={notice.id} data-buddy-hit role="group" aria-label={`${author?.name ?? "An agent"} says`} className="buddy-bubble" data-leaving={leaving ? "true" : undefined} style={agentVar(author)} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setHovered(true)} onBlur={() => setHovered(false)}>
           <span className="buddy-bubble-heading"><span className="buddy-author agent-ink">{author?.name ?? "An agent"}</span></span>
           <span className="buddy-message" role="status">{notice.text}</span>
-          <span className="buddy-chips">
+          {!notice.plain && <span className="buddy-chips">
             <button type="button" className={notice.mood === "waiting" ? "buddy-chip" : "buddy-chip on"} onClick={open}>Open chat</button>
             {author && <button type="button" className="buddy-chip" onClick={startCall}><Phone size={13} /> Call</button>}
             {notice.mood === "waiting" && <button type="button" className="buddy-chip on" onClick={open}>Review</button>}
-          </span>
+          </span>}
         </div>
       )}
       {agent && connected && <button data-buddy-hit className="buddy-call" aria-label={`Call ${agent.name}`} title={`Call ${agent.name}`} onClick={startCall}><Phone size={16} /></button>}
