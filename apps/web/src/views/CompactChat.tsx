@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Maximize2, Pin, PinOff, X } from "lucide-react";
 import { expandRoute, runLaunch } from "../desktopLaunch.ts";
+import type { LaunchRequest } from "../desktop.ts";
 import { href, type Route } from "../router.ts";
 import { useNames, useStore } from "../store.ts";
 import { Loader, cx } from "../components/ui.tsx";
@@ -8,6 +9,12 @@ import { ChannelView } from "./ChannelView.tsx";
 import "./compact.css";
 
 type ChatRoute = Extract<Route, { view: "chat" }>;
+
+/** The reason a launch failed, when it's short enough to show. */
+const failReason = (e: unknown) => {
+  const m = e instanceof Error ? e.message.trim() : "";
+  return m && m.length <= 100 ? (/[.!?]$/.test(m) ? m : `${m}.`) : "";
+};
 
 /**
  * A compact single-chat window of the desktop app: one chat, the same message list and composer as
@@ -27,18 +34,29 @@ export function CompactChat({ route }: { route: Route }) {
   const agentId = channel?.kind === "dm" ? (channel.name.split(":").pop() ?? null) : null;
   const title = agentId ? (names.agent(agentId)?.name ?? "Chat") : (channel?.name ?? "Bubble AI");
 
+  // a request that couldn't open its chat stays here (files and all) so Retry can run it again
+  const [failed, setFailed] = useState<{ req: LaunchRequest; reason: string } | null>(null);
+  const latest = useRef(0);
+  const launch = (req: LaunchRequest) => {
+    const mine = ++latest.current; // a newer request replaces this one's outcome
+    setFailed(null);
+    setProblem(null);
+    runLaunch(req, (target) => location.replace(href(target))).then(
+      (id) => { if (latest.current === mine && !id) setProblem("There's no agent to chat with yet."); },
+      (e) => { if (latest.current === mine) setFailed({ req, reason: failReason(e) }); },
+    );
+  };
+
   // what this window was opened for (an agent's chat, files to attach, a call): taken once, and again when more arrives
   useEffect(() => {
     if (!bridge) return;
     let live = true;
     const take = () =>
       bridge.take().then(
-        async (r) => {
+        (r) => {
           if (!live || !r) return;
           setPinned(r.pinned);
-          if (!r.request) return;
-          const id = await runLaunch(r.request, (target) => location.replace(href(target)));
-          if (live && !id) setProblem("There's no agent to chat with yet.");
+          if (r.request) launch(r.request);
         },
         (e) => live && setProblem((e as Error).message),
       );
@@ -46,6 +64,7 @@ export function CompactChat({ route }: { route: Route }) {
     const off = bridge.onPending(() => void take());
     return () => {
       live = false;
+      latest.current++;
       off();
     };
   }, [bridge]);
@@ -83,9 +102,34 @@ export function CompactChat({ route }: { route: Route }) {
         )}
       </header>
       <div className="relative flex-1 min-h-0 flex flex-col">
+        {/* a request that failed while this window already shows a chat: said above it, not hidden behind it */}
+        {chat && failed && (
+          <div className="compact-failed" role="alert">
+            <span className="min-w-0 flex-1">
+              Couldn't open that chat.
+              {failed.reason && <> {failed.reason}</>}
+            </span>
+            <button type="button" className="compact-retry" onClick={() => launch(failed.req)}>
+              Retry
+            </button>
+            <button type="button" className="compact-btn" onClick={() => setFailed(null)} aria-label="Dismiss" title="Dismiss">
+              <X size={14} strokeWidth={1.8} />
+            </button>
+          </div>
+        )}
         {chat ? (
           <div className="type-chat contents">
             <ChannelView route={chat} />
+          </div>
+        ) : failed ? (
+          <div className="compact-problem">
+            <p>
+              Couldn't open this chat.
+              {failed.reason && <> {failed.reason}</>}
+            </p>
+            <button type="button" className="compact-retry" onClick={() => launch(failed.req)}>
+              Retry
+            </button>
           </div>
         ) : problem ? (
           <p className="m-auto px-6 text-center text-sm text-muted">{problem}</p>

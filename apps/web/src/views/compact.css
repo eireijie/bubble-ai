@@ -17,3 +17,8 @@
 .compact-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 /* the chat's floating header starts under the slim one, not under the window's own title bar */
 .compact-chat .chat-top { padding-top: 0.5rem; }
+.compact-problem { margin: auto; padding: 0 24px; display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; font-size: 13px; color: var(--muted); }
+.compact-retry { height: 28px; padding: 0 12px; border-radius: 6px; font-size: 13px; font-weight: 500; color: var(--ink); background: var(--hover); }
+.compact-retry:hover { background: var(--side-active); }
+.compact-retry:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.compact-failed { display: flex; align-items: center; gap: 8px; padding: 6px 8px 6px 12px; font-size: 13px; color: var(--ink); background: var(--hover); }
