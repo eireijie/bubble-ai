@@ -123,10 +123,28 @@ module.exports = function deskBuddy({ config, save, mainWindow, open, refresh })
     config.buddyAgents = { ...config.buddyAgents, [origin]: id };
     save(); sync(); refresh();
   };
+  const setOverFullscreen = (on) => {
+    config.buddyOverFullscreen = on;
+    remember(); destroy(); save(); sync(); refresh();
+  };
   return {
     ready,
     connect(url) { if (origin !== url) { destroy(); agents = []; leadId = null; origin = url; } },
     destroy,
+    /** What Settings shows: whether there is a bubble to show (the mod is on), whether it shows, and for whom. */
+    state: () => ({
+      available: agents.length > 0,
+      shown: config.buddyEnabled !== false,
+      agentId: choice(),
+      agents: agents.map(({ id, name }) => ({ id, name })),
+      // only a Mac can float it over another app's full screen
+      overFullscreen: process.platform === "darwin" ? overFullscreen() : null,
+    }),
+    /** Change it from Settings: shown or hidden, whose bubble (null: the lead or first agent), over full screen. */
+    set({ shown, agentId, overFullscreen: over } = {}) {
+      if (typeof over === "boolean" && process.platform === "darwin" && over !== overFullscreen()) setOverFullscreen(over);
+      if (agentId !== undefined || typeof shown === "boolean") choose(agentId === undefined ? choice() : agentId, typeof shown === "boolean" ? shown : config.buddyEnabled !== false);
+    },
     // the page sends no agents while the Desk buddy mod is off (or nobody is signed in): no menu then
     menu: () => ({ label: "Desk buddy", visible: agents.length > 0, submenu: [
       { label: "Off", type: "radio", checked: config.buddyEnabled === false, click: () => choose(choice(), false) },
@@ -135,8 +153,7 @@ module.exports = function deskBuddy({ config, save, mainWindow, open, refresh })
       ...(process.platform === "darwin" ? [
         { type: "separator" },
         { label: "Show over fullscreen apps", type: "checkbox", checked: overFullscreen(), click: (i) => {
-          config.buddyOverFullscreen = i.checked;
-          remember(); destroy(); save(); sync(); refresh();
+          setOverFullscreen(i.checked);
         } },
       ] : []),
     ] }),

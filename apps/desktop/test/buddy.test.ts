@@ -124,6 +124,26 @@ describe("native desk buddy", () => {
     f.buddy.destroy();
   });
 
+  it("tells Settings what it shows and takes its choices: hidden, whose bubble, over full screen", () => {
+    const f = fixture();
+    expect(f.buddy.state()).toEqual({ available: true, shown: true, agentId: null, agents: [{ id: "first", name: "First" }, { id: "lead", name: "Lead" }], overFullscreen: false });
+    f.buddy.set({ shown: false });
+    expect(f.config.buddyEnabled).toBe(false);
+    expect(f.win.destroy).toHaveBeenCalled();
+    f.buddy.set({ agentId: "first", shown: true });
+    expect(f.config).toMatchObject({ buddyEnabled: true, buddyAgents: { "http://hub": "first" } });
+    expect(f.buddy.state()).toMatchObject({ shown: true, agentId: "first" });
+    f.buddy.set({ overFullscreen: true });
+    expect(f.config.buddyOverFullscreen).toBe(true);
+    expect(f.windows.at(-1)!.options.type).toBe("panel");
+    f.buddy.destroy();
+    const pc = fixture({}, "win32");
+    expect(pc.buddy.state().overFullscreen).toBeNull();
+    pc.buddy.set({ overFullscreen: true });
+    expect(pc.config.buddyOverFullscreen).toBeUndefined();
+    pc.buddy.destroy();
+  });
+
   it("only accepts buddy controls from its own main frame and validates navigation", () => {
     const f = fixture();
     f.send(f.main, "open", "#/tasks");

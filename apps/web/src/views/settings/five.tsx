@@ -12,6 +12,7 @@ import { thinksValue, useAgentDefaults, useDefaultDeviceChoices, type AgentDefau
 import { AwayRow, DevicesRows, McpValue, PickSwitch } from "./devices.tsx";
 import { MemoryFolderValue } from "./memory.tsx";
 import { VoiceValue } from "./voice.tsx";
+import { ThisComputerRows } from "./thisComputer.tsx";
 import { compact } from "./usage.tsx";
 import { Select, Toggle } from "./parts.tsx";
 import { FiveContext, Group, Note, SRow, Seg } from "./rows.tsx";
@@ -219,6 +220,7 @@ export function ComputersFive() {
   return (
     <>
       <DevicesRows />
+      <ThisComputerRows />
       <Group>
         <AwayRow expanded={five.landed === "away"} />
         <SRow id="phone" />

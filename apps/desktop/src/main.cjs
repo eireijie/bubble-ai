@@ -24,6 +24,7 @@ const { Discovery, JoinClient } = require("./join.cjs");
 const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
 const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = require("./trust.cjs");
 const downloads = require("./downloads.cjs");
+const { createDesktopSettings } = require("./desktop-settings.cjs");
 
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
@@ -1258,6 +1259,29 @@ ipcMain.handle("removal:open", async (e) => {
 ipcMain.handle("updates:status", (e) => (fromHub(e) ? updater.status() : null));
 ipcMain.handle("updates:check", (e) => (fromHub(e) ? updater.checkQuietly() : null));
 ipcMain.handle("updates:restart", (e) => (fromHub(e) ? updater.restart() : null));
+// Settings › Devices and Settings › About: everything the menu bar icon used to hold, read and changed here
+const desktopSettings = createDesktopSettings({
+  platform: process.platform,
+  config, save, refresh, hubLine, deviceLine,
+  hubOrigin: () => hubOrigin,
+  addresses: () => reachableAddresses(PORT),
+  node: () => engine.readNodeConfig(),
+  deviceRunning: () => device.running(),
+  deviceBy: () => deviceBy,
+  deviceWaiting: () => deviceWaiting,
+  deviceHere: () => deviceHere(engine.readNodeConfig()),
+  connectDevice: () => startDevice(),
+  disconnectDevice: () => stopDevice(),
+  setDeviceFlag,
+  screenCode: (change) => showCodeWindow(change),
+  pendingCloud: () => showPendingCloud(),
+  anotherServer: () => showAnotherServer(),
+  showLogs: () => shell.openPath(logDir),
+  copy: (text) => clipboard.writeText(text),
+  buddy,
+});
+ipcMain.handle("desktop-settings:state", (e) => (fromHub(e) ? desktopSettings.state() : null));
+ipcMain.handle("desktop-settings:act", (e, action, value) => (fromHub(e) ? desktopSettings.act(action, value) : null));
 ipcMain.handle("desktop:connect-device", (e, claim) => (fromHub(e) ? startDevice({ confirmed: !!claim, claim: claim && typeof claim.token === "string" ? { token: claim.token, name: String(claim.name || "") } : null }) : null));
 
 // ---------------------------------------------------------------- lifecycle

@@ -20,7 +20,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const showNotification = vi.fn();
   const showMessageBox = vi.fn();
   const updater = { menu: () => [], start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
-  const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn() };
+  const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn(), state: vi.fn(() => ({ available: false, shown: true, agentId: null, agents: [], overFullscreen: null })), set: vi.fn() };
   class Window extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
       mainFrame: { url: "https://hub/" },
@@ -589,5 +589,34 @@ describe("Download in the desktop app", () => {
     expect(dir()).toBe("/desktop-test");
     done("/desktop-test/x.zip", false);
     expect(f.showNotification).toHaveBeenCalled();
+  });
+});
+
+describe("the tray's switches in Bubble AI's own Settings", () => {
+  const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
+
+  it("answers only the hub's own page", async () => {
+    const f = fixture();
+    f.main.init();
+    f.windows[0].webContents.mainFrame.url = "https://elsewhere.example/";
+    expect(await f.handlers.get("desktop-settings:state")!(hubEvent(f))).toBeNull();
+    expect(await f.handlers.get("desktop-settings:act")!(hubEvent(f), "paused", true)).toBeNull();
+    expect(f.cfg.paused).toBeUndefined();
+  });
+
+  it("reports this computer as the tray did, and changes its switches in node.json", async () => {
+    const f = fixture();
+    f.main.init();
+    f.cfg.hub = "https://hub";
+    f.main.byApp();
+    const state = await f.handlers.get("desktop-settings:state")!(hubEvent(f));
+    expect(state.device).toMatchObject({ isDevice: true, on: true, service: false, canConnect: true });
+    expect(state.device.status).toBe(f.main.deviceLine());
+    const after = await f.handlers.get("desktop-settings:act")!(hubEvent(f), "paused", true);
+    expect(f.cfg.paused).toBe(true);
+    expect(after.device.paused).toBe(true);
+    await f.handlers.get("desktop-settings:act")!(hubEvent(f), "autoUpdate", false);
+    expect(f.savedConfig().autoUpdate).toBe(false);
+    expect(await f.handlers.get("desktop-settings:act")!(hubEvent(f), "autoUpdate", "no")).toBeNull();
   });
 });

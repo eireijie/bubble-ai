@@ -24,6 +24,58 @@ export interface BuddySettings {
   agentId: string | null;
 }
 
+/** This computer, as the desktop app sees it: everything its menu bar icon used to hold. */
+export interface DesktopSettingsState {
+  platform: string;
+  server: {
+    /** "Server running on this computer", "Joined home:4747"… */
+    status: string;
+    mode: "local" | "remote" | null;
+    /** where other computers join a server running here */
+    addresses: string[];
+    /** a cloud server that was made but didn't finish setting up */
+    pendingCloud: boolean;
+  };
+  device: {
+    status: string;
+    on: boolean;
+    waiting: boolean;
+    /** run by `bubble-ai service install node`: only the service turns it off */
+    service: boolean;
+    canConnect: boolean;
+    isDevice: boolean;
+    shareScreen: boolean;
+    screenCode: boolean;
+    paused: boolean;
+  };
+  updates: { auto: boolean };
+  bubble: {
+    /** the Desk buddy item is added (the page sends the app its agents) */
+    available: boolean;
+    shown: boolean;
+    /** whose bubble; null is the lead (or first) agent */
+    agentId: string | null;
+    agents: { id: string; name: string }[];
+    /** null where it can't (only a Mac floats it over full-screen apps) */
+    overFullscreen: boolean | null;
+  };
+}
+
+export type DesktopSettingsAction =
+  | ["copyAddress", string]
+  | ["connectDevice"]
+  | ["disconnectDevice"]
+  | ["shareScreen", boolean]
+  | ["screenCode"]
+  | ["paused", boolean]
+  | ["pendingCloud"]
+  | ["anotherServer"]
+  | ["autoUpdate", boolean]
+  | ["showLogs"]
+  | ["bubbleShown", boolean]
+  | ["bubbleAgent", string | null]
+  | ["bubbleOverFullscreen", boolean];
+
 declare global {
   interface Window {
     wispDesktop?: {
@@ -57,6 +109,11 @@ declare global {
       removal?: {
         available(): Promise<boolean>;
         open(): Promise<void>;
+      };
+      /** this computer's switches that once lived only in the menu bar icon (older apps don't have it) */
+      settings?: {
+        state(): Promise<DesktopSettingsState | null>;
+        act(...action: DesktopSettingsAction): Promise<DesktopSettingsState | null>;
       };
       updates: {
         status(): Promise<DesktopUpdate | null>;

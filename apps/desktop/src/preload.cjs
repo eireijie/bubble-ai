@@ -29,6 +29,11 @@ contextBridge.exposeInMainWorld("wispDesktop", {
     available: () => ipcRenderer.invoke("removal:available"),
     open: () => ipcRenderer.invoke("removal:open"),
   },
+  /** this computer's switches that once lived only in the menu bar icon (Settings › Devices and About) */
+  settings: {
+    state: () => ipcRenderer.invoke("desktop-settings:state"),
+    act: (action, value) => ipcRenderer.invoke("desktop-settings:act", action, value),
+  },
   updates: {
     status: () => ipcRenderer.invoke("updates:status"),
     check: () => ipcRenderer.invoke("updates:check"),
