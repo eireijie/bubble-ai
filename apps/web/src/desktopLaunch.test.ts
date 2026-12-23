@@ -64,6 +64,14 @@ describe("expanding a compact window", () => {
     expect(expandRoute({ view: "chat", channelId: "c1", threadId: "t9" })).toBe("#/c/c1/t/t9");
   });
 
+  it("keeps the message it's on, only when that id is safe, and never a call", () => {
+    expect(expandRoute({ view: "chat", channelId: "c1", threadId: null, messageId: "m7" })).toBe("#/c/c1/m/m7");
+    expect(expandRoute({ view: "chat", channelId: "c1", threadId: "t9", messageId: "m7" })).toBe("#/c/c1/t/t9/m/m7");
+    for (const bad of ["", "a/b", "a b", "a\nb", "x".repeat(201)])
+      expect(expandRoute({ view: "chat", channelId: "c1", threadId: "t9", messageId: bad })).toBe("#/c/c1/t/t9");
+    expect(expandRoute({ view: "chat", channelId: "c1", threadId: null, messageId: "m7", call: true })).toBe("#/c/c1/m/m7");
+  });
+
   it("lands the main window on that thread, not the chat's top", () => {
     expect(launchTarget({ route: "#/c/c1/t/t9", call: false }, "c1")).toEqual({ view: "chat", channelId: "c1", threadId: "t9" });
     expect(launchTarget({ route: "#/c/c1", call: false }, "c1")).toEqual({ view: "chat", channelId: "c1", threadId: null });

@@ -87,5 +87,9 @@ export function useDesktopLaunches(ready: boolean) {
   }, [ready]);
 }
 
-/** A compact window's chat, as an address for the main window: the chat, or the thread open in it (never a call). */
-export const expandRoute = (r: Extract<Route, { view: "chat" }>) => href({ view: "chat", channelId: r.channelId, threadId: r.threadId });
+/** A message id that is safe to put in an address: plain text, no slash, space or control character. */
+const validMessageId = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 200 && !/[\/\s\u0000-\u001f\u007f]/.test(id);
+
+/** A compact window's chat, as an address for the main window: the chat, the thread open in it and the message it's on (never a call). */
+export const expandRoute = (r: Extract<Route, { view: "chat" }>) =>
+  href({ view: "chat", channelId: r.channelId, threadId: r.threadId, ...(validMessageId(r.messageId) ? { messageId: r.messageId } : {}) });
