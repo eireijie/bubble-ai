@@ -27,6 +27,8 @@ type Row = {
   type: VaultItemType;
   name: string;
   site: string | null;
+  url: string | null;
+  tags_json: string;
   username: string | null;
   hosts_json: string;
   keys_json: string;
@@ -45,18 +47,41 @@ interface Secret {
   values?: Record<string, string>;
   /** note */
   body?: string;
+  /** login: free text (recovery codes and the like) */
+  notes?: string;
 }
 
 export interface VaultItemInput {
   type: VaultItemType;
   name: string;
   site?: string | null;
+  /** login: the full address (http or https); a site is worked out from it when none is given */
+  url?: string | null;
   username?: string | null;
   password?: string;
   totp?: string | null;
   values?: Record<string, string>;
   hosts?: string[];
   body?: string;
+  /** login: sealed free text; null clears it */
+  notes?: string | null;
+  tags?: string[];
+}
+
+const MAX_TAGS = 20;
+const MAX_TAG = 40;
+const NO_SITE = "this login has no website saved; add one in the Vault";
+
+/** Trim, drop empties, dedupe ignoring case (the first spelling wins); at most 20 tags of 40 characters, no commas. */
+export function cleanTags(tags: string[]): string[] {
+  const out: string[] = [];
+  for (const t of tags.map((x) => x.trim()).filter(Boolean)) {
+    if (t.length > MAX_TAG) throw new VaultError(`a tag can be at most ${MAX_TAG} characters`);
+    if (t.includes(",")) throw new VaultError("a tag can't contain a comma");
+    if (!out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+  }
+  if (out.length > MAX_TAGS) throw new VaultError(`at most ${MAX_TAGS} tags`);
+  return out;
 }
 
 /** After a yes, using the same item again (a sign-in over two pages, a second request) doesn't ask again. */
@@ -97,6 +122,9 @@ export class VaultItems {
       type: r.type,
       name: r.name,
       site: r.site,
+      url: r.url,
+      tags: JSON.parse(r.tags_json || "[]"),
+      hasNotes: !!s.notes,
       username: r.username,
       hasTotp: !!s.totp,
       keys: JSON.parse(r.keys_json),
@@ -124,13 +152,25 @@ export class VaultItems {
     const name = input.name.trim();
     if (!name) throw new VaultError("give it a name");
     let site: string | null = null;
+    let url: string | null = null;
     let username: string | null = null;
     let hosts: string[] = [];
     let keys: string[] = [];
     const secret: Secret = {};
     if (input.type === "login") {
-      site = siteOf(input.site ?? "");
-      if (!site) throw new VaultError(`"${input.site ?? ""}" isn't a website address`);
+      const given = input.site || input.url;
+      if (given) {
+        site = siteOf(given);
+        if (!site) throw new VaultError("that isn't a website address");
+      }
+      if (input.url) {
+        let u: URL | undefined;
+        try {
+          u = new URL(input.url.trim());
+        } catch {}
+        if (!u || (u.protocol !== "http:" && u.protocol !== "https:")) throw new VaultError("the address must start with http:// or https://");
+        url = u.href;
+      }
       username = (input.username ?? "").trim() || null;
       const password = input.password ?? prev?.secret.password ?? "";
       if (!password) throw new VaultError("a login needs a password");
@@ -144,7 +184,9 @@ export class VaultItems {
         }
         secret.totp = totp;
       }
-      hosts = [site];
+      const notes = input.notes === null ? undefined : input.notes !== undefined ? input.notes : prev?.secret.notes;
+      if (notes) secret.notes = notes;
+      hosts = site ? [site] : [];
       keys = ["username", "password"];
     } else if (input.type === "credential") {
       const prevValues = prev?.secret.values ?? {};
@@ -162,7 +204,8 @@ export class VaultItems {
       secret.body = input.body ?? prev?.secret.body ?? "";
       if (!secret.body.trim()) throw new VaultError("a note needs some text");
     }
-    return { name, site, username, hosts, keys, secret };
+    const tags = cleanTags(input.tags ?? (prev ? (JSON.parse(prev.row.tags_json || "[]") as string[]) : []));
+    return { name, site, url, tags, username, hosts, keys, secret };
   }
 
   create(workspaceId: string, userId: string, input: VaultItemInput): VaultItemSummary {
@@ -170,25 +213,78 @@ export class VaultItems {
     const itemId = id("vlt");
     const at = now();
     this.db
-      .prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(itemId, workspaceId, input.type, s.name, s.site, s.username, JSON.stringify(s.hosts), JSON.stringify(s.keys), this.hub.secrets.seal(s.secret), userId, at, at);
+      .prepare("INSERT INTO vault_items (id, workspace_id, type, name, site, url, tags_json, username, hosts_json, keys_json, sealed, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(itemId, workspaceId, input.type, s.name, s.site, s.url, JSON.stringify(s.tags), s.username, JSON.stringify(s.hosts), JSON.stringify(s.keys), this.hub.secrets.seal(s.secret), userId, at, at);
     this.version++;
     this.audit(workspaceId, vaultRef(itemId), s.name, "create", null, { kind: "user", id: userId });
     return this.get(workspaceId, itemId)!;
   }
 
-  /** Change an item; a secret left out (or sent back masked) keeps what was saved. Its type stays. */
+  /**
+   * Change an item. A field left out (undefined) keeps what was saved; null clears a url or notes, [] clears
+   * tags, and a password left empty or sent back masked keeps the saved one. Its type stays. Nothing
+   * changed: nothing is written or audited. The audit line names the fields that changed, never a value.
+   */
   update(workspaceId: string, userId: string, itemId: string, patch: Partial<Omit<VaultItemInput, "type">>): VaultItemSummary {
     const r = this.row(workspaceId, itemId);
     if (!r) throw new VaultError("no such item", 404);
     const prev = { row: r, secret: this.secret(r) };
-    const s = this.shape({ type: r.type, name: patch.name ?? r.name, site: patch.site ?? r.site, username: patch.username !== undefined ? patch.username : r.username, password: patch.password || undefined, totp: patch.totp, values: patch.values, hosts: patch.hosts, body: patch.body }, prev);
+    const masked = !patch.password || /^•+$/.test(patch.password);
+    const s = this.shape(
+      {
+        type: r.type,
+        name: patch.name ?? r.name,
+        site: patch.site ?? r.site,
+        url: patch.url !== undefined ? patch.url : r.url,
+        username: patch.username !== undefined ? patch.username : r.username,
+        password: masked ? undefined : patch.password,
+        totp: patch.totp,
+        values: patch.values,
+        hosts: patch.hosts,
+        body: patch.body,
+        notes: patch.notes,
+        tags: patch.tags,
+      },
+      prev,
+    );
+    const old = prev.secret;
+    const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+    const sorted = (o?: Record<string, string>) => Object.entries(o ?? {}).sort(([a], [b]) => a.localeCompare(b));
+    const changed = [
+      s.name !== r.name && "name",
+      s.site !== r.site && "site",
+      s.url !== r.url && "url",
+      s.username !== r.username && "username",
+      s.secret.password !== old.password && "password",
+      s.secret.totp !== old.totp && "totp",
+      (s.secret.notes ?? "") !== (old.notes ?? "") && "notes",
+      !same(s.tags, JSON.parse(r.tags_json || "[]")) && "tags",
+      !same(sorted(s.secret.values), sorted(old.values)) && "values",
+      r.type === "credential" && !same(s.hosts, JSON.parse(r.hosts_json)) && "hosts",
+      (s.secret.body ?? "") !== (old.body ?? "") && "body",
+    ].filter((x): x is string => !!x);
+    if (!changed.length) return this.view(r);
     this.db
-      .prepare("UPDATE vault_items SET name = ?, site = ?, username = ?, hosts_json = ?, keys_json = ?, sealed = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
-      .run(s.name, s.site, s.username, JSON.stringify(s.hosts), JSON.stringify(s.keys), this.hub.secrets.seal(s.secret), now(), itemId, workspaceId);
+      .prepare("UPDATE vault_items SET name = ?, site = ?, url = ?, tags_json = ?, username = ?, hosts_json = ?, keys_json = ?, sealed = ?, updated_at = ? WHERE id = ? AND workspace_id = ?")
+      .run(s.name, s.site, s.url, JSON.stringify(s.tags), s.username, JSON.stringify(s.hosts), JSON.stringify(s.keys), this.hub.secrets.seal(s.secret), now(), itemId, workspaceId);
     this.version++;
-    this.audit(workspaceId, vaultRef(itemId), s.name, "update", null, { kind: "user", id: userId });
+    this.audit(workspaceId, vaultRef(itemId), s.name, "update", null, { kind: "user", id: userId }, `changed ${changed.join(", ")}`);
     return this.get(workspaceId, itemId)!;
+  }
+
+  /**
+   * An item already saved that a new one would repeat, for imports. A login: the same site (or the same
+   * name when it has no site) and the same username, ignoring case. Anything else: the same type and name.
+   */
+  findDuplicate(workspaceId: string, item: { type: VaultItemType; name: string; site?: string | null; url?: string | null; username?: string | null }): VaultItemSummary | undefined {
+    const lc = (x?: string | null) => (x ?? "").trim().toLowerCase();
+    const rows = (this.db.prepare("SELECT * FROM vault_items WHERE workspace_id = ? AND type = ? ORDER BY created_at, rowid").all(workspaceId, item.type) as Row[]);
+    let hit: Row | undefined;
+    if (item.type === "login") {
+      const site = siteOf(item.site || item.url || "");
+      hit = rows.find((r) => (site ? lc(r.site) === site : lc(r.name) === lc(item.name)) && lc(r.username) === lc(item.username));
+    } else hit = rows.find((r) => lc(r.name) === lc(item.name));
+    return hit ? this.view(hit) : undefined;
   }
 
   /** Startup: seal any item an older version left as plain text. Returns how many. */
@@ -206,11 +302,11 @@ export class VaultItems {
   }
 
   /** The owner looks at an item's saved values. The only way out for a value; it leaves an audit line (never the value). */
-  reveal(workspaceId: string, userId: string, itemId: string): { id: string; type: VaultItemType; password?: string; totp?: string; values?: Record<string, string>; body?: string } {
+  reveal(workspaceId: string, userId: string, itemId: string, why?: string): { id: string; type: VaultItemType; password?: string; totp?: string; values?: Record<string, string>; body?: string; notes?: string } {
     const r = this.row(workspaceId, itemId);
     if (!r) throw new VaultError("no such item", 404);
     const s = this.secret(r);
-    this.audit(workspaceId, vaultRef(itemId), r.name, "reveal", null, { kind: "user", id: userId }, "");
+    this.audit(workspaceId, vaultRef(itemId), r.name, "reveal", null, { kind: "user", id: userId }, why === "edit" ? "to edit" : "");
     return { id: r.id, type: r.type, ...s };
   }
 
@@ -419,6 +515,7 @@ export class VaultItems {
   async fillLogin(agent: Agent, itemId: string, requestedBy: string | null): Promise<{ status: "filled" | "not_filled" | "asked"; message: string; approvalId?: string }> {
     const r = this.row(agent.workspaceId, itemId);
     if (!r || r.type !== "login") throw new VaultError("no such login", 404);
+    if (!r.site) throw new VaultError(NO_SITE, 409);
     const got = this.use(agent, r, requestedBy, `sign in to ${r.site}`);
     if (!got.ok) return { status: "asked", approvalId: got.asked, message: got.message };
     const result = await this.fill(agent, r, got.secret);
@@ -426,6 +523,7 @@ export class VaultItems {
   }
 
   private async fill(agent: Agent, r: Row, s: Secret): Promise<LoginFillResult> {
+    if (!r.site) throw new VaultError(NO_SITE, 409);
     const comp = this.vmOf(agent, "Signing in");
     const otp = s.totp ? totpCode(s.totp) : undefined;
     const result = (await this.hub.computers.act(comp, { action: "fill_login", site: r.site!, username: r.username ?? "", password: s.password ?? "", ...(otp ? { otp } : {}) }, { kind: "agent", id: agent.id })) as LoginFillResult;
@@ -448,6 +546,7 @@ export class VaultItems {
     } catch {
       throw new VaultError(`"${req.url}" isn't a full address (https://…)`);
     }
+    if (r.type === "login" && !r.hosts.length) throw new VaultError(NO_SITE, 409);
     const hosts = r.hosts;
     const host = url.hostname.toLowerCase().replace(/^www\./, "");
     if (!hosts.some((h) => hostAllowed(host, h)))
@@ -555,6 +654,11 @@ export class VaultItems {
       const why = (err as Error).message.replace(/\.$/, "");
       return err instanceof LoginError ? `Allowed, but ${why[0].toLowerCase()}${why.slice(1)}.` : `Allowed, but filling it didn't work: ${why}. Call login_fill again once its sign-in page is open.`;
     }
+  }
+
+  /** Every item with its saved values, for the owner's export. Writes no audit line itself: the export route writes one. */
+  exportAll(workspaceId: string): Array<VaultItemSummary & { secret: { password?: string; totp?: string; values?: Record<string, string>; body?: string; notes?: string } }> {
+    return (this.db.prepare("SELECT * FROM vault_items WHERE workspace_id = ? ORDER BY name COLLATE NOCASE").all(workspaceId) as Row[]).map((r) => ({ ...this.view(r), secret: { ...this.secret(r) } }));
   }
 }
 

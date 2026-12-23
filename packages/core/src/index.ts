@@ -28,3 +28,4 @@ export * from "./outside.ts";
 export * from "./usage-limits.ts";
 export * from "./role-phrase.ts";
 export * from "./vault-refs.ts";
+export * from "./password-gen.ts";

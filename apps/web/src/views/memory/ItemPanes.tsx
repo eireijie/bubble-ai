@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Check, Copy, Download, Eye, EyeOff, FileText, KeyRound, KeySquare, Paperclip, Search, StickyNote } from "lucide-react";
+import { Check, Copy, Download, Eye, EyeOff, FileText, KeyRound, KeySquare, MoreHorizontal, Paperclip, Pencil, Plus, Search, StickyNote, Trash2 } from "lucide-react";
 import { formatVaultRef, type VaultItemSummary, type VaultItemType } from "@bubble-ai/core";
 import { api, fileUrl } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { copyText } from "../../clipboard.ts";
-import { cx, timeAgo } from "../../components/ui.tsx";
+import { cx, Menu, timeAgo } from "../../components/ui.tsx";
 import { SAVE_WORDS, useSave } from "../../components/FilePreview.tsx";
 import { fileKind } from "../../components/fileKind.ts";
 import { PaneHead } from "./LeftPanes.tsx";
 import { LinkedItems } from "./LinkedItems.tsx";
-import { pill } from "./parts.tsx";
+import { ConfirmCard, MemoryDialog, pill } from "./parts.tsx";
+import { PasswordForm, type PasswordDraft } from "./PasswordForm.tsx";
+import { ExportDialog, ImportDialog } from "./PasswordTransfer.tsx";
+import { PASSWORDS_TAB } from "./vaultLogic.ts";
 
 /** A file somebody uploaded, as GET /api/files lists it. */
 export interface SharedFile {
@@ -50,7 +53,7 @@ function Filter({ value, onChange, label }: { value: string; onChange: (v: strin
 }
 
 /** Load a list once, and again when memory changes. */
-function useList<T>(path: string, pick: (r: unknown) => T[]): T[] | null {
+function useList<T>(path: string, pick: (r: unknown) => T[], again = 0): T[] | null {
   const [list, setList] = useState<T[] | null>(null);
   const memoryVersion = useStore((s) => s.memoryVersion);
   const pickRef = useRef(pick);
@@ -64,7 +67,7 @@ function useList<T>(path: string, pick: (r: unknown) => T[]): T[] | null {
     return () => {
       on = false;
     };
-  }, [path, memoryVersion]);
+  }, [path, memoryVersion, again]);
   return list;
 }
 
@@ -118,14 +121,59 @@ export function FileRows({ files, q, active, onOpen }: { files: SharedFile[] | n
 
 /** Left pane: the Vault's passwords by name, with a filter. Never any value. */
 export function PasswordsPane({ active, onOpen }: { active: string | null; onOpen: (tab: string) => void }) {
-  const items = useList<VaultItemSummary>("/api/vault/items", (r) => ((r as { items?: VaultItemSummary[] })?.items ?? []));
+  const [again, setAgain] = useState(0);
+  const items = useList<VaultItemSummary>("/api/vault/items", (r) => ((r as { items?: VaultItemSummary[] })?.items ?? []), again);
   const [q, setQ] = useState("");
+  const isOwner = useStore((s) => s.me?.role === "owner");
+  const [adding, setAdding] = useState(false);
+  const [transfer, setTransfer] = useState<"import" | "export" | null>(null);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PaneHead title="Passwords" />
+      <PaneHead title="Passwords">
+        {isOwner && (
+          <>
+            <button className={small} aria-label="New password" title="New password" onClick={() => setAdding(true)}>
+              <Plus size={15} />
+            </button>
+            <Menu
+              align="right"
+              trigger={(_open, toggle) => (
+                <button className={small} aria-label="More" title="More" onClick={toggle}>
+                  <MoreHorizontal size={15} />
+                </button>
+              )}
+              items={[
+                { label: "Import passwords…", onSelect: () => setTransfer("import") },
+                { label: "Export passwords…", onSelect: () => setTransfer("export") },
+              ]}
+            />
+          </>
+        )}
+      </PaneHead>
+      {adding && (
+        <NewPasswordDialog
+          onClose={() => setAdding(false)}
+          onCreated={(item) => {
+            setAdding(false);
+            setAgain((n) => n + 1);
+            onOpen(`@password/${item.id}`);
+          }}
+        />
+      )}
+      {transfer === "import" && <ImportDialog onClose={() => setTransfer(null)} onImported={() => setAgain((n) => n + 1)} />}
+      {transfer === "export" && <ExportDialog onClose={() => setTransfer(null)} />}
       <Filter value={q} onChange={setQ} label="Filter passwords" />
       <PasswordRows items={items} q={q} active={active} onOpen={onOpen} />
     </div>
+  );
+}
+
+/** "New password": the empty form in a dialog; it opens the new item when saved. */
+export function NewPasswordDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (item: VaultItemSummary) => void }) {
+  return (
+    <MemoryDialog title="New password" onClose={onClose}>
+      <PasswordForm original={null} onSaved={onCreated} onCancel={onClose} />
+    </MemoryDialog>
   );
 }
 
@@ -257,6 +305,7 @@ export function FileItem({ id, onOpen }: { id: string; onOpen?: (tab: string) =>
 /** What POST /api/vault/items/:id/reveal sends back. */
 export interface Revealed {
   password?: string;
+  notes?: string;
   totp?: string;
   values?: Record<string, string>;
   body?: string;
@@ -291,6 +340,10 @@ export function PasswordItem({ id, onOpen }: { id: string; onOpen?: (tab: string
   const [item, setItem] = useState<VaultItemSummary | null | undefined>(undefined);
   const [shown, setShown] = useState<{ id: string; data: Revealed } | null>(null);
   const [failed, setFailed] = useState(false);
+  /** null: not editing; "loading": fetching the values to fill in; else the values the form starts from */
+  const [editing, setEditing] = useState<null | "loading" | PasswordDraft>(null);
+  const [asking, setAsking] = useState(false);
+  const [saved, setSaved] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const clear = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
@@ -300,6 +353,8 @@ export function PasswordItem({ id, onOpen }: { id: string; onOpen?: (tab: string
   // another item (or leaving): masked again
   useEffect(() => {
     setFailed(false);
+    setEditing(null);
+    setSaved(false);
     return clear;
   }, [id, clear]);
   useEffect(() => {
@@ -332,13 +387,88 @@ export function PasswordItem({ id, onOpen }: { id: string; onOpen?: (tab: string
   };
   const open = revealedFor(shown, id);
 
+  /** one audited reveal ("to edit") fills the form; nothing from it stays once the form closes */
+  const edit = async () => {
+    if (!item || editing) return;
+    setEditing("loading");
+    setSaved(false);
+    clear();
+    try {
+      const r = await api<Revealed>("POST", `/api/vault/items/${encodeURIComponent(id)}/reveal`, { why: "edit" });
+      setEditing(draftOf(item, r));
+    } catch {
+      setEditing(null);
+      setFailed(true);
+    }
+  };
+  const remove = async () => {
+    await api("DELETE", `/api/vault/items/${encodeURIComponent(id)}`);
+    useStore.setState((s) => ({ memoryVersion: s.memoryVersion + 1 }));
+    onOpen?.(PASSWORDS_TAB);
+  };
+
   if (item === undefined) return <div className={page} />;
   if (!item) return <div className={page}><p className="text-[13px] text-muted">This password isn't here any more</p></div>;
-  return <PasswordView id={id} item={item} open={open} isOwner={isOwner} failed={failed} onShow={() => void show()} onHide={clear} secret={fetchSecret} onOpen={onOpen} />;
+  if (editing && editing !== "loading") {
+    return (
+      <div className={page}>
+        <h1 className="mb-5 break-words text-[20px] font-semibold">Edit password</h1>
+        <PasswordForm
+          item={item}
+          original={editing}
+          onCancel={() => setEditing(null)}
+          onSaved={(next) => {
+            setItem(next);
+            setEditing(null);
+            setSaved(true);
+            useStore.setState((s) => ({ memoryVersion: s.memoryVersion + 1 }));
+          }}
+        />
+      </div>
+    );
+  }
+  return (
+    <>
+      <PasswordView id={id} item={item} open={open} isOwner={isOwner} failed={failed} saved={saved} editing={editing === "loading"} onEdit={() => void edit()} onDelete={() => setAsking(true)} onShow={() => void show()} onHide={clear} secret={fetchSecret} onOpen={onOpen} />
+      {asking && <DeletePasswordDialog name={item.name} onClose={() => setAsking(false)} onDelete={remove} />}
+    </>
+  );
+}
+
+/** The values the edit form starts from: what's saved plus what /reveal returned. */
+export function draftOf(item: VaultItemSummary, r: Revealed): PasswordDraft {
+  return { name: item.name, username: item.username ?? "", password: r.password ?? "", url: item.url ?? "", notes: r.notes ?? "", tags: item.tags ?? [] };
+}
+
+/** Are you sure? Deleting a password can't be undone. */
+export function DeletePasswordDialog({ name, onClose, onDelete }: { name: string; onClose: () => void; onDelete: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <ConfirmCard
+      icon={<Trash2 size={22} />}
+      title={`Delete ${name}?`}
+      action="Delete password"
+      busy={busy}
+      onClose={onClose}
+      onAction={async () => {
+        setBusy(true);
+        try {
+          await onDelete();
+        } catch (e) {
+          setError((e as Error).message);
+          setBusy(false);
+        }
+      }}
+    >
+      <p>This can't be undone.</p>
+      {error && <p className="mt-2 text-bad">{error}</p>}
+    </ConfirmCard>
+  );
 }
 
 /** The password page itself: masked unless `open` holds what Show fetched. */
-export function PasswordView({ id, item, open, isOwner, failed, onShow, onHide, secret, onOpen }: { id: string; item: VaultItemSummary; open: Revealed | null; isOwner: boolean; failed?: boolean; onShow: () => void; onHide: () => void; secret: () => Promise<Revealed | null>; onOpen?: (tab: string) => void }) {
+export function PasswordView({ id, item, open, isOwner, failed, saved, editing, onEdit, onDelete, onShow, onHide, secret, onOpen }: { id: string; item: VaultItemSummary; open: Revealed | null; isOwner: boolean; failed?: boolean; saved?: boolean; editing?: boolean; onEdit?: () => void; onDelete?: () => void; onShow: () => void; onHide: () => void; secret: () => Promise<Revealed | null>; onOpen?: (tab: string) => void }) {
   const clear = onHide;
   const icon = (TYPE_ICON[item.type] ?? TYPE_ICON.credential)({ size: 20, className: "mt-1 shrink-0 text-muted" });
   const toggle = (
@@ -354,11 +484,23 @@ export function PasswordView({ id, item, open, isOwner, failed, onShow, onHide, 
       <div className="flex items-start gap-3">
         {icon}
         <h1 className="min-w-0 flex-1 break-words text-[20px] font-semibold">{item.name}</h1>
-        {/* the Edit button goes here */}
+        {isOwner && item.type === "login" && onEdit && (
+          <>
+            <button className={cx(pill, "h-9 text-[13px]")} onClick={onEdit} disabled={editing}>
+              <Pencil size={15} /> Edit
+            </button>
+            {onDelete && (
+              <button className={cx(small, "size-9")} aria-label="Delete password" title="Delete password" onClick={onDelete}>
+                <Trash2 size={15} />
+              </button>
+            )}
+          </>
+        )}
       </div>
       <div className="mt-5">
         <Fact name="Type"><span className={value}>{TYPE_LABEL[item.type] ?? item.type}</span></Fact>
         {item.site && <Fact name="Site"><Site site={item.site} /></Fact>}
+        {item.url && item.url !== item.site && <Fact name="URL"><Site site={item.url} /></Fact>}
         {item.username && (
           <Fact name="Username">
             <span className={value}>{item.username}</span>
@@ -374,6 +516,21 @@ export function PasswordView({ id, item, open, isOwner, failed, onShow, onHide, 
                 <CopyBtn get={copying((r) => r.password)} aria="Copy password" />
               </>
             )}
+          </Fact>
+        )}
+        {item.type === "login" && item.hasNotes && (
+          <Fact name="Notes">
+            <span className={cx(value, open ? "whitespace-pre-wrap break-words" : "font-mono")}>{open ? (open.notes ?? "") : MASK}</span>
+            {isOwner && <CopyBtn get={copying((r) => r.notes)} aria="Copy notes" />}
+          </Fact>
+        )}
+        {item.tags?.length > 0 && (
+          <Fact name="Tags">
+            <span className="flex min-w-0 flex-1 flex-wrap gap-1.5">
+              {item.tags.map((t) => (
+                <span key={t} className="inline-flex h-6 items-center rounded-[6px] bg-chip px-2 text-[12px]">{t}</span>
+              ))}
+            </span>
           </Fact>
         )}
         {item.type === "credential" &&
@@ -398,6 +555,11 @@ export function PasswordView({ id, item, open, isOwner, failed, onShow, onHide, 
         </div>
       )}
       {failed && <p className="mt-3 text-[13px] text-bad">Couldn't open it</p>}
+      {saved && (
+        <p role="status" className="mt-3 text-[12px] text-muted">
+          Saved · Edited {timeAgo(item.updatedAt)}
+        </p>
+      )}
       <div className="mt-8">
         <LinkedItems itemRef={formatVaultRef("password", id)} canEdit={isOwner} onOpen={onOpen} />
       </div>

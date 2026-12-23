@@ -361,6 +361,9 @@ CREATE TABLE IF NOT EXISTS handoff_reads (
 
 /** Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS won't add them to existing databases. */
 const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  // a login's full address and the owner's labels for a Vault item
+  ["vault_items", "url", "TEXT"],
+  ["vault_items", "tags_json", "TEXT NOT NULL DEFAULT '[]'"],
   // the device whose own sign-in a connection shares ("Use this sign-in"), kept in step both ways
   ["model_connections", "shared_node_id", "TEXT"],
   // the message a reply quotes (an inline quote, not a thread)

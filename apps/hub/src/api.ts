@@ -87,6 +87,7 @@ import { registerReachApi } from "./api-reach.ts";
 import { registerLoginsApi } from "./api-logins.ts";
 import { registerVaultItemsApi } from "./api-vault-items.ts";
 import { registerVaultLinksApi } from "./api-vault-links.ts";
+import { registerVaultTransferApi } from "./api-vault-transfer.ts";
 import { registerStorageApi } from "./api-storage.ts";
 import { registerAppleApi } from "./api-apple.ts";
 import { registerDeviceAppsApi } from "./api-device-apps.ts";
@@ -3238,6 +3239,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerReachApi(app, hub, { need, parse });
   registerLoginsApi(app, hub, { need, parse, requesterOf });
   registerVaultItemsApi(app, hub, { need, parse, requesterOf });
+  registerVaultTransferApi(app, hub, { need, parse });
   registerVaultLinksApi(app, hub, {
     need,
     parse,

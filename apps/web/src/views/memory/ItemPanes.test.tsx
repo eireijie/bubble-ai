@@ -20,7 +20,7 @@ vi.mock("../../store.ts", () => ({
 }));
 vi.mock("./LinkedItems.tsx", () => ({ LinkedItems: ({ itemRef }: { itemRef: string }) => createElement("i", { "data-ref": itemRef }) }));
 
-import { FileRows, PasswordItem, PasswordRows, PasswordView, filterFiles, filterPasswords, revealedFor, type SharedFile } from "./ItemPanes.tsx";
+import { FileRows, PasswordItem, PasswordsPane, draftOf, PasswordRows, PasswordView, filterFiles, filterPasswords, revealedFor, type SharedFile } from "./ItemPanes.tsx";
 import type { VaultItemSummary } from "@bubble-ai/core";
 
 const login = { id: "p1", type: "login", name: "Zendesk", site: "https://zendesk.com", username: "ana@x.co", hasTotp: false, keys: [], hosts: [], grants: [] } as unknown as VaultItemSummary;
@@ -67,6 +67,37 @@ describe("PasswordView", () => {
   it("links the site only when it's http(s)", () => {
     expect(view(login, null)).toContain('href="https://zendesk.com/"');
     expect(view({ ...login, site: "javascript:alert(1)" } as unknown as VaultItemSummary, null)).not.toContain("<a ");
+  });
+});
+
+describe("edit and delete", () => {
+  const withActions = (item: VaultItemSummary, isOwner = true) =>
+    renderToStaticMarkup(createElement(PasswordView, { id: item.id, item, open: null, isOwner, onEdit: () => {}, onDelete: () => {}, onShow: () => {}, onHide: () => {}, secret: async () => null }));
+  it("gives the owner Edit and Delete on a login", () => {
+    const html = withActions(login);
+    expect(html).toContain("Edit");
+    expect(html).toContain('aria-label="Delete password"');
+  });
+  it("gives non-owners and other types neither", () => {
+    expect(withActions(login, false)).not.toContain('aria-label="Delete password"');
+    expect(withActions(cred)).not.toContain('aria-label="Delete password"');
+  });
+  it("shows url, tags and masked notes", () => {
+    const rich = { ...login, url: "https://zendesk.com/login", tags: ["work"], hasNotes: true } as unknown as VaultItemSummary;
+    const html = withActions(rich);
+    expect(html).toContain("https://zendesk.com/login");
+    expect(html).toContain("work");
+    expect(html).toContain("Notes");
+  });
+  it("starts the form from the item plus what reveal returned", () => {
+    const d = draftOf({ ...login, tags: ["a"], url: "https://x.co" } as unknown as VaultItemSummary, { password: "pw", notes: "n" });
+    expect(d).toEqual({ name: "Zendesk", username: "ana@x.co", password: "pw", url: "https://x.co", notes: "n", tags: ["a"] });
+  });
+  it("puts New password and the menu on the owner's list header only", () => {
+    const html = renderToStaticMarkup(createElement(PasswordsPane, { active: null, onOpen: () => {} }));
+    expect(html).toContain('aria-label="New password"');
+    role = "member";
+    expect(renderToStaticMarkup(createElement(PasswordsPane, { active: null, onOpen: () => {} }))).not.toContain('aria-label="New password"');
   });
 });
 
