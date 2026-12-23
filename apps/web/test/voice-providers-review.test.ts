@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createListener, createSpeaker, resetNeuralForTests, type ListenCallbacks } from "../src/voice/providers.ts";
+import { createListener, createSpeaker, resetNeuralForTests, VOICE_DISCOVERY_MS, type ListenCallbacks } from "../src/voice/providers.ts";
 import { listenOnMac, type ListenBridge, type ListenEvent } from "../src/voice/native.ts";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); resetNeuralForTests(); });
@@ -10,8 +10,11 @@ const voice = (name: string, localService: boolean, lang = "en-US"): FakeVoice =
 /** A browser whose speech synthesis finishes every utterance at once and records who spoke. */
 function speech(voices: FakeVoice[], online: boolean) {
   const spoken: { text: string; voice: FakeVoice | null }[] = [];
+  const listeners = new Set<() => void>();
   const synthesis = {
     getVoices: () => voices,
+    addEventListener: vi.fn((_: string, fn: () => void) => { listeners.add(fn); }),
+    removeEventListener: vi.fn((_: string, fn: () => void) => { listeners.delete(fn); }),
     cancel: vi.fn(),
     speak: vi.fn((u: { text: string; voice: FakeVoice | null; onend?: () => void }) => { spoken.push({ text: u.text, voice: u.voice }); queueMicrotask(() => u.onend?.()); }),
   };
@@ -20,7 +23,7 @@ function speech(voices: FakeVoice[], online: boolean) {
   vi.stubGlobal("SpeechSynthesisUtterance", class { voice: unknown = null; lang = ""; rate = 1; constructor(public text: string) {} });
   vi.stubGlobal("requestAnimationFrame", vi.fn(() => 1));
   vi.stubGlobal("cancelAnimationFrame", vi.fn());
-  return { spoken, synthesis };
+  return { spoken, synthesis, listeners, voiceschanged: () => [...listeners].forEach((fn) => fn()) };
 }
 const online = voice("Samantha (Online) (Natural)", false), local = voice("Alex Local", true);
 
@@ -60,10 +63,61 @@ describe("neural engine falling back to this device's voice", () => {
     expect(synthesis.speak).not.toHaveBeenCalled();
     expect(spoken).toHaveLength(0);
   });
-  it("with no voices loaded yet, lets the browser use its default", async () => {
+  it("with no voices loaded yet, waits for them and speaks with the local one that arrives", async () => {
+    vi.useFakeTimers();
+    const voices: FakeVoice[] = [];
+    const { spoken, voiceschanged } = speech(voices, false);
+    const speaking = createSpeaker("neural", {}, "pip").speak("Hello there.", () => {});
+    await vi.advanceTimersByTimeAsync(100);
+    expect(spoken).toHaveLength(0);
+    voices.push(online, local);
+    voiceschanged();
+    await speaking;
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0].voice?.name).toBe("Alex Local");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("with no voices ever loading, gives up after the wait and never speaks with the browser default", async () => {
+    vi.useFakeTimers();
+    const { synthesis, listeners } = speech([], false);
+    const speaking = createSpeaker("neural", {}, "pip").speak("Hello there.", () => {});
+    const outcome = expect(speaking).rejects.toThrow("no offline voice");
+    await vi.advanceTimersByTimeAsync(VOICE_DISCOVERY_MS);
+    await outcome;
+    expect(synthesis.speak).not.toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("hanging up while waiting for voices ends the wait quietly, with no timer or listener left", async () => {
+    vi.useFakeTimers();
+    const { synthesis, listeners } = speech([], false);
+    const speaker = createSpeaker("neural", {}, "pip");
+    const speaking = speaker.speak("Hello there.", () => {});
+    await vi.advanceTimersByTimeAsync(100);
+    speaker.cancel();
+    await expect(speaking).resolves.toBeUndefined();
+    expect(synthesis.speak).not.toHaveBeenCalled();
+    expect(listeners.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("the plain device engine with no voices loaded still lets the browser use its default", async () => {
     const { spoken } = speech([], false);
-    await createSpeaker("neural", {}, "pip").speak("Hello there.", () => {});
+    await createSpeaker("device", {}, "pip").speak("Hello there.", () => {});
     expect(spoken[0].voice).toBeNull();
+  });
+  it("a start event arriving after the speech was cut off starts no level timer", async () => {
+    vi.useFakeTimers();
+    const { synthesis } = speech([local], false);
+    let utterance: { onstart?: () => void; onend?: () => void } | undefined;
+    synthesis.speak.mockImplementation((u: typeof utterance) => { utterance = u; });
+    const speaker = createSpeaker("device", {}, "pip");
+    const speaking = speaker.speak("Hello there.", () => {});
+    await vi.advanceTimersByTimeAsync(0);
+    speaker.cancel();
+    utterance?.onstart?.();
+    utterance?.onend?.();
+    await expect(speaking).resolves.toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
   });
   it("the plain device engine still prefers the Online/Natural voice and honors a saved remote one", async () => {
     let s = speech([online, local], false);
@@ -140,6 +194,40 @@ describe("native listening hung up while the Mac isn't ready yet", () => {
     fake.release({ id: 9 });
     await result;
     expect(fake.bridge.stop).toHaveBeenCalledWith(9);
+    expect(fake.bridge.audio).not.toHaveBeenCalled();
+  });
+});
+
+describe("native listening failing while the microphone is still being tapped", () => {
+  it("reports an error that arrives after 'ready' but before the tap is up", async () => {
+    const fake = fakeBridge();
+    macBrowser(fake.bridge);
+    let releaseModule!: () => void;
+    const addModule = vi.fn(() => new Promise<void>((r) => { releaseModule = r; }));
+    vi.stubGlobal("AudioContext", class {
+      audioWorklet = { addModule };
+      destination = {};
+      resume = async () => {}; close = async () => {};
+      createMediaStreamSource = () => ({ connect: vi.fn() });
+    });
+    vi.stubGlobal("AudioWorkletNode", class { port: { onmessage: unknown } = { onmessage: null }; connect = vi.fn(); });
+    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:x"), revokeObjectURL: vi.fn() });
+    const fail = vi.fn();
+    const result = listenOnMac({
+      bridge: fake.bridge, stream: {} as MediaStream, language: "en-US", alive: () => true,
+      partial: vi.fn(), final: vi.fn(), fail,
+    } as Parameters<typeof listenOnMac>[0]);
+    await vi.advanceTimersByTimeAsync(0);
+    fake.emit({ id: 7, type: "ready" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(addModule).toHaveBeenCalled();
+    fake.emit({ id: 7, type: "error", message: "boom" });
+    releaseModule();
+    await vi.advanceTimersByTimeAsync(0);
+    await result;
+    expect(fail).toHaveBeenCalledTimes(1);
+    expect(fail.mock.calls[0][0]).toContain("boom");
+    expect(fake.bridge.stop).toHaveBeenCalledWith(7);
     expect(fake.bridge.audio).not.toHaveBeenCalled();
   });
 });

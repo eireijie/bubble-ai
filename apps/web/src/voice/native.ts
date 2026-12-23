@@ -90,7 +90,8 @@ export async function listenOnMac({ bridge, stream, language, alive, signal, par
   let id: number | null = null;
   let over = false;
   let stopTap = () => {};
-  let listening = false;
+  // set the moment the Mac says it's ready: the microphone tap is still being built after that, and a problem then must reach fail()
+  let readied = false;
   let settle: (error?: Error) => void = () => {};
   const ready = new Promise<void>((resolve, reject) => { settle = (error) => (error ? reject(error) : resolve()); });
   ready.catch(() => {});
@@ -98,12 +99,12 @@ export async function listenOnMac({ bridge, stream, language, alive, signal, par
   const early: ListenEvent[] = [];
   const handle = (e: ListenEvent) => {
     if (over || e.id !== id) return;
-    if (e.type === "ready") settle();
+    if (e.type === "ready") { readied = true; settle(); }
     else if (e.type === "partial" || e.type === "final") (e.type === "partial" ? partial : final)(e.text);
     else if (e.type === "needs-language" || e.type === "error") {
       const problem = e.type === "needs-language" ? needsLanguageProblem(e.language) : macProblem(e.message);
       stop();
-      if (listening) fail(problem);
+      if (readied) fail(problem);
       else settle(new Error(problem));
     }
   };
@@ -146,7 +147,6 @@ export async function listenOnMac({ bridge, stream, language, alive, signal, par
     });
     if (over || !alive()) { tap(); stop(); return stop; }
     stopTap = tap;
-    listening = true;
     return stop;
   } catch (e) {
     stop();

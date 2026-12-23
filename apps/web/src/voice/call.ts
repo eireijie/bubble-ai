@@ -86,8 +86,12 @@ export class VoiceCall {
   private lastSeenAt = "";
   /** messages this call sent: replies in their threads are this call's too */
   private roots = new Set<string>();
-  /** words on their way to the chat, whose message id isn't back yet */
-  private sending: string[] = [];
+  /** words on their way to the chat, whose message id isn't back yet, and the turn that sent them */
+  private sending: { text: string; turn: number }[] = [];
+  /** the turn that sent each of this call's messages */
+  private rootTurns = new Map<string, number>();
+  /** voice turns so far: each request the person makes gets the next number */
+  private turns = 0;
   /** runs working for this call now, and ones that were stopped (their late events are ignored) */
   private runs = new Set<string>();
   private dropped = new Set<string>();
@@ -99,12 +103,20 @@ export class VoiceCall {
    * current request, because the hub posts a cancelled run's last words before it handles the stop.
    */
   private fence = false;
+  /**
+   * The turn whose voice message lifts the fence: the request that replaced the cancelled work, or
+   * after a "Stop" the next one (0 until it starts). An earlier request's message, known late, is
+   * older than the stop and never lifts it.
+   */
+  private fenceTurn = 0;
   /** once the new voice message is known: replies posted before it are from cancelled work */
   private cutoff = "";
   /** agent replies turned away as stale, so they are never counted later */
   private rejected = new Set<string>();
   /** the person's voice cut off speech (or something waiting to be said) during this utterance */
   private cutSpeech = false;
+  /** counts what the person said, so an utterance that ended without words can forget its cut */
+  private heard = 0;
   /**
    * Long work the call no longer waits on (background.ts). The microphone stays open: what the
    * person says meanwhile is asked beside it, and its progress and answer are said when nobody is talking.
@@ -147,12 +159,19 @@ export class VoiceCall {
       },
       partial: (text) => {
         if (this.stopped || this.state.muted || !this.state.ready || this.echo(text) || (text && isNoise(text))) return;
-        if (text) { this.heardAt = Date.now(); this.cutByVoice(); }
+        if (text) { this.heard++; this.heardAt = Date.now(); this.cutByVoice(); }
         this.update({ userCaption: text, talking: !!text });
-        if (!text) { this.cutSpeech = false; this.announce(); }
+        if (!text) {
+          // The Mac's recogniser and OpenAI listening clear the caption just before they hand over the
+          // final words, so the cut is the final's to use: it is forgotten only when no words follow.
+          const heard = this.heard;
+          queueMicrotask(() => { if (heard === this.heard) this.cutSpeech = false; });
+          this.announce();
+        }
       },
       final: (text) => {
         if (this.stopped || this.state.muted || !this.state.ready || this.echo(text)) return;
+        this.heard++;
         this.heardAt = Date.now();
         if (isNoise(text)) { this.cutSpeech = false; if (this.state.talking) this.update({ talking: false }); this.announce(); return; }
         void this.turn(text);
@@ -427,14 +446,16 @@ export class VoiceCall {
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: false, longWork: false, error: "" });
     // only speech was cut: there's nothing on the hub to stop
     if (!this.options.stopWork || (!all && !working)) return this.announce();
-    const wasFenced = this.fence;
-    this.fence = true;
+    const wasFenced = this.fenceState();
+    // the next request's message lifts it, not one already on its way
+    this.raiseFence(0);
     const turn = this.inOrder();
     try {
       if (turn.before) await turn.before;
       // still working if it couldn't be stopped, so its answer is still to come
       if (!(await this.stopWork(keep))) {
-        this.fence = wasFenced;
+        // (unless a request made since has taken the fence over)
+        if (this.fence && !this.fenceTurn) this.restoreFence(wasFenced);
         if (working) { this.pending += working; this.update({ waiting: true }); }
       }
     }
@@ -466,34 +487,39 @@ export class VoiceCall {
     this.interrupt();
     if ((replaces || background) && isAcknowledgement(text)) { this.update({ userCaption: text, talking: false }); this.announce(); return; }
     const keep = aside ? this.work.runIds() : [];
-    const wasFenced = this.fence;
-    if (replaces) { this.drop(!aside); this.fence = true; }
+    const wasFenced = this.fenceState();
+    const seq = ++this.turns;
+    // this request's message lifts the fence it raises, or one a "Stop" left for the next request
+    if (replaces) { this.drop(!aside); this.raiseFence(seq); }
+    else if (this.fence) this.fenceTurn = seq;
     this.pending++;
     this.toolSeen = false;
     this.newReply();
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: true, longWork: false, error: "" });
     this.timers();
     const turn = this.options.stopWork ? this.inOrder() : null;
-    this.sending.push(text);
+    const sending = { text, turn: seq };
+    this.sending.push(sending);
     try {
       if (turn?.before) await turn.before;
       // the old work goes on if it couldn't be stopped, so its answer is still to come
-      if (replaces && !(await this.stopWork(keep))) { this.pending++; this.fence = wasFenced; }
+      if (replaces && !(await this.stopWork(keep))) { this.pending++; if (this.fenceTurn === seq) this.restoreFence(wasFenced); }
       const posted = (await (aside ? this.options.send(text, { aside: true }) : this.options.send(text))) as { id?: unknown; createdAt?: unknown } | null | undefined;
       if (typeof posted?.id === "string") {
         this.roots.add(posted.id);
+        this.rootTurns.set(posted.id, seq);
         // the new message is known: replies before it are from the work that was cancelled
         const at = typeof posted.createdAt === "string" ? posted.createdAt : this.options.messages?.().find((m) => m.id === posted.id)?.createdAt;
         // (a hub that gives no time leaves nothing to tell stale replies by: no fence then)
-        if (this.fence && at) this.liftFence(at);
-        else if (this.fence && !this.stopping) this.fence = false;
+        if (at) this.liftFence(at, seq);
+        else if (this.fence && this.fenceTurn === seq && !this.stopping) this.fence = false;
       }
     } catch (e) {
       this.pending = Math.max(0, this.pending - 1);
       if (!this.pending) this.clearTimers();
       this.update({ error: `Couldn't send your voice message: ${(e as Error).message}`, waiting: this.pending > 0 });
     } finally {
-      this.sending.splice(this.sending.indexOf(text), 1);
+      this.sending.splice(this.sending.indexOf(sending), 1);
       turn?.done();
     }
   }
@@ -508,15 +534,24 @@ export class VoiceCall {
   private claim(m: Message) {
     if (m.threadId || m.author.kind !== "user" || m.author.id === "system" || !m.parts.some((p) => p.type === "status" && p.text === "Voice message")) return;
     // (the echo can also come after the request that sent it has answered, when its id is known)
-    const mine = this.roots.has(m.id) || this.sending.some((text) => m.body === text || m.body.endsWith(` ${text}`));
-    if (!mine) return;
+    const matching = this.sending.filter((s) => m.body === s.text || m.body.endsWith(` ${s.text}`));
+    if (!this.roots.has(m.id) && !matching.length) return;
     this.roots.add(m.id);
-    if (this.fence) this.liftFence(m.createdAt);
+    // which request it is: by id once known, else by its words when only one request on its way has them
+    const turn = this.rootTurns.get(m.id) ?? (matching.length === 1 ? matching[0]!.turn : 0);
+    if (!turn) return;
+    this.rootTurns.set(m.id, turn);
+    this.liftFence(m.createdAt, turn);
   }
-  private liftFence(at: string) {
+  /** Only the message of the turn that owns the fence lifts it: an earlier request's is from before the stop. */
+  private liftFence(at: string, turn: number) {
+    if (!this.fence || turn !== this.fenceTurn) return;
     this.cutoff = at;
     this.fence = false;
   }
+  private raiseFence(turn: number) { this.fence = true; this.fenceTurn = turn; }
+  private fenceState() { return { fence: this.fence, turn: this.fenceTurn }; }
+  private restoreFence(was: { fence: boolean; turn: number }) { this.fence = was.fence; this.fenceTurn = was.turn; }
   /** After work was cancelled, a reply from before the new voice message isn't an answer to it. */
   private stale(m: Message) {
     return this.fence || (!!this.cutoff && m.createdAt < this.cutoff);

@@ -295,6 +295,8 @@ function fetchAudio(clips: SpeechClips<ArrayBuffer>, provider: CloudEngine, voic
 
 /** After natural voices fail, this device's own voice is used for a while before they're tried again. */
 export const NEURAL_RETRY_MS = 60_000;
+/** How long to wait for the device to list its voices before giving up on an offline one. */
+export const VOICE_DISCOVERY_MS = 1500;
 let neuralDownUntil = 0;
 const online = () => typeof navigator === "undefined" || navigator.onLine !== false;
 /** Whether natural voices are worth trying now: online, and they haven't just failed. */
@@ -338,12 +340,29 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
   const useCloud = () => engine !== "device" && (engine !== "neural" || neuralAvailable());
 
   /** This device's own voice: the one picked for the agent, else the best natural-sounding one for the language. */
-  const speakOnDevice = (text: string, level: (value: number) => void, localOnly = false) => {
-    if (!window.speechSynthesis) return Promise.reject(new Error("Speech playback isn't available in this browser. Captions are still here."));
+  const speakOnDevice = async (text: string, level: (value: number) => void, localOnly = false): Promise<void> => {
+    const synthesis = window.speechSynthesis;
+    if (!synthesis) throw new Error("Speech playback isn't available in this browser. Captions are still here.");
     // as the fallback for natural voices, only voices that work without the network are candidates
-    const all = deviceVoices();
-    const candidates = localOnly ? all.filter((v) => v.localService === true) : all;
-    if (localOnly && all.length && !candidates.length) return Promise.reject(new Error("This device has no offline voice for speech. Captions are still here."));
+    const offline = () => deviceVoices().filter((v) => v.localService === true);
+    let candidates = localOnly ? offline() : deviceVoices();
+    if (localOnly && !deviceVoices().length) {
+      // the device hasn't listed its voices yet: never fall back to the browser's default (it may be an online one)
+      const cancelled = await new Promise<boolean>((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const done = (stopped: boolean) => {
+          clearTimeout(timer); synthesis.removeEventListener?.("voiceschanged", onVoices); stopPlaying = () => {};
+          resolve(stopped);
+        };
+        const onVoices = () => { if (deviceVoices().length) done(false); };
+        synthesis.addEventListener?.("voiceschanged", onVoices);
+        timer = setTimeout(() => done(false), VOICE_DISCOVERY_MS);
+        stopPlaying = () => done(true); // hanging up ends the wait, quietly
+      });
+      if (cancelled) return;
+      candidates = offline();
+    }
+    if (localOnly && !candidates.length) throw new Error("This device has no offline voice for speech. Captions are still here.");
     return new Promise<void>((resolve, reject) => {
       const utterance = new SpeechSynthesisUtterance(text);
       const lang = language();
@@ -354,12 +373,13 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
       const end = (error?: Error) => {
         if (finished) return;
         finished = true; clearInterval(interval); level(0);
+        utterance.onstart = utterance.onboundary = null; // a late event must not start level updates again
         if (error) reject(error); else resolve();
       };
       // the browser's speech queue is emptied too, so nothing queued behind it starts after a barge-in
       stopPlaying = () => { end(); window.speechSynthesis.cancel(); };
       // Web Speech exposes word boundaries, not PCM. Use a quiet estimated mouth envelope.
-      utterance.onstart = () => { let t = 0; interval = setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90); };
+      utterance.onstart = () => { if (finished) return; let t = 0; interval = setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90); };
       utterance.onboundary = () => level(0.85);
       utterance.onend = () => end();
       utterance.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));

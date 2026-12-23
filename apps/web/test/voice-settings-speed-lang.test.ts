@@ -172,7 +172,7 @@ describe("language for speaking", () => {
 describe("natural voices fall back to this device", () => {
   const fail = () => new Response("", { status: 502 });
   it("offline: no request at all, the device speaks", async () => {
-    const t = env({ online: false });
+    const t = env({ online: false, voices: [fv("Alex Local", "en-US")] });
     expect(neuralAvailable()).toBe(false);
     await mk("neural").speak(TWO, vi.fn());
     expect(t.fetcher).not.toHaveBeenCalled();
@@ -181,7 +181,7 @@ describe("natural voices fall back to this device", () => {
   it("a failed first piece speaks the whole text on the device, then skips the network for 60 s", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(1_000_000);
-    const t = env({ fetchFor: fail });
+    const t = env({ voices: [fv("Alex Local", "en-US")], fetchFor: fail });
     const speaker = mk("neural");
     await speaker.speak(TWO, vi.fn());
     expect(t.utterances.map((u) => u.text).join(" ")).toBe(TWO);
@@ -208,14 +208,14 @@ describe("natural voices fall back to this device", () => {
     expect(neuralAvailable(1001)).toBe(true);
   });
   it("a failure on the second piece: the first plays from the network, the rest on the device", async () => {
-    const t = env({ fetchFor: (b) => (b.text === SECOND ? fail() : new Response(new Uint8Array([1]))) });
+    const t = env({ voices: [fv("Alex Local", "en-US")], fetchFor: (b) => (b.text === SECOND ? fail() : new Response(new Uint8Array([1]))) });
     await mk("neural").speak(TWO, vi.fn());
     expect(t.sources).toHaveLength(1);
     expect(t.utterances.map((u) => u.text)).toEqual([SECOND]);
     expect(neuralAvailable()).toBe(false);
   });
   it("cancel during the device fallback cancels speechSynthesis and settles speak", async () => {
-    const t = env({ hold: true, fetchFor: fail });
+    const t = env({ hold: true, voices: [fv("Alex Local", "en-US")], fetchFor: fail });
     const speaker = mk("neural");
     const speaking = speaker.speak(TWO, vi.fn());
     await vi.waitFor(() => expect(t.synthesis.speak).toHaveBeenCalled());

@@ -13,7 +13,7 @@ const ran = (event: unknown, over: object = {}) => ({ type: "run_event", runId: 
 const read = () => ran({ type: "tool_call", name: "Read", input: { file_path: "/a/main.ts" } });
 
 /** Like the other voice tests' fixture, but the hub's stop and send answer when the test says so. */
-function fixture(o: { messages?: Message[]; held?: boolean } = {}) {
+function fixture(o: { messages?: Message[]; held?: boolean; cloudListening?: boolean } = {}) {
   vi.useFakeTimers();
   let cb!: ListenCallbacks;
   let done = () => {};
@@ -31,7 +31,7 @@ function fixture(o: { messages?: Message[]; held?: boolean } = {}) {
   const messages = o.messages ?? [];
   const states: CallState[] = [];
   const call = new VoiceCall({
-    agentId: "ghost", channelId: "dm", cloudListening: false, speaker, send, stopWork, update: (s) => states.push(s),
+    agentId: "ghost", channelId: "dm", cloudListening: !!o.cloudListening, speaker, send, stopWork, update: (s) => states.push(s),
     listener: (callbacks) => { cb = callbacks; return { start: async () => {}, stop: () => {} }; },
     messages: () => messages, thread: (id) => threads[id] ?? [], refresh,
   });
@@ -119,6 +119,50 @@ describe("a cancelled request's late reply (P1-1)", () => {
   });
 });
 
+describe("a correction made while the earlier send is still unanswered (follow-up P1-1)", () => {
+  // the fence belongs to the replacement turn: the earlier request's message, once it is known,
+  // must not lift it (it is older than the stop), whether it arrives as the send's answer or as an echo
+  for (const how of ["the earlier send's answer", "the earlier message's echo"]) {
+    it(`a delayed old answer stays turned away after ${how}`, async () => {
+      const f = fixture({ held: true });
+      await f.call.start();
+      f.cb().final("Sort all the photos"); await f.settle(); // turn 1: its send is unanswered
+      f.cb().final("Actually, put them in albums"); await f.settle(); // turn 2 waits behind it
+      const first = voice("sent1", "Sort all the photos", T(1));
+      if (how === "the earlier message's echo") { f.call.event(posted(first)); await f.settle(); }
+      f.gates.send[0]!(first); await f.settle(); // turn 1's send answers
+      expect(f.stopWork).toHaveBeenCalledTimes(1);
+      f.gates.stop[0]!(); await f.settle(); // the stop is done; turn 2's send is in flight
+      f.call.event(posted(message("stale", "Sorted them by date.", { createdAt: T(1.5) })));
+      await f.settle();
+      expect(f.said()).toEqual([]);
+      expect(f.call.state.waiting).toBe(true);
+      f.gates.send[1]!(voice("sent2", "Actually, put them in albums", T(2))); await f.settle();
+      f.call.event(posted(message("stale2", "And by place.", { createdAt: T(1.7) })));
+      expect(f.said()).toEqual([]);
+      f.call.event(posted(message("real", "Put them in albums.", { createdAt: T(3) })));
+      expect(f.said()).toEqual(["Put them in albums."]);
+      expect(f.call.state.waiting).toBe(false);
+      f.call.stop();
+    });
+  }
+  it("a Stop while the request's send is unanswered: that send's answer doesn't lift the fence; the next request's does", async () => {
+    const f = fixture({ held: true });
+    await f.call.start();
+    f.cb().final("Sort all the photos"); await f.settle();
+    f.cb().final("Stop"); await f.settle();
+    f.gates.send[0]!(voice("sent1", "Sort all the photos", T(1))); await f.settle();
+    f.gates.stop[0]!(); await f.settle();
+    f.cb().final("Rename the album"); await f.settle();
+    f.call.event(posted(message("stale", "Sorted them by date.", { createdAt: T(1.5) })));
+    expect(f.said()).toEqual([]);
+    f.gates.send[1]!(voice("sent2", "Rename the album", T(2))); await f.settle();
+    f.call.event(posted(message("real", "Renamed it.", { createdAt: T(3) })));
+    expect(f.said()).toEqual(["Renamed it."]);
+    f.call.stop();
+  });
+});
+
 describe("saying Stop over speech with background work (P1-2)", () => {
   /** r1 in the background, then an aside answered: its reply is playing. */
   async function speaking(f: F) {
@@ -154,6 +198,29 @@ describe("saying Stop over speech with background work (P1-2)", () => {
     expect(f.stopWork).toHaveBeenCalledTimes(1);
     expect(f.stopWork.mock.calls[0]![1]).toBeUndefined();
     expect(f.call.state.background).toBe(0);
+    f.call.stop();
+  });
+  // the Mac's recogniser and OpenAI listening clear the caption (an empty partial) just before the final
+  it("native order: partial 'Stop', empty partial, final 'Stop' keeps the background work", async () => {
+    const f = fixture();
+    await speaking(f);
+    f.cb().partial("Stop");
+    f.cb().partial("");
+    f.cb().final("Stop"); await f.settle();
+    expect(f.stopWork).not.toHaveBeenCalled();
+    expect(f.call.state.background).toBe(1);
+    f.call.stop();
+  });
+  it("OpenAI order: voice cuts the speech, 'Transcribing…', empty partial, final 'Stop' keeps the background work", async () => {
+    const f = fixture({ cloudListening: true });
+    await speaking(f);
+    f.cb().activity(true);
+    f.cb().activity(false);
+    f.cb().partial("Transcribing…");
+    f.cb().partial("");
+    f.cb().final("Stop"); await f.settle();
+    expect(f.stopWork).not.toHaveBeenCalled();
+    expect(f.call.state.background).toBe(1);
     f.call.stop();
   });
   it("the cut doesn't leak into the next utterance", async () => {
