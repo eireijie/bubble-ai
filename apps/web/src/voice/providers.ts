@@ -132,6 +132,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
   let idleRecording: ReturnType<typeof setInterval> | undefined;
   let talking = false, capturedSpeech = false;
   let stopNative: (() => void) | undefined;
+  let nativeAbort: AbortController | undefined;
   let finishStarting: (() => void) | undefined;
   let transcriptions = Promise.resolve();
   const requests = new Set<AbortController>();
@@ -141,6 +142,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
     talking = false; capturedSpeech = false;
     if (recognition) { recognition.onstart = recognition.onend = recognition.onresult = recognition.onerror = null; recognition.abort(); recognition = undefined; }
     finishStarting?.(); finishStarting = undefined;
+    nativeAbort?.abort(); nativeAbort = undefined;
     stopNative?.(); stopNative = undefined;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     recorder = undefined;
@@ -156,6 +158,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
       if (plan.problem) throw new Error(plan.problem);
       active = true;
       const current = ++generation;
+      const abort = nativeAbort = new AbortController();
       try {
         const stream = await mic.start(callbacks.level, (voiceActive) => {
           if (!active || generation !== current) return;
@@ -169,7 +172,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
         if (engine === "native") {
           const alive = () => active && current === generation;
           const off = await listenOnMac({
-            bridge: listenBridge()!, stream, language: language() || navigator.language || "en-US", alive,
+            bridge: listenBridge()!, stream, language: language() || navigator.language || "en-US", alive, signal: abort.signal,
             partial: (text) => { if (alive()) callbacks.partial(text); },
             final: (text) => { if (alive()) { callbacks.partial(""); callbacks.final(text); } },
             fail: (message) => { if (alive()) fail(message); },
@@ -335,12 +338,16 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
   const useCloud = () => engine !== "device" && (engine !== "neural" || neuralAvailable());
 
   /** This device's own voice: the one picked for the agent, else the best natural-sounding one for the language. */
-  const speakOnDevice = (text: string, level: (value: number) => void) => {
+  const speakOnDevice = (text: string, level: (value: number) => void, localOnly = false) => {
     if (!window.speechSynthesis) return Promise.reject(new Error("Speech playback isn't available in this browser. Captions are still here."));
+    // as the fallback for natural voices, only voices that work without the network are candidates
+    const all = deviceVoices();
+    const candidates = localOnly ? all.filter((v) => v.localService === true) : all;
+    if (localOnly && all.length && !candidates.length) return Promise.reject(new Error("This device has no offline voice for speech. Captions are still here."));
     return new Promise<void>((resolve, reject) => {
       const utterance = new SpeechSynthesisUtterance(text);
       const lang = language();
-      utterance.voice = pickDeviceVoice(deviceVoices(), { lang, seed, saved: voices?.device });
+      utterance.voice = pickDeviceVoice(candidates, { lang, seed, saved: voices?.device });
       utterance.lang = utterance.voice?.lang || lang;
       utterance.rate = speedPlan("device", speed()).utteranceRate ?? 1;
       let interval: ReturnType<typeof setInterval> | undefined, finished = false;
@@ -370,7 +377,7 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
     },
     async speak(text, level) {
       stopPlaying();
-      if (!useCloud()) return speakOnDevice(text, level);
+      if (!useCloud()) return speakOnDevice(text, level, engine === "neural");
       const cloud = engine as CloudEngine;
       const controller = new AbortController();
       let context: AudioContext | undefined, frame = 0;
@@ -413,7 +420,7 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
         markNeuralDown();
         cancelAnimationFrame(frame);
         const rest = pieces.slice(played).join(" ");
-        if (rest) return speakOnDevice(rest, level);
+        if (rest) return speakOnDevice(rest, level, true);
       }
       finally { cancelAnimationFrame(frame); level(0); if (context?.state !== "closed") await context?.close().catch(() => {}); }
     },

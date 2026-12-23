@@ -75,11 +75,13 @@ export async function tapPcm(stream: MediaStream, chunk: (pcm: ArrayBuffer) => v
  * One listening session. Resolves once the Mac is listening, with how to stop; rejects (and leaves
  * nothing running) when it can't. `alive` turning false while it starts stops it again.
  */
-export async function listenOnMac({ bridge, stream, language, alive, partial, final, fail }: {
+export async function listenOnMac({ bridge, stream, language, alive, signal, partial, final, fail }: {
   bridge: ListenBridge;
   stream: MediaStream;
   language: string;
   alive(): boolean;
+  /** aborting hangs up at once: the session is stopped even while the Mac isn't ready yet, and this settles quietly */
+  signal?: AbortSignal;
   partial(text: string): void;
   final(text: string): void;
   /** it stopped working after it had started */
@@ -125,14 +127,18 @@ export async function listenOnMac({ bridge, stream, language, alive, partial, fi
     if (id !== null) bridge.stop(id);
   }
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const hangUp = () => { stop(); settle(); };
+  if (signal?.aborted) hangUp(); else signal?.addEventListener("abort", hangUp, { once: true });
   try {
     const started = await bridge.start({ language });
     if (!started) throw new Error(macProblem("The app didn't start listening."));
     id = started.id;
+    if (over) { bridge.stop(id); return stop; } // hung up while the Mac was still starting
     if (!alive()) { stop(); return stop; }
     early.splice(0).forEach(handle);
     timer = setTimeout(() => settle(new Error(macProblem("It took too long to start."))), READY_MS);
     await ready;
+    if (over) return stop; // hung up before it was ready: nothing to tap, nothing to report
     const tap = await tapPcm(stream, (pcm) => {
       waiting.push(pcm);
       if (waiting.length > MAX_WAITING) waiting.shift();
@@ -147,5 +153,6 @@ export async function listenOnMac({ bridge, stream, language, alive, partial, fi
     throw e;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", hangUp);
   }
 }

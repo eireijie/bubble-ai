@@ -816,7 +816,16 @@ export class NodeDaemon {
       const prev = this.queues.get(lane) ?? Promise.resolve();
       const runId = msg.run.runId;
       this.held.add(runId);
-      const next = prev.then(() => this.execute(msg.run)).finally(() => this.held.delete(runId));
+      // cancelling works from the moment it's queued, not only once it starts
+      const abort = new AbortController();
+      this.aborts.set(runId, abort);
+      const next = prev
+        .then(() => this.execute(msg.run, abort))
+        .finally(() => {
+          this.held.delete(runId);
+          // only its own entry: the same run sent again has a controller of its own by now
+          if (this.aborts.get(runId) === abort) this.aborts.delete(runId);
+        });
       this.queues.set(lane, next.catch(() => undefined));
     } else if (msg.type === "cancel") {
       this.aborts.get(msg.runId)?.abort();
@@ -848,10 +857,18 @@ export class NodeDaemon {
     if (this.ws?.readyState === WebSocket.OPEN) this.send({ type: "runs_held", runIds: [...this.held] });
   }
 
-  private async execute(run: RunRequest) {
+  private async execute(run: RunRequest, abort: AbortController) {
     // `bubble-ai node pause` while this run waited its turn behind another: it doesn't start either
     if (this.local.paused) return this.send({ type: "run_failed", runId: run.runId, error: `${this.cfg.name} is paused; ask again once someone resumes it there` });
     if (this.stopped) return this.send({ type: "run_failed", runId: run.runId, error: `${this.cfg.name} was stopped before this run started` });
+    // cancelled (or paused, or stopped) while it waited its turn or while this was getting ready: it never starts
+    const cancelledMessage = () => (abort.signal.reason === "paused" ? `stopped: ${this.cfg.name} was paused` : "cancelled");
+    const bail = () => {
+      if (!abort.signal.aborted) return false;
+      this.send({ type: "run_failed", runId: run.runId, error: cancelledMessage() });
+      return true;
+    };
+    if (bail()) return;
     let agents: Agent[];
     try {
       agents = await this.api.request<Agent[]>("GET", "/api/node/agents");
@@ -859,6 +876,7 @@ export class NodeDaemon {
       // the hub didn't answer: say so, instead of claiming the agent isn't assigned here
       return this.send({ type: "run_failed", runId: run.runId, error: hubUnreachableMessage(this.cfg.name, this.cfg.hub, err) });
     }
+    if (bail()) return;
     const agent = agents.find((a) => a.id === run.agentId);
     if (!agent) return this.send({ type: "run_failed", runId: run.runId, error: "agent is not assigned to this node" });
     const adapter = this.registry[agent.harness];
@@ -876,6 +894,7 @@ export class NodeDaemon {
         vm = null;
       }
     }
+    if (bail()) return;
     const inside = !!run.inComputer && !!vm;
     if (run.inComputer && !vm) return this.send({ type: "run_failed", runId: run.runId, error: "its computer isn't a VM on this device" });
     // the model connection the hub sent, if the harness can use it (an older hub sends none)
@@ -912,6 +931,7 @@ export class NodeDaemon {
         return this.send({ type: "run_failed", runId: run.runId, error: `couldn't set up the repo: ${(err as Error).message}` });
       }
     }
+    if (bail()) return;
     // each chat (a new one starts after a quiet break) is its own harness session
     const sessionKey = `${agent.id}:${run.channelId}:${run.threadId ?? "main"}${run.conversation ? `:${run.conversation}` : ""}`;
     // a session another harness made can't be continued by this one: it switched, so the reply starts fresh
@@ -936,8 +956,6 @@ export class NodeDaemon {
         return this.send({ type: "run_failed", runId: run.runId, error: `couldn't use the ${providerLabel(run.credential.provider)} connection: ${(err as Error).message}` });
       }
     }
-    const abort = new AbortController();
-    this.aborts.set(run.runId, abort);
     this.log(`@${agent.handle} (${adapter.label}) working on ${run.runId}${inside ? ` inside ${run.computer!.name}` : ""}`);
     let mcp: McpServerSpec | undefined, browser: McpServerSpec | undefined;
     try {
@@ -950,7 +968,6 @@ export class NodeDaemon {
         browser = inside ? { command: browserBin, args: [], env: vm.shared ? { WISP_AGENT: screenSlug(agent.id) } : {} } : await this.lazyBrowser(agent.id, run.runId, vm, browserBin);
       }
     } catch (err) {
-      this.aborts.delete(run.runId);
       return this.send({ type: "run_failed", runId: run.runId, error: `couldn't set up its tools: ${(err as Error).message}` });
     }
     // stopping the engine's `exec` doesn't stop what it started in the VM
@@ -1049,6 +1066,8 @@ export class NodeDaemon {
 
     if (!inside) this.runningHere.set(agent.id, (this.runningHere.get(agent.id) ?? 0) + 1);
     try {
+      // cancelled during setup: an adapter can't see a signal that was aborted before it was listening
+      if (abort.signal.aborted) throw new Error("cancelled");
       let result;
       const resumeId = run.fresh ? null : (this.sessions[sessionKey] ?? null);
       try {
@@ -1082,7 +1101,6 @@ export class NodeDaemon {
       }
       this.log(`@${agent.handle} failed ${run.runId}: ${message}`);
     } finally {
-      this.aborts.delete(run.runId);
       this.connectionDone(usedConnection);
       if (inside) await vm!.cleanupRun(run.runId).catch(() => {});
       // the first run in a VM since this started: tell the hub what's installed in there

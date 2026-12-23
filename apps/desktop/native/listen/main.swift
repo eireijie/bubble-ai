@@ -12,8 +12,7 @@ import CoreMedia
 import Foundation
 import Speech
 
-let sampleRate = 16000.0
-let frameSamples = 320 // 20 ms
+// sampleRate, frameSamples, Endpointer and TurnSplitter live in TurnSplitter.swift (no Speech framework, testable alone)
 let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: sampleRate, channels: 1, interleaved: false)!
 
 // MARK: events
@@ -72,40 +71,6 @@ func parseOptions() -> Options {
     }
   }
   return o
-}
-
-// MARK: when a turn starts and ends
-
-/// Energy-based endpointing on the audio clock, with a noise floor that follows the room.
-struct Endpointer {
-  let silenceMs: Double
-  private(set) var talking = false
-  private var floor = 0.002
-  private var above = 0
-  private var quietMs = 0.0
-
-  init(silenceMs: Double) { self.silenceMs = silenceMs }
-
-  enum Change { case none, started, ended }
-
-  mutating func feed(_ frame: ArraySlice<Int16>) -> Change {
-    var sum = 0.0
-    for s in frame { let v = Double(s) / 32768.0; sum += v * v }
-    let rms = (sum / Double(max(1, frame.count))).squareRoot()
-    if rms < floor { floor = max(0.0005, rms) } else if !talking { floor += (rms - floor) * 0.01 }
-    let threshold = min(0.04, max(0.008, floor * 3))
-    let ms = Double(frame.count) / sampleRate * 1000
-    if rms > threshold {
-      above += 1
-      quietMs = 0
-      if !talking && above >= 3 { talking = true; return .started }
-    } else {
-      above = 0
-      quietMs += ms
-      if talking && quietMs >= silenceMs { talking = false; return .ended }
-    }
-    return .none
-  }
 }
 
 // MARK: engines
@@ -302,7 +267,7 @@ final class RecognizerEngine: Engine, @unchecked Sendable {
   private var turn = 0
   private var carry: [Int16] = []
   private var preroll: [Int16] = []
-  private var turnSamples = 0
+  private var splitter = TurnSplitter(maxTurnSeconds: maxTurnSeconds, sampleRate: sampleRate)
   private var heard = ""
 
   init(recognizer: SFSpeechRecognizer, silenceMs: Double) {
@@ -323,7 +288,6 @@ final class RecognizerEngine: Engine, @unchecked Sendable {
     var last = ""
     var done = false
     request = r
-    turnSamples = preroll.count
     if !preroll.isEmpty { r.append(buffer(preroll)); preroll = [] }
     tasks[id] = recognizer.recognitionTask(with: r) { [weak self] result, error in
       guard let self, !done else { return }
@@ -346,6 +310,7 @@ final class RecognizerEngine: Engine, @unchecked Sendable {
   private func end() {
     request?.endAudio()
     request = nil
+    splitter.close()
     heard = ""
   }
 
@@ -357,15 +322,15 @@ final class RecognizerEngine: Engine, @unchecked Sendable {
         let frame = Array(carry[offset..<offset + frameSamples])
         offset += frameSamples
         let change = endpointer.feed(frame[...])
-        if change == .started && request == nil { begin() }
-        if let request {
-          request.append(buffer(frame))
-          turnSamples += frame.count
-          if change == .ended || Double(turnSamples) / sampleRate > maxTurnSeconds { end() }
+        let step = splitter.step(change: change, talking: endpointer.talking, frameSamples: frame.count, prerolled: preroll.count)
+        if step.begin { begin() }
+        if step.append {
+          request?.append(buffer(frame))
         } else {
           preroll += frame
           if preroll.count > Int(sampleRate / 2) { preroll.removeFirst(preroll.count - Int(sampleRate / 2)) }
         }
+        if step.end { end() }
       }
       carry.removeFirst(offset)
     }

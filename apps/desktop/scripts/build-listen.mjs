@@ -10,7 +10,10 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const desktop = fileURLToPath(new URL("..", import.meta.url));
-export const SOURCE = path.join(desktop, "native", "listen", "main.swift");
+const NATIVE = path.join(desktop, "native", "listen");
+/** main.swift plus the Speech-free pieces (endpointing, turn splitting) that the tests compile alone */
+export const SOURCES = ["main.swift", "TurnSplitter.swift"].map((f) => path.join(NATIVE, f));
+export const SOURCE = SOURCES[0];
 export const OUT = path.join(desktop, "build", "listen", "bubble-listen");
 /** the oldest macOS Electron runs on; the newer speech engine is picked at run time */
 export const ARCHS = ["arm64", "x86_64"];
@@ -59,7 +62,7 @@ export function buildListen({ platform = process.platform, out = OUT, archs = AR
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const slices = archs.map((arch) => {
     const slice = `${out}-${arch}`;
-    execFileSync("xcrun", ["--sdk", "macosx", "swiftc", "-O", "-swift-version", "5", "-target", `${arch}-apple-macos${MIN_MACOS}`, "-o", slice, SOURCE], { env: tools.env, stdio: "inherit" });
+    execFileSync("xcrun", ["--sdk", "macosx", "swiftc", "-O", "-swift-version", "5", "-target", `${arch}-apple-macos${MIN_MACOS}`, "-o", slice, ...SOURCES], { env: tools.env, stdio: "inherit" });
     return slice;
   });
   if (slices.length === 1) fs.renameSync(slices[0], out);
