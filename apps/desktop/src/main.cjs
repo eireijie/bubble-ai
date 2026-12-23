@@ -256,28 +256,29 @@ function showWindow() {
 }
 
 /**
- * Whether the workspace page has someone signed in: null until it says (an older hub's page never
- * does), so only a page that said "no" sends Settings to the app's own This computer window.
+ * Whether the workspace page has someone signed in: null until it says, so only a page that said
+ * "no" sends Settings to the app's own This computer window on that count.
  */
 let signedIn = null;
 /**
  * How the main window's workspace page is doing: "loading", "ready" or "failed" (its first load,
- * which is what the "couldn't reach the hub" screen shows). null until it says, as with signedIn.
+ * which is what the "couldn't reach the hub" screen shows). null until it says: a new page, or an
+ * older hub's page, which never says.
  */
 let workspaceState = null;
 
 /**
- * Settings, from the launcher or the app menu: the workspace's own when it's open and signed in.
- * With no server, the server unreachable (the window shows setup), or nobody signed in, the app's own
- * This computer window instead, so the switches that keep running here are never out of reach.
- * The same when the page loaded but its workspace didn't, or is still loading (a hub that never
- * answers keeps it loading for good): neither screen has Settings to show.
+ * Settings, from the launcher or the app menu: the workspace's own only when its page said it is
+ * ready. That report is also the page saying it has this computer's switches (Settings › Devices
+ * and About): only pages that have them send it, so an older hub's page, whose Settings lacks them,
+ * never does. Otherwise (no server, the server unreachable and the window showing setup, nobody
+ * signed in, a workspace still loading or failed, or an older hub) the app's own This computer
+ * window, so the switches that left the menu bar icon are never out of reach.
  */
 function openSettings() {
   const w = mainWin();
   const onHub = !!hubOrigin && (!w || onOrigin(w.webContents.getURL(), hubOrigin));
-  const workspaceUp = workspaceState === null || workspaceState === "ready";
-  if (onHub && signedIn !== false && workspaceUp) return openRoute("#/settings");
+  if (onHub && signedIn !== false && workspaceState === "ready") return openRoute("#/settings");
   showThisComputer();
 }
 
@@ -1440,11 +1441,11 @@ ipcMain.handle("desktop-settings:act", (e, action, value) => (fromHub(e) ? deskt
 // the same switches from the app's own This computer window, whatever the server or sign-in
 ipcMain.handle("this-computer:state", (e) => (fromThisComputer(e) ? desktopSettings.state() : null));
 ipcMain.handle("this-computer:act", (e, action, value) => (fromThisComputer(e) ? desktopSettings.act(action, value) : null));
-// the workspace page says whether someone is signed in (an older hub's page never says: taken as yes)
+// the workspace page says whether someone is signed in (an older hub's page never says, nor that it's ready: This computer then)
 ipcMain.on("desktop:signed-in", (e, on) => {
   if (fromHub(e) && typeof on === "boolean") signedIn = on;
 });
-// the workspace says how its load is going; until it's ready, Settings goes to the This computer window (an older page never says: taken as ready)
+// the workspace says how its load is going; until it says "ready", Settings goes to the This computer window (an older hub's page never says, and its Settings lacks this computer's switches)
 ipcMain.on("desktop:workspace", (e, state) => {
   if (fromHub(e) && ["loading", "ready", "failed"].includes(state)) workspaceState = state;
 });

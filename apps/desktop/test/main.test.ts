@@ -565,9 +565,10 @@ describe("this computer's switches when the workspace can't show them", () => {
   const pageUrl = new URL("../src/this-computer.html", import.meta.url).href;
   const from = (w: any) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
 
-  it("opens the workspace's Settings when it's open and signed in (or its page never says)", () => {
+  it("opens the workspace's Settings when its page said it's ready and someone is signed in", () => {
     const f = fixture();
     f.main.init();
+    f.listeners.get("desktop:workspace")!(from(f.windows[0]), "ready");
     settingsItem(f).click();
     expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
     expect(f.windows).toHaveLength(1);
@@ -636,48 +637,75 @@ describe("this computer's switches when the workspace can't show them", () => {
     expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
   });
 
-  it("keeps Settings in the workspace when it is ready, or an older page never says", () => {
-    for (const state of [undefined, "ready"]) {
-      const f = fixture();
-      f.main.init();
-      if (state) f.listeners.get("desktop:workspace")!(from(f.windows[0]), state);
-      settingsItem(f).click();
-      expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
-      expect(f.windows).toHaveLength(1);
-    }
+  it("keeps Settings in the workspace only once its page says it is ready", () => {
+    const f = fixture();
+    f.main.init();
+    f.listeners.get("desktop:workspace")!(from(f.windows[0]), "ready");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(1);
+  });
+
+  it("opens This computer for an older hub's page, which never says it's ready (its Settings lacks this computer's switches)", () => {
+    const f = fixture();
+    f.main.init();
+    // signed in, as far as anyone knows, and on the hub: still not a page that has the switches
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), true);
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(2);
+    expect(f.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
   });
 
   it("ignores workspace reports from other senders and invalid values", () => {
     const f = fixture();
     f.main.init();
     const report = f.listeners.get("desktop:workspace")!;
+    // another page can't say this one is ready
+    report({ sender: {}, senderFrame: { url: "https://elsewhere/" } }, "ready");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(2);
+    f.windows[1].close();
+    report(from(f.windows[0]), "ready");
     report({ sender: {}, senderFrame: { url: "https://elsewhere/" } }, "failed");
     report(from(f.windows[0]), "broken");
     report(from(f.windows[0]), true);
     report(from(f.windows[0]), undefined);
     settingsItem(f).click();
-    expect(f.windows).toHaveLength(1);
+    expect(f.windows).toHaveLength(2); // no new This computer window
     expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
   });
 
-  it("forgets a failed load when the main window loads a new page", () => {
+  it("forgets the page's ready report when the main window loads a new page", () => {
     const f = fixture();
     f.main.init();
     f.main.realWindow(); // the one createWindow makes, with its navigation listener
     const main = f.windows[1];
-    f.listeners.get("desktop:workspace")!(from(main), "failed");
+    f.listeners.get("desktop:workspace")!(from(main), "ready");
     main.webContents.emit("did-navigate");
+    // the new page hasn't said it's ready (it may be an older hub's): This computer
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(3);
+    f.windows[2].close();
+    f.listeners.get("desktop:workspace")!(from(main), "ready");
     settingsItem(f).click();
     expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
-    expect(f.windows).toHaveLength(2);
+    expect(f.windows).toHaveLength(3);
   });
 
-  it("forgets a failed load when switching servers", () => {
+  it("forgets the page's ready report when switching servers", () => {
     const f = fixture();
     f.main.init();
-    f.listeners.get("desktop:workspace")!(from(f.windows[0]), "failed");
+    f.listeners.get("desktop:workspace")!(from(f.windows[0]), "ready");
     try { f.main.switchTo({ mode: "remote", hub: "https://hub" }); } catch {}
     f.main.init();
+    const main = f.windows[1];
+    // the other server's page hasn't said it's ready yet
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    f.listeners.get("desktop:workspace")!(from(main), "ready");
     settingsItem(f).click();
     expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
   });
