@@ -6,6 +6,8 @@ struct WispApp: App {
   @AppStorage(ThemeSettings.modeKey, store: WispPreferences.standard) private var mode = ThemeSettings.defaultMode
   private var store: Store { delegate.store }
   @Environment(\.scenePhase) private var scenePhase
+  /** the app went to the background since it was last active: only then has the socket gone */
+  @State private var wasInBackground = false
 
   init() { BubbleRefresh.hideSystemSpinner() }
 
@@ -21,8 +23,15 @@ struct WispApp: App {
         }
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { store.resume(); AppleLocation.shared.appBecameActive(); BubbleTouch.install() }
-      if phase == .background { store.updateBadge() }
+      if phase == .active {
+        // inactive -> active (Notification Center, Control Center, Face ID) keeps its socket: a reconnect there
+        // reloaded every list and redrew the open chat for nothing (the socket reconnects by itself if it drops)
+        if wasInBackground { store.resume() }
+        wasInBackground = false
+        AppleLocation.shared.appBecameActive()
+        BubbleTouch.install()
+      }
+      if phase == .background { wasInBackground = true; store.updateBadge() }
     }
   }
 }

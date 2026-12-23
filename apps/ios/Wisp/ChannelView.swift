@@ -33,9 +33,13 @@ struct ChannelView: View {
   @State private var showRun = false
   /** the first batch of messages has settled: from here a new message animates in */
   @State private var settled = false
-  /** scrolled up away from the newest message: the ↓ shows (round 11) */
-  @State private var away = false
-  @State private var jumpDown = 0
+  /** scrolled up away from the newest message: the ↓ shows (round 11). Only the button reads it (JumpButton) */
+  @State private var scrolled = ScrolledAway()
+  /** which of the messages are built into the list */
+  @State private var window = MessageWindow()
+  @State private var place = PlaceKeeper()
+  /** how many times ↓ was tapped: each tap rebuilds the list, which opens at its end (see `jumpToNewest`) */
+  @State private var jumps = 0
   /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
   @State private var follower = StreamFollower()
   /** the agent's panel (board 10): how far it has slid in, while dragging and once open */
@@ -52,7 +56,7 @@ struct ChannelView: View {
 
   var body: some View {
     // the messages over the message bar, in a plain stack: a bottom safe-area inset made SwiftUI measure every
-    // row of the lazy list again whenever the bar, the keyboard or the chat changed, and long chats hung the app
+    // row of the list again whenever the bar, the keyboard or the chat changed, and long chats hung the app
     VStack(spacing: 0) {
       messages
       bottomBar
@@ -100,6 +104,7 @@ struct ChannelView: View {
         Text(error).font(.footnote).padding(10).background(.thinMaterial, in: Capsule()).padding(.top, 6)
       }
     }
+    .onChange(of: channel.id) { window.release() }
     .task(id: channel.id) {
       settled = false
       store.openChannel = channel.id
@@ -126,13 +131,20 @@ struct ChannelView: View {
   private var messages: some View {
     ScrollViewReader { proxy in
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
-        if list.count >= 80 && !noEarlier {
+      // a plain stack over a window of the newest messages, never a lazy one (see MessageWindow)
+      VStack(alignment: .leading, spacing: 0) {
+        if window.start(list) == 0 && list.count >= 80 && !noEarlier {
           Button(loadingEarlier ? "Loading…" : "Show earlier messages") {
             loadingEarlier = true
+            // what's on screen stays built (and in place) while older ones arrive above it
+            window.pin(list)
             Task {
               do {
                 noEarlier = !(try await store.loadEarlier(channel.id))
+                if window.start(list) > 0 {
+                  place.hold()
+                  window.grow(list)
+                }
                 error = nil
               } catch { self.error = error.localizedDescription }
               loadingEarlier = false
@@ -148,7 +160,7 @@ struct ChannelView: View {
         } else if list.isEmpty && store.streamingIds(in: channel.id, thread: nil).isEmpty {
           EmptyChannel(channel: current, onAddAgent: { showTeam = true }, onAddFiles: { attachTrigger += 1 }, onInvite: { showDetails = true })
         }
-        ForEach(Array(list.enumerated()), id: \.element.id) { i, m in
+        ForEach(Array(list.enumerated()).dropFirst(window.start(list)), id: \.element.id) { i, m in
           let prev = i > 0 ? list[i - 1] : nil
           let next = i + 1 < list.count ? list[i + 1] : nil
           let chat = ChatFormat.startsChat(prev, m)
@@ -169,58 +181,67 @@ struct ChannelView: View {
       .padding(.bottom, 8 + Bottom.barGap)
       .messageArrivals(list.last?.id, settled: settled)
       .messageArrivals(store.streamingIds(in: channel.id, thread: nil), settled: settled)
+      .background { PlaceKeeperView(keeper: place) }
     }
     .defaultScrollAnchor(.bottom)
-    // only band changes reach the action, and `away` is set without an animation: an animated change here
-    // went into the scroll view's own layout pass, which re-measured the lazy list on every flip
+    .growsEarlier($window, list: list, place: place, when: settled)
+    // only band changes reach the action, and `away` is set without an animation. This body must not read it: when
+    // it did, each flip rebuilt the whole list in the middle of a scroll
     .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in
-      let now = ChatScroll.away(band, was: away)
-      if now != away { away = now }
+      let now = ChatScroll.away(band, was: scrolled.away)
+      if now != scrolled.away { scrolled.away = now }
       follower.state.away = now
+      // reading back: a new message mustn't drop the oldest built one from above you
+      if now { window.pin(list) }
     }
     .followsStreaming(follower)
+    .keepsItsEnd(proxy)
     .background { StreamWatch(channelId: channel.id, thread: nil, proxy: proxy, follower: follower) }
-    .onChange(of: jumpDown) { follower.reset(); Bottom.follow(proxy) }
-    .onChange(of: list.last?.id) { follower.reset(); Bottom.follow(proxy) }
-    // a lazy stack measures tall rows (a long reply) only as they're laid out, so the first scroll
-    // to the end can land past it and show nothing; settle on the real end once layout is done
+    .onChange(of: list.last?.id) {
+      follower.reset()
+      // back at the end: let go of what was built to read back
+      if !scrolled.away { window.release() }
+      Bottom.follow(proxy)
+    }
+    // once more after layout, for a row whose height arrives late (a picture, a card that loads)
     .task(id: list.last?.id) {
       try? await Task.sleep(for: .milliseconds(300))
       Bottom.follow(proxy)
     }
-    .environment(\.scrollToMessage) { id in
-      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
-      flashed = id
-      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
-    }
+    .environment(\.scrollToMessage) { show($0, proxy) }
     .onChange(of: jumpTo) { _, id in
       guard let id else { return }
-      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
-      flashed = id
       jumpTo = nil
-      Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
+      show(id, proxy)
     }
     .environment(\.flashedMessage, flashed)
     }
+    // a new list after each ↓: it opens at its end the way the chat itself does
+    .id(jumps)
     .scrollDismissesKeyboard(.interactively)
     // ↓ jumps to the newest message (board 10); it floats over the list, so showing it never resizes the list
     .overlay(alignment: .bottom) {
-      ZStack {
-        if away && !typing && current.archivedAt == nil {
-          Button { jumpDown += 1 } label: {
-            Image(systemName: "chevron.down").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text)
-              .frame(width: 38, height: 38).glassCircle()
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel("Jump to the newest message")
-          .accessibilityIdentifier("chat-jump")
-          .padding(.bottom, 6)
-          .transition(.opacity)
-        }
-      }
-      // only the button fades; the animation is scoped to it, so it never reaches the list
-      .animation(.easeOut(duration: 0.15), value: away)
+      JumpButton(scrolled: scrolled, hidden: typing || current.archivedAt != nil) { jumpToNewest() }
     }
+  }
+
+  /** Scrolls to a message (a search result, a quote) and flashes it, building back to it first if need be. */
+  private func show(_ id: String, _ proxy: ScrollViewProxy) {
+    place.show(id, in: list, window: $window, proxy: proxy)
+    flashed = id
+    Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
+  }
+
+  /**
+   * To the newest message. A new list starts at the end, holds only the newest messages again, and stops
+   * whatever the old one was doing (a fling still coasting).
+   */
+  private func jumpToNewest() {
+    window.release()
+    follower.reset()
+    follower.state.away = false
+    scrolled.away = false
+    jumps += 1
   }
 
   /** Under the messages: the message bar and what sits over it, or the archived note. */
@@ -400,6 +421,9 @@ struct ThreadView: View {
   @State private var showRun = false
   /** keeps the end in view while a reply streams in, throttled (ChatScroll.StreamFollow) */
   @State private var follower = StreamFollower()
+  /** which of the replies are built into the list */
+  @State private var window = MessageWindow()
+  @State private var place = PlaceKeeper()
 
   private var root: Message? { store.message(ref.rootId, in: ref.channelId) }
   private var replies: [Message] { store.threads[ref.rootId] ?? [] }
@@ -428,6 +452,7 @@ struct ThreadView: View {
     .background { ChatWallView(background: store.background(of: store.channels.first { $0.id == ref.channelId })) }
     .environment(\.hasWall, true)
     .safeAreaInset(edge: .top, spacing: 0) { chrome.background(alignment: .top) { HeaderBackdrop() } }
+    .onChange(of: ref) { window.release() }
     .task(id: ref) {
       settled = false
       await load()
@@ -450,7 +475,8 @@ struct ThreadView: View {
   private var messages: some View {
     ScrollViewReader { proxy in
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 0) {
+      // a plain stack over a window of the newest replies, never a lazy one (see MessageWindow)
+      VStack(alignment: .leading, spacing: 0) {
         if let parent { upLink(parent) } else { FlowStrip(channelId: ref.channelId, threadId: ref.rootId) }
         if loading {
           ProgressView().frame(maxWidth: .infinity).padding(.vertical, 10)
@@ -461,7 +487,7 @@ struct ThreadView: View {
             Button("Try again") { Task { if earlierFailed { await loadEarlier() } else { await load() } } }.disabled(loading || loadingEarlier)
           }.font(.footnote).padding(.horizontal, 16).padding(.vertical, 10)
         }
-        if store.threads[ref.rootId] != nil && !store.noEarlierThreads.contains(ref.rootId) {
+        if window.start(replies) == 0 && store.threads[ref.rootId] != nil && !store.noEarlierThreads.contains(ref.rootId) {
           Button(loadingEarlier ? "Loading…" : "Show earlier messages") {
             Task { await loadEarlier() }
           }
@@ -479,7 +505,7 @@ struct ThreadView: View {
           .padding(.horizontal, 18)
           .padding(.vertical, 8)
         }
-        ForEach(Array(replies.enumerated()), id: \.element.id) { i, m in
+        ForEach(Array(replies.enumerated()).dropFirst(window.start(replies)), id: \.element.id) { i, m in
           let prev = i > 0 ? replies[i - 1] : nil
           let next = i + 1 < replies.count ? replies[i + 1] : nil
           let stamp = i > 0 && ChatFormat.needsStamp(prev, m)
@@ -496,16 +522,24 @@ struct ThreadView: View {
       .padding(.bottom, Bottom.barGap)
       .messageArrivals(replies.last?.id, settled: settled)
       .messageArrivals(store.streamingIds(in: ref.channelId, thread: ref.rootId), settled: settled)
+      .background { PlaceKeeperView(keeper: place) }
     }
     .defaultScrollAnchor(.bottom)
+    .growsEarlier($window, list: replies, place: place, when: settled)
     .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in
       follower.state.away = ChatScroll.away(band, was: follower.state.away)
+      if follower.state.away { window.pin(replies) }
     }
     .followsStreaming(follower)
+    .keepsItsEnd(proxy)
     .background { StreamWatch(channelId: ref.channelId, thread: ref.rootId, proxy: proxy, follower: follower) }
-    .onChange(of: replies.last?.id) { follower.reset(); Bottom.follow(proxy) }
+    .onChange(of: replies.last?.id) {
+      follower.reset()
+      if !follower.state.away { window.release() }
+      Bottom.follow(proxy)
+    }
     .environment(\.scrollToMessage) { id in
-      withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+      place.show(id, in: replies, window: $window, proxy: proxy)
       flashed = id
       Task { try? await Task.sleep(for: .milliseconds(1400)); if flashed == id { flashed = nil } }
     }
@@ -573,8 +607,13 @@ struct ThreadView: View {
   private func loadEarlier() async {
     loadingEarlier = true
     error = nil
+    window.pin(replies)
     do {
       _ = try await store.loadEarlier(ref.channelId, thread: ref.rootId)
+      if window.start(replies) > 0 {
+        place.hold()
+        window.grow(replies)
+      }
       earlierFailed = false
     } catch {
       earlierFailed = true
@@ -669,22 +708,26 @@ enum ChatScroll {
   /**
    * How far from the end a chat is, in three bands. A scroll-geometry watcher reports only band changes,
    * not every point of scrolling, and the gap between `near` and `far` keeps the ↓ button from flickering
-   * when the lazy list's measured height wobbles around one threshold.
+   * when the content's height wobbles around one threshold.
    */
   enum Band: Equatable { case near, between, far }
 
   /** further than this from the end, the ↓ button shows */
-  static let awayOn: CGFloat = 360
+  static let awayOn: CGFloat = 220
   /** closer than this, it goes again */
-  static let awayOff: CGFloat = 240
+  static let awayOff: CGFloat = 100
 
-  /** Points from what's on screen to the end of the content (0 at the end). */
-  static func distance(contentHeight: CGFloat, offsetY: CGFloat, containerHeight: CGFloat, bottomInset: CGFloat = 0) -> CGFloat {
-    contentHeight + bottomInset - (offsetY + containerHeight)
+  /**
+   * Points from what's on screen to the end of the content (0 at the end). `containerHeight` is what SwiftUI
+   * calls the container: without the top inset (the header the messages scroll under), while the offset starts
+   * above it. Leaving that inset out put a chat at its end 146 points away from it.
+   */
+  static func distance(contentHeight: CGFloat, offsetY: CGFloat, containerHeight: CGFloat, topInset: CGFloat = 0) -> CGFloat {
+    contentHeight - (offsetY + topInset + containerHeight)
   }
 
   static func distance(_ g: ScrollGeometry) -> CGFloat {
-    distance(contentHeight: g.contentSize.height, offsetY: g.contentOffset.y, containerHeight: g.containerSize.height, bottomInset: g.contentInsets.bottom)
+    distance(contentHeight: g.contentSize.height, offsetY: g.contentOffset.y, containerHeight: g.containerSize.height, topInset: g.contentInsets.top)
   }
 
   static func band(_ distance: CGFloat) -> Band {
@@ -700,16 +743,35 @@ enum ChatScroll {
     }
   }
 
+  /** What decides whether the end is still in view after the list changes size. */
+  struct Viewport: Equatable {
+    /** the height messages can be read in: down to the message bar */
+    var height: CGFloat
+    var atEnd: Bool
+
+    init(height: CGFloat, atEnd: Bool) {
+      self.height = height
+      self.atEnd = atEnd
+    }
+
+    init(_ g: ScrollGeometry) {
+      self.init(height: g.containerSize.height, atEnd: ChatScroll.distance(g) <= StreamFollow.atEnd)
+    }
+
+    /** The list got shorter while it was at its end, which pushed the newest messages out below. */
+    func hidesEnd(was: Viewport) -> Bool { was.atEnd && height < was.height }
+  }
+
   /**
    * When a reply streaming in should pull the chat to its end.
    *
    * It used to be every streamed chunk, animated, whether or not you were at the end. Each animated
-   * scroll made the lazy list lay out and estimate rows again, the next chunk started another, and on a
+   * scroll made the list (lazy then) lay out and estimate rows again, the next chunk started another, and on a
    * long chat the main thread never caught up. Now:
    * - at most one follow per `interval`; a chunk inside it asks for one follow when the interval ends;
    * - none while you're away from the end, or after you've scrolled yourself until you're back at it;
    * - none when the content's height hasn't changed since the last follow (nothing new below);
-   * - none once the height comes back to one it had at an earlier follow: the lazy list is flipping between
+   * - none once the height comes back to one it had at an earlier follow: the content is flipping between
    *   estimates (3594, 3649, 3594, ...), and chasing it is what hung the app. A new message, a send or the
    *   ↓ button starts following again (`reset`).
    */
@@ -730,11 +792,17 @@ enum ChatScroll {
     }
 
     /** the chat is away from its end (the ↓ button shows) */
-    var away = false
+    var away = false {
+      didSet { if away && held { leftTheEnd = true } }
+    }
     /** the content's height as last laid out */
     var height: CGFloat = 0
     /** you scrolled yourself while it streamed: leave the scroll to you */
     private(set) var held = false
+    /** while held, you went far enough up for the ↓ button to show */
+    private(set) var leftTheEnd = false
+    /** while held, you pushed past the end (the rubber band at the bottom) */
+    private(set) var pushedPastTheEnd = false
     /** the height came back to an earlier one: stop until something real happens */
     private(set) var looping = false
     private(set) var lastFollow: Double = -.infinity
@@ -755,16 +823,49 @@ enum ChatScroll {
     }
 
     /** You started dragging the chat. */
-    mutating func userScrolled() { held = true }
+    mutating func userScrolled() {
+      held = true
+      if away { leftTheEnd = true }
+    }
 
-    /** A scroll stopped this far from the end: back at the end, following starts again. */
+    /**
+     * A scroll of your own stopped this far from the end. Back at the end, following starts again.
+     *
+     * "Back at the end" is what the screen shows: if you went up far enough for the ↓ button and then
+     * came back down until it went away (closer than `awayOff`), you're at the end, even if the scroll
+     * stopped a little short of `atEnd`. With only `atEnd` (32 pt), stopping 33–99 pt short left the
+     * button hidden but following held, and the growing reply pushed the end away until the button
+     * came back: `JumpTests.testBackAtTheEndByHandFollowsTheReplyAgain` failed about half the time.
+     * A small scroll up that never brought the button out still holds, so reading a line or two back
+     * isn't pulled to the end.
+     *
+     * Already at the end, a swipe further down pushes into the rubber band and springs back, and it can
+     * settle a little short of `atEnd`: measured 46–51 pt on the simulator, where the end rests at 16.
+     * That swipe went toward the end, not away, so it counts as back at the end too. Without this,
+     * `JumpTests.testBackAtTheEndByHandFollowsTheReplyAgain` failed every time: its two extra swipes at
+     * the end held the following again.
+     */
+    mutating func heldScroll(distance: CGFloat) {
+      if held && distance < 0 { pushedPastTheEnd = true }
+    }
+
     mutating func scrollStopped(distance: CGFloat) {
-      if distance <= Self.atEnd { held = false }
+      heldScroll(distance: distance)
+      let bouncedAtTheEnd = pushedPastTheEnd && distance < ChatScroll.awayOff
+      if distance <= Self.atEnd || ((leftTheEnd || bouncedAtTheEnd) && distance < ChatScroll.awayOff) {
+        held = false
+      }
+      if !held {
+        leftTheEnd = false
+        pushedPastTheEnd = false
+      }
     }
 
     /** Something real happened (a new message, a send, the ↓ button): follow again from here. */
     mutating func reset() {
       held = false
+      leftTheEnd = false
+      pushedPastTheEnd = false
       looping = false
       followed = []
       lastFollow = -.infinity
@@ -849,10 +950,21 @@ struct StreamWatch: View {
 }
 
 extension View {
+  /**
+   * Keeps the newest messages in view when the list gets shorter: the keyboard coming up, or the message box
+   * growing by a line. The scroll keeps its offset, so they'd go behind it. Reading further up, nothing moves.
+   */
+  func keepsItsEnd(_ proxy: ScrollViewProxy) -> some View {
+    onScrollGeometryChange(for: ChatScroll.Viewport.self) { ChatScroll.Viewport($0) } action: { was, now in
+      if now.hidesEnd(was: was) { Bottom.follow(proxy) }
+    }
+  }
+
   /** Tells the follower the content's height and when you scroll yourself; nothing here redraws the chat. */
   func followsStreaming(_ follower: StreamFollower) -> some View {
     self
       .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in follower.state.height = height }
+      .onScrollGeometryChange(for: CGFloat.self) { ChatScroll.distance($0) } action: { _, distance in follower.state.heldScroll(distance: distance) }
       .onScrollPhaseChange { _, phase, context in
         if phase == .interacting { follower.state.userScrolled() }
         else if phase == .idle { follower.state.scrollStopped(distance: ChatScroll.distance(context.geometry)) }
@@ -971,7 +1083,10 @@ struct Composer: View {
   @State private var dictation = Dictation()
   @State private var dictationBase = ""
   @State private var text = ""
-  @State private var selection: TextSelection?
+  /** the caret, in UTF-16 units, as the text box reports it */
+  @State private var cursor = 0
+  /** set to move the caret (after a mention or a / command is filled in) */
+  @State private var placeCaret: CaretRequest?
   @State private var files: [UploadedFile] = []
   @State private var uploading: [Pending] = []
   @State private var sending = false
@@ -981,7 +1096,8 @@ struct Composer: View {
   @State private var takingPhoto = false
   @State private var photos: [PhotosPickerItem] = []
   @State private var slash = SlashMenuModel()
-  @FocusState private var focused: Bool
+  @State private var focused = false
+  @Environment(\.scenePhase) private var scenePhase
   @ReduceMotion private var reduceMotion
 
   struct Pending: Identifiable, Equatable { var id = UUID(); var name: String }
@@ -991,13 +1107,14 @@ struct Composer: View {
   private var showsSend: Bool { !empty || sending }
   private var replyTarget: ReplyTarget? { channelId.flatMap { store.replyTarget(channel: $0, thread: thread) } }
 
-  private var caret: Int {
-    // The selection is only updated after the text changes, so for a moment its index can point past the end of a shorter text
-    // (or into another string, after a send or a draft load); measuring from it would trap.
-    if let selection, case .selection(let range) = selection.indices, range.lowerBound <= text.endIndex {
-      return text.distance(from: text.startIndex, to: range.lowerBound)
-    }
-    return text.count
+  /** The caret in Characters. The box reports it a moment after the text changes, so it's clamped to the text. */
+  private var caret: Int { Caret.characters(cursor, in: text) }
+
+  /** Puts the caret after `characters` of the text, once the box has the new text. */
+  private func moveCaret(to characters: Int) {
+    let offset = Caret.utf16(characters, in: text)
+    cursor = offset
+    placeCaret = CaretRequest(offset: offset)
   }
   private var suggestions: [ComposerMentions.Suggestion] {
     focused ? ComposerMentions.suggestions(text, caret: caret, agents: store.agents, people: store.members.filter { $0.id != store.me?.id }) : []
@@ -1034,7 +1151,7 @@ struct Composer: View {
           SlashMenuView(here: here, groups: groups, loading: here.contains { slash.lists[$0.id] == nil }, only: $slash.only) { command, agent in
             let done = SlashMenu.replacing(text, caret: caret, with: SlashMenu.text(for: command, agent: agent, isDm: chatAgent != nil))
             text = done.text
-            selection = TextSelection(insertionPoint: text.index(text.startIndex, offsetBy: done.caret))
+            moveCaret(to: done.caret)
             focused = true
           }
         }
@@ -1056,10 +1173,9 @@ struct Composer: View {
         }
           .accessibilityLabel("Attach").accessibilityIdentifier("composer-attach")
           .tourTarget("attach", enabled: channelId != nil && thread == nil)
-        TextField(replyTarget.map { "Reply to \($0.name)" } ?? placeholder, text: $text, selection: $selection, axis: .vertical)
-          .font(.system(size: 15))
-          .lineLimit(1...8)
-          .focused($focused)
+        // not TextField(axis: .vertical): on iOS 26 that is TextKit 2, which hung the app sizing a long draft (PlainTextBox)
+        PlainTextBox(placeholder: replyTarget.map { "Reply to \($0.name)" } ?? placeholder, text: $text, font: .systemFont(ofSize: 15),
+                     lines: 1...8, focused: $focused, caret: $cursor, placeCaret: placeCaret, identifier: "composer-field")
           .padding(.vertical, 7)
           .padding(.horizontal, 4)
           .frame(minHeight: 34)
@@ -1117,8 +1233,15 @@ struct Composer: View {
       guard text.isEmpty else { return }
       if !draft.isEmpty { text = draft } else if let draftKey { text = ComposerDrafts.load(draftKey) }
     }
+    // the draft is kept a moment after typing stops, not on every key: each save re-encodes every saved draft
+    .task(id: text) {
+      let (key, value) = (draftKey, text)
+      try? await Task.sleep(for: .milliseconds(400))
+      if !Task.isCancelled, let key { ComposerDrafts.save(value, key: key) }
+    }
+    .onDisappear { if let draftKey { ComposerDrafts.save(text, key: draftKey) } }
+    .onChange(of: scenePhase) { _, phase in if phase != .active, let draftKey { ComposerDrafts.save(text, key: draftKey) } }
     .onChange(of: text) { _, new in
-      if let draftKey { ComposerDrafts.save(new, key: draftKey) }
       if TourRun.shared.active && thread == nil && channelId == TourRun.shared.run?.homeChannel { TourRun.shared.composerText = new }
     }
     // Show me around's Try it types / or @ here
@@ -1168,7 +1291,7 @@ struct Composer: View {
         Button {
           let completed = ComposerMentions.inserting(suggestion.handle, into: text, caret: caret)
           text = completed.text
-          selection = TextSelection(insertionPoint: text.index(text.startIndex, offsetBy: completed.caret))
+          moveCaret(to: completed.caret)
           focused = true
         } label: {
           HStack(spacing: 12) {

@@ -409,7 +409,8 @@ final class Store {
   }
 
   private func recordCompletions(previous: [Agent]) {
-    let statuses = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0.status) })
+    // the first one wins: Dictionary(uniqueKeysWithValues:) traps on an id the hub sent twice
+    let statuses = Dictionary(previous.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
     completedUntil = completedUntil.filter { id, _ in agents.contains { $0.id == id && $0.status == .online } }
     for agent in agents where agent.status == .online && statuses[agent.id] == .busy {
       let until = Date().addingTimeInterval(4)
@@ -644,8 +645,14 @@ final class Store {
   /** Events missed while offline aren't replayed. Reload every collection those events maintain. */
   func refreshAfterReconnect() async {
     let gen = session
-    activity = [:]; activityChannel = [:]; activityThread = [:]; activityPath = [:]
-    activitySteps = [:]; activityRun = [:]; activitySince = [:]
+    // only what isn't empty already: writing [:] over [:] still redraws everything that reads it (see Store.note)
+    if !activity.isEmpty { activity = [:] }
+    if !activityChannel.isEmpty { activityChannel = [:] }
+    if !activityThread.isEmpty { activityThread = [:] }
+    if !activityPath.isEmpty { activityPath = [:] }
+    if !activitySteps.isEmpty { activitySteps = [:] }
+    if !activityRun.isEmpty { activityRun = [:] }
+    if !activitySince.isEmpty { activitySince = [:] }
     func refresh(_ work: () async throws -> Void) async {
       guard gen == session else { return }
       do { try await work() }

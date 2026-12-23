@@ -646,8 +646,27 @@ struct MarkdownText: View {
     return parts
   }
 
+  /** Parsed pieces by their text: a reply streaming in re-parses only its last piece, not all of it on every word. */
+  private final class Parsed {
+    let value: AttributedString
+    init(_ value: AttributedString) { self.value = value }
+  }
+  nonisolated(unsafe) private static let parsed: NSCache<NSString, Parsed> = {
+    let cache = NSCache<NSString, Parsed>()
+    cache.countLimit = 600
+    return cache
+  }()
+
   /** The message's words with its inline Markdown applied. */
   static func attributed(_ source: String) -> AttributedString {
+    let key = source as NSString
+    if let hit = parsed.object(forKey: key) { return hit.value }
+    let s = parse(source)
+    parsed.setObject(Parsed(s), forKey: key)
+    return s
+  }
+
+  private static func parse(_ source: String) -> AttributedString {
     var opts = AttributedString.MarkdownParsingOptions()
     opts.interpretedSyntax = .inlineOnlyPreservingWhitespace
     opts.failurePolicy = .returnPartiallyParsedIfPossible

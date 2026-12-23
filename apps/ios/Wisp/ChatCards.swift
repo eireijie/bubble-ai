@@ -292,14 +292,13 @@ struct EditMessageSheet: View {
   @State private var text = ""
   @State private var busy = false
   @State private var error: String?
-  @FocusState private var focused: Bool
+  @State private var focused = false
 
   var body: some View {
     NavigationStack {
       Form {
-        TextField("Message", text: $text, axis: .vertical)
-          .lineLimit(3...14)
-          .focused($focused)
+        // a whole agent reply can be in here: TextKit 1, not TextField(axis: .vertical) (see PlainTextBox)
+        PlainTextBox(placeholder: "Message", text: $text, font: .preferredFont(forTextStyle: .body), lines: 3...14, focused: $focused)
           .accessibilityLabel("Edit message")
         if let error { Text(error).font(.footnote).foregroundStyle(.red) }
       }
