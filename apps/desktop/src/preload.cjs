@@ -130,3 +130,11 @@ if (location.protocol === "file:")
   contextBridge.exposeInMainWorld("wispScreenCode", {
     save: (input) => ipcRenderer.invoke("screen-code:save", input),
   });
+
+// Point and Chat's overlay (point-and-chat.html): the still to show, then the pick, or cancel
+if (location.protocol === "file:")
+  contextBridge.exposeInMainWorld("wispPoint", {
+    init: () => ipcRenderer.invoke("point:init"),
+    pick: (selection) => ipcRenderer.invoke("point:pick", selection),
+    cancel: () => ipcRenderer.send("point:cancel"),
+  });

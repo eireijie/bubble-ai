@@ -27,6 +27,8 @@ const downloads = require("./downloads.cjs");
 const { createDesktopSettings } = require("./desktop-settings.cjs");
 const launcherMenu = require("./launcher-menu.cjs");
 const { createChatWindows } = require("./chat-windows.cjs");
+const { createPointAndChat } = require("./point-and-chat.cjs");
+const { windowBounds } = require("./window-bounds.cjs");
 
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
@@ -957,9 +959,30 @@ function trayMenu() {
   return Menu.buildFromTemplate(launcherItems());
 }
 
-/** Point and Chat: for now, a pinned chat with the bubble's agent (the capture overlay comes later). */
+const desktopLog = (line) => fs.appendFile(path.join(logDir, "desktop.log"), `${new Date().toISOString()} ${line}\n`, () => {});
+
+/** "Screenshot 2026-12-23 at 14.05.09.png", the way the systems name their own. */
+function shotName(at = new Date()) {
+  const two = (n) => String(n).padStart(2, "0");
+  return `Screenshot ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} at ${two(at.getHours())}.${two(at.getMinutes())}.${two(at.getSeconds())}.png`;
+}
+
+// Point and Chat: point at part of the screen, and a pinned chat opens beside it with that picture attached
+const pointer = createPointAndChat({
+  BrowserWindow, screen, desktopCapturer, systemPreferences, dialog, shell, ipcMain,
+  platform: process.platform,
+  preload: path.join(__dirname, "preload.cjs"),
+  page: path.join(__dirname, "point-and-chat.html"),
+  // Windows reports physical pixels; Electron places windows in DIPs
+  windowBounds: () => windowBounds({ platform: process.platform, toDip: (r) => (process.platform === "win32" && screen.screenToDipRect ? screen.screenToDipRect(null, r) : r) }),
+  activate: () => app.focus?.({ steal: true }),
+  onCapture: ({ png, rect }) => openChatWindow({ agentId: buddy.agentId(), files: [{ name: shotName(), type: "image/png", data: png }] }, { near: rect, pin: true }),
+  log: desktopLog,
+});
+
 function pointAndChat() {
-  openChatWindow({ agentId: buddy.agentId() }, { pin: true });
+  if (!hubOrigin) return showWindow();
+  void pointer.start();
 }
 
 /** A chat the launcher asked for, in a small window of its own (the one already open for it comes forward). */
@@ -1361,7 +1384,7 @@ app.whenReady().then(async () => {
   await migration.migrateServices(() => engine.runtime(config.wispDir));
   if (process.platform === "darwin" && fs.existsSync(ICON)) app.dock?.setIcon(nativeImage.createFromPath(ICON));
   Menu.setApplicationMenu(appMenu());
-  pointAndChatKeys = launcherMenu.registerShortcut(globalShortcut, launcherMenu.pointAndChatKeys(process.platform), () => pointAndChat(), (line) => fs.appendFile(path.join(logDir, "desktop.log"), `${new Date().toISOString()} ${line}\n`, () => {}));
+  pointAndChatKeys = launcherMenu.registerShortcut(globalShortcut, launcherMenu.pointAndChatKeys(process.platform), () => pointAndChat(), desktopLog);
   makeTray();
   buddy.ready();
   createWindow();
@@ -1388,6 +1411,7 @@ app.on("before-quit", (event) => {
   clearInterval(deviceStatusTimer);
   updater.stop();
   buddy.destroy();
+  pointer.cancel();
   hub.stop();
   device.stop();
 });
