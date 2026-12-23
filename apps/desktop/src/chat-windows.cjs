@@ -1,11 +1,14 @@
 // Small single-chat windows: a chat torn out of the main window, an agent picked from the launcher,
 // files dropped on the desktop bubble, a Point and Chat picture. Each shows the hub's own page in
 // compact mode (`?compact=1`): the same chat, store and composer as the main window, no sidebar.
-const { mainFrameUrl, onOrigin } = require("./trust.cjs");
+const path = require("node:path");
+const { mainFrameUrl, onOrigin, isPage } = require("./trust.cjs");
 
 const SIZE = { width: 420, height: 620 };
 const MIN = { width: 340, height: 460 };
 const GAP = 12;
+/** How many unloaded windows' requests are kept for the next open of the same chat. */
+const KEPT_MAX = 5;
 /** A window's place is saved this long after it stops moving. */
 const SAVE_AFTER = 400;
 
@@ -61,6 +64,7 @@ function routeChat(route) {
  *   openInMain: (request: { channelId: string | null, route: string }) => void,
  *   openExternal: (url: string) => void,
  *   background?: () => string,
+ *   offlinePage?: string,
  * }} d
  */
 function createChatWindows(d) {
@@ -68,13 +72,41 @@ function createChatWindows(d) {
   const byKey = new Map();
   /** webContents → entry, for answering a window's own calls */
   const byContents = new Map();
+  /** key → a request a window closed on before its page ever loaded (files or a call), in memory only */
+  const kept = new Map();
   let opened = 0;
+  const offlinePage = d.offlinePage ?? path.join(__dirname, "chat-window-offline.html");
 
   const remembered = () => (d.config.chatWindows ??= {});
   const entryFor = (e) => {
     const entry = byContents.get(e.sender);
     return entry && !entry.win.isDestroyed() && onOrigin(mainFrameUrl(e, entry.win) ?? "", d.origin()) ? entry : null;
   };
+
+  /** The error page's own calls: from one of these windows, whose main frame is exactly that page. */
+  const offlineEntry = (e) => {
+    const entry = byContents.get(e.sender);
+    return entry && !entry.win.isDestroyed() && isPage(mainFrameUrl(e, entry.win) ?? "", offlinePage) ? entry : null;
+  };
+
+  const mergeRequests = (prev, next) => ({ ...next, call: !!(prev?.call || next.call), files: [...(prev?.files ?? []), ...(next.files ?? [])] });
+
+  function keep(entry) {
+    const p = entry.pending;
+    if (entry.loaded || entry.dropPending || !p || !(p.files?.length || p.call)) return;
+    for (const k of entry.keys) {
+      kept.set(k, p);
+      if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value);
+    }
+  }
+
+  function takeKept(keys) {
+    const k = keys.find((key) => kept.has(key));
+    if (!k) return null;
+    const p = kept.get(k);
+    for (const [key, v] of [...kept]) if (v === p) kept.delete(key);
+    return p;
+  }
 
   function remember(entry) {
     if (entry.win.isDestroyed() || entry.win.isMinimized?.() || entry.win.isFullScreen?.()) return;
@@ -102,6 +134,8 @@ function createChatWindows(d) {
 
   function create(request, keys, { near = null, pin } = {}) {
     const origin = d.origin();
+    const earlier = takeKept(keys);
+    if (earlier) request = mergeRequests(earlier, request);
     const home = keys[0];
     const last = remembered()[home];
     const pinned = typeof pin === "boolean" ? pin : !!last?.pinned;
@@ -121,7 +155,31 @@ function createChatWindows(d) {
       backgroundColor: d.background?.() ?? "#ffffff",
       webPreferences: { preload: d.preload, contextIsolation: true, sandbox: true, spellcheck: true },
     });
-    const entry = { win, keys: new Set(keys), home, pinned, pending: request, webContents: win.webContents };
+    const url = `${origin}/?compact=1#/${request.channelId ? `c/${encodeURIComponent(request.channelId)}` : ""}`;
+    const entry = { win, keys: new Set(keys), home, pinned, pending: request, webContents: win.webContents, url, loaded: false, failed: false, seq: 0 };
+    const why = (code) => (code === -106 ? "offline" : code === -7 || code === -118 ? "timeout" : "unreachable");
+    const showOffline = (code) => {
+      if (win.isDestroyed() || entry.failed) return;
+      entry.failed = true;
+      Promise.resolve(win.loadFile(offlinePage, { query: { why: why(code), mac: mac ? "1" : "0" } })).catch(() => {});
+    };
+    /** (Re)load the hub's page; the pending request stays put until the page takes it. */
+    entry.load = () => {
+      if (win.isDestroyed()) return;
+      entry.failed = false;
+      const seq = ++entry.seq;
+      Promise.resolve(win.loadURL(url)).catch((err) => {
+        if (seq !== entry.seq || err?.errno === -3 || err?.code === "ERR_ABORTED") return;
+        showOffline(typeof err?.errno === "number" ? err.errno : 0);
+      });
+    };
+    win.webContents.on("did-fail-load", (_e, code, _desc, failedUrl, isMainFrame) => {
+      if (!isMainFrame || code === -3 || isPage(failedUrl ?? "", offlinePage)) return;
+      showOffline(code);
+    });
+    win.webContents.on("did-finish-load", () => {
+      if (onOrigin(win.webContents.getURL?.() ?? win.webContents.mainFrame?.url ?? "", origin)) entry.loaded = true;
+    });
     opened++;
     for (const k of keys) byKey.set(k, entry);
     byContents.set(win.webContents, entry);
@@ -157,12 +215,13 @@ function createChatWindows(d) {
     });
     win.on("closed", () => {
       clearTimeout(settle);
+      keep(entry);
       for (const k of entry.keys) if (byKey.get(k) === entry) byKey.delete(k);
       entry.keys.clear();
       byContents.delete(entry.webContents);
       entry.pending = null;
     });
-    win.loadURL(`${origin}/?compact=1#/${request.channelId ? `c/${encodeURIComponent(request.channelId)}` : ""}`).catch(() => {});
+    entry.load();
     return entry;
   }
 
@@ -180,8 +239,10 @@ function createChatWindows(d) {
     if (request.files?.length || request.call) {
       const prev = existing.pending;
       existing.pending = { ...request, files: [...(prev?.files ?? []), ...(request.files ?? [])] };
-      existing.win.webContents.send("chat-window:pending");
+      if (!existing.failed) existing.win.webContents.send("chat-window:pending");
     }
+    // its page never came up: reselecting it tries again
+    if (existing.failed) existing.load();
     if (opts.near) existing.win.setBounds(besideRect(opts.near, existing.win.getBounds(), d.screen.getDisplayMatching(opts.near).workArea));
     if (typeof opts.pin === "boolean") setPinned(existing, opts.pin);
     if (existing.win.isMinimized()) existing.win.restore();
@@ -198,7 +259,11 @@ function createChatWindows(d) {
   }
 
   function closeAll() {
-    for (const entry of new Set(byKey.values())) if (!entry.win.isDestroyed()) entry.win.close();
+    kept.clear();
+    for (const entry of new Set(byKey.values())) {
+      entry.dropPending = true;
+      if (!entry.win.isDestroyed()) entry.win.close();
+    }
   }
 
   // --- what the windows (and the main window's Pop out) may ask ---------------------------------
@@ -236,6 +301,9 @@ function createChatWindows(d) {
     entry.win.close();
   });
   d.ipcMain.on("chat-window:close", (e) => entryFor(e)?.win.close());
+  // the error page's Retry and Close: only that page, in one of these windows' main frame
+  d.ipcMain.on("chat-window:retry", (e) => offlineEntry(e)?.load());
+  d.ipcMain.on("chat-window:offline-close", (e) => offlineEntry(e)?.win.close());
   // the main window's Pop out: this chat in a window of its own
   d.ipcMain.handle("chat-window:open", (e, channelId) => {
     if (!d.fromMain(e) || typeof channelId !== "string" || !channelId || channelId.length > 200) return false;

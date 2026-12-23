@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+<title>Bubble AI</title>
+<style>
+  :root {
+    --panel: #ffffff; --control: #ffffff; --control-line: rgb(0 0 0 / 0.12);
+    --ink: #17171a; --muted: #5f5f68; --line: rgb(0 0 0 / 0.08);
+    --accent: #17171a; --accent-ink: #fafafa;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --panel: #191919; --control: #2b2b2b; --control-line: rgb(255 255 255 / 0.1);
+      --ink: #f2f2f2; --muted: #a1a1a1; --line: rgb(255 255 255 / 0.07);
+      --accent: #f2f2f2; --accent-ink: #121212;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex; flex-direction: column; background: var(--panel); color: var(--ink);
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  header { flex: none; height: 44px; display: flex; align-items: center; justify-content: flex-end; padding: 0 10px; border-bottom: 1px solid var(--line); -webkit-app-region: drag; }
+  body.mac header { padding-left: 80px; }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; padding: 24px 28px 64px; text-align: center; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  p { margin: 0; color: var(--muted); font-size: 13px; max-width: 280px; }
+  .actions { display: flex; gap: 8px; margin-top: 14px; }
+  button { font: inherit; cursor: pointer; -webkit-app-region: no-drag; height: 30px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--control-line); background: var(--control); color: var(--ink); font-weight: 500; font-size: 13px; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  header button { height: 26px; padding: 0 10px; }
+  :focus-visible { outline: 2px solid #0a84ff; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header><button type="button" id="close" aria-label="Close">Close</button></header>
+<main role="alert">
+  <h1>Couldn't reach Bubble AI.</h1>
+  <p id="why">The chat couldn't load.</p>
+  <div class="actions"><button type="button" class="primary" id="retry">Retry</button></div>
+</main>
+<script>
+  const bridge = window.wispChatOffline;
+  const q = new URLSearchParams(location.search);
+  const reasons = {
+    offline: "This computer looks offline. Check your connection, then try again.",
+    unreachable: "The server didn't answer. Check that it's running, then try again.",
+    timeout: "The server took too long to answer. Try again in a moment.",
+  };
+  document.getElementById("why").textContent = reasons[q.get("why")] || "The chat couldn't load. Try again in a moment.";
+  const mac = q.get("mac") === "1";
+  if (mac) {
+    document.body.classList.add("mac");
+    document.getElementById("close").hidden = true;
+  }
+  const retry = document.getElementById("retry");
+  retry.onclick = () => {
+    retry.disabled = true;
+    bridge?.retry();
+  };
+  document.getElementById("close").onclick = () => bridge?.close();
+</script>
+</body>
+</html>

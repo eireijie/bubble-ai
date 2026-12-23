@@ -150,6 +150,13 @@ if (location.protocol === "file:")
     },
   });
 
+// a pop-out chat window's own "couldn't reach Bubble AI" page (chat-window-offline.html): retry or close, nothing else
+if (location.protocol === "file:")
+  contextBridge.exposeInMainWorld("wispChatOffline", {
+    retry: () => ipcRenderer.send("chat-window:retry"),
+    close: () => ipcRenderer.send("chat-window:offline-close"),
+  });
+
 // Point and Chat's overlay (point-and-chat.html): the still to show, then the pick, or cancel
 if (location.protocol === "file:")
   contextBridge.exposeInMainWorld("wispPoint", {

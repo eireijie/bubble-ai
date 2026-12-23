@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 
 const { SIZE, MIN, SAVE_AFTER, clampToArea, besideRect, requestKeys, routeChat, createChatWindows } = createRequire(import.meta.url)("../src/chat-windows.cjs");
@@ -15,7 +16,8 @@ function fixture(over: Record<string, any> = {}) {
     destroyed = false;
     bounds: any;
     webContents = Object.assign(new EventEmitter(), { mainFrame: { url: "http://hub/?compact=1#/" }, send: vi.fn(), setWindowOpenHandler: vi.fn() });
-    loadURL = vi.fn(async (url: string) => { this.webContents.mainFrame.url = url; });
+    loadURL = vi.fn(async (url: string) => { if (over.reject?.length) throw over.reject.shift(); this.webContents.mainFrame.url = url; });
+    loadFile = vi.fn(async (file: string, opts?: any) => { this.webContents.mainFrame.url = pathToFileURL(file).href + (opts?.query ? "?" + new URLSearchParams(opts.query) : ""); });
     setAlwaysOnTop = vi.fn();
     setMenuBarVisibility = vi.fn();
     show = vi.fn();
@@ -42,7 +44,7 @@ function fixture(over: Record<string, any> = {}) {
   const mainContents = new EventEmitter();
   const cw = createChatWindows({
     BrowserWindow: Win, screen, ipcMain, preload: "/preload.cjs", platform: over.platform ?? "darwin", config, save,
-    origin: () => origin, fromMain: (e: any) => e.sender === mainContents, openInMain, openExternal,
+    offlinePage: "/app/offline.html", origin: () => origin, fromMain: (e: any) => e.sender === mainContents, openInMain, openExternal,
   });
   const from = (w: Win) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
   const req = (r: Record<string, any>) => ({ agentId: null, channelId: null, call: false, files: [], ...r });
@@ -263,6 +265,132 @@ describe("small single-chat windows", () => {
     f.cw.closeAll();
     expect(f.windows.every((w) => w.isDestroyed())).toBe(true);
     expect(f.cw.count()).toBe(0);
+  });
+});
+
+describe("a pop-out whose hub page won't load", () => {
+  const png = { name: "shot.png", type: "image/png", data: Buffer.from([1]) };
+  const fail = (w: any, code = -105, isMain = true, url = "http://hub/?compact=1#/c/c1") => w.webContents.emit("did-fail-load", {}, code, "ERR", url, isMain);
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("shows the app's own page for a main-frame failure, not for an abort or a subframe", () => {
+    const f = fixture({ platform: "win32" });
+    f.cw.open(f.req({ channelId: "c1" }));
+    const w = f.windows[0];
+    fail(w, -3);
+    fail(w, -105, false);
+    expect(w.loadFile).not.toHaveBeenCalled();
+    fail(w, -105);
+    expect(w.loadFile).toHaveBeenCalledWith("/app/offline.html", { query: { why: "unreachable", mac: "0" } });
+    fail(w, -105);
+    expect(w.loadFile).toHaveBeenCalledOnce();
+  });
+
+  it("shows it when loadURL rejects too, but not for an aborted load", async () => {
+    const aborted = fixture({ reject: [Object.assign(new Error("x"), { errno: -3, code: "ERR_ABORTED" })] });
+    aborted.cw.open(aborted.req({ channelId: "c1" }));
+    await flush();
+    expect(aborted.windows[0].loadFile).not.toHaveBeenCalled();
+    const offline = fixture({ reject: [Object.assign(new Error("x"), { errno: -106 })] });
+    offline.cw.open(offline.req({ channelId: "c1" }));
+    await flush();
+    expect(offline.windows[0].loadFile).toHaveBeenCalledWith("/app/offline.html", { query: { why: "offline", mac: "1" } });
+  });
+
+  it("retries from the error page and still hands the request, files and all, to the page that loads", async () => {
+    const f = fixture();
+    f.cw.open(f.req({ agentId: "a1", files: [png] }));
+    const w = f.windows[0];
+    fail(w);
+    expect(w.loadURL).toHaveBeenCalledTimes(1);
+    f.listeners.get("chat-window:retry")!(f.from(w));
+    expect(w.loadURL).toHaveBeenCalledTimes(2);
+    expect(w.loadURL).toHaveBeenLastCalledWith("http://hub/?compact=1#/");
+    w.webContents.emit("did-finish-load");
+    expect((await f.handlers.get("chat-window:take")!(f.from(w))).request.files).toEqual([png]);
+  });
+
+  it("ignores retry and close from the hub page, a subframe, or another window", () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1" }));
+    f.cw.open(f.req({ channelId: "c2" }));
+    const [a, b] = f.windows;
+    fail(a);
+    const retry = f.listeners.get("chat-window:retry")!;
+    const close = f.listeners.get("chat-window:offline-close")!;
+    a.loadURL.mockClear();
+    const page = a.webContents.mainFrame.url;
+    retry({ sender: a.webContents, senderFrame: { url: page } }); // not the main frame
+    retry({ sender: f.mainContents, senderFrame: {} });
+    retry(f.from(b)); // b is on the hub page
+    close(f.from(b));
+    a.webContents.mainFrame.url = "http://hub/";
+    retry(f.from(a));
+    close(f.from(a));
+    a.webContents.mainFrame.url = "file:///app/other.html";
+    retry(f.from(a));
+    expect(a.loadURL).not.toHaveBeenCalled();
+    expect(a.isDestroyed()).toBe(false);
+    expect(b.isDestroyed()).toBe(false);
+    a.webContents.mainFrame.url = pathToFileURL("/app/offline.html").href + "?why=unreachable";
+    close(f.from(a));
+    expect(a.isDestroyed()).toBe(true);
+  });
+
+  it("gives the error page none of the hub page's calls", async () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1", files: [png] }));
+    const w = f.windows[0];
+    fail(w);
+    expect(f.cw.fromWindow(f.from(w))).toBe(false);
+    expect(await f.handlers.get("chat-window:take")!(f.from(w))).toBeNull();
+    expect(await f.handlers.get("chat-window:pin")!(f.from(w), true)).toBeNull();
+    f.listeners.get("chat-window:expand")!(f.from(w), "#/c/c1");
+    f.listeners.get("chat-window:close")!(f.from(w));
+    f.listeners.get("chat-window:identify")!(f.from(w), { channelId: "x", agentId: "y" });
+    expect(f.openInMain).not.toHaveBeenCalled();
+    expect(w.isDestroyed()).toBe(false);
+    expect(f.cw.find({ channelId: "x", agentId: null })).toBeNull();
+  });
+
+  it("retries when the agent is picked again, and keeps every file", async () => {
+    const f = fixture();
+    f.cw.open(f.req({ agentId: "a1", files: [png] }));
+    const w = f.windows[0];
+    fail(w);
+    f.cw.open(f.req({ agentId: "a1", files: [png] }));
+    expect(f.windows).toHaveLength(1);
+    expect(w.loadURL).toHaveBeenCalledTimes(2);
+    expect(w.webContents.send).not.toHaveBeenCalled();
+    w.webContents.emit("did-finish-load");
+    expect((await f.handlers.get("chat-window:take")!(f.from(w))).request.files).toHaveLength(2);
+  });
+
+  it("keeps what a never-loaded window held for the next open of that agent, and not forever", async () => {
+    const f = fixture();
+    f.cw.open(f.req({ agentId: "a1", files: [png] }));
+    fail(f.windows[0]);
+    f.windows[0].close();
+    f.cw.open(f.req({ agentId: "a1", files: [png] }));
+    const w = f.windows[1];
+    expect((await f.handlers.get("chat-window:take")!(f.from(w))).request.files).toHaveLength(2);
+    // used up
+    w.webContents.emit("did-finish-load");
+    w.close();
+    f.cw.open(f.req({ agentId: "a1" }));
+    expect((await f.handlers.get("chat-window:take")!(f.from(f.windows[2]))).request.files).toHaveLength(0);
+    // a window that did load drops what it held, and switching servers drops everything
+    const g = fixture();
+    g.cw.open(g.req({ agentId: "a2", files: [png] }));
+    g.windows[0].webContents.emit("did-finish-load");
+    g.windows[0].close();
+    g.cw.open(g.req({ agentId: "a2" }));
+    expect((await g.handlers.get("chat-window:take")!(g.from(g.windows[1]))).request.files).toHaveLength(0);
+    const h = fixture();
+    h.cw.open(h.req({ agentId: "a3", files: [png] }));
+    h.cw.closeAll();
+    h.cw.open(h.req({ agentId: "a3" }));
+    expect((await h.handlers.get("chat-window:take")!(h.from(h.windows[1]))).request.files).toHaveLength(0);
   });
 });
 
