@@ -372,7 +372,7 @@ describe("computers", () => {
   });
 
   it("keeps a device's own screen to its owner and agents that run on it, only for the owner's work", async () => {
-    await expect(owner.request("POST", "/api/computers", { kind: "device", nodeId })).rejects.toThrow(/Let Me Use This Screen from Bubble AI/);
+    await expect(owner.request("POST", "/api/computers", { kind: "device", nodeId })).rejects.toThrow(/Use this screen from Bubble AI/);
     // `bubble-ai node screen on`, at the device
     await fs.writeFile(path.join(nodeDir, "node.json"), JSON.stringify({ shareScreen: true }));
     await waitFor(async () => (await owner.request<any[]>("GET", "/api/nodes"))[0].capabilities?.screen.ok);

@@ -80,7 +80,7 @@ describe("settings rows", () => {
     for (const r of ROWS) {
       // a row only an item not yet added has (People) shows once it's added from the Marketplace
       if (r.feature && !simple[r.feature]) continue;
-      expect(pageRows(r.page, false, simple).map((x) => x.id), r.id).toContain(r.id);
+      expect(pageRows(r.page, false, simple, true).map((x) => x.id), r.id).toContain(r.id);
     }
   });
 
@@ -109,6 +109,33 @@ describe("settings rows", () => {
   it("lets search reach every row", () => {
     const ids = searchableRows(false, everything).map((r) => r.id);
     for (const id of ["clock", "text-size", "hops", "cloud", "obsidian", "hub"]) expect(ids).toContain(id);
+  });
+});
+
+describe("this computer's switches (once only in the desktop app's menu bar icon)", () => {
+  const tray = ["this-server", "this-switch", "this-device", "this-screen", "this-code", "this-pause", "this-bubble", "this-fullscreen", "auto-update", "logs"];
+
+  it("gives every one a row, on Devices or About", () => {
+    for (const id of tray) expect(["computers", "about"], id).toContain(rowById(id).page);
+    expect(pageRows("computers", false, everything, true).map((r) => r.id)).toEqual(expect.arrayContaining(tray.slice(0, 8)));
+    expect(pageRows("about", false, everything, true).map((r) => r.id)).toEqual(expect.arrayContaining(["auto-update", "logs"]));
+  });
+
+  it("shows them only in the desktop app, where search finds them too", () => {
+    for (const id of tray) expect(rowById(id).desktop, id).toBe(true);
+    expect(searchableRows(false, everything, false).map((r) => r.id)).not.toContain("this-device");
+    expect(searchableRows(false, everything, true).map((r) => r.id)).toEqual(expect.arrayContaining(tray));
+    expect(pageRows("computers", false, everything, false).some((r) => r.desktop)).toBe(false);
+  });
+
+  it("gives a guest in the desktop app every one of them: they're this computer's, not the workspace's", () => {
+    const ids = searchableRows(true, everything, true).map((r) => r.id);
+    expect(ids).toEqual(expect.arrayContaining(tray));
+    // their Computers page is only this computer: none of the workspace's computer settings
+    expect(pageRows("computers", true, everything, true).map((r) => r.id)).toEqual(tray.slice(0, 8));
+    expect(fivePages(true, everything, true)).toEqual(["you", "computers", "privacy", "about", "learn"]);
+    // on the web a guest still has no Computers page
+    expect(fivePages(true, everything, false)).toEqual(["you", "privacy", "about", "learn"]);
   });
 });
 

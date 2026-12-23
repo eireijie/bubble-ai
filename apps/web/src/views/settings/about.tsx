@@ -6,6 +6,7 @@ import { Button, Modal } from "../../components/ui.tsx";
 import { MotionMark } from "../../components/MotionMark.tsx";
 import { DesktopUpdates } from "./DesktopUpdates.tsx";
 import { RemoveWispRow } from "./RemoveWisp.tsx";
+import { DesktopAppRows } from "./thisComputer.tsx";
 import { HubAddress } from "./workspace.tsx";
 import { Card, Row } from "./parts.tsx";
 import { Group, Note, SRow } from "./rows.tsx";
@@ -124,6 +125,7 @@ export function AboutPage() {
         </span>
       </div>
       {desktop && <DesktopUpdates />}
+      <DesktopAppRows />
       <Group>
         <SRow id="version" value={hubShown ? `${version} · ${status}` : version}>
           {hubShown &&

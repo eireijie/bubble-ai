@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Message } from "@bubble-ai/core";
-import { ChannelView, Composer } from "./ChannelView.tsx";
+import { ChannelView, Composer, chatHandoff, composerDrafts, onDraftsStorage, subscribeDrafts, syncDraftsFromStorage } from "./ChannelView.tsx";
+import { holdFiles, holdReplies, takeHeldFiles, takeHeldReply } from "../desktopLaunch.ts";
+import { uploadFile } from "../api.ts";
 
 const h = vi.hoisted(() => ({
   state: {} as any, refs: [] as { current: any }[], index: 0,
@@ -20,6 +22,7 @@ vi.mock("../store.ts", () => ({
   useNames: () => ({ agent: () => undefined }),
   usePrefs: () => ({ sendWith: "enter" }),
 }));
+vi.mock("../api.ts", async (original) => ({ ...await original<typeof import("../api.ts")>(), uploadFile: vi.fn() }));
 vi.mock("../theme.ts", () => ({ motionReduced: () => false }));
 vi.mock("../features.ts", () => ({ useFeature: () => false }));
 
@@ -157,5 +160,318 @@ describe("the message box", () => {
     expect(round.props["aria-label"]).toBe("Stop");
     expect(round.props.className).toContain("is-stop");
     h.state.live = {};
+  });
+});
+
+describe("composer drafts shared across windows", () => {
+  const store = new Map<string, string>();
+  const setStored = (value: unknown) => store.set("wisp.drafts", JSON.stringify(value));
+  const key = JSON.stringify(["sync-channel", null]);
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+  });
+  afterEach(() => { store.clear(); syncDraftsFromStorage(true); vi.unstubAllGlobals(); });
+
+  const read = () => {
+    h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
+    h.state.agents = []; h.state.me = { role: "owner" };
+    const tree: any = Composer({ channelId: "sync-channel", placeholder: "hi" });
+    return find(tree, (n) => n.type === "textarea")?.props.value as string;
+  };
+
+  it("shows text typed in another window", () => {
+    expect(read()).toBe("");
+    setStored({ [key]: { text: "from popout", files: [], replyTo: null } });
+    expect(syncDraftsFromStorage()).toBe(true);
+    expect(read()).toBe("from popout");
+  });
+
+  it("empties the draft when it was sent or cleared elsewhere", () => {
+    setStored({ [key]: { text: "draft", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    expect(read()).toBe("draft");
+    store.set("wisp.drafts", "{}");
+    expect(syncDraftsFromStorage()).toBe(true);
+    expect(read()).toBe("");
+  });
+
+  it("changes nothing when the stored drafts match the cache", () => {
+    read();
+    setStored({ [key]: { text: "same", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    expect(syncDraftsFromStorage()).toBe(false);
+  });
+
+  it("storage events: only the drafts key (or a full clear) re-reads storage", () => {
+    // a composer is mounted, so this window hears storage events (and needs no catching up)
+    const off = subscribeDrafts(() => {});
+    syncDraftsFromStorage();
+    read();
+    setStored({ [key]: { text: "x", files: [], replyTo: null } });
+    onDraftsStorage({ key: "other" });
+    expect(read()).toBe("");
+    onDraftsStorage({ key: "wisp.drafts" });
+    expect(read()).toBe("x");
+    store.clear();
+    onDraftsStorage({ key: null });
+    expect(read()).toBe("");
+    off();
+  });
+
+  it("takes only the drafts another window's change touched, so one kept only here stays", () => {
+    const off = subscribeDrafts(() => {});
+    setStored({ [key]: { text: "mine", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    expect(read()).toBe("mine");
+    // another window edits a different chat's draft; this chat's stored entry is unchanged
+    setStored({ [key]: { text: "mine", files: [], replyTo: null }, other: { text: "elsewhere", files: [], replyTo: null } });
+    onDraftsStorage({ key: "wisp.drafts" });
+    expect(read()).toBe("mine");
+    // and when it does touch this chat's draft, that comes over
+    setStored({ [key]: { text: "newer", files: [], replyTo: null } });
+    onDraftsStorage({ key: "wisp.drafts" });
+    expect(read()).toBe("newer");
+    off();
+  });
+
+  // a composer mounting: it subscribes, then reads
+  const remount = () => { subscribeDrafts(() => {})(); return read(); };
+
+  it("an unmounted composer's cached draft doesn't outlive another window's change", () => {
+    setStored({ [key]: { text: "typed here", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    expect(read()).toBe("typed here");
+    // composer unmounted; another window sent it, and no storage event reached us
+    store.set("wisp.drafts", "{}");
+    expect(remount()).toBe("");
+    // or changed it
+    setStored({ [key]: { text: "typed here", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    setStored({ [key]: { text: "changed there", files: [], replyTo: null } });
+    expect(remount()).toBe("changed there");
+  });
+
+  it("a draft another window wrote while unmounted shows on remount", () => {
+    expect(read()).toBe("");
+    setStored({ [key]: { text: "written elsewhere", files: [], replyTo: null } });
+    expect(remount()).toBe("written elsewhere");
+  });
+
+  it("re-subscribing catches up, keeping uploads in flight here", () => {
+    setStored({ [key]: { text: "old", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    const unsub = subscribeDrafts(() => {});
+    read();
+    composerDrafts.set(key, { ...composerDrafts.get(key)!, pending: [{ key: "p1", name: "a.png" }], sending: true });
+    unsub();
+    store.set("wisp.drafts", "{}");
+    subscribeDrafts(() => {})();
+    expect(composerDrafts.get(key)).toMatchObject({ text: "", pending: [{ key: "p1", name: "a.png" }], sending: true });
+  });
+
+  it("a reply picked here with nothing typed survives a remount when no other window touched it", () => {
+    setStored({ other: { text: "other chat", files: [], replyTo: null } });
+    syncDraftsFromStorage();
+    read();
+    const reply = { id: "m1", name: "Ada", snippet: "hi" };
+    composerDrafts.set(key, { ...composerDrafts.get(key)!, replyTo: reply });
+    // another window changes a different conversation's draft while nothing here listens
+    setStored({ other: { text: "changed", files: [], replyTo: null } });
+    subscribeDrafts(() => {})();
+    expect(composerDrafts.get(key)?.replyTo).toEqual(reply);
+  });
+
+  describe("undelivered changes from other windows", () => {
+    const other = JSON.stringify(["other-channel", null]);
+    const hello = { text: "hello", files: [], replyTo: null };
+
+    it("a draft another window cleared stays cleared after the last composer unmounts", () => {
+      const off = subscribeDrafts(() => {});
+      setStored({ [key]: hello });
+      onDraftsStorage({ key: "wisp.drafts" });
+      expect(read()).toBe("hello");
+      // cleared elsewhere; its storage event hasn't reached us
+      store.set("wisp.drafts", "{}");
+      off();
+      expect(remount()).toBe("");
+    });
+
+    it("a draft another window replaced shows the new text after remount", () => {
+      const off = subscribeDrafts(() => {});
+      setStored({ [key]: hello });
+      onDraftsStorage({ key: "wisp.drafts" });
+      expect(read()).toBe("hello");
+      setStored({ [key]: { ...hello, text: "replaced" } });
+      off();
+      expect(remount()).toBe("replaced");
+    });
+
+    it("a reply-only draft survives unsubscribe and resubscribe when storage didn't change", () => {
+      const off = subscribeDrafts(() => {});
+      read();
+      const reply = { id: "m1", name: "Ada", snippet: "hi" };
+      composerDrafts.set(key, { ...composerDrafts.get(key)!, replyTo: reply });
+      off();
+      subscribeDrafts(() => {})();
+      expect(composerDrafts.get(key)?.replyTo).toEqual(reply);
+    });
+
+    it("keeps uploads in flight when storage changes are reconciled", () => {
+      setStored({ [key]: hello });
+      syncDraftsFromStorage();
+      read();
+      composerDrafts.set(key, { ...composerDrafts.get(key)!, pending: [{ key: "p1", name: "a.png" }], sending: true, error: "oops" });
+      store.set("wisp.drafts", "{}");
+      expect(syncDraftsFromStorage()).toBe(true);
+      expect(composerDrafts.get(key)).toMatchObject({ text: "", pending: [{ key: "p1", name: "a.png" }], sending: true, error: "oops" });
+    });
+
+    it("our own write isn't another window's change, and an undelivered change to another draft still arrives", () => {
+      read();
+      composerDrafts.set(other, { ...composerDrafts.get(key)!, text: "other mine" });
+      // another window writes the other chat's draft; no event reaches us
+      setStored({ [other]: { text: "other theirs", files: [], replyTo: null } });
+      // we type in this chat through the composer: our write keeps the other window's entry in storage
+      h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
+      const tree: any = Composer({ channelId: "sync-channel", placeholder: "hi" });
+      find(tree, (n) => n.type === "textarea").props.onChange({ target: { value: "typed here", style: {} }, currentTarget: { value: "typed here", style: {} } });
+      expect(JSON.parse(store.get("wisp.drafts")!)[key].text).toBe("typed here");
+      // our own write doesn't clobber ours, and the other window's change still comes over
+      expect(read()).toBe("typed here");
+      expect(composerDrafts.get(other)?.text).toBe("other theirs");
+      composerDrafts.delete(other);
+    });
+  });
+});
+
+describe("Expand from a pop-out: what its composers hand the main window", () => {
+  const store = new Map<string, string>();
+  const reply = { id: "m1", name: "Ada", snippet: "hi there" };
+  const top = JSON.stringify(["handoff", null]);
+  const thread = JSON.stringify(["handoff", "t1"]);
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: () => true, matchMedia: () => ({ matches: false }) });
+  });
+  afterEach(() => {
+    for (const k of [top, thread, JSON.stringify(["elsewhere", null])]) composerDrafts.delete(k);
+    takeHeldReply("handoff", null);
+    takeHeldReply("handoff", "t1");
+    vi.unstubAllGlobals();
+  });
+  const empty = { text: "", files: [], pending: [], sending: false, error: null, replyTo: null };
+
+  it("lists each composer's picked reply in that chat, and says when uploads or a send aren't done", () => {
+    composerDrafts.set(top, { ...empty, replyTo: reply });
+    composerDrafts.set(thread, { ...empty, pending: [{ key: "p", name: "a.png" }] });
+    composerDrafts.set(JSON.stringify(["elsewhere", null]), { ...empty, replyTo: { ...reply, id: "other" }, sending: true, error: "x" });
+    expect(chatHandoff("handoff")).toEqual({ replies: [{ threadId: null, replyTo: reply }], busy: true, errors: 0 });
+    composerDrafts.set(thread, { ...empty, replyTo: { ...reply, id: "m2" }, error: "Upload failed" });
+    expect(chatHandoff("handoff")).toEqual({ replies: [{ threadId: null, replyTo: reply }, { threadId: "t1", replyTo: { ...reply, id: "m2" } }], busy: false, errors: 1 });
+  });
+
+  it("the main window's composer takes up a reply handed to it, once, even with nothing typed", () => {
+    holdReplies("handoff", [{ threadId: null, replyTo: reply }, { threadId: "t1", replyTo: { ...reply, id: "m2" } }, { threadId: 5, replyTo: reply }, { threadId: null, replyTo: { id: "", name: "", snippet: "" } }]);
+    h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
+    h.state.agents = []; h.state.me = { role: "owner" };
+    Composer({ channelId: "handoff", placeholder: "hi" });
+    for (const effect of h.effects) try { effect(); } catch {}
+    expect(composerDrafts.get(top)?.replyTo).toEqual(reply);
+    // taken once; the thread's waits for the thread's composer
+    expect(takeHeldReply("handoff", null)).toBeNull();
+    expect(takeHeldReply("handoff", "t1")).toEqual({ ...reply, id: "m2" });
+  });
+});
+
+describe("files handed to a composer that is sending", () => {
+  const key = JSON.stringify(["handed", null]);
+  const store = new Map<string, string>();
+  const empty = { text: "", files: [], pending: [], sending: false, error: null, replyTo: null };
+  const render = () => {
+    h.refs = []; h.index = 0; h.effects = []; h.layouts = [];
+    h.state.agents = []; h.state.me = { role: "owner" };
+    Composer({ channelId: "handed", placeholder: "hi" });
+    for (const effect of h.effects) try { effect(); } catch {}
+  };
+  const settle = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+  beforeEach(() => {
+    store.clear();
+    vi.stubGlobal("localStorage", { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
+    vi.stubGlobal("window", { addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: () => true, matchMedia: () => ({ matches: false }) });
+    vi.mocked(uploadFile).mockReset();
+    vi.mocked(uploadFile).mockImplementation(async (f: File) => ({ id: `id-${f.name}`, name: f.name, size: f.size }) as any);
+  });
+  afterEach(() => {
+    composerDrafts.delete(key);
+    takeHeldFiles("handed");
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps them held, with no error, while the message sends, and attaches them once it has", async () => {
+    composerDrafts.set(key, { ...empty, sending: true });
+    holdFiles("handed", [new File(["x"], "a.txt")]);
+    render();
+    await settle();
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(composerDrafts.get(key)?.error).toBeNull();
+    // still waiting for the composer, not lost
+    composerDrafts.set(key, { ...empty, sending: false });
+    render();
+    await settle();
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    expect(composerDrafts.get(key)?.files.map((f) => f.name)).toEqual(["a.txt"]);
+    expect(composerDrafts.get(key)?.error).toBeNull();
+  });
+
+  it("reports the chat busy in the gap after the send ends, until the files are taken", async () => {
+    composerDrafts.set(key, { ...empty, sending: true });
+    holdFiles("handed", [new File(["x"], "a.txt")]);
+    render();
+    composerDrafts.set(key, { ...empty, sending: false });
+    // the send is over but React hasn't re-run the effect yet
+    expect(chatHandoff("handed").busy).toBe(true);
+    const seen: boolean[] = [];
+    const stop = subscribeDrafts(() => seen.push(chatHandoff("handed").busy));
+    render();
+    stop();
+    // the take that follows notifies, and the chat is still busy (the upload is pending)
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every(Boolean)).toBe(true);
+    await settle();
+    expect(chatHandoff("handed").busy).toBe(false);
+  });
+
+  it("never holds Expand up after a send that had no files waiting, or whose files went elsewhere", () => {
+    composerDrafts.set(key, { ...empty, sending: true });
+    render();
+    composerDrafts.set(key, { ...empty, sending: false });
+    expect(chatHandoff("handed").busy).toBe(false);
+    // files that waited for the send but were taken by something else: the waiting Expand still hears it's over
+    composerDrafts.set(key, { ...empty, sending: true });
+    holdFiles("handed", [new File(["x"], "a.txt")]);
+    render();
+    takeHeldFiles("handed");
+    composerDrafts.set(key, { ...empty, sending: false });
+    const seen: boolean[] = [];
+    const stop = subscribeDrafts(() => seen.push(chatHandoff("handed").busy));
+    render();
+    stop();
+    expect(seen).toEqual([false]);
+  });
+
+  it("says why when the 20-file limit is already full", async () => {
+    const files = Array.from({ length: 20 }, (_, i) => ({ id: `f${i}`, name: `f${i}`, size: 1 }));
+    store.set("wisp.drafts", JSON.stringify({ [key]: { text: "", files, replyTo: null } }));
+    syncDraftsFromStorage(true);
+    holdFiles("handed", [new File(["x"], "extra.txt")]);
+    render();
+    await settle();
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(composerDrafts.get(key)?.error).toBe("Attach up to 20 files per message.");
   });
 });

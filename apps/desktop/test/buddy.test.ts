@@ -37,12 +37,14 @@ function fixture(config: Record<string, any> = {}, platform = "darwin") {
   main.webContents.mainFrame.url = "http://hub/";
   const open = vi.fn();
   const save = vi.fn();
-  const buddy = module.exports({ config, save, mainWindow: () => main, open, refresh: vi.fn() });
+  const launcher = vi.fn();
+  const dropped = vi.fn();
+  const buddy = module.exports({ config, save, mainWindow: () => main, open, refresh: vi.fn(), launcher, dropped });
   buddy.connect("http://hub");
   const send = (window: Window, name: string, ...args: unknown[]) => ipc.emit(`buddy:${name}`, { sender: window.webContents, senderFrame: window.webContents.mainFrame }, ...args);
-  send(main, "agents", [{ id: "first", name: "First" }, { id: "lead", name: "Lead" }], "lead");
+  send(main, "agents", [{ id: "first", name: "First", color: "#ff8800" }, { id: "lead", name: "Lead", color: "red" }], "lead", true);
   const win = windows.at(-1)!;
-  return { buddy, main, win, windows, send, open, config, ipc, save, screen, move: (x: number, y: number) => { cursor = { x, y }; } };
+  return { buddy, main, win, windows, send, open, launcher, dropped, config, ipc, save, screen, move: (x: number, y: number) => { cursor = { x, y }; } };
 }
 
 describe("native desk buddy", () => {
@@ -69,25 +71,58 @@ describe("native desk buddy", () => {
     f.send(f.win, "drag", "move");
     f.send(f.win, "drag", "end");
     expect(f.config.buddyPosition).toEqual({ x: initial.x - 20, y: initial.y - 30 });
-    f.buddy.menu().submenu[2].click();
+    f.buddy.set({ agentId: "first" });
     expect(f.config.buddyAgents).toEqual({ "http://hub": "first" });
-    f.buddy.menu().submenu[0].click();
+    f.buddy.set({ shown: false });
     expect(f.config.buddyEnabled).toBe(false);
     expect(f.win.destroy).toHaveBeenCalled();
   });
 
-  it("leaves the tray's Desk buddy menu out while the mod is off (the page sends no agents)", () => {
+  it("keeps every agent for the launcher, but shows no bubble while the Desk buddy item is off", () => {
     const f = fixture();
-    expect(f.buddy.menu().visible).toBe(true);
+    expect(f.buddy.state().available).toBe(true);
+    // only a real colour goes on to the menu's dots
+    expect(f.buddy.agents()).toEqual([{ id: "first", name: "First", color: "#ff8800" }, { id: "lead", name: "Lead" }]);
+    expect(f.buddy.agentId()).toBe("lead");
+    f.send(f.main, "agents", [{ id: "first", name: "First" }], null, false);
+    expect(f.buddy.state().available).toBe(false);
+    expect(f.buddy.agents()).toHaveLength(1);
+    expect(f.win.destroy).toHaveBeenCalled();
+    // an older page sends agents only while the item is added, without saying so
+    f.send(f.main, "agents", [{ id: "first", name: "First" }], null);
+    expect(f.buddy.state().available).toBe(true);
     f.send(f.main, "agents", [], null);
-    expect(f.buddy.menu().visible).toBe(false);
+    expect(f.buddy.state().available).toBe(false);
+  });
+
+  it("opens the launcher menu on a click, but not mid-drag and not for other pages", () => {
+    const f = fixture();
+    f.send(f.main, "menu");
+    expect(f.launcher).not.toHaveBeenCalled();
+    f.send(f.win, "drag", "start");
+    f.send(f.win, "menu");
+    expect(f.launcher).not.toHaveBeenCalled();
+    f.send(f.win, "drag", "end");
+    f.send(f.win, "menu");
+    expect(f.launcher).toHaveBeenCalledWith(f.win);
+    f.buddy.destroy();
+  });
+
+  it("hands files dropped on it to its agent's chat, checked first", () => {
+    const f = fixture();
+    f.send(f.win, "drop", [{ name: "../../etc/notes.txt", type: "text/plain", bytes: new Uint8Array([104, 105]) }]);
+    expect(f.dropped).toHaveBeenCalledWith("lead", [{ name: "notes.txt", type: "text/plain", data: Buffer.from("hi") }]);
+    f.send(f.win, "drop", "not files");
+    f.send(f.win, "drop", [{ name: "empty", type: "text/plain", bytes: new Uint8Array() }]);
+    f.send(f.main, "drop", [{ name: "a", type: "text/plain", bytes: new Uint8Array([1]) }]);
+    expect(f.dropped).toHaveBeenCalledTimes(1);
+    f.buddy.destroy();
   });
 
   it("persists fullscreen visibility and recreates the macOS window with the chosen level and type", () => {
     const f = fixture();
-    const toggle = () => f.buddy.menu().submenu.find((i: any) => i.label === "Show over fullscreen apps");
-    expect(toggle()).toMatchObject({ type: "checkbox", checked: false });
-    toggle().click({ checked: true });
+    expect(f.buddy.state().overFullscreen).toBe(false);
+    f.buddy.set({ overFullscreen: true });
     const panel = f.windows.at(-1)!;
     expect(f.config.buddyOverFullscreen).toBe(true);
     expect(f.save).toHaveBeenCalled();
@@ -95,8 +130,8 @@ describe("native desk buddy", () => {
     expect(panel.options.type).toBe("panel");
     expect(panel.setAlwaysOnTop).toHaveBeenCalledWith(true, "screen-saver");
     expect(panel.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, { visibleOnFullScreen: true, skipTransformProcessType: false });
-    expect(toggle().checked).toBe(true);
-    toggle().click({ checked: false });
+    expect(f.buddy.state().overFullscreen).toBe(true);
+    f.buddy.set({ overFullscreen: false });
     const normal = f.windows.at(-1)!;
     expect(f.config.buddyOverFullscreen).toBe(false);
     expect(panel.destroy).toHaveBeenCalled();
@@ -110,18 +145,37 @@ describe("native desk buddy", () => {
     for (const platform of ["darwin", "win32", "linux"]) {
       const f = fixture({ buddyOverFullscreen: true }, platform);
       expect(f.win.options.type).toBe(platform === "darwin" ? "panel" : undefined);
-      expect(f.buddy.menu().submenu.some((i: any) => i.label === "Show over fullscreen apps")).toBe(platform === "darwin");
+      expect(f.buddy.state().overFullscreen).toBe(platform === "darwin" ? true : null);
       f.buddy.destroy();
     }
   });
 
   it("keeps an explicitly disabled buddy off when changing the fullscreen preference", () => {
     const f = fixture({ buddyEnabled: false });
-    const toggle = f.buddy.menu().submenu.find((i: any) => i.label === "Show over fullscreen apps");
-    toggle.click({ checked: true });
+    f.buddy.set({ overFullscreen: true });
     expect(f.windows).toHaveLength(1);
     expect(f.config.buddyEnabled).toBe(false);
     f.buddy.destroy();
+  });
+
+  it("tells Settings what it shows and takes its choices: hidden, whose bubble, over full screen", () => {
+    const f = fixture();
+    expect(f.buddy.state()).toEqual({ available: true, shown: true, agentId: null, agents: [{ id: "first", name: "First" }, { id: "lead", name: "Lead" }], overFullscreen: false });
+    f.buddy.set({ shown: false });
+    expect(f.config.buddyEnabled).toBe(false);
+    expect(f.win.destroy).toHaveBeenCalled();
+    f.buddy.set({ agentId: "first", shown: true });
+    expect(f.config).toMatchObject({ buddyEnabled: true, buddyAgents: { "http://hub": "first" } });
+    expect(f.buddy.state()).toMatchObject({ shown: true, agentId: "first" });
+    f.buddy.set({ overFullscreen: true });
+    expect(f.config.buddyOverFullscreen).toBe(true);
+    expect(f.windows.at(-1)!.options.type).toBe("panel");
+    f.buddy.destroy();
+    const pc = fixture({}, "win32");
+    expect(pc.buddy.state().overFullscreen).toBeNull();
+    pc.buddy.set({ overFullscreen: true });
+    expect(pc.config.buddyOverFullscreen).toBeUndefined();
+    pc.buddy.destroy();
   });
 
   it("only accepts buddy controls from its own main frame and validates navigation", () => {

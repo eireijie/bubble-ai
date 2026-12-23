@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 function fixture(pending = false, saved: Record<string, any> = {}, migrationDone: Promise<unknown> = Promise.resolve()) {
   const handlers = new Map<string, (...args: any[]) => any>();
+  const listeners = new Map<string, (...args: any[]) => any>();
   let ready: () => Promise<void> = async () => {};
   const app = Object.assign(new EventEmitter(), {
     getPath: () => "/desktop-test", getVersion: () => "0.0.1", requestSingleInstanceLock: () => true,
@@ -19,18 +20,24 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const executeJavaScript = vi.fn(async (): Promise<string | null> => "session-token");
   const showNotification = vi.fn();
   const showMessageBox = vi.fn();
-  const updater = { menu: () => [], start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
-  const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn() };
+  const updater = { menu: () => [], status: vi.fn(() => ({ state: "current", detail: "", version: null, current: "1.0.0" })), checkQuietly: vi.fn(async () => ({ state: "checking", detail: "", version: null, current: "1.0.0" })), restart: vi.fn(), start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
+  const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn(), state: vi.fn(() => ({ available: false, shown: true, agentId: null, agents: [], overFullscreen: null })), set: vi.fn(),
+    agents: vi.fn(() => [{ id: "ada", name: "Ada", color: "#ff8800" }]), agentId: vi.fn(() => "ada") };
+  const globalShortcut = { register: vi.fn(() => true), unregister: vi.fn(), isRegistered: vi.fn(() => false), unregisterAll: vi.fn() };
   class Window extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
       mainFrame: { url: "https://hub/" },
-      getURL: () => this.webContents.mainFrame.url, executeJavaScript, setWindowOpenHandler: vi.fn(),
+      getURL: () => this.webContents.mainFrame.url, executeJavaScript, setWindowOpenHandler: vi.fn(), send: vi.fn(),
     });
     loadFile = loadFile;
-    loadURL = vi.fn();
+    loadURL = vi.fn(() => Promise.resolve());
     isMinimized = () => false;
-    show = vi.fn(); focus = vi.fn(); hide = vi.fn();
-    constructor() { super(); windows.push(this); }
+    destroyed = false;
+    isDestroyed = () => this.destroyed;
+    close = vi.fn(() => { this.destroyed = true; this.emit("closed"); });
+    show = vi.fn(); focus = vi.fn(); hide = vi.fn(); setAlwaysOnTop = vi.fn(); setMenuBarVisibility = vi.fn();
+    getBounds = () => ({ x: 0, y: 0, width: 420, height: 620 });
+    constructor(public options: any = {}) { super(); windows.push(this); }
   }
   const cfg: Record<string, any> = { hub: "https://old", token: "old-token", name: "device" };
   const engine = {
@@ -70,21 +77,25 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     expect(init.signal).toBeInstanceOf(AbortSignal);
     return { ok: true, json: async () => ({ token: "new-token", node: { id: "n" } }) };
   });
-  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device,
+  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device, desktopSettings, openInMain, chatWindows,
     init() { win = new BrowserWindow(); hubOrigin = 'https://hub'; config.device = true; },
+    switchTo(next) { return switchTo(next); },
+    realWindow() { win = null; createWindow(); },
     service() { deviceBy = 'service'; }, byApp() { deviceBy = 'app'; }, config };`;
   runInNewContext(code, {
     module, __dirname: path.dirname(filename), URL, AbortSignal, fetch,
     process: { ...process, platform: "linux" }, setTimeout: vi.fn(), clearTimeout: vi.fn(), setInterval: vi.fn(), clearInterval: vi.fn(),
     require: (name: string) => {
       if (name === "electron") return { app, BrowserWindow: Window,
-        ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn), on: vi.fn() },
+        ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn), on: (name: string, fn: (...args: any[]) => any) => listeners.set(name, fn) },
         dialog: { showMessageBox }, Menu: { buildFromTemplate: (items: unknown[]) => items, setApplicationMenu: vi.fn() },
-        nativeImage: { createFromPath: () => ({ resize: vi.fn() }) }, Tray: class { on = vi.fn(); },
+        nativeImage: { createFromPath: () => ({ resize: vi.fn() }), createFromBuffer: vi.fn(() => ({ dot: true })) }, Tray: class { on = vi.fn(); },
+        globalShortcut,
+        screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }) },
         Notification: class { static isSupported = () => true; show = showNotification; },
         session: { defaultSession },
       };
-      if (name === "node:fs") return { readFileSync: () => JSON.stringify(config), mkdirSync: vi.fn(), writeFileSync, existsSync: () => false };
+      if (name === "node:fs") return { readFileSync: () => JSON.stringify(config), mkdirSync: vi.fn(), writeFileSync, existsSync: () => false, appendFile: vi.fn() };
       if (name === "./migration.cjs") return { createMigration: () => ({ prepare: () => ({ userData: "/desktop-test" }), migrateServices: () => migrationDone }) };
       if (name === "./engine.cjs") return engine;
       if (name === "./cloud.cjs") return cloud;
@@ -94,7 +105,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       return require(name);
     },
   });
-  return { main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
+  return { main: module.exports, cfg, app, updater, cloud, buddy, globalShortcut, engine, handlers, listeners, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
     savedConfig: () => JSON.parse(writeFileSync.mock.calls.at(-1)![1]),
     setupEvent: () => {
       const window = windows.at(-1)!;
@@ -222,7 +233,7 @@ describe("another process running this computer's device", () => {
     await vi.waitFor(() => expect(f.main.deviceLine()).toBe("This computer: another copy of Bubble AI is connected in its place"));
     expect(f.main.device.start).toHaveBeenCalledTimes(1);
     // the screen switches still work: the other copy reads them from node.json
-    expect((f.main.trayMenu() as { label?: string; visible?: boolean }[]).find((i) => i.label === "Let Me Use This Screen from Bubble AI")?.visible).toBe(true);
+    expect(f.main.desktopSettings.state().device.isDevice).toBe(true);
 
     const g = await appDevice([]);
     g.engine.otherDevices.mockResolvedValue([6161]);
@@ -367,8 +378,8 @@ describe("pending cloud server dismissal", () => {
     await relaunched.ready();
     await vi.waitFor(() => expect(relaunched.windows[0].loadURL).toHaveBeenCalledWith("https://hub/"));
     expect(relaunched.loadFile).not.toHaveBeenCalled();
-    const entry = relaunched.main.trayMenu().find((i: any) => i.label === "Unfinished Cloud Server…");
-    entry.click();
+    expect(relaunched.main.desktopSettings.state().server.pendingCloud).toBe(true);
+    await relaunched.main.desktopSettings.act("pendingCloud");
     expect(relaunched.loadFile).toHaveBeenCalledWith(expect.anything(), { query: { state: JSON.stringify({ step: "cloud", server: f.server }) } });
     expect(JSON.stringify(relaunched.loadFile.mock.calls)).not.toContain("secret-key");
   });
@@ -391,7 +402,7 @@ describe("pending cloud server dismissal", () => {
     expect(await f.handlers.get("setup:cloud-delete")!(f.setupEvent(), "hetzner", "token", 42)).toEqual({ ok: true });
     expect(f.cloud.deleteServer).toHaveBeenCalledWith("token", 42, { provider: "hetzner" });
     expect(f.main.config.cloudPending).toBeUndefined();
-    expect(f.main.trayMenu().some((i: any) => i.label === "Unfinished Cloud Server…")).toBe(false);
+    expect(f.main.desktopSettings.state().server.pendingCloud).toBe(false);
   });
 
   it("does not let a hub page dismiss the pending server", async () => {
@@ -404,7 +415,7 @@ describe("pending cloud server dismissal", () => {
 
   it("only shows the pending server entry while the record exists", () => {
     const f = fixture();
-    expect(f.main.trayMenu().some((i: any) => i.label === "Unfinished Cloud Server…")).toBe(false);
+    expect(f.main.desktopSettings.state().server.pendingCloud).toBe(false);
   });
 });
 
@@ -527,27 +538,216 @@ describe("this computer's screen for agents", () => {
     f.main.init();
     Object.assign(f.cfg, { hub: "https://hub", token: "t", shareScreen: true });
     f.main.device.running.mockReturnValue(false); // the app's own device stopped: another process connected in its place
-    const visible = (label: string) => (f.main.trayMenu() as { label?: string; visible?: boolean }[]).find((i) => i.label === label)?.visible;
-    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(true);
-    expect(visible("Pick a Screen Code…")).toBe(true);
-    expect(visible("Pause Agents on This Computer")).toBe(true);
-    // the app isn't running it, so the menu still offers to connect (which takes it back)
-    expect((f.main.trayMenu() as { label?: string }[]).some((i) => i.label === "Connect This Computer for Agents…")).toBe(true);
+    const device = () => f.main.desktopSettings.state().device;
+    // the screen switch, its code and pausing all show in Settings
+    expect(device()).toMatchObject({ isDevice: true, shareScreen: true });
+    // the app isn't running it, so Settings still offers to connect (which takes it back)
+    expect(device().on).toBe(false);
     f.cfg.hub = "https://another-server";
-    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(false);
+    expect(device().isDevice).toBe(false);
     Object.assign(f.cfg, { hub: "https://hub" });
     f.main.config.device = false; // disconnected here: the token stays in node.json, the switches go
-    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(false);
+    expect(device().isDevice).toBe(false);
   });
 
-  it("turning it on from the tray doesn't pop up the screen code window", () => {
+  it("turning it on from Settings doesn't pop up the screen code window", async () => {
     const f = fixture();
     f.main.init();
     f.cfg.shareScreen = false;
-    const item = (f.main.trayMenu() as { label?: string; click?: (i: { checked: boolean }) => void }[]).find((i) => i.label === "Let Me Use This Screen from Bubble AI")!;
-    item.click!({ checked: true });
+    await f.main.desktopSettings.act("shareScreen", true);
     expect(f.cfg.shareScreen).toBe(true);
     expect(f.windows).toHaveLength(1);
+  });
+});
+
+describe("this computer's switches when the workspace can't show them", () => {
+  const settingsItem = (f: ReturnType<typeof fixture>) => f.main.trayMenu().find((i: any) => i.label === "Settings…");
+  const pageUrl = new URL("../src/this-computer.html", import.meta.url).href;
+  const from = (w: any) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
+
+  it("opens the workspace's Settings when its page said it's ready and someone is signed in", () => {
+    const f = fixture();
+    f.main.init();
+    f.listeners.get("desktop:workspace")!(from(f.windows[0]), "ready");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(1);
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), true);
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(1);
+  });
+
+  it("opens the app's own This computer window when signed out, with no server, or with the server unreachable", () => {
+    const f = fixture();
+    f.main.init();
+    // signed out: the workspace page said so
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), false);
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(2);
+    expect(f.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
+    // a page that isn't the hub can't say who's signed in
+    f.listeners.get("desktop:signed-in")!({ sender: {}, senderFrame: { url: "https://elsewhere/" } }, true);
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(2); // the same window comes forward
+    expect(f.windows[1].focus).toHaveBeenCalled();
+
+    // the hub unreachable: the main window shows the setup page
+    const g = fixture();
+    g.main.init();
+    g.windows[0].webContents.mainFrame.url = new URL("../src/setup.html", import.meta.url).href;
+    g.main.trayMenu().find((i: any) => i.label === "Settings…").click();
+    expect(g.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
+    expect(g.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+  });
+
+  it("answers the window's own page with this computer's state and changes, and nothing else", async () => {
+    const f = fixture();
+    f.main.init();
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), false);
+    settingsItem(f).click();
+    const local = f.windows[1];
+    // its page loading: not yet the page
+    expect(await f.handlers.get("this-computer:state")!(from(local))).toBeNull();
+    local.webContents.mainFrame.url = pageUrl;
+    const state = await f.handlers.get("this-computer:state")!(from(local));
+    expect(state).toMatchObject({ device: expect.any(Object), updates: { auto: true } });
+    expect(await f.handlers.get("this-computer:act")!(from(local), "autoUpdate", false)).toMatchObject({ updates: { auto: false } });
+    expect(await f.handlers.get("this-computer:act")!(from(local), "nonsense", true)).toBeNull();
+    // the hub's own page, or the page in another window, can't use it
+    expect(await f.handlers.get("this-computer:state")!(from(f.windows[0]))).toBeNull();
+    f.windows[0].webContents.mainFrame.url = pageUrl;
+    expect(await f.handlers.get("this-computer:act")!(from(f.windows[0]), "autoUpdate", true)).toBeNull();
+  });
+
+  it("opens This computer instead of Settings once the workspace reports it failed to load", () => {
+    const f = fixture();
+    f.main.init();
+    const report = (state: any, e = from(f.windows[0])) => f.listeners.get("desktop:workspace")!(e, state);
+    report("failed");
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(2);
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    // still loading (a hub that never answers keeps it so): This computer as well
+    report("loading");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    // loaded after a retry: in-app Settings again
+    report("ready");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+  });
+
+  it("keeps Settings in the workspace only once its page says it is ready", () => {
+    const f = fixture();
+    f.main.init();
+    f.listeners.get("desktop:workspace")!(from(f.windows[0]), "ready");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(1);
+  });
+
+  it("opens This computer for an older hub's page, which never says it's ready (its Settings lacks this computer's switches)", () => {
+    const f = fixture();
+    f.main.init();
+    // signed in, as far as anyone knows, and on the hub: still not a page that has the switches
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), true);
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(2);
+    expect(f.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
+  });
+
+  it("ignores workspace reports from other senders and invalid values", () => {
+    const f = fixture();
+    f.main.init();
+    const report = f.listeners.get("desktop:workspace")!;
+    // another page can't say this one is ready
+    report({ sender: {}, senderFrame: { url: "https://elsewhere/" } }, "ready");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(2);
+    f.windows[1].close();
+    report(from(f.windows[0]), "ready");
+    report({ sender: {}, senderFrame: { url: "https://elsewhere/" } }, "failed");
+    report(from(f.windows[0]), "broken");
+    report(from(f.windows[0]), true);
+    report(from(f.windows[0]), undefined);
+    settingsItem(f).click();
+    expect(f.windows).toHaveLength(2); // no new This computer window
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+  });
+
+  it("forgets the page's ready report when the main window loads a new page", () => {
+    const f = fixture();
+    f.main.init();
+    f.main.realWindow(); // the one createWindow makes, with its navigation listener
+    const main = f.windows[1];
+    f.listeners.get("desktop:workspace")!(from(main), "ready");
+    main.webContents.emit("did-navigate");
+    // the new page hasn't said it's ready (it may be an older hub's): This computer
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(3);
+    f.windows[2].close();
+    f.listeners.get("desktop:workspace")!(from(main), "ready");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+    expect(f.windows).toHaveLength(3);
+  });
+
+  it("forgets the page's ready report when switching servers", () => {
+    const f = fixture();
+    f.main.init();
+    f.listeners.get("desktop:workspace")!(from(f.windows[0]), "ready");
+    try { f.main.switchTo({ mode: "remote", hub: "https://hub" }); } catch {}
+    f.main.init();
+    const main = f.windows[1];
+    // the other server's page hasn't said it's ready yet
+    settingsItem(f).click();
+    expect(f.executeJavaScript).not.toHaveBeenCalledWith('location.hash = "#/settings"');
+    f.listeners.get("desktop:workspace")!(from(main), "ready");
+    settingsItem(f).click();
+    expect(f.executeJavaScript).toHaveBeenCalledWith('location.hash = "#/settings"');
+  });
+
+  it("opens the This computer window from the workspace's error screen, for the hub's windows only", () => {
+    const f = fixture();
+    f.main.init();
+    const open = f.listeners.get("desktop:this-computer")!;
+    open({ sender: {}, senderFrame: { url: "https://elsewhere/" } });
+    expect(f.windows).toHaveLength(1);
+    open(from(f.windows[0]));
+    expect(f.windows).toHaveLength(2);
+    expect(f.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
+  });
+
+  it("answers update calls from the window's own page only", async () => {
+    const f = fixture();
+    f.main.init();
+    f.listeners.get("desktop:signed-in")!(from(f.windows[0]), false);
+    settingsItem(f).click();
+    const local = f.windows[1];
+    for (const c of ["status", "check", "restart"]) expect(await f.handlers.get(`this-computer:updates-${c}`)!(from(local))).toBeNull();
+    local.webContents.mainFrame.url = pageUrl;
+    expect(await f.handlers.get("this-computer:updates-status")!(from(local))).toMatchObject({ state: "current" });
+    expect(await f.handlers.get("this-computer:updates-check")!(from(local))).toMatchObject({ state: "checking" });
+    await f.handlers.get("this-computer:updates-restart")!(from(local));
+    expect(f.updater.restart).toHaveBeenCalledOnce();
+    f.updater.restart.mockClear();
+    // the hub's page (even at the same file URL) and unknown senders get nothing
+    f.windows[0].webContents.mainFrame.url = pageUrl;
+    for (const c of ["status", "check", "restart"]) {
+      expect(await f.handlers.get(`this-computer:updates-${c}`)!(from(f.windows[0]))).toBeNull();
+      expect(await f.handlers.get(`this-computer:updates-${c}`)!({ sender: {}, senderFrame: { url: "https://elsewhere/" } })).toBeNull();
+    }
+    expect(f.updater.restart).not.toHaveBeenCalled();
+  });
+
+  it("opens from the setup page's unreachable screen", async () => {
+    const f = fixture();
+    f.main.init();
+    await f.handlers.get("setup:this-computer")!(f.setupEvent());
+    expect(f.loadFile).toHaveBeenLastCalledWith(expect.stringMatching(/this-computer\.html$/));
   });
 });
 
@@ -570,6 +770,21 @@ describe("Download in the desktop app", () => {
     expect(await f.handlers.get("file:save")!(hubEvent(f), "a.zip", new Uint8Array([1]).buffer)).toBeNull();
   });
 
+  it("saves from a pop-out chat window's own page too, but never hands it this computer's settings", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.chatWindows.open({ agentId: null, channelId: "c1", call: false, files: [] });
+    const chat = f.windows[1];
+    chat.webContents.mainFrame.url = "https://hub/?compact=1#/c/c1";
+    const from = { sender: chat.webContents, senderFrame: chat.webContents.mainFrame };
+    expect(await f.handlers.get("file:save")!(from, "a.zip", new Uint8Array([1]).buffer)).toBe("a.zip");
+    expect(await f.handlers.get("desktop-settings:state")!(from)).toBeNull();
+    expect(await f.handlers.get("removal:available")!(from)).toBe(false);
+    // a pop-out that wandered off the hub gets nothing
+    chat.webContents.mainFrame.url = "https://elsewhere.example/";
+    expect(await f.handlers.get("file:save")!(from, "b.zip", new Uint8Array([1]).buffer)).toBeNull();
+  });
+
   it("refuses pages other than the hub, and anything that isn't bytes", async () => {
     const f = fixture();
     f.main.init();
@@ -589,5 +804,143 @@ describe("Download in the desktop app", () => {
     expect(dir()).toBe("/desktop-test");
     done("/desktop-test/x.zip", false);
     expect(f.showNotification).toHaveBeenCalled();
+  });
+});
+
+describe("the tray's switches in Bubble AI's own Settings", () => {
+  const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
+
+  it("answers only the hub's own page", async () => {
+    const f = fixture();
+    f.main.init();
+    f.windows[0].webContents.mainFrame.url = "https://elsewhere.example/";
+    expect(await f.handlers.get("desktop-settings:state")!(hubEvent(f))).toBeNull();
+    expect(await f.handlers.get("desktop-settings:act")!(hubEvent(f), "paused", true)).toBeNull();
+    expect(f.cfg.paused).toBeUndefined();
+  });
+
+  it("reports this computer as the tray did, and changes its switches in node.json", async () => {
+    const f = fixture();
+    f.main.init();
+    f.cfg.hub = "https://hub";
+    f.main.byApp();
+    const state = await f.handlers.get("desktop-settings:state")!(hubEvent(f));
+    expect(state.device).toMatchObject({ isDevice: true, on: true, service: false, canConnect: true });
+    expect(state.device.status).toBe(f.main.deviceLine());
+    const after = await f.handlers.get("desktop-settings:act")!(hubEvent(f), "paused", true);
+    expect(f.cfg.paused).toBe(true);
+    expect(after.device.paused).toBe(true);
+    await f.handlers.get("desktop-settings:act")!(hubEvent(f), "autoUpdate", false);
+    expect(f.savedConfig().autoUpdate).toBe(false);
+    expect(await f.handlers.get("desktop-settings:act")!(hubEvent(f), "autoUpdate", "no")).toBeNull();
+  });
+});
+
+describe("the launcher: the menu bar icon and the desktop bubble share one small menu", () => {
+  const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
+  const labels = (items: any[]) => items.map((i) => (i.type === "separator" ? "—" : i.label));
+
+  it("holds only the launcher: Point and Chat, voice, your agents, the bubble, Bubble, Settings and Quit", () => {
+    const f = fixture();
+    f.main.init();
+    expect(labels(f.main.trayMenu())).toEqual(["Point and Chat…", "Start Voice Chat", "—", "Ada", "—", "Open Bubble", "Settings…", "Quit"]);
+    const ada = f.main.trayMenu().find((i: any) => i.label === "Ada");
+    expect(ada.icon).toEqual({ dot: true });
+    // the device, the server and the switches moved to Settings
+    expect(labels(f.main.trayMenu()).some((l) => /Screen|Pause|Connect|Logs|Update/.test(l))).toBe(false);
+  });
+
+  it("takes Option+Space (Alt+Space elsewhere) for the whole computer, and gives it back on quit", async () => {
+    const f = fixture();
+    await f.ready();
+    expect(f.globalShortcut.register).toHaveBeenCalledWith("Alt+Space", expect.any(Function));
+    expect(f.main.trayMenu()[0]).toMatchObject({ accelerator: "Alt+Space", registerAccelerator: false });
+    f.app.emit("will-quit");
+    expect(f.globalShortcut.unregisterAll).toHaveBeenCalled();
+  });
+
+  it("keeps Point and Chat in the menu, without keys, when another app holds them", async () => {
+    const f = fixture();
+    f.globalShortcut.register.mockReturnValueOnce(false);
+    await f.ready();
+    expect(f.main.trayMenu()[0].label).toBe("Point and Chat…");
+    expect(f.main.trayMenu()[0].accelerator).toBeUndefined();
+  });
+
+  it("opens an agent (or a voice chat with it) in a small chat window of its own", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.trayMenu().find((i: any) => i.label === "Start Voice Chat").click();
+    const chat = f.windows[1];
+    expect(chat.loadURL).toHaveBeenCalledWith("https://hub/?compact=1#/");
+    const take = await f.handlers.get("chat-window:take")!({ sender: chat.webContents, senderFrame: chat.webContents.mainFrame });
+    expect(take).toEqual({ request: { agentId: "ada", channelId: null, call: true, files: [], route: null }, pinned: false });
+    // the same agent again: the same window
+    f.main.trayMenu().find((i: any) => i.label === "Ada").click();
+    expect(f.windows).toHaveLength(2);
+    expect(f.main.chatWindows.count()).toBe(1);
+  });
+
+  it("expands a chat into the main window, whose page takes the request once, only from the hub", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.openInMain({ channelId: "c1" });
+    expect(await f.handlers.get("launcher:take")!({ sender: {}, senderFrame: { url: "https://elsewhere/" } })).toBeNull();
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: null, channelId: "c1", call: false, files: [], route: null });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toBeNull();
+  });
+
+  it("expands a pop-out's thread into the main window at that thread, not the chat's top", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.chatWindows.open({ agentId: null, channelId: "c1", call: false, files: [] });
+    const chat = f.windows[1];
+    chat.webContents.mainFrame.url = "https://hub/?compact=1#/c/c1/t/t1";
+    f.listeners.get("chat-window:expand")!({ sender: chat.webContents, senderFrame: chat.webContents.mainFrame }, "#/c/c1/t/t1");
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: null, channelId: "c1", call: false, files: [], route: "#/c/c1/t/t1" });
+    // an address in another chat never rides along
+    f.main.openInMain({ channelId: "c1", route: "#/c/c2/t/t1" });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toMatchObject({ channelId: "c1", route: null });
+  });
+
+  it("passes the replies a pop-out's composers picked to the main window's page, checked again", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.chatWindows.open({ agentId: null, channelId: "c1", call: false, files: [] });
+    const chat = f.windows[1];
+    chat.webContents.mainFrame.url = "https://hub/?compact=1#/c/c1";
+    const replyTo = { id: "m1", name: "Ada", snippet: "hi" };
+    f.listeners.get("chat-window:expand")!({ sender: chat.webContents, senderFrame: chat.webContents.mainFrame }, "#/c/c1", { replies: [{ threadId: null, replyTo }, { threadId: 3, replyTo }] });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: null, channelId: "c1", call: false, files: [], route: "#/c/c1", replies: [{ threadId: null, replyTo }] });
+    // without a chat, nothing to reply in
+    f.main.openInMain({ agentId: "ada", replies: [{ threadId: null, replyTo }] });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).not.toHaveProperty("replies");
+  });
+
+  it("closes the old server's pop-outs and drops what was about to open when switching servers", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.chatWindows.open({ agentId: "ada", channelId: null, call: false, files: [] });
+    expect(f.main.chatWindows.count()).toBe(1);
+    f.main.openInMain({ channelId: "c1" });
+    // Create or Join Another Server: the main window shows setup, and a new server is made
+    const main = f.windows[0];
+    main.webContents.mainFrame.url = new URL("../src/setup.html", import.meta.url).href;
+    expect(await f.handlers.get("setup:create")!({ sender: main.webContents, senderFrame: main.webContents.mainFrame })).toEqual({ ok: true });
+    expect(f.main.chatWindows.count()).toBe(0);
+    expect(f.windows[1].close).toHaveBeenCalled();
+    f.windows[0].webContents.mainFrame.url = "http://localhost:4747/";
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toBeNull();
+  });
+
+  it("shows or hides the bubble from the menu, while the Desk buddy item is added", () => {
+    const f = fixture();
+    f.main.init();
+    f.buddy.state.mockReturnValue({ available: true, shown: true, agentId: null, agents: [], overFullscreen: null });
+    const item = f.main.trayMenu().find((i: any) => i.label === "Hide Bubble on Desktop");
+    item.click();
+    expect(f.buddy.set).toHaveBeenCalledWith({ shown: false });
+    f.buddy.state.mockReturnValue({ available: true, shown: false, agentId: null, agents: [], overFullscreen: null });
+    expect(labels(f.main.trayMenu())).toContain("Show Bubble on Desktop");
   });
 });

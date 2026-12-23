@@ -354,7 +354,7 @@ function UseMyComputers({ agent, nodes, teach }: { agent: Agent; nodes: DeviceIn
                 <Line label={n.name} icon={<Laptop size={16} />} value={howTo === n.id ? "Hide" : "Turn on"} onClick={() => setHowTo(howTo === n.id ? null : n.id)} />
                 {howTo === n.id && (
                   <p className="px-3.5 pb-3 text-[13px] text-muted">
-                    Only someone at {n.name} can turn its screen on. There, click Bubble AI in the {n.capabilities?.platform === "darwin" ? "menu bar" : "tray"} and tick <span className="text-ink">Let Me Use This Screen</span>.
+                    Only someone at {n.name} can turn its screen on. There, open Bubble AI&apos;s Settings › Devices and switch on <span className="text-ink">Use this screen from Bubble AI</span>.
                   </p>
                 )}
               </div>

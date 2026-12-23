@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:" />
+<title>Point and Chat</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; user-select: none; -webkit-user-select: none; }
+  body { cursor: crosshair; font: 13px/1.3 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+  /* the still of the screen, exactly where the screen was */
+  #still { position: fixed; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+  /* everything but the pick is dimmed: one box whose huge shadow is the dimming */
+  #dim { position: fixed; inset: 0; background: rgb(0 0 0 / 0.32); pointer-events: none; }
+  #pick {
+    position: fixed; display: none; pointer-events: none; border-radius: 2px;
+    box-shadow: 0 0 0 99999px rgb(0 0 0 / 0.32); outline: 2px solid #a98bf5; outline-offset: -1px;
+  }
+  body.picking #dim { display: none; }
+  body.picking #pick { display: block; }
+  #pick.window { outline-style: solid; outline-color: #a98bf5; background: rgb(169 139 245 / 0.08); }
+  #size {
+    position: fixed; display: none; pointer-events: none; padding: 3px 7px; border-radius: 6px;
+    background: rgb(20 20 22 / 0.85); color: #fff; font-size: 11.5px; font-variant-numeric: tabular-nums;
+  }
+  body.dragging #size { display: block; }
+  #pill {
+    position: fixed; top: 28px; left: 50%; transform: translateX(-50%); pointer-events: none;
+    padding: 8px 14px; border-radius: 999px; white-space: nowrap;
+    background: rgb(20 20 22 / 0.86); color: #f4f4f5; box-shadow: 0 6px 24px rgb(0 0 0 / 0.25);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  }
+  #pill kbd { font: inherit; padding: 1px 5px; border-radius: 4px; background: rgb(255 255 255 / 0.14); }
+</style>
+</head>
+<body>
+<img id="still" alt="" />
+<div id="dim"></div>
+<div id="pick"></div>
+<div id="size"></div>
+<div id="pill" role="status">Click a window or drag a region to Point &amp; Chat · <kbd>Esc</kbd> to cancel</div>
+<script>
+  // Drag a region, or click: the window under the cursor (the whole screen where there's none).
+  // The main process checks and crops what's sent; this page only draws.
+  const bridge = window.wispPoint;
+  const still = document.getElementById("still");
+  const pick = document.getElementById("pick");
+  const size = document.getElementById("size");
+  const MIN_DRAG = 6;
+  let windows = [];
+  let start = null; // where a drag began
+  let hovered = null; // the window under the cursor
+  let done = false;
+
+  const show = (r, kind) => {
+    document.body.classList.toggle("picking", !!r);
+    pick.classList.toggle("window", kind === "window");
+    if (!r) return;
+    pick.style.left = r.x + "px";
+    pick.style.top = r.y + "px";
+    pick.style.width = r.width + "px";
+    pick.style.height = r.height + "px";
+  };
+  const windowAt = (p) => windows.find((w) => p.x >= w.x && p.x < w.x + w.width && p.y >= w.y && p.y < w.y + w.height) || null;
+  const rectOf = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) });
+  const finish = (selection) => {
+    if (done) return;
+    done = true;
+    bridge?.pick(selection);
+  };
+  const cancel = () => {
+    if (done) return;
+    done = true;
+    bridge?.cancel();
+  };
+
+  bridge?.init().then((s) => {
+    if (!s) return cancel();
+    still.src = s.image;
+    windows = Array.isArray(s.windows) ? s.windows : [];
+  }, cancel);
+
+  addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); cancel(); }
+  });
+  addEventListener("contextmenu", (e) => { e.preventDefault(); cancel(); });
+  addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    start = { x: e.clientX, y: e.clientY };
+  });
+  addEventListener("mousemove", (e) => {
+    const p = { x: e.clientX, y: e.clientY };
+    if (start && (Math.abs(p.x - start.x) >= MIN_DRAG || Math.abs(p.y - start.y) >= MIN_DRAG)) {
+      const r = rectOf(start, p);
+      document.body.classList.add("dragging");
+      show(r, "region");
+      size.textContent = Math.round(r.width) + " × " + Math.round(r.height);
+      // the size label follows the corner, kept on screen
+      size.style.left = Math.min(p.x + 12, innerWidth - 90) + "px";
+      size.style.top = Math.min(p.y + 12, innerHeight - 28) + "px";
+      return;
+    }
+    if (start) return;
+    hovered = windowAt(p);
+    show(hovered, "window");
+  });
+  addEventListener("mouseup", (e) => {
+    if (e.button !== 0 || !start) return;
+    const p = { x: e.clientX, y: e.clientY };
+    const r = rectOf(start, p);
+    start = null;
+    document.body.classList.remove("dragging");
+    if (r.width >= MIN_DRAG && r.height >= MIN_DRAG) return finish(r);
+    // a click: the window under it, or the whole screen
+    finish(windowAt(p));
+  });
+  addEventListener("blur", () => { start = null; document.body.classList.remove("dragging"); });
+</script>
+</body>
+</html>

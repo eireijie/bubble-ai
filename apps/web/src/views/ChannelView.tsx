@@ -3,7 +3,7 @@ import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
 import { contextWords } from "../contextWords.ts";
-import { Monitor, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
+import { Monitor, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap, PictureInPicture2 } from "lucide-react";
 import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
 import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
@@ -30,6 +30,7 @@ import { BannerSlot } from "../components/SuggestionBanner.tsx";
 import { linkPreviews, type LinkPreview } from "../linkPreview.ts";
 import type { CallRecord } from "../voice/CallScreen.tsx";
 import { takeDraft } from "../draft.ts";
+import { COMPOSER_FILES, COMPOSER_REPLY, hasHeldFiles, takeHeldFiles, takeHeldReply } from "../desktopLaunch.ts";
 import { didThings, roundAction } from "../chatTint.ts";
 import { AgentPanel, panelSheet, type AgentPanelTab } from "../components/AgentPanel.tsx";
 import { slashEnterAction } from "../slashCommand.ts";
@@ -148,6 +149,8 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   // this chat's background (the agent's own, else the default in Settings), on the page while it is open
   usePageBackground(!!channel, dmAgentId);
   const pillRef = useRef<HTMLDivElement>(null);
+  // the desktop app can tear this chat out into a small window of its own (not from inside one)
+  const popOut = typeof window !== "undefined" && window.wispDesktop?.chatWindow && !window.wispDesktop.chatWindow.compact ? window.wispDesktop.chatWindow : null;
 
   if (!channel)
     return (
@@ -202,6 +205,11 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
             <TeamHead channel={channel} open={infoOpen} onClick={toggleInfo} />
           )}
           <div className="flex items-center justify-end gap-2 pt-1.5">
+            {popOut && (
+              <button type="button" onClick={() => void popOut.open(channel.id)} className="lg-glass lg-round lg-press" aria-label="Pop out to window" title="Pop out to window">
+                <PictureInPicture2 size={17} strokeWidth={1.8} />
+              </button>
+            )}
             {dmAgent && <DmContext agentId={dmAgent.id} channelId={channel.id} onOpen={() => openAgent(dmAgent.id, "thinks")} />}
             {dmAgent?.computerId && (
               <button type="button" onClick={() => (dmPanel === "computer" ? setSide(null) : openAgent(dmAgent.id, "computer"))} aria-pressed={dmPanel === "computer"} className={cx("lg-glass lg-round lg-press", dmPanel === "computer" && "is-on")} aria-label={`${dmAgent.name}'s screen`} title={`${dmAgent.name}'s screen`}>
@@ -1752,41 +1760,114 @@ interface ComposerDraft {
   replyTo: ReplyTarget | null;
 }
 const emptyComposerDraft: ComposerDraft = { text: "", files: [], pending: [], sending: false, error: null, replyTo: null };
-const composerDrafts = new Map<string, ComposerDraft>();
+export const composerDrafts = new Map<string, ComposerDraft>();
 const draftListeners = new Set<() => void>();
-const subscribeDrafts = (onChange: () => void) => {
+export const subscribeDrafts = (onChange: () => void) => {
+  if (!draftListeners.size) {
+    // another window's changes weren't heard while nothing here listened: catch up first
+    catchUpDrafts();
+    if (typeof window !== "undefined") window.addEventListener("storage", onDraftsStorage);
+  }
   draftListeners.add(onChange);
-  return () => { draftListeners.delete(onChange); };
+  return () => {
+    draftListeners.delete(onChange);
+    if (draftListeners.size) return;
+    if (typeof window !== "undefined") window.removeEventListener("storage", onDraftsStorage);
+  };
 };
+
+/**
+ * For each cached draft, the stored entry this window last took from storage or wrote there (undefined:
+ * storage had none). Unheard changes from other windows show up as a difference from it, per draft,
+ * so nothing is ever marked as caught up that wasn't (and a reply picked here, never stored, stays).
+ */
+const syncedEntries = new Map<string, string | undefined>();
+const entryJson = (d: StoredDraft | undefined) => (d ? JSON.stringify(d) : undefined);
+function catchUpDrafts() {
+  if (!draftListeners.size) syncDraftsFromStorage();
+}
 
 // Drafts survive a restart: what's typed, attached and replied to is kept per conversation in this browser.
 const DRAFTS_KEY = "wisp.drafts";
-function storedDraft(key: string): ComposerDraft | undefined {
+function storedDraft(key: string): { draft?: ComposerDraft; entry?: string } {
   try {
-    const all = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, Pick<ComposerDraft, "text" | "files" | "replyTo">>;
-    const d = all[key];
-    return d ? { ...emptyComposerDraft, text: d.text ?? "", files: d.files ?? [], replyTo: d.replyTo ?? null } : undefined;
+    const d = (JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as StoredDrafts | null)?.[key];
+    if (!d) return {};
+    return { draft: { ...emptyComposerDraft, text: d.text ?? "", files: d.files ?? [], replyTo: d.replyTo ?? null }, entry: entryJson(d) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 function storeDraft(key: string, d: ComposerDraft) {
   try {
     const all = JSON.parse(localStorage.getItem(DRAFTS_KEY) ?? "{}") as Record<string, unknown>;
-    if (!d.text.trim() && !d.files.length) delete all[key];
-    else all[key] = { text: d.text, files: d.files, replyTo: d.replyTo };
+    const entry = !d.text.trim() && !d.files.length ? undefined : { text: d.text, files: d.files, replyTo: d.replyTo };
+    if (entry) all[key] = entry;
+    else delete all[key];
     localStorage.setItem(DRAFTS_KEY, JSON.stringify(all));
+    // our own write, not another window's change; other drafts in storage stay as they were
+    syncedEntries.set(key, entryJson(entry));
   } catch {}
+}
+
+type StoredDraft = Pick<ComposerDraft, "text" | "files" | "replyTo">;
+type StoredDrafts = Record<string, StoredDraft | undefined>;
+const parseDrafts = (json: string | null): StoredDrafts | null => {
+  try {
+    return (JSON.parse(json ?? "{}") as StoredDrafts | null) ?? {};
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Another window of this app (a pop-out chat, the main window) changed the stored drafts: bring this
+ * window's copy in line. Only drafts whose stored entry differs from what this window last synced are
+ * taken, so one that lives only here (a reply picked, nothing typed) stays. With `all`, every cached
+ * draft takes storage (all of storage was cleared).
+ */
+export function syncDraftsFromStorage(all = false) {
+  let stored: StoredDrafts | null;
+  try {
+    stored = parseDrafts(localStorage.getItem(DRAFTS_KEY));
+  } catch {
+    return false;
+  }
+  if (!stored) return false;
+  let changed = false;
+  for (const [key, cached] of composerDrafts) {
+    const d = stored[key];
+    const entry = entryJson(d);
+    if (!all && syncedEntries.get(key) === entry) continue;
+    syncedEntries.set(key, entry);
+    const text = d?.text ?? "";
+    const files = d?.files ?? [];
+    const replyTo = d?.replyTo ?? null;
+    if (cached.text === text && JSON.stringify(cached.files) === JSON.stringify(files) && JSON.stringify(cached.replyTo) === JSON.stringify(replyTo)) continue;
+    // keep this window's uploads and send state; text, files and reply come from storage
+    composerDrafts.set(key, { ...cached, text, files, replyTo });
+    changed = true;
+  }
+  if (changed) draftListeners.forEach((notify) => notify());
+  return changed;
+}
+export function onDraftsStorage(e: Pick<StorageEvent, "key">) {
+  // null key: all of storage was cleared, every draft goes
+  if (e.key === null) syncDraftsFromStorage(true);
+  else if (e.key === DRAFTS_KEY) syncDraftsFromStorage();
 }
 
 function draftKey(channelId: string, threadId?: string | null) {
   return JSON.stringify([channelId, threadId ?? null]);
 }
 function readDraft(key: string): ComposerDraft {
+  catchUpDrafts();
   let d = composerDrafts.get(key);
   if (!d) {
-    d = storedDraft(key) ?? emptyComposerDraft;
+    const stored = storedDraft(key);
+    d = stored.draft ?? emptyComposerDraft;
     composerDrafts.set(key, d);
+    syncedEntries.set(key, stored.entry);
   }
   return d;
 }
@@ -1804,15 +1885,41 @@ function useComposerDraft(channelId: string, threadId?: string) {
   return [draft, update, get] as const;
 }
 
-/** Reply to a message: the composer of its conversation shows "Replying to …" and takes focus. */
-function startReply(m: Message, name: string, threadId?: string) {
-  const key = draftKey(m.channelId, threadId);
-  const d = readDraft(key);
-  const next = { ...d, replyTo: { id: m.id, name, snippet: snippetOf(m) } };
+/** A conversation's composer replies to this message from now on. */
+function setDraftReply(key: string, replyTo: ReplyTarget) {
+  const next = { ...readDraft(key), replyTo };
   composerDrafts.set(key, next);
   storeDraft(key, next);
   draftListeners.forEach((notify) => notify());
+}
+
+/** Reply to a message: the composer of its conversation shows "Replying to …" and takes focus. */
+function startReply(m: Message, name: string, threadId?: string) {
+  const key = draftKey(m.channelId, threadId);
+  setDraftReply(key, { id: m.id, name, snippet: snippetOf(m) });
   window.dispatchEvent(new CustomEvent(COMPOSER_FOCUS, { detail: key }));
+}
+
+/** Chats whose composer is holding back files from the desktop app until its message has sent (Expand waits for them too). */
+const filesAfterSend = new Set<string>();
+
+/**
+ * What a chat's composers in this window hold that would go with it (Expand closes a pop-out): the
+ * reply each had picked (not stored while nothing is typed), whether files are still going up or a
+ * message is on its way (those finish here first), and how many show an error.
+ */
+export function chatHandoff(channelId: string) {
+  const replies: { threadId: string | null; replyTo: ReplyTarget }[] = [];
+  let busy = filesAfterSend.has(channelId);
+  let errors = 0;
+  for (const [key, d] of composerDrafts) {
+    const [chat, threadId] = JSON.parse(key) as [string, string | null];
+    if (chat !== channelId) continue;
+    if (d.pending.length || d.sending) busy = true;
+    if (d.error) errors++;
+    if (d.replyTo) replies.push({ threadId, replyTo: d.replyTo });
+  }
+  return { replies, busy, errors };
 }
 
 const fileSize = (n?: number) => (n === undefined ? "" : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1000))} KB`);
@@ -1918,6 +2025,49 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     if (threadId && window.matchMedia?.("(pointer: fine)").matches) ta.current?.focus({ preventScroll: true });
   }, [channelId, threadId]);
 
+  // files handed over by the desktop app (dropped on its bubble, a Point and Chat picture): attached here, ready to send
+  const attachRef = useRef(attach);
+  attachRef.current = attach;
+  useEffect(() => {
+    if (threadId) return;
+    const take = () => {
+      // attaching is refused while a message sends: leave the files where they are until it's done (this runs again then)
+      if (readDraft(draftKey(channelId)).sending) {
+        if (hasHeldFiles(channelId)) filesAfterSend.add(channelId);
+        return;
+      }
+      const waited = filesAfterSend.delete(channelId);
+      const files = takeHeldFiles(channelId);
+      if (files.length) {
+        void attachRef.current(files); // says what it did to the draft at once, so a waiting Expand hears
+        ta.current?.focus();
+      } else if (waited) draftListeners.forEach((notify) => notify());
+    };
+    take();
+    const on = (e: Event) => (e as CustomEvent<string>).detail === channelId && take();
+    window.addEventListener(COMPOSER_FILES, on);
+    return () => window.removeEventListener(COMPOSER_FILES, on);
+  }, [channelId, threadId, sending]);
+  // a composer that goes away holds nothing back (not on every re-run: the gap after a send must stay busy until take() runs)
+  useEffect(() => {
+    if (threadId) return;
+    return () => {
+      if (filesAfterSend.delete(channelId)) draftListeners.forEach((notify) => notify());
+    };
+  }, [channelId, threadId]);
+
+  // a reply picked in a pop-out that was expanded here: this composer takes it up (the pop-out's is the newer choice)
+  useEffect(() => {
+    const take = () => {
+      const reply = takeHeldReply(channelId, threadId ?? null);
+      if (reply) setDraftReply(draftKey(channelId, threadId), reply);
+    };
+    take();
+    const on = (e: Event) => (e as CustomEvent<string>).detail === channelId && take();
+    window.addEventListener(COMPOSER_REPLY, on);
+    return () => window.removeEventListener(COMPOSER_REPLY, on);
+  }, [channelId, threadId]);
+
   // "Add files" on the channel intro opens this composer's file picker; Reply on a message focuses its box
   useEffect(() => {
     const open = (e: Event) => {
@@ -1992,7 +2142,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     }
   }
 
-  async function attach(list: FileList | null) {
+  async function attach(list: FileList | File[] | null) {
     if (!list?.length) return;
     const current = getDraft();
     if (current.sending) {
@@ -2005,7 +2155,8 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     const sizeError = tooBig.length ? `${tooBig.length === 1 ? `"${tooBig[0].name}" is` : `${tooBig.length} files are`} over 100 MB, too large to attach.` : null;
     const selected = all.filter((f) => !tooBig.includes(f)).slice(0, Math.max(0, 20 - current.files.length - current.pending.length));
     if (!selected.length) {
-      if (sizeError) updateDraft((d) => ({ ...d, error: sizeError }));
+      // always say why nothing was attached (a waiting Expand also hears about it)
+      if (sizeError || tooBig.length < all.length) updateDraft((d) => ({ ...d, error: sizeError ?? "Attach up to 20 files per message." }));
       return;
     }
     const added = selected.map((f, i) => ({ key: `${Date.now()}-${i}`, name: f.name, size: f.size }));

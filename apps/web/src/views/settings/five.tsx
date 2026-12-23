@@ -12,6 +12,7 @@ import { thinksValue, useAgentDefaults, useDefaultDeviceChoices, type AgentDefau
 import { AwayRow, DevicesRows, McpValue, PickSwitch } from "./devices.tsx";
 import { MemoryFolderValue } from "./memory.tsx";
 import { VoiceValue } from "./voice.tsx";
+import { ThisComputerRows } from "./thisComputer.tsx";
 import { compact } from "./usage.tsx";
 import { Select, Toggle } from "./parts.tsx";
 import { FiveContext, Group, Note, SRow, Seg } from "./rows.tsx";
@@ -214,11 +215,18 @@ export function AgentsFive() {
 
 export function ComputersFive() {
   const five = useContext(FiveContext);
+  // a guest's Computers page is only this computer, in the desktop app (the workspace's devices aren't theirs)
+  return five.guest ? <ThisComputerRows /> : <WorkspaceComputers />;
+}
+
+function WorkspaceComputers() {
+  const five = useContext(FiveContext);
   const { s, error, put, isOwner } = useComputerSettings();
   const off = !isOwner || !s;
   return (
     <>
       <DevicesRows />
+      <ThisComputerRows />
       <Group>
         <AwayRow expanded={five.landed === "away"} />
         <SRow id="phone" />

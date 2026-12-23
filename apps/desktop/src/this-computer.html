@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'" />
+<title>This computer</title>
+<style>
+  :root {
+    --panel: #ffffff; --card: #f2f2f5; --control: #ffffff; --control-line: rgb(0 0 0 / 0.12);
+    --ink: #17171a; --muted: #5f5f68; --faint: #8a8a94; --line: rgb(0 0 0 / 0.08);
+    --accent: #17171a; --accent-ink: #fafafa; --chip: #e9e9ee; --tile: #e6e6eb; --bad: #c9372c; --link: #0a6fe0; --ok: #1f7a3d;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --panel: #191919; --card: #272727; --control: #2b2b2b; --control-line: rgb(255 255 255 / 0.1);
+      --ink: #f2f2f2; --muted: #a1a1a1; --faint: #8e8e8e; --line: rgb(255 255 255 / 0.07);
+      --accent: #f2f2f2; --accent-ink: #121212; --chip: #2b2b2b; --tile: #2f2f2f; --bad: #ff6b6b; --link: #9ec5ff; --ok: #6fd08c;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--panel); color: var(--ink); padding: 24px 22px 22px;
+    font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased;
+  }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 16px; letter-spacing: -0.02em; }
+  button, select { font: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid #0a84ff; outline-offset: 2px; }
+  .group { background: var(--card); border-radius: 12px; margin: 0 0 14px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 14px; border-top: 1px solid var(--line); }
+  .row:first-child { border-top: 0; }
+  .label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .value { display: block; color: var(--muted); font-size: 13px; }
+  .small { height: 28px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--control-line); background: var(--control); color: var(--ink); font-weight: 500; font-size: 13px; }
+  .small:disabled, select:disabled { opacity: 0.5; cursor: default; }
+  select { height: 28px; max-width: 200px; border-radius: 8px; border: 1px solid var(--control-line); background: var(--control); color: var(--ink); font-size: 13px; padding: 0 6px; }
+  .switch { position: relative; flex: none; width: 38px; height: 22px; padding: 0; border: 0; border-radius: 11px; background: var(--faint); }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"]::after { left: 18px; background: var(--accent-ink); }
+  .switch:disabled { opacity: 0.5; cursor: default; }
+  .copied { color: var(--ok); font-size: 13px; }
+  .note, .empty { color: var(--muted); font-size: 13px; margin: 0 4px 14px; }
+  .error { color: var(--bad); font-size: 13px; margin: 0 4px 14px; }
+</style>
+</head>
+<body>
+<h1>This computer</h1>
+<div id="root"></div>
+<div class="error" id="error" role="alert"></div>
+<script>
+  const bridge = window.wispThisComputer;
+  const root = document.getElementById("root");
+  const errorLine = document.getElementById("error");
+  let state = null;
+  let busy = false;
+  let shown = "";
+  let copied = false;
+  let copiedTimer = 0;
+  let update = null; // the app's own update status, from the updater
+
+  function el(tag, props, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k === "text") e.textContent = v;
+      else if (k === "class") e.className = v;
+      else if (k.startsWith("on")) e[k] = v;
+      else if (typeof v === "boolean") e[k] = v;
+      else e.setAttribute(k, v);
+    }
+    for (const kid of kids) if (kid) e.append(kid);
+    return e;
+  }
+  const deviceWords = (s) => { const t = String(s).replace(/^This computer:\s*/, ""); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const group = (...rows) => el("div", { class: "group" }, ...rows.filter(Boolean));
+  const row = (label, control, value) =>
+    el("div", { class: "row" }, el("div", { class: "label" }, el("span", { text: label }), value ? el("span", { class: "value", text: value }) : null), control);
+  const button = (text, onclick, disabled) => el("button", { type: "button", class: "small", text, onclick, disabled: !!disabled });
+  const sw = (label, on, onchange, disabled) =>
+    el("button", { type: "button", class: "switch", role: "switch", "aria-checked": String(!!on), "aria-label": label, disabled: !!disabled, onclick: () => onchange(!on) });
+
+  function option(value, text, selected) {
+    const o = el("option", { text });
+    o.value = value;
+    if (selected) o.selected = true;
+    return o;
+  }
+  function select(label, current, options, onchange, disabled) {
+    const s = el("select", { "aria-label": label, disabled: !!disabled });
+    for (const [v, t] of options) s.append(option(v, t, v === current));
+    s.value = current;
+    s.onchange = () => onchange(s.value);
+    return s;
+  }
+
+  // what the updater says, in the same words as Settings › About
+  function updateWords(u) {
+    switch (u.state) {
+      case "checking": return "Checking for updates…";
+      case "downloading": return "Downloading " + u.detail;
+      case "ready": return "Bubble AI " + u.version + " is ready";
+      case "current": return "Up to date";
+      case "unsupported": return u.detail || "Updates by hand";
+      case "error":
+      case "timed-out": return "Couldn't check" + (u.detail ? ": " + u.detail : "");
+      default: return "Not checked yet";
+    }
+  }
+  function updateControl(u) {
+    if (u.state === "ready") return button("Restart to update", () => updateAct(() => bridge.updates.restart()), busy);
+    if (u.state === "unsupported") return null;
+    const working = u.state === "checking" || u.state === "downloading";
+    return button(working ? (u.state === "downloading" ? "Downloading…" : "Checking…") : "Check for updates", () => updateAct(() => bridge.updates.check()), busy || working);
+  }
+  async function updateAct(call) {
+    busy = true;
+    errorLine.textContent = "";
+    draw();
+    try {
+      const next = await call();
+      if (next) update = next;
+    } catch (e) {
+      errorLine.textContent = (e && e.message) || "That didn't work.";
+    } finally {
+      busy = false;
+      draw();
+    }
+  }
+
+  function copyControl(addresses) {
+    if (!addresses.length) return null;
+    if (copied) return el("span", { class: "copied", role: "status", text: "Copied" });
+    if (addresses.length === 1) return button("Copy address", () => copy(addresses[0]), busy);
+    return select("Copy address", "", [["", "Copy address…"], ...addresses.map((a) => [a, a.replace(/^https?:\/\//, "")])], (v) => v && copy(v), busy);
+  }
+  async function copy(address) {
+    await act("copyAddress", address);
+    copied = true;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => { copied = false; draw(true); }, 1600);
+    draw(true);
+  }
+
+  function draw(force) {
+    const json = JSON.stringify([state, busy, copied, update]);
+    if (!force && json === shown) return;
+    shown = json;
+    if (!state) return root.replaceChildren(el("p", { class: "empty", text: "Nothing to show here." }));
+    const { server, device, bubble, updates } = state;
+    const parts = [];
+    parts.push(group(
+      row("Server", copyControl(server.addresses), server.status),
+      row("Create or join another server", el("span", {}, server.pendingCloud ? button("Unfinished cloud server…", () => act("pendingCloud"), busy) : null, button("Open…", () => act("anotherServer"), busy))),
+    ));
+    parts.push(group(
+      row("Agents can use this computer", sw("Agents can use this computer", device.on, (on) => act(on ? "connectDevice" : "disconnectDevice"), busy || (device.on ? device.service : !device.canConnect)), deviceWords(device.status)),
+      device.isDevice ? row("Use this screen from Bubble AI", sw("Use this screen from Bubble AI", device.shareScreen, (on) => act("shareScreen", on), busy)) : null,
+      device.shareScreen ? row("Screen code", button(device.screenCode ? "Change…" : "Pick…", () => act("screenCode"), busy), device.screenCode ? "Set" : "None") : null,
+      device.isDevice ? row("Pause agents on this computer", sw("Pause agents on this computer", device.paused, (on) => act("paused", on), busy)) : null,
+    ));
+    if (device.service) parts.push(el("p", { class: "note", text: "A Bubble AI service runs this computer as a device; turn it off with bubble-ai service." }));
+    if (bubble.available) {
+      parts.push(group(
+        row("Bubble on desktop", select("Bubble on desktop", !bubble.shown ? "off" : (bubble.agentId ?? ""), [["off", "Hidden"], ["", "Lead agent"], ...bubble.agents.map((a) => [a.id, a.name])], (v) => (v === "off" ? act("bubbleShown", false) : act("bubbleAgent", v || null)), busy)),
+        bubble.overFullscreen !== null && bubble.shown ? row("Show over full-screen apps", sw("Show over full-screen apps", bubble.overFullscreen, (on) => act("bubbleOverFullscreen", on), busy)) : null,
+      ));
+    }
+    parts.push(group(
+      update ? row("Updates", updateControl(update), updateWords(update)) : null,
+      row("Update automatically", sw("Update automatically", updates.auto, (on) => act("autoUpdate", on), busy)),
+      row("Logs", button("Show logs", () => act("showLogs"), busy)),
+    ));
+    root.replaceChildren(...parts);
+  }
+
+  async function read() {
+    if (!bridge || busy) return;
+    try { state = await bridge.state(); } catch { return; }
+    try { update = (bridge.updates && (await bridge.updates.status())) || update; } catch {}
+    draw();
+  }
+  async function act(action, value) {
+    if (!bridge) return;
+    busy = true;
+    errorLine.textContent = "";
+    draw();
+    try {
+      const next = await (value === undefined ? bridge.act(action) : bridge.act(action, value));
+      if (next) state = next;
+      else { busy = false; await read(); }
+    } catch (e) {
+      errorLine.textContent = (e && e.message) || "That didn't work.";
+    } finally {
+      busy = false;
+      draw();
+    }
+  }
+
+  if (!bridge) draw(true);
+  else {
+    read();
+    setInterval(read, 3000);
+    window.addEventListener("focus", read);
+  }
+</script>
+</body>
+</html>

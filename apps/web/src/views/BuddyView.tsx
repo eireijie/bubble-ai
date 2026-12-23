@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent } from "react";
 import { Phone } from "lucide-react";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api, connectEvents, getToken } from "../api.ts";
@@ -13,6 +13,22 @@ import { agentVar } from "../components/ui.tsx";
 import "./buddy.css";
 
 const desktop = window.wispDesktop?.buddy;
+/** What one drop may hold: the same limits as apps/desktop/src/attachments.cjs, which refuses anything over them. */
+export const DROP_LIMITS = { files: 20, each: 100 * 1024 * 1024, total: 200 * 1024 * 1024 };
+const MB = 1024 * 1024;
+
+/** Decide a drop before any bytes are read: the files to send, or why none are. Empty files are skipped. */
+export function checkDrop<T extends { size: number }>(files: T[]): { ok: true; files: T[] } | { ok: false; reason: string } {
+  if (files.length > DROP_LIMITS.files) return { ok: false, reason: `Up to ${DROP_LIMITS.files} files at a time.` };
+  const sendable = files.filter((f) => f.size > 0);
+  if (!sendable.length) return { ok: false, reason: files.length ? "Those files are empty." : "No files to send." };
+  if (sendable.some((f) => f.size > DROP_LIMITS.each)) return { ok: false, reason: `Files can be up to ${DROP_LIMITS.each / MB} MB each.` };
+  if (sendable.reduce((n, f) => n + f.size, 0) > DROP_LIMITS.total) return { ok: false, reason: `That's too much to drop at once — up to ${DROP_LIMITS.total / MB} MB in all.` };
+  return { ok: true, files: sendable };
+}
+
+/** A message on the bubble with no chat behind it, so no Open chat, Call or Review. */
+type PlainNotice = BuddyNotice & { plain?: true };
 
 export function BuddyView() {
   const agents = useStore((s) => s.agents);
@@ -20,11 +36,13 @@ export function BuddyView() {
   const approvals = useStore((s) => s.approvals);
   const computers = useStore((s) => s.computers);
   const [settings, setSettings] = useState<BuddySettings>({ agentId: null });
-  const [notice, setNotice] = useState<BuddyNotice | null>(null);
+  const [notice, setNotice] = useState<PlainNotice | null>(null);
   const [hovered, setHovered] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const [controlsHovered, setControlsHovered] = useState(false);
   const [session, setSession] = useState(getToken);
+  // a file is being dragged over the bubble
+  const [dropping, setDropping] = useState(false);
   const reduced = useMotionReduced();
   const agent = agents.find((a) => a.id === settings.agentId) ?? agents[0];
   const selected = useRef(agent?.id);
@@ -227,20 +245,50 @@ export function BuddyView() {
       desktop?.open(href({ view: "chat", channelId: channel.id, threadId: null, call: true }));
     } catch { setLeaving(false); setNotice({ id: "call-error", agentId: agent.id, text: "Couldn't start a call. Open our chat to try again.", mood: "waiting", route: href({ view: "agents", agentId: agent.id }) }); }
   };
+  // a click (or right-click): the launcher menu, the same as the menu bar icon's; older apps open the chat
+  const launcher = (e?: ReactMouseEvent) => {
+    e?.preventDefault();
+    if (desktop?.menu) desktop.menu();
+    else void open();
+  };
+  // files dragged from another app: the bubble catches them and its agent's chat opens with them attached
+  const dragOver = (e: DragEvent) => {
+    if (!desktop?.drop || !Array.from(e.dataTransfer.types).includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    if (ignoring.current) {
+      ignoring.current = false;
+      desktop.ignoreMouse(false);
+    }
+    setDropping(true);
+  };
+  const drop = async (e: DragEvent) => {
+    e.preventDefault();
+    setDropping(false);
+    if (!desktop?.drop) return;
+    const dropped = Array.from(e.dataTransfer.files);
+    if (!dropped.length) return;
+    const say = (id: string, text: string) => { setLeaving(false); setNotice({ id: `${id}:${Date.now()}`, agentId: selected.current ?? "", text, mood: "waiting", route: "", plain: true }); };
+    const checked = checkDrop(dropped);
+    if (!checked.ok) return say("drop-refused", checked.reason);
+    try {
+      desktop.drop(await Promise.all(checked.files.map(async (f) => ({ name: f.name, type: f.type, bytes: await f.arrayBuffer() }))));
+    } catch { say("drop-failed", "Couldn't read those files. Try dropping them again."); } // e.g. a file that went away while it was read
+  };
   const mood = !connected ? "asleep" : notice?.mood ?? agentMood(agent, approvals, computers);
   const author = agents.find((a) => a.id === notice?.agentId);
 
   return (
-    <div className="buddy-stage" data-raised={expanded && !reduced ? "true" : undefined} data-controls={controlsHovered ? "true" : undefined}>
+    <div className="buddy-stage" data-raised={expanded && !reduced ? "true" : undefined} data-controls={controlsHovered ? "true" : undefined} data-dropping={dropping ? "true" : undefined} onDragEnter={dragOver} onDragOver={dragOver} onDragLeave={() => setDropping(false)} onDrop={(e) => void drop(e)}>
       {expanded && (
         <div key={notice.id} data-buddy-hit role="group" aria-label={`${author?.name ?? "An agent"} says`} className="buddy-bubble" data-leaving={leaving ? "true" : undefined} style={agentVar(author)} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setHovered(true)} onBlur={() => setHovered(false)}>
           <span className="buddy-bubble-heading"><span className="buddy-author agent-ink">{author?.name ?? "An agent"}</span></span>
           <span className="buddy-message" role="status">{notice.text}</span>
-          <span className="buddy-chips">
+          {!notice.plain && <span className="buddy-chips">
             <button type="button" className={notice.mood === "waiting" ? "buddy-chip" : "buddy-chip on"} onClick={open}>Open chat</button>
             {author && <button type="button" className="buddy-chip" onClick={startCall}><Phone size={13} /> Call</button>}
             {notice.mood === "waiting" && <button type="button" className="buddy-chip on" onClick={open}>Review</button>}
-          </span>
+          </span>}
         </div>
       )}
       {agent && connected && <button data-buddy-hit className="buddy-call" aria-label={`Call ${agent.name}`} title={`Call ${agent.name}`} onClick={startCall}><Phone size={16} /></button>}
@@ -254,7 +302,8 @@ export function BuddyView() {
         onPointerCancel={() => { endDrag(); dragged.current = true; }}
         onLostPointerCapture={() => { if (drag.current) endDrag(); }}
         onClickCapture={(e) => { if (dragged.current) { e.preventDefault(); e.stopPropagation(); dragged.current = false; } }}
-        onClick={open}
+        onClick={launcher}
+        onContextMenu={launcher}
       >
         <Ghost look={agent?.settings.appearance ?? defaultAppearance(agent?.handle ?? "buddy")} size={116} mood={mood} interactive ambient={connected && (mood === "working" || expanded || hovered)} label={agent?.name ?? "Desk buddy"} />
       </button>

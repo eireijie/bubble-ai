@@ -13,6 +13,8 @@ html.desk-buddy, .desk-buddy body, .desk-buddy #root {
 .buddy-ghost * { pointer-events: none; }
 .buddy-ghost svg :is(path, ellipse, circle, rect, text, line, polygon, polyline) { pointer-events: visiblePainted; }
 .buddy-stage[data-raised] .buddy-ghost { transform: translateY(-8px); }
+/* a file held over the bubble: it leans in to catch it */
+.buddy-stage[data-dropping] .buddy-ghost { transform: scale(1.08); filter: drop-shadow(0 0 6px var(--ring)); }
 .buddy-bubble {
   position: absolute; bottom: 150px; left: 10px; right: 10px; padding: 12px 14px;
   border: 1px solid var(--control-line); border-radius: 24px; background: var(--panel); color: var(--ink);

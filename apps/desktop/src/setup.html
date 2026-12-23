@@ -461,6 +461,7 @@
       <button class="primary" id="retry">Try again</button>
     </div>
     <div class="row"><button class="link" id="switch">Start or join another Bubble AI</button></div>
+    <div class="row"><button class="link" id="this-computer">This computer's settings</button></div>
   </section>
 </main>
 </div>
@@ -709,6 +710,7 @@
   });
   $("retry").onclick = () => { show("starting"); setup.retry(); };
   $("switch").onclick = goWelcome;
+  $("this-computer").onclick = () => window.wispSetup.thisComputer?.();
   async function startWisp() {
     err("create-error", "");
     $("log").hidden = true;

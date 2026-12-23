@@ -29,13 +29,54 @@ contextBridge.exposeInMainWorld("wispDesktop", {
     available: () => ipcRenderer.invoke("removal:available"),
     open: () => ipcRenderer.invoke("removal:open"),
   },
+  /** this computer's switches that once lived only in the menu bar icon (Settings › Devices and About) */
+  settings: {
+    state: () => ipcRenderer.invoke("desktop-settings:state"),
+    act: (action, value) => ipcRenderer.invoke("desktop-settings:act", action, value),
+    /** whether someone is signed in: Settings opens the app's own This computer window when not */
+    signedIn: (on) => ipcRenderer.send("desktop:signed-in", on),
+    /** how the workspace's load is going ("loading", "ready", "failed"): Settings goes to This computer when it failed */
+    workspace: (state) => ipcRenderer.send("desktop:workspace", state),
+    /** open the app's own This computer window (from the screen shown when the hub can't be reached) */
+    openThisComputer: () => ipcRenderer.send("desktop:this-computer"),
+  },
   updates: {
     status: () => ipcRenderer.invoke("updates:status"),
     check: () => ipcRenderer.invoke("updates:check"),
     restart: () => ipcRenderer.invoke("updates:restart"),
   },
+  /** a chat the launcher (menu bar icon, desktop bubble, Point and Chat) asked the window to open */
+  launcher: {
+    take: () => ipcRenderer.invoke("launcher:take"),
+    onPending: (fn) => {
+      const listener = () => fn();
+      ipcRenderer.on("launcher:pending", listener);
+      return () => ipcRenderer.removeListener("launcher:pending", listener);
+    },
+  },
+  /** small single-chat windows: Pop out from the main window, and the compact page's own controls */
+  chatWindow: {
+    /** this page is a compact single-chat window */
+    compact: new URLSearchParams(location.search).get("compact") === "1",
+    open: (channelId) => ipcRenderer.invoke("chat-window:open", channelId),
+    take: () => ipcRenderer.invoke("chat-window:take"),
+    onPending: (fn) => {
+      const listener = () => fn();
+      ipcRenderer.on("chat-window:pending", listener);
+      return () => ipcRenderer.removeListener("chat-window:pending", listener);
+    },
+    identify: (ids) => ipcRenderer.send("chat-window:identify", ids),
+    pin: (on) => ipcRenderer.invoke("chat-window:pin", on),
+    /** the chat in the main window, with the replies its composers had picked ({ replies }) */
+    expand: (route, handoff) => ipcRenderer.send("chat-window:expand", route, handoff),
+    close: () => ipcRenderer.send("chat-window:close"),
+  },
   buddy: {
-    agents: (agents, leadId) => ipcRenderer.send("buddy:agents", agents, leadId),
+    agents: (agents, leadId, on) => ipcRenderer.send("buddy:agents", agents, leadId, on),
+    /** the launcher menu, at the cursor */
+    menu: () => ipcRenderer.send("buddy:menu"),
+    /** files dropped on the bubble: [{ name, type, bytes }] */
+    drop: (files) => ipcRenderer.send("buddy:drop", files),
     settings: () => ipcRenderer.invoke("buddy:settings"),
     onSettings: (fn) => {
       const listener = (_event, settings) => fn(settings);
@@ -75,6 +116,7 @@ if (location.protocol === "file:")
     cloudDelete: (provider, token, id) => ipcRenderer.invoke("setup:cloud-delete", provider, token, id),
     rustdeskStatus: () => ipcRenderer.invoke("setup:rustdesk-status"),
     rustdeskInstall: () => ipcRenderer.invoke("setup:rustdesk-install"),
+    thisComputer: () => ipcRenderer.invoke("setup:this-computer"),
     onCloudStep: (fn) => ipcRenderer.on("setup:cloud-step", (_event, step) => fn(step)),
   });
 
@@ -95,4 +137,31 @@ if (location.protocol === "file:")
 if (location.protocol === "file:")
   contextBridge.exposeInMainWorld("wispScreenCode", {
     save: (input) => ipcRenderer.invoke("screen-code:save", input),
+  });
+
+// the app's own This computer window (this-computer.html): this computer's switches, with no server or sign-in
+if (location.protocol === "file:")
+  contextBridge.exposeInMainWorld("wispThisComputer", {
+    state: () => ipcRenderer.invoke("this-computer:state"),
+    act: (action, value) => ipcRenderer.invoke("this-computer:act", action, value),
+    updates: {
+      status: () => ipcRenderer.invoke("this-computer:updates-status"),
+      check: () => ipcRenderer.invoke("this-computer:updates-check"),
+      restart: () => ipcRenderer.invoke("this-computer:updates-restart"),
+    },
+  });
+
+// a pop-out chat window's own "couldn't reach Bubble AI" page (chat-window-offline.html): retry or close, nothing else
+if (location.protocol === "file:")
+  contextBridge.exposeInMainWorld("wispChatOffline", {
+    retry: () => ipcRenderer.send("chat-window:retry"),
+    close: () => ipcRenderer.send("chat-window:offline-close"),
+  });
+
+// Point and Chat's overlay (point-and-chat.html): the still to show, then the pick, or cancel
+if (location.protocol === "file:")
+  contextBridge.exposeInMainWorld("wispPoint", {
+    init: () => ipcRenderer.invoke("point:init"),
+    pick: (selection) => ipcRenderer.invoke("point:pick", selection),
+    cancel: () => ipcRenderer.send("point:cancel"),
   });

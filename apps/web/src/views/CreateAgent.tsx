@@ -98,7 +98,7 @@ export function ComputerPicker({
             <Lock size={15} />,
             "My own screen",
             node.capabilities?.screen.off
-              ? `Off. Turn it on at ${node.name} from Bubble AI in the menu bar`
+              ? `Off. Turn it on at ${node.name} in Bubble AI's Settings › Devices`
               : node.capabilities?.screen.ok === false
                 ? node.capabilities.screen.detail
                 : "It runs on this computer.",

@@ -20,12 +20,14 @@ import { TourOverlay } from "./components/tour/TourOverlay.tsx";
 import { DashboardView } from "./views/DashboardView.tsx";
 import { primeTasks } from "./notifications.ts";
 import { Loader, cx } from "./components/ui.tsx";
+import { inCompactFrame } from "./components/CompactFrame.tsx";
 import { enterDeskPane, enterPane, staggerRows, usePresence } from "./motion.ts";
 import { noteAppPage, setupProgress, useDismissed, useOnboarding } from "./onboarding.ts";
 import { useFeatures } from "./features.ts";
 import { useNoteTracker } from "./noteStatus.ts";
 import { usePageBackground } from "./chatBackground.ts";
-import { useDesktopAgents } from "./desktop.ts";
+import { isCompactWindow, useDesktopAgents } from "./desktop.ts";
+import { useDesktopLaunches } from "./desktopLaunch.ts";
 import { LensFilters } from "./components/LensFilters.tsx";
 import { PhoneTabs, phoneTab } from "./components/PhoneTabs.tsx";
 import { lazyView, preloadViews, type LazyView } from "./lazy.tsx";
@@ -47,6 +49,7 @@ const CodeView = lazyView(() => import("./views/CodeView.tsx").then((m) => m.Cod
 const MarketplaceView = lazyView(() => import("./views/MarketplaceView.tsx").then((m) => m.MarketplaceView));
 const HelpView = lazyView(() => import("./views/HelpView.tsx").then((m) => m.HelpView));
 const BuddyView = lazyView(() => import("./views/BuddyView.tsx").then((m) => m.BuddyView));
+const CompactChat = lazyView(() => import("./views/CompactChat.tsx").then((m) => m.CompactChat));
 const AuthorizeView = lazyView(() => import("./views/AuthorizeView.tsx").then((m) => m.AuthorizeView));
 
 /** The file the page at this address needs, so it can be fetched while the data is still on its way. */
@@ -77,7 +80,9 @@ export function App() {
 function Routed({ route }: { route: Route }) {
   const [authed, setAuthed] = useState(() => !!getToken());
   useEffect(() => {
-    if (!authed && route.view !== "buddy") window.wispDesktop?.buddy.agents([], null);
+    if (!authed && route.view !== "buddy") window.wispDesktop?.buddy.agents([], null, false);
+    // signed out, the app's Settings opens its own This computer window (this page can't show Settings)
+    if (route.view !== "buddy") window.wispDesktop?.settings?.signedIn?.(authed);
   }, [authed, route.view]);
   if (route.view === "buddy") return <BuddyView />;
   if (!authed)
@@ -175,11 +180,23 @@ function Workspace() {
   // Memory's graph asks for the whole window while it shows (it is a canvas you drag around)
   const [popFull, setPopFull] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // a compact single-chat window of the desktop app: the same chat, without the workspace around it
+  const [compact] = useState(isCompactWindow);
 
   useEffect(() => {
-    load().catch((e) => setError(e.message));
-    return connectEvents(handle, setConnected);
-  }, [load, handle, setConnected]);
+    // the desktop app sends Settings to its own This computer window when this fails (the error screen has none)
+    const report = compact ? undefined : window.wispDesktop?.settings?.workspace;
+    report?.("loading");
+    load().then(
+      () => report?.("ready"),
+      (e) => {
+        report?.("failed");
+        setError(e.message);
+      },
+    );
+    // the main window owns notifications and sounds; a compact window only keeps its chat current
+    return connectEvents(compact ? (e) => handle(e, false) : handle, setConnected);
+  }, [load, handle, setConnected, compact]);
   // the rest of the app's files come in the background once it's up
   useEffect(() => {
     if (userId) preloadViews();
@@ -189,7 +206,8 @@ function Workspace() {
     if (userId) primeTasks();
   }, [userId]);
   useUnreadBadge();
-  useDesktopAgents();
+  useDesktopAgents(!compact);
+  useDesktopLaunches(loaded && !compact);
   // round 8: one background behind the whole window. A chat puts its own on (ChannelView); every other
   // page on desktops shows the person's default
   usePageBackground(!phone && !!me && !(route.view === "chat" && route.channelId), null);
@@ -239,31 +257,47 @@ function Workspace() {
   useEffect(() => {
     // the bare root on desktops: the chat you were last in (replace, so Back doesn't bounce here
     // again). Not while a pop-up is open over it: that would close it
-    if (!phone && loaded && !popped && asked.view === "chat" && !asked.channelId && home) location.replace(href({ view: "chat", channelId: home, threadId: null }));
+    if (!phone && !compact && loaded && !popped && asked.view === "chat" && !asked.channelId && home) location.replace(href({ view: "chat", channelId: home, threadId: null }));
     // the phone's Profile addresses (and the old More tab) land on the Profile
     if (!phone && (asked.view === "you" || asked.view === "more")) location.replace(href({ view: "settings", page: null }));
     // Tasks board is a Marketplace item: until it's added, its address (the desktop's Go › Tasks, an old link) shows its page there
     if (loaded && asked.view === "tasks" && !features.tasks) location.replace(href({ view: "marketplace", app: "m:tasks" }));
-    if (phone && route.view === "chat" && !route.channelId) go({ view: "chats" });
-  }, [phone, route, asked, loaded, popped, home, features.tasks]);
+    // a compact window is narrow like a phone, but waits for its own chat (CompactChat) instead
+    if (phone && !compact && route.view === "chat" && !route.channelId) go({ view: "chats" });
+  }, [phone, route, asked, loaded, popped, home, features.tasks, compact]);
   // a different pop-up starts at its own size
   const popKey = popped ? popupKey(asked) : null;
   useEffect(() => {
     if (popKey !== "vault") setPopFull(false);
   }, [popKey]);
 
+  // A pop-out keeps its drag bar and Close around these screens (CompactFrame is eager, so it shows
+  // even when the hub is down): otherwise a failed load leaves a window you can't move or close.
   if (error)
-    return (
-      <div className="h-full grid place-items-center p-6 text-center text-sm">
+    return inCompactFrame(
+      compact,
+      <div className={cx("h-full grid place-items-center p-6 text-center text-sm", compact && "flex-1")}>
         <div className="space-y-3">
           <p>Couldn't reach the Bubble AI hub: {error}</p>
           <button className="underline" onClick={() => location.reload()}>
             Retry
           </button>
+          {!compact && window.wispDesktop?.settings?.openThisComputer && (
+            <button className="underline ml-4" onClick={() => window.wispDesktop?.settings?.openThisComputer?.()}>
+              This computer settings
+            </button>
+          )}
         </div>
-      </div>
+      </div>,
     );
-  if (!me) return <Loader launch />;
+  if (!me) return inCompactFrame(compact, <Loader launch />);
+  if (compact)
+    // the chat brings its own frame (with Pin and Expand); until its chunk loads, the plain one stands in
+    return (
+      <Suspense fallback={inCompactFrame(true, <Loader />)}>
+        <CompactChat route={asked} />
+      </Suspense>
+    );
 
   const toChats = () => go({ view: "chats" });
   // phones (round 11, board 8 C): the five tabs' own pages sit under the tab bar and need no Back
