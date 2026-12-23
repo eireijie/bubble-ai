@@ -809,12 +809,15 @@ export class NodeDaemon {
       );
     } else if (msg.type === "run") {
       if (this.local.paused) return this.send({ type: "run_failed", runId: msg.run.runId, error: `${this.cfg.name} is paused; ask again once someone resumes it there` });
-      // one run at a time per agent so its harness session stays consistent
-      const prev = this.queues.get(msg.run.agentId) ?? Promise.resolve();
+      // one run at a time per agent so its harness session stays consistent; a voice call's side
+      // question has a lane of its own beside that (one at a time too): it answers in its own thread,
+      // so its own session, while the longer work goes on
+      const lane = runLane(msg.run);
+      const prev = this.queues.get(lane) ?? Promise.resolve();
       const runId = msg.run.runId;
       this.held.add(runId);
       const next = prev.then(() => this.execute(msg.run)).finally(() => this.held.delete(runId));
-      this.queues.set(msg.run.agentId, next.catch(() => undefined));
+      this.queues.set(lane, next.catch(() => undefined));
     } else if (msg.type === "cancel") {
       this.aborts.get(msg.runId)?.abort();
     } else if (msg.type === "review") {
@@ -1566,6 +1569,14 @@ export class NodeDaemon {
  * The hub's address as people type it ("my-server:4747", "https://wisp.example.com/",
  * "ws://..."), as the http(s) URL the daemon needs. Throws, with a hint, for something that isn't an address.
  */
+/**
+ * Which queue a run waits in on this device: the agent's own, or, for a voice call's side question in
+ * a thread of its own (so its own harness session), the agent's side lane, which runs beside it.
+ */
+export function runLane(run: Pick<RunRequest, "agentId" | "aside" | "threadId">): string {
+  return run.aside && run.threadId ? `${run.agentId}:aside` : run.agentId;
+}
+
 export function normalizeHubUrl(raw: string): string {
   let s = (raw ?? "").trim().replace(/\/+$/, "");
   if (/^wss?:\/\//i.test(s)) s = s.replace(/^ws/i, "http");

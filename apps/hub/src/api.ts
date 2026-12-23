@@ -65,6 +65,7 @@ import { MEMORY_KINDS } from "./profile.ts";
 import { MAX_ROUNDS } from "./discussions.ts";
 import { bearer, hashPassword, issueToken, resolveToken, revokeSubjectTokens, revokeToken, verifyPassword, type Principal } from "./auth.ts";
 import type { Hub } from "./hub.ts";
+import { SIDE_QUESTION } from "./hub.ts";
 import { HARNESS, registerComputerApi } from "./api-computers.ts";
 import { AGENT_TOKEN_TTL_MS } from "./db.ts";
 import { guestMessage } from "./guest-computers.ts";
@@ -1275,7 +1276,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const ch = channelVisible(c, (req.params as { id: string }).id);
     if (!ch) return reply.code(404).send({ error: "channel not found" });
     if (ch.archivedAt) return reply.code(409).send({ error: `#${ch.name} is archived; unarchive it to post here` });
-    const body = parse(z.object({ body: z.string().max(40_000), voice: z.boolean().optional(), threadId: z.string().nullable().optional(), topLevel: z.boolean().optional(), replyToId: z.string().nullable().optional(), fileIds: z.array(z.string()).max(20).default([]) }), req.body, reply);
+    const body = parse(z.object({ body: z.string().max(40_000), voice: z.boolean().optional(), aside: z.boolean().optional(), threadId: z.string().nullable().optional(), topLevel: z.boolean().optional(), replyToId: z.string().nullable().optional(), fileIds: z.array(z.string()).max(20).default([]) }), req.body, reply);
     if (!body) return;
     const files = body.fileIds.map((fid) => store.file(fid)).filter((f) => f && f.workspaceId === c.workspaceId);
     if (!body.body.trim() && !files.length) return reply.code(400).send({ error: "empty message" });
@@ -1305,7 +1306,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     store.addChannelMember(ch.id, c.actor);
     // a file it posts here itself isn't attached to its reply again
     if (c.actor.kind === "agent" && files.length) hub.detachFromRun(c.actor.id, files.map((f) => f!.id));
-    const posted = hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : [])], hop, onBehalfOf: requesterOf(c) });
+    // a side question on a call (voice + aside, top level) is answered in its own thread, beside the longer work
+    const aside = !!body.voice && !!body.aside && c.actor.kind === "user" && !threadId;
+    const posted = hub.postMessage({ channelId: ch.id, threadId, author: c.actor, body: body.body, replyToId, parts: [...files.map((f) => ({ type: "file" as const, fileId: f!.id, name: f!.name })), ...(body.voice ? [{ type: "status" as const, text: "Voice message" }] : []), ...(aside ? [{ type: "status" as const, text: SIDE_QUESTION }] : [])], hop, onBehalfOf: requesterOf(c), ...(aside ? { replyInThread: true } : {}) });
     if (from && from.status === "running") hub.runPosted(from.id, posted.id);
     return posted;
   });

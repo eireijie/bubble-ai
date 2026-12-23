@@ -148,3 +148,14 @@ export const isAcknowledgement = (text: string) =>
 
 /** "Mm-hm" and "um": a noise, not something to answer or to stop for. */
 export const isNoise = (text: string) => /^(?:(?:m+|h+m+|mhm+|mm+ ?h?mm*|u+h+|u+m+|uh ?huh) ?)+$/.test(plainWords(text).join(" "));
+
+/**
+ * "Actually, only the June ones", "No, make it Friday": it changes what the agent is working on, so
+ * that work stops and the new words are asked instead. ("No problem" and "no thanks" aren't.)
+ */
+export const isCorrection = (text: string) =>
+  /^(?:(?:oh|um|uh|hmm|wait|sorry) )*(?:actually|instead|rather|scratch that|change (?:that|it)|cancel (?:that|it)|forget (?:that|it|about it)|never mind (?:that|it)|dont|do not|stop (?:that|it|doing)|make it|only|not that|i meant|i mean|no(?! (?:problem|worries|rush|thanks|thank you)\b)(?= \S))\b/.test(plainWords(text).join(" "));
+
+/** "How's it going?", "Are you done yet?": the call can answer these itself from what it knows. */
+export const isStatusQuestion = (text: string) =>
+  /^(?:(?:so|hey|and|ok|okay|um) )*(?:hows (?:it|that|this) (?:going|coming along|coming)|how is (?:it|that) going|how much longer|how long (?:will (?:it|that) take|is (?:it|that) going to take|left)|are you (?:done|finished)(?: yet)?|is (?:it|that) (?:done|ready|finished)(?: yet)?|what are you (?:doing|working on)(?: now| right now)?|whats (?:the )?status|status(?: update)?|any (?:progress|update|news))$/.test(plainWords(text).join(" "));

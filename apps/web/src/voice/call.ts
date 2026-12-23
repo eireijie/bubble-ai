@@ -1,7 +1,8 @@
 import type { ClientEvent, Message } from "@bubble-ai/core";
 import type { ListenCallbacks, VoiceListener, VoiceSpeaker } from "./providers.ts";
 import { activityPhrase } from "../components/agentActivity.ts";
-import { isAcknowledgement, isNoise, isSpeechEcho, isStopCommand, plainWords, spokenReply, spokenSentences } from "./text.ts";
+import { isAcknowledgement, isCorrection, isNoise, isSpeechEcho, isStatusQuestion, isStopCommand, plainWords, spokenReply, spokenSentences } from "./text.ts";
+import { BackgroundWork, brief } from "./background.ts";
 
 const FILLER = "On it…";
 /** A tool that runs longer than this is said out loud. */
@@ -9,6 +10,12 @@ const TOOL_AFTER_MS = 3000;
 /** Only so much of one reply is read aloud; all of it is in the chat. */
 const SPOKEN_LIMIT = 600;
 const DETAILS_IN_CHAT = "I've put the details in our chat.";
+/** After the person stops talking, this long passes before a background update is said, so a pause for breath isn't talked into. */
+export const ANNOUNCE_GRACE_MS = 1200;
+/** Said when long work moves to the background and the call goes on. */
+export const BACKGROUND_LINE = "This is taking a while, so I'll keep at it in the background. Keep talking to me, or hang up; I'll message you when it's done.";
+
+type RunEvent = Extract<ClientEvent, { type: "run_event" }>;
 
 /** What the call is doing right now, for the screen to show. One value, never a combination. */
 export type CallPhase = "connecting" | "muted" | "listening" | "hearing" | "thinking" | "working" | "speaking" | "error";
@@ -39,8 +46,10 @@ export interface CallState {
   micLevel: number; speechLevel: number; userCaption: string; agentCaption: string; error: string; longWork: boolean;
   /** a short line for the tool the agent is using, empty when it is just thinking */
   activity: string; phase: CallPhase;
+  /** work going on in the background while the call goes on: how many, and what the newest is doing */
+  background: number; backgroundLabel: string;
 }
-export const INITIAL_CALL: CallState = { ready: false, muted: false, speaking: false, talking: false, waiting: false, needsMic: false, startedAt: null, micLevel: 0, speechLevel: 0, userCaption: "", agentCaption: "", error: "", longWork: false, activity: "", phase: "connecting" };
+export const INITIAL_CALL: CallState = { ready: false, muted: false, speaking: false, talking: false, waiting: false, needsMic: false, startedAt: null, micLevel: 0, speechLevel: 0, userCaption: "", agentCaption: "", error: "", longWork: false, activity: "", phase: "connecting", background: 0, backgroundLabel: "" };
 
 /** Owns one call. No browser or React dependency, so late callbacks and interruptions are testable. */
 export class VoiceCall {
@@ -53,9 +62,12 @@ export class VoiceCall {
   private streamed = "";
   private streamRun = "";
   private speech = 0;
-  /** what is waiting to be said; `reply` is the answer itself, not an aside like "On it…" */
-  private queue: { text: string; reply: boolean }[] = [];
-  private playing: { reply: boolean } | null = null;
+  /**
+   * What is waiting to be said. `reply` is the answer itself, not an aside like "On it…"; `news` is
+   * an update on background work, which an answer doesn't cut short.
+   */
+  private queue: { text: string; reply: boolean; news?: boolean }[] = [];
+  private playing: { reply: boolean; news?: boolean } | null = null;
   /** everything said lately, so the call knows its own voice when the microphone picks it up */
   private spoken = "";
   private spokenAt = 0;
@@ -82,35 +94,58 @@ export class VoiceCall {
   private chain = Promise.resolve();
   private busy = 0;
   private stopping = 0;
+  /**
+   * Long work the call no longer waits on (background.ts). The microphone stays open: what the
+   * person says meanwhile is asked beside it, and its progress and answer are said when nobody is talking.
+   */
+  private work = new BackgroundWork();
+  /** the thread each run of this call works in, so a run moved to the background knows where its answer lands */
+  private runThreads = new Map<string, string | null>();
+  /** what a background run has written since its last tool call: its next progress line */
+  private workText = new Map<string, string>();
+  /** the run for the current request has reached for a tool: it is doing work, not just answering */
+  private toolSeen = false;
+  /** when the person was last heard */
+  private heardAt = 0;
+  private announcing?: ReturnType<typeof setTimeout>;
   constructor(private options: {
     agentId: string; channelId: string; cloudListening: boolean;
     /** sound over the agent's speech is the person talking: stop at once, before there are words */
     cutOnVoice?: boolean;
     listener(callbacks: ListenCallbacks): VoiceListener;
     speaker: VoiceSpeaker;
-    send(text: string): Promise<unknown>;
+    /** `aside`: asked beside background work, answered in its own thread while that work goes on */
+    send(text: string, o?: { aside?: boolean }): Promise<unknown>;
     update(state: CallState): void;
     messages?(): Message[];
     /** the replies in a thread under one of this chat's messages */
     thread?(rootId: string): Message[];
     refresh?(threads: string[]): Promise<void>;
-    /** stop what the agent is doing for the person in this chat, including in these messages' threads */
-    stopWork?(messageIds: string[]): Promise<unknown>;
+    /** stop what the agent is doing for the person in this chat, including in these messages' threads, except the runs in `keep` */
+    stopWork?(messageIds: string[], keep?: string[]): Promise<unknown>;
   }) {
     this.markSeen(this.conversation().at(-1));
     this.listener = options.listener({
       level: (micLevel) => this.update({ micLevel }),
       activity: (talking) => {
         if (this.stopped || this.state.muted || !this.state.ready) return;
+        this.heardAt = Date.now();
         this.update({ talking });
         if (talking && (options.cloudListening || options.cutOnVoice)) this.interrupt();
+        if (!talking) this.announce();
       },
       partial: (text) => {
         if (this.stopped || this.state.muted || !this.state.ready || this.echo(text) || (text && isNoise(text))) return;
-        if (text) this.interrupt();
+        if (text) { this.heardAt = Date.now(); this.interrupt(); }
         this.update({ userCaption: text, talking: !!text });
+        if (!text) this.announce();
       },
-      final: (text) => { if (!this.stopped && !this.state.muted && this.state.ready && !this.echo(text) && !isNoise(text)) void this.turn(text); },
+      final: (text) => {
+        if (this.stopped || this.state.muted || !this.state.ready || this.echo(text)) return;
+        this.heardAt = Date.now();
+        if (isNoise(text)) { if (this.state.talking) this.update({ talking: false }); this.announce(); return; }
+        void this.turn(text);
+      },
       error: (error) => {
         clearTimeout(this.micHint);
         this.update({ error, needsMic: true, ready: false, talking: false });
@@ -172,9 +207,9 @@ export class VoiceCall {
     if (this.state.speaking || this.state.speechLevel) this.update({ speaking: false, speechLevel: 0 });
   }
   /** Say this after whatever is being said. */
-  private enqueue(text: string, reply = false) {
+  private enqueue(text: string, reply = false, news = false) {
     if (this.stopped || !text || !this.state.ready) return;
-    this.queue.push({ text, reply });
+    this.queue.push({ text, reply, news });
     if (this.playing) this.options.speaker.prepare?.(text);
     else void this.drain();
   }
@@ -200,6 +235,77 @@ export class VoiceCall {
     this.spokenAt = Date.now();
     const written = this.pending && !this.replyCaption && this.streamed ? spokenReply(this.streamed) : "";
     this.update({ speaking: false, speechLevel: 0, ...(written ? { agentCaption: written } : {}) });
+    this.announce();
+  }
+  /**
+   * Say the next background update, if now is a safe moment: the person isn't talking (and has been
+   * quiet a moment), and nothing is being said or waiting to be. Otherwise it waits; the end of the
+   * speech or of the person's words calls this again. Never cuts anyone off.
+   */
+  private announce() {
+    clearTimeout(this.announcing);
+    if (this.stopped || !this.state.ready || !this.work.waiting) return;
+    if (this.state.talking || this.playing || this.queue.length) return;
+    const wait = this.heardAt + ANNOUNCE_GRACE_MS - Date.now();
+    if (wait > 0) { this.announcing = setTimeout(() => this.announce(), wait); return; }
+    const next = this.work.next();
+    if (next) this.enqueue(next.text, false, true);
+  }
+  private syncWork() {
+    const { count, label } = this.work.summary();
+    if (count !== this.state.background || label !== this.state.backgroundLabel) this.update({ background: count, backgroundLabel: label });
+  }
+  /** What the call can say itself about the background work ("How's it going?"). */
+  private statusLine() {
+    const tasks = this.work.list();
+    const newest = tasks.at(-1);
+    if (!newest) return "Nothing's running right now.";
+    const many = tasks.length > 1 ? ` I'm on ${tasks.length} things.` : "";
+    return `Still working on it.${many}${newest.label ? ` Right now: ${newest.label}.` : ""}`;
+  }
+  /**
+   * Stop waiting on the work in hand: its runs go on in the background and the call is free to talk.
+   * Only once its runs are known (they have sent something), so the answer can be told apart.
+   */
+  private toBackground(): boolean {
+    if (!this.pending || !this.runs.size || this.stopping) return false;
+    for (const id of this.runs) this.work.add(id, this.runThreads.get(id) ?? null, this.state.activity);
+    this.runs.clear();
+    this.pending = 0;
+    this.toolSeen = false;
+    this.clearTimers();
+    // anything more it writes is news about that work, not this call's next reply
+    this.newReply();
+    this.update({ waiting: false, activity: "", longWork: false });
+    this.syncWork();
+    return true;
+  }
+  /** Something a background run did: its progress (held for a safe moment) and what it's doing now. */
+  private backgroundEvent(e: RunEvent) {
+    const ev = e.event, id = e.runId;
+    if (ev.type === "text") { this.workText.set(id, ((this.workText.get(id) ?? "") + ev.text).slice(-4000)); return; }
+    if (ev.type !== "tool_call") return;
+    // what it wrote before reaching for the tool is a finished thought: its first sentence is the progress line
+    const said = spokenSentences(this.workText.get(id) ?? "", true)[0];
+    this.workText.delete(id);
+    if (said) this.work.progress(id, said);
+    this.work.activity(id, toolLine(ev.name, ev.input));
+    this.syncWork();
+    this.announce();
+  }
+  /** An answer from background work: it's done, and what it says waits to be said. */
+  private finishBackground(m: Message): boolean {
+    if (!this.work.size || m.channelId !== this.options.channelId || m.author.kind !== "agent" || m.author.id !== this.options.agentId || this.seen.has(m.id)) return false;
+    const task = this.work.forThread(m.threadId);
+    if (!task) return false;
+    this.seen.add(m.id);
+    const failed = m.parts.find((p) => p.type === "status" && p.text.startsWith("Run failed:"));
+    const line = failed?.type === "status" ? `That work stopped with a problem. ${brief(failed.text.replace(/^Run failed:\s*/, ""))}` : spokenReply(m.body) || "That's done. The details are in our chat.";
+    this.work.done(task.runId, line);
+    this.workText.delete(task.runId);
+    this.syncWork();
+    this.announce();
+    return true;
   }
   /** Queue whichever of these sentences haven't been said, as one piece. */
   private sayNew(sentences: string[], done: boolean) {
@@ -226,8 +332,8 @@ export class VoiceCall {
   /** The finished reply: say the part that wasn't said while it streamed. */
   private sayReply(body: string) {
     const sentences = spokenSentences(body, true);
-    // "On it…" or "this needs a little longer" gives way to the answer
-    if (this.playing && !this.playing.reply && !this.queue.some((q) => q.reply)) this.interrupt();
+    // "On it…" or "this needs a little longer" gives way to the answer; news about other work doesn't
+    if (this.playing && !this.playing.reply && !this.playing.news && !this.queue.some((q) => q.reply)) this.interrupt();
     if (sentences.length) this.sayNew(sentences, true);
     else if (!this.said.size) this.enqueue(DETAILS_IN_CHAT, true);
   }
@@ -237,8 +343,9 @@ export class VoiceCall {
     this.filler = setTimeout(() => { if (this.pending && !this.said.size && !this.state.talking && !this.state.speaking) this.enqueue(FILLER); }, 2500);
     this.long = setTimeout(() => {
       if (!this.pending) return;
-      this.update({ longWork: true });
-      const text = "This needs a little longer. I'll ping you when it's ready. You can hang up; I'll keep working.";
+      // work the call knows the runs of goes on in the background, and the call is free again
+      const text = this.toBackground() ? BACKGROUND_LINE : "This needs a little longer. I'll ping you when it's ready. You can hang up; I'll keep working.";
+      if (!this.work.size) this.update({ longWork: true });
       if (this.state.talking) this.update({ agentCaption: text });
       else if (this.playing?.reply) this.enqueue(text);
       else this.say(text);
@@ -259,16 +366,23 @@ export class VoiceCall {
     this.said.clear(); this.saidLength = 0; this.replyCaption = "";
     this.narrated.clear(); clearTimeout(this.tool);
   }
-  /** Forget the work in hand: nothing more from it is shown or said. */
-  private drop() {
+  /** Forget the work in hand: nothing more from it is shown or said. `all`: the background work too. */
+  private drop(all = true) {
     this.runs.forEach((id) => this.dropped.add(id));
     this.runs.clear();
     this.pending = 0;
+    this.toolSeen = false;
     this.clearTimers();
+    if (all && this.work.size) {
+      this.work.runIds().forEach((id) => this.dropped.add(id));
+      this.work.clear();
+      this.workText.clear();
+      this.syncWork();
+    }
   }
-  private async stopWork(): Promise<boolean> {
+  private async stopWork(keep: string[] = []): Promise<boolean> {
     this.stopping++;
-    try { await this.options.stopWork!([...this.roots]); return true; }
+    try { await (keep.length ? this.options.stopWork!([...this.roots], keep) : this.options.stopWork!([...this.roots])); return true; }
     catch (e) { this.update({ error: `Couldn't stop it: ${(e as Error).message}` }); return false; }
     finally { this.stopping--; }
   }
@@ -280,19 +394,27 @@ export class VoiceCall {
     this.busy++;
     return { before, done: () => { this.busy--; done(); } };
   }
-  /** "Stop", "wait", "never mind": the work stops, and nothing is sent. */
+  /**
+   * "Stop", "wait", "never mind": the work stops, and nothing is sent. Said over speech or a question
+   * still being answered while work goes on in the background, it stops only that; said when nothing
+   * else is going on, it stops the background work too.
+   */
   private async halt(text: string) {
     const working = this.pending;
+    const foreground = working > 0 || !!this.playing || this.queue.length > 0;
+    const all = !foreground || !this.work.size;
+    const keep = all ? [] : this.work.runIds();
     this.interrupt();
-    this.drop();
+    this.drop(all);
     this.newReply();
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: false, longWork: false, error: "" });
-    if (!this.options.stopWork) return;
+    // only speech was cut: there's nothing on the hub to stop
+    if (!this.options.stopWork || (!all && !working)) return this.announce();
     const turn = this.inOrder();
     try {
       if (turn.before) await turn.before;
       // still working if it couldn't be stopped, so its answer is still to come
-      if (!(await this.stopWork()) && working) { this.pending += working; this.update({ waiting: true }); }
+      if (!(await this.stopWork(keep)) && working) { this.pending += working; this.update({ waiting: true }); }
     }
     finally { turn.done(); }
   }
@@ -300,13 +422,30 @@ export class VoiceCall {
     text = text.trim();
     if (!text) return;
     if (isStopCommand(text)) return this.halt(text);
-    // Talking over an agent that is still working replaces what it was asked: it is stopped and asked
-    // again. (No AI app here can take new words into a run that has started.)
-    const replaces = !!this.options.stopWork && this.pending > 0;
+    // Talking over an agent that is already doing work (it reached for a tool) doesn't throw that work
+    // away: it goes on in the background and the new words are asked beside it. A correction still
+    // replaces it, as does talking over an agent that is only thinking.
+    if (this.pending && this.toolSeen && !isCorrection(text) && !isAcknowledgement(text)) this.toBackground();
+    const background = this.work.size > 0;
+    // "How's it going?" the call answers itself, at once
+    if (background && !this.pending && isStatusQuestion(text)) {
+      this.interrupt();
+      this.update({ userCaption: text, talking: false });
+      this.enqueue(this.statusLine());
+      return;
+    }
+    const correction = background && isCorrection(text);
+    const aside = background && !correction;
+    // Talking over an agent that is still working on what it was just asked replaces that: it is stopped
+    // and asked again. (No AI app here can take new words into a run that has started.) Background work
+    // is kept unless the words correct it.
+    const replaces = !!this.options.stopWork && (this.pending > 0 || correction);
     this.interrupt();
-    if (replaces && isAcknowledgement(text)) { this.update({ userCaption: text, talking: false }); return; }
-    if (replaces) this.drop();
+    if ((replaces || background) && isAcknowledgement(text)) { this.update({ userCaption: text, talking: false }); this.announce(); return; }
+    const keep = aside ? this.work.runIds() : [];
+    if (replaces) this.drop(!aside);
     this.pending++;
+    this.toolSeen = false;
     this.newReply();
     this.update({ userCaption: text, agentCaption: "", activity: "", talking: false, waiting: true, longWork: false, error: "" });
     this.timers();
@@ -315,8 +454,8 @@ export class VoiceCall {
     try {
       if (turn?.before) await turn.before;
       // the old work goes on if it couldn't be stopped, so its answer is still to come
-      if (replaces && !(await this.stopWork())) this.pending++;
-      const posted = (await this.options.send(text)) as { id?: unknown } | null | undefined;
+      if (replaces && !(await this.stopWork(keep))) this.pending++;
+      const posted = (await (aside ? this.options.send(text, { aside: true }) : this.options.send(text))) as { id?: unknown } | null | undefined;
       if (typeof posted?.id === "string") this.roots.add(posted.id);
     } catch (e) {
       this.pending = Math.max(0, this.pending - 1);
@@ -347,12 +486,15 @@ export class VoiceCall {
     const index = messages.findIndex((m) => m.id === this.lastSeen);
     const fresh = index >= 0 ? messages.slice(index + 1) : messages.filter((m) => m.createdAt >= this.lastSeenAt);
     const threaded = [...this.roots].flatMap((root) => (this.options.thread?.(root) ?? []).filter((m) => m.threadId === root));
-    const replies = [...fresh, ...threaded]
+    const answers = [...fresh, ...threaded]
       .filter((m) => m.author.kind === "agent" && m.author.id === this.options.agentId && !this.seen.has(m.id))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    // background work that finished meanwhile: its answer is news, not the reply this call waits for
+    const finished = new Set(answers.filter((m) => this.finishBackground(m)).map((m) => m.id));
+    const replies = answers.filter((m) => !finished.has(m.id));
     const pending = this.pending;
     this.pending = Math.max(0, pending - replies.length);
-    const lastAgent = messages.map((m) => m.author.kind === "agent" && m.author.id === this.options.agentId).lastIndexOf(true);
+    const lastAgent = messages.map((m) => m.author.kind === "agent" && m.author.id === this.options.agentId && !finished.has(m.id)).lastIndexOf(true);
     const lastPerson = messages.map((m) => m.author.kind === "user" && m.author.id !== "system").lastIndexOf(true);
     if (lastAgent > lastPerson) this.pending = 0;
     replies.forEach((m) => this.seen.add(m.id));
@@ -367,19 +509,28 @@ export class VoiceCall {
       else this.sayReply(newest.body);
     }
   }
+  /** A run working for this call (at the top of the chat or in a thread of one of its messages). */
+  private oursRun(e: RunEvent) {
+    return e.agentId === this.options.agentId && e.channelId === this.options.channelId && this.ours(e.threadId, e.threadPath);
+  }
   event(e: ClientEvent) {
     if (this.stopped || !this.state.ready) return;
     if (e.type === "message" && e.message.channelId === this.options.channelId) {
       this.claim(e.message);
       if (!e.message.threadId) this.markSeen(e.message);
     }
+    // background work is followed whether or not anything else is awaited
+    if (e.type === "run_event" && this.work.has(e.runId) && this.oursRun(e)) return this.backgroundEvent(e);
+    if (e.type === "message" && this.finishBackground(e.message)) return;
     if (!this.pending) return;
-    if (e.type === "run_event" && e.agentId === this.options.agentId && e.channelId === this.options.channelId && this.ours(e.threadId, e.threadPath)) {
+    if (e.type === "run_event" && this.oursRun(e)) {
       // while work is being stopped, whatever still arrives is from it
       if (this.stopping || this.dropped.has(e.runId)) return;
       this.runs.add(e.runId);
+      this.runThreads.set(e.runId, e.threadId ?? null);
       const ev = e.event;
       if (ev.type === "tool_call") {
+        this.toolSeen = true;
         // what it wrote before reaching for the tool is finished
         if (!this.state.talking) this.sayNew(spokenSentences(this.streamed, true), true);
         this.streamed = "";
@@ -422,13 +573,15 @@ export class VoiceCall {
     if (this.state.talking) this.update({ agentCaption: spokenReply(m.body) || DETAILS_IN_CHAT }); else this.sayReply(m.body);
   }
   disconnect() {
-    this.capture++; this.clearTimers(); clearTimeout(this.micHint);
+    this.capture++; this.clearTimers(); clearTimeout(this.micHint); clearTimeout(this.announcing);
     this.listener.stop(); this.interrupt();
     this.update({ ready: false, needsMic: false, error: "Connection lost. Your agent can keep working. Reconnect to resume the call." });
   }
   stop() {
     this.stopped = true; this.capture++;
-    this.clearTimers(); clearTimeout(this.micHint);
+    this.clearTimers(); clearTimeout(this.micHint); clearTimeout(this.announcing);
+    // hanging up drops what was waiting to be said; the work itself goes on and answers in the chat
+    this.work.clear(); this.workText.clear();
     this.speech++; this.queue = [];
     this.listener.stop(); this.options.speaker.cancel();
   }

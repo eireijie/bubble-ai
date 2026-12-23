@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, ChevronRight, Mic, MicOff, PhoneOff } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock3, Mic, MicOff, PhoneOff } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api, observeEvents } from "../api.ts";
@@ -90,7 +90,8 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
         cutOnVoice: engine === "native" && settings.speak !== "device",
         listener: (cb) => createListener(settings, cb, () => callPrefs().language),
         speaker,
-        send: (body) => api("POST", `/api/channels/${channelId}/messages`, { body: mention ? `@${agent.handle} ${body}` : body, voice: true }),
+        // a side question (asked while work goes on in the background) is answered beside that work
+        send: (body, o) => api("POST", `/api/channels/${channelId}/messages`, { body: mention ? `@${agent.handle} ${body}` : body, voice: true, ...(o?.aside ? { aside: true } : {}) }),
         update: setState,
         messages: () => useStore.getState().messages[channelId] ?? [],
         thread: (rootId) => useStore.getState().threads[rootId] ?? [],
@@ -98,7 +99,7 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
           const { loadChannel, loadThread } = useStore.getState();
           await Promise.all([loadChannel(channelId), ...threads.map((root) => loadThread(channelId, root))]);
         },
-        stopWork: (messageIds) => api("POST", "/api/voice/stop", { agentId: agent.id, channelId, messageIds: messageIds.slice(-50) }),
+        stopWork: (messageIds, keep = []) => api("POST", "/api/voice/stop", { agentId: agent.id, channelId, messageIds: messageIds.slice(-50), ...(keep.length ? { keep: keep.slice(-20) } : {}) }),
       });
       call.current = session;
       if (useStore.getState().connected) await session.start(); else session.disconnect();
@@ -150,7 +151,7 @@ export function CallCard({ agent, state, facts, lines, transcript, onMute, onRet
   agent: Agent; state: CallState; facts: CallFacts; lines: CallLine[]; transcript: boolean;
   onMute(): void; onRetry(): void; onEnd(): void;
 }) {
-  const { offline, phase, paused, failed, micTrouble, label, activity, timer } = facts;
+  const { offline, phase, paused, failed, micTrouble, label, activity, timer, background } = facts;
   const look = agent.settings.appearance ?? defaultAppearance(agent.handle);
   const color = familyColor(look, agent.handle);
   const level = state.speaking ? state.speechLevel : state.micLevel;
@@ -170,6 +171,13 @@ export function CallCard({ agent, state, facts, lines, transcript, onMute, onRet
         <button type="button" onClick={onMute} aria-label={state.muted ? "Unmute" : "Mute"} aria-pressed={state.muted} title={state.muted ? "Unmute" : "Mute"} disabled={offline || (!state.ready && !state.muted)} className={cx("call-btn grid size-11 shrink-0 place-items-center rounded-full text-ink disabled:opacity-40", state.muted ? "bg-side-active" : "bg-hover hover:bg-side-active")}>{state.muted ? <MicOff size={19} strokeWidth={1.7} /> : <Mic size={19} strokeWidth={1.7} />}</button>
         <button type="button" onClick={onEnd} aria-label="End call" title="End call" className="call-btn grid size-11 shrink-0 place-items-center rounded-full bg-[#e5484d] text-white hover:bg-[#d93d42]"><PhoneOff size={19} strokeWidth={1.8} /></button>
       </div>
+
+      {background && (
+        <div className="flex h-8 items-center gap-1.5 border-t border-line px-3.5 text-xs text-muted" aria-live="polite">
+          <Clock3 size={12} strokeWidth={1.8} aria-hidden className="shrink-0" />
+          <span className="truncate">{background}</span>
+        </div>
+      )}
 
       {(micTrouble || failed || paused) && (
         <div className="flex flex-col gap-2.5 border-t border-line px-3.5 py-3 text-[13px] leading-5 text-muted" role="alert">

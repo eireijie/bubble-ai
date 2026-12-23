@@ -47,7 +47,7 @@ export function registerVoiceApi(app: FastifyInstance, hub: Hub, h: {
   app.post("/api/voice/stop", async (req, reply) => {
     const c = h.need(req, reply, { user: true });
     if (!c) return;
-    const body = z.object({ agentId: z.string().min(1).max(100), channelId: z.string().min(1).max(100), messageIds: z.array(z.string().max(100)).max(50).default([]) }).strict().safeParse(req.body);
+    const body = z.object({ agentId: z.string().min(1).max(100), channelId: z.string().min(1).max(100), messageIds: z.array(z.string().max(100)).max(50).default([]), keep: z.array(z.string().max(100)).max(20).default([]) }).strict().safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: "Say which agent and chat to stop." });
     const channel = h.channelVisible(c, body.data.channelId);
     if (!channel || hub.store.agent(body.data.agentId)?.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "That chat or agent isn't here." });

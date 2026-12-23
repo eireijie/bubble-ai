@@ -49,7 +49,7 @@ import { adoptShared, mayShareOnDemand, placeWaitingAgents } from "./shared-comp
 import { defaultDeviceUse } from "./device-defaults.ts";
 import { DeviceUse } from "./device-use.ts";
 import { ChatPlacements } from "./chat-placement.ts";
-import { stoppedWorkNote } from "./voice-stop.ts";
+import { ongoingWorkNote, stoppedWorkNote } from "./voice-stop.ts";
 
 const CONTEXT_MESSAGES = 20;
 /** How long a reply on a device holds back the next one in its chat before the chat is let go (a device that lost the run). */
@@ -1908,9 +1908,12 @@ export class Hub {
         // on a moved chat: its own session on that device, started once with the handoff notes
         const placed = this.placements.forRun(run, this.chatOfRun(run));
         if (placed.handoff) prompt = `${placed.handoff}\n\n---\n\n${prompt}`;
+        // a side question on a call runs beside the agent's longer work on the device, not after it
+        const triggerMessage = !run.kind && run.triggerMessageId ? this.store.message(run.triggerMessageId) : undefined;
+        const aside = !!triggerMessage && !!run.threadId && run.threadId === triggerMessage.id && isSideQuestion(triggerMessage);
         this.send(conn, {
           type: "run",
-          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(placed.conversation ? { conversation: placed.conversation } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
+          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(placed.conversation ? { conversation: placed.conversation } : {}), ...(aside ? { aside: true } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
         });
       },
       // the prompt couldn't be built (a vault read failed, say): say so like any other failure
@@ -2637,7 +2640,7 @@ export class Hub {
       discussion ? `\n${discussion}` : "",
       background,
       background ? "" : trigger.replyTo ? `\nThis message replies to ${this.displayName(trigger.replyTo.author)}'s earlier message${trigger.replyTo.deleted ? " (since deleted)" : `: "${trigger.replyTo.snippet}"`}.` : "",
-      background || !isVoiceMessage(trigger) ? "" : `\n${VOICE_CALL_NOTE}${"id" in trigger ? stoppedWorkNote(store, agent.id, trigger) : ""}`,
+      background || !isVoiceMessage(trigger) ? "" : `\n${VOICE_CALL_NOTE}${"id" in trigger ? stoppedWorkNote(store, agent.id, trigger) + (isSideQuestion(trigger) ? ongoingWorkNote(store, agent.id, trigger) : "") : ""}`,
       background ? "" : newMessages(this.displayName(trigger.author), folded, { ...trigger, body: command?.via === "prompt" && !folded.length ? skillRequest(command.name, command.args) : trigger.body }, edits) + taskInstructions(store, agent.id, trigger) + taskReportFor(this, agent.id, trigger),
     ]
       .filter(Boolean)
@@ -2665,6 +2668,9 @@ const clip = (s: string, n = 600) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 /** A message spoken on a voice call; the hub marks it with a "Voice message" status. */
 export const isVoiceMessage = (m: { parts: Message["parts"] }) => m.parts.some((p) => p.type === "status" && p.text === "Voice message");
+/** What marks a spoken side question: asked on a call while the agent's longer work keeps going (voice-stop.ts). */
+export const SIDE_QUESTION = "Side question";
+export const isSideQuestion = (m: { parts: Message["parts"] }) => isVoiceMessage(m) && m.parts.some((p) => p.type === "status" && p.text === SIDE_QUESTION);
 
 /** Calls read only the start of a reply aloud, and every extra word is time the person waits. */
 export const VOICE_CALL_NOTE = [
