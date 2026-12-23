@@ -130,6 +130,23 @@ declare global {
         take(): Promise<LaunchRequest | null>;
         onPending(fn: () => void): () => void;
       };
+      /** small single-chat windows (older apps don't have them) */
+      chatWindow?: {
+        /** this page is a compact single-chat window */
+        compact: boolean;
+        /** Pop out: this chat in a window of its own */
+        open(channelId: string): Promise<boolean>;
+        /** what this window was opened for (an agent, files, a call), once; and whether it stays on top */
+        take(): Promise<{ request: LaunchRequest | null; pinned: boolean } | null>;
+        onPending(fn: () => void): () => void;
+        /** the chat (and agent) this window shows, so opening it again finds this window */
+        identify(ids: { channelId: string; agentId: string | null }): void;
+        /** keep it above other apps; answers with what it is now */
+        pin(on: boolean): Promise<boolean | null>;
+        /** this chat in the main window; this one closes */
+        expand(route: string): void;
+        close(): void;
+      };
       buddy: {
         /** every agent, for the launcher's list; `on`: the Desk buddy item is added, so the bubble may show */
         agents(agents: { id: string; name: string; color?: string }[], leadId: string | null, on?: boolean): void;
@@ -149,6 +166,11 @@ declare global {
   }
 }
 
+/** This page is a compact single-chat window of the desktop app (no sidebar, its own slim header). */
+export function isCompactWindow(): boolean {
+  return typeof window !== "undefined" && !!window.wispDesktop?.chatWindow?.compact;
+}
+
 /** A chat the desktop app's launcher asked for: an agent's, or one chat; maybe a call; maybe with files attached. */
 export interface LaunchRequest {
   agentId: string | null;
@@ -161,18 +183,19 @@ export interface LaunchRequest {
  * Keep the launcher's agent list current (the menu bar icon and the desktop bubble list every agent,
  * each in its colour). The bubble itself only shows while the Desk buddy item is added.
  */
-export function useDesktopAgents() {
+export function useDesktopAgents(on = true) {
   const agents = useStore((s) => s.agents);
   const leadId = useStore((s) => s.lead?.lead ?? null);
   const buddy = useFeature("buddy");
   useEffect(() => {
+    if (!on) return;
     window.wispDesktop?.buddy.agents(
       agents.map((a) => ({ id: a.id, name: a.name, color: familyColor(a.settings?.appearance ?? defaultAppearance(a.handle ?? a.name), a.handle ?? a.name) })),
       leadId,
       buddy,
     );
-  }, [agents, leadId, buddy]);
-  useEffect(() => () => window.wispDesktop?.buddy.agents([], null, false), []);
+  }, [agents, leadId, buddy, on]);
+  useEffect(() => (on ? () => window.wispDesktop?.buddy.agents([], null, false) : undefined), [on]);
 }
 
 export type DesktopInfo = { version: string; platform: string; device: boolean };

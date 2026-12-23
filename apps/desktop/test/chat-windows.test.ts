@@ -1,0 +1,223 @@
+import { EventEmitter } from "node:events";
+import { createRequire } from "node:module";
+import { describe, expect, it, vi } from "vitest";
+
+const { SIZE, MIN, clampToArea, besideRect, requestKeys, createChatWindows } = createRequire(import.meta.url)("../src/chat-windows.cjs");
+
+const AREA = { x: 0, y: 25, width: 1440, height: 875 };
+
+function fixture(over: Record<string, any> = {}) {
+  const handlers = new Map<string, (...args: any[]) => any>();
+  const listeners = new Map<string, (...args: any[]) => any>();
+  const ipcMain = { handle: (n: string, fn: any) => handlers.set(n, fn), on: (n: string, fn: any) => listeners.set(n, fn) };
+  const windows: Win[] = [];
+  class Win extends EventEmitter {
+    destroyed = false;
+    bounds: any;
+    webContents = Object.assign(new EventEmitter(), { mainFrame: { url: "http://hub/?compact=1#/" }, send: vi.fn(), setWindowOpenHandler: vi.fn() });
+    loadURL = vi.fn(async (url: string) => { this.webContents.mainFrame.url = url; });
+    setAlwaysOnTop = vi.fn();
+    setMenuBarVisibility = vi.fn();
+    show = vi.fn();
+    focus = vi.fn();
+    restore = vi.fn();
+    isMinimized = vi.fn(() => false);
+    isFullScreen = () => false;
+    constructor(public options: any) { super(); this.bounds = { x: options.x, y: options.y, width: options.width, height: options.height }; windows.push(this); }
+    isDestroyed() { return this.destroyed; }
+    getBounds() { return { ...this.bounds }; }
+    setBounds(b: any) { this.bounds = { ...b }; }
+    close() { this.destroyed = true; this.emit("closed"); }
+  }
+  const config: Record<string, any> = over.config ?? {};
+  const save = vi.fn();
+  const openInMain = vi.fn();
+  const openExternal = vi.fn();
+  let origin: string | null = "http://hub";
+  const screen = {
+    getCursorScreenPoint: () => ({ x: 700, y: 400 }),
+    getDisplayNearestPoint: () => ({ workArea: AREA }),
+    getDisplayMatching: () => ({ workArea: AREA }),
+  };
+  const mainContents = new EventEmitter();
+  const cw = createChatWindows({
+    BrowserWindow: Win, screen, ipcMain, preload: "/preload.cjs", platform: over.platform ?? "darwin", config, save,
+    origin: () => origin, fromMain: (e: any) => e.sender === mainContents, openInMain, openExternal,
+  });
+  const from = (w: Win) => ({ sender: w.webContents, senderFrame: w.webContents.mainFrame });
+  const req = (r: Record<string, any>) => ({ agentId: null, channelId: null, call: false, files: [], ...r });
+  return { cw, windows, handlers, listeners, config, save, openInMain, openExternal, from, req, mainContents, setOrigin: (o: string | null) => { origin = o; } };
+}
+
+describe("placing a small chat window", () => {
+  it("keeps it on the screen, never smaller than it can be used", () => {
+    expect(clampToArea({ x: 5000, y: -400, width: 420, height: 620 }, AREA)).toEqual({ x: 1020, y: 25, width: 420, height: 620 });
+    expect(clampToArea({ x: 10, y: 30, width: 100, height: 100 }, AREA)).toMatchObject({ width: MIN.width, height: MIN.height });
+    expect(clampToArea({ x: 0, y: 0, width: 3000, height: 3000 }, AREA)).toEqual({ x: 0, y: 25, width: 1440, height: 875 });
+  });
+
+  it("goes beside what it's about: right, else left, else over it", () => {
+    expect(besideRect({ x: 100, y: 200, width: 300, height: 200 }, SIZE, AREA)).toEqual({ x: 412, y: 200, width: 420, height: 620 });
+    expect(besideRect({ x: 900, y: 100, width: 500, height: 300 }, SIZE, AREA)).toEqual({ x: 468, y: 100, width: 420, height: 620 });
+    // a region filling the screen: over its top-right corner
+    const full = besideRect({ x: 0, y: 25, width: 1440, height: 875 }, SIZE, AREA);
+    expect(full.x + full.width).toBeLessThanOrEqual(1440);
+    expect(full.y + full.height).toBeLessThanOrEqual(900);
+  });
+
+  it("finds a request by its chat and by its agent", () => {
+    expect(requestKeys({ channelId: "c1", agentId: "a1" })).toEqual(["chat:c1", "agent:a1"]);
+    expect(requestKeys({ channelId: null, agentId: null })).toEqual([]);
+  });
+});
+
+describe("small single-chat windows", () => {
+  it("opens the hub's compact page at about 420 × 620, sandboxed, with the platform's chrome", () => {
+    const mac = fixture();
+    mac.cw.open(mac.req({ channelId: "c1" }));
+    const w = mac.windows[0];
+    expect(w.options).toMatchObject({ width: 420, height: 620, minWidth: 340, minHeight: 460, titleBarStyle: "hiddenInset", alwaysOnTop: false, webPreferences: { preload: "/preload.cjs", contextIsolation: true, sandbox: true } });
+    expect(w.loadURL).toHaveBeenCalledWith("http://hub/?compact=1#/c/c1");
+    const pc = fixture({ platform: "win32" });
+    pc.cw.open(pc.req({ agentId: "a1" }));
+    expect(pc.windows[0].options).toMatchObject({ frame: false });
+    expect(pc.windows[0].options.titleBarStyle).toBeUndefined();
+    expect(pc.windows[0].loadURL).toHaveBeenCalledWith("http://hub/?compact=1#/");
+  });
+
+  it("brings back the window already open for a chat instead of making another", () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1" }));
+    f.windows[0].isMinimized.mockReturnValue(true);
+    f.cw.open(f.req({ channelId: "c1" }));
+    expect(f.windows).toHaveLength(1);
+    expect(f.windows[0].restore).toHaveBeenCalled();
+    expect(f.windows[0].focus).toHaveBeenCalled();
+    f.cw.open(f.req({ channelId: "c2" }));
+    expect(f.windows).toHaveLength(2);
+    expect(f.cw.count()).toBe(2);
+  });
+
+  it("finds an agent's window by its chat too, once the page says which chat it is", () => {
+    const f = fixture();
+    f.cw.open(f.req({ agentId: "a1" }));
+    const w = f.windows[0];
+    f.listeners.get("chat-window:identify")!(f.from(w), { channelId: "dm-a1", agentId: "a1" });
+    f.cw.open(f.req({ channelId: "dm-a1" }));
+    expect(f.windows).toHaveLength(1);
+    // another window's chat isn't taken over
+    f.cw.open(f.req({ channelId: "c2" }));
+    f.listeners.get("chat-window:identify")!(f.from(w), { channelId: "c2", agentId: null });
+    expect(f.cw.find({ channelId: "c2", agentId: null })).toBe(f.windows[1]);
+  });
+
+  it("hands its page what it opened for once, and more files later to the same window", async () => {
+    const f = fixture();
+    const png = { name: "shot.png", type: "image/png", data: Buffer.from([1]) };
+    f.cw.open(f.req({ agentId: "a1", files: [png] }), { pin: true });
+    const w = f.windows[0];
+    const take = f.handlers.get("chat-window:take")!;
+    expect(await take(f.from(w))).toEqual({ request: f.req({ agentId: "a1", files: [png] }), pinned: true });
+    expect(await take(f.from(w))).toEqual({ request: null, pinned: true });
+    f.cw.open(f.req({ agentId: "a1", files: [png, png] }));
+    expect(w.webContents.send).toHaveBeenCalledWith("chat-window:pending");
+    expect((await take(f.from(w))).request.files).toHaveLength(2);
+  });
+
+  it("answers only its own hub page", async () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1", files: [{ name: "a", type: "text/plain", data: Buffer.from("a") }] }));
+    const w = f.windows[0];
+    const take = f.handlers.get("chat-window:take")!;
+    // an iframe in it, another page it went to, or another window entirely
+    expect(await take({ sender: w.webContents, senderFrame: { url: "http://hub/" } })).toBeNull();
+    expect(await take({ sender: {}, senderFrame: { url: "http://hub/" } })).toBeNull();
+    w.webContents.mainFrame.url = "https://evil.example/";
+    expect(await take(f.from(w))).toBeNull();
+    expect(await f.handlers.get("chat-window:pin")!(f.from(w), true)).toBeNull();
+    w.webContents.mainFrame.url = "http://hub/?compact=1#/c/c1";
+    expect(await f.handlers.get("chat-window:open")!(f.from(w), "c9")).toBe(false);
+  });
+
+  it("pins above other windows and remembers it, with where the window was", async () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1" }));
+    const w = f.windows[0];
+    expect(await f.handlers.get("chat-window:pin")!(f.from(w), true)).toBe(true);
+    expect(w.setAlwaysOnTop).toHaveBeenLastCalledWith(true, "floating");
+    w.setBounds({ x: 50, y: 60, width: 400, height: 600 });
+    w.emit("moved");
+    expect(f.config.chatWindows["chat:c1"]).toEqual({ x: 50, y: 60, width: 400, height: 600, pinned: true });
+    expect(f.save).toHaveBeenCalled();
+    w.close();
+    // opened again: where it was, still pinned
+    f.cw.open(f.req({ channelId: "c1" }));
+    expect(f.windows[1].options).toMatchObject({ x: 50, y: 60, width: 400, height: 600, alwaysOnTop: true });
+  });
+
+  it("puts a remembered place that's now off screen back on it", () => {
+    const f = fixture({ config: { chatWindows: { "chat:c1": { x: 9000, y: 9000, width: 420, height: 620 } } } });
+    f.cw.open(f.req({ channelId: "c1" }));
+    expect(f.windows[0].options).toMatchObject({ x: 1020, y: 280 });
+  });
+
+  it("opens beside a place on screen when asked", () => {
+    const f = fixture();
+    f.cw.open(f.req({ agentId: "a1" }), { near: { x: 100, y: 200, width: 300, height: 200 }, pin: true });
+    expect(f.windows[0].options).toMatchObject({ x: 412, y: 200, alwaysOnTop: true });
+  });
+
+  it("forgets a closed window entirely: its keys, its page and what it was holding", async () => {
+    const f = fixture();
+    f.cw.open(f.req({ agentId: "a1", files: [{ name: "a", type: "text/plain", data: Buffer.from("a") }] }));
+    const w = f.windows[0];
+    f.listeners.get("chat-window:identify")!(f.from(w), { channelId: "dm-a1", agentId: "a1" });
+    w.close();
+    expect(f.cw.count()).toBe(0);
+    expect(f.cw.find({ channelId: "dm-a1", agentId: "a1" })).toBeNull();
+    expect(await f.handlers.get("chat-window:take")!(f.from(w))).toBeNull();
+    f.cw.open(f.req({ agentId: "a1" }));
+    expect(f.windows).toHaveLength(2);
+  });
+
+  it("expands to the main window only for a chat address, then closes", () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1" }));
+    const w = f.windows[0];
+    f.listeners.get("chat-window:expand")!(f.from(w), "javascript:alert(1)");
+    expect(f.openInMain).not.toHaveBeenCalled();
+    f.listeners.get("chat-window:expand")!(f.from(w), "#/c/c1/t/t1");
+    expect(f.openInMain).toHaveBeenCalledWith({ channelId: "c1", route: "#/c/c1/t/t1" });
+    expect(w.isDestroyed()).toBe(true);
+  });
+
+  it("pops a chat out from the main window, and closes on the page's Close", async () => {
+    const f = fixture();
+    expect(await f.handlers.get("chat-window:open")!({ sender: f.mainContents }, "c3")).toBe(true);
+    expect(f.windows[0].loadURL).toHaveBeenCalledWith("http://hub/?compact=1#/c/c3");
+    f.listeners.get("chat-window:close")!(f.from(f.windows[0]));
+    expect(f.cw.count()).toBe(0);
+  });
+
+  it("sends links elsewhere to the browser, and opens nothing without a hub", () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1" }));
+    const handler = f.windows[0].webContents.setWindowOpenHandler.mock.calls[0][0];
+    expect(handler({ url: "https://example.com/" })).toEqual({ action: "deny" });
+    expect(f.openExternal).toHaveBeenCalledWith("https://example.com/");
+    const nav = { preventDefault: vi.fn() };
+    f.windows[0].webContents.emit("will-navigate", nav, "file:///etc/passwd");
+    expect(nav.preventDefault).toHaveBeenCalled();
+    f.setOrigin(null);
+    expect(f.cw.open(f.req({ channelId: "c9" }))).toBeNull();
+  });
+
+  it("closes them all when Bubble AI switches servers", () => {
+    const f = fixture();
+    f.cw.open(f.req({ channelId: "c1" }));
+    f.cw.open(f.req({ channelId: "c2" }));
+    f.cw.closeAll();
+    expect(f.windows.every((w) => w.isDestroyed())).toBe(true);
+    expect(f.cw.count()).toBe(0);
+  });
+});

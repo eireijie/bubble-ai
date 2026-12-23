@@ -1,7 +1,7 @@
 // Bubble AI desktop: the workspace in its own window, plus what only an app on this computer can do:
 // run a hub here, connect this computer as a device for agents (one click, no token to copy), and
 // keep both going from the menu bar after the window closes.
-const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, session, shell, Notification, systemPreferences } = require("electron");
+const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, screen, session, shell, Notification, systemPreferences } = require("electron");
 const permissions = require("./permissions.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -26,6 +26,7 @@ const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = 
 const downloads = require("./downloads.cjs");
 const { createDesktopSettings } = require("./desktop-settings.cjs");
 const launcherMenu = require("./launcher-menu.cjs");
+const { createChatWindows } = require("./chat-windows.cjs");
 
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
@@ -78,7 +79,19 @@ const buddy = require("./buddy.cjs")({
   open: (route) => openRoute(route),
   // a click on the bubble: the same launcher as the menu bar icon, over the bubble
   launcher: (w) => Menu.buildFromTemplate(launcherItems()).popup({ window: w }),
-  dropped: (agentId, files) => openChat({ agentId, files }),
+  dropped: (agentId, files) => openChatWindow({ agentId, files }),
+});
+// small single-chat windows: popped out of the main window, or opened from the launcher
+const chatWindows = createChatWindows({
+  BrowserWindow, screen, ipcMain,
+  preload: path.join(__dirname, "preload.cjs"), icon: ICON, platform: process.platform,
+  config, save,
+  origin: () => hubOrigin,
+  fromMain: (e) => fromHub(e),
+  // Expand: the same chat in the main window
+  openInMain: ({ channelId }) => openInMain({ channelId }),
+  openExternal: (url) => shell.openExternal(url),
+  background: () => (nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff"),
 });
 
 const logDir = app.getPath("logs");
@@ -285,7 +298,10 @@ function keepPendingCloud() {
 function openHub(url, route = "") {
   switchingFrom = null;
   pendingCloudOpen = false;
-  hubOrigin = new URL(url).origin;
+  const next = new URL(url).origin;
+  // another server's chats don't belong in this one's windows
+  if (hubOrigin && hubOrigin !== next) chatWindows.closeAll();
+  hubOrigin = next;
   buddy.connect(hubOrigin);
   ensureWindow();
   const target = hubOrigin + "/" + route;
@@ -927,8 +943,8 @@ function launcherItems() {
     icon: dotIcon,
     on: {
       pointAndChat: () => pointAndChat(),
-      voiceChat: () => openChat({ agentId: buddy.agentId(), call: true }),
-      openAgent: (id) => openChat({ agentId: id }),
+      voiceChat: () => openChatWindow({ agentId: buddy.agentId(), call: true }),
+      openAgent: (id) => openChatWindow({ agentId: id }),
       toggleBubble: (show) => buddy.set({ shown: show }),
       openApp: () => (switchingFrom ? returnToServer() : showWindow()),
       openSettings: () => openRoute("#/settings"),
@@ -941,18 +957,24 @@ function trayMenu() {
   return Menu.buildFromTemplate(launcherItems());
 }
 
-/** Point and Chat: for now, a chat with the bubble's agent (the capture overlay comes later). */
+/** Point and Chat: for now, a pinned chat with the bubble's agent (the capture overlay comes later). */
 function pointAndChat() {
-  openChat({ agentId: buddy.agentId() });
+  openChatWindow({ agentId: buddy.agentId() }, { pin: true });
+}
+
+/** A chat the launcher asked for, in a small window of its own (the one already open for it comes forward). */
+function openChatWindow(request, opts = {}) {
+  if (!hubOrigin) return showWindow();
+  chatWindows.open(launchRequest(request), opts);
 }
 
 /**
- * A chat the launcher asked for: an agent's (its DM), or one chat, maybe as a call, maybe with files
+ * A chat in the main window: an agent's (its DM), or one chat, maybe as a call, maybe with files
  * attached. The window's page takes it (launcher:take) as soon as it can, so one that is still
  * loading doesn't miss it.
  */
 let pendingLaunch = null;
-function openChat(request) {
+function openInMain(request) {
   if (!hubOrigin) return showWindow();
   pendingLaunch = launchRequest(request);
   showWindow();

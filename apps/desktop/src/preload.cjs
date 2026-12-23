@@ -48,6 +48,22 @@ contextBridge.exposeInMainWorld("wispDesktop", {
       return () => ipcRenderer.removeListener("launcher:pending", listener);
     },
   },
+  /** small single-chat windows: Pop out from the main window, and the compact page's own controls */
+  chatWindow: {
+    /** this page is a compact single-chat window */
+    compact: new URLSearchParams(location.search).get("compact") === "1",
+    open: (channelId) => ipcRenderer.invoke("chat-window:open", channelId),
+    take: () => ipcRenderer.invoke("chat-window:take"),
+    onPending: (fn) => {
+      const listener = () => fn();
+      ipcRenderer.on("chat-window:pending", listener);
+      return () => ipcRenderer.removeListener("chat-window:pending", listener);
+    },
+    identify: (ids) => ipcRenderer.send("chat-window:identify", ids),
+    pin: (on) => ipcRenderer.invoke("chat-window:pin", on),
+    expand: (route) => ipcRenderer.send("chat-window:expand", route),
+    close: () => ipcRenderer.send("chat-window:close"),
+  },
   buddy: {
     agents: (agents, leadId, on) => ipcRenderer.send("buddy:agents", agents, leadId, on),
     /** the launcher menu, at the cursor */

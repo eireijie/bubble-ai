@@ -11,9 +11,9 @@ const store = vi.hoisted(() => ({
 const api = vi.hoisted(() => vi.fn(async () => ({ id: "dm-new" })));
 vi.mock("./store.ts", () => ({ useStore: { getState: () => store.state } }));
 vi.mock("./api.ts", () => ({ api }));
-vi.mock("./router.ts", () => ({ go: vi.fn() }));
+vi.mock("./router.ts", async (original) => ({ ...(await original<typeof import("./router.ts")>()), go: vi.fn() }));
 
-const { COMPOSER_FILES, holdFiles, launchChannel, launchFiles, runLaunch, takeHeldFiles } = await import("./desktopLaunch.ts");
+const { COMPOSER_FILES, expandRoute, holdFiles, launchChannel, launchFiles, runLaunch, takeHeldFiles } = await import("./desktopLaunch.ts");
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -55,5 +55,12 @@ describe("a chat the desktop launcher asks for", () => {
     holdFiles("c", launchFiles({ files: [{ name: "b", type: "text/plain", data: new Uint8Array([2]) }] }));
     holdFiles("c", []);
     expect(takeHeldFiles("c").map((f) => f.name)).toEqual(["a", "b"]);
+  });
+});
+
+describe("expanding a compact window", () => {
+  it("opens the same chat (and its thread) in the main window, never the call", () => {
+    expect(expandRoute({ view: "chat", channelId: "c1", threadId: null, call: true })).toBe("#/c/c1");
+    expect(expandRoute({ view: "chat", channelId: "c1", threadId: "t9" })).toBe("#/c/c1/t/t9");
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { api } from "./api.ts";
 import type { LaunchRequest } from "./desktop.ts";
-import { go } from "./router.ts";
+import { go, href, type Route } from "./router.ts";
 import { useStore } from "./store.ts";
 
 /**
@@ -76,3 +76,6 @@ export function useDesktopLaunches(ready: boolean) {
     };
   }, [ready]);
 }
+
+/** A compact window's chat, as an address for the main window: the chat, or the thread open in it (never a call). */
+export const expandRoute = (r: Extract<Route, { view: "chat" }>) => href({ view: "chat", channelId: r.channelId, threadId: r.threadId });

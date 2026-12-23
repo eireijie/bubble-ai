@@ -1,0 +1,19 @@
+/* A compact single-chat window of the desktop app (CompactChat.tsx): a slim header you drag the
+   window by, then the chat. The Mac's own window buttons sit over the header's left end. */
+.compact-head {
+  height: 40px; flex-shrink: 0; display: flex; align-items: center; gap: 2px;
+  padding: 0 6px 0 14px; border-bottom: 1px solid var(--line); background: var(--panel);
+  -webkit-app-region: drag; user-select: none;
+}
+.compact-chat[data-mac] .compact-head { padding-left: 78px; }
+.compact-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.compact-btn {
+  -webkit-app-region: no-drag; width: 28px; height: 28px; display: grid; place-items: center;
+  border-radius: 7px; color: var(--muted); background: transparent; border: 0;
+}
+.compact-btn:hover { background: var(--hover); color: var(--ink); }
+.compact-btn.is-on { color: var(--ink); background: var(--side-active); }
+.compact-btn:disabled { opacity: 0.4; }
+.compact-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* the chat's floating header starts under the slim one, not under the window's own title bar */
+.compact-chat .chat-top { padding-top: 0.5rem; }

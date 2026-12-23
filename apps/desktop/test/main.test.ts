@@ -29,10 +29,12 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       getURL: () => this.webContents.mainFrame.url, executeJavaScript, setWindowOpenHandler: vi.fn(), send: vi.fn(),
     });
     loadFile = loadFile;
-    loadURL = vi.fn();
+    loadURL = vi.fn(() => Promise.resolve());
     isMinimized = () => false;
-    show = vi.fn(); focus = vi.fn(); hide = vi.fn();
-    constructor() { super(); windows.push(this); }
+    isDestroyed = () => false;
+    show = vi.fn(); focus = vi.fn(); hide = vi.fn(); setAlwaysOnTop = vi.fn(); setMenuBarVisibility = vi.fn();
+    getBounds = () => ({ x: 0, y: 0, width: 420, height: 620 });
+    constructor(public options: any = {}) { super(); windows.push(this); }
   }
   const cfg: Record<string, any> = { hub: "https://old", token: "old-token", name: "device" };
   const engine = {
@@ -72,7 +74,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     expect(init.signal).toBeInstanceOf(AbortSignal);
     return { ok: true, json: async () => ({ token: "new-token", node: { id: "n" } }) };
   });
-  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device, desktopSettings, openChat,
+  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device, desktopSettings, openInMain, chatWindows,
     init() { win = new BrowserWindow(); hubOrigin = 'https://hub'; config.device = true; },
     service() { deviceBy = 'service'; }, byApp() { deviceBy = 'app'; }, config };`;
   runInNewContext(code, {
@@ -84,6 +86,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
         dialog: { showMessageBox }, Menu: { buildFromTemplate: (items: unknown[]) => items, setApplicationMenu: vi.fn() },
         nativeImage: { createFromPath: () => ({ resize: vi.fn() }), createFromBuffer: vi.fn(() => ({ dot: true })) }, Tray: class { on = vi.fn(); },
         globalShortcut,
+        screen: { getCursorScreenPoint: () => ({ x: 0, y: 0 }), getDisplayNearestPoint: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }), getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1280, height: 800 } }) },
         Notification: class { static isSupported = () => true; show = showNotification; },
         session: { defaultSession },
       };
@@ -653,15 +656,27 @@ describe("the launcher: the menu bar icon and the desktop bubble share one small
     expect(f.main.trayMenu()[0].accelerator).toBeUndefined();
   });
 
-  it("opens an agent's chat (or a call) in the window, which takes the request once, only from the hub", async () => {
+  it("opens an agent (or a voice chat with it) in a small chat window of its own", async () => {
     const f = fixture();
     f.main.init();
     f.main.trayMenu().find((i: any) => i.label === "Start Voice Chat").click();
+    const chat = f.windows[1];
+    expect(chat.loadURL).toHaveBeenCalledWith("https://hub/?compact=1#/");
+    const take = await f.handlers.get("chat-window:take")!({ sender: chat.webContents, senderFrame: chat.webContents.mainFrame });
+    expect(take).toEqual({ request: { agentId: "ada", channelId: null, call: true, files: [] }, pinned: false });
+    // the same agent again: the same window
+    f.main.trayMenu().find((i: any) => i.label === "Ada").click();
+    expect(f.windows).toHaveLength(2);
+    expect(f.main.chatWindows.count()).toBe(1);
+  });
+
+  it("expands a chat into the main window, whose page takes the request once, only from the hub", async () => {
+    const f = fixture();
+    f.main.init();
+    f.main.openInMain({ channelId: "c1" });
     expect(await f.handlers.get("launcher:take")!({ sender: {}, senderFrame: { url: "https://elsewhere/" } })).toBeNull();
-    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: "ada", channelId: null, call: true, files: [] });
+    expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toEqual({ agentId: null, channelId: "c1", call: false, files: [] });
     expect(await f.handlers.get("launcher:take")!(hubEvent(f))).toBeNull();
-    f.main.openChat({ agentId: "ada", files: [{ name: "a.txt", type: "text/plain", data: Buffer.from("a") }] });
-    expect((await f.handlers.get("launcher:take")!(hubEvent(f))).files).toEqual([{ name: "a.txt", type: "text/plain", data: Buffer.from("a") }]);
   });
 
   it("shows or hides the bubble from the menu, while the Desk buddy item is added", () => {

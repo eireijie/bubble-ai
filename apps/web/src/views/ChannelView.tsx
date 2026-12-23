@@ -3,7 +3,7 @@ import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
 import { contextWords } from "../contextWords.ts";
-import { Monitor, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
+import { Monitor, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap, PictureInPicture2 } from "lucide-react";
 import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
 import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
@@ -149,6 +149,8 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   // this chat's background (the agent's own, else the default in Settings), on the page while it is open
   usePageBackground(!!channel, dmAgentId);
   const pillRef = useRef<HTMLDivElement>(null);
+  // the desktop app can tear this chat out into a small window of its own (not from inside one)
+  const popOut = typeof window !== "undefined" && window.wispDesktop?.chatWindow && !window.wispDesktop.chatWindow.compact ? window.wispDesktop.chatWindow : null;
 
   if (!channel)
     return (
@@ -203,6 +205,11 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
             <TeamHead channel={channel} open={infoOpen} onClick={toggleInfo} />
           )}
           <div className="flex items-center justify-end gap-2 pt-1.5">
+            {popOut && (
+              <button type="button" onClick={() => void popOut.open(channel.id)} className="lg-glass lg-round lg-press" aria-label="Pop out to window" title="Pop out to window">
+                <PictureInPicture2 size={17} strokeWidth={1.8} />
+              </button>
+            )}
             {dmAgent && <DmContext agentId={dmAgent.id} channelId={channel.id} onOpen={() => openAgent(dmAgent.id, "thinks")} />}
             {dmAgent?.computerId && (
               <button type="button" onClick={() => (dmPanel === "computer" ? setSide(null) : openAgent(dmAgent.id, "computer"))} aria-pressed={dmPanel === "computer"} className={cx("lg-glass lg-round lg-press", dmPanel === "computer" && "is-on")} aria-label={`${dmAgent.name}'s screen`} title={`${dmAgent.name}'s screen`}>
