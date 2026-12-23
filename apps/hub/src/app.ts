@@ -97,6 +97,7 @@ export async function buildHub(opts: HubOptions) {
   hub.connectors.auth.sealSaved();
   hub.connectors.sealSaved();
   hub.vaultItems.sealSaved();
+  hub.vaultItems.scrubSaved();
   // "always use this login" lists from before the Vault become its grants
   hub.vaultItems.adoptOldGrants();
   await hub.foldTeams();

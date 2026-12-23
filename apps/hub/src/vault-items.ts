@@ -5,6 +5,7 @@ import { LoginError } from "./logins.ts";
 import { Redactor, hostAllowed, hostOf, totpCode, totpSecretOf } from "./redact.ts";
 import { SecretBox } from "./secret-box.ts";
 import { shareOnDemand } from "./shared-computer.ts";
+import { hasEmbeddedCredentials, hasUserinfo, scrubCredentials, stripUserinfo } from "./url-userinfo.ts";
 
 /**
  * Bubble AI's own Vault: logins, app keys and settings, and private notes, sealed on the server with
@@ -71,6 +72,8 @@ export interface VaultItemInput {
 const MAX_TAGS = 20;
 const MAX_TAG = 40;
 const NO_SITE = "this login has no website saved; add one in the Vault";
+const SIGN_IN_IN_ADDRESS = "an address can't hold a sign-in (user:password@): take it out and put the username and password in their own fields";
+const SIGN_IN_IN_NAME = "a name can't hold an address with a sign-in in it (user:password@): take that part out";
 
 /** Trim, drop empties, dedupe ignoring case (the first spelling wins); at most 20 tags of 40 characters, no commas. */
 export function cleanTags(tags: string[]): string[] {
@@ -120,15 +123,15 @@ export class VaultItems {
     return {
       id: r.id,
       type: r.type,
-      name: r.name,
-      site: r.site,
-      url: r.url,
+      name: scrubCredentials(r.name),
+      site: stripUserinfo(r.site),
+      url: stripUserinfo(r.url),
       tags: JSON.parse(r.tags_json || "[]"),
       hasNotes: !!s.notes,
       username: r.username,
       hasTotp: !!s.totp,
       keys: JSON.parse(r.keys_json),
-      hosts: JSON.parse(r.hosts_json),
+      hosts: (JSON.parse(r.hosts_json) as string[]).map((h) => stripUserinfo(h)),
       grants: this.grants(r.workspace_id, vaultRef(r.id)),
       createdBy: r.created_by,
       createdAt: r.created_at,
@@ -151,6 +154,8 @@ export class VaultItems {
   private shape(input: VaultItemInput, prev?: { row: Row; secret: Secret }) {
     const name = input.name.trim();
     if (!name) throw new VaultError("give it a name");
+    // names, sites and addresses are plain text that members, agents, previews and the audit log see
+    if (hasEmbeddedCredentials(name)) throw new VaultError(SIGN_IN_IN_NAME);
     let site: string | null = null;
     let url: string | null = null;
     let username: string | null = null;
@@ -158,6 +163,7 @@ export class VaultItems {
     let keys: string[] = [];
     const secret: Secret = {};
     if (input.type === "login") {
+      if (hasUserinfo(input.url) || hasUserinfo(input.site)) throw new VaultError(SIGN_IN_IN_ADDRESS);
       const given = input.site || input.url;
       if (given) {
         site = siteOf(given);
@@ -198,6 +204,7 @@ export class VaultItems {
       secret.values = merged;
       keys = Object.keys(merged);
       const given: string[] = input.hosts ?? (prev ? (JSON.parse(prev.row.hosts_json) as string[]) : []);
+      if (input.hosts?.some((h) => hasUserinfo(h))) throw new VaultError(SIGN_IN_IN_ADDRESS);
       hosts = [...new Set(given.map(hostOf).filter((h): h is string => !!h))];
       site = hosts[0] ?? null;
     } else {
@@ -233,9 +240,9 @@ export class VaultItems {
     const s = this.shape(
       {
         type: r.type,
-        name: patch.name ?? r.name,
-        site: patch.site ?? r.site,
-        url: patch.url !== undefined ? patch.url : r.url,
+        name: patch.name ?? scrubCredentials(r.name),
+        site: patch.site ?? stripUserinfo(r.site),
+        url: patch.url !== undefined ? patch.url : stripUserinfo(r.url),
         username: patch.username !== undefined ? patch.username : r.username,
         password: masked ? undefined : patch.password,
         totp: patch.totp,
@@ -296,6 +303,29 @@ export class VaultItems {
       if (!v) continue;
       this.db.prepare("UPDATE vault_items SET sealed = ? WHERE id = ?").run(this.hub.secrets.seal(v), r.id);
       n++;
+    }
+    if (n) this.version++;
+    return n;
+  }
+
+  /**
+   * Startup: take any `user:password@` an earlier build kept in an item's plain-text name, site, address
+   * or audit line out of it. Returns how many items changed.
+   */
+  scrubSaved(): number {
+    let n = 0;
+    for (const r of this.db.prepare("SELECT id, name, site, url, hosts_json FROM vault_items WHERE name LIKE '%@%' OR site LIKE '%@%' OR url LIKE '%@%' OR hosts_json LIKE '%@%'").all() as Pick<Row, "id" | "name" | "site" | "url" | "hosts_json">[]) {
+      const name = scrubCredentials(r.name);
+      const site = r.site && hasUserinfo(r.site) ? siteOf(stripUserinfo(r.site)) : r.site;
+      const url = stripUserinfo(r.url);
+      const hosts = JSON.stringify((JSON.parse(r.hosts_json) as string[]).map((h) => (hasUserinfo(h) ? (hostOf(stripUserinfo(h)) ?? "") : h)).filter(Boolean));
+      if (name === r.name && site === r.site && url === r.url && hosts === r.hosts_json) continue;
+      this.db.prepare("UPDATE vault_items SET name = ?, site = ?, url = ?, hosts_json = ? WHERE id = ?").run(name, site, url, hosts, r.id);
+      n++;
+    }
+    for (const a of this.db.prepare("SELECT id, item_name FROM vault_audit WHERE item_name LIKE '%://%@%'").all() as { id: string; item_name: string }[]) {
+      const name = scrubCredentials(a.item_name);
+      if (name !== a.item_name) this.db.prepare("UPDATE vault_audit SET item_name = ? WHERE id = ?").run(name, a.id);
     }
     if (n) this.version++;
     return n;
@@ -384,14 +414,14 @@ export class VaultItems {
   audit(workspaceId: string, ref: string, itemName: string, action: VaultAuditLine["action"], agentId: string | null, by: { kind: "user" | "agent" | "system"; id: string | null }, detail = "") {
     this.db
       .prepare("INSERT INTO vault_audit (id, workspace_id, item_ref, item_name, action, agent_id, actor_kind, actor_id, detail, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id("vau"), workspaceId, ref, itemName, action, agentId, by.kind, by.id, this.redactor(workspaceId).redact(detail).slice(0, 500), now());
+      .run(id("vau"), workspaceId, ref, scrubCredentials(itemName), action, agentId, by.kind, by.id, this.redactor(workspaceId).redact(detail).slice(0, 500), now());
   }
 
   history(workspaceId: string, ref?: string, limit = 100): VaultAuditLine[] {
     const rows = (ref
       ? this.db.prepare("SELECT * FROM vault_audit WHERE workspace_id = ? AND item_ref = ? ORDER BY at DESC, rowid DESC LIMIT ?").all(workspaceId, ref, limit)
       : this.db.prepare("SELECT * FROM vault_audit WHERE workspace_id = ? ORDER BY at DESC, rowid DESC LIMIT ?").all(workspaceId, limit)) as Record<string, string | null>[];
-    return rows.map((r) => ({ id: r.id!, itemRef: r.item_ref!, itemName: r.item_name!, action: r.action as VaultAuditLine["action"], agentId: r.agent_id, actorKind: r.actor_kind as VaultAuditLine["actorKind"], actorId: r.actor_id, detail: r.detail ?? "", at: r.at! }));
+    return rows.map((r) => ({ id: r.id!, itemRef: r.item_ref!, itemName: scrubCredentials(r.item_name!), action: r.action as VaultAuditLine["action"], agentId: r.agent_id, actorKind: r.actor_kind as VaultAuditLine["actorKind"], actorId: r.actor_id, detail: r.detail ?? "", at: r.at! }));
   }
 
   // --- redaction --------------------------------------------------------------------------------

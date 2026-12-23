@@ -44,6 +44,7 @@ describe("detectCsvFormat", () => {
     expect(f("Title,URL,Username,Password,Notes,OTPAuth")).toBe("apple");
     expect(f("url,username,password,httpRealm,formActionOrigin,guid,timeCreated,timeLastUsed,timePasswordChanged")).toBe("firefox");
     expect(f("site,login,password,extra")).toBe("generic");
+    expect(f("name,url,username,password,notes,totp")).toBe("bubble-csv");
   });
   it("returns null without a password column", () => {
     expect(f("foo,bar,baz")).toBeNull();
@@ -85,10 +86,27 @@ describe("csvToItems", () => {
     expect(ff.items[0]).toMatchObject({ name: "example.org", site: "example.org", username: "u2" });
     expect(run("url,username,password\n,,pw").items[0]!.name).toBe("Imported login");
   });
-  it("keeps a non-web address in the notes instead of failing", () => {
+  it("keeps a non-web address in the notes instead of failing (without anything before an @)", () => {
     const r = run("name,url,username,password\nApp,android://abc@com.app/,u,p");
     expect(r.items[0]!.url).toBeUndefined();
-    expect(r.items[0]!.notes).toContain("android://abc@com.app/");
+    expect(r.items[0]!.notes).toContain("android://com.app/");
+    expect(r.items[0]!.notes).not.toContain("abc@");
+  });
+  it("drops a sign-in written into an address, and names an item by its host, never its authority", () => {
+    const r = run("name,url,username,password\n,https://alice:hunter2SECRET@example.com/login,alice,pw\nhttps://bob:s3cret@b.example/x,,bob,pw2\n,carol:topSECRET@c.example/path,carol,pw3\n,ftp://dan:ftpSECRET@files.example/,dan,pw4");
+    expect(r.invalid).toEqual([]);
+    expect(r.items[0]).toMatchObject({ name: "example.com", url: "https://example.com/login", username: "alice", password: "pw" });
+    expect(r.items[1]!.name).toBe("https://b.example/x");
+    expect(r.items[2]).toMatchObject({ name: "c.example/path", site: "c.example/path" });
+    expect(r.items[3]!.notes).toBe("Original address: ftp://files.example/");
+    const all = JSON.stringify(r);
+    for (const s of ["hunter2SECRET", "s3cret", "topSECRET", "ftpSECRET"]) expect(all).not.toContain(s);
+  });
+  it("reads other managers' values exactly as they are, apostrophes included", () => {
+    const r = run("name,url,username,password,note\n'=x,https://a.example,'+u,'=secret,'@n\n");
+    expect(r.items[0]).toMatchObject({ name: "'=x", username: "'+u", password: "'=secret", notes: "'@n" });
+    const bw = run("folder,favorite,type,name,notes,fields,reprompt,login_uri,login_username,login_password,login_totp\n,0,login,Mail,,,0,https://m.example,me,''-pw,\n");
+    expect(bw.items[0]!.password).toBe("''-pw");
   });
   it("refuses more than 10,000 rows", () => {
     const rows = Array.from({ length: 10_001 }, () => ["a", "b"]);
@@ -115,5 +133,17 @@ describe("itemsToCsv", () => {
     expect(invalid).toEqual([]);
     expect(items[0]).toMatchObject({ name: "=SUM(A1)", username: "+1", password: "-1", notes: "@x\nmulti, line", totp: "@t" });
     expect(items[1]).toMatchObject({ name: "Ünï 😀", username: "名前", password: 'pa"ss,word' });
+  });
+  it("round-trips values that start with an apostrophe or a formula character, byte for byte", () => {
+    const values = ["'", "''", "'x", "'=secret", "''=x", "=", "=secret", "+1", "-1", "@x", "'+1", "'-1", "'@x", "a'b", "plain"];
+    const csv = itemsToCsv(values.map((v, i) => ({ name: `n${i}`, url: "https://a.example", username: "u", password: v, notes: v, totp: "" })));
+    // every cell a spreadsheet could run as a formula starts with the guard
+    for (const line of csv.split("\r\n").slice(1).filter(Boolean)) expect(line.split(",")[3]).not.toMatch(/^[=+\-@]/);
+    expect(csv).toContain(",''=secret,");
+    expect(csv).toContain(",'=secret,");
+    const { items, invalid } = run(csv);
+    expect(invalid).toEqual([]);
+    expect(items.map((i) => i.password)).toEqual(values);
+    expect(items.map((i) => i.notes)).toEqual(values);
   });
 });

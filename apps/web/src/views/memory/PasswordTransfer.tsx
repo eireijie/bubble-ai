@@ -18,6 +18,7 @@ const FORMAT_NAMES: Record<string, string> = {
   firefox: "Firefox",
   generic: "CSV",
   csv: "CSV",
+  "bubble-csv": "Bubble CSV",
   "bubble-vault": "Bubble backup",
   bubble: "Bubble backup",
 };

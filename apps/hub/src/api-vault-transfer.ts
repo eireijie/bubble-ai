@@ -5,6 +5,7 @@ import { contentDisposition } from "./api.ts";
 import type { Hub } from "./hub.ts";
 import { LoginError } from "./logins.ts";
 import { CsvError, csvToItems, detectCsvFormat, itemsToCsv, parseCsvDetailed, type ImportItem } from "./vault-csv.ts";
+import { scrubCredentials, stripUserinfo } from "./url-userinfo.ts";
 import { VaultError, type VaultItemInput } from "./vault-items.ts";
 import { decryptBackup, encryptBackup, type ExportItem } from "./vault-transfer.ts";
 
@@ -24,6 +25,19 @@ const EXPORT_BODY = z.discriminatedUnion("format", [
 
 type Invalid = { row: number; reason: string };
 type Dupes = z.infer<typeof DUPES>;
+
+/**
+ * Files from other password managers can carry a sign-in inside an address (https://user:pass@host). It's
+ * dropped from every plain-text field before anything is previewed, matched, saved or audited; the
+ * password itself comes in through its own (sealed) field.
+ */
+const withoutUserinfo = (i: ImportItem): ImportItem => {
+  const out: ImportItem = { ...i, name: scrubCredentials(i.name) };
+  if (i.url !== undefined) out.url = stripUserinfo(i.url) || undefined;
+  if (i.site !== undefined) out.site = stripUserinfo(i.site) || undefined;
+  if (i.hosts) out.hosts = i.hosts.map((h) => stripUserinfo(h));
+  return out;
+};
 
 const hostOfUrl = (u?: string) => {
   try {
@@ -73,8 +87,9 @@ export function registerVaultTransferApi(app: FastifyInstance, hub: Hub, h: Help
   };
 
   /** Dry run: counts and a preview, no writes. Real run: add / update / skip each item. */
-  const run = (c: Caller, items: ImportItem[], invalid: Invalid[], dryRun: boolean, duplicates: Dupes, format: string, rowOf: (i: number) => number) => {
+  const run = (c: Caller, given: ImportItem[], invalid: Invalid[], dryRun: boolean, duplicates: Dupes, format: string, rowOf: (i: number) => number) => {
     const ws = c.workspaceId;
+    const items = given.map(withoutUserinfo);
     if (dryRun) {
       const preview: { name: string; site: string | null; username: string | null; type: string; duplicate: boolean }[] = [];
       let dupes = 0;

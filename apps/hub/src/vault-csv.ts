@@ -1,3 +1,5 @@
+import { scrubCredentials, stripUserinfo } from "./url-userinfo.ts";
+
 /**
  * CSV for the Vault, pure functions: a careful RFC 4180 reader, a guess at which password manager made
  * a file, the mapping from rows to importable items, and the writer for Bubble's own CSV export.
@@ -11,7 +13,7 @@ export class CsvError extends Error {
 
 export const MAX_CSV_ROWS = 10_000;
 
-export type CsvFormat = "chrome" | "1password" | "bitwarden" | "apple" | "firefox" | "generic";
+export type CsvFormat = "bubble-csv" | "chrome" | "1password" | "bitwarden" | "apple" | "firefox" | "generic";
 
 export interface CsvColumns {
   name?: number;
@@ -144,7 +146,8 @@ export function detectCsvFormat(headers: string[]): { format: CsvFormat; columns
   }
   if (columns.password === undefined) return null;
   let format: CsvFormat = "generic";
-  if (has("login_uri") || has("login_password")) format = "bitwarden";
+  if (h.join(",") === BUBBLE_HEADER) format = "bubble-csv";
+  else if (has("login_uri") || has("login_password")) format = "bitwarden";
   else if (has("favorite") || has("archived") || (has("otpauth") && has("title") && has("url") && has("tags"))) format = "1password";
   else if (has("title") && has("url") && has("username") && has("password") && has("notes") && has("otpauth")) format = "apple";
   else if (has("url") && has("username") && has("password") && has("httprealm")) format = "firefox";
@@ -152,8 +155,26 @@ export function detectCsvFormat(headers: string[]): { format: CsvFormat; columns
   return { format, columns };
 }
 
-const GUARDED = /^[=+\-@\t\r]/;
+/** The header of Bubble's own CSV export, which alone gets its formula guard taken off on the way back in. */
+const BUBBLE_HEADER = "name,url,username,password,notes,totp";
+
+/**
+ * Formula guard, reversible: Bubble's export puts a ' before a value a spreadsheet would run as a formula
+ * (=, +, -, @, tab, return) and before one that already starts with ', so taking exactly one ' off on
+ * import gives back the value as saved ('=secret → ''=secret → '=secret). Other managers' files are read
+ * as they are: their values aren't guarded by this rule, so nothing is taken off.
+ */
+const GUARDED = /^[=+\-@\t\r']/;
 const unguard = (s: string) => (s.startsWith("'") && GUARDED.test(s.slice(1)) ? s.slice(1) : s);
+
+/** The part of an address a name can use: its host, never the user:password@ before it. */
+const hostnameOf = (url: string) => {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return "";
+  }
+};
 
 function hostLike(s: string): boolean {
   return /^[^\s/@:]+\.[^\s/@:]+(:\d+)?(\/\S*)?$/.test(s) || /^localhost(:\d+)?(\/\S*)?$/i.test(s);
@@ -162,20 +183,22 @@ function hostLike(s: string): boolean {
 /** Turn data rows (header excluded) into items; rows that can't be imported are listed with why. */
 export function csvToItems(
   rows: string[][],
-  mapping: { columns: CsvColumns },
+  mapping: { columns: CsvColumns; format?: CsvFormat },
   numbers?: number[],
 ): { items: ImportItem[]; invalid: { row: number; reason: string }[] } {
   if (rows.length > MAX_CSV_ROWS) throw new CsvError(`That file has more than ${MAX_CSV_ROWS.toLocaleString("en-US")} rows; split it into smaller files.`);
   const c = mapping.columns;
+  const read = mapping.format === "bubble-csv" ? unguard : (v: string) => v;
   const items: ImportItem[] = [];
   const invalid: { row: number; reason: string }[] = [];
   rows.forEach((cells, i) => {
     const row = numbers?.[i] ?? i + 2;
-    const get = (k: keyof CsvColumns) => (c[k] === undefined ? "" : unguard(cells[c[k]!] ?? "").trim());
-    const raw = (k: keyof CsvColumns) => (c[k] === undefined ? "" : unguard(cells[c[k]!] ?? ""));
+    const get = (k: keyof CsvColumns) => (c[k] === undefined ? "" : read(cells[c[k]!] ?? "").trim());
+    const raw = (k: keyof CsvColumns) => (c[k] === undefined ? "" : read(cells[c[k]!] ?? ""));
     const type = get("type").toLowerCase();
     const notes = raw("notes");
-    let name = get("name");
+    // a name, site or address is plain text people and agents see: a sign-in written into one is dropped
+    let name = scrubCredentials(get("name"));
     if (type && type !== "login" && type !== "note" && type !== "securenote") {
       invalid.push({ row, reason: `${type} items can't be imported (only logins and notes).` });
       return;
@@ -187,7 +210,7 @@ export function csvToItems(
       return;
     }
     const password = raw("password");
-    const addr = get("url");
+    const addr = stripUserinfo(get("url"));
     const username = get("username");
     if (!password) {
       invalid.push({ row, reason: "no password in this row" });
@@ -210,7 +233,7 @@ export function csvToItems(
     const totp = get("totp");
     if (totp) item.totp = totp;
     Object.assign(item, tagsOf(get("tags")));
-    name = name || item.site || (item.url ? item.url.replace(/^https?:\/\//i, "").replace(/\/.*$/, "") : "") || username || "Imported login";
+    name = name || item.site || (item.url ? hostnameOf(item.url) : "") || username || "Imported login";
     item.name = name.slice(0, 200);
     items.push(item);
   });
