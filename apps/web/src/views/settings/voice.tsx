@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api.ts";
 import { Button, Input } from "../../components/ui.tsx";
+import { Play, Square } from "lucide-react";
 import { createSpeaker, DEFAULT_VOICE, inDesktopApp, type VoiceSettings, type VoiceSpeaker } from "../../voice/providers.ts";
+import { callPrefs, LANGUAGES, setCallPrefs, useCallPrefs } from "../../voice/prefs.ts";
+import { sampleText, speechLanguage } from "../../voice/voices.ts";
+import { SpeedControl } from "../../voice/SpeedControl.tsx";
 import { Card, Row, Select } from "./parts.tsx";
 
 type Result = { ok: boolean; text: string } | null;
@@ -57,31 +61,39 @@ function useMicTest() {
   return { testing, level, result, start };
 }
 
-function useSpeakerTest(engine: VoiceSettings["speak"]) {
-  const [testing, setTesting] = useState(false);
+/**
+ * A short sample in the chosen voice type, call language and speed. Pressing it again (or leaving the
+ * page) stops it at once; a new preview always stops the one before.
+ */
+export function useVoicePreview(engine: VoiceSettings["speak"]) {
+  const [playing, setPlaying] = useState(false);
   const [result, setResult] = useState<Result>(null);
   const speaker = useRef<VoiceSpeaker | null>(null);
   const run = useRef(0);
-  useEffect(() => () => { run.current++; speaker.current?.cancel(); }, []);
-  const start = async () => {
+  useEffect(() => () => { run.current++; speaker.current?.cancel(); speaker.current = null; }, []);
+  const stop = () => { run.current++; speaker.current?.cancel(); speaker.current = null; setPlaying(false); };
+  const toggle = async () => {
+    if (playing) return stop();
     const current = ++run.current;
     speaker.current?.cancel();
-    setTesting(true); setResult(null);
+    setPlaying(true); setResult(null);
     try {
-      speaker.current = createSpeaker(engine, undefined, "test");
-      await speaker.current.speak("Hello! This is how your agents will sound.", () => {});
+      const prefs = callPrefs();
+      const lang = speechLanguage(prefs.language, navigator.language);
+      speaker.current = createSpeaker(engine, undefined, "preview", () => callPrefs().speed, { language: () => callPrefs().language });
+      await speaker.current.speak(sampleText(lang, "Bubble"), () => {});
       if (current === run.current) setResult({ ok: true, text: "Did you hear it? If not, check your volume." });
     } catch (e) { if (current === run.current) setResult({ ok: false, text: (e as Error).message }); }
-    finally { if (current === run.current) setTesting(false); }
+    finally { if (current === run.current) { setPlaying(false); speaker.current = null; } }
   };
-  return { testing, result, start };
+  return { playing, result, toggle, stop };
 }
 
 function Outcome({ result }: { result: Result }) {
   return <p role="status" className={result ? `text-xs ${result.ok ? "text-muted" : "text-bad"}` : "sr-only"}>{result?.text}</p>;
 }
 
-const ENGINE: Record<string, string> = { device: "On this device", openai: "OpenAI", elevenlabs: "ElevenLabs" };
+const ENGINE: Record<string, string> = { device: "On this device", neural: "Natural", openai: "OpenAI", elevenlabs: "ElevenLabs" };
 
 /** What the Voice row says: the engine that speaks. */
 export function VoiceValue() {
@@ -98,7 +110,8 @@ export function VoicePage() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const mic = useMicTest();
-  const speakerTest = useSpeakerTest(settings.speak);
+  const preview = useVoicePreview(settings.speak);
+  const prefs = useCallPrefs();
   useEffect(() => { api<VoiceSettings>("GET", "/api/voice/settings").then((s) => { setSettings(s); setSaved(s); setLoaded(true); }, (e) => setMessage(e.message)); }, []);
   const save = async () => {
     setSaving(true); setMessage("");
@@ -116,7 +129,7 @@ export function VoicePage() {
   return <div className="space-y-4">
     <Card>
       <Row label="Listening"><Select label="Listening engine" disabled={!loaded} value={listen} onChange={(listen) => setSettings({ ...settings, listen: listen as VoiceSettings["listen"] })}>{!inDesktopApp() && <option value="device">On this device</option>}<option value="openai">OpenAI (online)</option></Select></Row>
-      <Row label="Speaking"><Select label="Speaking engine" disabled={!loaded} value={settings.speak} onChange={(speak) => setSettings({ ...settings, speak: speak as VoiceSettings["speak"] })}><option value="device">On this device</option><option value="openai">OpenAI (online)</option><option value="elevenlabs">ElevenLabs (online)</option></Select></Row>
+      <Row label="Speaking"><Select label="Speaking engine" disabled={!loaded} value={settings.speak} onChange={(speak) => setSettings({ ...settings, speak: speak as VoiceSettings["speak"] })}><option value="device">On this device</option><option value="neural">Natural (online, free)</option><option value="openai">OpenAI (online)</option><option value="elevenlabs">ElevenLabs (online)</option></Select></Row>
       {usesOpenai && <Row label={needOpenai ? "OpenAI key (needed)" : "OpenAI key"}><Input aria-label="OpenAI API key" type="password" autoComplete="off" disabled={!loaded} value={settings.openaiKey} onChange={(e) => setSettings({ ...settings, openaiKey: e.target.value })} /></Row>}
       {usesEleven && <Row label={needEleven ? "ElevenLabs key (needed)" : "ElevenLabs key"}><Input aria-label="ElevenLabs API key" type="password" autoComplete="off" disabled={!loaded} value={settings.elevenlabsKey} onChange={(e) => setSettings({ ...settings, elevenlabsKey: e.target.value })} /></Row>}
     </Card>
@@ -125,11 +138,15 @@ export function VoicePage() {
       {message && <p role="status" className="text-sm text-muted">{message}</p>}
     </div>
     <Card>
+      <Row label="Language"><Select label="Call language" value={prefs.language} onChange={(language) => { preview.stop(); setCallPrefs({ language }); }}>{LANGUAGES.map(([tag, name]) => <option key={tag} value={tag}>{name}</option>)}</Select></Row>
+      <Row label="Speed"><SpeedControl value={prefs.speed} onChange={(speed) => setCallPrefs({ speed })} className="w-full max-w-[320px]" /></Row>
+      <Row label="Preview" hint={preview.result && <Outcome result={preview.result} />}><Button onClick={preview.toggle} aria-pressed={preview.playing}>{preview.playing ? <><Square size={14} aria-hidden />Stop</> : <><Play size={14} aria-hidden />Preview voice</>}</Button></Row>
+    </Card>
+    <Card>
       <Row label="Microphone" hint={(mic.testing || mic.result) && <>
         {mic.testing && <span className="mt-1.5 block h-1.5 w-40 max-w-full overflow-hidden rounded-full bg-chip" aria-hidden><span className="block h-full rounded-full bg-accent" style={{ width: `${Math.round(mic.level * 100)}%` }} /></span>}
         <Outcome result={mic.result} />
       </>}><Button disabled={mic.testing} onClick={mic.start}>{mic.testing ? "Listening…" : "Test microphone"}</Button></Row>
-      <Row label="Speaker" hint={speakerTest.result && <Outcome result={speakerTest.result} />}><Button disabled={speakerTest.testing} onClick={speakerTest.start}>{speakerTest.testing ? "Playing…" : "Test speaker"}</Button></Row>
     </Card>
   </div>;
 }

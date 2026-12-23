@@ -25,10 +25,10 @@ describe("recommendVoices", () => {
     expect(names).not.toContain("Thomas");
     expect(names.length).toBeLessThanOrEqual(4);
   });
-  it("puts same-language other regions after the exact region and compact voices last", () => {
+  it("puts the exact region first and leaves low-quality compact voices out (they stay under All voices)", () => {
     const names = recommendVoices(list, "en-GB", 10).map((x) => x.name);
     expect(names[0]).toBe("Daniel");
-    expect(names[names.length - 1]).toBe("Tessa (Compact)");
+    expect(names).not.toContain("Tessa (Compact)");
   });
   it("falls back to any non-novelty voice when nothing speaks the language", () => {
     expect(recommendVoices(list, "ja-JP", 2).map((x) => x.name)).not.toContain("Zarvox");

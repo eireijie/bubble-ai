@@ -166,6 +166,12 @@ export const RunRequest = z.object({
   bare: z.boolean().optional(),
   /** the chat this run answers in (a new one after a quiet break): its harness session is that chat's own */
   conversation: z.string().max(64).optional(),
+  /**
+   * A side question asked on a voice call while the agent's longer work goes on. It answers in its own
+   * thread (so its own harness session) and the device runs it beside that work instead of after it.
+   * Devices from before this ignore it and run it after.
+   */
+  aside: z.boolean().optional(),
   /** run on this model instead of the agent's own (background checks) */
   model: z.string().max(MAX_MODEL_ID_LENGTH).optional(),
   /** and with this reasoning effort */

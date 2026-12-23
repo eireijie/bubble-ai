@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import { ChevronDown, ChevronRight, Mic, MicOff, PhoneOff } from "lucide-react";
+import { ChevronDown, ChevronRight, Clock3, Mic, MicOff, PhoneOff } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
 import { defaultAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api, observeEvents } from "../api.ts";
@@ -9,9 +9,11 @@ import { cx } from "../components/ui.tsx";
 import { familyColor } from "../ghostFamily.ts";
 import { VoiceCall, INITIAL_CALL, type CallState } from "./call.ts";
 import { callFacts, type CallFacts } from "./facts.ts";
-import { callPrefs, LANGUAGES, setCallPrefs, SPEEDS, speedLabel, useCallPrefs } from "./prefs.ts";
-import { MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
-import { createListener, createSpeaker, effectiveListen, inDesktopApp, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
+import { callPrefs, LANGUAGES, setCallPrefs, useCallPrefs } from "./prefs.ts";
+import { SpeedControl } from "./SpeedControl.tsx";
+import { explainsItself, MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
+import { createListener, createSpeaker, effectiveListen, inDesktopApp, listenPlan, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
+import { SpeechClips } from "./playback.ts";
 import "./voice.css";
 
 /** One line said on the call, for the transcript and the record left in the chat. */
@@ -28,7 +30,7 @@ export function micHelp(agentName: string, desktop = inDesktopApp()): string {
 }
 
 /** When no listening engine works, the card says what to set up instead of blaming the microphone. */
-export const micCardText = (agentName: string, error: string) => (error === NEEDS_KEY_DESKTOP || error === NEEDS_KEY_BROWSER || error === MIC_NEEDS_SECURE ? error : micHelp(agentName));
+export const micCardText = (agentName: string, error: string) => (explainsItself(error) ? error : micHelp(agentName));
 
 /** In the desktop app, ask the computer for the microphone, or open its Microphone settings when it was already refused. */
 async function askForMicrophone() {
@@ -58,30 +60,52 @@ export function CallScreen({ agent, channelId, mention = false, onClose }: { age
     if (!micAvailable()) { setState({ ...INITIAL_CALL, error: MIC_NEEDS_SECURE, needsMic: true, phase: "error" }); return; }
     if (offline) return;
     let disposed = false;
+    let dropAudio = () => {};
     const unsubscribe = observeEvents((e) => call.current?.event(e));
     void api<VoiceSettings>("GET", "/api/voice/settings").then(async (settings) => {
       if (disposed) return;
-      // the voice and speed are read at every reply, so changing them in the agent panel is heard right away
-      let current: VoiceSpeaker | null = null;
-      const speaker: VoiceSpeaker = {
-        speak(text, level) { current?.cancel(); current = createSpeaker(settings.speak, voiceRef.current, agent.handle, () => callPrefs().speed); return current.speak(text, level); },
-        cancel() { current?.cancel(); },
-        // fetched audio is shared across speakers, so a fresh one can warm it up
-        prepare(text) { createSpeaker(settings.speak, voiceRef.current, agent.handle).prepare?.(text); },
+      // the voice and speed are read at every reply, so changing them in the agent panel is heard right away;
+      // one speaker per voice, all sharing this call's audio, so a piece fetched ahead is the one that plays
+      // and a barge-in drops every piece still being made
+      const clips = new SpeechClips<ArrayBuffer>();
+      let current: { voice: string; speaker: VoiceSpeaker } | null = null;
+      const speakerNow = () => {
+        const voice = JSON.stringify(voiceRef.current ?? {});
+        if (current?.voice !== voice) {
+          current?.speaker.cancel();
+          current = { voice, speaker: createSpeaker(settings.speak, voiceRef.current, agent.handle, () => callPrefs().speed, { clips, language: () => callPrefs().language }) };
+        }
+        return current.speaker;
       };
+      const speaker: VoiceSpeaker = {
+        speak: (text, level) => speakerNow().speak(text, level),
+        cancel() { current?.speaker.cancel(); clips.abortPending(); },
+        prepare: (text) => speakerNow().prepare?.(text),
+      };
+      dropAudio = () => clips.clear();
+      const engine = effectiveListen(settings);
       const session = new VoiceCall({
-        agentId: agent.id, channelId, cloudListening: effectiveListen(settings) === "openai",
+        agentId: agent.id, channelId, cloudListening: engine === "openai",
+        // a cloud voice plays through the page, so echo cancellation covers it and any sound over it is
+        // the person; the computer's own voice doesn't, so there the call waits to hear the words
+        cutOnVoice: engine === "native" && settings.speak !== "device",
         listener: (cb) => createListener(settings, cb, () => callPrefs().language),
         speaker,
-        send: (body) => api("POST", `/api/channels/${channelId}/messages`, { body: mention ? `@${agent.handle} ${body}` : body, voice: true }),
+        // a side question (asked while work goes on in the background) is answered beside that work
+        send: (body, o) => api("POST", `/api/channels/${channelId}/messages`, { body: mention ? `@${agent.handle} ${body}` : body, voice: true, ...(o?.aside ? { aside: true } : {}) }),
         update: setState,
         messages: () => useStore.getState().messages[channelId] ?? [],
-        refresh: () => useStore.getState().loadChannel(channelId),
+        thread: (rootId) => useStore.getState().threads[rootId] ?? [],
+        refresh: async (threads) => {
+          const { loadChannel, loadThread } = useStore.getState();
+          await Promise.all([loadChannel(channelId), ...threads.map((root) => loadThread(channelId, root))]);
+        },
+        stopWork: (messageIds, keep = []) => api("POST", "/api/voice/stop", { agentId: agent.id, channelId, messageIds: messageIds.slice(-50), ...(keep.length ? { keep: keep.slice(-20) } : {}) }),
       });
       call.current = session;
       if (useStore.getState().connected) await session.start(); else session.disconnect();
     }).catch((e) => { if (!disposed) setState((s) => ({ ...s, error: e.message })); });
-    return () => { disposed = true; unsubscribe(); call.current?.stop(); call.current = null; };
+    return () => { disposed = true; unsubscribe(); call.current?.stop(); call.current = null; dropAudio(); };
   }, [agent.id, channelId, offline, attempt, mention]);
   useEffect(() => {
     const startedAt = state.startedAt;
@@ -128,7 +152,7 @@ export function CallCard({ agent, state, facts, lines, transcript, onMute, onRet
   agent: Agent; state: CallState; facts: CallFacts; lines: CallLine[]; transcript: boolean;
   onMute(): void; onRetry(): void; onEnd(): void;
 }) {
-  const { offline, phase, paused, failed, micTrouble, label, activity, timer } = facts;
+  const { offline, phase, paused, failed, micTrouble, label, activity, timer, background } = facts;
   const look = agent.settings.appearance ?? defaultAppearance(agent.handle);
   const color = familyColor(look, agent.handle);
   const level = state.speaking ? state.speechLevel : state.micLevel;
@@ -148,6 +172,13 @@ export function CallCard({ agent, state, facts, lines, transcript, onMute, onRet
         <button type="button" onClick={onMute} aria-label={state.muted ? "Unmute" : "Mute"} aria-pressed={state.muted} title={state.muted ? "Unmute" : "Mute"} disabled={offline || (!state.ready && !state.muted)} className={cx("call-btn grid size-11 shrink-0 place-items-center rounded-full text-ink disabled:opacity-40", state.muted ? "bg-side-active" : "bg-hover hover:bg-side-active")}>{state.muted ? <MicOff size={19} strokeWidth={1.7} /> : <Mic size={19} strokeWidth={1.7} />}</button>
         <button type="button" onClick={onEnd} aria-label="End call" title="End call" className="call-btn grid size-11 shrink-0 place-items-center rounded-full bg-[#e5484d] text-white hover:bg-[#d93d42]"><PhoneOff size={19} strokeWidth={1.8} /></button>
       </div>
+
+      {background && (
+        <div className="flex h-8 items-center gap-1.5 border-t border-line px-3.5 text-xs text-muted" aria-live="polite">
+          <Clock3 size={12} strokeWidth={1.8} aria-hidden className="shrink-0" />
+          <span className="truncate">{background}</span>
+        </div>
+      )}
 
       {(micTrouble || failed || paused) && (
         <div className="flex flex-col gap-2.5 border-t border-line px-3.5 py-3 text-[13px] leading-5 text-muted" role="alert">
@@ -184,15 +215,13 @@ export function CallCard({ agent, state, facts, lines, transcript, onMute, onRet
  */
 export function CallOptions() {
   const prefs = useCallPrefs();
-  const speedPct = ((prefs.speed - SPEEDS[0]) / (SPEEDS[SPEEDS.length - 1] - SPEEDS[0])) * 100;
   const check = "size-4 accent-[var(--wisp)]";
   return (
     <div className="flex flex-col gap-3 text-[14px]" role="group" aria-label="Calls">
-      <label className="flex items-center gap-3">
-        <span className="w-[52px] shrink-0">Speed</span>
-        <input type="range" min={0} max={SPEEDS.length - 1} step={1} value={Math.max(0, SPEEDS.indexOf(prefs.speed))} onChange={(e) => setCallPrefs({ speed: SPEEDS[Number(e.target.value)] })} aria-label="Speed" className="call-range min-w-0 flex-1" style={{ "--pct": `${speedPct}%` } as CSSProperties} />
-        <span className="w-10 shrink-0 text-right text-[13px] tabular-nums text-muted">{speedLabel(prefs.speed)}</span>
-      </label>
+      <div className="flex items-start gap-3">
+        <span className="w-[52px] shrink-0 pt-0.5">Speed</span>
+        <SpeedControl value={prefs.speed} onChange={(speed) => setCallPrefs({ speed })} className="flex-1" />
+      </div>
       <label className="flex items-center justify-between gap-3">
         <span>Language</span>
         <span className="relative">

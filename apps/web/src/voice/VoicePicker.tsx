@@ -5,40 +5,25 @@ import { api } from "../api.ts";
 import { MoreOptions } from "../components/MoreOptions.tsx";
 import { Button, cx, Input } from "../components/ui.tsx";
 import { Select } from "../views/settings/parts.tsx";
-import { createSpeaker, deviceVoices, ELEVEN_VOICES, OPENAI_VOICES, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
+import { neuralVoicesFor } from "@bubble-ai/core";
+import { createSpeaker, deviceVoices, ELEVEN_VOICES, neuralVoiceFor, OPENAI_VOICES, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
+import { callPrefs } from "./prefs.ts";
+import { isRoboticVoice, rankVoices, sampleText, speechLanguage } from "./voices.ts";
 
 export interface VoiceInfo { name: string; lang: string; voiceURI: string; localService?: boolean; default?: boolean }
 
-// The macOS novelty voices. They are fun, but nobody wants one as a helper's everyday voice.
-const NOVELTY = new Set(["albert", "bad news", "bahh", "boing", "bubbles", "cellos", "good news", "jester", "organ", "superstar", "trinoids", "whisper", "wobble", "zarvox", "fred", "junior", "ralph", "kathy"]);
-
 const normTag = (tag: string) => tag.replace("_", "-").toLowerCase();
 const baseOf = (tag: string) => normTag(tag).split("-")[0];
-/** "Eddy (English (US))" -> "eddy": the voice's own name, without the language suffix. */
-const bareName = (name: string) => name.replace(/\s*\(.*$/, "").trim().toLowerCase();
 
-export function isNovelty(voice: Pick<VoiceInfo, "name">) { return NOVELTY.has(bareName(voice.name)); }
+/** The old novelty and low-quality voices (Zarvox, Albert, compact, eSpeak): kept out of recommendations. */
+export function isNovelty(voice: Pick<VoiceInfo, "name"> & Partial<VoiceInfo>) { return isRoboticVoice({ lang: "", voiceURI: "", ...voice }); }
 
-function quality(name: string) {
-  if (/natural|enhanced|premium/i.test(name)) return 4;
-  if (/compact/i.test(name)) return -3;
-  return 0;
-}
-
-/** A short, friendly list for a person's language: same region first, then good-sounding local voices. */
+/**
+ * A short, friendly list for a person's language: natural-sounding voices (Premium, Enhanced, Siri,
+ * Natural, Online) first, novelty and robotic ones left out (they're still under All voices).
+ */
 export function recommendVoices<T extends VoiceInfo>(voices: T[], language: string, count = 4): T[] {
-  const tag = normTag(language || "en"), base = baseOf(tag);
-  const usable = voices.filter((v) => !isNovelty(v));
-  const sameBase = usable.filter((v) => baseOf(v.lang) === base);
-  const pool = sameBase.length ? sameBase : usable;
-  const score = (v: T) => (normTag(v.lang) === tag ? 8 : 0) + (v.localService ? 2 : 0) + (v.default ? 2 : 0) + quality(v.name);
-  const seen = new Set<string>();
-  return pool
-    .map((v, i) => ({ v, i, s: score(v) }))
-    .sort((a, b) => b.s - a.s || a.i - b.i)
-    .map((x) => x.v)
-    .filter((v) => { const key = bareName(v.name); if (seen.has(key)) return false; seen.add(key); return true; })
-    .slice(0, count);
+  return rankVoices(voices, language || "en", { limit: count });
 }
 
 /** Search by name and narrow to one language. An empty `lang` means every language. */
@@ -97,7 +82,8 @@ export function VoicePicker({ agent, value, onChange, onLevel, bare = false }: {
   const [showAll, setShowAll] = useState(false);
   const speaker = useRef<VoiceSpeaker | null>(null);
   const generation = useRef(0);
-  const language = typeof navigator === "undefined" ? "en" : navigator.language || "en";
+  // the call's language when one is set, so the voices offered (and the sample) speak it
+  const language = speechLanguage(callPrefs().language, typeof navigator === "undefined" ? undefined : navigator.language);
   useEffect(() => {
     const update = () => setVoices(deviceVoices());
     window.speechSynthesis?.addEventListener("voiceschanged", update);
@@ -112,9 +98,10 @@ export function VoicePicker({ agent, value, onChange, onLevel, bare = false }: {
     if (playing === id) { setPlaying(null); onLevel(undefined); return; }
     setPlaying(id); setError("");
     try {
-      // Preview never constructs a listener or requests the microphone.
-      speaker.current = createSpeaker(engine, { ...value, [engine]: id }, agent.handle);
-      await speaker.current.speak(`Hi, I'm ${agent.name}. It's lovely to hear from you!`, (level) => { if (current === generation.current) onLevel(level); });
+      // Preview never constructs a listener or requests the microphone. It speaks as a call would:
+      // in the call's language, at the call's speed.
+      speaker.current = createSpeaker(engine, { ...value, [engine]: id }, agent.handle, () => callPrefs().speed, { language: () => callPrefs().language });
+      await speaker.current.speak(sampleText(language, agent.name), (level) => { if (current === generation.current) onLevel(level); });
     } catch (e) { if (current === generation.current) setError((e as Error).message); }
     finally { if (current === generation.current) { setPlaying(null); onLevel(undefined); } }
   };
@@ -135,6 +122,11 @@ export function VoicePicker({ agent, value, onChange, onLevel, bare = false }: {
   if (engine === "device") {
     const picked = selected && !recommended.some((v) => v.voiceURI === selected) ? voices.find((v) => v.voiceURI === selected) : undefined;
     choices = [auto, ...(picked ? [asChoice(picked)] : []), ...recommended.map(asChoice)];
+  } else if (engine === "neural") {
+    // the natural voices that speak this language; the automatic one is named so it's clear what it is
+    const automatic = neuralVoiceFor(undefined, language, agent.handle);
+    const named = neuralVoicesFor(language);
+    choices = [{ ...auto, detail: `${named.find((v) => v.id === automatic)?.name ?? "A natural voice"}, picked for this agent` }, ...named.map((v) => ({ id: v.id, label: v.name, detail: languageLabel(v.lang, language) }))];
   } else if (engine === "openai") choices = [auto, ...OPENAI_VOICES.map((v) => ({ id: v, label: v[0].toUpperCase() + v.slice(1) }))];
   else choices = [auto, ...ELEVEN_VOICES.map((v) => ({ id: v.id, label: v.name }))];
   // A saved voice this browser no longer lists still shows up, so the choice is never hidden.
@@ -143,7 +135,7 @@ export function VoicePicker({ agent, value, onChange, onLevel, bare = false }: {
   return <section id="voice-picker" className="space-y-3">
     {!bare && <h4 className="text-sm font-semibold">Voice</h4>}
     {!bare && <p className="text-xs text-muted">Choose how {agent.name} sounds. Press Listen to hear a voice before you pick it. Calls use the voice type you choose in <a href="#/settings/voice" className="underline">Settings → Notifications → Voice</a>.</p>}
-    <Select label="Voice type to choose from" value={engine} disabled={playing !== null} onChange={(v) => switchEngine(v as VoiceSettings["speak"])}><option value="device">On this device (free)</option><option value="openai">OpenAI (online)</option><option value="elevenlabs">ElevenLabs (online)</option></Select>
+    <Select label="Voice type to choose from" value={engine} disabled={playing !== null} onChange={(v) => switchEngine(v as VoiceSettings["speak"])}><option value="device">On this device (free)</option><option value="neural">Natural (online, free)</option><option value="openai">OpenAI (online)</option><option value="elevenlabs">ElevenLabs (online)</option></Select>
     {engine === "device" && <h5 className="text-xs font-medium text-muted">Recommended for you</h5>}
     <Choices label={`${agent.name}'s voice`} choices={choices} selected={selected} playing={playing} onSelect={(id) => onChange({ ...value, [engine]: id })} onListen={preview} />
     {engine === "device" && voices.length === 0 && <p className="text-xs text-muted">This device hasn't listed any voices yet. Try again in a moment.</p>}

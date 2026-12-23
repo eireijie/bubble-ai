@@ -1,11 +1,15 @@
-import type { AgentSettings } from "@bubble-ai/core";
+import { defaultNeuralVoice, isNeuralVoice, neuralVoiceLang, type AgentSettings } from "@bubble-ai/core";
 import { getToken } from "../api.ts";
-import { voiceIndex } from "./text.ts";
-import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenPlan } from "./engine.ts";
+import { speechPieces, voiceIndex } from "./text.ts";
+import { playPieces, SpeechClips } from "./playback.ts";
+import { clampSpeed, pickDeviceVoice, speechLanguage, speedPlan, voiceMatchesLanguage, whisperLanguage } from "./voices.ts";
+import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenEngine, type ListenPlan } from "./engine.ts";
+import { listenBridge, listenOnMac } from "./native.ts";
 
 export interface VoiceSettings {
   listen: "device" | "openai";
-  speak: "device" | "openai" | "elevenlabs";
+  /** "neural": natural online voices through the hub, no key; this device's own voice when they can't be reached */
+  speak: "device" | "openai" | "elevenlabs" | "neural";
   openaiKey: string;
   elevenlabsKey: string;
 }
@@ -40,14 +44,15 @@ const recognitionClass = () => {
   const w = window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition;
 };
-// The desktop app has no speech service behind the browser's recognition, so it can only listen through OpenAI (with a key).
+// The desktop app has no speech service behind the browser's recognition: it listens through the Mac's
+// own recogniser (native.ts) where it has one, else through OpenAI (with a key).
 export const inDesktopApp = () => typeof window !== "undefined" && !!window.wispDesktop;
 export function canRecognize() { return !inDesktopApp() && !!recognitionClass(); }
 export const hasOpenaiKey = (settings: Pick<VoiceSettings, "openaiKey">) => !!settings.openaiKey;
 /** The engine that will really listen, and what to set up when none can. */
 export const listenPlan = (settings: Pick<VoiceSettings, "listen" | "openaiKey">): ListenPlan =>
-  planListening({ chosen: settings.listen, desktop: inDesktopApp(), recognition: !!recognitionClass(), hasKey: hasOpenaiKey(settings) });
-export const effectiveListen = (settings: Pick<VoiceSettings, "listen" | "openaiKey">): VoiceSettings["listen"] => listenPlan(settings).engine;
+  planListening({ chosen: settings.listen, desktop: inDesktopApp(), recognition: !!recognitionClass(), hasKey: hasOpenaiKey(settings), native: !!listenBridge() });
+export const effectiveListen = (settings: Pick<VoiceSettings, "listen" | "openaiKey">): ListenEngine => listenPlan(settings).engine;
 export function deviceVoices() { return window.speechSynthesis?.getVoices().slice().sort((a, b) => a.voiceURI.localeCompare(b.voiceURI)) ?? []; }
 
 async function voiceRequest(body: unknown, signal: AbortSignal): Promise<Response> {
@@ -61,6 +66,10 @@ async function voiceRequest(body: unknown, signal: AbortSignal): Promise<Respons
 
 /** How long a pause ends a turn. Shorter cuts people off mid-thought; longer feels laggy. */
 const SILENCE_MS = 550;
+/** After the last words the browser heard, how long before the turn is sent: still words in the air… */
+export const END_AFTER_WORDS_MS = 400;
+/** …or words the browser has already called final (it has heard the silence after them). */
+export const END_AFTER_FINAL_MS = 150;
 
 /** Shared capture with echo cancellation, real mic levels, and short-silence detection. */
 class Microphone {
@@ -122,6 +131,8 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
   let maxTurn: ReturnType<typeof setTimeout> | undefined;
   let idleRecording: ReturnType<typeof setInterval> | undefined;
   let talking = false, capturedSpeech = false;
+  let stopNative: (() => void) | undefined;
+  let nativeAbort: AbortController | undefined;
   let finishStarting: (() => void) | undefined;
   let transcriptions = Promise.resolve();
   const requests = new Set<AbortController>();
@@ -131,6 +142,8 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
     talking = false; capturedSpeech = false;
     if (recognition) { recognition.onstart = recognition.onend = recognition.onresult = recognition.onerror = null; recognition.abort(); recognition = undefined; }
     finishStarting?.(); finishStarting = undefined;
+    nativeAbort?.abort(); nativeAbort = undefined;
+    stopNative?.(); stopNative = undefined;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     recorder = undefined;
     requests.forEach((r) => r.abort()); requests.clear();
@@ -145,6 +158,7 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
       if (plan.problem) throw new Error(plan.problem);
       active = true;
       const current = ++generation;
+      const abort = nativeAbort = new AbortController();
       try {
         const stream = await mic.start(callbacks.level, (voiceActive) => {
           if (!active || generation !== current) return;
@@ -155,6 +169,18 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
           if (!talking && recorder?.state === "recording") recorder.stop();
         });
         if (!stream || !active || generation !== current) return;
+        if (engine === "native") {
+          const alive = () => active && current === generation;
+          const off = await listenOnMac({
+            bridge: listenBridge()!, stream, language: language() || navigator.language || "en-US", alive, signal: abort.signal,
+            partial: (text) => { if (alive()) callbacks.partial(text); },
+            final: (text) => { if (alive()) { callbacks.partial(""); callbacks.final(text); } },
+            fail: (message) => { if (alive()) fail(message); },
+          });
+          if (!alive()) off();
+          else stopNative = off;
+          return;
+        }
         function beginRecording() {
           if (!stream || !active) return;
           const mime = ["audio/webm", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m));
@@ -180,7 +206,9 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
                 let binary = "";
                 for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
                 if (!active || current !== generation) return;
-                const res = await voiceRequest({ kind: "listen", mime, audio: btoa(binary) }, request.signal);
+                // Whisper takes the language alone ("gu", not "gu-IN"); none lets it detect
+                const hint = whisperLanguage(language());
+                const res = await voiceRequest({ kind: "listen", mime, audio: btoa(binary), ...(hint ? { language: hint } : {}) }, request.signal);
                 const data = await res.json() as { text: string };
                 if (active && current === generation) { callbacks.partial(""); if (data.text.trim()) callbacks.final(data.text.trim()); }
               } catch (e) { if (!request.signal.aborted && current === generation) fail((e as Error).message); }
@@ -216,16 +244,19 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
           };
           rec.onresult = (e) => {
             if (!active || rec !== recognition) return;
-            text = Array.from(e.results).map((r) => r[0].transcript).join(" ").trim();
+            const results = Array.from(e.results);
+            text = results.map((r) => r[0].transcript).join(" ").trim();
             callbacks.partial(text);
             clearTimeout(timer);
+            // the recogniser has already decided the words are over: answer sooner (it waited for silence itself)
+            const settled = results.length > 0 && results[results.length - 1].isFinal;
             // Restart after committing so cumulative result indices cannot replay a turn.
             const finish = () => {
               if (!active || current !== generation || rec !== recognition) return;
-              if (talking) { timer = setTimeout(finish, 100); return; }
+              if (talking) { timer = setTimeout(finish, settled ? 60 : 100); return; }
               flush(); rec.onresult = null; rec.abort();
             };
-            timer = setTimeout(finish, 400);
+            timer = setTimeout(finish, settled ? END_AFTER_FINAL_MS : END_AFTER_WORDS_MS);
           };
           rec.onspeechend = () => { /* Results, including interim results, drive the silence timer. */ };
           rec.onerror = (e) => {
@@ -243,98 +274,173 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
   };
 }
 
-/** Split a reply into sentences so the first can play while the rest are still being made. */
+/**
+ * Split a reply into the pieces a service voices one at a time, so the first plays while the rest
+ * are still being made: sentences and long clauses (text.ts), tiny ones ("Sure.") folded into the next.
+ */
 export function speechChunks(text: string): string[] {
-  const parts = text.match(/\S[\s\S]*?(?:[.!?…]+["')\]]*(?=\s|$)|$)/g)?.map((p) => p.trim()).filter(Boolean) ?? [];
   const chunks: string[] = [];
-  // fold tiny pieces ("Sure.") into the next so playback doesn't stutter between requests
-  for (const p of parts) { if (chunks.length && chunks[chunks.length - 1].length < 24) chunks[chunks.length - 1] += ` ${p}`; else chunks.push(p); }
-  return chunks.length ? chunks : [text];
+  for (const p of speechPieces(text, true).pieces) { if (chunks.length && chunks[chunks.length - 1].length < 24) chunks[chunks.length - 1] += ` ${p}`; else chunks.push(p); }
+  // blank text is nothing to fetch (a request for it would only be refused)
+  return chunks.length ? chunks : text.trim() ? [text] : [];
 }
 
-/** Audio already fetched or on its way, shared by every speaker so a prefetch survives a voice change. */
-const audioCache = new Map<string, Promise<ArrayBuffer>>();
-function fetchAudio(provider: "openai" | "elevenlabs", voice: string, text: string): Promise<ArrayBuffer> {
-  const key = `${provider}|${voice}|${text}`;
-  let audio = audioCache.get(key);
-  if (!audio) {
-    // not tied to one playback: a cancelled reply can still leave its audio for the next
-    audio = voiceRequest({ kind: "speak", provider, text, voice }, new AbortController().signal).then((r) => r.arrayBuffer());
-    audio.catch(() => audioCache.delete(key));
-    audioCache.set(key, audio);
-    while (audioCache.size > 12) audioCache.delete(audioCache.keys().next().value!);
-  }
-  return audio;
+/** Used when a speaker isn't given its own (previews, tests); a call gives each of its speakers one set. */
+const sharedClips = new SpeechClips<ArrayBuffer>();
+type CloudEngine = "openai" | "elevenlabs" | "neural";
+function fetchAudio(clips: SpeechClips<ArrayBuffer>, provider: CloudEngine, voice: string, text: string, speed?: number): Promise<ArrayBuffer> {
+  // the speed is part of the audio when the service makes it, so it's part of the key
+  return clips.get(`${provider}|${voice}|${speed ?? 1}|${text}`, (signal) => voiceRequest({ kind: "speak", provider, text, voice, ...(speed !== undefined && speed !== 1 ? { speed } : {}) }, signal).then((r) => r.arrayBuffer()));
 }
 
-/** `speed` is read at every reply, so a change in the middle of a call is heard on the next one. */
-export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSettings["voice"], seed: string, speed: () => number = () => 1): VoiceSpeaker {
-  if (engine === "device") deviceVoices(); // Trigger asynchronous OS voice discovery before the first reply.
-  let cancelCurrent = () => {};
-  const cloudVoice = () => voices?.[engine as "openai" | "elevenlabs"] || (engine === "openai" ? OPENAI_VOICES[voiceIndex(seed, OPENAI_VOICES.length)] : ELEVEN_VOICES[voiceIndex(seed, ELEVEN_VOICES.length)].id);
+/** After natural voices fail, this device's own voice is used for a while before they're tried again. */
+export const NEURAL_RETRY_MS = 60_000;
+/** How long to wait for the device to list its voices before giving up on an offline one. */
+export const VOICE_DISCOVERY_MS = 1500;
+let neuralDownUntil = 0;
+const online = () => typeof navigator === "undefined" || navigator.onLine !== false;
+/** Whether natural voices are worth trying now: online, and they haven't just failed. */
+export const neuralAvailable = (now = Date.now()) => online() && now >= neuralDownUntil;
+export function markNeuralDown(now = Date.now()) { neuralDownUntil = now + NEURAL_RETRY_MS; }
+/** For tests: forget a past failure. */
+export function resetNeuralForTests() { neuralDownUntil = 0; }
+
+/**
+ * The natural voice for this agent in this language: the one picked for it when it speaks the
+ * language (or the call follows the browser), else a steady pick among that language's voices.
+ */
+export function neuralVoiceFor(saved: string | undefined, language: string, seed: string): string {
+  if (saved && isNeuralVoice(saved) && voiceMatchesLanguage(neuralVoiceLang(saved)!, language)) return saved;
+  return defaultNeuralVoice(language, seed).id;
+}
+
+export interface SpeakerOptions {
+  /** fetched audio for one call: what `prepare` starts, `speak` plays, and `cancel` drops when still on its way */
+  clips?: SpeechClips<ArrayBuffer>;
+  /** the call's language tag ("hi-IN"), "" to follow the browser: picks voices that speak it */
+  language?: () => string;
+}
+
+/**
+ * `speed` and `language` are read at every reply, so a change in the middle of a call is heard on the
+ * next one. The speed reaches each engine its own way (speedPlan): the service makes the audio at
+ * that speed (OpenAI, natural voices, so the pitch stays), ElevenLabs plays faster, the device's own
+ * voice takes it as its rate. Starting to speak stops whatever this speaker was saying; `cancel` (the
+ * person talked over it) also drops every piece of audio still being made, so nothing plays late or
+ * runs up a bill. Natural voices that can't be reached (offline, or the service failing) give way to
+ * this device's best voice for the language, mid-reply if need be: speech never stops for it.
+ */
+export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSettings["voice"], seed: string, speed: () => number = () => 1, options: SpeakerOptions = {}): VoiceSpeaker {
+  if (engine === "device" || engine === "neural") deviceVoices(); // Trigger asynchronous OS voice discovery before the first reply.
+  const clips = options.clips ?? sharedClips;
+  const language = () => speechLanguage(options.language?.() ?? "", typeof navigator === "undefined" ? undefined : navigator.language);
+  let stopPlaying = () => {};
+  const cloudVoice = () => engine === "neural" ? neuralVoiceFor(voices?.neural, language(), seed)
+    : voices?.[engine as "openai" | "elevenlabs"] || (engine === "openai" ? OPENAI_VOICES[voiceIndex(seed, OPENAI_VOICES.length)] : ELEVEN_VOICES[voiceIndex(seed, ELEVEN_VOICES.length)].id);
+  const useCloud = () => engine !== "device" && (engine !== "neural" || neuralAvailable());
+
+  /** This device's own voice: the one picked for the agent, else the best natural-sounding one for the language. */
+  const speakOnDevice = async (text: string, level: (value: number) => void, localOnly = false): Promise<void> => {
+    const synthesis = window.speechSynthesis;
+    if (!synthesis) throw new Error("Speech playback isn't available in this browser. Captions are still here.");
+    // as the fallback for natural voices, only voices that work without the network are candidates
+    const offline = () => deviceVoices().filter((v) => v.localService === true);
+    let candidates = localOnly ? offline() : deviceVoices();
+    if (localOnly && !deviceVoices().length) {
+      // the device hasn't listed its voices yet: never fall back to the browser's default (it may be an online one)
+      // hanging up (or a newer reply) after the wait ended but before this resumes must still count: the flag outlives the wait
+      const op = { cancelled: false };
+      await new Promise<void>((resolve) => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const done = () => { clearTimeout(timer); synthesis.removeEventListener?.("voiceschanged", onVoices); resolve(); };
+        const onVoices = () => { if (deviceVoices().length) done(); };
+        synthesis.addEventListener?.("voiceschanged", onVoices);
+        timer = setTimeout(done, VOICE_DISCOVERY_MS);
+        stopPlaying = () => { op.cancelled = true; done(); }; // ends the wait, quietly
+      });
+      if (op.cancelled) return;
+      candidates = offline();
+    }
+    if (localOnly && !candidates.length) throw new Error("This device has no offline voice for speech. Captions are still here.");
+    return new Promise<void>((resolve, reject) => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      const lang = language();
+      utterance.voice = pickDeviceVoice(candidates, { lang, seed, saved: voices?.device });
+      utterance.lang = utterance.voice?.lang || lang;
+      utterance.rate = speedPlan("device", speed()).utteranceRate ?? 1;
+      let interval: ReturnType<typeof setInterval> | undefined, finished = false;
+      const end = (error?: Error) => {
+        if (finished) return;
+        finished = true; clearInterval(interval); level(0);
+        utterance.onstart = utterance.onboundary = null; // a late event must not start level updates again
+        if (error) reject(error); else resolve();
+      };
+      // the browser's speech queue is emptied too, so nothing queued behind it starts after a barge-in
+      stopPlaying = () => { end(); window.speechSynthesis.cancel(); };
+      // Web Speech exposes word boundaries, not PCM. Use a quiet estimated mouth envelope.
+      utterance.onstart = () => { if (finished) return; let t = 0; interval = setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90); };
+      utterance.onboundary = () => level(0.85);
+      utterance.onend = () => end();
+      utterance.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));
+      window.speechSynthesis.speak(utterance);
+    });
+  };
+
   return {
-    cancel() { cancelCurrent(); cancelCurrent = () => {}; },
+    cancel() { stopPlaying(); stopPlaying = () => {}; clips.abortPending(); },
     prepare(text) {
-      if (engine === "device" || !text.trim()) return;
-      const voice = cloudVoice();
+      if (!useCloud() || !text.trim()) return;
+      const voice = cloudVoice(), plan = speedPlan(engine as CloudEngine, speed());
       // the first two pieces are enough to start; later ones are fetched while those play
-      speechChunks(text).slice(0, 2).forEach((chunk) => void fetchAudio(engine, voice, chunk).catch(() => {}));
+      speechChunks(text).slice(0, 2).forEach((chunk) => void fetchAudio(clips, engine as CloudEngine, voice, chunk, plan.requestSpeed).catch(() => {}));
     },
     async speak(text, level) {
-      cancelCurrent();
-      if (engine === "device") {
-        if (!window.speechSynthesis) throw new Error("Speech playback isn't available in this browser. Captions are still here.");
-        return new Promise<void>((resolve, reject) => {
-          const utterance = new SpeechSynthesisUtterance(text);
-          const list = deviceVoices();
-          const local = list.filter((v) => v.lang.split("-")[0] === (navigator.language || "en").split("-")[0]);
-          const candidates = local.length ? local : list;
-          utterance.voice = list.find((v) => v.voiceURI === voices?.device) ?? candidates[voiceIndex(seed, candidates.length)] ?? null;
-          utterance.rate = 1.03 * speed();
-          let interval: ReturnType<typeof setInterval> | undefined, finished = false;
-          const end = (error?: Error) => {
-            if (finished) return;
-            finished = true; clearInterval(interval); level(0);
-            if (error) reject(error); else resolve();
-          };
-          cancelCurrent = () => { end(); window.speechSynthesis.cancel(); };
-          // Web Speech exposes word boundaries, not PCM. Use a quiet estimated mouth envelope.
-          utterance.onstart = () => { let t = 0; interval = setInterval(() => level(0.2 + 0.55 * Math.abs(Math.sin(++t * 1.7))), 90); };
-          utterance.onboundary = () => level(0.85);
-          utterance.onend = () => end();
-          utterance.onerror = (e) => end(["canceled", "interrupted"].includes(e.error) ? undefined : new Error("Couldn't play the voice. Check your device's speech settings."));
-          window.speechSynthesis.speak(utterance);
-        });
-      }
+      stopPlaying();
+      if (!useCloud()) return speakOnDevice(text, level, engine === "neural");
+      const cloud = engine as CloudEngine;
       const controller = new AbortController();
-      let context: AudioContext | undefined, source: AudioBufferSourceNode | undefined, frame = 0;
-      let finish: (() => void) | undefined;
-      cancelCurrent = () => { controller.abort(); source?.stop(); finish?.(); cancelAnimationFrame(frame); level(0); void context?.close().catch(() => {}); };
+      let context: AudioContext | undefined, frame = 0;
+      let source: AudioBufferSourceNode | undefined, finish: (() => void) | undefined;
+      stopPlaying = () => { controller.abort(); try { source?.stop(); } catch { /* not started yet */ } source?.disconnect(); finish?.(); cancelAnimationFrame(frame); level(0); void context?.close().catch(() => {}); };
+      const pieces = speechChunks(text);
+      let played = 0;
       try {
         // Create/resume before awaiting the network so previews work with autoplay policies.
         context = new AudioContext();
         await context.resume();
         if (controller.signal.aborted) return;
+        const ctx = context;
         const voice = cloudVoice();
-        const chunks = speechChunks(text);
-        const analyser = context.createAnalyser(); analyser.fftSize = 512;
-        analyser.connect(context.destination);
+        const plan = speedPlan(cloud, speed());
+        const analyser = ctx.createAnalyser(); analyser.fftSize = 512;
+        analyser.connect(ctx.destination);
         const data = new Float32Array(analyser.fftSize);
         const tick = () => { analyser.getFloatTimeDomainData(data); level(Math.min(1, Math.sqrt(data.reduce((sum, v) => sum + v * v, 0) / data.length) * 5)); frame = requestAnimationFrame(tick); };
-        let next = fetchAudio(engine, voice, chunks[0]);
-        for (let i = 0; i < chunks.length; i++) {
-          const current = next;
-          // fetch the next sentence while this one plays, so there's no gap between them
-          if (i + 1 < chunks.length) { next = fetchAudio(engine, voice, chunks[i + 1]); next.catch(() => {}); }
-          // decodeAudioData detaches its input, and the cached copy may be played again
-          const buffer = await context.decodeAudioData((await current).slice(0));
-          if (controller.signal.aborted) return;
-          source = context.createBufferSource(); source.buffer = buffer; source.playbackRate.value = speed();
-          source.connect(analyser);
-          await new Promise<void>((resolve) => { finish = resolve; source!.onended = () => resolve(); source!.start(); if (!frame) tick(); });
-          if (controller.signal.aborted) return;
-        }
-      } catch (e) { if (!controller.signal.aborted) throw e; }
+        await playPieces({
+          pieces,
+          signal: controller.signal,
+          fetch: (piece) => fetchAudio(clips, cloud, voice, piece, plan.requestSpeed),
+          play: async (clip, signal) => {
+            // decodeAudioData detaches its input, and the cached copy may be played again
+            const buffer = await ctx.decodeAudioData(clip.slice(0));
+            if (signal.aborted) return;
+            const node = source = ctx.createBufferSource(); node.buffer = buffer; node.playbackRate.value = clampSpeed(plan.playbackRate);
+            node.connect(analyser);
+            await new Promise<void>((resolve) => { finish = resolve; node.onended = () => resolve(); node.start(); if (!frame) tick(); });
+            node.disconnect();
+            if (source === node) source = undefined;
+            played++;
+          },
+        });
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        if (engine !== "neural") throw e;
+        // natural voices failed: the rest of this reply, and the next minute of them, use this device's voice
+        markNeuralDown();
+        cancelAnimationFrame(frame);
+        const rest = pieces.slice(played).join(" ");
+        if (rest) return speakOnDevice(rest, level, true);
+      }
       finally { cancelAnimationFrame(frame); level(0); if (context?.state !== "closed") await context?.close().catch(() => {}); }
     },
   };

@@ -192,7 +192,7 @@ it("plays an AI voice sentence by sentence, fetching the next while one plays", 
     close = async () => {};
     decodeAudioData = async () => ({});
     createAnalyser = () => ({ fftSize: 512, connect() {}, getFloatTimeDomainData: (d: Float32Array) => d.fill(0) });
-    createBufferSource = () => { const s = { buffer: null, playbackRate: { value: 1 }, connect() {}, stop() {}, start() {}, onended: undefined as (() => void) | undefined }; sources.push(s); return s; };
+    createBufferSource = () => { const s = { buffer: null, playbackRate: { value: 1 }, connect() {}, disconnect() {}, stop() {}, start() {}, onended: undefined as (() => void) | undefined }; sources.push(s); return s; };
   });
   const fetcher = vi.fn(async (_url: string, _init: RequestInit) => new Response(new Uint8Array([1])));
   vi.stubGlobal("fetch", fetcher);

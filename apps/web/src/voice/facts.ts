@@ -16,6 +16,9 @@ export function callFacts({ agent, state, connected, seconds, showActivity }: { 
   const tone = micTrouble ? "warn" : failed || state.error ? "bad" : phase === "listening" || phase === "hearing" ? "listening" : "";
   const activity = showActivity && phase === "working" ? state.activity : "";
   const timer = !offline && state.startedAt !== null ? clock(seconds) : "";
-  return { offline, phase, paused, failed, micTrouble, label, tone, activity, timer, seconds, connected };
+  // work going on while the call goes on: a quiet line, never in the way of talking
+  const count = state.background ?? 0;
+  const background = !count ? "" : `${count > 1 ? `${count} tasks` : "Working"} in the background${state.backgroundLabel ? ` · ${state.backgroundLabel}` : ""}`;
+  return { offline, phase, paused, failed, micTrouble, label, tone, activity, timer, seconds, connected, background };
 }
 export type CallFacts = ReturnType<typeof callFacts>;
