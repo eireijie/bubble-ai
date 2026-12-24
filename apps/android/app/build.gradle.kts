@@ -14,6 +14,12 @@ android {
         // release builds get these from the tag (see .github/workflows/android-release.yml)
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: "0.1.0"
+        manifestPlaceholders["appName"] = "Bubble AI"
+        // -PtestApp: "Bubble Test", an app of its own beside the real one (scripts/bubble-test)
+        if (project.hasProperty("testApp")) {
+            applicationIdSuffix = ".test"
+            manifestPlaceholders["appName"] = "Bubble Test"
+        }
     }
 
     // A real release key when the build is given one (CI decodes the ANDROID_KEYSTORE_BASE64 secret, see
