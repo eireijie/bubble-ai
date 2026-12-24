@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useStore } from "./store.ts";
 import { useFeature } from "./features.ts";
+import { firstRunOpen } from "./onboardingV3.ts";
+import { useRoute, type Route } from "./router.ts";
+import { useTour } from "./components/tour/tourRun.ts";
 
 export interface DesktopUpdate {
   state: "idle" | "checking" | "current" | "downloading" | "ready" | "unsupported" | "error" | "timed-out";
@@ -83,11 +86,23 @@ declare global {
   }
 }
 
-/** Keep the tray current even when the buddy is turned off. With the Desk buddy feature off, the app hears no agents, so no buddy appears. */
+/** Is the person still being set up: on a first-run page, partway through one, or on the tour that follows it? */
+export const settingUp = (view: Route["view"], workspaceId: string | undefined, touring: boolean) => touring || view === "welcome" || (!!workspaceId && firstRunOpen(workspaceId));
+
+/**
+ * Keep the tray current even when the buddy is turned off. With the Desk buddy feature off, the app hears no
+ * agents, so no buddy appears. Nor while someone is being set up: Advanced turns the feature on on its second
+ * page, and the bubble would pop up over the rest.
+ */
 export function useDesktopAgents() {
   const agents = useStore((s) => s.agents);
   const leadId = useStore((s) => s.lead?.lead ?? null);
-  const buddy = useFeature("buddy");
+  const workspaceId = useStore((s) => s.me?.workspace.id);
+  const route = useRoute();
+  const touring = useTour((s) => !!s.run || s.soon);
+  // the first run's end is saved just before it leaves its page, so a new route is when to look again
+  const waiting = useMemo(() => settingUp(route.view, workspaceId, touring), [route, workspaceId, touring]);
+  const buddy = useFeature("buddy") && !waiting;
   useEffect(() => {
     window.wispDesktop?.buddy.agents(buddy ? agents.map(({ id, name }) => ({ id, name })) : [], buddy ? leadId : null);
   }, [agents, leadId, buddy]);
