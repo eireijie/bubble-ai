@@ -1,0 +1,38 @@
+name: Beta beside Bubble AI on Windows
+# Installs the released Bubble AI and the newest Bubble Beta on one Windows computer and runs them together
+# (.github/beta-check/two-apps.mjs). Push to the branch below to run it.
+on:
+  push:
+    branches: [claude/beta-check]
+permissions:
+  contents: read
+jobs:
+  together:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: install both
+        shell: pwsh
+        run: |
+          $beta = gh release list --repo $env:GITHUB_REPOSITORY --limit 30 --json tagName -q '[.[].tagName | select(startswith("beta-v"))][0]'
+          "newest beta: $beta"
+          gh release download $beta --repo $env:GITHUB_REPOSITORY --pattern Bubble-Beta-win-x64.exe --dir $env:RUNNER_TEMP
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern Bubble-AI-win-x64.exe --dir $env:RUNNER_TEMP
+          foreach ($name in 'Bubble-AI', 'Bubble-Beta') {
+            $p = Start-Process -FilePath "$env:RUNNER_TEMP\$name-win-x64.exe" -ArgumentList '/S' -Wait -PassThru
+            "$name installer exit: $($p.ExitCode)"
+          }
+          Start-Sleep 5
+          Get-ChildItem "$env:LOCALAPPDATA\Programs" | Select-Object Name
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter 'Bubble*' | Select-Object Name
+          Get-Process | Where-Object { $_.Path -like '*\Programs\Bubble*' } | Stop-Process -Force
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: node .github/beta-check/two-apps.mjs
+      - if: failure()
+        shell: pwsh
+        run: Get-ChildItem -Recurse -ErrorAction SilentlyContinue "$env:APPDATA\Bubble AI\logs","$env:APPDATA\Bubble Beta\logs","$env:USERPROFILE\.bubble-ai\*.log","$env:USERPROFILE\.bubble-beta\*.log" | ForEach-Object { "== $($_.FullName)"; Get-Content $_.FullName -Tail 60 }
