@@ -7,6 +7,7 @@ data
 .claude/
 apps/ios/**/xcuserdata/
 apps/ios/build/
+apps/desktop/dist-beta/
 apps/desktop/build/wisp-runtime/
 apps/desktop/build/listen/
 apps/desktop/build/hands/

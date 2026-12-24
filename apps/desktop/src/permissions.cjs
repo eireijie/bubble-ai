@@ -10,7 +10,7 @@ const IDS = ["accessibility", "microphone", "notifications"];
 const PANE = {
   accessibility: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
   microphone: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-  notifications: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=ai.bubbleai.desktop",
+  notifications: `x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=${require("./identity.cjs").identity.bundleId}`,
 };
 
 /**

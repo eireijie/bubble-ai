@@ -9,7 +9,8 @@ const os = require("node:os");
 const path = require("node:path");
 
 const isWin = process.platform === "win32";
-const NODE_DIR = envVar("NODE_DIR", process.env) ?? path.join(os.homedir(), ".bubble-ai");
+const { identity } = require("./identity.cjs");
+const NODE_DIR = envVar("NODE_DIR", process.env) ?? path.join(os.homedir(), identity.stateDir);
 const NODE_CONFIG = path.join(NODE_DIR, "node.json");
 
 /**
@@ -60,7 +61,8 @@ const isWisp = (dir) => !!dir && fs.existsSync(cliOf(dir)) && fs.existsSync(path
 
 /** The Bubble AI folder a `bubble-ai service install` points at (its LaunchAgent runs <dir>/bin/…). */
 function serviceWisp() {
-  if (process.platform !== "darwin") return [];
+  // services belong to the released Bubble AI
+  if (process.platform !== "darwin" || identity.beta) return [];
   return ["wisp", "warren"].flatMap((brand) => ["hub", "node"].map((kind) => {
     try {
       const plist = fs.readFileSync(path.join(os.homedir(), "Library/LaunchAgents", `ai.${brand}.${kind}.plist`), "utf8");
@@ -233,7 +235,7 @@ function candidates(input) {
   const https = `https://${u.host}`;
   const http = `http://${u.host}`;
   const list = local ? [http, https] : [https, http];
-  if (!u.port) list.push(`http://${u.hostname}:4747`); // Bubble AI's own port, when it isn't behind a proxy
+  if (!u.port) list.push(`http://${u.hostname}:${identity.port}`); // Bubble AI's own port, when it isn't behind a proxy
   return [...new Set(list)];
 }
 

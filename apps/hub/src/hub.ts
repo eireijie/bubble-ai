@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { WebSocket } from "ws";
-import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue } from "@bubble-ai/core";
+import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue, channel } from "@bubble-ai/core";
 import { currentMode, describeSettings, findMode, findSetting, parseSettingValue, settleHarnessChoices } from "./harness-choices.ts";
 import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
@@ -202,7 +202,7 @@ export class Hub {
   /** Android push notifications (optional; needs a Firebase service account) */
   readonly fcm: Fcm;
   /** how people and devices reach this hub from elsewhere (home network, Tailscale) */
-  reach = new Reach(Number(process.env.PORT ?? 4747));
+  reach = new Reach(Number(process.env.PORT ?? channel().port));
   /** how the hub reaches outside services (Orgo); tests swap it */
   fetchImpl: typeof fetch = (...args) => fetch(...args);
   /** where Orgo computers' screens are (websockify); tests point it at a fake */

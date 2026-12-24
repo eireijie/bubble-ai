@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { envVar } from "@bubble-ai/core";
+import { envVar, channel } from "@bubble-ai/core";
 import { issueToken } from "./auth.ts";
 import type { Hub } from "./hub.ts";
 import { HOME_KEY } from "./shared-computer.ts";
@@ -28,7 +28,7 @@ export interface LocalDeviceGrant {
 export const localName = (host = os.hostname()) => host.replace(/\.(local|lan|home)$/i, "").slice(0, 80) || "This computer";
 
 /** Answer a waiting request, if there is one and an owner to give the device to. True when a device was made. */
-export function grantLocalDevice(hub: Hub, dataDir: string, port = Number(process.env.PORT ?? 4747)): boolean {
+export function grantLocalDevice(hub: Hub, dataDir: string, port = Number(process.env.PORT ?? channel().port)): boolean {
   const dir = localDeviceDir(dataDir);
   const request = path.join(dir, REQUEST_FILE);
   const grant = path.join(dir, GRANT_FILE);

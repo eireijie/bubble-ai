@@ -1,3 +1,4 @@
+import { channel } from "@bubble-ai/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Caller } from "./api.ts";
@@ -24,7 +25,7 @@ export function registerReachApi(app: FastifyInstance, hub: Hub, h: Helpers) {
   const { need, parse } = h;
   const view = async (c: Caller, fresh = false) => {
     const tailscale = await hub.reach.tailscale(fresh);
-    const port = Number(process.env.PORT ?? 4747);
+    const port = Number(process.env.PORT ?? channel().port);
     const publicUrl = await hub.reach.publicUrl();
     return {
       /** the address to give out: Tailscale's when it's on, else null (only this network) */

@@ -1,6 +1,6 @@
 import os from "node:os";
 import { migrateHomes, migrateDataDir, defaultHubDataDir } from "../../node/src/migrate-home.ts";
-import { envVar } from "@bubble-ai/core";
+import { envVar, channel } from "@bubble-ai/core";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RESTART_CODE, underKeeper, watchForUpdates } from "@bubble-ai/update";
@@ -11,7 +11,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const home = migrateHomes({ home: os.homedir(), log: console.log });
 const dataDir = path.resolve(migrateDataDir(envVar("DATA_DIR") ?? envVar("DEFAULT_DATA_DIR") ?? defaultHubDataDir(home.dir, undefined, console.log), console.log));
 const webDir = path.resolve(envVar("WEB_DIR") ?? path.join(here, "../../web/dist"));
-const port = Number(process.env.PORT ?? 4747);
+const port = Number(process.env.PORT ?? channel().port);
 const host = process.env.HOST ?? "0.0.0.0";
 
 const { app, hub, setupCode } = await buildHub({ dataDir, webDir, logger: true });

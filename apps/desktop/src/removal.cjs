@@ -7,7 +7,9 @@ const nodePath = require("node:path");
 const os = require("node:os");
 const { execFile, spawn: nativeSpawn } = require("node:child_process");
 
-const LIST = {
+const { RELEASE, BETA, identity } = require("./identity.cjs");
+
+const RELEASE_LIST = {
   launchAgents: ["ai.wisp.hub", "ai.wisp.node", "ai.warren.hub", "ai.warren.node"],
   systemdUnits: ["wisp", "wisp-node", "warren", "warren-node"],
   scheduledTasks: ["Bubble AI hub", "Bubble AI node", "Wisp hub", "Wisp node", "Warren hub", "Warren node"],
@@ -21,6 +23,15 @@ const LIST = {
   systemDirs: ["/var/lib/wisp", "/var/lib/warren", "/opt/wisp", "/opt/warren"],
   systemUnitDir: "/etc/systemd/system",
 };
+/** Bubble Beta's own things only. It installs no services or commands, and shares the VM image with Bubble AI, so that stays. */
+const BETA_LIST = {
+  launchAgents: [], systemdUnits: [], scheduledTasks: [],
+  vm: new RegExp(`^${BETA.vm}-cmp_`),
+  image: null,
+  products: [[BETA.name, "bubblebeta"]],
+  commands: [], stateDirs: [BETA.stateDir], installDirs: [], systemDirs: [],
+  systemUnitDir: "/etc/systemd/system",
+};
 const WORD = "REMOVE";
 const DB_NAMES = ["wisp.db", "warren.db"];
 
@@ -32,7 +43,7 @@ const realRun = (env) => (bin, args, timeout = 60_000) =>
   });
 
 /** Every place Bubble AI can be on this computer; `root` only moves the system folders, for tests. */
-function locations({ platform, home, appData, root = "" }) {
+function locations({ platform, home, appData, root = "", LIST = RELEASE_LIST, name = RELEASE.name }) {
   const p = platform === "win32" ? nodePath.win32 : nodePath.posix;
   const sys = (file) => (root ? p.join(root, file) : file);
   const inHome = (...parts) => p.join(home, ...parts);
@@ -51,7 +62,7 @@ function locations({ platform, home, appData, root = "" }) {
     stateDirs: LIST.stateDirs.map((name) => inHome(name)),
     installDirs: LIST.installDirs.map((name) => inHome(name)),
     systemDirs: LIST.systemDirs.map(sys),
-    report: inHome("Bubble AI removal report.txt"),
+    report: inHome(`${name} removal report.txt`),
   };
 }
 
@@ -59,14 +70,14 @@ const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const qp = (s) => `'${String(s).replace(/'/g, "''")}'`;
 
 /** The helper that finishes after the app has quit. It only gets paths guard() has passed. */
-function helperScript({ platform, pid, paths, uninstaller = null, failures = [], report }) {
-  const ok = "Bubble AI is removed from this computer.";
+function helperScript({ platform, pid, paths, uninstaller = null, failures = [], report, name = RELEASE.name }) {
+  const ok = `${name} is removed from this computer.`;
   if (platform === "win32") {
     return [
       `$fail = New-Object System.Collections.ArrayList`,
       ...failures.map((f) => `[void]$fail.Add(${qp(f)})`),
       `try { Wait-Process -Id ${Number(pid)} -Timeout 60 -ErrorAction SilentlyContinue } catch {}`,
-      ...(uninstaller ? [`try { Start-Process -Wait -FilePath ${qp(uninstaller)} -ArgumentList '/S' } catch { [void]$fail.Add('Uninstall Bubble AI in Settings > Apps.') }`] : []),
+      ...(uninstaller ? [`try { Start-Process -Wait -FilePath ${qp(uninstaller)} -ArgumentList '/S' } catch { [void]$fail.Add('Uninstall ${name} in Settings > Apps.') }`] : []),
       `foreach ($path in @(${paths.map(qp).join(", ")})) {`,
       `  if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue }`,
       `  if (Test-Path -LiteralPath $path) { [void]$fail.Add("Couldn't delete $path") }`,
@@ -74,15 +85,15 @@ function helperScript({ platform, pid, paths, uninstaller = null, failures = [],
       `Add-Type -AssemblyName System.Windows.Forms`,
       `if ($fail.Count -eq 0) { $message = ${qp(ok)} } else {`,
       `  $fail | Set-Content -LiteralPath ${qp(report)}`,
-      `  $message = "Bubble AI is removed, except for:\`n\`n" + ($fail -join "\`n") + "\`n\`nThis list is saved in " + ${qp(report)}`,
+      `  $message = "${name} is removed, except for:\`n\`n" + ($fail -join "\`n") + "\`n\`nThis list is saved in " + ${qp(report)}`,
       `}`,
-      `[void][System.Windows.Forms.MessageBox]::Show($message, 'Bubble AI')`,
+      `[void][System.Windows.Forms.MessageBox]::Show($message, '${name}')`,
       `Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue`,
       ``,
     ].join("\r\n");
   }
   const dialog = platform === "darwin"
-    ? `osascript -e 'on run argv' -e 'display dialog (item 1 of argv) with title "Bubble AI" buttons {"OK"} default button 1' -e 'end run' "$message" >/dev/null 2>&1`
+    ? `osascript -e 'on run argv' -e 'display dialog (item 1 of argv) with title "${name}" buttons {"OK"} default button 1' -e 'end run' "$message" >/dev/null 2>&1`
     : `if command -v zenity >/dev/null 2>&1; then zenity --info --title=Bubble AI --text="$message"; elif command -v kdialog >/dev/null 2>&1; then kdialog --title Bubble AI --msgbox "$message"; elif command -v notify-send >/dev/null 2>&1; then notify-send Bubble AI "$message"; fi`;
   return [
     `#!/bin/sh`,
@@ -94,7 +105,7 @@ function helperScript({ platform, pid, paths, uninstaller = null, failures = [],
     ...paths.map((path) => `remove ${q(path)}`),
     `if [ -z "$fail" ]; then message=${q(ok)}; else`,
     `  printf '%b' "$fail" > ${q(report)}`,
-    `  message="$(printf 'Bubble AI is removed, except for:\n\n%bThis list is saved in %s' "$fail" ${q(report)})"`,
+    `  message="$(printf '${name} is removed, except for:\n\n%bThis list is saved in %s' "$fail" ${q(report)})"`,
     `fi`,
     dialog,
     `rm -f -- "$0"`,
@@ -104,14 +115,16 @@ function helperScript({ platform, pid, paths, uninstaller = null, failures = [],
 
 function createRemoval({
   platform = process.platform, home = os.homedir(), appData, root = "", fs = nativeFs, env = process.env, run = realRun(env),
-  execPath = process.execPath, packaged = false, appImage = env.APPIMAGE, pid = process.pid, spawn = nativeSpawn, tmpdir = os.tmpdir(), port = 4747,
+  execPath = process.execPath, packaged = false, appImage = env.APPIMAGE, pid = process.pid, spawn = nativeSpawn, tmpdir = os.tmpdir(), who = identity, port = who.port,
 } = {}) {
+  const LIST = who.beta ? BETA_LIST : RELEASE_LIST;
+  const { name: NAME, tailscale: PORTS } = who;
   if (root) {
     const inside = (child, parent) => child.startsWith(parent + nodePath.sep);
     const real = fs.realpathSync(root);
     if (!inside(real, fs.realpathSync(tmpdir)) || !inside(fs.realpathSync(home), real)) throw new Error("A removal test folder must be in the temp folder and hold HOME.");
   }
-  const at = locations({ platform, home, appData, root });
+  const at = locations({ platform, home, appData, root, LIST, name: NAME });
   const { p } = at;
   const lstat = (file) => { try { return fs.lstatSync(file); } catch { return null; } };
   const exists = (file) => !!lstat(file);
@@ -124,7 +137,7 @@ function createRemoval({
     try { return ["bubble-ai", "wisp", "warren"].includes(JSON.parse(fs.readFileSync(p.join(dir, "package.json"), "utf8")).name); } catch { return false; }
   };
   const isWispBundle = (bundle) => {
-    try { return /ai\.(bubbleai|wisp|warren)\.desktop/.test(fs.readFileSync(p.join(bundle, "Contents/Info.plist"), "latin1")); } catch { return false; }
+    try { return (who.beta ? /ai\.bubblebeta\.desktop/ : /ai\.(bubbleai|wisp|warren)\.desktop/).test(fs.readFileSync(p.join(bundle, "Contents/Info.plist"), "latin1")); } catch { return false; }
   };
 
   // ------------------------------------------------------------- the running copy of the app
@@ -132,14 +145,14 @@ function createRemoval({
   const runningBundle = () => {
     if (!packaged || platform !== "darwin") return null;
     // the bundle is Bubble AI.app (bubble-ai.app from builds before the Mac executable name was set; Wisp.app or Warren.app before the renames)
-    const m = execPath.match(/^(.*\/(?:bubble[- ]?ai|wisp|warren)\.app)\/Contents\/MacOS\/[^/]+$/i);
+    const m = execPath.match(who.beta ? /^(.*\/bubble beta\.app)\/Contents\/MacOS\/[^/]+$/i : /^(.*\/(?:bubble[- ]?ai|wisp|warren)\.app)\/Contents\/MacOS\/[^/]+$/i);
     if (!m || m[1].startsWith("/Volumes/") || m[1].includes("/AppTranslocation/")) return null;
     return m[1];
   };
-  const runningAppImage = () => (packaged && platform === "linux" && appImage && /^(bubble[- ]?ai|wisp)[^/]*\.appimage$/i.test(p.basename(appImage)) ? appImage : null);
+  const runningAppImage = () => (packaged && platform === "linux" && appImage && (who.beta ? /^bubble[- ]?beta[^/]*\.appimage$/i : /^(bubble[- ]?ai|wisp)[^/]*\.appimage$/i).test(p.basename(appImage)) ? appImage : null);
   const uninstaller = () => {
     if (!packaged || platform !== "win32") return null;
-    return ["Uninstall Bubble AI.exe", "Uninstall Wisp.exe"].map((name) => p.join(p.dirname(execPath), name)).find(exists) ?? null;
+    return (who.beta ? [`Uninstall ${NAME}.exe`] : ["Uninstall Bubble AI.exe", "Uninstall Wisp.exe"]).map((name) => p.join(p.dirname(execPath), name)).find(exists) ?? null;
   };
 
   // ------------------------------------------------------------- the allow-list
@@ -212,6 +225,7 @@ function createRemoval({
   const allowed = (file) => { try { guard(file); return true; } catch { return false; } };
 
   async function findTasks() {
+    if (!LIST.scheduledTasks.length) return [];
     const r = await run("powershell.exe", ["-NoProfile", "-Command", `@(Get-ScheduledTask -TaskName ${LIST.scheduledTasks.map(qp).join(",")} -ErrorAction SilentlyContinue).TaskName; exit 0`], 15_000);
     return LIST.scheduledTasks.filter((name) => r.stdout.split(/\r?\n/).map((l) => l.trim()).includes(name));
   }
@@ -224,6 +238,7 @@ function createRemoval({
     return { container: fromContainer, docker: fromDocker };
   }
   async function findImages() {
+    if (!LIST.image) return { container: [], docker: [] };
     const container = await run("container", ["image", "list"], 15_000);
     const fromContainer = container.code === 0 ? container.stdout.split("\n").slice(1).map((l) => l.trim().split(/\s+/)).filter(([name, tag]) => name && tag && LIST.image.test(name)).map(([name, tag]) => `${name}:${tag}`) : [];
     const docker = await run("docker", ["images", "--format", "{{.Repository}}:{{.Tag}}"], 15_000);
@@ -259,11 +274,11 @@ function createRemoval({
       if (!status) continue;
       const dns = status.Self?.DNSName?.replace(/\.$/, "");
       const serve = json((await run(bin, ["serve", "status", "--json"], 8000)).stdout);
-      const handlers = (dns && serve?.Web?.[`${dns}:443`]?.Handlers) || {};
+      const handlers = (dns && serve?.Web?.[`${dns}:${PORTS.private}`]?.Handlers) || {};
       const proxy = handlers["/"]?.Proxy;
       const serving = !!proxy && new RegExp(`^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]):${hubPort()}/?$`).test(proxy);
       // the public door for Grok, ChatGPT and Claude: paths on :8443 that go to the same path on this hub
-      const door = Object.entries((dns && serve?.Web?.[`${dns}:8443`]?.Handlers) || {})
+      const door = Object.entries((dns && serve?.Web?.[`${dns}:${PORTS.door}`]?.Handlers) || {})
         .filter(([mount, h]) => typeof h?.Proxy === "string" && h.Proxy.replace(/\/+$/, "") === `http://127.0.0.1:${hubPort()}${mount}`)
         .map(([mount]) => mount);
       return { bin, serving, others: Object.keys(handlers).filter((mount) => mount !== "/"), door };
@@ -275,11 +290,11 @@ function createRemoval({
   async function tailscaleOff() {
     const t = await readTailscale();
     if (!t.serving && !t.door.length) return null;
-    const door = t.door.map((mount) => ["funnel", "--https=8443", `--set-path=${mount}`, "off"]);
-    const steps = !t.serving ? door : t.others.length ? [...door, ["serve", "--https=443", "--set-path=/", "off"]] : [...door, ["funnel", "--https=443", "off"], ["serve", "--https=443", "off"]];
+    const door = t.door.map((mount) => ["funnel", `--https=${PORTS.door}`, `--set-path=${mount}`, "off"]);
+    const steps = !t.serving ? door : t.others.length ? [...door, ["serve", `--https=${PORTS.private}`, "--set-path=/", "off"]] : [...door, ["funnel", `--https=${PORTS.private}`, "off"], ["serve", `--https=${PORTS.private}`, "off"]];
     for (const args of steps) await run(t.bin, args, 20_000);
     const after = await readTailscale();
-    if (after.door.length) throw new Error("Run: tailscale funnel --https=8443 off");
+    if (after.door.length) throw new Error(`Run: tailscale funnel --https=${PORTS.door} off`);
     if (after.serving) throw new Error(`Run: tailscale ${steps.at(-1).join(" ")}`);
     return "Tailscale address turned off";
   }
@@ -318,7 +333,7 @@ function createRemoval({
     if (vmCount) add("vms", "lost", `Agent computers · ${vmCount}`, `Everything on them${legacy ? `, including ${legacy} with old warren names` : ""}`);
     if (services.length) add("services", "rest", "Services", `${services.map((s) => s.name).join(", ")}, started at login`);
     if (images.container.length + images.docker.length) add("image", "rest", "VM image", "wisp-computer, a few GB");
-    if (bundles.length || appFiles.length || image || removeApp) add("app", "rest", "Bubble AI app and its settings", `${[...bundles, image, removeApp && p.dirname(removeApp)].filter(Boolean).map(short).join(", ") || "Settings only"}, finishes after Bubble AI closes`);
+    if (bundles.length || appFiles.length || image || removeApp) add("app", "rest", `${NAME} app and its settings`, `${[...bundles, image, removeApp && p.dirname(removeApp)].filter(Boolean).map(short).join(", ") || "Settings only"}, finishes after Bubble AI closes`);
     if (commands.length) add("commands", "rest", "Commands", `${[...new Set(commands.map((f) => p.basename(f).replace(/(\.cmd|-entry\.ps1)$/, "")))].join(", ")} in ~/.local/bin`);
     if (states.length) add("state", "rest", "Device settings and agents' folders", states.map(short).join(", "), ["services"]);
     if (installs.length) add("install", "rest", "Bubble AI folder", installs.map(short).join(", "), ["services"]);
@@ -328,7 +343,7 @@ function createRemoval({
     for (const dir of at.systemDirs.filter(isDir)) manual.push({ label: dir, command: `${exists(p.join(dir, "compose.yaml")) ? `sudo docker compose -f ${dir}/compose.yaml down && ` : ""}sudo rm -rf ${dir}` });
     if (packaged && platform === "darwin" && !runningBundle()) manual.push({ label: "This copy of the app", command: "Quit it, then drag it to the Trash." });
     if (packaged && platform === "linux" && !image) manual.push({ label: "The app", command: "sudo apt remove wisp, or delete your AppImage" });
-    if (packaged && platform === "win32" && !removeApp) manual.push({ label: "The app", command: "Uninstall Bubble AI in Settings > Apps" });
+    if (packaged && platform === "win32" && !removeApp) manual.push({ label: "The app", command: `Uninstall ${NAME} in Settings > Apps` });
 
     const tailscale = await readTailscale();
     const kept = ["Tailscale itself", "Apple container or Docker", "your agent apps"];
@@ -424,7 +439,7 @@ function createRemoval({
     if (picked.has("install")) await step("install", `Deleting ${names(plan.installs)}…`, `${names(plan.installs)} deleted`, () => each(plan.installs, (dir) => removeExcept(dir, keepIn(dir))));
     const app = picked.has("app");
     const failures = steps.filter((s) => s.state === "failed").flatMap((s) => s.detail.split("\n"));
-    if (app) { steps.push({ id: "app", label: "App and its settings: after Bubble AI closes", state: "later", detail: "" }); onStep([...steps]); }
+    if (app) { steps.push({ id: "app", label: `App and its settings: after ${NAME} closes`, state: "later", detail: "" }); onStep([...steps]); }
     plan.finish = app ? { paths: [...plan.bundles, ...(plan.image ? [plan.image] : []), ...plan.appFiles], uninstaller: plan.removeApp, failures } : null;
     return { steps, app, setupGone: picked.has("data") || picked.has("state") || picked.has("install") };
   }
@@ -437,7 +452,7 @@ function createRemoval({
     if (exe && exe !== uninstaller()) throw new Error("Refused to run that uninstaller.");
     const dir = fs.mkdtempSync(p.join(tmpdir, "wisp-remove-"));
     const file = p.join(dir, platform === "win32" ? "finish.ps1" : "finish.sh");
-    fs.writeFileSync(file, helperScript({ platform, pid, paths, uninstaller: exe, failures, report: at.report }), { mode: 0o700 });
+    fs.writeFileSync(file, helperScript({ platform, pid, paths, uninstaller: exe, failures, report: at.report, name: NAME }), { mode: 0o700 });
     const child = platform === "win32"
       ? spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", file], { detached: true, stdio: "ignore", windowsHide: true })
       : spawn("/bin/sh", [file], { detached: true, stdio: "ignore", env, cwd: tmpdir });
@@ -456,8 +471,8 @@ function createRemoval({
     const problem = backupProblem(dest);
     if (problem) throw new Error(problem);
     if (!plan?.data.length) throw new Error("There's nothing to back up.");
-    let out = p.join(dest, `Bubble AI backup ${day}`);
-    for (let n = 2; exists(out); n++) out = p.join(dest, `Bubble AI backup ${day} ${n}`);
+    let out = p.join(dest, `${NAME} backup ${day}`);
+    for (let n = 2; exists(out); n++) out = p.join(dest, `${NAME} backup ${day} ${n}`);
     for (const [i, source] of plan.data.entries()) {
       const to = plan.data.length > 1 ? p.join(out, String(i + 1)) : out;
       fs.mkdirSync(to, { recursive: true });
@@ -473,4 +488,4 @@ function createRemoval({
   return { scan, start, finish, backup, backupProblem, guard, remove, removeExcept, at };
 }
 
-module.exports = { LIST, WORD, createRemoval, locations, helperScript };
+module.exports = { LIST: RELEASE_LIST, WORD, createRemoval, locations, helperScript };

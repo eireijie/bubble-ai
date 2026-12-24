@@ -7,9 +7,12 @@ const { desktopVersion } = require("./version.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+// first: which Bubble this is. A beta sets its own folder and port for everything below
+const { identity } = (() => { const id = require("./identity.cjs"); return { identity: id.start() }; })();
 const migration = require("./migration.cjs").createMigration({ appData: app.getPath("appData") });
-app.setName("Bubble AI");
-const migrated = migration.prepare();
+app.setName(identity.name);
+// a beta has no older self to move over, and leaves the released app's folders alone
+const migrated = identity.beta ? { userData: path.join(app.getPath("appData"), identity.name), actions: [] } : migration.prepare();
 fs.mkdirSync(migrated.userData, { recursive: true });
 app.setPath("userData", migrated.userData);
 const engine = require("./engine.cjs");
@@ -29,7 +32,7 @@ const { handsPath } = require("./hands.cjs");
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
 
-const PORT = Number(process.env.PORT || 4747);
+const PORT = Number(process.env.PORT || identity.port);
 const LOCAL_HUB = `http://localhost:${PORT}`;
 const CONFIG = path.join(app.getPath("userData"), "desktop.json");
 const ICON = path.join(__dirname, "..", "build", "icon.png");
@@ -119,9 +122,9 @@ app.on("second-instance", (_event, argv = []) => {
 });
 // any other wisp:// link still brings Bubble AI to the front instead of doing nothing
 app.on("open-url", (event, url) => { event.preventDefault(); if (!openPairing(url) && startupComplete) showWindow(); });
-registerProtocols(app);
+registerProtocols(app, { schemes: identity.links });
 
-app.setAboutPanelOptions?.({ applicationName: "Bubble AI", copyright: "Apache-2.0", website: GITHUB_URL });
+app.setAboutPanelOptions?.({ applicationName: identity.name, copyright: "Apache-2.0", website: GITHUB_URL });
 
 // ---------------------------------------------------------------- window
 
@@ -171,7 +174,7 @@ function createWindow() {
     y: b?.y,
     minWidth: 880, // narrower and the web app switches to its phone layout (767px)
     minHeight: 520,
-    title: "Bubble AI",
+    title: identity.name,
     icon: ICON,
     show: false,
     backgroundColor: "#ffffff",
@@ -187,6 +190,11 @@ function createWindow() {
   };
   win.on("resize", remember);
   win.on("move", remember);
+  // the page calls itself Bubble AI; a beta's window says which one it is
+  if (identity.beta) win.on("page-title-updated", (e, title) => {
+    e.preventDefault();
+    win.setTitle(title.replaceAll("Bubble AI", identity.name));
+  });
   // closing the window keeps Bubble AI (and its hub and device) running from the menu bar
   win.on("close", (e) => {
     if (quitting) return;
@@ -518,7 +526,8 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
 
 /** Run this computer's device from the app; it exits with its own code when turned down or replaced, so the app can act. */
 function launchDevice(found) {
-  device.start(found.node, found.wispDir, ["node", "start"], { ...found.env, BUBBLE_EXIT_IF_REJECTED: "1", BUBBLE_EXIT_IF_REPLACED: "1" });
+  // a beta names its folder on the command line: on Windows that is all the released app can tell its own device by (deviceProcesses)
+  device.start(found.node, found.wispDir, ["node", "start", ...(identity.beta ? ["--dir", process.env.BUBBLE_NODE_DIR] : [])], { ...found.env, BUBBLE_EXIT_IF_REJECTED: "1", BUBBLE_EXIT_IF_REPLACED: "1" });
 }
 
 /** Stop every other `bubble-ai node start` running this computer's device (never the app's own, nor the service). */
@@ -704,7 +713,7 @@ function showRemovalWindow() {
     useContentSize: true,
     minimizable: false,
     fullscreenable: false,
-    title: "Remove Bubble AI",
+    title: `Remove ${identity.name}`,
     icon: ICON,
     show: false,
     backgroundColor: nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff",
@@ -885,7 +894,7 @@ function trayMenu() {
     { label: hubLine(), enabled: false },
     { label: deviceLine(), enabled: false },
     { type: "separator" },
-    { label: "Open Bubble AI", click: () => (switchingFrom ? returnToServer() : showWindow()) },
+    { label: `Open ${identity.name}`, click: () => (switchingFrom ? returnToServer() : showWindow()) },
     ...serverAddressItems(),
     buddy.menu(),
     { type: "separator" },
@@ -900,7 +909,7 @@ function trayMenu() {
     { label: "Update Automatically", type: "checkbox", checked: config.autoUpdate !== false, click: (i) => ((config.autoUpdate = i.checked), save()) },
     { label: "Show Logs", click: () => shell.openPath(logDir) },
     { type: "separator" },
-    { label: "Quit Bubble AI", accelerator: "CmdOrCtrl+Q", click: () => app.quit() },
+    { label: `Quit ${identity.name}`, accelerator: "CmdOrCtrl+Q", click: () => app.quit() },
   ]);
 }
 
@@ -914,7 +923,7 @@ function appMenu() {
   const mac = process.platform === "darwin";
   return Menu.buildFromTemplate([
     ...(mac
-      ? [{ label: "Bubble AI", submenu: [{ role: "about" }, { label: "Check for Updates…", click: () => updater.check() }, { type: "separator" }, { label: "Settings…", accelerator: "Cmd+,", click: go("settings") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] }]
+      ? [{ label: identity.name, submenu: [{ role: "about" }, { label: "Check for Updates…", click: () => updater.check() }, { type: "separator" }, { label: "Settings…", accelerator: "Cmd+,", click: go("settings") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] }]
       : []),
     { label: "File", submenu: [{ label: "Create or Join Another Server…", click: () => showAnotherServer() }, { type: "separator" }, mac ? { role: "close" } : { role: "quit" }] },
     { role: "editMenu" },
@@ -948,7 +957,7 @@ function appMenu() {
 function refresh() {
   if (!app.isReady()) return;
   tray?.setContextMenu(trayMenu());
-  tray?.setToolTip(`Bubble AI: ${hubLine()}`);
+  tray?.setToolTip(`${identity.name}: ${hubLine()}`);
 }
 
 function notify(title, body) {
@@ -1185,7 +1194,7 @@ ipcMain.on("listen:stop", (e, id) => { if (fromHub(e) && typeof id === "number")
 // Notifications: after "Don't Allow", only the system's own switch turns them back on; open exactly that one.
 ipcMain.handle("notifications:open-settings", async (e) => {
   if (!fromHub(e)) return;
-  if (process.platform === "darwin") await shell.openExternal("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=ai.bubbleai.desktop");
+  if (process.platform === "darwin") await shell.openExternal("x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" + identity.bundleId);
   else if (process.platform === "win32") await shell.openExternal("ms-settings:notifications");
 });
 // First run: "Let your agents use this Mac". Live statuses, an Allow per permission, and the screen
@@ -1261,7 +1270,7 @@ app.whenReady().then(async () => {
   // any other download a page starts (a link with `download`) goes straight to Downloads too, never Electron's own panel
   downloads.handleDownloads(session.defaultSession, () => app.getPath("downloads"), downloaded);
   // Do not start or connect while old services are still using the migrated data.
-  await migration.migrateServices(() => engine.runtime(config.wispDir));
+  if (!identity.beta) await migration.migrateServices(() => engine.runtime(config.wispDir));
   if (process.platform === "darwin" && fs.existsSync(ICON)) app.dock?.setIcon(nativeImage.createFromPath(ICON));
   Menu.setApplicationMenu(appMenu());
   makeTray();
@@ -1274,7 +1283,7 @@ app.whenReady().then(async () => {
   updater.start();
   deviceStatusTimer = setInterval(() => void readDeviceStatus().catch(() => {}), 15_000);
 }).catch((err) => {
-  dialog.showErrorBox("Couldn’t migrate Bubble AI", err.message);
+  dialog.showErrorBox(`Couldn’t start ${identity.name}`, err.message);
   app.quit();
 });
 

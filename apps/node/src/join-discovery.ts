@@ -1,3 +1,4 @@
+import { channel } from "@bubble-ai/core";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 
@@ -58,7 +59,7 @@ export async function discoverWisps(options: {
     try {
       client = (options.create ?? createDiscovery)((e) => finish(e));
       if (finished) { client.destroy(); return; }
-      browser = client.find({ type: "wisp", protocol: "tcp" }, (service) => {
+      browser = client.find({ type: channel().bonjour, protocol: "tcp" }, (service) => {
         const wisp = nearbyWisp(service);
         if (wisp) found.set(wisp.id, wisp);
       });

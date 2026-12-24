@@ -15,10 +15,10 @@ android {
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: "0.1.0"
         manifestPlaceholders["appName"] = "Bubble AI"
-        // -PtestApp: "Bubble Test", an app of its own beside the real one (scripts/bubble-test)
-        if (project.hasProperty("testApp")) {
-            applicationIdSuffix = ".test"
-            manifestPlaceholders["appName"] = "Bubble Test"
+        // -Pbeta: Bubble Beta, an app of its own beside the released one
+        if (project.hasProperty("beta")) {
+            applicationIdSuffix = ".beta"
+            manifestPlaceholders["appName"] = "Bubble Beta"
         }
     }
 

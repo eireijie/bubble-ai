@@ -1,0 +1,65 @@
+name: Beta release
+# Push a tag like beta-v0.2.0-beta.1 to build Bubble Beta for Mac (Apple silicon and Intel), Windows and Linux and attach
+# it to a GitHub pre-release. Bubble Beta is an app of its own, installed beside Bubble AI (apps/desktop/src/identity.cjs):
+# installed betas find the release and update themselves, and Bubble AI never looks at it. It isn't marked latest, so the
+# website's download links stay on the released app.
+# The tag has to be on a commit that has this file; the branch doesn't matter, so a beta can go out before it's merged.
+# The Android app is built with a key kept off GitHub, so every beta installs over the last one, and added by hand:
+#   cd apps/android && ANDROID_KEYSTORE_PATH=… ./gradlew assembleRelease -Pbeta -PversionCode=… -PversionName=…
+#   gh release upload <tag> Bubble-Beta-android.apk
+# Release notes come from docs/releases/<version>.md when it exists.
+on:
+  push:
+    tags: ["beta-v*"]
+env:
+  GH_REPO: ${{ github.repository }}
+  TAG: ${{ github.ref_name }}
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          V="${TAG#beta-v}"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]] || { echo "A beta's tag looks like beta-v0.2.0-beta.1"; exit 1; }
+          notes="docs/releases/$V.md"; [ -f "$notes" ] || { notes=notes.md; echo "A beta for testers. It installs beside Bubble AI and keeps its own chats, agents and settings." > "$notes"; }
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "Bubble Beta $V" --notes-file "$notes" --verify-tag --prerelease --latest=false
+        env:
+          GH_TOKEN: ${{ github.token }}
+  build:
+    name: build (${{ matrix.name }})
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac-arm64, os: macos-15, dist: --mac --arm64 }
+          # the bundled native modules are fetched for x64 (BUBBLE_BUNDLE_ARCH) on an Apple silicon runner
+          - { name: mac-x64, os: macos-15, dist: --mac --x64, arch: x64 }
+          - { name: windows-x64, os: windows-latest, dist: --win --x64 }
+          - { name: linux-x64, os: ubuntu-latest, dist: --linux --x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm version "${TAG#beta-v}" --no-git-tag-version --allow-same-version -w @bubble-ai/desktop
+        shell: bash
+      - run: npm run bundle -w @bubble-ai/desktop
+        env:
+          BUBBLE_BUNDLE_ARCH: ${{ matrix.arch }}
+      - run: npx electron-builder --config electron-builder.beta.cjs ${{ matrix.dist }} --publish never
+        shell: bash
+        working-directory: apps/desktop
+      - run: |
+          ls -l Bubble-Beta-*
+          gh release upload "$TAG" Bubble-Beta-* --clobber
+        shell: bash
+        working-directory: apps/desktop/dist-beta
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -5,7 +5,7 @@ import net from "node:net";
 import { Duplex } from "node:stream";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { GITHUB_REPO, isTransientError, withRetry, type ComputerSpec, type LoginFillResult, type PageElement, type RunOutput, type VmConfig } from "@bubble-ai/core";
+import { GITHUB_REPO, isTransientError, withRetry, type ComputerSpec, type LoginFillResult, type PageElement, type RunOutput, type VmConfig, channel } from "@bubble-ai/core";
 import { FILL_LOGIN_SCRIPT } from "./fill-login.ts";
 import { ActionError, exec, has, must, type Driver } from "./driver.ts";
 import { X11Driver } from "./x11.ts";
@@ -167,7 +167,7 @@ const relays = new Map<string, Promise<number>>();
 /** Old containers keep their image/user/home; orphaned old home volumes are mounted into new images. */
 export async function existingComputer(engine: Engine, id: string, run: typeof exec = exec) {
   const safe = id.replace(/[^a-zA-Z0-9_.-]/g, "-");
-  const name = `wisp-${safe}`, old = `warren-${safe}`;
+  const name = `${channel().vm}-${safe}`, old = `warren-${safe}`;
   const inspect = (args: string[]) => run(engine.bin, args, { timeoutMs: 15_000 });
   if ((await inspect(["inspect", name])).code === 0) return { name, volume: `${name}-home`, user: "wisp", home: VM_HOME };
   if ((await inspect(["inspect", old])).code === 0) return { name: old, volume: `${old}-home`, user: "warren", home: "/home/warren" };
@@ -425,8 +425,8 @@ export class DockerVm implements Driver {
     private report: (status: "starting" | "ready" | "stopped" | "error", text: string) => void = () => {},
   ) {
     const safe = spec.id.replace(/[^a-zA-Z0-9_.-]/g, "-");
-    this.name = `wisp-${safe}`;
-    this.volume = `wisp-${safe}-home`;
+    this.name = `${channel().vm}-${safe}`;
+    this.volume = `${this.name}-home`;
     this.filesDir = path.join(nodeDir, "computers", safe, "files");
     this.desktop = new X11Driver(this.label, (argv, opts) => this.inVm(MAIN_DISPLAY, argv, opts), (command, timeoutSec) => this.shell(command, timeoutSec));
     this.clipboard = x11Clipboard(this.sh(MAIN_DISPLAY));

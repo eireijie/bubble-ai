@@ -1,3 +1,4 @@
+import { channel } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -65,7 +66,7 @@ export function registerJoinApi(app: FastifyInstance, hub: Hub, { need, parse }:
     const publicUrl = httpOrigin(await hub.reach.publicUrl().catch(() => null));
     const browserOrigin = httpOrigin(typeof req.headers.origin === "string" ? req.headers.origin : null);
     const own = browserOrigin && new URL(browserOrigin).host === req.host ? browserOrigin : httpOrigin(`${req.protocol}://${req.host}`);
-    return publicUrl ?? reachableAddresses(own, req.socket.localPort ?? Number(process.env.PORT ?? 4747))[0] ?? own;
+    return publicUrl ?? reachableAddresses(own, req.socket.localPort ?? Number(process.env.PORT ?? channel().port))[0] ?? own;
   };
 
   app.post("/api/join/requests", async (req, reply) => {

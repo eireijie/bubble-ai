@@ -1,5 +1,5 @@
-"""Turns a scratch copy of apps/ios into the test build: the same app without its widgets, whose id and App Group
-Apple doesn't know yet. The app copes without them (WidgetShared/WidgetStore.swift)."""
+"""Takes the widgets out of a scratch copy of apps/ios, for a build made before their id and App Group are registered
+with Apple. The app copes without them (WidgetShared/WidgetStore.swift)."""
 import re, sys
 ios = sys.argv[1]
 

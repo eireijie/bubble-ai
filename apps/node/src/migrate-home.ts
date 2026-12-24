@@ -1,3 +1,4 @@
+import { channel, envVar } from "@bubble-ai/core";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -22,6 +23,8 @@ export const HOME_RENAMES: [from: string, to: string][] = [[".warren", ".wisp"],
 
 /** Runs each rename in turn and returns where this computer's home is now. */
 export function migrateHomes({ home, log = () => {}, fs: io = fs }: Omit<HomeMigrationOptions, "from" | "to">) {
+  // Bubble Beta has no older self, and what looks like one belongs to the released Bubble beside it
+  if (channel().beta) return { moved: false, dir: envVar("NODE_DIR") ?? path.join(home, channel().stateDir) };
   const newest = HOME_RENAMES.at(-1)![1];
   let result = { moved: false, dir: path.join(home, newest) };
   for (const [from, to] of HOME_RENAMES) {

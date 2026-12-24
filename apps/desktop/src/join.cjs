@@ -1,5 +1,6 @@
 const { isIP } = require("node:net");
 const { candidates } = require("./engine.cjs");
+const { identity } = require("./identity.cjs");
 
 /** Accept an invite wherever an address was accepted, without losing its secret. */
 function parseTarget(input) {
@@ -45,7 +46,7 @@ class Discovery {
         const { Bonjour } = this.loadBonjour();
         bonjour = new Bonjour(undefined, () => finish(true));
         if (settled) { bonjour.destroy(); return; }
-        browser = bonjour.find({ type: "wisp", protocol: "tcp" }, (service) => {
+        browser = bonjour.find({ type: identity.bonjour, protocol: "tcp" }, (service) => {
           const wisp = serviceWisp(service);
           if (wisp) found.set(wisp.id, wisp);
         });

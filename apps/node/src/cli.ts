@@ -1,5 +1,5 @@
 #!/usr/bin/env -S npx tsx
-import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
+import { HOST_CONTROL_REMOVED, channel } from "@bubble-ai/core";
 import { envVar } from "@bubble-ai/core";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -134,7 +134,7 @@ if (values.help || !cmd) {
   const kept = underKeeper();
   // two daemons with one token would take turns replacing each other on the hub
   // the installed service uses the default folder, so a device kept in another folder (--dir) is a different device
-  const service = envVar("SERVICE") || dir !== path.join(os.homedir(), ".bubble-ai") ? null : serviceStatus("node", dir);
+  const service = envVar("SERVICE") || channel().beta || dir !== path.join(os.homedir(), ".bubble-ai") ? null : serviceStatus("node", dir);
   if (service?.running && !isService(service)) {
     console.error(`This computer is already connected to your Bubble AI in the background, so there's nothing to start. To run it in this terminal instead: bubble-ai service uninstall node`);
     process.exit(1);
