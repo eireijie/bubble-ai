@@ -77,7 +77,7 @@ function userLine(prompt: string, sessionId: string | null) {
  * snapshot off, the resumed process renders the new instructions.
  */
 let usedOrder = 0;
-const noteUsed = () => ++usedOrder;
+export const noteUsed = () => ++usedOrder;
 
 export class ClaudeLiveSession {
   readonly fingerprint: string;

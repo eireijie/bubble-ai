@@ -133,6 +133,19 @@ export interface RunResult {
   sessionId: string | null;
 }
 
+/** A harness process kept for a chat between messages (the device pools them, apps/node live-sessions.ts). */
+export interface LiveSession {
+  readonly alive: boolean;
+  readonly busy: boolean;
+  /** later uses are greater */
+  readonly lastUsed: number;
+  /** can this process take `input` as its next turn? */
+  compatible(input: RunInput): boolean;
+  /** `runId` is the run Bubble AI's tools work on during it. Throws LiveSessionError when the process itself failed. */
+  turn(input: RunInput, onEvent: (e: AdapterEvent) => void, runId?: string): Promise<RunResult>;
+  close(): Promise<void>;
+}
+
 /**
  * A harness adapter turns one Bubble AI run into one headless harness invocation.
  * Adding a harness means implementing this interface.
@@ -150,6 +163,8 @@ export interface HarnessAdapter {
    */
   findsTools?(connection: RunInput["connection"]): boolean;
   run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult>;
+  /** A process to keep for a chat, for a harness that can take message after message in one. */
+  live?(input: RunInput): Promise<LiveSession>;
   /** Models and effort levels this harness offers on this device, or in `place` (shown in agent settings). */
   catalog?(place?: CatalogPlace): Promise<HarnessCatalog>;
 }

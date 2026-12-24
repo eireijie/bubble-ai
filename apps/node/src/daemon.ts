@@ -7,9 +7,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
-import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, codexConnectionArgs } from "@bubble-ai/adapters";
+import { HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, codexConnectionArgs } from "@bubble-ai/adapters";
 import { Lanes } from "./lanes.ts";
-import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
+import { LiveSessions, keepsOpen, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
 import { MEMORY_ANSWER_MAX, memoryPrompt } from "@bubble-ai/core/src/memory-import.ts";
 import { branchDiff, branchFiles, runChecks } from "./review.ts";
@@ -253,7 +253,7 @@ export class NodeDaemon {
     this.registry = registry ?? deviceAdapters(cfg.harnesses);
     this.fixedRegistry = !!registry;
     const tune = typeof cfg.liveSessions === "object" ? cfg.liveSessions : {};
-    this.live = liveSessionsOn(cfg) ? new LiveSessions({ start: (input) => ClaudeLiveSession.start(input), idleMs: tune.idleMinutes ? tune.idleMinutes * 60_000 : undefined, max: tune.max, log }) : null;
+    this.live = liveSessionsOn(cfg) ? new LiveSessions({ idleMs: tune.idleMinutes ? tune.idleMinutes * 60_000 : undefined, max: tune.max, log }) : null;
     this.computers =
       computers ??
       new ComputerHost({ dir: cfg.dir, vmEngine: cfg.vmEngine, allowDeviceShell: cfg.allowFullAccess, log, remoteDesktop: () => this.local.remote, onVmStatus: (computerId, status, text) => this.send({ type: "computer_status", computerId, status, text }), onAgentScreens: (computerId, supported, agents) => this.send({ type: "agent_screens", computerId, supported, agents }) });
@@ -510,7 +510,7 @@ export class NodeDaemon {
     if (this.appleTimer) clearInterval(this.appleTimer);
     fs.unwatchFile(this.configFile, this.onLocalChange);
     for (const a of this.aborts.values()) a.abort();
-    void this.live?.closeAll();
+    const live = this.live?.closeAll();
     this.computers.stopAll();
     this.logins.stopAll();
     this.modelLogins.stopAll();
@@ -520,7 +520,7 @@ export class NodeDaemon {
     const windows = this.computers.closeWindows();
     const end = Date.now() + wait;
     while (this.aborts.size && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
-    await windows;
+    await Promise.all([windows, live]);
     this.ws?.close();
   }
 
@@ -590,6 +590,7 @@ export class NodeDaemon {
       if (code === 4401) {
         this.log("hub rejected the node token. Create a new node in Bubble AI and run `bubble-ai node start` again.");
         this.stopped = true;
+        void this.live?.closeAll();
         this.onRejected?.();
         return;
       }
@@ -599,6 +600,7 @@ export class NodeDaemon {
         if (this.replaced.length >= 2) {
           this.log("another `bubble-ai node start` is running with this device's token (the installed service, perhaps: `bubble-ai service status`). This one stops, so the two don't keep replacing each other.");
           this.stopped = true;
+          void this.live?.closeAll();
           this.onReplaced?.();
           return;
         }
@@ -1060,11 +1062,11 @@ export class NodeDaemon {
     if (folders) fs.mkdirSync(cacheDir, { recursive: true });
     const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
-    // a chat with Claude Code on this device keeps its process between messages (live-sessions.ts);
-    // background checks, sorting, memory and greetings (fresh or bare), VM runs and other harnesses run one-shot
-    const live = this.live && adapter === claudeCode && !run.fresh && !run.bare && !inside ? this.live : null;
+    // a chat with a harness that can stay open (Claude Code, Hermes) keeps its process between messages
+    // (live-sessions.ts, keepsOpen)
+    const live = this.live && keepsOpen(adapter, run, inside) ? this.live : null;
     const runOnce = (input: RunInput, onEvent: (e: AdapterEvent) => void) =>
-      live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
+      live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, start: (i) => adapter.live!(i), once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
     // an app with no place for instructions gets them in the chat: once, then only what changed in
     // them, and all of it again when it has scrolled far enough back to be forgotten
     const rules = run.system ?? "";

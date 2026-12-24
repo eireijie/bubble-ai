@@ -1,17 +1,11 @@
-import { LiveSessionError, type AdapterEvent, type RunInput, type RunResult } from "@bubble-ai/adapters";
+import { LiveSessionError, type AdapterEvent, type LiveSession, type RunInput, type RunResult } from "@bubble-ai/adapters";
 
-/** What the pool needs from a live harness process (ClaudeLiveSession; a stand-in in tests). */
-export interface LiveSession {
-  readonly alive: boolean;
-  readonly busy: boolean;
-  readonly lastUsed: number;
-  compatible(input: RunInput): boolean;
-  turn(input: RunInput, onEvent: (e: AdapterEvent) => void, runId?: string): Promise<RunResult>;
-  close(): Promise<void>;
-}
+export type { LiveSession };
+type Start = (input: RunInput) => Promise<LiveSession>;
 
 export interface LiveSessionsOptions {
-  start: (input: RunInput) => Promise<LiveSession>;
+  /** how to start a process when the message doesn't say (each harness's `live`) */
+  start?: Start;
   /** close a process nobody has written to for this long (default 10 minutes) */
   idleMs?: number;
   /** live processes at most on this device (default 4); the one idle longest closes first */
@@ -30,7 +24,7 @@ export const LIVE_MAX = 4;
 export class LiveSessions {
   private sessions = new Map<string, { s: LiveSession; timer?: NodeJS.Timeout }>();
 
-  constructor(private opts: LiveSessionsOptions) {}
+  constructor(private opts: LiveSessionsOptions = {}) {}
 
   get size() {
     return this.sessions.size;
@@ -41,7 +35,7 @@ export class LiveSessions {
   }
 
   /** One turn in `key`'s live process, started (or restarted) as needed. Throws LiveSessionError when the process itself failed. */
-  async run(key: string, input: RunInput, onEvent: (e: AdapterEvent) => void, runId?: string): Promise<RunResult> {
+  async run(key: string, input: RunInput, onEvent: (e: AdapterEvent) => void, runId?: string, start = this.opts.start): Promise<RunResult> {
     let entry = this.sessions.get(key);
     if (entry?.s.busy) throw new LiveSessionError("this chat's live session is busy");
     if (entry && !entry.s.compatible(input)) {
@@ -53,7 +47,7 @@ export class LiveSessions {
       await this.makeRoom();
       let s: LiveSession;
       try {
-        s = await this.opts.start(input);
+        s = await start!(input);
       } catch (err) {
         throw err instanceof LiveSessionError ? err : new LiveSessionError((err as Error).message);
       }
@@ -118,18 +112,27 @@ export async function runLiveOrOnce(o: {
   input: RunInput;
   onEvent: (e: AdapterEvent) => void;
   runId?: string;
+  start?: Start;
   once: () => Promise<RunResult>;
   progressed: () => boolean;
   log?: (msg: string) => void;
 }): Promise<RunResult> {
   try {
-    return await o.pool.run(o.key, o.input, o.onEvent, o.runId);
+    return await o.pool.run(o.key, o.input, o.onEvent, o.runId, o.start);
   } catch (err) {
     if (!(err instanceof LiveSessionError) || o.input.signal?.aborted || o.progressed()) throw err;
     o.log?.(`live session failed (${err.message}); answering this one the one-shot way`);
     await o.pool.drop(o.key).catch(() => {});
     return o.once();
   }
+}
+
+/**
+ * Does this run go to its chat's kept process? Only for a harness that can stay open. Background
+ * checks, sorting, memory and greetings (fresh or bare) and VM runs are one-shot.
+ */
+export function keepsOpen(adapter: { live?: unknown }, run: { fresh?: boolean; bare?: boolean }, inside: boolean): boolean {
+  return !!adapter.live && !run.fresh && !run.bare && !inside;
 }
 
 /** Live sessions are on unless the device's config or BUBBLE_LIVE_SESSIONS=0 turns them off. */

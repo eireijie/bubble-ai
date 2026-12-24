@@ -2,6 +2,7 @@ import { HARNESSES } from "@bubble-ai/core";
 import { acpAdapter } from "./acp.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
+import { ClaudeLiveSession } from "./claude-live.ts";
 import type { HarnessAdapter } from "./types.ts";
 
 export * from "./types.ts";
@@ -16,7 +17,10 @@ export { claudeCode, claudeArgs, claudeEnv, claudeMcpConfig, claudeSandbox, clau
 export { ClaudeLiveSession, LiveSessionError, claudeLiveFingerprint, type ClaudeLiveOptions } from "./claude-live.ts";
 export { codex, codexAppServerArgs, codexArgs, codexEditSandbox, codexServerAnswer, codexServerEvent, newServerRunState, withoutImages, codexConfiguredServers, codexConnectionArgs, codexIsolation, codexPersonalSkills, type CodexSkill, codexDefaults, codexEnv, codexMcpConfig, codexPlan, codexTokens, codexUsageFromRollout, parseCodexCatalog, parseCodexLine, runCodexHome, codexSandbox, codexSettingArgs, CODEX_MODES, CODEX_OPTIONS } from "./codex.ts";
 export { codexAuthFromHermes, connectHermesHome, hermesEntryFromCodex, hermesHasModel, localCredentialFs, prepareCredential, type CredentialFs, type CredentialPlaces, type PreparedCredential } from "./credentials.ts";
-export { AcpConnection, acpAdapter, acpIsolationArgs, acpCommands, acpUsage, acpMcpServers, acpModels, acpModes, acpOptions, modeAccess, parseAcpUpdate, permissionOutcome } from "./acp.ts";
+export { AcpLiveSession, STOPPED_BEFORE } from "./acp-live.ts";
+export { ACP_KEEP_OPEN, AcpConnection, acpAdapter, acpIsolationArgs, acpCommands, acpUsage, acpMcpServers, acpModels, acpModes, acpOptions, modeAccess, parseAcpUpdate, permissionOutcome } from "./acp.ts";
+
+claudeCode.live = (input) => ClaudeLiveSession.start(input);
 
 /**
  * Registered harnesses: Claude Code and Codex have their own adapters; every harness that
