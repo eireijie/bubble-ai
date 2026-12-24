@@ -11,13 +11,14 @@ import { dropJobs, endJobs, helperJob, jobNote, jobText, startJob, type CallJob 
 import { askAnsweredBy, askIsSpoken, endCall, hideAsk, showAsk, startCall, useLive } from "../src/voice/live.ts";
 import { askFrom, plainAsk } from "../src/voice/ask.tsx";
 import { spokenAnswer } from "../src/voice/text.ts";
+import { callVoices } from "../src/voice/VoiceRow.tsx";
 import { useStore } from "../src/store.ts";
 
 const scout = { id: "a1", name: "Scout", handle: "scout", status: "online", settings: {} };
 const who = { agentId: "a1", channelId: "dm1", mention: false };
 const live = (patch: Partial<CallState> = {}): CallState => { const s = { ...INITIAL_CALL, ready: true, startedAt: 1000, ...patch }; return { ...s, phase: callPhase(s) }; };
 beforeEach(() => { useStore.setState({ agents: [scout] as never, connected: true }); });
-afterEach(() => { useLive.setState({ call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [], record: null }); });
+afterEach(() => { useLive.setState({ call: null, state: null, seconds: 0, lines: [], controls: null, speak: null, ask: null, talkedPast: [], record: null }); });
 // a server render reads a store's first state, so the call is put there too
 const draw = (what: "page" | "bar") => {
   const had = [useLive, useStore].map((s) => { const first = s.getInitialState() as object; const was = { ...first }; Object.assign(first, s.getState()); return () => Object.assign(first, was); });
@@ -60,6 +61,15 @@ describe("the call's page", () => {
     for (const t of ["Scout", "4:12", "“Order it.”", "Ordered for Tuesday.", "Searched the web", "bread flour", "Using Messages", "Now", "Mute", "Type", "End"]) expect(html).toContain(t);
     expect(html).toContain('aria-label="Go back and keep talking"');
   });
+  it("has Voice between Type and End, for the people who can change the agent", () => {
+    startCall(who);
+    useLive.setState({ speak: "openai", state: live() });
+    const labels = () => [...draw("page").matchAll(/<\/span>(Mute|Type|Voice|End)<\/button>/g)].map((m) => m[1]);
+    expect(labels()).toEqual(["Mute", "Type", "Voice", "End"]);
+    useStore.setState({ me: { role: "guest" } as never });
+    expect(labels()).toEqual(["Mute", "Type", "End"]);
+    useStore.setState({ me: null });
+  });
   it("says what's wrong with the microphone and offers to try again", () => {
     startCall(who);
     useLive.setState({ state: { ...live({ ready: false, needsMic: true, error: "Permission denied" }), phase: "error" } });
@@ -71,6 +81,21 @@ describe("the call's page", () => {
     startCall(who);
     useLive.setState({ state: live({ agentCaption: "<img src=x onerror=alert(1)>" }) });
     expect(draw("page")).toContain("&lt;img src=x");
+  });
+});
+
+describe("the voices offered on a call", () => {
+  const mac = [["Bubbles", "en-US"], ["Eddy (English (United States))", "en-US"], ["Samantha", "en-US"], ["Daniel", "en-GB"], ["Karen", "en-AU"], ["Moira", "en-IE"], ["Tessa", "en-ZA"]].map(([name, lang]) => ({ name, lang, voiceURI: name }));
+  const offer = (o: Partial<Parameters<typeof callVoices>[0]>) => { const { now, list } = callVoices({ engine: "device", voices: mac, language: "en-US", handle: "harry", saved: undefined, ...o }); return { now, names: list.map((v) => v.name) }; };
+  it("the good ones of the computer, marking the one it speaks with even when none was picked", () => {
+    expect(offer({})).toEqual({ now: "Daniel", names: ["Samantha", "Daniel", "Karen", "Moira"] });
+  });
+  it("one picked from the full list comes first", () => {
+    expect(offer({ saved: { device: "Eddy (English (United States))" } })).toEqual({ now: "Eddy (English (United States))", names: ["Eddy", "Samantha", "Daniel", "Karen"] });
+  });
+  it("the online ones when those speak on calls", () => {
+    expect(offer({ engine: "openai", saved: { openai: "nova" } })).toEqual({ now: "nova", names: ["Nova", "Alloy", "Ash", "Ballad"] });
+    expect(offer({ engine: "elevenlabs", saved: { elevenlabs: "mine" } }).names[0]).toBe("Saved voice");
   });
 });
 

@@ -1,6 +1,7 @@
 import type { AgentSettings } from "@bubble-ai/core";
 import { getToken } from "../api.ts";
 import { voiceIndex } from "./text.ts";
+import { pickDeviceVoice, voicesListed } from "./voices.ts";
 import { MIC_NEEDS_SECURE, micAvailable, planListening, type ListenEngine, type ListenPlan } from "./engine.ts";
 import { listenBridge, listenOnMac } from "./native.ts";
 
@@ -25,6 +26,8 @@ export interface VoiceSpeaker {
   speak(text: string, level: (value: number) => void): Promise<void>; cancel(): void;
   /** start fetching audio for something about to be said, so it plays without a wait */
   prepare?(text: string): void;
+  /** it plays through the page, so the microphone's echo cancellation takes it out; missing means no */
+  readonly throughPage?: boolean;
 }
 
 // Web Speech recognition isn't part of TypeScript's DOM library yet.
@@ -201,7 +204,8 @@ export function createListener(settings: Pick<VoiceSettings, "listen" | "openaiK
                 if (!active || current !== generation) return;
                 const res = await voiceRequest({ kind: "listen", mime, audio: btoa(binary) }, request.signal);
                 const data = await res.json() as { text: string };
-                if (active && current === generation) { callbacks.partial(""); if (data.text.trim()) callbacks.final(data.text.trim()); }
+                // an empty one too: it ends the turn the sound began
+                if (active && current === generation) { callbacks.partial(""); callbacks.final(data.text.trim()); }
               } catch (e) { if (!request.signal.aborted && current === generation) fail((e as Error).message); }
               finally { requests.delete(request); }
             });
@@ -286,16 +290,22 @@ function fetchAudio(provider: "openai" | "elevenlabs", voice: string, text: stri
   return audio;
 }
 
+/** The online voice an agent speaks with: the picked one, else one of its own by its handle. */
+export function cloudVoice(engine: "openai" | "elevenlabs", voices: AgentSettings["voice"], seed: string): string {
+  return voices?.[engine] || (engine === "openai" ? OPENAI_VOICES[voiceIndex(seed, OPENAI_VOICES.length)] : ELEVEN_VOICES[voiceIndex(seed, ELEVEN_VOICES.length)].id);
+}
+
 /** `speed` is read at every reply, so a change in the middle of a call is heard on the next one. */
 export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSettings["voice"], seed: string, speed: () => number = () => 1): VoiceSpeaker {
   if (engine === "device") deviceVoices(); // Trigger asynchronous OS voice discovery before the first reply.
   let cancelCurrent = () => {};
-  const cloudVoice = () => voices?.[engine as "openai" | "elevenlabs"] || (engine === "openai" ? OPENAI_VOICES[voiceIndex(seed, OPENAI_VOICES.length)] : ELEVEN_VOICES[voiceIndex(seed, ELEVEN_VOICES.length)].id);
   return {
+    // the computer's own voice is played by the system, outside the page
+    throughPage: engine !== "device",
     cancel() { cancelCurrent(); cancelCurrent = () => {}; },
     prepare(text) {
       if (engine === "device" || !text.trim()) return;
-      const voice = cloudVoice();
+      const voice = cloudVoice(engine, voices, seed);
       // the first two pieces are enough to start; later ones are fetched while those play
       speechChunks(text).slice(0, 2).forEach((chunk) => void fetchAudio(engine, voice, chunk).catch(() => {}));
     },
@@ -303,12 +313,16 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
       cancelCurrent();
       if (engine === "device") {
         if (!window.speechSynthesis) throw new Error("Speech playback isn't available in this browser. Captions are still here.");
+        // a reply spoken before the system has listed its voices would get the wrong one
+        if (!deviceVoices().length && "addEventListener" in window.speechSynthesis) {
+          let cancelled = false;
+          cancelCurrent = () => { cancelled = true; };
+          await voicesListed(window.speechSynthesis);
+          if (cancelled) return;
+        }
         return new Promise<void>((resolve, reject) => {
           const utterance = new SpeechSynthesisUtterance(text);
-          const list = deviceVoices();
-          const local = list.filter((v) => v.lang.split("-")[0] === (navigator.language || "en").split("-")[0]);
-          const candidates = local.length ? local : list;
-          utterance.voice = list.find((v) => v.voiceURI === voices?.device) ?? candidates[voiceIndex(seed, candidates.length)] ?? null;
+          utterance.voice = pickDeviceVoice(deviceVoices(), { language: navigator.language, seed, saved: voices?.device });
           utterance.rate = 1.03 * speed();
           let interval: ReturnType<typeof setInterval> | undefined, finished = false;
           const end = (error?: Error) => {
@@ -334,7 +348,7 @@ export function createSpeaker(engine: VoiceSettings["speak"], voices: AgentSetti
         context = new AudioContext();
         await context.resume();
         if (controller.signal.aborted) return;
-        const voice = cloudVoice();
+        const voice = cloudVoice(engine, voices, seed);
         const chunks = speechChunks(text);
         const analyser = context.createAnalyser(); analyser.fftSize = 512;
         analyser.connect(context.destination);

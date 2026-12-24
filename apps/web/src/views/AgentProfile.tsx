@@ -12,6 +12,7 @@ import { fileKind } from "../components/fileKind.ts";
 import { KitCard } from "../components/kit.tsx";
 import { cx, timeAgo } from "../components/ui.tsx";
 import { VoicePicker } from "../voice/VoicePicker.tsx";
+import { findVoice } from "../voice/voices.ts";
 import { deviceVoices, ELEVEN_VOICES } from "../voice/providers.ts";
 import { MemoryGraph, type GraphData, type GraphNode } from "../components/MemoryGraph.tsx";
 import { useBackgroundSheet } from "../components/BackgroundSheet.tsx";
@@ -81,6 +82,13 @@ type VoiceEngine = "device" | "openai" | "elevenlabs";
 /** What its voice is called ("Automatic" until one is picked), for the engine that speaks here. */
 export function useVoiceName(agent: Agent): string | undefined {
   const [engine, setEngine] = useState<VoiceEngine | null>(null);
+  // the device's voices arrive a moment after the app opens; read the name again when they do
+  const [, setListed] = useState(0);
+  useEffect(() => {
+    const update = () => setListed((n) => n + 1);
+    window.speechSynthesis?.addEventListener("voiceschanged", update);
+    return () => window.speechSynthesis?.removeEventListener("voiceschanged", update);
+  }, []);
   useEffect(() => {
     let alive = true;
     api<{ speak: VoiceEngine }>("GET", "/api/voice/settings").then((s) => alive && setEngine(s.speak), () => {});
@@ -91,7 +99,7 @@ export function useVoiceName(agent: Agent): string | undefined {
   if (!engine) return undefined;
   const id = agent.settings.voice?.[engine];
   if (!id) return "Automatic";
-  if (engine === "device") return (deviceVoices().find((v) => v.voiceURI === id)?.name ?? "Picked").replace(/\s*\(.*$/, "");
+  if (engine === "device") return (findVoice(deviceVoices(), id)?.name ?? "Picked").replace(/\s*\(.*$/, "");
   if (engine === "elevenlabs") return ELEVEN_VOICES.find((v) => v.id === id)?.name ?? "Custom";
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
@@ -309,7 +317,10 @@ export function VoiceTab({ agent }: { agent: Agent }) {
       await api("PATCH", `/api/agents/${agent.id}`, { settings: { voice: next } });
       await refreshAgents();
     } catch (e) {
-      setError((e as Error).message);
+      // show what is really saved, not the choice that didn't stick
+      setVoice(useStore.getState().agents.find((a) => a.id === agent.id)?.settings.voice ?? {});
+      // fetch's own message for a lost connection ("Failed to fetch") says nothing to a person
+      setError(e instanceof TypeError ? "Couldn't save the voice. Check your connection and try again." : (e as Error).message);
     }
   };
   return (

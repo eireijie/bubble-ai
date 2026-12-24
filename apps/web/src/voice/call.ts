@@ -2,14 +2,18 @@ import type { ClientEvent, Message } from "@bubble-ai/core";
 import type { ListenCallbacks, VoiceListener, VoiceSpeaker } from "./providers.ts";
 import { activityPhrase } from "../components/agentActivity.ts";
 import { dropJobs, endJobs, helperJob, startJob, type CallJob } from "./jobs.ts";
-import { isAcknowledgement, isNoise, isSpeechEcho, isStopCommand, plainWords, spokenReply, spokenSentences } from "./text.ts";
+import { isAcknowledgement, isNoise, isStopCommand, plainWords, quickAnswer, spokenReply, spokenSentences, withoutEcho } from "./text.ts";
 
 const FILLER = "On it…";
 /** A tool that runs longer than this is said out loud. */
 const TOOL_AFTER_MS = 3000;
 /** Only so much of one reply is read aloud; all of it is in the chat. */
 const SPOKEN_LIMIT = 600;
+/** Words that begin this soon after it stops talking can still be its own voice. */
+export const ECHO_TAIL_MS = 400;
 const DETAILS_IN_CHAT = "I've put the details in our chat.";
+/** Said in a voice just picked, when it wasn't talking. */
+export const NEW_VOICE = "Hi, this is how I sound now.";
 
 /** What the call is doing right now, for the screen to show. One value, never a combination. */
 export type CallPhase = "connecting" | "muted" | "listening" | "hearing" | "thinking" | "working" | "speaking" | "error";
@@ -59,9 +63,15 @@ export class VoiceCall {
   /** what is waiting to be said; `reply` is the answer itself, not an aside like "On it…" */
   private queue: { text: string; reply: boolean }[] = [];
   private playing: { reply: boolean } | null = null;
+  /** its voice was changed while it was talking: what is being said starts over in the new one */
+  private again = false;
+  /** samples playing elsewhere in the app, which the microphone hears too */
+  private samples = 0;
   /** everything said lately, so the call knows its own voice when the microphone picks it up */
   private spoken = "";
   private spokenAt = 0;
+  /** what is being heard until its final: did it begin over the agent's own speech, and has it words yet */
+  private utterance: { over: boolean; words: boolean } | null = null;
   /** this turn's sentences already said or waiting to be */
   private said = new Set<string>();
   private saidLength = 0;
@@ -107,15 +117,36 @@ export class VoiceCall {
       level: (micLevel) => this.update({ micLevel }),
       activity: (talking) => {
         if (this.stopped || this.state.muted || !this.state.ready) return;
+        if (!talking) return this.update({ talking });
+        // sound that never became words says nothing about what comes next
+        if (!this.utterance?.words) this.utterance = null;
+        const { over } = this.hearing();
+        const cuts = options.cloudListening || options.cutOnVoice;
+        // over its own speech, sound alone is the person only where echo cancellation takes the agent's voice out
+        if (over && !(cuts && options.speaker.throughPage && this.state.speaking)) return;
         this.update({ talking });
-        if (talking && (options.cloudListening || options.cutOnVoice)) this.interrupt();
+        if (cuts) this.interrupt();
       },
       partial: (text) => {
-        if (this.stopped || this.state.muted || !this.state.ready || this.echo(text) || (text && isNoise(text))) return;
-        if (text) this.interrupt();
-        this.update({ userCaption: text, talking: !!text });
+        if (this.stopped || this.state.muted || !this.state.ready) return;
+        let mine = text;
+        if (text) {
+          const heard = this.hearing();
+          heard.words = true;
+          mine = this.personal(text, heard.over);
+          if (!mine || isNoise(mine)) return;
+          this.interrupt();
+        }
+        this.update({ userCaption: mine, talking: !!mine });
       },
-      final: (text) => { if (!this.stopped && !this.state.muted && this.state.ready && !this.echo(text) && !isNoise(text)) void this.turn(text); },
+      final: (text) => {
+        if (this.stopped || this.state.muted || !this.state.ready) return;
+        const { over } = this.hearing();
+        this.utterance = null;
+        const mine = this.personal(text, over, true);
+        if (mine && !isNoise(mine)) void this.turn(mine);
+        else if (over) this.update({ talking: false });
+      },
       error: (error) => {
         clearTimeout(this.micHint);
         this.update({ error, needsMic: true, ready: false, talking: false });
@@ -129,19 +160,32 @@ export class VoiceCall {
     this.state = { ...next, phase: callPhase(next) };
     this.options.update(this.state);
   }
-  private echo(text: string) {
-    if (!this.state.speaking && Date.now() - this.spokenAt >= 1500) return false;
+  private hearing() {
+    return this.utterance ??= { over: this.state.speaking || this.samples > 0 || Date.now() - this.spokenAt < ECHO_TAIL_MS, words: false };
+  }
+  /** The person's words in what was heard: all of it, unless it began over the agent's own speech. */
+  private personal(text: string, over: boolean, final = false): string {
+    if (!over) return text;
+    const mine = withoutEcho(text, this.spoken);
     // "stop" is the person, even when the agent's sentence had the word in it, unless it began with it
-    if (isStopCommand(text)) {
-      const start = plainWords(text).join(" ");
-      return this.spoken.split(/(?<=[.!?…])\s+/).some((s) => plainWords(s).join(" ").startsWith(start));
+    const stop = [text, mine].find(isStopCommand);
+    if (stop) {
+      const start = plainWords(stop).join(" ");
+      return this.spoken.split(/(?<=[.!?…])\s+/).some((s) => plainWords(s).join(" ").startsWith(start)) ? "" : stop;
     }
-    return isSpeechEcho(text, this.spoken);
+    const covered = this.options.speaker.throughPage && !this.samples;
+    if (covered && mine === text) return mine;
+    // a stray word or two is its own voice misheard; several in a row are the person. Words still being
+    // worked out ("partial") change as they settle, so those need one more
+    const clear = withoutEcho(text, this.spoken, covered || final ? 3 : 4);
+    // short ones count once it has finished and they answered straight away
+    return clear || (final && !this.state.speaking && !this.samples ? quickAnswer(text, this.spoken) : "");
   }
   async start() {
     if (this.stopped) return;
     if (this.capture) this.listener.stop();
     const capture = ++this.capture;
+    this.utterance = null;
     clearTimeout(this.micHint);
     this.update({ error: "", muted: false, ready: false, needsMic: false, talking: false, micLevel: 0 });
     this.micHint = setTimeout(() => { if (capture === this.capture) this.update({ needsMic: true }); }, 4000);
@@ -170,6 +214,20 @@ export class VoiceCall {
     this.options.speaker.cancel();
     this.update({ speaking: false, speechLevel: 0 });
   }
+  private saying(text: string) { this.spoken = `${this.spoken} ${text}`.slice(-1500); }
+  /** Its voice was changed: heard at once. */
+  voiceChanged() {
+    if (!this.playing) return this.enqueue(NEW_VOICE);
+    this.again = true;
+    this.options.speaker.cancel();
+  }
+  /** A voice sample is playing in the app: the call hears it and mustn't take it for the person. Returns what to do when it ends. */
+  sample(text: string): () => void {
+    this.saying(text);
+    this.samples++;
+    let over = false;
+    return () => { if (over) return; over = true; this.samples--; this.spokenAt = Date.now(); };
+  }
   /** Say this after whatever is being said. */
   private enqueue(text: string, reply = false) {
     if (this.stopped || !text || !this.state.ready) return;
@@ -188,17 +246,22 @@ export class VoiceCall {
       const next = this.queue.shift();
       if (!next) break;
       this.playing = next;
-      this.spoken = `${this.spoken} ${next.text}`.slice(-1500);
       if (next.reply) this.replyCaption = `${this.replyCaption} ${next.text}`.trim();
       this.update({ speaking: true, agentCaption: next.reply ? this.replyCaption : next.text });
-      try { await this.options.speaker.speak(next.text, (speechLevel) => { if (speech === this.speech) this.update({ speechLevel }); }); }
-      catch (e) { if (speech === this.speech) this.update({ error: (e as Error).message }); }
+      do {
+        this.again = false;
+        this.saying(next.text);
+        try { await this.options.speaker.speak(next.text, (speechLevel) => { if (speech === this.speech) this.update({ speechLevel }); }); }
+        catch (e) { if (speech === this.speech) this.update({ error: (e as Error).message }); }
+      } while (this.again && speech === this.speech && !this.stopped);
     }
     if (speech !== this.speech) return;
     this.playing = null;
     this.spokenAt = Date.now();
     const written = this.pending && !this.replyCaption && this.streamed ? spokenReply(this.streamed) : "";
-    this.update({ speaking: false, speechLevel: 0, ...(written ? { agentCaption: written } : {}) });
+    // "talking" from hearing itself mustn't hold back what is said next
+    const own = this.utterance?.over !== false;
+    this.update({ speaking: false, speechLevel: 0, ...(own ? { talking: false } : {}), ...(written ? { agentCaption: written } : {}) });
   }
   /** Queue whichever of these sentences haven't been said, as one piece. */
   private sayNew(sentences: string[], done: boolean) {

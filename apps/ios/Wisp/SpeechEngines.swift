@@ -386,7 +386,8 @@ final class CloudListener: CallListener {
       let text = try await hub.listen(wav: wav)
       guard active, mine == generation else { return }
       callbacks.partial("")
-      if !text.isEmpty { callbacks.final(text) }
+      // an empty one too: it ends the turn the sound began
+      callbacks.final(text)
     } catch {
       guard active, mine == generation else { return }
       stop()
@@ -407,14 +408,20 @@ final class CloudListener: CallListener {
 
 /** The agent's own device voice (`voice.device` on the agent), else one picked from its handle so it keeps the same one. */
 enum DeviceVoices {
+  /** This phone's voices, reduced to what choosing one needs. */
+  static func installed() -> [DeviceVoice] {
+    let own = AVSpeechSynthesisVoice.currentLanguageCode()
+    return AVSpeechSynthesisVoice.speechVoices().map {
+      DeviceVoice(name: $0.name, lang: $0.language, id: $0.identifier,
+                  quality: $0.quality == .premium ? 5 : $0.quality == .enhanced ? 4 : 0,
+                  isDefault: $0.language == own)
+    }.sorted { $0.id < $1.id }
+  }
+
   static func pick(preferred: String?, seed: String) -> AVSpeechSynthesisVoice? {
     if let preferred, let voice = AVSpeechSynthesisVoice(identifier: preferred) { return voice }
-    // com.apple.speech.synthesis.voice.* are the novelty voices (Bells, Zarvox…)
-    let all = AVSpeechSynthesisVoice.speechVoices().filter { !$0.identifier.contains("speech.synthesis.voice") }.sorted { $0.identifier < $1.identifier }
-    let language = Locale.current.language.languageCode?.identifier ?? "en"
-    let local = all.filter { $0.language.hasPrefix(language) }
-    let candidates = local.isEmpty ? all : local
-    return candidates.isEmpty ? nil : candidates[VoiceText.voiceIndex(seed, candidates.count)]
+    let picked = AgentVoices.pick(installed(), language: Locale.preferredLanguages.first ?? "en", seed: seed, saved: preferred ?? "")
+    return picked.flatMap { AVSpeechSynthesisVoice(identifier: $0.id) }
   }
 }
 
@@ -561,11 +568,13 @@ final class CloudSpeaker: NSObject, CallSpeaker, AVAudioPlayerDelegate {
   }
 
   static func speaker(engine: String, voice: AgentVoice?, seed: String, hub: VoiceHub) -> CallSpeaker {
+    // "" is saved for Automatic, the same as nothing picked
+    func picked(_ id: String?) -> String? { id.flatMap { $0.isEmpty ? nil : $0 } }
     switch engine {
     case "openai":
-      return CloudSpeaker(provider: "openai", voice: voice?.openai ?? VoiceText.openaiVoices[VoiceText.voiceIndex(seed, VoiceText.openaiVoices.count)], hub: hub)
+      return CloudSpeaker(provider: "openai", voice: picked(voice?.openai) ?? VoiceText.openaiVoices[VoiceText.voiceIndex(seed, VoiceText.openaiVoices.count)], hub: hub)
     case "elevenlabs":
-      return CloudSpeaker(provider: "elevenlabs", voice: voice?.elevenlabs ?? VoiceText.elevenVoices[VoiceText.voiceIndex(seed, VoiceText.elevenVoices.count)], hub: hub)
+      return CloudSpeaker(provider: "elevenlabs", voice: picked(voice?.elevenlabs) ?? VoiceText.elevenVoices[VoiceText.voiceIndex(seed, VoiceText.elevenVoices.count)], hub: hub)
     default:
       return DeviceSpeaker(preferred: voice?.device, seed: seed)
     }

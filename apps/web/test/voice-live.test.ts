@@ -13,7 +13,7 @@ function fixture(o: { cutOnVoice?: boolean; messages?: Message[]; answer?: (text
   vi.useFakeTimers();
   let cb!: ListenCallbacks;
   let done = () => {};
-  const speaker = { speak: vi.fn((_text: string, _level: (v: number) => void) => new Promise<void>((resolve) => { done = resolve; })), cancel: vi.fn(() => done()), prepare: vi.fn() };
+  const speaker = { throughPage: o.cutOnVoice, speak: vi.fn((_text: string, _level: (v: number) => void) => new Promise<void>((resolve) => { done = resolve; })), cancel: vi.fn(() => done()), prepare: vi.fn() };
   const order: string[] = [];
   let n = 0;
   const send = vi.fn(async (text: string) => { order.push(`send:${text}`); return { id: `sent${++n}` }; });
@@ -85,7 +85,7 @@ describe("(b) talking over the agent", () => {
     f.call.event(text("I will sort them by year. Starting now. "));
     expect(f.call.state.speaking).toBe(true);
     const cancels = f.speaker.cancel.mock.calls.length;
-    f.cb().partial("Only the");
+    f.cb().partial("Only the ones from");
     expect(f.speaker.cancel.mock.calls.length).toBe(cancels + 1);
     expect(f.call.state.speaking).toBe(false);
     f.cb().final("Only the ones from June"); await f.settle();
@@ -144,6 +144,7 @@ describe("(b) talking over the agent", () => {
     expect(f.call.state.waiting).toBe(true);
     f.call.event(posted(message("reply", "All sorted.")));
     await f.finish();
+    await vi.advanceTimersByTimeAsync(500); // after its voice has died away
     f.cb().final("Great, thanks"); await f.settle();
     expect(f.send).toHaveBeenLastCalledWith("Great, thanks");
     f.call.stop();

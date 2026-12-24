@@ -26,15 +26,85 @@ export function voiceIndex(seed: string, count: number): number {
   return count ? hash % count : 0;
 }
 
-/** Recognition can hear the speakers; don't send the ghost's own words back to it. */
-export function isSpeechEcho(heard: string, spoken: string): boolean {
-  const a = plainWords(heard), b = plainWords(spoken);
-  if (!a.length) return false;
-  if (b.join(" ").includes(a.join(" "))) return true;
-  // the recogniser writes "10" for "ten" and drops a word now and then: a long run that is nearly all ours is still ours
-  const said = new Set(b);
-  return a.length >= 6 && a.filter((w) => said.has(w)).length / a.length >= 0.8;
+const NUMBERS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+/** The recogniser writes "10" for "ten"; and "let me know" heard back as "no" is not an answer. */
+const sameWord = (w: string) => (NUMBERS.includes(w) ? String(NUMBERS.indexOf(w)) : w === "know" ? "no" : w);
+
+/**
+ * Recognition can hear the speakers: of what was heard, only the words that aren't the agent's own.
+ * A run of its words, in order and with a few misheard or dropped, is taken out. A word on its own that
+ * it happened to say too stays, unless everything heard is in what it said. `inARow`: leave out shorter
+ * stretches of what remains, which can be its words misheard.
+ */
+export function withoutEcho(heard: string, spoken: string, inARow = 1): string {
+  const tokens = heard.split(/\s+/).filter(Boolean);
+  const a = tokens.flatMap((token, at) => plainWords(token).map((w) => ({ w: sameWord(w), at })));
+  const b = plainWords(spoken).map(sameWord);
+  if (!a.length || ` ${b.join(" ")} `.includes(` ${a.map((x) => x.w).join(" ")} `)) return "";
+  const theirs = new Set<number>(), used = new Set<number>(), gone = new Set<number>();
+  for (;;) {
+    // local alignment (Smith-Waterman) of what's left of each: the best run that is clearly its own
+    // `miss`: heard words in a row that aren't its own; more than two aren't misheard, someone spoke
+    type Cell = { score: number; hits: number; miss: number; i: number; j: number };
+    const none: Cell = { score: 0, hits: 0, miss: 0, i: -1, j: -1 };
+    let above: Cell[] = [], best: (Cell & { toI: number; toJ: number }) | undefined;
+    for (let i = 0; i < a.length; i++) {
+      const row: Cell[] = [];
+      for (let j = 0; j < b.length; j++) {
+        row[j] = none;
+        if (theirs.has(i) || used.has(j)) continue;
+        const hit = a[i].w === b[j];
+        const before = above[j - 1] ?? none;
+        const skipped = row[j - 1] ?? none;
+        for (const [from, add] of [[before, hit ? 2 : -1], [above[j] ?? none, -1], [skipped, -1]] as const) {
+          const gained = from === before && hit ? 1 : 0;
+          const miss = gained ? 0 : from.miss + (from === skipped ? 0 : 1);
+          if (from.score + add <= row[j].score || (!from.score && !gained) || miss > 2) continue;
+          row[j] = { score: from.score + add, hits: from.hits + gained, miss, i: from.score ? from.i : i, j: from.score ? from.j : j };
+        }
+        const { score, hits, i: start } = row[j];
+        const span = i - start + 1;
+        const own = hit && hits * 5 >= span * 3 && (hits >= 3 || (hits === 2 && span * 2 > a.length));
+        if (own && score > (best?.score ?? 0)) best = { ...row[j], toI: i, toJ: j };
+      }
+      above = row;
+    }
+    if (!best) break;
+    for (let i = best.i; i <= best.toI; i++) { theirs.add(i); gone.add(a[i].at); }
+    for (let j = best.j; j <= best.toJ; j++) used.add(j);
+  }
+  if (!gone.size && a.length >= inARow) return heard;
+  const stretches: string[][] = [[]];
+  tokens.forEach((token, at) => { if (gone.has(at)) stretches.push([]); else if (plainWords(token).length) stretches.at(-1)!.push(token); });
+  return stretches.filter((words) => words.length >= inARow).flat().join(" ");
 }
+
+/**
+ * A quick, short answer heard once the agent has finished: "Should I send it?" "Yes." It runs on from
+ * the agent's last words ("should I send it yes"), or is a plain yes, no or thanks by itself. A
+ * misheard last word ("what's on your mine") is still the agent's.
+ */
+export function quickAnswer(heard: string, spoken: string): string {
+  const tokens = heard.split(/\s+/).filter((t) => plainWords(t).length);
+  const a = tokens.map((t) => plainWords(t).map(sameWord).join("")), b = plainWords(spoken).map(sameWord);
+  if (spokenAnswer(heard) || isAcknowledgement(heard)) return withoutEcho(heard, spoken);
+  // for every start of what was heard, how many words differ from the end of what was said
+  let row = b.map(() => 0).concat(0), best = { end: 0, off: Infinity };
+  a.forEach((w, i) => {
+    const next = [i + 1];
+    b.forEach((v, j) => next.push(Math.min(row[j] + (w === v ? 0 : 1), row[j + 1] + 1, next[j] + 1)));
+    row = next;
+    const off = row[b.length], end = i + 1;
+    if (end > 1 && off * 10 <= end * 3 && off <= best.off) best = { end, off };
+  });
+  if (!best.end) return "";
+  const rest = tokens.slice(best.end);
+  // "go a head" for "go ahead" leaves a "head": where its last words were misheard, one more word proves nothing
+  return !best.off || rest.length > best.off || spokenAnswer(rest.join(" ")) ? rest.join(" ") : "";
+}
+
+/** Nothing of the person's is left in it. */
+export const isSpeechEcho = (heard: string, spoken: string) => !!plainWords(heard).length && !plainWords(withoutEcho(heard, spoken)).length;
 
 /**
  * The finished sentences of a reply's first paragraph, the part a call reads out. `done`: nothing

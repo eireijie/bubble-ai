@@ -73,6 +73,7 @@ final class CallController {
   private(set) var engine = ""
   private(set) var speakEngine = "device"
   private(set) var loadError = ""
+  private(set) var voiceError = ""
   var expanded = true
   var settingsOpen = false
   var voice: AgentVoice
@@ -148,9 +149,7 @@ final class CallController {
 
   /** this agent's voices for the engine the call speaks with, Automatic first */
   func voiceChoices() -> [VoiceChoice] {
-    let all = AVSpeechSynthesisVoice.speechVoices().map {
-      DeviceVoice(name: $0.name, lang: $0.language, id: $0.identifier, quality: $0.quality == .premium ? 5 : $0.quality == .enhanced ? 4 : 0, isDefault: $0.language == AVSpeechSynthesisVoice.currentLanguageCode())
-    }.sorted { $0.id < $1.id }
+    let all = DeviceVoices.installed()
     let language = Locale.preferredLanguages.first ?? "en"
     return AgentVoices.choices(engine: speakEngine, agent: agent, selected: voice[speakEngine] ?? "", recommended: AgentVoices.recommend(all, language: language), all: all,
                                language: { Locale.current.localizedString(forIdentifier: $0) ?? $0 })
@@ -161,16 +160,52 @@ final class CallController {
     return id.isEmpty ? "Automatic" : voiceChoices().first { $0.id == id }?.label ?? "Saved voice"
   }
 
-  /** change the agent's voice: heard on its next sentence, and saved on the agent */
+  /** the few voices offered on the call itself, the one it speaks with among them */
+  func offeredVoices() -> (now: String, list: [VoiceChoice]) {
+    let saved = voice[speakEngine] ?? ""
+    let few = 4
+    if speakEngine == "device" {
+      let all = DeviceVoices.installed(), language = Locale.preferredLanguages.first ?? "en"
+      let now = AgentVoices.pick(all, language: language, seed: agent.handle, saved: saved)
+      let best = AgentVoices.recommend(all, language: language, count: few)
+      let list = now.map { v in best.contains { $0.id == v.id } ? best : [v] + best.prefix(few - 1) } ?? best
+      return (now?.id ?? "", list.map { VoiceChoice(id: $0.id, label: $0.name.replacingOccurrences(of: "\\s*\\(.*$", with: "", options: .regularExpression)) })
+    }
+    let all = speakEngine == "openai" ? AgentVoices.openai.map { VoiceChoice(id: $0, label: $0.prefix(1).uppercased() + $0.dropFirst()) } : AgentVoices.elevenlabs.map { VoiceChoice(id: $0.id, label: $0.name) }
+    let now = saved.isEmpty ? all[AgentVoices.index(agent.handle, count: all.count)].id : saved
+    let first = Array(all.prefix(few))
+    return (now, first.contains { $0.id == now } ? first : [all.first { $0.id == now } ?? VoiceChoice(id: now, label: "Saved voice")] + first.prefix(few - 1))
+  }
+
+  /** change the agent's voice: heard at once, and saved on the agent */
   func chooseVoice(_ id: String, store: Store) {
-    voice[speakEngine] = id.isEmpty ? nil : id
+    var next = voice
+    next[speakEngine] = id.isEmpty ? nil : id
+    guard next != voice else { return }
+    let before = voice, agent = agent
+    speak(in: next)
+    voiceError = ""
+    Task {
+      do { try await store.saveVoice(next, for: agent) }
+      catch {
+        guard voice == next else { return }
+        speak(in: before)
+        voiceError = "Couldn't save the voice. Try again."
+      }
+    }
+  }
+
+  /** talk in this voice from now on */
+  func speak(in next: AgentVoice) {
+    guard next != voice else { return }
+    let heard = next[speakEngine] != voice[speakEngine]
+    voice = next
     deviceSpeaker?.preferred = voice.device
     if let cloudSpeaker {
       let provider = speakEngine
       cloudSpeaker.voice = voice[provider] ?? (provider == "openai" ? VoiceText.openaiVoices[VoiceText.voiceIndex(agent.handle, VoiceText.openaiVoices.count)] : VoiceText.elevenVoices[VoiceText.voiceIndex(agent.handle, VoiceText.elevenVoices.count)])
     }
-    let saved = voice, agent = agent
-    Task { try? await store.saveVoice(saved, for: agent) }
+    if heard { session?.voiceChanged() }
   }
 }
 
@@ -236,13 +271,18 @@ struct CallScreen: View {
   @AppStorage(CallPrefs.activityKey, store: WispPreferences.standard) private var showActivity = true
   @ReduceMotion private var reduceMotion
   @State private var typing: Bool
+  @State private var picking: Bool
+  @State private var allVoices = false
+  /** as they were when the row opened, so a voice doesn't move when it's pressed */
+  @State private var offered: [VoiceChoice] = []
   @State private var draft = ""
   @State private var drag: CGFloat = 0
   @FocusState private var focused: Bool
 
-  init(call: CallController, typing: Bool = false) {
+  init(call: CallController, typing: Bool = false, picking: Bool = false) {
     self.call = call
     _typing = State(initialValue: typing)
+    _picking = State(initialValue: picking)
   }
 
   private var live: Agent { store.agent(call.agent.id) ?? call.agent }
@@ -262,7 +302,10 @@ struct CallScreen: View {
             ScrollView { middle(facts, height: g.size.height).padding(.vertical, 12).frame(maxWidth: .infinity) }
               .defaultScrollAnchor(.bottom)
           }
-          if typing { typeRow(facts) } else { controls(facts) }
+          if typing { typeRow(facts) } else {
+            if picking { voiceRow }
+            controls(facts)
+          }
         }
         // on the content itself: a drag on the navigation stack around it never arrives
         .contentShape(Rectangle())
@@ -278,6 +321,9 @@ struct CallScreen: View {
     }
     .accessibilityAction(.escape, shrink)
     .sheet(isPresented: Binding(get: { call.settingsOpen }, set: { call.settingsOpen = $0 })) { settingsSheet }
+    .sheet(isPresented: $allVoices) { AgentVoiceSheet(agent: live) }
+    // picked in the full list
+    .onChange(of: live.settings?.voice) { _, saved in if let saved { call.speak(in: saved) } }
     .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
   }
 
@@ -329,7 +375,8 @@ struct CallScreen: View {
   private func middle(_ facts: CallFacts, height: CGFloat) -> some View {
     let problem = facts.micTrouble || facts.failed
     var size = min(164, max(88, height * 0.2))
-    if typing || problem { size = min(size, 96) }
+    // the voices take two lines, which a small phone hasn't got to spare
+    if typing || problem || (picking && height < 700) { size = min(size, 96) }
     return VStack(spacing: typing ? 12 : 20) {
       CallBubble(agent: live, state: state, facts: facts, size: size)
       if facts.offline {
@@ -420,7 +467,7 @@ struct CallScreen: View {
   }
 
   private func controls(_ facts: CallFacts) -> some View {
-    HStack(alignment: .top, spacing: 18) {
+    HStack(alignment: .top, spacing: mayPick ? 12 : 18) {
       control(state.muted ? "mic.slash.fill" : "mic", state.muted ? "Unmute" : "Mute", id: "call-mute",
               name: state.muted ? "Unmute microphone" : "Mute microphone",
               fill: state.muted ? Palette.text : Palette.field, ink: state.muted ? Palette.ground : Palette.text,
@@ -430,10 +477,47 @@ struct CallScreen: View {
         typing = true
         focused = true
       }
+      if mayPick {
+        control("waveform", "Voice", id: "call-voices", name: "Change \(live.name)'s voice",
+                fill: picking ? Palette.text : Palette.field, ink: picking ? Palette.ground : Palette.text,
+                disabled: facts.offline || call.session == nil) { picking.toggle() }
+          .accessibilityAddTraits(picking ? .isSelected : [])
+      }
       control("phone.down.fill", "End", id: "call-end", name: "End call", fill: Palette.red, ink: CallScreen.endInk) { call.hangUp(store: store) }
     }
     .padding(.top, 12).padding(.bottom, 12)
     .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+  }
+
+  /** the same people who can change the agent anywhere else */
+  private var mayPick: Bool { AgentHold.canEdit(store, live) }
+
+  /** voices to pick from in the middle of the call: one tap and it talks in it, and keeps it */
+  private var voiceRow: some View {
+    let (now, list) = call.offeredVoices()
+    return VStack(spacing: 8) {
+      FlowLayout(spacing: 8, centered: true) {
+        ForEach(offered.isEmpty ? list : offered) { v in
+          let on = v.id == now
+          Button { call.chooseVoice(v.id, store: store) } label: { voicePill(v.label, ink: on ? Palette.ground : Palette.text, fill: on ? Palette.text : Palette.field) }
+            .buttonStyle(.press).accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("call-voice-\(v.label.lowercased())")
+        }
+        Button { allVoices = true } label: { voicePill("More", ink: Palette.muted, fill: .clear) }
+          .buttonStyle(.press).accessibilityLabel("More voices").accessibilityIdentifier("call-voice-more")
+      }
+      .frame(maxWidth: 340)
+      if !call.voiceError.isEmpty { Text(call.voiceError).font(.system(.footnote)).foregroundStyle(Palette.red) }
+    }
+    .padding(.top, 12)
+    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+    .accessibilityElement(children: .contain).accessibilityLabel("\(live.name)'s voice")
+    .onAppear { offered = list }
+    .onDisappear { offered = [] }
+  }
+
+  private func voicePill(_ title: String, ink: Color, fill: Color) -> some View {
+    Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(ink).lineLimit(1)
+      .padding(.horizontal, 18).frame(height: 44).background(Capsule().fill(fill)).contentShape(Capsule())
   }
 
   private func control(_ symbol: String, _ title: String, id: String, name: String, fill: Color, ink: Color, disabled: Bool = false, action: @escaping () -> Void) -> some View {

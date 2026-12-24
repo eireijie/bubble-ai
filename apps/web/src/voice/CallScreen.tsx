@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { ArrowUp, Check, ChevronDown, Keyboard, LoaderCircle, Mic, MicOff, Minimize2, Monitor, PhoneOff, X } from "lucide-react";
+import { ArrowUp, AudioLines, Check, ChevronDown, Keyboard, LoaderCircle, Mic, MicOff, Minimize2, Monitor, PhoneOff, X } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
+import { heldBy } from "../agentPages.ts";
 import { api, observeEvents } from "../api.ts";
+import { useDevices } from "../devices.ts";
 import { useStore } from "../store.ts";
 import { cameThroughHistory, go, goBack, href } from "../router.ts";
 import { Ghost } from "../components/Ghost.tsx";
@@ -16,6 +18,7 @@ import { askAnsweredBy, askIsSpoken, endCall, startCall, useLive, type CallLine,
 import { callPrefs, LANGUAGES, setCallPrefs, SPEEDS, speedLabel, useCallPrefs } from "./prefs.ts";
 import { explainsItself, MIC_NEEDS_SECURE, NEEDS_KEY_BROWSER, NEEDS_KEY_DESKTOP, micAvailable } from "./engine.ts";
 import { spokenAnswer } from "./text.ts";
+import { VoiceRow } from "./VoiceRow.tsx";
 import { createListener, createSpeaker, effectiveListen, inDesktopApp, listenPlan, type VoiceSettings, type VoiceSpeaker } from "./providers.ts";
 import "./voice.css";
 
@@ -95,11 +98,13 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
     const unsubscribe = observeEvents((e) => session.current?.event(e));
     void api<VoiceSettings>("GET", "/api/voice/settings").then(async (settings) => {
       if (disposed) return;
+      useLive.setState({ speak: settings.speak });
       // what stops it hearing you, if anything: you can still type
       const deaf = micAvailable() ? listenPlan(settings).problem : MIC_NEEDS_SECURE;
       // the voice and speed are read at every reply, so changing them in the agent panel is heard right away
       let current: VoiceSpeaker | null = null;
       const speaker: VoiceSpeaker = {
+        throughPage: settings.speak !== "device",
         speak(text, level) { current?.cancel(); current = createSpeaker(settings.speak, voiceRef.current, agent.handle, () => callPrefs().speed); return current.speak(text, level); },
         cancel() { current?.cancel(); },
         // fetched audio is shared across speakers, so a fresh one can warm it up
@@ -170,6 +175,8 @@ function OneCall({ agent, channelId, mention }: { agent: Agent; channelId: strin
       type: (text) => session.current?.typed(text) ?? false,
       answered: () => session.current?.answered(),
       stopWork: () => session.current?.stopWorking(),
+      voice: (next) => { voiceRef.current = next; session.current?.voiceChanged(); },
+      sample: (text) => session.current?.sample(text) ?? (() => {}),
     } });
   }, []);
   return null;
@@ -268,7 +275,12 @@ function useBubbleSize() {
  */
 export function CallPage({ who, name }: { who: CallWith; name: string }) {
   const now = useCallNow();
-  const [typing, setTyping] = useState(false);
+  const [open, setOpen] = useState<"type" | "voice" | null>(null);
+  const speak = useLive((s) => s.speak);
+  // whose voice it is to pick: the same people who can change the agent anywhere else
+  const devices = useDevices(60_000);
+  const guest = useStore((s) => s.me?.role === "guest");
+  const mayPick = !!now && !guest && !heldBy(now.agent, devices?.find((d) => d.id === now.agent.nodeId));
   const size = useBubbleSize();
   const chat = { view: "chat" as const, channelId: who.channelId, threadId: null };
   const mine = now?.call.agentId === who.agentId && now.call.channelId === who.channelId;
@@ -323,10 +335,12 @@ export function CallPage({ who, name }: { who: CallWith; name: string }) {
       </div>
       <footer className="flex shrink-0 flex-col items-center gap-5 px-4 pb-[max(2.25rem,calc(env(safe-area-inset-bottom)+1rem))] pt-3">
         {ask && <AskPill ask={ask} onAnswered={() => controls?.answered()} />}
-        {typing && <CallTyping name={agent.name} onSend={(t) => controls?.type(t) ?? false} onClose={() => setTyping(false)} />}
-        <div role="group" aria-label="Call" className="flex justify-center gap-4 md:gap-5">
+        {open === "type" && <CallTyping name={agent.name} onSend={(t) => controls?.type(t) ?? false} onClose={() => setOpen(null)} />}
+        {open === "voice" && speak && <VoiceRow agent={agent} engine={speak} onTry={(v) => controls?.voice(v)} onClose={() => setOpen(null)} />}
+        <div role="group" aria-label="Call" className="flex justify-center gap-2 min-[380px]:gap-3 md:gap-5">
           <CallButton icon={<MuteIcon muted={state.muted} size={24} />} label={state.muted ? "Unmute" : "Mute"} on={state.muted} aria-pressed={state.muted} onClick={() => controls?.mute()} disabled={facts.offline || (!state.ready && !state.muted)} />
-          <CallButton icon={<Keyboard size={24} strokeWidth={1.7} />} label="Type" on={typing} aria-expanded={typing} onClick={() => setTyping((v) => !v)} disabled={facts.offline || (!state.ready && !state.needsMic)} />
+          <CallButton icon={<Keyboard size={24} strokeWidth={1.7} />} label="Type" on={open === "type"} aria-expanded={open === "type"} onClick={() => setOpen(open === "type" ? null : "type")} disabled={facts.offline || (!state.ready && !state.needsMic)} />
+          {mayPick && <CallButton icon={<AudioLines size={24} strokeWidth={1.7} />} label="Voice" on={open === "voice"} aria-expanded={open === "voice"} onClick={() => setOpen(open === "voice" ? null : "voice")} disabled={facts.offline || !speak} />}
           <CallButton icon={<PhoneOff size={24} strokeWidth={1.8} />} label="End" end onClick={end} />
         </div>
       </footer>

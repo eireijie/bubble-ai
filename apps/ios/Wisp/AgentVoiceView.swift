@@ -18,7 +18,11 @@ struct AgentVoicePicker: View {
   @State private var customOpen = false
 
   private let language = Locale.preferredLanguages.first ?? "en"
-  private var selected: String { voice[engine] ?? "" }
+  /** A voice picked on another device shows as the matching one here. */
+  private var selected: String {
+    let saved = voice[engine] ?? ""
+    return engine == "device" ? AgentVoices.find(voices, saved: saved)?.id ?? saved : saved
+  }
   private var activeLang: String { lang ?? "" }
   private var recommended: [DeviceVoice] { AgentVoices.recommend(voices, language: language) }
   private var languages: [String] {
@@ -29,8 +33,8 @@ struct AgentVoicePicker: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
+      // never locked while a sample plays: changing it stops the sample, and one that never ends can't stick it
       Segments(options: [("device", "On device"), ("openai", "OpenAI"), ("elevenlabs", "ElevenLabs")], selection: $engine, id: "voice-engine")
-        .disabled(preview.playing != nil)
       if engine != "device" { CardCaption("Uses your own \(engine == "openai" ? "OpenAI" : "ElevenLabs") key from Voice settings.") }
       if engine == "device" { search }
       list(choices)
@@ -114,7 +118,7 @@ struct AgentVoicePicker: View {
           .buttonStyle(.plain)
           .accessibilityAddTraits(on ? .isSelected : [])
           Button {
-            Task { await preview.toggle(id: choice.id, engine: engine, agent: agent, language: language, store: store) }
+            Task { await preview.toggle(id: choice.id, engine: engine, agent: agent, store: store) }
           } label: {
             Image(systemName: preview.playing == choice.id ? "stop.fill" : "play.fill").font(.system(size: 14))
               .foregroundStyle(Palette.text).frame(width: 36, height: 36).background(Circle().fill(Palette.control))
@@ -131,12 +135,5 @@ struct AgentVoicePicker: View {
     Locale.current.localizedString(forIdentifier: tag.replacingOccurrences(of: "_", with: "-")) ?? tag
   }
 
-  private func loadVoices() {
-    let defaultLanguage = AVSpeechSynthesisVoice.currentLanguageCode()
-    voices = AVSpeechSynthesisVoice.speechVoices().map {
-      DeviceVoice(name: $0.name, lang: $0.language, id: $0.identifier,
-                  quality: $0.quality == .premium ? 5 : $0.quality == .enhanced ? 4 : 0,
-                  isDefault: $0.language == defaultLanguage)
-    }.sorted { $0.id < $1.id }
-  }
+  private func loadVoices() { voices = DeviceVoices.installed() }
 }

@@ -112,16 +112,27 @@ struct ListenCallbacks {
   func cancel()
   /** start fetching audio for something about to be said, so it plays without a wait */
   func prepare(_ text: String)
+  /** its sound is taken out of the microphone by the call's voice processing */
+  var echoCancelled: Bool { get }
 }
-extension CallSpeaker { func prepare(_ text: String) {} }
+extension CallSpeaker {
+  func prepare(_ text: String) {}
+  var echoCancelled: Bool { false }
+}
+/** It plays through the app's own voice-processed session. The device voice is spoken by the system's
+ * synthesiser, which isn't relied on to be cancelled. */
+extension CloudSpeaker { var echoCancelled: Bool { true } }
 
 private let fillerLine = "On it…"
+/** Said in a voice just picked, when it wasn't talking. */
+let newVoiceLine = "Hi, this is how I sound now."
 
 struct CallTiming {
   var filler: Duration = .milliseconds(2500)
   var longWork: Duration = .seconds(20)
   var micHint: Duration = .seconds(4)
-  var echoWindow: TimeInterval = 1.2
+  /** words that begin this soon after it stops talking can still be its own voice */
+  var echoTail: TimeInterval = 0.4
 }
 
 /**
@@ -154,6 +165,10 @@ final class VoiceCallSession {
   /** the first sentence being spoken while the agent works; the finished reply waits for it to end */
   @ObservationIgnored private var earlyTask: Task<Void, Never>?
   @ObservationIgnored private var spokenAt = Date.distantPast
+  /** its voice was changed while it was talking: what is being said starts over in the new one */
+  @ObservationIgnored private var again = false
+  /** what is being heard until its final: did it begin over the agent's own speech, and has it words yet */
+  @ObservationIgnored private var utterance: (over: Bool, words: Bool)?
   @ObservationIgnored private var filler: Task<Void, Never>?
   /** "On it…" is playing; the reply's first sentence waits for it instead of being dropped */
   @ObservationIgnored private var fillerSpeaking = false
@@ -173,20 +188,37 @@ final class VoiceCallSession {
     self.listener = listener(ListenCallbacks(
       partial: { [weak self] text in
         guard let self else { return }
-        if stopped || state.muted || !state.ready || echo(text) { return }
-        if !text.isEmpty { interrupt() }
-        update { $0.userCaption = text; $0.talking = !text.isEmpty }
+        if stopped || state.muted || !state.ready { return }
+        var mine = text
+        if !text.isEmpty {
+          let over = hearing()
+          utterance?.words = true
+          mine = personal(text, over: over)
+          if mine.isEmpty { return }
+          interrupt()
+        }
+        update { $0.userCaption = mine; $0.talking = !mine.isEmpty }
       },
       final: { [weak self] text in
         guard let self else { return }
-        if !stopped && !state.muted && state.ready && !echo(text) { Task { await self.turn(text) } }
+        if stopped || state.muted || !state.ready { return }
+        let over = hearing()
+        utterance = nil
+        let mine = personal(text, over: over, final: true)
+        if !mine.isEmpty { Task { await self.turn(mine) } }
+        else if over { update { $0.talking = false } }
       },
       level: { [weak self] level in self?.update { $0.micLevel = level } },
       activity: { [weak self] talking in
         guard let self else { return }
         if stopped || state.muted || !state.ready { return }
-        update { $0.talking = talking }
-        if talking && cloudListening { interrupt() }
+        if !talking { update { $0.talking = false }; return }
+        // sound that never became words says nothing about what comes next
+        if utterance?.words != true { utterance = nil }
+        // over its own speech, sound alone is the person only where echo cancellation takes the agent's voice out
+        if hearing() && !(cloudListening && self.speaker.echoCancelled && state.speaking) { return }
+        update { $0.talking = true }
+        if cloudListening { interrupt() }
       },
       error: { [weak self] message in
         guard let self else { return }
@@ -203,8 +235,30 @@ final class VoiceCallSession {
     if next != state { state = next }
   }
 
-  private func echo(_ text: String) -> Bool {
-    (state.speaking || Date().timeIntervalSince(spokenAt) < timing.echoWindow) && VoiceText.isSpeechEcho(heard: text, spoken: spoken)
+  /** Did what is being heard begin over the agent's own speech (or just after it)? */
+  private func hearing() -> Bool {
+    if utterance == nil { utterance = (state.speaking || Date().timeIntervalSince(spokenAt) < timing.echoTail, false) }
+    return utterance?.over ?? false
+  }
+
+  /** The person's words in what was heard: all of it, unless it began over the agent's own speech. */
+  private func personal(_ text: String, over: Bool, final: Bool = false) -> String {
+    if !over { return text }
+    let mine = VoiceText.withoutEcho(heard: text, spoken: spoken)
+    // "stop" is the person, even when the agent's sentence had the word in it, unless it began with it
+    if let stop = [text, mine].first(where: VoiceText.isStopCommand) {
+      let start = VoiceText.plainWords(stop).joined(separator: " ")
+      let began = spoken.split(whereSeparator: { ".!?…".contains($0) }).contains { VoiceText.plainWords(String($0)).joined(separator: " ").hasPrefix(start) }
+      return began ? "" : stop
+    }
+    let covered = speaker.echoCancelled
+    if covered && mine == text { return mine }
+    // a stray word or two is its own voice misheard; several in a row are the person. Words still being
+    // worked out ("partial") change as they settle, so those need one more
+    let clear = VoiceText.withoutEcho(heard: text, spoken: spoken, inARow: covered || final ? 3 : 4)
+    // short ones count once it has finished and they answered straight away
+    if !clear.isEmpty { return clear }
+    return final && !state.speaking ? VoiceText.quickAnswer(heard: text, spoken: spoken) : ""
   }
 
   func start() async {
@@ -212,6 +266,7 @@ final class VoiceCallSession {
     if capture > 0 { listener.stop() }
     capture += 1
     let mine = capture
+    utterance = nil
     micHint?.cancel()
     update { $0.error = ""; $0.muted = false; $0.ready = false; $0.needsMic = false; $0.talking = false; $0.micLevel = 0 }
     micHint = Task { [weak self, timing] in
@@ -245,27 +300,40 @@ final class VoiceCallSession {
   func interrupt() {
     speech += 1
     speaker.cancel()
-    spokenAt = Date()
+    if state.speaking { spokenAt = Date() }
     update { $0.speaking = false; $0.speechLevel = 0 }
+  }
+
+  /** Its voice was changed: heard at once. */
+  func voiceChanged() {
+    if !state.speaking { Task { await say(newVoiceLine) }; return }
+    again = true
+    speaker.cancel()
   }
 
   private func say(_ text: String) async {
     if stopped || text.isEmpty || !state.ready { return }
     interrupt()
     let mine = speech
-    spoken = text
     update { $0.speaking = true; $0.agentCaption = text }
-    do {
-      try await speaker.speak(text) { [weak self] level in
-        guard let self, mine == self.speech else { return }
-        self.update { $0.speechLevel = level }
+    repeat {
+      again = false
+      // everything said lately, so the call knows its own voice when the microphone picks it up
+      spoken = String("\(spoken) \(text)".suffix(1500))
+      do {
+        try await speaker.speak(text) { [weak self] level in
+          guard let self, mine == self.speech else { return }
+          self.update { $0.speechLevel = level }
+        }
+      } catch {
+        if mine == speech { update { $0.error = error.localizedDescription } }
       }
-    } catch {
-      if mine == speech { update { $0.error = error.localizedDescription } }
-    }
+    } while again && mine == speech && !stopped
     if mine == speech {
       spokenAt = Date()
-      update { $0.speaking = false; $0.speechLevel = 0 }
+      // "talking" from hearing itself mustn't hold back what is said next
+      let own = utterance?.over != false
+      update { $0.speaking = false; $0.speechLevel = 0; if own { $0.talking = false } }
     }
   }
 

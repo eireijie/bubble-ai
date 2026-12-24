@@ -20,6 +20,7 @@ private final class FakeListener: CallListener {
 private final class FakeSpeaker: CallSpeaker {
   var said: [String] = []
   var cancels = 0
+  var echoCancelled = false
   var finish: CheckedContinuation<Void, Never>?
   /** hold the speech open until `end()`, like real playback */
   var hold = true
@@ -388,6 +389,152 @@ final class VoiceCallTests: XCTestCase {
     XCTAssertTrue(VoiceText.isSpeechEcho(heard: "How are you?", spoken: "Hi there. How are you today?"))
     XCTAssertFalse(VoiceText.isSpeechEcho(heard: "stop talking", spoken: "Hi there. How are you today?"))
     XCTAssertFalse(VoiceText.isSpeechEcho(heard: "", spoken: "Hi"))
+  }
+
+  func testOnlyThePersonsWordsAreLeft() {
+    let greeting = "Hey Yug! Good to hear from you. What's on your mind?"
+    let cases = [
+      ("Hey, God. Good.", greeting, ""),
+      ("good to hear from you actually tell me about friday", greeting, "actually tell me about friday"),
+      ("monday or tuesday tuesday", "Is it Monday or Tuesday?", "tuesday"),
+      ("I moved it to Friday at 10", "I moved it to Friday at ten.", ""),
+      ("I moved meeting to Friday", "I moved the meeting to Friday.", ""),
+      ("Yes, good idea.", "It would be a good time to call them.", "Yes, good idea."),
+      ("Tell me about Friday.", greeting, "Tell me about Friday."),
+    ]
+    for (heard, spoken, left) in cases { XCTAssertEqual(VoiceText.withoutEcho(heard: heard, spoken: spoken), left, heard) }
+  }
+
+  func testAQuickAnswerIsKept() {
+    let greeting = "Hey Yug! Good to hear from you. What's on your mind?", ask = "I wrote the email to Sam. Should I send it?"
+    let cases = [
+      ("should I send it yes", ask, "yes"), ("Yes.", ask, "Yes."), ("Yes, do it.", ask, "Yes, do it."),
+      ("Thanks.", ask, "Thanks."), ("Dunn.", "Done.", ""),
+      ("what's on your mind the budget", greeting, "the budget"), ("what's on your mine the budget", greeting, "the budget"),
+      ("what's on your mine", greeting, ""), ("Hey god good to hear from you what's on your mine", greeting, ""),
+      ("Hey, God. Good.", greeting, ""), ("should I go a head", "All set. Should I go ahead?", ""),
+      ("No.", "It's done. If you need more, let me know.", ""),
+    ]
+    for (heard, spoken, left) in cases { XCTAssertEqual(VoiceText.quickAnswer(heard: heard, spoken: spoken), left, heard) }
+  }
+
+  // MARK: hearing itself
+
+  private let greeting = "Hey Yug, good to hear from you. What's on your mind?"
+
+  /** a call in the middle of saying `body` */
+  private func speaking(_ body: String, cloud: Bool = false, cancelled: Bool = false) async -> VoiceCallSession {
+    speaker.echoCancelled = cancelled
+    let s = await makeSession(cloud: cloud)
+    callbacks.final("hi"); await settle()
+    list = [msg("m2", body: body, at: 2)]
+    s.sync(); await settle()
+    sent = []; speaker.cancels = 0
+    return s
+  }
+
+  func testItsOwnGreetingHeardBackIsNeitherSentNorCutOff() async {
+    let s = await speaking(greeting)
+    callbacks.activity(true)
+    XCTAssertFalse(s.state.talking)
+    callbacks.partial("Hey God")
+    callbacks.final("Hey, God. Good."); await settle()
+    XCTAssertTrue(sent.isEmpty)
+    XCTAssertEqual(speaker.cancels, 0)
+    XCTAssertEqual(speaker.said, [greeting])
+    XCTAssertTrue(s.state.speaking)
+    XCTAssertEqual(s.state.userCaption, "hi")
+  }
+
+  func testThePersonCanInterruptTheDeviceVoice() async {
+    let s = await speaking(greeting)
+    callbacks.activity(true)
+    callbacks.partial("good to hear from you actually tell me about Friday")
+    XCTAssertFalse(s.state.speaking)
+    callbacks.final("good to hear from you actually tell me about Friday"); await settle()
+    XCTAssertEqual(sent, ["actually tell me about Friday"])
+  }
+
+  func testAnInterruptionLateInALongAnswer() async {
+    // the phone reads the first two sentences out
+    let s = await speaking("You have three things today. The first is a call with Sam at ten, then lunch with the design team, and a review of the beta feedback at four.")
+    callbacks.partial("You have three things today. The first is a call with Samaten.")
+    XCTAssertTrue(s.state.speaking)
+    callbacks.partial("You have three things today. The first is a call with Samaten. Actually, tell me about")
+    XCTAssertFalse(s.state.speaking)
+    callbacks.final("You have 3 things today. The 1st is a call with Samaten. Actually, tell me about Friday instead. And a review of the beta feedback at four."); await settle()
+    XCTAssertEqual(sent, ["Samaten. Actually, tell me about Friday instead."])
+  }
+
+  func testAFewOfItsWordsMisheardHereAndThere() async {
+    let s = await speaking("I moved the meeting to Friday at ten and told Priya about the new room.")
+    callbacks.partial("I moved the meeting too Friday at tan and told Maria about the noon room")
+    callbacks.final("I moved the meeting too Friday at tan and told Maria about the noon room"); await settle()
+    XCTAssertTrue(s.state.speaking)
+    XCTAssertTrue(sent.isEmpty)
+  }
+
+  func testAVoicePickedWhileItTalksIsHeardAtOnce() async {
+    let s = await speaking(greeting)
+    s.voiceChanged(); await settle()
+    XCTAssertEqual(speaker.said, [greeting, greeting])
+    XCTAssertTrue(s.state.speaking)
+    speaker.end(); await settle()
+    XCTAssertFalse(s.state.speaking)
+    s.voiceChanged(); await settle()
+    XCTAssertEqual(speaker.said.last, newVoiceLine)
+    XCTAssertTrue(sent.isEmpty)
+  }
+
+  func testStopOverTheDeviceVoice() async {
+    let s = await speaking(greeting)
+    callbacks.activity(true); callbacks.partial("Stop")
+    XCTAssertFalse(s.state.speaking)
+    callbacks.final("Stop."); await settle()
+    XCTAssertEqual(sent, ["Stop."])
+  }
+
+  func testAOneWordAnswerJustAfterItStops() async {
+    _ = await speaking("Monday or Tuesday?")
+    speaker.end(); await settle()
+    try? await Task.sleep(for: .milliseconds(450))
+    callbacks.activity(true); callbacks.partial("Tuesday"); callbacks.final("Tuesday"); await settle()
+    XCTAssertEqual(sent, ["Tuesday"])
+  }
+
+  func testAYesTheMomentItStops() async {
+    _ = await speaking("I wrote the email to Sam. Should I send it?")
+    callbacks.activity(true); callbacks.partial("Should I send it")
+    speaker.end(); await settle()
+    callbacks.final("Should I send it? Yes."); await settle()
+    XCTAssertEqual(sent, ["Yes."])
+  }
+
+  func testItNeverAnswersItsOwnQuestion() async {
+    _ = await speaking("All set. Should I go ahead?")
+    callbacks.partial("Should I go")
+    speaker.end(); await settle()
+    callbacks.final("Go ahead."); callbacks.final("should I go a head"); await settle()
+    XCTAssertTrue(sent.isEmpty)
+  }
+
+  func testCloudListeningDoesNotCutOffTheDeviceVoice() async {
+    let s = await speaking(greeting, cloud: true)
+    callbacks.activity(true); callbacks.activity(false); callbacks.partial("Transcribing…"); callbacks.partial("")
+    callbacks.final("Hey God good to hear from you"); await settle()
+    XCTAssertEqual(speaker.cancels, 0)
+    XCTAssertTrue(sent.isEmpty)
+    XCTAssertTrue(s.state.speaking)
+  }
+
+  func testAnEchoArrivingAfterTheSpeechEndedIsDropped() async {
+    let s = await speaking(greeting)
+    callbacks.activity(true); callbacks.partial("Hey God")
+    speaker.end(); await settle()
+    XCTAssertFalse(s.state.talking)
+    try? await Task.sleep(for: .milliseconds(450))
+    callbacks.final("Hey God good to hear from you"); await settle()
+    XCTAssertTrue(sent.isEmpty)
   }
 
   func testVoiceIndexMatchesTheWeb() {

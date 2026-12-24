@@ -197,7 +197,8 @@ describe("call lifecycle", () => {
     await call.start();
     expect(call.state.waiting).toBe(false);
     expect(speaker.speak).toHaveBeenCalledTimes(1);
-    cb.final("Another task");
+    // said over the answer being read out, so it takes more than two words to count
+    cb.final("Now another task please");
     messages.push({ ...answer.message, id: "later-person", author: { kind: "user", id: "me" } });
     call.disconnect();
     await call.start();

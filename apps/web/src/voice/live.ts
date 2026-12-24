@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import type { CallState } from "./call.ts";
 import type { MacPlace } from "./macWork.ts";
+import type { AgentSettings } from "@bubble-ai/core";
+import type { VoiceSettings } from "./providers.ts";
 
 /** One line said on the call, for the transcript and the record left in the chat. */
 export interface CallLine { who: "you" | "agent"; text: string }
@@ -19,6 +21,10 @@ export interface CallControls {
   answered(): void;
   /** stop what it's doing; the call goes on */
   stopWork(): void;
+  /** it talks in this voice from now on, and lets you hear it */
+  voice(next: AgentSettings["voice"]): void;
+  /** a voice sample is playing in the app, so the call doesn't take it for you; call what it returns when it ends */
+  sample(text: string): () => void;
 }
 
 /**
@@ -32,6 +38,8 @@ interface Live {
   seconds: number;
   lines: CallLine[];
   controls: CallControls | null;
+  /** what makes its voice on this call; null until that's known */
+  speak: VoiceSettings["speak"] | null;
   /** the question on screen now: when it was asked, and since when it's been showing. `plain`: a yes or no is a whole answer */
   ask: { id: string; askedAt: number; plain: boolean; shownAt: number } | null;
   /** questions you said something else after: only their buttons answer them now */
@@ -41,9 +49,9 @@ interface Live {
   /** the last finished call, shown in its chat until it's hidden */
   record: (CallRecord & { channelId: string }) | null;
 }
-export const useLive = create<Live>(() => ({ call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [], place: "own", mac: { state: "off" }, record: null }));
+export const useLive = create<Live>(() => ({ call: null, state: null, seconds: 0, lines: [], controls: null, speak: null, ask: null, talkedPast: [], place: "own", mac: { state: "off" }, record: null }));
 
-const NONE = { call: null, state: null, seconds: 0, lines: [], controls: null, ask: null, talkedPast: [], place: "own" as const };
+const NONE = { call: null, state: null, seconds: 0, lines: [], controls: null, speak: null, ask: null, talkedPast: [], place: "own" as const };
 let lastId = 0;
 
 /** Start a call. One at a time: a call with someone else ends first and leaves its record. */

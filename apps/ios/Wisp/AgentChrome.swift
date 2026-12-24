@@ -305,6 +305,8 @@ struct Segments<Value: Hashable>: View {
 /** Chips that wrap onto more lines. */
 struct FlowLayout: Layout {
   var spacing: CGFloat = 8
+  /** each line in the middle instead of from the left */
+  var centered = false
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
     let rows = arrange(subviews, width: proposal.width ?? 320)
@@ -320,15 +322,22 @@ struct FlowLayout: Layout {
 
   private func arrange(_ subviews: Subviews, width: CGFloat) -> (frames: [CGRect], width: CGFloat, height: CGFloat) {
     var frames: [CGRect] = []
-    var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
+    var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0, first = 0
+    func center() {
+      guard centered, x > 0 else { return }
+      let shift = max(0, (width - (x - spacing)) / 2)
+      for i in first..<frames.count { frames[i].origin.x += shift }
+      first = frames.count
+    }
     for subview in subviews {
       let size = subview.sizeThatFits(.unspecified)
-      if x > 0, x + size.width > width { x = 0; y += rowHeight + spacing; rowHeight = 0 }
+      if x > 0, x + size.width > width { center(); x = 0; y += rowHeight + spacing; rowHeight = 0 }
       frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
       x += size.width + spacing
       rowHeight = max(rowHeight, size.height)
       maxX = max(maxX, x - spacing)
     }
+    center()
     return (frames, maxX, y + rowHeight)
   }
 }
