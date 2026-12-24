@@ -102,9 +102,16 @@ struct API {
     }
     guard (200..<300).contains(http.statusCode) else {
       let msg = (try? JSONDecoder().decode([String: String].self, from: data))?["error"]
-      throw Failure(status: http.statusCode, message: msg ?? "Bubble AI said \(http.statusCode)")
+      throw Failure(status: http.statusCode, message: Self.needsNewer(status: http.statusCode, body: data) ?? msg ?? "Bubble AI said \(http.statusCode)")
     }
     return (data, http)
+  }
+
+  /** A computer still on a Bubble AI from before a feature has no such address: say that, not "404". */
+  nonisolated static func needsNewer(status: Int, body: Data) -> String? {
+    struct NoSuchRoute: Decodable { var message: String; var statusCode: Int }
+    guard status == 404, let no = try? JSONDecoder().decode(NoSuchRoute.self, from: body), no.message.hasPrefix("Route ") else { return nil }
+    return "This needs a newer Bubble AI on your computer."
   }
 
   /** Turn what a person typed ("wisp.example.com", "100.90.1.2:4747") into the hub's address. */

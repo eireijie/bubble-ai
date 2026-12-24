@@ -59,4 +59,13 @@ final class SideBySideTests: XCTestCase {
     XCTAssertEqual(store.workState("a1", at: RunSpot(channelId: "c1", threadId: "t1")), BubbleWork.state(tool: "WebSearch", writing: false))
     XCTAssertEqual(store.workState("a1", at: RunSpot(channelId: "c1")), BubbleWork.state(tool: nil, writing: false))
   }
+
+  /** A phone app newer than the Bubble AI on the computer: sessions aren't there yet, and it says so in words. */
+  func testAnOlderBubbleSaysItNeedsUpdating() {
+    let missing = Data(#"{"message":"Route GET:/api/sessions?limit=200 not found","error":"Not Found","statusCode":404}"#.utf8)
+    XCTAssertEqual(API.needsNewer(status: 404, body: missing), "This needs a newer Bubble AI on your computer.")
+    XCTAssertNil(API.needsNewer(status: 404, body: Data(#"{"error":"channel not found"}"#.utf8)), "the hub's own words stay")
+    XCTAssertNil(API.needsNewer(status: 404, body: Data("<html>404</html>".utf8)))
+    XCTAssertNil(API.needsNewer(status: 500, body: missing))
+  }
 }

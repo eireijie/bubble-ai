@@ -129,7 +129,7 @@ extension Store {
     }
     guard (200..<300).contains(status) else {
       let said = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
-      throw API.Failure(status: status, message: said ?? "Bubble AI said \(status)")
+      throw API.Failure(status: status, message: API.needsNewer(status: status, body: data) ?? said ?? "Bubble AI said \(status)")
     }
     return data
   }
