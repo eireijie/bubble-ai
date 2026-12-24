@@ -6,6 +6,7 @@ import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
+  DEVICE_FORGOTTEN,
   GHOST_EYES,
   GHOST_MOTIONS,
   GHOST_SHAPES,
@@ -1912,7 +1913,14 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     revokeSubjectTokens(db, "node", node.id);
     db.prepare("DELETE FROM tokens WHERE kind = 'agent' AND label = ?").run(`harness:${node.id}`);
     for (const comp of store.computersOnNode(node.id)) await hub.computers.remove(comp);
+    // still connected, it would keep running as a device nobody can see, and couldn't be added again
+    hub.disconnectNode(node.id, DEVICE_FORGOTTEN);
+    // the only device: its agents wait for the next one (this computer added again, say). With others
+    // left, where they run now is the person's choice.
+    if (store.nodes(c.workspaceId).length === 1)
+      for (const a of store.agentsOnNode(node.id)) store.updateAgent(a.id, { settings: { ...a.settings, waitsForDevice: true } });
     store.deleteNode(node.id);
+    hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return { ok: true };
   });
 

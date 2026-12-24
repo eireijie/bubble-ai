@@ -52,6 +52,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     restartService: vi.fn().mockResolvedValue(false),
     runtime: () => ({ node: "node", wispDir: "/runtime" }),
     deviceConnected: vi.fn().mockResolvedValue(false),
+    tokenRejected: vi.fn().mockResolvedValue(false),
     deviceLogConnected: vi.fn(() => false),
     otherDevices: vi.fn().mockResolvedValue([] as number[]),
     stopProcesses: vi.fn().mockResolvedValue(undefined),
@@ -242,6 +243,98 @@ describe("another process running this computer's device", () => {
     await new Promise((r) => setImmediate(r));
     expect(f.engine.otherDevices).toHaveBeenCalledTimes(1);
     expect(f.main.device.start).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("removing this computer in Bubble AI and adding it again", () => {
+  /** An app-run device for https://hub, connected. */
+  async function added() {
+    const f = fixture();
+    f.main.init();
+    f.engine.serviceRunning.mockResolvedValue(false);
+    Object.assign(f.cfg, { hub: "https://hub", token: "t", nodeId: "mac" });
+    await f.main.startDevice({ quiet: true });
+    return f;
+  }
+  const exits = (f: ReturnType<typeof fixture>, state: string) => {
+    f.main.device.running.mockReturnValue(false);
+    f.main.device.state = state;
+    f.main.device.onChange();
+  };
+  const hubPage = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
+  const labels = (f: ReturnType<typeof fixture>) => (f.main.trayMenu() as { label?: string }[]).map((i) => i.label);
+
+  it("stays removed when it was forgotten there, and offers to connect again", async () => {
+    const f = await added();
+    exits(f, "forgotten");
+    expect(f.main.config.device).toBe(false);
+    expect(f.savedConfig().device).toBe(false);
+    expect(f.cfg.token).toBeUndefined();
+    expect(f.main.deviceLine()).toBe("This computer: not a device");
+    expect(labels(f)).toContain("Connect This Computer for Agents…");
+    expect((await f.handlers.get("desktop:info")!(hubPage(f))).nodeId).toBeNull();
+  });
+
+  it("is a new device after Add, and the page hears which one", async () => {
+    const f = await added();
+    exits(f, "forgotten");
+    await f.handlers.get("desktop:connect-device")!(hubPage(f));
+    expect(f.fetch).toHaveBeenCalledTimes(1);
+    expect(f.cfg).toMatchObject({ hub: "https://hub", token: "new-token", nodeId: "n" });
+    expect(f.main.config.device).toBe(true);
+    expect(f.main.device.start).toHaveBeenCalledTimes(2);
+    expect((await f.handlers.get("desktop:info")!(hubPage(f))).nodeId).toBe("n");
+  });
+
+  it("asks for a new token when the saved one no longer works, instead of starting with it", async () => {
+    const f = await added();
+    f.main.device.running.mockReturnValue(false);
+    f.main.config.device = false; // Disconnect This Computer, then forgotten in Bubble AI while it was off
+    f.engine.tokenRejected.mockResolvedValue(true);
+    await f.main.startDevice();
+    expect(f.engine.tokenRejected).toHaveBeenCalledWith("https://hub", "t");
+    expect(f.cfg).toMatchObject({ token: "new-token", nodeId: "n" });
+    // it's the same Bubble AI: no "This computer is a device of another Bubble AI"
+    expect(f.showMessageBox.mock.calls.map(([, box]) => box.message)).not.toContain("This computer is a device of another Bubble AI");
+  });
+
+  it("stops a process still running on the dead token first (an older Bubble AI leaves it connected)", async () => {
+    const f = await added();
+    f.engine.tokenRejected.mockResolvedValue(true);
+    f.main.device.stop.mockImplementation(() => f.main.device.running.mockReturnValue(false));
+    await f.main.startDevice();
+    expect(f.main.device.stop).toHaveBeenCalledTimes(1);
+    expect(f.cfg.token).toBe("new-token");
+    expect(f.main.device.start).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the saved token while it works", async () => {
+    const f = await added();
+    await f.main.startDevice();
+    expect(f.fetch).not.toHaveBeenCalled();
+    expect(f.cfg.token).toBe("t");
+  });
+
+  it("still adds itself again when the token is only from an old setup", async () => {
+    const f = await added();
+    exits(f, "rejected");
+    expect(f.main.config.device).toBe(true);
+    expect(f.main.deviceLine()).toBe("This computer: becomes a device when you sign in");
+  });
+
+  it("lets the tray connect again when the service's device was forgotten", async () => {
+    const f = fixture();
+    f.main.init();
+    Object.assign(f.cfg, { hub: "https://hub", token: "t", nodeId: "mac" });
+    await f.main.startDevice({ quiet: true });
+    f.main.device.running.mockReturnValue(false);
+    f.engine.tokenRejected.mockResolvedValue(true);
+    await f.main.readDeviceStatus();
+    expect(labels(f)).toContain("Connect This Computer for Agents…");
+    f.engine.restartService.mockResolvedValue(true);
+    await f.main.startDevice();
+    expect(f.cfg.token).toBe("new-token");
+    expect(f.engine.restartService).toHaveBeenCalledWith("node");
   });
 });
 

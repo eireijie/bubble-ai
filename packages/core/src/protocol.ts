@@ -272,6 +272,9 @@ export const NodeToHub = z.discriminatedUnion("type", [
 ]);
 export type NodeToHub = z.infer<typeof NodeToHub>;
 
+/** Why the hub closed a device's connection (with 4401) when someone forgot it in Bubble AI: it stays out until it's added again. */
+export const DEVICE_FORGOTTEN = "device forgotten";
+
 /** hub -> node */
 export const HubToNode = z.discriminatedUnion("type", [
   /** `vms`: how many VMs the hub has on this device (an older hub leaves it out) */
