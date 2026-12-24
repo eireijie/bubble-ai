@@ -312,7 +312,7 @@ export function FolderView({ who, path, list, access, version = 0, onBack, onNew
                     <a {...item(e, i)} className={cx("files-tile", look(e))}>
                       <FolderGlyph />
                       <span className="min-w-0 flex-1">
-                        <span className="files-name block truncate text-[14px] font-semibold leading-[19px]">{e.name}</span>
+                        <span className="files-name line-clamp-2 wrap-anywhere text-[14px] font-semibold leading-[19px]">{e.name}</span>
                         <span className="block truncate text-[12.5px] leading-[17px] text-faint">{query ? inside(e) : folderSize(e)}</span>
                       </span>
                     </a>
@@ -327,7 +327,7 @@ export function FolderView({ who, path, list, access, version = 0, onBack, onNew
                   <li key={e.path} className="group relative min-w-0" onContextMenu={openMenu(e)}>
                     <a {...item(e, folders.length + i)} className={cx("files-card", look(e))}>
                       <FilePreview entry={e} />
-                      <span className="files-name mt-[9px] block truncate text-[13.5px] font-semibold leading-[19px]">{e.name}</span>
+                      <span className="files-name mt-[9px] line-clamp-2 wrap-anywhere text-[13.5px] font-semibold leading-[19px]">{e.name}</span>
                       <span className="block truncate text-[12.5px] leading-[17px] text-faint">{about(e)}</span>
                     </a>
                     <span className="absolute right-1.5 top-1.5 rounded-[8px] bg-panel/90 opacity-0 focus-within:opacity-100 group-hover:opacity-100 max-md:opacity-100 pointer-coarse:opacity-100">{more(e)}</span>
@@ -353,7 +353,7 @@ export function FolderView({ who, path, list, access, version = 0, onBack, onNew
                       <span className="flex w-6 shrink-0 justify-center">{e.kind === "folder" ? <FolderGlyph size={24} /> : <FileIcon entry={e} />}</span>
                       <span className="min-w-0 flex-1 pr-8 max-md:pr-11">
                         <span className="flex min-w-0 items-center gap-2.5">
-                          <span className="files-name truncate">{e.name}</span>
+                          <span className="files-name line-clamp-2 min-w-0 wrap-anywhere">{e.name}</span>
                           {loose && <span className="hidden min-w-0 shrink-[3] truncate text-[12.5px] text-faint @[561px]:inline">{inside(e)}</span>}
                           {e.id && writing.has(e.id) && <Writing agentId={writing.get(e.id)!} />}
                         </span>

@@ -1,4 +1,5 @@
 import Observation
+import os
 import XCTest
 @testable import Wisp
 
@@ -215,28 +216,37 @@ final class ChatScrollTests: XCTestCase {
     XCTAssertFalse(f.leftTheEnd)
   }
 
-  /** At the end, a swipe further down bounces in the rubber band and can settle short of `atEnd`. */
-  func testASwipePastTheEndThatBouncesBackFollowsAgain() {
+  /** While the scroll came to rest the reply grew past `atEnd`: it still counts as back at the end (it used to be left behind for good). */
+  func testTheReplyGrowingWhileTheScrollStopsStillFollows() {
     var f = Follow()
-    var t = 0.0
-    func next() -> Follow.Decision { f.height += 30; t += 1; return f.chunk(at: t) }
     f.height = 1000
-    XCTAssertEqual(next(), .now)
-    f.userScrolled()
-    f.heldScroll(distance: -59)
-    f.scrollStopped(distance: 46)
-    XCTAssertEqual(next(), .now, "pushed past the end and sprang back near it: following again")
-    XCTAssertFalse(f.pushedPastTheEnd)
+    f.userScrolled(offset: 0, distance: 400)
+    f.scrolled(offset: 390, distance: 10)
+    f.scrollStopped(offset: 400, distance: 90)
+    XCTAssertFalse(f.held, "it got to the end; the end moved on")
+    // from the end back up, further than `atEnd`: that's reading, however little it is
+    f.userScrolled(offset: 400, distance: 0)
+    f.scrollStopped(offset: 340, distance: 60)
+    XCTAssertTrue(f.held, "scrolled back up from the end")
+    // to the end and up again in one drag
+    f.userScrolled(offset: 340, distance: 60)
+    f.scrolled(offset: 400, distance: 0)
+    f.scrollStopped(offset: 300, distance: 100)
+    XCTAssertTrue(f.held, "passed the end, then went back up")
+  }
 
-    // a bounce seen only when the scroll stops counts too
-    f.userScrolled()
-    f.scrollStopped(distance: -20)
-    XCTAssertEqual(next(), .now, "stopped while still past the end: following again")
-
-    // without a bounce, settling 46 pt short after a small scroll up still holds
-    f.userScrolled()
-    f.scrollStopped(distance: 46)
-    XCTAssertEqual(next(), .skip, "nudged up a little: hands off")
+  /** What a working agent's picture shows changes with what it does, not with every word it writes. */
+  @MainActor func testStreamedWordsDoNotRedrawAgentPictures() {
+    let store = Store()
+    store.applyLive(runId: "r1", agentId: "a1", channelId: "c1", threadId: nil, type: "text", text: "Hi")
+    XCTAssertEqual(store.workState("a1"), .streaming)
+    let redrawn = OSAllocatedUnfairLock(initialState: false)
+    withObservationTracking { _ = store.workState("a1") } onChange: { redrawn.withLock { $0 = true } }
+    store.applyLive(runId: "r1", agentId: "a1", channelId: "c1", threadId: nil, type: "text", text: " there")
+    XCTAssertFalse(redrawn.withLock { $0 }, "more words, same picture")
+    store.clearLive(agent: "a1")
+    XCTAssertTrue(redrawn.withLock { $0 })
+    XCTAssertEqual(store.workState("a1"), .thinking)
   }
 
   func testDistanceFromTheEnd() {
@@ -346,15 +356,91 @@ final class MessageWindowTests: XCTestCase {
     XCTAssertEqual(window.start(all), 0)
   }
 
-  func testRevealBuildsBackToAMessage() {
+  func testRevealBuildsAroundAMessage() {
     var window = MessageWindow()
-    let all = list(0..<200)
-    XCTAssertFalse(window.isBefore("m199", in: all))
-    XCTAssertTrue(window.isBefore("m100", in: all))
-    XCTAssertFalse(window.isBefore("gone", in: all))
+    let all = list(0..<300)
+    XCTAssertFalse(window.isMissing("m299", in: all))
+    XCTAssertTrue(window.isMissing("m100", in: all))
+    XCTAssertFalse(window.isMissing("gone", in: all))
     window.reveal("m100", in: all)
-    XCTAssertEqual(window.start(all), 100 - page)
-    XCTAssertFalse(window.isBefore("m100", in: all))
+    XCTAssertEqual(window.range(all), (100 - page)..<(100 + page * 2))
+    XCTAssertFalse(window.isMissing("m100", in: all))
+    XCTAssertTrue(window.isMissing("m299", in: all), "the end isn't built any more")
+    XCTAssertFalse(window.reachesEnd)
+    window.release()
+    XCTAssertTrue(window.reachesEnd)
+    XCTAssertEqual(window.built(all), page)
+  }
+
+  /** Reading all the way back and down again never holds more than `most` pages: that is what the app measures when it's left. */
+  func testReadingBackAndForthHoldsABoundedNumber() {
+    var window = MessageWindow()
+    let all = list(0..<1000)
+    var ups = 0
+    while window.start(all) > 0 {
+      let before = window.range(all)
+      window.grow(all)
+      XCTAssertEqual(window.start(all), max(0, before.lowerBound - page))
+      window.trimLater(all)
+      XCTAssertLessThanOrEqual(window.built(all), page * MessageWindow.most)
+      XCTAssertTrue(window.range(all).contains(before.lowerBound), "what's on screen stays")
+      ups += 1
+      if ups > 100 { return XCTFail("never got to the start") }
+    }
+    var downs = 0
+    while !window.reachesEnd {
+      let before = window.range(all)
+      window.growLater(all)
+      window.trimEarlier(all)
+      XCTAssertLessThanOrEqual(window.built(all), page * MessageWindow.most)
+      XCTAssertTrue(window.range(all).contains(before.upperBound - 1), "what's on screen stays")
+      downs += 1
+      if downs > 100 { return XCTFail("never got to the end") }
+    }
+    XCTAssertEqual(window.end(all), 1000)
+    XCTAssertFalse(window.holdsTooMuch(all))
+  }
+
+  /** Back after a long while: the reload brought eighty long replies, and only the newest few pages are built. */
+  func testAReloadedListIsStillBounded() {
+    var window = MessageWindow()
+    var all = list(0..<20)
+    window.pin(all)
+    all = list(20..<100)
+    for i in all.indices { all[i].body = String(repeating: "x", count: 6000) }
+    XCTAssertLessThanOrEqual(window.built(all), 2 * (MessageWindow.most + 2))
+    XCTAssertEqual(window.end(all), 80)
+    // reading far back, then a reload with only newer ones: the place is gone, so it's the newest page again
+    window.reveal("m30", in: all)
+    XCTAssertFalse(window.reachesEnd)
+    let newer = list(200..<280)
+    window.fit(newer)
+    XCTAssertTrue(window.reachesEnd)
+    XCTAssertEqual(window.built(newer), page)
+  }
+
+  /** However long a reply gets, only so much of it is built at once: its start, or its newest part while it's written. */
+  func testAnEndlessMessageIsShownInParts() {
+    let pieces = MarkdownText.pieces(String(repeating: String(repeating: "word ", count: 200) + "\n\n", count: 1000))
+    let first = MarkdownText.shown(pieces, upTo: MarkdownText.mostShown, newest: false)
+    XCTAssertEqual(first.lowerBound, 0)
+    XCTAssertLessThan(pieces[first].reduce(0) { $0 + $1.text.utf8.count }, MarkdownText.mostShown + 1)
+    XCTAssertGreaterThan(first.count, 10)
+    let last = MarkdownText.shown(pieces, upTo: MarkdownText.mostShown, newest: true)
+    XCTAssertEqual(last.upperBound, pieces.count)
+    XCTAssertEqual(MarkdownText.shown(pieces, upTo: .max, newest: false), 0..<pieces.count)
+    XCTAssertEqual(MarkdownText.shown(MarkdownText.pieces("hi"), upTo: 1, newest: false), 0..<1)
+  }
+
+  /** Long messages fill a page sooner, and one longer than a page is a page of its own. */
+  func testAPageIsBoundedByItsText() {
+    var all = list(0..<100)
+    for i in 0..<100 { all[i].body = String(repeating: "x", count: 3000) }
+    XCTAssertLessThan(MessageWindow().built(all), 5)
+    all[99].body = String(repeating: "x", count: 200_000)
+    XCTAssertEqual(MessageWindow().built(all), 1)
+    XCTAssertEqual(MessageWindow.back(from: 99, in: all), 96)
+    XCTAssertEqual(MessageWindow.forward(from: 0, in: all), 3)
   }
 
   /** the oldest built message is deleted: the next one takes its place, not the newest page */

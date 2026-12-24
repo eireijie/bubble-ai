@@ -178,7 +178,7 @@ struct ChannelDetails: View {
         }
         Toggle("Answer in a thread", isOn: $replyInThread)
         TechnicalDetails {
-          TextField("Notes for agents here", text: $instructions, axis: .vertical).lineLimit(4...12)
+          PlainTextBox(placeholder: "Notes for agents here", text: $instructions, font: .preferredFont(forTextStyle: .body), lines: 4...12)
         }
       }.disabled(!store.canManage || current.archivedAt != nil || action.busy)
       if store.canManage {

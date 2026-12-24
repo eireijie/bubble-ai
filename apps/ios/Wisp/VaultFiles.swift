@@ -116,7 +116,7 @@ struct DriveFolderView: View {
     }
     .fileImporter(isPresented: $pickingFiles, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
       switch result {
-      case .success(let urls): add(urls.map { url in DriveUploads.Item(name: url.lastPathComponent) { try DriveUploads.read(url) } })
+      case .success(let urls): add(urls.map { url in DriveUploads.Item(name: url.lastPathComponent) { try await Store.read(url) } })
       case .failure(let e): error = DriveLogic.problem(e, "add")
       }
     }
@@ -364,13 +364,6 @@ final class DriveUploads {
     clash = nil
     waiting?.resume(returning: a)
     waiting = nil
-  }
-
-  static func read(_ url: URL) throws -> Data {
-    let scoped = url.startAccessingSecurityScopedResource()
-    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-    if let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > DriveLogic.maxBytes { throw API.Failure(status: 413, message: "\(url.lastPathComponent) is over 100 MB") }
-    return try Data(contentsOf: url)
   }
 
   func run(_ items: [Item], into folder: String, store: Store) async {

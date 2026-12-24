@@ -38,10 +38,10 @@ function CloseOrBack({ phone }: { phone: boolean }) {
 }
 
 /** Its window or computer: what it's called, and whether there's something to open now. `now`: the hub's word when it has none set. */
-export function computerRow(agent: Pick<Agent, "name">, c: Pick<ComputerInfo, "name" | "kind" | "config" | "online" | "paused" | "status"> | undefined, now?: ComputerNow | null): { label: string; value?: string } {
+export function computerRow(agent: Pick<Agent, "name">, c: Pick<ComputerInfo, "name" | "kind" | "config" | "online" | "arriving" | "paused" | "status"> | undefined, now?: ComputerNow | null): { label: string; value?: string } {
   if (!c) return now?.kind === "shared" ? { label: "Shared computer", value: now.status === "pending" ? "Not yet" : "Off" } : now?.kind === "device" && now.name ? { label: now.name, value: "Its files" } : { label: "Computer", value: now === undefined || now ? "None" : undefined };
   const label = isSharedComputer(c) ? "Shared computer" : c.kind === "window" ? `${agent.name}'s window` : c.kind === "vm" ? `${agent.name}'s computer` : c.name;
-  return { label, value: !c.online ? "Offline" : c.paused ? "Off for agents" : c.status === "starting" ? "Starting" : c.status === "stopped" ? "Off" : c.status === "error" ? "Didn't start" : "Open" };
+  return { label, value: !c.online ? (c.arriving ? "Connecting" : "Offline") : c.paused ? "Off for agents" : c.status === "starting" ? "Starting" : c.status === "stopped" ? "Off" : c.status === "error" ? "Didn't start" : "Open" };
 }
 
 /** How many notes, apps and skills, routines it has, and what it watches: only what the hub says. */

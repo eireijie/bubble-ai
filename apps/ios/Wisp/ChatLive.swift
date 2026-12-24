@@ -21,6 +21,25 @@ struct LiveRun: Identifiable, Equatable {
     if type == "tool_call", let newTool { tool = newTool; file = newFile; calls += 1 }
     if type == "text", let new { text += new }
   }
+
+  /**
+   * What each working agent's bubble shows (its oldest run's tool, or writing), without any words (Store.liveLooks):
+   * once for all it's on, and once for each place it works in, as it can be on two sessions side by side.
+   */
+  static func looks(_ runs: [String: LiveRun]) -> [LiveLook: BubbleState] {
+    let places = runs.values.flatMap { run in
+      [LiveLook(agentId: run.agentId), LiveLook(agentId: run.agentId, spot: RunSpot(channelId: run.channelId, threadId: run.threadId))].map { ($0, run) }
+    }
+    return Dictionary(grouping: places, by: \.0).mapValues { runs in
+      BubbleWork.state(tool: runs.min { $0.1.id < $1.1.id }?.1.tool, writing: runs.contains { !$0.1.text.isEmpty })
+    }
+  }
+}
+
+/** Whose look, and where: in one chat or session, or (without a place) wherever it works. */
+struct LiveLook: Hashable {
+  var agentId: String
+  var spot: RunSpot? = nil
 }
 
 /** Where a run is writing, without its words (Store.liveSlots). */

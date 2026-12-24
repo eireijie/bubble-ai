@@ -305,7 +305,7 @@ struct AgentAvatar: View {
 }
 
 /** One place an agent works: a chat, or a thread (a session) in it. */
-struct RunSpot: Equatable {
+struct RunSpot: Hashable {
   var channelId: String
   var threadId: String? = nil
 }
@@ -317,8 +317,8 @@ extension Store {
     #if DEBUG
     if let w = BubbleWork.debugWork, agent(agentId)?.status == .busy { return w }
     #endif
-    let runs = liveRuns.values.filter { r in r.agentId == agentId && (spot.map { $0.channelId == r.channelId && $0.threadId == r.threadId } ?? true) }.sorted { $0.id < $1.id }
-    return BubbleWork.state(tool: runs.first?.tool, writing: runs.contains { !$0.text.isEmpty })
+    let looks = liveLooks
+    return (spot.map { looks[LiveLook(agentId: agentId, spot: $0)] } ?? looks[LiveLook(agentId: agentId)]) ?? BubbleWork.state(tool: nil, writing: false)
   }
 }
 
@@ -404,7 +404,7 @@ struct LookPhoto: View {
     .accessibilityHidden(true)
     .task(id: id) {
       guard Self.loaded[id] == nil, let store else { return }
-      guard let url = try? await store.localFile(id, name: "face"), let picture = UIImage(contentsOfFile: url.path()) else { return }
+      guard let url = try? await store.localFile(id, name: "face"), let picture = await Picture.load(url, maxPixelSize: 512) else { return }
       Self.loaded[id] = picture
       image = picture
     }

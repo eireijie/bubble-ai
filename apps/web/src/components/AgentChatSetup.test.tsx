@@ -32,6 +32,10 @@ describe("chat execution setup", () => {
     vi.stubGlobal("window", { wispDesktop: { connectDevice: vi.fn() } });
     expect(render()).toContain("Use this computer");
   });
+  it("asks for nothing while the device is still calling in after a start", () => {
+    state.devices = [{ ...node, online: false, arriving: true }];
+    expect(render({ nodeId: "n" })).not.toContain("so it reconnects");
+  });
   it("points to offline-device recovery", () => {
     state.devices = [{ ...node, online: false }];
     const html = render({ nodeId: "n" });

@@ -96,7 +96,7 @@ struct ImportMemoryView: View {
   @State private var copied = false
   @State private var action = FormAction()
   @State private var added: Int?
-  @FocusState private var focused: Bool
+  @State private var focused = false
 
   static let prompt = "Tell me everything you've learned about me from our chats: my work, people I mention, preferences, routines, and any rules I've asked you to follow. Use my own words where you can. Write one fact per line, with no headings."
 
@@ -116,15 +116,9 @@ struct ImportMemoryView: View {
       }
       .buttonStyle(.plain).padding(.horizontal, 4).accessibilityIdentifier("import-copy")
       step("2 · Paste its answer here").padding(.top, 6)
-      TextEditor(text: $answer)
-        .focused($focused)
-        .font(.system(size: 15)).foregroundStyle(Palette.text)
-        .scrollContentBackground(.hidden)
-        .padding(10).frame(minHeight: 170)
+      PlainTextBox(placeholder: "Paste the answer…", text: $answer, lines: 8...14, focused: $focused, identifier: "import-answer", label: "The answer")
+        .padding(.horizontal, 15).padding(.vertical, 18)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.card))
-        .overlay(alignment: .topLeading) {
-          if answer.isEmpty { Text("Paste the answer…").font(.system(size: 15)).foregroundStyle(Palette.faint).padding(.horizontal, 15).padding(.vertical, 18).allowsHitTesting(false) }
-        }
         .accessibilityLabel("The answer").accessibilityIdentifier("import-answer")
       if let added {
         Text(added == 0 ? "Nothing new: your agents already knew all of that." : "Added \(added) \(added == 1 ? "note" : "notes"). Every agent can use them.")

@@ -124,6 +124,8 @@ final class Store {
     didSet {
       let slots = LiveSlot.of(liveRuns)
       if slots != liveSlots { liveSlots = slots }
+      let looks = LiveRun.looks(liveRuns)
+      if looks != liveLooks { liveLooks = looks }
     }
   }
   /**
@@ -131,6 +133,8 @@ final class Store {
    * list reads this, not liveRuns, so a streamed word redraws the reply being written and not every message.
    */
   private(set) var liveSlots: [LiveSlot] = []
+  /** what each agent's bubble shows while its run writes; like liveSlots, no words, so they don't redraw every picture of it */
+  private(set) var liveLooks: [LiveLook: BubbleState] = [:]
   /** the message each composer is replying to, by conversation (ComposerDrafts.key) */
   var replying: [String: ReplyTarget] = [:]
   var connected = false
@@ -506,7 +510,7 @@ final class Store {
     let view: LiveView = try await fetch { try await $0.post("/api/computers/\(computer.id)/view", Body(code: code)) }
     var comps = URLComponents(url: api.base, resolvingAgainstBaseURL: false)!
     comps.scheme = comps.scheme == "https" ? "wss" : "ws"
-    guard let base = comps.url, let url = URL(string: view.url, relativeTo: base) else { throw API.Failure(status: 0, message: "The hub sent a live view this app doesn't understand.") }
+    guard let base = comps.url, let url = URL(string: view.url, relativeTo: base), ["ws", "wss"].contains(url.absoluteURL.scheme?.lowercased()) else { throw API.Failure(status: 0, message: "The hub sent a live view this app doesn't understand.") }
     let ws = URLSession.shared.webSocketTask(with: url.absoluteURL)
     ws.maximumMessageSize = 16 << 20 // a frame is a whole screenshot
     return (view, ws)
@@ -802,7 +806,7 @@ final class Store {
       return
     }
     // what widgets show: agents' states, what's waiting on you and custom widgets
-    if ["message", "approval", "agent_status", "widgets_changed", "computer", "computer_removed", "agents_changed"].contains(env.type) { WidgetSync.shared.changed() }
+    if ["message", "approval", "agent_status", "session_changed", "session_removed", "widgets_changed", "computer", "computer_removed", "agents_changed"].contains(env.type) { WidgetSync.shared.changed() }
     switch env.type {
     case "ready":
       connected = true

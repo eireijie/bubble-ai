@@ -181,7 +181,7 @@ struct DriveThumb: View {
     guard let url = try? await store.driveLocalFile(entry), !Task.isCancelled else { return }
     var out: Made?
     if UploadedFile.isImage(entry.name) {
-      out = AttachmentThumbnail.image(at: url).map(Made.photo)
+      out = await AttachmentThumbnail.image(at: url).map(Made.photo)
     } else if DriveLogic.isText(entry.name) {
       guard let handle = try? FileHandle(forReadingFrom: url), let head = try? handle.read(upToCount: 1500) else { return }
       let lines = String(decoding: head, as: UTF8.self).split(separator: "\n").prefix(9).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#*- \r")) }

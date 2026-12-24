@@ -36,7 +36,7 @@ const ic = { size: 17, strokeWidth: 1.8 } as const;
 function Row({ to, selected, icon, name, count, drop, onMoved }: { to: string; selected?: boolean; icon: ReactNode; name: string; count?: number; drop?: string | null; onMoved?: (path: string) => void }) {
   const [over, setOver] = useState(false);
   return (
-    <a href={to} aria-current={selected ? "page" : undefined} draggable={false} {...dropOn(drop ?? null, setOver, onMoved)} className={cx("vault-row px-3!", selected && "is-on font-semibold", over && "ring-2 ring-info")}>
+    <a href={to} title={name} aria-current={selected ? "page" : undefined} draggable={false} {...dropOn(drop ?? null, setOver, onMoved)} className={cx("vault-row px-3!", selected && "is-on font-semibold", over && "ring-2 ring-info")}>
       <span className="vault-ic" aria-hidden>
         {icon}
       </span>
@@ -108,10 +108,10 @@ export function Column({ who, path, selected, roots, places, trashCount, version
             {found.error && <p className="px-3 py-3 text-sm text-bad">{found.error.message}</p>}
             {found.data && !found.data.length && <p className="px-3 py-3 text-sm text-muted">No file called “{query}”.</p>}
             {found.data?.map((e) => (
-              <a key={e.path} href={fileHref(e.path)} onClick={() => setWords("")} className="vault-row h-14! px-3!">
+              <a key={e.path} href={fileHref(e.path)} onClick={() => setWords("")} className="vault-row h-auto! min-h-14 px-3! py-2!">
                 <span className="vault-ic">{e.kind === "folder" ? <FolderGlyph size={22} /> : <FileIcon entry={e} />}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate">{e.name}</span>
+                  <span className="line-clamp-2 wrap-anywhere">{e.name}</span>
                   <span className="block truncate text-[13px] text-faint">
                     {crumbs(parentOf(e.path), who)
                       .map((c) => c.name)

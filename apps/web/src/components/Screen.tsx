@@ -71,7 +71,7 @@ export function ScreenThumb({ computer, refreshMs = 4000, className, quiet, agen
         <span className="text-xs text-white/50 flex items-center gap-1.5">
           {!computer.online ? (
             <>
-              <MonitorOff size={14} /> Offline
+              <MonitorOff size={14} /> {computer.arriving ? "Connecting…" : "Offline"}
             </>
           ) : computer.paused ? (
             <>

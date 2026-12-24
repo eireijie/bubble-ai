@@ -20,7 +20,9 @@ struct PlainTextBox: UIViewRepresentable {
   var placeholder: String
   @Binding var text: String
   var font: UIFont = .systemFont(ofSize: 15)
-  var textColor = UIColor(Palette.text)
+  var textColor = Self.ink
+  /** one instance, so an update can tell it hasn't changed */
+  static let ink = UIColor(Palette.text)
   var lines: ClosedRange<Int> = 1...8
   /** follows the keyboard focus both ways, like `.focused($flag)` */
   var focused: Binding<Bool>? = nil
@@ -29,6 +31,10 @@ struct PlainTextBox: UIViewRepresentable {
   /** moves the caret there, once per request */
   var placeCaret: CaretRequest? = nil
   var identifier: String? = nil
+  /** what VoiceOver calls it, when the placeholder doesn't say */
+  var label: String? = nil
+  /** code, commands and the like: no capitals, corrections or curly quotes */
+  var plain = false
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -48,8 +54,16 @@ struct PlainTextBox: UIViewRepresentable {
     view.placeholderLabel.font = font
     view.placeholderLabel.text = placeholder
     view.placeholderLabel.isHidden = !text.isEmpty
+    // as many lines as an empty box has room for
+    view.placeholderLabel.numberOfLines = lines.lowerBound
     view.accessibilityIdentifier = identifier
-    view.accessibilityLabel = placeholder
+    view.accessibilityLabel = label ?? placeholder
+    if plain {
+      view.autocapitalizationType = .none
+      view.autocorrectionType = .no
+      view.smartQuotesType = .no
+      view.smartDashesType = .no
+    }
     // focus asked for before the box was on screen (`.onAppear { focused = true }`) is taken once it is
     view.wantsFocus = { [weak coordinator = context.coordinator] in coordinator?.parent.focused?.wrappedValue == true }
     return view
@@ -57,17 +71,24 @@ struct PlainTextBox: UIViewRepresentable {
 
   func updateUIView(_ view: Box, context: Context) {
     let coordinator = context.coordinator
+    let last = coordinator.parent
     coordinator.parent = self
     coordinator.applying = true
     defer { coordinator.applying = false }
     var caretMoved = false
     if view.text != text {
+      // words still being composed (Chinese, Japanese, Korean) would be put back after the box is cleared
+      if view.markedTextRange != nil { view.unmarkText() }
       view.text = text
       caretMoved = true
     }
-    if view.font != font { view.font = font; view.placeholderLabel.font = font }
-    if view.textColor != textColor { view.textColor = textColor }
-    if view.placeholderLabel.text != placeholder { view.placeholderLabel.text = placeholder; view.accessibilityLabel = placeholder }
+    // against what was asked for last, not what the view says: TextKit answers with the font of the first character,
+    // an emoji's or a Chinese one's, and setting it again restyles the whole draft on every key
+    if last.font != font { view.font = font; view.placeholderLabel.font = font }
+    if last.textColor != textColor { view.textColor = textColor }
+    let enabled = context.environment.isEnabled
+    if view.isEditable != enabled { view.isEditable = enabled; view.alpha = enabled ? 1 : 0.5 }
+    if view.placeholderLabel.text != placeholder { view.placeholderLabel.text = placeholder; view.accessibilityLabel = label ?? placeholder }
     view.placeholderLabel.isHidden = !text.isEmpty
     if view.accessibilityIdentifier != identifier { view.accessibilityIdentifier = identifier }
     if let request = placeCaret, request.id != coordinator.placed {
@@ -76,8 +97,15 @@ struct PlainTextBox: UIViewRepresentable {
       view.selectedRange = NSRange(location: min(max(0, request.offset), length), length: 0)
       caretMoved = true
     }
-    // the delegate is quiet while SwiftUI sets the text, so tell the binding afterwards (not during this update)
-    if caretMoved { DispatchQueue.main.async { [weak view] in if let view { coordinator.reportCaret(view) } } }
+    // the delegate is quiet while SwiftUI sets the text, so tell the binding afterwards (not during this update),
+    // and bring the caret into view once the box has its new size
+    if caretMoved {
+      DispatchQueue.main.async { [weak view] in
+        guard let view else { return }
+        coordinator.reportCaret(view)
+        view.revealCaret()
+      }
+    }
     if let wanted = focused?.wrappedValue, wanted != view.isFirstResponder {
       // a responder change inside a SwiftUI update makes the keyboard lay everything out again from within it
       DispatchQueue.main.async { [weak view] in
@@ -90,8 +118,13 @@ struct PlainTextBox: UIViewRepresentable {
   func sizeThatFits(_ proposal: ProposedViewSize, uiView: Box, context: Context) -> CGSize? {
     let measure = TextBoxMeasure.usable(proposal.width) ?? TextBoxMeasure.usable(uiView.bounds.width)
     let height = context.coordinator.measure.height(text, font: font, width: measure, lines: lines)
-    // flexible across, like the TextField it replaces: whatever width is offered, else the one it has
-    return CGSize(width: proposal.width ?? measure ?? 0, height: height)
+    return CGSize(width: Self.width(proposal.width, has: measure), height: height)
+  }
+
+  /** Flexible across, like the TextField it replaces: whatever width is offered (all there is, too), else the one it has. Never NaN or below zero. */
+  static func width(_ offered: CGFloat?, has measured: CGFloat?) -> CGFloat {
+    guard let offered, offered >= 0 else { return measured ?? 0 }
+    return offered
   }
 
   /** The UITextView, on TextKit 1, with its placeholder drawn inside it. */
@@ -125,9 +158,47 @@ struct PlainTextBox: UIViewRepresentable {
 
     var wantsFocus: () -> Bool = { false }
 
+    // MARK: keeping the caret in view
+
+    private var revealing = false
+    private var lastHeight: CGFloat = 0
+    private var keyboard: (any NSObjectProtocol)?
+
+    /**
+     * Brings the caret into view: in the box, and in the page the box is on, which SwiftUI scrolls for its own fields
+     * only. Once things have settled into place, and once however often it's asked for meanwhile.
+     */
+    func revealCaret() {
+      guard isFirstResponder, !revealing else { return }
+      revealing = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.revealing = false
+        guard self.isFirstResponder, self.window != nil, let at = self.selectedTextRange?.end else { return }
+        self.scrollRangeToVisible(self.selectedRange)
+        var view = self.superview
+        while let v = view, !(v is UIScrollView) { view = v.superview }
+        guard let page = view as? UIScrollView else { return }
+        var caret = self.caretRect(for: at)
+        guard !caret.isNull, !caret.isInfinite, caret.minY.isFinite else { return }
+        // the box may still be on its way to the caret: it ends up inside what the box shows, never past its edge
+        caret.origin.y = max(self.bounds.minY, min(caret.minY, self.bounds.maxY - caret.height))
+        page.scrollRectToVisible(self.convert(caret, to: page).insetBy(dx: 0, dy: -14), animated: false)
+      }
+    }
+
     override func didMoveToWindow() {
       super.didMoveToWindow()
-      guard window != nil else { return }
+      guard window != nil else {
+        if let keyboard { NotificationCenter.default.removeObserver(keyboard) }
+        keyboard = nil
+        return
+      }
+      if keyboard == nil {
+        keyboard = NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.revealCaret() }
+        }
+      }
       DispatchQueue.main.async { [weak self] in
         guard let self, self.window != nil, !self.isFirstResponder, self.wantsFocus() else { return }
         self.becomeFirstResponder()
@@ -136,10 +207,15 @@ struct PlainTextBox: UIViewRepresentable {
 
     override func layoutSubviews() {
       super.layoutSubviews()
+      if bounds.height != lastHeight {
+        lastHeight = bounds.height
+        revealCaret()
+      }
       if placeholderLabel.superview == nil { addSubview(placeholderLabel) }
       let inset = textContainerInset
       let left = inset.left + textContainer.lineFragmentPadding
-      placeholderLabel.frame = CGRect(x: left, y: inset.top, width: max(0, bounds.width - left - inset.right), height: placeholderLabel.font.lineHeight)
+      let width = max(0, bounds.width - left - inset.right)
+      placeholderLabel.frame = CGRect(x: left, y: inset.top, width: width, height: placeholderLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
     }
   }
 
@@ -161,6 +237,7 @@ struct PlainTextBox: UIViewRepresentable {
       guard !applying else { return }
       (view as? Box)?.placeholderLabel.isHidden = !view.text.isEmpty
       if parent.text != view.text { parent.text = view.text }
+      (view as? Box)?.revealCaret()
     }
 
     func textViewDidChangeSelection(_ view: UITextView) {
@@ -219,8 +296,11 @@ struct CaretRequest: Equatable {
     // Its first characters are enough when they already fill the box: no character is narrower than a point, so
     // this many fill every line it can show (only text of zero-width characters is measured whole).
     let enough = Int(ceil(width)) * (lines.upperBound + 2)
-    var height = lay(text.count > enough ? String(text.prefix(enough)) : text, font: font, width: width, low: low, high: high, line: line)
-    if height < high && text.count > enough { height = lay(text, font: font, width: width, low: low, high: high, line: line) }
+    // found by walking no further than that: counting all of a long draft on every key is slow in itself
+    let cut = text.index(text.startIndex, offsetBy: enough, limitedBy: text.endIndex) ?? text.endIndex
+    let more = cut < text.endIndex
+    var height = lay(more ? String(text[..<cut]) : text, font: font, width: width, low: low, high: high, line: line)
+    if height < high && more { height = lay(text, font: font, width: width, low: low, high: high, line: line) }
     last = (text, font, width, lines, height)
     return height
   }

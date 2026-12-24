@@ -10,6 +10,8 @@ vi.mock("../src/store.ts", () => ({ useStore: Object.assign((select: (s: any) =>
 vi.mock("../src/theme.ts", () => ({ useMotionReduced: () => false, motionReduced: () => false }));
 import { TeamPicture, holes, teamFaces } from "../src/components/TeamPicture.tsx";
 import { headLine } from "../src/components/AgentPill.tsx";
+import { agentReadiness } from "../src/devices.ts";
+import { computerRow } from "../src/views/AgentShort.tsx";
 import { HelpersCard, helperSpots, helpersLine } from "../src/components/Helpers.tsx";
 import { ComputerMini, addressLine } from "../src/views/ComputerMini.tsx";
 import type { ComputerInfo } from "../src/store.ts";
@@ -43,6 +45,18 @@ describe("team pictures", () => {
 
 describe("the line under an agent's name", () => {
   it("says nothing when it's free", () => expect(headLine({ mood: "awake", setUp: true })).toEqual({ line: null, tone: null }));
+  it("doesn't call an agent unreachable while its device is still calling in after a start", () => {
+    const agent = { id: "a", nodeId: "mac", harness: "claude-code", settings: {}, computerId: null } as never;
+    const device = (more: object) => [{ id: "mac", name: "Mac", online: false, harnesses: [], ...more }] as never;
+    const line = (more: object) => headLine({ mood: "awake", setUp: true, problem: agentReadiness(agent, device(more)).problem }).line;
+    expect(line({ arriving: true })).toBeNull();
+    expect(line({})).toBe("Can't be reached");
+  });
+  it("says the computer is connecting, not offline, in the profile", () => {
+    const c = { name: "Mac", kind: "device", config: {}, online: false, paused: false, status: "ready" } as never;
+    expect(computerRow({ name: "Scout" }, c).value).toBe("Offline");
+    expect(computerRow({ name: "Scout" }, Object.assign({}, c, { arriving: true })).value).toBe("Connecting");
+  });
   it("says what it's on, in plain words", () => {
     expect(headLine({ mood: "working", setUp: true, run: { text: "", last: { name: "Read", input: { file_path: "/x/invoice.pdf" } } } }).line).toBe("Reading invoice.pdf");
     expect(headLine({ mood: "working", setUp: true, session: session({ step: "Searching the web" }) }).line).toBe("Searching the web");

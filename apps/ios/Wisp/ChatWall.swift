@@ -163,7 +163,7 @@ final class WallPhotos {
     loading.insert(url)
     let path = url.hasPrefix("/") ? url : "/" + url
     Task {
-      if let data = try? await store.fetch({ try await $0.raw("GET", path, body: Optional<Empty>.none) }), let img = UIImage(data: data) {
+      if let data = try? await store.fetch({ try await $0.raw("GET", path, body: Optional<Empty>.none) }), let img = await Picture.load(data, maxPixelSize: 2800) {
         images[url] = img
       }
       loading.remove(url)

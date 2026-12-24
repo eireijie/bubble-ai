@@ -204,7 +204,7 @@ struct CallLifecycle: ViewModifier {
         guard phase == .active, let session = call?.session, !session.state.ready, session.state.startedAt != nil, session.state.error.isEmpty, store.connected else { return }
         Task { await session.start() }
       }
-      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main)) { note in
         guard let session = call?.session, let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt, let kind = AVAudioSession.InterruptionType(rawValue: raw) else { return }
         if kind == .began { session.pauseForInterruption() }
         else if store.connected {

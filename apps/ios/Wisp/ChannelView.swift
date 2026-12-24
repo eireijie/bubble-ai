@@ -99,7 +99,7 @@ struct ChannelView: View {
         Text(error).font(.footnote).padding(10).background(.thinMaterial, in: Capsule()).padding(.top, 6)
       }
     }
-    .onChange(of: channel.id) { window.release() }
+    .onChange(of: channel.id) { window.release(); place.reset() }
     .task(id: channel.id) {
       settled = false
       store.openChannel = channel.id
@@ -143,7 +143,9 @@ struct ChannelView: View {
 
   /** The messages, newest at the bottom. */
   private var messages: some View {
-    ScrollViewReader { proxy in
+    /** this list's number: ↓ makes a new one, and the old one can still report where it was scrolled as it goes */
+    let mine = jumps
+    return ScrollViewReader { proxy in
     // who's working in a thread here, to show on that thread's row; changes only when a run starts, moves or ends
     let threadRuns = store.threadRuns(in: channel.id)
     let ended = HelperEnd.spots(store.work.ended.filter { $0.channelId == channel.id && $0.threadId == nil }, in: list)
@@ -158,10 +160,7 @@ struct ChannelView: View {
             Task {
               do {
                 noEarlier = !(try await store.loadEarlier(channel.id))
-                if window.start(list) > 0 {
-                  place.hold()
-                  window.grow(list)
-                }
+                if window.start(list) > 0 { place.earlier($window, list) }
                 error = nil
               } catch { self.error = error.localizedDescription }
               loadingEarlier = false
@@ -177,7 +176,7 @@ struct ChannelView: View {
         } else if list.isEmpty && store.streamingIds(in: channel.id, thread: nil).isEmpty {
           EmptyChannel(channel: current, onAddAgent: { showTeam = true }, onAddFiles: { attachTrigger += 1 }, onInvite: { showDetails = true })
         }
-        ForEach(Array(list.enumerated()).dropFirst(window.start(list)), id: \.element.id) { i, m in
+        ForEach(Array(list.enumerated())[window.range(list)], id: \.element.id) { i, m in
           let prev = i > 0 ? list[i - 1] : nil
           let next = i + 1 < list.count ? list[i + 1] : nil
           let chat = ChatFormat.startsChat(prev, m)
@@ -191,10 +190,12 @@ struct ChannelView: View {
         }
         // the live part of the chat (working avatars, replies being written) reads the streamed words in its
         // own child views; this body only sees which runs exist, so a streamed word doesn't rebuild the list above
-        WorkingRows(channel: current)
-        ForEach(store.streamingIds(in: channel.id, thread: nil), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
-        SessionCards(channelId: channel.id, thread: nil, isAgentChat: store.dmAgent(current) != nil) {
-          if !scrolled.away { Bottom.follow(proxy) }
+        if window.reachesEnd {
+          WorkingRows(channel: current)
+          ForEach(store.streamingIds(in: channel.id, thread: nil), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
+          SessionCards(channelId: channel.id, thread: nil, isAgentChat: store.dmAgent(current) != nil) {
+            if !scrolled.away { Bottom.follow(proxy) }
+          }
         }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
@@ -204,30 +205,40 @@ struct ChannelView: View {
       .messageArrivals(store.streamingIds(in: channel.id, thread: nil), settled: settled)
       .background { PlaceKeeperView(keeper: place) }
     }
-    .defaultScrollAnchor(.bottom)
-    .growsEarlier($window, list: list, place: place, when: settled)
+    .readsMessages($window, list: list, place: place, when: settled)
     // only band changes reach the action, and `away` is set without an animation. This body must not read it: when
     // it did, each flip rebuilt the whole list in the middle of a scroll
     .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in
-      let now = ChatScroll.away(band, was: scrolled.away)
+      guard mine == jumps else { return }
+      scrolled.band = band
+      let now = ChatScroll.away(band, was: scrolled.away) || !window.reachesEnd
       if now != scrolled.away { scrolled.away = now }
       follower.state.away = now
       // reading back: a new message mustn't drop the oldest built one from above you
       if now { window.pin(list) }
     }
+    // scrolled back down until the newest messages are built again: near the end is the end once more
+    .onChange(of: window.reachesEnd) { _, reaches in
+      guard reaches, scrolled.band == .near, scrolled.away else { return }
+      scrolled.away = false
+      follower.state.away = false
+    }
     .followsStreaming(follower)
     .keepsItsEnd(proxy)
     .background { StreamWatch(channelId: channel.id, thread: nil, proxy: proxy, follower: follower) }
     .onChange(of: list.last?.id) {
+      // the end isn't built (reading far back): a new list, which starts there
+      if !window.reachesEnd { return jumpToNewest() }
       follower.reset()
-      // back at the end: let go of what was built to read back
-      if !scrolled.away { window.release() }
       Bottom.follow(proxy)
     }
     // once more after layout, for a row whose height arrives late (a picture, a card that loads)
     .task(id: list.last?.id) {
       try? await Task.sleep(for: .milliseconds(300))
+      guard !Task.isCancelled, window.reachesEnd else { return }
       Bottom.follow(proxy)
+      try? await Task.sleep(for: .milliseconds(700))
+      if !Task.isCancelled && !scrolled.away { place.settle($window, list) }
     }
     .environment(\.scrollToMessage) { show($0, proxy) }
     .onChange(of: jumpTo) { _, id in
@@ -259,6 +270,7 @@ struct ChannelView: View {
    */
   private func jumpToNewest() {
     window.release()
+    place.reset()
     follower.reset()
     follower.state.away = false
     scrolled.away = false
@@ -307,6 +319,8 @@ struct ChannelView: View {
           }, onModelCommand: store.dmAgent(current).map { _ in { showRun = true } },
           onCall: canCall && store.call == nil ? { startCall() } : nil, callName: store.dmAgent(current)?.name,
           onFocus: { on in withAnimation(Motion.pick(Motion.soft, reduceMotion)) { typing = on } })
+    // another chat in this view gets a box of its own: this one's words belong to this one's draft
+    .id(channel.id)
     .tourTarget("composer")
     // Show me around starts from the chat that's open
     .onAppear { TourRun.shared.openChannel = channel.id }
@@ -478,6 +492,8 @@ struct ThreadScreen: View {
   /** which of the replies are built into the list */
   @State private var window = MessageWindow()
   @State private var place = PlaceKeeper()
+  /** a new reply while the end isn't built makes a new list, which starts there (as `jumps` in the chat) */
+  @State private var jumps = 0
 
   private var root: Message? { store.message(ref.rootId, in: ref.channelId) }
   private var replies: [Message] { store.threads[ref.rootId] ?? [] }
@@ -524,7 +540,7 @@ struct ThreadScreen: View {
         SessionMenuItems(agentId: agent.id, channelId: ref.channelId, thread: ref.rootId) { choose($0, agent) }
       }
     }
-    .onChange(of: ref) { window.release() }
+    .onChange(of: ref) { window.release(); place.reset() }
     .task(id: ref) {
       settled = false
       await load()
@@ -561,7 +577,8 @@ struct ThreadScreen: View {
 
   /** The thread's root and its replies, newest at the bottom. */
   private var messages: some View {
-    ScrollViewReader { proxy in
+    let mine = jumps
+    return ScrollViewReader { proxy in
     let ended = HelperEnd.spots(store.work.ended.filter { $0.channelId == ref.channelId && $0.threadId == ref.rootId }, in: (root.map { [$0] } ?? []) + replies)
     let below = below
     ScrollView {
@@ -601,7 +618,7 @@ struct ThreadScreen: View {
             .padding(.vertical, 8)
           }
         }
-        ForEach(Array(replies.enumerated()).dropFirst(window.start(replies)), id: \.element.id) { i, m in
+        ForEach(Array(replies.enumerated())[window.range(replies)], id: \.element.id) { i, m in
           let prev = i > 0 ? replies[i - 1] : nil
           let next = i + 1 < replies.count ? replies[i + 1] : nil
           let stamp = i > 0 && ChatFormat.needsStamp(prev, m)
@@ -613,9 +630,11 @@ struct ThreadScreen: View {
             .arrival(mine: m.author == Actor(kind: .user, id: store.me?.id ?? ""))
           ForEach(ended[m.id] ?? [], id: \.self) { EndedHelpers(id: $0) }
         }
-        ForEach(store.streamingIds(in: ref.channelId, thread: ref.rootId), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
-        SessionCards(channelId: ref.channelId, thread: ref.rootId, isSession: sessionAgent != nil) {
-          if !follower.state.away { Bottom.follow(proxy) }
+        if window.reachesEnd {
+          ForEach(store.streamingIds(in: ref.channelId, thread: ref.rootId), id: \.self) { LiveReplyRow(runId: $0).workingArrival() }
+          SessionCards(channelId: ref.channelId, thread: ref.rootId, isSession: sessionAgent != nil) {
+            if !follower.state.away { Bottom.follow(proxy) }
+          }
         }
         Color.clear.frame(height: 1).id(Bottom.id)
       }
@@ -624,19 +643,30 @@ struct ThreadScreen: View {
       .messageArrivals(store.streamingIds(in: ref.channelId, thread: ref.rootId), settled: settled)
       .background { PlaceKeeperView(keeper: place) }
     }
-    .defaultScrollAnchor(.bottom)
-    .growsEarlier($window, list: replies, place: place, when: settled)
+    .readsMessages($window, list: replies, place: place, when: settled)
     .onScrollGeometryChange(for: ChatScroll.Band.self) { ChatScroll.band(ChatScroll.distance($0)) } action: { _, band in
-      follower.state.away = ChatScroll.away(band, was: follower.state.away)
+      guard mine == jumps else { return }
+      follower.state.away = ChatScroll.away(band, was: follower.state.away) || !window.reachesEnd
       if follower.state.away { window.pin(replies) }
     }
+    .onChange(of: window.reachesEnd) { _, reaches in if reaches && place.atEnd { follower.state.away = false } }
     .followsStreaming(follower)
     .keepsItsEnd(proxy)
     .background { StreamWatch(channelId: ref.channelId, thread: ref.rootId, proxy: proxy, follower: follower) }
     .onChange(of: replies.last?.id) {
       follower.reset()
-      if !follower.state.away { window.release() }
+      if !window.reachesEnd {
+        window.release()
+        place.reset()
+        follower.state.away = false
+        jumps += 1
+        return
+      }
       Bottom.follow(proxy)
+    }
+    .task(id: replies.last?.id) {
+      try? await Task.sleep(for: .seconds(1))
+      if !Task.isCancelled && !follower.state.away { place.settle($window, replies) }
     }
     .environment(\.scrollToMessage) { id in
       place.show(id, in: replies, window: $window, proxy: proxy)
@@ -645,6 +675,7 @@ struct ThreadScreen: View {
     }
     .environment(\.flashedMessage, flashed)
     }
+    .id(jumps)
     .scrollDismissesKeyboard(.interactively)
   }
 
@@ -659,6 +690,7 @@ struct ThreadScreen: View {
           Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? sessionAgent.map { "Message \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count) { text, files, replyTo in
             try await store.send(text, in: ref.channelId, thread: ref.rootId, files: files, replyTo: replyTo)
           }
+          .id(ref)
         }
       }
     }
@@ -716,10 +748,7 @@ struct ThreadScreen: View {
     window.pin(replies)
     do {
       _ = try await store.loadEarlier(ref.channelId, thread: ref.rootId)
-      if window.start(replies) > 0 {
-        place.hold()
-        window.grow(replies)
-      }
+      if window.start(replies) > 0 { place.earlier($window, replies) }
       earlierFailed = false
     } catch {
       earlierFailed = true
@@ -868,6 +897,21 @@ enum ChatScroll {
     func hidesEnd(was: Viewport) -> Bool { was.atEnd && height < was.height }
   }
 
+  /** Whether a scroll is at the end, with where it was when that changed (which doesn't count as a change). */
+  struct End: Equatable {
+    var reached: Bool
+    var offset: CGFloat
+    var distance: CGFloat
+
+    init(_ g: ScrollGeometry) {
+      distance = ChatScroll.distance(g)
+      offset = g.contentOffset.y
+      reached = distance <= StreamFollow.atEnd
+    }
+
+    static func == (a: End, b: End) -> Bool { a.reached == b.reached }
+  }
+
   /**
    * When a reply streaming in should pull the chat to its end.
    *
@@ -907,12 +951,12 @@ enum ChatScroll {
     private(set) var held = false
     /** while held, you went far enough up for the ↓ button to show */
     private(set) var leftTheEnd = false
-    /** while held, you pushed past the end (the rubber band at the bottom) */
-    private(set) var pushedPastTheEnd = false
     /** the height came back to an earlier one: stop until something real happens */
     private(set) var looping = false
     private(set) var lastFollow: Double = -.infinity
     private(set) var followed: [CGFloat] = []
+    /** where the end began (as an offset) when your own scroll last got to it; nil: it hasn't */
+    private(set) var reachedEnd: CGFloat?
 
     /** A streamed chunk arrived at `now` (seconds, any monotonic clock). */
     mutating func chunk(at now: Double) -> Decision {
@@ -928,50 +972,41 @@ enum ChatScroll {
       return .now
     }
 
-    /** You started dragging the chat. */
-    mutating func userScrolled() {
+    /** You started dragging the chat, from `offset` and this far from the end. */
+    mutating func userScrolled(offset: CGFloat = 0, distance: CGFloat = .infinity) {
       held = true
       if away { leftTheEnd = true }
+      reachedEnd = nil
+      scrolled(offset: offset, distance: distance)
+    }
+
+    /** Your scroll moved: remembers that it got to the end. */
+    mutating func scrolled(offset: CGFloat, distance: CGFloat) {
+      if held && distance <= Self.atEnd { reachedEnd = offset + distance - Self.atEnd }
     }
 
     /**
-     * A scroll of your own stopped this far from the end. Back at the end, following starts again.
-     *
-     * "Back at the end" is what the screen shows: if you went up far enough for the ↓ button and then
-     * came back down until it went away (closer than `awayOff`), you're at the end, even if the scroll
-     * stopped a little short of `atEnd`. With only `atEnd` (32 pt), stopping 33–99 pt short left the
-     * button hidden but following held, and the growing reply pushed the end away until the button
-     * came back: `JumpTests.testBackAtTheEndByHandFollowsTheReplyAgain` failed about half the time.
-     * A small scroll up that never brought the button out still holds, so reading a line or two back
-     * isn't pulled to the end.
-     *
-     * Already at the end, a swipe further down pushes into the rubber band and springs back, and it can
-     * settle a little short of `atEnd`: measured 46–51 pt on the simulator, where the end rests at 16.
-     * That swipe went toward the end, not away, so it counts as back at the end too. Without this,
-     * `JumpTests.testBackAtTheEndByHandFollowsTheReplyAgain` failed every time: its two extra swipes at
-     * the end held the following again.
+     * A scroll stopped at `offset`, this far from the end. Back at the end, following starts again. That is:
+     * - at it now;
+     * - or you got to it and didn't scroll back up. The end can have moved on by then: the reply kept growing while
+     *   the scroll came to rest, 100 points a second;
+     * - or you came back down until the ↓ button went away. With the button hidden and following still held, the
+     *   growing reply pushed the end away until the button came back.
+     * A small scroll up that never brought the button out still holds, so reading a line or two back isn't pulled
+     * to the end.
      */
-    mutating func heldScroll(distance: CGFloat) {
-      if held && distance < 0 { pushedPastTheEnd = true }
-    }
-
-    mutating func scrollStopped(distance: CGFloat) {
-      heldScroll(distance: distance)
-      let bouncedAtTheEnd = pushedPastTheEnd && distance < ChatScroll.awayOff
-      if distance <= Self.atEnd || ((leftTheEnd || bouncedAtTheEnd) && distance < ChatScroll.awayOff) {
+    mutating func scrollStopped(offset: CGFloat = 0, distance: CGFloat) {
+      if distance <= Self.atEnd || reachedEnd.map({ offset >= $0 }) == true || (leftTheEnd && distance < ChatScroll.awayOff) {
         held = false
-      }
-      if !held {
         leftTheEnd = false
-        pushedPastTheEnd = false
       }
+      reachedEnd = nil
     }
 
     /** Something real happened (a new message, a send, the ↓ button): follow again from here. */
     mutating func reset() {
       held = false
       leftTheEnd = false
-      pushedPastTheEnd = false
       looping = false
       followed = []
       lastFollow = -.infinity
@@ -1070,10 +1105,14 @@ extension View {
   func followsStreaming(_ follower: StreamFollower) -> some View {
     self
       .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, height in follower.state.height = height }
-      .onScrollGeometryChange(for: CGFloat.self) { ChatScroll.distance($0) } action: { _, distance in follower.state.heldScroll(distance: distance) }
+      // only the moments the end is reached or left, not every point of a scroll
+      .onScrollGeometryChange(for: ChatScroll.End.self) { ChatScroll.End($0) } action: { _, end in
+        if end.reached { follower.state.scrolled(offset: end.offset, distance: end.distance) }
+      }
       .onScrollPhaseChange { _, phase, context in
-        if phase == .interacting { follower.state.userScrolled() }
-        else if phase == .idle { follower.state.scrollStopped(distance: ChatScroll.distance(context.geometry)) }
+        let (offset, distance) = (context.geometry.contentOffset.y, ChatScroll.distance(context.geometry))
+        if phase == .interacting { follower.state.userScrolled(offset: offset, distance: distance) }
+        else if phase == .idle { follower.state.scrollStopped(offset: offset, distance: distance) }
       }
   }
 }
@@ -1094,10 +1133,10 @@ enum Bottom {
   }
 
   /** To the end without an animation, for a reply streaming in. */
-  static func jump(_ proxy: ScrollViewProxy) {
+  static func jump(_ proxy: ScrollViewProxy, to id: String = id, anchor: UnitPoint = .bottom) {
     var t = Transaction()
     t.disablesAnimations = true
-    withTransaction(t) { proxy.scrollTo(id, anchor: .bottom) }
+    withTransaction(t) { proxy.scrollTo(id, anchor: anchor) }
   }
 }
 
@@ -1189,12 +1228,15 @@ struct Composer: View {
   @State private var dictation = Dictation()
   @State private var dictationBase = ""
   @State private var text = ""
+  /** the draft as last loaded or saved by this box */
+  @State private var kept = ""
   /** the caret, in UTF-16 units, as the text box reports it */
   @State private var cursor = 0
   /** set to move the caret (after a mention or a / command is filled in) */
   @State private var placeCaret: CaretRequest?
   @State private var files: [UploadedFile] = []
   @State private var uploading: [Pending] = []
+  @State private var lastUpload: Task<Void, Never>?
   @State private var sending = false
   @State private var error: String?
   @State private var pickingPhotos = false
@@ -1212,6 +1254,16 @@ struct Composer: View {
   private var blocked: Bool { empty || sending || !uploading.isEmpty }
   private var showsSend: Bool { !empty || sending }
   private var replyTarget: ReplyTarget? { channelId.flatMap { store.replyTarget(channel: $0, thread: thread) } }
+
+  /**
+   * Saves the draft, if it changed in this box. The same chat can be open twice (from an agent's profile, or in another
+   * tab), and a box no one typed in mustn't save its old or empty text over the other's.
+   */
+  private func keep(_ value: String) {
+    guard let draftKey, value != kept else { return }
+    kept = value
+    ComposerDrafts.save(value, key: draftKey)
+  }
 
   /** The caret in Characters. The box reports it a moment after the text changes, so it's clamped to the text. */
   private var caret: Int { Caret.characters(cursor, in: text) }
@@ -1337,17 +1389,22 @@ struct Composer: View {
     .task(id: slashHere.map(\.id)) { if slashQuery != nil { await slash.load(store, agents: slashHere) } }
     .onAppear {
       guard text.isEmpty else { return }
-      if !draft.isEmpty { text = draft } else if let draftKey { text = ComposerDrafts.load(draftKey) }
+      if !draft.isEmpty { text = draft } else if let draftKey {
+        text = ComposerDrafts.load(draftKey)
+        kept = text
+      }
     }
     // the draft is kept a moment after typing stops, not on every key: each save re-encodes every saved draft
     .task(id: text) {
-      let (key, value) = (draftKey, text)
+      let value = text
       try? await Task.sleep(for: .milliseconds(400))
-      if !Task.isCancelled, let key { ComposerDrafts.save(value, key: key) }
+      if !Task.isCancelled { keep(value) }
     }
-    .onDisappear { if let draftKey { ComposerDrafts.save(text, key: draftKey) } }
-    .onChange(of: scenePhase) { _, phase in if phase != .active, let draftKey { ComposerDrafts.save(text, key: draftKey) } }
+    .onDisappear { keep(text) }
+    .onChange(of: scenePhase) { _, phase in if phase != .active { keep(text) } }
     .onChange(of: text) { _, new in
+      // sent, or cleared: at once, so a draft that has gone out can't come back
+      if new.isEmpty { keep(new) }
       if TourRun.shared.active && thread == nil && channelId == TourRun.shared.run?.homeChannel { TourRun.shared.composerText = new }
     }
     // Show me around's Try it types / or @ here
@@ -1362,9 +1419,13 @@ struct Composer: View {
     .onChange(of: store.replying) { _, _ in if replyTarget != nil { focused = true } }
     .fullScreenCover(isPresented: $takingPhoto) {
       CameraPicker { image in
-        guard let jpeg = image.jpegData(compressionQuality: 0.85) else { return }
         let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "-")
-        upload("Photo") { (jpeg, "Photo \(stamp).jpg", "image/jpeg") }
+        upload("Photo") {
+          guard let jpeg = await Task.detached(priority: .userInitiated, operation: { image.jpegData(compressionQuality: 0.85) }).value else {
+            throw API.Failure(status: 0, message: "Couldn't read that photo.")
+          }
+          return (jpeg, "Photo \(stamp).jpg", "image/jpeg")
+        }
       }
       .ignoresSafeArea()
     }
@@ -1379,9 +1440,7 @@ struct Composer: View {
       case .success(let urls):
         for url in urls {
           upload(url.lastPathComponent) {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            return (try Data(contentsOf: url), url.lastPathComponent, UTType(filenameExtension: url.pathExtension)?.preferredMIMEType)
+            (try await Store.read(url), url.lastPathComponent, UTType(filenameExtension: url.pathExtension)?.preferredMIMEType)
           }
         }
       case .failure(let e): error = e.localizedDescription
@@ -1493,7 +1552,10 @@ struct Composer: View {
     let pending = Pending(name: label)
     uploading.append(pending)
     error = nil
-    Task {
+    // one at a time: ten videos read at once don't fit in memory
+    let before = lastUpload
+    lastUpload = Task {
+      await before?.value
       do {
         let (data, name, mime) = try await read()
         files.append(try await store.uploadFile(data, name: name, mime: mime, channelId: channelId))
@@ -1504,11 +1566,12 @@ struct Composer: View {
 
   /** A photo or video from the library; photos go up as JPEG, so every app (and the web) can show them. */
   private func photo(_ item: PhotosPickerItem) async throws -> (Data, String, String?) {
-    guard let data = try await item.loadTransferable(type: Data.self) else { throw API.Failure(status: 0, message: "Couldn't read that photo.") }
     let type = item.supportedContentTypes.first
+    let movie = type?.conforms(to: .movie) == true
+    guard let data = movie ? try await PickedMovie.data(item) : try await item.loadTransferable(type: Data.self) else { throw API.Failure(status: 0, message: "Couldn't read that \(movie ? "video" : "photo").") }
     let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "-")
     if type?.conforms(to: .image) == true, ![UTType.png, .gif, .jpeg].contains(where: { type?.conforms(to: $0) == true }),
-       let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.85) {
+       let jpeg = await Task.detached(priority: .userInitiated, operation: { UIImage(data: data)?.jpegData(compressionQuality: 0.85) }).value {
       return (jpeg, "Photo \(stamp).jpg", "image/jpeg")
     }
     let ext = type?.preferredFilenameExtension ?? "jpg"
@@ -1555,12 +1618,17 @@ enum ComposerMentions {
   }
 
   private static func range(_ text: String, caret: Int) -> Range<String.Index>? {
-    guard (0...text.count).contains(caret) else { return nil }
-    let end = text.index(text.startIndex, offsetBy: caret)
-    let before = String(text[..<end])
-    guard before.range(of: #"(?:^|\s)@([A-Za-z0-9_-]*)\z"#, options: .regularExpression) != nil,
-          let at = text[..<end].lastIndex(of: "@") else { return nil }
-    return at..<end
+    guard caret >= 0, let end = text.index(text.startIndex, offsetBy: caret, limitedBy: text.endIndex) else { return nil }
+    // back over the letters of a handle to its @, at the start or after a space. Not a regular expression over
+    // everything before the caret: this runs on every key, and a pasted draft can be a whole document
+    var i = end
+    while i > text.startIndex {
+      i = text.index(before: i)
+      let c = text[i]
+      if c == "@" { return i == text.startIndex || text[text.index(before: i)].isWhitespace ? i..<end : nil }
+      guard c.isASCII, c.isLetter || c.isNumber || c == "_" || c == "-" else { return nil }
+    }
+    return nil
   }
 
   static func query(_ text: String, caret: Int) -> String? {

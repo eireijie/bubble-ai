@@ -183,7 +183,7 @@ struct MemoryItemEditor: View {
         try await store.remember(body, user: user); dismiss()
       }
     }) {
-      TextField("What would you like your agent to remember?", text: $text, axis: .vertical).lineLimit(4...12)
+      PlainTextBox(placeholder: "What would you like your agent to remember?", text: $text, font: .preferredFont(forTextStyle: .body), lines: 4...12)
       if item == nil { Picker("Category", selection: $selectedKind) { ForEach(AboutYouView.kinds, id: \.0) { Text($0.1).tag($0.0) } } }
       if selectedKind == "plan" { TextField("Due date (YYYY-MM-DD)", text: $due).keyboardType(.numbersAndPunctuation) }
     }

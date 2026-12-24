@@ -269,13 +269,13 @@ struct StreamingRow: View {
 
   var body: some View {
     if !run.text.isEmpty {
-      HStack(alignment: .bottom, spacing: 8) {
-        VStack(alignment: .leading, spacing: 3) {
-          if !home { Text(store.agent(run.agentId)?.name ?? "Agent").font(.system(size: 12)).foregroundStyle(Palette.faint).padding(.leading, 14) }
-          Bubble(side: .theirs, tail: true) { MarkdownText(run.text) }
-        }
-        Spacer(minLength: 36)
+      VStack(alignment: .leading, spacing: 3) {
+        if !home { Text(store.agent(run.agentId)?.name ?? "Agent").font(.system(size: 12)).foregroundStyle(Palette.faint).padding(.leading, 14) }
+        Bubble(side: .theirs, tail: true) { MarkdownText(run.text, live: true) }
       }
+      // as in MessageRow: measured once, not at three widths
+      .padding(.trailing, 44)
+      .frame(maxWidth: .infinity, alignment: .leading)
       .padding(.horizontal, 12)
       .padding(.top, 8)
       .padding(.bottom, 4)
@@ -406,8 +406,27 @@ struct LinkPreview: Identifiable, Hashable {
     return host.prefix(1).uppercased() + host.dropFirst()
   }
 
-  /** The first two http(s) links in a message, as cards. */
+  private final class Found {
+    let links: [LinkPreview]
+    init(_ links: [LinkPreview]) { self.links = links }
+  }
+  nonisolated(unsafe) private static let found: NSCache<NSString, Found> = {
+    let cache = NSCache<NSString, Found>()
+    cache.countLimit = 600
+    return cache
+  }()
+
+  /** The first two http(s) links in a message, as cards. Remembered: a message's row asks several times each time it's drawn. */
   static func find(_ body: String) -> [LinkPreview] {
+    guard body.utf8.count > 7, body.contains("://") else { return [] }
+    let key = body as NSString
+    if let hit = found.object(forKey: key) { return hit.links }
+    let links = scan(body)
+    found.setObject(Found(links), forKey: key)
+    return links
+  }
+
+  private static func scan(_ body: String) -> [LinkPreview] {
     var out: [LinkPreview] = []
     for m in body.matches(of: /https?:\/\/[^\s<>()"'`\]]+/) {
       var raw = String(m.output)
@@ -431,9 +450,7 @@ struct LinkCard: View {
     Button { if let u = URL(string: link.url) { openURL(u) } } label: {
       VStack(alignment: .leading, spacing: 0) {
         if let image = link.image {
-          AsyncImage(url: image) { phase in
-            if let picture = phase.image { picture.resizable().scaledToFill() } else { Palette.hairline }
-          }
+          WebPicture(url: image)
           .frame(width: 260, height: 160).clipped()
         }
         VStack(alignment: .leading, spacing: 2) {

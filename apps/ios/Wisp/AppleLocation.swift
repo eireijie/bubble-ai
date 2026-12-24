@@ -20,6 +20,8 @@ final class AppleLocation {
   @ObservationIgnored private var waiting: [CheckedContinuation<CLLocation?, Never>] = []
   @ObservationIgnored private var batch = 0
   @ObservationIgnored private var monitor: CLMonitor?
+  /** the monitor while it opens */
+  @ObservationIgnored private var opening: Task<CLMonitor, Never>?
   @ObservationIgnored private var events: Task<Void, Never>?
   @ObservationIgnored private var needsActiveReport = false
   @ObservationIgnored private var lastActiveReport: Date?
@@ -197,8 +199,18 @@ final class AppleLocation {
     inside = states
   }
 
+  /** The one monitor. Opening takes a moment and several things ask at launch; a second one with the same name aborts the app, so they all wait for the first. */
   private func ensureMonitor() async -> CLMonitor {
     if let monitor { return monitor }
+    if let opening { return await opening.value }
+    let task = Task { await openMonitor() }
+    opening = task
+    let m = await task.value
+    opening = nil
+    return m
+  }
+
+  private func openMonitor() async -> CLMonitor {
     let m = await CLMonitor("wisp-places")
     monitor = m
     events = Task {

@@ -109,12 +109,11 @@ struct MessageRow: View {
 
   private var row: some View {
     VStack(spacing: 0) {
-      HStack(alignment: .bottom, spacing: 8) {
-        // no avatar beside messages: the name above a group says who wrote it
-        if mine { Spacer(minLength: 36) }
-        column
-        if !mine { Spacer(minLength: 36) }
-      }
+      // no avatar beside messages: the name above a group says who wrote it. A frame and not an HStack with a
+      // Spacer: a stack measures its flexible children at three widths, and here that is all of a long message's text
+      column
+        .padding(mine ? .leading : .trailing, 44)
+        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
       // the agent let the chat go: a quiet line across the chat, not part of the bubble
       if Loops.isClosed(message) { ClosedLine(message: message) }
     }
@@ -471,10 +470,16 @@ struct MarkdownText: View {
   var edited = false
   /** off in a chat bubble, where press and hold opens the message's menu (Copy is there) */
   var selectable = true
-  init(_ s: String, edited: Bool = false, selectable: Bool = true) { source = s; self.edited = edited; self.selectable = selectable }
+  /** it's still being written: one too long to show whole shows its newest part */
+  var live = false
+  /** how many times Show more was tapped, plus one */
+  @State private var pages = 1
+  @Environment(\.keepsPlace) private var keepsPlace
+  init(_ s: String, edited: Bool = false, selectable: Bool = true, live: Bool = false) { source = s; self.edited = edited; self.selectable = selectable; self.live = live }
 
   var body: some View {
     let pieces = Self.pieces(source)
+    let shown = Self.shown(pieces, upTo: Self.mostShown * pages, newest: live)
     if pieces.count == 1 {
       MarkdownPiece(source: source, edited: edited, selectable: selectable)
     } else {
@@ -482,12 +487,33 @@ struct MarkdownText: View {
       // repainted on every streamed word, and iOS kills the app. Paragraph-sized pieces keep each
       // image small, and while a reply streams in only its last piece repaints.
       VStack(alignment: .leading, spacing: 0) {
-        ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
-          MarkdownPiece(source: piece.text, edited: edited && i == pieces.count - 1, selectable: selectable)
-            .padding(.top, piece.gap ? Self.paragraphGap : 0)
+        ForEach(shown, id: \.self) { i in
+          MarkdownPiece(source: pieces[i].text, edited: edited && i == pieces.count - 1, selectable: selectable)
+            .padding(.top, pieces[i].gap && i > shown.lowerBound ? Self.paragraphGap : 0)
+        }
+        if !live && shown.upperBound < pieces.count {
+          Button("Show more") { keepsPlace?(); pages += 1 }.buttonStyle(.plain).font(.system(size: 15, weight: .semibold)).padding(.vertical, 10)
+            .accessibilityIdentifier("message-more")
         }
       }
     }
+  }
+
+  /**
+   * At most about this much of one message is built at a time (UTF-8 bytes): more than anyone can post, but an
+   * agent's reply has no limit, and measuring a megabyte of it takes longer than iOS waits before ending the app.
+   */
+  static let mostShown = 48_000
+
+  /** Which pieces are built: the first ones up to `limit`, or the last. Always at least one. */
+  static func shown(_ pieces: [Piece], upTo limit: Int, newest: Bool) -> Range<Int> {
+    var total = 0, count = 0
+    for piece in newest ? AnySequence(pieces.reversed()) : AnySequence(pieces) {
+      total += piece.text.utf8.count
+      if count > 0 && total > limit { break }
+      count += 1
+    }
+    return newest ? (pieces.count - count)..<pieces.count : 0..<count
   }
 
   struct Piece: Equatable {
@@ -654,6 +680,8 @@ struct MarkdownText: View {
   nonisolated(unsafe) private static let parsed: NSCache<NSString, Parsed> = {
     let cache = NSCache<NSString, Parsed>()
     cache.countLimit = 600
+    // a reply being written leaves every step of its last piece behind: about 4 MB of text at most
+    cache.totalCostLimit = 4_000_000
     return cache
   }()
 
@@ -662,7 +690,7 @@ struct MarkdownText: View {
     let key = source as NSString
     if let hit = parsed.object(forKey: key) { return hit.value }
     let s = parse(source)
-    parsed.setObject(Parsed(s), forKey: key)
+    parsed.setObject(Parsed(s), forKey: key, cost: source.utf8.count)
     return s
   }
 

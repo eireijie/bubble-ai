@@ -237,13 +237,13 @@ final class JumpTests: XCTestCase {
 
   /** After reading far back and returning by hand, a new message still lands at the end. */
   func testANewMessageAfterReadingBack() throws {
-    try XCTSkipUnless(envVar("ARRIVE") == "long", "Run hub.py with --history 240 --arrive and set BUBBLE_ARRIVE=long.")
+    try XCTSkipUnless(envVar("ARRIVE") == "long", "Run hub.py with --history 240 --arrive --every 40 and set BUBBLE_ARRIVE=long.")
     try openChat(atEnd: false)
     XCTAssertTrue(newest.waitForExistence(timeout: 10))
     scrollUp(8)
     for _ in 0..<16 { app.swipeUp(velocity: .fast) }
     for i in 1...6 where !text("Arrived \(i)").exists {
-      XCTAssertTrue(text("Arrived \(i)").waitForExistence(timeout: 20))
+      XCTAssertTrue(text("Arrived \(i)").waitForExistence(timeout: 45))
       sleep(1)
       XCTAssertTrue(text("Arrived \(i)").isHittable, "message \(i) is on screen")
       assertGone(jump)

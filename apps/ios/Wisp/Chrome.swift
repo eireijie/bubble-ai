@@ -346,7 +346,7 @@ struct TeamGhosts: View {
       guard Self.loaded[id] == nil else { return }
       do {
         let url = try await store.localFile(id, name: "team-icon")
-        guard let picture = UIImage(contentsOfFile: url.path()) else { failedIcon = id; return }
+        guard let picture = await Picture.load(url, maxPixelSize: 512) else { failedIcon = id; return }
         Self.loaded[id] = picture
         loadedIcon = (id, picture)
       } catch is CancellationError {

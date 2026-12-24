@@ -23,11 +23,13 @@ struct WispApp: App {
           else if let link = PairLink(url.absoluteString) { store.pendingPair = link }
         }
     }
-    .onChange(of: scenePhase) { _, phase in
+    .onChange(of: scenePhase) { was, phase in
+      // also a process iOS started in the background (a silent push, a place): it never saw itself go there
+      if was == .background { wasInBackground = true }
       if phase == .active {
         // inactive -> active (Notification Center, Control Center, Face ID) keeps its socket: a reconnect there
-        // reloaded every list and redrew the open chat for nothing (the socket reconnects by itself if it drops)
-        if wasInBackground { store.resume() }
+        // reloaded every list and redrew the open chat for nothing. A socket that dropped meanwhile (airplane mode) does reconnect
+        if wasInBackground || !store.connected { store.resume() }
         wasInBackground = false
         AppleLocation.shared.appBecameActive()
         BubbleTouch.install()

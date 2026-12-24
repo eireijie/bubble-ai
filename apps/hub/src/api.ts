@@ -1940,6 +1940,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       // the Bubble server's own device: agents' AI and the shared computer live here
       home: n.id === homeDevice(store, c.workspaceId),
       online: hub.isNodeOnline(n.id),
+      // the hub just started and it hasn't called in yet: not known to be offline
+      ...(hub.isNodeArriving(n.id) ? { arriving: true } : {}),
       paused: hub.isNodePaused(n.id),
       agents: store.agentsOnNode(n.id).map((a) => a.handle),
       capabilities: n.ownerId === c.actor.id ? store.nodeCapabilities(n.id) : withoutRustdesk(store.nodeCapabilities(n.id)),

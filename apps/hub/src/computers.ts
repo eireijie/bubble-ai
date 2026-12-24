@@ -68,6 +68,8 @@ export function pointOf(action: ComputerAction): { x: number; y: number } | null
 /** What browsers get: the stored computer plus who's on it and how to watch it. */
 export type ComputerView = Computer & {
   online: boolean;
+  /** not online, but the hub only just started and its device hasn't called in yet */
+  arriving?: boolean;
   /** a device's own screen: whose it is (only they see it) */
   ownerId: string | null;
   /** its device was paused there (`bubble-ai node pause`) */
@@ -275,6 +277,7 @@ export class Computers {
       code: this.codeKind(c),
       paused: this.hub.isNodePaused(c.nodeId),
       online: this.online(c),
+      ...(this.hub.isNodeArriving(c.nodeId) ? { arriving: true } : {}),
       transport: this.transport(c),
       agents: this.hub.store.agentsOnComputer(c.id).map((a) => a.id),
       activity: this.activity.get(c.id) ?? null,

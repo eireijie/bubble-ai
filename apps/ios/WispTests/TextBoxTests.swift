@@ -1,3 +1,6 @@
+import AVFoundation
+import os
+import Speech
 import SwiftUI
 import UIKit
 import XCTest
@@ -56,6 +59,12 @@ final class TextBoxTests: XCTestCase {
       XCTAssertEqual(measure.height(essay, font: font, width: width, lines: 1...8), ceil(line), "width \(String(describing: width))")
     }
     XCTAssertNil(TextBoxMeasure.usable(.infinity))
+    // what it answers SwiftUI with
+    XCTAssertEqual(PlainTextBox.width(.nan, has: 200), 200)
+    XCTAssertEqual(PlainTextBox.width(-4, has: nil), 0)
+    XCTAssertEqual(PlainTextBox.width(nil, has: 200), 200)
+    XCTAssertEqual(PlainTextBox.width(0, has: 200), 0)
+    XCTAssertEqual(PlainTextBox.width(320, has: 200), 320)
     XCTAssertEqual(TextBoxMeasure.usable(320), 320)
   }
 
@@ -139,16 +148,6 @@ final class TextBoxTests: XCTestCase {
     XCTAssertEqual(String(first.characters).contains("**"), false)
   }
 
-  func testTheWindowCountsWhatIsBuilt() {
-    let list = (0..<200).map { Message(id: "m\($0)", channelId: "c1", author: Actor(kind: .user, id: "u1"), body: "", parts: [], createdAt: String(format: "2026-10-01T00:%06d", $0 + 1000)) }
-    var window = MessageWindow()
-    XCTAssertEqual(window.built(list), MessageWindow.page)
-    window.reveal("m10", in: list)
-    XCTAssertEqual(window.built(list), 200)
-    window.release()
-    XCTAssertEqual(window.built(list), MessageWindow.page)
-  }
-
   /**
    * Rows added above move the scroll once by their height, and never again: a watch left alive re-added the
    * same height on every later layout (UIKit reports contentSize again unchanged), and the offset ran away.
@@ -181,5 +180,78 @@ final class TextBoxTests: XCTestCase {
     XCTAssertEqual(scroll.contentOffset.y, 1000)
     scroll.contentSize.height = 2900
     XCTAssertEqual(scroll.contentOffset.y, 1000)
+  }
+}
+
+/** What ended the app at once rather than freezing it (found reading the code, 2026-12-23). */
+final class SuddenEndTests: XCTestCase {
+  /**
+   * The audio thread calls the dictation tap. Written inside the main-actor Dictation, that closure belonged to the
+   * main actor and Swift ended the app at the first buffer: tapping the microphone crashed it.
+   */
+  @MainActor func testTheDictationTapTakesSoundOnTheAudioThread() async throws {
+    // a player stands in for the microphone, which a test machine may not have
+    let engine = AVAudioEngine(), player = AVAudioPlayerNode()
+    let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+    engine.attach(player)
+    engine.connect(player, to: engine.mainMixerNode, format: format)
+    try engine.enableManualRenderingMode(.offline, format: format, maximumFrameCount: 1024)
+    let request = CountingRequest()
+    Dictation.tap(player, format, into: request)
+    try engine.start()
+    let sound = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100))
+    sound.frameLength = 44_100
+    player.scheduleBuffer(sound, completionHandler: nil)
+    player.play()
+    let out = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 1024))
+    let render = SendableBox((engine, out))
+    try await Task.detached {
+      for _ in 0..<40 { _ = try render.value.0.renderOffline(1024, to: render.value.1) }
+    }.value
+    try await Task.sleep(for: .milliseconds(300))
+    player.removeTap(onBus: 0)
+    engine.stop()
+    XCTAssertGreaterThan(request.count.withLock { $0 }, 0, "the tap heard something, and the app is still here")
+  }
+
+  private final class CountingRequest: SFSpeechAudioBufferRecognitionRequest, @unchecked Sendable {
+    let count = OSAllocatedUnfairLock(initialState: 0)
+    override func append(_ buffer: AVAudioPCMBuffer) { count.withLock { $0 += 1 } }
+  }
+  private struct SendableBox<T>: @unchecked Sendable { let value: T; init(_ value: T) { self.value = value } }
+
+  /** A small file can claim any size: unpacking one this wide would take 40 GB. */
+  func testAPictureClaimingBillionsOfPixelsIsNotOpened() throws {
+    // a PNG header for 100,000 x 100,000 pixels
+    func chunk(_ type: String, _ data: Data) -> Data {
+      func be(_ n: UInt32) -> Data { withUnsafeBytes(of: n.bigEndian) { Data($0) } }
+      let body = Data(type.utf8) + data
+      var crc: UInt32 = 0xFFFF_FFFF
+      for byte in body { crc ^= UInt32(byte); for _ in 0..<8 { crc = crc & 1 == 1 ? (crc >> 1) ^ 0xEDB8_8320 : crc >> 1 } }
+      return be(UInt32(data.count)) + body + be(crc ^ 0xFFFF_FFFF)
+    }
+    let side = withUnsafeBytes(of: UInt32(100_000).bigEndian) { Data($0) }
+    let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) + chunk("IHDR", side + side + Data([8, 6, 0, 0, 0])) + chunk("IDAT", Data([0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01])) + chunk("IEND", Data())
+    XCTAssertNil(Picture.decode(png, maxPixelSize: 780))
+    XCTAssertNil(Picture.decode(Data("not a picture".utf8), maxPixelSize: 780))
+  }
+
+  func testAFileTooBigToSendIsNotRead() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mov")
+    FileManager.default.createFile(atPath: url.path(), contents: nil)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let handle = try FileHandle(forWritingTo: url)
+    try handle.truncate(atOffset: UInt64(Store.mostUploadBytes) + 1)
+    try handle.close()
+    do { _ = try await Store.read(url); XCTFail("read a file the hub refuses") } catch let e as API.Failure { XCTAssertEqual(e.status, 413) }
+  }
+
+  /** Values the hub or a third party could send that used to trap. */
+  func testOddValuesAreShownNotFatal() throws {
+    let big = try JSONDecoder().decode([FrontValue].self, from: Data("[1e30, 3, 2.5]".utf8))
+    XCTAssertEqual(big[1], .text("3"))
+    XCTAssertEqual(big[2], .text("2.5"))
+    let svg = "<svg viewBox='0 0 10 10'><path d='M0 0 A1e999 1e999 0 0 1 5 5 A1e200 1e200 0 0 1 9 9'/></svg>"
+    _ = SVGShape.logo(from: Data(svg.utf8))
   }
 }

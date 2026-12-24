@@ -49,7 +49,7 @@ struct FileChip: View {
     }
     .task(id: id) {
       guard isImage, image == nil, let url = try? await store.localFile(id, name: name) else { return }
-      image = AttachmentThumbnail.image(at: url)
+      image = await AttachmentThumbnail.image(at: url)
     }
   }
 
