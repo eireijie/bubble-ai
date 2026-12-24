@@ -24,7 +24,8 @@ function fixture(state: Record<string, any> = { step: "cloud", server: { id: 42,
   const timers = new Map<number, () => Promise<void>>();
   let timerId = 0;
   const html = readFileSync(new URL("../src/setup.html", import.meta.url), "utf8");
-  const code = html.match(/<script>([\s\S]*?)<\/script>/)![1];
+  // the page's own script, not the small one in the head that marks the title bar
+  const code = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes("function goBack"))!;
   runInNewContext(code, {
     window: { wispSetup: setup, addEventListener: (type: string, fn: any) => { if (type === "keydown") keydown = fn; }, dispatchEvent: vi.fn() }, Event: class {}, location: { search: `?state=${encodeURIComponent(JSON.stringify(state))}` },
     setTimeout: (fn: () => Promise<void>) => { timers.set(++timerId, fn); return timerId; },
@@ -248,11 +249,61 @@ describe("Back and Escape", () => {
     expect(f.element("welcome").hidden).toBe(false);
   });
 
+  it("Back while still asking to join leaves the Join button ready for next time", async () => {
+    const f = fixture({});
+    f.element("pick-join").onclick();
+    f.setup.requestJoin.mockReturnValueOnce(new Promise(() => {}));
+    f.element("join-form").onsubmit({ preventDefault() {} });
+    expect(f.element("join-go").textContent).toBe("Asking…");
+    f.esc();
+    f.element("pick-join").onclick();
+    expect(f.element("join-go").textContent).toBe("Join");
+    expect(f.element("join-go").disabled).toBe(false);
+  });
+
+  it("Back on the first page returns to the running server, when there is one", async () => {
+    const f = fixture({ canReturn: true });
+    (f.setup as any).returnToServer = vi.fn();
+    expect(f.element("back").hidden).toBe(false);
+    f.element("pick-join").onclick();
+    f.element("back").onclick?.();
+    f.esc();
+    f.esc();
+    expect((f.setup as any).returnToServer).toHaveBeenCalled();
+  });
+
   it("ignores Escape while an input method is composing", async () => {
     const f = await toCloud();
     f.esc({ isComposing: true });
     f.esc({ keyCode: 229 });
     f.esc({ defaultPrevented: true });
     expect(f.element("cloud").hidden).toBe(false);
+  });
+});
+
+describe("Back and the window's own buttons", () => {
+  const html = readFileSync(new URL("../src/setup.html", import.meta.url), "utf8");
+  const main = readFileSync(new URL("../src/main.cjs", import.meta.url), "utf8");
+  const px = (rule: string, prop: string) => Number(rule.match(new RegExp(`[{;]\\s*${prop}: (\\d+)px`))![1]);
+  const base = html.match(/\n {2}#back \{ position: fixed;[^}]*\}/)![0];
+  const mac = html.match(/:root\[data-titlebar="inset"\] #back \{[^}]*\}/)![0];
+
+  it("keeps Back in the Mac buttons' row, clear to their right", () => {
+    const at = main.match(/trafficLightPosition: \{ x: (\d+), y: (\d+) \}/)!;
+    // three 12px buttons, 60px from the first's left edge to the last's right
+    const lights = { left: Number(at[1]), top: Number(at[2]), width: 60, height: 12 };
+    const back = { left: px(mac, "left"), top: px(mac, "top"), width: px(base, "width"), height: px(base, "height") };
+    expect(back.left - (lights.left + lights.width)).toBeGreaterThanOrEqual(10);
+    expect(back.top + back.height / 2).toBe(lights.top + lights.height / 2);
+    expect(Math.min(back.width, back.height)).toBeGreaterThanOrEqual(34);
+    expect(base).toContain("color: var(--ink)");
+  });
+
+  it.each([["inset", "inset"], ["overlay", "overlay"], ["native", "native"], [undefined, undefined]])("marks a %s title bar before the page is drawn", (titleBar, marked) => {
+    const head = html.slice(0, html.indexOf("</head>"));
+    const code = head.match(/<script>([\s\S]*?)<\/script>/)![1];
+    const dataset: Record<string, string> = {};
+    runInNewContext(code, { window: titleBar ? { wispDesktop: { titleBar } } : {}, document: { documentElement: { dataset } } });
+    expect(dataset.titlebar).toBe(marked);
   });
 });
