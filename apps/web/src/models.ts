@@ -90,21 +90,73 @@ function modelWords(id: string): { maker: string; line: string; version: number[
  * Keeps the given order.
  */
 export function latestModels<T extends { id: string }>(models: T[]): T[] {
-  const parse = modelWords;
-  const newer = (a: number[], b: number[]) => {
-    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
-    return false;
-  };
-  const parsed = models.map((m) => ({ m, ...parse(m.id) }));
   const topOfLine = new Map<string, number[]>();
   const topMajor = new Map<string, number>();
+  const parsed = models.map((m) => ({ m, ...modelWords(m.id) }));
   for (const p of parsed) {
     if (!p.version.length) continue;
     const top = topOfLine.get(p.line);
-    if (!top || newer(p.version, top)) topOfLine.set(p.line, p.version);
+    if (!top || newer(p.version, top) > 0) topOfLine.set(p.line, p.version);
     topMajor.set(p.maker, Math.max(topMajor.get(p.maker) ?? -1, p.version[0]!));
   }
-  return parsed.filter((p) => !p.version.length || (!newer(topOfLine.get(p.line)!, p.version) && p.version[0] === topMajor.get(p.maker))).map((p) => p.m);
+  return parsed.filter((p) => !p.version.length || (newer(topOfLine.get(p.line)!, p.version) <= 0 && p.version[0] === topMajor.get(p.maker))).map((p) => p.m);
+}
+
+/** Which of two versions is newer: above 0 when `a` is. */
+function newer(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0);
+  return 0;
+}
+
+/** One block of the model menu. `lead`: its first model is the newest of one line, so it's the one to show off. */
+export interface ModelGroup<T> {
+  key: string;
+  lead: boolean;
+  models: T[];
+}
+
+/**
+ * Every model for the menu: a block per line (the id without its version numbers and dates), newest
+ * first in each, the lines in the order the app lists them. In a long list, a run of one-model lines
+ * from the same maker shares a block, so dozens of them don't get a divider each.
+ */
+export function modelGroups<T extends { id: string; label?: string }>(models: T[]): ModelGroup<T>[] {
+  const lines = new Map<string, { maker: string; models: { m: T; version: number[] }[] }>();
+  const seen = new Set<string>();
+  for (const m of models) {
+    if (seen.has(m.id)) continue;
+    seen.add(m.id);
+    let { maker, line, version } = modelWords(m.id);
+    // Claude Code gives the newest of a line its short name ("opus") and says the version in its label
+    if (!version.length && m.label) {
+      const said = modelWords(m.label);
+      if (said.line.replace(/^claude-/, "") === line.replace(/^claude-/, "")) version = said.version;
+    }
+    if (/^claude-./.test(line)) (line = line.slice(7)), (maker = line);
+    const at = lines.get(line);
+    if (at) at.models.push({ m, version });
+    else lines.set(line, { maker, models: [{ m, version }] });
+  }
+  const blocks = [...lines].map(([key, l]) => ({ key, maker: l.maker, models: [...l.models].sort((a, b) => newer(b.version, a.version)).map((x) => x.m) }));
+  const out: ModelGroup<T>[] = [];
+  const long = seen.size > 8;
+  for (let i = 0; i < blocks.length; ) {
+    let j = i + 1;
+    if (long && blocks[i]!.models.length === 1) while (j < blocks.length && blocks[j]!.models.length === 1 && blocks[j]!.maker === blocks[i]!.maker) j++;
+    if (j - i >= 3) out.push({ key: blocks[i]!.key, lead: false, models: blocks.slice(i, j).map((b) => b.models[0]!) });
+    else for (const b of blocks.slice(i, j)) out.push({ key: b.key, lead: true, models: b.models });
+    i = j;
+  }
+  return out;
+}
+
+/**
+ * Claude Code takes a line's bare name ("opus") for its newest version. A connection's own list names
+ * full versions only, so there this is the one such a pick means; any other id is itself.
+ */
+export function meantModel<T extends { id: string; label?: string }>(harness: string, models: T[], id: string): string {
+  if (harness !== "claude-code" || models.some((m) => m.id === id) || !/^(fable|opus|sonnet|haiku)$/.test(id)) return id;
+  return modelGroups(models).find((g) => g.key === id)?.models[0]?.id ?? id;
 }
 
 export const prettyModel = (label: string) => label.replace(/(\d)-(?=[A-Z])/g, "$1 ");

@@ -25,9 +25,9 @@ export function phoneTab(r: Route): PlaceKey | null {
 }
 
 /**
- * The phone's tab bar (2026-11-28 "Profile holds everything"): Chats, Computers, Memory, Marketplace,
+ * The phone's tab bar (2026-11-28 "Profile holds everything"): Chats, Computers, Vault, Marketplace,
  * on one glass pill at the bottom; what More held is on the Profile (your initials over the chats).
- * Guests get Chats and Memory. Chats carries a blue count when something needs you. Switching tabs
+ * Guests get Chats and the Vault. Chats carries a blue count when something needs you. Switching tabs
  * is instant.
  */
 export function PhoneTabs({ on }: { on: PlaceKey }) {
@@ -36,7 +36,7 @@ export function PhoneTabs({ on }: { on: PlaceKey }) {
   const tabs: { key: PlaceKey; label: string; to: Route }[] = [
     { key: "chats", label: "Chats", to: { view: "chats" } },
     ...(!guest ? [{ key: "computers" as const, label: "Computers", to: { view: "computers", computerId: null } as Route }] : []),
-    { key: "memory", label: "Memory", to: { view: "vault", path: null } },
+    { key: "memory", label: "Vault", to: { view: "vault", path: null } },
     ...(!guest ? [{ key: "marketplace" as const, label: "Marketplace", to: { view: "marketplace" } as Route }] : []),
   ];
   return (

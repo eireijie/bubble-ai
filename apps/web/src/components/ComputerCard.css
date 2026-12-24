@@ -1,0 +1,21 @@
+/* The computer card in a chat (board "ComputerCard"): the picture, what it's doing, whose it is, two pills. */
+.cc { width: 440px; max-width: 100%; margin-top: 4px; overflow: hidden; border-radius: 18px; background: var(--bubble-them); }
+.cc-screen { display: flex; flex-direction: column; height: 196px; background: var(--kit-well); outline: none; }
+.cc-screen:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.cc-address { display: flex; align-items: center; flex: none; height: 30px; padding: 0 12px; font-size: 12px; color: var(--muted); background: var(--kit-card); white-space: nowrap; overflow: hidden; }
+.cc-address > span { overflow: hidden; text-overflow: ellipsis; }
+/* the shared thumbnail, as tall as the room left and calm when there's no picture */
+.cc-screen > .cc-shot { flex: 1; min-height: 0; aspect-ratio: auto; border-radius: 0; background: var(--kit-well); }
+.cc-shot > span { display: none; }
+.cc-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 16px 16px 16px 18px; }
+.cc-words { flex: 1 1 150px; min-width: 0; }
+.cc-doing { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 15px; line-height: 21px; font-weight: 600; overflow-wrap: anywhere; }
+.cc-whose { font-size: 13px; line-height: 19px; color: var(--muted); }
+.cc-acts { display: flex; flex: none; gap: 14px; margin-left: auto; }
+.cc-acts > .kit-pill { height: 36px; }
+@media (max-width: 767px), (pointer: coarse) {
+  .cc-acts > .kit-pill { height: 44px; }
+}
+
+/* on a narrow card the page keeps its left edge, where its words start */
+.cc-shot > img { object-position: left top; }

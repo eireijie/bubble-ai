@@ -1,5 +1,5 @@
 /** Connected storage and computers, listed with what the app already has for them. */
-import { Folder, File } from "lucide-react";
+import { File } from "lucide-react";
 import type { DrivePlace } from "@bubble-ai/core/src/drive.ts";
 import type { StorageEntry } from "@bubble-ai/core";
 import { api } from "../../api.ts";
@@ -8,7 +8,7 @@ import { usePrefs, useStore } from "../../store.ts";
 import { href } from "../../router.ts";
 import { useLoad } from "./hooks.ts";
 import { sizeLabel, whenLabel } from "./paths.ts";
-import { Bar, Blank, fileHref, Quiet } from "./parts.tsx";
+import { Bar, Blank, fileHref, FolderGlyph, Quiet } from "./parts.tsx";
 
 const storageHref = (id: string, path: string) => href({ view: "files", path: `storage/${id}${path === "/" ? "" : path}` });
 
@@ -18,7 +18,7 @@ export function StorageView({ place, id, path, onBack }: { place: DrivePlace | u
   const parts = path.split("/").filter(Boolean);
   const trail = [{ name: place?.name ?? "Connected", path: `storage/${id}` }, ...parts.map((name, i) => ({ name, path: `storage/${id}/${parts.slice(0, i + 1).join("/")}` }))];
   const entries = list.data ? [...list.data].sort((a, b) => Number(b.type === "folder") - Number(a.type === "folder") || a.name.localeCompare(b.name)) : null;
-  const row = "flex items-center gap-3 min-h-12 px-6 max-md:px-4 border-b border-line2 text-sm";
+  const row = "files-row mx-2 flex items-center gap-[13px] px-3.5 max-md:mx-0 max-md:h-14";
   return (
     <section aria-label={trail.at(-1)!.name} className="flex flex-1 flex-col min-w-0 min-h-0">
       <Bar crumbs={trail} onBack={onBack} />
@@ -31,16 +31,16 @@ export function StorageView({ place, id, path, onBack }: { place: DrivePlace | u
           {entries?.map((e) => {
             const inside = (
               <>
-                {e.type === "folder" ? <Folder size={18} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden /> : <File size={18} strokeWidth={1.75} className="shrink-0 text-muted" aria-hidden />}
-                <span className="min-w-0 flex-1 truncate font-medium">{e.name}</span>
-                <span className="shrink-0 text-muted max-md:hidden">{whenLabel(e.modified, new Date(), clock)}</span>
-                <span className="shrink-0 w-20 text-right text-muted tabular-nums">{e.type === "folder" ? "" : sizeLabel(e.size)}</span>
+                <span className="flex w-6 shrink-0 justify-center">{e.type === "folder" ? <FolderGlyph size={24} /> : <File size={18} strokeWidth={1.75} className="text-muted" aria-hidden />}</span>
+                <span className="min-w-0 flex-1 truncate">{e.name}</span>
+                <span className="shrink-0 text-[13px] text-muted max-md:hidden">{whenLabel(e.modified, new Date(), clock)}</span>
+                <span className="shrink-0 w-20 text-right text-[13px] text-muted tabular-nums">{e.type === "folder" ? "" : sizeLabel(e.size)}</span>
               </>
             );
             return (
               <li key={e.path}>
                 {e.type === "folder" ? (
-                  <a href={storageHref(id, e.path)} className={`${row} hover:bg-hover outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring`}>
+                  <a href={storageHref(id, e.path)} className={row}>
                     {inside}
                   </a>
                 ) : (

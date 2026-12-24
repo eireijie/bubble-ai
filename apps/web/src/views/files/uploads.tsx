@@ -118,22 +118,35 @@ export function Uploads() {
   );
 }
 
-/** Drag-and-drop for something that is a folder: the handlers, when you may add to it. */
-export function dropOn(folder: string | null, over: (on: boolean) => void) {
+/** What a file or folder being dragged inside Files carries: its path. */
+export const DRAGGED = "text/x-bubble-file";
+export const dragFile = (path: string) => ({
+  draggable: true,
+  onDragStart: (e: React.DragEvent) => {
+    e.dataTransfer.setData(DRAGGED, path);
+    e.dataTransfer.effectAllowed = "move";
+  },
+});
+
+/** Drag-and-drop for something that is a folder: the handlers, when you may add to it. `move`: something from Files was let go here. */
+export function dropOn(folder: string | null, over: (on: boolean) => void, move?: (path: string) => void) {
   if (folder === null) return {};
+  const ours = (e: React.DragEvent) => !!move && e.dataTransfer.types.includes(DRAGGED);
   return {
     onDragOver: (e: React.DragEvent) => {
-      if (!e.dataTransfer.types.includes("Files")) return;
+      if (!e.dataTransfer.types.includes("Files") && !ours(e)) return;
       e.preventDefault();
       e.stopPropagation();
       over(true);
     },
     onDragLeave: (e: React.DragEvent) => !e.currentTarget.contains(e.relatedTarget as Node) && over(false),
     onDrop: (e: React.DragEvent) => {
-      if (!e.dataTransfer.files.length) return;
+      const path = ours(e) ? e.dataTransfer.getData(DRAGGED) : "";
+      if (!path && !e.dataTransfer.files.length) return;
       e.preventDefault();
       e.stopPropagation();
       over(false);
+      if (path) return move!(path);
       addUploads(folder, [...e.dataTransfer.files]);
     },
   };

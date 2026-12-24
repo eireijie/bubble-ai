@@ -519,6 +519,57 @@ describe("Download in the desktop app", () => {
   });
 });
 
+describe("agents using this computer, from its page", () => {
+  const paired = () => {
+    const f = fixture();
+    f.main.init();
+    Object.assign(f.cfg, { hub: "https://hub", token: "t", nodeId: "node_1" });
+    const window = f.windows[0];
+    return { f, hub: { sender: window.webContents, senderFrame: window.webContents.mainFrame } };
+  };
+  const pause = (f: ReturnType<typeof fixture>, e: object, on: unknown) => f.handlers.get("device:pause")!(e, on);
+
+  it("says which device this is, to the hub it's a device of and nobody else", async () => {
+    const { f, hub } = paired();
+    expect(await f.handlers.get("device:id")!(hub)).toBe("node_1");
+    expect(await f.handlers.get("device:id")!({ sender: hub.sender, senderFrame: { url: "https://hub/" } })).toBeNull();
+    expect(await f.handlers.get("device:id")!(f.setupEvent())).toBeNull();
+    f.windows[0].webContents.mainFrame.url = "https://hub/";
+    Object.assign(f.cfg, { hub: "https://other" });
+    expect(await f.handlers.get("device:id")!(hub)).toBeNull();
+  });
+
+  it("stops agents at once, and lets them back only after a yes in the app's own window", async () => {
+    const { f, hub } = paired();
+    expect(await pause(f, hub, true)).toBe(true);
+    expect(f.cfg.paused).toBe(true);
+    expect(f.showMessageBox).not.toHaveBeenCalled();
+
+    f.showMessageBox.mockResolvedValueOnce({ response: 1 });
+    expect(await pause(f, hub, false)).toBe(true);
+    expect(f.cfg.paused).toBe(true);
+    f.showMessageBox.mockResolvedValueOnce({ response: 0 });
+    expect(await pause(f, hub, false)).toBe(false);
+    expect(f.cfg.paused).toBe(false);
+    // already so: nothing to ask
+    expect(await pause(f, hub, false)).toBe(false);
+    expect(f.showMessageBox).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores other pages, frames, other hubs' devices and anything but yes or no", async () => {
+    const { f, hub } = paired();
+    f.cfg.paused = true;
+    f.showMessageBox.mockResolvedValue({ response: 0 });
+    for (const e of [{ sender: hub.sender, senderFrame: { url: "https://hub/" } }, f.setupEvent()]) await pause(f, e, false);
+    f.windows[0].webContents.mainFrame.url = "https://hub/";
+    for (const odd of ["false", 0, null, undefined]) await pause(f, hub, odd);
+    f.cfg.hub = "https://other";
+    await pause(f, hub, false);
+    expect(f.cfg.paused).toBe(true);
+    expect(f.showMessageBox).not.toHaveBeenCalled();
+  });
+});
+
 describe("call listening IPC", () => {
   it("answers the hub's own page and nothing else", async () => {
     const f = fixture();

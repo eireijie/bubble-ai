@@ -11,7 +11,7 @@ import { CodePrompt, screenCode } from "./ScreenCode.tsx";
  * (the Computers page): no words on it, since the tile's status line says them; without a
  * picture it is a dim block.
  */
-export function ScreenThumb({ computer, refreshMs = 4000, className, quiet, agentId }: { computer: ComputerInfo; refreshMs?: number; className?: string; quiet?: boolean; /** that agent's own screen, on the shared computer */ agentId?: string }) {
+export function ScreenThumb({ computer, refreshMs = 4000, className, quiet, agentId, onPage }: { computer: ComputerInfo; refreshMs?: number; className?: string; quiet?: boolean; /** that agent's own screen, on the shared computer */ agentId?: string; /** the address of the page in the picture, when the hub says (x-page-url) */ onPage?: (url: string | null) => void }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -35,6 +35,8 @@ export function ScreenThumb({ computer, refreshMs = 4000, className, quiet, agen
         const res = await fetch(`/api/computers/${computer.id}/screen?maxAge=${refreshMs}${own ? `&agent=${encodeURIComponent(own)}` : ""}`, { headers: { authorization: `Bearer ${getToken()}` } });
         if (!res.ok) throw new Error(String(res.status));
         const next = URL.createObjectURL(await res.blob());
+        const page = res.headers?.get("x-page-url");
+        if (alive) onPage?.(page ? decodeURIComponent(page) : null);
         if (!alive) return URL.revokeObjectURL(next);
         if (current) URL.revokeObjectURL(current);
         current = next;
@@ -73,7 +75,7 @@ export function ScreenThumb({ computer, refreshMs = 4000, className, quiet, agen
             </>
           ) : computer.paused ? (
             <>
-              <MonitorOff size={14} /> Paused at the device
+              <MonitorOff size={14} /> Off for agents
             </>
           ) : idle && hasScreen(computer) ? (
             "Not using its screen"
@@ -421,7 +423,7 @@ export const LiveScreen = forwardRef<LiveScreenHandle, Props>(function LiveScree
           ) : (
             <div className="space-y-3">
               <MonitorOff size={22} className="mx-auto opacity-70" />
-              <p>{!computer.online ? `${computer.name} is offline.` : computer.paused ? `${computer.name} is paused at its device.` : (error ?? "Disconnected.")}</p>
+              <p>{!computer.online ? `${computer.name} is offline.` : computer.paused ? `${computer.name} is off for agents.` : (error ?? "Disconnected.")}</p>
               {computer.online && !computer.paused && (
                 <button onClick={() => setAttempt((n) => n + 1)} className="inline-flex items-center gap-1.5 rounded-lg border border-white/20 px-3 h-8 hover:bg-white/10">
                   <RefreshCw size={14} /> Reconnect

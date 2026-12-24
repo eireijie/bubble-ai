@@ -23,6 +23,8 @@ vi.mock("../store.ts", () => ({
 vi.mock("../theme.ts", () => ({ motionReduced: () => false }));
 vi.mock("../voice/live.ts", () => ({ useLive: Object.assign((select: (s: any) => any) => select({ call: null, record: null }), { setState: vi.fn() }) }));
 vi.mock("../features.ts", () => ({ useFeature: () => false }));
+// the helper cards keep their own list (test/chat-boards.test.tsx)
+vi.mock("../components/Helpers.tsx", () => ({ HelpersCard: () => null, useChatSessions: () => {}, useHelperSpots: () => [], helpersLine: () => null }));
 
 const message = (id: string) => ({ id, body: id, createdAt: "2026-01-01", author: { kind: "user", id: "me" } }) as Message;
 function find(node: any, match: (node: any) => boolean): any {

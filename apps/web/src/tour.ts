@@ -62,7 +62,7 @@ const t = (name: string) => `[data-tour="${name}"]`;
 export const STOPS: Stop[] = [
   { id: "write", ch: 0, place: "chat", targets: [t("input")], side: "top", doIt: "send", title: "Say hi to {agent}", body: "Type anything and press Return." },
   { id: "slash", ch: 0, place: "chat", targets: [t("input")], side: "top", doIt: "slash", title: "Type /", body: "Quick commands: new chat, stop, switch model." },
-  { id: "your-turn", ch: 0, place: "side", phonePlace: { view: "chats" }, targets: [t("yourturn")], side: "right", doIt: "click", title: "Blue dot = your turn", body: "An agent that needs you, or a new reply, gets a blue dot." },
+  { id: "your-turn", ch: 0, place: "side", phonePlace: { view: "chats" }, targets: [t("yourturn")], side: "right", doIt: "click", title: "Dot = your turn", body: "An agent that needs you, or a new reply, gets a dot." },
   { id: "new", ch: 0, place: "side", phonePlace: { view: "chats" }, targets: [t("new")], side: "right", doIt: "click", noGuests: true, title: "Make another", body: "Another agent, or a team of them." },
 ];
 

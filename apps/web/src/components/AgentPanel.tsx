@@ -41,7 +41,7 @@ export function setupNextStep(agent: Pick<Agent, "id" | "nodeId" | "harness" | "
   const device = devices?.find((d) => d.id === agent.nodeId);
   if (!device) return null;
   if (!device.online) return { text: `Open Bubble AI on ${device.name} so it reconnects. Messages wait until then.`, href: href({ view: "computers", computerId: null }), action: "See computers" };
-  if (device.paused) return { text: `${device.name} is paused. Resume it on that computer.`, href: href({ view: "computers", computerId: null }), action: "See computers" };
+  if (device.paused) return { text: `${device.name} is off for agents. Turn it on from that computer.`, href: href({ view: "computers", computerId: null }), action: "See computers" };
   if (agent.signIn) return { text: `Sign in to ${harnessLabel(agent.harness)} on ${agent.signIn.where} so ${agent.name} can answer.`, href: href(agent.signIn.computerId ? { view: "agents", agentId: agent.id, tab: "computer" } : { view: "settings", page: "harnesses" }), action: "Sign in" };
   if (agentSignedIn(agent, device) === false) {
     const inVm = agent.settings?.runIn === "computer" && !!agent.computerId;

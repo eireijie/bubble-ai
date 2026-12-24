@@ -51,7 +51,11 @@ export function workKind(name: string): WorkKind {
   if (t === "computer_ask_human") return "help";
   if (t.startsWith("computer_") || t === "computer") return "computer";
   if (t === "memory_remember" || t === "memory_write" || t === "memory_append") return "memory-write";
-  if (t.startsWith("memory_") || t.startsWith("vault_")) return "memory-read";
+  if (t.startsWith("memory_")) return "memory-read";
+  // the vault is the saved passwords and keys: running or fetching something with one, or looking one up
+  if (t === "vault_run") return "command";
+  if (t === "vault_fetch") return "browse";
+  if (t.startsWith("vault_")) return "other";
   if (t === "approval_request") return "approval";
   if (t === "routine_save" || t.startsWith("routine_")) return "routine";
   if (t === "task_delegate" || t === "team_run") return "delegate";

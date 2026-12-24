@@ -1,109 +1,57 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bell, BookOpen, ChevronLeft, ChevronRight, Ellipsis, Hand, LayoutGrid, Library, Loader2, Maximize2, MessageCircle, Monitor, Pencil, Plug, Settings2, Share, Clock, Eye, Video, X } from "lucide-react";
-import { ShareAgent } from "../components/ShareAgent.tsx";
-import { mayShare } from "../agentShare.ts";
-import { harnessInfo, harnessLabel, type Agent, type Connector, type Routine, type Skill } from "@bubble-ai/core";
+import { AppWindow, Brain, CalendarClock, ChevronLeft, Ellipsis, Eye, Gauge, Hand, Laptop, Loader2, Maximize2, Monitor, Plug, Settings2, ShieldCheck, Sparkles, Video, X } from "lucide-react";
+import { harnessLabel, type Agent, type Connector, type Routine, type Skill } from "@bubble-ai/core";
 import { defaultAppearance, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { BackButton } from "../components/BackButton.tsx";
-import { closePopup, go, goBack, href, parseRoute, type AgentTab } from "../router.ts";
-import { liveShape } from "../liveShape.ts";
-import { agentMood } from "../ghostMood.ts";
+import { closePopup, go, goBack, href, type AgentTab } from "../router.ts";
 import { useFeature, useFeatures } from "../features.ts";
 import { openDm } from "../openDm.ts";
-import { setChannelPrefs } from "../components/Channels.tsx";
-import { useAgentBackground } from "../chatBackground.ts";
 import { isTopOverlay, toBody, useOverlay } from "../overlays.ts";
 import { useComputerState } from "./computerState.ts";
 import { LiveScreen, ScreenThumb } from "../components/Screen.tsx";
 import { Ghost } from "../components/Ghost.tsx";
 import { useNarrow } from "../components/SetupShell.tsx";
+import { KitRow, Label, PillButton, RoundButton, Seg } from "../components/kit.tsx";
 import { AgentAvatar, Menu, cx } from "../components/ui.tsx";
-import { prettyModel } from "../components/EffortSlider.tsx";
-import { InPlace, Toggle } from "./AgentSections.tsx";
-import { runsOnDevice } from "./AgentComputer.tsx";
+import { setupNextStep } from "../components/AgentPanel.tsx";
+import { ICON, Problem } from "./AgentSections.tsx";
 import { DescribeLook, LookEditor, withParts } from "./LookEditor.tsx";
-import { VoiceChat } from "./AgentProfile.tsx";
 import { BOARD_COLORS } from "./lookWords.ts";
 import { mergeLook, uploadFace } from "../components/lookPhoto.tsx";
-import { useComputerMode } from "../computerMode.ts";
-import { agentReadiness, agentRunsOn, computerPick, runsOnChoices, useDevices } from "../devices.ts";
-import { RunsOnList } from "./NewAgentSheet.tsx";
-import { useWatching, watchingWord } from "./AgentWatches.tsx";
+import { openSessions, useAgentSessions } from "../sessions.ts";
+import { ModelRow } from "../components/ModelMenu.tsx";
+import { agentReadiness, isSharedComputer, useDevices, type DeviceInfo } from "../devices.ts";
+import { EFFORTS_IN_PANEL, count, effortWord, fromOutside, heldBy, modeValue, modelValue, offered, ownNote, watchingCount } from "../agentPages.ts";
+import { useAgentModels, useAgentSave, useComputerNow, type ComputerNow } from "./agentHooks.ts";
+import { useWatching } from "./AgentWatches.tsx";
 import "../round11-agent.css";
+import "./agent-settings.css";
 
 const to = (agent: Agent, t: AgentTab) => href({ view: "agents", agentId: agent.id, tab: t });
 
-/** One row of a group (board .li): an icon, its name, and on the right what it is set to, with › when it opens something. */
-function Row({ icon, label, value, href: link, onClick, children }: { icon?: ReactNode; label: ReactNode; value?: ReactNode; href?: string; onClick?: () => void; children?: ReactNode }) {
-  const inner = (
-    <>
-      {icon}
-      <span className="min-w-0 truncate">{label}</span>
-      <span className="r11-r">
-        {children ?? (value != null && value !== "" ? <span className="truncate">{value}</span> : null)}
-        {(link || onClick) && <ChevronRight size={15} strokeWidth={2} className="shrink-0" aria-hidden />}
-      </span>
-    </>
-  );
-  if (link) return <a href={link} className="r11-li">{inner}</a>;
-  if (onClick) return <button type="button" onClick={onClick} className="r11-li">{inner}</button>;
-  return <div className="r11-li">{inner}</div>;
+/** Closing the panel (desktops) or going back a page (phones). */
+function CloseOrBack({ phone }: { phone: boolean }) {
+  if (phone) return <RoundButton icon={<ChevronLeft size={20} aria-hidden />} label="Back" onClick={() => goBack({ view: "agents", agentId: null })} />;
+  return <RoundButton size={32} icon={<X size={17} strokeWidth={1.8} aria-hidden />} label="Close" title="Close (Esc)" onClick={closePopup} />;
 }
 
-/** The back arrow (phones) or X (the desktop side panel), as a glass circle. */
-function BackOrClose({ back, label }: { back?: string; label: string }) {
-  if (back)
-    return (
-      <BackButton fallback={parseRoute(back)} label={label} className="gl r11-circle">
-        <ChevronLeft size={19} strokeWidth={2} />
-      </BackButton>
-    );
-  return (
-    <>
-      <span className="md:hidden">
-        <button type="button" onClick={() => goBack({ view: "agents", agentId: null })} className="gl r11-circle" aria-label="Back">
-          <ChevronLeft size={19} strokeWidth={2} />
-        </button>
-      </span>
-      <span className="max-md:hidden">
-        <button type="button" onClick={closePopup} className="gl r11-circle" aria-label="Close profile" title="Close (Esc)">
-          <X size={17} strokeWidth={2} />
-        </button>
-      </span>
-    </>
-  );
+/** Its window or computer: what it's called, and whether there's something to open now. `now`: the hub's word when it has none set. */
+export function computerRow(agent: Pick<Agent, "name">, c: Pick<ComputerInfo, "name" | "kind" | "config" | "online" | "paused" | "status"> | undefined, now?: ComputerNow | null): { label: string; value?: string } {
+  if (!c) return now?.kind === "shared" ? { label: "Shared computer", value: now.status === "pending" ? "Not yet" : "Off" } : now?.kind === "device" && now.name ? { label: now.name, value: "Its files" } : { label: "Computer", value: now === undefined || now ? "None" : undefined };
+  const label = isSharedComputer(c) ? "Shared computer" : c.kind === "window" ? `${agent.name}'s window` : c.kind === "vm" ? `${agent.name}'s computer` : c.name;
+  return { label, value: !c.online ? "Offline" : c.paused ? "Off for agents" : c.status === "starting" ? "Starting" : c.status === "stopped" ? "Off" : c.status === "error" ? "Didn't start" : "Open" };
 }
 
-/** How its computer is doing, in a word, for the profile's Computer row. */
-export function computerWord(c: ComputerInfo | undefined, working: boolean): string {
-  if (!c) return "None yet";
-  if (!c.online) return "Offline";
-  if (c.paused) return "Paused";
-  if (c.status === "starting") return "Starting";
-  if (c.status === "stopped") return "Off";
-  return working ? "Working" : "Idle";
-}
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/**
- * The profile (round 11, board 12; round 16, board 16c): one short list. Its bubble, name and what
- * it does; Edit and Message; Library and Computer; "Set up" (Runs on, Apps and skills, Routines,
- * Memory); Notifications; and one All settings row for everything else.
- */
-export function ShortProfile({ agent }: { agent: Agent }) {
+/** How many notes, apps and skills, routines it has, and what it watches: only what the hub says. */
+export function useAgentCounts(agent: Agent) {
   const features = useFeatures();
-  const canEdit = useStore((s) => s.me?.role !== "guest");
-  const computer = useStore((s) => s.computers.find((c) => c.id === agent.computerId));
-  const live = useStore(liveShape);
-  const dm = useStore((s) => s.channels.find((c) => c.kind === "dm" && c.name.endsWith(`:${agent.id}`)));
   const routinesVersion = useStore((s) => s.routinesVersion);
   const skillsVersion = useStore((s) => s.skillsVersion);
-  const phone = useNarrow("(max-width: 767px)");
+  const memoryVersion = useStore((s) => s.memoryVersion);
   const [usable, setUsable] = useState<number | null>(null);
-  const [routines, setRoutines] = useState<Routine[] | null>(null);
+  const [routines, setRoutines] = useState<number | null>(null);
   const [notes, setNotes] = useState<number | null>(null);
   const [watching] = useWatching(agent.id);
   useEffect(() => {
@@ -116,7 +64,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
   }, [agent.id, skillsVersion]);
   useEffect(() => {
     let on = true;
-    if (features.routines) api<Routine[]>("GET", `/api/routines?agent=${agent.id}`).then((r) => on && setRoutines(r), () => on && setRoutines([]));
+    if (features.routines) api<Routine[]>("GET", `/api/routines?agent=${agent.id}`).then((r) => on && setRoutines(r.filter((x) => x.enabled).length), () => on && setRoutines(null));
     return () => {
       on = false;
     };
@@ -124,333 +72,148 @@ export function ShortProfile({ agent }: { agent: Agent }) {
   useEffect(() => {
     let on = true;
     api<{ path: string }[]>("GET", "/api/vault/notes").then(
-      (n) => on && setNotes(n.filter((x) => x.path.startsWith(`agents/${agent.id}/`) && !/\/(SOUL|About)\.md$/.test(x.path)).length),
-      () => on && setNotes(0),
+      (n) => on && setNotes(n.filter((x) => ownNote(agent.id, x.path)).length),
+      () => on && setNotes(null),
     );
     return () => {
       on = false;
     };
-  }, [agent.id]);
-  const mood = useStore((s) => agentMood(agent, s.approvals, s.computers));
-  const devices = useDevices();
-  const ready = agentReadiness(agent, devices);
-  const stateWord = mood === "working" || mood === "thinking" ? "Working" : mood === "waiting" ? "Needs you" : mood === "error" ? "Having trouble" : !agent.nodeId && harnessInfo(agent.harness)?.protocol !== "mcp" ? "Not set up" : !devices ? "Checking connection…" : !ready.ready ? (/offline|paused/i.test(ready.problem ?? "") ? "Offline" : "Setup needed") : agent.status === "offline" ? "Offline" : "Ready";
-  const working = Object.values(live).some((r) => r.agentId === agent.id) || agent.status === "busy";
-  const routinesOn = routines?.filter((r) => r.enabled).length ?? 0;
-  const notify = dm ? dm.notify !== "mute" : true;
-  // Share is there for whoever the hub lets share it (the same people who can change it)
-  const [canShare, setCanShare] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const moreButton = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    let on = true;
-    if (canEdit) void mayShare(agent.id).then((may) => on && setCanShare(may));
-    return () => {
-      on = false;
-    };
-  }, [agent.id, canEdit]);
-  const shareSheet = sharing && (
-    <ShareAgent
-      agent={agent}
-      onClose={() => {
-        setSharing(false);
-        moreButton.current?.focus();
-      }}
-    />
-  );
-  const menu = [
-    { label: "Who can message", icon: <MessageCircle size={15} />, onSelect: () => go({ view: "agents", agentId: agent.id, tab: "access" }) },
-    ...(canShare && canEdit ? [{ label: "Share", icon: <Share size={15} />, onSelect: () => setSharing(true) }] : []),
-    ...(canEdit ? ["divider" as const, { label: `Remove ${agent.name}`, danger: true, onSelect: () => go({ view: "agents", agentId: agent.id, tab: "remove" }) }] : []),
-  ];
-  if (phone) {
-    return (
-      <div className="r11-page flex min-h-full flex-1 flex-col pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-        <header className="flex shrink-0 items-center justify-between px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))]">
-          <BackOrClose label="Back" />
-          <Menu
-            align="right"
-            items={menu}
-            trigger={(open, toggle) => (
-              <button ref={moreButton} type="button" onClick={toggle} aria-expanded={open} className="gl r11-circle" aria-label={`More for ${agent.name}`}>
-                <Ellipsis size={19} strokeWidth={2} />
-              </button>
-            )}
-          />
-        </header>
-        <div className="flex flex-col items-center gap-1.5 px-6 pt-0.5 pb-[18px] text-center">
-          <AgentAvatar agent={agent} size={phone ? 104 : 80} live hero />
-          <h2 className="mt-1 max-w-full truncate text-[22px] font-bold leading-7">{agent.name}</h2>
-          {agent.settings.role ? <p className="max-w-full truncate text-[13.5px] text-muted">{agent.settings.role}</p> : <p className="text-[13.5px] text-muted">{harnessLabel(agent.harness)}</p>}
-          <p className="text-xs text-muted">{stateWord}</p>
-          <div className="mt-1.5 flex gap-2">
-            {canEdit && (
-              <a href={to(agent, "settings")} className="r11-pill">
-                Edit
-              </a>
-            )}
-            <button type="button" onClick={() => void openDm(agent.id)} className="r11-pill">
-              <MessageCircle size={15} strokeWidth={1.8} aria-hidden /> Message
-            </button>
-          </div>
-        </div>
-        <div className="r11-grp">
-          <Row icon={<Library size={18} strokeWidth={1.8} />} label="Knowledge" href={to(agent, "library")} />
-          <Row icon={<Monitor size={18} strokeWidth={1.8} />} label="Computer" value={computerWord(computer, working)} href={to(agent, computer ? "screen" : "computer")} />
-          <Row icon={<Eye size={18} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
-        </div>
-        <div className="r11-sec">Set up</div>
-        <div className="r11-grp">
-          <RunsOnRow agent={agent} canEdit={canEdit} />
-          <Row icon={<Plug size={18} strokeWidth={1.8} />} label="Apps and skills" value={usable ? String(usable) : undefined} href={to(agent, "apps")} />
-          {features.routines && <Row icon={<Clock size={18} strokeWidth={1.8} />} label="Routines" value={routinesOn ? `${routinesOn} on` : undefined} href={to(agent, "routines")} />}
-          <Row icon={<BookOpen size={18} strokeWidth={1.8} />} label="Memory" value={notes ? plural(notes, "note") : undefined} href={to(agent, "notes")} />
-        </div>
-        <div className="r11-grp mt-3.5">
-          <Row icon={<Bell size={18} strokeWidth={1.8} />} label="Notifications">
-            <Toggle label={`Notifications from ${agent.name}`} on={notify} disabled={!dm} onChange={(v) => dm && void setChannelPrefs(dm, { notify: v ? "default" : "mute" })} />
-          </Row>
-        </div>
-        <p className="r11-note">Tells you when {agent.name} finishes or needs you.</p>
-        <div className="r11-grp mt-3.5">
-          <Row icon={<LayoutGrid size={18} strokeWidth={1.8} />} label="All settings" href={to(agent, "more")} />
-        </div>
-        <p className="r11-note">Model, instructions, permissions, who can message it, voice, background checks. Everything in one list.</p>
-        {shareSheet}
-      </div>
-    );
-  }
-  const sub = [agent.settings.role, harnessLabel(agent.harness)].filter(Boolean);
-  const count = (n: number | null | undefined) => <span className="pf-n">{n ?? 0}</span>;
-  return (
-    <div className="pf flex min-h-full flex-1 flex-col">
-      <header className="pf-top">
-        <Menu
-          align="right"
-          items={menu}
-          trigger={(open, toggle) => (
-            <button ref={moreButton} type="button" onClick={toggle} aria-expanded={open} className="pf-ib" aria-label={`More for ${agent.name}`}>
-              <Ellipsis size={16} strokeWidth={2} />
-            </button>
-          )}
-        />
-        <button type="button" onClick={closePopup} className="pf-ib" aria-label="Close profile" title="Close (Esc)">
-          <X size={16} strokeWidth={1.8} />
-        </button>
-      </header>
-      <div className="pf-head">
-        <AgentAvatar agent={agent} size={72} live hero />
-        <h2 className="pf-name">{agent.name}</h2>
-        <p className="pf-sub">
-          {sub.map((part, i) => (
-            <span key={i}>
-              {part}
-              {" \u00b7 "}
-            </span>
-          ))}
-          <span className="pf-state">{stateWord}</span>
-        </p>
-        <div className="pf-btns">
-          <button type="button" onClick={() => void openDm(agent.id)} className="pf-btn pf-btn-solid">
-            Message
-          </button>
-          {canEdit && (
-            <a href={to(agent, "settings")} className="pf-btn">
-              Edit
-            </a>
-          )}
-        </div>
-      </div>
-      <div className="pf-lab">Computer</div>
-      {computer ? <Row icon={<Monitor size={16} strokeWidth={1.8} />} label={computer.name} value={computerWord(computer, working)} href={to(agent, "screen")} /> : <Row icon={<Monitor size={16} strokeWidth={1.8} />} label={<span className="text-warn">No computer yet</span>} value="Pick" href={to(agent, "computer")} />}
-      <RunsOnRow agent={agent} canEdit={canEdit} />
-      <Row icon={<Eye size={16} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
-      <div className="pf-lab">Capabilities</div>
-      <Row icon={<Library size={16} strokeWidth={1.8} />} label="Knowledge" href={to(agent, "library")} />
-      <Row icon={<Plug size={16} strokeWidth={1.8} />} label="Apps and skills" href={to(agent, "apps")}>
-        {count(usable)}
-      </Row>
-      {features.routines && (
-        <Row icon={<Clock size={16} strokeWidth={1.8} />} label="Routines" href={to(agent, "routines")}>
-          {count(routinesOn)}
-        </Row>
-      )}
-      <Row icon={<BookOpen size={16} strokeWidth={1.8} />} label="Memory" href={to(agent, "notes")}>
-        {count(notes)}
-      </Row>
-      <div className="pf-lab">You</div>
-      <Row icon={<Bell size={16} strokeWidth={1.8} />} label="Notify me">
-        <button type="button" role="switch" aria-checked={notify} aria-label={`Notifications from ${agent.name}`} disabled={!dm} onClick={() => dm && void setChannelPrefs(dm, { notify: notify ? "mute" : "default" })} className={cx("pf-switch", notify && "m-switch-on")} data-on={notify || undefined}>
-          <span />
-        </button>
-      </Row>
-      <Row icon={<LayoutGrid size={16} strokeWidth={1.8} />} label="All settings" href={to(agent, "more")} />
-      <div className="pb-6" />
-      {shareSheet}
-    </div>
-  );
+  }, [agent.id, memoryVersion]);
+  return { usable: usable || undefined, routines: routines || undefined, notes: count(notes, "note"), watching: watchingCount(watching), hasRoutines: features.routines };
 }
 
 /**
- * Runs on (round 16, board 16c): where the agent runs, and the list to move it (the shared
- * computer or any device this person can use). Agents that connect from outside (MCP) have none.
+ * An agent's profile (board Profile, 2026-12-23): who it is and which app it runs on, what it thinks
+ * with, where it works and what it knows. Beside its chat on desktops, a page on phones. The effort
+ * and model change right here; Permissions and All settings open its settings, a pop-up on desktops.
  */
-function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
-  const devices = useDevices();
-  const computers = useStore((s) => s.computers);
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const sharedId = useComputerMode().sharedComputerId;
-  const choices = useMemo(() => {
-    const list = runsOnChoices(devices ?? [], computers, sharedId);
-    // the shared computer is always a choice, even before the server has made it
-    return list.some((c) => c.key === "shared") ? list : [{ key: "shared", label: "Shared computer", sub: "Being set up", online: false, to: { kind: "shared" as const, computerId: "", nodeId: agent.nodeId } }, ...list];
-  }, [devices, computers, sharedId, agent.nodeId]);
-  if (harnessInfo(agent.harness)?.protocol === "mcp") return null;
-  const now = agentRunsOn(agent, computers, sharedId);
-  const label = (now && choices.find((c) => c.key === now)?.label) ?? devices?.find((d) => d.id === agent.nodeId)?.name ?? (agent.nodeId ? "A device" : "No device yet");
-  const move = async (key: string) => {
-    setOpen(false);
-    const pick = choices.find((c) => c.key === key);
-    if (!pick || key === now) return;
-    setBusy(true);
-    setError(null);
-    try {
-      // only its computer changes; its AI stays on the Bubble server
-      await api("PUT", `/api/agents/${agent.id}/computer`, computerPick(pick.to, choices.filter((c) => c.to.kind === "shared").length > 1));
-      await Promise.all([useStore.getState().refreshAgents(), useStore.getState().refreshComputers()]);
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-  const can = canEdit && choices.length > 0;
+export function ShortProfile({ agent: saved, nodes }: { agent: Agent; nodes: DeviceInfo[] }) {
+  const phone = useNarrow("(max-width: 767px)");
+  const devices = useDevices() ?? nodes;
+  const device = devices.find((d) => d.id === saved.nodeId);
+  const guest = useStore((s) => s.me?.role === "guest");
+  const canEdit = !guest && !heldBy(saved, device);
+  const { now: agent, save, error } = useAgentSave(saved);
+  const { info, loaded } = useAgentModels(saved, device);
+  const computer = useStore((s) => s.computers.find((c) => c.id === agent.computerId));
+  const counts = useAgentCounts(saved);
+  const outside = fromOutside(agent.harness);
+  const { efforts, effort: usual } = offered(info, agent.model);
+  const effort = agent.settings.effort && efforts.includes(agent.settings.effort) ? agent.settings.effort : usual;
+  const switchHere = canEdit && efforts.length <= EFFORTS_IN_PANEL;
+  const ready = agentReadiness(agent, devices);
+  const fix = setupNextStep(agent, devices);
+  const where = computerRow(agent, computer, useComputerNow(saved));
   return (
-    <>
-      <Row icon={<Monitor size={18} strokeWidth={1.8} />} label="Runs on" onClick={can ? () => setOpen((o) => !o) : undefined}>
-        {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <span className="truncate">{label}</span>}
-      </Row>
-      {open && (
-        <div className="border-b border-line px-1.5 pb-1.5">
-          <RunsOnList choices={choices} value={now} onPick={(k) => void move(k)} className="bg-transparent! shadow-none! p-0!" />
+    <div className="ap">
+      {phone && (
+        <div className="pb-2">
+          <CloseOrBack phone />
         </div>
       )}
-      {error && <p role="alert" className="border-b border-line px-3.5 py-2 text-[13px] text-bad">{error}</p>}
-    </>
-  );
-}
-
-/** A page's top bar (board): back on the left, the title centred, Done on the right. */
-function PageBar({ back, title, done, doneLabel = "Done", busy }: { back: string; title: string; done: () => void; doneLabel?: string; busy?: boolean }) {
-  return (
-    <header className="relative flex shrink-0 items-center justify-between px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))]">
-      <BackButton fallback={parseRoute(back)} className="gl r11-circle">
-        <ChevronLeft size={19} strokeWidth={2} />
-      </BackButton>
-      <h2 className="pointer-events-none absolute inset-x-24 truncate text-center text-[15px] font-semibold">{title}</h2>
-      <button type="button" onClick={done} disabled={busy} className="r11-done">
-        {busy ? <Loader2 size={15} className="animate-spin" /> : doneLabel}
-      </button>
-    </header>
-  );
-}
-
-/** Edit (board 12): name, look (bubble and chat background), voice calls and brain, in one place. */
-export function EditAgent({ agent }: { agent: Agent }) {
-  const refreshAgents = useStore((s) => s.refreshAgents);
-  const canEdit = useStore((s) => s.me?.role !== "guest");
-  const bg = useAgentBackground(agent.id);
-  const headless = runsOnDevice(agent.harness);
-  const rename = async (name: string) => {
-    if (!name) throw new Error("A name is needed");
-    await api("PATCH", `/api/agents/${agent.id}`, { name });
-    await refreshAgents();
-  };
-  const background = !bg ? "Default" : bg.kind === "none" ? "None" : bg.kind === "photo" ? "Photo" : "Colour";
-  return (
-    <div className="r11-page flex min-h-full flex-1 flex-col pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-      <PageBar back={to(agent, "overview")} title={`Edit ${agent.name}`} done={() => go({ view: "agents", agentId: agent.id, tab: "overview" })} />
-      <div className="flex justify-center pt-3.5 pb-4">
-        <a href={to(agent, "look")} className="relative rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/40" aria-label={`Change ${agent.name}'s bubble`}>
-          <AgentAvatar agent={agent} size={92} live hero />
-          <span className="absolute -right-1 bottom-0 grid size-7 place-items-center rounded-full bg-[var(--r11-card)] text-ink shadow-[0_0_0_2px_var(--r11-page)]" aria-hidden>
-            <Pencil size={13} strokeWidth={2.2} />
-          </span>
-        </a>
-      </div>
-      <div className="r11-sec pt-0.5">Name</div>
-      <div className="r11-grp">
-        <div className="r11-li">
-          {canEdit ? <InPlace value={agent.name} onSave={rename} label="Name" maxLength={80} className="h-10 w-full bg-transparent text-[15px] outline-none" /> : agent.name}
+      <header className="ap-head">
+        <span className="ap-face">
+          <AgentAvatar agent={agent} size={68} live hero />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h2>{agent.name}</h2>
+          <p className="ap-app truncate">{harnessLabel(agent.harness)}</p>
         </div>
+        {!phone && <CloseOrBack phone={false} />}
+      </header>
+      <div className="ap-do">
+        <PillButton main onClick={() => void openDm(agent.id)}>
+          Message
+        </PillButton>
+        {!guest && <SessionsPill agentId={agent.id} />}
+        {canEdit && <PillButton onClick={() => go({ view: "agents", agentId: agent.id, tab: "settings" })}>Edit</PillButton>}
       </div>
-      <div className="r11-sec">Look</div>
-      <div className="r11-grp">
-        <Row label="Bubble" href={to(agent, "look")} />
-        <Row label="Chat background" value={background} href={to(agent, "wallpaper")} />
-      </div>
-      <div className="r11-sec">Voice calls</div>
-      <div className="r11-voice mx-3.5 overflow-hidden rounded-[16px]">
-        <VoiceChat agent={agent} />
-      </div>
-      <div className="r11-sec">Brain</div>
-      <div className="r11-grp">
-        <Row label="Model" value={headless ? (agent.model ? prettyModel(agent.model) : "Automatic") : `Set in ${harnessLabel(agent.harness)}`} href={to(agent, "model")} />
-        <Row label="Harness" value={harnessLabel(agent.harness)} href={to(agent, "harness")} />
-      </div>
+      {!ready.ready && (
+        <p className="ap-why">
+          {ready.problem}.{" "}
+          {fix && !guest && <a href={fix.href}>{fix.action}</a>}
+        </p>
+      )}
+      <Label as="h3">Thinking</Label>
+      {canEdit && !outside ? <ModelRow agent={agent} info={info} loaded={loaded} save={save} icon={<Sparkles {...ICON} />} /> : <KitRow icon={<Sparkles {...ICON} />} label="Model" value={agent.model || loaded || outside ? modelValue(agent, info) : undefined} href={to(agent, "model")} />}
+      {!outside && efforts.length > 0 && (switchHere ? <KitRow icon={<Gauge {...ICON} />} label="Effort" /> : <KitRow icon={<Gauge {...ICON} />} label="Effort" value={effort ? effortWord(effort) : "Default"} href={to(agent, "model")} />)}
+      {!outside && efforts.length > 0 && switchHere && (
+        <div className="as-effort as-effort-in">
+          <Seg fill label="Effort" value={effort} options={efforts.map((e) => [e, effortWord(e)] as const)} onChange={(e) => e !== agent.settings.effort && void save({ settings: { effort: e } })} />
+        </div>
+      )}
+      <Problem text={error} />
+      <KitRow icon={<ShieldCheck {...ICON} />} label="Permissions" value={loaded ? modeValue(agent, info?.catalog) : undefined} href={to(agent, "permissions")} />
+      <Label as="h3">Where it works</Label>
+      <KitRow icon={computer?.kind === "window" ? <AppWindow {...ICON} /> : <Monitor {...ICON} />} label={where.label} value={where.value} href={to(agent, computer ? "screen" : "computer")} />
+      {!outside && <KitRow icon={<Laptop {...ICON} />} label="Runs on" value={device?.name ?? (agent.nodeId ? undefined : "Nothing yet")} href={to(agent, "computer")} />}
+      <KitRow icon={<Eye {...ICON} />} label="Watching" value={counts.watching} href={to(agent, "watches")} />
+      <Label as="h3">What it knows</Label>
+      <KitRow icon={<Brain {...ICON} />} label="Memory" value={counts.notes} href={to(agent, "notes")} />
+      <KitRow icon={<Plug {...ICON} />} label="Apps and skills" value={counts.usable} href={to(agent, "apps")} />
+      {counts.hasRoutines && <KitRow icon={<CalendarClock {...ICON} />} label="Routines" value={counts.routines} href={to(agent, "routines")} />}
+      <div className="ap-line" />
+      <KitRow icon={<Settings2 {...ICON} />} label="All settings" href={to(agent, "more")} />
     </div>
+  );
+}
+
+/** Its sessions, with how many are going on. */
+function SessionsPill({ agentId }: { agentId: string }) {
+  const count = useAgentSessions(agentId).going.length;
+  return (
+    <PillButton onClick={() => void openSessions(agentId)} aria-label={count ? `Sessions, ${count} going on` : "Sessions"}>
+      Sessions
+      {count > 0 && (
+        <span className="ap-count" aria-hidden>
+          {count}
+        </span>
+      )}
+    </PillButton>
   );
 }
 
 type LookMode = "colour" | "describe" | "style" | "photo";
 
 /**
- * Bubble look (board 12): Colour (twelve swatches), Describe (a few words give four bubbles to pick
- * from), Style (every part: shape, eyes and the rest) or Photo (a picture in a circle
- * instead of the bubble, the same as the iPhone). Done saves it over what's saved, keeping other fields.
+ * Its bubble: Colour (twelve swatches), Describe (a few words give four bubbles to pick from), Style
+ * (every part: shape, eyes and the rest) or Photo (a picture in a circle instead of the bubble, the
+ * same as the iPhone). A pick is saved as it's made, over what's saved, keeping other fields.
  */
-export function BubbleLook({ agent, onDirty, active }: { agent: Agent; onDirty: (d: boolean) => void; active: boolean }) {
-  const refreshAgents = useStore((s) => s.refreshAgents);
+export function BubbleLook({ agent, onError }: { agent: Agent; onError: (why: string | null) => void }) {
   const fallback = useMemo(() => withParts(defaultAppearance(agent.handle), agent.handle), [agent.handle]);
   const saved = useMemo(() => (agent.settings.appearance ? withParts(agent.settings.appearance, agent.handle) : fallback), [agent.settings.appearance, agent.handle, fallback]);
   const [look, setLook] = useState<GhostAppearance>(saved);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const dirty = JSON.stringify(look) !== JSON.stringify(saved);
-  useEffect(() => onDirty(dirty), [dirty, onDirty]);
-  // coming back to it starts from what is saved
-  useEffect(() => {
-    if (active) setLook(saved);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active]);
-  const done = async () => {
-    if (!dirty) return go({ view: "agents", agentId: agent.id, tab: "settings" });
-    setSaving(true);
-    setError(null);
+  // a colour being dragged changes many times a second: the last one is what's saved
+  const waiting = useRef<{ look: GhostAppearance; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const latest = useRef({ agent, saved });
+  latest.current = { agent, saved };
+  const send = async () => {
+    const next = waiting.current;
+    if (!next) return;
+    clearTimeout(next.timer);
+    waiting.current = null;
     try {
       // laid over what's saved, so fields this page doesn't show are kept (mergeLook)
-      await api("PATCH", `/api/agents/${agent.id}`, { settings: { appearance: mergeLook(agent.settings.appearance, look) } });
-      await refreshAgents();
-      onDirty(false);
-      go({ view: "agents", agentId: agent.id, tab: "settings" });
+      await api("PATCH", `/api/agents/${agent.id}`, { settings: { appearance: mergeLook(latest.current.agent.settings.appearance, next.look) } });
+      await useStore.getState().refreshAgents();
     } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSaving(false);
+      onError((e as Error).message);
+      setLook(latest.current.saved);
     }
   };
-  return (
-    <div className="r11-page flex min-h-full flex-1 flex-col pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-      <PageBar back={to(agent, "settings")} title="Bubble" done={() => void done()} busy={saving} />
-      <BubblePicker look={look} onChange={setLook} name={agent.name} onReset={() => setLook({ ...fallback, photo: undefined })} start={saved.photo ? "photo" : "colour"} />
-      {error && <p className="mt-3 px-6 text-center text-[13px] text-bad">{error}</p>}
-    </div>
-  );
+  // leaving the page saves the pick it was about to
+  useEffect(() => () => void send(), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const pick = (next: GhostAppearance) => {
+    onError(null);
+    setLook(next);
+    if (waiting.current) clearTimeout(waiting.current.timer);
+    waiting.current = { look: next, timer: setTimeout(() => void send(), 250) };
+  };
+  return <BubblePicker look={look} onChange={pick} name={agent.name} onReset={() => pick({ ...fallback, photo: undefined })} start={saved.photo ? "photo" : "colour"} />;
 }
 
-/** Colour · Describe · Style, a big preview, and the pick: shared by Bubble look and the New agent sheet. */
+/** Colour · Describe · Style · Photo, a big preview, and the pick. */
 export function BubblePicker({ look, onChange, name, onReset, start = "colour", size = 120 }: { look: GhostAppearance; onChange: (look: GhostAppearance) => void; name: string; onReset?: () => void; start?: LookMode; size?: number }) {
   const [mode, setMode] = useState<LookMode>(start);
   const modes: [LookMode, string][] = [
@@ -463,21 +226,15 @@ export function BubblePicker({ look, onChange, name, onReset, start = "colour", 
   const bubble = (l: GhostAppearance) => onChange({ ...l, photo: undefined });
   return (
     <div className="flex flex-col">
-      <div role="tablist" aria-label="How to pick its look" className="my-2.5 flex justify-center gap-1">
-        {modes.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)} className={cx("r11-pill", mode !== id && "is-quiet")}>
-            {label}
-          </button>
-        ))}
-      </div>
+      <Seg fill label="How to pick its look" value={mode} options={modes} onChange={setMode} />
       {mode !== "style" && (
-        <div className="flex justify-center pt-3.5 pb-[18px]">
+        <div className="flex justify-center pt-6 pb-[22px]">
           <Ghost look={look} size={size} label={`${name}'s bubble`} />
         </div>
       )}
       {mode === "colour" && (
-        <div className="r11-grp flex flex-col items-center gap-[18px] py-5">
-          <div role="radiogroup" aria-label="Colour" className="grid grid-cols-6 gap-x-4 gap-y-3.5">
+        <div className="as-pick">
+          <div role="radiogroup" aria-label="Colour" className="grid grid-cols-6 gap-x-4 gap-y-3.5 max-md:gap-2.5">
             {BOARD_COLORS.map((c) => (
               <button
                 key={c.hex}
@@ -493,20 +250,20 @@ export function BubblePicker({ look, onChange, name, onReset, start = "colour", 
             ))}
           </div>
           {onReset && (
-            <button type="button" onClick={onReset} className="self-start pl-5 text-[14px] text-[#0a84ff] hover:underline">
-              Reset to default
+            <button type="button" onClick={onReset} className="as-link">
+              Back to its first look
             </button>
           )}
         </div>
       )}
       {mode === "describe" && (
-        <div className="r11-grp p-4">
-          <DescribeLook look={look} onPick={bubble} />
+        <div className="as-pick block!">
+          <DescribeLook look={look} onPick={bubble} hint={false} />
         </div>
       )}
       {mode === "photo" && <PhotoPick look={look} onChange={onChange} />}
       {mode === "style" && (
-        <div className="px-3.5">
+        <div className="flex justify-center pt-5">
           <LookEditor value={look} onChange={bubble} name={name} onReset={onReset} />
         </div>
       )}
@@ -536,18 +293,17 @@ function PhotoPick({ look, onChange }: { look: GhostAppearance; onChange: (look:
     }
   };
   return (
-    <div className="r11-grp flex flex-col items-center gap-3 px-4 py-5">
-      <input ref={input} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp" hidden onChange={(e) => (void pick(e.target.files?.[0]), (e.target.value = ""))} />
-      <button type="button" disabled={busy} onClick={() => input.current?.click()} className="r11-done inline-flex items-center gap-2 disabled:opacity-60">
-        {busy && <Loader2 size={15} className="animate-spin" />}
+    <div className="as-pick">
+      <input ref={input} type="file" aria-label="A photo for it" accept="image/png,image/jpeg,image/gif,image/webp,image/avif,image/bmp" hidden onChange={(e) => (void pick(e.target.files?.[0]), (e.target.value = ""))} />
+      <PillButton main disabled={busy} onClick={() => input.current?.click()}>
         {busy ? "Uploading…" : look.photo ? "Choose another photo" : "Choose a photo"}
-      </button>
+      </PillButton>
       {look.photo && !busy && (
-        <button type="button" onClick={() => onChange({ ...look, photo: undefined })} className="text-[14px] text-[#0a84ff] hover:underline">
+        <button type="button" onClick={() => onChange({ ...look, photo: undefined })} className="as-link">
           Use the bubble instead
         </button>
       )}
-      {error ? <p className="text-center text-[13px] text-bad">{error}</p> : <p className="text-center text-[13px] text-muted">A square crop of the middle, shown in a circle.</p>}
+      <Problem text={error} />
     </div>
   );
 }
@@ -716,7 +472,7 @@ function Stage({ agent, computer: c, full, onClose, header, onBig }: { agent: Ag
         ) : (
           <div className="flex flex-col items-center gap-3 p-6 text-center">
             <Ghost look={c.online && !c.paused ? (agent.settings.appearance ?? defaultAppearance(agent.handle)) : { ...(agent.settings.appearance ?? defaultAppearance(agent.handle)), color: "#8d8d8d", color2: undefined }} size={52} mood="asleep" ambient={false} label="asleep" />
-            <p className="text-[14px] text-white/75">{!c.online ? `${c.name} is offline` : c.paused ? `${c.name} is paused` : "The computer is off"}</p>
+            <p className="text-[14px] text-white/75">{!c.online ? `${c.name} is offline` : c.paused ? `${c.name} is off for agents` : "The computer is off"}</p>
             {c.online && !c.paused && me?.role !== "guest" && (
               <button type="button" onClick={() => void wake()} disabled={busy} className="r11-stage-btn r11-take">
                 {busy ? <Loader2 size={15} className="animate-spin" /> : null} Turn it on

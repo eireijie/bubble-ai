@@ -9,7 +9,7 @@ const world = vi.hoisted(() => ({
 }));
 vi.mock("../src/api.ts", () => ({ api: vi.fn(() => new Promise(() => {})), getToken: () => null, observeEvents: () => () => {}, ApiError: class extends Error {} }));
 vi.mock("../src/store.ts", () => {
-  const state = () => ({ me: { user: { id: "me" }, role: world.role }, agents: world.agents, members: [], channels: [], connected: true });
+  const state = () => ({ me: { user: { id: "me" }, role: world.role }, agents: world.agents, members: [], channels: [], computers: [], approvals: {}, live: {}, connected: true });
   return { useStore: Object.assign((select: (s: unknown) => unknown) => select(state()), { getState: state, setState: () => {} }), useTeams: () => [], usePrefs: () => ({ clock: "12h" }) };
 });
 vi.mock("../src/theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));

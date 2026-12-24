@@ -1,5 +1,5 @@
 /*
- * A bubble's faces (2026-12-20): the plain face and eight expressions, with the numbers of the reference app's face
+ * A bubble's faces (2026-12-20): the plain face and ten expressions, with the numbers of the reference app's face
  * table, written fresh. Pure: no DOM, no clock. The iPhone has the same numbers (BubbleExpr.swift).
  *
  * An eye is a stroked line (a straight capsule, a circular arc, a bent line) or an oval. Units are one plain eye
@@ -12,8 +12,8 @@
  *     cannot (happy, sad, sleepy, squinted, confused) stay as they are.
  */
 
-export type Face = "neutral" | "happy" | "surprised" | "sad" | "sleepy" | "squinted" | "calm" | "inspecting" | "confused";
-export const FACES: readonly Face[] = ["neutral", "happy", "surprised", "sad", "sleepy", "squinted", "calm", "inspecting", "confused"];
+export type Face = "neutral" | "happy" | "surprised" | "sad" | "sleepy" | "squinted" | "calm" | "inspecting" | "confused" | "small" | "narrow";
+export const FACES: readonly Face[] = ["neutral", "happy", "surprised", "sad", "sleepy", "squinted", "calm", "inspecting", "confused", "small", "narrow"];
 export type Pt = [number, number];
 
 /** the plain eye's width and height, and the half stroke of the arcs and bends (a full 0.26 stroke) */
@@ -45,10 +45,12 @@ export const FACE_TABLE: Record<Face, [EyeDef, EyeDef]> = {
   squinted: pair(cap(EYE_W, 0.5, 90, 0.01, 0)),
   calm: pair({ kind: "oval", rx: 0.296, ry: 0.247, off: [0.05, 0] }),
   confused: pair({ kind: "curve", p: [[0.01, 0.16], [-0.17, 0], [0.01, -0.16]], stroke: HALF_STROKE * 2, off: [-0.1, 0] }),
+  small: pair(cap(0.31, 0.31, 0, 0, 0)),
+  narrow: pair(cap(0.24, 0.39, 90, 0.01, 0)),
 };
 
 /** the faces whose eyes shorten in a blink (the rest keep their shape) */
-export const BLINKS: Record<Face, boolean> = { neutral: true, surprised: true, inspecting: true, calm: true, happy: false, sad: false, sleepy: false, squinted: false, confused: false };
+export const BLINKS: Record<Face, boolean> = { neutral: true, surprised: true, inspecting: true, calm: true, small: true, narrow: false, happy: false, sad: false, sleepy: false, squinted: false, confused: false };
 
 /** how long a face change takes (s), a change through a blink (s) and a blink (s) */
 export const FACE_MS = 0.28;
@@ -312,7 +314,9 @@ export class FaceMotion {
     this.from = this.p < 1 && this.p <= 0.5 ? this.from : this.to;
     this.to = face;
     this.p = 0;
-    this.through = through && BLINKS[face] && BLINKS[this.from];
+    // narrowed eyes are level and the plain ones upright: turning one into the other slants them, so that change hides in a blink too
+    const hides = (f: Face) => BLINKS[f] || f === "narrow";
+    this.through = through && hides(face) && hides(this.from);
     this.dur = this.through ? THROUGH_BLINK_MS : FACE_MS;
   }
   /** a blink is over: do the change that waited for it */

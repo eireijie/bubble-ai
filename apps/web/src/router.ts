@@ -3,16 +3,18 @@ import { useMemo, useSyncExternalStore } from "react";
 /**
  * Hash routes:
  *   #/buddy                          desktop ghost (no workspace chrome)
- *   #/c/<channelId>[/t/<threadId>][/m/<messageId>]   chat
+ *   #/c/<channelId>[/t/<threadId>][/m/<messageId>]   chat (in your chat with an agent a thread is a session, shown as the chat)
+ *   #/c/<dm>/new                     a new session, before its first message
+ *   #/c/<dm>[/t/<threadId>|/new]/sessions   the same, with the agent's sessions open beside it (phones: the list)
  *   #/dashboard (or #/inbox)         the Inbox: what's waiting on you, what agents are doing, new replies
- *   #/vault[/<path>]                 memory vault
- *   #/agents[/<agentId>[/<tab>]]     agents and their settings
+ *   #/vault[/<path>]                 the Vault's notes: the graph, a note, or a folder to show in the tree
+ *   #/agents[/<agentId>[/<tab>]]     agents; one agent's profile, and its settings (every tab but overview and screen: isAgentSettings)
  *   #/about                          what agents remember about you
  *   #/c/<chat>/call                  on a call with the chat's agent (it goes on after you leave the page)
  *   #/c/<chat>/screen                on a call while watching the agent work on a screen, and steering it
  *   #/tasks                          work handed to agents, by status
- *   #/files[/<path>]                 files people and agents share: folders, docs and PDFs
- *   #/passwords[/<itemId>]           sign-ins, keys and private notes, and which agents may use them
+ *   #/files[/<path>]                 the Vault's files: folders, docs and PDFs people and agents share ("recent", "trash")
+ *   #/passwords[/<itemId>]           the Vault's sign-ins, keys and private notes, and which agents may use them
  *   #/working                        what every agent is doing right now, with Stop
  *   #/shared/<code>                  adding an agent someone shared
  *   #/computers[/<id>[/teach/<agentId>]]  devices and their agents' computers, live view, teaching a task
@@ -41,7 +43,7 @@ export type Route =
   | { view: "buddy" }
   | { view: "authorize"; requestId: string }
   | { view: "signin"; id: string; scan: string }
-  | { view: "chat"; channelId: string | null; threadId: string | null; messageId?: string; call?: boolean; /** the call's other page: working on a screen together (#/c/<chat>/screen) */ screen?: boolean }
+  | { view: "chat"; channelId: string | null; threadId: string | null; messageId?: string; call?: boolean; /** the call's other page: working on a screen together (#/c/<chat>/screen) */ screen?: boolean; /** the agent's sessions, open beside the chat */ sessions?: boolean; /** a new session, not started yet */ fresh?: boolean }
   | { view: "dashboard" }
   | { view: "vault"; path: string | null }
   | { view: "agents"; agentId: string | null; tab?: AgentTab | null }
@@ -64,7 +66,7 @@ export type Route =
   | { view: "you" }
   | { view: "more" }
 
-export const AGENT_TABS = ["overview", "notes", "wallpaper", "settings", "more", "library", "screen", "voice", "role", "harness", "effort", "look", "soul", "instructions", "model", "device", "computer", "access", "background", "routines", "memory", "skills", "apps", "permissions", "connect", "runs", "watches", "remove"] as const;
+export const AGENT_TABS = ["overview", "notes", "wallpaper", "settings", "more", "library", "screen", "voice", "role", "harness", "effort", "look", "soul", "instructions", "model", "device", "computer", "access", "background", "routines", "memory", "skills", "apps", "permissions", "connect", "runs", "watches", "knowledge", "notifications", "app", "remove"] as const;
 export type AgentTab = (typeof AGENT_TABS)[number];
 export const SETTINGS_PAGES = ["profile", "preferences", "notifications", "usage", "voice", "appearance", "security", "devices", "general", "access", "agent-defaults", "people", "agents", "harnesses", "memory", "logins", "apps", "skills", "connections", "data", "updates", "learn"] as const;
 export type SettingsPage = (typeof SETTINGS_PAGES)[number];
@@ -172,9 +174,11 @@ export function parseRoute(hash: string): Route {
       // the Templates page moved into the Marketplace (round 12): an old link lands on its Agents
       return { view: "marketplace", section: "agents" };
     case "c": {
-      const messageIndex = parts[2] === "t" ? 4 : parts[2] === "call" ? 3 : 2;
-      const messageId = parts[messageIndex] === "m" ? parts[messageIndex + 1] : undefined;
-      return { view: "chat", channelId: parts[1] ?? null, threadId: parts[2] === "t" ? (parts[3] ?? null) : null, ...(parts[2] === "call" ? { call: true } : parts[2] === "screen" ? { call: true, screen: true } : {}), ...(messageId ? { messageId } : {}) };
+      let at = parts[2] === "t" ? 4 : parts[2] === "call" || parts[2] === "new" ? 3 : 2;
+      const sessions = parts[at] === "sessions";
+      if (sessions) at++;
+      const messageId = parts[at] === "m" ? parts[at + 1] : undefined;
+      return { view: "chat", channelId: parts[1] ?? null, threadId: parts[2] === "t" ? (parts[3] ?? null) : null, ...(parts[2] === "call" ? { call: true } : parts[2] === "screen" ? { call: true, screen: true } : {}), ...(parts[2] === "new" ? { fresh: true } : {}), ...(sessions ? { sessions: true } : {}), ...(messageId ? { messageId } : {}) };
     }
     default:
       return { view: "chat", channelId: null, threadId: null };
@@ -232,12 +236,12 @@ export function href(r: Route): string {
     case "more":
       return "#/more";
     case "chat":
-      return r.channelId ? `#/c/${r.channelId}${r.screen ? "/screen" : r.call ? "/call" : r.threadId ? `/t/${r.threadId}` : ""}${r.messageId ? `/m/${encodeURIComponent(r.messageId)}` : ""}` : "#/";
+      return r.channelId ? `#/c/${r.channelId}${r.screen ? "/screen" : r.call ? "/call" : r.threadId ? `/t/${r.threadId}` : r.fresh ? "/new" : ""}${r.sessions ? "/sessions" : ""}${r.messageId ? `/m/${encodeURIComponent(r.messageId)}` : ""}` : "#/";
   }
 }
 
-/** Views with unsaved work register one of these; navigation asks before leaving. Returns the question, or null when it's fine to go. */
-type LeaveGuard = () => string | null;
+/** Views with unsaved work register one of these; navigation asks before leaving. Returns the question, or null when it's fine to go (`to`: the address it's for, when it's known). */
+type LeaveGuard = (to?: string) => string | null;
 const guards = new Set<LeaveGuard>();
 
 /** Ask before navigating away while `why()` returns a question (an unsaved note, say). Returns the unregister function. */
@@ -247,9 +251,9 @@ export function guardLeaving(why: LeaveGuard): () => void {
 }
 
 /** Is it fine to leave the current view? Asks the person when something would be lost. */
-export function mayLeave(): boolean {
+export function mayLeave(to?: string): boolean {
   for (const why of guards) {
-    const q = why();
+    const q = why(to);
     if (q && !confirm(q)) return false;
   }
   return true;
@@ -259,10 +263,15 @@ export function go(r: Route) {
   transition(href(r), true);
 }
 
+/** Show this in place of the page you're on: Back skips what it replaces (a new session once it has started). */
+export function goReplace(r: Route) {
+  replaceHash(href(r));
+}
+
 /**
  * Desktops open most places as a pop-up over the chat, not as a page (canvas "Calmer layout",
  * board B): these addresses are the pop-up, and the page under it is the last address that wasn't
- * one. What stays a page: chats, Code, Files, Memory (laid out like Obsidian, it needs the whole window),
+ * one. What stays a page: chats, Code, the Vault (notes, files and passwords, one place with three pages),
  * a computer's live screen and Teach, onboarding, sign-in, join, authorize and the desk buddy.
  */
 export function isDialogRoute(r: Route): boolean {
@@ -276,7 +285,6 @@ export function isDialogRoute(r: Route): boolean {
     case "skills":
     case "help":
     case "about":
-    case "passwords":
     case "working":
     case "shared":
       return true;
@@ -288,7 +296,13 @@ export function isDialogRoute(r: Route): boolean {
   }
 }
 
-export type PopupSize = "large" | "medium" | "small" | "profile" | "apps" | "account";
+/**
+ * An agent's settings: every address of one agent but its profile and its computer's screen, which sit
+ * beside the chat. On desktops they're a pop-up over the chat, and over the profile when that's open.
+ */
+export const isAgentSettings = (r: Route): boolean => r.view === "agents" && !!r.agentId && !!r.tab && r.tab !== "overview" && r.tab !== "screen";
+
+export type PopupSize = "large" | "medium" | "small" | "profile" | "apps" | "account" | "roomy" | "sheet" | "agent";
 
 /**
  * How big a pop-up is (both as tall as what they hold, up to min(680, window - 96)): large 960 wide for Settings, Computers,
@@ -296,8 +310,11 @@ export type PopupSize = "large" | "medium" | "small" | "profile" | "apps" | "acc
  * sidebar row went in round 4: blue dots on the chats say what waits). One agent's profile is 760 wide.
  */
 export function popupSize(r: Route): PopupSize {
-  // one agent's profile: its own 760 wide, between the two
-  if ((r.view === "agents" && r.agentId) || r.view === "working") return "profile";
+  // one agent's settings: 880 × 820 with its own left column (its profile is a panel beside the chat, not a pop-up)
+  if (r.view === "agents" && r.agentId) return isAgentSettings(r) ? "agent" : "profile";
+  // the December 2026 boards: Working now and Community are 860 wide, one computer's page 540
+  if (r.view === "working" || (r.view === "marketplace" && r.section === "mods" && !r.app)) return "roomy";
+  if (r.view === "computers" && (r.computerId || r.deviceId)) return "sheet";
   // your Profile, the settings home: 820 wide, two columns
   if (r.view === "settings" && !r.page) return "account";
   // Connect apps (round 8): its own 940 × 690 glass pop-up
@@ -312,6 +329,9 @@ export function popupSize(r: Route): PopupSize {
 export function popupKey(r: Route): string {
   switch (r.view) {
     case "marketplace":
+      // Community has its own pop-up, not a page of the Marketplace's
+      if (r.section === "mods" && !r.app) return "community";
+      return "marketplace";
     case "connectors":
     case "skills":
       return "marketplace";
@@ -387,6 +407,11 @@ export function canGoBack(): boolean {
   return navIdx > 0;
 }
 
+/** The address one step back (-1) or ahead (1) in this session, or null when there's none to go to. */
+export function hashBeside(step: -1 | 1): string | null {
+  return navIdx + step < 0 ? null : (hashAt.get(navIdx + step) ?? null);
+}
+
 /** Back to the previous page; with none inside the app (a deep link), go to `fallback`. */
 export function goBack(fallback: Route): void {
   if (canGoBack()) history.back();
@@ -402,7 +427,7 @@ function transition(hash: string, push = false) {
   throughHistory = !push && stateIdx() !== null;
   // moving through history: we are wherever the entry says, even if a guard sends us back
   if (!push && stateIdx() !== null) navIdx = stateIdx()!;
-  if (!mayLeave()) {
+  if (!mayLeave(hash)) {
     if (!push) history.replaceState(history.state, "", location.pathname + location.search + currentHash);
     return;
   }
@@ -452,15 +477,28 @@ export function appHashBeforeSettings(): string {
   return lastAppHash ?? "#/";
 }
 
+/** The profile an agent's settings were opened over: it stays beside the chat under them, and closing them lands back on it. Null when they were opened from somewhere else. */
+export function profileUnder(): string | null {
+  const r = parseRoute(currentHash);
+  if (r.view !== "agents" || !isAgentSettings(r)) return null;
+  for (let i = navIdx - 1; i >= 0; i--) {
+    const hash = hashAt.get(i);
+    const before = hash === undefined ? null : parseRoute(hash);
+    if (hash === undefined || before?.view !== "agents" || before.agentId !== r.agentId) return null;
+    if (!isAgentSettings(before)) return hash;
+  }
+  return null;
+}
+
 /** Close the pop-up: back to the page under it (pages that care hear SETTINGS_CLOSING first). */
 export function closePopup(): void {
   window.dispatchEvent(new Event(SETTINGS_CLOSING));
-  const target = appHashBeforeSettings();
+  const target = profileUnder() ?? appHashBeforeSettings();
   const norm = (h: string) => h || "#/";
   // the nearest earlier entry that isn't a pop-up: when it is the page under this one, pop the pop-up entries off the Back stack
   for (let i = navIdx - 1; i >= 0; i--) {
     const h = hashAt.get(i);
-    if (h === undefined || isDialogRoute(parseRoute(h))) continue;
+    if (h === undefined || (isDialogRoute(parseRoute(h)) && norm(h) !== norm(target))) continue;
     if (norm(h) === norm(target)) history.go(i - navIdx);
     else replaceHash(target);
     return;
@@ -470,7 +508,7 @@ export function closePopup(): void {
 
 /** Show `hash` in place of the current entry (no new Back step), asking first when something would be lost. */
 function replaceHash(hash: string) {
-  if (hash === currentHash || !mayLeave()) return;
+  if (hash === currentHash || !mayLeave(hash)) return;
   history.replaceState(history.state, "", location.pathname + location.search + hash);
   currentHash = location.hash;
   hashAt.set(navIdx, currentHash);
@@ -480,6 +518,6 @@ function replaceHash(hash: string) {
 }
 
 export function useRoute(): Route {
-  const hash = useSyncExternalStore(subscribe, () => currentHash);
+  const hash = useSyncExternalStore(subscribe, () => currentHash, () => currentHash);
   return useMemo(() => parseRoute(hash), [hash]);
 }

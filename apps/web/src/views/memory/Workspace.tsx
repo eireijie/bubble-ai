@@ -1,68 +1,142 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { goBack } from "../../router.ts";
-import { Clock, ExternalLink, FilePlus, FileText, Folder, Hash, PanelLeft, PanelRight, Plus, Search, Send, Settings2, Share2, X, ChevronLeft, ChevronRight } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type MutableRefObject, type ReactNode } from "react";
+import { ArrowDownAZ, ArrowDownWideNarrow, Clock, Database, ExternalLink, FilePlus, FolderPlus, Hash, Import, MoreHorizontal, PanelLeft, PanelRight, Plus, Search, Send, Settings2, SlidersHorizontal, UserRound, Waypoints, X, ChevronLeft } from "lucide-react";
+import type { AccessRule } from "@bubble-ai/core";
 import { api } from "../../api.ts";
+import { RoundButton } from "../../components/kit.tsx";
 import { useStore } from "../../store.ts";
 import { go, href } from "../../router.ts";
 import { MEMORY_GROUP } from "../settings/map.ts";
-import { AgentAvatar, Menu, cx, timeAgo } from "../../components/ui.tsx";
+import { cx } from "../../components/ui.tsx";
 import { type GraphData } from "../../components/MemoryGraph.tsx";
 import { obsidianLink, onHubMachine, useMemoryStorage } from "../../obsidian.ts";
 import { type Change } from "../MemoryHome.tsx";
-import { FileTree } from "./FileTree.tsx";
-import { GraphPane } from "./GraphPane.tsx";
-import { HandoffsPane, PaneHead, RecentPane, SearchPane, Switcher, TagsPane, useWhere } from "./LeftPanes.tsx";
+import { keep, recall } from "../vault/kept.ts";
+import { RoundMenu } from "../vault/RoundMenu.tsx";
+import { VaultSide } from "../vault/VaultShell.tsx";
+import { Quiet, Steps } from "../files/parts.tsx";
+import { AgentsCard } from "./AgentsCard.tsx";
+import { FileTree, useTreeSort, type Sort } from "./FileTree.tsx";
+import { HandoffsPane, RecentPane, SearchPane, Switcher, TagsPane } from "./LeftPanes.tsx";
 import { NotePane, type NoteInfo } from "./NotePane.tsx";
+import { GraphSettings, NotesGraph, SHOW_ALL, usePlaces, type GraphShows } from "./NotesGraph.tsx";
+import { type GraphView } from "./VaultGraph.tsx";
+import { fileName } from "./graphLayout.ts";
 import { RightPanel, type RightTab } from "./RightPanel.tsx";
 import { type NoteMeta } from "./Sidebar.tsx";
-import { MemoryDialog, field, isNotePath, pillPrimary, whoIs } from "./parts.tsx";
+import { MemoryDialog, field, isNotePath, pillPrimary } from "./parts.tsx";
 import { DeleteDialog, MoveDialog, RenameDialog } from "./NoteDialogs.tsx";
-import { type Agent } from "@bubble-ai/core";
-import { GRAPH_TAB, closeTab, openInTabs, retab, wordCount, type Tabs } from "./vaultLogic.ts";
+import { GRAPH_TAB, closeTab, openInTabs, retab, type Tabs } from "./vaultLogic.ts";
 
-type Side = "files" | "search" | "handoffs" | "tags" | "recent";
+/** What the column shows: the tree, or one of the tools over it. */
+type Side = "tree" | "search" | "handoffs" | "tags" | "recent";
 const LAYOUT_KEY = "wisp.memory.layout";
-const [RIBBON_W, LEFT_W, RIGHT_W] = [52, 264, 300];
-/** the narrowest a note gets beside both panels, and beside the left one alone */
-const [NOTE_MIN, NOTE_MIN_SIDE] = [440, 360];
+const SHOWS_KEY = "wisp.memory.graph";
+const [LEFT_W, RIGHT_W] = [264, 300];
+/** the narrowest a note gets beside the links panel */
+const NOTE_MIN = 440;
 const TABS_KEY = "wisp.memory.tabs";
 
 interface Layout {
-  side: Side;
+  /** the column is there; without it the note or graph has the whole page */
   left: boolean;
   right: boolean;
   rightTab: RightTab;
 }
 function loadLayout(): Layout {
-  const wide = typeof window !== "undefined" && window.innerWidth >= 1400;
+  const wide = typeof window !== "undefined" && window.innerWidth >= 1500;
   try {
-    return { side: "files", left: true, right: wide, rightTab: "links", ...(JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}") as Partial<Layout>) };
+    const was = JSON.parse(localStorage.getItem(LAYOUT_KEY) ?? "{}") as Partial<Layout>;
+    return { left: was.left ?? true, right: was.right ?? wide, rightTab: was.rightTab ?? "links" };
   } catch {
-    return { side: "files", left: true, right: wide, rightTab: "links" };
+    return { left: true, right: wide, rightTab: "links" };
   }
 }
 function loadTabs(): Tabs {
   try {
     const t = JSON.parse(localStorage.getItem(TABS_KEY) ?? "null") as Tabs | null;
-    if (t && Array.isArray(t.list)) return { list: t.list.filter((x) => typeof x === "string").slice(0, 20), active: Math.max(0, Math.min(t.active | 0, t.list.length - 1)) };
-  } catch {}
+    // the graph was a tab once; it's the page itself now
+    if (t && Array.isArray(t.list)) {
+      const list = t.list.filter((x) => typeof x === "string" && x !== GRAPH_TAB).slice(0, 20);
+      return { list, active: Math.max(0, Math.min(t.active | 0, list.length - 1)) };
+    }
+  } catch {
+    // unreadable: start with none
+  }
   return { list: [], active: 0 };
 }
 
+/** The picked note and agent, kept for as long as the app is open, so coming back finds them. */
+export function usePicks() {
+  const [picked, setPicked] = useState<string | null>(() => recall<string | null>("notes:picked") ?? null);
+  const [agent, setAgent] = useState<string | null>(() => recall<string | null>("notes:agent") ?? null);
+  return {
+    picked,
+    agent,
+    pick: useCallback((id: string | null) => setPicked(keep("notes:picked", id)), []),
+    look: useCallback((id: string | null) => (setAgent(keep("notes:agent", id)), setPicked(keep("notes:picked", null))), []),
+  };
+}
+
+/** The graph's settings, remembered on this device. */
+export function useGraphShows(): [GraphShows, (s: GraphShows) => void] {
+  const [shows, set] = useState<GraphShows>(() => {
+    try {
+      return { ...SHOW_ALL, ...(JSON.parse(localStorage.getItem(SHOWS_KEY) ?? "{}") as Partial<GraphShows>), around: false };
+    } catch {
+      return SHOW_ALL;
+    }
+  });
+  return [
+    shows,
+    (s) => {
+      set(s);
+      try {
+        localStorage.setItem(SHOWS_KEY, JSON.stringify(s));
+      } catch {
+        // private windows: they last for this visit
+      }
+    },
+  ];
+}
+
+const mi = { size: 15, strokeWidth: 1.75 } as const;
+const round = { size: 16, strokeWidth: 1.8, "aria-hidden": true } as const;
+
+/** Everything about notes that isn't on the page itself: the "…" on the graph, the same on phones. */
+export function useNoteTools({ onSide, onStorage, sort, setSort }: { onSide: (s: "recent" | "handoffs" | "tags") => void; onStorage: () => void; sort: Sort; setSort: (s: Sort) => void }): ComponentProps<typeof RoundMenu>["items"] {
+  const storage = useMemoryStorage();
+  const guest = useStore((s) => s.me?.role === "guest");
+  return [
+    { label: "Recent changes", icon: <Clock {...mi} />, onSelect: () => onSide("recent") },
+    { label: "Handed over", icon: <Send {...mi} />, onSelect: () => onSide("handoffs") },
+    { label: "Tags", icon: <Hash {...mi} />, onSelect: () => onSide("tags") },
+    "divider",
+    { label: "Sort by name", icon: <ArrowDownAZ {...mi} />, checked: sort === "name", onSelect: () => setSort("name") },
+    { label: "Newest first", icon: <ArrowDownWideNarrow {...mi} />, checked: sort === "new", onSelect: () => setSort("new") },
+    "divider",
+    { label: "About you", icon: <UserRound {...mi} />, onSelect: () => (location.hash = href({ view: "about" })) },
+    ...(!guest
+      ? [
+          { label: "Bring in notes", icon: <Import {...mi} />, onSelect: () => (location.hash = href({ view: "settings", page: "memory", item: "import" })) },
+          { label: "Where notes are kept", icon: <Database {...mi} />, onSelect: onStorage },
+          { label: "Open in Obsidian", icon: <ExternalLink {...mi} />, onSelect: () => (storage?.path && onHubMachine() ? (window.location.href = obsidianLink(storage.path)) : onStorage()) },
+          { label: "Settings", icon: <Settings2 {...mi} />, onSelect: () => (location.hash = href({ view: "settings", page: "security", item: MEMORY_GROUP })) },
+        ]
+      : []),
+  ];
+}
+
 /**
- * Memory on a desktop, laid out like Obsidian: a ribbon of tools, the file tree (or search, handoffs,
- * tags, recent changes), notes in tabs, and a panel of links, outline and history beside them.
+ * The Vault's notes on a desktop: the tree (or a search) in the column, and beside it everyone's
+ * notes as one picture, or the note that's open with its links, outline and history.
  */
 export function Workspace({
   path,
   notes,
-  all,
   graph,
   changes,
+  rules,
   readOnly,
-  seeAs,
-  onStopSeeAs,
-  onSeeAs,
   refresh,
   resolve,
   folders,
@@ -75,14 +149,11 @@ export function Workspace({
   onStorage,
 }: {
   path: string | null;
-  notes: NoteMeta[];
-  all: NoteMeta[];
+  notes: NoteMeta[] | null;
   graph: GraphData | null;
   changes: Change[] | null;
+  rules: AccessRule[];
   readOnly: boolean;
-  seeAs: Agent | null;
-  onStopSeeAs: () => void;
-  onSeeAs?: () => void;
   refresh: () => Promise<void> | void;
   resolve: (target: string, from?: string | null) => string | null;
   folders: string[];
@@ -94,76 +165,93 @@ export function Workspace({
   onDeleteFolder: (dir: string) => void;
   onStorage: () => void;
 }) {
+  const all = useMemo(() => notes ?? [], [notes]);
   const [layout, setLayoutState] = useState<Layout>(loadLayout);
   const [tabs, setTabs] = useState<Tabs>(loadTabs);
+  const [side, setSide] = useState<Side>("tree");
   const [info, setInfo] = useState<NoteInfo | null>(null);
   const [query, setQuery] = useState("");
+  const [found, setFound] = useState<string[] | null>(null);
   const [switcher, setSwitcher] = useState(false);
+  const [settings, setSettings] = useState(false);
   const [newFolder, setNewFolder] = useState<string | null>(null);
   const [ask, setAsk] = useState<{ kind: "rename" | "move" | "delete"; path: string } | null>(null);
-  const fresh = useRef(false);
-  const lastNote = useRef<string | null>(null);
-  const storage = useMemoryStorage();
-  const where = useWhere();
+  const [sort, setSort] = useTreeSort();
+  const [shows, setShows] = useGraphShows();
+  const { picked, agent, pick, look } = usePicks();
   const agents = useStore((s) => s.agents);
-  const members = useStore((s) => s.members);
+  const places = usePlaces(all);
+  const graphView = useRef<GraphView | null>(null);
+  const fresh = useRef(false);
+  const lastNote = useRef<string | null>(recall<string>("notes:last") ?? null);
 
   const setLayout = (p: Partial<Layout>) =>
     setLayoutState((l) => {
       const next = { ...l, ...p };
       try {
         localStorage.setItem(LAYOUT_KEY, JSON.stringify(next));
-      } catch {}
+      } catch {
+        // private windows
+      }
       return next;
     });
   useEffect(() => {
     try {
       localStorage.setItem(TABS_KEY, JSON.stringify(tabs));
-    } catch {}
+    } catch {
+      // private windows
+    }
   }, [tabs]);
 
-  // the address says what's open: a note (or the graph) comes forward in the tabs
-  const isItem = (p: string | null): p is string => !!p && (isNotePath(p) || p === GRAPH_TAB);
+  // the address says what's open: a note, or the graph (with a folder to show in the tree)
+  const current = path && isNotePath(path) ? path : null;
+  const folder = path && !current && path !== GRAPH_TAB ? path : null;
   useEffect(() => {
-    if (isItem(path)) {
-      setTabs((t) => openInTabs(t, path, fresh.current));
-      fresh.current = false;
-    } else if (!path && tabs.list.length) {
-      location.replace(href({ view: "vault", path: tabs.list[tabs.active] ?? tabs.list[0]! }));
-    }
-  }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!current) return setInfo(null);
+    // read now: the update itself may run later, when this has been reset
+    const own = fresh.current;
+    setTabs((t) => openInTabs(t, current, own));
+    fresh.current = false;
+    lastNote.current = keep("notes:last", current);
+  }, [current]);
+  useEffect(() => {
+    if (path === GRAPH_TAB) location.replace(href({ view: "vault", path: null }));
+    // an agent's folder (its page's "Open all of Scout's memory") opens on what it knows
+    const id = /^agents\/([^/]+)$/.exec(folder ?? "")?.[1];
+    if (id && agents.some((a) => a.id === id)) look(id);
+  }, [path, agents.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const current = tabs.list[tabs.active] ?? null;
   // the note has taken up the intent to write (child effects run first)
   useEffect(() => {
     if (pendingEdit.current === current) pendingEdit.current = null;
   }, [current, pendingEdit]);
-  if (current && current !== GRAPH_TAB) lastNote.current = current;
+
+  const toGraph = useCallback(() => go({ view: "vault", path: null }), []);
   const open = useCallback((p: string, inNewTab = false) => {
     fresh.current = inNewTab;
+    if (p.toLowerCase().endsWith(".md")) keep("notes:picked", p);
     go({ view: "vault", path: p });
   }, []);
-  const activate = (i: number) => go({ view: "vault", path: tabs.list[i]! });
+  const edit = (p: string) => {
+    pendingEdit.current = p;
+    open(p);
+  };
   const close = (i: number) => {
     const next = closeTab(tabs, i);
     setTabs(next);
-    if (i === tabs.active || !next.list.length) {
-      const to = next.list[next.active] ?? null;
-      if (to) go({ view: "vault", path: to });
-      else {
-        setInfo(null);
-        go({ view: "vault", path: null });
-      }
-    }
+    if (tabs.list[i] !== current) return;
+    const to = next.list[next.active] ?? null;
+    go({ view: "vault", path: to });
   };
   const moved = async (from: string, to: string | null) => {
     const next = retab(tabs, from, to);
     setTabs(next);
+    if (picked === from) pick(to);
     await refresh();
     if (current === from) {
       const at = to ?? next.list[next.active] ?? null;
       if (at) location.replace(href({ view: "vault", path: at }));
-      else go({ view: "vault", path: null });
+      else toGraph();
     }
   };
   const moveInto = async (from: string, dir: string) => {
@@ -175,7 +263,8 @@ export function Workspace({
       alert((e as Error).message);
     }
   };
-  // the panels give way to the note when the window is narrow: the right one first
+
+  // the links panel gives way to the note when the window is narrow
   const [width, setWidth] = useState(0);
   const rowObserver = useRef<ResizeObserver | null>(null);
   const measure = useCallback((el: HTMLDivElement | null) => {
@@ -184,16 +273,18 @@ export function Workspace({
     rowObserver.current = new ResizeObserver(([e]) => setWidth(Math.round(e!.contentRect.width)));
     rowObserver.current.observe(el);
   }, []);
-  const room = width ? width - RIBBON_W : Infinity;
-  const bothFit = room - LEFT_W - RIGHT_W >= NOTE_MIN;
-  const showLeft = layout.left && room - LEFT_W >= NOTE_MIN_SIDE;
-  const showRight = layout.right && !!current && current !== GRAPH_TAB && room - (showLeft ? LEFT_W : 0) - RIGHT_W >= NOTE_MIN;
-  const openLeft = (p: Partial<Layout> = {}) => setLayout({ ...p, left: true, ...(bothFit ? {} : { right: false }) });
+  const roomBeside = !width || width - (layout.left ? LEFT_W : 0) - RIGHT_W >= NOTE_MIN;
+  const showRight = layout.right && !!current && roomBeside;
+
+  /** a tool in the column: the column comes back for it */
+  const openSide = (s: Side) => {
+    setSide(s);
+    if (!layout.left) setLayout({ left: true });
+  };
   const search = (q: string) => {
     setQuery(q);
-    openLeft({ side: "search" });
+    openSide("search");
   };
-  const pickSide = (s: Side) => (layout.side === s && showLeft ? setLayout({ left: false }) : openLeft({ side: s }));
   const makeNamed = async (name: string) => {
     const dir = lastNote.current ? lastNote.current.split("/").slice(0, -1).join("/") : "shared";
     const p = `${dir}/${name.replace(/[\\/:*?"<>|]+/g, " ").trim()}.md`;
@@ -216,267 +307,202 @@ export function Workspace({
         setSwitcher(true);
       } else if (key === "f" && e.shiftKey) {
         e.preventDefault();
-        openLeft({ side: "search" });
+        openSide("search");
       }
     };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   });
 
-  const handoffDot = useHandoffDot();
-  const ribbonBtn = "relative grid size-9 place-items-center rounded-[8px] text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40";
-  const sides: { side: Side; label: string; icon: ReactNode; dot?: boolean }[] = [
-    { side: "files", label: "Files", icon: <Folder size={18} /> },
-    { side: "search", label: "Search (⌘⇧F)", icon: <Search size={18} /> },
-    { side: "handoffs", label: "Handoffs", icon: <Send size={18} />, dot: handoffDot },
-    { side: "tags", label: "Tags", icon: <Hash size={18} /> },
-    { side: "recent", label: "Recent changes", icon: <Clock size={18} /> },
-  ];
-  const openObsidian = () => {
-    if (storage?.path && onHubMachine()) window.location.href = obsidianLink(storage.path);
-    else onStorage();
-  };
+  const handed = useHandoffDot();
+  const tools = useNoteTools({ onSide: openSide, onStorage, sort, setSort });
+  const listItem = { label: layout.left ? "Hide the list" : "Show the list", icon: <PanelLeft {...mi} />, onSelect: () => setLayout({ left: !layout.left }) };
+  const listButton = !layout.left && <RoundButton icon={<PanelLeft {...round} />} label="Show the list" onClick={() => setLayout({ left: true })} />;
+  const searchButton = <RoundButton icon={<Search {...round} />} label="Search every note" title="Search every note (⌘⇧F)" on={side === "search"} onClick={() => (side === "search" && layout.left ? setSide("tree") : openSide("search"))} />;
+  const newIn = () => (agent ? `agents/${agent}` : (lastNote.current?.split("/").slice(0, -1).join("/") ?? ""));
 
-  const ribbon = (
-    <nav aria-label="Memory tools" className="flex w-[52px] shrink-0 flex-col items-center gap-1 border-r border-line pt-1">
-      {sides.map((s) => {
-        const on = showLeft && layout.side === s.side;
+  const paneHead = (title: string) => (
+    <div className="mb-1 flex h-9 shrink-0 items-center gap-1.5">
+      <button type="button" className="files-step size-7!" aria-label="Back to the list" title="Back to the list" onClick={() => setSide("tree")}>
+        <ChevronLeft size={17} strokeWidth={2} aria-hidden />
+      </button>
+      <h2 className="text-[14px] font-semibold">{title}</h2>
+    </div>
+  );
+  const foundSet = useMemo(() => (found ? new Set(found) : null), [found]);
+  /** in the column: beside the graph one click shows a note's card; beside a note it opens */
+  const pickNote = !current ? (p: string) => pick(p) : undefined;
+
+  const column = (
+    <VaultSide on="notes" label="Notes">
+      {side === "tree" && (
+        <>
+          {notes && <AgentsCard notes={all} rules={rules} onEdit={edit} onOpen={open} refresh={refresh} />}
+          {notes && (
+            <FileTree
+              notes={all}
+              active={current ?? picked}
+              reveal={folder}
+              agent={current ? null : agent}
+              readOnly={readOnly}
+              sort={sort}
+              actions={{
+                onOpen: open,
+                onPick: pickNote,
+                onAgent: (id) => {
+                  look(id);
+                  if (current && id) toGraph();
+                },
+                onNew: (dir) => onNewNote(dir),
+                onNewFolder: (dir) => setNewFolder(dir),
+                onMove: moveInto,
+                onRename: (p) => setAsk({ kind: "rename", path: p }),
+                onMoveDialog: (p) => setAsk({ kind: "move", path: p }),
+                onDelete: (p) => setAsk({ kind: "delete", path: p }),
+                onShare,
+                onRenameFolder,
+                onDeleteFolder,
+              }}
+            />
+          )}
+        </>
+      )}
+      {side === "search" && paneHead("Search")}
+      {side === "search" && <SearchPane notes={all} query={query} setQuery={setQuery} onOpen={open} onFound={setFound} />}
+      {side === "handoffs" && paneHead("Handed over")}
+      {side === "handoffs" && <HandoffsPane active={current} onOpen={open} />}
+      {side === "tags" && paneHead("Tags")}
+      {side === "tags" && <TagsPane notes={all} onTag={(t) => search(`tag:${t}`)} />}
+      {side === "recent" && paneHead("Recent changes")}
+      {side === "recent" && <RecentPane changes={changes} onOpen={open} />}
+    </VaultSide>
+  );
+
+  // more than one note open: a tab each, over the note
+  const tabBar = current && tabs.list.length > 1 && (
+    <div role="tablist" aria-label="Open notes" className="flex h-10 shrink-0 items-end gap-0.5 overflow-x-auto px-4 [scrollbar-width:none]">
+      {tabs.list.map((item, i) => {
+        const on = item === current;
         return (
-          <button key={s.side} className={cx(ribbonBtn, on && "bg-chip text-ink")} aria-pressed={on} aria-label={s.label} title={s.label} onClick={() => pickSide(s.side)}>
-            {s.icon}
-            {s.dot && <span className="absolute right-1.5 top-1.5 size-[7px] rounded-full bg-[color:var(--vault-link)]" aria-hidden />}
-          </button>
+          <div key={item} className={cx("group flex h-8 min-w-[90px] max-w-[200px] shrink items-center gap-1.5 rounded-[8px] pl-3 pr-1.5 text-[13px]", on ? "bg-(--selected) text-ink" : "text-muted hover:bg-(--kit-hover) hover:text-ink")}>
+            <button type="button" role="tab" aria-selected={on} className="min-w-0 flex-1 truncate rounded-[4px] text-left outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => open(item)} onAuxClick={(e) => e.button === 1 && close(i)} title={item}>
+              {fileName(item)}
+            </button>
+            <button type="button" onClick={() => close(i)} aria-label={`Close ${fileName(item)}`} className={cx("grid size-5 shrink-0 place-items-center rounded-[4px] outline-none hover:text-ink focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring", !on && "opacity-0 group-hover:opacity-100")}>
+              <X size={12} aria-hidden />
+            </button>
+          </div>
         );
       })}
-      <button className={cx(ribbonBtn, current === GRAPH_TAB && "bg-chip text-ink")} aria-label="Graph" title="Graph" onClick={() => open(GRAPH_TAB, current !== GRAPH_TAB && !!current)}>
-        <Share2 size={18} />
-      </button>
-      <div className="flex-1" />
-      <button className={ribbonBtn} aria-label="Open in Obsidian" title="Open in Obsidian" onClick={openObsidian}>
-        <ExternalLink size={17} />
-      </button>
-      <div className="grid h-[52px] shrink-0 place-items-center">
-        <Menu
-          align="left"
-          up
-          trigger={(_o, t) => (
-            <button className={ribbonBtn} onClick={t} aria-haspopup="menu" aria-label="Memory settings" title="Memory settings">
-              <Settings2 size={17} />
-            </button>
-          )}
-          items={[
-            { label: "About you", onSelect: () => (location.hash = href({ view: "about" })) },
-            { label: "Import memory", onSelect: () => (location.hash = href({ view: "settings", page: "memory", item: "import" })) },
-            { label: "Where memory is kept", onSelect: onStorage },
-            { label: "Memory settings", onSelect: () => (location.hash = href({ view: "settings", page: "security", item: MEMORY_GROUP })) },
-            ...(onSeeAs ? [{ label: "See as an agent…", onSelect: onSeeAs }] : []),
-          ]}
-        />
-      </div>
-    </nav>
+    </div>
   );
 
-  const treeHead = (tools: ReactNode) => (
-    <PaneHead title="Memory">
-      {tools}
-    </PaneHead>
-  );
-  const left = showLeft && (
-    <aside aria-label="Files" className="flex w-[264px] shrink-0 flex-col border-r border-line">
-      {layout.side === "files" && (
-        <>
-          <FileTree
-            notes={notes}
-            active={current !== GRAPH_TAB ? current : null}
-            reveal={path && !isItem(path) ? path : null}
+  let page: ReactNode;
+  if (current)
+    page = (
+      <>
+        {tabBar}
+        <div className="min-h-0 flex-1">
+          <NotePane
+            key={current}
+            path={current}
+            notes={all}
+            resolve={resolve}
+            editFirst={pendingEdit.current === current}
             readOnly={readOnly}
-            header={(tools) => (
+            active
+            leading={
               <>
-                {treeHead(tools)}
-                <div className="px-2.5 pb-2">
-                  <button onClick={() => setSwitcher(true)} className="flex h-8 w-full items-center gap-2 rounded-[8px] bg-chip px-2.5 text-[13px] text-faint hover:text-muted">
-                    <Search size={14} />
-                    <span className="flex-1 text-left">Find a note</span>
-                    <span className="text-[11px]">⌘O</span>
-                  </button>
-                </div>
+                {listButton}
+                <Steps inside="#/vault" />
               </>
-            )}
-            actions={{
-              onOpen: open,
-              onNew: (dir) => onNewNote(dir),
-              onNewFolder: (dir) => setNewFolder(dir),
-              onMove: moveInto,
-              onRename: (p) => setAsk({ kind: "rename", path: p }),
-              onMoveDialog: (p) => setAsk({ kind: "move", path: p }),
-              onDelete: (p) => setAsk({ kind: "delete", path: p }),
-              onShare,
-              onRenameFolder,
-              onDeleteFolder,
-            }}
+            }
+            tools={
+              <>
+                {searchButton}
+                <RoundButton icon={<Waypoints {...round} />} label="Show the graph" onClick={toGraph} />
+              </>
+            }
+            extras={[
+              { label: showRight ? "Hide links and history" : "Links and history", icon: <PanelRight size={17} />, onSelect: () => setLayout({ right: !showRight, ...(!showRight && width && width - LEFT_W - RIGHT_W < NOTE_MIN ? { left: false } : {}) }) },
+              { ...listItem, icon: <PanelLeft size={17} /> },
+            ]}
+            onInfo={setInfo}
+            onOpen={open}
+            onWrite={onWrite}
+            onSearch={search}
+            onShare={() => onShare(current, false)}
+            onStorage={onStorage}
+            onChanged={() => void refresh()}
+            onMoved={moved}
           />
-          <div className="flex h-[52px] shrink-0 items-center gap-2 border-t border-line px-3.5 text-[12px] text-muted">
-            <span className="flex-1 truncate">{storage?.sync?.allowed ? "Syncs with Obsidian" : "Kept as Markdown files"}</span>
-            <span className="tabular-nums">{notes.length} notes</span>
-          </div>
-        </>
-      )}
-      {layout.side === "search" && <SearchPane notes={notes} query={query} setQuery={setQuery} onOpen={open} />}
-      {layout.side === "handoffs" && <HandoffsPane active={current} onOpen={open} />}
-      {layout.side === "tags" && <TagsPane notes={notes} onTag={(t) => search(`tag:${t}`)} />}
-      {layout.side === "recent" && <RecentPane changes={changes} onOpen={open} />}
-    </aside>
-  );
-
-  const tabTitle = (item: string) => (item === GRAPH_TAB ? "Graph" : (all.find((n) => n.path === item)?.title ?? item.split("/").pop()!.replace(/\.md$/i, "")));
-  const toggleBtn = "grid size-7 shrink-0 place-items-center rounded-[6px] text-muted hover:bg-hover hover:text-ink";
-  const tabBar = (
-    <div role="tablist" aria-label="Open notes" className="flex h-11 shrink-0 items-center gap-0.5 border-b border-line px-2">
-      <button className={toggleBtn} onClick={() => (showLeft ? setLayout({ left: false }) : openLeft())} aria-label={showLeft ? "Hide the side panel" : "Show the side panel"} title={showLeft ? "Hide the side panel" : "Show the side panel"}>
-        <PanelLeft size={15} />
-      </button>
-      <button className={toggleBtn} onClick={() => goBack({ view: "vault", path: null })} aria-label="Back" title="Back">
-        <ChevronLeft size={15} />
-      </button>
-      <button className={toggleBtn} onClick={() => history.forward()} aria-label="Forward" title="Forward">
-        <ChevronRight size={15} />
-      </button>
-      <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pl-1.5 [scrollbar-width:none]">
-        {tabs.list.map((item, i) => {
-          const on = i === tabs.active;
-          return (
-            <div key={item} role="tab" aria-selected={on} className={cx("group flex h-8 min-w-[90px] max-w-[200px] shrink items-center gap-1.5 rounded-[8px] pl-3 pr-1.5 text-[13px]", on ? "bg-chip text-ink" : "text-muted hover:bg-hover/60 hover:text-ink")}>
-              <button className="min-w-0 flex-1 truncate text-left outline-none" onClick={() => activate(i)} onAuxClick={(e) => e.button === 1 && close(i)} title={item === GRAPH_TAB ? "Graph" : item}>
-                {item === GRAPH_TAB && <Share2 size={12} className="mr-1.5 inline -translate-y-px" />}
-                {tabTitle(item)}
-              </button>
-              <button onClick={() => close(i)} aria-label={`Close ${tabTitle(item)}`} className={cx("grid size-5 shrink-0 place-items-center rounded-[4px] text-muted hover:bg-hover hover:text-ink", !on && "opacity-0 group-hover:opacity-100")}>
-                <X size={12} />
-              </button>
-            </div>
-          );
-        })}
-        <button className={toggleBtn} onClick={() => setSwitcher(true)} aria-label="Open a note in a new tab" title="Open a note (⌘O)">
-          <Plus size={15} />
-        </button>
-      </div>
-      {current !== GRAPH_TAB && (
-        <button className={toggleBtn} onClick={() => (showRight ? setLayout({ right: false }) : setLayout({ right: true, ...(bothFit ? {} : { left: false }) }))} aria-label={showRight ? "Hide links and outline" : "Show links and outline"} title={showRight ? "Hide links and outline" : "Show links and outline"}>
-          <PanelRight size={15} />
-        </button>
-      )}
-    </div>
-  );
-
-  const recent = useMemo(() => [...notes].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8), [notes]);
-  const center = !current ? (
-    <div className="mx-auto w-full max-w-[520px] px-8 pt-[12vh]">
-      <h2 className="text-[20px] font-semibold">No note open</h2>
-      <div className="mt-4 flex flex-wrap gap-2">
-        {!readOnly && (
-          <button className={cx(pillPrimary, "h-9 text-[13px]")} onClick={() => onNewNote(lastNote.current?.split("/").slice(0, -1).join("/") ?? "")}>
-            <FilePlus size={15} /> New note
-          </button>
-        )}
-        <button className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-control-line bg-control px-4 text-[13px] hover:bg-hover" onClick={() => setSwitcher(true)}>
-          <Search size={15} /> Find a note <span className="text-faint">⌘O</span>
-        </button>
-        <button className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-control-line bg-control px-4 text-[13px] hover:bg-hover" onClick={() => open(GRAPH_TAB)}>
-          <Share2 size={15} /> Graph
-        </button>
-      </div>
-      {recent.length > 0 && (
-        <>
-          <h3 className="mb-1 mt-8 text-[12px] font-semibold text-muted">Recently changed</h3>
-          {recent.map((n) => (
-            <button key={n.path} onClick={(e) => open(n.path, e.metaKey || e.ctrlKey)} className="flex h-9 w-full items-center gap-2.5 rounded-[6px] px-2 text-left text-[14px] hover:bg-hover">
-              <FileText size={15} className="shrink-0 text-muted" />
-              <span className="min-w-0 flex-1 truncate">{n.title}</span>
-              <span className="shrink-0 text-[12px] text-faint">{where(n.path)}</span>
-            </button>
-          ))}
-        </>
-      )}
-    </div>
-  ) : current === GRAPH_TAB ? (
-    <GraphPane graph={graph} around={lastNote.current} where={where} onOpen={open} onWrite={onWrite} />
-  ) : (
-    <NotePane
-      key={current}
-      path={current}
-      notes={all}
-      resolve={resolve}
-      editFirst={pendingEdit.current === current}
-      readOnly={readOnly}
-      active
-      onInfo={setInfo}
-      onOpen={open}
-      onWrite={onWrite}
-      onSearch={search}
-      onShare={() => onShare(current, false)}
-      onGraph={() => open(GRAPH_TAB, true)}
-      onStorage={onStorage}
-      onChanged={() => void refresh()}
-      onMoved={moved}
-    />
-  );
-
-  const author = info?.note.editedBy ? whoIs(info.note.editedBy, agents, members, 14) : null;
-  const status = (
-    <footer className="flex h-7 shrink-0 items-center gap-4 border-t border-line px-3.5 text-[12px] text-muted">
-      {seeAs ? (
-        <span className="flex items-center gap-1.5 text-ink">
-          <AgentAvatar agent={seeAs} size={14} interactive={false} />
-          Seeing memory as {seeAs.name}
-          <button onClick={onStopSeeAs} className="ml-1 text-muted underline underline-offset-2 hover:text-ink">
-            Stop
-          </button>
-        </span>
-      ) : (
-        author &&
-        current !== GRAPH_TAB && (
-          <span className="flex items-center gap-1.5">
-            {author.avatar}
-            {author.name} edited {info?.note.editedAt ? timeAgo(info.note.editedAt) : ""}
+        </div>
+      </>
+    );
+  else if (!notes) page = <Quiet />;
+  else
+    page = (
+      <>
+        <NotesGraph
+          graph={graph}
+          notes={notes}
+          rules={rules}
+          shows={shows}
+          picked={picked}
+          agent={agent}
+          found={foundSet}
+          around={picked ?? lastNote.current}
+          view={graphView}
+          onPick={pick}
+          onAgent={look}
+          onOpen={(p, write) => (write ? edit(p) : open(p))}
+          onWrite={onWrite}
+          onPlace={(key) => {
+            const id = /^agents\/(.+)$/.exec(key)?.[1];
+            if (id && agents.some((a) => a.id === id)) look(agent === id ? null : id);
+            else graphView.current?.show(key);
+          }}
+          onChanged={refresh}
+        />
+        {listButton && <div className="vault-tools right-auto! left-[18px]">{listButton}</div>}
+        <div className="vault-tools">
+          {searchButton}
+          <span data-graph-settings className="inline-flex">
+            <RoundButton icon={<SlidersHorizontal {...round} />} label="Graph settings" aria-haspopup="dialog" aria-expanded={settings} on={settings} onClick={() => setSettings((o) => !o)} />
           </span>
-        )
-      )}
-      <span className="flex-1" />
-      {info && current !== GRAPH_TAB && (
-        <>
-          <button className="hover:text-ink" onClick={() => setLayout({ right: true, rightTab: "links", ...(bothFit ? {} : { left: false }) })}>
-            {info.note.backlinks.length} {info.note.backlinks.length === 1 ? "backlink" : "backlinks"}
-          </button>
-          <span>{wordCount(info.content)} words</span>
-          <span>{info.editing ? "Editing" : "Reading"}</span>
-        </>
-      )}
-    </footer>
-  );
+          {!readOnly && (
+            <RoundMenu
+              icon={<Plus {...round} />}
+              label="New"
+              items={[
+                { label: "New note", icon: <FilePlus {...mi} />, onSelect: () => onNewNote(newIn()) },
+                { label: "New folder", icon: <FolderPlus {...mi} />, onSelect: () => setNewFolder(newIn() || "shared") },
+              ]}
+            />
+          )}
+          <RoundMenu icon={<MoreHorizontal {...round} />} label="More" items={[...tools, "divider", listItem]} dot={handed ? "something was handed to you" : null} />
+        </div>
+        {settings && <GraphSettings places={places} shows={shows} onShows={setShows} around={picked ?? lastNote.current} onAll={() => (setShows(SHOW_ALL), graphView.current?.fit())} onClose={() => setSettings(false)} />}
+      </>
+    );
 
   return (
-    <section aria-label="Memory" className="mem-walled flex h-full min-h-0 min-w-0 flex-1 flex-col bg-panel md:bg-transparent">
-      <div ref={measure} className="flex min-h-0 min-w-0 flex-1">
-        {ribbon}
-        {left}
-        <main className="flex min-w-0 flex-1 flex-col">
-          {tabBar}
-          <div className="min-h-0 flex-1">{center}</div>
-          {status}
-        </main>
-        {showRight && <RightPanel info={info} graph={graph} tab={layout.rightTab} setTab={(t) => setLayout({ rightTab: t })} readOnly={readOnly} onOpen={open} onWrite={onWrite} onChanged={() => void refresh()} />}
-      </div>
-      {switcher && <Switcher notes={notes} onOpen={open} onCreate={readOnly ? undefined : makeNamed} onClose={() => setSwitcher(false)} />}
+    <div ref={measure} className="mem-walled vault">
+      <h1 className="sr-only">Notes</h1>
+      {layout.left && column}
+      <main className="vault-main">{page}</main>
+      {showRight && <RightPanel info={info} graph={graph} tab={layout.rightTab} setTab={(t) => setLayout({ rightTab: t })} readOnly={readOnly} onOpen={open} onWrite={onWrite} onChanged={() => void refresh()} />}
+      {switcher && <Switcher notes={all} onOpen={open} onCreate={readOnly ? undefined : makeNamed} onClose={() => setSwitcher(false)} />}
       {ask?.kind === "rename" && <RenameDialog path={ask.path} onClose={() => setAsk(null)} onDone={(to) => (setAsk(null), void moved(ask.path, to))} />}
       {ask?.kind === "move" && <MoveDialog path={ask.path} folders={folders} onClose={() => setAsk(null)} onDone={(to) => (setAsk(null), void moved(ask.path, to))} />}
       {ask?.kind === "delete" && <DeleteDialog path={ask.path} onClose={() => setAsk(null)} onDone={() => (setAsk(null), void moved(ask.path, null))} />}
       {newFolder !== null && <NewFolderDialog parent={newFolder} onClose={() => setNewFolder(null)} onDone={(dir) => (setNewFolder(null), onNewNote(dir))} />}
-    </section>
+    </div>
   );
 }
 
-/** Whether a handoff is waiting for you: the dot on the ribbon's Handoffs. */
-function useHandoffDot(): boolean {
+/** Whether a handoff is waiting for you: the dot on "…". */
+export function useHandoffDot(): boolean {
   const [dot, setDot] = useState(false);
   const memoryVersion = useStore((s) => s.memoryVersion);
   useEffect(() => {
@@ -485,21 +511,21 @@ function useHandoffDot(): boolean {
   return dot;
 }
 
-function NewFolderDialog({ parent, onClose, onDone }: { parent: string; onClose: () => void; onDone: (dir: string) => void }) {
+export function NewFolderDialog({ parent, onClose, onDone }: { parent: string; onClose: () => void; onDone: (dir: string) => void }) {
   const [name, setName] = useState("");
   const clean = name.trim().replace(/[\\/]+/g, " ").trim();
+  const done = () => clean && onDone(`${parent ? parent + "/" : ""}${clean}`);
   return (
     <MemoryDialog
       title="New folder"
       onClose={onClose}
       footer={
-        <button className={pillPrimary} disabled={!clean} onClick={() => onDone(`${parent ? parent + "/" : ""}${clean}`)}>
+        <button className={pillPrimary} disabled={!clean} onClick={done}>
           Next: its first note
         </button>
       }
     >
-      <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && clean && onDone(`${parent ? parent + "/" : ""}${clean}`)} placeholder="Folder name" aria-label="Folder name" className={field} />
-      <p className="mt-2 px-1 text-[12px] text-muted">Folders hold notes, so it starts with one. It goes in {parent || "the top folder"}.</p>
+      <input autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && done()} placeholder="Folder name" aria-label="Folder name" className={field} />
     </MemoryDialog>
   );
 }

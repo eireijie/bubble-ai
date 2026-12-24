@@ -97,6 +97,23 @@ describe("live events", () => {
     event({ type: "text", text: "\n\nMore" });
     expect(useStore.getState().live.run).toMatchObject({ text: "Hello world\n\nMore", tools: ["computer_click"], last: { name: "computer_click", input: { x: 1 } }, usedComputer: true });
   });
+
+  it("keeps an agent's two sessions in one chat apart: one answering leaves the other's live words", () => {
+    const said = (id: string, threadId: string | null) => ({ ...message(id, threadId), author: { kind: "agent", id: "agent" }, parts: [] }) as unknown as Message;
+    useStore.setState({ channels: [{ id: "channel", name: "dm", kind: "dm", unread: 0 }] as never, live: { main: { ...run, runId: "main", text: "Counting" }, side: { ...run, runId: "side", threadId: "poster", text: "Drawing" } } });
+    useStore.getState().handle({ type: "message", message: said("done", "poster") } as never, false);
+    expect(Object.keys(useStore.getState().live)).toEqual(["main"]);
+    useStore.getState().handle({ type: "message", message: said("counted", null) } as never, false);
+    expect(useStore.getState().live).toEqual({});
+  });
+
+  it("files a session's first message as the head of its thread, not as a reply or in the main chat", () => {
+    const first = { ...message("poster", "poster"), author: { kind: "user", id: "u" }, parts: [] } as unknown as Message;
+    useStore.setState({ channels: [{ id: "channel", name: "dm", kind: "dm", unread: 0 }] as never, messages: { channel: [] }, threads: { poster: [] } });
+    useStore.getState().handle({ type: "message", message: first } as never, false);
+    expect(useStore.getState()).toMatchObject({ roots: { poster: first }, messages: { channel: [] }, threads: { poster: [] } });
+    expect(useStore.getState().replyCounts.poster).toBeUndefined();
+  });
 });
 
 

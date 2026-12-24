@@ -64,15 +64,19 @@ describe("docked sidebar", () => {
     return renderToStaticMarkup(createElement(Rail, { route: { view: "dashboard" } }));
   }
 
-  it("opens at the remembered width: the + on top, the list, you in a glass strip at the foot, a resize edge", () => {
+  it("opens at the remembered width: collapse, Explore and + on top, the list, you at the foot, a resize edge", () => {
     const html = render({ width: 360, collapsed: false });
     expect(html).toContain("width:360px");
     expect(html).toContain('role="separator"');
     expect(html).toContain(">Iris<");
-    // 2026-11-28: the + alone on top (no initials there)
-    expect(html).toContain('aria-label="New agent, team or chat"');
+    // three matching round buttons, in that order, over the list; no initials there
+    const top = html.slice(0, html.indexOf("side-list"));
+    const at = ["Collapse the sidebar", "Explore", "New agent, team or chat"].map((l) => top.indexOf(`aria-label="${l}"`));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(top.match(/class="[^"]*kit-round/g)?.length).toBe(3);
     expect(html.slice(0, html.indexOf("side-list"))).not.toContain("<span>SR</span>");
-    // you at the foot: your initials, name and the up-down mark, opening the Profile
+    // you at the foot: your initials and name, opening the Profile
     const you = html.slice(html.indexOf('class="you-strip"') - 300);
     expect(you).toMatch(/href="#\/settings"/);
     expect(you).toContain("you-lens");
@@ -132,16 +136,20 @@ describe("docked sidebar", () => {
     initial.approvals = {};
   });
 
-  it("shows only pins as tiles (round 16): an unpinned agent is a chat row, a pinned one a tile under Pinned", () => {
+  it("shows only pins as tiles (round 16): an unpinned agent is a chat row under Chats, a pinned one a square tile with no heading", () => {
     initial.channels = [{ id: "c1", kind: "dm", name: "dm:person:a1", unread: 0, notify: "default", starred: false, sectionId: null } as unknown as (typeof initial.channels)[number]];
     const loose = render({ width: 360, collapsed: false });
     expect(loose).not.toContain("side-tile ");
     expect(loose).not.toContain(">Pinned<");
     expect(loose).toContain('data-tour="chat-row"');
+    expect(loose).toContain(">Chats<");
     pins.sidebar = { pins: ["a:a1"], sections: [] };
     const pinned = render({ width: 360, collapsed: false });
     pins.sidebar = { pins: [], sections: [] };
-    expect(pinned).toContain(">Pinned<");
+    expect(pinned).not.toContain(">Pinned<");
+    expect(pinned).toContain("aspect-square");
+    // everything is pinned: there is no list to name
+    expect(pinned).not.toContain(">Chats<");
     expect(pinned).toContain('aria-label="Iris, pinned"');
     expect(pinned).not.toContain('data-tour="chat-row"');
   });
@@ -150,11 +158,13 @@ describe("docked sidebar", () => {
     const html = render({ width: 360, collapsed: true });
     expect(html).toContain(`width:${SIDEBAR.rail}px`);
     expect(html).not.toContain(">Iris<");
-    // + at the top, the agent column, a way to open the sidebar, and your initials, which open the Profile directly (no menu)
-    for (const place of ["New agent, team or chat", "Iris", "Open the sidebar", "Sam Rivera: your profile"]) expect(html).toContain(`aria-label="${place}`);
+    // the agent column, then open, Explore and + in that order, then your initials, which open the Profile directly (no menu)
+    const order = ["Iris", "Open the sidebar", "Explore", "New agent, team or chat", "Sam Rivera: your profile"].map((place) => html.indexOf(`aria-label="${place}`));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
     const foot = html.slice(html.indexOf('aria-label="Open the sidebar"'));
     expect(foot).toMatch(/href="#\/settings"[^>]*aria-label="Sam Rivera: your profile/);
-    expect(foot).not.toContain('aria-haspopup="menu"');
+    expect(foot.slice(foot.indexOf("you-lens"))).not.toContain('aria-haspopup="menu"');
     // the full sidebar has no open button
     expect(render({ width: 360, collapsed: false })).not.toContain("Open the sidebar");
   });

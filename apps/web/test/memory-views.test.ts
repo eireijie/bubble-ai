@@ -260,7 +260,7 @@ describe("the Memory page", () => {
     const html = render({ view: "folders", folder: "shared" });
     expect(html).toContain('aria-label="View: Folders. Change view"');
     expect(html).toContain(">Shared<");
-    expect(html).toContain(">Juno&#x27;s notes<");
+    expect(html).toContain(">Juno<");
     expect(html).toContain('aria-expanded="true"');
     // only the open folder shows its notes and its own menu (Shared is Bubble AI's own: it can be shared, not renamed)
     expect(html).toContain(">Release<");

@@ -49,6 +49,8 @@ export interface DeviceInfo {
   /** the hub's answer to "would the Update button help": the device is behind the hub and updates from GitHub itself */
   updateAvailable?: boolean;
   remoteDesktop?: OwnRemoteDesktop | null;
+  /** every one saved, one per app */
+  remoteDesktops?: OwnRemoteDesktop[];
 }
 
 /** The devices list, refreshed every few seconds while mounted. */
@@ -170,7 +172,7 @@ export function agentReadiness(agent: Pick<Agent, "id" | "nodeId" | "harness" | 
   const device = devices?.find((d) => d.id === agent.nodeId);
   if (!device) return ok;
   if (!device.online) return no(`${device.name} is offline`);
-  if (device.paused) return no(`${device.name} is paused`);
+  if (device.paused) return no(`${device.name} is off for agents`);
   const reported = device.harnesses ?? [];
   if (reported.length && !(runsInVm(agent.harness) && agent.settings?.runIn === "computer" && agent.computerId) && !reported.some((h) => h.id === agent.harness)) return no(`${harnessLabel(agent.harness)} isn't installed on ${device.name}`);
   // the hub's word (its device or its own computer), else what the device list says
@@ -273,7 +275,7 @@ export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInf
   });
   for (const d of [...usable.filter((x) => x.online), ...usable.filter((x) => !x.online)]) {
     const os = SHORT_OS[d.capabilities?.platform ?? ""];
-    const state = !d.online ? "Offline" : d.paused ? "Paused" : "Online";
+    const state = !d.online ? "Offline" : d.paused ? "Off for agents" : "Online";
     const whose = !d.mine && d.ownerName ? `${d.ownerName}'s` : null;
     const sub = [whose, os, os || whose ? state.toLowerCase() : state].filter(Boolean).join(" · ");
     out.push({ key: `d:${d.id}`, label: d.name, sub: sub.charAt(0).toUpperCase() + sub.slice(1), online: d.online && !d.paused, to: { kind: "device", nodeId: d.id } });

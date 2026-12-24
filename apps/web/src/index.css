@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./components/kit.css" layer(components);
 @import "./tokens.css";
 
 /* `dark:` follows the chosen mode, not just the OS */
@@ -51,7 +52,15 @@
   /* the same violet, deep enough for icons and words on white; and a faint wash of it */
   --wisp-strong: oklch(0.528 0.170 290);
   --wisp-soft: oklch(0.528 0.170 290 / 0.12);
-  --switch-on: oklch(0.528 0.170 290);
+  --switch-on: #2f9e5b;
+  --kit-card: var(--raised);
+  --kit-hover: rgb(0 0 0 / 0.035);
+  --kit-well: oklch(0.925 0.009 72);
+  --kit-thumb: var(--panel);
+  --kit-off: rgb(0 0 0 / 0.18);
+  --kit-glass: rgb(0 0 0 / 0.045);
+  --kit-glass-on: rgb(0 0 0 / 0.1);
+  --kit-glass-line: rgb(0 0 0 / 0.1);
   /* unread counts: ink, like the canvas sidebar */
   --badge: var(--ink);
   --badge-ink: var(--panel);
@@ -112,7 +121,15 @@
   --wisp-ink: oklch(0.200 0.050 290);
   --wisp-strong: oklch(0.764 0.150 290);
   --wisp-soft: oklch(0.764 0.150 290 / 0.16);
-  --switch-on: oklch(0.764 0.150 290);
+  --switch-on: #5ddc8c;
+  --kit-card: #1b1b1b;
+  --kit-hover: rgb(255 255 255 / 0.04);
+  --kit-well: #0e0e0e;
+  --kit-thumb: #343434;
+  --kit-off: #3a3a3a;
+  --kit-glass: rgb(255 255 255 / 0.1);
+  --kit-glass-on: rgb(255 255 255 / 0.2);
+  --kit-glass-line: rgb(255 255 255 / 0.16);
   --app: #121212;
   --panel: #121212;
   --raised: #1f1f1f;
@@ -1287,6 +1304,9 @@ body.side-resizing iframe { pointer-events: none; }
   .profile-side, :root[data-chat-wall="photo"] .profile-side, :root[data-mode="dark"][data-chat-wall="photo"] .profile-side { background: color-mix(in srgb, var(--panel) 97%, transparent); box-shadow: 0 18px 60px rgb(0 0 0 / 0.18); }
   .profile-side::before { display: none; }
 }
+/* a page with columns of its own (the Vault) keeps its width: the panel lies over it at any window size */
+.profile-side[data-over], :root[data-chat-wall="photo"] .profile-side[data-over], :root[data-mode="dark"][data-chat-wall="photo"] .profile-side[data-over] { position: absolute; right: 0; top: 0; bottom: 0; z-index: 45; background: var(--panel); box-shadow: 0 18px 60px rgb(0 0 0 / 0.18); }
+.profile-side[data-over]::before { display: none; }
 @keyframes profile-slide-in { from { transform: translateX(24px); opacity: 0; } }
 @keyframes profile-slide-out { to { transform: translateX(24px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {

@@ -1,0 +1,16 @@
+/* Explore's card (December 2026 boards). */
+.explore-card { display: flex; flex-direction: column; box-sizing: border-box; padding: 8px; border-radius: 18px; border: 1px solid var(--line2); background: var(--r11-card); color: var(--ink); box-shadow: 0 18px 50px rgb(0 0 0 / 0.18); }
+:root[data-mode="dark"] .explore-card { box-shadow: 0 18px 50px rgb(0 0 0 / 0.5); }
+.explore-search { display: flex; flex: none; align-items: center; gap: 11px; height: 42px; padding: 0 12px; border-radius: 12px; background: var(--kit-well); color: var(--faint); }
+.explore-search:focus-within { box-shadow: inset 0 0 0 1px var(--ring); }
+.explore-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 14px; color: var(--ink); }
+.explore-search input::placeholder { color: var(--faint); }
+.explore-list { min-height: 0; margin-top: 8px; overflow-y: auto; }
+.explore-row { display: flex; align-items: center; gap: 13px; width: 100%; height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--ink); font-size: 14px; text-align: left; cursor: pointer; }
+.explore-row.is-sel { background: var(--selected); }
+.explore-icon { display: grid; flex: none; place-items: center; width: 18px; color: var(--muted); }
+.explore-hint { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--faint); }
+.explore-line { height: 1px; margin: 7px 12px; background: var(--line); }
+.explore-group { padding: 8px 12px 4px; font-size: 12.5px; color: var(--faint); }
+.explore-none { margin: 0; padding: 14px 12px; font-size: 14px; color: var(--faint); text-align: center; }
+@media (pointer: coarse) { .explore-row { height: 44px; } }

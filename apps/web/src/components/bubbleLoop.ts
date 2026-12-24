@@ -26,9 +26,10 @@ import { seqLookAt, type SeqLook } from "./bubbleSequence.ts";
 import { dotPx, pop as popAt } from "./bubbleFx.ts";
 import { FaceMotion, still as stillFace, type Face as FaceName, type Mix } from "./bubbleExpr.ts";
 import { Rig, type RigOut } from "./bubbleRig.ts";
+import { hashSeed } from "./bubbleMoves.ts";
 import { toRadii, type Core, type Part } from "./bubbleLooks.ts";
 import { WAKING_FOR, type BubbleState } from "./bubbleWork.ts";
-import { anySequence, hookDirector, onSequence, seqFor, tick as tickSequences } from "./bubbleDirector.ts";
+import { anySequence, hookDirector, onSequence, seqFor, stateToShow, tick as tickSequences } from "./bubbleDirector.ts";
 
 /*
  * One loop for every bubble on the page (2026-11-30, canvas "Agents that follow you and react").
@@ -68,8 +69,12 @@ export interface BubbleOpts {
   /** working with no sequence of its own: it shows the look for this state (bubbleWork.ts) */
   working: boolean;
   work?: BubbleState;
+  /** whose bubble it is (the agent's handle): its own order of working moves, the same wherever it is shown (bubbleMoves.ts) */
+  who?: string;
   /** a face it holds while it is not working (listening: calm, asleep: sleepy, …) */
   face?: FaceName | null;
+  /** can't be reached: its still picture faces you, head a little down, so the sad eyes sit level */
+  away?: boolean;
   /** the active avatar under a message: it pops in when it appears (bubbleFx.ts) */
   pop?: boolean;
   /** talking on a call: little nods */
@@ -82,9 +87,8 @@ interface Parts {
   eyes: SVGPathElement[];
   dots: HTMLElement | null;
   dot: HTMLElement[];
-  /** the rings, ink and pencil of the looks (an svg over the bubble) */
+  /** the ink and pencil of the looks (an svg over the bubble) */
   fx: SVGElement | null;
-  rings: SVGCircleElement[];
   ink: SVGPathElement | null;
   pencil: SVGGElement | null;
 }
@@ -234,14 +238,13 @@ function paint(l: Live, f: Frame) {
   paintParts(l, m, S, m && !ball ? m.opacity * m.round * (pop ? pop.op : 1) : 0, k);
 }
 
-/** the parts of a look: small glass dots (the first five, and the body's own dot as the sixth), rings, a pencil and its ink */
+/** the parts of a look: small glass dots (the side two, and the body's own dot as the third), a pencil and its ink */
 function paintParts(l: Live, core: Core | null, S: number, bodyDot = 0, bodyScale = 1) {
   const { p } = l;
   const R = S / 2;
   const list: Part[] = core?.parts ?? [];
   const zoom = core?.zoom ?? 1;
   const discs = list.filter((q): q is Extract<Part, { type: "disc" }> => q.type === "disc");
-  const rings = list.filter((q): q is Extract<Part, { type: "ring" }> => q.type === "ring");
   const pencil = list.find((q): q is Extract<Part, { type: "pencil" }> => q.type === "pencil");
   const ink = list.find((q): q is Extract<Part, { type: "ink" }> => q.type === "ink");
   const on = !!core && (list.length > 0 || bodyDot > 0.01);
@@ -278,15 +281,6 @@ function paintParts(l: Live, core: Core | null, S: number, bodyDot = 0, bodyScal
       mm.set("@" + name, v);
       el.setAttribute(name, v);
     };
-    const ringPx = (q: { r: number; w: number }) => ({ r: toRadii(q.r) * zoom * R, w: Math.max(1.1, toRadii(q.w) * zoom * R) });
-    p.rings.forEach((el, i) => {
-      const q = rings[i];
-      if (!q) return set(el, "opacity", "0");
-      const g = ringPx(q);
-      set(el, "r", g.r.toFixed(2));
-      set(el, "stroke-width", g.w.toFixed(2));
-      set(el, "opacity", f3(q.op));
-    });
     if (p.ink) {
       const q = ink;
       set(p.ink, "d", q ? smoothPath(q.pts.map(([x, y]) => [R + toRadii(x) * zoom * R, R + toRadii(y) * zoom * R])) : "");
@@ -332,9 +326,12 @@ function smoothPath(e: number[][]): string {
   return d;
 }
 
+const AWAY_POSE = [0, -8, 0] as const;
+
 /** The still picture: the rest pose (also with reduced motion), the end state of a look if it is working. */
 function still(l: Live) {
-  l.pose = [...REST] as Pose;
+  const rest = l.o.away ? AWAY_POSE : REST;
+  l.pose = [...rest] as Pose;
   l.cx = l.cy = l.hold = 0;
   l.lx = l.ly = l.lr = 0;
   l.eyeMode = l.modeWant = "open";
@@ -351,7 +348,7 @@ function still(l: Live) {
     rig.setState(l.o.work ?? "thinking");
     const out = rig.settle();
     paint(l, { yaw: out.pose[0], pitch: out.pose[1], roll: out.pose[2], spin: out.spin, sx: 1, sy: 1, lift: 0, blink: 0, expr: out.face.mix, work: out });
-  } else paint(l, { yaw: REST[0], pitch: REST[1], roll: REST[2], sx: 1, sy: 1, lift: 0, blink: 0, expr: stillFace(held), work: null });
+  } else paint(l, { yaw: rest[0], pitch: rest[1], roll: rest[2], sx: 1, sy: 1, lift: 0, blink: 0, expr: stillFace(held), work: null });
   l.painted = true;
 }
 
@@ -398,8 +395,8 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   const seq = seqFor(o.seq);
   const look: SeqLook | null = seq ? seqLookAt(seq, t) : null;
 
-  // working: what the agent's sequence says (bubbleSequence.ts), or the look it was given when it works with no sequence of its own
-  const want: BubbleState = look?.state ?? (!seq && o.working ? (o.work ?? "working") : "idle");
+  // working: what the agent's sequence says (bubbleSequence.ts), or with none, what its agent is doing (bubbleDirector.ts)
+  const want: BubbleState = stateToShow(o, t);
   if (want !== "idle" || (l.rig && !l.rig.resting)) return rigFrame(l, t, dt, now, want, look);
 
   if (o.photo) return photoFrame(l, t, dt, now, look);
@@ -447,7 +444,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
 /** Working: the rig plays the state's moves, faces and morph; when it is back at rest the bubble's own face takes over. */
 function rigFrame(l: Live, t: number, dt: number, now: number, want: BubbleState, look: SeqLook | null): boolean {
   const o = l.o;
-  if (!l.rig) l.rig = new Rig({ size: o.size, seed: 1 + Math.floor(Math.random() * 1000) });
+  if (!l.rig) l.rig = new Rig({ size: o.size, seed: hashSeed(o.who ?? "") });
   const rig = l.rig;
   if (rig.state === "idle" && rig.resting) rig.begin([l.face.out[0], l.face.out[1], l.face.out[2]]);
   rig.setState(want);
@@ -456,7 +453,8 @@ function rigFrame(l: Live, t: number, dt: number, now: number, want: BubbleState
   l.cx += (0 - l.cx) * easeK(GAZE_EASE, dt);
   l.cy += (0 - l.cy) * easeK(GAZE_EASE, dt);
   l.hold += (0 - l.hold) * easeK(GAZE_EASE, dt);
-  const out = rig.step(dt);
+  // the time is passed so every bubble of one agent is at the same place in its plan
+  const out = rig.step(dt, t);
   const f: Frame = { yaw: out.pose[0], pitch: out.pose[1], roll: out.pose[2], spin: out.spin, sx: 1, sy: 1, lift: 0, blink: out.blink, expr: out.face.mix, work: out, pop: look?.appear != null && o.pop ? popAt(look.appear) : null };
   if (o.photo) {
     // a photo has no face: it leans where the pointer is, and the look is its body
@@ -715,7 +713,6 @@ function partsOf(root: HTMLElement): Parts {
     dots: root.querySelector<HTMLElement>(":scope > .bub-dots"),
     dot: [...root.querySelectorAll<HTMLElement>(":scope > .bub-dots > .bub-dot")],
     fx: root.querySelector<SVGElement>(":scope > .bub-fx"),
-    rings: [...root.querySelectorAll<SVGCircleElement>(":scope > .bub-fx > .bub-ring-p")],
     ink: root.querySelector<SVGPathElement>(":scope > .bub-fx > .bub-ink"),
     pencil: root.querySelector<SVGGElement>(":scope > .bub-fx > .bub-pencil"),
   };

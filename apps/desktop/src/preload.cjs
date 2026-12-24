@@ -18,6 +18,12 @@ contextBridge.exposeInMainWorld("wispDesktop", {
   focus: () => ipcRenderer.send("desktop:focus"),
   info: () => ipcRenderer.invoke("desktop:info"),
   connectDevice: (claim) => ipcRenderer.invoke("desktop:connect-device", claim),
+  /** this computer as a device of the open Bubble AI: its id (null when it isn't one), and agents using it or not */
+  thisDevice: {
+    id: () => ipcRenderer.invoke("device:id"),
+    /** true stops agents at once; false asks here, in the app's own window, first. Resolves to how it is now */
+    setPaused: (paused) => ipcRenderer.invoke("device:pause", paused),
+  },
   /** save a file into Downloads; resolves to the name it got there, or null */
   saveFile: (name, bytes) => ipcRenderer.invoke("file:save", name, bytes),
   notifications: {

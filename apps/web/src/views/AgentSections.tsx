@@ -1,96 +1,59 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, Cpu, Laptop, Pencil, Plug, Plus, Server, TabletSmartphone, Wand2, type LucideIcon } from "lucide-react";
+import { Building2, Check, Cpu, Laptop, Pencil, Plus, Server, TabletSmartphone, User, Users, type LucideIcon } from "lucide-react";
 import { DEVICE_KINDS, appleAgentAllowed, type DeviceKind, type AccessRule, type Agent, type AppleView, type Connector, type Skill } from "@bubble-ai/core";
 import { api, observeEvents } from "../api.ts";
 import { useFeature } from "../features.ts";
 import { AppleLogo } from "../components/AppleParts.tsx";
-import { useStore } from "../store.ts";
+import { KitCard, KitRow, Label, Switch } from "../components/kit.tsx";
+import { useStore, useTeams } from "../store.ts";
 import { ConfirmDialog } from "../components/InboxParts.tsx";
-import { go, href, type AgentTab } from "../router.ts";
+import { go, href } from "../router.ts";
 import { LEVEL_LABEL, pathLabel, subjectLabel } from "../components/AccessDialog.tsx";
 import { whoCanAsk, type DeviceInfo } from "../devices.ts";
-import { cx, timeAgo } from "../components/ui.tsx";
+import { cx } from "../components/ui.tsx";
 import { OtherWorkspaces } from "./AgentWorkspaces.tsx";
-
-/** What each part of the agent's profile is called: the title over a part a Settings row opens. */
-export const TAB_TITLES: Record<AgentTab, string> = {
-  overview: "Activity",
-  notes: "Memory",
-  wallpaper: "Background",
-  settings: "Settings",
-  more: "More",
-  library: "Knowledge",
-  screen: "Screen",
-  voice: "Voice",
-  role: "What it does",
-  model: "AI",
-  harness: "AI",
-  effort: "AI",
-  device: "Computer",
-  computer: "Computer",
-  access: "Who can message",
-  routines: "Routines",
-  background: "Background checks",
-  memory: "Memory settings",
-  skills: "Apps and skills",
-  apps: "Apps and skills",
-  permissions: "Permissions",
-  connect: "Connections",
-  runs: "Recent runs",
-  watches: "Watching",
-  look: "Look",
-  soul: "Personality",
-  instructions: "Instructions",
-  remove: "Remove",
-};
+import "./agent-settings.css";
 
 // --- Rows -----------------------------------------------------------------------
 
-/** A card of one-line rows, the same one the agent panel beside a chat uses. */
-export const CARD = "overflow-hidden rounded-[12px] bg-card divide-y divide-line";
-/** The same card for rows whose pickers drop below them: it clips nothing, so its first and last rows round their own corners. */
-export const CARD_OPEN = "rounded-[12px] bg-card divide-y divide-line [&>:first-child]:rounded-t-[14px] [&>:last-child]:rounded-b-[14px]";
-const LINE = "flex min-h-[46px] w-full items-center gap-3 px-3.5 py-1.5 text-left text-[14px]";
-/** A small picker on the right of a row. */
-export const SELECT = "h-8 min-w-0 max-w-[60vw] sm:max-w-64 rounded-lg border border-line bg-panel px-2 text-[13px] text-ink disabled:opacity-50";
+/** A soft card of rows, as every page of the app draws them (kit.css). */
+export const CARD = "kit-card";
+/** A small picker at the end of a row. */
+export const SELECT = "as-select";
+/** Every row's icon. */
+export const ICON = { size: 18, strokeWidth: 1.8, "aria-hidden": true } as const;
 
-/**
- * One setting on one line: its name on the left, its value or control on the right. With `to` or
- * `onClick` the whole row opens something (a chevron shows it); a state that needs fixing is in the
- * warning colour.
- */
-export function Line({ label, value, warn, danger, to, onClick, icon, grow, children }: { label: ReactNode; value?: ReactNode; warn?: boolean; danger?: boolean; to?: string; onClick?: () => void; icon?: ReactNode; /** the name takes the room and the control keeps its size (a long name beside a switch or a button) */ grow?: boolean; children?: ReactNode }) {
-  const opens = !!to || !!onClick;
-  const right = children ?? (value != null && value !== "" ? <span className="truncate">{value}</span> : null);
-  const roomy = grow || right == null;
-  const inner = (
-    <>
-      {icon && <span className="flex shrink-0 text-muted">{icon}</span>}
-      <span className={cx("min-w-0 truncate font-medium", roomy ? "flex-1" : "max-w-[62%] shrink-0", warn && "text-st-needs", danger && "text-bad")}>{label}</span>
-      {right != null && <span className={cx("flex items-center justify-end gap-2 text-[13px] text-muted", roomy ? "shrink-0" : "min-w-0 flex-1")}>{right}</span>}
-      {opens && <ChevronRight size={15} className="shrink-0 text-faint" aria-hidden />}
-    </>
+/** A quiet label over what it names. */
+export function Group({ label, end, children }: { label?: string; /** a word at the label's right end */ end?: ReactNode; children: ReactNode }) {
+  return (
+    <section aria-label={label} className="as-group">
+      {label && (
+        <div className="as-group-head">
+          <Label as="h3">{label}</Label>
+          {end}
+        </div>
+      )}
+      {children}
+    </section>
   );
-  if (to) return <a href={to} className={cx(LINE, "hover:bg-hover")}>{inner}</a>;
-  if (onClick) return <button type="button" onClick={onClick} className={cx(LINE, "hover:bg-hover")}>{inner}</button>;
-  return <div className={LINE}>{inner}</div>;
 }
 
-/** The rest of a group, behind one "Show all" row at its bottom. Lives inside a card, so what it shows are rows too. */
-export function ShowAll({ children, open: start = false }: { children: ReactNode; open?: boolean }) {
-  const [open, setOpen] = useState(start);
-  useEffect(() => {
-    if (start) setOpen(true);
-  }, [start]);
+/** The line that says a change didn't save, or why something isn't there. */
+export function Problem({ text }: { text: string | null | undefined }) {
+  if (!text) return null;
   return (
-    <>
-      {open && children}
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cx(LINE, "text-muted hover:bg-hover hover:text-ink")}>
-        <span className="flex-1">{open ? "Show less" : "Show all"}</span>
-        <ChevronDown size={15} className={cx("shrink-0 text-faint", open && "rotate-180")} aria-hidden />
-      </button>
-    </>
+    <p role="alert" className="as-note text-bad">
+      {text}
+    </p>
   );
+}
+
+/**
+ * One setting on one line: its name, its value or control at the end. With `to` or `onClick` the
+ * whole row opens something (a chevron shows it); a state that needs fixing is in the warning colour.
+ */
+export function Line({ label, sub, value, warn, to, onClick, icon, children }: { label: ReactNode; sub?: ReactNode; value?: ReactNode; warn?: boolean; to?: string; onClick?: () => void; icon?: ReactNode; children?: ReactNode }) {
+  return <KitRow icon={icon} label={warn ? <span className="text-st-needs">{label}</span> : label} sub={sub} value={value === "" || value === null ? undefined : value} href={to} onClick={onClick} end={children ? <span className="as-end">{children}</span> : undefined} />;
 }
 
 /** The design guide's role icons: Server, Compute, Personal, Thin. */
@@ -99,38 +62,28 @@ export const KIND_ICON: Record<DeviceKind, LucideIcon> = { server: Server, compu
 /** A device's role icon (a laptop when its role isn't known). */
 export function KindIcon({ kind, size = 16 }: { kind?: DeviceKind | null; size?: number }) {
   const Icon = KIND_ICON[kind ?? "personal"] ?? Laptop;
-  return <Icon size={size} aria-hidden />;
+  return <Icon size={size} strokeWidth={1.8} aria-hidden />;
 }
 
 /** Can agents run on this device? Thin ones can't, so no picker offers them. */
 export const hostsAgents = (d: { effectiveKind?: DeviceKind | null }) => DEVICE_KINDS[d.effectiveKind ?? "personal"]?.hostsAgents !== false;
 
-/** One quiet "Advanced" row; what it holds shows below as more rows of the same card. Closed until opened. */
-export function AdvancedRows({ children, label = "Advanced", start = false }: { children: ReactNode; label?: string; start?: boolean }) {
-  const [open, setOpen] = useState(start);
-  useEffect(() => {
-    if (start) setOpen(true);
-  }, [start]);
-  return (
-    <>
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cx(LINE, "text-muted hover:bg-hover hover:text-ink")}>
-        <span className="flex-1">{label}</span>
-        <ChevronDown size={15} className={cx("shrink-0 text-faint", open && "rotate-180")} aria-hidden />
-      </button>
-      {open && children}
-    </>
-  );
-}
+/** On or off, as every page draws it. */
+export const Toggle = Switch;
 
-/** A small heading over rows inside a card ("Apps", "Move to"). */
-export function LineHead({ children }: { children: ReactNode }) {
-  return <div className="px-3.5 pt-2.5 pb-1 text-[12px] font-medium text-faint">{children}</div>;
-}
-
-export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; disabled?: boolean }) {
+/** One of a list, picked with a tap: the check says which. One that can't be picked says why in its second line. */
+export function PickRow({ on, label, sub, tone, icon, busy, disabled, onPick, expanded }: { on: boolean; label: ReactNode; sub?: ReactNode; tone?: "needs"; icon?: ReactNode; busy?: boolean; disabled?: boolean; onPick?: () => void; /** it opens how to turn it on instead of being picked */ expanded?: boolean }) {
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} onClick={() => onChange(!on)} className={cx("relative h-[26px] w-[44px] shrink-0 rounded-full transition-colors disabled:opacity-50", on ? "m-switch-on" : "bg-ink/20")}>
-      <span className={cx("m-knob absolute top-[3px] left-[3px] size-5 rounded-full bg-white shadow", on && "translate-x-[18px]")} />
+    <button type="button" {...(expanded === undefined ? { role: "radio", "aria-checked": on } : { "aria-expanded": expanded })} aria-busy={busy || undefined} disabled={disabled} onClick={onPick} className={cx("kit-row is-press", expanded !== undefined && "as-blocked")}>
+      {icon && <span className="kit-row-icon">{icon}</span>}
+      <span className="min-w-0 flex-1">
+        <span className="block text-[14px] leading-5 max-md:text-[16px] max-md:leading-6">
+          {label}
+          {on && expanded !== undefined && <span className="sr-only"> (picked)</span>}
+        </span>
+        {sub && <span className={cx("block text-[12.5px] leading-[17px] max-md:text-[13.5px]", tone === "needs" ? "text-st-needs" : "text-faint")}>{sub}</span>}
+      </span>
+      <Check size={17} strokeWidth={2} className={cx("shrink-0", !on && "invisible")} aria-hidden />
     </button>
   );
 }
@@ -138,9 +91,9 @@ export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChang
 /**
  * Text edited where it stands: it saves when you leave the field or press Enter; Escape puts it back. A save that fails puts it back too.
  * By default it looks like a field you can tell is editable: a hairline border and a pencil at the end; while typing the border
- * darkens and the pencil hides. `look="bare"` keeps it a plain line for spots that already sit in a box.
+ * darkens and the pencil hides. `look="well"` is the soft box at a row's end; "bare" a plain line for spots that already sit in a box.
  */
-export function InPlace({ value, onSave, label, placeholder, maxLength, className, look = "field" }: { value: string; onSave: (v: string) => Promise<unknown>; label: string; placeholder?: string; maxLength?: number; className?: string; look?: "field" | "bare" }) {
+export function InPlace({ value, onSave, label, placeholder, maxLength, className, look = "field" }: { value: string; onSave: (v: string) => Promise<unknown>; label: string; placeholder?: string; maxLength?: number; className?: string; look?: "field" | "bare" | "well" }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
   const save = async () => {
@@ -165,13 +118,15 @@ export function InPlace({ value, onSave, label, placeholder, maxLength, classNam
       placeholder={placeholder}
       maxLength={maxLength}
       className={
-        look === "bare"
+        look === "well"
+          ? cx("as-well", className)
+          : look === "bare"
           ? cx("min-w-0 rounded-md bg-transparent px-1.5 outline-none placeholder:text-faint hover:bg-hover focus:bg-hover", className)
           : cx(className, "h-12! w-full min-w-0 flex-1 rounded-[12px] bg-transparent! pl-3.5! pr-10! text-[16px]! outline-none placeholder:text-faint")
       }
     />
   );
-  if (look === "bare") return input;
+  if (look !== "field") return input;
   return (
     <span data-inplace-field className="group/ip relative flex w-full min-w-0 items-center rounded-[12px] bg-card shadow-[inset_0_0_0_1px_var(--line)] focus-within:shadow-[inset_0_0_0_1.5px_var(--ink)]">
       {input}
@@ -181,7 +136,7 @@ export function InPlace({ value, onSave, label, placeholder, maxLength, classNam
 }
 
 /** Its @handle, edited in place. Only a free handle with a letter a to z is saved. */
-export function HandleLine({ agent }: { agent: Agent }) {
+export function HandleLine({ agent, icon, canEdit = true }: { agent: Agent; icon?: ReactNode; canEdit?: boolean }) {
   const agents = useStore((s) => s.agents);
   const refreshAgents = useStore((s) => s.refreshAgents);
   const [handle, setHandle] = useState(agent.handle);
@@ -202,11 +157,11 @@ export function HandleLine({ agent }: { agent: Agent }) {
     }
   };
   const problem = taken ? `@${clean} is taken` : badHandle ? "Start with a letter a to z" : error;
+  if (!canEdit) return <Line icon={icon} label="Handle" value={`@${agent.handle}`} />;
   return (
-    <Line label="Handle">
-      {problem && <span className="truncate text-bad">{problem}</span>}
-      <span className="flex h-8 shrink-0 items-center rounded-lg border border-line bg-panel pl-2 text-ink focus-within:border-ink/40">
-        <span className="text-muted" aria-hidden>
+    <Line icon={icon} label="Handle" sub={problem ? <span className="text-bad">{problem}</span> : undefined}>
+      <span className="as-field">
+        <span className="text-faint" aria-hidden>
           @
         </span>
         <input
@@ -219,7 +174,6 @@ export function HandleLine({ agent }: { agent: Agent }) {
           }}
           aria-label="Handle"
           aria-invalid={badHandle || taken}
-          className="h-full w-32 bg-transparent pr-2 pl-0.5 text-[13px] outline-none"
         />
       </span>
     </Line>
@@ -236,8 +190,8 @@ interface Usable {
   kind: "skills" | "connectors";
 }
 
-/** Apps and skills in one list, a switch each, the ones it has first; Add opens the marketplace for this agent alone. */
-export function CanUse({ agent }: { agent: Agent }) {
+/** Apps, then skills, a switch each, the ones it has first; Add opens the marketplace for this agent alone. */
+export function CanUse({ agent, canEdit = true }: { agent: Agent; canEdit?: boolean }) {
   const [skills, setSkills] = useState<Skill[] | null>(null);
   const [apps, setApps] = useState<Connector[] | null>(null);
   const skillsVersion = useStore((s) => s.skillsVersion);
@@ -252,7 +206,7 @@ export function CanUse({ agent }: { agent: Agent }) {
   const sorted = <T extends { agentIds: string[]; allAgents?: boolean }>(items: T[], kind: Usable["kind"]) => [...items].sort((a, b) => Number(has(b)) - Number(has(a))).map((i) => ({ ...i, kind }) as T & Usable);
   const appRows = useMemo(() => sorted(apps ?? [], "connectors"), [apps, agent.id]);
   const skillRows = useMemo(() => sorted(skills ?? [], "skills"), [skills, agent.id]);
-  if (!skills || !apps) return <p className="px-1 text-[13px] text-muted">Loading…</p>;
+  if (!skills || !apps) return <p role="status" className="sr-only">Loading</p>;
   // an empty list means no agent has it yet, not every agent
   const isOn = (i: Usable) => local[`${i.kind}:${i.id}`] ?? i.agentIds.includes(agent.id);
   const flip = async (i: Usable, on: boolean) => {
@@ -266,28 +220,35 @@ export function CanUse({ agent }: { agent: Agent }) {
       setError((e as Error).message);
     }
   };
-  const row = (i: Usable) => (
-    <Line key={`${i.kind}:${i.id}`} grow label={i.name} icon={i.kind === "skills" ? <Wand2 size={16} /> : <Plug size={16} />}>
-      {/* on for all agents: set where the item is, not per agent */}
-      {i.allAgents ? (
-        <>
-          <span className="shrink-0 text-faint">All agents</span>
-          <Toggle label={`${i.name} for ${agent.name} (on for all agents)`} on disabled onChange={() => {}} />
-        </>
-      ) : (
+  const row = (i: Usable) => {
+    // on for all agents: set where the item is, not per agent
+    if (i.allAgents) return <Line key={`${i.kind}:${i.id}`} label={i.name} value="On for every agent" />;
+    if (!canEdit) return <Line key={`${i.kind}:${i.id}`} label={i.name} value={isOn(i) ? "On" : "Off"} />;
+    return (
+      <Line key={`${i.kind}:${i.id}`} label={i.name}>
         <Toggle label={`${i.name} for ${agent.name}`} on={isOn(i)} onChange={(v) => void flip(i, v)} />
-      )}
-    </Line>
-  );
+      </Line>
+    );
+  };
   return (
     <>
-      <div className={CARD}>
-        <AppleForAgent agent={agent} />
-        {appRows.map(row)}
-        {skillRows.map(row)}
-        <Line label="Add an app or skill" icon={<Plus size={16} />} to={href({ view: "marketplace", forAgent: agent.id })} />
-      </div>
-      {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
+      <Group>
+        <KitCard>
+          <AppleForAgent agent={agent} />
+          {canEdit && <Line label="Add an app or skill" icon={<Plus {...ICON} />} to={href({ view: "marketplace", forAgent: agent.id })} />}
+        </KitCard>
+      </Group>
+      {appRows.length > 0 && (
+        <Group label="Apps">
+          <KitCard>{appRows.map(row)}</KitCard>
+        </Group>
+      )}
+      {skillRows.length > 0 && (
+        <Group label="Skills">
+          <KitCard>{skillRows.map(row)}</KitCard>
+        </Group>
+      )}
+      <Problem text={error} />
     </>
   );
 }
@@ -322,101 +283,67 @@ function AppleForAgent({ agent }: { agent: Agent }) {
       setError((e as Error).message);
     }
   };
+  const about = { icon: <AppleLogo size={18} />, label: "Apple", sub: error ? <span className="text-bad">{error}</span> : "iMessage, Contacts, Calendar, Reminders, Location" };
+  if (!owner) return <Line {...about} value={on ? "On" : "Off"} />;
   return (
-    <Line
-      grow
-      icon={<AppleLogo size={16} />}
-      label={
-        <span className="block min-w-0">
-          <span className="block truncate">Apple</span>
-          <span className="block truncate text-[13px] font-normal text-muted">{error ?? "iMessage, Contacts, Calendar, Reminders, Location"}</span>
-        </span>
-      }
-    >
-      <Toggle label={`Apple for ${agent.name}`} on={on} disabled={!owner} onChange={(v) => void flip(v)} />
+    <Line {...about}>
+      <Toggle label={`Apple for ${agent.name}`} on={on} onChange={(v) => void flip(v)} />
     </Line>
   );
 }
 
 // --- Knows --------------------------------------------------------------------------
 
-interface NoteRow {
-  path: string;
-  title?: string;
-  updatedAt?: number;
-}
-
-/** Memory: its notes, the newest of them, and what it can read and who its folder is shared with. */
-export function Knows({ agent }: { agent: Agent }) {
-  return (
-    <div className={CARD}>
-      <Line label="Notes" to={`#/vault/agents/${agent.id}`} />
-      <RecentNotes agent={agent} />
-      <NotesAccess agent={agent} />
-    </div>
-  );
-}
-
-function RecentNotes({ agent }: { agent: Agent }) {
-  const [notes, setNotes] = useState<NoteRow[] | null>(null);
-  useEffect(() => {
-    api<NoteRow[]>("GET", "/api/vault/notes").then((all) => setNotes(all.filter((n) => n.path.startsWith(`agents/${agent.id}/`)).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))), () => setNotes([]));
-  }, [agent.id]);
-  const recent = useMemo(() => (notes ?? []).filter((n) => !/\/(SOUL|About)\.md$/.test(n.path)).slice(0, 5), [notes]);
-  const title = (n: NoteRow) => n.title || n.path.split("/").pop()!.replace(/\.md$/, "");
-  if (!recent.length) return null;
-  return (
-    <>
-      <LineHead>Recent notes</LineHead>
-      {recent.map((n) => (
-        <Line key={n.path} to={`#/vault/${n.path}`} label={title(n)} value={n.updatedAt ? timeAgo(new Date(n.updatedAt).toISOString()) : ""} />
-      ))}
-    </>
-  );
-}
-
-/** Which memory folders and notes it can use and through what, and who its own folder is shared with. */
-function NotesAccess({ agent }: { agent: Agent }) {
+/** Which memory folders and notes it can use and through what, and who its own folder is shared with (Memory). */
+export function NotesAccess({ agent }: { agent: Agent }) {
   const agents = useStore((s) => s.agents);
   const members = useStore((s) => s.members);
   const [memory, setMemory] = useState<{ rules: AccessRule[]; sharedOut: AccessRule[] } | null>(null);
   useEffect(() => {
     api<{ rules: AccessRule[]; sharedOut: AccessRule[] }>("GET", `/api/access/agents/${agent.id}`).then(setMemory, () => setMemory({ rules: [], sharedOut: [] }));
   }, [agent.id]);
-  const where = (r: AccessRule) => pathLabel(r.path, agents, members) || "All memory";
-  const through = (r: AccessRule) => (r.subject.kind === "agent" ? "" : ` · via ${subjectLabel(r.subject, agents, members)}`);
+  if (!memory) return null;
+  const where = (r: AccessRule) => (r.path === `agents/${agent.id}` ? "Its own notes" : pathLabel(r.path, agents, members) || "All memory");
+  const how = (r: AccessRule) => [r.subject.kind === "agent" ? null : `Through ${subjectLabel(r.subject, agents, members)}`, r.createdBy?.kind === "agent" ? `Shared by ${subjectLabel({ kind: "agent", id: r.createdBy.id }, agents, members)}` : null, r.startup ? "Always loaded" : null].filter(Boolean).join(" \u00b7 ") || undefined;
+  const rules = [...memory.rules].sort((a, b) => a.path.toLowerCase().localeCompare(b.path.toLowerCase()));
   return (
     <>
-      <LineHead>What it can read</LineHead>
-      {memory === null ? (
-        <Line label="Loading…" />
-      ) : (
-        [...memory.rules]
-          .sort((a, b) => a.path.toLowerCase().localeCompare(b.path.toLowerCase()))
-          .map((r) => (
-            <Line
-              key={`${r.path}|${r.subject.kind}|${r.id ?? "default"}`}
-              label={where(r)}
-              value={`${LEVEL_LABEL[r.level]}${through(r)}${r.builtin ? " · default" : r.createdBy?.kind === "agent" ? ` · shared by ${subjectLabel({ kind: "agent", id: r.createdBy.id }, agents, members)}` : ""}${r.startup ? " · always loaded" : ""}`}
-            />
-          ))
+      {rules.length > 0 && (
+        <Group label="What it can read">
+          <KitCard>
+            {rules.map((r) => (
+              <Line key={`${r.path}|${r.subject.kind}|${r.id ?? "default"}`} label={where(r)} sub={how(r)} value={LEVEL_LABEL[r.level]} />
+            ))}
+          </KitCard>
+        </Group>
       )}
-      <Line
-        label="Its folder is shared with"
-        value={memory === null ? "" : memory.sharedOut.length ? memory.sharedOut.map((r) => `${subjectLabel(r.subject, agents, members)} (${LEVEL_LABEL[r.level].toLowerCase()}${r.path !== `agents/${agent.id}` ? ` ${where(r)}` : ""})`).join(", ") : "No one else"}
-      />
+      <Group label="Who can read its folder">
+        <KitCard>
+          {memory.sharedOut.length ? memory.sharedOut.map((r) => <Line key={`${r.path}|${subjectLabel(r.subject, agents, members)}`} label={subjectLabel(r.subject, agents, members)} sub={where(r) === "Its own notes" ? undefined : where(r)} value={LEVEL_LABEL[r.level]} />) : <Line label="No one else" />}
+        </KitCard>
+      </Group>
     </>
   );
 }
 
 // --- Who can ask it ---------------------------------------------------------------
 
-const ASK_ROW = "flex min-h-[46px] w-full items-center gap-3 px-3.5 text-left text-[14px] hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent";
+/** "Only you", "Anyone", or the people picked: whose messages wake it. */
+export function whoWord(agent: Agent, device: DeviceInfo | undefined, me: { id: string; role: string } | null, members: { id: string; name: string }[]): string {
+  const respond = whoCanAsk(agent, device);
+  if (respond === "anyone") return "Anyone";
+  const mine = agent.settings.createdBy ? agent.settings.createdBy === me?.id : me?.role === "owner";
+  if (respond === "me") return mine ? "Only you" : "Only its creator";
+  const picked = (agent.settings.respondPeople ?? []).map((id) => members.find((m) => m.id === id)?.name).filter(Boolean);
+  return picked.length ? `${mine ? "You, " : ""}${picked.join(", ")}` : "People you pick";
+}
 
-export function AccessPanel({ agent, device }: { agent: Agent; device: DeviceInfo | undefined }) {
+/** Who it answers: you, anyone or people you pick; then the teams it's on and the other workspaces it was let into. */
+export function AccessPanel({ agent, device, canEdit = true }: { agent: Agent; device: DeviceInfo | undefined; canEdit?: boolean }) {
   const refreshAgents = useStore((s) => s.refreshAgents);
   const members = useStore((s) => s.members);
   const me = useStore((s) => s.me);
+  const teams = useTeams();
   const [error, setError] = useState<string | null>(null);
   const respond = whoCanAsk(agent, device);
   // on someone else's private device only they can open it up, whatever was picked here
@@ -432,42 +359,57 @@ export function AccessPanel({ agent, device }: { agent: Agent; device: DeviceInf
     }
   };
   const others = members.filter((m) => m.id !== me?.user.id);
-  const options: ["me" | "anyone" | "people", string][] = [
-    ["me", locked ? `Only ${device?.ownerName ?? "its owner"}` : "Only me"],
-    ["anyone", "Anyone"],
-    ["people", "Picked people"],
+  const options: ["me" | "anyone" | "people", string, ReactNode][] = [
+    ["me", locked ? `Only ${device?.ownerName ?? "its owner"}` : "Only you", <User key="me" {...ICON} />],
+    ["anyone", "Anyone", <Building2 key="any" {...ICON} />],
+    ["people", "People you pick", <Users key="some" {...ICON} />],
   ];
+  const onTeams = teams.filter((t) => t.members.some((m) => m.agentId === agent.id)).map((t) => t.name);
   return (
-    <div className="space-y-3">
-      <div role="radiogroup" aria-label="Who can ask it" className={CARD}>
-        {options.map(([v, title]) => (
-          <button key={v} type="button" role="radio" aria-checked={respond === v} disabled={locked} onClick={() => void save({ respondTo: v })} className={ASK_ROW}>
-            <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-            {respond === v && <Check size={15} className="shrink-0" aria-hidden />}
-          </button>
-        ))}
-      </div>
-      {locked && <p className="px-1 text-[13px] text-muted">Runs on {device?.name}</p>}
-      {respond === "people" &&
-        (others.length ? (
-          <div className={CARD}>
-            {others.map((p) => {
-              const on = picked.includes(p.id);
-              return (
-                <button key={p.id} type="button" role="checkbox" aria-checked={on} onClick={() => void save({ respondPeople: on ? picked.filter((x) => x !== p.id) : [...picked, p.id] })} className={ASK_ROW}>
-                  <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
-                  <span className="shrink-0 text-[13px] capitalize text-muted">{p.role}</span>
-                  <Check size={15} className={cx("shrink-0", !on && "invisible")} aria-hidden />
-                </button>
-              );
-            })}
-          </div>
+    <>
+      <Group>
+        {!canEdit || locked ? (
+          <KitCard>
+            <Line icon={<User {...ICON} />} label={canEdit ? options[0]![1] : whoWord(agent, device, me ? { id: me.user.id, role: me.role } : null, members)} sub={locked ? `It runs on ${device?.name}` : undefined} />
+          </KitCard>
         ) : (
-          <p className="px-1 text-[13px] text-muted">Nobody else is here yet</p>
-        ))}
-      {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
+          <div role="radiogroup" aria-label="Who it answers" className={CARD}>
+            {options.map(([v, title, icon]) => (
+              <PickRow key={v} on={respond === v} label={title} icon={icon} onPick={() => void save({ respondTo: v })} />
+            ))}
+          </div>
+        )}
+      </Group>
+      {canEdit && !locked && respond === "people" && (
+        <Group label="People">
+          <KitCard>
+            {others.length ? (
+              others.map((p) => {
+                const on = picked.includes(p.id);
+                return (
+                  <button key={p.id} type="button" role="checkbox" aria-checked={on} onClick={() => void save({ respondPeople: on ? picked.filter((x) => x !== p.id) : [...picked, p.id] })} className="kit-row is-press">
+                    <span className="min-w-0 flex-1 truncate text-[14px] max-md:text-[16px]">{p.name}</span>
+                    <span className="shrink-0 text-[13.5px] capitalize text-muted">{p.role}</span>
+                    <Check size={17} strokeWidth={2} className={cx("shrink-0", !on && "invisible")} aria-hidden />
+                  </button>
+                );
+              })
+            ) : (
+              <Line label="Nobody else is here yet" />
+            )}
+          </KitCard>
+        </Group>
+      )}
+      <Problem text={error} />
+      {onTeams.length > 0 && (
+        <Group label="Teams">
+          <KitCard>
+            <Line label={onTeams.join(", ")} />
+          </KitCard>
+        </Group>
+      )}
       <OtherWorkspaces agent={agent} />
-    </div>
+    </>
   );
 }
 

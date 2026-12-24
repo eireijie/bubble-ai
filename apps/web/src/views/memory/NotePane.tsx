@@ -1,9 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BookOpen, Calendar, CircleDot, ExternalLink, FolderInput, Lock, MoreHorizontal, PencilLine, Plus, Send, Share2, Tag, Text, Trash2, User, Pencil } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { BookOpen, Calendar, CircleDot, ExternalLink, FolderInput, Lock, MoreHorizontal, PencilLine, Plus, Send, Tag, Text, Trash2, User, Pencil } from "lucide-react";
 import { api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { renderMarkdown } from "../../markdown.ts";
-import { Menu, cx, timeAgo } from "../../components/ui.tsx";
+import { RoundButton } from "../../components/kit.tsx";
+import { cx, timeAgo } from "../../components/ui.tsx";
+import { RoundMenu } from "../vault/RoundMenu.tsx";
+import { fileName } from "./graphLayout.ts";
 import { obsidianLink, onHubMachine, useMemoryStorage } from "../../obsidian.ts";
 import { type Note } from "./NoteView.tsx";
 import { DeleteDialog, MoveDialog, RenameDialog } from "./NoteDialogs.tsx";
@@ -24,6 +27,8 @@ export interface NoteInfo {
 }
 
 const SAVE_AFTER = 1200;
+type MenuItems = ComponentProps<typeof RoundMenu>["items"];
+const round = { size: 16, strokeWidth: 1.8, "aria-hidden": true } as const;
 
 /**
  * One note, as Obsidian shows it: where it lives, its properties, then the text. ⌘E switches between
@@ -40,12 +45,13 @@ export function NotePane({
   onWrite,
   onSearch,
   onShare,
-  onGraph,
   onStorage,
   onChanged,
   onMoved,
   editFirst,
   leading,
+  tools,
+  extras = [],
 }: {
   path: string;
   notes: NoteMeta[];
@@ -58,7 +64,6 @@ export function NotePane({
   onWrite?: (title: string) => void;
   onSearch: (q: string) => void;
   onShare: () => void;
-  onGraph: () => void;
   onStorage: () => void;
   onChanged: () => void;
   onMoved: (from: string, to: string | null) => void;
@@ -66,6 +71,10 @@ export function NotePane({
   editFirst?: boolean;
   /** before the breadcrumb: the phone's back circle */
   leading?: ReactNode;
+  /** round buttons before Edit: search and the graph */
+  tools?: ReactNode;
+  /** more for the "…" menu: the links, outline and history beside it */
+  extras?: MenuItems;
 }) {
   const [note, setNote] = useState<OpenNote | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -227,38 +236,30 @@ export function NotePane({
   const fm = note.frontmatter ?? {};
   const handoff = fm.type === "handoff";
   const author = note.editedBy ? whoIs(note.editedBy, agents, members, 14) : null;
-  const tool = "grid size-8 max-md:size-11 place-items-center rounded-[8px] text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40";
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex h-11 max-md:h-auto max-md:pt-[max(0.5rem,env(safe-area-inset-top))] max-md:pb-1 shrink-0 items-center gap-1.5 pl-5 max-md:pl-3 pr-3 text-[13px] text-muted">
+      <div className="flex min-h-[62px] shrink-0 items-center gap-2 pl-6 pr-[18px] text-[13.5px] text-faint max-md:min-h-14 max-md:gap-1.5 max-md:pb-1 max-md:pl-3 max-md:pr-3 max-md:pt-[max(0.5rem,env(safe-area-inset-top))]">
         {leading}
         <nav aria-label="Where this note is" className="flex min-w-0 flex-1 items-center gap-1.5">
           {crumbs.map((c, i) => (
-            <span key={i} className="flex min-w-0 items-center gap-1.5">
+            <span key={i} className={cx("flex min-w-0 items-center gap-1.5", i > 0 && "max-md:hidden")}>
               <span className="truncate">{c}</span>
               <span aria-hidden>/</span>
             </span>
           ))}
-          <span className="truncate text-ink">{title}</span>
+          <span className="truncate text-ink">{fileName(path)}</span>
         </nav>
         {saveError && <span className="text-bad">Not saved: {saveError}</span>}
-        {canEdit && (
-          <button className={tool} onClick={toggle} aria-label={draft === null ? "Edit (⌘E)" : "Read (⌘E)"} title={draft === null ? "Edit (⌘E)" : "Read (⌘E)"}>
-            {draft === null ? <Pencil size={16} /> : <BookOpen size={16} />}
-          </button>
-        )}
-        <Menu
-          align="right"
-          trigger={(_o, t) => (
-            <button onClick={t} className={tool} aria-haspopup="menu" aria-label="More" title="More">
-              <MoreHorizontal size={16} />
-            </button>
-          )}
+        {tools}
+        {canEdit && <RoundButton icon={draft === null ? <Pencil {...round} /> : <BookOpen {...round} />} label={draft === null ? "Edit" : "Read"} title={draft === null ? "Edit (⌘E)" : "Read (⌘E)"} onClick={toggle} />}
+        <RoundMenu
+          icon={<MoreHorizontal {...round} />}
+          label="More"
           items={[
             { label: "Who can see it", icon: <Lock size={17} />, onSelect: onShare },
             ...(canEdit ? [{ label: "Rename", icon: <PencilLine size={17} />, onSelect: () => setDialog("rename") }, { label: "Move to…", icon: <FolderInput size={17} />, onSelect: () => setDialog("move") }] : []),
-            { label: "Show in graph", icon: <Share2 size={17} />, onSelect: onGraph },
+            ...extras,
             { label: "Open in Obsidian", icon: <ExternalLink size={17} />, onSelect: openObsidian },
             ...(canEdit ? ["divider" as const, { label: "Delete", icon: <Trash2 size={17} />, danger: true, onSelect: () => setDialog("delete") }] : []),
           ]}
@@ -281,10 +282,10 @@ export function NotePane({
                 </button>
               )}
               {author && (
-                <p className="mt-10 flex items-center gap-1.5 text-[12px] text-faint">
+                <div className="mt-10 flex items-center gap-1.5 text-[12px] text-faint">
                   {author.avatar}
                   {author.name} · {note.editedAt ? timeAgo(note.editedAt) : ""}
-                </p>
+                </div>
               )}
             </>
           )}

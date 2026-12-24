@@ -1,6 +1,5 @@
-import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import { useEffect, useState, type ReactNode } from "react";
-import { AppWindow, Check, Cloud, KeyRound, Laptop, Loader2, Monitor, Plus, Power, Users } from "lucide-react";
+import { AppWindow, Check, CirclePlus, GraduationCap, KeyRound, Laptop, Loader2, Monitor, MonitorOff, Power, SquareTerminal, Users } from "lucide-react";
 import { harnessLabel, runsInVm, type Agent } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
@@ -9,21 +8,26 @@ import { computerKindLabel, orderShared, type DeviceInfo } from "../devices.ts";
 import { useComputerMode } from "../computerMode.ts";
 import { useFeature } from "../features.ts";
 import { ScreenThumb } from "../components/Screen.tsx";
+import { KitCard, PillButton, Seg } from "../components/kit.tsx";
+import { cx, timeAgo } from "../components/ui.tsx";
 import { AddComputer, useComputerState } from "./ComputersView.tsx";
 import { runsOnDevice } from "./AgentComputer.tsx";
-import { CARD, Line, SELECT, Toggle, hostsAgents } from "./AgentSections.tsx";
-import { Button, cx, timeAgo } from "../components/ui.tsx";
+import { Group, ICON, KIND_ICON, Line, Problem, SELECT, hostsAgents } from "./AgentSections.tsx";
+import { distinct } from "../agentPages.ts";
+import { useComputerNow } from "./agentHooks.ts";
 
 /** One place it can run: a computer on a device, that device's own screen, or the device alone. */
 export interface Place {
   key: string;
   title: string;
   sub?: string;
-  icon: ReactNode;
+  icon?: ReactNode;
   disabled?: boolean;
+  /** the device it's listed under, when there are several */
+  under?: string;
   /** the device it runs on there, when picking this moves it */
   nodeId: string | null;
-  how: { kind: "shared"; computerId?: string } | { kind: "own" } | { kind: "window" } | { kind: "screen" } | { kind: "none" } | { kind: "computer"; id: string };
+  how: { kind: "shared"; computerId?: string } | { kind: "own" } | { kind: "window" } | { kind: "none" } | { kind: "computer"; id: string };
 }
 
 const isShared = (c: ComputerInfo, sharedId: string | null) => c.id === sharedId || !!(c.config as { shared?: boolean }).shared;
@@ -50,11 +54,11 @@ export function currentPlace(agent: Pick<Agent, "computerId" | "nodeId" | "setti
 }
 
 /**
- * Every place it can run, in one list: the shared computer, then for each of your devices its own
- * computer there, that device's screen, or the device with no computer. With one device the device's
- * name is left off. Advanced adds every other computer.
+ * Every place it can work: the shared computer, then on each device its own computer, its own window,
+ * or no computer; then any other computer there is. With several devices each one's places sit under
+ * its name (`under`).
  */
-export function places({ agent, nodes, computers, agents, sharedId, isOwner, advanced }: { agent: Pick<Agent, "id" | "computerId" | "nodeId" | "settings">; nodes: DeviceInfo[]; computers: ComputerInfo[]; agents: Pick<Agent, "id" | "handle">[]; sharedId: string | null; isOwner: boolean; advanced: boolean }): Place[] {
+export function places({ agent, nodes, computers, agents, sharedId, isOwner }: { agent: Pick<Agent, "id" | "computerId" | "nodeId" | "settings">; nodes: DeviceInfo[]; computers: ComputerInfo[]; agents: Pick<Agent, "id" | "handle">[]; sharedId: string | null; isOwner: boolean }): Place[] {
   const current = computers.find((c) => c.id === agent.computerId);
   const sharedAll = sharedList(computers, sharedId);
   const shared = sharedAll[0];
@@ -69,42 +73,41 @@ export function places({ agent, nodes, computers, agents, sharedId, isOwner, adv
       const elsewhere = !!agent.nodeId && !!c.nodeId && c.nodeId !== agent.nodeId;
       const with_ = others(c);
       const sub = elsewhere ? `On ${nodes.find((n) => n.id === c.nodeId)?.name ?? "another device"}, not ${aiDevice?.name ?? "its AI's device"}` : with_.length ? `With ${with_.join(", ")}` : i === 0 ? "Default" : "Shared computer";
-      out.push({ key: i === 0 ? "shared" : `shared:${c.id}`, title: i === 0 ? `${c.name} · Default` : c.name, sub, icon: <Users size={16} />, disabled: !isOwner || elsewhere, nodeId: c.nodeId ?? null, how: { kind: "shared", computerId: c.id } });
+      out.push({ key: i === 0 ? "shared" : `shared:${c.id}`, title: i === 0 ? `${c.name} · Default` : c.name, sub, disabled: !isOwner || elsewhere, nodeId: c.nodeId ?? null, how: { kind: "shared", computerId: c.id } });
     });
   } else if (isOwner || (current && isShared(current, sharedId))) {
     const with_ = shared ? others(shared) : [];
-    out.push({ key: "shared", title: "Shared computer", sub: with_.length ? `With ${with_.join(", ")}` : "One computer your agents share", icon: <Users size={16} />, disabled: !isOwner, nodeId: shared?.nodeId ?? null, how: { kind: "shared" } });
+    out.push({ key: "shared", title: "Shared computer", sub: with_.length ? `With ${with_.join(", ")}` : "One your agents share", icon: <Users {...ICON} />, disabled: !isOwner, nodeId: shared?.nodeId ?? null, how: { kind: "shared" } });
   }
   const devices = nodes.filter((n) => (n.mine || n.shared || n.id === agent.nodeId) && hostsAgents(n));
   const one = devices.length === 1;
   for (const d of devices) {
-    const on = one ? "" : ` on ${d.name}`;
-    const off = d.online ? "" : " (offline)";
+    const where = one ? {} : { under: d.name };
+    const off = d.online ? "" : `${d.name} is offline`;
     const ownHere = current && current.kind === "vm" && !isShared(current, sharedId) && current.nodeId === d.id;
-    if (d.capabilities?.vm.ok !== false || ownHere) out.push({ key: `own:${d.id}`, title: `Its own computer${on}`, sub: ownHere ? current!.name : `A new computer${one ? ` on ${d.name}` : ""}${off}`, icon: <Monitor size={16} />, nodeId: d.id, how: { kind: "own" } });
+    if (d.capabilities?.vm.ok !== false || ownHere) out.push({ key: `own:${d.id}`, title: "Its own computer", sub: ownHere ? current!.name : off || (one ? `On ${d.name}` : undefined), icon: <Monitor {...ICON} />, nodeId: d.id, how: { kind: "own" }, ...where });
     const windowHere = current?.kind === "window" && current.nodeId === d.id;
-    if (d.capabilities?.window?.ok || windowHere) out.push({ key: `window:${d.id}`, title: `Its own window${on}`, sub: `A browser of its own, apart from yours${off}`, icon: <AppWindow size={16} />, nodeId: d.id, how: { kind: "window" } });
-    out.push({ key: `none:${d.id}`, title: one ? "No computer" : `${d.name}, no computer`, sub: `Answers from ${d.name}${off}, no screen of its own`, icon: <Power size={16} />, nodeId: d.id, how: { kind: "none" } });
+    if (d.capabilities?.window?.ok || windowHere) out.push({ key: `window:${d.id}`, title: "Its own window", sub: off || "A browser of its own, apart from yours", icon: <AppWindow {...ICON} />, nodeId: d.id, how: { kind: "window" }, ...where });
+    out.push({ key: `none:${d.id}`, title: "No computer", sub: off || `Answers from ${d.name}, with no screen`, icon: <MonitorOff {...ICON} />, nodeId: d.id, how: { kind: "none" }, ...where });
   }
   const listed = new Set(out.map((p) => p.key));
-  // any other computer: the one it's on when the list above doesn't have it, and in Advanced every one there is
+  // any other computer, and the one it's on when the list above doesn't have it
   for (const c of computers) {
     if (c.kind === "device" || isShared(c, sharedId)) continue;
     const key = currentPlace({ ...agent, computerId: c.id }, computers, sharedId)!;
-    if (c.id === agent.computerId ? listed.has(key) : !advanced) continue;
+    if (c.id === agent.computerId && listed.has(key)) continue;
     const users = others(c);
-    out.push({ key: `c:${c.id}`, title: c.name, sub: `${computerKindLabel(c, nodes)}${users.length ? ` · ${users.join(", ")}` : ""}`, icon: c.kind === "orgo" ? <Cloud size={16} /> : c.kind === "vm" ? <Monitor size={16} /> : <Laptop size={16} />, nodeId: c.nodeId ?? null, how: { kind: "computer", id: c.id } });
+    out.push({ key: `c:${c.id}`, title: c.name, sub: `${computerKindLabel(c, nodes)}${users.length ? ` · ${users.join(", ")}` : ""}`, nodeId: c.nodeId ?? null, how: { kind: "computer", id: c.id }, under: "Other computers" });
     listed.add(`c:${c.id}`);
   }
   return out;
 }
 
 /**
- * Runs on: where the agent works, as one list to pick from (what is missing first, with its fix).
- * Under it, only what goes with the pick: its screen, the AI signing in there, where the AI runs
- * (Advanced), the computers of yours it may use, and teaching it a task.
+ * Computers: where the agent works, one list to pick from (what is missing first, with its fix); its
+ * screen; where its AI runs and signs in; and which of your own computers it may use.
  */
-export function RunsOn({ agent, nodes, problem, fix }: { agent: Agent; nodes: DeviceInfo[]; problem?: string | null; fix?: { href: string; action: string } | null }) {
+export function RunsOn({ agent, nodes, problem, fix, canEdit = true }: { agent: Agent; nodes: DeviceInfo[]; problem?: string | null; fix?: { href: string; action: string } | null; canEdit?: boolean }) {
   const mode = useComputerMode();
   const teachOn = useFeature("teach");
   const computers = useStore((s) => s.computers);
@@ -114,11 +117,14 @@ export function RunsOn({ agent, nodes, problem, fix }: { agent: Agent; nodes: De
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const hub = useComputerNow(agent);
   if (!mode.loaded) return null;
   const current = computers.find((c) => c.id === agent.computerId);
-  const list = places({ agent, nodes, computers, agents, sharedId: mode.sharedComputerId, isOwner, advanced: mode.advanced });
-  const at = currentPlace(agent, computers, mode.sharedComputerId);
+  const list = places({ agent, nodes, computers, agents, sharedId: mode.sharedComputerId, isOwner });
+  // with no computer set, the hub says whether it gets the shared one when a task needs it, or has none
+  const at = currentPlace(agent, computers, mode.sharedComputerId) ?? (hub?.kind === "shared" ? "shared" : hub?.kind === "none" && agent.nodeId ? `none:${agent.nodeId}` : null);
   const now = current && !list.some((p) => p.key === at) ? `c:${current.id}` : at;
+  const device = nodes.find((n) => n.id === agent.nodeId);
 
   const refresh = () => Promise.all([refreshAgents(), useStore.getState().refreshComputers()]);
   const patch = (body: object) => api("PATCH", `/api/agents/${agent.id}`, body);
@@ -133,7 +139,7 @@ export function RunsOn({ agent, nodes, problem, fix }: { agent: Agent; nodes: De
       else if (how.kind === "shared") await patch({ computerId: (await api<ComputerInfo>("POST", "/api/computers/shared")).id });
       else if (how.kind === "computer") await patch({ computerId: how.id });
       else if (how.kind === "none") await patch({ computerId: null, settings: { headless: true } });
-      else if (how.kind === "screen") throw new Error(HOST_CONTROL_REMOVED); else {
+      else {
         // its own: one it had before on that device, else a new one; a harness that comes with the computer moves in with it
         const kind = how.kind === "window" ? "window" : "vm";
         const name = kind === "window" ? `${agent.name}'s window` : `${agent.name}'s computer`;
@@ -148,39 +154,76 @@ export function RunsOn({ agent, nodes, problem, fix }: { agent: Agent; nodes: De
       setBusy(null);
     }
   };
+  const groups = [...new Set(list.map((p) => p.under))].map((under) => ({ under, items: list.filter((p) => p.under === under) }));
+  // on a person's own computer itself (its files): that isn't a place to pick here any more, so it's said
+  const onDevice = current?.kind === "device" ? current : undefined;
 
   return (
-    <div className="space-y-3">
-      {current && <ScreenTile computer={current} />}
-      <div role="radiogroup" aria-label="Runs on" className={CARD}>
-        {problem && (
-          <Line grow label={problem} warn>
-            {fix && (
-              <a href={fix.href} className="shrink-0 font-medium text-ink underline underline-offset-2">
-                {fix.action}
-              </a>
-            )}
-          </Line>
-        )}
-        {list.map((p) => {
-          const on = p.key === now;
-          return (
-            <button key={p.key} type="button" role="radio" aria-checked={on} disabled={p.disabled || !!busy} onClick={() => void pick(p)} className="flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2 text-left text-[14px] hover:bg-hover disabled:opacity-50 disabled:hover:bg-transparent">
-              <span className="flex shrink-0 text-muted">{busy === p.key ? <Loader2 size={16} className="animate-spin" /> : p.icon}</span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{p.title}</span>
-                {p.sub && <span className="block truncate text-[12.5px] text-muted">{p.sub}</span>}
-              </span>
-              <Check size={15} className={cx("shrink-0", !on && "invisible")} aria-hidden />
-            </button>
-          );
-        })}
-        {list.length === 0 && <Line label="No devices yet" to={href({ view: "computers", computerId: null })} />}
-        {mode.advanced && <Line label="Add a computer" icon={<Plus size={16} />} onClick={() => setAdding(true)} />}
-      </div>
-      {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
-      <AiPlace agent={agent} device={nodes.find((n) => n.id === agent.nodeId)} advanced={mode.advanced} />
-      <UseMyComputers agent={agent} nodes={nodes} teach={teachOn && current ? href({ view: "computers", computerId: current.id, teach: agent.id }) : null} />
+    <>
+      {problem && (
+        <Group>
+          <KitCard>
+            <Line label={problem} warn>
+              {fix && (
+                <a href={fix.href} className="kit-pill">
+                  {fix.action}
+                </a>
+              )}
+            </Line>
+          </KitCard>
+        </Group>
+      )}
+      {current && !onDevice && <ScreenTile computer={current} />}
+      <Group label="Runs on">
+        <KitCard>
+          <Line icon={<RunsIcon device={device} />} label={device?.name ?? (agent.nodeId ? "A computer that's gone" : "Nothing yet")} sub={device && !device.online ? "Offline" : undefined} to={device ? href({ view: "computers", computerId: null, deviceId: device.id }) : href({ view: "computers", computerId: null })} />
+        </KitCard>
+      </Group>
+      {!canEdit ? (
+        <Group label="Works in">
+          <KitCard>
+            <Line label={list.find((p) => p.key === now)?.title ?? current?.name ?? "No computer"} />
+          </KitCard>
+        </Group>
+      ) : (
+        <>
+          {onDevice && (
+            <Group label="Works in">
+              <KitCard>
+                <Line icon={<Laptop {...ICON} />} label={onDevice.name} sub="Its files, asking first" />
+              </KitCard>
+            </Group>
+          )}
+          {groups.map(({ under, items }) => (
+            <Group key={under ?? ""} label={under ?? "Works in"}>
+              <div role="radiogroup" aria-label={under ?? "Works in"} className="kit-card">
+                {items.map((p) => {
+                  const on = p.key === now;
+                  return (
+                    <button key={p.key} type="button" role="radio" aria-checked={on} disabled={p.disabled || !!busy} onClick={() => void pick(p)} className="kit-row is-press">
+                      {(p.icon || busy === p.key) && <span className="kit-row-icon">{busy === p.key ? <Loader2 size={18} className="animate-spin" aria-label="Moving it" /> : p.icon}</span>}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[14px] leading-5 max-md:text-[16px] max-md:leading-6">{p.title}</span>
+                        {p.sub && <span className="block truncate text-[12.5px] leading-[17px] text-faint max-md:text-[13.5px]">{p.sub}</span>}
+                      </span>
+                      <Check size={17} strokeWidth={2} className={cx("shrink-0", !on && "invisible")} aria-hidden />
+                    </button>
+                  );
+                })}
+              </div>
+            </Group>
+          ))}
+          <Problem text={error} />
+          <Group>
+            <KitCard>
+              <Line label="Add a computer" icon={<CirclePlus {...ICON} />} onClick={() => setAdding(true)} />
+              {teachOn && current && !onDevice && <Line label="Teach it a task" icon={<GraduationCap {...ICON} />} to={href({ view: "computers", computerId: current.id, teach: agent.id })} />}
+            </KitCard>
+          </Group>
+        </>
+      )}
+      <AiPlace agent={agent} device={device} canEdit={canEdit} />
+      <UseMyComputers agent={agent} nodes={nodes} />
       {adding && (
         <AddComputer
           devices={nodes}
@@ -189,25 +232,32 @@ export function RunsOn({ agent, nodes, problem, fix }: { agent: Agent; nodes: De
           onClose={() => setAdding(false)}
           onCreated={(c) => {
             setAdding(false);
-            void pick({ key: `c:${c.id}`, title: c.name, icon: null, nodeId: c.nodeId ?? null, how: { kind: "computer", id: c.id } });
+            void pick({ key: `c:${c.id}`, title: c.name, nodeId: c.nodeId ?? null, how: { kind: "computer", id: c.id } });
           }}
         />
       )}
-    </div>
+    </>
   );
+}
+
+function RunsIcon({ device }: { device: DeviceInfo | undefined }) {
+  const Icon = KIND_ICON[device?.effectiveKind ?? "personal"] ?? Laptop;
+  return <Icon {...ICON} />;
 }
 
 /** Its screen, small: click to watch (a computer that is off turns on first). */
 function ScreenTile({ computer }: { computer: ComputerInfo }) {
   const state = useComputerState(computer);
   const off = computer.kind === "vm" && computer.status === "stopped";
+  // nothing to say about one that's simply there
+  const word = off ? (computer.activity ? `Last used ${timeAgo(computer.activity.at)}` : "Starts when needed") : state.label === "Ready" ? null : state.label;
   return (
-    <div className="max-w-[360px] space-y-1.5">
-      <a href={href({ view: "computers", computerId: computer.id })} aria-label={off ? `Turn on and watch ${computer.name}` : `Watch ${computer.name}`} className="block overflow-hidden rounded-[14px]">
+    <Group label={computer.name} end={word ? <span className="as-group-end">{word}</span> : undefined}>
+      <a href={href({ view: "computers", computerId: computer.id })} aria-label={off ? `Turn on and watch ${computer.name}` : `Watch ${computer.name}`} className="block max-w-[300px] overflow-hidden rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {off ? (
           <div className="grid aspect-[16/10] place-items-center bg-neutral-800 text-white/85">
             <span className="flex flex-col items-center gap-1.5">
-              <Power size={22} strokeWidth={1.6} />
+              <Power size={22} strokeWidth={1.6} aria-hidden />
               <span className="text-[13px] font-semibold">Off</span>
             </span>
           </div>
@@ -215,8 +265,7 @@ function ScreenTile({ computer }: { computer: ComputerInfo }) {
           <ScreenThumb computer={computer} refreshMs={3000} />
         )}
       </a>
-      <p className="px-1 text-[13px] text-muted">{off ? (computer.activity ? `Last used ${timeAgo(computer.activity.at)}` : "Starts when needed") : state.label}</p>
-    </div>
+    </Group>
   );
 }
 
@@ -227,11 +276,8 @@ interface HarnessPlace {
   computerId: string | null;
 }
 
-/**
- * What goes with a computer for its AI: signing in there when it isn't (always shown, it's a fix),
- * and, in Advanced, whether the AI runs inside the computer or on the device.
- */
-function AiPlace({ agent, device, advanced }: { agent: Agent; device: DeviceInfo | undefined; advanced: boolean }) {
+/** Where its AI runs when it has a computer of its own (in there, or on the device), and signing it in there when it isn't. */
+function AiPlace({ agent, device, canEdit }: { agent: Agent; device: DeviceInfo | undefined; canEdit: boolean }) {
   const refreshAgents = useStore((s) => s.refreshAgents);
   const [info, setInfo] = useState<HarnessPlace | null>(null);
   const [busy, setBusy] = useState(false);
@@ -240,9 +286,8 @@ function AiPlace({ agent, device, advanced }: { agent: Agent; device: DeviceInfo
   useEffect(() => {
     api<HarnessPlace>("GET", `/api/agents/${agent.id}/harness`).then(setInfo, () => setInfo(null));
   }, [agent.id, agent.computerId, agent.settings.runIn, agent.harness]);
-  if (!info || !info.possible || !runsOnDevice(agent.harness) || !device) return null;
+  if (!info || !info.possible || !runsOnDevice(agent.harness) || !device || !canEdit) return null;
   const needsSignIn = info.inComputer && info.signedIn === false;
-  if (!advanced && !needsSignIn) return null;
 
   const set = async (runIn: "computer" | "device") => {
     setBusy(true);
@@ -269,45 +314,50 @@ function AiPlace({ agent, device, advanced }: { agent: Agent; device: DeviceInfo
     }
   };
   return (
-    <div className={CARD}>
-      {advanced && (
-        <Line label={`${label} runs`}>
+    <Group label={label}>
+      <KitCard>
+        <Line icon={<SquareTerminal {...ICON} />} label={`${label} runs`}>
           <select aria-label={`Where ${label} runs`} className={SELECT} disabled={busy} value={info.inComputer ? "computer" : "device"} onChange={(e) => void set(e.target.value as "computer" | "device")}>
-            <option value="computer">Inside its computer</option>
+            <option value="computer">In its computer</option>
             <option value="device">On {device.name}</option>
           </select>
         </Line>
-      )}
-      {needsSignIn && (
-        <Line grow label={`${label} isn't signed in`} warn>
-          <Button variant="primary" className="h-8!" disabled={busy} onClick={signIn}>
-            {busy ? <Loader2 size={14} className="animate-spin" /> : <KeyRound size={14} />} Sign in
-          </Button>
-        </Line>
-      )}
-      {error && <p className="px-3.5 py-2 text-[13px] text-bad">{error}</p>}
-    </div>
+        {needsSignIn && (
+          <Line icon={<KeyRound {...ICON} />} label={`${label} isn't signed in there`} warn>
+            <PillButton main disabled={busy} onClick={() => void signIn()}>
+              Sign in
+            </PillButton>
+          </Line>
+        )}
+      </KitCard>
+      <Problem text={error} />
+    </Group>
   );
 }
 
+const USE = [
+  ["off", "Off"],
+  ["ask", "Ask first"],
+  ["tell", "Always"],
+] as const;
+
 /**
- * Use my computers: which of your own computers it may use when a task needs your apps or sign-ins
- * there (Off, Ask first, Allowed). Not where it runs: a permission. Teach a task sits with it.
+ * Your computers: which of your own it may use when a task needs your files there, and whether it
+ * asks first. Not where it runs: a permission, and only yours to give.
  */
-function UseMyComputers({ agent, nodes, teach }: { agent: Agent; nodes: DeviceInfo[]; teach: string | null }) {
+function UseMyComputers({ agent, nodes }: { agent: Agent; nodes: DeviceInfo[] }) {
   const refreshAgents = useStore((s) => s.refreshAgents);
-  const [busy, setBusy] = useState(false);
+  const guest = useStore((s) => s.me?.role === "guest");
+  const [ahead, setAhead] = useState<Record<string, "ask" | "tell"> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const mine = nodes.filter((n) => n.mine);
-  const allowed = agent.settings.useDevices ?? {};
-  const on = mine.some((n) => allowed[n.id]);
-  const [open, setOpen] = useState(on);
-  useEffect(() => setOpen(on), [on]);
-  const [howTo, setHowTo] = useState<string | null>(null);
-  if (!mine.length && !teach) return null;
-  const screenOn = (n: DeviceInfo) => !!n.capabilities?.screen.ok && !n.capabilities.screen.off;
-  const save = async (next: Record<string, "ask" | "tell">) => {
-    setBusy(true);
+  const mine = nodes.filter((n) => n.mine && n.effectiveKind !== "thin");
+  const allowed: Record<string, "ask" | "tell" | undefined> = ahead ?? agent.settings.useDevices ?? {};
+  if (!mine.length || guest) return null;
+  const set = async (nodeId: string, how: (typeof USE)[number][0]) => {
+    const next = { ...(ahead ?? agent.settings.useDevices) };
+    if (how === "off") delete next[nodeId];
+    else next[nodeId] = how;
+    setAhead(next);
     setError(null);
     try {
       await api("PATCH", `/api/agents/${agent.id}`, { settings: { useDevices: next } });
@@ -315,72 +365,28 @@ function UseMyComputers({ agent, nodes, teach }: { agent: Agent; nodes: DeviceIn
     } catch (e) {
       setError((e as Error).message);
     } finally {
-      setBusy(false);
+      setAhead(null);
     }
   };
-  const set = (nodeId: string, how: "off" | "ask" | "tell") => {
-    const next = { ...allowed };
-    if (how === "off") delete next[nodeId];
-    else next[nodeId] = how;
-    void save(next);
-  };
-  const toggle = (value: boolean) => {
-    setOpen(value);
-    if (!value && on) {
-      const next = { ...allowed };
-      for (const n of mine) delete next[n.id];
-      void save(next);
-    }
-  };
+  const icons = mine.map((n) => KIND_ICON[n.effectiveKind ?? "personal"] ?? Laptop);
+  const own = distinct(icons);
   return (
-    <div className={CARD}>
-      {mine.length > 0 && (
-        <Line label="Use my computers">
-          {error && (
-            <span className="truncate text-bad" title={error}>
-              {error}
-            </span>
-          )}
-          <Toggle label="Use my computers" on={open} disabled={busy} onChange={toggle} />
-        </Line>
-      )}
-      {open &&
-        mine.map((n) =>
-          screenOn(n) ? (
-            <Line key={n.id} label={n.name} icon={<Laptop size={16} />}>
-              <div role="radiogroup" aria-label={n.name} className="flex shrink-0 rounded-lg bg-chip p-0.5">
-                {(
-                  [
-                    ["off", "Off"],
-                    ["ask", "Ask first"],
-                    ["tell", "Allowed"],
-                  ] as const
-                ).map(([how, label]) => {
-                  const picked = (allowed[n.id] ?? "off") === how;
-                  return (
-                    <button key={how} role="radio" aria-checked={picked} disabled={busy} onClick={() => !picked && set(n.id, how)} className={cx("h-7 rounded-md px-2.5 text-xs", picked ? "bg-panel font-semibold text-ink shadow-sm" : "text-muted hover:text-ink")}>
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
+    <Group label="Your computers it may use">
+      <KitCard>
+        {mine.map((n, i) => {
+          const Icon = icons[i]!;
+          const how: (typeof USE)[number][0] = allowed[n.id] ?? "off";
+          // its files are one switch at the computer itself
+          const shut = n.capabilities?.files === false;
+          const why = shut ? "Its files are closed to agents" : !n.online ? "Offline" : undefined;
+          return (
+            <Line key={n.id} icon={own ? <Icon {...ICON} /> : undefined} label={n.name} sub={why} value={shut && how === "off" ? "Off" : undefined}>
+              {(!shut || how !== "off") && <Seg label={`${agent.name} on ${n.name}`} value={how} options={USE} onChange={(v) => v !== how && void set(n.id, v)} />}
             </Line>
-          ) : (
-            n.capabilities?.screen.ok === false && !n.capabilities.screen.off ? (
-              <Line key={n.id} label={n.name} icon={<Laptop size={16} />} value="No screen" />
-            ) : (
-              <div key={n.id}>
-                <Line label={n.name} icon={<Laptop size={16} />} value={howTo === n.id ? "Hide" : "Turn on"} onClick={() => setHowTo(howTo === n.id ? null : n.id)} />
-                {howTo === n.id && (
-                  <p className="px-3.5 pb-3 text-[13px] text-muted">
-                    Only someone at {n.name} can turn its screen on. There, click Bubble AI in the {n.capabilities?.platform === "darwin" ? "menu bar" : "tray"} and tick <span className="text-ink">Let Me Use This Screen</span>.
-                  </p>
-                )}
-              </div>
-            )
-          ),
-        )}
-      {teach && <Line label="Teach a task" to={teach} />}
-    </div>
+          );
+        })}
+      </KitCard>
+      <Problem text={error} />
+    </Group>
   );
 }

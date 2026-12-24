@@ -18,6 +18,11 @@ describe("plain words for what an agent is doing", () => {
     expect(workKind("something_unknown")).toBe("other");
   });
 
+  it("using a saved password isn't searching memory", () => {
+    expect(["vault_run", "vault_fetch", "vault_list", "vault_read"].map((n) => workKind(`mcp__wisp__${n}`))).toEqual(["command", "browse", "other", "other"]);
+    expect(activityPhrase("mcp__wisp__memory_write")).toBe("updating memory");
+  });
+
   it("folds repeated work into steps, the last one live", () => {
     const steps = workSteps(["Read", "Read", "Edit", "mcp__wisp__memory_search"], true);
     expect(steps.map((s) => s.text)).toEqual(["Read 2 files", "Edited files", "Searching memory"]);

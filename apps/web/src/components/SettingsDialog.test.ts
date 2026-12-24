@@ -67,5 +67,9 @@ describe("the Settings pop-up", () => {
     // a search with words in it clears first; an empty one closes
     expect(escapeCloses(key("Escape", { tagName: "INPUT", type: "search", value: "voice" }), false)).toBe(false);
     expect(escapeCloses(key("Escape", { tagName: "INPUT", type: "search", value: "" }), false)).toBe(true);
+    // unsaved words in a box marked as a draft aren't thrown away; other text boxes close as before
+    expect(escapeCloses(key("Escape", { tagName: "TEXTAREA", value: "{}", dataset: { draft: "" } }), false)).toBe(false);
+    expect(escapeCloses(key("Escape", { tagName: "TEXTAREA", value: "", dataset: { draft: "" } }), false)).toBe(true);
+    expect(escapeCloses(key("Escape", { tagName: "TEXTAREA", value: "{}", dataset: {} }), false)).toBe(true);
   });
 });

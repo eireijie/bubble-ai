@@ -57,26 +57,22 @@ const byTestId = (nodes: any[], id: string) => nodes.find((n) => n.props?.["data
 const menuLabels = (nodes: any[]) => (nodes.find((n) => Array.isArray(n.props?.items))?.props.items as { label: string }[]).map((i) => i.label);
 const button = (nodes: any[], text: string) => nodes.find((n) => n.props?.children === text && n.props?.onClick);
 
-describe("the Computers page and a computer's sheet", () => {
+describe("the Computers page and a computer's page", () => {
   it("shows only the grid at the bare address", () => {
     const page = ComputersView({ computerId: null, teach: null }) as any;
     expect(page.type.name).toBe("ComputersHome");
-    expect(page.props.open).toBeUndefined();
-    expect(page.props.children).toBeFalsy();
   });
 
-  it("opens a computer's sheet beside the grid at the computer's address", () => {
+  it("opens a computer on its own page, without the list, at the computer's address", () => {
     const page = ComputersView({ computerId: "computer", teach: null }) as any;
-    expect(page.type.name).toBe("ComputersHome");
-    expect(page.props.open).toBe("c:computer");
-    expect(page.props.children.type.name).toBe("ComputerSheet");
-    expect(page.props.children.props.target).toMatchObject({ kind: "computer", computer: { id: "computer" } });
+    expect(page.type.name).toBe("ComputerSheet");
+    expect(page.props.target).toMatchObject({ kind: "computer", computer: { id: "computer" } });
   });
 
-  it("opens a device's sheet at the device's address (still loading until the devices arrive)", () => {
+  it("opens a device's page at the device's address (still loading until the devices arrive)", () => {
     const page = ComputersView({ computerId: null, teach: null, deviceId: "mac" }) as any;
-    expect(page.props.open).toBe("d:mac");
-    expect(page.props.children.props.target.kind).toBe("loading");
+    expect(page.type.name).toBe("ComputerSheet");
+    expect(page.props.target.kind).toBe("loading");
   });
 
   it("gives teaching a task the live view", () => {

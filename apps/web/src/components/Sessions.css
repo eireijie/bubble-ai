@@ -1,0 +1,61 @@
+/* Sessions beside the chat, and the phone's page and menu of them, at the boards' sizes. Nothing here moves. */
+.ses-panel { display: flex; flex-direction: column; flex: none; width: 360px; min-height: 0; box-sizing: border-box; padding: 16px 14px 0; border-left: 1px solid var(--side-line, var(--line)); background: var(--side-tint, var(--app)); }
+.ses-top { display: flex; align-items: center; gap: 8px; flex: none; height: 36px; padding-left: 10px; }
+.ses-top h1 { flex: 1; margin: 0; font-size: 17px; line-height: 24px; font-weight: 650; }
+.ses-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: max(16px, env(safe-area-inset-bottom)); }
+.ses-label { margin: 0; padding: 18px 12px 6px; font-size: 13px; line-height: 18px; font-weight: 400; color: var(--faint); }
+.ses-list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ses-row { display: flex; align-items: center; gap: 13px; min-height: 58px; padding: 0 12px; border-radius: 12px; color: var(--ink); text-decoration: none; outline: none; }
+.ses-row:hover { background: var(--kit-hover); }
+.ses-row[aria-current="page"] { background: var(--selected); }
+.ses-row:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.ses-name { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 14px; line-height: 19px; }
+.ses-line { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; line-height: 17px; }
+.ses-when { flex: none; font-size: 12.5px; color: var(--faint); }
+.ses-row .tabular-nums { font-size: 12.5px; }
+.ses-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--wisp); }
+
+.ses-page { display: flex; flex: 1; flex-direction: column; min-height: 0; background: var(--panel); }
+.ses-bar { display: flex; align-items: center; gap: 10px; flex: none; padding: max(12px, env(safe-area-inset-top)) 18px 4px; }
+.ses-bar h1 { flex: 1; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: center; font-size: 18px; font-weight: 650; }
+.ses-page .ses-scroll { padding: 0 16px max(24px, env(safe-area-inset-bottom)); }
+.ses-page .ses-label { padding: 18px 16px 8px; font-size: 14px; }
+.ses-page .ses-list { gap: 0; }
+.ses-page .ses-row { min-height: 62px; padding: 8px 16px; border-radius: 0; }
+.ses-page .ses-row[aria-current="page"] { background: none; }
+.ses-page li:first-child > .ses-row { border-radius: 14px 14px 0 0; }
+.ses-page li:last-child > .ses-row { border-bottom-left-radius: 14px; border-bottom-right-radius: 14px; }
+.ses-page .ses-name { font-size: 16px; line-height: 21px; }
+.ses-page .ses-line { font-size: 14px; line-height: 18px; }
+.ses-page .ses-row:has(> :first-child:not(span.min-w-0)) { min-height: 76px; }
+
+/* the round button and its count */
+.ses-count { position: absolute; top: -5px; right: -5px; min-width: 18px; height: 18px; box-sizing: border-box; padding: 0 5px; border-radius: 9px; background: var(--wisp); color: var(--wisp-ink); font-size: 11.5px; line-height: 18px; font-weight: 700; text-align: center; pointer-events: none; box-shadow: 0 0 0 2px var(--panel); }
+.ses-back { position: fixed; inset: 0; z-index: 30; background: rgb(0 0 0 / 0.4); }
+.ses-menu { position: absolute; top: calc(100% + 12px); right: 0; z-index: 31; width: min(300px, calc(100vw - 32px)); max-height: 70vh; overflow-y: auto; box-sizing: border-box; padding: 6px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: 0 18px 50px rgb(0 0 0 / 0.18); }
+:root[data-mode="dark"] .ses-menu { background: color-mix(in srgb, var(--selected) 82%, var(--panel)); box-shadow: 0 18px 50px rgb(0 0 0 / 0.55); }
+.ses-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 12px; background: none; color: var(--ink); font-size: 16px; line-height: 21px; text-align: left; outline: none; cursor: pointer; }
+.ses-item.is-session { min-height: 60px; }
+.ses-item[aria-checked="true"] { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.ses-item:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+
+.ses-new { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; min-height: 0; overflow-y: auto; padding: var(--chat-top) 28px 0; text-align: center; }
+.ses-new h2 { margin: 0 0 10px; font-size: 20px; line-height: 26px; font-weight: 650; }
+.ses-new p { margin: 0; font-size: 16px; line-height: 23px; color: var(--muted); }
+
+.ses-steps { width: 100%; max-width: 380px; box-sizing: border-box; padding: 14px 18px; border-radius: 18px; background: var(--bubble-them); }
+.ses-steps ul { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.ses-steps li { display: flex; align-items: center; gap: 11px; min-height: 18px; font-size: 14px; line-height: 20px; }
+.ses-steps li > svg { flex: none; }
+.ses-on { flex: none; width: 8px; height: 8px; margin: 0 3.5px; border-radius: 50%; background: var(--wisp); }
+.ses-acts { display: flex; gap: 8px; margin-top: 14px; }
+
+@media (max-width: 767px) {
+  .ses-steps { max-width: none; }
+  .ses-steps li { font-size: 15px; }
+  .ses-acts > * { flex: 1; }
+}
+/* a narrow window: the panel lies over the chat instead of squeezing it */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .ses-panel { position: absolute; top: 0; right: 0; bottom: 0; z-index: 40; background: var(--panel); box-shadow: 0 18px 60px rgb(0 0 0 / 0.18); }
+}

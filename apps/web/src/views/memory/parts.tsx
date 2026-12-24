@@ -142,7 +142,7 @@ export function whoIs(author: string, agents: Agent[], members: Member[], size =
   return { name: author, avatar: <UserAvatar name={author} photo={members.find((m) => m.name === author)?.photo ?? null} size={size} /> };
 }
 
-/** "agents/agt_x" → "Ghosty's notes", "people/<me>" → "My notes", plain folders as written. */
+/** "agents/agt_x" → "Scout", "people/<me>" → "Only you", plain folders as written. */
 export function useFolderLabel() {
   const agents = useStore((s) => s.agents);
   const members = useStore((s) => s.members);
@@ -152,18 +152,18 @@ export function useFolderLabel() {
     if (m) {
       if (m[1] === "agents") {
         const a = agents.find((x) => x.id === m[2]);
-        return a ? `${a.name}'s notes` : "A removed agent's notes";
+        return a ? a.name : "Removed agent";
       }
-      if (m[2] === meId) return "My notes";
+      if (m[2] === meId) return "Only you";
       const p = members.find((x) => x.id === m[2]);
-      return p ? `${p.name}'s notes` : "Someone's notes";
+      return p ? p.name : "Someone";
     }
     const top: Record<string, string> = { shared: "Shared", teams: "Teams", groups: "Groups", people: "People", agents: "Agents" };
     return top[seg] ?? seg;
   };
 }
 
-/** A path's folders, with "agents/<id>" and "people/<id>" kept as one step ("Ghosty's notes"). */
+/** A path's folders, with "agents/<id>" and "people/<id>" kept as one step ("Scout"). */
 export function folderSteps(path: string): string[] {
   const parts = path.split("/").filter(Boolean);
   if ((parts[0] === "agents" || parts[0] === "people") && parts.length > 1) return [`${parts[0]}/${parts[1]}`, ...parts.slice(2)];

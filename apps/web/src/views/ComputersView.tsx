@@ -38,7 +38,7 @@ function useWatchedAgent(): string | null {
 
 /**
  * Computers: one page of tiles. #/computers/<id> and #/computers/d/<nodeId> open that computer's
- * sheet beside the grid; #/computers/<id>/watch (and teaching a task) is its live view, which
+ * own page; #/computers/<id>/watch (and teaching a task) is its live view, which
  * gets the whole area.
  */
 export function ComputersView({ computerId, teach, deviceId }: { computerId: string | null; teach: string | null; deviceId?: string | null }) {
@@ -59,11 +59,7 @@ export function ComputersView({ computerId, teach, deviceId }: { computerId: str
   if (selected && (teach || watching)) return <ComputerLive key={selected.id} computer={selected} devices={nodes} teach={teach} screenOf={teach ? null : watchedScreen} />;
 
   const target = sheetTarget({ computerId, deviceId }, nodes, computers, computersChecked);
-  return (
-    <ComputersHome nodes={nodes} open={target?.key}>
-      {target && <ComputerSheet key={target.key} target={target} refresh={refreshNodes} />}
-    </ComputersHome>
-  );
+  return target ? <ComputerSheet key={target.key} target={target} refresh={refreshNodes} /> : <ComputersHome nodes={nodes} />;
 }
 
 // --- adding a computer ------------------------------------------------------------------------------

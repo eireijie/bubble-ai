@@ -44,26 +44,52 @@ const toggle = (html: string, label: string) => html.match(new RegExp(`<button[^
 const DISABLED = ' disabled=""';
 const inOrder =(html: string, words: string[]) => words.map((w) => html.indexOf(w)).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]));
 
-describe("a computer's sheet", () => {
-  it("explains device execution without offering host control",()=>{signIn();const html=sheet({key:"d:mac",kind:"device",node:mac()});expect(html).toContain("This device runs AI tools");expect(html).toContain("Personal screen, keyboard and shell control are unavailable");for(const text of [">Watch<",">Take over<","See and use the screen","Run commands and files"])expect(html).not.toContain(text);expect(html).toContain(">More<");});
+describe("a computer's page", () => {
+  it("never offers host control of a device", () => {
+    signIn();
+    const html = sheet({ key: "d:mac", kind: "device", node: mac() });
+    for (const text of [">Watch<", ">Take over<", "See and use the screen", "Run commands and files"]) expect(html).not.toContain(text);
+    expect(html).toContain('aria-label="More"');
+  });
 
-  it("does not expose a switch to restore legacy personal control",()=>{signIn();for(const role of ["screen","vms","headless"] as const){const html=sheet({key:"d:mac",kind:"device",node:mac({role})});expect(toggle(html,"Run commands and files")).toBe("");expect(toggle(html,"See and use the screen")).toBe("");}});
+  it("does not expose a switch to restore legacy personal control", () => {
+    signIn();
+    for (const role of ["screen", "vms", "headless"] as const) {
+      const html = sheet({ key: "d:mac", kind: "device", node: mac({ role }) });
+      expect(toggle(html, "Run commands and files")).toBe("");
+      expect(toggle(html, "See and use the screen")).toBe("");
+    }
+  });
 
-  it("never offers host control for another person's or offline devices",()=>{signIn();for(const node of [mac({mine:false}),mac({online:false})]){const html=sheet({key:"d:mac",kind:"device",node});expect(html).not.toContain(">Watch<");expect(html).not.toContain(">Take over<");}});
+  it("never offers host control for another person's or offline devices", () => {
+    signIn();
+    for (const node of [mac({ mine: false }), mac({ online: false })]) {
+      const html = sheet({ key: "d:mac", kind: "device", node });
+      expect(html).not.toContain(">Watch<");
+      expect(html).not.toContain(">Take over<");
+    }
+  });
 
   it("says offline with when it was last seen, and offers Retry", () => {
     signIn();
-    const html = sheet({ key: "d:mac", kind: "device", node: mac({ online: false }) });
-    expect(html).toContain("Offline. Never connected");
-    expect(html).toContain(">Retry<");
+    const never = sheet({ key: "d:mac", kind: "device", node: mac({ online: false }) });
+    expect(never).toContain("Never connected");
+    expect(never).toContain(">Retry<");
+    expect(sheet({ key: "d:mac", kind: "device", node: mac({ online: false, lastSeen: "2020-01-05T12:00:00Z" }) })).toMatch(/Offline since [^<]*5/);
   });
 
-  it("preserves dedicated VM viewing and takeover",()=>{signIn();const html=sheet({key:"c:desk",kind:"computer",computer:vm,host:mac()});expect(inOrder(html,["Bubble AI computer",">Watch<",">Take over<","Dedicated computer",">More<"])).toBe(true);expect(html).toContain("Asleep. Wakes when needed.");expect(html).not.toContain("Ask me");});
+  it("preserves dedicated VM viewing and takeover", () => {
+    signIn();
+    const html = sheet({ key: "c:desk", kind: "computer", computer: vm, host: mac() });
+    expect(inOrder(html, ["Bubble AI computer", ">Watch<", ">Take over<", "Own desktop", "Runs on", "Activity"])).toBe(true);
+    expect(html).toContain('aria-label="More"');
+    expect(html).not.toContain("Ask me");
+  });
 
-  it("gives paired phones their own sheet, and says so when a computer is gone", () => {
+  it("gives paired phones their own page, and says so when a computer is gone", () => {
     signIn();
     const phones = sheet({ key: "phones", kind: "phones" });
-    expect(inOrder(phones, ["Paired", "Pair a phone", "Phone sign-ins"])).toBe(true);
+    expect(inOrder(phones, ["Phone", "Pair a phone", "Phone sign-ins"])).toBe(true);
     expect(sheet({ key: "c:nope", kind: "gone" })).toContain("That computer is gone.");
   });
 });
@@ -77,7 +103,6 @@ describe("a computer that won't start, or whose screen is off", () => {
   it("says why in plain words, with Try again, and keeps the device's words under Details", () => {
     signIn();
     const html = sheet({ key: "c:desk", kind: "computer", computer: broken });
-    expect(html).toContain("Couldn&#x27;t start");
     expect(html).toContain("Couldn&#x27;t reach the internet while setting it up.");
     expect(html).toContain(">Try again<");
     expect(inOrder(html, ["Details", "EAI_AGAIN"])).toBe(true);
@@ -94,9 +119,10 @@ describe("a computer that won't start, or whose screen is off", () => {
     const screen = { ...vm, id: "scr", kind: "device", name: "This Mac", status: "ready" } as ComputerInfo;
     for (const target of [{ key: "d:mac", kind: "device" as const, node }, { key: "d:mac", kind: "device" as const, node, screen }]) {
       const html = sheet(target);
-      expect(html).toContain("Personal screen, keyboard and shell control are unavailable");
       expect(button(html, "Watch")).toBe("");
     }
+    // a screen with no device page of its own says why there's nothing to watch
+    expect(sheet({ key: "c:scr", kind: "computer", computer: screen, host: node })).toContain("This Mac&#x27;s screen is off.");
   });
 
   it("knows when the live view has nothing to show, and when thumbnails shouldn't ask", () => {
@@ -127,12 +153,12 @@ describe("the Computers page", () => {
     for (const gone of ["Cloud computers", "online", "Your screen", "Phones"]) expect(html).not.toContain(gone);
   });
 
-  it("opens the computer's sheet beside the grid", () => {
+  it("opens a computer on its own page, without the list, with a way back", () => {
     signIn();
     initial.computers = [vm];
     const html = renderToStaticMarkup(createElement(ComputersView, { computerId: "desk", teach: null }));
-    expect(html).toContain('aria-label="Computer details"');
-    expect(html).toContain('aria-current="page"');
-    expect(inOrder(html, [">Watch<", ">Take over<", "Dedicated computer"])).toBe(true);
+    expect(html).toContain('aria-label="Back to Computers"');
+    expect(html).not.toContain('aria-label="Add a computer or phone"');
+    expect(inOrder(html, [">Watch<", ">Take over<", "Own desktop"])).toBe(true);
   });
 });

@@ -205,7 +205,6 @@ export function DocView({ entry, who, version, onBack, changed }: DocViewProps) 
 
   const run = (c: Command) => surface.current?.command(c);
   const trail = crumbs(entry.path, who);
-  if (trail.length) trail[trail.length - 1] = { ...trail[trail.length - 1], name: displayName(entry.name) };
   const words = saveWords(state.state, state.message);
   const resolve = (c: Choice) => void saver.current?.resolve(c).then(changed, fail);
 

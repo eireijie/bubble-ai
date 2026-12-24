@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from "react";
 import { Button, Input, Modal, Textarea, cx } from "../../components/ui.tsx";
-import { PLAIN_ATTRS, SECRET_ATTRS, addKey, addLogin, addNote, editEntry, problem, replaceNote, replacePassword, replaceValue, setPhoneCode, type Checked, type Entry, type FieldErrors } from "./logic.ts";
+import { PLAIN_ATTRS, SECRET_ATTRS, addKey, addLogin, addNote, editEntry, problem, setLoginCode, valueField, type Checked, type Entry, type FieldErrors } from "./logic.ts";
 
 /** One small form in a pop-up: the fewest fields for one job. */
 export interface Field {
@@ -12,7 +12,6 @@ export interface Field {
   area?: boolean;
   placeholder?: string;
   initial?: string;
-  hint?: string;
   inputMode?: "url" | "text" | "email";
 }
 
@@ -57,19 +56,26 @@ export function addSpec(kind: FormKind): FormSpec {
   return { ...base, title: "Add a note", fields: [{ key: "name", label: "Name", placeholder: "Alarm code" }, { key: "body", label: "Note", area: true }], check: addNote };
 }
 
-export function changeSpec(e: Entry, what: "edit" | "password" | "note" | "totp" | { key: string }): FormSpec {
+/** An empty secret field in the Edit form: what's saved stays. */
+const KEEP = "Leave empty to keep it";
+
+export function changeSpec(e: Entry, what: "edit" | "totp"): FormSpec {
   const base = { submit: "Save", method: "PATCH" as const, itemId: e.id };
-  if (what === "password") return { ...base, title: "New password", fields: [{ key: "password", label: "Password", secret: true }], check: replacePassword };
-  if (what === "note") return { ...base, title: "Replace the note", fields: [{ key: "body", label: "Note", area: true }], check: replaceNote };
-  if (what === "totp") return { ...base, title: e.hasTotp ? "Replace the phone code" : "Set up the phone code", fields: [{ key: "totp", label: "Setup key or otpauth link", secret: true }], check: setPhoneCode };
-  if (what !== "edit") return { ...base, title: `Replace ${what.key}`, fields: [{ key: "value", label: what.key, secret: true }], check: (v) => replaceValue(e, what.key, v) };
+  if (what === "totp") return { ...base, title: e.hasTotp ? "Replace the login code" : "Add the login code", fields: [{ key: "totp", label: "Setup key from the site", secret: true }], check: setLoginCode };
   return {
     ...base,
     title: `Edit ${e.name}`,
     fields: [
       { key: "name", label: "Name", initial: e.name },
-      ...(e.type === "login" ? [{ key: "site", label: "Website", initial: e.site ?? "", inputMode: "url" as const }, { key: "username", label: "Username or email", initial: e.username ?? "" }] : []),
-      ...(e.type === "credential" ? [{ key: "hosts", label: "Website it's for", initial: e.hosts.join(", "), inputMode: "url" as const }] : []),
+      ...(e.type === "login"
+        ? [
+            { key: "site", label: "Website", initial: e.site ?? "", inputMode: "url" as const },
+            { key: "username", label: "Username or email", initial: e.username ?? "" },
+            { key: "password", label: "New password", secret: true, placeholder: KEEP },
+          ]
+        : []),
+      ...(e.type === "credential" ? [{ key: "hosts", label: "Website it's for", initial: e.hosts.join(", "), inputMode: "url" as const }, ...e.keys.map((k) => ({ key: valueField(k), label: `New ${k}`, secret: true, placeholder: KEEP }))] : []),
+      ...(e.type === "note" ? [{ key: "body", label: "New note", area: true, placeholder: KEEP }] : []),
     ],
     check: (v) => editEntry(e, v),
   };

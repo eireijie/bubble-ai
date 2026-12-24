@@ -1,0 +1,34 @@
+/* The model menu, at the board's sizes. It opens and closes at once. */
+.mm-row { min-width: 0; }
+.mm-back { position: fixed; inset: 0; z-index: 70; }
+.mm { position: fixed; z-index: 71; display: flex; flex-direction: column; box-sizing: border-box; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); box-shadow: 0 18px 50px rgb(0 0 0 / 0.18); }
+:root[data-mode="dark"] .mm { background: color-mix(in srgb, var(--selected) 82%, var(--panel)); box-shadow: 0 18px 50px rgb(0 0 0 / 0.55); }
+.mm-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.mm-item { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 8px; border: 0; border-radius: 9px; background: none; color: inherit; font-size: 14px; text-align: left; outline: none; cursor: pointer; }
+.mm-item:hover, .mm-item:focus-visible { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+.mm-item.is-on { background: var(--wisp-soft); }
+.mm-item:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
+.mm-tick { display: grid; place-items: center; flex: none; width: 18px; color: var(--wisp-strong); }
+.mm-words { flex: none; max-width: 55%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; color: var(--muted); }
+.mm-line { height: 1px; margin: 5px 8px; background: var(--line); }
+.mm-none { margin: 0; padding: 8px 12px; font-size: 13px; color: var(--muted); }
+.mm-search { display: flex; flex: none; align-items: center; gap: 8px; height: 34px; margin-bottom: 4px; padding: 0 10px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--muted); }
+.mm-search > input { flex: 1; min-width: 0; border: 0; background: none; color: var(--ink); font-size: 14px; outline: none; }
+.mm-search:focus-within { box-shadow: inset 0 0 0 2px var(--ring); }
+.mm-type { display: flex; flex-direction: column; gap: 10px; padding: 8px; font-size: 13px; }
+.mm-type label { display: flex; flex-direction: column; gap: 6px; color: var(--muted); }
+.mm-type input { height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--kit-well); color: var(--ink); font-size: 14px; outline: none; }
+.mm-type input:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
+.mm-type p { margin: 0; }
+.mm-type .kit-pill { align-self: flex-end; }
+
+@media (max-width: 767px) {
+  .mm-back { background: rgb(0 0 0 / 0.45); }
+  .mm { border-radius: 18px; }
+  .mm-item { height: 44px; padding: 0 14px 0 10px; border-radius: 12px; font-size: 16px; }
+  .mm-words { font-size: 14px; }
+  .mm-line { margin: 5px 10px; }
+  .mm-search { height: 44px; }
+  .mm-search > input, .mm-type input { font-size: 16px; }
+  .mm-type input { height: 44px; }
+}

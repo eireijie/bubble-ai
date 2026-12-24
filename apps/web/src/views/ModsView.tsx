@@ -1,120 +1,440 @@
-import { useEffect, useRef, useState } from "react";
-import { ModPackage, type InstalledMod, type ModCapability, type ModOutput } from "@bubble-ai/core";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { BarChart3, BookOpen, Calculator, CalendarDays, ChevronLeft, CircleAlert, ClipboardPaste, Code, CupSoda, Download, FileUp, Flag, Gem, Heart, Leaf, ListChecks, Mail, Map as MapIcon, MoreHorizontal, Music, NotebookPen, Pencil, Plus, Puzzle, Search, Share2, Shapes, Sparkles, Star, Timer, Trash2, Wallet, Wheat, Wrench, type LucideIcon } from "lucide-react";
 import { api } from "../api.ts";
 import { goBack } from "../router.ts";
 import { useStore } from "../store.ts";
 import { saveBlob } from "../save.ts";
 import { RemoveConfirm } from "../components/MarketParts.tsx";
+import { useInPopup } from "../components/SettingsDialog.tsx";
+import { AgentAvatar, Menu, cx } from "../components/ui.tsx";
+import { KitCard, KitRow, Label, PillButton, PopTop, RoundButton, Switch } from "../components/kit.tsx";
+import { CAN, EXAMPLE, MAX_FILE, madeBy, readPackage, shortText, toolIcons, type InstalledMod, type ModCapability, type ModOutput, type ModPackage, type ToolIcon } from "./community.ts";
+import "./community.css";
 
-const STARTER: ModPackage = {
-  format: "bubble-mod", apiVersion: 1, id: "community.focus-counter", name: "Focus counter", publisher: "Your community", version: "1.0.0",
-  description: "Count completed focus sessions. A small editable mod with no memory permissions.", capabilities: [],
-  code: '(input) => { const count = Number(input.state || 0) + (input.event === "done" ? 1 : 0); return { title: "A little progress, every day", text: count + " focus sessions completed", state: count, actions: [{id:"done",label:"Finished a session"}] }; }',
+const ICONS: Record<ToolIcon, LucideIcon> = {
+  wheat: Wheat, timer: Timer, notes: NotebookPen, calculator: Calculator, calendar: CalendarDays, mail: Mail, money: Wallet, list: ListChecks, chart: BarChart3, search: Search, map: MapIcon, music: Music, heart: Heart,
+  puzzle: Puzzle, wrench: Wrench, star: Star, flag: Flag, leaf: Leaf, cup: CupSoda, gem: Gem, shapes: Shapes,
 };
-const CAPABILITY: Record<ModCapability, string> = { "memory.search": "Search notes this caller can read", "memory.read": "Read notes this caller can read", "memory.write": "Create or edit notes this caller can edit" };
-const field = "w-full rounded-lg border border-line bg-card p-3 text-sm outline-none focus:border-ring";
-const button = "rounded-lg border border-line px-3 py-2 text-sm font-medium hover:bg-hover disabled:opacity-40";
+const CAN_ICON: Record<ModCapability, LucideIcon> = { "memory.search": Search, "memory.read": BookOpen, "memory.write": Pencil };
+const line = { size: 18, strokeWidth: 1.8, "aria-hidden": true } as const;
 
-export function ModsView() {
-  const owner = useStore(s => s.me?.role === "owner");
-  const agents = useStore(s => s.agents);
-  const [mods, setMods] = useState<InstalledMod[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [source, setSource] = useState("");
-  const [draft, setDraft] = useState<ModPackage | null>(null);
-  const [grants, setGrants] = useState<ModCapability[]>([]);
-  const [agentIds, setAgentIds] = useState<string[]>([]);
-  const [selected, setSelected] = useState<InstalledMod | null>(null);
+/** What the page shows besides the list: a package to look over, a box to paste one in, or a tool's code. */
+type Step = { kind: "look"; pkg: ModPackage; was: InstalledMod | null } | { kind: "paste"; text: string; was: InstalledMod | null } | { kind: "code"; pkg: ModPackage; hash?: string; back: Step | null };
+
+function Problem({ text, className }: { text: string | null; className?: string }) {
+  if (!text) return null;
+  return (
+    <p role="alert" className={cx("break-words px-1 text-[13px] text-bad", className)}>
+      {text}
+    </p>
+  );
+}
+
+/** Who may use a tool: a switch for each agent, or the names alone for people who can't change it. */
+function WhoRows({ ids, onChange }: { ids: string[]; onChange?: (id: string, on: boolean) => void }) {
+  const agents = useStore((s) => s.agents);
+  const shown = (onChange ? [...agents] : agents.filter((a) => ids.includes(a.id))).sort((a, b) => a.name.localeCompare(b.name));
+  if (!shown.length) return null;
+  return (
+    <>
+      <Label className="pb-[9px] pt-[22px]">Who can use it</Label>
+      <KitCard>
+        {shown.map((a) => (
+          <KitRow key={a.id} icon={<AgentAvatar agent={a} size={26} interactive={false} />} label={a.name} end={onChange ? <Switch on={ids.includes(a.id)} onChange={(on) => onChange(a.id, on)} label={`${a.name} can use it`} /> : null} />
+        ))}
+      </KitCard>
+    </>
+  );
+}
+
+/** What a tool may do with notes: only what it asked for, each off until someone turns it on. */
+function CanRows({ title, asks, grants, onChange }: { title: string; asks: ModCapability[]; grants: ModCapability[]; onChange?: (cap: ModCapability, on: boolean) => void }) {
+  const rows = CAN.filter(([cap]) => asks.includes(cap));
+  if (!rows.length) return null;
+  return (
+    <>
+      <Label className="pb-[9px] pt-[22px]">{title}</Label>
+      <KitCard>
+        {rows.map(([cap, words]) => {
+          const Icon = CAN_ICON[cap];
+          return <KitRow key={cap} icon={<Icon {...line} />} label={words} end={onChange ? <Switch on={grants.includes(cap)} onChange={(on) => onChange(cap, on)} label={words} /> : <span className="text-[13.5px] text-muted">{grants.includes(cap) ? "On" : "Off"}</span>} />;
+        })}
+      </KitCard>
+    </>
+  );
+}
+
+const flip = <T,>(list: T[], item: T, on: boolean) => (on ? [...list.filter((x) => x !== item), item] : list.filter((x) => x !== item));
+
+/** One tool, open: what it shows and asks for, live, then what it may do and who may use it. */
+function Tool({ mod, owner, back, onStep, onRemove, onSaved }: { mod: InstalledMod; owner: boolean; back?: () => void; onStep: (s: Step) => void; onRemove: () => void; onSaved: (m: InstalledMod) => void }) {
+  const { package: pkg } = mod;
   const [output, setOutput] = useState<ModOutput | null>(null);
   const [fields, setFields] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [removing, setRemoving] = useState<InstalledMod | null>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const load = () => api<InstalledMod[]>("GET", "/api/mods").then(setMods, e => setError(e.message));
-  useEffect(() => { void load(); }, []);
-  const preview = (text: string) => {
-    try { setDraft(ModPackage.parse(JSON.parse(text))); setSource(text); setGrants([]); setAgentIds([]); setError(null); }
-    catch { setError("That isn't a supported Bubble mod package (format bubble-mod, API version 1). Check its JSON and fields."); }
-  };
-  const install = async () => {
-    if (!draft || busy) return;
-    setBusy(true); setError(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saveProblem, setSaveProblem] = useState<string | null>(null);
+  const [published, setPublished] = useState(mod.published);
+  const [allowed, setAllowed] = useState({ grants: mod.grants, agentIds: mod.agentIds });
+  const latest = useRef(allowed);
+  const saving = useRef(Promise.resolve());
+
+  const run = async (event: string) => {
+    setBusy(true);
+    setProblem(null);
     try {
-      await api("POST", "/api/mods", { package: draft, grants, agentIds });
-      setDraft(null); setSource(""); await load();
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+      const r = await api<ModOutput>("POST", `/api/mods/${encodeURIComponent(pkg.id)}/run`, { event, fields: event === "open" ? {} : fields });
+      setOutput(r);
+      setFields(Object.fromEntries(r.fields.map((f) => [f.id, f.value])));
+    } catch (e) {
+      // a failed action keeps the tool as it was, with what you typed
+      const said = (e as Error).message;
+      setProblem(said.startsWith("This mod couldn't") ? "That didn't work. The tool may be broken." : said);
+    } finally {
+      setBusy(false);
+    }
   };
-  const run = async (mod: InstalledMod, event = "open") => {
-    if (busy) return;
-    setSelected(mod); setBusy(true); setError(null);
+  useEffect(() => void run("open"), []); // eslint-disable-line react-hooks/exhaustive-deps -- once per tool: the page keys it by id and code
+
+  // the switches save as they're flipped, one after another, so two quick ones both hold
+  const allow = (next: typeof allowed) => {
+    const before = latest.current;
+    latest.current = next;
+    setAllowed(next);
+    setSaveProblem(null);
+    saving.current = saving.current.then(async () => {
+      try {
+        onSaved(await api<InstalledMod>("POST", "/api/mods", { package: pkg, ...next }));
+      } catch (e) {
+        if (latest.current === next) {
+          latest.current = before;
+          setAllowed(before);
+        }
+        setSaveProblem((e as Error).message);
+      }
+    });
+  };
+  const publish = async () => {
     try {
-      const result = await api<ModOutput>("POST", `/api/mods/${encodeURIComponent(mod.package.id)}/run`, { event, fields: event === "open" ? {} : fields });
-      setOutput(result); setFields(Object.fromEntries(result.fields.map(f => [f.id, f.value])));
-    } catch (e) { setError((e as Error).message); setOutput(null); }
-    finally { setBusy(false); }
+      await api("POST", `/api/mods/${encodeURIComponent(pkg.id)}/publish`, {});
+      setPublished(true);
+      onSaved({ ...mod, published: true });
+    } catch (e) {
+      setSaveProblem((e as Error).message);
+    }
   };
-  const change = async (method: string, mod: InstalledMod, action?: string) => {
-    setBusy(true); setError(null);
-    try {
-      await api(method, `/api/mods/${encodeURIComponent(mod.package.id)}${action ? "/" + action : ""}`, {});
-      if (selected?.package.id === mod.package.id) { setSelected(null); setOutput(null); }
-      setRemoving(null); await load();
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
-  };
-  return <div className="min-h-0 flex-1 overflow-y-auto p-5 sm:p-7">
-    <div className="mx-auto max-w-3xl space-y-5">
-      <button type="button" className={button} onClick={() => goBack({ view: "marketplace" })}>Back</button>
-      <div><h1 className="text-2xl font-bold">Community mods</h1><p className="mt-2 text-sm leading-6 text-muted">Small tools made by you and the community. Code runs in a limited JavaScript sandbox, with the memory permissions you approve. Agents can use only mods assigned to them.</p></div>
-      {error && <p role="alert" className="rounded-xl border border-bad/40 p-3 text-sm text-bad">{error}</p>}
-      {owner && <div className="flex flex-wrap gap-2">
-        <input ref={input} type="file" accept=".json,application/json" className="hidden" onChange={async e => {
-          const file = e.target.files?.[0]; if (!file) return;
-          if (file.size > 80_000) { setError("Mod packages must be smaller than 80 KB."); return; }
-          try { preview(await file.text()); } catch (problem) { setError((problem as Error).message); } finally { e.target.value = ""; }
-        }} />
-        <button type="button" className={button} onClick={() => input.current?.click()}>Import package</button>
-        <button type="button" className={button} onClick={() => preview(JSON.stringify(STARTER, null, 2))}>Make a starter mod</button>
-      </div>}
-      {owner && <details className="rounded-xl border border-line p-4" open={!!draft || undefined}>
-        <summary className="cursor-pointer text-sm font-semibold">Paste or edit a package</summary>
-        <textarea aria-label="Mod package JSON" className={`${field} mt-3 min-h-48 font-mono text-xs`} value={source} onChange={e => { setSource(e.target.value); setDraft(null); }} spellCheck={false} />
-        <button type="button" className={`${button} mt-2`} onClick={() => preview(source)}>Review package</button>
-        {draft && <div className="mt-4 space-y-3 text-sm">
-          <h2 className="font-semibold">{draft.name} · {draft.version}</h2><p>{draft.description}</p><p className="text-muted">Publisher: {draft.publisher} (unverified). Review the source above. Updates require a new version and a new permission review. Your existing mod data is kept.</p>
-          <fieldset className="space-y-2"><legend className="mb-2 font-semibold">Approve memory access</legend>
-            {!draft.capabilities.length && <p className="text-muted">No memory access requested. Only its own saved state.</p>}
-            {draft.capabilities.map(cap => <label key={cap} className="flex items-start gap-2"><input type="checkbox" checked={grants.includes(cap)} onChange={e => setGrants(e.target.checked ? [...grants, cap] : grants.filter(g => g !== cap))} />{CAPABILITY[cap]}</label>)}
-          </fieldset>
-          <fieldset className="space-y-2"><legend className="mb-2 font-semibold">Agents allowed to run it (optional)</legend>
-            {agents.map(a => <label key={a.id} className="flex items-center gap-2"><input type="checkbox" checked={agentIds.includes(a.id)} onChange={e => setAgentIds(e.target.checked ? [...agentIds, a.id] : agentIds.filter(id => id !== a.id))} />{a.name}</label>)}
-          </fieldset>
-          <div className="flex gap-2"><button type="button" className={button} disabled={busy} onClick={() => void install()}>Install with these permissions</button><button type="button" className={button} onClick={() => setDraft(null)}>Cancel</button></div>
-        </div>}
-      </details>}
-      {mods === null ? <p role="status">Loading mods… <button type="button" className="underline" onClick={() => void load()}>Retry</button></p> : !mods.length ? <p className="rounded-xl border border-dashed border-line p-5 text-sm text-muted">No community mods yet. Try the starter, or import a package someone shared with you.</p> : <div className="space-y-3">
-        {mods.map(mod => <article key={mod.package.id} className="space-y-3 rounded-xl border border-line p-4">
-          <div><h2 className="font-semibold">{mod.package.name} <span className="text-xs text-muted">{mod.package.version}</span></h2><p className="mt-1 text-sm text-muted">{mod.package.description}</p></div>
-          <p className="break-all font-mono text-xs text-muted" title="Content fingerprint, not a verified publisher signature">SHA-256: {mod.hash}</p>
-          <p className="text-xs text-muted">Approved: {mod.grants.join(", ") || "own state only"} · {mod.agentIds.length} agents</p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} disabled={busy} onClick={() => void run(mod)}>Open</button>
-            <button type="button" className={button} onClick={() => saveBlob(new Blob([JSON.stringify(mod.package, null, 2)], { type: "application/json" }), `${mod.package.id}.bubble-mod.json`)}>Download package</button>
-            {owner && <><button type="button" className={button} onClick={() => { preview(JSON.stringify(mod.package, null, 2)); setGrants(mod.grants); setAgentIds(mod.agentIds); }}>Permissions and update</button><button type="button" className={button} disabled={busy || mod.published} onClick={() => void change("POST", mod, "publish")}>{mod.published ? "Published to this workspace" : "Publish to workspace registry"}</button><button type="button" className={button} onClick={() => setRemoving(mod)}>Uninstall</button></>}
+
+  const mi = { size: 16, strokeWidth: 1.8 };
+  const [first, ...rest] = output?.actions ?? [];
+  const beside = !!output && shortText(output.text) && !rest.length;
+  return (
+    <div className="com-tool">
+      <div className="mb-3.5 flex items-center gap-2">
+        {back && <RoundButton icon={<ChevronLeft size={20} aria-hidden />} label="Back to Community" onClick={back} />}
+        <h2 className="min-w-0 flex-1 truncate text-[18px] font-[650] leading-7">{pkg.name}</h2>
+        <Menu
+          align="right"
+          items={[
+            { label: "See the code", icon: <Code {...mi} />, onSelect: () => onStep({ kind: "code", pkg, hash: mod.hash, back: null }) },
+            { label: "Save as a file", icon: <Download {...mi} />, onSelect: () => saveBlob(new Blob([JSON.stringify(pkg, null, 2)], { type: "application/json" }), `${pkg.id}.bubble-mod.json`) },
+            ...(owner
+              ? [
+                  { label: "Change it", icon: <Pencil {...mi} />, onSelect: () => onStep({ kind: "paste", text: JSON.stringify(pkg, null, 2), was: mod }) },
+                  published ? { label: "Listed for your workspace", icon: <Share2 {...mi} />, checked: true, onSelect: () => {} } : { label: "List it for your workspace", icon: <Share2 {...mi} />, onSelect: () => void publish() },
+                  "divider" as const,
+                  { label: "Remove", icon: <Trash2 {...mi} />, danger: true, onSelect: onRemove },
+                ]
+              : []),
+          ]}
+          trigger={(open, toggle) => <RoundButton size={32} icon={<MoreHorizontal size={16} aria-hidden />} label={`More for ${pkg.name}`} aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}
+        />
+      </div>
+      {/* what the tool itself shows; it keeps its height while it works something out */}
+      <section aria-label={pkg.name} aria-busy={busy}>
+        {output && output.title && output.title !== pkg.name && <Label className="pb-[9px]" as="h3">{output.title}</Label>}
+        {output && (output.fields.length > 0 || output.text || first) && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (first && !busy) void run(first.id);
+            }}
+          >
+            <KitCard>
+              {output.fields.map((f) => (
+                <label key={f.id} className="kit-row com-field">
+                  <span className="min-w-0 flex-1 text-[13.5px] text-muted">{f.label}</span>
+                  <input value={fields[f.id] ?? ""} maxLength={4000} onChange={(e) => setFields({ ...fields, [f.id]: e.target.value })} />
+                </label>
+              ))}
+              {output.text && !beside && <p className="whitespace-pre-wrap break-words px-4 py-3.5 text-[14px] leading-[21px]">{output.text}</p>}
+              {(first || (output.text && beside)) && (
+                <div className="com-end">
+                  {beside && (
+                    <p role="status" className="min-w-0 flex-1 break-words text-[17px] font-[650] leading-6">
+                      {output.text}
+                    </p>
+                  )}
+                  {[first, ...rest].filter(Boolean).map((a, i) => (
+                    <PillButton key={a.id} type={i ? "button" : "submit"} main={!i} disabled={busy} onClick={i ? () => void run(a.id) : undefined}>
+                      {a.label}
+                    </PillButton>
+                  ))}
+                </div>
+              )}
+            </KitCard>
+          </form>
+        )}
+        {problem && (
+          <div className="flex items-center gap-3 pt-3">
+            <Problem text={problem} className="flex-1" />
+            {!output && <PillButton onClick={() => void run("open")}>Try again</PillButton>}
           </div>
-        </article>)}
-      </div>}
-      {selected && <section aria-label={`Running ${selected.package.name}`} className="space-y-4 rounded-xl border border-line bg-card p-4">
-        <h2 className="text-lg font-semibold">{output?.title || selected.package.name}</h2>
-        {busy ? <p role="status">Running…</p> : output ? <>
-          <p className="whitespace-pre-wrap break-words text-sm">{output.text}</p>
-          {output.fields.map(f => <label key={f.id} className="block text-sm">{f.label}<input className={`${field} mt-1`} value={fields[f.id] ?? ""} onChange={e => setFields({ ...fields, [f.id]: e.target.value })} /></label>)}
-          <div className="flex flex-wrap gap-2">{output.actions.map(a => <button key={a.id} type="button" className={button} onClick={() => void run(selected, a.id)}>{a.label}</button>)}</div>
-        </> : <button type="button" className={button} onClick={() => void run(selected)}>Try again</button>}
-      </section>}
-      <p className="text-xs leading-5 text-muted">Workspace members can inspect installed package source. Publishing adds it to this workspace’s registry. Downloads contain code and metadata, never saved state or credentials. There is no public registry upload or automatic update. Uninstalling revokes execution and keeps saved state for reinstall.</p>
-      {removing && <RemoveConfirm name={removing.package.name} body="Its code and agent access will be removed. Saved mod data stays available if you reinstall this package ID." onCancel={() => setRemoving(null)} onRemove={() => void change("DELETE", removing)} />}
+        )}
+      </section>
+      <CanRows title="It can" asks={pkg.capabilities} grants={allowed.grants} onChange={owner ? (cap, on) => allow({ ...latest.current, grants: flip(latest.current.grants, cap, on) }) : undefined} />
+      <WhoRows ids={allowed.agentIds} onChange={owner ? (id, on) => allow({ ...latest.current, agentIds: flip(latest.current.agentIds, id, on) }) : undefined} />
+      <Problem text={saveProblem} className="pt-3" />
     </div>
-  </div>;
+  );
+}
+
+/** Before a tool is added (or changed): what it does, who made it, what it wants. Everything is off until you turn it on. */
+function Look({ step, onStep, onDone, onCancel }: { step: Extract<Step, { kind: "look" }>; onStep: (s: Step) => void; onDone: (id: string) => void; onCancel: () => void }) {
+  const { pkg, was } = step;
+  // the same code asking for the same things keeps what you allowed; anything else is allowed from scratch
+  const same = !!was && was.package.code === pkg.code && was.package.capabilities.join() === pkg.capabilities.join();
+  const [grants, setGrants] = useState<ModCapability[]>(same ? was.grants : []);
+  const [agentIds, setAgentIds] = useState<string[]>(same ? was.agentIds : []);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const by = madeBy(pkg);
+  const add = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api("POST", "/api/mods", { package: pkg, grants, agentIds });
+      onDone(pkg.id);
+    } catch (e) {
+      setProblem((e as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="com-one">
+      {pkg.description && <p className="break-words text-[14px] leading-[21px] text-muted">{pkg.description}</p>}
+      <div className="mt-3.5 flex items-center gap-2 text-[13px] text-muted">
+        {!by.checked && <CircleAlert size={16} strokeWidth={1.8} className="shrink-0 text-st-needs" aria-hidden />}
+        <span className="min-w-0 flex-1 break-words">{by.text}</span>
+        <button type="button" onClick={() => onStep({ kind: "code", pkg, back: step })} className="com-link">
+          See the code
+        </button>
+      </div>
+      <CanRows title="It wants to" asks={pkg.capabilities} grants={grants} onChange={(cap, on) => setGrants(flip(grants, cap, on))} />
+      <WhoRows ids={agentIds} onChange={(id, on) => setAgentIds(flip(agentIds, id, on))} />
+      <Problem text={problem} className="pt-4" />
+      <div className="flex justify-end gap-2 pt-6">
+        <PillButton className="com-big" onClick={onCancel}>Cancel</PillButton>
+        <PillButton className="com-big" main disabled={busy} onClick={() => void add()}>
+          {was ? "Save" : "Add"}
+        </PillButton>
+      </div>
+    </div>
+  );
+}
+
+/** A box for a whole tool: pasted from someone, or the one you're changing. */
+function Paste({ step, onStep, onCancel }: { step: Extract<Step, { kind: "paste" }>; onStep: (s: Step) => void; onCancel: () => void }) {
+  const [text, setText] = useState(step.text);
+  const [problem, setProblem] = useState<string | null>(null);
+  const next = () => {
+    const r = readPackage(text);
+    if ("problem" in r) setProblem(r.problem);
+    else if (step.was && r.pkg.id !== step.was.package.id) setProblem(`Keep its id as ${step.was.package.id}, or it would be added as another tool.`);
+    else onStep({ kind: "look", pkg: r.pkg, was: step.was });
+  };
+  return (
+    <div className="com-one flex flex-col">
+      <textarea data-draft autoFocus aria-label="The tool" className="com-code min-h-0 flex-1" value={text} spellCheck={false} onChange={(e) => (setText(e.target.value), setProblem(null))} />
+      <Problem text={problem} className="pt-3" />
+      <div className="flex justify-end gap-2 pt-4">
+        <PillButton className="com-big" onClick={onCancel}>Cancel</PillButton>
+        <PillButton className="com-big" main onClick={next}>Next</PillButton>
+      </div>
+    </div>
+  );
+}
+
+function CodePage({ step }: { step: Extract<Step, { kind: "code" }> }) {
+  return (
+    <div className="com-one flex flex-col">
+      <pre tabIndex={0} aria-label="The code" className="com-code min-h-0 flex-1 overflow-auto">{step.pkg.code}</pre>
+      <p className="break-all px-1 pt-3 text-[12.5px] leading-[17px] text-faint">
+        Version {step.pkg.version}, by {step.pkg.publisher}
+        {step.hash && <> · {step.hash}</>}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Community (2026-12-23 boards): small tools people made. A list on the left, the open one live on
+ * the right; adding one shows who made it and what it wants before anything runs. A tool's code
+ * runs in the hub's sandbox and reaches only the notes the person allowed.
+ */
+export function ModsView() {
+  const popup = useInPopup();
+  const owner = useStore((s) => s.me?.role === "owner");
+  const [mods, setMods] = useState<InstalledMod[] | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [step, setStep] = useState<Step | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<InstalledMod | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const load = () => {
+    setLoadFailed(false);
+    return api<InstalledMod[]>("GET", "/api/mods").then(setMods, () => setLoadFailed(true));
+  };
+  useEffect(() => void load(), []);
+
+  const icons = useMemo(() => toolIcons((mods ?? []).map((m) => ({ id: m.package.id, name: m.package.name, description: m.package.description }))), [mods]);
+  const desktop = !!popup;
+  // desktops always have one open; phones start on the list
+  const open = mods?.find((m) => m.package.id === openId) ?? (desktop ? mods?.[0] : undefined) ?? null;
+  const empty = !!mods && !mods.length;
+  // adding, reading code and an empty page are one narrow column (the boards' 480)
+  const narrow = !!step || empty;
+  const setSize = popup?.setSize;
+  useEffect(() => {
+    setSize?.(narrow ? "narrow" : null);
+  }, [setSize, narrow]);
+
+  const start = (s: Step) => (setProblem(null), setStep(s));
+  const pick = async (f: File | undefined) => {
+    if (!f) return;
+    if (f.size > MAX_FILE) return setProblem("That file is too big to be a tool.");
+    const r = readPackage(await f.text().catch(() => ""));
+    if ("problem" in r) return setProblem(r.problem);
+    start({ kind: "look", pkg: r.pkg, was: mods?.find((m) => m.package.id === r.pkg.id) ?? null });
+  };
+  const ways: [string, LucideIcon, () => void][] = [
+    ["Add from a file", FileUp, () => file.current?.click()],
+    ["Paste one", ClipboardPaste, () => start({ kind: "paste", text: "", was: null })],
+    ["Try an example", Sparkles, () => start({ kind: "look", pkg: EXAMPLE, was: mods?.find((m) => m.package.id === EXAMPLE.id) ?? null })],
+  ];
+  const remove = async (m: InstalledMod) => {
+    setRemoving(null);
+    try {
+      await api("DELETE", `/api/mods/${encodeURIComponent(m.package.id)}`, {});
+      setOpenId(null);
+      await load();
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  };
+
+  const title = !step ? "Community" : step.kind === "paste" ? (step.was ? `Change ${step.was.package.name}` : "Paste one") : step.pkg.name;
+  const leaveStep = () => setStep(step?.kind === "code" ? step.back : null);
+  const phoneBack = !desktop && !step && <RoundButton icon={<ChevronLeft size={20} aria-hidden />} label="Back" onClick={() => goBack({ view: "you" })} />;
+  const stepBack = step && <RoundButton size={32} icon={<ChevronLeft size={18} aria-hidden />} label="Back" onClick={leaveStep} />;
+  const onPhoneTool = !desktop && !!open && !step;
+
+  let body: ReactNode;
+  if (step?.kind === "look")
+    body = <Look key={step.pkg.id + step.pkg.version} step={step} onStep={start} onCancel={() => setStep(null)} onDone={(id) => (setStep(null), setOpenId(id), void load())} />;
+  else if (step?.kind === "paste") body = <Paste step={step} onStep={start} onCancel={() => setStep(null)} />;
+  else if (step?.kind === "code") body = <CodePage step={step} />;
+  else if (!mods)
+    body = loadFailed ? (
+      <div role="alert" className="flex items-center gap-3 px-5 text-[14px] text-muted">
+        Couldn't load Community.
+        <PillButton onClick={() => void load()}>Try again</PillButton>
+      </div>
+    ) : (
+      <p role="status" className="sr-only">Loading</p>
+    );
+  else if (empty)
+    body = (
+      <div className="com-empty">
+        <p className="mb-5 text-center text-[17px] font-[650] leading-6">Small tools people made</p>
+        {owner ? (
+          <KitCard>
+            {ways.map(([label, Icon, go]) => (
+              <KitRow key={label} icon={<Icon {...line} />} label={label} onClick={go} />
+            ))}
+          </KitCard>
+        ) : (
+          <p className="text-center text-[14px] text-muted">Your workspace has none yet.</p>
+        )}
+        <Problem text={problem} className="pt-4 text-center" />
+      </div>
+    );
+  else {
+    const list = (
+      <nav aria-label="Tools" className="com-list">
+        {mods.map((m) => {
+          const Icon = ICONS[icons.get(m.package.id) ?? "puzzle"];
+          return (
+            <button key={m.package.id} type="button" aria-current={desktop && open?.package.id === m.package.id ? "true" : undefined} onClick={() => setOpenId(m.package.id)}>
+              <Icon {...line} className="shrink-0 text-muted" />
+              <span className="min-w-0">
+                <span className="block truncate text-[14.5px] font-semibold leading-5">{m.package.name}</span>
+                {m.package.description && <span className="block truncate text-[12.5px] leading-[17px] text-faint">{m.package.description}</span>}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+    );
+    const tool = open && <Tool key={`${open.package.id} ${open.hash}`} mod={open} owner={owner} back={desktop ? undefined : () => setOpenId(null)} onStep={start} onRemove={() => setRemoving(open)} onSaved={(m) => setMods((all) => all?.map((x) => (x.package.id === m.package.id ? m : x)) ?? all)} />;
+    body = desktop ? (
+      <div className="flex min-h-0 flex-1">
+        {list}
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <Problem text={problem} className="pb-3" />
+          {tool}
+        </div>
+      </div>
+    ) : (
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <Problem text={problem} className="px-4 pb-3" />
+        {tool || list}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {!onPhoneTool && (
+        <PopTop title={title} back={stepBack || phoneBack || undefined}>
+          {!step && owner && !empty && mods && (
+            <Menu
+              align="right"
+              items={ways.map(([label, Icon, go]) => ({ label, icon: <Icon size={16} strokeWidth={1.8} />, onSelect: go }))}
+              trigger={(isOpen, toggle) => (
+                <PillButton icon={<Plus size={15} strokeWidth={2} aria-hidden />} aria-haspopup="menu" aria-expanded={isOpen} onClick={toggle}>
+                  Add
+                </PillButton>
+              )}
+            />
+          )}
+        </PopTop>
+      )}
+      {onPhoneTool && <div className="shrink-0 pt-[max(0.5rem,env(safe-area-inset-top))]" />}
+      <input
+        ref={file}
+        type="file"
+        accept=".json,application/json"
+        className="hidden"
+        aria-label="Pick a tool's file"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          void pick(f);
+        }}
+      />
+      {body}
+      {removing && <RemoveConfirm name={removing.package.name} body="Agents can't use it any more. What it saved comes back if you add it again." onCancel={() => setRemoving(null)} onRemove={() => void remove(removing)} />}
+    </div>
+  );
 }

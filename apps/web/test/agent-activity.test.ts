@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { accessScope, runStatusLabel, runTitle, tookFor } from "../src/views/AgentSettings.tsx";
+import { fileReach } from "../src/agentPages.ts";
+import { runStatusLabel, runTitle, tookFor } from "../src/views/AgentSettings.tsx";
 
 vi.mock("../src/theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
 
@@ -37,22 +38,17 @@ describe("runStatusLabel", () => {
   });
 });
 
-describe("accessScope", () => {
-  const at = (computer: "shared" | "own" | null, advanced = false) => ({ device: "Mac" as string | undefined, computer, handle: "nova", advanced });
-  it("states what each level asks for, not a guarantee", () => {
-    expect(accessScope("read-only", "Nova", at(null))).toBe("Nova reads files and asks before changing any.");
-    expect(accessScope("edit", "Nova", at(null))).toContain("its own folder on Mac");
-    expect(accessScope("full", "Nova", at(null))).toContain("if Mac allows full access");
-    expect(accessScope("full", "Nova", { ...at(null), device: undefined })).toContain("no device yet");
+describe("the files it can change", () => {
+  const at = (computer: "shared" | "own" | null) => ({ device: "Mac" as string | undefined, computer, handle: "nova" });
+  it("says each level's reach in a few words, on the device it runs on", () => {
+    expect(fileReach("read-only", at(null))).toEqual({ value: "Only reads" });
+    expect(fileReach("edit", at(null))).toEqual({ value: "Its own folder", where: "~/.bubble-ai/agents/nova on Mac" });
+    expect(fileReach("full", at(null)).value).toBe("Any file on Mac");
+    expect(fileReach("full", { ...at(null), device: undefined }).value).toBe("None yet");
   });
-  it("says where an agent on a computer really works, with paths and caveats only in Advanced", () => {
-    const simple = accessScope("edit", "Nova", at("shared"));
-    expect(simple).toContain("its own folder on the shared computer");
-    expect(simple).not.toContain("~/");
-    expect(simple).not.toContain("strictly");
-    expect(accessScope("edit", "Nova", at("shared", true))).toContain("~/files/nova");
-    expect(accessScope("edit", "Nova", at("own"))).toContain("its computer's files");
-    expect(accessScope("edit", "Nova", at(null, true))).toContain("~/.bubble-ai/agents/nova");
+  it("says where an agent on a computer really works", () => {
+    expect(fileReach("edit", at("shared"))).toEqual({ value: "Its own folder", where: "~/files/nova on the shared computer" });
+    expect(fileReach("edit", at("own"))).toEqual({ value: "Its computer's files", where: "~/files" });
   });
 });
 

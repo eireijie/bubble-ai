@@ -26,9 +26,9 @@ describe("work moods", () => {
     expect(agentMood({ ...agent, status: "online" }, {}, [])).toBe("awake");
   });
 
-  it("keeps offline and paused agents asleep and ignores other agents' signals", () => {
-    expect(agentMood({ ...agent, status: "offline" }, { approval: pending }, [computer])).toBe("asleep");
-    expect(agentMood(agent, { approval: pending }, [{ ...computer, paused: true }])).toBe("asleep");
+  it("marks offline and paused agents as away and ignores other agents' signals", () => {
+    expect(agentMood({ ...agent, status: "offline" }, { approval: pending }, [computer])).toBe("away");
+    expect(agentMood(agent, { approval: pending }, [{ ...computer, paused: true }])).toBe("away");
     expect(agentMood({ ...agent, id: "other", computerId: null }, { approval: pending }, [computer])).toBe("working");
   });
 
@@ -105,6 +105,15 @@ describe("bubbles (2026-11-25)", () => {
     expect(render({ mood: "waiting" })).toContain("bub-need");
     expect(render({ mood: "asleep" })).toContain("bub-sleep");
     expect(render({ mood: "error" })).toContain("bub-error");
+  });
+  it("can't be reached: grey, sad and completely still, whatever was asked of it", () => {
+    const html = render({ mood: "away", interactive: true, ambient: true, seq: "a|c" });
+    expect(html).toContain("bub-away");
+    expect(html).toContain("--bub-c:#8a8a8a");
+    expect(html).not.toContain("bub-move");
+    // an idle one keeps its colour and moves
+    expect(render()).not.toContain("bub-away");
+    expect(render()).toContain("bub-move");
   });
   it("has two eyes and no mouth", () => {
     const html = render();
@@ -223,12 +232,18 @@ describe("one loop for every bubble (2026-11-30)", () => {
     h.unmount();
   });
 
-  it("a big bubble works too", () => {
+  it("a big bubble works too: thinking is the three dots, and searching keeps its eyes", () => {
     page();
     const b = fakeBubble();
-    const h = mountBubble(b.el, opts({ working: true, work: "searching", size: 132, big: true }));
+    const h = mountBubble(b.el, opts({ working: true, work: "thinking", size: 132, big: true }));
     expect(b.dots.props.get("opacity")).toBe("1");
+    expect(b.eyes[0].props.get("d")).toBe("");
     h.unmount();
+    const s = fakeBubble();
+    const looking = mountBubble(s.el, opts({ working: true, work: "searching", size: 132, big: true }));
+    expect(s.dots.props.get("opacity")).toBe("0");
+    for (const eye of s.eyes) expect(eye.props.get("d")).toMatch(/^M[\d.]+ [\d.]+L/);
+    looking.unmount();
   });
 
   it("rests in the approved pose, still, with reduced motion", () => {

@@ -5,6 +5,7 @@ import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import type { Org } from "../orgs.ts";
 import { ACCESS_LABEL, ACCESS_SCOPE } from "../visitors.ts";
+import { Label } from "../components/kit.tsx";
 import { cx } from "../components/ui.tsx";
 
 /** GET /api/agents/:id/grants */
@@ -15,10 +16,10 @@ export interface Grant {
   access: "read" | "edit";
 }
 
-const CARD = "overflow-hidden rounded-[12px] bg-card divide-y divide-line";
-const ROW = "flex min-h-[46px] items-center gap-3 px-3.5 text-[14px]";
+const CARD = "kit-card";
+const ROW = "kit-row text-[14px]";
 const INLINE_SELECT = "-ml-1 h-6 max-w-full cursor-pointer rounded-[6px] border-0 bg-transparent px-1 text-[13px] text-muted hover:text-ink max-sm:h-11";
-const SELECT = "h-9 shrink-0 rounded-[8px] border border-control-line bg-control px-2 text-[13px] max-sm:h-11";
+const SELECT = "as-select shrink-0";
 
 /** The workspaces an owner could let this agent into: ones they own, other than its own, not already granted. */
 export function grantTargets(orgs: Org[] | null, agentWorkspace: string, grants: Grant[]): Org[] {
@@ -74,12 +75,9 @@ export function GrantList({ agentName, home, grants, targets, personal, error, o
   if (!grants.length && !targets.length) return null;
   const kindIcon = (id: string) => (personal.has(id) ? User : Building2);
   return (
-    <section aria-label="Other workspaces" className="space-y-2">
-      <div className="px-1">
-        <h3 className="text-[13px] font-medium text-muted">Other workspaces</h3>
-        <p className="text-[13px] text-muted">
-          {agentName} from {home} · {ACCESS_SCOPE.toLowerCase()}
-        </p>
+    <section aria-label="Other workspaces" className="as-group">
+      <div className="as-group-head">
+        <Label as="h3">Other workspaces</Label>
       </div>
       <div className={CARD}>
         {grants.map((g) => {
@@ -121,20 +119,28 @@ export function GrantList({ agentName, home, grants, targets, personal, error, o
               <option value="read">{ACCESS_LABEL.read}</option>
               <option value="edit">{ACCESS_LABEL.edit}</option>
             </select>
-            <button type="submit" className="h-9 shrink-0 rounded-[8px] bg-accent px-3 text-[13px] font-medium text-accent-ink max-sm:h-11">
+            <button type="submit" className="kit-pill is-main">
               Add
             </button>
           </form>
         ) : (
           targets.length > 0 && (
-            <button type="button" onClick={() => setAdding(true)} className={cx(ROW, "w-full text-left text-muted hover:bg-hover hover:text-ink")}>
+            <button type="button" onClick={() => setAdding(true)} className={cx(ROW, "is-press")}>
               <Plus size={16} strokeWidth={1.7} className="shrink-0" aria-hidden />
               Let into another workspace
             </button>
           )
         )}
       </div>
-      {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
+      {/* how it introduces itself there, and what they can't see */}
+      <p className="as-note text-faint">
+        There it's {agentName} from {home} · {ACCESS_SCOPE.toLowerCase()}
+      </p>
+      {error && (
+        <p role="alert" className="as-note text-bad">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

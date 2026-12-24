@@ -64,6 +64,8 @@ export interface Signals {
   progress?: string;
   /** the run failed */
   failed?: boolean;
+  /** what the agent is doing, the same for every bubble of it (bubbleDirector.ts agentState); left out, it is read from the above */
+  state?: BubbleState | null;
 }
 
 const fresh = (kind: SeqKind, now: number, landed: boolean): Seq => ({ kind, phase: "turn", at: now, startedAt: now, sawWork: false, workSeen: now, landed, look: "thinking", progress: "", progressAt: now });
@@ -113,7 +115,7 @@ function lookFor(s: Seq, now: number, sig: Signals): Seq {
   const progress = sig.progress ?? "";
   const progressAt = progress !== s.progress ? now : s.progressAt;
   const idle = sig.working && now - progressAt >= STUCK_AFTER;
-  const look = !sig.working && !sig.streaming ? s.look : idle ? "drowsy" : workState(sig.tool ?? null, sig.streaming);
+  const look = sig.state ? sig.state : !sig.working && !sig.streaming ? s.look : idle ? "drowsy" : workState(sig.tool ?? null, sig.streaming);
   return look === s.look && progressAt === s.progressAt && progress === s.progress ? s : { ...s, look, progress, progressAt };
 }
 
@@ -199,3 +201,35 @@ export function seqLookAt(s: Seq, now: number): SeqLook {
   const u = d > 0 ? Math.min(1, e / d) : 1;
   return seqLook(s.phase, u, e, s.kind, s.look);
 }
+
+/** what each run is doing right now: the tool it is on (`until`: when its result came), or writing its reply */
+interface Doing {
+  tool: string | null;
+  writing: boolean;
+  until: number;
+  /** when the run was last heard from */
+  at: number;
+}
+const doing = new Map<string, Doing>();
+/** how long a tool's look stays after its result (s), so quick tools one after another do not flicker to thinking */
+export const TOOL_LINGER = 2.5;
+
+/** A run's event, for what it is doing: a tool it calls, its result, or words of the reply. */
+export function note(runId: string, ev: { type: string; name?: string }, t: number) {
+  const d = doing.get(runId);
+  if (ev.type === "tool_call") doing.set(runId, { tool: ev.name ?? null, writing: false, until: Infinity, at: t });
+  else if (ev.type === "text") doing.set(runId, { tool: null, writing: true, until: Infinity, at: t });
+  else if (d) {
+    d.at = t;
+    if (ev.type === "tool_result" && d.tool) d.until = t + TOOL_LINGER;
+  }
+  if (doing.size > 500) doing.delete(doing.keys().next().value!);
+}
+
+/** The tool a run is on at `t`, whether it is writing, and when it was last heard from; null when nothing was heard. */
+export function doingAt(runId: string, t: number): { tool: string | null; writing: boolean; at: number } | null {
+  const d = doing.get(runId);
+  return d ? { tool: t < d.until ? d.tool : null, writing: d.writing, at: d.at } : null;
+}
+
+export const forgetDoing = () => doing.clear();

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { href, parseRoute } from "../../router.ts";
+import type { DriveEntry } from "@bubble-ai/core/src/drive.ts";
 import { Writing, WRITING_MS } from "./activity.ts";
-import { agentPath, crumbs, folderSize, freeName, inOrder, kindOf, parentOf, parseCsv, placeOf, resolveIn, rootName, rootOf, sizeLabel, whenLabel, type Who } from "./paths.ts";
+import { firstLines } from "./previews.ts";
+import { sheetCells, sheetHead } from "./sheet.ts";
+import { agentPath, crumbs, folderSize, freeName, inOrder, kindOf, parentOf, parseCsv, placeOf, resolveIn, rootName, rootOf, sizeLabel, sorted, whenLabel, whenWord, type Who } from "./paths.ts";
 
 const who: Who = {
   meId: "usr_me",
@@ -17,7 +20,7 @@ const who: Who = {
 };
 
 describe("the address", () => {
-  it.each(["shared", "shared/Suppliers/Supplier list.md", "agents/agt_1/50% off #2?.md", "trash", "storage/s1/a b", "computer/c1"])("holds %s and gives it back", (path) => {
+  it.each(["shared", "shared/Suppliers/Supplier list.md", "agents/agt_1/50% off #2?.md", "trash", "recent", "storage/s1/a b", "computer/c1"])("holds %s and gives it back", (path) => {
     const route = parseRoute(href({ view: "files", path }));
     expect(route).toEqual({ view: "files", path });
   });
@@ -26,6 +29,7 @@ describe("the address", () => {
     expect(placeOf(null)).toEqual({ kind: "drive", path: "" });
     expect(placeOf("shared/a")).toEqual({ kind: "drive", path: "shared/a" });
     expect(placeOf("trash")).toEqual({ kind: "trash" });
+    expect(placeOf("recent")).toEqual({ kind: "recent" });
     expect(placeOf("storage/s1")).toEqual({ kind: "storage", id: "s1", path: "/" });
     expect(placeOf("storage/s1/a/b")).toEqual({ kind: "storage", id: "s1", path: "/a/b" });
     expect(placeOf("computer/c1")).toEqual({ kind: "computer", id: "c1" });
@@ -34,7 +38,7 @@ describe("the address", () => {
 
 describe("names", () => {
   it("calls top folders what the board does", () => {
-    expect(["shared", "people/usr_me", "people/usr_sam", "agents/agt_scout", "teams/team_1"].map((r) => rootName(r, who))).toEqual(["Shared", "Only you", "Sam Baker's files", "Scout's files", "bakery-ops"]);
+    expect(["shared", "people/usr_me", "people/usr_sam", "agents/agt_scout", "teams/team_1"].map((r) => rootName(r, who))).toEqual(["Shared", "Only you", "Sam Baker", "Scout", "bakery-ops"]);
   });
 
   it("makes a trail without .md handling folders", () => {
@@ -75,6 +79,23 @@ describe("the list", () => {
     expect([folderSize({ items: 18, folders: 0 }), folderSize({ items: 1, folders: 0 }), folderSize({ items: 3, folders: 1 }), folderSize({})]).toEqual(["18 files", "1 file", "3 items", ""]);
   });
 
+  it("says when after who, the way it's said", () => {
+    const now = new Date(2026, 11, 21, 20, 0);
+    const at = (...d: [number, number, number, number?, number?]) => whenWord(new Date(...d).toISOString(), now);
+    expect([at(2026, 11, 21, 0, 48), at(2026, 11, 20, 9), at(2026, 11, 19, 9), at(2026, 11, 3, 9)]).toEqual(["12:48 AM", "yesterday", "Saturday", "Dec 3"]);
+  });
+
+  it("sorts by a column either way, folders always first", () => {
+    const e = (name: string, size: number | null, updatedAt: string, items?: number) => ({ name, size, updatedAt, kind: size === null ? "folder" : "file", items }) as DriveEntry;
+    const all = [e("b.txt", 5, "2026-01-01"), e("Z", null, "2026-01-01", 1), e("a.txt", 900, "2026-05-01"), e("A", null, "2026-02-01", 9), e("a10.txt", 1, "2026-09-01"), e("a9.txt", 2, "2026-08-01")];
+    const names = (by: "name" | "changed" | "size", down = false) => sorted(all, { by, down }).map((x) => x.name);
+    expect(names("name")).toEqual(["A", "Z", "a.txt", "a9.txt", "a10.txt", "b.txt"]);
+    expect(names("name", true)).toEqual(["Z", "A", "b.txt", "a10.txt", "a9.txt", "a.txt"]);
+    expect(names("changed")).toEqual(["A", "Z", "a10.txt", "a9.txt", "a.txt", "b.txt"]);
+    expect(names("size")).toEqual(["A", "Z", "a.txt", "b.txt", "a9.txt", "a10.txt"]);
+    expect(sorted(all, null).map((x) => x.name)).toEqual(inOrder(all).map((x) => x.name));
+  });
+
   it("puts folders first, then the newest", () => {
     const e = (name: string, kind: string, updatedAt: string) => ({ name, kind, updatedAt });
     expect(inOrder([e("old", "file", "2026-01-01"), e("b", "folder", "2026-01-01"), e("new", "file", "2026-12-01"), e("a", "folder", "2025-01-01")]).map((x) => x.name)).toEqual(["a", "b", "new", "old"]);
@@ -82,12 +103,63 @@ describe("the list", () => {
 
   it("knows how each kind opens", () => {
     const kind = (name: string) => kindOf({ kind: "file", name });
-    expect(["a.md", "a.pdf", "a.PNG", "a.svg", "a.mp3", "a.mov", "a.csv", "a.ts", "a.zip"].map(kind)).toEqual(["doc", "pdf", "image", "image", "audio", "video", "csv", "text", "other"]);
+    expect(["a.md", "a.pdf", "a.PNG", "a.svg", "a.mp3", "a.mov", "a.csv", "a.xlsx", "a.ts", "a.zip"].map(kind)).toEqual(["doc", "pdf", "image", "image", "audio", "video", "csv", "sheet", "text", "other"]);
   });
 
   it("reads CSV with quotes, and stops at a long one", () => {
     expect(parseCsv('a,b\r\n"x, y","say ""hi"""\n').rows).toEqual([["a", "b"], ["x, y", 'say "hi"']]);
     expect(parseCsv("1\n2\n3\n", ",", 2)).toEqual({ rows: [["1"], ["2"]], cut: true });
+  });
+});
+
+describe("the picture on a card", () => {
+  it("draws a doc's first lines as plain words", () => {
+    const lines = firstLines("---\ntitle: x\n---\n# December orders\n\n| Item | Bags |\n|---|---|\n| Rye, 8 kg | 1 |\n- [ ] **Call** [the mill](https://x.test)\nSee [[Hollis Mill|the mill]]\n", true);
+    expect(lines).toEqual([{ text: "December orders", head: true }, { text: "Item   Bags" }, { text: "Rye, 8 kg   1" }, { text: "• Call the mill" }, { text: "See the mill" }]);
+    // never as anything that could run
+    expect(firstLines("<script>alert(1)</script>", true)).toEqual([{ text: "<script>alert(1)</script>" }]);
+  });
+
+  it("keeps a text file's own lines, and stops early in a long one", () => {
+    expect(firstLines("\n\nif a:\n  b\n\nc", false).map((l) => l.text)).toEqual(["if a:", "  b", "", "c"]);
+    expect(firstLines("x\n".repeat(500), false)).toHaveLength(16);
+    expect(firstLines("y".repeat(5000), true)[0]!.text).toHaveLength(160);
+  });
+
+  it("reads a spreadsheet's first rows: words, numbers, gaps", () => {
+    const xml = '<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="inlineStr"><is><t>Q&amp;A</t></is></c></row><row r="2"/><row r="3"><c r="A3"><v>12.5</v></c><c r="B3"><f>SUM(A1:A2)</f><v>7</v></c><c r="ZZ3"><v>9</v></c></row></sheetData>';
+    expect(sheetCells(xml, ["Item"], 7, 4)).toEqual([["Item", "", "Q&A"], [], ["12.5", "7"]]);
+    expect(sheetCells(xml, ["Item"], 1, 4)).toHaveLength(1);
+  });
+
+  it("opens the zip itself, and shrugs at one that isn't", async () => {
+    // a real, tiny .xlsx: sheet1 deflated, shared strings stored
+    const { deflateRawSync } = await import("node:zlib");
+    const enc = new TextEncoder();
+    const files = [
+      { name: "xl/worksheets/sheet1.xml", text: '<row r="1"><c r="A1" t="s"><v>1</v></c><c r="B1"><v>3</v></c></row>', pack: true },
+      { name: "xl/sharedStrings.xml", text: "<sst><si><t>no</t></si><si><r><t>Fl</t></r><r><t>our</t></r></si></sst>", pack: false },
+    ];
+    const chunks: Uint8Array[] = [];
+    const list: Uint8Array[] = [];
+    let at = 0;
+    for (const f of files) {
+      const raw = enc.encode(f.text);
+      const data = f.pack ? new Uint8Array(deflateRawSync(raw)) : raw;
+      const name = enc.encode(f.name);
+      const local = new DataView(new ArrayBuffer(30));
+      local.setUint32(0, 0x04034b50, true), local.setUint16(8, f.pack ? 8 : 0, true), local.setUint32(18, data.length, true), local.setUint16(26, name.length, true);
+      const central = new DataView(new ArrayBuffer(46));
+      central.setUint32(0, 0x02014b50, true), central.setUint16(10, f.pack ? 8 : 0, true), central.setUint32(20, data.length, true), central.setUint16(28, name.length, true), central.setUint32(42, at, true);
+      chunks.push(new Uint8Array(local.buffer), name, data);
+      list.push(new Uint8Array(central.buffer), name);
+      at += 30 + name.length + data.length;
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true), end.setUint16(10, files.length, true), end.setUint32(16, at, true);
+    const zip = new Uint8Array(await new Blob([...chunks, ...list, new Uint8Array(end.buffer)] as BlobPart[]).arrayBuffer());
+    expect(await sheetHead(zip)).toEqual([["Flour", "3"]]);
+    expect(await sheetHead(enc.encode("not a zip at all, just words"))).toEqual([]);
   });
 });
 

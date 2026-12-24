@@ -4,7 +4,7 @@ import { ChevronLeft } from "lucide-react";
 import { api, connectEvents, getToken, setToken } from "./api.ts";
 import { useStore } from "./store.ts";
 import { BackButton } from "./components/BackButton.tsx";
-import { closePopup, go, goBack, href, isDialogRoute, parseRoute, popupKey, popupSize, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
+import { closePopup, go, goBack, href, isAgentSettings, isDialogRoute, parseRoute, popupKey, popupSize, profileUnder, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
 import { useAppearance, type ModeChoice } from "./theme.ts";
 import { ChatList, NewChatPicker } from "./components/ChatList.tsx";
 import { Rail, homeChat, rememberChat } from "./components/Rail.tsx";
@@ -13,7 +13,7 @@ import { OfflineBanner, UpdatedBanner } from "./components/Banners.tsx";
 import { OrgList, useOrgs } from "./components/OrgSwitcher.tsx";
 import { ChannelBrowser } from "./components/Channels.tsx";
 import { CommandPalette } from "./components/CommandPalette.tsx";
-import { SettingsDialog } from "./components/SettingsDialog.tsx";
+import { SettingsDialog, type DialogSize } from "./components/SettingsDialog.tsx";
 import { ProfileSide } from "./components/ProfileSide.tsx";
 import { ChannelView } from "./views/ChannelView.tsx";
 import { logout } from "./logout.ts";
@@ -66,7 +66,7 @@ function viewFor(route: Route): Pick<LazyView<object>, "preload"> | null {
   const views: Partial<Record<Route["view"], Pick<LazyView<object>, "preload">>> = {
     more: YouPage, vault: VaultView, agents: AgentsView, you: YouPage, settings: SettingsView, welcome: WelcomeView, here: HereView, about: AboutView,
     computers: ComputersView, tasks: TasksView, code: CodeView, marketplace: MarketplaceView, connectors: MarketplaceView, skills: MarketplaceView,
-    help: HelpView, buddy: BuddyView, authorize: AuthorizeView, signin: SignInApprovalView,
+    help: HelpView, files: FilesView, passwords: PasswordsView, buddy: BuddyView, authorize: AuthorizeView, signin: SignInApprovalView,
   };
   return views[route.view] ?? null;
 }
@@ -138,6 +138,10 @@ function tabGroup(route: Route): string {
     case "you":
     case "more":
       return "you";
+    // the Vault's three pages are one place: switching between them is instant
+    case "files":
+    case "passwords":
+      return "vault";
     default:
       return route.view;
   }
@@ -170,9 +174,11 @@ function Workspace() {
   const asked = routeForRole(useRoute(), me?.role);
   const phone = useIsPhone();
   // desktops: an agent's profile opens as a panel beside the chat (board ProfileSide), which stays usable
-  const profiled = !phone && asked.view === "agents" && !!asked.agentId;
+  const profiled = !phone && asked.view === "agents" && !!asked.agentId && !isAgentSettings(asked);
   // desktops: most other places pop up over the page you were on (the chat), which stays under them
   const popped = !phone && isDialogRoute(asked) && !profiled;
+  // its settings pop up over that; a profile they were opened from stays beside the chat under them
+  const beneath = popped ? profileUnder() : null;
   const under = popped || profiled ? routeForRole(parseRoute(appHashBeforeSettings()), me?.role) : asked;
   // desktops open on the chat you were last in (#/), never on a list of places
   const home = useStore((s) => (phone ? null : homeChat(s.channels)));
@@ -182,10 +188,12 @@ function Workspace() {
   useNoteTracker(me?.role === "guest", asked.view === "vault");
   const popPresence = usePresence(popped, 140);
   const heldPop = useRef<{ route: Route; node: ReactNode } | null>(null);
-  const sidePresence = usePresence(profiled, 200);
+  const sidePresence = usePresence(profiled || !!beneath, 200);
   const heldSide = useRef<ReactNode>(null);
   // Memory's graph asks for the whole window while it shows (it is a canvas you drag around)
   const [popFull, setPopFull] = useState(false);
+  // a pop-up showing something smaller or bigger than its usual size (one thing to add, nothing yet)
+  const [popAsked, setPopAsked] = useState<DialogSize | null>(null);
   const [error, setError] = useState<string | null>(null);
   // the call that is on goes with you: its page, or the small bar on every other one
   const onCall = useLive((l) => l.call);
@@ -267,6 +275,7 @@ function Workspace() {
   const popKey = popped ? popupKey(asked) : null;
   useEffect(() => {
     if (popKey !== "vault") setPopFull(false);
+    setPopAsked(null);
   }, [popKey]);
 
   if (error)
@@ -284,7 +293,9 @@ function Workspace() {
 
   const toChats = () => goBack({ view: "chats" });
   // phones (round 11, board 8 C): the five tabs' own pages sit under the tab bar and need no Back
-  const tab = phone ? phoneTab(route) : null;
+  // the Vault's files and passwords start on the same tab as its notes
+  const vaultFront = (route.view === "files" && !route.path) || (route.view === "passwords" && !route.itemId);
+  const tab = phone ? phoneTab(vaultFront ? { view: "vault", path: null } : route) : null;
   const toYouFn = () => goBack({ view: "you" });
   const toYou = tab ? undefined : toYouFn;
   // phones have no tab bar: a page whose own header has no Back gets a slim bar with one
@@ -371,9 +382,9 @@ function Workspace() {
   // the pop-up keeps what it showed while it closes
   if (popped) heldPop.current = { route: asked, node: <Suspense fallback={<div className="flex-1" />}>{viewFor(asked)}</Suspense> };
   // the profile panel keeps what it showed while it slides shut
-  if (profiled) heldSide.current = <Suspense fallback={<div className="flex-1" />}>{viewFor(asked)}</Suspense>;
-  const side = (profiled || sidePresence.mounted) && heldSide.current && (
-    <ProfileSide closing={!profiled} label="Agent profile">
+  if (profiled || beneath) heldSide.current = <Suspense fallback={<div className="flex-1" />}>{viewFor(beneath ? parseRoute(beneath) : asked)}</Suspense>;
+  const side = (profiled || beneath || sidePresence.mounted) && heldSide.current && (
+    <ProfileSide closing={!profiled && !beneath} under={!!beneath} over={route.view !== "chat"} label="Agent profile">
       {heldSide.current}
     </ProfileSide>
   );
@@ -384,7 +395,7 @@ function Workspace() {
     heldPop.current &&
     held &&
     (
-      <SettingsDialog label={popupLabel(held)} closing={!popped} onClose={closePopup} size={popFull && held.view === "vault" ? "full" : popSize} swapKey={popupKey(held)} setFull={setPopFull}>
+      <SettingsDialog label={popupLabel(held)} closing={!popped} onClose={closePopup} size={popFull && held.view === "vault" ? "full" : (popAsked ?? popSize)} swapKey={popupKey(held)} setFull={setPopFull} setSize={setPopAsked}>
         {heldPop.current.node}
       </SettingsDialog>
     );
@@ -453,20 +464,17 @@ function Workspace() {
 function popupLabel(r: Route): string {
   switch (r.view) {
     case "agents":
-      return r.agentId ? "Agent profile" : "Agents";
+      return r.agentId ? "Agent settings" : "Agents";
     case "computers":
       return "Computers";
-    case "vault":
-      return "Memory";
     case "tasks":
       return "Tasks";
-    case "passwords":
-      return "Passwords";
     case "working":
       return "Working now";
     case "shared":
       return "Add an agent";
     case "marketplace":
+      return r.section === "mods" ? "Community" : "Marketplace";
     case "connectors":
     case "skills":
       return "Marketplace";

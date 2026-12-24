@@ -15,8 +15,8 @@ export interface Hit {
 
 export type TreeNode = { name: string; path: string; children: Map<string, TreeNode>; note?: NoteMeta; count: number };
 
-/** Folders and notes as a tree. agents/<id> and people/<id> are each a top folder of their own ("Ghosty's notes"). */
-export function buildTree(notes: NoteMeta[], meId?: string): TreeNode[] {
+/** Folders and notes as a tree. agents/<id> and people/<id> are each a top folder of their own ("Scout"). */
+export function buildTree(notes: NoteMeta[], meId?: string, always: string[] = []): TreeNode[] {
   const root: TreeNode = { name: "", path: "", children: new Map(), count: 0 };
   for (const n of notes) {
     const parts = folderSteps(n.path.split("/").slice(0, -1).join("/"));
@@ -30,6 +30,8 @@ export function buildTree(notes: NoteMeta[], meId?: string): TreeNode[] {
       if (i === segs.length - 1) cur.note = n;
     });
   }
+  // places that are always listed, even with nothing in them yet
+  for (const p of always) if (!root.children.has(p)) root.children.set(p, { name: p, path: p, children: new Map(), count: 0 });
   // built-in folders first: Shared, your own notes, helpers' notes, other people, teams, groups, then your own folders A to Z
   const rank = (n: TreeNode) => {
     if (n.note) return 99;
@@ -41,7 +43,9 @@ export function buildTree(notes: NoteMeta[], meId?: string): TreeNode[] {
     if (n.name === "groups") return 5;
     return 50;
   };
-  return [...root.children.values()].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+  // `always` is in the order people read them (agents by name, not by id)
+  const at = (n: TreeNode) => (always.includes(n.name) ? always.indexOf(n.name) : always.length);
+  return [...root.children.values()].sort((a, b) => rank(a) - rank(b) || at(a) - at(b) || a.name.localeCompare(b.name));
 }
 
 /** Find a folder node by its path. */

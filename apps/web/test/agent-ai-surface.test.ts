@@ -1,11 +1,9 @@
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { agentAiSummary } from "@bubble-ai/core";
 import { placeableDevices, runsOnLine, subAgentsChoice, subAgentsPatch } from "../src/agentAdvanced.ts";
 import { runsOnChoices, agentRunsOn } from "../src/devices.ts";
 import { places, sharedList } from "../src/views/AgentRunsOn.tsx";
-import { AdvancedRows, hostsAgents } from "../src/views/AgentSections.tsx";
+import { hostsAgents } from "../src/views/AgentSections.tsx";
 
 vi.mock("../src/theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
 
@@ -21,15 +19,6 @@ describe("an agent's AI as app, model and place", () => {
     expect(runsOnLine({ nodeId: null, computerId: null }, [], [])).toBe("Not placed yet");
   });
 
-  it("keeps advanced controls behind one closed disclosure", () => {
-    const rows = createElement("span", null, "Effort Fast Model ID Can make sub-agents");
-    const closed = renderToStaticMarkup(createElement(AdvancedRows, null, rows));
-    expect(closed).toContain("Advanced");
-    expect(closed).toContain('aria-expanded="false"');
-    expect(closed).not.toContain("Model ID");
-    expect(renderToStaticMarkup(createElement(AdvancedRows, { start: true }, rows))).toContain("Model ID");
-  });
-
   it("sub-agents are workspace default, on or off", () => {
     expect(subAgentsPatch("default")).toEqual({ settings: { subAgents: null } });
     expect(subAgentsPatch("on")).toEqual({ settings: { subAgents: true } });
@@ -43,7 +32,7 @@ describe("an agent's AI as app, model and place", () => {
 describe("several shared computers", () => {
   const nodes = [dev("n1", "Mac mini", "compute"), dev("n2", "Laptop", "personal"), dev("n3", "Phone", "thin")];
   const computers = [comp("s1", "Main", "n1", {}), comp("s2", "Second", "n1"), comp("s3", "Far", "n2")];
-  const base = { agent, nodes, computers, agents: [], sharedId: "s2", isOwner: true, advanced: false };
+  const base = { agent, nodes, computers, agents: [], sharedId: "s2", isOwner: true };
 
   it("lists each, the default first, and disables one on another device", () => {
     expect(sharedList(computers, "s2").map((c) => c.id)).toEqual(["s2", "s1", "s3"]);

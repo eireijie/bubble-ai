@@ -33,7 +33,7 @@ const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.g
  */
 export function splitSessions(list: Session[], today = new Date()): { now: Session[]; finished: Session[] } {
   const now = list
-    .filter((s) => s.state === "working" || s.state === "waiting" || s.state === "queued")
+    .filter((s) => s.state === "working" || s.state === "waiting" || s.state === "paused" || s.state === "queued")
     .sort((a, b) => Number(a.state === "queued") - Number(b.state === "queued") || a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
   const finished = list
     .filter((s) => (s.state === "done" || s.state === "failed" || s.state === "stopped") && sameDay(new Date(s.finishedAt ?? s.lastActivityAt), today))
@@ -45,7 +45,15 @@ export function splitSessions(list: Session[], today = new Date()): { now: Sessi
 export function chatWords(s: Session): string {
   if (s.background) return "On its own";
   const where = s.dm ? "Direct chat" : s.channelName;
-  return s.threadId ? `${where} · thread` : where;
+  // in your own chat with an agent a thread is one of its sessions
+  return s.threadId ? `${where} · ${s.dm ? "session" : "thread"}` : where;
+}
+
+/** "Paused. 2 messages waiting"; a device that's off and still owes the stop says so too. */
+export function pausedLine(s: Session): string {
+  const n = s.messagesWaiting ?? 0;
+  const owed = s.note?.match(/\. (.+ was offline\..*)$/)?.[1];
+  return ["Paused.", owed, n > 0 && `${n} ${n === 1 ? "message" : "messages"} waiting`].filter(Boolean).join(" ").replace(/^Paused\.$/, "Paused");
 }
 
 export interface RowNote {
@@ -67,13 +75,26 @@ interface Working {
   reset(): void;
   load(): Promise<void>;
   apply(e: SessionEvent): void;
+  /** agents whose whole list is wanted, so an old finished session isn't lost past the first 200 */
+  watched: Record<string, true>;
+  loadAgent(agentId: string): Promise<void>;
+  /** you opened it: it isn't unread any more */
+  markRead(id: string): void;
   stop(s: Session): Promise<void>;
   stopAll(): Promise<void>;
+  /** hold it where it is; `resume` carries on */
+  pause(s: Session): Promise<void>;
+  resume(s: Session): Promise<void>;
   retry(s: Session): Promise<void>;
   fresh(s: Session): Promise<void>;
 }
 
 const route = (s: Session, what: string) => `/api/sessions/${encodeURIComponent(s.id)}/${what}`;
+const ofAgent = (agentId: string) => api<{ sessions: Session[] }>("GET", `/api/sessions?agent=${encodeURIComponent(agentId)}&limit=100`);
+/** `more` laid over `list`: the newer word on a session wins, the rest stays */
+const merged = (list: Session[], more: Session[]) => [...list.filter((s) => !more.some((m) => m.id === s.id)), ...more];
+const reading = new Set<string>();
+
 const without = <T>(o: Record<string, T>, ...keys: string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k))) as Record<string, T>;
 
 let loads = 0;
@@ -82,12 +103,13 @@ let arrived: SessionEvent[] | null = null;
 
 export const useWorking = create<Working>((set, get) => {
   /** A one-off action on a row (try again, start fresh): one at a time, its answer or failure under the row. */
-  const act = async (s: Session, what: "retry" | "fresh", failed: string) => {
+  const act = async (s: Session, what: "retry" | "fresh" | "resume" | "pause", failed: string) => {
     if (get().busy[s.id]) return;
     set((w) => ({ busy: { ...w.busy, [s.id]: true }, notes: without(w.notes, s.id) }));
     try {
-      const res = await api<{ message?: string }>("POST", route(s, what));
-      if (res.message) set((w) => ({ notes: { ...w.notes, [s.id]: { text: res.message!, bad: false } } }));
+      const res = await api<{ message?: string; offline?: string[] }>("POST", route(s, what));
+      // a pause that simply worked says nothing: the row and the button already show it
+      if (res.message && (what !== "pause" || res.offline?.length)) set((w) => ({ notes: { ...w.notes, [s.id]: { text: res.message!, bad: false } } }));
     } catch (e) {
       set((w) => ({ notes: { ...w.notes, [s.id]: { text: `${failed} ${(e as Error).message}`, bad: true } } }));
     } finally {
@@ -102,6 +124,7 @@ export const useWorking = create<Working>((set, get) => {
     notes: {},
     notice: null,
     busy: {},
+    watched: {},
 
     reset() {
       loads++;
@@ -114,14 +137,40 @@ export const useWorking = create<Working>((set, get) => {
       arrived ??= [];
       try {
         const res = await api<{ sessions: Session[] }>("GET", "/api/sessions?limit=200");
+        let list = res.sessions;
+        for (const id of Object.keys(get().watched)) {
+          const own = await ofAgent(id).catch(() => null);
+          if (own) list = merged(list, own.sessions);
+        }
         if (n !== loads) return;
-        set({ sessions: (arrived ?? []).reduce(applySessionEvent, res.sessions), error: null });
+        set({ sessions: (arrived ?? []).reduce(applySessionEvent, list), error: null });
         arrived = null;
       } catch (e) {
         if (n !== loads) return;
         arrived = null;
         set({ error: (e as Error).message });
       }
+    },
+
+    async loadAgent(agentId) {
+      set((w) => ({ watched: { ...w.watched, [agentId]: true } }));
+      const n = loads;
+      try {
+        const res = await ofAgent(agentId);
+        if (n !== loads) return;
+        set((w) => ({ sessions: merged(w.sessions ?? [], res.sessions), error: null }));
+      } catch (e) {
+        if (n === loads) set({ error: (e as Error).message });
+      }
+    },
+
+    markRead(id) {
+      set((w) => ({ sessions: w.sessions?.map((s) => (s.id === id && s.unread ? { ...s, unread: undefined } : s)) ?? w.sessions }));
+      if (reading.has(id)) return;
+      reading.add(id);
+      void api("POST", `/api/sessions/${encodeURIComponent(id)}/read`, {})
+        .catch(() => {})
+        .finally(() => reading.delete(id));
     },
 
     apply(e) {
@@ -157,6 +206,8 @@ export const useWorking = create<Working>((set, get) => {
       await get().load();
     },
 
+    pause: (s) => act(s, "pause", "Couldn't pause it."),
+    resume: (s) => act(s, "resume", "Couldn't resume it."),
     retry: (s) => act(s, "retry", "Couldn't try again."),
     fresh: (s) => act(s, "fresh", "Couldn't start fresh."),
   };
@@ -178,6 +229,32 @@ export function watchWorking(): () => void {
   return () => {
     offEvents();
     offStore();
+  };
+}
+
+let users = 0;
+let release: (() => void) | undefined;
+
+/**
+ * The same list for everything outside the page (the chat list, a chat, the profile): one
+ * subscription however many ask, and nothing is emptied first. Returns the way to let go.
+ */
+export function holdSessions(): () => void {
+  if (users++ === 0) {
+    const offEvents = observeEvents((e) => {
+      if (isSessionEvent(e)) useWorking.getState().apply(e);
+    });
+    const offStore = useStore.subscribe((s, before) => {
+      if (s.connected && !before.connected) void useWorking.getState().load();
+    });
+    release = () => {
+      offEvents();
+      offStore();
+    };
+    void useWorking.getState().load();
+  }
+  return () => {
+    if (--users === 0) release?.();
   };
 }
 

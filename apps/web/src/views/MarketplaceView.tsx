@@ -138,7 +138,7 @@ const SECTION_ITEMS: Record<Exclude<FeatureSection, "apple">, FeatureKey[]> = {
 
 /** Where an item lives once it's added, as rows on its page (Apple and Storage hold their settings on the page itself). */
 const FEATURE_ROWS: Partial<Record<FeatureKey, { label: string; value?: string; to?: Route }[]>> = {
-  background: [{ label: "Checks", value: "Each agent, under More" }],
+  background: [{ label: "Checks", value: "Each agent, under Notifications" }],
   routines: [{ label: "Routines", value: "Each agent's profile, under Routines" }],
   teach: [{ label: "Teach", value: "A computer's menu, Teach a task" }],
   tasks: [{ label: "Tasks", to: { view: "tasks" } }],

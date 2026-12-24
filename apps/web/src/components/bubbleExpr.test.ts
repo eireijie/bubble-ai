@@ -13,7 +13,7 @@ const box = (o: [number, number][]) => {
 
 describe("the face table (the reference app's numbers)", () => {
   it("has the plain face and eight expressions", () => {
-    expect([...FACES]).toEqual(["neutral", "happy", "surprised", "sad", "sleepy", "squinted", "calm", "inspecting", "confused"]);
+    expect([...FACES]).toEqual(["neutral", "happy", "surprised", "sad", "sleepy", "squinted", "calm", "inspecting", "confused", "small", "narrow"]);
     expect(Object.keys(FACE_TABLE).sort()).toEqual([...FACES].sort());
   });
 
@@ -61,7 +61,7 @@ describe("the face table (the reference app's numbers)", () => {
   });
 
   it("the eyes that blink shorten; happy, sad, sleepy, squinted and confused do not", () => {
-    expect(BLINKS).toEqual({ neutral: true, surprised: true, inspecting: true, calm: true, happy: false, sad: false, sleepy: false, squinted: false, confused: false });
+    expect(BLINKS).toEqual({ neutral: true, small: true, narrow: false, surprised: true, inspecting: true, calm: true, happy: false, sad: false, sleepy: false, squinted: false, confused: false });
   });
 });
 

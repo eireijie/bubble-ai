@@ -411,13 +411,16 @@ export const useStore = create<State>((set, get) => ({
       const m = e.message;
       // before the live preview goes: the bubbles hear that the reply landed (bubbleDirector.ts)
       for (const tap of messageTaps) tap(m);
-      // the agent's reply replaces its live preview
+      // the agent's reply replaces its live preview, there: another session of its in this chat goes on
       if (m.author.kind === "agent") {
-        set((s) => ({ live: Object.fromEntries(Object.entries(s.live).filter(([, r]) => !(r.agentId === m.author.id && r.channelId === m.channelId))) }));
+        set((s) => ({ live: Object.fromEntries(Object.entries(s.live).filter(([, r]) => !(r.agentId === m.author.id && r.channelId === m.channelId && (r.threadId ?? null) === (m.threadId ?? null)))) }));
       }
       const known = get().channels.find((c) => c.id === m.channelId);
       if (!known) get().refreshChannels();
-      if (m.threadId) {
+      if (m.threadId === m.id) {
+        // a session's first message heads its thread; it isn't a reply in it, nor part of the main chat
+        set((s) => ({ roots: { ...s.roots, [m.id]: m } }));
+      } else if (m.threadId) {
         set((s) => ({
           threads: s.threads[m.threadId!] ? { ...s.threads, [m.threadId!]: dedupe([...s.threads[m.threadId!], m]) } : s.threads,
           replyCounts: { ...s.replyCounts, [m.threadId!]: (s.replyCounts[m.threadId!] ?? 0) + 1 },

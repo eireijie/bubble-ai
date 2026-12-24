@@ -1,17 +1,17 @@
 /** Small things the Files screens share. */
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
-import { ChevronLeft, File, FileAudio, FileText, FileType2, FileVideo, Folder, Grid3x3, Image } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, File, FileAudio, FileText, FileType2, FileVideo, Folder, Grid3x3, Image, Sheet } from "lucide-react";
 import type { DriveEntry } from "@bubble-ai/core/src/drive.ts";
 import { cx } from "../../components/ui.tsx";
 import { LAYER } from "../../components/layers.ts";
 import { isTopOverlay, toBody, useOverlay } from "../../overlays.ts";
-import { href } from "../../router.ts";
+import { hashBeside, href } from "../../router.ts";
 import { kindOf, type Crumb } from "./paths.ts";
 import "./files.css";
 
 export const fileHref = (path: string) => href({ view: "files", path: path || null });
 
-const ICONS = { folder: Folder, doc: FileText, pdf: FileType2, image: Image, audio: FileAudio, video: FileVideo, csv: Grid3x3, text: FileText, other: File };
+const ICONS = { folder: Folder, doc: FileText, pdf: FileType2, image: Image, audio: FileAudio, video: FileVideo, csv: Grid3x3, sheet: Sheet, text: FileText, other: File };
 export function FileIcon({ entry, size = 18, className }: { entry: { kind: DriveEntry["kind"]; name: string }; size?: number; className?: string }) {
   const Icon = ICONS[kindOf(entry)];
   return <Icon size={size} strokeWidth={1.75} className={cx("shrink-0 text-muted", className)} aria-hidden />;
@@ -26,39 +26,61 @@ export function ToolButton({ label, children, className, ...p }: ButtonHTMLAttri
   );
 }
 
-/** The 44px bar over a folder or file: Back on phones, where you are, then the actions. */
-export function Bar({ crumbs, onBack, children }: { crumbs: (Crumb | { name: string; path: null })[]; onBack?: () => void; children?: ReactNode }) {
-  const last = crumbs.length - 1;
+/** A folder, drawn as one. */
+export const FolderGlyph = ({ size = 32 }: { size?: number }) => (
+  <svg aria-hidden width={size} height={size * 0.82} viewBox="0 0 50 41" className="files-folder">
+    <path d="M3 8a5 5 0 0 1 5-5h10.5a5 5 0 0 1 3.6 1.5L25 7.5h17a5 5 0 0 1 5 5V34a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z" fill="var(--folder-back)" />
+    <path d="M3 15a4 4 0 0 1 4-4h36a4 4 0 0 1 4 4v19a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z" fill="var(--folder)" />
+  </svg>
+);
+
+/** Back and ahead through where you've been in Files, or in Notes (never out of it). */
+export function Steps({ inside = "#/files" }: { inside?: string }) {
+  const may = (step: -1 | 1) => !!hashBeside(step)?.startsWith(inside);
   return (
-    <header className="shrink-0 flex items-center gap-2 h-11 max-md:h-14 pl-6 max-md:pl-1 pr-3 max-md:pr-1 border-b border-line pt-[env(safe-area-inset-top)] box-content">
+    <span className="flex shrink-0 gap-0.5 max-md:hidden">
+      <button type="button" className="files-step" aria-label="Back" title="Back" disabled={!may(-1)} onClick={() => history.back()}>
+        <ChevronLeft size={19} strokeWidth={2} aria-hidden />
+      </button>
+      <button type="button" className="files-step" aria-label="Forward" title="Forward" disabled={!may(1)} onClick={() => history.forward()}>
+        <ChevronRight size={19} strokeWidth={2} aria-hidden />
+      </button>
+    </span>
+  );
+}
+
+/**
+ * The bar over a folder or file: Back on phones, back and ahead on desktops, its name, then the
+ * actions. Pressing the arrow by the name lists the folders it's in, and `about`: what can be done
+ * to the folder itself.
+ */
+export function Bar({ crumbs, onBack, about, children }: { crumbs: (Crumb | { name: string; path: null })[]; onBack?: () => void; about?: () => MenuItem[]; children?: ReactNode }) {
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const above = crumbs.slice(0, -1).reverse();
+  const items = (): MenuItem[] => {
+    const up: MenuItem[] = above.filter((c): c is Crumb => c.path !== null).map((c) => ({ label: c.name, icon: <Folder size={15} />, onSelect: () => location.assign(fileHref(c.path)) }));
+    const own = about?.() ?? [];
+    return up.length && own.length ? [...up, "divider", ...own] : [...up, ...own];
+  };
+  const name = crumbs.at(-1)?.name ?? "";
+  return (
+    <header className="files-bar">
       {onBack && (
         <ToolButton label="Back" onClick={onBack} className="md:hidden! shrink-0">
           <ChevronLeft size={22} />
         </ToolButton>
       )}
-      <nav aria-label="Where this is" className="min-w-0 flex items-center gap-2 text-sm">
-        {crumbs.map((c, i) => (
-          <span key={i} className={cx("flex items-center gap-2 min-w-0", i < last && "max-md:hidden", i < last - 1 && "hidden")}>
-            {i === last ? (
-              <h1 className="truncate font-semibold text-sm max-md:text-base">{c.name}</h1>
-            ) : (
-              <>
-                {c.path === null ? (
-                  <span className="truncate text-muted max-w-[12rem]">{c.name}</span>
-                ) : (
-                  <a href={fileHref(c.path)} className="truncate text-muted hover:text-ink max-w-[12rem] rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                    {c.name}
-                  </a>
-                )}
-                <span className="text-faint" aria-hidden>
-                  /
-                </span>
-              </>
-            )}
-          </span>
-        ))}
-      </nav>
-      <span className="ml-auto flex items-center gap-1 shrink-0">{children}</span>
+      <Steps />
+      <span className="flex min-w-0 items-center gap-0.5">
+        <h1 className="truncate text-[16px] font-[650] leading-6">{name}</h1>
+        {items().length > 0 && (
+          <button type="button" className="files-step w-6! shrink-0 text-muted max-md:hidden" aria-label={`About ${name}`} title="Folders above, and more" aria-haspopup="menu" onClick={(e) => setMenu({ ...under(e.currentTarget, items()), right: false, x: e.currentTarget.getBoundingClientRect().left })}>
+            <ChevronDown size={15} strokeWidth={2} aria-hidden />
+          </button>
+        )}
+      </span>
+      <span className="ml-auto flex shrink-0 items-center gap-1">{children}</span>
+      {menu && <PointMenu at={menu} onClose={() => setMenu(null)} />}
     </header>
   );
 }

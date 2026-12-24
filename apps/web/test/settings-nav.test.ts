@@ -38,34 +38,20 @@ describe("old settings routes", () => {
 });
 
 describe("agent page", () => {
-  it("is one short list: every other address opens a part over it", async () => {
-    const { profilePlace } = await import("../src/views/AgentProfile.tsx");
-    const { AGENT_TABS } = await import("../src/router.ts");
-    expect(profilePlace(null)).toEqual({ part: null });
-    expect(AGENT_TABS.filter((t) => !profilePlace(t).part)).toEqual(["overview", "remove"]);
-    for (const t of AGENT_TABS) expect(profilePlace(t).part ?? t).toBe(t);
-  });
-
-  it("goes back from a part to where its row is: the list's rows to the list, Edit's rows to Edit, the rest to Full profile", async () => {
-    const { PART_PARENT } = await import("../src/views/AgentProfile.tsx");
-    expect(PART_PARENT).toMatchObject({ settings: "overview", library: "overview", screen: "overview", apps: "overview", routines: "overview", notes: "overview", more: "overview", look: "settings", wallpaper: "settings", voice: "settings", model: "settings", harness: "settings", soul: "more", instructions: "more", memory: "more", watches: "overview", access: "more", connect: "more", runs: "more", permissions: "more", effort: "more" });
+  it("is a profile beside the chat, and settings with a place for every other address", async () => {
+    const { agentPlace } = await import("../src/agentPages.ts");
+    const { AGENT_TABS, isAgentSettings } = await import("../src/router.ts");
+    const { SECTIONS } = await import("../src/agentPages.ts");
+    // what opens as the pop-up is exactly what the settings draw
+    for (const tab of AGENT_TABS) expect(isAgentSettings({ view: "agents", agentId: "a1", tab }), tab).toBe(["list", "settings"].includes(agentPlace(tab).at));
+    expect(isAgentSettings({ view: "agents", agentId: "a1" })).toBe(false);
+    // six places down the left, and the app it runs on
+    expect(SECTIONS).toHaveLength(7);
   });
 
   it("opens the chat's old panel tabs on the matching place in the profile", async () => {
     const { PANEL_PROFILE_TAB, panelSheet } = await import("../src/components/AgentPanel.tsx");
     expect(PANEL_PROFILE_TAB).toEqual({ details: "overview", computer: "screen", thinks: "model", can: "apps", asks: "permissions", knows: "memory", more: "settings" });
     expect(panelSheet("nonsense")).toBe("details");
-  });
-
-  it("uses one AI title for model controls and plain capability names", async () => {
-    const { TAB_TITLES } = await import("../src/views/AgentSections.tsx");
-    expect([TAB_TITLES.model, TAB_TITLES.harness, TAB_TITLES.effort, TAB_TITLES.computer, TAB_TITLES.apps, TAB_TITLES.permissions, TAB_TITLES.notes, TAB_TITLES.access]).toEqual(["AI", "AI", "AI", "Computer", "Apps and skills", "Permissions", "Memory", "Who can message"]);
-    expect(Object.values(TAB_TITLES).join(" ")).not.toMatch(/Thinks with|Works on|Can use|Asks first|Knows/);
-  });
-
-  it("names every tab, for a part's title", async () => {
-    const { TAB_TITLES } = await import("../src/views/AgentSections.tsx");
-    const { AGENT_TABS } = await import("../src/router.ts");
-    for (const t of AGENT_TABS) expect(TAB_TITLES[t]).toBeTruthy();
   });
 });

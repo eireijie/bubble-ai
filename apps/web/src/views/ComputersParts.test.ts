@@ -39,7 +39,7 @@ describe("a tile's one status line", () => {
   it("names a device's state in a word or two", () => {
     expect(status({ kind: "device", device: device("mac") })).toMatchObject({ text: "Ready", tone: "ok" });
     expect(status({ kind: "device", device: device("mac", { online: false }) }).text).toBe("Offline");
-    expect(status({ kind: "device", device: device("mac", { paused: true }) }).text).toBe("Paused");
+    expect(status({ kind: "device", device: device("mac", { paused: true }) }).text).toBe("Off for agents");
     expect(status({ kind: "device", device: device("mac", { update: { state: "restarting", message: "" } }) }).text).toBe("Updating");
     expect(status({ kind: "device", device: device("mac", { update: { state: "failed", message: "" } }) })).toMatchObject({ text: "Update failed", tone: "bad" });
     expect(status({ kind: "phone" }).text).toBe("Paired");

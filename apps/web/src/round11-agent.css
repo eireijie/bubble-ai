@@ -1,38 +1,13 @@
 /*
- * Round 11, boards 12 and 13: the short profile, Edit, Bubble look, the New agent sheet and an
- * agent's computer. Groups are the board's .grp/.li; the computer is a black stage with white text.
- * Nothing here moves: menus, sheets and pills are instant.
+ * The parts of round 11 an agent's pages still use: its computer, a black stage with white text (board
+ * 13), and the bubble's colour swatches (board 12). The rest of its pages are views/agent-settings.css.
+ * Nothing here moves.
  */
-:root { --r11-page: #f2f2f5; }
-:root[data-mode="dark"] { --r11-page: #0f0f0f; }
-.r11-page { background: var(--r11-page); }
-.r11-grp { margin-inline: 14px; border-radius: 16px; background: var(--r11-card); overflow: hidden; flex-shrink: 0; }
-.r11-li { display: flex; align-items: center; gap: 12px; min-height: 48px; width: 100%; padding: 0 14px; font-size: 15px; text-align: left; color: var(--ink); border-bottom: 1px solid var(--line); outline: none; }
-.r11-li:last-child { border-bottom: 0; }
-a.r11-li:hover, button.r11-li:hover, a.r11-li:focus-visible, button.r11-li:focus-visible { background: var(--hover); }
-.r11-li > svg { flex-shrink: 0; color: var(--ink); }
-.r11-li .r11-r { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 14px; }
-.r11-sec { padding: 14px 28px 6px; font-size: 12.5px; font-weight: 500; color: var(--muted); }
-.r11-note { padding: 6px 30px; font-size: 13px; line-height: 19px; color: var(--muted); }
-.r11-pill { height: 30px; padding: 0 13px; border-radius: 15px; background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 500; flex-shrink: 0; outline: none; }
-.r11-pill:hover { background: color-mix(in srgb, var(--ink) 14%, transparent); }
-.r11-pill:focus-visible { box-shadow: 0 0 0 2px var(--ring, var(--ink)); }
-.r11-pill.is-quiet { background: transparent; color: var(--muted); }
-.r11-pill.is-quiet:hover { color: var(--ink); }
-.r11-done { height: 36px; padding: 0 16px; border-radius: 18px; background: var(--ink); color: var(--panel); display: inline-flex; align-items: center; font-weight: 600; font-size: 14.5px; flex-shrink: 0; outline: none; }
-.r11-done:disabled { opacity: 0.5; }
 .r11-circle { width: 40px; height: 40px; border-radius: 9999px; display: inline-grid; place-items: center; flex-shrink: 0; outline: none; }
 .r11-circle:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
 .r11-sw { width: 30px; height: 30px; border-radius: 9999px; flex-shrink: 0; outline: none; }
-.r11-sw[aria-checked="true"] { box-shadow: 0 0 0 2px var(--sw-gap, var(--r11-card)), 0 0 0 4px var(--ink); }
-.r11-sw:focus-visible { box-shadow: 0 0 0 2px var(--sw-gap, var(--r11-card)), 0 0 0 4px var(--muted); }
-.r11-field { width: 100%; height: 48px; border-radius: 14px; background: var(--r11-card); text-align: center; font-size: 17px; color: var(--ink); outline: none; }
-.r11-field::placeholder { color: var(--muted); }
-.r11-field:focus-visible { box-shadow: 0 0 0 2px var(--line2, var(--line)); }
-.r11-create { width: 100%; height: 50px; border-radius: 25px; background: var(--ink); color: var(--panel); font-weight: 600; font-size: 16px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; outline: none; }
-.r11-create:disabled { opacity: 0.45; }
-.r11-link { text-decoration: underline; text-underline-offset: 2px; color: var(--muted); }
-.r11-link:hover { color: var(--ink); }
+.r11-sw[aria-checked="true"] { box-shadow: 0 0 0 2px var(--sw-gap, var(--kit-card)), 0 0 0 4px var(--ink); }
+.r11-sw:focus-visible { box-shadow: 0 0 0 2px var(--sw-gap, var(--kit-card)), 0 0 0 4px var(--muted); }
 
 /* board 13: the computer is always black, whatever the theme */
 .r11-stage { background: #000; color: #fff; }
@@ -44,43 +19,3 @@ a.r11-li:hover, button.r11-li:hover, a.r11-li:focus-visible, button.r11-li:focus
 .r11-stage .r11-giveback:hover { background: #ff5b52; }
 .r11-spin { width: 22px; height: 22px; border-radius: 9999px; border: 2.5px solid rgb(255 255 255 / 0.25); border-top-color: #fff; animation: spin 0.9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .r11-spin { animation-duration: 2.4s; } }
-
-/* Edit › Voice calls: the voice rows, on the board's card */
-.r11-voice > div { background: var(--r11-card); border-radius: 16px; }
-.r11-voice > div > button, .r11-voice > div > label { min-height: 48px; font-size: 15px; }
-
-/* Round 16, board 16: the Name in Edit is its own bordered field with a pencil (InPlace), so the group around it drops its box. */
-.r11-grp:has(> .r11-li > [data-inplace-field]) { background: none; border-radius: 0; overflow: visible; }
-.r11-li:has(> [data-inplace-field]) { padding: 0; border: 0; }
-.r11-page [data-inplace-field] { background: var(--r11-card); }
-
-/* Linear pass, board Agent: the profile on desktops is a docked panel (ProfileSide), not a floating page.
-   A 44px top row, the bubble, name and one line, two buttons, then rows of 36px under small labels. */
-.r11-page:has(> .pf) { background: transparent; }
-.pf { color: var(--ink); }
-.pf-top { height: 44px; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 8px; border-bottom: 1px solid var(--line); }
-.pf-ib { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted); outline: none; }
-.pf-ib:hover, .pf-ib[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
-.pf-ib:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
-.pf-head { display: flex; flex-direction: column; align-items: flex-start; padding: 24px 24px 0; }
-.pf-name { margin: 14px 0 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 26px; line-height: 32px; font-weight: 650; letter-spacing: -0.01em; }
-.pf-sub { max-width: 100%; font-size: 13px; line-height: 18px; color: var(--muted); }
-.pf-state { color: var(--faint); }
-.pf-btns { display: flex; gap: 8px; margin-top: 14px; }
-.pf-btn { height: 30px; padding: 0 14px; border-radius: 8px; display: inline-flex; align-items: center; font-size: 13px; font-weight: 500; color: var(--ink); border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); outline: none; }
-.pf-btn:hover { background: var(--hover); }
-.pf-btn:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
-.pf-btn-solid { background: var(--ink); color: var(--panel); border-color: transparent; }
-.pf-btn-solid:hover { background: var(--ink); opacity: 0.88; }
-.pf-lab { padding: 18px 24px 6px; font-size: 12px; font-weight: 500; color: var(--faint); }
-.pf .r11-li { height: 36px; min-height: 36px; gap: 12px; padding: 0 24px; border: 0; font-size: 14px; }
-.pf .r11-li > svg { color: var(--muted); }
-.pf .r11-li .r11-r { font-size: 13px; color: var(--muted); }
-/* no › on the panel's rows: the whole row opens */
-.pf .r11-r > svg[aria-hidden]:not(.animate-spin) { display: none; }
-.pf-n { color: var(--faint); }
-.pf-switch { position: relative; width: 34px; height: 20px; flex: none; border-radius: 10px; background: color-mix(in srgb, var(--ink) 20%, transparent); outline: none; }
-.pf-switch:disabled { opacity: 0.5; }
-.pf-switch:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
-.pf-switch > span { position: absolute; left: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); }
-.pf-switch[data-on] > span { transform: translateX(14px); }

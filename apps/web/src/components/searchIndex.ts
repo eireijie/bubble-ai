@@ -22,6 +22,8 @@ export interface Place {
   label: string;
   /** other words that find it ("password" finds Security) */
   words: string;
+  /** a name it had, or people use for it: it ranks like the label ("memory" is the Vault) */
+  aka?: string;
   icon: LucideIcon;
   to: Route;
   /** where it lives, shown on the right ("Settings") */
@@ -51,7 +53,7 @@ const ITEM_PLACES: Place[] = FEATURE_KEYS.filter((k) => k !== "code").map((k) =>
 export const PLACES: Place[] = [
   { key: "computers", label: "Computers", words: "screens screen vm devices machines desktop watch take over", icon: Monitor, to: { view: "computers", computerId: null }, noGuests: true },
   { key: "add", label: "Marketplace", words: "connect apps and skills store shop connectors connected integrations install gmail slack mcp", icon: Store, to: { view: "marketplace" } },
-  { key: "memory", label: "Memory", words: "notes vault knows remember knowledge", icon: BookOpen, to: { view: "vault", path: null } },
+  { key: "memory", label: "Vault", aka: "Memory", words: "notes vault knows remember knowledge", icon: BookOpen, to: { view: "vault", path: null } },
   { key: "files", label: "Files", words: "documents docs folder pdf upload drive shared", icon: Folder, to: { view: "files", path: null } },
   { key: "working", label: "Working now", words: "running sessions stop busy active helpers subagents", icon: Activity, to: { view: "working" }, noGuests: true },
   { key: "tasks", label: "Tasks", words: "work board todo to do", icon: ListTodo, to: { view: "tasks" }, noGuests: true },
@@ -87,9 +89,9 @@ export function wordMatch(typed: string, label: string, words = ""): 0 | 1 | 2 |
 }
 
 /** The rows that match, best first; rows that match equally keep their order. */
-export function findByWords<T extends { label: string; words?: string }>(typed: string, rows: T[]): T[] {
+export function findByWords<T extends { label: string; words?: string; aka?: string }>(typed: string, rows: T[]): T[] {
   return rows
-    .map((row, i) => ({ row, i, score: wordMatch(typed, row.label, row.words) }))
+    .map((row, i) => ({ row, i, score: Math.max(wordMatch(typed, row.label, row.words), row.aka ? wordMatch(typed, row.aka) : 0) }))
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score || a.i - b.i)
     .map((x) => x.row);

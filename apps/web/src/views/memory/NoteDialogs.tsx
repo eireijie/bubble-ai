@@ -8,7 +8,7 @@ import { Cards, ConfirmCard, MemoryDialog, Radio, field, pillPrimary, noteName, 
 import { cx } from "../../components/ui.tsx";
 import { leftBehind, renameFolderPlan, renamedFolder } from "./logic.ts";
 
-/** A folder as words: "Shared / projects", "Ghosty's notes / plans". */
+/** A folder as words: "Shared / projects", "Scout / plans". */
 export function useFolderWords() {
   const label = useFolderLabel();
   return (dir: string) => (dir ? folderSteps(dir).map((s) => label(s)).join(" / ") : "Top folder");
@@ -20,8 +20,8 @@ export function useKeepChoices() {
   const meId = useStore((s) => s.me?.user.id);
   return [
     { value: "shared", label: "Shared", hint: "Everyone sees it" },
-    ...(meId ? [{ value: personDir(meId), label: "My notes", hint: "About you; agents may have access" }] : []),
-    ...agents.map((a) => ({ value: `agents/${a.id}`, label: `${a.name}'s notes`, hint: `For ${a.name}; workspace members may have access` })),
+    ...(meId ? [{ value: personDir(meId), label: "Only you", hint: "About you; agents may have access" }] : []),
+    ...agents.map((a) => ({ value: `agents/${a.id}`, label: a.name, hint: `For ${a.name}; workspace members may have access` })),
   ];
 }
 

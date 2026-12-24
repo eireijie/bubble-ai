@@ -25,6 +25,8 @@ export interface NodeInfo {
   updateAvailable?: boolean;
   /** the remote desktop app its owner uses to reach it; only they get it */
   remoteDesktop?: OwnRemoteDesktop | null;
+  /** every one saved, one per app */
+  remoteDesktops?: OwnRemoteDesktop[];
   /** the AI tools installed on it, and whether each account on it is signed in (null: nobody can tell) */
   harnesses?: { id: string; version: string | null; accounts?: Record<string, boolean | null> }[];
 }

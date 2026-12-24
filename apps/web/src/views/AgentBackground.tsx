@@ -1,15 +1,45 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, Clock, MessageCircle, RefreshCw, X } from "lucide-react";
-import type { Agent, BackgroundSource, BackgroundUsage, BackgroundWork, ChatLoop, Followup, HarnessCatalog } from "@bubble-ai/core";
-import { effortName, prettyModel } from "../components/EffortSlider.tsx";
+import { useEffect, useState } from "react";
+import { Bell, CalendarDays, ChartColumn, ChevronRight, Gauge, MessageCircleQuestion, Moon, RefreshCw, ScanEye, Smartphone, Sparkles, Timer, X } from "lucide-react";
+import type { Agent, BackgroundSource, BackgroundUsage, BackgroundWork, ChatLoop, Followup } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { usePrefs, useStore } from "../store.ts";
 import { go, href } from "../router.ts";
 import { pushOnHere } from "../push.ts";
 import { tokensText, useAllowance } from "../changes.ts";
-import { CARD, CARD_OPEN, Line, SELECT, ShowAll, Toggle } from "./AgentSections.tsx";
-import { Button, Menu, Popover, Textarea, agentColor, cx, timeAgo } from "../components/ui.tsx";
+import type { DeviceInfo } from "../devices.ts";
+import { effortWord, modelList, modelWord, offered } from "../agentPages.ts";
+import { setChannelPrefs } from "../components/Channels.tsx";
+import { KitCard, PillButton, Switch } from "../components/kit.tsx";
+import { Menu, agentColor, cx, timeAgo } from "../components/ui.tsx";
 import { PickTime, changeFollowup, useReminderItems, whenText } from "../components/Loops.tsx";
+import { Group, ICON, Line, Problem, SELECT } from "./AgentSections.tsx";
+import { useAgentModels } from "./agentHooks.ts";
+
+/** Notifications: whether it may tell you things at all, then its checks on its own (when that's added). */
+export function NotificationsPart({ agent, nodes, checks, canEdit, onDirty, active }: { agent: Agent; nodes: DeviceInfo[]; /** the Background agents item is added */ checks: boolean; canEdit: boolean; onDirty?: (dirty: boolean) => void; active: boolean }) {
+  const dm = useStore((s) => s.channels.find((c) => c.kind === "dm" && c.name.endsWith(`:${agent.id}`)));
+  const owner = useStore((s) => s.me?.role === "owner");
+  return (
+    <>
+      <Group>
+        <KitCard>
+          <Line icon={<Bell {...ICON} />} label="Tell me" sub={`When ${agent.name} finishes or needs you`} value={dm ? undefined : "Nothing to tell yet"}>
+            {dm && <Switch label={`Notifications from ${agent.name}`} on={dm.notify !== "mute"} onChange={(v) => void setChannelPrefs(dm, { notify: v ? "default" : "mute" })} />}
+          </Line>
+        </KitCard>
+      </Group>
+      {checks ? (
+        <BackgroundPanel agent={agent} device={nodes.find((n) => n.id === agent.nodeId)} active={active} canEdit={canEdit} onDirty={onDirty} />
+      ) : (
+        <Group label="Background checks">
+          <KitCard>
+            <Line icon={<RefreshCw {...ICON} />} label="Background agents" sub={owner ? "Add it first" : "Not added here yet"} to={owner ? href({ view: "marketplace", app: "m:background" }) : undefined} />
+          </KitCard>
+        </Group>
+      )}
+    </>
+  );
+}
 
 const PACES = [
   [15, "every 15 minutes"],
@@ -38,48 +68,18 @@ const clock = (hhmm: string) => {
   return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`;
 };
 
-/** A setting's current value; clicking it opens a small picker right under it. */
-function Choice({ label, children }: { label: string; children: (close: () => void) => ReactNode }) {
-  return (
-    <Popover
-      inline
-      up={false}
-      align="right"
-      className="w-72 p-1.5"
-      trigger={(open, toggle) => (
-        <button type="button" onClick={toggle} aria-expanded={open} className={cx("max-w-64 h-8 pl-3 pr-2 rounded-lg inline-flex items-center gap-1 text-muted hover:text-ink hover:bg-hover", open && "bg-hover text-ink")}>
-          <span className="truncate">{label}</span>
-          <ChevronDown size={14} className="shrink-0" />
-        </button>
-      )}
-    >
-      {children}
-    </Popover>
-  );
-}
-
-function Pick({ on, onClick, children }: { on: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button type="button" onClick={onClick} className={cx("w-full h-10 px-3 rounded-lg flex items-center justify-between text-left text-body font-medium hover:bg-hover", on && "bg-chip")}>
-      {children}
-      {on && <Check size={15} />}
-    </button>
-  );
-}
-
 /**
  * An agent working in the background for you: it checks in on its own, looks at what it can
- * reach, and writes to you only when something needs you. One switch, how the last check went
- * (with Check now) and what it watches; its pace, quiet hours and limits are behind "Show all",
- * or you just tell the agent.
+ * reach, and writes to you only when something needs you. The switch and how the last check went,
+ * what it looks at, when, how much, and what it's keeping track of.
  */
-export function BackgroundPanel({ agent, active, onDirty }: { agent: Agent; active: boolean; onDirty?: (dirty: boolean) => void }) {
+export function BackgroundPanel({ agent, device, active, canEdit = true, onDirty }: { agent: Agent; device?: DeviceInfo; active: boolean; canEdit?: boolean; onDirty?: (dirty: boolean) => void }) {
   const timezone = useStore((s) => s.me?.user.timezone);
   const version = useStore((s) => s.backgroundVersion);
   const offline = useStore((s) => s.agents.find((a) => a.id === agent.id)?.status === "offline");
   const [allowance] = useAllowance();
   const [state, setState] = useState<{ background: BackgroundWork | null; followups: Followup[]; loops: ChatLoop[]; checkback: boolean; notAllowed: string | null; sources: BackgroundSource[]; usage: BackgroundUsage; defaultDailyCap: number } | null>(null);
-  const [catalog, setCatalog] = useState<HarnessCatalog | null>(null);
+  const { info } = useAgentModels(agent, device);
   const [focus, setFocus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dirty = focus !== null && focus !== (state?.background?.focus ?? "");
@@ -88,18 +88,17 @@ export function BackgroundPanel({ agent, active, onDirty }: { agent: Agent; acti
   useEffect(() => {
     if (active) void load();
   }, [active, agent.id, version]);
-  // the same models the agent's own picker offers
-  useEffect(() => {
-    if (active) api<{ catalog: HarnessCatalog | null }>("GET", `/api/agents/${agent.id}/models`).then((r) => setCatalog(r.catalog), () => setCatalog(null));
-  }, [active, agent.id, agent.nodeId]);
 
   const save = async (patch: Partial<Pick<BackgroundWork, "enabled" | "everyMinutes" | "focus" | "quietStart" | "quietEnd" | "model" | "effort" | "dailyCap">>) => {
     setError(null);
+    // it shows at once, and goes back when it didn't save
+    setState((s) => (s?.background ? { ...s, background: { ...s.background, ...patch } } : s));
     try {
       await api("PUT", `/api/agents/${agent.id}/background`, patch);
       await load();
       return true;
     } catch (e) {
+      await load();
       setError((e as Error).message);
       return false;
     }
@@ -114,200 +113,169 @@ export function BackgroundPanel({ agent, active, onDirty }: { agent: Agent; acti
     await load();
   };
   const setCheckback = async (enabled: boolean) => {
+    setState((s) => (s ? { ...s, checkback: enabled } : s));
     await api("PUT", `/api/agents/${agent.id}/checkback`, { enabled }).catch((e) => setError((e as Error).message));
     await load();
   };
+  // what's written is kept until it's saved, even when saving fails
+  const saveFocus = async () => {
+    if (focus === null) return;
+    const submitted = focus;
+    if (await save({ focus: submitted })) setFocus((current) => (current === submitted ? null : current));
+  };
 
   const b = state?.background;
-  const models = catalog?.models ?? [];
-  const chosen = models.find((m) => m.id === (b?.model && b.model !== "agent" ? b.model : agent.model));
-  const efforts = chosen?.efforts ?? catalog?.efforts ?? [];
+  const { efforts } = offered(info, b?.model && b.model !== "agent" ? b.model : agent.model);
+  const models = modelList(info);
   const on = !!b?.enabled;
   const every = b?.everyMinutes ?? 60;
   const quietStart = b?.quietStart ?? "22:00";
   const quietEnd = b?.quietEnd ?? "07:00";
-  const watch = (b?.focus ?? "").trim().replace(/[.\s]+$/, "") || "Everything it can reach";
+  const quiet = quietStart !== quietEnd;
   const mine = allowance?.agents.find((a) => a.agentId === agent.id);
   const failed = !!b?.lastNote && /fail|error|isn't signed in|can't/i.test(b.lastNote);
   const share = allowance?.dailyTokens && mine ? Math.round((mine.tokens / allowance.dailyTokens) * 100) : null;
   const tracking = (state?.followups.length ?? 0) + (state?.loops ?? []).length;
+  const pace = cap(PACES.find(([m]) => m === every)?.[1] ?? `every ${every} minutes`);
+  const next = !on || !b || b.checking || !b.nextAt ? null : b.nextReason === "nothing to watch yet" ? "Nothing to watch yet" : b.nextReason === "trying again later" ? `Trying again ${at(b.nextAt)}` : `Next ${at(b.nextAt)}${b.nextReason === "quiet lately" ? ", quiet lately" : ""}`;
+  const last = !b ? null : b.checking ? (offline ? "Waiting for its computer" : "Checking now") : b.lastAt ? `Checked ${timeAgo(b.lastAt)}` : on ? "Hasn't checked yet" : null;
+  const how = [last, next].filter(Boolean).join(" \u00b7 ");
 
+  if (!state) return <Problem text={error} />;
+  if (state.notAllowed)
+    return (
+      <Group label="Background checks">
+        <KitCard>
+          <Line icon={<RefreshCw {...ICON} />} label="Off for you" sub={`${state.notAllowed}.`} />
+        </KitCard>
+      </Group>
+    );
   return (
-    <div className="space-y-3">
-      {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
-      {state === null ? (
-        <p className="px-1 text-[13px] text-muted">Loading…</p>
-      ) : state.notAllowed ? (
-        <p className="px-1 text-[13px] text-muted">{state.notAllowed}.</p>
-      ) : (
-        <>
-          <div className={CARD_OPEN}>
-            <Line label="Work in the background">
-              <Toggle label="Work in the background for you" on={on} onChange={(v) => void save({ enabled: v })} />
-            </Line>
-            {b && (on || b.lastAt) && (
-              <Line label={b.checking ? (offline ? "Waiting for its device" : "Checking now") : b.lastAt ? `Checked ${timeAgo(b.lastAt)}` : "Hasn't checked yet"} warn={failed || (b.checking && offline)}>
-                {on && !b.checking && b.nextAt && <span className="truncate">{b.nextReason === "nothing to watch yet" ? "Nothing to watch yet" : b.nextReason === "trying again later" ? `Trying again ${at(b.nextAt)}` : `Next ${at(b.nextAt)}${b.nextReason === "quiet lately" ? ", quiet lately" : ""}`}</span>}
-                <Button className="h-8! shrink-0" onClick={() => void checkNow()} disabled={b.checking}>
-                  <RefreshCw size={14} /> Check now
-                </Button>
-              </Line>
-            )}
-            <Line label="Watches">
-              <Choice label={watch}>
-                {(close) => (
-                  <div className="p-1.5 space-y-2">
-                    <Textarea rows={3} autoFocus placeholder="Everything it can reach. Or: my inbox and calendar, anything from my landlord." value={focus ?? b?.focus ?? ""} onChange={(e) => setFocus(e.target.value)} />
-                    <Button
-                      variant="primary"
-                      className="w-full"
-                      onClick={() => {
-                        if (focus !== null) {
-                          const submitted = focus;
-                          void save({ focus }).then((ok) => {
-                            if (ok) {
-                              setFocus((current) => current === submitted ? null : current);
-                              close();
-                            }
-                          });
-                        } else close();
-                      }}
-                    >
+    <>
+      <Problem text={error} />
+      <Group label="Background checks" end={canEdit && b && (on || b.lastAt) ? <button type="button" className="as-link" onClick={() => void checkNow()} disabled={b.checking}>Check now</button> : undefined}>
+        <KitCard>
+          <Line icon={<RefreshCw {...ICON} />} label="Checks in by itself" sub={how ? <span className={failed || (b?.checking && offline) ? "text-st-needs" : undefined}>{how}</span> : undefined} value={canEdit ? undefined : on ? "On" : "Off"}>
+            {canEdit && <Switch label={`${agent.name} checks in by itself`} on={on} onChange={(v) => void save({ enabled: v })} />}
+          </Line>
+          <div>
+            <Line icon={<ScanEye {...ICON} />} label="Looks at" value={canEdit ? undefined : (b?.focus ?? "").trim() || "Everything it can reach"} />
+            {canEdit && (
+              <div className="as-wide">
+                <textarea rows={2} aria-label="What it looks at" data-draft={dirty || undefined} placeholder="Everything it can reach. Or: my inbox, and anything from my landlord" value={focus ?? b?.focus ?? ""} onChange={(e) => setFocus(e.target.value)} className="as-text bg-(--kit-well)! rounded-[10px]! px-3! py-2.5!" />
+                {dirty && (
+                  <div className="mt-2 flex justify-end gap-2">
+                    <PillButton onClick={() => setFocus(null)}>Discard</PillButton>
+                    <PillButton main onClick={() => void saveFocus()}>
                       Save
-                    </Button>
+                    </PillButton>
                   </div>
                 )}
-              </Choice>
-            </Line>
-            <ShowAll>
-              <Line label="Checks">
-                <Choice label={cap(PACES.find(([m]) => m === every)?.[1] ?? `every ${every} minutes`)}>
-                  {(close) =>
-                    PACES.map(([m, label]) => (
-                      <Pick
-                        key={m}
-                        on={m === every}
-                        onClick={() => {
-                          void save({ everyMinutes: m });
-                          close();
-                        }}
-                      >
-                        {cap(label)}
-                      </Pick>
-                    ))
-                  }
-                </Choice>
-              </Line>
-              <Line label="Quiet hours">
-                <Choice label={quietStart === quietEnd ? "None" : `${clock(quietStart)} – ${clock(quietEnd)}`}>
-                  {(close) => (
-                    <div className="p-1.5 space-y-2">
-                      <div className="flex items-center gap-2 text-sm">
-                        <input type="time" className="h-9 flex-1 rounded-lg border border-line bg-panel px-2" value={quietStart} onChange={(e) => e.target.value && void save({ quietStart: e.target.value })} aria-label="Quiet hours start" />
-                        <span className="text-muted">to</span>
-                        <input type="time" className="h-9 flex-1 rounded-lg border border-line bg-panel px-2" value={quietEnd} onChange={(e) => e.target.value && void save({ quietEnd: e.target.value })} aria-label="Quiet hours end" />
-                      </div>
-                      <Pick
-                        on={quietStart === quietEnd}
-                        onClick={() => {
-                          void save({ quietEnd: quietStart });
-                          close();
-                        }}
-                      >
-                        No quiet hours
-                      </Pick>
-                      {!timezone && (
-                        <a className="block px-3 text-xs text-accent-text hover:underline" href={href({ view: "settings", page: "profile" })}>
-                          Set your time zone (now UTC)
-                        </a>
-                      )}
-                    </div>
-                  )}
-                </Choice>
-              </Line>
-              <Line label="Check back when a chat stops">
-                <Toggle label="Check back when a chat stops" on={state.checkback ?? true} onChange={(v) => void setCheckback(v)} />
-              </Line>
-              {/* the agent's own model and effort, unless one was picked for checks: then it shows, to change or put back */}
-              {b?.model && <Line label="Model for checks">
-                <select aria-label="Model for background checks" className={SELECT} value={b?.model ?? ""} onChange={(e) => void save({ model: e.target.value || null, effort: null })}>
-                  <option value="agent">{agent.model ? `${agent.name}'s own (${prettyModel(models.find((m) => m.id === agent.model)?.label ?? agent.model)})` : `${agent.name}'s own model`}</option>
-                  {models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {prettyModel(m.label)}
-                    </option>
-                  ))}
-                  {b?.model && b.model !== "agent" && !models.some((m) => m.id === b.model) && <option value={b.model}>{b.model}</option>}
-                </select>
-              </Line>}
-              {b?.effort && <Line label="Effort for checks">
-                <select aria-label="Reasoning effort for background checks" className={SELECT} value={b?.effort ?? ""} onChange={(e) => void save({ effort: e.target.value || null })}>
-                  <option value="">Default</option>
-                  {efforts.map((x) => (
-                    <option key={x} value={x}>
-                      {effortName(x)}
-                    </option>
-                  ))}
-                </select>
-              </Line>}
-              <Line label="Most checks a day">
-                <select aria-label="Most checks a day" className={SELECT} value={b ? (b.dailyCap ?? "") : state.defaultDailyCap} onChange={(e) => void save({ dailyCap: e.target.value ? Number(e.target.value) : null })}>
-                  {[...new Set<number>([...CAPS, ...(b?.dailyCap ? [b.dailyCap] : [])])]
-                    .sort((x, y) => x - y)
-                    .map((n) => (
-                      <option key={n} value={n}>
-                        {n} a day
-                      </option>
-                    ))}
-                  <option value="">No limit</option>
-                </select>
-              </Line>
-              {allowance && (
-                <Line label="Today" to={href({ view: "settings", page: "usage" })}>
-                  <span className="truncate">{share !== null ? `${share}% of the allowance` : mine ? tokensText(mine.tokens) : "Nothing used yet"}</span>
-                  <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-chip">
-                    <span className="block h-full rounded-full" style={{ width: `${Math.min(100, share ?? 0)}%`, background: agentColor(agent) }} />
-                  </span>
-                </Line>
-              )}
-              {usageText(state.usage, b?.dailyCap ?? null) && <div className="px-3.5 py-2.5 text-xs text-muted">{usageText(state.usage, b?.dailyCap ?? null)}</div>}
-              {on && !pushOnHere() && <Line label="Get its messages on my phone" to={href({ view: "settings", page: "notifications" })} />}
-            </ShowAll>
-          </div>
-          {b && !b.checking && b.lastNote && <p className={cx("px-1 text-[13px] leading-5 line-clamp-2", failed ? "text-st-needs" : "text-muted")}>{b.lastNote}</p>}
-
-          {tracking > 0 && (
-            <section className="space-y-2">
-              <h3 className="px-1 pt-1 text-[13px] font-semibold text-muted">Keeping track · {tracking}</h3>
-              <div className={CARD}>
-                {(state.loops ?? []).map((l) => (
-                  <button key={l.channelId} onClick={() => go({ view: "chat", channelId: l.channelId, threadId: null })} className="w-full flex items-center gap-3 px-3.5 min-h-14 py-2 text-left text-sm hover:bg-hover">
-                    <TrackIcon person />
-                    <span className="flex-1 min-w-0">
-                      <span className="block truncate">{cap(l.summary || "An open question")}</span>
-                      <span className="block text-xs text-muted">{l.nudges ? "No answer yet · last try soon" : "Waiting on you"}</span>
-                    </span>
-                    <ChevronRight size={15} className="text-faint" />
-                  </button>
-                ))}
-                {state.followups.map((f) => (
-                  <TrackRow key={f.id} f={f} agentName={agent.name} onCancel={() => void cancel(f)} onChanged={() => void load()} />
-                ))}
               </div>
-            </section>
+            )}
+          </div>
+          <Line icon={<Timer {...ICON} />} label="How often" value={canEdit ? undefined : pace}>
+            {canEdit && (
+              <select aria-label="How often" className={SELECT} value={every} onChange={(e) => void save({ everyMinutes: Number(e.target.value) })}>
+                {!PACES.some(([m]) => m === every) && <option value={every}>{pace}</option>}
+                {PACES.map(([m, label]) => (
+                  <option key={m} value={m}>
+                    {cap(label)}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Line>
+          <div>
+            <Line icon={<Moon {...ICON} />} label="Quiet hours" sub={quiet && !timezone ? <a className="underline" href={href({ view: "settings", page: "profile" })}>Set your time zone (now UTC)</a> : undefined} value={canEdit ? undefined : quiet ? `${clock(quietStart)} to ${clock(quietEnd)}` : "None"}>
+              {canEdit && <Switch label="Quiet hours" on={quiet} onChange={(v) => void save(v ? { quietStart: "22:00", quietEnd: "07:00" } : { quietEnd: quietStart })} />}
+            </Line>
+            {canEdit && quiet && (
+              <div className="as-wide flex items-center justify-end gap-2.5 text-[13.5px] text-muted">
+                <input type="time" className={SELECT} value={quietStart} onChange={(e) => e.target.value && void save({ quietStart: e.target.value })} aria-label="Quiet from" />
+                to
+                <input type="time" className={SELECT} value={quietEnd} onChange={(e) => e.target.value && void save({ quietEnd: e.target.value })} aria-label="Quiet until" />
+              </div>
+            )}
+          </div>
+          <Line icon={<CalendarDays {...ICON} />} label="Most checks a day" value={canEdit ? undefined : (b ? b.dailyCap : state.defaultDailyCap) ?? "No limit"}>
+            {canEdit && (
+              <select aria-label="Most checks a day" className={SELECT} value={b ? (b.dailyCap ?? "") : state.defaultDailyCap} onChange={(e) => void save({ dailyCap: e.target.value ? Number(e.target.value) : null })}>
+                {[...new Set<number>([...CAPS, ...(b?.dailyCap ? [b.dailyCap] : [])])]
+                  .sort((x, y) => x - y)
+                  .map((n) => (
+                    <option key={n} value={n}>
+                      {n}
+                    </option>
+                  ))}
+                <option value="">No limit</option>
+              </select>
+            )}
+          </Line>
+          <Line icon={<MessageCircleQuestion {...ICON} />} label="Check back when a chat stops">
+            <Switch label="Check back when a chat stops" on={state.checkback ?? true} onChange={(v) => void setCheckback(v)} />
+          </Line>
+          {/* the agent's own model and effort, unless one was picked for checks: then it shows, to change or put back */}
+          {b?.model && canEdit && (
+            <Line icon={<Sparkles {...ICON} />} label="Model for checks">
+              <select aria-label="Model for checks" className={SELECT} value={b.model} onChange={(e) => void save({ model: e.target.value || null, effort: null })}>
+                <option value="agent">The same as always</option>
+                {models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {modelWord(info, m.id)}
+                  </option>
+                ))}
+                {b.model !== "agent" && !models.some((m) => m.id === b.model) && <option value={b.model}>{modelWord(info, b.model)}</option>}
+              </select>
+            </Line>
           )}
-        </>
+          {b?.effort && canEdit && (
+            <Line icon={<Gauge {...ICON} />} label="Effort for checks">
+              <select aria-label="Effort for checks" className={SELECT} value={b.effort} onChange={(e) => void save({ effort: e.target.value || null })}>
+                <option value="">Automatic</option>
+                {efforts.map((x) => (
+                  <option key={x} value={x}>
+                    {effortWord(x)}
+                  </option>
+                ))}
+              </select>
+            </Line>
+          )}
+          {allowance && (
+            <div>
+              <Line icon={<ChartColumn {...ICON} />} label="Used today" sub={usageText(state.usage, b?.dailyCap ?? null) || undefined} value={share !== null ? `${share}% of the most it may` : mine ? tokensText(mine.tokens) : "Nothing yet"} to={href({ view: "settings", page: "usage" })} />
+              {!!share && (
+                <div className="as-wide">
+                  <div className="as-bar" aria-hidden>
+                    <span style={{ width: `${Math.min(100, share)}%`, background: agentColor(agent) }} />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {on && !pushOnHere() && <Line icon={<Smartphone {...ICON} />} label="Get its messages on my phone" to={href({ view: "settings", page: "notifications" })} />}
+        </KitCard>
+        {b && !b.checking && b.lastNote && <p className={cx("as-note line-clamp-2", failed ? "text-st-needs" : "text-faint")}>{b.lastNote}</p>}
+      </Group>
+      {tracking > 0 && (
+        <Group label="Keeping track of">
+          <KitCard>
+            {(state.loops ?? []).map((l) => (
+              <button key={l.channelId} type="button" onClick={() => go({ view: "chat", channelId: l.channelId, threadId: null })} className="kit-row is-press">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] leading-5">{cap(l.summary || "An open question")}</span>
+                  <span className="block text-[12.5px] leading-[17px] text-faint">{l.nudges ? "No answer yet, last try soon" : "Waiting on you"}</span>
+                </span>
+                <ChevronRight size={15} strokeWidth={2} className="shrink-0 text-faint" aria-hidden />
+              </button>
+            ))}
+            {state.followups.map((f) => (
+              <TrackRow key={f.id} f={f} agentName={agent.name} onCancel={() => void cancel(f)} onChanged={() => void load()} />
+            ))}
+          </KitCard>
+        </Group>
       )}
-    </div>
-  );
-}
-
-/** A speech bubble for what waits on the person, a clock for what the agent will do. */
-function TrackIcon({ person }: { person: boolean }) {
-  return (
-    <span className={cx("size-7 shrink-0 rounded-lg grid place-items-center", person ? "bg-accent-inbox/15 text-accent-inbox" : "bg-accent-chats/15 text-accent-chats")} aria-hidden>
-      {person ? <MessageCircle size={15} /> : <Clock size={15} />}
-    </span>
+    </>
   );
 }
 
@@ -319,23 +287,22 @@ function TrackRow({ f, agentName, onCancel, onChanged }: { f: Followup; agentNam
   const when = whenText(f.dueAt, new Date(), clock);
   const sub = f.waitingOn === "person" ? `You said you would · nudge ${/^\d/.test(when) ? `at ${when}` : when}` : f.label ? `${agentName} said it would · ${when}` : when;
   return (
-    <div className="flex items-center gap-3 px-3.5 min-h-14 py-2 text-sm">
-      <TrackIcon person={f.waitingOn === "person"} />
-      <span className="flex-1 min-w-0">
-        <span className="block truncate">{f.label ?? f.note}</span>
-        <span className="block text-xs text-muted truncate">{sub}</span>
+    <div className="kit-row">
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px] leading-5">{f.label ?? f.note}</span>
+        <span className="block truncate text-[12.5px] leading-[17px] text-faint">{sub}</span>
       </span>
       <Menu
         align="right"
         items={items}
         trigger={(open, toggle) => (
-          <button onClick={toggle} aria-expanded={open} className="h-7 px-3 rounded-[8px] border border-control-line bg-control text-[12px] font-medium hover:bg-hover">
+          <PillButton aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
             Change
-          </button>
+          </PillButton>
         )}
       />
-      <button type="button" className="p-1.5 rounded-full text-muted hover:text-ink hover:bg-hover" onClick={onCancel} aria-label="Stop keeping track of this">
-        <X size={14} />
+      <button type="button" className="as-more" onClick={onCancel} aria-label="Stop keeping track of this" title="Stop keeping track">
+        <X size={15} aria-hidden />
       </button>
       {picking && <PickTime title={f.label ?? "Reminder"} dueAt={f.dueAt} onClose={() => setPicking(false)} onPick={(d) => void changeFollowup(f.id, { dueAt: d.toISOString() }).then(onChanged)} />}
     </div>

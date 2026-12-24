@@ -14,7 +14,9 @@ import "./bubble.css";
 import { LookPhoto, lookPhotoId } from "./lookPhoto.tsx";
 
 /** How the bubble feels right now; follows the agent's status where it matters. */
-export type BubbleMood = "awake" | "listening" | "thinking" | "asleep" | "working" | "done" | "waiting" | "error";
+export type BubbleMood = "awake" | "listening" | "thinking" | "asleep" | "working" | "done" | "waiting" | "error"
+  /** can't be reached (its computer is off, or it can't run): grey, sad, completely still */
+  | "away";
 
 export { BUBBLE_DEFS, type ShapeDef } from "./bubbleDefs.ts";
 import { BUBBLE_DEFS } from "./bubbleDefs.ts";
@@ -44,7 +46,7 @@ function stateFor(mood: BubbleMood, activity: string | null | undefined, writing
 }
 
 /** the face a mood holds when it is not working: listening is calm, asleep sleepy, an agent that cannot go on confused */
-const FACE_FOR_MOOD: Partial<Record<BubbleMood, Face>> = { listening: "calm", asleep: "sleepy", error: "confused" };
+const FACE_FOR_MOOD: Partial<Record<BubbleMood, Face>> = { listening: "calm", asleep: "sleepy", error: "confused", away: "sad" };
 
 const MOOD_CLASS: Record<BubbleMood, string> = {
   awake: "bub-idle",
@@ -55,7 +57,11 @@ const MOOD_CLASS: Record<BubbleMood, string> = {
   error: "bub-error",
   asleep: "bub-sleep",
   done: "bub-done",
+  away: "bub-away",
 };
+
+/** the grey a bubble turns when its agent can't be reached */
+const AWAY_GREY = "#8a8a8a";
 
 /** the soft rim's fade for a part this wide (% of the bubble) in a bubble this big (px) */
 function rimStyle(partW: number, size: number): CSSProperties {
@@ -91,8 +97,10 @@ export function BubbleBody({ shape, color, size }: { shape: BubbleShape; color: 
 export function Bubble(props: BubbleProps) {
   const id = lookPhotoId(props.look?.photo);
   // shown as it is, whatever the mood: on the web a sleeping bubble keeps its colour too
-  if (id) return <PhotoBubble {...props} photo={id} />;
-  return <DrawnBubble {...props} />;
+  // can't be reached: it holds still, whatever the caller asked for; a photo goes grey too
+  const p = props.mood === "away" ? { ...props, animate: false, interactive: false, follow: false, chase: false, hero: false, seq: null, hop: false, pop: false, talking: false, speakingLevel: undefined } : props;
+  if (id) return <PhotoBubble {...p} photo={id} />;
+  return <DrawnBubble {...p} />;
 }
 
 type BubbleProps = {
@@ -160,22 +168,19 @@ function useBubbleLoop(opts: BubbleOpts, hop: boolean) {
 }
 
 /**
- * The parts of the working looks: five small glass bubbles (dots, a shooting dot, the ones that circle), the plain dot a shaped
- * body turns into, and an svg over the bubble for rings, a pencil and its ink. Laid out at the middle; the loop moves each to its place.
+ * The parts of the working looks: two small glass bubbles (the side dots), the plain dot a shaped
+ * body turns into, and an svg over the bubble for a pencil and its ink. Laid out at the middle; the loop moves each to its place.
  */
 function WorkDots({ size, color }: { size: number; color: string }) {
   const d = dotPx(size);
   return (
     <>
       <span className="bub-dots" aria-hidden>
-        {[0, 1, 2, 3, 4, 5].map((i) => (
+        {[0, 1, 2].map((i) => (
           <span key={i} className="bub-dot" style={{ width: d, height: d, margin: `${-d / 2}px 0 0 ${-d / 2}px`, ["--bub-c" as string]: color }} />
         ))}
       </span>
       <svg className="bub-fx" aria-hidden width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ ["--bub-c" as string]: color }}>
-        {[0, 1, 2].map((i) => (
-          <circle key={i} className="bub-ring-p" cx={size / 2} cy={size / 2} r="0" opacity="0" />
-        ))}
         <path className="bub-ink" d="" opacity="0" />
         <g className="bub-pencil" opacity="0">
           <rect />
@@ -209,11 +214,11 @@ function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = t
   const moving = animate && !reduced && size >= 12;
   const big = hero || size >= BIG_AT;
   const working = mood === "working" || mood === "thinking";
-  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, shape: "round", eyes: "open", moving, follow, chase, interactive, seq: seq ?? null, working, work: working ? stateFor(mood, activity, writing) : "idle", face: null, talking: false, pop }, hop);
+  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, shape: "round", eyes: "open", moving, follow, chase, interactive, seq: seq ?? null, working, who: seed ?? seq?.split("|")[0] ?? "", work: working ? stateFor(mood, activity, writing) : "idle", face: null, talking: false, pop }, hop);
   return (
     <span ref={el} className={["bub bub-photo", moving && "bub-move", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ...style }}>
       <span className="bub-w">
-        <LookPhoto id={photo} size={size} label={label} />
+        <LookPhoto id={photo} size={size} label={label} dim={mood === "away"} />
       </span>
       <WorkDots size={size} color={color} />
     </span>
@@ -224,9 +229,9 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
   const reduced = useMotionReduced();
   const moving = animate && !reduced && size >= 12;
   const shape = bubbleShape(look);
-  const color = bubbleColor(look, seed);
+  const color = mood === "away" ? AWAY_GREY : bubbleColor(look, seed);
   const worn = bubbleParts(look);
-  const eyeMode: EyeMode = worn.eyes === "happy" ? "happy" : worn.eyes === "wink" ? "wink" : "open";
+  const eyeMode: EyeMode = mood === "away" ? "open" : worn.eyes === "happy" ? "happy" : worn.eyes === "wink" ? "wink" : "open";
   const speaking = talking || (speakingLevel !== undefined && speakingLevel > 0.05);
   const moodClass = speaking && mood !== "asleep" ? "bub-speak" : MOOD_CLASS[mood];
   const small = size <= SMALL_AT;
@@ -246,8 +251,10 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
       interactive,
       seq: seq ?? null,
       working: moodClass === "bub-work",
+      who: seed ?? seq?.split("|")[0] ?? "",
       work: moodClass === "bub-work" ? stateFor(mood, activity, writing) : "idle",
       face: face ?? FACE_FOR_MOOD[mood] ?? null,
+      away: mood === "away",
       talking: speaking && mood !== "asleep",
       pop,
     },

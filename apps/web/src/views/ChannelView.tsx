@@ -1,16 +1,18 @@
-import { Suspense, createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
+import { Fragment, Suspense, createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
 import "./composer.css";
 import { MotionMark } from "../components/MotionMark.tsx";
 import { FlowStrip } from "../team/Runs.tsx";
 import { contextWords } from "../contextWords.ts";
 import { Monitor, Archive, Book, Bot, Clock, ChevronLeft, ChevronRight, Check, CircleDot, FileText, GitPullRequest, Brain, ChevronDown, ArrowUp, AtSign, Camera, Loader2, Mic, MessageSquare, Paperclip, Plus, X, AudioLines, CornerUpLeft, Pin, ListChecks, Square, ArrowRightLeft, Link2, Zap } from "lucide-react";
 import { CHAT_SEARCH, takeChatSearch } from "../chatSearch.ts";
-import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart } from "@bubble-ai/core";
+import { HOOK_MARK, SCHEDULE_MARK, isStartMark, teamOf, type Agent, type ContextUsage, type Message, type MessagePart, type Session } from "@bubble-ai/core";
 import { api, fileUrl, uploadFile } from "../api.ts";
 import { conversationKey, useHandleColors, useHandleNames, useNames, usePrefs, useStore, type ChannelInfo, type LiveRun } from "../store.ts";
 import { useVisitorNames, visitorName } from "../visitors.ts";
 import { liveShape } from "../liveShape.ts";
-import { go, href, type Route } from "../router.ts";
+import { go, href, useRoute, type Route } from "../router.ts";
+import { sessionTitle, startSession, useSessionAt } from "../sessions.ts";
+import { NewSessionIntro, SessionRead, SessionsButton, SessionsPage, SessionsPanel, StepsCard } from "../components/Sessions.tsx";
 import type { TaskRow } from "./TasksView.tsx";
 import { renderMarkdown, renderMessage } from "../markdown.ts";
 import { lazyView } from "../lazy.tsx";
@@ -26,6 +28,8 @@ import { FilePreview, SAVE_WORDS, useSave } from "../components/FilePreview.tsx"
 import { fileKind } from "../components/fileKind.ts";
 import { AgentAvatar, Menu, Pill, Popover, StatusDot, UserAvatar, agentColor, clockTime, cx } from "../components/ui.tsx";
 import { AgentHead, ChatHead } from "../components/AgentPill.tsx";
+import { HelpersCard, useChatSessions, useHelperSpots } from "../components/Helpers.tsx";
+import { RoundButton } from "../components/kit.tsx";
 import { usePageBackground } from "../chatBackground.ts";
 import { BannerSlot } from "../components/SuggestionBanner.tsx";
 import { linkPreviews, type LinkPreview } from "../linkPreview.ts";
@@ -94,6 +98,17 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   // a chat with an agent that was removed has no agent left in it: it's gone, not a chat with nobody
   const channel = channels.find((c) => c.id === route.channelId && !(c.kind === "dm" && c.agentIds?.length === 0)) ?? (route.channelId ? undefined : landingChannel(channels));
   const dmAgentId = channel?.kind === "dm" ? channel.name.split(":").pop()! : null;
+  // in your chat with an agent a thread is a session, shown as the chat itself; a hand-off keeps its own pane
+  const handedOff = useStore((s) => {
+    const id = route.threadId;
+    if (!dmAgentId || !id) return false;
+    const root = s.roots?.[id] ?? s.messages[route.channelId!]?.find((m) => m.id === id);
+    return root?.author.id === "system" && root.parts.some((p) => p.type === "task");
+  });
+  const inSession = !!dmAgentId && (!!route.fresh || (!!route.threadId && !handedOff));
+  const threadPane = inSession ? null : route.threadId;
+  // an agent's profile opens where its sessions sit, so they make way for it
+  const profiled = useRoute().view === "agents";
   // the pane beside the chat: an agent's details or the team's info page
   const [side, setSideState] = useState<Side | null>(null);
   useEffect(() => {
@@ -116,15 +131,15 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   };
   // a thread takes the pane's space: the pane closes (its remembered sheet stays for the next DM), so closing the thread leaves just the chat
   useEffect(() => {
-    if (route.threadId) setSideState(null);
-  }, [route.threadId]);
+    if (threadPane) setSideState(null);
+  }, [threadPane]);
   /** Open a pane; a thread that's open closes first, since they share the space. */
   const openSide = (next: Side) => {
-    if (route.threadId && channel) go({ view: "chat", channelId: channel.id, threadId: null });
+    if (threadPane && channel) go({ view: "chat", channelId: channel.id, threadId: null });
     setSide(next);
   };
   const openAgent = (agentId: string, tab: AgentPanelTab = "details") => openSide({ kind: "agent", agentId, tab });
-  const toggleInfo = () => (side?.kind === "info" && !route.threadId ? setSide(null) : openSide({ kind: "info", tab: "about" }));
+  const toggleInfo = () => (side?.kind === "info" && !threadPane ? setSide(null) : openSide({ kind: "info", tab: "about" }));
 
   // where you'd stopped reading when you opened the channel; the "NEW" divider goes there
   const [readMark, setReadMark] = useState<{ channelId: string; at: string | null } | null>(null);
@@ -148,6 +163,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
   const dmFull = useStore((s) => (dmAgentId ? s.agents.find((a) => a.id === dmAgentId) : undefined));
   // this chat's background (the agent's own, else the default in Settings), on the page while it is open
   usePageBackground(!!channel, dmAgentId);
+  useChatSessions(channel?.id);
   const pillRef = useRef<HTMLDivElement>(null);
 
   if (!channel)
@@ -168,11 +184,14 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
     );
 
   const dmAgent = dmAgentId ? names.agent(dmAgentId) : undefined;
-  const sideAgent = !route.threadId && side?.kind === "agent" ? names.agent(side.agentId) : undefined;
+  const sideAgent = !threadPane && side?.kind === "agent" ? names.agent(side.agentId) : undefined;
   // who a call reaches: the DM's agent, or in a team its lead (the first agent when none leads)
   const callee = dmAgent ?? (channel.kind === "channel" ? names.agent(teamOf(channel)?.leadId ?? channel.agentIds?.[0] ?? "") : undefined);
   const dmPanel = sideAgent && dmAgent && sideAgent.id === dmAgent.id ? (side as Extract<Side, { kind: "agent" }>).tab : null;
-  const infoOpen = side?.kind === "info" && !route.threadId && channel.kind === "channel";
+  const infoOpen = side?.kind === "info" && !threadPane && channel.kind === "channel";
+
+  // phones: the list of sessions is a page of its own
+  if (route.sessions && dmAgent && onBack) return <SessionsPage agent={dmAgent} route={route} dm={channel.id} />;
 
   if (route.call && callee)
     return (
@@ -185,7 +204,7 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
     // your bubbles are the Bubble AI violet in every chat, the same as on the iPhone and Android; the
     // chat's own background (chatBackground.ts) is painted behind it by .chat-wall
     <div className="chat-wall flex-1 min-h-0 flex">
-      <div className={cx("chat-walled relative flex-1 min-w-0 flex flex-col", route.threadId && "hidden lg:flex")}>
+      <div className={cx("chat-walled relative flex-1 min-w-0 flex flex-col", threadPane && "hidden lg:flex")}>
         <BannerSlot.Provider value={bannerSlot}>
         {/* like Messages (round 4): the agent's bubble over a small glass capsule in the middle, round glass
             buttons on either side. It floats over the chat, whose background runs up behind it */}
@@ -202,9 +221,13 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
           {dmAgent ? (
             // the agent lives here, in the middle; it opens the agent's profile
             <div ref={pillRef} className="flex min-w-0 justify-center">
-              <AgentHead agent={dmAgent} channelId={channel.id} open={!!dmPanel && dmPanel !== "computer"} onClick={() => (dmPanel && dmPanel !== "computer" ? setSide(null) : openAgent(dmAgent.id))} />
+              {inSession ? (
+                <SessionHead agent={dmAgent} channelId={channel.id} threadId={route.fresh ? null : route.threadId} fresh={!!route.fresh} onClick={() => openAgent(dmAgent.id)} />
+              ) : (
+                <AgentHead agent={dmAgent} channelId={channel.id} open={!!dmPanel && dmPanel !== "computer"} onClick={() => (dmPanel && dmPanel !== "computer" ? setSide(null) : openAgent(dmAgent.id))} />
+              )}
               {/* straight from setup: the host flies into the header */}
-              {dmFull && isFirstChat(dmFull, channel.id) && <GhostLanding key={channel.id} agent={dmFull} target={() => pillRef.current} />}
+              {!inSession && dmFull && isFirstChat(dmFull, channel.id) && <GhostLanding key={channel.id} agent={dmFull} target={() => pillRef.current} />}
             </div>
           ) : (
             <TeamHead channel={channel} open={infoOpen} onClick={toggleInfo} />
@@ -212,26 +235,33 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
           <div className="flex items-center justify-end gap-2 pt-1.5">
             {dmAgent && <DmContext agentId={dmAgent.id} channelId={channel.id} onOpen={() => openAgent(dmAgent.id, "thinks")} />}
             {dmAgent?.computerId && (
-              <button type="button" onClick={() => (dmPanel === "computer" ? setSide(null) : openAgent(dmAgent.id, "computer"))} aria-pressed={dmPanel === "computer"} className={cx("lg-glass lg-round lg-press", dmPanel === "computer" && "is-on")} aria-label={`${dmAgent.name}'s screen`} title={`${dmAgent.name}'s screen`}>
-                <Monitor size={18} strokeWidth={1.8} />
-              </button>
+              <RoundButton icon={<Monitor size={17} strokeWidth={1.8} />} label={`${dmAgent.name}'s screen`} on={dmPanel === "computer"} aria-pressed={dmPanel === "computer"} onClick={() => (dmPanel === "computer" ? setSide(null) : openAgent(dmAgent.id, "computer"))} />
             )}
+            {dmAgent && <SessionsButton agent={dmAgent} route={route} dm={channel.id} phone={!!onBack} />}
           </div>
         </header>
         {/* one suggested step floats here, just under the header, over the messages: coming or going it never moves them (SuggestionBanner) */}
-        <div className="absolute inset-x-0 top-[var(--chat-top)] z-20 h-0">
+        <div className="absolute inset-x-0 top-[calc(var(--chat-top)+6px)] z-20 h-0">
           <div ref={setBannerSlot} className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center gap-2 px-4 empty:hidden" />
         </div>
-        <ChatSearchHost key={`search:${channel.id}`} channelId={channel.id} />
+        {!inSession && <ChatSearchHost key={`search:${channel.id}`} channelId={channel.id} />}
+        {dmAgent && !route.fresh && <SessionRead agentId={dmAgent.id} channelId={channel.id} threadId={inSession ? route.threadId : null} />}
+        {inSession && dmAgent ? (
+          <SessionBody key={route.fresh ? "new" : route.threadId!} channel={channel} agent={dmAgent} route={route} onDetails={openAgent} topRoom={bannerH} />
+        ) : (
+          <>
         <SoloAgent.Provider value={dmAgent?.id ?? null}>
           <MessageList messageId={!route.threadId ? route.messageId : undefined} onDetails={openAgent} channel={channel} readMark={readMark?.channelId === channel.id ? readMark.at : null} topRoom={bannerH} onAddAgent={() => setSettings("team")} onMembers={() => openSide({ kind: "info", tab: "members" })} />
         </SoloAgent.Provider>
         {!channel.archivedAt && dmFull && <AgentChatSetup agent={dmFull} channelId={channel.id} workspaceId={channel.workspaceId} />}
         {callRecord && callee && <CallRecordCard agent={callee} record={callRecord} onHide={() => useLive.setState({ record: null })} />}
         {channel.archivedAt ? <ArchivedBar channel={channel} /> : <div data-tour="composer" className="contents"><Composer channelId={channel.id} agentId={dmAgent?.id} placeholder={`Message ${dmAgent ? dmAgent.name : channel.name}`} onDetails={openAgent} onCall={callee && !onCall ? () => go({ view: "chat", channelId: channel.id, threadId: null, call: true }) : undefined} callName={callee?.name} /></div>}
+          </>
+        )}
         </BannerSlot.Provider>
       </div>
-      {route.threadId && <ThreadPanel key={route.threadId} messageId={route.messageId} channelId={channel.id} rootId={route.threadId} agentId={dmAgent?.id} />}
+      {threadPane && <ThreadPanel key={threadPane} messageId={route.messageId} channelId={channel.id} rootId={threadPane} agentId={dmAgent?.id} />}
+      {route.sessions && dmAgent && !onBack && !profiled && <SessionsPanel agent={dmAgent} route={route} dm={channel.id} />}
       {sideAgent && side?.kind === "agent" && <AgentPanel key={sideAgent.id} agent={sideAgent} channelId={channel.id} tab={side.tab} inDm={sideAgent.id === dmAgent?.id} onClose={() => setSide(null)} onSheet={(tab) => setSide({ kind: "agent", agentId: sideAgent.id, tab })} />}
       {infoOpen && side?.kind === "info" && (
         // the team's info keeps its place and content, at the panel's 310 px
@@ -241,6 +271,26 @@ export function ChannelView({ route, onBack }: { route: Extract<Route, { view: "
       )}
       {settings && <ChannelSettings key={settings} channel={channel} tab={settings} onClose={() => setSettings(null)} />}
     </div>
+  );
+}
+
+/** A session's header: the agent, and under its name what the session is called. */
+function SessionHead({ agent, channelId, threadId, fresh, onClick }: { agent: Agent; channelId: string; threadId: string | null; fresh: boolean; onClick: () => void }) {
+  const session = useSessionAt(agent.id, channelId, threadId);
+  const root = useStore((s) => (threadId ? (s.roots?.[threadId] ?? s.messages[channelId]?.find((m) => m.id === threadId)) : undefined));
+  const title = fresh ? "New session" : session ? sessionTitle(session) : root?.body.split("\n")[0] || "Session";
+  return <AgentHead agent={agent} channelId={channelId} threadId={fresh ? "new" : threadId} title={title} onClick={onClick} />;
+}
+
+/** A session in the chat's place: its messages, or for a new one the question of what it's for. */
+function SessionBody({ channel, agent, route, onDetails, topRoom }: { channel: ChannelInfo; agent: Agent; route: Extract<Route, { view: "chat" }>; onDetails: (agentId: string) => void; topRoom: number }) {
+  const threadId = route.fresh ? undefined : route.threadId!;
+  const start = (text: string, fileIds: string[]) => startSession(agent.id, channel.id, text, fileIds);
+  return (
+    <SoloAgent.Provider value={agent.id}>
+      {threadId ? <MessageList messageId={route.messageId} onDetails={onDetails} channel={channel} threadId={threadId} readMark={null} topRoom={topRoom} onAddAgent={() => {}} onMembers={() => {}} /> : <NewSessionIntro agent={agent} />}
+      {channel.archivedAt ? <ArchivedBar channel={channel} /> : <Composer channelId={channel.id} threadId={threadId} agentId={agent.id} quiet placeholder={`Message ${agent.name}`} onDetails={onDetails} onSend={threadId ? undefined : start} />}
+    </SoloAgent.Provider>
   );
 }
 
@@ -441,12 +491,20 @@ function useMessageHistory(channelId: string, threadId: string | undefined, mess
   return { controls, error, prepended };
 }
 
-function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, messageId, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; /** opens an agent's panel (what it's doing, Stop) */ onDetails?: (agentId: string) => void; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
-  const messages = useStore((s) => s.messages[channel.id]);
+function MessageList({ channel, threadId, readMark, onAddAgent, onMembers, onDetails, messageId, topRoom = 0 }: { messageId?: string; channel: ChannelInfo; /** one session of a chat with an agent, in place of its main chat */ threadId?: string; /** opens an agent's panel (what it's doing, Stop) */ onDetails?: (agentId: string) => void; readMark: string | null; onAddAgent: () => void; onMembers: () => void; /** a call is on: leave room at the top for its bar, so it never covers the first message */ /** px a suggestion floating under the header covers: the top of the list starts below it */ topRoom?: number }) {
+  const replies = useStore((s) => (threadId ? s.threads[threadId] : s.messages[channel.id]));
+  // a session starts with the words that began it, once everything since them is in
+  const root = useStore((s) => (threadId ? (s.roots?.[threadId] ?? s.messages[channel.id]?.find((m) => m.id === threadId)) : undefined));
+  const earlier = useStore((s) => (threadId ? s.hasEarlier?.[conversationKey(channel.id, threadId)] : false));
+  const messages = useMemo(() => (replies && root && !earlier && !replies.some((m) => m.id === root.id) ? [root, ...replies] : replies), [replies, root, earlier]);
+  const loadThread = useStore((s) => s.loadThread);
   const replyCounts = useStore((s) => s.replyCounts);
   const me = useStore((s) => s.me);
   const ref = useRef<HTMLDivElement>(null);
-  const history = useMessageHistory(channel.id, undefined, messageId, ref, messages);
+  const history = useMessageHistory(channel.id, threadId, messageId, ref, replies);
+  useEffect(() => {
+    if (threadId) void loadThread(channel.id, threadId).catch(() => {});
+  }, [channel.id, threadId, loadThread]);
   // a reply whose words were already on screen as it streamed lands where it was, without popping in again
   const wrote = useRef(new Map<string, number>());
   const fresh = useFreshIds(channel.id, messages, (m) => m.author.kind === "agent" && Date.now() - (wrote.current.get(m.author.id) ?? 0) < 10_000);
@@ -463,11 +521,14 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
   const lastCount = useRef(0);
   // every run working at the top of this chat shows as a bubble, even before it has said anything
   // (only these re-render the list as they write; a run in a thread or another chat doesn't)
-  const runs = useLiveRuns((r) => r.channelId === channel.id && !r.threadId);
+  const runs = useLiveRuns((r) => r.channelId === channel.id && (r.threadId ?? undefined) === threadId);
   for (const r of runs) if (r.text) wrote.current.set(r.agentId, Date.now());
-  const working = useWorkingByThread(channel.id);
+  const working = useWorkingByThread(channel.id, threadId);
+  const helpers = useHelperSpots(channel.id, threadId ?? null, messages);
   // agents working on what you said: a small bubble each under your latest message (bubbleDirector.ts)
-  const work = useChatWork(channel.id);
+  const chatWork = useChatWork(channel.id);
+  // a session says what's being done in its own card
+  const work = threadId ? NO_WORK : chatWork;
 
   // what was already here when the chat opened: a reply that arrives while you watch isn't "new"
   const seenAtOpen = useRef<{ channelId: string; ids: Set<string> } | null>(null);
@@ -626,10 +687,23 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
         <div className="r11-col w-full">
         <LatestChat.Provider value={messages.at(-1)?.conversationId ?? null}>
         {history.controls}
-        {!history.error && empty && !runs.length && <ChannelIntro channel={channel} onAddAgent={onAddAgent} onMembers={onMembers} />}
+        {!threadId && !history.error && empty && !runs.length && <ChannelIntro channel={channel} onAddAgent={onAddAgent} onMembers={onMembers} />}
         {shown.map((m, i) => (
+          <Fragment key={m.id}>
+          {threadId ? (
+            <ThreadRow
+              m={m}
+              channelId={channel.id}
+              rootId={threadId}
+              stamp={places[i].stamp}
+              grouped={places[i].grouped}
+              last={places[i].last}
+              // the first message is the session itself, not a thread off it
+              replies={m.id === threadId ? undefined : replyCounts[m.id]}
+              working={m.id === threadId ? NO_RUNS : (working.get(m.id) ?? NO_RUNS)}
+            />
+          ) : (
           <ChatRow
-            key={m.id}
             m={m}
             channelId={channel.id}
             chatOf={places[i].chat ? messages : undefined}
@@ -641,11 +715,16 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
             working={working.get(m.id) ?? NO_RUNS}
             arrived={fresh.has(m.id)}
           />
+          )}
+          {helpers.map((h) => h.after === m.id && <HelperRowsAt key={h.session.id} session={h.session} />)}
+          </Fragment>
         ))}
         <WorkRows channelId={channel.id} work={work} onDetails={onDetails} />
         {runs.map((r) => (
           <StreamingItem key={r.runId} run={r} />
         ))}
+        {helpers.map((h) => h.after === null && <HelperRowsAt key={h.session.id} session={h.session} />)}
+        {threadId && <StepsAt channelId={channel.id} threadId={threadId} />}
         </LatestChat.Provider>
         </div>
       </div>
@@ -674,6 +753,27 @@ function MessageList({ channel, readMark, onAddAgent, onMembers, onDetails, mess
 
 const NO_RUNS: LiveRun[] = [];
 const NO_WORK: ChatWork[] = [];
+
+/** A session's steps at its end while it works; with helpers, or paused, the helpers card says it. */
+function StepsAt({ channelId, threadId }: { channelId: string; threadId: string }) {
+  const soloId = useContext(SoloAgent);
+  const s = useSessionAt(soloId ?? undefined, channelId, threadId);
+  if (!s || s.subAgents.length || (s.state !== "working" && s.state !== "queued")) return null;
+  return (
+    <div className="px-(--chat-gutter) pt-1 pb-1.5">
+      <StepsCard session={s} />
+    </div>
+  );
+}
+
+/** A helpers card, lined up with the agent's messages. */
+function HelperRowsAt({ session }: { session: Session }) {
+  return (
+    <div className="px-(--chat-gutter) pt-1 pb-1.5">
+      <HelpersCard session={session} />
+    </div>
+  );
+}
 
 /** Which agents are working on something in this chat, and whether they're writing yet. */
 function useChatWork(channelId: string): ChatWork[] {
@@ -1496,6 +1596,7 @@ function ThreadPanel({ channelId, rootId, agentId, messageId }: { channelId: str
   const shape = useStore(liveShape);
   const below = useMemo(() => Object.values(shape).filter((r) => r.channelId === channelId && r.threadPath.includes(rootId)), [shape, channelId, rootId]);
   const working = useWorkingByThread(channelId, rootId);
+  const helpers = useHelperSpots(channelId, rootId, replies);
   // where each reply sits among its neighbours: worked out when the replies change, not for every word written below
   const places = useMemo(
     () =>
@@ -1559,12 +1660,16 @@ function ThreadPanel({ channelId, rootId, agentId, messageId }: { channelId: str
         )}
         <FreshMessages.Provider value={fresh}>
         {replies?.map((m, i) => (
-          <ThreadRow key={m.id} m={m} channelId={channelId} rootId={rootId} stamp={places[i].stamp} grouped={places[i].grouped} last={places[i].last} replies={replyCounts[m.id]} working={working.get(m.id) ?? NO_RUNS} />
+          <Fragment key={m.id}>
+            <ThreadRow m={m} channelId={channelId} rootId={rootId} stamp={places[i].stamp} grouped={places[i].grouped} last={places[i].last} replies={replyCounts[m.id]} working={working.get(m.id) ?? NO_RUNS} />
+            {helpers.map((h) => h.after === m.id && <HelperRowsAt key={h.session.id} session={h.session} />)}
+          </Fragment>
         ))}
         </FreshMessages.Provider>
         {streaming.map((r) => (
           <StreamingItem key={r.runId} run={r} />
         ))}
+        {helpers.map((h) => h.after === null && <HelperRowsAt key={h.session.id} session={h.session} />)}
       </div>
       {!removed && !gone && <Composer channelId={channelId} threadId={rootId} agentId={agentId} placeholder={handoff && handoff.type === "task" ? "Reply…" : "Reply…"} />}
     </RightPane>
@@ -1869,14 +1974,16 @@ function agentInk(agent: Parameters<typeof agentColor>[0]) {
   return { "--agent": c, "--agent-ink": lum > 0.62 ? "#121212" : "#ffffff" } as CSSProperties;
 }
 
-export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string }) {
+export function Composer({ channelId, threadId, agentId, placeholder, onDetails, onCall, callName, quiet, onSend }: { channelId: string; threadId?: string; agentId?: string; placeholder: string; onDetails?: (agentId: string) => void; onCall?: () => void; callName?: string; /** the chat shows what its agent is doing: no line for that here */ quiet?: boolean; /** what Send does instead of posting here (a new session's first message); it throws to keep the words */ onSend?: (body: string, fileIds: string[]) => Promise<void> }) {
   const { sendWith } = usePrefs();
   const agents = useStore((s) => s.agents);
   const canEdit = useStore((s) => s.me?.role !== "guest");
   const dmAgent = useStore((s) => (agentId ? s.agents.find((a) => a.id === agentId) : undefined));
   // who is working here, not the words: a reply being written doesn't redraw the composer (liveShape.ts)
   const live = useStore(liveShape);
-  const [{ text, files, pending, sending, error, replyTo }, updateDraft, getDraft] = useComposerDraft(channelId, threadId);
+  // a new session's words are kept apart from the main chat's
+  const draftAt = onSend ? "new" : threadId;
+  const [{ text, files, pending, sending, error, replyTo }, updateDraft, getDraft] = useComposerDraft(channelId, draftAt);
   const uploading = pending.length;
   const setText = (value: string) => updateDraft((d) => ({ ...d, text: value }));
   const setFiles = (value: ComposerDraft["files"]) => updateDraft((d) => ({ ...d, files: value }));
@@ -1890,11 +1997,12 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
   const ta = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
-  const key = draftKey(channelId, threadId);
+  const key = draftKey(channelId, draftAt);
   // in a thread, who's working in it (or a sub-thread of it); at the top, everyone in the channel
-  const working = Object.values(live).filter((r) => r.channelId === channelId && (!threadId || r.threadId === threadId || r.threadPath.includes(threadId)));
+  // in your chat with an agent its threads are other sessions: they aren't this box's to show or stop
+  const working = onSend ? [] : Object.values(live).filter((r) => r.channelId === channelId && (threadId ? r.threadId === threadId || r.threadPath.includes(threadId) : !(agentId && r.agentId === agentId && r.threadId)));
   // at the top of a chat, who works on what you said has a small bubble under it (WorkRows): the pill keeps the rest
-  const pillRuns = threadId ? working : working.filter((r) => r.threadId);
+  const pillRuns = quiet ? [] : threadId ? working : working.filter((r) => r.threadId);
   const channel = useStore((s) => s.channels.find((c) => c.id === channelId));
   const dictation = useDictation((t) => t && setText(`${getDraft().text}${getDraft().text && !/\s$/.test(getDraft().text) ? " " : ""}${t}`), `${channelId}/${threadId ?? ""}`);
 
@@ -1918,7 +2026,7 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
 
   // words handed over from elsewhere (Home's "Try asking…") prefill the box once, ready to edit or send
   useEffect(() => {
-    if (threadId) return;
+    if (threadId || onSend) return;
     const draft = takeDraft(channelId);
     if (draft) {
       setText(draft);
@@ -1928,13 +2036,13 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
 
   // a thread opened with a mouse or trackpad ("Reply in thread") is ready to type in; phones keep their keyboard down
   useEffect(() => {
-    if (threadId && window.matchMedia?.("(pointer: fine)").matches) ta.current?.focus({ preventScroll: true });
+    if ((threadId || onSend) && window.matchMedia?.("(pointer: fine)").matches) ta.current?.focus({ preventScroll: true });
   }, [channelId, threadId]);
 
   // "Add files" on the channel intro opens this composer's file picker; Reply on a message focuses its box
   useEffect(() => {
     const open = (e: Event) => {
-      if (!threadId && (e as CustomEvent<string>).detail === channelId) fileInput.current?.click();
+      if (!threadId && !onSend && (e as CustomEvent<string>).detail === channelId) fileInput.current?.click();
     };
     const focus = (e: Event) => {
       if ((e as CustomEvent<string>).detail === key) ta.current?.focus();
@@ -1994,9 +2102,10 @@ export function Composer({ channelId, threadId, agentId, placeholder, onDetails,
     const quoted = current.replyTo;
     updateDraft((d) => ({ ...d, text: "", files: [], replyTo: null, sending: true, error: null }));
     // its bubbles turn to you and get to work (a thread's work shows in the thread)
-    if (agentId && !threadId) bubbleSent(agentId, channelId);
+    if (agentId && !threadId && !onSend) bubbleSent(agentId, channelId);
     try {
-      await api("POST", `/api/channels/${channelId}/messages`, { body, threadId, fileIds: attached.map((f) => f.id), ...(quoted ? { replyToId: quoted.id } : {}) });
+      if (onSend) await onSend(body, attached.map((f) => f.id));
+      else await api("POST", `/api/channels/${channelId}/messages`, { body, threadId, fileIds: attached.map((f) => f.id), ...(quoted ? { replyToId: quoted.id } : {}) });
     } catch (e) {
       // Restore into this conversation, keeping anything typed while the send was in flight.
       updateDraft((d) => ({ ...d, text: body && d.text ? `${body}\n${d.text}` : body || d.text, files: attached, replyTo: d.replyTo ?? quoted, error: (e as Error).message }));

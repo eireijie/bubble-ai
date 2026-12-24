@@ -1,17 +1,18 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { LAYER } from "./layers.ts";
 import { X } from "lucide-react";
 import { cx } from "./ui.tsx";
 
 /** How big a pop-up is (router.popupSize), and "full" for the one page that needs the whole window inside it (Memory's graph). */
-export type DialogSize = "large" | "medium" | "small" | "profile" | "full" | "apps" | "account";
+export type DialogSize = "large" | "medium" | "small" | "profile" | "full" | "apps" | "account" | "roomy" | "sheet" | "narrow" | "agent";
 
 /**
  * Inside a pop-up: how to close it, and how big it is. Views use it to drop their own page chrome
  * (Back, the big top padding) and leave room for the pop-up's close button. `setFull` lets a view
- * ask for the whole window while it shows something that needs it (Memory's graph).
+ * ask for the whole window while it shows something that needs it (Memory's graph); `setSize` lets
+ * it ask for another size while it shows something smaller or bigger than usual (null: its own again).
  */
-export const SettingsDialogContext = createContext<{ close: () => void; size: DialogSize; setFull?: (full: boolean) => void } | null>(null);
+export const SettingsDialogContext = createContext<{ close: () => void; size: DialogSize; setFull?: (full: boolean) => void; setSize?: (size: DialogSize | null) => void } | null>(null);
 
 /** The pop-up this view is drawn in, or null when it's a page. */
 export const useInPopup = () => useContext(SettingsDialogContext);
@@ -24,11 +25,13 @@ function somethingAbove(panel: HTMLElement | null): boolean {
 
 /**
  * Whether this key closes the pop-up: Escape, unless something took it already, something sits on
- * top (a menu, another dialog), or it was pressed in a search field that still has words in it.
+ * top (a menu, another dialog), or it was pressed in a search field that still has words in it, or
+ * in a text box marked `data-draft` whose words aren't saved yet.
  */
 export function escapeCloses(e: { key: string; defaultPrevented: boolean; target: unknown }, above: boolean): boolean {
   if (e.key !== "Escape" || e.defaultPrevented || above) return false;
-  const t = e.target as { tagName?: string; type?: string; value?: string } | null;
+  const t = e.target as { tagName?: string; type?: string; value?: string; dataset?: DOMStringMap } | null;
+  if (t?.tagName === "TEXTAREA" && t.dataset?.draft !== undefined && t.value) return false;
   return !(t && t.tagName === "INPUT" && t.type === "search" && t.value);
 }
 
@@ -47,6 +50,11 @@ export const DIALOG_SIZE: Record<DialogSize, string> = {
   // Connect apps (round 8): a fixed 940 × 690 liquid-glass panel with its own header and close button
   apps: "h-[min(690px,calc(100vh-48px-var(--wc-h)))] w-[min(940px,calc(100vw-48px))]",
   // the Profile (2026-11-28): 820 wide, two columns, as tall as what it holds up to 808; its own header has the close button
+  // the December 2026 boards: Working now and Community (860 × 640), one computer (540), nothing added yet or one thing to add (480), an agent's settings (880 × 820)
+  roomy: "h-[min(640px,calc(100vh-48px-var(--wc-h)))] w-[min(860px,calc(100vw-48px))]",
+  sheet: "min-h-[min(300px,calc(100vh-48px-var(--wc-h)))] max-h-[min(720px,calc(100vh-48px-var(--wc-h)))] w-[min(540px,calc(100vw-48px))]",
+  narrow: "h-[min(640px,calc(100vh-48px-var(--wc-h)))] w-[min(480px,calc(100vw-48px))]",
+  agent: "h-[min(820px,calc(100vh-48px-var(--wc-h)))] w-[min(880px,calc(100vw-48px))]",
   account: "min-h-[min(180px,calc(100vh-48px-var(--wc-h)))] max-h-[min(808px,calc(100vh-48px-var(--wc-h)))] w-[min(820px,calc(100vw-48px))]",
 };
 
@@ -56,7 +64,7 @@ export const DIALOG_SIZE: Record<DialogSize, string> = {
  * 96% as it opens and fades out again. The chat under it stays where it was. Moving to another
  * place while it's open swaps what's inside (`swapKey`) with a short crossfade.
  */
-export function SettingsDialog({ label, closing, onClose, size = "large", swapKey, setFull, children }: { label: string; closing: boolean; onClose: () => void; size?: DialogSize; swapKey?: string; setFull?: (full: boolean) => void; children: ReactNode }) {
+export function SettingsDialog({ label, closing, onClose, size = "large", swapKey, setFull, setSize, children }: { label: string; closing: boolean; onClose: () => void; size?: DialogSize; swapKey?: string; setFull?: (full: boolean) => void; setSize?: (size: DialogSize | null) => void; children: ReactNode }) {
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -82,7 +90,7 @@ export function SettingsDialog({ label, closing, onClose, size = "large", swapKe
   // open: moving between its sections, or its list loading, doesn't make it jump. A swap starts over.
   useLayoutEffect(() => {
     const el = panel.current;
-    if (!el || size === "full" || size === "apps" || typeof ResizeObserver === "undefined") return;
+    if (!el || size === "full" || size === "apps" || size === "roomy" || size === "narrow" || size === "agent" || typeof ResizeObserver === "undefined") return;
     let tallest = 0;
     el.style.minHeight = "";
     const ro = new ResizeObserver(() => {
@@ -123,11 +131,11 @@ export function SettingsDialog({ label, closing, onClose, size = "large", swapKe
         className={cx("settings-pop-panel relative flex flex-col overflow-hidden outline-none", size === "apps" ? "apps-glass rounded-[24px]" : "rounded-[16px] border border-line bg-panel shadow-float", DIALOG_SIZE[size], closing && "pointer-events-none")}
       >
         {size !== "apps" && size !== "account" && (
-        <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="absolute right-4 top-4 z-20 grid size-[30px] place-items-center rounded-[8px] text-muted outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40">
+        <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="kit-round absolute right-4 top-3.5 z-20" style={{ "--kit-round": "32px" } as CSSProperties}>
           <X size={17} strokeWidth={1.8} />
         </button>
         )}
-        <SettingsDialogContext.Provider value={{ close: onClose, size, setFull }}>
+        <SettingsDialogContext.Provider value={{ close: onClose, size, setFull, setSize }}>
           <div key={swapKey} className={cx("flex min-h-0 flex-1 flex-col", swapKey !== undefined && "pop-swap")}>
             {children}
           </div>

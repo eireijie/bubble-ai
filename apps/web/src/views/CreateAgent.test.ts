@@ -5,6 +5,8 @@ import { useStore, type ComputerInfo } from "../store.ts";
 import { resolveComputer } from "../agentComputer.ts";
 import { Composer } from "./ChannelView.tsx";
 import { AgentDetail, ThinksWith, mergeSavedFields, type NodeInfo } from "./AgentSettings.tsx";
+import { ModelRow } from "../components/ModelMenu.tsx";
+import { modelValue } from "../agentPages.ts";
 import { AGENT_NAMES, CreateAgent, ImportAgent, autoHandle, nameProblem, runsOnLine, sampleGreeting, suggestName } from "./CreateAgent.tsx";
 import { openDm } from "../openDm.ts";
 import { setChannelPrefs } from "../components/Channels.tsx";
@@ -254,28 +256,26 @@ describe("settings regressions", () => {
 
   it("W10: retains a failed background scope draft and clears it after success", async () => {
     vi.mocked(api).mockImplementation(async (method, path) => {
-      if (method === "GET" && path.endsWith("/background")) return { background: { enabled: true, focus: "saved", everyMinutes: 60 }, followups: [], sources: [], usage: {} };
+      if (method === "GET" && path.endsWith("/background")) return { background: { enabled: true, focus: "saved", everyMinutes: 60 }, followups: [], sources: [], usage: { checksToday: 0, todayTokens: null, weekTokens: null } };
       return { agents: [], models: [] };
     });
     const m = mount(() => BackgroundPanel({ agent, active: true }));
     await tick();
-    const choice = () => find(m.render(), (el) => el.type.name === "Choice" && el.props.label === "saved")!;
-    const close = vi.fn();
-    let popup = choice().props.children(close);
-    named(popup, "Textarea").props.onChange({ target: { value: "local scope" } });
+    const words = () => field(m.render(), "What it looks at");
+    const button = (text: string) => find(m.render(), (el) => el.type.name === "PillButton" && el.props.children === text);
+    expect(words().props.value).toBe("saved");
+    // nothing to save yet: no Save button
+    expect(button("Save")).toBeUndefined();
+    words().props.onChange({ target: { value: "local scope" } });
     vi.mocked(api).mockRejectedValueOnce(new Error("scope failed"));
-    popup = choice().props.children(close);
-    named(popup, "Button").props.onClick();
+    button("Save")!.props.onClick();
     await tick();
-    popup = choice().props.children(close);
-    expect(named(popup, "Textarea").props.value).toBe("local scope");
-    expect(close).not.toHaveBeenCalled();
-    expect(find(m.tree, (el) => el.props.children === "scope failed")).toBeDefined();
-    named(popup, "Button").props.onClick();
+    expect(words().props.value).toBe("local scope");
+    expect(find(m.render(), (el) => el.props.text === "scope failed")).toBeDefined();
+    button("Save")!.props.onClick();
     await tick();
-    popup = choice().props.children(close);
-    expect(named(popup, "Textarea").props.value).toBe("saved");
-    expect(close).toHaveBeenCalledOnce();
+    expect(words().props.value).toBe("saved");
+    expect(button("Save")).toBeUndefined();
   });
 
   it("W13: rolls back channel preferences and unread state and reports the failure", async () => {
@@ -800,7 +800,7 @@ describe("New agent from the + menu (compact)", () => {
   });
 });
 
-describe("Model row with the device offline", () => {
+describe("Its models with the device offline", () => {
   const saved = { ...agent, model: "claude-sonnet-5-5" } as Agent;
   const open = async () => {
     vi.mocked(api).mockImplementation(async (_method, path) => (path === "/api/agents/a/models" ? { device: { name: "Mac", online: false }, catalog: null } : []));
@@ -809,22 +809,28 @@ describe("Model row with the device offline", () => {
     m.render();
     return m;
   };
+  const says = (tree: any): string => (Array.isArray(tree) ? tree.map(says).join("") : isValidElement(tree) ? says((tree as El).props.children) : tree === null || tree === undefined || typeof tree === "boolean" ? "" : String(tree));
 
-  it("reads the saved model as itself and keeps Advanced closed", async () => {
+  it("shows the saved model as itself in one row, and says why there are no others", async () => {
     const m = await open();
-    const model = field(m.tree, "Model");
-    expect(model.props.value).toBe("claude-sonnet-5-5");
-    const options = (model.props.children as any[]).flat().filter(isValidElement).map((o: any) => [o.props.value, o.props.children]);
-    expect(options).toContainEqual(["claude-sonnet-5-5", "Sonnet 5.5"]);
-    expect(named(m.tree, "AdvancedRows").props.start).toBe(false);
+    const row = find(m.tree, (el) => el.type.name === "ModelRow")!;
+    expect(modelValue(row.props.agent, row.props.info)).toBe("Sonnet 5.5");
+    expect(says(m.tree)).toContain("Mac is offline, so its other models can't be shown.");
+    // nothing is offered that its app hasn't said it has
+    expect(field(m.tree, "Effort")).toBeUndefined();
   });
 
-  it("opens the custom editing only when Other model… is picked", async () => {
+  it("opens its menu from the row, and asks for an exact name only there", async () => {
     const m = await open();
-    field(m.tree, "Model").props.onChange({ target: { value: "__custom" } });
-    m.render();
-    expect(field(m.tree, "Model").props.value).toBe("__custom");
-    expect(named(m.tree, "AdvancedRows").props.start).toBe(true);
+    expect(field(m.tree, "The model's exact name")).toBeUndefined();
+    const row = find(m.tree, (el) => el.type.name === "ModelRow")!;
+    const r = mount(() => ModelRow(row.props as never));
+    expect(find(r.tree, (el) => el.type.name === "ModelMenu")).toBeUndefined();
+    const button = find(r.tree, (el) => el.type === "button")!;
+    expect(button.props).toMatchObject({ "aria-label": "Model, Sonnet 5.5", "aria-haspopup": "menu", "aria-expanded": false });
+    button.props.onClick();
+    r.render();
+    expect(find(r.tree, (el) => el.type.name === "ModelMenu")).toBeDefined();
   });
 });
 

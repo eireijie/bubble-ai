@@ -167,7 +167,11 @@ export function AgentAvatar({
   pop?: boolean;
 }) {
   const look = agent?.settings?.appearance ?? defaultAppearance(agent?.handle ?? agent?.name ?? "agent");
-  const baseMood = useStore((s) => live ? agentMood(agent, s.approvals, s.computers) : "awake");
+  // grey and sad wherever it shows (lists too), live or not; an idle agent is not grey
+  const baseMood = useStore((s) => {
+    const m = agentMood(agent, s.approvals, s.computers);
+    return live || m === "away" ? m : "awake";
+  });
   // what its agent is doing while it works (the tool it is on), so the bubble shows the look for it
   const activity = useStore((s) => (live && baseMood === "working" ? (Object.values(s.live).find((r) => r.agentId === agent?.id)?.last?.name ?? null) : undefined));
   const writing = useStore((s) => live && baseMood === "working" && Object.values(s.live).some((r) => r.agentId === agent?.id && !!r.text));

@@ -1,22 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check } from "lucide-react";
 import { type AccessRule } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import { go } from "../router.ts";
-import { AgentAvatar } from "../components/ui.tsx";
 import { AccessDialog, folderPaths } from "../components/AccessDialog.tsx";
 import { type GraphData } from "../components/MemoryGraph.tsx";
 import { type Change } from "./MemoryHome.tsx";
 import { StorageDialog } from "./memory/Storage.tsx";
 import { DeleteFolderDialog, NewNoteDialog, RenameFolderDialog } from "./memory/NoteDialogs.tsx";
-import { MemoryLanding } from "./memory/MemoryLanding.tsx";
 import { Workspace } from "./memory/Workspace.tsx";
 import { PhoneFiles, PhoneGraph, PhoneNote } from "./memory/PhoneVault.tsx";
 import { GRAPH_TAB } from "./memory/vaultLogic.ts";
 import { type NoteMeta } from "./memory/Sidebar.tsx";
-import { MemoryDialog, Cards, folderSteps, isNotePath, keepMine, useIsPhone } from "./memory/parts.tsx";
+import { folderSteps, isNotePath, keepMine, useIsPhone } from "./memory/parts.tsx";
+import { keep, recall } from "./vault/kept.ts";
 
+const NO_RULES: AccessRule[] = [];
 const norm = (s: string) => s.trim().replace(/\.md$/i, "").toLowerCase();
 const base = (p: string) => p.split("/").pop()!.replace(/\.md$/i, "");
 /** A link's key with case, spaces, dashes and underscores not mattering. */
@@ -26,54 +25,51 @@ const loose = (s: string) =>
     .map((x) => x.replace(/[\s_-]+/g, " ").trim())
     .join("/");
 
+/** What the page draws from, kept so coming back from Files or Passwords shows it at once. */
+interface Got {
+  notes: NoteMeta[];
+  graph: GraphData | null;
+  rules: AccessRule[];
+  changes: Change[];
+}
+
 /**
- * Memory, laid out like Obsidian. On a desktop: a ribbon, the file tree, notes in tabs and their
- * links beside them (Workspace). On a phone: the files screen, then a note with a bar of its links,
- * outline and history along the bottom.
+ * The Vault's notes. On a desktop: the tree beside everyone's notes as one picture, or beside the
+ * note that's open (Workspace). On a phone: the tree, then a note with a bar of its links, outline
+ * and history along the bottom.
  */
 export function VaultView({ path, onBack }: { path: string | null; onBack?: () => void }) {
   const phone = useIsPhone();
-  const [fileTools, setFileTools] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [notes, setNotes] = useState<NoteMeta[] | null>(null);
-  const [everything, setEverything] = useState<NoteMeta[] | null>(null);
-  const [graph, setGraph] = useState<GraphData | null>(null);
-  const [changes, setChanges] = useState<Change[] | null>(null);
+  const [got, setGot] = useState<Got | null>(() => recall<Got>("notes") ?? null);
+  const { notes = null, graph = null, changes = null } = got ?? {};
+  const rules = got?.rules ?? NO_RULES;
   const [creating, setCreating] = useState<{ dir: string; name?: string } | null>(null);
   const [sharing, setSharing] = useState<{ path: string; folder: boolean } | null>(null);
   const [folderDialog, setFolderDialog] = useState<{ kind: "rename" | "delete"; path: string } | null>(null);
   const [storageOpen, setStorageOpen] = useState(false);
-  const [pickingAs, setPickingAs] = useState(false);
-  // owners can look at memory the way one agent sees it
-  const [viewAs, setViewAs] = useState<string | null>(null);
-  const [rules, setRules] = useState<AccessRule[]>([]);
   // a note just created here opens straight into editing; the note remounts per path, so the intent lives here
   const pendingEdit = useRef<string | null>(null);
   const meId = useStore((s) => s.me?.user.id);
-  const agents = useStore((s) => s.agents);
-  const isOwner = useStore((s) => s.me?.role === "owner");
+  // guests read shared notes and change none
+  const readOnly = useStore((s) => s.me?.role === "guest");
   // notes changed in Obsidian (or pushed from another computer): reload the list
   const memoryVersion = useStore((s) => s.memoryVersion);
-  const asAgent = agents.find((a) => `agent:${a.id}` === viewAs);
+  const asked = useRef(0);
 
   const refresh = useCallback(async () => {
-    const as = viewAs ? `?as=${encodeURIComponent(viewAs)}` : "";
-    const [list, rules, links, all, feed] = await Promise.all([
-      api<NoteMeta[]>("GET", `/api/vault/notes${as}`),
+    const mine = ++asked.current;
+    const [notes, rules, graph, changes] = await Promise.all([
+      api<NoteMeta[]>("GET", "/api/vault/notes"),
       api<AccessRule[]>("GET", "/api/access/rules").catch(() => []),
-      api<GraphData>("GET", `/api/vault/graph${as}`).catch(() => null),
-      viewAs ? api<NoteMeta[]>("GET", "/api/vault/notes").catch(() => null) : Promise.resolve(null),
+      api<GraphData>("GET", "/api/vault/graph").catch(() => ({ nodes: [], edges: [] })),
       // who changed what, newest first
       api<Change[]>("GET", "/api/vault/changes?limit=100").catch(() => []),
     ]);
-    setNotes(list);
-    setEverything(all ?? list);
-    setGraph(links);
-    setRules(rules);
-    setChanges(feed);
-  }, [viewAs]);
+    if (mine === asked.current) setGot(keep("notes", { notes, rules, graph, changes }));
+  }, []);
   useEffect(() => {
-    void refresh().then(() => setLoadError(null), () => setLoadError("Couldn’t load memory. Your notes have not been changed."));
+    void refresh().then(() => setLoadError(null), () => setLoadError("Couldn’t load your notes. Nothing was changed."));
   }, [refresh, memoryVersion]);
   // edits made outside Bubble AI (Obsidian, a git pull) are picked up as the page opens; after that the hub says when memory changes
   useEffect(() => {
@@ -109,47 +105,50 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
     const from = graph?.edges.find((e) => e.target === `ghost:${title}`)?.source;
     setCreating({ dir: from ? from.split("/").slice(0, -1).join("/") : newNoteDir, name: title });
   };
-  const folders = useMemo(() => (everything ? folderPaths(everything) : []), [everything]);
-  const canNew = !viewAs;
+  const folders = useMemo(() => (notes ? folderPaths(notes) : []), [notes]);
+  const newNote = (dir: string, name?: string) => !readOnly && setCreating({ dir: dir || keepMine(meId), name });
 
   return (
-    <section className="flex-1 min-w-0 min-h-0 flex flex-col" aria-label="Memory">
-      {loadError && <p role="alert" className="p-3 text-sm text-bad">{loadError}{" "}<button className="underline" onClick={() => void refresh().then(() => setLoadError(null), () => {})}>Retry</button></p>}
-      {!path && fileTools && <button className="self-start px-5 py-2 text-sm underline" onClick={() => setFileTools(false)}>Back to recent memories</button>}
+    <section className="flex-1 min-w-0 min-h-0 flex flex-col" aria-label="Notes">
+      {loadError && (
+        <p role="alert" className="flex items-center gap-3 px-5 py-2.5 text-sm text-bad">
+          {loadError}
+          <button type="button" className="kit-pill" onClick={() => void refresh().then(() => setLoadError(null), () => {})}>
+            Try again
+          </button>
+        </p>
+      )}
       <div className="flex-1 min-h-0 min-w-0 flex">
-        {!path && !fileTools && !viewAs ? <MemoryLanding notes={notes} onNew={() => setCreating({ dir: keepMine(meId) })} onTools={() => setFileTools(true)} onBack={onBack} /> : !phone ? (
+        {!phone ? (
           <Workspace
             path={path}
-            notes={notes ?? []}
-            all={everything ?? notes ?? []}
+            notes={notes}
             graph={graph}
             changes={changes}
-            readOnly={!!viewAs}
-            seeAs={asAgent ?? null}
-            onStopSeeAs={() => setViewAs(null)}
-            onSeeAs={isOwner && agents.length > 0 ? () => setPickingAs(true) : undefined}
+            rules={rules}
+            readOnly={readOnly}
             refresh={refresh}
             resolve={resolve}
             folders={folders}
             pendingEdit={pendingEdit}
-            onNewNote={(dir, name) => canNew && setCreating({ dir: dir || keepMine(meId), name })}
-            onWrite={viewAs ? undefined : writeMissing}
+            onNewNote={newNote}
+            onWrite={readOnly ? undefined : writeMissing}
             onShare={(p, folder) => setSharing({ path: p, folder })}
             onRenameFolder={(dir) => setFolderDialog({ kind: "rename", path: dir })}
             onDeleteFolder={(dir) => setFolderDialog({ kind: "delete", path: dir })}
             onStorage={() => setStorageOpen(true)}
           />
         ) : path === GRAPH_TAB ? (
-          <PhoneGraph graph={graph} onWrite={viewAs ? undefined : writeMissing} />
+          <PhoneGraph graph={graph} notes={notes} rules={rules} pendingEdit={pendingEdit} onWrite={readOnly ? undefined : writeMissing} refresh={refresh} />
         ) : isNote ? (
           <PhoneNote
             path={path!}
-            all={everything ?? notes ?? []}
+            all={notes ?? []}
             graph={graph}
             resolve={resolve}
-            readOnly={!!viewAs}
+            readOnly={readOnly}
             pendingEdit={pendingEdit}
-            onWrite={viewAs ? undefined : writeMissing}
+            onWrite={readOnly ? undefined : writeMissing}
             onShare={() => setSharing({ path: path!, folder: false })}
             onStorage={() => setStorageOpen(true)}
             refresh={refresh}
@@ -157,14 +156,19 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
         ) : (
           <PhoneFiles
             notes={notes ?? []}
+            loaded={!!notes}
             changes={changes}
-            readOnly={!!viewAs}
+            rules={rules}
+            readOnly={readOnly}
             folders={folders}
+            reveal={path}
+            pendingEdit={pendingEdit}
             onBack={onBack}
-            onNewNote={(dir) => canNew && setCreating({ dir: dir || keepMine(meId) })}
+            onNewNote={newNote}
             onShare={(p, folder) => setSharing({ path: p, folder })}
             onRenameFolder={(dir) => setFolderDialog({ kind: "rename", path: dir })}
             onDeleteFolder={(dir) => setFolderDialog({ kind: "delete", path: dir })}
+            onStorage={() => setStorageOpen(true)}
             refresh={refresh}
           />
         )}
@@ -188,7 +192,7 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
       {folderDialog?.kind === "rename" && (
         <RenameFolderDialog
           path={folderDialog.path}
-          notes={everything ?? []}
+          notes={notes ?? []}
           rules={rules}
           onClose={() => setFolderDialog(null)}
           onChanged={refresh}
@@ -202,7 +206,7 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
       {folderDialog?.kind === "delete" && (
         <DeleteFolderDialog
           path={folderDialog.path}
-          notes={everything ?? []}
+          notes={notes ?? []}
           rules={rules}
           onClose={() => setFolderDialog(null)}
           onChanged={refresh}
@@ -215,25 +219,6 @@ export function VaultView({ path, onBack }: { path: string | null; onBack?: () =
         />
       )}
       {storageOpen && <StorageDialog onClose={() => setStorageOpen(false)} />}
-      {pickingAs && <ViewAsDialog viewAs={viewAs} onClose={() => setPickingAs(false)} onPick={(v) => (setViewAs(v), setPickingAs(false))} />}
     </section>
-  );
-}
-
-/** Pick an agent to see memory the way it does. The chip under the search says who, and its x ends it. */
-function ViewAsDialog({ viewAs, onClose, onPick }: { viewAs: string | null; onClose: () => void; onPick: (v: string | null) => void }) {
-  const agents = useStore((s) => s.agents);
-  return (
-    <MemoryDialog title="See as an agent" onClose={onClose}>
-      <Cards>
-        {agents.map((a) => (
-          <button key={a.id} onClick={() => onPick(`agent:${a.id}`)} aria-pressed={viewAs === `agent:${a.id}`} className="w-full min-h-12 px-4 flex items-center gap-3 text-left hover:bg-hover/60">
-            <AgentAvatar agent={a} size={30} interactive={false} />
-            <span className="flex-1 text-body">{a.name}</span>
-            {viewAs === `agent:${a.id}` && <Check size={16} className="text-muted" aria-hidden />}
-          </button>
-        ))}
-      </Cards>
-    </MemoryDialog>
   );
 }

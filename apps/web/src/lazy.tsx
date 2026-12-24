@@ -14,19 +14,22 @@ export type LazyView<P> = ComponentType<P> & { preload(): Promise<void> };
 const all: (() => Promise<void>)[] = [];
 
 export function lazyView<P extends object>(load: () => Promise<ComponentType<P>>): LazyView<P> {
-  let Loaded: ComponentType<P> | null = null;
   let loading: Promise<ComponentType<P>> | null = null;
-  const start = () =>
-    (loading ??= load().then(
-      (C) => (Loaded = C),
+  const start = () => {
+    if (loading) return loading;
+    const p: Promise<ComponentType<P>> = load().then(
+      // marked the way React marks a promise it has seen: a page whose file is in renders at once, without a blank moment
+      (C) => (Object.assign(p, { status: "fulfilled", value: C }), C),
       (e) => {
         // a file that didn't arrive (offline, or the hub was updated under this tab) can be asked for again
         loading = null;
         throw e;
       },
-    ));
+    );
+    return (loading = p);
+  };
   function View(props: P) {
-    const C = Loaded ?? use(start());
+    const C = use(start());
     return <C {...props} />;
   }
   const preload = () => start().then(() => {}, () => {});

@@ -10,7 +10,7 @@ export type Tone = "neutral" | "ok" | "warn" | "bad" | "info";
 /** How a computer is doing, in a word or two, for cards and headers. */
 export function computerState(c: ComputerInfo, meId: string | undefined, agents: Agent[], memberName: (id: string) => string): { label: string; tone: Tone; working: boolean } {
   if (!c.online) return { label: "Offline", tone: "neutral", working: false };
-  if (c.paused) return { label: "Paused at the device", tone: "neutral", working: false };
+  if (c.paused) return { label: "Off for agents", tone: "neutral", working: false };
   if (c.status === "starting") return { label: c.statusText || "Starting…", tone: "info", working: false };
   if (c.status === "error") return { label: c.kind === "device" ? "Problem" : "Couldn't start", tone: "bad", working: false };
   if (c.controller) return { label: c.controller.id === meId ? "You're in control" : `${memberName(c.controller.id)} is in control`, tone: "warn", working: false };
@@ -129,7 +129,7 @@ export function tileStatus(t: Pick<ComputerTile, "kind" | "device" | "computer">
   if (d?.update?.state === "updating" || d?.update?.state === "restarting") return is("Updating", "info");
   if (d?.update?.state === "failed") return is("Update failed", "bad");
   if (d ? !d.online : !c?.online) return is("Offline");
-  if (d?.paused || c?.paused) return is("Paused");
+  if (d?.paused || c?.paused) return is("Off for agents");
   if (c?.help) return is(`${agents.find((a) => a.id === c.help!.agentId)?.name ?? "An agent"} needs you`, "warn");
   if (c) {
     const state = computerState(c, meId, agents, memberName);

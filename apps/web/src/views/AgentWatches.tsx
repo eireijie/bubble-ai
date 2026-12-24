@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import type { Agent, AgentWatching } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
-import { Toggle } from "./AgentSections.tsx";
-import "../round11-agent.css";
+import { Eye } from "lucide-react";
+import { KitCard, PillButton, Switch } from "../components/kit.tsx";
+import { Group, ICON, Line, Problem } from "./AgentSections.tsx";
 
 /** "Every 15 min", "Every hour", "Every 3 hours". */
 export function everyLine(minutes: number): string {
@@ -23,19 +24,11 @@ export function useWatching(agentId: string) {
   return [watching, load, setWatching] as const;
 }
 
-/** The profile's Watching row value: the apps it watches, or "Nothing". */
-export function watchingWord(w: AgentWatching | null): string | undefined {
-  if (!w) return undefined;
-  const apps = [...new Set(w.watching.filter((x) => !x.paused).map((x) => x.app))];
-  if (!apps.length) return "Nothing";
-  return apps.length <= 2 ? apps.join(", ") : `${apps.slice(0, 2).join(", ")} +${apps.length - 2}`;
-}
-
 /**
  * Watching: whether it checks in on its own (the switch), what it tells you about, each with Stop,
  * and the connected apps it doesn't watch, with why in a word or two.
  */
-export function WatchingPage({ agent, backgroundOn }: { agent: Pick<Agent, "id" | "name">; /** the Background agents item is added */ backgroundOn: boolean }) {
+export function WatchingPage({ agent, backgroundOn, canEdit = true }: { agent: Pick<Agent, "id" | "name">; /** the Background agents item is added */ backgroundOn: boolean; canEdit?: boolean }) {
   const [w, load, setW] = useWatching(agent.id);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,50 +58,39 @@ export function WatchingPage({ agent, backgroundOn }: { agent: Pick<Agent, "id" 
 
   if (!w) return null;
   return (
-    <div className="space-y-4.5" data-watching>
-      <div className="r11-grp mx-0!">
-        <div className="r11-li">
-          <span className="min-w-0 truncate">Checks in on its own</span>
-          <span className="r11-r">
-            {w.checksIn && <span className="truncate">{everyLine(w.everyMinutes)}</span>}
-            <Toggle label={`${agent.name} checks in on its own`} on={w.checksIn} disabled={!backgroundOn} onChange={(v) => void checkIns(v)} />
-          </span>
-        </div>
-      </div>
+    <div data-watching>
+      <Group>
+        <KitCard>
+          <Line icon={<Eye {...ICON} />} label="Checks in by itself" sub={w.checksIn ? everyLine(w.everyMinutes) : !backgroundOn ? "Background agents isn't added" : undefined} value={canEdit && backgroundOn ? undefined : w.checksIn ? "On" : "Off"}>
+            {canEdit && backgroundOn && <Switch label={`${agent.name} checks in by itself`} on={w.checksIn} onChange={(v) => void checkIns(v)} />}
+          </Line>
+        </KitCard>
+      </Group>
       {w.watching.length > 0 && (
-        <section aria-label="Tells you when">
-          <div className="r11-sec px-1!">Tells you when</div>
-          <div className="r11-grp mx-0!">
+        <Group label="Tells you when">
+          <KitCard>
             {w.watching.map((x) => (
-              <div key={x.watchId} className="r11-li min-h-14! py-2">
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="truncate">{x.app}</span>
-                  <span className={x.lastError ? "truncate text-[13px] text-st-needs" : "truncate text-[13px] text-muted"}>{x.lastError ?? (x.paused ? "Paused" : x.what)}</span>
-                </div>
-                <button type="button" onClick={() => void stop(x.watchId)} className="r11-pill" aria-label={`Stop watching ${x.app}`}>
-                  Stop
-                </button>
-              </div>
+              <Line key={x.watchId} label={x.app} sub={x.lastError ? <span className="text-st-needs">{x.lastError}</span> : x.paused ? "Paused" : x.what}>
+                {canEdit && (
+                  <PillButton onClick={() => void stop(x.watchId)} aria-label={`Stop watching ${x.app}`}>
+                    Stop
+                  </PillButton>
+                )}
+              </Line>
             ))}
-          </div>
-        </section>
+          </KitCard>
+        </Group>
       )}
       {w.notWatching.length > 0 && (
-        <section aria-label="Not watched">
-          <div className="r11-sec px-1!">Not watched</div>
-          <div className="r11-grp mx-0!">
+        <Group label="Not watched">
+          <KitCard>
             {w.notWatching.map((x) => (
-              <div key={x.connectorId} className="r11-li">
-                <span className="min-w-0 truncate">{x.name}</span>
-                <span className="r11-r">
-                  <span className="truncate">{x.word}</span>
-                </span>
-              </div>
+              <Line key={x.connectorId} label={x.name} value={x.word} />
             ))}
-          </div>
-        </section>
+          </KitCard>
+        </Group>
       )}
-      {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
+      <Problem text={error} />
     </div>
   );
 }

@@ -238,7 +238,7 @@ describe("typing", () => {
 
   it("shows the sidebar strip's shortcuts beside its places", () => {
     expect(draw("comp").row("Computers")!.meta).toBe("⌘1");
-    expect(draw("memory").row("Memory")!.meta).toBe("⌘2");
+    expect(draw("memory").row("Vault")!.meta).toBe("⌘2");
     expect(draw("market").row("Marketplace")!.meta).toBe("⌘3");
     expect(draw("connect apps").row("Marketplace")!.meta).toBe("⌘3");
     expect(draw("tasks").row("Tasks")!.meta).toBe("⌘4");
@@ -312,7 +312,7 @@ describe("plain words", () => {
   });
 
   it("puts a name that matches ahead of other words that match", () => {
-    expect(find("memory").slice(0, 2)).toEqual(["Memory", "Memory access"]);
+    expect(find("memory").slice(0, 2)).toEqual(["Vault", "Memory access"]);
     expect(find("comp")[0]).toBe("Computers");
     expect(find("comp")).toContain("Devices");
     expect(wordMatch("away", "Away from home")).toBe(3);

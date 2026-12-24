@@ -220,7 +220,7 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
   const places = (
     <div className="grid grid-cols-3 gap-2">
       {!guest && <Tile place="computers" label="Computers" line={computersLine(onCount, working)} dot={onCount > 0 ? "#30d158" : null} to={to({ view: "computers", computerId: null })} data-tour="computers" />}
-      <Tile place="memory" label="Memory" line={notesLine(notes, fresh)} dot={fresh > 0 ? "var(--wisp)" : null} to={to({ view: "vault", path: null })} data-tour="vault" />
+      <Tile place="memory" label="Vault" line={notesLine(notes, fresh)} dot={fresh > 0 ? "var(--wisp)" : null} to={to({ view: "vault", path: null })} data-tour="vault" />
       {!guest && <Tile place="marketplace" label="Marketplace" line={added == null ? "" : `${added} added`} to={to({ view: "marketplace" })} data-tour="apps" />}
     </div>
   );

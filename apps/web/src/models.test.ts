@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api.ts";
 import { useStore } from "./store.ts";
-import { connectionModels, forgetConnectionModels, harnessSwitch, latestModels } from "./models.ts";
+import { connectionModels, forgetConnectionModels, harnessSwitch, latestModels, meantModel, modelGroups } from "./models.ts";
 
 vi.mock("./api.ts", () => ({ api: vi.fn() }));
 vi.mock("./notifications.ts", () => ({ notifyOn: vi.fn() }));
@@ -73,5 +73,51 @@ describe("latestModels", () => {
   });
   it("keeps models with no version, and each maker on its own", () => {
     expect(ids(["llama3.2", "llama3.1", "qwen2.5:1.5b", "my-model", "gemini-3.1-pro", "gemini-3-flash"])).toEqual(["llama3.2", "qwen2.5:1.5b", "my-model", "gemini-3.1-pro", "gemini-3-flash"]);
+  });
+});
+
+describe("the model menu's blocks", () => {
+  const blocks = (list: { id: string; label?: string }[]) => modelGroups(list).map((g) => g.models.map((m) => m.id));
+  // as Claude Code reports them: the newest of a line by its short name, older ones in full
+  const claude = [
+    { id: "fable", label: "Fable 5.2" }, { id: "claude-fable-5-1", label: "Fable 5.1" }, { id: "claude-fable-5", label: "Fable 5" },
+    { id: "opus", label: "Opus 5.6" }, { id: "claude-opus-4-8", label: "Opus 4.8" }, { id: "claude-opus-5-5", label: "Opus 5.5" },
+    { id: "sonnet", label: "Sonnet 5.6" }, { id: "claude-sonnet-5", label: "Sonnet 5" },
+    { id: "haiku", label: "Haiku 5.5" }, { id: "claude-haiku-4-5", label: "Haiku 4.5" },
+  ];
+
+  it("puts a block per line, newest first, with the short names among their line", () => {
+    expect(blocks(claude)).toEqual([
+      ["fable", "claude-fable-5-1", "claude-fable-5"],
+      ["opus", "claude-opus-5-5", "claude-opus-4-8"],
+      ["sonnet", "claude-sonnet-5"],
+      ["haiku", "claude-haiku-4-5"],
+    ]);
+    expect(modelGroups(claude).every((g) => g.lead)).toBe(true);
+    // four short names and nothing else: still a block each
+    expect(blocks([{ id: "fable", label: "Fable" }, { id: "opus", label: "Opus" }, { id: "sonnet", label: "Sonnet" }, { id: "haiku", label: "Haiku" }])).toHaveLength(4);
+  });
+
+  it("groups GPT names by their line", () => {
+    expect(blocks(["gpt-6-sol", "gpt-6.1-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-5.5"].map((id) => ({ id })))).toEqual([["gpt-6.1-sol", "gpt-6-sol"], ["gpt-6-luna", "gpt-5.6-luna"], ["gpt-5.5"]]);
+  });
+
+  it("doesn't rule off every one of dozens of provider/model names, and loses none", () => {
+    const list = [
+      ...["alpha", "bravo", "cedar", "delta", "ember", "fjord", "grove", "harbor"].map((n) => ({ id: `openrouter/acme/${n}` })),
+      ...["anthropic/claude-opus-5.5", "anthropic/claude-opus-5", "meta-llama/llama-3.3-70b-instruct", "qwen/qwen3-235b"].map((id) => ({ id })),
+    ];
+    const groups = modelGroups(list);
+    expect(groups.flatMap((g) => g.models)).toHaveLength(list.length);
+    expect(groups.length).toBeLessThan(6);
+    expect(groups[0]).toMatchObject({ lead: false });
+    expect(blocks(list)).toContainEqual(["anthropic/claude-opus-5.5", "anthropic/claude-opus-5"]);
+  });
+
+  it("reads a short name on a connection that lists full versions only", () => {
+    const list = [{ id: "claude-opus-5-5", label: "Claude Opus 5.5" }, { id: "claude-opus-5-6", label: "Claude Opus 5.6" }];
+    expect(meantModel("claude-code", list, "opus")).toBe("claude-opus-5-6");
+    expect(meantModel("claude-code", claude, "opus")).toBe("opus");
+    expect(meantModel("codex", list, "opus")).toBe("opus");
   });
 });

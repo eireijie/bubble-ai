@@ -1,57 +1,80 @@
-import { useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
-import { ChevronLeft, Clock, History, Link2, ListTree, Plus, Search, Send, Share2, X } from "lucide-react";
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { ChevronLeft, History, Link2, ListTree, MoreHorizontal, Plus, Search, SlidersHorizontal, Waypoints } from "lucide-react";
+import type { AccessRule } from "@bubble-ai/core";
 import { api } from "../../api.ts";
+import { RoundButton } from "../../components/kit.tsx";
 import { useStore } from "../../store.ts";
-import { go } from "../../router.ts";
+import { go, goBack } from "../../router.ts";
 import { cx } from "../../components/ui.tsx";
 import { type GraphData } from "../../components/MemoryGraph.tsx";
 import { type Change } from "../MemoryHome.tsx";
-import { FileTree } from "./FileTree.tsx";
-import { GraphPane } from "./GraphPane.tsx";
-import { HandoffsPane, RecentPane, SearchPane, useWhere } from "./LeftPanes.tsx";
+import { RoundMenu } from "../vault/RoundMenu.tsx";
+import { VaultSide } from "../vault/VaultShell.tsx";
+import { Quiet } from "../files/parts.tsx";
+import { AgentsCard } from "./AgentsCard.tsx";
+import { FileTree, useTreeSort } from "./FileTree.tsx";
+import { HandoffsPane, RecentPane, SearchPane, TagsPane } from "./LeftPanes.tsx";
 import { DeleteDialog, MoveDialog, RenameDialog } from "./NoteDialogs.tsx";
 import { NotePane, type NoteInfo } from "./NotePane.tsx";
+import { GraphSettings, NotesGraph, SHOW_ALL, usePlaces } from "./NotesGraph.tsx";
+import { type GraphView } from "./VaultGraph.tsx";
 import { RightPanel, type RightTab } from "./RightPanel.tsx";
 import { type NoteMeta } from "./Sidebar.tsx";
 import { PhoneBar } from "./parts.tsx";
+import { NewFolderDialog, useGraphShows, useHandoffDot, useNoteTools, usePicks } from "./Workspace.tsx";
 import { GRAPH_TAB, wordCount } from "./vaultLogic.ts";
 
-type Panel = "search" | "handoffs" | "recent";
-/** A search asked for from a note (its Search button, a tag): the files screen opens on it. */
+type Panel = "search" | "handoffs" | "recent" | "tags";
+/** A search asked for from a note (its Search button, a tag): the notes screen opens on it. */
 let askedSearch: string | null = null;
 const openNote = (p: string) => go({ view: "vault", path: p });
+const round = { size: 18, strokeWidth: 1.8, "aria-hidden": true } as const;
 
 /**
- * Memory on a phone, the files screen: search, what was handed to you and what changed lately, then
- * the folders. Each opens as a screen of its own with a back circle.
+ * The Vault's notes on a phone: the switch, AGENTS.md, then the tree. Search, recent changes, what
+ * was handed over and tags each open as a screen of their own with a back circle.
  */
 export function PhoneFiles({
   notes,
+  loaded,
   changes,
+  rules,
   readOnly,
   folders,
+  reveal,
+  pendingEdit,
   onBack,
   onNewNote,
   onShare,
   onRenameFolder,
   onDeleteFolder,
+  onStorage,
   refresh,
 }: {
   notes: NoteMeta[];
+  loaded: boolean;
   changes: Change[] | null;
+  rules: AccessRule[];
   readOnly: boolean;
   folders: string[];
+  /** a folder to show in the tree (an address that names one) */
+  reveal: string | null;
+  pendingEdit: MutableRefObject<string | null>;
   onBack?: () => void;
   onNewNote: (dir: string) => void;
   onShare: (path: string, folder: boolean) => void;
   onRenameFolder: (dir: string) => void;
   onDeleteFolder: (dir: string) => void;
+  onStorage: () => void;
   refresh: () => Promise<void> | void;
 }) {
   const [panel, setPanel] = useState<Panel | null>(() => (askedSearch !== null ? "search" : null));
   const [query, setQuery] = useState(() => askedSearch ?? "");
   const [ask, setAsk] = useState<{ kind: "rename" | "move" | "delete"; path: string } | null>(null);
-  const handed = useHandedToYou();
+  const [newFolder, setNewFolder] = useState<string | null>(null);
+  const [sort, setSort] = useTreeSort();
+  const handed = useHandoffDot();
+  const tools = useNoteTools({ onSide: setPanel, onStorage, sort, setSort });
   useEffect(() => {
     askedSearch = null;
   }, []);
@@ -68,83 +91,72 @@ export function PhoneFiles({
   if (panel)
     return (
       <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-        <PhoneBar title={panel === "search" ? "Search" : panel === "handoffs" ? "Handoffs" : "Recent changes"} onBack={() => setPanel(null)} />
+        <PhoneBar title={{ search: "Search", handoffs: "Handed over", recent: "Recent changes", tags: "Tags" }[panel]} onBack={() => setPanel(null)} />
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {panel === "search" && <SearchPane notes={notes} query={query} setQuery={setQuery} onOpen={openNote} />}
           {panel === "handoffs" && <HandoffsPane active={null} onOpen={openNote} />}
           {panel === "recent" && <RecentPane changes={changes} onOpen={openNote} />}
+          {panel === "tags" && <TagsPane notes={notes} onTag={(t) => (setQuery(`tag:${t}`), setPanel("search"))} />}
         </div>
       </div>
     );
 
-  const card = "flex min-h-[72px] min-w-0 flex-1 flex-col items-start justify-between rounded-[12px] bg-card p-3 text-left outline-none active:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40";
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      <header className="flex shrink-0 items-center gap-2 px-4 pb-2 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        {onBack && (
-          <button onClick={onBack} className="circle" aria-label="Back">
-            <ChevronLeft size={22} />
-          </button>
-        )}
-        <h1 className="t-title flex-1">Memory</h1>
-        <button onClick={() => openNote(GRAPH_TAB)} className="circle" aria-label="Graph">
-          <Share2 size={19} />
-        </button>
-        {!readOnly && (
-          <button onClick={() => onNewNote("")} className="circle" aria-label="New note">
-            <Plus size={21} />
-          </button>
-        )}
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto pb-28">
-        <div className="px-4">
-          <button onClick={() => setPanel("search")} className="flex h-11 w-full items-center gap-2.5 rounded-[12px] bg-chip px-3.5 text-[15px] text-faint">
-            <Search size={17} /> Search notes
-          </button>
-          <div className="mt-3 flex gap-2.5">
-            <button className={card} onClick={() => setPanel("handoffs")}>
-              <span className="flex w-full items-center justify-between">
-                <Send size={18} className="text-[color:var(--vault-link)]" />
-                {handed > 0 && <span className="rounded-full bg-[color:var(--vault-link)] px-1.5 text-[12px] font-semibold leading-[18px] text-white">{handed}</span>}
-              </span>
-              <span className="text-[15px] font-medium">Handoffs</span>
+      <h1 className="sr-only">Notes</h1>
+      <VaultSide on="notes" label="Notes">
+        <div className="mb-3 flex shrink-0 items-center gap-2">
+          {onBack && (
+            <button onClick={onBack} className="circle" aria-label="Back">
+              <ChevronLeft size={22} />
             </button>
-            <button className={card} onClick={() => setPanel("recent")}>
-              <Clock size={18} className="text-muted" />
-              <span className="text-[15px] font-medium">Recent</span>
-            </button>
-          </div>
+          )}
+          <button type="button" onClick={() => setPanel("search")} className="vault-find flex-1 text-left">
+            <Search size={16} strokeWidth={1.8} aria-hidden /> Search
+          </button>
+          <RoundButton icon={<Waypoints {...round} />} label="Show the graph" onClick={() => openNote(GRAPH_TAB)} />
+          {!readOnly && <RoundButton icon={<Plus {...round} />} label="New note" onClick={() => onNewNote("")} />}
+          <RoundMenu icon={<MoreHorizontal {...round} />} label="More" items={tools} dot={handed ? "something was handed to you" : null} />
         </div>
-        <div className="mt-3 px-2">
-          <FileTree
-            notes={notes}
-            active={null}
-            reveal={null}
-            readOnly={readOnly}
-            header={(tools) => (
-              <div className="flex h-10 items-center pl-2.5 pr-1">
-                <h2 className="flex-1 text-[13px] font-semibold text-muted">Folders</h2>
-                {tools}
-              </div>
-            )}
-            actions={{
-              onOpen: openNote,
-              onNew: onNewNote,
-              onNewFolder: (dir) => onNewNote(dir),
-              onMove: moveInto,
-              onRename: (p) => setAsk({ kind: "rename", path: p }),
-              onMoveDialog: (p) => setAsk({ kind: "move", path: p }),
-              onDelete: (p) => setAsk({ kind: "delete", path: p }),
-              onShare,
-              onRenameFolder,
-              onDeleteFolder,
-            }}
-          />
-        </div>
-      </div>
+        {!loaded && <Quiet />}
+        {loaded && (
+          <>
+            <AgentsCard
+              notes={notes}
+              rules={rules}
+              onOpen={openNote}
+              onEdit={(p) => {
+                pendingEdit.current = p;
+                openNote(p);
+              }}
+              refresh={refresh}
+            />
+            <FileTree
+              notes={notes}
+              active={null}
+              reveal={reveal}
+              readOnly={readOnly}
+              sort={sort}
+              actions={{
+                onOpen: openNote,
+                onNew: onNewNote,
+                onNewFolder: setNewFolder,
+                onMove: moveInto,
+                onRename: (p) => setAsk({ kind: "rename", path: p }),
+                onMoveDialog: (p) => setAsk({ kind: "move", path: p }),
+                onDelete: (p) => setAsk({ kind: "delete", path: p }),
+                onShare,
+                onRenameFolder,
+                onDeleteFolder,
+              }}
+            />
+          </>
+        )}
+      </VaultSide>
       {ask?.kind === "rename" && <RenameDialog path={ask.path} onClose={() => setAsk(null)} onDone={() => (setAsk(null), void refresh())} />}
       {ask?.kind === "move" && <MoveDialog path={ask.path} folders={folders} onClose={() => setAsk(null)} onDone={() => (setAsk(null), void refresh())} />}
       {ask?.kind === "delete" && <DeleteDialog path={ask.path} onClose={() => setAsk(null)} onDone={() => (setAsk(null), void refresh())} />}
+      {newFolder !== null && <NewFolderDialog parent={newFolder} onClose={() => setNewFolder(null)} onDone={(dir) => (setNewFolder(null), onNewNote(dir))} />}
     </div>
   );
 }
@@ -213,7 +225,7 @@ export function PhoneNote({
           onWrite={onWrite}
           onSearch={search}
           onShare={onShare}
-          onGraph={() => openNote(GRAPH_TAB)}
+          extras={[{ label: "Show the graph", icon: <Waypoints size={17} />, onSelect: () => openNote(GRAPH_TAB) }]}
           onStorage={onStorage}
           onChanged={() => void refresh()}
           onMoved={moved}
@@ -256,17 +268,49 @@ export function PhoneNote({
   );
 }
 
-/** The graph on a phone: the whole screen, with a back circle. */
-export function PhoneGraph({ graph, onWrite }: { graph: GraphData | null; onWrite?: (title: string) => void }) {
-  const where = useWhere();
+/** The graph on a phone: the whole screen, with a back circle. A tap on a dot brings up its card; a tap on an agent, what it knows. */
+export function PhoneGraph({ graph, notes, rules, pendingEdit, onWrite, refresh }: { graph: GraphData | null; notes: NoteMeta[] | null; rules: AccessRule[]; pendingEdit: MutableRefObject<string | null>; onWrite?: (title: string) => void; refresh: () => Promise<void> | void }) {
+  const { picked, agent, pick, look } = usePicks();
+  const [shows, setShows] = useGraphShows();
+  const [settings, setSettings] = useState(false);
+  const places = usePlaces(notes ?? []);
+  const agents = useStore((s) => s.agents);
+  const view = useRef<GraphView | null>(null);
   return (
     <div className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1">
-        <GraphPane graph={graph} around={null} where={where} onOpen={(p) => openNote(p)} onWrite={onWrite} />
-      </div>
-      <button onClick={() => go({ view: "vault", path: null })} className="circle absolute right-4 top-[max(0.75rem,env(safe-area-inset-top))]" aria-label="Close the graph">
-        <X size={20} />
+      <NotesGraph
+        graph={graph}
+        notes={notes}
+        rules={rules}
+        shows={shows}
+        picked={picked}
+        agent={agent}
+        found={null}
+        around={picked}
+        view={view}
+        onPick={pick}
+        onAgent={look}
+        onOpen={(p, write) => {
+          if (write) pendingEdit.current = p;
+          openNote(p);
+        }}
+        onWrite={onWrite}
+        onPlace={(key) => {
+          const id = /^agents\/(.+)$/.exec(key)?.[1];
+          if (id && agents.some((a) => a.id === id)) look(agent === id ? null : id);
+          else view.current?.show(key);
+        }}
+        onChanged={refresh}
+      />
+      <button onClick={() => goBack({ view: "vault", path: null })} className="circle absolute left-3 top-[max(0.75rem,env(safe-area-inset-top))]" aria-label="Back to notes">
+        <ChevronLeft size={22} />
       </button>
+      <div className="vault-tools">
+        <span data-graph-settings className="inline-flex">
+          <RoundButton icon={<SlidersHorizontal {...round} />} label="Graph settings" aria-haspopup="dialog" aria-expanded={settings} on={settings} onClick={() => setSettings((o) => !o)} />
+        </span>
+      </div>
+      {settings && <GraphSettings places={places} shows={shows} onShows={setShows} around={picked} onAll={() => (setShows(SHOW_ALL), view.current?.fit())} onClose={() => setSettings(false)} />}
     </div>
   );
 }
@@ -288,14 +332,4 @@ function Sheet({ label, onClose, foot, children }: { label: string; onClose: () 
       </div>
     </div>
   );
-}
-
-/** How many handoffs wait for you: the number on the Handoffs card. */
-function useHandedToYou(): number {
-  const [n, setN] = useState(0);
-  const memoryVersion = useStore((s) => s.memoryVersion);
-  useEffect(() => {
-    api<{ forYou: boolean }[]>("GET", "/api/vault/handoffs").then((l) => setN(l.filter((h) => h.forYou).length), () => setN(0));
-  }, [memoryVersion]);
-  return useMemo(() => n, [n]);
 }

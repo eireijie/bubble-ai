@@ -131,9 +131,10 @@ app.setAboutPanelOptions?.({ applicationName: "Bubble AI", copyright: "Apache-2.
  * top-right corner, coloured to match it, in a strip the page leaves free along its top (Windows'
  * usual 32px title bar), so nothing in the page sits under them. Linux keeps its own frame, since
  * window managers there draw very different ones.
+ * x 11 centres the Mac buttons (60px wide) over the sidebar's 82px strip (web sidebarWidth.ts).
  */
 const TITLE_BAR =
-  process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 20, y: 32 } }
+  process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 11, y: 32 } }
   : process.platform === "win32" ? { titleBarStyle: "hidden", titleBarOverlay: { color: "#ffffff", symbolColor: "#1b1a22", height: 32 } }
   : {};
 
@@ -440,7 +441,7 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
   // a device card in Bubble AI that never connected: this computer becomes that device
   if (claim?.token) {
     if (device.running()) await stopAndWait();
-    engine.writeNodeConfig({ hub: hubOrigin, token: claim.token, nodeId: undefined, name: claim.name || deviceName() });
+    engine.writeNodeConfig({ hub: hubOrigin, token: claim.token, nodeId: claim.nodeId, name: claim.name || deviceName() });
     deviceBy = "";
   }
   let cfg = engine.readNodeConfig();
@@ -926,7 +927,7 @@ function appMenu() {
       submenu: [
         // ⌘1 to ⌘5: the places the Profile and the web app's keys open (Tasks shows its mod while it's off)
         { label: "Computers", accelerator: "CmdOrCtrl+1", click: go("computers") },
-        { label: "Memory", accelerator: "CmdOrCtrl+2", click: go("vault") },
+        { label: "Vault", accelerator: "CmdOrCtrl+2", click: go("vault") },
         { label: "Marketplace", accelerator: "CmdOrCtrl+3", click: go("marketplace") },
         { label: "Tasks", accelerator: "CmdOrCtrl+4", click: go("tasks") },
         { label: "Code", accelerator: "CmdOrCtrl+5", click: go("code") },
@@ -1207,6 +1208,25 @@ ipcMain.handle("permissions:request", async (e, id) => {
   screenOnByDefault();
   return how;
 });
+ipcMain.handle("device:id", (e) => {
+  const n = engine.readNodeConfig();
+  return fromHub(e) && deviceHere(n) && typeof n.nodeId === "string" ? n.nodeId : null;
+});
+/**
+ * "Agents can use this Mac", from its page in Bubble AI. Off works at once. On is a yes someone at this
+ * computer has to give in the app's own question: the page comes from the hub, which must never be able
+ * to put agents back on a computer its person took them off.
+ */
+ipcMain.handle("device:pause", async (e, paused) => {
+  const now = () => !!engine.readNodeConfig().paused;
+  if (!fromHub(e) || typeof paused !== "boolean" || !deviceHere(engine.readNodeConfig()) || paused === now()) return now();
+  if (!paused) {
+    const { response } = await dialog.showMessageBox(mainWin(), { type: "question", buttons: ["Let Them", "Cancel"], defaultId: 0, cancelId: 1, message: "Let agents use this computer again?" });
+    if (response !== 0 || !deviceHere(engine.readNodeConfig())) return now();
+  }
+  setDeviceFlag("paused", paused);
+  return paused;
+});
 ipcMain.handle("removal:available", (e) => (fromHub(e) ? canRemove() : false));
 ipcMain.handle("removal:open", async (e) => {
   if (fromHub(e) && (await canRemove())) showRemovalWindow();
@@ -1214,7 +1234,7 @@ ipcMain.handle("removal:open", async (e) => {
 ipcMain.handle("updates:status", (e) => (fromHub(e) ? updater.status() : null));
 ipcMain.handle("updates:check", (e) => (fromHub(e) ? updater.checkQuietly() : null));
 ipcMain.handle("updates:restart", (e) => (fromHub(e) ? updater.restart() : null));
-ipcMain.handle("desktop:connect-device", (e, claim) => (fromHub(e) ? startDevice({ confirmed: !!claim, claim: claim && typeof claim.token === "string" ? { token: claim.token, name: String(claim.name || "") } : null }) : null));
+ipcMain.handle("desktop:connect-device", (e, claim) => (fromHub(e) ? startDevice({ confirmed: !!claim, claim: claim && typeof claim.token === "string" ? { token: claim.token, name: String(claim.name || ""), nodeId: typeof claim.nodeId === "string" ? claim.nodeId : undefined } : null }) : null));
 
 // ---------------------------------------------------------------- lifecycle
 

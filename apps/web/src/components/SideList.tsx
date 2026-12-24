@@ -205,15 +205,15 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
   const press = useLongPress((key, x, y) => setMenu({ key, x, y }));
 
   // --- tiles (round 16, board 16c): only what's pinned -------------------------------------------
-  // round 8 sizes (owner, 2026-11-28: "make them bigger"): 68 in the sidebar, the iPhone's 80 on phones
-  const tileSize = phone ? 80 : 68;
+  // a 52px bubble in a square tile in the sidebar; the iPhone's 80 on phones
+  const tileSize = phone ? 80 : 52;
   const tiles = home.tiles.map((k) => byKey.get(k)!).filter(Boolean);
   const tileGrid = tiles.length > 0 && (
     <div
       data-tour="pins"
       aria-label="Pinned"
       role="list"
-      className={cx("side-tiles grid grid-cols-3 gap-x-1 gap-y-1 rounded-[14px]", phone ? "px-1 pb-1.5 pt-2.5" : "px-1 pb-2 pt-3", hot === "pins" && "bg-[var(--wisp-soft,rgba(122,91,220,.10))]")}
+      className={cx("side-tiles grid grid-cols-3 gap-x-1 rounded-[16px]", phone ? "gap-y-1 px-1 pb-1.5 pt-2.5" : "mt-[18px] gap-y-2", hot === "pins" && "bg-[var(--wisp-soft,rgba(122,91,220,.10))]")}
       {...dropProps("pins", (key) => {
         const c = byKey.get(key);
         if (!c || layout.pins.includes(key)) return;
@@ -244,16 +244,16 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
               aria-label={label}
               aria-current={isActive ? "page" : undefined}
               data-bub-host=""
-              className={cx("side-tile press-row flex w-full flex-col items-center justify-center gap-[5px] rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "h-[138px]" : "h-[122px]", isActive ? "side-row-on" : menu?.key === c.key && menu.tile ? "bg-side-active" : "hover:bg-side-hover")}
+              className={cx("side-tile press-row flex w-full min-w-0 flex-col items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "h-[138px] gap-[5px] rounded-[14px]" : "aspect-square gap-1.5 rounded-[16px]", isActive ? (phone ? "side-row-on" : "bg-[var(--selected)]") : menu?.key === c.key && menu.tile ? "bg-side-active" : "hover:bg-side-hover")}
             >
               <span className="relative grid place-items-center" style={{ width: tileSize, height: tileSize }}>
                 <ChatAvatar chat={c} size={tileSize} />
                 {loud && <UnreadDot chat={c} className="side-tile-dot" blue={BLUE_DOT} />}
               </span>
               {renaming === c.key ? (
-                <RenameField value={c.name} onDone={(v) => void doRename(c, v)} className={cx("text-center", phone ? "w-[100px] text-[13px]" : "w-[84px] text-[12.5px]")} />
+                <RenameField value={c.name} onDone={(v) => void doRename(c, v)} className={cx("text-center", phone ? "w-[100px] text-[13px]" : "w-[calc(100%-6px)] text-[12.5px]")} />
               ) : (
-                <span className={cx("truncate", phone ? "max-w-[104px] text-[13px]" : "max-w-[88px] text-[12.5px]", loud || isActive ? "font-semibold text-ink" : "text-muted")}>{c.name}</span>
+                <span className={cx("truncate", phone ? "max-w-[104px] text-[13px]" : "max-w-[calc(100%-6px)] text-[12.5px] leading-4", loud || isActive ? "font-semibold text-ink" : "text-muted")}>{c.name}</span>
               )}
             </a>
           </div>
@@ -263,7 +263,7 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
   );
 
   // --- rows: the chats in each folder ------------------------------------------------------------
-  const avatar = phone ? 46 : 36;
+  const avatar = phone ? 46 : 38;
   const row = (c: Chat) => {
     const line = lines.get(c.key);
     const unread = isUnread(c);
@@ -289,7 +289,7 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
           data-bub-host=""
           className={cx(
             "press-row group/row flex w-full items-center text-left outline-none transition-[background-color] duration-150 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40",
-            phone ? "gap-3 rounded-[14px] px-[10px] py-2" : "h-[58px] gap-3 rounded-[12px] px-1",
+            phone ? "gap-3 rounded-[14px] px-[10px] py-2" : "h-[58px] gap-3 rounded-[12px] px-[10px]",
             isActive ? "bg-side-active" : menu?.key === c.key && !menu.tile ? "bg-side-active" : "hover:bg-side-hover",
           )}
         >
@@ -322,12 +322,12 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
               {renaming === c.key ? (
                 <RenameField value={c.name} onDone={(v) => void doRename(c, v)} className="min-w-0 flex-1 text-[14px] font-semibold" />
               ) : (
-                <span className={cx("min-w-0 flex-1 truncate font-semibold text-ink", phone ? "text-[15.5px]" : "text-[14px]")}>{c.name}</span>
+                <span className={cx("min-w-0 flex-1 truncate font-semibold text-ink", phone ? "text-[15.5px]" : "text-[14px] leading-5")}>{c.name}</span>
               )}
-              {c.at > 0 && <span className={cx("shrink-0", phone ? "text-[12.5px]" : "text-[12px]", unread ? "font-semibold text-[#0a84ff]" : "text-muted")}>{shortTime(c.at, clock)}</span>}
+              {c.at > 0 && <span className={cx("shrink-0", phone ? cx("text-[12.5px]", unread ? "font-semibold text-[#0a84ff]" : "text-muted") : "text-[12px] text-faint")}>{shortTime(c.at, clock)}</span>}
             </span>
             {line?.text && (
-              <span className={cx("mt-0.5 flex min-w-0 items-center gap-1.5", phone ? "text-[14px]" : "text-[13px]", line.working ? "text-wisp-strong" : unread || line.needs ? "text-ink" : "text-muted")}>
+              <span className={cx("flex min-w-0 items-center gap-1.5", phone ? "mt-0.5 text-[14px]" : "text-[13px] leading-[18px]", line.working ? "text-wisp-strong" : unread || line.needs ? "text-ink" : line.quiet ? "text-faint" : "text-muted")}>
                 {line.icon && <span className="inline-flex shrink-0 items-center">{line.icon}</span>}
                 <span className={cx("truncate", line.working && "shimmer-text")}>{line.text}</span>
               </span>
@@ -344,12 +344,12 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
     const dragName = dragging ? byKey.get(dragging)?.name : null;
     const isEditing = editing === s.id && !s.none;
     return (
-      <section key={s.id} aria-label={s.name} className={cx("flex flex-col rounded-[12px]", isHot && s.keys.length > 0 && "bg-[var(--wisp-soft,rgba(122,91,220,.10))]")} {...dropProps(`sec:${s.id}`, (key) => byKey.get(key) && doMove(byKey.get(key)!, s.id))}>
+      <section key={s.id} aria-label={s.name} className={cx("flex flex-col rounded-[12px]", !phone && "gap-0.5", isHot && s.keys.length > 0 && "bg-[var(--wisp-soft,rgba(122,91,220,.10))]")} {...dropProps(`sec:${s.id}`, (key) => byKey.get(key) && doMove(byKey.get(key)!, s.id))}>
         {s.none && layout.sections.length === 0 ? (
-          // no folders: the chats under the pins are just "Chats"
-          tiles.length > 0 && !phone ? <div className="px-1 pb-1.5 pt-4 text-[12.5px] font-medium text-muted">Chats</div> : null
+          // no folders: the chats (under the pins) are just "Chats"
+          !phone ? <div className="px-[10px] pb-1 pt-5 text-[13px] leading-4 text-faint">Chats</div> : null
         ) : isEditing ? (
-          <div className={cx("flex items-center gap-1.5", phone ? "px-[10px] pb-1 pt-3.5" : "px-1 pb-1.5 pt-4")}>
+          <div className={cx("flex items-center gap-1.5", phone ? "px-[10px] pb-1 pt-3.5" : "px-[10px] pb-1 pt-5")}>
             <RenameField
               value={layout.sections.find((x) => x.id === s.id)?.name ?? s.name}
               onDone={(v) => {
@@ -395,7 +395,6 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
           </button>
         </div>
       )}
-      {tiles.length > 0 && !phone && <div className="px-1 pt-1 text-[12.5px] font-medium text-muted">Pinned</div>}
       {tileGrid}
       <div data-tour="sections" className="flex flex-col gap-0.5">
         {shownSections.map(sectionBlock)}
@@ -510,7 +509,7 @@ export function RailChatMenu({ chats, chat, at, active, line, onClose, onNewFold
       )}
       {notice &&
         createPortal(
-          <div role="status" className="m-pop fixed bottom-4 left-[110px] z-[95] flex w-[300px] items-center gap-2.5 rounded-[12px] bg-panel px-3 py-2.5 text-[13px] text-ink shadow-[0_12px_36px_rgba(0,0,0,.16),0_0_0_1px_rgba(0,0,0,.06)]">
+          <div role="status" className="m-pop fixed bottom-4 left-[92px] z-[95] flex w-[300px] items-center gap-2.5 rounded-[12px] bg-panel px-3 py-2.5 text-[13px] text-ink shadow-[0_12px_36px_rgba(0,0,0,.16),0_0_0_1px_rgba(0,0,0,.06)]">
             <Pin size={15} strokeWidth={2} className="shrink-0 text-muted" aria-hidden />
             <span className="flex-1">{notice}</span>
             <button type="button" onClick={() => setNotice(null)} className="rounded px-1 py-0.5 font-semibold hover:bg-hover">
@@ -594,7 +593,7 @@ function SectionHeader({ name, folded, phone, canEdit, onToggle, onRename, onDel
         onDoubleClick={canEdit ? (e) => (e.preventDefault(), onRename()) : undefined}
         onContextMenu={canEdit ? (e) => (e.preventDefault(), setMenu({ x: e.clientX, y: e.clientY })) : undefined}
         aria-expanded={!folded}
-        className={cx("flex w-fit items-center gap-1.5 rounded-[8px] text-left font-medium text-muted outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "px-[10px] pb-1 pt-3.5 text-[14px]" : "px-1 pb-1.5 pt-4 text-[12.5px]")}
+        className={cx("flex w-fit items-center gap-1.5 rounded-[8px] text-left outline-none hover:text-ink focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "px-[10px] pb-1 pt-3.5 text-[14px] font-medium text-muted" : "px-[10px] pb-1 pt-5 text-[13px] leading-4 text-faint")}
       >
         <span className="truncate">{name}</span>
         <ChevronDown size={12} strokeWidth={2} aria-hidden className={cx("shrink-0", folded && "-rotate-90")} />

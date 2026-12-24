@@ -124,7 +124,7 @@ function OwnWindow({ agent, computer: c }: { agent: Agent; computer: ComputerInf
           <div className="absolute inset-0 grid place-items-center p-6 text-center text-[14px] text-white/75">
             <div className="flex max-w-sm flex-col items-center gap-3">
               {block?.starting && <Loader2 size={20} className="animate-spin" aria-hidden />}
-              <p>{!c.online ? `${c.name} is offline.` : c.paused ? `${c.name} is paused at its device.` : block!.text}</p>
+              <p>{!c.online ? `${c.name} is offline.` : c.paused ? `${c.name} is off for agents.` : block!.text}</p>
               {block?.start && me.role !== "guest" && <button type="button" disabled={busy} onClick={() => void run(() => startComputer(c.id))} className="btn btn-secondary">Start</button>}
             </div>
           </div>

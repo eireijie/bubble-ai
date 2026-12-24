@@ -7,7 +7,7 @@ import { MoveDialog, NameDialog } from "./dialogs.tsx";
 import { drive, driveBlob } from "./driveApi.ts";
 import { fail, notify } from "./notice.tsx";
 import { fileHref, type MenuItem } from "./parts.tsx";
-import { displayName, isDocName, isRoot, parentOf, type Who } from "./paths.ts";
+import { baseName, displayName, isDocName, isRoot, parentOf, type Who } from "./paths.ts";
 
 /** Keep the address on the same thing after it was renamed or moved. */
 export function followPath(open: string, from: string, to: string | null) {
@@ -33,6 +33,20 @@ export function useFileActions(who: Who, open: string, changed: () => void) {
     await drive.move(entry.path, to);
     changed();
     followPath(open, entry.path, to);
+  };
+
+  /** Dropped onto a folder: moved there, with a way back. */
+  const drop = async (path: string, folder: string) => {
+    if (parentOf(path) === folder || path === folder || folder.startsWith(`${path}/`)) return;
+    const to = `${folder}/${baseName(path)}`;
+    try {
+      const now = await drive.move(path, to);
+      changed();
+      followPath(open, path, now.path);
+      notify({ text: `${displayName(now.name)} was moved.`, action: { label: "Undo", run: () => void drive.move(now.path, path).then(changed, fail) } });
+    } catch (e) {
+      fail(e);
+    }
   };
 
   const trash = async (entry: DriveEntry) => {
@@ -80,5 +94,5 @@ export function useFileActions(who: Who, open: string, changed: () => void) {
     </>
   );
 
-  return { items, dialogs, trash, moveTo };
+  return { items, dialogs, trash, moveTo, drop };
 }

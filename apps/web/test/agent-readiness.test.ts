@@ -13,7 +13,7 @@ describe("agentReadiness", () => {
   });
   it("names an offline or paused device", () => {
     expect(agentReadiness(agent(), [dev({ online: false })])).toEqual({ ready: false, problem: "my-mac is offline" });
-    expect(agentReadiness(agent(), [dev({ paused: true })])).toEqual({ ready: false, problem: "my-mac is paused" });
+    expect(agentReadiness(agent(), [dev({ paused: true })])).toEqual({ ready: false, problem: "my-mac is off for agents" });
   });
   it("names a harness the device reported without", () => {
     expect(agentReadiness(agent(), [dev({ harnesses: [{ id: "codex", version: null }] })])).toEqual({ ready: false, problem: "Gemini CLI isn't installed on my-mac" });

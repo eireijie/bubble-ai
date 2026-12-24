@@ -1,12 +1,12 @@
 /** What each kind of person is offered on the Files screens. */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { DriveEntry, DriveTrashEntry } from "@bubble-ai/core/src/drive.ts";
 import { useFileActions } from "./actions.tsx";
 import { askable, askMessage } from "./AskAgent.tsx";
 import { DocView, saveWords } from "./doc/DocView.tsx";
-import { Column, openFolders, shownRoots } from "./Column.tsx";
-import { FolderView } from "./FolderView.tsx";
+import { Column, shownRoots } from "./Column.tsx";
+import { FolderView, readSort } from "./FolderView.tsx";
 import { PeopleDialog } from "./PeopleButton.tsx";
 import { goingList, TrashView } from "./TrashView.tsx";
 import type { MenuItem } from "./parts.tsx";
@@ -19,6 +19,7 @@ vi.mock("../../store.ts", () => {
 });
 vi.mock("../ChannelView.tsx", () => ({ useDictation: () => ({ supported: false, on: false, toggle: () => {} }), attachToDraft: () => {} }));
 vi.mock("../../components/InboxParts.tsx", () => ({ ConfirmDialog: () => null }));
+vi.mock("../../theme.ts", () => ({ motionReduced: () => false }));
 vi.mock("../../markdown.ts", () => ({ renderMarkdown: (s: string) => s }));
 vi.mock("../../components/ui.tsx", () => ({
   cx: (...c: unknown[]) => c.filter(Boolean).join(" "),
@@ -35,38 +36,57 @@ const folder = (path: string, extra: Partial<DriveEntry> = {}) => entry(path, { 
 const loaded = <T,>(data: T) => ({ data, error: null, reload: () => {} });
 beforeEach(() => (state.role = "owner"));
 
-const column = (target: string | null) =>
-  renderToStaticMarkup(<Column who={who} path="shared" selected="shared" roots={loaded([folder("shared", { id: null }), folder("people/usr_me", { id: null }), folder("people/usr_sam", { id: null, items: 0 }), folder("agents/agt_atlas", { id: null })])} places={[{ kind: "storage", id: "s1", name: "Shop NAS", list: "", access: "read" }, { kind: "computer", id: "c1", name: "Shared computer", list: "", access: "edit", online: false }]} trashCount={2} version={0} target={target} onNewDoc={() => {}} onNewFolder={() => {}} />);
-const disabled = (html: string, label: string) => new RegExp(`aria-label="${label}"[^>]*disabled=""`).test(html);
+const column = (phone = false) =>
+  renderToStaticMarkup(<Column who={who} path="shared" selected="shared" phone={phone} roots={loaded([folder("shared", { id: null }), folder("people/usr_me", { id: null }), folder("people/usr_sam", { id: null, items: 0 }), folder("agents/agt_atlas", { id: null })])} places={[{ kind: "storage", id: "s1", name: "Shop NAS", list: "", access: "read" }, { kind: "computer", id: "c1", name: "Shared computer", list: "", access: "edit", online: true }, { kind: "computer", id: "c2", name: "Old laptop", list: "", access: "edit", online: false }]} trashCount={2} version={0} />);
 
 describe("the column", () => {
-  it("lists the folders, what's connected, computers and Trash in the board's words", () => {
-    const html = column("shared");
-    for (const word of ["Find a file", "Shared", "Only you", "Atlas&#x27;s files", "Connected", "Shop NAS", "Computers", "Shared computer", "Offline", "Trash"]) expect(html).toContain(word);
-    // another person's empty folder isn't listed
+  it("lists Recent, whose files, what's connected, computers and Trash, under the Vault's switch", () => {
+    const html = column();
+    expect(html).toMatch(/aria-checked="true"[^>]*>Files</);
+    const at = ["Recent", "Shared", "Only you", "Atlas", "Connected", "Shop NAS", "Computers", "Shared computer", "Trash"].map((word) => html.indexOf(`>${word}<`));
+    expect(at.every((i) => i > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    // another person's empty folder isn't listed, and neither is a computer whose files can't be opened now
     expect(html).not.toContain("Sam Baker");
-    expect(disabled(html, "Upload")).toBe(false);
+    expect(html).not.toContain("Old laptop");
   });
 
-  it("greys out new and upload where you can't add, and gives guests no Trash", () => {
+  it("gives guests no Trash, and phones the search", () => {
+    expect(column()).not.toContain("Search files");
+    expect(column(true)).toContain("Search files");
     state.role = "guest";
-    const html = column(null);
-    for (const label of ["New doc", "New folder", "Upload"]) expect(disabled(html, label)).toBe(true);
-    expect(html).not.toContain(">Trash<");
+    expect(column()).not.toContain(">Trash<");
   });
 
-  it("opens the folders on the way to where you are", () => {
-    expect([...openFolders("shared/a/b")]).toEqual(["shared", "shared/a/b", "shared/a"]);
-    expect(shownRoots([folder("people/usr_sam", { items: 1 }), folder("agents/a"), folder("shared")], "usr_me", "").map((r) => r.path)).toEqual(["shared", "agents/a", "people/usr_sam"]);
+  it("puts Shared first, then yours, then agents, then other people's", () => {
+    expect(shownRoots([folder("people/usr_sam", { items: 1 }), folder("agents/a"), folder("people/usr_me"), folder("shared")], "usr_me", "").map((r) => r.path)).toEqual(["shared", "people/usr_me", "agents/a", "people/usr_sam"]);
   });
 });
 
-const view = (access: "read" | "edit", entries: DriveEntry[]) => renderToStaticMarkup(<FolderView who={who} path="shared/Suppliers" list={loaded(entries)} access={access} onNewDoc={() => {}} onNewFolder={() => {}} changed={() => {}} />);
+const view = (access: "read" | "edit", entries: DriveEntry[], path: string | null = "shared/Suppliers") => renderToStaticMarkup(<FolderView who={who} path={path} list={loaded(entries)} access={access} onNewDoc={() => {}} onNewFolder={() => {}} changed={() => {}} />);
+const seen = (grid: "0" | "1") => vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "wisp.files.grid" ? grid : null), setItem: () => {} });
+afterEach(() => vi.unstubAllGlobals());
 
 describe("a folder", () => {
-  it("shows the board's columns, with docs by their title", () => {
-    const html = view("edit", [folder("shared/Suppliers/Invoices", { items: 18 }), entry("shared/Suppliers/Supplier list.md", { updatedBy: { kind: "agent", id: "agt_atlas" }, size: 4096 })]);
-    for (const word of ["Name", "Changed by", "When", "Size", "18 files", ">Supplier list<", "Atlas", "4 KB", "Show as pictures", "Who can open this folder", "More"]) expect(html).toContain(word);
+  const some = [folder("shared/Suppliers/Invoices", { items: 18 }), entry("shared/Suppliers/Supplier list.md", { updatedBy: { kind: "agent", id: "agt_atlas" }, size: 4096, updatedAt: new Date(Date.now() - 86_400_000).toISOString() })];
+
+  it("shows folders as tiles and files as cards, with who changed each and when", () => {
+    const html = view("edit", some);
+    for (const word of ["files-tile", "files-card", "18 files", ">Supplier list.md<", ">Atlas, yesterday<", "Search files", "Pictures", ">New<", 'aria-label="Forward"', 'aria-label="About Suppliers"']) expect(html, word).toContain(word);
+    expect(html).not.toContain("4 KB");
+  });
+
+  it("shows the same as a list when that's picked, with columns to sort by", () => {
+    seen("0");
+    const html = view("edit", some);
+    for (const word of ["Sort by name", "Sort by changed", "Sort by size", "18 files", ">Supplier list.md<", ">Atlas, yesterday<", ">4 KB<"]) expect(html, word).toContain(word);
+    expect(html).not.toContain("files-card");
+  });
+
+  it("puts one stop on Tab, and marks nothing picked at first", () => {
+    const html = view("edit", some);
+    expect(html.match(/data-row="true"[^>]*tabindex="0"/g)).toHaveLength(1);
+    expect(html).not.toContain("is-on");
   });
 
   it("says an empty one is empty, and only offers to add when you can", () => {
@@ -74,14 +94,27 @@ describe("a folder", () => {
     const read = view("read", []);
     expect(read).toContain("You can read it, not add to it.");
     expect(read).not.toContain("New doc");
-    expect(read).not.toContain('aria-label="More"');
+    expect(read).toMatch(/disabled=""[^>]*title="You can read this folder, not add to it"|title="You can read this folder, not add to it"[^>]*disabled=""/);
   });
 
-  it("copes with 200 rows and a very long name", () => {
+  it("keeps what changed lately in its own order, and says where each thing is", () => {
+    seen("0");
+    const html = view("edit", [entry("shared/b.txt"), entry("people/usr_me/a.txt")], null);
+    expect(html.indexOf("b.txt")).toBeLessThan(html.indexOf("a.txt"));
+    expect(html).toContain(">Only you<");
+  });
+
+  it("copes with 200 things and a very long name", () => {
     const long = `shared/Suppliers/${"a very long name ".repeat(20)}.pdf`;
     const html = view("edit", [...Array.from({ length: 200 }, (_, i) => entry(`shared/Suppliers/${i}.txt`)), entry(long)]);
     expect(html.match(/data-row="true"/g)).toHaveLength(201);
     expect(html).toContain("truncate");
+  });
+
+  it("remembers the sort, and ignores one it doesn't know", () => {
+    expect(readSort("size:down")).toEqual({ by: "size", down: true });
+    expect(readSort("name")).toEqual({ by: "name", down: false });
+    expect([readSort(null), readSort(""), readSort("colour")]).toEqual([null, null, null]);
   });
 });
 
@@ -145,9 +178,9 @@ const trashed: DriveTrashEntry[] = [{ id: "1", path: "shared/Old.md", name: "Old
 describe("Trash", () => {
   const trash = () => renderToStaticMarkup(<TrashView who={who} list={loaded(trashed)} changed={() => {}} />);
   it("lets the owner empty it, and everyone restore", () => {
-    expect(trash()).toContain(">Empty<");
+    expect(trash()).toContain("Empty</button>");
     state.role = "member";
-    expect(trash()).not.toContain(">Empty<");
+    expect(trash()).not.toContain("Empty</button>");
     expect(trash()).toContain("Restore Old.md");
   });
   it("says what emptying takes", () => {

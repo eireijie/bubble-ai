@@ -250,7 +250,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
   // a sheet opened from outside its page goes back there: the Profile (What's new, Workspace) or Memory (Import memory)
   const away = sheet?.away ?? null;
   const profileHref = href({ view: "settings", page: null });
-  const backTo = !current ? null : away === "memory" ? { href: href({ view: "vault", path: null }), label: "Memory" } : sheet && !away ? { href: pageTop(current), label: FIVE_LABEL[current] } : { href: profileHref, label: "Profile" };
+  const backTo = !current ? null : away === "memory" ? { href: href({ view: "vault", path: null }), label: "Vault" } : sheet && !away ? { href: pageTop(current), label: FIVE_LABEL[current] } : { href: profileHref, label: "Profile" };
 
   if (fullWindow)
     return (

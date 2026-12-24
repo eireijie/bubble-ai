@@ -33,6 +33,18 @@ describe("hash routing", () => {
     expect(router.parseRoute(router.href(route))).toEqual(route);
   });
 
+  it.each([
+    ["#/c/dm/new", { threadId: null, fresh: true }],
+    ["#/c/dm/sessions", { threadId: null, sessions: true }],
+    ["#/c/dm/new/sessions", { threadId: null, fresh: true, sessions: true }],
+    ["#/c/dm/t/m1/sessions", { threadId: "m1", sessions: true }],
+    ["#/c/dm/t/m1/sessions/m/m2", { threadId: "m1", sessions: true, messageId: "m2" }],
+  ])("round trips a session's address %s", (hash, more) => {
+    const route = { view: "chat" as const, channelId: "dm", ...more };
+    expect(router.parseRoute(hash)).toEqual(route);
+    expect(router.href(route)).toBe(hash);
+  });
+
   it("recovers from malformed percent encodings and still decodes valid paths", () => {
     for (const hash of ["#/vault/%", "#/c/%E0%A4%A", "#/agents/%FF"])
       expect(router.parseRoute(hash)).toEqual({ view: "chat", channelId: null, threadId: null });
@@ -73,9 +85,9 @@ describe("hash routing", () => {
   it("opens most places as a pop-up over the last page that wasn't one", () => {
     for (const hash of ["#/settings/voice", "#/agents/agt1/look", "#/agents", "#/dashboard", "#/tasks", "#/marketplace", "#/marketplace/app/b:gmail", "#/connectors", "#/skills", "#/mods", "#/help", "#/about", "#/computers", "#/computers/d/node1"])
       expect(router.isDialogRoute(router.parseRoute(hash)), hash).toBe(true);
-    // chats, Code, Memory, a computer's live screen and Teach, onboarding and the phone pages stay pages
+    // chats, Code, the Vault (notes, files, passwords), a computer's live screen and Teach, onboarding and the phone pages stay pages
     expect(router.isDialogRoute(router.parseRoute("#/computers/pc1")), "a computer's sheet").toBe(true);
-    for (const hash of ["#/", "#/c/ch1", "#/code", "#/computers/pc1/watch", "#/computers/pc1/teach/agt1", "#/welcome", "#/here", "#/chats", "#/buddy", "#/vault", "#/vault/shared/a.md"])
+    for (const hash of ["#/", "#/c/ch1", "#/code", "#/computers/pc1/watch", "#/computers/pc1/teach/agt1", "#/welcome", "#/here", "#/chats", "#/buddy", "#/vault", "#/vault/shared/a.md", "#/files", "#/files/shared", "#/passwords", "#/passwords/v1"])
       expect(router.isDialogRoute(router.parseRoute(hash)), hash).toBe(false);
     router.go({ view: "chat", channelId: "ch1", threadId: null });
     router.go({ view: "computers", computerId: null });
@@ -83,25 +95,63 @@ describe("hash routing", () => {
     router.go({ view: "settings", page: "voice" });
     // moving between pop-ups keeps the page under them: closing lands back in the chat
     expect(router.appHashBeforeSettings()).toBe("#/c/ch1");
+    // Passwords is a page now: a pop-up opened over it closes back to it
+    router.go({ view: "passwords", itemId: "v1" });
+    router.go({ view: "settings", page: "voice" });
+    expect(router.appHashBeforeSettings()).toBe("#/passwords/v1");
   });
 
-  it("sizes pop-ups: large for the busy places, medium for lists, an agent's profile between, Needs you a list too", () => {
+  it("keeps an agent's profile under its settings, and none under settings opened from anywhere else", () => {
+    router.go({ view: "chat", channelId: "ch1", threadId: null });
+    router.go({ view: "agents", agentId: "agt1", tab: "model" });
+    expect(router.profileUnder()).toBeNull();
+    router.go({ view: "chat", channelId: "ch1", threadId: null });
+    router.go({ view: "agents", agentId: "agt1", tab: "overview" });
+    // the profile itself is the panel, not something under it
+    expect(router.profileUnder()).toBeNull();
+    router.go({ view: "agents", agentId: "agt1", tab: "model" });
+    router.go({ view: "agents", agentId: "agt1", tab: "permissions" });
+    expect(router.profileUnder()).toBe("#/agents/agt1/overview");
+    // another agent's settings aren't over this one's profile
+    router.go({ view: "agents", agentId: "agt2", tab: "model" });
+    expect(router.profileUnder()).toBeNull();
+  });
+
+  it("tells a leave guard where it's going, so moving inside one place needn't ask", () => {
+    router.go({ view: "agents", agentId: "agt1", tab: "instructions" });
+    const asked: (string | undefined)[] = [];
+    const remove = router.guardLeaving((to) => (asked.push(to), to?.startsWith("#/agents/agt1/") ? null : "Discard changes?"));
+    router.go({ view: "agents", agentId: "agt1", tab: "model" });
+    expect(location.hash).toBe("#/agents/agt1/model");
+    router.go({ view: "tasks" });
+    expect(location.hash).toBe("#/agents/agt1/model");
+    expect(asked).toEqual(["#/agents/agt1/model", "#/tasks"]);
+    remove();
+  });
+
+  it("sizes pop-ups: large for the busy places, medium for lists, an agent's settings its own size, Needs you a list too", () => {
     const size = (hash: string) => router.popupSize(router.parseRoute(hash));
-    for (const hash of ["#/settings/voice", "#/settings/agents", "#/computers", "#/tasks", "#/vault"]) expect(size(hash), hash).toBe("large");
+    for (const hash of ["#/settings/voice", "#/settings/agents", "#/computers", "#/tasks"]) expect(size(hash), hash).toBe("large");
     // your Profile, the settings home: its own two-column pop-up
     expect(size("#/settings")).toBe("account");
     // Connect apps (round 8): its own 940 × 690 glass pop-up
     for (const hash of ["#/marketplace", "#/marketplace/apps", "#/connectors", "#/skills"]) expect(size(hash), hash).toBe("apps");
-    for (const hash of ["#/agents/agt1", "#/agents/agt1/look", "#/agents/agt1/settings"]) expect(size(hash), hash).toBe("profile");
+    // one agent's profile and its screen sit beside the chat; everything else of an agent's is its settings, 880 × 820
+    for (const hash of ["#/agents/agt1", "#/agents/agt1/overview", "#/agents/agt1/screen"]) expect(size(hash), hash).toBe("profile");
+    for (const hash of ["#/agents/agt1/more", "#/agents/agt1/look", "#/agents/agt1/settings", "#/agents/agt1/model", "#/agents/agt1/permissions", "#/agents/agt1/knowledge", "#/agents/agt1/notifications"]) expect(size(hash), hash).toBe("agent");
     for (const hash of ["#/agents", "#/help", "#/about"]) expect(size(hash), hash).toBe("medium");
-    expect(size("#/working")).toBe("profile");
+    // the December 2026 boards: Working now and Community are roomy, one computer's or device's page a sheet
+    for (const hash of ["#/working", "#/marketplace/mods"]) expect(size(hash), hash).toBe("roomy");
+    for (const hash of ["#/computers/pc1", "#/computers/d/node1"]) expect(size(hash), hash).toBe("sheet");
     for (const hash of ["#/shared", "#/shared/AB12C-DE34F-GH56J-KM78N"]) expect(size(hash), hash).toBe("small");
     // the old Templates page is the Marketplace now
     expect(size("#/templates")).toBe("apps");
     expect(size("#/dashboard")).toBe("medium");
     // the marketplace's sections and app pages are one pop-up: moving inside it isn't a swap
     expect(router.popupKey(router.parseRoute("#/marketplace/app/b:gmail"))).toBe(router.popupKey(router.parseRoute("#/skills")));
-    expect(router.popupKey(router.parseRoute("#/computers"))).not.toBe(router.popupKey(router.parseRoute("#/vault")));
+    expect(router.popupKey(router.parseRoute("#/computers"))).not.toBe(router.popupKey(router.parseRoute("#/tasks")));
+    // Community is a pop-up of its own
+    expect(router.popupKey(router.parseRoute("#/marketplace/mods"))).toBe("community");
   });
 
   it("puts the last chat under a pop-up opened straight from a link", async () => {
@@ -124,13 +174,17 @@ describe("hash routing", () => {
 });
 
 describe("guest routes", () => {
-  it.each(["#/computers", "#/computers/desk", "#/computers/desk/teach/atlas", "#/code"])("falls back from %s for guests", (hash) => {
+  it.each(["#/computers", "#/computers/desk", "#/computers/desk/teach/atlas", "#/code", "#/passwords", "#/passwords/v1"])("falls back from %s for guests", (hash) => {
     expect(router.routeForRole(router.parseRoute(hash), "guest")).toEqual({ view: "dashboard" });
   });
 
   it.each(["member", "owner"] as const)("keeps computer routes for a %s", (role) => {
     const route = router.parseRoute("#/computers/desk/teach/atlas");
     expect(router.routeForRole(route, role)).toEqual(route);
+  });
+
+  it("keeps guests' notes and files", () => {
+    for (const hash of ["#/vault", "#/files/shared"]) expect(router.routeForRole(router.parseRoute(hash), "guest")).toEqual(router.parseRoute(hash));
   });
 
   it("keeps guests' other pages available", () => {

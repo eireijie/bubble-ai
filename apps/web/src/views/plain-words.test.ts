@@ -8,7 +8,7 @@ const { usageText } = await import("./AgentBackground.tsx");
 describe("plain words", () => {
   it("says where every item is once it's added, or that agents have it now", () => {
     for (const k of FEATURE_KEYS) expect(featureWhere(k)).toMatch(/\S/);
-    expect(featureWhere("background")).toBe("Each agent, under More");
+    expect(featureWhere("background")).toBe("Each agent, under Notifications");
     expect(featureWhere("apple")).toBe("Every agent can use it now");
     expect(featureWhere("storage")).toBe("Every agent can use it now");
   });
