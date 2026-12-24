@@ -12,7 +12,7 @@ export type RunKind = "background" | "memory" | "greet" | "triage";
  * came in while the agent was still busy (oldest first), answered together with the trigger;
  * `edited`, messages it answered before that were changed since, with their earlier wording.
  */
-export type RunExtra = { folded?: string[]; edited?: Record<string, string> };
+export type RunExtra = { folded?: string[]; edited?: Record<string, string>; /** carries on after a pause */ resumed?: boolean };
 
 export interface PushPrefs {
   dms?: boolean;
@@ -329,14 +329,28 @@ export class Store {
     this.db.prepare("UPDATE nodes SET shared = ? WHERE id = ?").run(shared ? 1 : 0, nodeId);
   }
 
-  /** The remote desktop app the device's owner already uses, or null. */
-  nodeRemoteDesktop(nodeId: string): OwnRemoteDesktop | null {
+  /** The remote desktop apps the device's owner uses to reach it. Rows from when there was only one hold it bare. */
+  nodeRemoteDesktops(nodeId: string): OwnRemoteDesktop[] {
     const r = this.db.prepare("SELECT remote_desktop_json FROM nodes WHERE id = ?").get(nodeId) as { remote_desktop_json: string | null } | undefined;
-    return r?.remote_desktop_json ? JSON.parse(r.remote_desktop_json) : null;
+    const saved: OwnRemoteDesktop | OwnRemoteDesktop[] | null = r?.remote_desktop_json ? JSON.parse(r.remote_desktop_json) : null;
+    return saved ? (Array.isArray(saved) ? saved : [saved]) : [];
   }
 
+  setNodeRemoteDesktops(nodeId: string, list: OwnRemoteDesktop[]) {
+    this.db.prepare("UPDATE nodes SET remote_desktop_json = ? WHERE id = ?").run(list.length ? JSON.stringify(list) : null, nodeId);
+  }
+
+  /** The one app that apps from before there could be several are shown (they don't know RustDesk as one). */
+  nodeRemoteDesktop(nodeId: string): OwnRemoteDesktop | null {
+    const list = this.nodeRemoteDesktops(nodeId);
+    return list.find((r) => r.app !== "rustdesk") ?? list[0] ?? null;
+  }
+
+  /** Their change or removal of that one: the others stay. */
   setNodeRemoteDesktop(nodeId: string, remote: OwnRemoteDesktop | null) {
-    this.db.prepare("UPDATE nodes SET remote_desktop_json = ? WHERE id = ?").run(remote ? JSON.stringify(remote) : null, nodeId);
+    const shown = this.nodeRemoteDesktop(nodeId)?.app;
+    const rest = this.nodeRemoteDesktops(nodeId).filter((r) => r.app !== shown && r.app !== remote?.app);
+    this.setNodeRemoteDesktops(nodeId, remote ? [remote, ...rest] : rest);
   }
 
   setNodeName(nodeId: string, name: string) {
@@ -984,8 +998,10 @@ export class Store {
 
   // --- messages -------------------------------------------------------------
 
-  insertMessage(m: { channelId: string; threadId?: string | null; author: Actor; body: string; parts?: MessagePart[]; hop?: number; replyToId?: string | null; conversationId?: string | null; contextId?: string | null; startsChat?: boolean }): Message {
-    const msg: Message = { id: id("msg"), channelId: m.channelId, threadId: m.threadId ?? null, author: m.author, body: m.body, parts: m.parts ?? [], hop: m.hop ?? 0, createdAt: now(), ...(m.replyToId ? { replyToId: m.replyToId } : {}) };
+  /** `opensSession`: it starts a session of its own beside the main chat, a thread whose first message is in it (its threadId is its own id). */
+  insertMessage(m: { channelId: string; threadId?: string | null; author: Actor; body: string; parts?: MessagePart[]; hop?: number; replyToId?: string | null; conversationId?: string | null; contextId?: string | null; startsChat?: boolean; opensSession?: boolean }): Message {
+    const messageId = id("msg");
+    const msg: Message = { id: messageId, channelId: m.channelId, threadId: m.opensSession ? messageId : (m.threadId ?? null), author: m.author, body: m.body, parts: m.parts ?? [], hop: m.hop ?? 0, createdAt: now(), ...(m.replyToId ? { replyToId: m.replyToId } : {}) };
     // the top of a DM or team splits into chats after a quiet break; threads don't
     let contextId = m.contextId ?? null;
     if (!msg.threadId) {
@@ -1074,6 +1090,13 @@ export class Store {
     return row.at;
   }
 
+  /** Has this agent answered this person in this chat (or thread) before? */
+  answered(agentId: string, userId: string, channelId: string, threadId: string | null): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM runs r JOIN messages m ON m.id = r.trigger_message_id WHERE r.agent_id = ? AND r.channel_id = ? AND r.thread_id IS ? AND r.status = 'done' AND m.author_kind = 'user' AND m.author_id = ? LIMIT 1")
+      .get(agentId, channelId, threadId, userId);
+  }
+
   /** Top-level messages of a channel (newest last), or replies in a thread when threadId is given. */
   messages(channelId: string, opts: { threadId?: string | null; before?: string; limit?: number } = {}): Message[] {
     const limit = Math.min(opts.limit ?? 50, 200);
@@ -1092,10 +1115,32 @@ export class Store {
     return (this.db.prepare(sql).all(...params) as MessageRow[]).map(toMessage).reverse();
   }
 
+  /** The first words someone wrote in a thread: what its session is called. */
+  openingWords(threadId: string): string {
+    const r = this.db.prepare("SELECT body FROM messages WHERE (id = ? OR thread_id = ?) AND author_kind = 'user' AND author_id != 'system' AND deleted_at IS NULL AND body != '' ORDER BY created_at, rowid LIMIT 1").get(threadId, threadId) as { body: string } | undefined;
+    return r?.body ?? "";
+  }
+
+  /** The last thing an agent said in a chat or thread. */
+  lastSaid(agentId: string, o: { channelId: string; threadId: string } | { conversationId: string }): { body: string; at: string } | undefined {
+    const by = "threadId" in o ? { sql: "channel_id = ? AND thread_id = ?", args: [o.channelId, o.threadId] } : { sql: "conversation_id = ?", args: [o.conversationId] };
+    return this.db.prepare(`SELECT body, created_at AS at FROM messages WHERE ${by.sql} AND author_kind = 'agent' AND author_id = ? AND deleted_at IS NULL AND body != '' ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(...by.args, agentId) as { body: string; at: string } | undefined;
+  }
+
+  /** You opened a session that isn't the main chat (that one is read with its channel, markRead). */
+  readSession(userId: string, threadId: string, at = now()) {
+    this.db.prepare("INSERT INTO session_reads (user_id, thread_id, read_at) VALUES (?, ?, ?) ON CONFLICT (user_id, thread_id) DO UPDATE SET read_at = MAX(read_at, excluded.read_at)").run(userId, threadId, at);
+  }
+
+  sessionReadAt(userId: string, threadId: string): string | null {
+    return (this.db.prepare("SELECT read_at AS at FROM session_reads WHERE user_id = ? AND thread_id = ?").get(userId, threadId) as { at: string } | undefined)?.at ?? null;
+  }
+
   replyCounts(messageIds: string[]): Record<string, number> {
     if (!messageIds.length) return {};
     const rows = this.db
-      .prepare(`SELECT thread_id, COUNT(*) AS n FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) GROUP BY thread_id`)
+      // a session's first message is in its own thread, and isn't a reply to itself
+      .prepare(`SELECT thread_id, COUNT(*) AS n FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) AND id != thread_id GROUP BY thread_id`)
       .all(...messageIds) as { thread_id: string; n: number }[];
     return Object.fromEntries(rows.map((r) => [r.thread_id, r.n]));
   }
@@ -1105,7 +1150,7 @@ export class Store {
     if (!messageIds.length) return {};
     const rows = this.db
       .prepare(
-        `SELECT m.* FROM messages m JOIN (SELECT thread_id, MAX(rowid) AS r FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) AND deleted_at IS NULL AND author_id != 'system' GROUP BY thread_id) last ON last.r = m.rowid`,
+        `SELECT m.* FROM messages m JOIN (SELECT thread_id, MAX(rowid) AS r FROM messages WHERE thread_id IN (${messageIds.map(() => "?").join(",")}) AND id != thread_id AND deleted_at IS NULL AND author_id != 'system' GROUP BY thread_id) last ON last.r = m.rowid`,
       )
       .all(...messageIds) as MessageRow[];
     return Object.fromEntries(rows.map((r) => [r.thread_id!, toMessage(r)]));
@@ -2044,5 +2089,6 @@ function extraJson(extra?: RunExtra): string | null {
   const out: RunExtra = {};
   if (extra.folded?.length) out.folded = extra.folded;
   if (extra.edited && Object.keys(extra.edited).length) out.edited = extra.edited;
+  if (extra.resumed) out.resumed = true;
   return Object.keys(out).length ? JSON.stringify(out) : null;
 }

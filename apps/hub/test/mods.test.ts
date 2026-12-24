@@ -54,6 +54,17 @@ describe("community sandbox", () => {
     expect((await call("POST", "/api/mods", { package: { ...pkg, version: "1.1.0", code: 'i => ({text:String(i.state)})' }, grants: [], agentIds: [] })).status).toBe(200);
     expect((await call("POST", "/api/mods/qa.counter/run", {})).data.text).toBe("3");
   });
+  it("stays published when only its agents or permissions change, not when its code does", async () => {
+    const shared = { ...pkg, id: "qa.shared" };
+    const published = async () => (await call("GET", "/api/mods")).data.find((m: { package: { id: string } }) => m.package.id === "qa.shared").published;
+    await call("POST", "/api/mods", { package: shared, grants: [], agentIds: [] });
+    await call("POST", "/api/mods/qa.shared/publish", {});
+    await call("POST", "/api/mods", { package: shared, grants: [], agentIds: [agent.id] });
+    expect(await published()).toBe(true);
+    await call("POST", "/api/mods", { package: { ...shared, version: "1.1.0", code: '() => ({text:"new"})' }, grants: [], agentIds: [agent.id] });
+    expect(await published()).toBe(false);
+    await call("DELETE", "/api/mods/qa.shared");
+  });
   it("enforces capability grants, agent assignments and normal memory ACLs", async () => {
     await call("PUT", "/api/vault/note", { path: "shared/mod-fact.md", content: "# Mod fact\n\nCerulean paper boats" });
     const read = { ...pkg, id: "qa.reader", capabilities: ["memory.read"], code: 'i => i.results.length ? ({text:JSON.stringify(i.results)}) : ({requests:[{id:"note",method:"memory.read",path:"shared/mod-fact.md"}]})' };

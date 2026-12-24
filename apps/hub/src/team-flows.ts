@@ -437,6 +437,7 @@ export class TeamFlows {
       if (t.toAgentId && t.channelId && t.threadId) {
         const runs = this.hub.store.db.prepare("SELECT id FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id = ? AND status IN ('queued', 'running')").all(t.toAgentId, t.channelId, t.threadId) as { id: string }[];
         for (const r of runs) this.hub.cancelRun(r.id);
+        this.hub.sessions.unpause({ agentId: t.toAgentId, channelId: t.channelId, threadId: t.threadId });
       }
       this.hub.store.updateTask(t.id, "failed", note);
       cancelled = true;

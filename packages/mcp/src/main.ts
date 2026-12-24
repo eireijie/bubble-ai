@@ -14,6 +14,8 @@ import { createWispMcp } from "./server.ts";
  *   BUBBLE_RUN_FILE  a file holding the request it works on now, read on every call, instead of
  *                 BUBBLE_RUN. A harness process kept between messages (a live Claude Code session)
  *                 keeps this server too, and the device rewrites the file each turn.
+ *   BUBBLE_TOOLS  "lean" for a harness that can't look tools up by itself: the everyday ones, and
+ *                 more_tools / use_tool for the rest (see lean.ts)
  */
 const url = envVar("URL") ?? "http://localhost:4747";
 const token = envVar("TOKEN");
@@ -25,7 +27,7 @@ if (!token) {
 const runFile = envVar("RUN_FILE");
 // with a run file, its id only: BUBBLE_RUN would name the first turn's run, long finished
 const runId = runFile ? () => currentRun(runFile) : envVar("RUN");
-const server = await createWispMcp(new WispClient({ url, token, agentId: envVar("AGENT"), runId }));
+const server = await createWispMcp(new WispClient({ url, token, agentId: envVar("AGENT"), runId }), { run: !!runId, lean: envVar("TOOLS") === "lean" });
 
 function currentRun(file: string): string | undefined {
   try {

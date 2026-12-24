@@ -186,6 +186,11 @@ export const RunRequest = z.object({
   bare: z.boolean().optional(),
   /** the chat this run answers in (a new one after a quiet break): its harness session is that chat's own */
   conversation: z.string().max(64).optional(),
+  /**
+   * A session its person opened beside the agent's main chat: work in one lane goes one at a time,
+   * lanes side by side. Without it, the agent's main lane. Older devices do everything in one.
+   */
+  lane: z.string().max(64).optional(),
   /** run on this model instead of the agent's own (background checks) */
   model: z.string().max(MAX_MODEL_ID_LENGTH).optional(),
   /** and with this reasoning effort */

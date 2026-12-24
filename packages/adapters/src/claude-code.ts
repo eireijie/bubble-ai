@@ -4,6 +4,7 @@ import path from "node:path";
 import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type HarnessMode, type HarnessOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunPlace, RunResult } from "./types.ts";
 import { CLAUDE_BUILTINS, claudeCommands, claudeInitCommands, commandsIn, skillsIn } from "./commands.ts";
+import { askClaudeModels } from "./claude-models.ts";
 import { RunFiles, commandVersion, launched, runJsonl } from "./process.ts";
 import { ClaudeSubAgents } from "./subagents.ts";
 
@@ -89,6 +90,36 @@ export function claudeMcpConfig(input: RunInput): { mcpServers: Record<string, u
 const OWN_TOOLS: Record<AccessLevel, string[]> = { "read-only": ["WebSearch", "WebFetch"], edit: ["WebSearch", "WebFetch"], full: [] };
 
 /**
+ * Claude Code's own tools that can't do anything in a Bubble AI run, so their descriptions (about
+ * 2,400 tokens, read before every chat) are left out: timers and wake-ups die with the run (Bubble AI
+ * has follow-ups, routines and watches), findings and phone alerts go to an app nobody has open,
+ * cloud triggers and plugins belong to the person's own account, and ListAgents would show an agent
+ * the person's other Claude Code sessions. Exported for tests.
+ */
+export const CLAUDE_UNUSED_TOOLS = ["CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "ReportFindings", "PushNotification", "RemoteTrigger", "SavePlugin", "ListAgents"];
+
+/** "/" commands that never run a workflow; the rest (a deep research, a code review, a person's own) might. */
+const PLAIN_COMMANDS = /^\s*\/(?:compact|context|cost|init|pr-comments|review|security-review|usage)\b/;
+
+/**
+ * Claude Code runs a workflow only when someone asks for one, and its tool's description costs about
+ * 1,500 tokens in every chat, so it's there when the request asks: in words, or with a "/" command
+ * that may run one. Exported for tests.
+ */
+export const wantsWorkflow = (prompt: string) =>
+  (/^\s*\//.test(prompt) && !PLAIN_COMMANDS.test(prompt)) || /\b(?:workflows?|ultracode|orchestrat\w*|multi-?agent|sub-?agents?|fan(?:s|ned|ning)?[ -]?out)\b/i.test(prompt);
+
+/**
+ * Skills that come with Claude Code. Each is listed by name alone: the agent can still use one and
+ * "/" still runs it, without about 1,600 tokens of descriptions in every chat. The person's own and
+ * a project's skills keep theirs.
+ */
+const CLAUDE_BUNDLED_SKILLS = [
+  "batch", "claude-api", "claude-approvals", "code-review", "dataviz", "debug", "deep-research", "design-sync", "doctor", "eval-builder", "fewer-permission-prompts",
+  "keybindings-help", "loop", "plugin-authoring", "run", "run-skill-generator", "schedule", "simplify", "update-config", "verify", "workflow-authoring",
+];
+
+/**
  * "Can edit files" means the same on every harness: commands reach the network (local servers too)
  * but write only in the working folder and `input.folders` (plus the sandbox's own temp folder). A
  * command can't step outside the sandbox, and where the sandbox can't run, commands are refused
@@ -121,6 +152,8 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; syst
   args.push("--permission-mode", claudeMode(input));
   // fast mode, the agent's own settings and, at "edit", the sandbox, layered on for this run only (the person's settings.json stays as it is)
   const settings: Record<string, unknown> = claudeRunSettings(input) ?? {};
+  // with the person's own setup let in, their choices about skills stand
+  if (input.ownPlugins !== true) settings.skillOverrides = Object.fromEntries(CLAUDE_BUNDLED_SKILLS.map((n) => [n, "name-only"]));
   const sandbox = claudeSandbox(input);
   if (sandbox) settings.sandbox = sandbox;
   if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
@@ -136,6 +169,7 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; syst
   if (mcp) args.push("--mcp-config", opts.mcpConfigFile ?? JSON.stringify(mcp));
   const allowed = [...OWN_TOOLS[input.access ?? "edit"], ...Object.keys(mcp?.mcpServers ?? {}).map((n) => `mcp__${n}`)];
   if (allowed.length) args.push("--allowedTools", allowed.join(","));
+  args.push("--disallowedTools", [...CLAUDE_UNUSED_TOOLS, ...(wantsWorkflow(input.prompt) ? [] : ["Workflow"])].join(","));
   return args;
 }
 
@@ -157,9 +191,10 @@ export const claudeCode: HarnessAdapter = {
   label: "Claude Code",
   binary: "claude",
   systemPrompt: true,
+  // its tool search is Anthropic's own API at work; anyone else's gets every tool in full
+  findsTools: (connection) => !connection || connection.provider === "anthropic",
 
   async catalog(place?: CatalogPlace): Promise<HarnessCatalog> {
-    // Claude Code has no model-list command; these aliases always resolve to the latest model of each tier.
     // the user's default model, if they set one in Claude Code's settings
     const settingsFile = place ? `${place.home}/.claude/settings.json` : path.join(os.homedir(), ".claude", "settings.json");
     const text = place ? await place.readFile(settingsFile) : await fs.readFile(settingsFile, "utf8").catch(() => null);
@@ -167,23 +202,23 @@ export const claudeCode: HarnessAdapter = {
     try {
       settings = text ? JSON.parse(text) : {};
     } catch {}
-    const version = place ? await place.exec(this.binary, ["--version"], { timeout: 15_000 }).then((o) => o.trim().split("\n")[0] || null, () => null) : await commandVersion(this.binary);
+    const [version, known] = await Promise.all([
+      place ? place.exec(this.binary, ["--version"], { timeout: 15_000 }).then((o) => o.trim().split("\n")[0] || null, () => null) : commandVersion(this.binary),
+      askClaudeModels(this.binary, place),
+    ]);
+    // the default by the name the list has it under ("claude-opus-5-5" is "opus" while that's the newest)
+    const usual = typeof settings.model === "string" ? (Object.keys(known.resolved).find((id) => known.resolved[id] === settings.model) ?? settings.model) : known.default;
     return {
       harness: this.id,
       version,
-      defaultModel: typeof settings.model === "string" ? settings.model : undefined,
+      defaultModel: usual,
       efforts: EFFORTS,
       modes: CLAUDE_MODES,
       defaultMode: PERMISSION_MODE.edit,
       options: CLAUDE_OPTIONS,
       // in a VM: its built-in commands (its own skill folders there aren't read from here)
       commands: place ? CLAUDE_BUILTINS : await claudeCommands(),
-      models: [
-        { id: "fable", label: "Fable", description: "Most capable, for the hardest work." },
-        { id: "opus", label: "Opus", description: "Deep reasoning for complex, multi-step tasks.", fast: { description: "Faster output, higher usage" } },
-        { id: "sonnet", label: "Sonnet", description: "Fast and strong; a great everyday default." },
-        { id: "haiku", label: "Haiku", description: "Quickest and cheapest, for simple tasks." },
-      ],
+      models: known.models,
     };
   },
 

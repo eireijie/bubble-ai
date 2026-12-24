@@ -59,7 +59,8 @@ describe("what the device sends a harness", () => {
   });
 
   it("a harness without system instructions gets them at the top, without the history it already has", () => {
-    expect(runPrompt(run, "sess", false)).toEqual({ prompt: `${run.system}\n\n${run.prompt}` });
+    // with all of it beside, in case that session is gone
+    expect(runPrompt(run, "sess", false)).toEqual({ prompt: `${run.system}\n\n${run.prompt}`, fromStart: `${run.system}\n\n${run.context}\n\n${run.prompt}` });
   });
 
   it("a hub that sent one joined prompt works as before", () => {

@@ -57,6 +57,15 @@ describe("ACP adapter", () => {
     expect(received().find((m) => m.id !== undefined && !m.method)?.result).toEqual({ outcome: { outcome: "selected", optionId: "no" } });
   });
 
+  it("tells a session that has to start over everything, not just the new message", async () => {
+    const { dir, adapter, env, received } = setup();
+    await adapter.run({ prompt: "NEW", fromStart: "RULES EARLIER NEW", cwd: dir, env, sessionId: "gone" }, () => {});
+    expect(received().find((m) => m.method === "session/prompt").params.prompt[0].text).toBe("RULES EARLIER NEW");
+    const kept = setup();
+    await kept.adapter.run({ prompt: "NEW", fromStart: "RULES EARLIER NEW", cwd: kept.dir, env: kept.env, sessionId: "sess-1" }, () => {});
+    expect(kept.received().find((m) => m.method === "session/prompt").params.prompt[0].text).toBe("NEW");
+  });
+
   it("starts fresh when the old session is gone", async () => {
     const { dir, adapter, env, received } = setup();
     const res = await adapter.run({ prompt: "x", cwd: dir, env, sessionId: "expired" }, () => {});

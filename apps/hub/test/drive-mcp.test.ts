@@ -130,6 +130,17 @@ describe("drive tools", () => {
     const attached = posted[1].parts.find((p: any) => p.type === "file").fileId;
     const got = await t.call(t.owner, "GET", `/api/files/${attached}`);
     expect((await inspect(got.bytes))[0].text).toContain("ready");
+    // a direct message has no name to give: with no chat named, it goes with the reply being written
+    expect(await scout.call("drive_share_to_chat", { path: "shared/notes.md", channel: "Olive" })).toMatchObject({ isError: true, text: expect.stringContaining("leave channel out") });
+    expect(await scout.call("drive_share_to_chat", { path: "shared/notes.md" })).toMatchObject({ isError: true, text: expect.stringContaining("which chat") });
+    const dm = t.hub.store.dmChannel(t.hub.store.agent(t.scout.id)!.workspaceId, t.ownerId, t.scout.id).id;
+    const asked = t.hub.postMessage({ channelId: dm, threadId: null, author: { kind: "user", id: t.ownerId }, body: "Send me the notes", route: false });
+    const run = t.hub.store.createRun({ agentId: t.scout.id, channelId: dm, threadId: null, triggerMessageId: asked.id, hop: 0 });
+    t.hub.store.db.prepare("UPDATE runs SET status = 'running' WHERE id = ?").run(run);
+    const attach = vi.spyOn(t.hub, "attachToRun");
+    expect((await scout.call("drive_share_to_chat", { path: "shared/notes.md", as_pdf: true })).text).toBe("Sent notes.pdf. It's attached to your reply.");
+    expect(attach).toHaveBeenCalledWith(run, expect.objectContaining({ name: "notes.pdf", channelId: dm }));
+    t.hub.store.db.prepare("UPDATE runs SET status = 'done' WHERE id = ?").run(run);
     const refused = await scout.call("drive_share_to_chat", { path: "shared/notes.md", channel: "elsewhere" });
     expect(refused).toMatchObject({ isError: true, text: expect.stringContaining("not in that chat") });
     expect(await messages(elsewhere)).toEqual([]);

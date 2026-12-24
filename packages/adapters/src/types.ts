@@ -31,6 +31,11 @@ export interface RunInput {
    * the device puts it at the top of `prompt` instead.
    */
   system?: string | null;
+  /**
+   * The whole of it (instructions, the conversation so far, the message), for when `sessionId` turns
+   * out to be gone and the harness starts a new session instead.
+   */
+  fromStart?: string;
   cwd: string;
   model?: string | null;
   /** Harness session to continue, if this conversation ran before. */
@@ -139,6 +144,11 @@ export interface HarnessAdapter {
   binary: string;
   /** Takes `RunInput.system` as the harness's own system instructions, applied fresh on every resumed turn. */
   systemPrompt?: boolean;
+  /**
+   * Looks tools up when it needs them instead of putting every tool's description in front of the
+   * model with every message. The rest get Bubble AI's tools the short way (packages/mcp lean.ts).
+   */
+  findsTools?(connection: RunInput["connection"]): boolean;
   run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult>;
   /** Models and effort levels this harness offers on this device, or in `place` (shown in agent settings). */
   catalog?(place?: CatalogPlace): Promise<HarnessCatalog>;

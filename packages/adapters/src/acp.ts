@@ -374,6 +374,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         const init = await conn.request("initialize", { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: "wisp", version: "0.1.0" } }, 60_000);
         const mcpServers = acpMcpServers(input.mcp, input.browser, input.connectors);
         let session: Json = null;
+        let prompt = input.prompt;
         if (input.sessionId && init?.agentCapabilities?.loadSession) {
           try {
             session = await conn.request("session/load", { sessionId: input.sessionId, cwd: input.cwd, mcpServers }, 120_000);
@@ -383,6 +384,8 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
           }
         }
         if (!sessionId) {
+          // the chat it was in is gone, so this one needs to hear what that one already knew
+          if (input.sessionId && input.fromStart) prompt = input.fromStart;
           try {
             session = await conn.request("session/new", { cwd: input.cwd, mcpServers }, 120_000);
           } catch (err) {
@@ -401,7 +404,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         await chooseSettings(conn, sessionId!, session, input.harnessSettings);
 
         prompting = true;
-        const res = await conn.request("session/prompt", { sessionId, prompt: [{ type: "text", text: input.prompt }] });
+        const res = await conn.request("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
         if (input.signal?.aborted || res?.stopReason === "cancelled") throw new Error("cancelled");
         if (res?.stopReason === "refusal" && !text.trim()) throw new Error(`${info.label} refused the request`);
         const usage = acpUsage(res?.usage, input);

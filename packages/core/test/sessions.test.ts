@@ -18,6 +18,12 @@ describe("a session's state", () => {
     expect(sessionState({ status: "failed", error: "stopped: mini was paused" }, false)).toBe("stopped");
   });
 
+  it("is paused when a person paused it, whatever its run says, and sorts before the queue", () => {
+    for (const status of ["queued", "cancelled"]) expect(sessionState({ status, paused: true }, true)).toBe("paused");
+    const at = (id: string, state: Session["state"]) => ({ id, state, lastActivityAt: "2026-01-01" });
+    expect([at("d", "done"), at("q", "queued"), at("p", "paused"), at("w", "waiting")].sort(compareSessions).map((x) => x.id)).toEqual(["w", "p", "q", "d"]);
+  });
+
   it("has an id that says who and where, and reads back", () => {
     for (const threadId of [null, "msg_1"]) expect(parseSessionId(sessionId("agt_1", "chn_1", threadId))).toEqual({ agentId: "agt_1", channelId: "chn_1", threadId });
     for (const bad of ["", "a~b", "a~b~c~d", "~b~"]) expect(parseSessionId(bad), bad).toBeNull();
@@ -79,7 +85,9 @@ describe("a client's list kept from the live events", () => {
     threadId: null,
     channelName: "c",
     dm: true,
+    title: "",
     asked: "",
+    last: null,
     state,
     note: null,
     app: { harness: "codex", label: "Codex", model: null },

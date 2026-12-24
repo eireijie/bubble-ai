@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
 import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, codexConnectionArgs } from "@bubble-ai/adapters";
+import { Lanes } from "./lanes.ts";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
 import { MEMORY_ANSWER_MAX, memoryPrompt } from "@bubble-ai/core/src/memory-import.ts";
@@ -129,7 +130,7 @@ export class NodeDaemon {
   private ws: WebSocket | null = null;
   private stopped = false;
   private backoff = 1000;
-  private queues = new Map<string, Promise<void>>();
+  private lanes = new Lanes();
   private aborts = new Map<string, AbortController>();
   /** runs whose app takes more words while it works, and how to send them */
   private steers = new Map<string, (text: string) => Promise<boolean>>();
@@ -199,6 +200,8 @@ export class NodeDaemon {
   private runCommands = new Map<string, CommandOption[]>();
   /** which harness made each remembered session (a session id means nothing to another harness) */
   private sessionHarness: Record<string, string>;
+  /** for apps with no system instructions: which ones each chat was last told, and how many messages ago */
+  private toldRules = new Map<string, { session: string; rules: string; turns: number }>();
   /** per agent and thread (newest run): what resuming its harness session in a terminal needs. Only in memory: it holds sign-ins */
   /** run results that couldn't be sent (the hub was away); sent as soon as it's back */
   private outbox: NodeToHub[] = [];
@@ -871,15 +874,13 @@ export class NodeDaemon {
       const { runId } = msg.run;
       this.held.add(runId);
       if (this.local.paused) return this.send({ type: "run_failed", runId: msg.run.runId, error: `${this.cfg.name} is paused; ask again once someone resumes it there` });
-      // one run at a time per agent so its harness session stays consistent
-      const prev = this.queues.get(msg.run.agentId) ?? Promise.resolve();
-      const next = prev.then(() => this.execute(msg.run));
-      this.queues.set(
-        msg.run.agentId,
-        next.catch((err) => {
+      // one at a time in a lane, so its harness session stays consistent; sessions opened beside the
+      // main chat have lanes of their own and go on at the same time
+      this.lanes
+        .run(msg.run.agentId, msg.run.lane ?? "main", () => this.execute(msg.run))
+        .catch((err) => {
           if (this.held.has(runId)) this.send({ type: "run_failed", runId, error: (err as Error).message });
-        }),
-      );
+        });
     } else if (msg.type === "cancel") {
       const abort = this.aborts.get(msg.runId);
       if (abort) abort.abort();
@@ -1020,6 +1021,8 @@ export class NodeDaemon {
       // afresh (BUBBLE_MAC), since an app kept open between messages started without the ones for that
       const named = run.macKey ? `${run.runId}.${run.macKey}` : run.runId;
       if (!run.bare) mcp = inside ? await this.vmMcpSpec(agent.id, named, vm!) : await this.mcpSpec(agent.id, named);
+      // an app that can't look tools up by itself gets the everyday ones, and the rest by name
+      if (mcp && !(adapter.findsTools?.(run.credential) ?? false)) mcp = { ...mcp, env: { ...mcp.env, BUBBLE_TOOLS: "lean" } };
       if (mcp && run.macKey) mcp = { ...mcp, env: { ...mcp.env, BUBBLE_MAC: "1" } };
       // the VM's Chrome as page-element tools, run inside the VM either way
       if (vm && !run.bare) {
@@ -1047,6 +1050,7 @@ export class NodeDaemon {
       connectors = connectors.filter((c) => !missing.includes(c));
     }
 
+    const shelved: string[] = [];
     // did the harness get going (text, a tool call)? A resumed session that failed after that isn't rerun from scratch
     let progressed = false;
     // the agent's own account of its harness here (its folder), unless it runs inside its VM; then its connection, which wins
@@ -1061,10 +1065,16 @@ export class NodeDaemon {
     const live = this.live && adapter === claudeCode && !run.fresh && !run.bare && !inside ? this.live : null;
     const runOnce = (input: RunInput, onEvent: (e: AdapterEvent) => void) =>
       live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
+    // an app with no place for instructions gets them in the chat: once, then only what changed in
+    // them, and all of it again when it has scrolled far enough back to be forgotten
+    const rules = run.system ?? "";
+    const heard = this.toldRules.get(sessionKey);
+    const resumeId = run.fresh ? null : (this.sessions[sessionKey] ?? null);
+    const known = !!resumeId && heard?.session === resumeId && heard.turns < RETELL_RULES_AFTER;
     const attempt = async (sessionId: string | null) =>
       runOnce(
         {
-          ...runPrompt(run, sessionId, adapter.systemPrompt === true),
+          ...runPrompt(run, sessionId, adapter.systemPrompt === true, known ? heard!.rules : null),
           cwd,
           // a background check can run on its own (usually smaller) model; fast mode is the agent's, for its own model
           // on a connection with no model picked: the one the hub chose from what the connection offers
@@ -1094,7 +1104,8 @@ export class NodeDaemon {
           },
           options: this.cfg.harnessOptions?.[agent.harness],
         },
-        (e) => {
+        (said) => {
+          const e = byOwnName(said, shelved);
           if (e.type === "commands") return void this.learnCommands(agent.harness, inside ? run.computer!.id : null, e.commands);
           if (e.type === "session") {
             // a fresh run is never continued, so there's nothing to remember
@@ -1131,7 +1142,6 @@ export class NodeDaemon {
     if (!inside) this.runningHere.set(agent.id, (this.runningHere.get(agent.id) ?? 0) + 1);
     try {
       let result;
-      const resumeId = run.fresh ? null : (this.sessions[sessionKey] ?? null);
       try {
         result = await attempt(resumeId);
       } catch (err) {
@@ -1143,6 +1153,7 @@ export class NodeDaemon {
         delete this.sessions[sessionKey];
         result = await attempt(null);
       }
+      if (adapter.systemPrompt !== true && !run.fresh && this.sessions[sessionKey]) this.toldRules.set(sessionKey, { session: this.sessions[sessionKey], rules, turns: known && this.sessions[sessionKey] === resumeId ? heard!.turns + 1 : 1 });
       // commits made inside the VM go to the device's copy of the repo, for reviews and merges
       if (inside && run.workspace) await bringBack(this.cfg.dir, cwd, run.workspace).catch((err) => this.log(`couldn't bring ${run.workspace!.branch} back from ${run.computer!.name}: ${(err as Error).message}`));
       await reportRenewal();
@@ -1736,12 +1747,51 @@ export function hubUnreachableMessage(device: string, hub: string, err: unknown)
   return `${device} couldn't reach Bubble AI at ${hub}. Check that it's online and the Bubble AI hub is running, then try again.`;
 }
 
+/** An app with no system instructions hears Bubble AI's again after this many messages in a chat. */
+const RETELL_RULES_AFTER = 12;
+
 /**
  * What a harness is sent for a run: Bubble AI's standing instructions as its own system instructions
- * where it takes them (else at the top), and the conversation so far only when it starts a new
- * session, since a continued session already holds it. Exported for tests.
+ * where it takes them (else at the top; for a session that was `told` some lately, only what's
+ * different now), and the conversation so far only when it starts a new session, since a continued
+ * session already holds it. `fromStart` is all of it, should the session turn out to be gone.
+ * Exported for tests.
  */
-export function runPrompt(run: { prompt: string; system?: string; context?: string }, sessionId: string | null, takesSystem: boolean): { prompt: string; system?: string } {
-  const prompt = [takesSystem ? "" : run.system, sessionId ? "" : run.context, run.prompt].filter((s) => s?.trim()).join("\n\n");
-  return takesSystem && run.system?.trim() ? { prompt, system: run.system } : { prompt };
+export function runPrompt(run: { prompt: string; system?: string; context?: string }, sessionId: string | null, takesSystem: boolean, told: string | null = null): { prompt: string; system?: string; fromStart?: string } {
+  const join = (...parts: (string | undefined)[]) => parts.filter((s) => s?.trim()).join("\n\n");
+  const prompt = join(takesSystem ? "" : sessionId && told !== null ? changedRules(told, run.system ?? "") : run.system, sessionId ? "" : run.context, run.prompt);
+  if (takesSystem) return run.system?.trim() ? { prompt, system: run.system } : { prompt };
+  return sessionId ? { prompt, fromStart: join(run.system, run.context, run.prompt) } : { prompt };
+}
+
+/** The sections ("## …") of the standing instructions that aren't as they were told, for a chat that still holds the old ones; "" when nothing changed. */
+function changedRules(told: string, now: string): string {
+  if (told === now) return "";
+  const parts = (t: string) => t.split(/\n+(?=## )/).map((p) => p.trim()).filter(Boolean);
+  const heading = (p: string) => (p.startsWith("## ") ? p.split("\n")[0].slice(3) : "");
+  const before = parts(told);
+  const after = parts(now);
+  const changed = after.filter((p) => !before.includes(p));
+  const gone = before.map(heading).filter((h) => h && !after.some((p) => heading(p) === h));
+  return [
+    changed.length ? `Your instructions changed. This replaces what they said before under the same heading${changed.length > 1 ? "s" : ""}:\n\n${changed.join("\n\n")}` : "",
+    gone.length ? `No longer part of your instructions: ${gone.join("; ")}.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * A call to one of Bubble AI's shelved tools (use_tool, packages/mcp lean.ts) as a call to the tool
+ * itself, so the chat, the activity line and memory see "team_run" and not "use_tool". `open` holds
+ * the calls still waiting for their result. Exported for tests.
+ */
+export function byOwnName<E extends { type: string }>(e: E, open: string[]): E {
+  const ev = e as unknown as { type: string; name?: string; input?: { name?: unknown; arguments?: unknown } };
+  if ((ev.type !== "tool_call" && ev.type !== "tool_result") || !/(?:^|__|\.)use_tool$/.test(ev.name ?? "")) return e;
+  if (ev.type === "tool_result") return { ...e, name: open.shift() ?? ev.name };
+  const input = typeof ev.input === "object" && ev.input ? ev.input : {};
+  const name = typeof input.name === "string" && /^[\w.]+$/.test(input.name) ? ev.name!.replace(/use_tool$/, input.name.replace(/^.*(?:__|\.)/, "")) : ev.name!;
+  open.push(name);
+  return { ...e, name, ...(name !== ev.name ? { input: input.arguments ?? {} } : {}) };
 }

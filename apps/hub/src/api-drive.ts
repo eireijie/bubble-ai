@@ -277,9 +277,15 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
 
   // --- into a chat ------------------------------------------------------------------------------
 
-  /** A drive file as a chat attachment, ready to post in that chat. An agent must already be in it. */
-  route("post", "/api/drive/share", z.object({ path: REF, channelId: REF, asPdf: z.boolean().optional() }), async (who, b, c) => {
-    const ch = h.channelVisible(c, b.channelId) ? store.channel(b.channelId) : undefined;
+  /**
+   * A drive file as a chat attachment, ready to post in that chat. An agent must already be in it.
+   * With no chat named, it goes with the reply the agent is writing now, as an upload does.
+   */
+  route("post", "/api/drive/share", z.object({ path: REF, channelId: REF.optional(), asPdf: z.boolean().optional() }), async (who, b, c, req) => {
+    const run = !b.channelId && c.actor.kind === "agent" && !c.visit ? (hub.runFor(c.actor.id, req.headers["x-wisp-run"]) ?? hub.currentRun(c.actor.id)) : undefined;
+    const channelId = b.channelId ?? run?.channelId;
+    if (!channelId) throw new DriveError("Say which chat to send it in.", 400);
+    const ch = h.channelVisible(c, channelId) ? store.channel(channelId) : undefined;
     if (!ch) throw new DriveError("channel not found", 404);
     if (who.role === "guest") throw new DriveError("Guests can't share files from the drive.", 403);
     if (c.actor.kind === "agent" && !store.isMember(ch.id, c.actor)) throw new DriveError("You're not in that chat. Share it in one you're in.", 403);
@@ -304,6 +310,7 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       await fsp.writeFile(dest, out.data);
     }
     const file = store.insertFile({ workspaceId: who.workspaceId, sha256: sha, name: out.name, mime: out.mime, size: out.data.length, uploader: who.actor, channelId: ch.id });
+    if (run) hub.attachToRun(run.id, file);
     return { id: file.id, name: out.name, size: out.data.length };
   });
 

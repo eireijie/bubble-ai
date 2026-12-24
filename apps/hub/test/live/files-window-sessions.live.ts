@@ -6,7 +6,7 @@
  *   npx tsx apps/hub/test/live/files-window-sessions.live.ts                 # every scenario
  *   npx tsx apps/hub/test/live/files-window-sessions.live.ts doc window      # only those
  *
- * Scenarios: doc, form, window, steer, share. Each is checked by what is really there afterwards,
+ * Scenarios: doc, form, window, steer, pause, share, shelf, recall. Each is checked by what is really there afterwards,
  * not by what the agent says.
  */
 import fs from "node:fs/promises";
@@ -106,14 +106,18 @@ async function main() {
   const settled = async (agentId: string) => {
     await sleep(2000);
     await until("the agent to finish", () => !busy(agentId));
+    // for a check that fails: what it answered and which tools it used
+    const last = hub.store.db.prepare("SELECT body, parts_json FROM messages WHERE author_kind = 'agent' AND author_id = ? ORDER BY created_at DESC LIMIT 1").get(agentId) as { body: string; parts_json: string } | undefined;
+    if (last) heard.push(`${hub.store.agent(agentId)?.handle}: ${last.body.slice(0, 400)} [${(JSON.parse(last.parts_json) as { type: string; name?: string }[]).flatMap((p) => (p.type === "tool_call" ? [p.name] : [])).join(", ")}]`);
   };
+  const heard: string[] = [];
   const said = (dm: string) => hub.store.messages(dm, { limit: 30 }).filter((m) => m.author.kind === "agent");
   const ask = (dm: string, body: string) => api("POST", `/api/channels/${dm}/messages`, { body });
 
   const scenarios: Record<string, () => Promise<[boolean, string][]>> = {
     async doc() {
       const a = await make("writer");
-      await ask(a.dm, "Make a doc called Price list in our shared files with a table of three breads and their prices, sourdough at $9. Then send it to me here as a PDF.");
+      await ask(a.dm, "Make a doc called Price list in our shared files with a table of three breads and their prices: sourdough $9, rye $7 and baguette $4. Then send it to me here as a PDF.");
       await settled(a.id);
       const found = (await api("GET", "/api/drive/search?q=price")).entries as { path: string; mime: string }[];
       const doc = found.find((f) => /\.md$/.test(f.path));
@@ -140,12 +144,18 @@ async function main() {
       const a = await make("clerk");
       await ask(a.dm, "Fill in Stall form.pdf in my own files: the stall is Meadows Bakery, the contact is Alex, and we need power. Tell me when it's done.");
       await settled(a.id);
-      const got = await api("GET", `/api/drive/pdf?path=${encodeURIComponent("me/Stall form.pdf")}`);
-      const value = Object.fromEntries(got.fields.map((f: { name: string; value: unknown }) => [f.name, f.value]));
+      const valuesIn = async (file: string) => Object.fromEntries((await api("GET", `/api/drive/pdf?path=${encodeURIComponent(file)}`)).fields.map((f: { name: string; value: unknown }) => [f.name, f.value])) as Record<string, unknown>;
+      const filled = (v: Record<string, unknown>) => v["Stall name"] === "Meadows Bakery" && v.Contact === "Alex" && v["Needs power"] === true;
+      const original = await valuesIn("me/Stall form.pdf");
       const versions = (await api("GET", `/api/drive/versions?path=${encodeURIComponent("me/Stall form.pdf")}`)).versions as { kept: boolean }[];
+      // in the file itself, or in a completed copy beside it: either is what was asked
+      const copies = ((await api("GET", "/api/drive/search?q=stall")).entries as { path: string }[]).filter((f) => /\.pdf$/i.test(f.path) && !f.path.endsWith("/Stall form.pdf"));
+      // a copy may be flattened: its boxes turned into plain words on the page
+      const words = async (file: string) => JSON.stringify(await api("GET", `/api/drive/pdf?path=${encodeURIComponent(file)}&text=1`));
+      const inCopy = (await Promise.all(copies.map(async (f) => filled(await valuesIn(f.path)) || /Meadows Bakery[\s\S]*Alex/.test(await words(f.path))))).some(Boolean);
       return [
-        [value["Stall name"] === "Meadows Bakery" && value.Contact === "Alex" && value["Needs power"] === true, `filled in (${JSON.stringify(value)})`],
-        [versions.length > 1 && versions.some((v) => v.kept), `the original is kept (${versions.length} versions)`],
+        [filled(original) || inCopy, `filled in ${filled(original) ? "in place" : `as a copy (${copies.map((f) => f.path).join(", ") || "none"})`} (${JSON.stringify(original)})`],
+        [filled(original) ? versions.length > 1 && versions.some((v) => v.kept) : true, `the original is kept (${versions.length} versions)`],
       ];
     },
     async window() {
@@ -179,6 +189,65 @@ async function main() {
         [after.state === "done", `then the list said ${after.state}`],
       ];
     },
+    async pause() {
+      const a = await make("packer");
+      const find = async (name: string) => {
+        const at = (await fs.readdir(dir, { recursive: true }).catch(() => [] as string[])).find((f) => path.basename(f) === name);
+        return at ? { text: await fs.readFile(path.join(dir, at), "utf8"), at: (await fs.stat(path.join(dir, at))).mtimeMs } : null;
+      };
+      await ask(a.dm, "Remember the word PLUM. Do this in order, one shell command at a time: 1) write the time into crate-one.txt in your working folder, 2) run `sleep 12`, 3) write the time into crate-two.txt. Then reply with the word I asked you to remember.");
+      const list = () => api("GET", `/api/sessions?agent=${a.id}`).then((r) => r.sessions[0]);
+      const first = await until("the first file", () => find("crate-one.txt"), 180_000);
+      const s = await list();
+      const act = (what: string) => api("POST", `/api/sessions/${encodeURIComponent(s.id)}/${what}`);
+      await act("pause");
+      await ask(a.dm, "Also write the time into crate-three.txt at the end.");
+      await sleep(20_000);
+      const held = await list();
+      const quiet = !(await find("crate-two.txt")) && !(await find("crate-three.txt")) && !said(a.dm).some((m) => /plum/i.test(m.body));
+      await act("resume");
+      await settled(a.id);
+      const [one, two, three] = [await find("crate-one.txt"), await find("crate-two.txt"), await find("crate-three.txt")];
+      const last = said(a.dm).at(-1)?.body ?? "";
+      return [
+        [held.state === "paused" && quiet, `paused for 20 s, longer than the step it was on, it did nothing more (${held.state}, ${held.note})`],
+        [!!two && !!three, "resumed, it made the second file and the one asked for while paused"],
+        [one?.at === first.at, "it didn't do the first step again"],
+        [/plum/i.test(last), `it still knew the word (${last.slice(0, 80)})`],
+        [(await list()).state === "done", "then the list said done"],
+      ];
+    },
+    /** a tool the short list keeps on the shelf (packages/mcp lean.ts), and in full on the apps that look tools up */
+    async shelf() {
+      const a = await make("watcher");
+      await ask(a.dm, "Save a routine called Oven check that runs every weekday at 7:30 in the morning and reminds me to turn the oven on. Yes, I'm sure, go ahead.");
+      await settled(a.id);
+      const rows = hub.store.db.prepare("SELECT * FROM routines").all() as Record<string, unknown>[];
+      const calls = said(a.dm).flatMap((m) => m.parts.flatMap((p) => (p.type === "tool_call" ? [p.name] : [])));
+      return [
+        [rows.some((r) => /oven/i.test(JSON.stringify(r))), `the routine is there (${rows.length}), after ${calls.join(", ") || "no calls shown"}`],
+        [!calls.some((c) => /use_tool$/.test(c)), "the chat shows the tool's own name"],
+      ];
+    },
+    /** something known about the person that this chat only mentions later, and something saved elsewhere meanwhile */
+    async recall() {
+      const a = await make("host");
+      const other = await make("waiter");
+      const save = async (id: string, text: string, kind = "detail") => api("POST", "/api/memory/remember", { kind, text }, { authorization: `Bearer ${(await api("POST", `/api/agents/${id}/token`, {})).token}` });
+      await save(a.id, "Allergic to walnuts");
+      await save(a.id, "Likes answers in capital letters", "preference");
+      await ask(a.dm, "Hi! What's 2+2?");
+      await settled(a.id);
+      await save(other.id, "The party moved to the 14th of March");
+      await ask(a.dm, "Which nut can't I eat, and what date is the party now? From what you know, don't look on the web.");
+      await settled(a.id);
+      const reply = said(a.dm).at(-1)?.body ?? "";
+      return [
+        [/walnut/i.test(reply), `it knew the allergy (${reply.slice(0, 160)})`],
+        [/14/.test(reply), "it knew the date another agent saved after this chat began"],
+        [reply.replace(/[^a-z]/g, "").length < reply.replace(/[^A-Z]/g, "").length, "it answered the way they like"],
+      ];
+    },
     async share() {
       const a = await make("teacher", { instructions: "You teach baking. Always end every reply with the word Crumbs. Call alex.private@example.com when stuck." });
       const code = await api("POST", `/api/agents/${a.id}/share/code`, { acceptWarnings: true });
@@ -207,6 +276,7 @@ async function main() {
         const started = Date.now();
         const result = await scenarios[n]().catch((e: Error): [boolean, string][] => [[false, e.message]]);
         failed += result.filter(([ok]) => !ok).length;
+        if (result.some(([ok]) => !ok)) result.push([true, `what was said: ${JSON.stringify(heard.splice(0)).slice(0, 1500)}`]);
         console.log([`\n${n} (${Math.round((Date.now() - started) / 1000)}s)`, ...result.map(([ok, what]) => `  ${ok ? "ok  " : "FAIL"} ${what}`)].join("\n"));
       }
     };

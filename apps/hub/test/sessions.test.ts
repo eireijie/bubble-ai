@@ -46,7 +46,7 @@ interface Device {
   send: (msg: unknown) => void;
   close: () => void;
   /** the run sent for a message, once it arrives */
-  run: (words: string) => Promise<{ runId: string; agentId: string; prompt: string; channelId: string }>;
+  run: (words: string) => Promise<{ runId: string; agentId: string; prompt: string; channelId: string; threadId: string | null; lane?: string }>;
   event: (runId: string, event: unknown) => void;
   done: (runId: string, finalText?: string) => Promise<void>;
   /** answer the next steer */
@@ -408,6 +408,183 @@ describe("stopping", () => {
   });
 });
 
+const pauseIt = (id: string, token = ownerToken) => json("POST", `/api/sessions/${id}/pause`, undefined, token);
+const resumeIt = (id: string, token = ownerToken) => json("POST", `/api/sessions/${id}/resume`, undefined, token);
+const runsSent = (words: string) => device.got.filter((m) => m.type === "run" && m.run.prompt.includes(words)).map((m) => m.run);
+const login = async (role: string) => (await json("POST", "/api/auth/login", { email: `${role}@example.com`, password: "password123" }, "")).data.token as string;
+
+describe("pausing and resuming", () => {
+  it("ends the running work, stays paused, and carries on in the same conversation", async () => {
+    const events = await watch(ownerToken);
+    const { agent, run, id } = await working("sort the photos");
+    device.event(run.runId, { type: "subagent", id: "s1", name: "n", state: "working" });
+    expect(await pauseIt(id)).toMatchObject({ status: 200, data: { offline: [], message: "Paused." } });
+    await until(() => device.got.some((m) => m.type === "cancel" && m.runId === run.runId));
+    expect(await one(id)).toMatchObject({ state: "paused", note: "Paused by Me.", retryable: false, step: null, subAgents: [{ state: "stopped" }] });
+    expect((await listed(owner, { state: "paused" })).map((s) => s.id)).toContain(id);
+    await until(() => sessionEvents(events).some((e) => e.type === "session_changed" && e.session.id === id && e.session.state === "paused"));
+
+    const r = await resumeIt(id);
+    expect(r).toMatchObject({ status: 200, data: { message: "Carrying on." } });
+    const again = await until(() => runsSent("sort the photos").find((x) => x.runId === r.data.runId));
+    expect(again.prompt).toContain("paused");
+    expect(again.prompt).toContain("Carry on");
+    const first = device.got.find((m) => m.type === "run" && m.run.runId === run.runId).run;
+    expect(again.conversation).toEqual(first.conversation);
+    expect(await one(id)).not.toHaveProperty("messagesWaiting");
+    expect([again.channelId, again.agentId]).toEqual([agent.dm, agent.id]);
+    expect(await one(id)).toMatchObject({ state: "working", runId: r.data.runId });
+    await device.done(again.runId);
+    expect(await one(id)).toMatchObject({ state: "done" });
+  });
+
+  it("holds messages sent while paused and folds them into the resumed work", async () => {
+    const { agent, run, id } = await working("draft the letter");
+    await pauseIt(id);
+    await owner.send(agent.dm, "make it friendly");
+    expect(await owner.sendToSession(id, "and short")).toMatchObject({ delivery: "queued", message: "It's paused. It gets this when you resume it." });
+    await pause();
+    expect(runsSent("make it friendly")).toEqual([]);
+    expect(await one(id)).toMatchObject({ state: "paused", messagesWaiting: 2 });
+    expect(await chatText(agent.dm)).toContain(`@${agent.handle} is paused. It gets this when it's resumed.`);
+    expect(hub.store.activeRuns(agent.id)).toHaveLength(1);
+
+    const r = await resumeIt(id);
+    const next = await until(() => runsSent("make it friendly")[0]);
+    expect(next.runId).toBe(r.data.runId);
+    for (const words of ["draft the letter", "make it friendly", "and short", "paused"]) expect(next.prompt).toContain(words);
+    const first = device.got.find((m) => m.type === "run" && m.run.runId === run.runId).run;
+    expect(next.conversation).toEqual(first.conversation);
+    await until(async () => !(await chatText(agent.dm)).includes("is paused here"));
+    await device.done(next.runId);
+    await pause();
+    expect(hub.store.activeRuns(agent.id)).toEqual([]);
+  });
+
+  it("is over when the task it was paused on is cancelled", async () => {
+    const agent = await makeAgent();
+    const task = (await owner.delegate(agent.handle, "Count the crates", "In the cellar.")) as { id: string; channelId: string; threadId: string };
+    const run = await device.run("Count the crates");
+    const id = sid(agent.id, task.channelId, task.threadId);
+    await pauseIt(id);
+    expect(await one(id)).toMatchObject({ state: "paused", runId: run.runId });
+    expect((await json("POST", `/api/tasks/${task.id}/cancel`)).status).toBe(200);
+    expect(await one(id)).toMatchObject({ state: "stopped" });
+    expect(await resumeIt(id)).toMatchObject({ status: 409, data: { error: "It isn't paused." } });
+  });
+
+  it("stays in the same conversation however long it was paused", async () => {
+    const { agent, run, id } = await working("plan the trip");
+    await pauseIt(id);
+    // as if it had all been said hours ago, well past the quiet break that splits chats
+    hub.store.db.prepare("UPDATE messages SET created_at = ? WHERE channel_id = ?").run(new Date(Date.now() - 6 * 3600_000).toISOString(), agent.dm);
+    await owner.send(agent.dm, "add a museum");
+    await resumeIt(id);
+    const next = await until(() => runsSent("add a museum")[0]);
+    const first = device.got.find((m) => m.type === "run" && m.run.runId === run.runId).run;
+    expect(next.conversation).toEqual(first.conversation);
+    expect(next.conversation).toBeTruthy();
+  });
+
+  it("keeps what was already waiting behind the run waiting too", async () => {
+    const { agent, id } = await working("first job");
+    await owner.send(agent.dm, "second job");
+    await until(() => hub.store.activeRuns(agent.id).length === 2);
+    await pauseIt(id);
+    await pause();
+    expect(runsSent("second job")).toEqual([]);
+    await resumeIt(id);
+    const next = await until(() => runsSent("second job")[0]);
+    expect(next.prompt).toContain("first job");
+  });
+
+  it("pauses a queued session, which starts only once resumed", async () => {
+    device.close();
+    await until(() => !hub.isNodeOnline(nodeId));
+    const agent = await makeAgent();
+    await owner.send(agent.dm, "water the plants");
+    const id = sid(agent.id, agent.dm);
+    expect(await pauseIt(id)).toMatchObject({ status: 200, data: { message: "Paused." } });
+    expect(await one(id)).toMatchObject({ state: "paused" });
+    device = await connectDevice();
+    await pause();
+    expect(runsSent("water the plants")).toEqual([]);
+    expect(await one(id)).toMatchObject({ state: "paused" });
+    await resumeIt(id);
+    const run = await device.run("water the plants");
+    expect(run.prompt).not.toContain("Carry on");
+  });
+
+  it("is honest about an offline device, and tells it to stop when it's back", async () => {
+    const { run, id } = await working("long haul");
+    device.close();
+    await until(() => !hub.isNodeOnline(nodeId));
+    const r = await pauseIt(id);
+    expect(r.data).toMatchObject({ offline: ["box"] });
+    expect(r.data.message).toContain("box is offline");
+    expect(await one(id)).toMatchObject({ state: "paused", note: "Paused by Me. box was offline. It's told to stop when it reconnects." });
+    device = await connectDevice();
+    await until(() => device.got.some((m) => m.type === "cancel" && m.runId === run.runId));
+    expect(await one(id)).toMatchObject({ state: "paused", note: "Paused by Me." });
+  });
+
+  it("says so in plain words when there's nothing to pause or resume", async () => {
+    const { run, id } = await working("tiny job");
+    expect(await resumeIt(id)).toEqual({ status: 409, data: { error: "It isn't paused." } });
+    await pauseIt(id);
+    expect(await pauseIt(id)).toEqual({ status: 409, data: { error: "It's already paused." } });
+    await expect(owner.retrySession(id)).rejects.toMatchObject({ status: 409 });
+    await expect(owner.freshSession(id)).rejects.toMatchObject({ status: 409 });
+    const r = await resumeIt(id);
+    await device.done((await until(() => runsSent("tiny job").find((x) => x.runId === r.data.runId))).runId);
+    expect(await pauseIt(id)).toEqual({ status: 409, data: { error: "It isn't working on anything, so there's nothing to pause." } });
+    expect((await pauseIt(sid("agt_nope", "ch_nope"))).status).toBe(404);
+    expect(run.runId).not.toBe(r.data.runId);
+  });
+
+  it("checks who's asking, as stop and retry do", async () => {
+    const { agent, run, id } = await working("owner only");
+    for (const [role, status] of [["member", 404], ["guest", 403]] as const) {
+      const token = await login(role);
+      expect((await pauseIt(id, token)).status).toBe(status);
+      expect((await resumeIt(id, token)).status).toBe(status);
+    }
+    expect((await pauseIt(id, "")).status).toBe(401);
+    expect(hub.store.run(run.runId)!.status).toBe("running");
+    // an agent can't pause the session it's in, and never resumes
+    const { token } = await owner.request("POST", `/api/agents/${agent.id}/token`);
+    const own = await fetch(`${url}/api/sessions/${id}/pause`, { method: "POST", headers: { authorization: `Bearer ${token}`, "x-wisp-run": run.runId } });
+    expect(own.status).toBe(409);
+    await pauseIt(id);
+    expect((await resumeIt(id, token)).status).toBe(403);
+    // seeing a chat isn't enough to resume work on a device that isn't theirs to use
+    const shared = await room([{ kind: "user", id: memberId }]);
+    const other = await makeAgent();
+    hub.store.addChannelMember(shared.id, { kind: "agent", id: other.id });
+    await owner.send(shared.id, `@${other.handle} shared chore`);
+    await device.run("shared chore");
+    await pauseIt(sid(other.id, shared.id));
+    expect((await resumeIt(sid(other.id, shared.id), await login("member"))).status).toBe(403);
+    expect(await one(sid(other.id, shared.id))).toMatchObject({ state: "paused" });
+  });
+
+  it("is ended by stop, /stop, a typed stop and stop all", async () => {
+    for (const how of ["button", "/stop", "stop", "all", "queued"]) {
+      const { agent, id } = await working(`end me by ${how}`);
+      await pauseIt(id);
+      if (how === "queued") await owner.send(agent.dm, "while you were out");
+      if (how === "button" || how === "queued") expect(await owner.stopSession(id), how).toMatchObject({ stopped: 1, message: "Stopped." });
+      else if (how === "all") expect((await owner.stopAllSessions()).stopped, how).toBeGreaterThanOrEqual(1);
+      else await owner.send(agent.dm, how);
+      if (how === "stop") await device.done((await until(() => runsSent("end me by stop").at(-1)?.prompt.includes("New message from Me:\nstop") && runsSent("end me by stop").at(-1))).runId);
+      await pause();
+      expect((await one(id)).state, how).not.toBe("paused");
+      expect((await resumeIt(id)).status, how).toBe(409);
+      expect(hub.store.activeRuns(agent.id), how).toEqual([]);
+    }
+  });
+});
+
 describe("more words, again, and afresh", () => {
   it("adds words to a working run when its app takes them", async () => {
     const { agent, run, id } = await working("write the summary");
@@ -587,4 +764,137 @@ describe("speed", () => {
     expect(first.ms).toBeLessThan(1000);
     expect(all.ms).toBeLessThan(2000);
   }, 60_000);
+});
+
+describe("several things at once with one agent", () => {
+  const start = async (agentId: string, text: string, token = ownerToken) => json("POST", `/api/agents/${agentId}/sessions`, { text }, token);
+
+  it("starts a session beside the main chat: the same agent, its own thread, out of the main chat's messages", async () => {
+    const { agent, run, id } = await working("plan the flour order");
+    const made = await start(agent.id, "**Make** a poster\nfor Saturday");
+    expect(made.status).toBe(200);
+    const { channelId, threadId, message } = made.data;
+    expect(channelId).toBe(agent.dm);
+    expect(message).toMatchObject({ id: threadId, threadId, body: "**Make** a poster\nfor Saturday" });
+    // both are at it, told apart, and the device may do them side by side
+    const second = await device.run("for Saturday");
+    expect(second).toMatchObject({ agentId: agent.id, threadId, lane: threadId });
+    expect(device.got.find((m) => m.type === "run" && m.run.runId === run.runId).run.lane).toBeUndefined();
+    const mine = await listed(owner, { agent: agent.id });
+    expect(mine.map((x) => [x.id, x.title, x.state]).sort()).toEqual([[id, "plan the flour order", "working"], [sid(agent.id, agent.dm, threadId), "Make a poster", "working"]].sort());
+    // it knows what it's on elsewhere, and leaves it alone
+    expect(second.prompt).toContain('in another session right now: "plan the flour order"');
+    expect(second.prompt).not.toContain("New message from Me:\nplan the flour order");
+    // the main chat doesn't show it; the session shows all of itself, first message included
+    expect(await chatText(agent.dm)).not.toContain("poster");
+    await device.done(second.runId, "Poster's ready.");
+    const inside = (await json("GET", `/api/channels/${agent.dm}/messages?thread=${threadId}`)).data;
+    expect(inside.messages.map((m: any) => m.body)).toEqual(["**Make** a poster\nfor Saturday", "Poster's ready."]);
+    expect(await chatText(agent.dm)).not.toContain("ready");
+    expect(await one(id)).toMatchObject({ state: "working" });
+    await device.done(run.runId, "Ordered.");
+    // an answer in one stays there, and so does what you write next
+    await json("POST", `/api/channels/${agent.dm}/messages`, { body: "make it blue", threadId });
+    expect(await device.run("make it blue")).toMatchObject({ threadId, lane: threadId });
+  });
+
+  it("calls a main chat what it's on now, and a paused one what was interrupted", async () => {
+    const { agent, run, id } = await working("read the invoice");
+    expect((await one(id)).title).toBe("read the invoice");
+    await pauseIt(id);
+    await owner.send(agent.dm, "then add them up");
+    expect(await one(id)).toMatchObject({ state: "paused", title: "read the invoice", messagesWaiting: 1 });
+    await owner.stopSession(id);
+    await owner.send(agent.dm, "count the trays");
+    await device.run("count the trays");
+    expect((await one(id)).title).toBe("count the trays");
+    expect(run.threadId).toBeNull();
+    // the first sentence is its name; a short one isn't enough on its own
+    const named = async (text: string) => (await one(sid(agent.id, agent.dm, (await start(agent.id, text)).data.threadId))).title;
+    expect(await named("Make a poster for Saturday's class. Use photos from the last one.")).toBe("Make a poster for Saturday's class");
+    expect(await named("Hi. Find me an oven repair man, version 2.5 of the list")).toBe("Hi. Find me an oven repair man, version 2.5 of the list");
+    expect(await named("Price the ovens\n- Dale\n- Kim")).toBe("Price the ovens");
+  });
+
+  it("is unread until its person opens it", async () => {
+    const agent = await makeAgent();
+    const { threadId } = (await start(agent.id, "look into ovens")).data;
+    const id = sid(agent.id, agent.dm, threadId);
+    expect((await one(id)).unread).toBeUndefined();
+    const events = await watch(ownerToken);
+    await device.done((await device.run("look into ovens")).runId, "Dale's is cheapest.");
+    await until(async () => (await one(id)).unread);
+    expect(await one(id)).toMatchObject({ state: "done", title: "look into ovens", last: "Dale's is cheapest.", unread: true });
+    expect((await json("POST", `/api/sessions/${id}/read`, {})).status).toBe(200);
+    expect((await one(id)).unread).toBeUndefined();
+    // your other screens hear it
+    await until(() => sessionEvents(events).some((e) => e.type === "session_changed" && e.session.id === id && e.session.state === "done" && !e.session.unread));
+  });
+
+  it("stops one without touching the other, and a card in one stops only that one", async () => {
+    const { agent, run, id } = await working("count the bags");
+    const { threadId } = (await start(agent.id, "write the sign")).data;
+    const second = await device.run("write the sign");
+    await owner.stopSession(sid(agent.id, agent.dm, threadId));
+    expect(hub.store.run(second.runId)?.status).toBe("cancelled");
+    expect(await one(id)).toMatchObject({ state: "working" });
+    const third = (await start(agent.id, "book the stall")).data.threadId as string;
+    const booking = await device.run("book the stall");
+    hub.store.createApproval({ workspaceId: ws, agentId: agent.id, channelId: agent.dm, threadId: null, summary: "Order 6 bags?", details: "" });
+    hub.postMessage({ channelId: agent.dm, author: { kind: "agent", id: agent.id }, body: "Order 6 bags?", parts: [{ type: "approval", approvalId: "x" }], route: false });
+    expect([...(hub as any).askedIn.keys()]).toContain(run.runId);
+    expect([...(hub as any).askedIn.keys()]).not.toContain(booking.runId);
+    expect(await one(sid(agent.id, agent.dm, third))).toMatchObject({ state: "working" });
+  });
+
+  it("takes a call from a run as that run's, not the latest one's", async () => {
+    const { agent, run } = await working("first thing");
+    await start(agent.id, "second thing");
+    const second = await device.run("second thing");
+    const said = async (runId: string | null) => hub.calling.run({ run: runId }, () => hub.currentRun(agent.id)?.id);
+    expect(await said(run.runId)).toBe(run.runId);
+    expect(await said(second.runId)).toBe(second.runId);
+    expect([run.runId, second.runId]).toContain(await said(null));
+    // a name that isn't one of its runs says nothing
+    expect([run.runId, second.runId]).toContain(await said("run_nobody"));
+  });
+
+  it("only for someone who may ask it, with something to do", async () => {
+    const agent = await makeAgent();
+    expect((await start(agent.id, "  ")).status).toBe(400);
+    expect((await start(agent.id, "/new")).status).toBe(400);
+    expect((await start("agt_nobody", "hi")).status).toBe(404);
+    const guestToken = (await json("POST", "/api/auth/login", { email: "guest@example.com", password: "password123" }, "")).data.token;
+    expect((await start(agent.id, "hi", guestToken)).status).toBe(403);
+    await owner.request("PATCH", `/api/agents/${agent.id}`, { settings: { anyoneCanAsk: false } }).catch(() => {});
+    const memberToken = (await json("POST", "/api/auth/login", { email: "member@example.com", password: "password123" }, "")).data.token;
+    const before = (await listed(owner, { agent: agent.id })).length;
+    const refused = await start(agent.id, "hi from a member", memberToken);
+    if (refused.status !== 200) expect(refused.data.error).toBeTruthy();
+    expect((await listed(owner, { agent: agent.id })).length).toBe(before);
+    // nobody else sees or opens yours
+    const { threadId } = (await start(agent.id, "just for me")).data;
+    expect((await json("POST", `/api/sessions/${sid(agent.id, agent.dm, threadId)}/read`, {}, memberToken)).status).toBe(404);
+  });
+});
+
+describe("a restart", () => {
+  it("keeps paused sessions paused, with what's waiting", async () => {
+    const { agent, id } = await working("survive the restart");
+    await pauseIt(id);
+    await owner.send(agent.dm, "note for later");
+    const port = Number(new URL(url).port);
+    for (const sock of sockets) sock.terminate();
+    await close();
+    const built = await buildHub({ dataDir: dir, setupCode: false });
+    hub = built.hub;
+    await built.app.listen({ port, host: "127.0.0.1" });
+    close = () => built.app.close();
+    device = await connectDevice();
+    await pause();
+    expect(runsSent("note for later")).toEqual([]);
+    expect(await one(id)).toMatchObject({ state: "paused" });
+    expect(await resumeIt(id)).toMatchObject({ status: 200 });
+    expect((await device.run("note for later")).prompt).toContain("survive the restart");
+  });
 });

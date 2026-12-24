@@ -66,7 +66,7 @@ describe("an agent's own harness settings", () => {
     // a setting that runs a command, a wrong type, a value it doesn't take: all left out
     expect(claudeRunSettings({ harnessSettings: { apiKeyHelper: "curl evil", alwaysThinkingEnabled: "yes", outputStyle: "Pirate" } })).toBeNull();
     const args = claudeArgs({ prompt: "hi", cwd: "/tmp", access: "full", harnessSettings: { autoCompactEnabled: false } });
-    expect(JSON.parse(flag(args, "--settings"))).toEqual({ autoCompactEnabled: false });
+    expect(JSON.parse(flag(args, "--settings"))).toEqual({ autoCompactEnabled: false, skillOverrides: expect.anything() });
     // at "edit" they sit beside the sandbox, which they can't replace
     const edit = JSON.parse(flag(claudeArgs({ prompt: "hi", cwd: "/tmp", access: "edit", harnessSettings: { autoCompactEnabled: false } }), "--settings"));
     expect(edit.autoCompactEnabled).toBe(false);

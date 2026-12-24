@@ -401,6 +401,8 @@ export const codex: HarnessAdapter = {
   label: "Codex",
   binary: "codex",
   systemPrompt: true,
+  // so do OpenAI's models; one from elsewhere gets every tool in full
+  findsTools: (connection) => !connection || connection.provider === "openai",
 
   async catalog(place?: CatalogPlace): Promise<HarnessCatalog> {
     let models: ModelOption[] = [];

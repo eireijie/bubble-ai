@@ -278,6 +278,20 @@ export const WindowPage = z.object({
 });
 export type WindowPage = z.infer<typeof WindowPage>;
 
+/**
+ * A page's address as people see it beside a picture of it: the site and the path. Never what comes
+ * after "?" or "#", nor a name and password in front, since those can hold sign-in codes and keys.
+ */
+export function pageAddress(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+    return `${u.host}${u.pathname === "/" ? "" : u.pathname}`.slice(0, 300);
+  } catch {
+    return null;
+  }
+}
+
 /** Actions that move things between a person's device and a computer, not input on its screen. */
 export const TRANSFER_ACTIONS = ["clipboard_get", "clipboard_set", "files_list", "file_read", "file_write", "file_mkdir"] as const;
 
@@ -397,6 +411,7 @@ export interface RunOutput {
  * the app with it, never a password. `field`: what identifies the device in that app.
  */
 export const REMOTE_APPS = {
+  rustdesk: { label: "RustDesk", field: "id" },
   teamviewer: { label: "TeamViewer", field: "id" },
   anydesk: { label: "AnyDesk", field: "id" },
   chrome: { label: "Chrome Remote Desktop", field: "link" },
@@ -424,10 +439,18 @@ export const OwnRemoteDesktop = z
   });
 export type OwnRemoteDesktop = z.infer<typeof OwnRemoteDesktop>;
 
+/** One saved per app, so each app's row on a device's page has its own. */
+export const OwnRemoteDesktops = z
+  .array(OwnRemoteDesktop)
+  .max(REMOTE_APP_IDS.length)
+  .refine((list) => new Set(list.map((r) => r.app)).size === list.length, "Each app can be saved once.");
+
 /** A link that opens the app on this device, or null when the app has none (copy the ID instead). */
 export function remoteDesktopLink(r: OwnRemoteDesktop): string | null {
   const v = r.value;
   switch (r.app) {
+    case "rustdesk":
+      return `rustdesk://${v}`;
     case "anydesk":
       return `anydesk:${v}`;
     case "teamviewer":

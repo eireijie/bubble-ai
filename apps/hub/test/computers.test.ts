@@ -777,6 +777,31 @@ describe("RustDesk", () => {
     await owner.request("PATCH", `/api/nodes/${nodeId}`, { remoteDesktop: null });
     expect((await owner.request<any[]>("GET", "/api/nodes"))[0].remoteDesktop).toBeNull();
   });
+
+  it("saves one per app, and an app from before there could be several changes only the one it shows", async () => {
+    const node = async (who = owner) => (await who.request<any[]>("GET", "/api/nodes"))[0];
+    const save = (body: object, who = owner) => who.request("PATCH", `/api/nodes/${nodeId}`, body);
+    const rustdesk = { app: "rustdesk", value: "482117903" };
+    const anydesk = { app: "anydesk", value: "123456789" };
+    const teamviewer = { app: "teamviewer", value: "987654321" };
+    await expect(save({ remoteDesktops: [anydesk, { ...anydesk, value: "111222333" }] })).rejects.toThrow(/once/);
+    await expect(save({ remoteDesktops: [anydesk, { app: "rdp", value: "javascript:alert(1)" }] })).rejects.toThrow(/computer name or address/);
+    await expect(save({ remoteDesktops: [anydesk] }, member)).rejects.toThrow(/only the person who connected/);
+    await save({ remoteDesktops: [rustdesk, anydesk] });
+    expect(await node()).toMatchObject({ remoteDesktops: [rustdesk, anydesk], remoteDesktop: anydesk });
+    expect((await node(member)).remoteDesktops).toEqual([]);
+    await save({ remoteDesktop: teamviewer });
+    expect((await node()).remoteDesktops).toEqual([teamviewer, rustdesk]);
+    await save({ remoteDesktop: null });
+    expect((await node()).remoteDesktops).toEqual([rustdesk]);
+    await save({ remoteDesktops: [] });
+    expect(await node()).toMatchObject({ remoteDesktops: [], remoteDesktop: null });
+  });
+
+  it("still reads the one app saved before there could be several", async () => {
+    hub.store.db.prepare("UPDATE nodes SET remote_desktop_json = ? WHERE id = ?").run(JSON.stringify({ app: "vnc", value: "shop-pc.local" }), nodeId);
+    expect((await owner.request<any[]>("GET", "/api/nodes"))[0]).toMatchObject({ remoteDesktop: { app: "vnc", value: "shop-pc.local" }, remoteDesktops: [{ app: "vnc", value: "shop-pc.local" }] });
+  });
 });
 
 // Screen codes cannot re-enable personal control; see host-control-removed.test.ts.

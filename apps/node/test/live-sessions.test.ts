@@ -85,6 +85,16 @@ describe("live Claude Code sessions", () => {
     expect(p.size).toBe(1);
   });
 
+  it("restarts once for a message that asks for a workflow, and keeps the tool from then on", async () => {
+    const p = pool();
+    const a = await p.run("k", input("one"), () => {});
+    const b = await p.run("k", input("use a workflow for this", { sessionId: a.sessionId }), () => {});
+    expect(reply(b).pid).not.toBe(reply(a).pid);
+    expect(reply(b).resume).toBe(a.sessionId);
+    const c = await p.run("k", input("thanks", { sessionId: b.sessionId }), () => {});
+    expect(reply(c).pid).toBe(reply(b).pid);
+  });
+
   it("an idle process closes after the timeout", async () => {
     const p = pool({ idleMs: 150 });
     const a = await p.run("k", input("hi"), () => {});

@@ -6,7 +6,7 @@ import type { AgentEvent } from "./protocol.ts";
  * shape clients get and the pure rules both sides use.
  */
 
-export const SESSION_STATES = ["working", "waiting", "queued", "done", "failed", "stopped"] as const;
+export const SESSION_STATES = ["working", "waiting", "paused", "queued", "done", "failed", "stopped"] as const;
 export type SessionState = (typeof SESSION_STATES)[number];
 
 export const SUBAGENT_STATES = ["working", "done", "failed", "stopped"] as const;
@@ -50,11 +50,17 @@ export interface Session {
   threadId: string | null;
   channelName: string;
   dm: boolean;
-  /** what it was asked, short */
+  /** what it's called, on one line: the words that opened it, or in an agent's main chat what it's on now */
+  title: string;
+  /** what it was asked last, short */
   asked: string;
+  /** the last thing the agent said there, short; null before it has said anything */
+  last: string | null;
   state: SessionState;
-  /** why it's waiting, queued or failed, in a sentence; null otherwise */
+  /** why it's waiting, paused, queued or failed, in a sentence; null otherwise */
   note: string | null;
+  /** messages sent since, waiting for this work to end or be resumed; left out when there are none */
+  messagesWaiting?: number;
   /** the AI app and model */
   app: { harness: string; label: string; model: string | null };
   device: { id: string; name: string; online: boolean } | null;
@@ -70,6 +76,8 @@ export interface Session {
   retryable: boolean;
   /** its AI app takes more words while it works */
   steerable: boolean;
+  /** new words from the agent, in a direct chat, that its person hasn't opened yet */
+  unread?: true;
 }
 
 /** The stable id of an agent's work in a chat or thread. */
@@ -89,9 +97,11 @@ export function wasStopped(status: string, error: string | null | undefined): bo
 
 /**
  * The state of a session from its run. `waiting`: the agent put up a card or asked for help here
- * and nobody has answered. A new request that's queued or a failure says so first.
+ * and nobody has answered. `paused`: a person paused it, which says so before anything else. A new
+ * request that's queued or a failure says so next.
  */
-export function sessionState(run: { status: string; error?: string | null }, waiting: boolean): SessionState {
+export function sessionState(run: { status: string; error?: string | null; paused?: boolean }, waiting: boolean): SessionState {
+  if (run.paused) return "paused";
   if (run.status === "queued") return "queued";
   if (wasStopped(run.status, run.error)) return waiting ? "waiting" : "stopped";
   if (run.status === "failed") return "failed";
@@ -99,9 +109,9 @@ export function sessionState(run: { status: string; error?: string | null }, wai
   return run.status === "running" ? "working" : "done";
 }
 
-const RANK: Record<SessionState, number> = { working: 0, waiting: 1, queued: 2, failed: 3, stopped: 3, done: 3 };
+const RANK: Record<SessionState, number> = { working: 0, waiting: 1, paused: 2, queued: 3, failed: 4, stopped: 4, done: 4 };
 
-/** Working first, then what waits for you, then queued, then the rest; newest activity first. */
+/** Working first, then what waits for you, then paused, then queued, then the rest; newest activity first. */
 export function compareSessions(a: Pick<Session, "state" | "lastActivityAt" | "id">, b: Pick<Session, "state" | "lastActivityAt" | "id">): number {
   return RANK[a.state] - RANK[b.state] || b.lastActivityAt.localeCompare(a.lastActivityAt) || a.id.localeCompare(b.id);
 }

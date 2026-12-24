@@ -8,6 +8,9 @@ export type MemoryKind = (typeof MEMORY_KINDS)[number];
 const FOLDER: Record<MemoryKind, string> = { preference: "preferences", plan: "plans", did: "journal", detail: "details" };
 const KIND_OF_FOLDER = Object.fromEntries(Object.entries(FOLDER).map(([k, v]) => [v, k])) as Record<string, MemoryKind>;
 
+/** How many of a person's memories one message in a chat already under way can bring along. */
+const NEWS_ITEMS = 5;
+
 export interface MemoryItem {
   path: string;
   kind: MemoryKind;
@@ -177,10 +180,11 @@ export class Profiles {
 
   /**
    * What an agent should know about a person when it starts working: every preference, active
-   * plans, the last week of what they did, and the details most related to the message.
+   * plans, the last week of what they did, and the details most related to the message. With
+   * `kinds`, only those.
    */
-  async context(userId: string, query: string, budget = 6000, opts: { readable?: (path: string) => boolean; shown?: Set<string> } = {}): Promise<string> {
-    const items = (await this.items(userId)).filter((i) => !opts.readable || opts.readable(i.path));
+  async context(userId: string, query: string, budget = 6000, opts: { readable?: (path: string) => boolean; shown?: Set<string>; kinds?: readonly MemoryKind[] } = {}): Promise<string> {
+    const items = (await this.items(userId)).filter((i) => (!opts.readable || opts.readable(i.path)) && (!opts.kinds || opts.kinds.includes(i.kind)));
     if (!items.length) return "";
     const line = (i: MemoryItem, extra = "") => ({ text: `- ${oneLine(i.text)}${extra} (${i.path})`, path: i.path });
     const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
@@ -213,5 +217,30 @@ export class Profiles {
       if (kept.length) out.push(`### ${title}\n${kept.join("\n")}${kept.length < lines.length ? `\n- …and ${lines.length - kept.length} more in ${personDir(userId)}/` : ""}`);
     }
     return out.join("\n\n");
+  }
+
+  /**
+   * For a chat that already began with `context`: only what this message brings up, and what was
+   * saved or changed elsewhere since the agent last spoke here. Usually nothing, so a chat doesn't
+   * grow by the whole profile with every message.
+   */
+  async news(userId: string, query: string, opts: { since: string; self: string; channelId: string; readable?: (path: string) => boolean; shown?: Set<string>; kinds?: readonly MemoryKind[] }): Promise<string> {
+    const items = (await this.items(userId)).filter((i) => (!opts.readable || opts.readable(i.path)) && (!opts.kinds || opts.kinds.includes(i.kind)) && (i.kind !== "plan" || (i.status ?? "active") === "active"));
+    if (!items.length) return "";
+    const q = words(query);
+    const each = items.map((i) => ({ i, words: words(i.text) }));
+    // a word that's in much of what's saved ("likes", their shop's name) says nothing about which one is meant
+    const telling = [...q].filter((w) => {
+      const n = each.filter((e) => e.words.has(w)).length;
+      return n > 0 && n <= Math.max(3, items.length / 5);
+    });
+    const fresh = (i: MemoryItem) => i.kind !== "did" && (i.updated ?? i.created ?? "") > opts.since && !(i.by === opts.self && i.channelId === opts.channelId);
+    const picked = each
+      .map((e) => ({ i: e.i, n: telling.filter((w) => e.words.has(w)).length, fresh: fresh(e.i) }))
+      .filter((e) => e.fresh || e.n > 0)
+      .sort((a, b) => Number(b.fresh) - Number(a.fresh) || b.n - a.n)
+      .slice(0, NEWS_ITEMS);
+    for (const p of picked) opts.shown?.add(p.i.path.toLowerCase());
+    return picked.map(({ i, fresh }) => `- ${i.kind === "did" && i.date ? `${i.date}: ` : ""}${oneLine(i.text)}${i.due ? ` (due ${i.due})` : ""} (${i.path}${fresh ? ", new since you last spoke here" : ""})`).join("\n");
   }
 }

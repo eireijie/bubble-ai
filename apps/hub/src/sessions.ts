@@ -2,7 +2,8 @@
  * Sessions: what every agent is working on. A session is one agent in one chat or thread, shown
  * through its current or latest run; runs stay the only record of work. What's added here is what
  * a run is doing right now (its steps and the sub-agents its app reports), the live events that
- * keep a list current, more words for a working run, and telling a device that was offline to stop.
+ * keep a list current, more words for a working run, telling a device that was offline to stop, and
+ * which sessions a person paused.
  */
 import {
   MAX_SESSION_STEPS,
@@ -16,6 +17,7 @@ import {
   runFailureReason,
   sessionId,
   sessionState,
+  type Actor,
   type AgentEvent,
   type ClientEvent,
   type Message,
@@ -51,6 +53,12 @@ export interface SessionRow extends SessionKey {
   waitingFor: string | null;
 }
 
+export interface Pause {
+  /** the run that was interrupted, or the one that was still waiting to start */
+  runId: string;
+  by: Actor;
+}
+
 interface Activity {
   startedAt: string | null;
   lastAt: string | null;
@@ -68,12 +76,19 @@ interface Live extends Activity {
 }
 
 const ASKED_MAX = 140;
+/** a session's name fits on one line of a phone */
+const TITLE_MAX = 60;
 const oneLine = (s: string, n: number) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };
 /** What was asked, without the marks that make text bold, code or a heading. */
 const plainLine = (s: string, n: number) => oneLine(s.replace(/^\s{0,3}#{1,6}\s+/gm, "").replace(/\*\*|__|~~|`+/g, ""), n);
+/** A request's first sentence, when that's enough to know it by: "Make a poster for Saturday. Use the photos…" */
+const firstSentence = (s: string) => {
+  const first = /^[\s\S]{12,}?[^\s.!?](?=[.!?]+(?:\s|$)|\n)/.exec(s.trim())?.[0];
+  return first ?? s;
+};
 const active = (status: string) => status === "queued" || status === "running";
 const WITHOUT_A_MESSAGE: Record<string, string> = { greet: "Saying hello", background: "Checking in on its own", memory: "Tidying its memory", triage: "Sorting what changed" };
 
@@ -251,6 +266,52 @@ export class Sessions {
     this.save(runId, { ...a, lastAt: at, subAgents: endSubAgents(a.subAgents, at), steerable: false });
   }
 
+  // --- paused ---------------------------------------------------------------
+
+  paused(key: SessionKey): Pause | null {
+    const r = this.store.db.prepare("SELECT run_id AS runId, paused_by_kind AS kind, paused_by AS id FROM paused_sessions WHERE session_id = ?").get(sessionId(key.agentId, key.channelId, key.threadId)) as { runId: string; kind: Actor["kind"]; id: string } | undefined;
+    return r ? { runId: r.runId, by: { kind: r.kind, id: r.id } } : null;
+  }
+
+  /** A reply in a paused session waits. Background checks, greetings and discussions go on. */
+  holds(run: SessionKey & { kind: string | null; discussionId: string | null }): boolean {
+    return !run.kind && !run.discussionId && !!this.paused(run);
+  }
+
+  /** A session's replies that are going or waiting, oldest first: what a pause holds. */
+  replies(key: SessionKey): { id: string; status: string }[] {
+    return this.store.db
+      .prepare("SELECT id, status FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id IS ? AND status IN ('queued', 'running') AND kind IS NULL AND discussion_id IS NULL AND trigger_message_id != '' ORDER BY created_at, rowid")
+      .all(key.agentId, key.channelId, key.threadId) as { id: string; status: string }[];
+  }
+
+  /** How many messages wait behind what a session is on (or was, before a pause): several sent in a row wait as one reply. */
+  private messagesWaiting(row: SessionRow): number {
+    if (row.state !== "working" && row.state !== "waiting" && row.state !== "paused") return 0;
+    return this.replies(row)
+      .filter((r) => r.status === "queued" && (row.state === "paused" || r.id !== row.runId))
+      .reduce((n, r) => n + 1 + (this.store.run(r.id)?.extra?.folded?.length ?? 0), 0);
+  }
+
+  /** The paused sessions of a workspace. */
+  pausedIn(workspaceId: string): SessionKey[] {
+    return this.store.db
+      .prepare("SELECT r.agent_id AS agentId, r.channel_id AS channelId, r.thread_id AS threadId FROM paused_sessions p JOIN runs r ON r.id = p.run_id JOIN channels c ON c.id = r.channel_id WHERE c.workspace_id = ?")
+      .all(workspaceId) as SessionKey[];
+  }
+
+  pause(key: SessionKey, runId: string, by: Actor) {
+    this.store.db.prepare("INSERT OR REPLACE INTO paused_sessions (session_id, run_id, paused_by_kind, paused_by, paused_at) VALUES (?, ?, ?, ?, ?)").run(sessionId(key.agentId, key.channelId, key.threadId), runId, by.kind, by.id, now());
+    this.touch(key);
+  }
+
+  /** The pause is over (resumed or stopped). True when there was one. */
+  unpause(key: SessionKey): boolean {
+    const gone = this.store.db.prepare("DELETE FROM paused_sessions WHERE session_id = ?").run(sessionId(key.agentId, key.channelId, key.threadId)).changes > 0;
+    if (gone) this.touch(key);
+    return gone;
+  }
+
   // --- reading ------------------------------------------------------------
 
   /** Pending cards and requests for help in a workspace, by session: what someone still has to answer. */
@@ -287,11 +348,13 @@ export class Sessions {
       )
       .all(...args) as (Omit<SessionRow, "state" | "lastActivityAt" | "waitingFor"> & { lastAt: string | null })[];
     const waiting = this.waiting(workspaceId);
+    const paused = new Set((this.store.db.prepare("SELECT session_id AS id FROM paused_sessions").all() as { id: string }[]).map((p) => p.id));
     return found.map(({ lastAt, ...r }) => {
       const ask = waiting.get(sessionId(r.agentId, r.channelId, r.threadId));
       // a card from before the latest run was left behind by it
       const waitingFor = ask && ask.at >= r.createdAt ? ask.text : null;
-      return { ...r, waitingFor, state: sessionState(r, waitingFor !== null), lastActivityAt: this.live.get(r.runId)?.lastAt ?? lastAt ?? r.finishedAt ?? r.createdAt };
+      const held = !r.kind && paused.has(sessionId(r.agentId, r.channelId, r.threadId));
+      return { ...r, waitingFor, state: sessionState({ ...r, paused: held }, waitingFor !== null), lastActivityAt: this.live.get(r.runId)?.lastAt ?? lastAt ?? r.finishedAt ?? r.createdAt };
     });
   }
 
@@ -330,14 +393,23 @@ export class Sessions {
     let note: string | null = null;
     if (row.state === "queued") note = this.queuedNote(row, agent, nodeId);
     else if (row.state === "waiting") note = oneLine(row.waitingFor ?? "", 200);
+    else if (row.state === "paused") {
+      const pause = this.paused(row)!;
+      note = `Paused by ${this.hub.displayName(pause.by)}.${this.stopOwed(pause.runId)}`;
+    }
     else if (row.state === "failed") {
       const reason = runFailureReason(agent.harness, row.error ?? "");
       note = reason === "error" ? plainFailure(row.error ?? "", agent.harness, node?.name) : runFailureLine(reason, agent.harness, node?.name);
-    } else if (row.state === "stopped") {
-      const owed = this.store.db.prepare("SELECT stop_node FROM run_activity WHERE run_id = ?").get(row.runId) as { stop_node: string | null } | undefined;
-      if (owed?.stop_node) note = `${this.store.node(owed.stop_node)?.name ?? "Its device"} was offline. It's told to stop when it reconnects.`;
-    }
+    } else if (row.state === "stopped") note = this.stopOwed(row.runId).trim() || null;
     const trigger = row.triggerMessageId ? this.store.message(row.triggerMessageId) : undefined;
+    const messagesWaiting = this.messagesWaiting(row);
+    const plain = (s: string, n: number) => plainLine(this.hub.vaultItems.redactor(workspaceId).deep(s), n);
+    const asked = trigger ? plain(trigger.body.trim() || this.answeredTask(trigger.parts), ASKED_MAX) : (WITHOUT_A_MESSAGE[row.kind ?? ""] ?? "");
+    // a thread is one session; a main chat is one until a quiet break starts the next
+    const chat = row.threadId ? { channelId: row.channelId, threadId: row.threadId } : trigger?.conversationId ? { conversationId: trigger.conversationId } : null;
+    const said = chat ? this.store.lastSaid(row.agentId, chat) : undefined;
+    // paused: it's on what was interrupted, not on what waits behind it
+    const held = row.state === "paused" ? this.store.message(this.store.run(this.paused(row)!.runId)?.triggerMessageId ?? "")?.body : undefined;
     const session: Session = {
       id: sessionId(row.agentId, row.channelId, row.threadId),
       runId: row.runId,
@@ -348,22 +420,55 @@ export class Sessions {
       threadId: row.threadId,
       channelName: channel.name,
       dm: channel.kind === "dm",
-      asked: trigger ? plainLine(this.hub.vaultItems.redactor(workspaceId).deep(trigger.body.trim() || this.answeredTask(trigger.parts)), ASKED_MAX) : (WITHOUT_A_MESSAGE[row.kind ?? ""] ?? ""),
+      // a main chat goes from one thing to the next, so it's called what it's on now
+      title: (row.threadId && !row.kind && plain(firstSentence(this.store.openingWords(row.threadId)), TITLE_MAX)) || plain(firstSentence(held?.trim() || trigger?.body || asked) || asked, TITLE_MAX),
+      asked,
+      last: said ? plain(said.body, ASKED_MAX) : null,
       state: row.state,
       note,
+      ...(messagesWaiting ? { messagesWaiting } : {}),
       app: { harness: agent.harness, label: harnessLabel(agent.harness), model: usage?.model ?? agent.model ?? null },
       device: node ? { id: node.id, name: node.name, online: this.hub.isNodeOnline(node.id) } : null,
       startedAt: a.startedAt ?? row.createdAt,
-      finishedAt: row.finishedAt,
+      // paused isn't over: Stop still reaches it
+      finishedAt: row.state === "paused" ? null : row.finishedAt,
       lastActivityAt: row.lastActivityAt,
       step: running ? (a.step ?? "Thinking") : null,
       tokens: this.tokens(row.runId),
       subAgents: active(row.status) ? a.subAgents : endSubAgents(a.subAgents, row.finishedAt ?? row.lastActivityAt),
       background: !!row.kind && row.kind !== "greet",
-      retryable: (row.status === "failed" || row.status === "cancelled") && !!row.triggerMessageId && !row.discussionId && !row.kind,
+      retryable: row.state !== "paused" && (row.status === "failed" || row.status === "cancelled") && !!row.triggerMessageId && !row.discussionId && !row.kind,
       steerable: running && a.steerable,
+      ...(channel.kind === "dm" && said && this.isUnread(row, said.at) ? { unread: true as const } : {}),
     };
     return this.hub.vaultItems.redactor(workspaceId).deep(session);
+  }
+
+  /** Whether the person of a direct chat still has to open what the agent said at `at`. */
+  private isUnread(row: SessionKey, at: string): boolean {
+    const person = this.store.channelMembers(row.channelId).find((m) => m.kind === "user");
+    if (!person) return false;
+    if (!row.threadId) return at > (this.store.readState(person.id, [row.channelId])[row.channelId]?.lastReadAt ?? "");
+    // threads from before they could be opened as sessions aren't all new at once
+    const read = this.store.sessionReadAt(person.id, row.threadId);
+    return read !== null && at > read;
+  }
+
+  /** What an agent has going in the same chat besides this, so it doesn't do the work of one in another. */
+  besides(key: SessionKey): string {
+    const others = this.store.db
+      .prepare(
+        "SELECT DISTINCT thread_id AS threadId, trigger_message_id AS triggerId FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id IS NOT ? AND status = 'running' AND kind IS NULL AND discussion_id IS NULL ORDER BY created_at LIMIT 5",
+      )
+      .all(key.agentId, key.channelId, key.threadId) as { threadId: string | null; triggerId: string }[];
+    const names = others.map((o) => plainLine(firstSentence(o.threadId ? this.store.openingWords(o.threadId) : (this.store.message(o.triggerId)?.body ?? "")), TITLE_MAX)).filter(Boolean);
+    return names.length ? `You're also on this for them in ${names.length === 1 ? "another session" : "other sessions"} right now: ${names.map((n) => `"${n}"`).join(", ")}. Leave that work to ${names.length === 1 ? "it" : "them"}; your files and computer are shared.` : "";
+  }
+
+  /** A line for a run stopped while its device was away, or "". */
+  private stopOwed(runId: string): string {
+    const owed = this.store.db.prepare("SELECT stop_node FROM run_activity WHERE run_id = ?").get(runId) as { stop_node: string | null } | undefined;
+    return owed?.stop_node ? ` ${this.store.node(owed.stop_node)?.name ?? "Its device"} was offline. It's told to stop when it reconnects.` : "";
   }
 
   /** A run woken by a finished task's result has no words of its own: the task's title says what it's about. */

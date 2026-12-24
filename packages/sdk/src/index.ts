@@ -498,8 +498,8 @@ export class WispClient {
   driveTrash(path: string) {
     return this.request<{ id: string; path: string }>("POST", "/api/drive/trash", { path });
   }
-  /** A drive file as a chat attachment; post it with send()'s fileIds. */
-  driveShare(path: string, channelId: string, asPdf = false) {
+  /** A drive file as a chat attachment; post it with send()'s fileIds. Without a chat, an agent's file goes with the reply it's writing. */
+  driveShare(path: string, channelId?: string, asPdf = false) {
     return this.request<{ id: string; name: string; size: number }>("POST", "/api/drive/share", { path, channelId, ...(asPdf ? { asPdf } : {}) });
   }
   /** `text`: the words on each page as well */

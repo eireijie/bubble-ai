@@ -420,6 +420,16 @@ CREATE TABLE IF NOT EXISTS run_activity (
   stop_node TEXT
 );
 CREATE INDEX IF NOT EXISTS runs_by_chat ON runs(agent_id, channel_id, thread_id, created_at);
+-- sessions a person paused (sessions.ts); run_id: the run that was interrupted, or the one still waiting to start
+CREATE TABLE IF NOT EXISTS paused_sessions (
+  session_id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  paused_by_kind TEXT NOT NULL, paused_by TEXT NOT NULL, paused_at TEXT NOT NULL
+);
+-- when someone last opened a session an agent has besides its main chat (that one is in channel_reads)
+CREATE TABLE IF NOT EXISTS session_reads (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, thread_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  read_at TEXT NOT NULL, PRIMARY KEY (user_id, thread_id)
+);
 `;
 
 /** Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS won't add them to existing databases. */

@@ -1,7 +1,7 @@
 import fsp from "node:fs/promises";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { AdapterEvent, McpServerSpec, RunInput, RunResult } from "./types.ts";
-import { ClaudeTurn, claudeArgs, claudeEnv, claudeMcpConfig } from "./claude-code.ts";
+import { ClaudeTurn, claudeArgs, claudeEnv, claudeMcpConfig, wantsWorkflow } from "./claude-code.ts";
 import { RunFiles, killProcessTree, spawnCommand } from "./process.ts";
 
 /**
@@ -83,6 +83,8 @@ export class ClaudeLiveSession {
   readonly fingerprint: string;
   /** the instructions it started with ("" for none) */
   readonly system: string;
+  /** it started with Claude Code's workflow tool (see wantsWorkflow); once there it stays for the rest of the chat */
+  readonly workflow: boolean;
   sessionId: string | null;
   /** Later uses are always greater, even when two turns share one millisecond. */
   lastUsed = noteUsed();
@@ -102,6 +104,7 @@ export class ClaudeLiveSession {
   ) {
     this.fingerprint = claudeLiveFingerprint(input);
     this.system = input.system?.trim() ? input.system : "";
+    this.workflow = wantsWorkflow(input.prompt);
     this.sessionId = input.sessionId ?? null;
     let buf = "";
     child.stdout.setEncoding("utf8");
@@ -179,12 +182,13 @@ export class ClaudeLiveSession {
 
   /**
    * Can this process take `input` as its next turn? Only with the same start-up settings, the same
-   * harness session, and the same instructions; a run with no instructions of its own (a harness
-   * "/" command the hub sends as typed) fits any.
+   * harness session, the workflow tool if this message asks for one, and the same instructions; a
+   * run with no instructions of its own (a harness "/" command the hub sends as typed) fits any.
    */
   compatible(input: RunInput): boolean {
     if (!this.alive || claudeLiveFingerprint(input) !== this.fingerprint) return false;
     if ((input.sessionId ?? null) !== this.sessionId) return false;
+    if (wantsWorkflow(input.prompt) && !this.workflow) return false;
     return !input.system?.trim() || input.system === this.system;
   }
 

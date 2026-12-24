@@ -1,5 +1,5 @@
 import { bearer, sha } from "./auth.ts";
-import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
+import { HOST_CONTROL_REMOVED, pageAddress } from "@bubble-ai/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, loopbackHost, parseCron, runsInVm, soulPath, soulTemplate, type Agent, type Computer, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
@@ -277,6 +277,8 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       const maxAge = Math.min(60_000, Math.max(1000, Number(q.maxAge) || 5000));
       const f = agent ? await computers.latestOf(comp, agent, maxAge) : await computers.latest(comp, maxAge);
       reply.header("content-type", "image/jpeg").header("cache-control", "no-store").header("x-frame-width", String(f.width)).header("x-frame-height", String(f.height));
+      const at = f.page ? pageAddress(f.page.url) : null;
+      if (at) reply.header("x-page-url", encodeURIComponent(at));
       return reply.send(Buffer.from(f.image, "base64"));
     } catch (err) {
       return fail(reply, err);

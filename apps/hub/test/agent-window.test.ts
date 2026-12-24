@@ -52,6 +52,7 @@ let hub: Hub;
 let close: () => Promise<void>;
 let daemon: NodeDaemon;
 let owner: WispClient;
+let ownerToken: string;
 let member: WispClient;
 let nodeId: string;
 let agentId: string;
@@ -82,7 +83,8 @@ beforeAll(async () => {
   close = () => built.app.close();
   url = `http://127.0.0.1:${(built.app.server.address() as net.AddressInfo).port}`;
   const post = async (p: string, body: unknown) => (await fetch(url + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json();
-  owner = new WispClient({ url, token: (await post("/api/setup", { email: "me@example.com", name: "Me", password: "password123", features: "everything" })).token });
+  ownerToken = (await post("/api/setup", { email: "me@example.com", name: "Me", password: "password123", features: "everything" })).token;
+  owner = new WispClient({ url, token: ownerToken });
   await owner.request("POST", "/api/members", { email: "m@example.com", name: "Mem", password: "password123", role: "member" });
   member = new WispClient({ url, token: (await post("/api/auth/login", { email: "m@example.com", password: "password123" })).token });
   const created = await owner.request("POST", "/api/nodes", { name: "box" });
@@ -172,6 +174,10 @@ describe.skipIf(!findBrowser())("an agent working in its window", () => {
     expect((await owner.request("GET", `/api/computers/${win.id}`)).status).toBe("ready");
     const clicked = await call("computer_click", { x: 50, y: 30 });
     expect(clicked.text).toContain('Page: "Ordered"');
+    // people see the site and path by the picture, not what comes after "?"
+    await call("computer_open", { target: `http://hollismill.test:${sitePort}/orders?token=secret` });
+    const picture = await fetch(`${url}/api/computers/${win.id}/screen?maxAge=1000`, { headers: { authorization: `Bearer ${ownerToken}` } });
+    expect(decodeURIComponent(picture.headers.get("x-page-url")!)).toBe(`hollismill.test:${sitePort}/orders`);
   });
 
   it("can't open Bubble AI or a file through it", async () => {

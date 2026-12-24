@@ -143,11 +143,17 @@ export async function registerDriveTools(
   server.registerTool(
     "drive_share_to_chat",
     {
-      description: "Post a drive file into a chat you're in. as_pdf sends a .md doc as a PDF.",
-      inputSchema: { path: where, channel: z.string().describe("the chat's name"), message: z.string().optional(), as_pdf: z.boolean().optional() },
+      description: "Send a drive file with your reply in this chat, or (with channel) post it in another chat you're in. as_pdf sends a .md doc as a PDF.",
+      inputSchema: { path: where, channel: z.string().optional().describe("only for another chat: its name"), message: z.string().optional().describe("words to post with it in another chat"), as_pdf: z.boolean().optional() },
     },
-    safe(async ({ path: p, channel, message, as_pdf }: { path: string; channel: string; message?: string; as_pdf?: boolean }) => {
-      const ch = await opts.channel(channel);
+    safe(async ({ path: p, channel, message, as_pdf }: { path: string; channel?: string; message?: string; as_pdf?: boolean }) => {
+      if (!channel) {
+        const sent = await client.driveShare(p, undefined, as_pdf);
+        return text(`Sent ${sent.name}. It's attached to your reply.`);
+      }
+      const ch = await opts.channel(channel).catch((e: Error) => {
+        throw new Error(`${e.message}. To send it in the chat you're answering in, leave channel out.`);
+      });
       const file = await client.driveShare(p, ch.id, as_pdf);
       await client.send(ch.id, message ?? "", { fileIds: [file.id] });
       return text(`Posted ${file.name} in ${ch.name}.`);

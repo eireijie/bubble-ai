@@ -1,19 +1,20 @@
 /**
  * The session list and what can be done from it. People see sessions in chats they can see, guests
  * none; an agent sees its own and those of agents it made. Every action goes through the hub's own
- * run engine (cancel, retry, a message in the chat); nothing here runs anything itself.
+ * run engine (cancel, retry, resume, a message in the chat); nothing here runs anything itself.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { SESSION_STATES, parseSessionId, sessionId, type Session } from "@bubble-ai/core";
+import { SESSION_STATES, parseSessionId, sessionId, startsNewChat, type Message, type Session } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import type { Hub } from "./hub.ts";
-import type { SessionRow } from "./sessions.ts";
+import type { SessionKey, SessionRow } from "./sessions.ts";
 
 interface Helpers {
   need: (req: FastifyRequest, reply: FastifyReply, opts?: { owner?: boolean; user?: boolean; notGuest?: boolean }) => Caller | null;
   parse: <S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply) => z.output<S> | null;
   channelVisible: (c: Caller, channelId: string) => unknown;
+  messageView: (c: Caller, m: Message) => Message;
 }
 
 const states = z
@@ -61,7 +62,7 @@ export function registerSessionsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
 
   /** An agent hears that one it made is working in a chat it isn't in, but not where or what was said. */
   const shown = (c: Caller, s: Session, visible: (channelId: string) => boolean): Session =>
-    c.actor.kind !== "agent" || visible(s.channelId) ? s : { ...s, channelName: "", asked: "", note: null, step: null, subAgents: s.subAgents.map((a) => ({ ...a, task: "", step: null })) };
+    c.actor.kind !== "agent" || visible(s.channelId) ? s : { ...s, channelName: "", title: "", asked: "", last: null, note: null, step: null, subAgents: s.subAgents.map((a) => ({ ...a, task: "", step: null })) };
 
   /** The session named in the address, if the caller may see it; else a 404. */
   const find = (c: Caller, req: FastifyRequest, reply: FastifyReply) => {
@@ -98,23 +99,28 @@ export function registerSessionsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   });
 
   /** Cancel runs, queued ones first so nothing waiting starts as the working one ends. `first` ends what would start more. */
-  const stop = (runs: { id: string; agentId: string; channelId: string; status: string }[], first?: () => void) => {
+  const stop = (runs: { id: string; agentId: string; channelId: string; status: string }[], paused: SessionKey[], first?: () => void) => {
     const found = runs.map((r) => {
       const agent = store.agent(r.agentId);
       const run = store.run(r.id);
       return { ...r, nodeId: agent && run ? hub.placements.nodeFor(agent, run) : null };
     });
+    // a paused session ends too, with or without anything waiting in it
+    const held = paused.filter((k) => sessions.paused(k));
+    const idle = held.filter((k) => !sessions.replies(k).length).length;
     first?.();
     for (const r of [...found].sort((a, b) => Number(a.status === "running") - Number(b.status === "running"))) hub.cancelRun(r.id);
     // one that finished while we were getting here wasn't stopped, and isn't counted
     const done = found.filter((r) => store.run(r.id)?.status === "cancelled");
     const names = [...new Set(done.flatMap((r) => (r.status === "running" && r.nodeId && !hub.isNodeOnline(r.nodeId) ? [store.node(r.nodeId)?.name ?? "A device"] : [])))];
-    const message = !done.length
+    for (const k of held) sessions.unpause(k);
+    const stopped = done.length + idle;
+    const message = !stopped
       ? "Nothing was running."
       : names.length
         ? `Stopped here. ${names.join(" and ")} ${names.length === 1 ? "is" : "are"} offline, so work there may go on until ${names.length === 1 ? "it reconnects and is" : "they reconnect and are"} told to stop.`
         : "Stopped.";
-    return { stopped: done.length, offline: names, message };
+    return { stopped, offline: names, message };
   };
 
   const activeRuns = (workspaceId: string, only?: { agentId: string; channelId: string; threadId: string | null }) =>
@@ -131,7 +137,7 @@ export function registerSessionsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if ((req.body as { confirm?: unknown } | undefined)?.confirm !== true) return reply.code(400).send({ error: "This stops every agent at once. Send confirm: true to go ahead." });
     // a discussion whose speaker stops goes on to the next one, so discussions end first
     const talks = store.db.prepare("SELECT DISTINCT r.discussion_id AS id FROM runs r JOIN channels c ON c.id = r.channel_id WHERE c.workspace_id = ? AND r.discussion_id IS NOT NULL AND r.status IN ('queued', 'running')").all(c.workspaceId) as { id: string }[];
-    return stop(activeRuns(c.workspaceId), () => {
+    return stop(activeRuns(c.workspaceId), sessions.pausedIn(c.workspaceId), () => {
       for (const t of talks) {
         const d = store.discussion(t.id);
         if (d) hub.discussions.cancel(d);
@@ -139,25 +145,59 @@ export function registerSessionsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     });
   });
 
+  /** An agent stops or pauses only from a run of its own, never the session it's in, and no further than who it works for. */
+  const agentRefusal = (c: Caller, req: FastifyRequest, row: SessionRow): { code: number; error: string } | null => {
+    if (c.actor.kind === "agent") {
+      const here = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
+      if (!here) return { code: 409, error: "I can't tell which run you're in, so sessions can't be stopped from here." };
+      if (sessionId(c.actor.id, here.channelId, here.threadId) === sessionId(row.agentId, row.channelId, row.threadId))
+        return { code: 409, error: "That's the session you're working in. To finish, just end your reply." };
+      // working for someone, it reaches no further than they do
+      const reach = hub.audience(row.channelId);
+      if (here.requestedBy && reach && !reach(here.requestedBy)) return { code: 403, error: "That one is in a chat the person you're working for can't see." };
+    }
+    return null;
+  };
+
   app.post("/api/sessions/:id/stop", async (req, reply) => {
     const c = h.need(req, reply, { notGuest: true });
     if (!c) return;
     const f = find(c, req, reply);
     if (!f) return;
-    if (c.actor.kind === "agent") {
-      const here = hub.runFor(c.actor.id, req.headers["x-wisp-run"]);
-      if (!here) return reply.code(409).send({ error: "I can't tell which run you're in, so sessions can't be stopped from here." });
-      if (sessionId(c.actor.id, here.channelId, here.threadId) === sessionId(f.row.agentId, f.row.channelId, f.row.threadId))
-        return reply.code(409).send({ error: "That's the session you're working in. To finish, just end your reply." });
-      // working for someone, it reaches no further than they do
-      const reach = hub.audience(f.row.channelId);
-      if (here.requestedBy && reach && !reach(here.requestedBy)) return reply.code(403).send({ error: "That one is in a chat the person you're working for can't see." });
+    const no = agentRefusal(c, req, f.row);
+    if (no) return reply.code(no.code).send({ error: no.error });
+    return stop(activeRuns(c.workspaceId, f.row), [f.row]);
+  });
+
+  app.post("/api/sessions/:id/pause", async (req, reply) => {
+    const c = h.need(req, reply, { notGuest: true });
+    if (!c) return;
+    const f = find(c, req, reply);
+    if (!f) return;
+    const no = agentRefusal(c, req, f.row);
+    if (no) return reply.code(no.code).send({ error: no.error });
+    if (sessions.paused(f.row)) return reply.code(409).send({ error: "It's already paused." });
+    const replies = sessions.replies(f.row);
+    const running = replies.find((r) => r.status === "running");
+    const mark = running ?? replies[0];
+    if (!mark) {
+      const other = f.row.status === "queued" || f.row.status === "running";
+      return reply.code(409).send({ error: other ? "This kind of work can't be paused. Stop it instead." : "It isn't working on anything, so there's nothing to pause." });
     }
-    return stop(activeRuns(c.workspaceId, f.row));
+    // marked first, so nothing waiting behind it starts as it ends
+    sessions.pause(f.row, mark.id, c.actor);
+    let offline: string[] = [];
+    if (running) {
+      const run = store.run(running.id)!;
+      const nodeId = hub.placements.nodeFor(store.agent(run.agentId)!, run);
+      if (nodeId && !hub.isNodeOnline(nodeId)) offline = [store.node(nodeId)?.name ?? "A device"];
+      hub.cancelRun(running.id);
+    }
+    return { offline, message: offline.length ? `Paused here. ${offline[0]} is offline, so work there may go on until it reconnects and is told to stop.` : "Paused." };
   });
 
   /** Whether this person may give this agent work in this chat, the way posting a message asks. */
-  const refusal = (c: Caller, row: SessionRow): { code: number; error: string } | null => {
+  const refusal = (c: Caller, row: Pick<SessionRow, "agentId" | "channelId">): { code: number; error: string } | null => {
     const agent = store.agent(row.agentId)!;
     const channel = store.channel(row.channelId)!;
     if (agent.workspaceId !== c.workspaceId) return { code: 403, error: `${agent.name} is visiting from another workspace. Ask it from there.` };
@@ -190,11 +230,48 @@ export function registerSessionsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     // (and nobody else at all while it's working on that person's own Mac)
     const mayAdd = f.row.status === "running" && !f.row.kind && (f.row.requestedBy === c.actor.id || (c.viewer.role === "owner" && !hub.macWork.holds(f.row.runId)));
     const message = hub.postMessage({ channelId, threadId, author: c.actor, body: inChat(f.row, body.text), typed: true, route: false, onBehalfOf: c.actor.id });
+    const paused = !!sessions.paused(f.row);
     if (mayAdd && (await hub.sessions.steer(working, message.body))) return { delivery: "added", messageId: message.id, message: "Added to what it's doing now." };
     const runId = hub.wake(agentId, message, c.workspaceId, threadId, c.actor.id);
     if (!runId) return reply.code(409).send({ error: "It's in the chat, but the agent wasn't woken. The chat says why." });
     const queued = store.run(runId)?.status === "queued";
-    return { delivery: queued ? "queued" : "started", runId, messageId: message.id, message: queued ? "It can't take this mid-task, so it's next in line." : "Sent; it's on it." };
+    const said = !queued ? "Sent; it's on it." : paused && sessions.paused(f.row) ? "It's paused. It gets this when you resume it." : "It can't take this mid-task, so it's next in line.";
+    return { delivery: queued ? "queued" : "started", runId, messageId: message.id, message: said };
+  });
+
+  /** You opened it: nothing in it is new any more, on any of your screens. */
+  app.post("/api/sessions/:id/read", async (req, reply) => {
+    const c = h.need(req, reply, { user: true, notGuest: true });
+    if (!c) return;
+    const f = find(c, req, reply);
+    if (!f) return;
+    if (f.row.threadId) store.readSession(c.actor.id, f.row.threadId);
+    else store.markRead(c.actor.id, f.row.channelId);
+    sessions.touch(f.row);
+    return { ok: true };
+  });
+
+  /**
+   * Something else for an agent to do while it goes on with the rest: a session of its own in the
+   * person's direct chat with it, opened by their words. Same agent, same memory, skills and apps.
+   */
+  app.post("/api/agents/:id/sessions", async (req, reply) => {
+    const c = h.need(req, reply, { user: true, notGuest: true });
+    if (!c) return;
+    const body = h.parse(z.object({ text: z.string().trim().max(40_000).default(""), fileIds: z.array(z.string()).max(20).default([]) }), req.body, reply);
+    if (!body) return;
+    const agent = store.agent((req.params as { id: string }).id);
+    if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
+    const files = body.fileIds.map((id) => store.file(id)).filter((f): f is NonNullable<typeof f> => !!f && f.workspaceId === c.workspaceId);
+    if (!body.text && !files.length) return reply.code(400).send({ error: "Say what it should do." });
+    if (startsNewChat(body.text)) return reply.code(400).send({ error: "This is already a new one. Say what it should do." });
+    const channel = store.dmChannel(c.workspaceId, c.actor.id, agent.id);
+    const no = refusal(c, { agentId: agent.id, channelId: channel.id });
+    if (no) return reply.code(no.code).send({ error: no.error });
+    const message = hub.postMessage({ channelId: channel.id, author: c.actor, body: body.text, parts: files.map((f) => ({ type: "file" as const, fileId: f.id, name: f.name })), typed: true, route: false, opensSession: true, onBehalfOf: c.actor.id });
+    // to this agent whoever else its words name; when it isn't woken, a note in the session says why
+    hub.wake(agent.id, message, c.workspaceId, message.id, c.actor.id);
+    return { channelId: channel.id, threadId: message.id, message: h.messageView(c, message) };
   });
 
   app.post("/api/sessions/:id/retry", async (req, reply) => {
@@ -202,6 +279,7 @@ export function registerSessionsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const f = find(c, req, reply);
     if (!f) return;
+    if (sessions.paused(f.row)) return reply.code(409).send({ error: "It's paused. Resume it instead." });
     const run = store.run(f.row.runId)!;
     if ((run.status !== "failed" && run.status !== "cancelled") || !run.triggerMessageId || run.discussionId || run.kind)
       return reply.code(409).send({ error: "This one can't be tried again. Send the message again instead." });
@@ -210,12 +288,26 @@ export function registerSessionsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     return { runId: hub.retryRun(run, c.actor.id) };
   });
 
+  app.post("/api/sessions/:id/resume", async (req, reply) => {
+    const c = h.need(req, reply, { user: true, notGuest: true });
+    if (!c) return;
+    const f = find(c, req, reply);
+    if (!f) return;
+    if (!sessions.paused(f.row)) return reply.code(409).send({ error: "It isn't paused." });
+    const no = refusal(c, f.row);
+    if (no) return reply.code(no.code).send({ error: no.error });
+    const runId = hub.resumeSession(f.row, c.actor.id);
+    if (!runId) return reply.code(409).send({ error: "There was nothing left to carry on with." });
+    return { runId, message: store.run(runId)?.status === "queued" ? "Resumed. It starts as soon as it can." : "Carrying on." };
+  });
+
   app.post("/api/sessions/:id/fresh", async (req, reply) => {
     const c = h.need(req, reply, { user: true, notGuest: true });
     if (!c) return;
     const f = find(c, req, reply);
     if (!f) return;
     if (f.row.threadId) return reply.code(409).send({ error: "A thread is one conversation. Start fresh in the main chat." });
+    if (sessions.paused(f.row)) return reply.code(409).send({ error: "It's paused. Resume or stop it first." });
     if (f.row.status === "queued" || f.row.status === "running") return reply.code(409).send({ error: "It's still working. Stop it first, or wait until it's done." });
     const no = refusal(c, f.row);
     if (no) return reply.code(no.code).send({ error: no.error });

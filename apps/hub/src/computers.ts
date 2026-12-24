@@ -137,7 +137,8 @@ export class Computers {
   private lastUse = new Map<string, number>();
   private inFlight = new Map<string, number>();
   /** which agent has a computer's mouse and keyboard, and when it last used them */
-  private screenHolder = new Map<string, { agentId: string; touched: number }>();
+  /** who has the mouse and keyboard of a screen: which agent, and which of the things it's on */
+  private screenHolder = new Map<string, { agentId: string; runId: string | null; touched: number }>();
   /** shared computers that give each agent a screen of its own, with the agents whose screen is up */
   private agentScreens = new Map<string, string[]>();
   /** last frames of agents' own screens, by computer and agent */
@@ -462,8 +463,9 @@ export class Computers {
       }
     }
     if (by.kind === "agent" && input) this.dropHelp(c.id, by.id);
-    // agents with a screen of their own don't wait for each other; on one screen they take turns
-    if (by.kind === "agent" && SCREEN_ACTIONS.has(action.action) && !this.ownScreens(c)) await this.takeScreen(c, by.id);
+    // agents with a screen of their own don't wait for each other; on one screen they take turns,
+    // and so do two sessions of one agent
+    if (by.kind === "agent" && SCREEN_ACTIONS.has(action.action)) await this.takeScreen(c, by.id);
     if (by.kind === "user" && input) {
       if (!ctl || ctl.id !== by.id) throw new ComputerError("take control of the computer first", 409);
       ctl.touched = Date.now();
@@ -491,23 +493,28 @@ export class Computers {
    * told so in chat, until it's done or has let them be for a moment.
    */
   async takeScreen(c: Computer, agentId: string, waitMs = SCREEN_WAIT_MS): Promise<void> {
+    const screen = this.ownScreens(c) ? `${c.id}\n${agentId}` : c.id;
+    const runId = this.hub.currentRun(agentId)?.id ?? null;
     const free = () => {
-      const h = this.screenHolder.get(c.id);
-      return !h || h.agentId === agentId || Date.now() - h.touched >= SCREEN_HOLD_MS || !this.hub.currentRun(h.agentId);
+      const h = this.screenHolder.get(screen);
+      if (!h || Date.now() - h.touched >= SCREEN_HOLD_MS) return true;
+      if (h.agentId !== agentId) return !this.hub.currentRun(h.agentId);
+      return !h.runId || !runId || h.runId === runId || this.hub.store.run(h.runId)?.status !== "running";
     };
     const end = Date.now() + waitMs;
     let told = false;
     while (!free()) {
-      const holder = this.hub.store.agent(this.screenHolder.get(c.id)!.agentId);
-      if (Date.now() >= end) throw new ComputerError(`@${holder?.handle ?? "another agent"} is using ${c.name}'s screen. Do something else for now (your browser tabs and files don't need it), then try again.`, 409);
+      const holder = this.hub.store.agent(this.screenHolder.get(screen)!.agentId);
+      const self = holder?.id === agentId;
+      if (Date.now() >= end) throw new ComputerError(`${self ? "You're using" : `@${holder?.handle ?? "another agent"} is using`} ${c.name}'s screen${self ? " in another session" : ""}. Do something else for now (your browser tabs and files don't need it), then try again.`, 409);
       if (!told) {
         told = true;
         const run = this.hub.currentRun(agentId);
-        if (run) this.hub.runStatus(run.id, `Waiting for the screen (${holder?.name ?? "another agent"} is using it)…`);
+        if (run) this.hub.runStatus(run.id, `Waiting for the screen (${self ? "another session" : (holder?.name ?? "another agent")} is using it)…`);
       }
       await new Promise((r) => setTimeout(r, 250));
     }
-    this.screenHolder.set(c.id, { agentId, touched: Date.now() });
+    this.screenHolder.set(screen, { agentId, runId, touched: Date.now() });
   }
 
   /** Mark a computer used now; `delta` counts an action starting (+1) or ending (-1). */

@@ -48,6 +48,7 @@ import {
   type Actor,
   type ChannelTeam,
   OwnRemoteDesktop,
+  OwnRemoteDesktops,
   type DeviceCapabilities,
   type MemoryLevel,
   type Subject,
@@ -273,6 +274,7 @@ export interface RegisterOptions {
 
 export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOptions) {
   app.addHook("onRequest", async (req) => splitRunKey(req));
+  app.addHook("onRequest", (req, _reply, done) => hub.calling.run({ run: req.headers["x-wisp-run"] }, done));
   const { store } = hub;
   /** The memory vault of the caller's organization. */
   const vaultOf = (c: Caller) => hub.vault(c.workspaceId);
@@ -1150,6 +1152,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const body = parse(z.object({ at: z.string().datetime().optional() }), req.body ?? {}, reply);
     if (!body) return;
     store.markRead(c.actor.id, ch.id, body.at);
+    if (ch.kind === "dm") for (const m of store.channelMembers(ch.id)) if (m.kind === "agent") hub.sessions.touch({ agentId: m.id, channelId: ch.id, threadId: null });
     // your other screens (another browser, the phone) drop the unread dot too
     const lastReadAt = store.readState(c.actor.id, [ch.id])[ch.id]?.lastReadAt;
     const me = c.actor.id;
@@ -1367,12 +1370,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     // An agent posting mid-run continues that run's hop count so loops stay bounded.
     let hop = 0;
     if (c.actor.kind === "agent") {
-      const running = db.prepare("SELECT hop FROM runs WHERE agent_id = ? AND status = 'running' ORDER BY created_at DESC LIMIT 1").get(c.actor.id) as { hop: number } | undefined;
+      const running = hub.currentRun(c.actor.id);
       hop = (running?.hop ?? 0) + 1;
     }
     // a background check talks to its person (message_person), not into teams and chats it isn't in:
     // it once answered another team's request it found while looking around
-    if (c.actor.kind === "agent" && !store.isMember(ch.id, c.actor) && db.prepare("SELECT 1 FROM runs WHERE agent_id = ? AND status = 'running' AND kind = 'background' LIMIT 1").get(c.actor.id))
+    if (c.actor.kind === "agent" && !store.isMember(ch.id, c.actor) && (from ? from.kind === "background" : db.prepare("SELECT 1 FROM runs WHERE agent_id = ? AND status = 'running' AND kind = 'background' LIMIT 1").get(c.actor.id)))
       return reply.code(403).send({ error: `You're on a background check and aren't in #${ch.name}. Tell the person with message_person instead.` });
     // a visiting agent posts without joining the chat, and wakes nobody here: this workspace's agents
     // answer its own people, and the visitor is never started from here (it works from its own runs)
@@ -1942,6 +1945,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       capabilities: n.ownerId === c.actor.id ? store.nodeCapabilities(n.id) : withoutRustdesk(store.nodeCapabilities(n.id)),
       // how its owner reaches it is theirs alone
       remoteDesktop: n.ownerId === c.actor.id ? store.nodeRemoteDesktop(n.id) : null,
+      remoteDesktops: n.ownerId === c.actor.id ? store.nodeRemoteDesktops(n.id) : [],
       // what else lives on someone's device is theirs to see
       discovered: n.ownerId === c.actor.id || n.shared ? store.nodeDiscovered(n.id) : [],
       harnesses: store.nodeCatalog(n.id).map((h) => ({ id: h.harness, version: h.version, accounts: h.accounts, agentAccounts: h.agentAccounts, models: h.models.map((m) => ({ id: m.id, label: m.label, efforts: m.efforts, defaultEffort: m.defaultEffort })), efforts: h.efforts, defaultModel: h.defaultModel, defaultEffort: h.defaultEffort })),
@@ -1987,7 +1991,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const node = store.node((req.params as { id: string }).id);
     if (!node || node.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "node not found" });
-    const body = parse(z.object({ name: z.string().trim().min(1).max(60), shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable(), kind: z.enum(Object.keys(DEVICE_KINDS) as [DeviceKind, ...DeviceKind[]]).nullable() }).partial(), req.body, reply);
+    const body = parse(z.object({ name: z.string().trim().min(1).max(60), shared: z.boolean(), role: z.enum(["vms", "screen", "headless"]).nullable(), remoteDesktop: OwnRemoteDesktop.nullable(), remoteDesktops: OwnRemoteDesktops, kind: z.enum(Object.keys(DEVICE_KINDS) as [DeviceKind, ...DeviceKind[]]).nullable() }).partial(), req.body, reply);
     if (!body) return;
     const kindOnly = Object.keys(body).every((k) => k === "kind");
     const deviceOwner = node.ownerId === c.actor.id;
@@ -2011,6 +2015,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (body.name !== undefined) store.setNodeName(node.id, body.name);
     if (body.shared !== undefined) store.setNodeShared(node.id, body.shared);
     if (body.remoteDesktop !== undefined) store.setNodeRemoteDesktop(node.id, body.remoteDesktop);
+    if (body.remoteDesktops !== undefined) store.setNodeRemoteDesktops(node.id, body.remoteDesktops);
     if (body.role !== undefined) store.setNodeRole(node.id, body.role);
     return { ...store.node(node.id), effectiveKind: effectiveDeviceKind(store.node(node.id)!, homeDevice(store, c.workspaceId)), ok: true };
   });
@@ -2342,6 +2347,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (task.toAgentId && task.channelId && task.threadId) {
       const runs = db.prepare("SELECT id FROM runs WHERE agent_id = ? AND channel_id = ? AND thread_id = ? AND status IN ('queued', 'running')").all(task.toAgentId, task.channelId, task.threadId) as { id: string }[];
       for (const r of runs) hub.cancelRun(r.id);
+      // paused on it: there's nothing left to resume
+      hub.sessions.unpause({ agentId: task.toAgentId, channelId: task.channelId, threadId: task.threadId });
     }
     const name = c.actor.kind === "agent" ? `@${store.agent(c.actor.id)?.handle ?? "agent"}` : (store.user(c.actor.id)?.name ?? "someone");
     const updated = store.updateTask(task.id, "failed", `Cancelled by ${name}.`)!;
@@ -3296,7 +3303,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerSetupPicksApi(app, hub, { need, parse });
   registerOnboardingApi(app, hub, { need, parse });
   registerWatchesApi(app, hub, { need, parse, requesterOf });
-  registerSessionsApi(app, hub, { need, parse, channelVisible });
+  registerSessionsApi(app, hub, { need, parse, channelVisible, messageView });
   registerMacWorkApi(app, hub, { need, parse, channelVisible });
   registerWidgetsApi(app, hub, { need, parse, filesDir: opts.filesDir });
   registerLeadApi(app, hub, { need, parse });

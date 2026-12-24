@@ -69,7 +69,7 @@ export class Mods {
     const old = this.get(ws, pkg.id);
     if (old && old.hash !== modHash(pkg) && !higherVersion(pkg.version, old.package.version)) throw new Error("Updates need a higher package version. Existing state is kept.");
     if (grants.some(g => !pkg.capabilities.includes(g))) throw new Error("A grant must be declared by the package");
-    this.db.prepare("INSERT INTO community_mods (workspace_id,id,package_json,hash,grants_json,agents_json,published,installed_at) VALUES (?,?,?,?,?,?,0,?) ON CONFLICT(workspace_id,id) DO UPDATE SET package_json=excluded.package_json,hash=excluded.hash,grants_json=excluded.grants_json,agents_json=excluded.agents_json,published=0").run(ws, pkg.id, JSON.stringify(pkg), modHash(pkg), JSON.stringify([...new Set(grants)]), JSON.stringify([...new Set(agentIds)]), new Date().toISOString());
+    this.db.prepare("INSERT INTO community_mods (workspace_id,id,package_json,hash,grants_json,agents_json,published,installed_at) VALUES (?,?,?,?,?,?,0,?) ON CONFLICT(workspace_id,id) DO UPDATE SET package_json=excluded.package_json,hash=excluded.hash,grants_json=excluded.grants_json,agents_json=excluded.agents_json,published=CASE WHEN community_mods.hash=excluded.hash THEN community_mods.published ELSE 0 END").run(ws, pkg.id, JSON.stringify(pkg), modHash(pkg), JSON.stringify([...new Set(grants)]), JSON.stringify([...new Set(agentIds)]), new Date().toISOString());
     return this.get(ws, pkg.id)!;
   }
   state(ws: string, id: string, actor: string): unknown {
