@@ -1,65 +1,8 @@
 import SwiftUI
 
-/** The chat list's one mark (web round 4/6/8): a blue dot when a chat needs you or has something unread. */
+/** The blue that says something needs you, on your initials and the tab bar. */
 enum ChatDot {
   static let blue = Color(hex: 0x0A84FF)
-
-  /** the agent colour the dot takes as a tiny glass bubble: a chat's own agent, or the last agent to write in a team; nil keeps blue */
-  @MainActor static func glass(_ e: ChatEntry, store: Store) -> String? {
-    switch e.kind {
-    case .agent(let a):
-      let cur = store.agent(a.id) ?? a
-      return BubbleColors.color(cur.settings?.appearance, seed: cur.handle)
-    case .team:
-      guard let last = e.last, last.author.kind == .agent, let a = store.agent(last.author.id) else { return nil }
-      return BubbleColors.color(a.settings?.appearance, seed: a.handle)
-    }
-  }
-}
-
-extension View {
-  /**
-   * A dot centred on a round bubble's own top-left edge (14.6% in from the box's corner, where a
-   * circle's edge crosses the diagonal), cut cleanly from the bubble by a 2pt see-through ring, so it
-   * reads on any background (web round 8's pinned dot). nil: no dot.
-   */
-  func dotOnEdge(_ color: Color?, size d: CGFloat, glass: String? = nil) -> some View {
-    modifier(EdgeDot(color: color, d: d, glass: glass))
-  }
-}
-
-private struct EdgeDot: ViewModifier {
-  var color: Color?
-  var d: CGFloat
-  /** an agent's colour: the dot is a tiny glass bubble in it instead of flat blue */
-  var glass: String? = nil
-  func body(content: Content) -> some View {
-    if let color {
-      content
-        .mask {
-          GeometryReader { g in
-            let at = g.size.width * 0.146
-            Rectangle()
-              .overlay(alignment: .topLeading) {
-                Circle().frame(width: d + 4, height: d + 4).offset(x: at - (d + 4) / 2, y: at - (d + 4) / 2).blendMode(.destinationOut)
-              }
-              .compositingGroup()
-          }
-        }
-        .overlay {
-          GeometryReader { g in
-            let at = g.size.width * 0.146
-            Group {
-              if let glass { GlassDotView(color: glass, size: d) } else { Circle().fill(color) }
-            }
-            .frame(width: d, height: d).offset(x: at - d / 2, y: at - d / 2)
-          }
-          .allowsHitTesting(false)
-        }
-    } else {
-      content
-    }
-  }
 }
 
 /** Connected apps (on, and signed in when they need it) that Bubble AI carries a logo for, newest first. */
@@ -123,3 +66,203 @@ extension View {
       .shadow(color: .black.opacity(0.18), radius: 16, y: 8)
   }
 }
+
+/** The one line under a chat's name, and how it reads (the desktop's chat list words each state the same way). */
+struct ChatLine: Equatable {
+  enum Tone: Equatable { case working, needs, quiet, done, said }
+  var text: String
+  var tone: Tone
+
+  /** Can't be reached or can't work at all: its bubble goes grey and sad. A paused session isn't this: it can go on. */
+  @MainActor static func away(_ agent: Agent, store: Store) -> Bool {
+    store.isOffline(agent) || store.computers.contains { $0.id == agent.computerId && $0.paused == true }
+  }
+
+  /** What an agent is doing now comes first, then what stops it, then what waits on you, then what was said. */
+  @MainActor static func of(_ entry: ChatEntry, store: Store) -> ChatLine {
+    let channel = entry.channel.flatMap { c in store.channels.first { $0.id == c.id } } ?? entry.channel
+    let agent: Agent? = if case .agent(let a) = entry.kind { store.agent(a.id) ?? a } else { nil }
+    if let agent {
+      // joined from outside: there is no computer of yours to reach it on
+      let outside = HarnessChoice.all.first { $0.id == agent.harness }?.protocolName == "mcp"
+      if away(agent, store: store) && !outside { return ChatLine(text: "Can't be reached", tone: .quiet) }
+      let mine = store.work.of(agent.id)
+      let running = mine.first { $0.working && $0.channelId == channel?.id } ?? mine.first(where: \.working)
+      if agent.status == .busy || running != nil {
+        let doing = store.activity[agent.id].flatMap { $0 == "started" ? nil : $0 }
+        return ChatLine(text: running?.line ?? ActivityText.line(doing), tone: .working)
+      }
+      if let paused = mine.first(where: { $0.paused && $0.channelId == channel?.id }) { return ChatLine(text: paused.line, tone: .needs) }
+      if agent.needsSignIn, let signIn = agent.signIn {
+        return ChatLine(text: "Needs sign-in · \(HarnessChoice.label(signIn.harness)) on \(signIn.where_)", tone: .needs)
+      }
+    } else if let id = channel?.id, let working = store.activityChannel.lazy.compactMap({ agentId, ch in ch == id ? store.agent(agentId) : nil }).first(where: { $0.status == .busy }) {
+      return ChatLine(text: "\(working.name) is working", tone: .working)
+    }
+    if store.role != "guest", let id = channel?.id, let waiting = store.pendingApprovals.first(where: { $0.channelId == id }) {
+      let who = entry.isTeam ? store.agent(waiting.agentId).map { " · \($0.name)" } ?? "" : ""
+      return ChatLine(text: "Needs approval" + who, tone: .needs)
+    }
+    let said = ChatRow.line(entry, store: store)
+    if let channel, case .done = Loops.listLine(channel) { return ChatLine(text: said, tone: .done) }
+    return ChatLine(text: said, tone: .said)
+  }
+
+  /** Something new in one of this agent's sessions: its row reads as unread too. */
+  @MainActor static func newSessions(_ entry: ChatEntry, store: Store) -> [AgentSession] {
+    guard case .agent(let a) = entry.kind else { return [] }
+    return store.work.of(a.id).filter { $0.unread == true }
+  }
+}
+
+/** An agent that can't be reached: its own shape, grey, with the sad face, completely still. */
+struct AwayBubble: View {
+  var agent: Agent
+  var size: CGFloat
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let look = agent.settings?.appearance
+    if let photo = LookPhoto.fileId(look?.photo) {
+      LookPhoto(id: photo, size: size, dim: true).saturation(0)
+    } else {
+      // the bubble's own painter, held on one frame: nothing here ever moves
+      let overflow = max(8, size * 0.3)
+      let dark = colorScheme == .dark
+      let shape = BubbleForm(look)
+      Canvas { context, _ in
+        var context = context
+        context.translateBy(x: overflow, y: overflow)
+        // facing you, or the sad eyes are too far round to read
+        var frame = BubbleFrame.still(.front)
+        frame.expr = .still(.sad)
+        BubblePainter(shape: shape, color: "#8a8a8a", mood: .awake, size: size, dark: dark, frame: frame, ground: Palette.ground).draw(context)
+      }
+      .frame(width: size + overflow * 2, height: size + overflow * 2)
+      .saturation(0)
+      .frame(width: size, height: size)
+      .allowsHitTesting(false)
+      .accessibilityHidden(true)
+    }
+  }
+}
+
+/** A pin has nothing behind it: a soft grey square shows only while a finger is on it. */
+struct PinPress: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(configuration.isPressed ? Kit.card : .clear))
+      .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+  }
+}
+
+/** A pinned agent or team: a big picture and its name. New things: a lavender dot and a bold name. */
+struct PinTile: View {
+  @Environment(Store.self) private var store
+  var entry: ChatEntry
+  /** unread messages, or marked unread by you */
+  var marked: Bool
+  var needs: Bool
+  var open: () -> Void
+  var hold: (CGRect) -> Void
+
+  static let size: CGFloat = 74
+
+  var body: some View {
+    let unread = marked || !ChatLine.newSessions(entry, store: store).isEmpty
+    let away: Bool = if case .agent(let a) = entry.kind { ChatLine.away(store.agent(a.id) ?? a, store: store) } else { false }
+    Button(action: open) {
+      VStack(spacing: 8) {
+        ChatAvatar(entry: entry, size: Self.size)
+          .overlay(alignment: .topTrailing) {
+            if unread || needs {
+              Circle().fill(Palette.accent).frame(width: 12, height: 12)
+                .padding(3).background(Circle().fill(Palette.ground))
+                .offset(x: 2, y: 3)
+            }
+          }
+        Text(entry.name).font(.system(size: 14, weight: unread ? .bold : .regular))
+          .foregroundStyle(Palette.text).lineLimit(1)
+      }
+      .padding(.horizontal, 4)
+      .frame(maxWidth: .infinity, minHeight: 112)
+    }
+    .buttonStyle(PinPress())
+    .liftOnHold(hold)
+    .accessibilityLabel("\(entry.name), pinned\(unread ? ", unread" : "")\(needs ? ", needs you" : "")\(away ? ", can't be reached" : "")")
+    .accessibilityIdentifier("pin")
+  }
+}
+
+/** The line under a row's name: its own view, so an agent's steps redraw it alone. */
+struct ChatRowLine: View {
+  @Environment(Store.self) private var store
+  var entry: ChatEntry
+  var unread: Bool
+
+  var body: some View {
+    let line = ChatLine.of(entry, store: store)
+    let new = unread || !ChatLine.newSessions(entry, store: store).isEmpty
+    switch line.tone {
+    case .working: words(line.text, Palette.accent)
+    case .needs: words(line.text, Palette.statusNeedsText, lines: 2)
+    case .quiet: words(line.text, Palette.faint)
+    case .done:
+      HStack(alignment: .firstTextBaseline, spacing: 5) {
+        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.statusOnline).accessibilityLabel("Done")
+        said(line.text, new)
+      }
+    case .said: said(line.text, new)
+    }
+  }
+
+  private func words(_ text: String, _ color: Color, lines: Int = 1) -> some View {
+    Text(text).font(.system(size: 15)).foregroundStyle(color).lineLimit(lines)
+  }
+  private func said(_ text: String, _ new: Bool) -> some View {
+    Text(ChatRow.mentioned(text)).font(.system(size: 15)).foregroundStyle(new ? Palette.text : Palette.muted).lineLimit(1)
+  }
+}
+
+/** A row's end: how many new messages, or a dot when there's something new or waiting but no count. */
+struct ChatRowMark: View {
+  @Environment(Store.self) private var store
+  var entry: ChatEntry
+  var unread: Bool
+  var needs: Bool
+
+  var body: some View {
+    if entry.badge > 0 {
+      KitCount(entry.badge).accessibilityLabel("\(entry.badge) new")
+    } else if needs || unread || !ChatLine.newSessions(entry, store: store).isEmpty {
+      Circle().fill(Palette.accent).frame(width: 10, height: 10).padding(.horizontal, 6)
+        .accessibilityLabel(needs ? "Needs you" : "Unread")
+    }
+  }
+}
+
+/** "3 working" at the top of Chats, only while something works. Its own view: a step doesn't redraw the list. */
+struct WorkingPill: View {
+  @Environment(Store.self) private var store
+  var open: () -> Void
+
+  var body: some View {
+    let n = store.work.working.count
+    if n > 0 {
+      Button(action: open) {
+        HStack(spacing: 8) {
+          Circle().fill(Palette.accent).frame(width: 8, height: 8)
+          Text("\(n) working").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text).monospacedDigit().lineLimit(1)
+        }
+        .padding(.horizontal, 16).frame(height: 44)
+        .glassPill(interactive: false)
+        .contentShape(Capsule())
+      }
+      .buttonStyle(.press)
+      .accessibilityIdentifier("home-working")
+    }
+  }
+}
+
+/** Pages Chats opens by value. */
+enum HomePage: Hashable { case working }

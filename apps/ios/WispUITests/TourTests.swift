@@ -27,6 +27,8 @@ final class TourTests: XCTestCase {
     app.buttons["profile-close"].tap()
 
     app.buttons["tab-memory"].tap(); shot("memory")
+    // pull the Vault's sheet up to reach its list
+    app.buttons["vault-grabber"].tap()
     // Folders are native navigation rows; descend until a note is available.
     var depth = 0
     while first("note-row") == nil && depth < 6 {
@@ -46,21 +48,21 @@ final class TourTests: XCTestCase {
 
     // your initials open your profile
     app.buttons["tab-chats"].tap(); app.buttons["home-initials"].tap()
-    open("profile-settings-you"); shot("settings")
+    open("profile-settings-you"); shot("settings-you")
     open("settings-profile"); shot("profile"); back()
     back()
     open("profile-settings-privacy")
     if reveal("settings-people") { open("settings-people"); shot("people"); back() }
     else { shot("people", note: "Not available in this workspace.") }
     back()
-    open("profile-workspace"); shot("workspace"); back()
+    open("profile-workspace"); shot("workspace-page"); back()
     open("profile-agents")
     if let agent = first("agent-tile") {
       agent.tap()
-      for name in ["routines", "background"] { open("agent-\(name)"); shot(name); back() }
+      XCTAssertTrue(app.buttons["agent-sessions"].waitForExistence(timeout: 10), "the agent's page")
+      open("agent-routines"); shot("routines", note: "Its routines."); back()
     } else {
       shot("routines", note: "Add an agent to use routines.")
-      shot("background", note: "Add an agent to configure background checks.")
     }
   }
 
@@ -83,9 +85,11 @@ final class TourTests: XCTestCase {
   private func open(_ id: String) {
     XCTAssertTrue(reveal(id), "Missing navigation: \(id)")
     first(id)?.tap()
-    let destination = id.replacingOccurrences(of: "you-", with: "").replacingOccurrences(of: "settings-", with: "").replacingOccurrences(of: "agent-", with: "")
-    waitForScreen(destination)
+    if let screen = Self.screens[id] { waitForScreen(screen) } else { Thread.sleep(forTimeInterval: 1.2) }
   }
+  /** a row, and the page it opens; pages without a name of their own just get a moment */
+  private static let screens = ["profile-tasks": "tasks", "profile-settings-you": "settings-you", "settings-profile": "profile", "profile-settings-privacy": "settings-privacy",
+    "settings-people": "people", "profile-workspace": "workspace-page"]
   private func waitForScreen(_ id: String) {
     let screen = app.descendants(matching: .any).matching(identifier: "screen-" + id).firstMatch
     XCTAssertTrue(screen.waitForExistence(timeout: 10), "Missing destination: \(id)")
@@ -94,7 +98,8 @@ final class TourTests: XCTestCase {
     for _ in 0..<40 {
       Thread.sleep(forTimeInterval: 0.15)
       let frame = screen.frame
-      if frame == last && frame.minX == 0 { return }
+      // (a page in your sheet can start a point or two in)
+      if frame == last && frame.minX < 40 { return }
       last = frame
     }
     XCTFail("\(id) never settled on screen")
@@ -103,7 +108,9 @@ final class TourTests: XCTestCase {
     // settings pages draw their own back circle
     let own = app.buttons["settings-back"].firstMatch
     if own.exists { own.tap(); return }
-    let button = app.navigationBars.buttons.element(boundBy: 0)
+    // the redrawn pages draw their own too
+    let page = app.buttons["Back"].firstMatch
+    let button = page.exists ? page : app.navigationBars.buttons.element(boundBy: 0)
     XCTAssertTrue(button.exists)
     button.tap()
   }

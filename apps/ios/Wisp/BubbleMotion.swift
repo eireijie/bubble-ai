@@ -688,9 +688,9 @@ struct WorkingRows: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("\(a.name) \(ActivityText.phrase(store.activity[a.id])). Show what it's doing")
+      .accessibilityLabel("\(a.name) \(ActivityText.phrase(store.doing(a.id, in: channel.id))). Show what it's doing")
     }
-    .sheet(item: $open) { AgentWorkSheet(agentId: $0.id, others: list.map(\.id), hereThread: nil) }
+    .sheet(item: $open) { AgentWorkSheet(agentId: $0.id, others: list.map(\.id), channelId: channel.id, hereThread: nil) }
   }
 }
 
@@ -704,8 +704,8 @@ extension Store {
     return agents.filter { a in
       if director.chatState(agent: a.id, channel: channel.id) != nil { return true }
       guard a.status == .busy else { return false }
-      if activityChannel[a.id] == channel.id { return activityThread[a.id] == nil }
-      return activityChannel[a.id] == nil && dmAgent(channel)?.id == a.id
+      let runs = runPlaces.filter { $0.agentId == a.id }
+      return runs.isEmpty ? dmAgent(channel)?.id == a.id : runs.contains { $0.channelId == channel.id && $0.threadId == nil }
     }
   }
 }

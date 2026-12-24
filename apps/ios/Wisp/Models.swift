@@ -140,6 +140,8 @@ struct Agent: Codable, Identifiable, Hashable {
     var soulLocked: Bool?
     /** its harness may load the device owner's own plugins and helpers (off unless set; only that owner turns it on) */
     var ownPlugins: Bool?
+    /** it may split its work between helpers (its harness's sub-agents) */
+    var subAgents: Bool?
     /** its people's own computers it may use, by device id: "ask" first or "tell" after; left out it can't */
     var useDevices: [String: String]?
     var anyoneCanAsk: Bool?

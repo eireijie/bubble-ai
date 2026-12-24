@@ -17,7 +17,9 @@ struct ActivityPill: View {
     if let thread { return store.working(in: channel.id, thread: thread) }
     let here = Set(store.workingHere(channel).map(\.id))
     return store.agents.filter { a in
-      !here.contains(a.id) && a.status == .busy && (store.activityChannel[a.id] == channel.id || (store.activityChannel[a.id] == nil && store.dmAgent(channel)?.id == a.id))
+      guard !here.contains(a.id) && a.status == .busy else { return false }
+      let runs = store.runPlaces.filter { $0.agentId == a.id }
+      return runs.isEmpty ? store.dmAgent(channel)?.id == a.id : runs.contains { $0.channelId == channel.id }
     }
   }
 
@@ -34,7 +36,7 @@ struct ActivityPill: View {
                 .background(Circle().fill(Color(.systemBackground)))
             }
           }
-          (Text(first.name).fontWeight(.semibold) + Text(" \(ActivityText.phrase(store.activity[first.id]))"))
+          (Text(first.name).fontWeight(.semibold) + Text(" \(ActivityText.phrase(store.doing(first.id, in: channel.id, thread: thread)))"))
             .lineLimit(1)
           if list.count > 1 {
             Text("· \(list[1].name)\(list.count > 2 ? " +\(list.count - 2)" : "")").foregroundStyle(Palette.muted).lineLimit(1)
@@ -49,13 +51,13 @@ struct ActivityPill: View {
         .glassCapsule(interactive: true)
       }
       .buttonStyle(.plain)
-      .accessibilityLabel("\(first.name) \(ActivityText.phrase(store.activity[first.id]))\(list.count > 1 ? ", and \(list.count - 1) more" : ""). Show what it's doing")
+      .accessibilityLabel("\(first.name) \(ActivityText.phrase(store.doing(first.id, in: channel.id, thread: thread)))\(list.count > 1 ? ", and \(list.count - 1) more" : ""). Show what it's doing")
       Spacer(minLength: 0)
       stopButton(list)
       }
       .padding(.horizontal, 14)
       .transition(.move(edge: .bottom).combined(with: .opacity))
-      .sheet(item: $open) { AgentWorkSheet(agentId: $0.id, others: list.map(\.id), hereThread: thread) }
+      .sheet(item: $open) { AgentWorkSheet(agentId: $0.id, others: list.map(\.id), channelId: channel.id, hereThread: thread) }
       .confirmationDialog("Stop which agent?", isPresented: $choosing, titleVisibility: .visible) {
         ForEach(list) { a in Button("Stop \(a.name)", role: .destructive) { stop([a]) } }
         Button("Stop all \(list.count)", role: .destructive) { stop(list) }
@@ -89,7 +91,7 @@ struct ActivityPill: View {
     stopping = true
     Task {
       for a in agents {
-        do { try await store.stopAgent(a.id) } catch { self.error = error.localizedDescription }
+        do { try await store.stopAgent(a.id, in: channel.id, thread: thread) } catch { self.error = error.localizedDescription }
       }
       stopping = false
     }
@@ -119,6 +121,8 @@ struct AgentWorkSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State var agentId: String
   var others: [String] = []
+  /** the chat it was opened in: this shows and stops the work there, not another thing the agent is on */
+  var channelId: String? = nil
   /** the thread the pill was opened in, which needn't be named again */
   var hereThread: String? = nil
   @State private var action = FormAction()
@@ -126,6 +130,10 @@ struct AgentWorkSheet: View {
 
   private var agent: Agent? { store.agent(agentId) }
   private var computer: Computer? { store.computers.first { $0.id == agent?.computerId } }
+  private var run: RunPlace? { channelId.flatMap { store.run(of: agentId, in: $0, thread: hereThread) } }
+  /** the run shown everywhere for this agent is the one here */
+  private var front: Bool { run == nil || store.activityRun[agentId] == run?.runId }
+  private var steps: [String] { front ? store.activitySteps[agentId] ?? [] : run.flatMap { store.runNow[$0.runId]?.steps } ?? [] }
 
   var body: some View {
     NavigationStack {
@@ -180,9 +188,9 @@ struct AgentWorkSheet: View {
             }
           }
           Section("What it's doing") {
-            let steps = store.activitySteps[agent.id] ?? []
+            let steps = steps
             if steps.isEmpty {
-              StepRow(text: ActivityText.phrase(store.activity[agent.id]).replacingOccurrences(of: "is ", with: "").capitalizedFirst, state: agent.status == .busy ? .now : .done)
+              StepRow(text: ActivityText.phrase(front ? store.activity[agent.id] : nil).replacingOccurrences(of: "is ", with: "").capitalizedFirst, state: agent.status == .busy ? .now : .done)
             }
             ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
               StepRow(text: step, state: i == steps.count - 1 && agent.status == .busy ? .now : .done)
@@ -206,7 +214,7 @@ struct AgentWorkSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         .confirmationDialog("Stop \(agent.name)?", isPresented: $stopping, titleVisibility: .visible) {
-          Button("Stop", role: .destructive) { action.run { try await store.stopAgent(agent.id) } }
+          Button("Stop", role: .destructive) { action.run { try await store.stopAgent(agent.id, in: channelId, thread: hereThread) } }
         } message: { Text("It stops what it's doing now. Anything it already changed stays changed.") }
         .managementAlert(action)
       } else {
@@ -219,8 +227,8 @@ struct AgentWorkSheet: View {
 
   /** Which thread it's working in, when that's not the one on screen: "In a sub-thread of “Plan the launch”". */
   private func place(_ agent: Agent) -> (text: String, channelId: String, thread: String)? {
-    guard let channelId = store.activityChannel[agent.id], let thread = store.activityThread[agent.id], thread != hereThread else { return nil }
-    let path = store.activityPath[agent.id] ?? []
+    guard let run = run ?? store.runPlaces.first(where: { $0.runId == store.activityRun[agent.id] }), let thread = run.threadId, thread != hereThread else { return nil }
+    let (channelId, path) = (run.channelId, run.path)
     let top = path.first ?? thread
     return ("In \(path.isEmpty ? "" : "a sub-thread of ")“\(ThreadTitle.of(store.message(top, in: channelId)))”", channelId, thread)
   }

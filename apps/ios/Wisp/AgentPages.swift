@@ -193,7 +193,7 @@ struct AgentMemoryPage: View {
           RowLabel(title: "Who can edit its notes", value: current.settings?.soulLocked == true ? "Only people" : "People and \(current.name)")
         }.buttonStyle(.plain)
       }
-      NavigationLink { MemoryFolderView(folder: folder) } label: { PillLabel(title: "Open in Memory", kind: .secondary) }
+      NavigationLink { MemoryFolderView(folder: folder) } label: { PillLabel(title: "Open in Vault", kind: .secondary) }
         .buttonStyle(.plain).accessibilityIdentifier("memory-open")
     }
     .task { try? await store.refreshNotes() }

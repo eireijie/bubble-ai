@@ -60,18 +60,21 @@ enum ChatList {
     }
   }
 
-  /** "9:36 PM" today, "Oct 23" before. */
+  /** "9:36 PM" today, then "Yesterday", the weekday this week, "Oct 23" before (the desktop's shortTime). */
   static func timeText(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
     if calendar.isDate(date, inSameDayAs: now) { return date.formatted(date: .omitted, time: .shortened) }
+    let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+    if days == 1 { return "Yesterday" }
+    if days > 1 && days < 7 { return date.formatted(.dateTime.weekday(.abbreviated)) }
     if calendar.isDate(date, equalTo: now, toGranularity: .year) { return date.formatted(.dateTime.month(.abbreviated).day()) }
     return date.formatted(.dateTime.month(.abbreviated).day().year())
   }
 }
 
 /**
- * Home (round 11, board 8 option C): your initials at the top left (you and settings) and + at the top
- * right, both on Liquid Glass; what you pinned as tiles (only those, board 16c); then your chats in
- * folders that fold shut. Search pulls down from the top. Pins and folders (the hub's sections) are
+ * Home: your initials at the top left (you and settings), "3 working" in the middle while something
+ * works, and + at the top right; Search; what you pinned three across with big pictures and nothing
+ * behind them; then your chats in folders that fold shut. Pins and folders (the hub's sections) are
  * kept in the hub (UserPrefs.sidebar), the same as on the desktop. Press and hold a chat for its menu
  * (board 11).
  */
@@ -80,7 +83,7 @@ struct ChatsView: View {
   @Environment(MainBarModel.self) private var bar
   @Environment(\.openSettings) private var openSettings
   @State private var path = NavigationPath()
-  /** the standard pull-down search field (round 10: no button for it) */
+  /** the search box over the list */
   @State private var search = ""
   @FocusState private var searchFocused: Bool
   @State private var sheet: String?
@@ -142,6 +145,11 @@ struct ChatsView: View {
       }
       .task(id: query) { await runSearch() }
       .chatDestinations()
+      .navigationDestination(for: HomePage.self) { page in
+        switch page {
+        case .working: WorkingNowView()
+        }
+      }
       .sheet(isPresented: Binding(get: { sheet != nil }, set: { if !$0 { sheet = nil } })) {
         switch sheet {
         case "team": NewChannel(onBrowse: { sheet = "browse" }) { path.append($0) }
@@ -184,7 +192,12 @@ struct ChatsView: View {
       guard let kind else { return }
       bar.newRequest = nil
       path = NavigationPath()
-      sheet = kind
+      // Search on your profile: the box here, with the keyboard, once the profile has closed
+      if kind == "search" {
+        Task { try? await Task.sleep(for: .milliseconds(600)); searchFocused = true }
+      } else {
+        sheet = kind
+      }
     }
     .onChange(of: TourRun.shared.nav, initial: true) { tourMove() }
     .task(id: entries.count) { await warmPreviews() }
@@ -192,11 +205,12 @@ struct ChatsView: View {
 
   // MARK: the top
 
-  /** your initials (your profile, with a blue dot while something needs you) on the left, + (new agent, team or chat) on the right, both clear Liquid Glass */
+  /** your initials (your profile, with a blue dot while something needs you), what's working, and + */
   private var homeTop: some View {
-    HStack {
+    TopBar {
       Button { openSettings() } label: {
-        ProfileCircle(size: 40, glass: false).clearGlassCircle()
+        // not interactive, or the first tap after opening the app only wakes the glass
+        ProfileCircle(size: 44, glass: false).glassCircle(interactive: false)
           .overlay(alignment: .topTrailing) {
             if store.needsYouCount > 0 {
               Circle().fill(ChatDot.blue).frame(width: 9, height: 9)
@@ -209,80 +223,49 @@ struct ChatsView: View {
       .accessibilityLabel(store.needsYouCount > 0 ? "Your profile, \(store.needsYouCount) need you" : "Your profile")
       .accessibilityIdentifier("home-initials")
       .tourTarget("settings")
-      Spacer(minLength: 0)
+    } center: {
+      WorkingPill { path.append(HomePage.working) }
+    } trailing: {
       Menu {
         NewMenuItems { kind in path = NavigationPath(); sheet = kind }
+        if !guest { Button("New folder", systemImage: "folder.badge.plus") { path = NavigationPath(); newSection() } }
       } label: {
-        Image(systemName: "plus").font(.system(size: 19, weight: .regular)).foregroundStyle(Palette.text)
-          .frame(width: 40, height: 40).clearGlassCircle().contentShape(Circle())
+        CircleLabel(symbol: "plus", interactive: false)
       }
       .accessibilityLabel("New chat, agent or team")
       .accessibilityIdentifier("new-menu")
       .tourTarget("new")
     }
-    .padding(.horizontal, 20).padding(.top, 6).padding(.bottom, 6)
   }
 
   // MARK: the list
 
-  /** the search field, the list's first row: tucked above the top until you pull down (round 10) */
   private var searchField: some View {
-    HStack(spacing: 8) {
-      Image(systemName: "magnifyingglass").font(.system(size: 16, weight: .medium)).foregroundStyle(Palette.faint)
-      TextField("Search", text: $search)
-        .font(.system(size: 16)).foregroundStyle(Palette.text)
-        .focused($searchFocused)
-        .submitLabel(.search)
-        .textInputAutocapitalization(.never).autocorrectionDisabled()
-        .accessibilityIdentifier("chats-search")
-      if !search.isEmpty {
-        Button { search = ""; searchFocused = false } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.faint) }
-          .buttonStyle(.plain).accessibilityLabel("Clear")
-      }
-    }
-    .padding(.horizontal, 14).frame(height: 40)
-    .background(Capsule().fill(Palette.field))
-    .padding(.horizontal, 8).padding(.top, 4).padding(.bottom, 8)
-  }
-
-  /** about how tall the list is under the search field, so a short list still scrolls the field out of sight */
-  private func roughHeight() -> CGFloat {
-    let l = layout
-    let placed = SideLayout.place(l, chats: layoutChats)
-    let pins = CGFloat((placed.pins.count + 2) / 3) * 128
-    let rows = CGFloat(placed.sections.filter { !$0.folded }.reduce(0) { $0 + $1.keys.count }) * 70
-    let headers = CGFloat(l.sections.isEmpty ? 0 : placed.sections.count) * 36
-    return pins + rows + headers + 20
+    KitSearch(prompt: "Search", text: $search)
+      .focused($searchFocused)
+      .accessibilityIdentifier("chats-search")
+      .padding(.horizontal, 4).padding(.top, 6).padding(.bottom, 14)
   }
 
   private var list: some View {
-    GeometryReader { g in
-    ScrollViewReader { proxy in
     List {
-      plain(searchField).id("chats-search-row")
-      plain(Color.clear.frame(height: 1)).id("list-top")
+      plain(searchField)
       if searchMode {
         searchRows
       } else {
         chatRows
-        // room enough to scroll the search field away even when there are only a few chats
-        plain(Color.clear.frame(height: max(0, g.size.height - roughHeight())))
       }
     }
-    // nothing scrolls up under the clock: the tucked search field stays out of sight
-    .clipShape(Rectangle())
-    .onAppear { tuck(proxy) }
-    // the chats arrive after the first layout: tuck the field once they're in
-    .onChange(of: entries.count) { old, new in if old == 0 && new > 0 && query.isEmpty { tuck(proxy) } }
-    .onChange(of: searchFocused) { _, on in if !on && query.isEmpty { tuck(proxy) } }
     .listStyle(.plain)
     .scrollContentBackground(.hidden)
+    .scrollDismissesKeyboard(.interactively)
     .listRowSpacing(0)
     .environment(\.defaultMinListRowHeight, 1)
     .bubbleRefresh {
       await store.refreshChannels()
       await store.refreshApprovals()
       await store.refreshComputers()
+      await store.refreshWork()
       do { try await store.refreshAgents(); try await store.refreshManagement() }
       catch { action.error = error.localizedDescription }
     }
@@ -296,16 +279,6 @@ struct ChatsView: View {
           if store.canManage { Button("New agent") { sheet = "agent" }.primaryButton() }
         }
       }
-    }
-    }
-    }
-  }
-
-  /** scroll the search field just out of sight (the top of the list is the first pin or chat) */
-  private func tuck(_ proxy: ScrollViewProxy) {
-    Task { @MainActor in
-      try? await Task.sleep(for: .milliseconds(60))
-      proxy.scrollTo("list-top", anchor: .top)
     }
   }
 
@@ -345,62 +318,21 @@ struct ChatsView: View {
           }
         }
       }
-      if !guest {
-        plain(Button { newSection() } label: {
-          // the + on the avatar line (x = 20), the label on the names line (x = 80)
-          HStack(spacing: 0) {
-            Image(systemName: "plus").frame(width: 60, alignment: .leading)
-            Text("New folder")
-          }
-          .font(.system(size: 14)).foregroundStyle(Palette.muted)
-          .frame(maxWidth: .infinity, alignment: .leading).frame(height: 40).padding(.horizontal, 8).contentShape(Rectangle())
-          .accessibilityElement(children: .combine)
-        }.buttonStyle(.plain).accessibilityIdentifier("new-section").tourTarget("new-section"))
-      }
     }
   }
 
   // MARK: pins
 
-  /** Agent tiles read big (board 8: 78 on phones), the tile leaving even room on every side. */
-  static let pinSize: CGFloat = 76
-
-  private func pinCell(_ e: ChatEntry, layout l: SidebarLayout) -> some View {
-    VStack(spacing: 6) {
-      ChatAvatar(entry: e, size: Self.pinSize)
-        .dotOnEdge(dotColor(e, layout: l), size: 14, glass: glassDot(e))
-      Text(e.name).font(.system(size: 14, weight: isUnread(e, l) ? .semibold : .regular))
-        .foregroundStyle(isUnread(e, l) ? Palette.text : Palette.muted).lineLimit(1).frame(maxWidth: Self.pinSize)
-    }
-    .frame(width: Self.pinSize)
-  }
-
   private func pinGrid(_ pins: [ChatEntry], layout l: SidebarLayout) -> some View {
-    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
       ForEach(pins) { e in
-        // tap opens the chat; press and hold lifts it with its menu (board 11)
-        Button { openEntry(e) } label: {
-          pinCell(e, layout: l)
-            .frame(maxWidth: .infinity, alignment: .leading).frame(height: 122)
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .buttonStyle(.press)
-        .liftOnHold { lifted = LiftedChat(entry: e, frame: $0) }
-        .accessibilityLabel("\(e.name), pinned\(isUnread(e, l) ? ", unread" : "")\(needsYou(e) ? ", needs you" : "")")
-        .accessibilityIdentifier("pin")
+        // tap opens the chat; press and hold lifts it with its menu
+        PinTile(entry: e, marked: isUnread(e, l), needs: needsYou(e), open: { openEntry(e) }, hold: { lifted = LiftedChat(entry: e, frame: $0) })
       }
     }
-    .padding(.horizontal, 8).padding(.bottom, 6)
-    .accessibilityElement(children: .contain).accessibilityLabel("Agents")
+    .padding(.horizontal, 4).padding(.bottom, 10)
+    .accessibilityElement(children: .contain).accessibilityLabel("Pinned")
   }
-
-  /** a blue dot when it needs you or there's something unread (the web's one mark, round 4) */
-  private func dotColor(_ e: ChatEntry, layout l: SidebarLayout) -> Color? {
-    needsYou(e) || isUnread(e, l) ? ChatDot.blue : nil
-  }
-
-  /** the dot as a tiny glass bubble in the agent's colour (its own chat, or a team's last agent to write) */
-  private func glassDot(_ e: ChatEntry) -> String? { ChatDot.glass(e, store: store) }
 
   // MARK: rows and sections
 
@@ -449,9 +381,11 @@ struct ChatsView: View {
     let channel = e.channel.flatMap { c in store.channels.first { $0.id == c.id } } ?? e.channel
     let muted = channel?.isMuted == true
     var out: [LiftItem] = []
-    if isUnread(e, l) {
+    let fresh = ChatLine.newSessions(e, store: store)
+    if isUnread(e, l) || !fresh.isEmpty {
       out.append(LiftItem(title: "Mark read", symbol: "envelope.open", action: done {
         save(SideLayout.clearUnread(l, e.key))
+        fresh.forEach(store.readSession)
         if let id = channel?.id, e.badge > 0 { action.run { try await store.readChannel(id) } }
       }))
     } else {
@@ -637,6 +571,8 @@ struct ChatsView: View {
     // opening a chat you marked unread clears the mark
     let l = layout
     if (l.unread ?? []).contains(entry.key) { save(SideLayout.clearUnread(l, entry.key)) }
+    // and what was new in the main chat is seen; other sessions stay new until you open them
+    ChatLine.newSessions(entry, store: store).filter { $0.threadId == nil && $0.channelId == entry.channel?.id }.forEach(store.readSession)
     if let channel = entry.channel { path.append(channel); return }
     if case .agent(let agent) = entry.kind {
       action.run { path.append(try await store.dm(with: agent)) }
@@ -708,13 +644,16 @@ struct ChatAvatar: View {
 
   var body: some View {
     switch entry.kind {
-    case .agent(let a): AgentAvatar(agent: store.agent(a.id) ?? a, size: size, showStatus: false, chat: entry.channel?.id)
-    case .team(let c): TeamGhosts(agents: c.iconAgents(store.agents), seed: c.name, size: size, iconFileId: c.settings?.iconFileId).frame(width: size, height: size, alignment: .leading)
+    case .agent(let a):
+      let agent = store.agent(a.id) ?? a
+      if ChatLine.away(agent, store: store) { AwayBubble(agent: agent, size: size) }
+      else { AgentAvatar(agent: agent, size: size, showStatus: false, chat: entry.channel?.id) }
+    case .team(let c): TeamGhosts(agents: c.iconAgents(store.agents), seed: c.name, size: size, iconFileId: c.settings?.iconFileId, youAreIn: c.joined == true).frame(width: size, height: size, alignment: .leading)
     }
   }
 }
 
-/** A row (80pt): the bubble, its name and time, and up to two lines of what was said or what it's doing. */
+/** A row (72pt): the bubble, its name and time, and one line of what was said or what it's doing. */
 struct ChatRow: View {
   @Environment(Store.self) private var store
   var entry: ChatEntry
@@ -732,30 +671,26 @@ struct ChatRow: View {
 
   var body: some View {
     Button(action: open) {
-      HStack(spacing: 12) {
-        // needs you, or unread without a count: one blue dot on the bubble's top-left edge (web round 6)
-        ChatAvatar(entry: entry, size: 48)
-          .dotOnEdge(needs || (unread && entry.badge == 0) ? ChatDot.blue : nil, size: 11, glass: ChatDot.glass(entry, store: store))
-        VStack(alignment: .leading, spacing: 2) {
+      HStack(spacing: 14) {
+        ChatAvatar(entry: entry, size: 50)
+        VStack(alignment: .leading, spacing: 0) {
           HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(entry.name).font(.system(size: 17, weight: .semibold)).foregroundStyle(Palette.text).lineLimit(1)
             Spacer(minLength: 8)
             if muted { Image(systemName: "bell.slash").font(.system(size: 12)).foregroundStyle(Palette.faint).accessibilityLabel("Muted") }
-            if let at = entry.lastAt { Text(ChatList.timeText(at)).font(.system(size: 14)).foregroundStyle(Palette.muted) }
+            if let at = entry.lastAt { Text(ChatList.timeText(at)).font(.system(size: 13.5)).foregroundStyle(Palette.faint) }
           }
-          HStack(alignment: .top, spacing: 8) {
-            subtitle
+          HStack(spacing: 8) {
+            ChatRowLine(entry: entry, unread: unread)
             Spacer(minLength: 0)
-            if entry.badge > 0 { UnreadBadge(count: entry.badge) }
+            ChatRowMark(entry: entry, unread: unread, needs: needs)
           }
+          .frame(minHeight: 22)
         }
-        .frame(maxHeight: .infinity)
-        .overlay(alignment: .bottom) { Rectangle().fill(Palette.separator).frame(height: 0.5) }
         .opacity(muted ? 0.6 : 1)
       }
-      // avatars on x = 20, names on x = 80 (today's 12 pt gap after the 48 pt avatar), times and badges end 20 in from the screen edge
-      .padding(.leading, 8).padding(.trailing, 8)
-      .frame(height: 80)
+      .padding(.horizontal, 8).padding(.vertical, 8)
+      .frame(minHeight: 72)
       .contentShape(Rectangle())
     }
     .buttonStyle(.pressRow)
@@ -764,54 +699,18 @@ struct ChatRow: View {
     // board 11: the chat lifts as a small card (its name and what was said last) and everything else blurs
     .modifier(HoldIf(hold: onHold))
     .swipeActions(edge: .leading, allowsFullSwipe: false) {
-      if channel != nil { Button("Mark as read", systemImage: "checkmark") { action.run { try await store.readChannel(channel!.id) } }.tint(Palette.accent) }
+      if channel != nil {
+        Button("Mark as read", systemImage: "checkmark") {
+          ChatLine.newSessions(entry, store: store).forEach(store.readSession)
+          action.run { try await store.readChannel(channel!.id) }
+        }
+        .tint(Palette.accent)
+      }
     }
     .swipeActions(edge: .trailing, allowsFullSwipe: false) {
       muteButton.tint(.gray)
     }
     .managementAlert(action)
-  }
-
-  /** an agent is replying in this team right now */
-  private var workingHere: Agent? {
-    guard let id = channel?.id else { return nil }
-    return store.activityChannel.compactMap { agentId, ch in ch == id ? store.agent(agentId) : nil }.first { $0.status == .busy }
-  }
-
-  private static var line: Font { .system(size: 15) }
-
-  @ViewBuilder private var subtitle: some View {
-    if case .agent(let a) = entry.kind, (store.agent(a.id) ?? a).status == .busy {
-      let doing = store.activity[a.id].flatMap { $0 == "started" ? nil : $0 }
-      HStack(spacing: 6) {
-        WorkingDots(color: Palette.statusWorking)
-        Text(ActivityText.line(doing)).font(Self.line).foregroundStyle(Palette.statusWorkingText).lineLimit(1)
-      }
-    } else if let agent = workingHere {
-      HStack(spacing: 6) {
-        WorkingDots(color: Palette.statusWorking)
-        Text("\(agent.name) is working").font(Self.line).foregroundStyle(Palette.statusWorkingText).lineLimit(1)
-      }
-    } else if case .agent(let a) = entry.kind, let live = store.agent(a.id) ?? Optional(a), live.needsSignIn, let signIn = live.signIn {
-      Text("Needs sign-in · \(HarnessChoice.label(signIn.harness)) on \(signIn.where_)").font(Self.line).foregroundStyle(Palette.statusNeedsText).lineLimit(2)
-    } else if let waiting = needsApproval {
-      Text("Needs approval" + (waiting.isEmpty ? "" : " · \(waiting)")).font(Self.line).foregroundStyle(Palette.statusNeedsText).lineLimit(2)
-    } else if let line = channel.flatMap({ Loops.listLine($0) }), case .done = line {
-      // round 6: under the name is its last message, not where the chat stands (waiting on you lights the dot); done keeps its tick
-      HStack(alignment: .firstTextBaseline, spacing: 5) {
-        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.statusOnline).accessibilityLabel("Done")
-        Text(Self.mentioned(preview)).font(Self.line).foregroundStyle(Palette.muted).lineLimit(2)
-      }
-    } else {
-      Text(Self.mentioned(preview)).font(Self.line).foregroundStyle(Palette.muted).lineLimit(2)
-    }
-  }
-
-  /** the agents whose pending approvals wait on you here: "" when there is nothing to name, nil when nothing waits */
-  private var needsApproval: String? {
-    guard store.role != "guest", let id = channel?.id,
-          let waiting = store.pendingApprovals.first(where: { $0.channelId == id }) else { return nil }
-    return store.agent(waiting.agentId).map { entry.isTeam ? $0.name : "" } ?? ""
   }
 
   /** a preview with its @mentions in purple */
@@ -826,8 +725,6 @@ struct ChatRow: View {
     }
     return out
   }
-
-  private var preview: String { Self.line(entry, store: store) }
 
   /** the row's second line: what was said last, or what it does */
   static func line(_ entry: ChatEntry, store: Store) -> String {

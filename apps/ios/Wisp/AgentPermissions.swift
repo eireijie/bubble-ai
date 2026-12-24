@@ -1,128 +1,194 @@
 import SwiftUI
 
 /**
- * Permissions (agent-Permissions.dc.html): what an agent may do with files and commands on its
- * device (Read, Edit, Full access), what it asks you before doing (the organization's list), and,
- * read-only, which memory folders it can use and who its own folder is shared with.
+ * Permissions, as on the desktop: the app's own modes by its own names (else Read only, Can edit files,
+ * Full access), one picked; what the agent may do here; and what it asks you first about. A mode its
+ * device doesn't allow says why. Each change saves at once.
  */
 struct AgentPermissions: View {
   @Environment(Store.self) private var store
   var agent: Agent
-  @State private var access = AgentAccess.edit
-  @State private var loaded = false
-  @State private var memory: AgentMemoryAccess?
-  @State private var memoryError: String?
+  @State private var think = AgentThink()
+  /** the computer agents share, so the files line can say which kind it has */
+  @State private var sharedId: String?
   @State private var action = FormAction()
-  /** its harness's own modes and settings, as its device reports them */
-  @State private var catalog: AgentModels.Catalog?
-  @State private var pendingMode: String?
+  /** shows the tapped mode before the hub answers */
+  @State private var pending: String?
+  @State private var howTo: String?
 
   static let askBefore: [(key: String, title: String)] = [
     ("send", "Sending email or messages outside Bubble AI"), ("spend", "Buying or paying for anything"), ("delete", "Deleting files, data or accounts"),
     ("post", "Posting publicly"), ("signup", "Signing up for new accounts or services"), ("share", "Sharing files or private information outside Bubble AI"),
   ]
+  /** apps Bubble AI can keep the person's own plugins out of */
+  static let ownPluginApps = ["codex", "claude-code", "gemini"]
+  static let accessWords: [AgentAccess: String] = [.readOnly: "Looks at files, changes nothing", .edit: "Changes files in its own folder", .full: "Changes any file, runs any command"]
 
   private var current: Agent { store.agent(agent.id) ?? agent }
-  private var saved: AgentAccess { AgentAccess.from(current.settings?.access) }
   private var device: AgentNode? { store.nodes.first { $0.id == current.nodeId } }
+  private var canEdit: Bool { AgentHold.canEdit(store, current) }
+  private var app: String { HarnessChoice.label(current.harness) }
+  private var modes: [HarnessModeOption] { think.info?.catalog?.modes ?? [] }
 
   var body: some View {
-    AgentFrame(title: "Permissions", subtitle: current.name) {
-      CardCaption("On its device")
-      if let modes = catalog?.modes, !modes.isEmpty {
-        // its harness's own modes (Claude Code's Plan, Accept edits…) stand in for the three levels
-        let mode = pendingMode.flatMap { id in modes.first { $0.id == id } } ?? catalog?.mode(for: current.settings)
-        CardGroup {
-          PickerRow(title: "Mode", subtitle: mode?.description, options: modes.map { ($0.id, $0.label) }, selection: Binding(get: { mode?.id ?? "" }, set: { chooseMode($0) }), id: "permissions-mode")
-        }.disabled(!store.canManage || action.busy)
-      } else {
-        Segments(options: AgentAccess.allCases.map { ($0, AgentLine.accessChip($0)) }, selection: Binding(get: { access }, set: { choose($0) }), id: "permissions-access")
-          .disabled(!store.canManage || action.busy)
-        CardCaption(access == .full ? "Full access lets it change anything on the computer." : "\(access.label). \(access.body)")
-      }
-      CardCaption(access.scope(name: current.name, handle: current.handle, device: device?.name))
-      if access == .full {
-        AgentCard {
-          Label("The agent can run any command as the device's user. The device must opt in with bubble-ai node start --allow-full-access; otherwise it runs with edit access.", systemImage: "exclamationmark.shield")
-            .font(.system(size: 13)).foregroundStyle(Palette.red)
-        }
-      }
+    KitPage("Permissions", spacing: 22) {
+      choices
       AgentError(text: action.error)
-
-      if let options = catalog?.options, !options.isEmpty {
-        CardCaption("\(HarnessChoice.label(current.harness)) settings")
-        CardGroup {
-          ForEach(options) { option in
-            HarnessOptionRow(option: option, value: current.settings?.harnessSettings?[option.id], disabled: !store.canManage || action.busy) { setSetting(option.id, $0) }
-          }
-        }
-        CardCaption("Only for @\(current.handle).")
+      here
+      if let why = think.loadError {
+        AgentError(text: why)
+        KitPill(title: "Try again") { Task { await think.load(store, agent.id) } }.padding(.horizontal, 16)
       }
-
-      CardCaption("Ask me before")
-      if let policy = store.agentPolicy {
-        CardGroup {
-          ForEach(Self.askBefore, id: \.key) { item in
-            SwitchRow(title: item.title, isOn: Binding(get: { policy.askBefore.contains(item.key) }, set: { setAsk(item.key, $0) }), id: "ask-\(item.key)")
-          }
-        }.disabled(!store.isOwner || action.busy)
-        CardCaption(store.isOwner ? "For every agent here. Asks show up in your Inbox." : "Only owners can change these.")
-      } else {
-        AgentCard { Text("Asks show up in your Inbox and as a card in chat.").font(.system(size: 15)).foregroundStyle(Palette.muted) }
-      }
-
-      CardCaption("In memory")
-      if let memory {
-        let rules = memory.rules.sorted { $0.path.lowercased() < $1.path.lowercased() }
-        CardGroup {
-          ForEach(rules, id: \.rowId) { rule in ruleRow(rule) }
-          RowLabel(title: "Its folder is shared with", subtitle: sharedWith(memory), chevron: false)
-          RowLabel(title: "Personality", subtitle: current.settings?.soulLocked == true ? "Locked: only people can edit it" : "It can refine its own personality", chevron: false)
-          RowLabel(title: "Instructions", chevron: false)
-        }
-        CardCaption("Folders and notes it can use. Share more from Memory.")
-      } else if let memoryError {
-        AgentError(text: memoryError)
-        PillButton(title: "Try again", kind: .secondary) { Task { await loadMemory() } }
-      } else {
-        ProgressView().frame(maxWidth: .infinity)
-      }
+      asks
     }
-    .task {
-      if !loaded { access = saved; loaded = true }
-      catalog = try? await store.agentModels(agent.id).catalog
+    .task(id: AgentThink.key(current)) {
+      await think.load(store, agent.id)
+      sharedId = (try? await store.computerSettings())?.sharedComputerId
       try? await store.refreshAgentPolicy()
-      await loadMemory()
-    }
-    .onChange(of: current.settings?.access) { old, new in
-      // follow a change made elsewhere, unless this screen has its own edit pending
-      if access == AgentAccess.from(old) { access = AgentAccess.from(new) }
     }
   }
 
-  private func choose(_ level: AgentAccess) {
-    guard level != access else { return }
-    let before = access
-    access = level
+  // MARK: the modes
+
+  @ViewBuilder private var choices: some View {
+    let access = AgentAccess.from(current.settings?.access)
+    let mode = pending ?? think.info?.catalog?.mode(for: current.settings)?.id
+    VStack(spacing: 0) {
+      KitCaption(modes.isEmpty ? "Files and commands" : "How \(app) asks")
+      if think.loaded {
+        KitCard(inset: 16) {
+          if modes.isEmpty {
+            ForEach(AgentAccess.allCases) { level in
+              choice(level.rawValue, level.label, Self.accessWords[level], level, on: (pending ?? access.rawValue) == level.rawValue) {
+                save(level.rawValue, ["access": AnyEncodable(level.rawValue)])
+              }
+            }
+          } else {
+            ForEach(modes) { m in
+              choice(m.id, m.label, m.description, AgentAccess.from(m.access), on: mode == m.id) {
+                save(m.id, ["mode": AnyEncodable(m.id), "access": AnyEncodable(m.access)])
+              }
+            }
+          }
+        }
+      }
+      if access == .full, block(.full) == nil {
+        Text("It can change anything\(device.map { " on \($0.name)" } ?? "").")
+          .font(.system(size: 14)).foregroundStyle(Palette.statusNeeds).padding(.horizontal, 16).padding(.top, 8)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+  }
+
+  private func block(_ level: AgentAccess) -> String? {
+    AccessReach.block(level, agent: current, device: device?.name, fullAccess: device?.capabilities?.fullAccess)
+  }
+
+  @ViewBuilder private func choice(_ id: String, _ title: String, _ words: String?, _ level: AgentAccess, on: Bool, pick: @escaping () -> Void) -> some View {
+    let why = block(level)
+    if canEdit || on {
+      VStack(spacing: 0) {
+        Button {
+          if why != nil { howTo = howTo == id ? nil : id } else if !on { pick() }
+        } label: {
+          KitRow(title, sub: why ?? words, subColor: why != nil && on ? Palette.statusNeeds : Palette.faint, minHeight: 52, leading: { EmptyView() }) {
+            if on { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.accent) }
+          }
+          .opacity(why != nil && !on ? 0.6 : 1)
+        }
+        .buttonStyle(.plain).disabled(!canEdit || action.busy)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier("permissions-\(id)")
+        if howTo == id, why != nil, let device {
+          VStack(alignment: .leading, spacing: 6) {
+            Text("Run this on \(device.name) to turn it on:").font(.system(size: 13.5)).foregroundStyle(Palette.muted)
+            Text("bubble-ai node start --allow-full-access").font(.system(size: 13, design: .monospaced)).foregroundStyle(Palette.text).textSelection(.enabled)
+            Button("Copy") { UIPasteboard.general.string = "bubble-ai node start --allow-full-access" }
+              .font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text).frame(minHeight: 44).buttonStyle(.plain)
+          }
+          .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 4)
+        }
+      }
+    }
+  }
+
+  // MARK: here
+
+  private var here: some View {
+    let access = AgentAccess.from(current.settings?.access)
+    let computer = store.computers.first { $0.id == current.computerId }
+    let reach = AccessReach.files(access, device: device?.name, computer: computer.map { $0.id == sharedId ? "shared" : $0.kind == "vm" ? "own" : "" }, handle: current.handle)
+    let who = AgentLine.respond(current, device: device)
+    return VStack(spacing: 0) {
+      KitCaption("What it may do here")
+      KitCard {
+        if AgentShortList.canAsk(store, current) {
+          AgentLink(symbol: "bubble.left", title: "Who it answers", value: who, id: "permissions-who") { AgentWhoPage(agent: current) }
+        } else {
+          KitRow("bubble.left", "Who it answers", value: who, end: .none)
+        }
+        if !Readiness.runsOutside(current.harness) {
+          KitRow("folder", "Files it can change", value: reach.value, sub: reach.path, end: .none)
+        }
+        KitSwitch("square.and.pencil", "Change who it is", sub: "Rewrites its own personality", isOn: Binding(get: { current.settings?.soulLocked != true }, set: { on in
+          save(nil, ["soulLocked": AnyEncodable(!on)])
+        }))
+        .disabled(!canEdit || action.busy).accessibilityIdentifier("permissions-soul")
+        helpers
+        if Self.ownPluginApps.contains(current.harness), device?.mine == true {
+          KitSwitch("puzzlepiece", "Use your own \(app) plugins", sub: "They can skip asking you", isOn: Binding(get: { current.settings?.ownPlugins == true }, set: { on in
+            save(nil, ["ownPlugins": AnyEncodable(on)])
+          }))
+          .disabled(!canEdit || action.busy).accessibilityIdentifier("permissions-plugins")
+        }
+        AgentLink(symbol: "book", title: "Notes it can use", id: "permissions-notes") { AgentNotesAccessPage(agent: current) }
+      }
+    }
+  }
+
+  private var helpers: some View {
+    let now = current.settings?.subAgents
+    let label = now == true ? "On" : now == false ? "Off" : "Default"
+    return Menu {
+      ForEach([(nil, "Workspace default"), (true, "On"), (false, "Off")] as [(Bool?, String)], id: \.1) { value, title in
+        Button {
+          save(nil, ["subAgents": value.map { AnyEncodable($0) } ?? .null])
+        } label: {
+          if now == value { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
+      }
+    } label: {
+      KitRow("person.2", "Make helpers of its own", value: label, end: canEdit ? .menu : .none)
+    }
+    .menuOrder(.fixed)
+    .disabled(!canEdit || action.busy)
+    .accessibilityIdentifier("permissions-helpers")
+  }
+
+  // MARK: ask first
+
+  @ViewBuilder private var asks: some View {
+    if let policy = store.agentPolicy {
+      VStack(spacing: 0) {
+        KitCaption(store.isOwner ? "Every agent asks you first before" : "Every agent asks first before (owners change this)")
+        KitCard(inset: 16) {
+          ForEach(Self.askBefore, id: \.key) { item in
+            KitSwitch(nil, item.title, isOn: Binding(get: { policy.askBefore.contains(item.key) }, set: { setAsk(item.key, $0) }))
+              .accessibilityIdentifier("ask-\(item.key)")
+          }
+        }
+        .disabled(!store.isOwner || action.busy)
+      }
+    }
+  }
+
+  private func save(_ mode: String?, _ settings: Fields) {
+    pending = mode
     action.run {
-      do { _ = try await store.updateAgent(current.id, ["settings": AnyEncodable(["access": level.rawValue])]) }
-      catch { access = before; throw error }
+      defer { pending = nil }
+      _ = try await store.updateAgent(current.id, ["settings": AnyEncodable(settings)])
     }
-  }
-
-  /** A mode sets the access it counts as; the hub keeps the two together. */
-  private func chooseMode(_ id: String) {
-    guard !id.isEmpty, id != catalog?.mode(for: current.settings)?.id else { return }
-    pendingMode = id
-    action.run {
-      defer { pendingMode = nil }
-      let agent = try await store.updateAgent(current.id, ["settings": AnyEncodable(["mode": id])])
-      access = AgentAccess.from(agent.settings?.access)
-    }
-  }
-
-  private func setSetting(_ id: String, _ value: JSONAny) {
-    action.run { _ = try await store.updateAgent(current.id, ["settings": AnyEncodable(["harnessSettings": [id: value]])]) }
   }
 
   private func setAsk(_ key: String, _ on: Bool) {
@@ -132,17 +198,62 @@ struct AgentPermissions: View {
     let next = policy
     action.run { try await store.saveAgentPolicy(next) }
   }
+}
+
+/** The desktop's rules for a mode a device won't give, and the files each access reaches (agentPages.ts). */
+enum AccessReach {
+  /** The device turns full access on itself, and runs it at "Can edit files" until then. */
+  static func block(_ level: AgentAccess, agent: Agent, device: String?, fullAccess: Bool?) -> String? {
+    let inOwnComputer = Readiness.runsInVm(agent.harness) && agent.settings?.runIn == "computer" && agent.computerId != nil
+    guard level == .full, fullAccess == false, !inOwnComputer, let device else { return nil }
+    return "Full access is off on \(device)"
+  }
+
+  /** `computer`: "shared", "own" (a computer to itself) or nil */
+  static func files(_ access: AgentAccess, device: String?, computer: String?, handle: String) -> (value: String, path: String?) {
+    guard let device else { return ("None yet", nil) }
+    switch access {
+    case .readOnly: return ("Only reads", nil)
+    case .full: return (computer == "own" ? "Any file there" : "Any file on \(device)", nil)
+    case .edit:
+      if computer == "own" { return ("Its computer's files", "~/files") }
+      return ("Its own folder", computer == "shared" ? "~/files/\(handle) on the shared computer" : "~/.bubble-ai/agents/\(handle) on \(device)")
+    }
+  }
+}
+
+/** Which notes and folders it can use, and who its own folder is shared with. */
+struct AgentNotesAccessPage: View {
+  @Environment(Store.self) private var store
+  var agent: Agent
+  @State private var memory: AgentMemoryAccess?
+  @State private var memoryError: String?
+
+  private var current: Agent { store.agent(agent.id) ?? agent }
+
+  var body: some View {
+    KitPage("Notes it can use", spacing: 20) {
+      if let memory {
+        KitCard(inset: 16) {
+          ForEach(memory.rules.sorted { $0.path.lowercased() < $1.path.lowercased() }, id: \.rowId) { rule in ruleRow(rule) }
+          KitRow("Its folder is shared with", sub: sharedWith(memory), leading: { EmptyView() }) { EmptyView() }
+          KitRow("Personality", sub: current.settings?.soulLocked == true ? "Only people can edit it" : "It can refine it", leading: { EmptyView() }) { EmptyView() }
+          KitRow("Instructions", leading: { EmptyView() }) { EmptyView() }
+        }
+        Text("Share more from Memory.").font(.system(size: 14)).foregroundStyle(Palette.muted).padding(.horizontal, 16)
+      } else if let memoryError {
+        AgentError(text: memoryError)
+        KitPill(title: "Try again") { Task { await load() } }.padding(.horizontal, 16)
+      } else {
+        ProgressView().frame(maxWidth: .infinity)
+      }
+    }
+    .task { await load() }
+  }
 
   private func ruleRow(_ rule: AgentMemoryRule) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(AccessText.path(rule.path, agents: store.agents, members: store.members)).font(.system(size: 15)).foregroundStyle(Palette.text)
-      HStack(spacing: 6) {
-        Text(AccessText.level(rule.level)).foregroundStyle(rule.level == "none" ? Palette.faint : Palette.muted)
-        if let via = via(rule) { Text(via).foregroundStyle(Palette.faint) }
-        if rule.startup == true { Label("loads at startup", systemImage: "pin").foregroundStyle(Palette.faint) }
-      }.font(.system(size: 13))
-    }
-    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 10)
+    let parts = [AccessText.level(rule.level), via(rule), rule.startup == true ? "loads at startup" : nil].compactMap { $0 }
+    return KitRow(AccessText.path(rule.path, agents: store.agents, members: store.members), sub: parts.joined(separator: " · "), leading: { EmptyView() }) { EmptyView() }
   }
 
   private func via(_ rule: AgentMemoryRule) -> String? {
@@ -163,7 +274,7 @@ struct AgentPermissions: View {
     }.joined(separator: ", ")
   }
 
-  private func loadMemory() async {
+  private func load() async {
     do { memory = try await store.agentMemoryAccess(agent.id); memoryError = nil }
     catch { memoryError = error.localizedDescription }
   }

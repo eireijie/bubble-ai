@@ -45,7 +45,8 @@ struct RevealEye: View {
         .font(.system(size: 15))
         .foregroundStyle(Palette.faint)
         .frame(width: 28, height: 24)
-        .contentShape(Rectangle())
+        // small to look at, a full finger to press
+        .contentShape(Rectangle().inset(by: -10))
     }
     .buttonStyle(.plain)
     .accessibilityLabel(shown ? "Hide password" : "Show password")

@@ -74,6 +74,8 @@ final class Store {
   /** bumped per channel when one of its requests moves through the team's steps */
   var flowVersions: [String: Int] = [:]
   var memoryVersion = 0
+  /** bumps when a file or folder in the Vault changed, here or anywhere else */
+  var driveVersion = 0
   /** bumps when a model connection is added, renamed, removed, renewed or reports plan usage */
   var modelsVersion = 0
   var agents: [Agent] = [] {
@@ -83,6 +85,8 @@ final class Store {
   var members: [Member] = []
   var computers: [Computer] = []
   var approvals: [Approval] = []
+  /** what agents are working on: each session, live (AgentSessions.swift) */
+  let work = SessionList()
   /** top-level messages per channel, oldest first */
   var messages: [String: [Message]] = [:]
   /** replies per thread root (a reply can be the root of a sub-thread) */
@@ -108,6 +112,13 @@ final class Store {
   /** the run each working agent is on, so it can be stopped */
   var activityRun: [String: String] = [:]
   var activitySince: [String: Date] = [:]
+  /**
+   * Each run and where it works (SessionRuns.swift): an agent can have several at once. A chat reads this,
+   * which changes only when a run starts, moves or ends.
+   */
+  var runPlaces: [RunPlace] = []
+  /** what each of those runs is doing; nothing draws from it directly */
+  @ObservationIgnored var runNow: [String: RunNow] = [:]
   /** replies being written right now, by run, until the posted message replaces them */
   var liveRuns: [String: LiveRun] = [:] {
     didSet {
@@ -269,13 +280,13 @@ final class Store {
     me = nil
     workspace = nil
     features = .everything; orgs = []; agentDefaults = nil
-    activitySteps = [:]; activityRun = [:]; activitySince = [:]
+    activitySteps = [:]; activityRun = [:]; activitySince = [:]; clearRuns()
     sections = []; nodes = []; teams = []; syncError = nil
     onboarding = nil; allowance = nil
     tasks = []; notes = []; profiles = [:]; routines = []; backgrounds = [:]
     skills = []; connectors = []; sessions = []; invites = []; prefs = nil
     taskLead = nil; taskLeadOverride = nil; memoryStorage = nil; agentPolicy = nil; apple = nil
-    channels = []; agents = []; members = []; computers = []; screenCodes = [:]; approvals = []
+    channels = []; agents = []; members = []; computers = []; screenCodes = [:]; approvals = []; work.clear(); Self.forgetFiles()
     messages = [:]; threads = [:]; roots = [:]; replyCounts = [:]; activity = [:]; activityChannel = [:]
     activityThread = [:]; activityPath = [:]; discussions = [:]
     openChannel = nil; openThreads = [:]
@@ -314,6 +325,8 @@ final class Store {
       await refreshComputers()
       guard gen == session else { return }
       await refreshApprovals()
+      guard gen == session else { return }
+      await refreshWork()
       guard gen == session else { return }
       await refreshOrgs()
       guard gen == session else { return }
@@ -415,7 +428,8 @@ final class Store {
   }
 
   private func recordCompletions(previous: [Agent]) {
-    let statuses = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0.status) })
+    // the first one wins: Dictionary(uniqueKeysWithValues:) traps on an id the hub sent twice
+    let statuses = Dictionary(previous.map { ($0.id, $0.status) }, uniquingKeysWith: { first, _ in first })
     completedUntil = completedUntil.filter { id, _ in agents.contains { $0.id == id && $0.status == .online } }
     for agent in agents where agent.status == .online && statuses[agent.id] == .busy {
       let until = Date().addingTimeInterval(4)
@@ -442,7 +456,7 @@ final class Store {
   func send(_ text: String, in channelId: String, thread: String? = nil, files: [String] = [], replyTo: String? = nil) async throws {
     struct Body: Encodable { var body: String; var threadId: String?; var fileIds: [String]; var replyToId: String? }
     // its bubble turns to you and gets to work as you send (BubbleMotion.swift)
-    if let ch = channels.first(where: { $0.id == channelId }), let agent = dmAgent(ch), agent.status != .offline {
+    if let ch = channels.first(where: { $0.id == channelId }), let agent = dmAgent(ch), agent.status != .offline, thread == nil {
       BubbleDirector.shared.sent(agent: agent.id, channel: channelId, store: self)
     }
     let m: Message = try await fetch { try await $0.post("/api/channels/\(channelId)/messages", Body(body: text, threadId: thread, fileIds: files, replyToId: replyTo)) }
@@ -651,8 +665,15 @@ final class Store {
   /** Events missed while offline aren't replayed. Reload every collection those events maintain. */
   func refreshAfterReconnect() async {
     let gen = session
-    activity = [:]; activityChannel = [:]; activityThread = [:]; activityPath = [:]
-    activitySteps = [:]; activityRun = [:]; activitySince = [:]
+    // only what isn't empty already: writing [:] over [:] still redraws everything that reads it (see Store.note)
+    if !activity.isEmpty { activity = [:] }
+    if !activityChannel.isEmpty { activityChannel = [:] }
+    if !activityThread.isEmpty { activityThread = [:] }
+    if !activityPath.isEmpty { activityPath = [:] }
+    if !activitySteps.isEmpty { activitySteps = [:] }
+    if !activityRun.isEmpty { activityRun = [:] }
+    if !activitySince.isEmpty { activitySince = [:] }
+    clearRuns()
     func refresh(_ work: () async throws -> Void) async {
       guard gen == session else { return }
       do { try await work() }
@@ -674,6 +695,7 @@ final class Store {
     await refresh { await refreshOpen() }
     await refresh { await refreshComputers() }
     await refresh { await refreshApprovals() }
+    await refresh { await refreshWork() }
     await refresh { try await refreshTaskLead() }
     await refresh { try await refreshTasks() }
     await refresh { try await refreshRoutines() }
@@ -725,6 +747,7 @@ final class Store {
     var threadPath: [String]?
     var event: E
   }
+  private struct SessionEvent: Decodable { struct S: Decodable { var runId: String; var state: String }; var session: S? }
   private struct FeaturesEvent: Decodable { var features: Features }
   private struct ReactionsEvent: Decodable { var messageId: String; var channelId: String; var threadId: String?; var reactions: [Reaction] }
   private struct ComputerEvent: Decodable { var computer: Computer }
@@ -762,20 +785,30 @@ final class Store {
    * reply, and writing the same value back still tells SwiftUI it changed: the open chat reads these, so each
    * chunk redrew its whole message list.
    */
-  private func note<V: Equatable>(_ values: ReferenceWritableKeyPath<Store, [String: V]>, _ agentId: String, _ value: V?) {
+  func note<V: Equatable>(_ values: ReferenceWritableKeyPath<Store, [String: V]>, _ agentId: String, _ value: V?) {
     if self[keyPath: values][agentId] != value { self[keyPath: values][agentId] = value }
   }
 
   func handle(_ data: Data) {
     guard let env = try? Wire.decoder.decode(Envelope.self, from: data) else { return }
     let d = Wire.decoder
+    if env.type.hasPrefix("session_"), work.handle(env.type, data) {
+      if env.type == "session_changed", let e = try? d.decode(SessionEvent.self, from: data), let s = e.session {
+        // paused, stopped or done: that run shows nowhere any more, whatever else its agent is on
+        // (waiting on you is not over: its run is still there)
+        if ["paused", "done", "failed", "stopped"].contains(s.state) { endRun(s.runId) }
+      }
+      WidgetSync.shared.changed()
+      return
+    }
     // what widgets show: agents' states, what's waiting on you and custom widgets
-    if ["message", "approval", "agent_status", "session_changed", "session_removed", "widgets_changed", "computer", "computer_removed", "agents_changed"].contains(env.type) { WidgetSync.shared.changed() }
+    if ["message", "approval", "agent_status", "widgets_changed", "computer", "computer_removed", "agents_changed"].contains(env.type) { WidgetSync.shared.changed() }
     switch env.type {
     case "ready":
       connected = true
       retry = 0
       liveRuns = [:]
+      clearRuns()
       // the first connect follows a full load; only a reconnect has events to catch up on
       if connectedOnce { Task { await refreshAfterReconnect(); await checkHubUpdated() } }
       else {
@@ -785,23 +818,23 @@ final class Store {
           do { try await refreshAgents(); try await refreshManagement() } catch { recordSyncError(error) }
           await refreshChannels()
           await refreshOpen()
+          await refreshWork()
         }
       }
     case "message":
       guard let e = try? d.decode(MessageEvent.self, from: data) else { return }
       insert(e.message)
       // bubbles react: its reply landed (or it messaged you), or you sent from another device
+      // a session's own words stay in the session: the chat's bubble doesn't act them out
+      let onChat = showsOnChat(e.message.channelId, thread: e.message.threadId)
       if e.message.author.kind == .agent {
-        BubbleDirector.shared.landed(agent: e.message.author.id, channel: e.message.channelId, inFront: openChannel == e.message.channelId, store: self)
-      } else if e.message.author == Actor(kind: .user, id: me?.id ?? ""), let ch = channels.first(where: { $0.id == e.message.channelId }), let agent = dmAgent(ch), agent.status != .offline {
+        if onChat { BubbleDirector.shared.landed(agent: e.message.author.id, channel: e.message.channelId, inFront: openChannel == e.message.channelId, store: self) }
+      } else if onChat, e.message.author == Actor(kind: .user, id: me?.id ?? ""), let ch = channels.first(where: { $0.id == e.message.channelId }), let agent = dmAgent(ch), agent.status != .offline {
         BubbleDirector.shared.sent(agent: agent.id, channel: ch.id, store: self)
       }
       if e.message.author.kind == .agent {
-        clearLive(agent: e.message.author.id, channel: e.message.channelId)
-        activity[e.message.author.id] = nil
-        activityChannel[e.message.author.id] = nil
-        activityThread[e.message.author.id] = nil
-        activityPath[e.message.author.id] = nil
+        clearLive(agent: e.message.author.id, channel: e.message.channelId, thread: e.message.threadId)
+        leftRun(agent: e.message.author.id, channel: e.message.channelId, thread: e.message.threadId)
       }
       let mine = e.message.author == Actor(kind: .user, id: me?.id ?? "") || e.message.author.id == "system"
       if !mine, let i = channels.firstIndex(where: { $0.id == e.message.channelId }) {
@@ -835,43 +868,33 @@ final class Store {
       agents[i].status = e.status
       if e.status != .busy {
         clearLive(agent: e.agentId)
-        activity[e.agentId] = nil
-        activityChannel[e.agentId] = nil
-        activityThread[e.agentId] = nil
-        activityPath[e.agentId] = nil
-        activitySteps[e.agentId] = nil
-        activityRun[e.agentId] = nil
-        activitySince[e.agentId] = nil
+        endRuns(agent: e.agentId)
       } else if activitySince[e.agentId] == nil {
         activitySince[e.agentId] = Date()
       }
     case "run_event":
       guard let e = try? d.decode(RunEvent.self, from: data) else { return }
       onCallRunEvent?(CallRunEvent(runId: e.runId, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text, tool: e.event.name, file: e.event.file, detail: e.event.query.map { String($0.prefix(60)) }))
-      note(\.activityChannel, e.agentId, e.channelId)
-      note(\.activityThread, e.agentId, e.threadId)
-      note(\.activityPath, e.agentId, e.threadPath ?? [])
-      if let run = e.runId, activityRun[e.agentId] != run {
-        activityRun[e.agentId] = run
-        activitySteps[e.agentId] = []
-        // a new run here: its bubble gets to work if it isn't already
+      // an event without a run id is that place's one run
+      let run = e.runId ?? "\(e.agentId)/\(e.channelId)/\(e.threadId ?? "")"
+      // a new run here: its bubble gets to work if it isn't already
+      if trackRun(RunPlace(runId: run, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, path: e.threadPath ?? [])),
+         showsOnChat(e.channelId, thread: e.threadId) {
         BubbleDirector.shared.runSeen(agent: e.agentId, channel: e.channelId, store: self)
-        activitySince[e.agentId] = Date()
       }
-      if let run = e.runId {
-        applyLive(runId: run, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text ?? e.event.message, tool: e.event.name, file: e.event.file)
+      if let id = e.runId {
+        applyLive(runId: id, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text ?? e.event.message, tool: e.event.name, file: e.event.file)
       }
       switch e.event.type {
       case "status":
-        note(\.activity, e.agentId, e.event.text)
-        if let text = e.event.text, text != "started" { addStep(text, for: e.agentId) }
+        noteRun(run, activity: e.event.text, step: e.event.text == "started" ? nil : e.event.text)
       case "tool_call":
         let line = CallActivity.line(tool: e.event.name ?? "", file: e.event.file)
-        note(\.activity, e.agentId, line)
-        addStep(line, for: e.agentId)
-      case "text": note(\.activity, e.agentId, "Writing…")
+        noteRun(run, activity: line, step: line)
+      case "text": noteRun(run, activity: "Writing…", step: nil)
       default: break
       }
+      projectRun(e.agentId)
     case "features":
       if let e = try? d.decode(FeaturesEvent.self, from: data) { features = e.features }
     case "reactions":
@@ -923,6 +946,8 @@ final class Store {
       modelsVersion += 1
     case "widgets_changed":
       widgetsVersion += 1
+    case "drive_changed":
+      driveVersion += 1
     case "memory_changed":
       memoryVersion += 1
       Task { do { try await refreshNotes() } catch { recordSyncError(error) } }
@@ -938,14 +963,9 @@ final class Store {
     }
   }
 
-  private func addStep(_ text: String, for agentId: String) {
-    var steps = activitySteps[agentId] ?? []
-    guard steps.last != text else { return }
-    steps.append(text)
-    activitySteps[agentId] = Array(steps.suffix(30))
-  }
-
   private func insert(_ m: Message) {
+    // a session's first message is its own thread's root, not a reply to it and not part of the chat
+    if m.threadId == m.id { roots[m.id] = m; return }
     if let root = m.threadId {
       let cached = threads[root]?.contains { $0.id == m.id } == true
       let unseen = seenReplies.insert(m.id).inserted && !cached && !removedReplies.contains(m.id)

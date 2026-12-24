@@ -22,10 +22,10 @@ struct MemoryFolderView: View {
       return rest.contains("/") ? rest.components(separatedBy: "/").first : nil
     })).sorted()
   }
-  private var title: String { folder.isEmpty ? "Memory" : folderName((folder as NSString).lastPathComponent, in: (folder as NSString).deletingLastPathComponent) }
+  private var title: String { folder.isEmpty ? "Notes" : folderName((folder as NSString).lastPathComponent, in: (folder as NSString).deletingLastPathComponent) }
   private var crumbs: [String] {
     let parts = folder.components(separatedBy: "/").filter { !$0.isEmpty }
-    return ["Memory"] + parts.enumerated().map { i, seg in store.folderLabel(seg, parent: i > 0 ? parts[i - 1] : "") }
+    return ["Vault"] + parts.enumerated().map { i, seg in store.folderLabel(seg, parent: i > 0 ? parts[i - 1] : "") }
   }
 
   var body: some View {
@@ -83,7 +83,7 @@ struct MemoryFolderView: View {
   }
   private func noteRow(_ note: MemoryNote) -> some View {
     NavigationLink { NoteView(path: note.path) } label: {
-      RowLabel(title: noteTitle(note.path), subtitle: note.updatedText.map { "Edited \($0)" } ?? note.snippet.map { $0.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression) }) {
+      RowLabel(title: vaultFileName(note.path), subtitle: note.updatedText.map { "Edited \($0)" } ?? note.snippet.map { $0.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression) }) {
         Image(systemName: "doc.text").font(.system(size: 18)).foregroundStyle(Palette.muted)
       }
     }.buttonStyle(.plain).accessibilityIdentifier("note-row")
@@ -103,6 +103,9 @@ struct NoteView: View {
   @Environment(Store.self) private var store
   @Environment(\.dismiss) private var dismiss
   @State var path: String
+  /** open straight into editing (AGENTS.md from the Vault) */
+  var editFirst = false
+  @State private var editedFirst = false
   @State private var note: MemoryNote?
   @State private var editing = false
   @State private var actions = false
@@ -222,6 +225,7 @@ struct NoteView: View {
         if !Task.isCancelled {
           note = loaded; unavailable = false; action.error = nil
           if !loaded.editable { editing = false }
+          else if editFirst && !editedFirst { editedFirst = true; editing = true }
         }
       } catch {
         guard !Task.isCancelled else { return }
@@ -254,9 +258,9 @@ struct NoteView: View {
 
   private func openNoteInObsidian() {
     if let root = store.memoryStorage?.path, let url = ObsidianLink.url(root: root, note: path) {
-      UIApplication.shared.open(url) { ok in if !ok { Task { @MainActor in action.error = "Obsidian isn't on this iPhone. Use “On another computer” in Memory's Obsidian and storage." } } }
+      UIApplication.shared.open(url) { ok in if !ok { Task { @MainActor in action.error = "Obsidian isn't on this iPhone. Use “On another computer” in the Vault's Obsidian and storage." } } }
     } else {
-      action.error = "Open Memory's Obsidian and storage to set up Obsidian."
+      action.error = "Open the Vault's Obsidian and storage to set up Obsidian."
     }
   }
 

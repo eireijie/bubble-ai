@@ -89,7 +89,7 @@ final class TourTests: XCTestCase {
 
   func testSummaryLine() {
     let p = LearnProgress(seen: ["write", "slash"], started: true)
-    XCTAssertEqual(Tour.summary(p), "2 of 4 seen · next: Blue dot = your turn")
+    XCTAssertEqual(Tour.summary(p), "2 of 4 seen · next: Dot = your turn")
     XCTAssertEqual(Tour.summary(LearnProgress(seen: stops.map(\.id))), "All 4 seen")
   }
 

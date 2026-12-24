@@ -19,6 +19,8 @@ struct DeviceCapabilities: Decodable, Hashable {
   var rustdesk: RustDesk?
   /** other remote desktop apps found on the device, to suggest first */
   var remoteApps: [String]?
+  /** whether agents may have full access on it (decided at the device) */
+  var fullAccess: Bool?
 
   var osName: String {
     switch platform {
@@ -32,7 +34,7 @@ struct DeviceCapabilities: Decodable, Hashable {
 
 /** A remote desktop app a device's owner already uses (REMOTE_APPS in packages/core/src/computers.ts). */
 enum RemoteApp: String, CaseIterable, Codable, Identifiable {
-  case teamviewer, anydesk, chrome, rdp, screenSharing = "screen-sharing", vnc, other
+  case rustdesk, teamviewer, anydesk, chrome, rdp, screenSharing = "screen-sharing", vnc, other
   var id: String { rawValue }
 
   /** An app a newer hub knows and this one doesn't still shows, as another app. */
@@ -44,6 +46,7 @@ enum RemoteApp: String, CaseIterable, Codable, Identifiable {
 
   var label: String {
     switch self {
+    case .rustdesk: "RustDesk"
     case .teamviewer: "TeamViewer"
     case .anydesk: "AnyDesk"
     case .chrome: "Chrome Remote Desktop"
@@ -56,7 +59,7 @@ enum RemoteApp: String, CaseIterable, Codable, Identifiable {
 
   var field: Field {
     switch self {
-    case .teamviewer, .anydesk: .id
+    case .rustdesk, .teamviewer, .anydesk: .id
     case .rdp, .screenSharing, .vnc: .address
     case .chrome, .other: .link
     }
@@ -112,6 +115,7 @@ struct OwnRemoteDesktop: Codable, Hashable {
     let v = value
     let link: String?
     switch app {
+    case .rustdesk: link = "rustdesk://\(v)"
     case .anydesk: link = "anydesk:\(v)"
     case .teamviewer: link = v.allSatisfy(\.isASCIIDigit) ? "teamviewer10://control?device=\(v)" : nil
     case .rdp: link = "rdp://full%20address=s:\(v)"
@@ -124,6 +128,23 @@ struct OwnRemoteDesktop: Codable, Hashable {
 }
 
 enum DeviceText {
+  /** "this Mac", "this PC", else "this computer". */
+  static func word(_ platform: String?) -> String { platform == "darwin" ? "Mac" : platform == "win32" ? "PC" : "computer" }
+
+  /** What stands between a device and running agents' own computers, in a few words (the desktop's setupNeed). */
+  static func setupNeed(_ platform: String?, _ detail: String?) -> String {
+    let detail = detail ?? ""
+    if detail.range(of: "not running", options: .caseInsensitive) != nil {
+      return "Start \(detail.range(of: "podman", options: .caseInsensitive) != nil ? "Podman" : "Docker") first"
+    }
+    switch platform {
+    case "darwin": return "Needs Docker or Apple's container tool first"
+    case "win32": return "Needs Docker Desktop first"
+    case .some: return "Needs Docker or Podman first"
+    case nil: return detail.isEmpty ? "Can't yet" : detail
+    }
+  }
+
   /** "482117903" → "482 117 903", the way RustDesk shows an ID. */
   static func rustdeskID(_ id: String) -> String {
     guard !id.isEmpty, id.allSatisfy(\.isASCIIDigit) else { return id }
@@ -139,6 +160,89 @@ enum DeviceText {
   static func rustdeskLink(_ id: String) -> URL? {
     guard OwnRemoteDesktop.matches(id, .id) else { return nil }
     return URL(string: "rustdesk://\(id)")
+  }
+}
+
+extension RemoteApp {
+  /** The four with a row of their own on a device's page; the rest are behind "…". */
+  static let main: [RemoteApp] = [.rustdesk, .teamviewer, .anydesk, .chrome]
+  static let others: [RemoteApp] = [.rdp, .screenSharing, .vnc, .other]
+
+  /** Its iPhone app in the App Store. Chrome Remote Desktop has none: it opens in the browser. */
+  var appStore: URL? {
+    let id: String? = switch self {
+    case .rustdesk: "1581225015"
+    case .teamviewer: "692035811"
+    case .anydesk: "1176131273"
+    case .rdp: "714464092"
+    default: nil
+    }
+    return id.flatMap { URL(string: "https://apps.apple.com/app/id\($0)") }
+  }
+
+  /** The maker's page for putting it on the computer (the desktop's DOWNLOAD links). */
+  var download: URL? {
+    switch self {
+    case .rustdesk: URL(string: "https://rustdesk.com/download")
+    case .teamviewer: URL(string: "https://www.teamviewer.com/en/download/")
+    case .anydesk: URL(string: "https://anydesk.com/en/downloads")
+    case .chrome: URL(string: "https://remotedesktop.google.com/access")
+    default: nil
+    }
+  }
+}
+
+/** What the hub says about a device beyond AgentNode: every remote app saved for it, and what it's for. */
+struct DeviceExtras: Decodable, Hashable {
+  var id: String
+  var remoteDesktop: OwnRemoteDesktop?
+  var remoteDesktops: [OwnRemoteDesktop]?
+  var kind: String?
+
+  /** Everything saved; a hub from before there could be several sends just the one. */
+  var saved: [OwnRemoteDesktop] { remoteDesktops ?? remoteDesktop.map { [$0] } ?? [] }
+}
+
+/** One app on one device: what's saved, the ID to connect with, and whether the computer says it has it. */
+struct RemoteAppState: Hashable {
+  var app: RemoteApp
+  var own: OwnRemoteDesktop?
+  /** the saved ID, address or link; for RustDesk set up at the computer, the ID it reported */
+  var value: String?
+  var installed: Bool
+  var label: String
+
+  init(_ app: RemoteApp, caps: DeviceCapabilities?, saved: [OwnRemoteDesktop]) {
+    let own = saved.first { $0.app == app }
+    let reported = app == .rustdesk ? caps?.rustdesk?.id : nil
+    self.app = app
+    self.own = own
+    value = own?.value ?? reported
+    installed = reported != nil || (caps?.remoteApps ?? []).contains(app.rawValue)
+    label = own?.label ?? app.label
+  }
+
+  /** the end of its row */
+  enum Button: Equatable { case connect(URL), copy(String), ask, setUp }
+  var button: Button {
+    if let value {
+      // checked again here: only the exact shapes are ever handed to the system
+      if let url = OwnRemoteDesktop(app: app, typed: value).link { return .connect(url) }
+      return .copy(value)
+    }
+    return installed ? .ask : .setUp
+  }
+}
+
+extension Store {
+  func deviceExtras(_ node: String) async throws -> DeviceExtras? {
+    let all: [DeviceExtras] = try await fetch { try await $0.get("/api/nodes") }
+    return all.first { $0.id == node }
+  }
+
+  /** One saved per app (PATCH /api/nodes/:id). */
+  func setRemoteDesktops(_ node: String, _ list: [OwnRemoteDesktop]) async throws {
+    try await updateNode(node, ["remoteDesktops": AnyEncodable(list)])
   }
 }
 

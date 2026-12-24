@@ -48,6 +48,13 @@ extension Store {
     liveRuns = liveRuns.filter { !($0.value.agentId == agentId && (channelId == nil || $0.value.channelId == channelId)) }
   }
 
+  /** A reply landed in one chat or thread: only that preview goes. */
+  func clearLive(agent agentId: String, channel channelId: String, thread: String?) {
+    let gone = { (r: LiveRun) in r.agentId == agentId && r.channelId == channelId && r.threadId == thread }
+    guard liveRuns.values.contains(where: gone) else { return }
+    liveRuns = liveRuns.filter { !gone($0.value) }
+  }
+
   /** What's being written right now in this channel (or thread), oldest first. */
   func streaming(in channelId: String, thread: String?) -> [LiveRun] {
     liveRuns.values

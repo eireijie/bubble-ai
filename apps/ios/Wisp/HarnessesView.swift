@@ -771,49 +771,10 @@ struct AgentSignInButton: View {
   }
 }
 
-/** The line a chat shows while its agent's harness isn't installed on the device it runs on, with Install. */
-struct HarnessMissingBar: View {
-  @Environment(Store.self) private var store
-  var agent: Agent
-  var node: AgentNode
-  @State private var action = FormAction()
-
-  var body: some View {
-    SuggestionBanner(symbol: "arrow.down.circle", text: "\(HarnessChoice.label(agent.harness)) isn't installed on \(node.name), so \(agent.name) can't answer yet.",
-                     detail: action.error, action: action.busy ? "Installing…" : "Install", onAction: {
-      action.run { _ = try await store.installHarness(agent.harness, node: node.id) }
-    }, busy: action.busy)
-    .accessibilityIdentifier("agent-install-bar")
-  }
-}
-
 private struct SignInStyle: ViewModifier {
   var compact: Bool
   func body(content: Content) -> some View {
     if compact { content.buttonStyle(FixPill()) } else { content.buttonStyle(CardPill(tone: .soft)) }
-  }
-}
-
-/** The line a chat shows while its agent can't answer because its harness isn't signed in where it runs. */
-struct AgentSignInBar: View {
-  var agent: Agent
-  // while its sign-in is open the bar stays, so the sheet isn't lost when the status changes under it
-  @State private var open = false
-  @State private var last: AgentSignIn?
-
-  var body: some View {
-    Group {
-      if let signIn = agent.signIn ?? (open ? last : nil) { bar(signIn) }
-    }
-    .onAppear { if let s = agent.signIn { last = s } }
-    .onChange(of: agent.signIn?.harness) { _, _ in if let s = agent.signIn { last = s } }
-  }
-
-  private func bar(_ signIn: AgentSignIn) -> some View {
-    SuggestionBanner(symbol: "key", text: "\(HarnessChoice.label(signIn.harness)) isn't signed in on \(signIn.where_), so \(agent.name) can't answer yet.") {
-      AgentSignInButton(agent: agent, signIn: signIn) { open = $0 }
-    }
-    .accessibilityIdentifier("agent-sign-in-bar")
   }
 }
 

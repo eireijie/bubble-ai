@@ -6,6 +6,8 @@ struct WispApp: App {
   @AppStorage(ThemeSettings.modeKey, store: WispPreferences.standard) private var mode = ThemeSettings.defaultMode
   private var store: Store { delegate.store }
   @Environment(\.scenePhase) private var scenePhase
+  /** the app went to the background since it was last active: only then has the socket gone */
+  @State private var wasInBackground = false
 
   init() { BubbleRefresh.hideSystemSpinner() }
 
@@ -22,8 +24,15 @@ struct WispApp: App {
         }
     }
     .onChange(of: scenePhase) { _, phase in
-      if phase == .active { store.resume(); AppleLocation.shared.appBecameActive(); BubbleTouch.install() }
-      if phase == .background { store.updateBadge(); Task { await WidgetSync.shared.refresh() } }
+      if phase == .active {
+        // inactive -> active (Notification Center, Control Center, Face ID) keeps its socket: a reconnect there
+        // reloaded every list and redrew the open chat for nothing (the socket reconnects by itself if it drops)
+        if wasInBackground { store.resume() }
+        wasInBackground = false
+        AppleLocation.shared.appBecameActive()
+        BubbleTouch.install()
+      }
+      if phase == .background { wasInBackground = true; store.updateBadge(); Task { await WidgetSync.shared.refresh() } }
     }
   }
 }
@@ -43,6 +52,8 @@ struct RootView: View {
           withAnimation(Motion.pick(.easeOut(duration: 0.22), reduceMotion)) { splash = false }
         }
         .transition(.opacity)
+        // it's only a picture: a tap while it fades is meant for the app under it
+        .allowsHitTesting(false)
         .zIndex(1)
       }
     }
@@ -128,11 +139,11 @@ struct LaunchSplash: View {
   }
 }
 
-/** The four places on the bottom bar (MainBar.swift): Chats, Computers, Memory and Marketplace. Everything else is in your profile. */
+/** The four places on the bottom bar (MainBar.swift): Chats, Computers, Vault and Marketplace. Everything else is in your profile. */
 enum MainTab: Int, CaseIterable {
   case chats, computers, memory, marketplace
 
-  /** the tabs someone sees: guests only get Chats and Memory, like the web */
+  /** the tabs someone sees: guests only get Chats and the Vault, like the web */
   static func shown(guest: Bool) -> [MainTab] { guest ? [.chats, .memory] : allCases }
 }
 

@@ -35,7 +35,7 @@ final class SettingsShotsTests: XCTestCase {
       XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "screen-" + screen).firstMatch.waitForExistence(timeout: 10), "screen-\(screen)")
       shot(screen)
       for (id, screen) in pages { visit(id, screen) }
-      first("settings-back")?.tap()
+      (first("settings-back") ?? app.buttons["Back"].firstMatch).tap()
       Thread.sleep(forTimeInterval: 1)
     }
   }
@@ -47,7 +47,7 @@ final class SettingsShotsTests: XCTestCase {
     XCTAssertTrue(marker.waitForExistence(timeout: 10), "screen-\(screen)")
     Thread.sleep(forTimeInterval: 1.5)
     shot(screen)
-    let back = app.buttons["settings-back"].firstMatch
+    let back = app.buttons["settings-back"].exists ? app.buttons["settings-back"].firstMatch : app.buttons["Back"].firstMatch
     if back.exists { back.tap() } else { app.navigationBars.buttons.element(boundBy: 0).tap() }
     Thread.sleep(forTimeInterval: 0.6)
   }

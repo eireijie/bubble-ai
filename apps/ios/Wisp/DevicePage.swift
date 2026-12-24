@@ -2,60 +2,56 @@ import SwiftUI
 import UIKit
 
 /**
- * One device, opened from its group on the Computers tab: what it does for agents, the agents that
- * run on it, its own screen, how its owner reaches it from anywhere, its harnesses, and updating or
- * removing it (apps/web/src/views/DevicePage.tsx; comp-Device, comp-DeviceMore, comp-Offline,
- * comp-Updating). Only agents that run on a device can use its screen.
+ * One device, opened from its group on the Computers tab (apps/web/src/views/DevicePage.tsx): whether
+ * agents can use it, whether it's shared, whether it runs agents' own computers, and using it from this
+ * iPhone with the remote desktop app its owner likes. Everything else is behind "…" (DeviceMore).
  */
 struct DeviceDetail: View {
   @Environment(Store.self) private var store
   @Environment(\.dismiss) private var dismiss
   var nodeId: String
   private var fallback: AgentNode?
-  @State private var removing = false
   @State private var action = FormAction()
-  @State private var watching: WatchRoute?
-  @State private var addingAgent = false
-  /** what this device's AI tools reported (its "Found on it") */
-  @State private var shelf: DeviceShelf?
+  @State private var page: DevicePageRoute?
+  @State private var removed = false
+  @State private var extras: DeviceExtras?
 
   init(nodeId: String) { self.nodeId = nodeId }
   init(node: AgentNode) { self.nodeId = node.id; self.fallback = node }
 
   private var current: AgentNode? { store.nodes.first { $0.id == nodeId } ?? fallback }
   private func mine(_ n: AgentNode) -> Bool { n.mine == true }
+  private func editable(_ n: AgentNode) -> Bool { store.canManage && mine(n) }
 
   var body: some View {
-    VStack(spacing: 0) {
-      TopBar {
-        CircleButton(symbol: "chevron.left", label: "Back", id: "device-back") { dismiss() }
-      } center: {
-        if let n = current { NamePill(title: n.name) { EmptyView() } }
-      } trailing: {
-        if let n = current { moreMenu(n) } else { Color.clear.frame(width: 52, height: 52) }
-      }
-      if let n = current { content(n) } else {
-        ContentUnavailableView {
-          Label("That device is gone", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
-        } actions: { Button("Back to computers") { dismiss() }.secondaryButton() }
-          .frame(maxHeight: .infinity)
+    KitPage(current?.name ?? "Computers") {
+      if current != nil { CircleButton(symbol: "ellipsis", label: "More", id: "device-menu") { page = .more } }
+      else { Color.clear.frame(width: 44, height: 44) }
+    } content: {
+      if let n = current {
+        notices(n)
+        if mine(n) { switches(n) } else { facts(n) }
+        InlineError(error: action.error)
+        if mine(n) { RemoteApps(node: n, saved: extras?.saved ?? n.remoteDesktop.map { [$0] } ?? []) { await load() } }
+      } else {
+        Text("That computer is gone.").font(.system(size: 15)).foregroundStyle(Palette.muted).frame(maxWidth: .infinity)
       }
     }
-    .background(Palette.sheet.ignoresSafeArea())
-    .toolbar(.hidden, for: .navigationBar)
-    .toolbar(.hidden, for: .tabBar)
-    .tint(Palette.text)
+    .bubbleRefresh {
+      do { try await store.refreshNodes() } catch { action.error = error.localizedDescription }
+      await store.refreshComputers()
+      await load()
+    }
     .accessibilityIdentifier("screen-device")
-    .navigationDestination(item: $watching) { ComputerDetail(computerId: $0.id) }
-    .sheet(isPresented: $addingAgent) { AddAgent(nodeId: nodeId) { _ in } }
-    .task { await store.refreshComputers() }
-    .task(id: nodeId) {
-      guard store.canManage else { return }
-      try? await store.refreshConnectors()
-      try? await store.refreshSkills()
-      shelf = (try? await store.deviceShelves())?.first { $0.nodeId == nodeId }
-      if store.features.apple && store.apple == nil { await store.refreshApple() }
+    .navigationDestination(item: $page) { route in
+      switch route {
+      case .more: DeviceMore(nodeId: nodeId, saved: extras?.saved, onRemoved: { removed = true; page = nil }, reload: { await load() })
+      case .setUp: DeviceSetUp(nodeId: nodeId)
+      }
     }
+    .onChange(of: page) { _, now in if now == nil && removed { dismiss() } }
+    .task { await store.refreshComputers() }
+    .task(id: nodeId) { await load() }
     .task {
       // follow an update or a device coming back
       while !Task.isCancelled {
@@ -63,22 +59,343 @@ struct DeviceDetail: View {
         try? await store.refreshNodes()
       }
     }
-    .confirmationDialog("Remove \(current?.name ?? "this device")? Its token stops working.", isPresented: $removing, titleVisibility: .visible) {
-      Button("Remove device", role: .destructive) { if let n = current { action.run { try await store.deleteNode(n.id); dismiss() } } }
+  }
+
+  private func load() async { if let next = try? await store.deviceExtras(nodeId) { extras = next } }
+
+  /** One line each, only when something needs saying. */
+  @ViewBuilder private func notices(_ n: AgentNode) -> some View {
+    let canRetry = mine(n) || store.isOwner
+    if !n.online {
+      DeviceNotice(text: DeviceDetail.offline(n.lastSeen), action: canRetry ? "Retry" : nil, busy: action.busy) {
+        action.run { try? await store.refreshDevice(n.id); try await store.refreshNodes() }
+      }
+    }
+    if let update = n.update, update.state != "idle" {
+      let failed = update.state == "failed"
+      DeviceNotice(text: update.message.flatMap { $0.isEmpty ? nil : $0 } ?? (failed ? "The update failed" : "Updating…"), bad: failed,
+                   action: failed && store.isOwner && n.online ? "Retry" : nil, busy: action.busy) {
+        action.run { try await store.updateDeviceWisp(n.id) }
+      }
     }
   }
 
-  @ViewBuilder private func moreMenu(_ n: AgentNode) -> some View {
-    let canUpdate = store.isOwner && n.online && !n.isUpdating && n.offersUpdate
-    let canRemove = store.canManage && (mine(n) || store.isOwner)
-    if canUpdate || canRemove {
-      Menu {
-        if canUpdate { Button("Update Bubble AI", systemImage: "arrow.down.circle") { update(n) } }
-        if canRemove { Button("Remove device", systemImage: "trash", role: .destructive) { removing = true } }
-      } label: { CircleLabel(symbol: "ellipsis") }
-        .accessibilityLabel("More").accessibilityIdentifier("device-menu")
-    } else {
-      Color.clear.frame(width: 52, height: 52)
+  /** "Offline since 3:12 PM", or the day when it wasn't today. */
+  static func offline(_ lastSeen: String?, now: Date = Date()) -> String {
+    guard let lastSeen, let at = Wire.date(lastSeen) else { return "Never connected" }
+    return "Offline since \(Calendar.current.isDate(at, inSameDayAs: now) ? at.formatted(date: .omitted, time: .shortened) : at.formatted(.dateTime.month(.abbreviated).day()))"
+  }
+
+  /** why it can't run agents' own computers, or nil when it can */
+  static func hostProblem(_ n: AgentNode, kind: String?) -> String? {
+    if kind == "thin" { return "It's set up as a light computer" }
+    guard let vm = n.capabilities?.vm else { return "Not checked yet" }
+    return vm.ok ? nil : DeviceText.setupNeed(n.capabilities?.platform, vm.detail)
+  }
+
+  private func switches(_ n: AgentNode) -> some View {
+    let word = DeviceText.word(n.capabilities?.platform)
+    let paused = n.paused == true
+    let problem = Self.hostProblem(n, kind: extras?.kind)
+    let turn = paused ? "on" : "off"
+    let elsewhere = n.capabilities?.platform == "linux" ? "Turn it \(turn) on it: bubble-ai node \(paused ? "resume" : "pause")" : "Turn it \(turn) in Bubble AI's menu on that \(word)"
+    return KitCard {
+      // only the Bubble AI app on that very computer can pause it: here it shows how things stand
+      KitSwitch("sparkles", "Agents can use this \(word)", sub: elsewhere, isOn: .constant(!paused))
+        .disabled(true).accessibilityIdentifier("device-agents")
+      KitSwitch("person.2", "Share it with the workspace", isOn: Binding(get: { n.shared == true }, set: { on in
+        action.run { try await store.updateNode(n.id, ["shared": AnyEncodable(on)]) }
+      }))
+      .disabled(!editable(n) || action.busy).accessibilityIdentifier("device-shared")
+      if let problem {
+        KitRow("shippingbox", "Run agents' own computers on it", sub: problem) {
+          if extras?.kind != "thin" {
+            KitPill(title: "Set up") { page = .setUp }.accessibilityIdentifier("device-vm-setup")
+          }
+        }
+      } else {
+        KitSwitch("shippingbox", "Run agents' own computers on it", isOn: Binding(get: { n.role != "headless" && n.role != "screen" }, set: { on in
+          action.run { try await store.updateNode(n.id, ["role": .nullable(on ? "vms" : "headless")]) }
+        }))
+        .disabled(!editable(n) || action.busy).accessibilityIdentifier("device-role-vms")
+      }
+    }
+  }
+
+  /** someone else's computer: how things stand, nothing to change */
+  private func facts(_ n: AgentNode) -> some View {
+    KitCard {
+      KitRow("person.2", "Shared with", value: n.shared == true ? "The workspace" : "Just \(n.ownerName ?? "its owner")", end: .none)
+      KitRow("sparkles", "Agents can use it", value: n.paused == true ? "No" : "Yes", end: .none)
+      KitRow("shippingbox", "Agents' own computers", value: Self.hostProblem(n, kind: extras?.kind) == nil && n.role != "headless" && n.role != "screen" ? "Yes" : "No", end: .none)
+    }
+  }
+}
+
+private enum DevicePageRoute: Hashable { case more, setUp }
+
+/** A line about the device with one thing to do about it. */
+private struct DeviceNotice: View {
+  var text: String
+  var bad = false
+  var action: String?
+  var busy: Bool
+  var run: () -> Void
+  var body: some View {
+    KitCard {
+      HStack(spacing: 12) {
+        Text(text).font(.system(size: 15)).foregroundStyle(bad ? Palette.red : Palette.muted)
+          .frame(maxWidth: .infinity, alignment: .leading)
+        if let action { KitPill(title: action, action: run).disabled(busy) }
+      }
+      .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 52)
+    }
+  }
+}
+
+/** Using it from this iPhone: each app's row, with Connect or Set up. Each keeps its own sign-in. */
+private struct RemoteApps: View {
+  @Environment(Store.self) private var store
+  var node: AgentNode
+  var saved: [OwnRemoteDesktop]
+  var apps: [RemoteApp] = RemoteApp.main
+  var caption = true
+  var changed: () async -> Void
+
+  private var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      if caption { KitCaption("Use this \(DeviceText.word(node.capabilities?.platform)) from this \(device)") }
+      KitCard(inset: 16) {
+        ForEach(apps) { app in
+          RemoteAppRow(node: node, state: RemoteAppState(app, caps: node.capabilities, saved: saved), saved: saved, changed: changed)
+        }
+        // one of the other apps is in use or on the computer: a way to it from here, as on the desktop
+        let others = apps == RemoteApp.main ? RemoteApp.others.map { RemoteAppState($0, caps: node.capabilities, saved: saved) }.filter { $0.value != nil || $0.installed } : []
+        if !others.isEmpty {
+          NavigationLink { OtherRemoteApps(nodeId: node.id, reload: changed) } label: {
+            KitRow("Something else", sub: others.map(\.label).joined(separator: ", "), minHeight: 60) { EmptyView() } trailing: { KitValue() }
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      Text("Each opens in its own app, with its own sign-in.")
+        .font(.system(size: 14)).foregroundStyle(Palette.muted)
+        .padding(.horizontal, 16).padding(.top, 10)
+    }
+  }
+}
+
+private struct RemoteAppRow: View {
+  @Environment(Store.self) private var store
+  var node: AgentNode
+  var state: RemoteAppState
+  var saved: [OwnRemoteDesktop]
+  var changed: () async -> Void
+  @State private var open = false
+  @State private var copied = false
+
+  var body: some View {
+    VStack(spacing: 0) {
+      KitRow(state.label, sub: state.installed ? "Installed" : nil, subColor: Kit.on, minHeight: 60) { EmptyView() } trailing: {
+        switch state.button {
+        case .connect(let url):
+          KitPill(title: "Connect", main: true) { RemoteAppRow.connect(url, app: state.app) }
+            .accessibilityLabel("Connect with \(state.label)")
+        case .copy(let value):
+          KitPill(title: copied ? "Copied" : "Copy ID", main: true) {
+            UIPasteboard.general.string = value
+            copied = true
+            Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
+          }
+          .accessibilityLabel("Copy the \(state.label) ID")
+        case .ask:
+          KitPill(title: "Connect", main: true) { open.toggle() }.accessibilityLabel("Connect with \(state.label)")
+        case .setUp:
+          // no maker's page to get it from: there's only its address to add
+          let word = state.app.download == nil ? "Add" : "Set up"
+          KitPill(title: word) { open.toggle() }.accessibilityLabel("\(word) \(state.label)")
+        }
+      }
+      .accessibilityIdentifier("remote-\(state.app.rawValue)")
+      if open && state.value == nil {
+        RemoteAsk(node: node, app: state.app, installed: state.installed, current: nil, saved: saved) { open = false; await changed() }
+      }
+    }
+  }
+
+  /** The app on this phone when it's here, else its App Store page. */
+  static func connect(_ url: URL, app: RemoteApp) {
+    UIApplication.shared.open(url, options: [:]) { opened in
+      if !opened, let store = app.appStore { UIApplication.shared.open(store) }
+    }
+  }
+}
+
+/** The box under a row for its ID, address or link. Never a password. */
+private struct RemoteAsk: View {
+  @Environment(Store.self) private var store
+  var node: AgentNode
+  var app: RemoteApp
+  var installed: Bool
+  var current: OwnRemoteDesktop?
+  var saved: [OwnRemoteDesktop]
+  var done: () async -> Void
+  @State private var value = ""
+  @State private var name = ""
+  @State private var copied: String?
+  @State private var action = FormAction()
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if current == nil && !installed {
+        if app == .rustdesk {
+          Text("On \(node.name), run this. It asks first, then shows its ID here.").font(.system(size: 14)).foregroundStyle(Palette.muted)
+          CopyLine(text: "bubble-ai node rustdesk")
+        } else if let link = app.download {
+          KitPill(title: copied == link.absoluteString ? "Copied" : "Copy the link for \(node.name)", symbol: "link", grow: true) { copy(link.absoluteString) }
+        }
+      }
+      if app == .other { field("Its name", $name) }
+      field(placeholder, $value)
+        .keyboardType(app.field == .link ? .URL : .asciiCapable)
+        .accessibilityIdentifier("remote-value")
+      HStack(spacing: 8) {
+        KitPill(title: current == nil && installed ? "Connect" : "Save", main: true, action: save).disabled(action.busy || value.trimmed.isEmpty)
+        if current == nil, let store = app.appStore { KitPill(title: "Get the app") { UIApplication.shared.open(store) } }
+        if current == nil && app == .chrome { KitPill(title: "Open it") { UIApplication.shared.open(app.download!) } }
+      }
+      InlineError(error: action.error)
+    }
+    .padding(.horizontal, 16).padding(.bottom, 14)
+    .onAppear { value = current?.value ?? ""; name = current?.name ?? "" }
+  }
+
+  private var placeholder: String {
+    switch app.field {
+    case .id: "Its ID, like 123 456 789"
+    case .address: "Name or address, like shop-pc.local"
+    case .link: app == .chrome ? "remotedesktop.google.com link" : "https://…"
+    }
+  }
+
+  private func field(_ prompt: String, _ text: Binding<String>) -> some View {
+    TextField(prompt, text: text)
+      .font(.system(size: 16))
+      .textInputAutocapitalization(.never).autocorrectionDisabled()
+      .onChange(of: text.wrappedValue) { action.error = nil }
+      .padding(.horizontal, 14).frame(height: 44)
+      .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Kit.well))
+  }
+
+  private func copy(_ text: String) {
+    UIPasteboard.general.string = text
+    copied = text
+    Task { try? await Task.sleep(for: .seconds(1.5)); copied = nil }
+  }
+
+  private func save() {
+    let remote = OwnRemoteDesktop(app: app, typed: value, name: name)
+    if let problem = remote.problem { action.error = problem; return }
+    // Connect opens it now; saving goes on beside it
+    if current == nil && installed, let link = remote.link { RemoteAppRow.connect(link, app: app) }
+    action.run {
+      try await store.setRemoteDesktops(node.id, saved.filter { $0.app != app } + [remote])
+      await done()
+    }
+  }
+}
+
+/** The one or two real steps before a computer can run agents' own computers. */
+private struct DeviceSetUp: View {
+  @Environment(Store.self) private var store
+  var nodeId: String
+  @State private var action = FormAction()
+
+  var body: some View {
+    let n = store.nodes.first { $0.id == nodeId }
+    KitPage("Set up \(n?.name ?? "it")", spacing: 16) {
+      if let n {
+        let vm = n.capabilities?.vm
+        let detail = vm?.detail ?? ""
+        let platform = n.capabilities?.platform
+        if vm?.ok == true {
+          line("It's ready. Go back and switch it on.")
+        } else {
+          if n.capabilities == nil {
+            line("Connect \(n.name) first.")
+          } else if detail.range(of: "not running", options: .caseInsensitive) != nil {
+            line("Open \(detail.range(of: "podman", options: .caseInsensitive) != nil ? "Podman" : "Docker") on \(n.name), then check again.")
+          } else {
+            if platform != "win32" {
+              line("In a terminal on \(n.name), run:")
+              CopyLine(text: "bubble-ai setup")
+              line("Or install Docker yourself:")
+            } else {
+              line("Install Docker Desktop on it:")
+            }
+            Link(destination: URL(string: platform == "linux" ? "https://docs.docker.com/engine/install/" : "https://www.docker.com/products/docker-desktop/")!) {
+              KitPillLabel(title: "Get Docker")
+            }
+          }
+          KitPill(title: action.busy ? "Checking…" : "Check again", main: true) { action.run { try await store.refreshDevice(n.id) } }
+            .disabled(action.busy || !n.online)
+          InlineError(error: action.error)
+        }
+      }
+    }
+  }
+
+  private func line(_ text: String) -> some View { Text(text).font(.system(size: 15)).foregroundStyle(Palette.muted) }
+}
+
+/** Everything else a device has: who uses it, its screen, other remote apps, its AI apps, then updating and removing it. */
+private struct DeviceMore: View {
+  @Environment(Store.self) private var store
+  @Environment(\.dismiss) private var dismiss
+  var nodeId: String
+  /** every remote app saved for it; nil on a hub that didn't say */
+  var saved: [OwnRemoteDesktop]?
+  var onRemoved: () -> Void
+  var reload: () async -> Void
+  @State private var removing = false
+  @State private var action = FormAction()
+  @State private var watching: WatchRoute?
+  @State private var addingAgent = false
+  /** what this device's AI tools reported (its "Found on it") */
+  @State private var shelf: DeviceShelf?
+
+  private var current: AgentNode? { store.nodes.first { $0.id == nodeId } }
+  private func mine(_ n: AgentNode) -> Bool { n.mine == true }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      TopBar {
+        CircleButton(symbol: "chevron.left", label: "Back", id: "device-back") { dismiss() }
+      } center: {
+        Text("More").font(.system(size: 18, weight: .semibold)).foregroundStyle(Palette.text).accessibilityAddTraits(.isHeader)
+      } trailing: {
+        Color.clear.frame(width: 44, height: 44)
+      }
+      if let n = current { content(n) } else { Spacer() }
+    }
+    .background(Palette.sheet.ignoresSafeArea())
+    .toolbar(.hidden, for: .navigationBar)
+    .toolbar(.hidden, for: .tabBar)
+    .navigationBarBackButtonHidden(true)
+    .tint(Palette.text)
+    .navigationDestination(item: $watching) { ComputerDetail(computerId: $0.id) }
+    .sheet(isPresented: $addingAgent) { AddAgent(nodeId: nodeId) { _ in } }
+    .task(id: nodeId) {
+      guard store.canManage else { return }
+      try? await store.refreshConnectors()
+      try? await store.refreshSkills()
+      shelf = (try? await store.deviceShelves())?.first { $0.nodeId == nodeId }
+      if store.features.apple && store.apple == nil { await store.refreshApple() }
+    }
+    .confirmationDialog("Remove \(current?.name ?? "this device")? Its token stops working.", isPresented: $removing, titleVisibility: .visible) {
+      Button("Remove device", role: .destructive) { if let n = current { action.run { try await store.deleteNode(n.id); onRemoved() } } }
     }
   }
 
@@ -89,11 +406,10 @@ struct DeviceDetail: View {
       header(n)
       if !n.online && (mine(n) || store.isOwner) { bringBack(n) }
       if n.update != nil, n.update?.state != "idle" { updating(n) }
-      role(n)
       AgentsHere(node: n) { addingAgent = true }
       if store.canManage { FoundAndApple(node: n, shelf: shelf) }
       if mine(n) && store.canViewComputers { YourScreen(node: n) { watching = WatchRoute(id: $0) } }
-      if mine(n) && store.features.remoteDesktop { RemoteDesktopSection(node: n) }
+      if mine(n) { remote(n) }
       HarnessesSection(node: n)
       manage(n)
       InlineError(error: action.error).listRowBackground(Color.clear)
@@ -107,6 +423,25 @@ struct DeviceDetail: View {
     .groundBackground(Palette.sheet)
     .accessibilityIdentifier("device-list")
     .bubbleRefresh { do { try await store.refreshNodes() } catch { action.error = error.localizedDescription }; await store.refreshComputers() }
+  }
+
+  /** The apps with no row of their own, and what's saved, to read, copy, change or take off. */
+  private func remote(_ n: AgentNode) -> some View {
+    let list = saved ?? n.remoteDesktop.map { [$0] } ?? []
+    let count = (RemoteApp.main + RemoteApp.others).filter { RemoteAppState($0, caps: n.capabilities, saved: list).value != nil }.count
+    return Section {
+      NavigationLink { OtherRemoteApps(nodeId: nodeId, reload: reload) } label: {
+        Text("Another remote app").font(.system(size: 15)).foregroundStyle(Palette.text)
+      }
+      .accessibilityIdentifier("device-remote-other")
+      if count > 0 {
+        NavigationLink { SavedRemoteIDs(nodeId: nodeId, reload: reload) } label: {
+          Text("Saved remote IDs").font(.system(size: 15)).foregroundStyle(Palette.text)
+        }
+        .accessibilityIdentifier("device-remote-saved")
+      }
+    }
+    .listRowBackground(Palette.card)
   }
 
   // MARK: sections
@@ -171,41 +506,6 @@ struct DeviceDetail: View {
       }
     }.listRowBackground(Palette.card).accessibilityIdentifier("device-updating")
   }
-
-  /** What it does for agents, and who else can put agents here. */
-  @ViewBuilder private func role(_ n: AgentNode) -> some View {
-    let editable = store.canManage && mine(n)
-    Section {
-      ForEach(Self.roles, id: \.0) { id, title, detail in
-        Button {
-          guard editable, n.role != id else { return }
-          action.run { try await store.updateNode(n.id, ["role": .nullable(id)]) }
-        } label: {
-          HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-              Text(title).font(.system(size: 15)).foregroundStyle(Palette.text)
-              Text(id == "vms" && n.role != id ? n.vmProblem ?? detail : detail).font(.system(size: 13)).foregroundStyle(Palette.faint)
-            }
-            Spacer(minLength: 6)
-            if n.role == id { Image(systemName: "checkmark").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.accent) }
-          }.contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(!editable || action.busy || (id == "vms" && n.role != id && n.vmProblem != nil)).accessibilityIdentifier("device-role-\(id)")
-      }
-      Toggle(isOn: Binding(get: { n.shared == true }, set: { on in action.run { try await store.updateNode(n.id, ["shared": AnyEncodable(on)]) } })) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text("Share with the workspace").font(.system(size: 15)).foregroundStyle(Palette.text)
-          Text("Let others in \(store.workspace?.name ?? "the workspace") add agents and VMs here").font(.system(size: 13)).foregroundStyle(Palette.faint)
-        }
-      }.tint(Palette.accent).disabled(!editable || action.busy).accessibilityIdentifier("device-shared")
-    } header: { ListCaption("What this device does for agents") }
-      .listRowBackground(Palette.card)
-  }
-
-  static let roles: [(String, String, String)] = [
-    ("vms", "Runs VMs", "Agents get their own virtual computer here"),
-    ("screen", "Lets agents use its screen", "Agents ask before they take over your screen"),
-    ("headless", "Headless", "Agents work in the background only"),
-  ]
 
   /** Update Bubble AI, and Remove device. */
   @ViewBuilder private func manage(_ n: AgentNode) -> some View {
@@ -295,7 +595,7 @@ private struct AgentLabel: View {
   var agent: Agent
   var body: some View {
     HStack(spacing: 10) {
-      AgentAvatar(agent: agent, size: 30, showStatus: false).frame(width: 34)
+      AgentFace(agent: agent, size: 30).frame(width: 34)
       VStack(alignment: .leading, spacing: 1) {
         Text(agent.name).font(.system(size: 15)).foregroundStyle(Palette.text)
         if agent.status == .busy { Text("Working").font(.system(size: 12)).foregroundStyle(Palette.statusWorkingText) }
@@ -475,106 +775,103 @@ private struct HarnessesSection: View {
   }
 }
 
-private struct WatchRoute: Hashable, Identifiable { var id: String }
+/** A device as it is now, for the two pages under "…", with every remote app saved for it. */
+private struct SavedReader<Content: View>: View {
+  @Environment(Store.self) private var store
+  var nodeId: String
+  var reload: () async -> Void
+  @ViewBuilder var content: (AgentNode, [OwnRemoteDesktop], @escaping () async -> Void) -> Content
+  @State private var saved: [OwnRemoteDesktop]?
 
-/**
- * Remote desktop (a Marketplace item): how its owner reaches this device from anywhere. RustDesk (set up at the
- * device), or the app they already use, by its ID, address or link. Never a password. Its owner's alone.
- */
-private struct RemoteDesktopSection: View {
+  var body: some View {
+    Group {
+      if let n = store.nodes.first(where: { $0.id == nodeId }) {
+        content(n, saved ?? n.remoteDesktop.map { [$0] } ?? []) { await load(); await reload() }
+      }
+    }
+    .task { await load() }
+  }
+
+  private func load() async { if let next = try? await store.deviceExtras(nodeId) { saved = next.saved } }
+}
+
+private struct OtherRemoteApps: View {
+  var nodeId: String
+  var reload: () async -> Void
+  var body: some View {
+    KitPage("Other remote apps") {
+      SavedReader(nodeId: nodeId, reload: reload) { n, saved, changed in
+        RemoteApps(node: n, saved: saved, apps: RemoteApp.others, caption: false, changed: changed)
+      }
+    }
+  }
+}
+
+private struct SavedRemoteIDs: View {
+  var nodeId: String
+  var reload: () async -> Void
+  var body: some View {
+    KitPage("Saved remote IDs") {
+      SavedReader(nodeId: nodeId, reload: reload) { n, saved, changed in
+        SavedList(node: n, saved: saved, changed: changed)
+      }
+    }
+  }
+}
+
+private struct SavedList: View {
   @Environment(Store.self) private var store
   var node: AgentNode
-  @State private var editing = false
-  @State private var showRustdesk = false
-  @State private var forgetting = false
+  var saved: [OwnRemoteDesktop]
+  var changed: () async -> Void
+  @State private var editing: RemoteApp?
+  @State private var removing: RemoteApp?
+  @State private var copied: RemoteApp?
   @State private var action = FormAction()
 
   var body: some View {
-    Section {
-      if let id = node.capabilities?.rustdesk?.id {
-        RemoteRow(label: "RustDesk", value: DeviceText.rustdeskID(id), copy: id, link: DeviceText.rustdeskLink(id), note: "Use the password you set in RustDesk. Bubble AI never sees it.")
-      }
-      if let own = node.remoteDesktop, !editing {
-        RemoteRow(label: own.label, value: own.shown, copy: own.value, link: own.link, onChange: { editing = true }, onRemove: { forgetting = true })
-      }
-      if editing {
-        OwnAppForm(node: node, current: node.remoteDesktop, onDone: { editing = false })
-      } else if node.capabilities?.rustdesk == nil && node.remoteDesktop == nil {
-        if showRustdesk {
-          Text("Run this at \(node.name). It asks before installing RustDesk, then shows its ID here.").foregroundStyle(.secondary)
-          CopyLine(text: "bubble-ai node rustdesk")
-          Button("Back") { showRustdesk = false }
-        } else {
-          Button { showRustdesk = true } label: { Choice(title: "Set up RustDesk", symbol: "arrow.down.circle", detail: "Free and open source. \(node.name) installs it after asking you there.") }
-            .accessibilityIdentifier("remote-setup-rustdesk")
-          Button { editing = true } label: { Choice(title: "I already use one", symbol: "link", detail: foundApps) }
-            .accessibilityIdentifier("remote-own-app")
+    let list = (RemoteApp.main + RemoteApp.others).map { RemoteAppState($0, caps: node.capabilities, saved: saved) }.filter { $0.value != nil }
+    VStack(alignment: .leading, spacing: 10) {
+      if list.isEmpty { Text("Nothing saved.").font(.system(size: 15)).foregroundStyle(Palette.muted) }
+      else {
+        KitCard(inset: 16) {
+          ForEach(list, id: \.app) { s in row(s) }
         }
-      } else if node.remoteDesktop == nil {
-        Button("Add another app you use") { editing = true }
       }
       InlineError(error: action.error)
-    } header: { ListCaption("Remote desktop") }
-    .listRowBackground(Palette.card)
-    .confirmationDialog("Stop showing \(node.remoteDesktop?.label ?? "this app") here? The app itself isn't changed.", isPresented: $forgetting, titleVisibility: .visible) {
-      Button("Remove", role: .destructive) { action.run { try await store.setRemoteDesktop(node.id, nil) } }
+    }
+    .confirmationDialog("Remove \(removing?.label ?? "it")? The app itself isn't changed.", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { app in
+      Button("Remove", role: .destructive) { action.run { try await store.setRemoteDesktops(node.id, saved.filter { $0.app != app }); await changed() } }
     }
   }
 
-  private var foundApps: String {
-    let found = (node.capabilities?.remoteApps ?? []).compactMap(RemoteApp.init(rawValue:))
-    guard !found.isEmpty else { return "TeamViewer, AnyDesk, Chrome Remote Desktop, Windows Remote Desktop, VNC…" }
-    return "\(found.map(\.label).joined(separator: ", ")) \(found.count == 1 ? "is" : "are") on \(node.name)."
-  }
-}
-
-private struct Choice: View {
-  var title: String
-  var symbol: String
-  var detail: String
-  var body: some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Label(title, systemImage: symbol).font(.body.weight(.medium))
-      Text(detail).font(.footnote).foregroundStyle(.secondary)
-    }.foregroundStyle(.primary)
-  }
-}
-
-/** One way in: the app, the device's ID or address in it, Copy, and Open where the app has a link. */
-private struct RemoteRow: View {
-  var label: String
-  var value: String
-  var copy: String
-  var link: URL?
-  var note: String?
-  var onChange: (() -> Void)?
-  var onRemove: (() -> Void)?
-  @State private var copied = false
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Text(label).font(.caption).foregroundStyle(.secondary)
-      Text(value).font(.title3.monospacedDigit()).textSelection(.enabled)
-      HStack {
-        Button(copied ? "Copied" : "Copy") {
-          UIPasteboard.general.string = copy
-          copied = true
-          Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
-        }.buttonStyle(.bordered)
-        if let link { Button("Open") { UIApplication.shared.open(link) }.primaryButton().controlSize(.regular) }
-        Spacer()
-        if onChange != nil || onRemove != nil {
+  private func row(_ s: RemoteAppState) -> some View {
+    let value = s.value ?? ""
+    return VStack(spacing: 0) {
+      KitRow(s.label, sub: s.app.field == .id ? DeviceText.rustdeskID(value) : value, minHeight: 60) { EmptyView() } trailing: {
+        KitPill(title: copied == s.app ? "Copied" : "Copy") {
+          UIPasteboard.general.string = value
+          copied = s.app
+          Task { try? await Task.sleep(for: .seconds(1.5)); copied = nil }
+        }
+        if s.own != nil {
           Menu {
-            if let onChange { Button("Change", action: onChange) }
-            if let onRemove { Button("Remove", role: .destructive, action: onRemove) }
-          } label: { Image(systemName: "ellipsis").padding(8) }
-            .accessibilityLabel("More for \(label)")
+            Button("Change", systemImage: "pencil") { editing = s.app }
+            Button("Remove", systemImage: "trash", role: .destructive) { removing = s.app }
+          } label: {
+            Image(systemName: "ellipsis").font(.system(size: 16)).foregroundStyle(Palette.text).frame(width: 44, height: 44).contentShape(Rectangle())
+          }
+          .accessibilityLabel("More for \(s.label)")
         }
       }
-      if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
-    }.padding(.vertical, 4)
+      if editing == s.app {
+        RemoteAsk(node: node, app: s.app, installed: s.installed, current: s.own, saved: saved) { editing = nil; await changed() }
+      }
+    }
   }
 }
+
+private struct WatchRoute: Hashable, Identifiable { var id: String }
 
 private struct CopyLine: View {
   var text: String
@@ -587,76 +884,7 @@ private struct CopyLine: View {
         UIPasteboard.general.string = text
         copied = true
         Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
-      }.labelStyle(.iconOnly).buttonStyle(.borderless)
+      }.labelStyle(.iconOnly).buttonStyle(.borderless).frame(minWidth: 44, minHeight: 44)
     }
   }
 }
-
-/** Which app, and the device's ID, address or link in it. Apps found on the device come first. */
-private struct OwnAppForm: View {
-  @Environment(Store.self) private var store
-  var node: AgentNode
-  var current: OwnRemoteDesktop?
-  var onDone: () -> Void
-  @State private var app: RemoteApp = .teamviewer
-  @State private var value = ""
-  @State private var name = ""
-  @State private var loaded = false
-  @State private var action = FormAction()
-  private var found: [RemoteApp] { (node.capabilities?.remoteApps ?? []).compactMap(RemoteApp.init(rawValue:)) }
-
-  var body: some View {
-    Group {
-      Picker("App", selection: $app) {
-        ForEach(RemoteApp.ordered(found: node.capabilities?.remoteApps)) { a in
-          Text(found.contains(a) ? "\(a.label) (on \(node.name))" : a.label).tag(a)
-        }
-      }
-      if app == .other { TextField("Its name", text: $name, prompt: Text("Parsec")) }
-      TextField(fieldLabel, text: $value, prompt: Text(placeholder))
-        .textInputAutocapitalization(.never).autocorrectionDisabled()
-        .keyboardType(app.field == .link ? .URL : .asciiCapable)
-        .onChange(of: value) { action.error = nil }
-        .accessibilityIdentifier("remote-value")
-      if app == .chrome { Text("From remotedesktop.google.com/access, or leave it at that page.").font(.footnote).foregroundStyle(.secondary) }
-      Text("Only you see this. Keep the app's password in your password manager; Bubble AI never asks for it.").font(.footnote).foregroundStyle(.secondary)
-      InlineError(error: action.error)
-      HStack {
-        Button("Save", action: save).primaryButton().controlSize(.regular).disabled(action.busy || value.trimmed.isEmpty)
-        Button("Cancel", action: onDone).buttonStyle(.bordered).disabled(action.busy)
-      }
-    }.onAppear {
-      guard !loaded else { return }
-      loaded = true
-      app = current?.app ?? RemoteApp.ordered(found: node.capabilities?.remoteApps)[0]
-      value = current?.value ?? ""; name = current?.name ?? ""
-    }
-  }
-
-  private var fieldLabel: String {
-    switch app.field {
-    case .id: "Its ID"
-    case .address: "Computer name or address"
-    case .link: "Link"
-    }
-  }
-
-  private var placeholder: String {
-    if app == .chrome { return "https://remotedesktop.google.com/access" }
-    switch app.field {
-    case .id: return "123 456 789"
-    case .address: return "shop-pc.local or 192.168.1.20"
-    case .link: return "https://…"
-    }
-  }
-
-  private func save() {
-    let remote = OwnRemoteDesktop(app: app, typed: value, name: name)
-    if let problem = remote.problem { action.error = problem; return }
-    action.run {
-      try await store.setRemoteDesktop(node.id, remote)
-      onDone()
-    }
-  }
-}
-

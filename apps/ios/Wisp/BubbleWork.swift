@@ -7,7 +7,7 @@ enum BubbleState: String, CaseIterable {
 
 /*
  * Which look a bubble shows for what its agent is doing (2026-12-20). The reference app picks a look from the
- * activity (searching: rings going out, waiting: dots circling, ...); this is that table for our own kinds of work.
+ * activity; this is that table for our own kinds of work.
  * The same table as the web's bubbleWork.ts, and the web's agentActivity.ts kinds of work.
  */
 enum BubbleWork {
@@ -82,11 +82,11 @@ enum BubbleWork {
   static let states: [BubbleState: Look] = [
     .idle: Look(clips: []),
     .thinking: Look(clips: ["B"], morph: .thinking),
-    .searching: Look(clips: ["B"], morph: .searching),
+    .searching: Look(clips: busy),
     .reading: Look(clips: busy),
     .working: Look(clips: busy),
     .streaming: Look(clips: ["writeA", "writeB", "writeC"]),
-    .waiting: Look(clips: ["B"], morph: .waiting),
+    .waiting: Look(clips: busy),
     .writing: Look(clips: ["B"], morph: .writing),
     .finished: Look(clips: ["doneB", "doneA"], face: .happy, next: .idle),
     .failed: Look(clips: ["stopB"], next: .idle),
@@ -115,7 +115,7 @@ enum BubbleWork {
     .command: .working,
     .edit: .writing,
     .memoryWrite: .writing,
-    .routine: .writing,
+    .routine: .working,
     .post: .working,
     .delegate: .working,
     .discuss: .working,
@@ -150,16 +150,17 @@ enum BubbleWork {
   }
 
   /*
-   * While an agent works its bubble never sits still on one look (2026-12-20, owner: "it should cycle through the looks").
-   * The reference app cycles where it has several clips: busy work plays its six body moves one after another in a shuffled
-   * order (4 to 8 s each), and writing the reply plays its three (2.4 to 2.6 s each). The dot, rings, circling dots, pencil
-   * and shot dot it holds for as long as the work lasts; here, none holds longer than `cycleHold` s: after that it morphs into
-   * the next look of `cycle`. A busy or writing-the-reply primary stays in its own family and just keeps changing clips (none
-   * longer than `clipCap` s); the other kinds lead with their look and go round all of `cycle`, never the same look twice in a
-   * row, and the busy and writing-the-reply looks in that round play one clip each. Reading and the other busy moves are one
-   * look ("working"). (web: CYCLE)
+   * While an agent works its bubble never sits still on one look (2026-12-20, owner: "it should cycle through the looks"), and
+   * its eyes always show (2026-12-22): only thinking (the three dots) and editing a file (the pencil) turn the body into
+   * something else, and both go back to the face in between. So everything else it does is the busy moves or the writing-the-reply
+   * ones, which keep the face and change clips (none longer than `clipCap` s); a thinking or writing one leads with its own
+   * look, and none holds longer than `cycleHold` s before the next of `round`. (web: bubbleWork.ts)
    */
-  static let cycle: [BubbleState] = [.thinking, .searching, .working, .waiting, .writing, .streaming]
+  /** what a kind of work goes round while it lasts, its own look first */
+  static func round(_ primary: BubbleState) -> [BubbleState] {
+    let own = lookOf(primary)
+    return isFamily(own) ? [own] : [own, .working, .streaming]
+  }
   static let cycleHold = 5.0
   /** no clip plays longer than this (the longest busy clip is 8 s) */
   static let clipCap = 5.0
@@ -174,13 +175,14 @@ enum BubbleWork {
   static let debugWork: BubbleState? = ProcessInfo.processInfo.environment["BUBBLE_DEBUG_WORK"].flatMap { BubbleState(rawValue: $0) }
   #endif
   /** the states that cycle (everything the agent does while it works; done, failed, drowsy and the faces do not) */
-  static func isWorking(_ s: BubbleState) -> Bool { s == .reading || cycle.contains(s) }
+  static func isWorking(_ s: BubbleState) -> Bool { [.thinking, .searching, .reading, .working, .waiting, .writing, .streaming].contains(s) }
   /** the look a working state is shown as */
-  static func lookOf(_ s: BubbleState) -> BubbleState { s == .reading ? .working : s }
+  static func lookOf(_ s: BubbleState) -> BubbleState { [.reading, .searching, .waiting].contains(s) ? .working : s }
   static func isFamily(_ s: BubbleState) -> Bool { families.contains(lookOf(s)) }
-  /** the look after this one */
-  static func nextLook(_ s: BubbleState) -> BubbleState {
-    let i = cycle.firstIndex(of: lookOf(s)) ?? -1
-    return cycle[(i + 1) % cycle.count]
+  /** the look after this one, while `primary` goes on */
+  static func nextLook(_ s: BubbleState, of primary: BubbleState) -> BubbleState {
+    let looks = round(primary)
+    let i = looks.firstIndex(of: lookOf(s)) ?? -1
+    return looks[(i + 1) % looks.count]
   }
 }

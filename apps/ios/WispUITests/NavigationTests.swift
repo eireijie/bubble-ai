@@ -44,14 +44,14 @@ final class NavigationTests: XCTestCase {
     XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.exists)
     app.buttons["agents-back"].tap(); settle()
     app.buttons["profile-needs-you"].tap(); settle(); shot("inbox")
-    app.navigationBars.buttons.element(boundBy: 0).firstMatch.tap(); settle()
+    app.buttons["Back"].firstMatch.tap(); settle()
     app.buttons["profile-workspace"].tap()
     XCTAssertTrue(app.buttons["org-join"].waitForExistence(timeout: 5))
     settle(); shot("organizations")
-    app.buttons["settings-back"].firstMatch.tap(); settle()
+    app.buttons["Back"].firstMatch.tap(); settle()
     app.buttons["profile-close"].tap(); settle()
-    app.buttons["tab-computers"].tap(); settle()
-    app.buttons["tab-chats"].tap(); settle()
+    tab("tab-computers"); settle()
+    tab("tab-chats"); settle()
 
     // a chat
     let chat = app.buttons.containing(NSPredicate(format: "label CONTAINS 'general'")).firstMatch
@@ -64,6 +64,9 @@ final class NavigationTests: XCTestCase {
     app.buttons["chat-back"].tap()
     XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 5))
   }
+
+  /** a tab you left stays built behind the one in front, and the test sees its bar too */
+  private func tab(_ id: String) { app.buttons.matching(identifier: id).allElementsBoundByIndex.first { $0.isHittable }?.tap() }
 
   private func settle() { Thread.sleep(forTimeInterval: 1.2) }
 

@@ -287,13 +287,15 @@ struct AgentAvatar: View {
   var hero = false
   /** the active avatar under your message: it pops in when it appears */
   var pop = false
+  /** where it's working here, when that's one of several things it's on: its look follows that one */
+  var spot: RunSpot? = nil
 
   var body: some View {
     let current = agent.flatMap { store.agent($0.id) } ?? agent
     let mood = store.mood(for: current)
     GhostView(look: current?.settings?.appearance, seed: current?.handle ?? "agent", size: size,
       mood: mood, interactive: interactive, agentId: current?.id, chat: chat, hero: hero, pop: pop,
-      work: mood == .working ? store.workState(current?.id) : .working)
+      work: mood == .working ? store.workState(current?.id, at: spot ?? chat.map { RunSpot(channelId: $0) }) : .working)
       .overlay(alignment: .bottomTrailing) {
         if showStatus, let s = current?.status, s != .offline {
           StatusDot(status: s).offset(x: 2, y: 1)
@@ -302,14 +304,20 @@ struct AgentAvatar: View {
   }
 }
 
+/** One place an agent works: a chat, or a thread (a session) in it. */
+struct RunSpot: Equatable {
+  var channelId: String
+  var threadId: String? = nil
+}
+
 extension Store {
   /** the look an agent's bubble shows while it works: the tool its run is on, or writing its reply (BubbleWork) */
-  func workState(_ agentId: String?) -> BubbleState {
+  func workState(_ agentId: String?, at spot: RunSpot? = nil) -> BubbleState {
     guard let agentId else { return .working }
     #if DEBUG
     if let w = BubbleWork.debugWork, agent(agentId)?.status == .busy { return w }
     #endif
-    let runs = liveRuns.values.filter { $0.agentId == agentId }.sorted { $0.id < $1.id }
+    let runs = liveRuns.values.filter { r in r.agentId == agentId && (spot.map { $0.channelId == r.channelId && $0.threadId == r.threadId } ?? true) }.sorted { $0.id < $1.id }
     return BubbleWork.state(tool: runs.first?.tool, writing: runs.contains { !$0.text.isEmpty })
   }
 }

@@ -27,14 +27,43 @@ final class AgentProfileTests: XCTestCase {
   }
 
   func testModelRow() throws {
-    XCTAssertEqual(AgentLine.model(agent: try agent(), catalog: catalog), "Harness default")
-    XCTAssertEqual(AgentLine.model(agent: try agent(model: "sol-6.1", settings: ##"{"effort":"high"}"##), catalog: catalog), "sol 6.1 · High")
-    XCTAssertEqual(AgentLine.model(agent: try agent(model: "sol-6.1", settings: ##"{"effort":"xhigh","fast":true}"##), catalog: catalog), "sol 6.1 · Extra · Fast")
-    // a model the catalog doesn't list shows as its id
-    XCTAssertEqual(AgentLine.model(agent: try agent(model: "my-own"), catalog: catalog), "my-own")
-    XCTAssertEqual(AgentLine.model(agent: try agent(model: "my-own"), catalog: nil), "my-own")
-    // an effort alone still says something
-    XCTAssertEqual(AgentLine.model(agent: try agent(settings: ##"{"effort":"low"}"##), catalog: nil), "Low")
+    let info = AgentModels(catalog: catalog)
+    XCTAssertEqual(AgentModelList.value(try agent(), nil), "Automatic")
+    XCTAssertEqual(AgentModelList.value(try agent(), info), "sol 6.1", "the app's default, when it says which")
+    XCTAssertEqual(AgentModelList.summary(try agent(model: "sol-6.1", settings: ##"{"effort":"xhigh"}"##), info), "sol 6.1, Extra")
+    XCTAssertEqual(AgentModelList.summary(try agent(model: "sol-6.1"), info), "sol 6.1, Medium", "the usual effort")
+    // a model the list doesn't have shows as itself
+    XCTAssertEqual(AgentModelList.value(try agent(model: "my-own"), info), "My Own")
+  }
+
+  func testUnderTheName() throws {
+    XCTAssertEqual(AgentLine.app(try agent()), "Codex")
+    XCTAssertEqual(AgentLine.app(try agent(status: "offline")), "Codex · Asleep")
+  }
+
+  func testWhereItWorksRow() throws {
+    let window = try decode(Computer.self, ##"{"id":"c1","name":"w","kind":"window","nodeId":"n1","status":"ready","statusText":"Ready"}"##)
+    XCTAssertEqual(AgentLine.window(agent: try agent(), computer: window, sharedId: nil).label, "Ghosty's window")
+    XCTAssertEqual(AgentLine.window(agent: try agent(), computer: window, sharedId: nil).value, "Open")
+    XCTAssertEqual(AgentLine.window(agent: try agent(), computer: window, sharedId: "c1").label, "Shared computer")
+    XCTAssertEqual(AgentLine.window(agent: try agent(), computer: nil, sharedId: nil).value, "None")
+    XCTAssertEqual(AgentLine.watching(nil), "")
+  }
+
+  func testOwnNotesLeaveOutWhoItIs() {
+    XCTAssertTrue(AgentLine.ownNote("a1", "agents/a1/Orders.md"))
+    XCTAssertFalse(AgentLine.ownNote("a1", "agents/a1/SOUL.md"))
+    XCTAssertFalse(AgentLine.ownNote("a1", "agents/a2/Orders.md"))
+  }
+
+  func testAccessReach() throws {
+    let me = try agent()
+    XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", fullAccess: false), "Full access is off on Mac")
+    XCTAssertNil(AccessReach.block(.full, agent: me, device: "Mac", fullAccess: true))
+    XCTAssertNil(AccessReach.block(.edit, agent: me, device: "Mac", fullAccess: false))
+    XCTAssertEqual(AccessReach.files(.edit, device: "Mac", computer: "shared", handle: "ghosty").path, "~/files/ghosty on the shared computer")
+    XCTAssertEqual(AccessReach.files(.full, device: "Mac", computer: nil, handle: "ghosty").value, "Any file on Mac")
+    XCTAssertEqual(AccessReach.files(.edit, device: nil, computer: nil, handle: "ghosty").value, "None yet")
   }
 
   func testComputerRow() throws {

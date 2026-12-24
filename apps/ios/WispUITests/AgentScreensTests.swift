@@ -19,15 +19,16 @@ final class AgentScreensTests: XCTestCase {
     app.launchEnvironment["BUBBLE_TOKEN"] = token
     app.launch()
     XCTAssertTrue(app.buttons["home-initials"].waitForExistence(timeout: 30))
-    app.buttons["home-initials"].tap(); app.buttons["profile-agents"].tap(); settle()
+    app.buttons["home-initials"].tap()
+    XCTAssertTrue(app.buttons["profile-agents"].waitForExistence(timeout: 8))
+    app.buttons["profile-agents"].tap(); settle()
     shot("agents-list")
     app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.tap()
-    XCTAssertTrue(app.buttons["agent-library"].waitForExistence(timeout: 10))
+    XCTAssertTrue(app.buttons["agent-sessions"].waitForExistence(timeout: 10))
     settle(); shot("profile")
 
-    for (id, name) in [("agent-library", "library"), ("agent-computer", "computer"), ("agent-routines", "routines"), ("agent-memory", "memory"), ("agent-apps", "apps")] {
+    for (id, name) in [("agent-sessions", "sessions"), ("agent-permissions", "permissions"), ("agent-computer", "computer"), ("agent-memory", "memory"), ("agent-apps", "apps"), ("agent-routines", "routines"), ("agent-all-settings", "settings")] {
       open(id); shot(name)
-      if id == "agent-model", app.buttons["model-more"].exists { app.buttons["model-more"].tap(); settle(); shot("model-more"); back() }
       if id == "agent-computer", app.buttons["computer-none"].exists {
         app.buttons["computer-none"].tap(); settle(); shot("headless")
         app.buttons["Cancel"].firstMatch.tap(); settle()
@@ -38,7 +39,7 @@ final class AgentScreensTests: XCTestCase {
       back()
     }
     // the rest is under the profile's ⋯ (round 11)
-    for (id, name) in [("agent-who", "who"), ("agent-background", "background"), ("agent-permissions", "permissions"), ("agent-connect", "connect"), ("agent-activity", "activity")] {
+    for (id, name) in [("agent-library", "library"), ("agent-who", "who"), ("agent-background", "background"), ("agent-connect", "connect"), ("agent-activity", "activity")] {
       scrollTo("agent-more", up: true)
       app.buttons["agent-more"].tap(); settle()
       guard app.buttons[id].waitForExistence(timeout: 3) else { app.tap(); continue }
@@ -57,8 +58,8 @@ final class AgentScreensTests: XCTestCase {
         back() }
       if app.buttons["edit-instructions"].exists { app.buttons["edit-instructions"].tap(); settle(); shot("instructions"); back() }
       if app.buttons["edit-voice"].exists { app.buttons["edit-voice"].tap(); settle(); shot("voice"); app.buttons["agent-close"].firstMatch.tap(); settle() }
-      if app.buttons["edit-look"].exists { app.buttons["edit-look"].tap(); settle(); shot("look"); app.buttons["agent-close"].firstMatch.tap(); settle() }
-      app.buttons["agent-close"].firstMatch.tap(); settle()
+      if app.buttons["edit-look"].exists { app.buttons["edit-look"].tap(); settle(); shot("look"); back() }
+      back()
     }
     app.buttons["agent-more"].tap(); settle()
     if app.buttons["agent-remove"].waitForExistence(timeout: 3) { app.buttons["agent-remove"].tap(); settle(); shot("remove"); app.buttons["Cancel"].firstMatch.tap(); settle() }
@@ -91,8 +92,11 @@ final class AgentScreensTests: XCTestCase {
   }
 
   private func back() {
-    let b = app.buttons["agent-back"].firstMatch
-    if b.waitForExistence(timeout: 4) { b.tap() }
+    // the redrawn pages' Back, else the older ones'
+    for id in ["page-back", "agent-back", "agent-close", "Back", "Close"] {
+      let b = app.buttons[id].firstMatch
+      if b.waitForExistence(timeout: 2), b.isHittable { b.tap(); break }
+    }
     settle()
   }
 

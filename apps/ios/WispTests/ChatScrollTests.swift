@@ -18,6 +18,16 @@ final class ChatScrollTests: XCTestCase {
     }
   }
 
+  /** The keyboard or a taller message box hides the end only if the list was at it, and only by making it shorter. */
+  func testGettingShorterHidesTheEnd() {
+    let open = ChatScroll.Viewport(height: 640, atEnd: true)
+    let away = ChatScroll.Viewport(height: 640, atEnd: false)
+    XCTAssertTrue(ChatScroll.Viewport(height: 330, atEnd: false).hidesEnd(was: open), "the keyboard came up")
+    XCTAssertFalse(ChatScroll.Viewport(height: 330, atEnd: false).hidesEnd(was: away), "reading further up")
+    XCTAssertFalse(ChatScroll.Viewport(height: 640, atEnd: true).hidesEnd(was: ChatScroll.Viewport(height: 330, atEnd: true)), "the keyboard went away")
+    XCTAssertFalse(ChatScroll.Viewport(height: 640, atEnd: false).hidesEnd(was: open), "scrolling up")
+  }
+
   func testBands() {
     XCTAssertEqual(ChatScroll.band(0), .near)
     XCTAssertEqual(ChatScroll.band(ChatScroll.awayOff - 1), .near)
@@ -29,7 +39,7 @@ final class ChatScrollTests: XCTestCase {
   }
 
   func testAwayTurnsOnFarAndOffNear() {
-    XCTAssertEqual(awayStates([0, 100, 300, 400, 300, 250, 200, 0]), [false, false, false, true, true, true, false, false])
+    XCTAssertEqual(awayStates([0, 50, 150, 250, 150, 110, 50, 0]), [false, false, false, true, true, true, false, false])
   }
 
   func testInBetweenKeepsWhatItWas() {
@@ -37,9 +47,9 @@ final class ChatScrollTests: XCTestCase {
     XCTAssertTrue(ChatScroll.away(.between, was: true))
   }
 
-  /** The old single threshold was 320: a height wobbling around it flipped the button every frame. */
-  func testWobbleAroundTheOldThresholdNeverFlips() {
-    let wobble: [CGFloat] = Array(repeating: [310, 330], count: 20).flatMap { $0 }
+  /** With one threshold, a height wobbling around it flipped the button every frame. */
+  func testWobbleBetweenTheThresholdsNeverFlips() {
+    let wobble: [CGFloat] = Array(repeating: [150, 170], count: 20).flatMap { $0 }
     XCTAssertEqual(Set(awayStates(wobble, from: false)), [false])
     XCTAssertEqual(Set(awayStates(wobble, from: true)), [true])
   }
@@ -163,11 +173,78 @@ final class ChatScrollTests: XCTestCase {
     XCTAssertEqual(next(), .now, "the ↓ button or a new message also ends the hold")
   }
 
+  /** Back by hand until the ↓ button goes away counts as back at the end, even if short of `atEnd`. */
+  func testBackByHandUntilTheButtonGoesFollowsAgain() {
+    var f = Follow()
+    var t = 0.0
+    func next() -> Follow.Decision { f.height += 30; t += 1; return f.chunk(at: t) }
+    f.height = 1000
+    XCTAssertEqual(next(), .now)
+    f.userScrolled()
+    f.away = true
+    XCTAssertEqual(next(), .skip, "reading back: hands off")
+    f.away = false
+    f.scrollStopped(distance: 60)
+    XCTAssertEqual(next(), .now, "back until the button went away: following again, though short of atEnd")
+
+    // the button showed before the drag began (you were already up), then you came back down
+    f.away = true
+    f.userScrolled()
+    f.away = false
+    f.scrollStopped(distance: ChatScroll.awayOff - 1)
+    XCTAssertEqual(next(), .now)
+
+    // still between: the button would still show, so still hands off
+    f.userScrolled()
+    f.away = true
+    f.scrollStopped(distance: 150)
+    XCTAssertEqual(next(), .skip, "stopped where the button still shows: still hands off")
+  }
+
+  /** A small scroll up that never brought the ↓ button out keeps the hold, so it isn't pulled back. */
+  func testASmallScrollUpKeepsTheHold() {
+    var f = Follow()
+    var t = 0.0
+    func next() -> Follow.Decision { f.height += 30; t += 1; return f.chunk(at: t) }
+    f.height = 1000
+    XCTAssertEqual(next(), .now)
+    f.userScrolled()
+    f.scrollStopped(distance: 60)
+    XCTAssertEqual(next(), .skip, "nudged up a little: hands off")
+    f.reset()
+    XCTAssertFalse(f.leftTheEnd)
+  }
+
+  /** At the end, a swipe further down bounces in the rubber band and can settle short of `atEnd`. */
+  func testASwipePastTheEndThatBouncesBackFollowsAgain() {
+    var f = Follow()
+    var t = 0.0
+    func next() -> Follow.Decision { f.height += 30; t += 1; return f.chunk(at: t) }
+    f.height = 1000
+    XCTAssertEqual(next(), .now)
+    f.userScrolled()
+    f.heldScroll(distance: -59)
+    f.scrollStopped(distance: 46)
+    XCTAssertEqual(next(), .now, "pushed past the end and sprang back near it: following again")
+    XCTAssertFalse(f.pushedPastTheEnd)
+
+    // a bounce seen only when the scroll stops counts too
+    f.userScrolled()
+    f.scrollStopped(distance: -20)
+    XCTAssertEqual(next(), .now, "stopped while still past the end: following again")
+
+    // without a bounce, settling 46 pt short after a small scroll up still holds
+    f.userScrolled()
+    f.scrollStopped(distance: 46)
+    XCTAssertEqual(next(), .skip, "nudged up a little: hands off")
+  }
+
   func testDistanceFromTheEnd() {
     XCTAssertEqual(ChatScroll.distance(contentHeight: 2000, offsetY: 1200, containerHeight: 800), 0)
     XCTAssertEqual(ChatScroll.distance(contentHeight: 2000, offsetY: 700, containerHeight: 800), 500)
-    // a bottom content inset is part of what can be scrolled to
-    XCTAssertEqual(ChatScroll.distance(contentHeight: 2000, offsetY: 1234, containerHeight: 800, bottomInset: 34), 0)
+    // measured on an iPhone 17 Pro: at the end, the list under a 146-point header, with its 16 points of padding left
+    XCTAssertEqual(ChatScroll.distance(contentHeight: 2962, offsetY: 2202, containerHeight: 598, topInset: 146), 16)
+    XCTAssertLessThanOrEqual(16, ChatScroll.StreamFollow.atEnd)
   }
 }
 
@@ -233,6 +310,68 @@ extension ChatScrollTests {
     XCTAssertFalse(follower.hasPending)
     try await letTheIntervalPass(clock)
     XCTAssertEqual(count, 1)
+  }
+}
+
+/** Which of a chat's messages are built into its (plain, not lazy) list. */
+final class MessageWindowTests: XCTestCase {
+  private func list(_ range: Range<Int>) -> [Message] {
+    range.map { Message(id: "m\($0)", channelId: "c1", author: Actor(kind: .user, id: "u1"), body: "", parts: [], createdAt: String(format: "2026-10-01T00:%06d", $0 + 1000)) }
+  }
+  private let page = MessageWindow.page
+
+  func testHoldsTheNewestPageAsNewOnesArrive() {
+    let window = MessageWindow()
+    XCTAssertEqual(window.start(list(0..<5)), 0)
+    XCTAssertEqual(window.start(list(0..<200)), 200 - page)
+    XCTAssertEqual(window.start(list(0..<201)), 201 - page)
+  }
+
+  func testPinnedKeepsWhatIsBuilt() {
+    var window = MessageWindow()
+    window.pin(list(0..<200))
+    XCTAssertEqual(window.start(list(0..<210)), 200 - page, "new ones don't drop the oldest built one")
+    // older ones loaded above: the same message is still the oldest built one
+    XCTAssertEqual(window.start(list(-60..<210)), 260 - page)
+    window.release()
+    XCTAssertEqual(window.start(list(0..<210)), 210 - page)
+  }
+
+  func testGrowsAPageAtATimeToTheStart() {
+    var window = MessageWindow()
+    let all = list(0..<(page * 2 + 5))
+    window.grow(all)
+    XCTAssertEqual(window.start(all), 5)
+    window.grow(all)
+    XCTAssertEqual(window.start(all), 0)
+  }
+
+  func testRevealBuildsBackToAMessage() {
+    var window = MessageWindow()
+    let all = list(0..<200)
+    XCTAssertFalse(window.isBefore("m199", in: all))
+    XCTAssertTrue(window.isBefore("m100", in: all))
+    XCTAssertFalse(window.isBefore("gone", in: all))
+    window.reveal("m100", in: all)
+    XCTAssertEqual(window.start(all), 100 - page)
+    XCTAssertFalse(window.isBefore("m100", in: all))
+  }
+
+  /** the oldest built message is deleted: the next one takes its place, not the newest page */
+  func testDeletingTheOldestBuiltKeepsThePlace() {
+    var window = MessageWindow()
+    var all = list(0..<200)
+    window.reveal("m100", in: all)
+    let start = window.start(all)
+    all.remove(at: start)
+    XCTAssertEqual(window.start(all), start)
+  }
+
+  func testEmptyList() {
+    var window = MessageWindow()
+    window.pin([])
+    window.grow([])
+    XCTAssertEqual(window.start([]), 0)
   }
 }
 

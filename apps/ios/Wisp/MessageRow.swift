@@ -279,7 +279,7 @@ struct ThreadWork: View {
   var thread: ThreadRef
 
   var body: some View {
-    let deeper = agents.allSatisfy { store.inSubThread($0.id, of: thread.rootId) }
+    let deeper = agents.allSatisfy { a in !store.runPlaces.contains { $0.agentId == a.id && $0.threadId == thread.rootId } }
     let who = agents.count == 1 ? agents[0].name : agents.count == 2 ? "\(agents[0].name) and \(agents[1].name)" : "\(agents[0].name) and \(agents.count - 1) more"
     NavigationLink(value: thread) {
       HStack(spacing: 6) {
@@ -443,7 +443,7 @@ struct PartView: View {
     case .change(let id):
       ChangeCard(changeId: id, fallback: message.body)
     case .computer(let id, let request):
-      ComputerCard(computerId: id, request: request, agentName: store.agent(message.author.id)?.name)
+      ComputerCard(computerId: id, request: request, agentId: message.author.kind == .agent ? message.author.id : nil)
     case .followup(let pill):
       FollowupPillView(pill: pill, message: message)
     case .checkback:
@@ -646,8 +646,27 @@ struct MarkdownText: View {
     return parts
   }
 
+  /** Parsed pieces by their text: a reply streaming in re-parses only its last piece, not all of it on every word. */
+  private final class Parsed {
+    let value: AttributedString
+    init(_ value: AttributedString) { self.value = value }
+  }
+  nonisolated(unsafe) private static let parsed: NSCache<NSString, Parsed> = {
+    let cache = NSCache<NSString, Parsed>()
+    cache.countLimit = 600
+    return cache
+  }()
+
   /** The message's words with its inline Markdown applied. */
   static func attributed(_ source: String) -> AttributedString {
+    let key = source as NSString
+    if let hit = parsed.object(forKey: key) { return hit.value }
+    let s = parse(source)
+    parsed.setObject(Parsed(s), forKey: key)
+    return s
+  }
+
+  private static func parse(_ source: String) -> AttributedString {
     var opts = AttributedString.MarkdownParsingOptions()
     opts.interpretedSyntax = .inlineOnlyPreservingWhitespace
     opts.failurePolicy = .returnPartiallyParsedIfPossible
@@ -960,38 +979,11 @@ struct ApprovalBox: View {
 
 /** An agent's computer in the chat: a card that takes you there when it asked for help, or the screen it's on. */
 struct ComputerCard: View {
-  @Environment(Store.self) private var store
   var computerId: String
   var request: String?
-  var agentName: String? = nil
+  var agentId: String? = nil
 
-  var body: some View {
-    if store.canViewComputers, let c = store.computers.first(where: { $0.id == computerId }) {
-      if let request {
-        let waiting = c.help != nil
-        ChatCardShell(symbol: "desktopcomputer", label: waiting ? "Needs you on a computer" : "Helped on a computer", warn: waiting) {
-          Text("\(agentName ?? "It") asked for help on \(c.name)").font(.system(size: 15, weight: .semibold))
-          Text(request).font(.system(size: 13)).foregroundStyle(Palette.muted)
-          NavigationLink { ComputerDetail(computerId: c.id) } label: {
-            Label("Open \(c.name)", systemImage: "desktopcomputer").font(.system(size: 15, weight: .semibold))
-              .foregroundStyle(Palette.ground).frame(maxWidth: .infinity).frame(height: 44)
-              .background(Capsule().fill(Palette.text))
-          }
-          .buttonStyle(.plain)
-        }
-      } else {
-        NavigationLink {
-          ComputerDetail(computerId: c.id)
-        } label: {
-          VStack(alignment: .leading, spacing: 8) {
-            ScreenThumb(computer: c).frame(maxWidth: 320)
-            Text("Open \(c.name)").font(.caption.weight(.semibold)).foregroundStyle(Palette.accent)
-          }
-        }
-        .buttonStyle(.plain)
-      }
-    }
-  }
+  var body: some View { ChatComputerCard(computerId: computerId, agentId: agentId, request: request) }
 }
 
 enum ApprovalText {

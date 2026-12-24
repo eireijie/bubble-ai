@@ -1,9 +1,9 @@
 import SwiftUI
 
 /**
- * The bottom of the phone: one floating glass bar with the four places, Chats, Computers, Memory and
+ * The bottom of the phone: one floating glass bar with the four places, Chats, Computers, Vault and
  * Marketplace. Your initials (your profile, with a dot when something needs you) and + sit at the top
- * of Chats; a blue count on Chats.
+ * of Chats; a count on Chats.
  *
  * The bar sits on each tab's first screen only (`.mainBar()`), so a chat or any page opened from a
  * tab has the whole screen.
@@ -61,9 +61,9 @@ struct MainBar: View {
     switch t {
     case .chats where store.unreadTotal > 0:
       Text(store.unreadTotal > 99 ? "99+" : "\(store.unreadTotal)")
-        .font(.system(size: 11, weight: .semibold)).foregroundStyle(.white)
+        .font(.system(size: 11, weight: .bold)).foregroundStyle(Palette.mineInk)
         .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
-        .background(Capsule().fill(ChatDot.blue))
+        .background(Capsule().fill(Palette.accent))
     default:
       EmptyView()
     }
@@ -83,7 +83,7 @@ extension MainTab {
     switch self {
     case .chats: "Chats"
     case .computers: "Computers"
-    case .memory: "Memory"
+    case .memory: "Vault"
     case .marketplace: "Marketplace"
     }
   }
@@ -91,7 +91,7 @@ extension MainTab {
     switch self {
     case .chats: "bubble.left"
     case .computers: "desktopcomputer"
-    case .memory: "book"
+    case .memory: "lock.square"
     case .marketplace: "bag"
     }
   }
@@ -100,7 +100,8 @@ extension MainTab {
 extension View {
   /** a tab's first screen: the bar floats at the bottom, and the page scrolls clear of it */
   func mainBar() -> some View {
-    safeAreaInset(edge: .bottom, spacing: 0) { MainBar() }
+    // read last, like any tab bar; and what's scrolled under it doesn't take the touches VoiceOver means for it
+    safeAreaInset(edge: .bottom, spacing: 0) { MainBar().accessibilityElement(children: .contain).accessibilitySortPriority(-1) }
   }
 }
 
@@ -119,12 +120,11 @@ struct NewMenuItems: View {
   }
 }
 
-/** The Memory tab: Memory's front page with the bar and no Back. */
+/** The Vault tab: notes, files and passwords. It puts the bar on itself. */
 struct MemoryTab: View {
   var body: some View {
     NavigationStack {
-      MemoryHome(asTab: true)
-        .mainBar()
+      VaultHome()
         .chatDestinations()
     }
   }

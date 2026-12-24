@@ -66,18 +66,11 @@ extension Store {
    * sub-thread under it; `topOnly` keeps just the ones at the top of the channel.
    */
   func working(in channelId: String, thread: String? = nil, topOnly: Bool = false) -> [Agent] {
-    agents.filter { a in
-      guard a.status == .busy, activityChannel[a.id] == channelId else { return false }
-      let here = activityThread[a.id]
-      if topOnly { return here == nil }
-      guard let thread else { return true }
-      return here == thread || (activityPath[a.id] ?? []).contains(thread)
-    }
-  }
-
-  /** Whether an agent working under `thread` is in a sub-thread of it rather than in it. */
-  func inSubThread(_ agentId: String, of thread: String) -> Bool {
-    activityThread[agentId] != thread
+    agents(of: runPlaces.filter { run in
+      guard run.channelId == channelId else { return false }
+      if topOnly { return run.threadId == nil }
+      return thread.map(run.under) ?? true
+    })
   }
 
   /** A thread's root wherever it was loaded: at the top of a channel, as a thread's root, or as a reply. */
@@ -137,7 +130,8 @@ extension Store {
 
   func readChannel(_ id: String) async throws {
     try await fetch { try await $0.post("/api/channels/\(id)/read", ["at": Wire.now()]) }
-    if let i = channels.firstIndex(where: { $0.id == id }) { channels[i].unread = 0 }
+    // only when there was something unread: writing 0 over 0 redraws every message row (they read `channels`)
+    if let i = channels.firstIndex(where: { $0.id == id }), channels[i].unread != 0 { channels[i].unread = 0 }
   }
 
   func channelMembers(_ id: String) async throws -> [ChannelMember] {

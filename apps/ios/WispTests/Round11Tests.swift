@@ -8,10 +8,10 @@ final class Round11Tests: XCTestCase {
 
   func testFourTabsInOrder() {
     XCTAssertEqual(MainTab.allCases, [.chats, .computers, .memory, .marketplace])
-    XCTAssertEqual(MainTab.allCases.map(\.title), ["Chats", "Computers", "Memory", "Marketplace"])
+    XCTAssertEqual(MainTab.allCases.map(\.title), ["Chats", "Computers", "Vault", "Marketplace"])
   }
 
-  func testGuestsSeeChatsAndMemoryOnly() {
+  func testGuestsSeeChatsAndVaultOnly() {
     XCTAssertEqual(MainTab.shown(guest: false), [.chats, .computers, .memory, .marketplace])
     XCTAssertEqual(MainTab.shown(guest: true), [.chats, .memory])
   }
