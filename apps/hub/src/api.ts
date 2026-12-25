@@ -3351,8 +3351,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     hub.computers.trackSession(socket, ticket);
     socket.on("close", () => hub.computers.viewerGone(comp, ticket));
     if (transport !== "vnc") hub.computers.addFrameViewer(comp, socket, ticket.userId);
-    else if (comp.kind === "orgo") hub.computers.openOrgoRelay(comp, socket);
-    else hub.computers.openTunnel(comp, socket, ticket.code, ticket.screen);
+    else if (comp.kind === "orgo") hub.computers.openOrgoRelay(comp, socket, ticket.userId);
+    else hub.computers.openTunnel(comp, socket, ticket.userId, ticket.code, ticket.screen);
   });
 
   /** A terminal (the Code mod): a one-time ticket from POST /api/computers/:id/terminal; the pane's size rides along. */
