@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { go } from "../router.ts";
-import { thisComputerMissing } from "../desktop.ts";
+import { connectThisComputer, thisComputerMissing } from "../desktop.ts";
 import { AddDeviceDialog } from "./AddDevice.tsx";
 
 const app = vi.hoisted(() => ({ inDesktop: true, info: null as any, connect: vi.fn(), devices: null as any, computers: [] as any[] }));
@@ -90,6 +90,23 @@ describe("Add → This computer", () => {
     const tree = render("here");
     expect(tree.props.title).toBe("This computer");
     expect(all(tree).find((n) => n.props?.only === "computer")?.props.computer).toBe("This computer");
+  });
+});
+
+describe("connecting this computer", () => {
+  it("waits until it's really connected, so its page doesn't open on Offline", async () => {
+    const info = vi.fn().mockResolvedValue(here).mockResolvedValueOnce({ ...here, device: false }).mockResolvedValueOnce({ ...here, device: false });
+    const connectDevice = vi.fn(async () => {});
+    expect(await connectThisComputer({ connectDevice, info }, undefined, 1)).toEqual(here);
+    expect(connectDevice).toHaveBeenCalledTimes(1);
+    expect(info).toHaveBeenCalledTimes(3);
+  });
+  it("answers at once when it didn't join, or an older app can't say", async () => {
+    for (const answer of [out, { version: "1", platform: "darwin", device: false }]) {
+      const info = vi.fn().mockResolvedValue(answer);
+      expect(await connectThisComputer({ connectDevice: async () => {}, info }, undefined, 1)).toEqual(answer);
+      expect(info).toHaveBeenCalledTimes(1);
+    }
   });
 });
 
