@@ -342,7 +342,7 @@ export function timeAgo(iso: string): string {
 }
 
 /** A small dropdown menu. Closes on outside click, Escape, or choosing an item. */
-export function Menu({ trigger, items, align = "left", up = false }: { trigger: (open: boolean, toggle: () => void) => ReactNode; items: ({ label: string; icon?: ReactNode; onSelect: () => void; danger?: boolean; /** one of a set to pick from: whether it's the one now */ checked?: boolean } | "divider")[]; align?: "left" | "right"; up?: boolean }) {
+export function Menu({ trigger, items, align = "left", up = false }: { trigger: (open: boolean, toggle: () => void) => ReactNode; items: ({ label: string; /** a few words under it, on what it means */ sub?: string; icon?: ReactNode; onSelect: () => void; danger?: boolean; tone?: "needs"; /** one of a set to pick from: whether it's the one now */ checked?: boolean } | "divider")[]; align?: "left" | "right"; up?: boolean }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<CSSProperties | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -410,7 +410,10 @@ export function Menu({ trigger, items, align = "left", up = false }: { trigger: 
                   className={cx("flex w-full items-center text-left", it.danger && "text-bad")}
                 >
                   {it.icon && <span className={cx("shrink-0", !it.danger && "text-muted")}>{it.icon}</span>}
-                  <span className="min-w-0 break-words">{it.label}</span>
+                  <span className={cx("min-w-0 break-words", it.sub && "py-0.5 font-semibold leading-[18px]", it.tone === "needs" && "text-st-needs")}>
+                    {it.label}
+                    {it.sub && <span className="block text-[12.5px] font-normal leading-[17px] text-muted">{it.sub}</span>}
+                  </span>
                   {it.checked && <Check size={16} className="ml-auto shrink-0" aria-hidden />}
                 </button>
               ),

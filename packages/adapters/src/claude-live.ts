@@ -45,6 +45,8 @@ export function claudeLiveFingerprint(input: RunInput): string {
     effort: input.effort ?? null,
     access: input.access ?? "edit",
     folders: input.folders ?? [],
+    // what the system lets it change: a process never goes on with more than its agent may do now
+    lock: input.lock ?? null,
     fast: !!input.fast,
     mode: input.mode ?? null,
     harnessSettings: input.harnessSettings ?? null,

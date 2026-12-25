@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { perform, type Driver } from "./driver.ts";
-import { deviceFiles, nameMatcher } from "./device-files.ts";
+import { deviceFiles, nameMatcher, OWN_FOLDER } from "./device-files.ts";
 
 let home: string;
 let outside: string;
@@ -111,6 +111,67 @@ describe("device files", () => {
     await expect(win.remove(["~"])).rejects.toThrow(/whole home folder/);
     expect(await win.remove([path.join(outside, "secret.txt")])).toMatchObject({ deleted: [], missing: [path.join(outside, "secret.txt")] });
     expect(await fs.readFile(path.join(outside, "secret.txt"), "utf8")).toBe("nope");
+  });
+
+  describe("Bubble AI's own folder", () => {
+    let h: string;
+    const config = '{"name":"Mac","token":"wsp_secret","allowFullAccess":false}';
+    beforeAll(async () => {
+      h = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "devfiles-own-")));
+      for (const d of [".bubble-ai/data", ".bubble-ai/agents/scout", ".bubble-ai/computers/vm1/files", ".bubble-beta", "Library/Application Support/Bubble AI", "elsewhere/agents/scout"]) await fs.mkdir(path.join(h, d), { recursive: true });
+      for (const f of [".bubble-ai/node.json", ".bubble-beta/node.json", "elsewhere/node.json", "Library/Application Support/Bubble AI/desktop.json"]) await fs.writeFile(path.join(h, f), config);
+      await fs.writeFile(path.join(h, ".bubble-ai/agent-tokens.json"), "{}");
+      await fs.writeFile(path.join(h, ".bubble-ai/computers/vm1/engine.json"), "{}");
+      await fs.writeFile(path.join(h, ".bubble-ai/agents/.folders.json"), "{}");
+      await fs.writeFile(path.join(h, ".bubble-ai/agents/scout/report.md"), "the report");
+      await fs.writeFile(path.join(h, ".bubble-ai/computers/vm1/files/chart.md"), "the chart");
+    });
+    afterAll(() => fs.rm(h, { recursive: true, force: true }));
+
+    it("can't be read, changed, copied from, copied to or deleted, so an agent can't give itself full access", async () => {
+      const f = deviceFiles(h, { has: noTools, dir: path.join(h, "elsewhere") });
+      for (const p of ["~/.bubble-ai/node.json", ".bubble-ai/data/../node.json", path.join(h, ".bubble-ai", "node.json"), "~/.bubble-ai/agent-tokens.json", "~/.bubble-beta/node.json", "~/elsewhere/node.json", "~/Library/Application Support/Bubble AI/desktop.json", "~/.bubble-ai/agents/.folders.json", "~/.bubble-ai/computers/vm1/engine.json", "~/.bubble-ai/new.json"]) {
+        if (!p.endsWith("new.json")) {
+          await expect(f.read(p), p).rejects.toThrow(OWN_FOLDER);
+          await expect(f.get(p), p).rejects.toThrow(OWN_FOLDER);
+          await expect(f.edit(p, '"allowFullAccess":false', '"allowFullAccess":true'), p).rejects.toThrow(OWN_FOLDER);
+          await expect(f.remove([p]), p).rejects.toThrow(OWN_FOLDER);
+        }
+        await expect(f.write(p, "{}"), p).rejects.toThrow(OWN_FOLDER);
+        await expect(f.put(p, Buffer.from("{}")), p).rejects.toThrow(OWN_FOLDER);
+      }
+      for (const d of ["~/.bubble-ai", "~/.bubble-ai/agents", "~/elsewhere", "~/Library/Application Support/Bubble AI"]) {
+        await expect(f.list(d), d).rejects.toThrow(OWN_FOLDER);
+        await expect(f.remove([d]), d).rejects.toThrow(OWN_FOLDER);
+      }
+      // nor by deleting a folder it's in
+      await expect(f.remove(["~/Library/Application Support"])).rejects.toThrow(OWN_FOLDER);
+      for (const p of [".bubble-ai/node.json", ".bubble-beta/node.json", "elsewhere/node.json"]) expect(await fs.readFile(path.join(h, p), "utf8")).toBe(config);
+    });
+
+    it("isn't reached through a link, or by another spelling where the disk ignores case", async () => {
+      await fs.symlink(path.join(h, ".bubble-ai"), path.join(h, "shortcut"));
+      for (const platform of ["darwin", "linux", "win32"] as const) await expect(deviceFiles(h, { has: noTools, platform }).read("shortcut/node.json")).rejects.toThrow(OWN_FOLDER);
+      for (const platform of ["darwin", "win32"] as const) await expect(deviceFiles(h, { has: noTools, platform }).write("~/.Bubble-AI/Node.json", "{}")).rejects.toThrow(OWN_FOLDER);
+      await fs.rm(path.join(h, "shortcut"));
+    });
+
+    it("doesn't turn up in a search, whichever tool looks", async () => {
+      for (const o of [{ has: noTools, platform: "linux" as const }, { has: noTools, platform: "win32" as const }, {}]) {
+        const f = deviceFiles(h, { ...o, dir: path.join(h, "elsewhere") });
+        expect((await f.search("wsp_secret", "content")).matches).toEqual([]);
+        expect((await f.search("node.json", "name")).matches).toEqual([]);
+      }
+    });
+
+    it("still leaves what agents made there open", async () => {
+      const f = deviceFiles(h, { has: noTools, platform: "linux", dir: path.join(h, "elsewhere") });
+      expect((await f.read("~/.bubble-ai/agents/scout/report.md")).text).toBe("the report");
+      expect((await f.read("~/.bubble-ai/computers/vm1/files/chart.md")).text).toBe("the chart");
+      expect((await f.list("~/.bubble-ai/agents/scout")).entries.map((e) => e.name)).toEqual(["report.md"]);
+      expect((await f.search("report", "content", "~/.bubble-ai/agents/scout")).matches).toHaveLength(1);
+      await f.write("~/elsewhere/agents/scout/new.md", "x");
+    });
   });
 
   it("stops at the limit and says there may be more", async () => {

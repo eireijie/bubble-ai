@@ -148,8 +148,8 @@ export function BuddyView() {
     if (!expanded) setHovered(false);
   }, [expanded]);
 
-  // Electron forwards mousemove while ignoring clicks. SVG painted areas alone are targets;
-  // the transparent padding around the ghost remains usable by windows underneath.
+  // Electron forwards mousemove while ignoring clicks. Only the bubble, its call button and its
+  // messages are targets (buddy.css); the clear padding around them stays usable by windows underneath.
   useEffect(() => {
     let hideControls: ReturnType<typeof setTimeout> | undefined;
     const ignore = (value: boolean) => {

@@ -135,7 +135,7 @@ export class ComputerHost {
     } else if (spec.kind === "window") {
       d = new AgentWindow({ dir: this.folder(spec), name: spec.name, onStatus: (status) => this.opts.onVmStatus?.(spec.id, status, "") });
     } else {
-      d = deviceFilesDriver();
+      d = deviceFilesDriver(this.opts.dir);
     }
     this.drivers.set(spec.id, d);
     return d;
@@ -308,11 +308,11 @@ function connect(port: number): Promise<Duplex> {
 }
 
 /** A file-only proxy, with no native screen, clipboard, shell or VNC driver. */
-function deviceFilesDriver(): Driver {
+function deviceFilesDriver(dir: string): Driver {
   const denied = async (): Promise<never> => { throw new ActionError(HOST_CONTROL_REMOVED); };
   return { label: "device files", screenSize: denied, screenshot: denied, move: denied, click: denied,
     mouse: denied, drag: denied, scroll: denied, type: denied, key: denied, open: denied,
-    deviceFiles: deviceFiles() };
+    deviceFiles: deviceFiles(os.homedir(), { dir }) };
 }
 
 /** A command in this device's own shell (PowerShell on Windows), from the home folder; the output's last 50,000 characters. */

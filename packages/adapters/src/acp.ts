@@ -6,6 +6,7 @@ import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunResult } from "./types.ts";
 import { AcpLiveSession, type AcpKeep } from "./acp-live.ts";
+import { lockCommand } from "./write-lock.ts";
 import { commandVersion, killProcessTree, launched, spawnCommand, stopProcess, versionLine, type KillOptions } from "./process.ts";
 import { acpSubAgents } from "./subagents.ts";
 
@@ -329,10 +330,12 @@ function lastLine(s: string) {
   return s.trim().split("\n").pop() ?? "";
 }
 
-/** Start an ACP agent and connect to it (through the run's launcher, if it has one). */
-export async function spawnAcp(input: RunInput, cmd: AcpCommand, onNotify: (method: string, params: Json) => void, onRequest: (method: string, params: Json) => Promise<Json>): Promise<AcpConnection> {
+/** Start an ACP agent and connect to it (through the run's launcher, if it has one), held to its folders when the run says so. */
+export async function spawnAcp(label: string, input: RunInput, cmd: AcpCommand, onNotify: (method: string, params: Json) => void, onRequest: (method: string, params: Json) => Promise<Json>): Promise<AcpConnection> {
   const l = await launched(input, cmd.command, cmd.args, input.env);
-  return new AcpConnection(spawnCommand(l.command, l.args, { cwd: l.cwd, env: { ...process.env, ...l.env }, stdio: ["pipe", "pipe", "pipe"] }), onNotify, onRequest);
+  const held = input.lock ? lockCommand(input.lock, l.command, l.args) : l;
+  if (!held) throw new Error(`${label} can't be kept to its own folder on this computer, so it needs full access here`);
+  return new AcpConnection(spawnCommand(held.command, held.args, { cwd: l.cwd, env: { ...process.env, ...l.env }, stdio: ["pipe", "pipe", "pipe"] }), onNotify, onRequest);
 }
 
 /**
@@ -436,6 +439,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
       let sessionId: string | null = null;
 
       const conn = await spawnAcp(
+        info.label,
         input,
         command(input),
         (method, params) => {

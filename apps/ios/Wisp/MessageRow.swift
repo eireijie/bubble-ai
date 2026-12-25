@@ -870,6 +870,8 @@ struct ApprovalBox: View {
   var body: some View {
     if let apple = approval.apple {
       AppleApprovalCard(approval: approval, request: apple, inList: inList)
+    } else if let full = approval.fullAccess {
+      if inList { FullAccessContent(approval: approval, request: full).padding(.vertical, 6) } else { FullAccessCard(approval: approval, request: full) }
     } else if inList {
       (storage != nil ? AnyView(storageContent) : AnyView(content)).padding(.vertical, 6)
     } else if storage != nil {

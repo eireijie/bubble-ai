@@ -102,6 +102,7 @@ export class AcpLiveSession implements LiveSession {
       const runFile = input.mcp || input.browser ? (await files.add("run", "")).path : null;
       const live = new AcpLiveSession(label, keep, files, runFile, opts, input);
       live.conn = await spawnAcp(
+        label,
         input,
         command,
         (method, params) => live.onUpdate(method, params),

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Apple, AppWindow, Bot, Boxes, Check, ChevronLeft, Cloud, Download, History, KeyRound, Laptop, Link2, Monitor, MonitorSmartphone, MoreHorizontal, PackageSearch, Pencil, Plus, Power, ShieldQuestion, Smartphone, Trash2, Users } from "lucide-react";
+import { Apple, AppWindow, Bot, Boxes, Check, ChevronLeft, Cloud, Download, History, KeyRound, Laptop, Link2, Monitor, MonitorSmartphone, MoreHorizontal, PackageSearch, Pencil, Plus, Power, Shield, ShieldQuestion, Smartphone, Trash2, Users } from "lucide-react";
 import { APPLE_APPS, DEVICE_KINDS, HARNESSES, HOST_CONTROL_REMOVED, harnessLabel, oneTapInstall, runsInVm, skillTitle, type Actor, type Agent, type AppleView, type DeviceKind, type HarnessInfo } from "@bubble-ai/core";
 import { api, errorDetails, observeEvents } from "../api.ts";
 import { usePrefs, useStore, type ComputerInfo } from "../store.ts";
@@ -18,6 +18,8 @@ import { HarnessLogo } from "../components/HarnessLogo.tsx";
 import { StartProblem, TilePicture, startComputer, useAddFlow, usePhones, useTileStatus } from "./ComputersParts.tsx";
 import { ASK_LEVELS, activityDot, askLevel, sizeLine, updateExists, watchBlock, watchHref, type SheetTarget } from "./computerState.ts";
 import { RoleIcon, roleOf, roleOptions, type NodeInfo } from "./deviceBits.tsx";
+import { ComputerLevels, fullAccessLine, levelRows } from "./ComputerLevels.tsx";
+import { useThisComputer, type ThisComputer } from "../thisComputer.ts";
 import { OtherApps, RemoteApps, SavedIds, savedApps, wordFor } from "./RemoteApps.tsx";
 import { AgentAvatar, Button, CopyBlock, Input, Menu, Modal, Problem, clockTime, timeAgo } from "../components/ui.tsx";
 import "./computer.css";
@@ -87,21 +89,8 @@ export function setupNeed(platform: string | undefined, detail: string): string 
   return detail || "Can't yet";
 }
 
-/**
- * The desktop app can pause the computer it runs on: agents stop using it until it's switched back.
- * Nobody else can (the hub only hears from a device that it's paused), so elsewhere this is null.
- */
-type ThisDevice = { id(): Promise<string | null>; /** turning agents back on asks in the app's own window first; answers with whether it's paused now */ setPaused(paused: boolean): Promise<boolean> };
-
-function usePauseHere(nodeId: string): ThisDevice["setPaused"] | null {
-  const bridge = typeof window === "undefined" ? undefined : (window as { wispDesktop?: { thisDevice?: ThisDevice } }).wispDesktop?.thisDevice;
-  const [here, setHere] = useState<string | null>(null);
-  useEffect(() => void bridge?.id().then(setHere, () => {}), [bridge]);
-  return bridge && here === nodeId ? (paused) => bridge.setPaused(paused) : null;
-}
-
-type Sub = "ask" | "more" | "tools" | "agents" | "activity" | "saved" | "other" | "setup";
-const SUB_TITLE: Record<Sub, string> = { ask: "Ask me first", more: "More", tools: "AI apps", agents: "Agents here", activity: "Activity", saved: "Saved remote IDs", other: "Other remote apps", setup: "Set up" };
+type Sub = "levels" | "ask" | "more" | "tools" | "agents" | "activity" | "saved" | "other" | "setup";
+const SUB_TITLE: Record<Sub, string> = { levels: "What agents may do", ask: "Ask me first", more: "More", tools: "AI apps", agents: "Agents here", activity: "Activity", saved: "Saved remote IDs", other: "Other remote apps", setup: "Set up" };
 
 /** One computer, in its own pop-up (a whole page on phones). */
 export function ComputerSheet({ target, refresh }: { target: SheetTarget<NodeInfo>; refresh: () => Promise<void> }) {
@@ -116,7 +105,7 @@ export function ComputerSheet({ target, refresh }: { target: SheetTarget<NodeInf
 }
 
 /** "Agents can use this Mac": on unless it's paused. Only the desktop app on that very computer can change it. */
-export function AgentsCanUse({ node: n, running, setPaused, busy, run }: { node: NodeInfo; /** agents on it right now: switching off stops them */ running: string[]; setPaused: ThisDevice["setPaused"] | null; busy: boolean; run: (fn: () => Promise<unknown>) => void }) {
+export function AgentsCanUse({ node: n, running, setPaused, busy, run }: { node: NodeInfo; /** agents on it right now: switching off stops them */ running: string[]; /** null: only the desktop app on that very computer can pause it (the hub just hears that it is) */ setPaused: ThisComputer["setPaused"] | null; busy: boolean; run: (fn: () => Promise<unknown>) => void }) {
   const word = wordFor(n.capabilities?.platform);
   // what the app answered, shown until the device reports it: saying no to its question leaves it off
   const [answer, setAnswer] = useState<boolean | null>(null);
@@ -137,7 +126,7 @@ function DeviceSheet({ node: n, screen: c, refresh }: { node: NodeInfo; screen?:
   const [from, setFrom] = useState<"more" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pauseHere = usePauseHere(n.id);
+  const here = useThisComputer(n.id);
   const isOwner = me.role === "owner";
   const open = (next: Sub) => (setFrom(sub === "more" ? "more" : null), setSub(next));
 
@@ -166,6 +155,7 @@ function DeviceSheet({ node: n, screen: c, refresh }: { node: NodeInfo; screen?:
     return (
       <Page title={sub === "setup" ? `Set up ${n.name}` : SUB_TITLE[sub]} back={{ label: from ? "Back to More" : `Back to ${n.name}`, onClick: back }}>
         {sub === "more" && <DeviceMore node={n} screen={c} open={open} refresh={refresh} />}
+        {sub === "levels" && n.mine && <ComputerLevels node={n} here={here} refresh={refresh} />}
         {sub === "ask" && <AskSheet node={n} />}
         {sub === "tools" && <Harnesses node={n} />}
         {sub === "agents" && <AgentsHere node={n} />}
@@ -194,7 +184,8 @@ function DeviceSheet({ node: n, screen: c, refresh }: { node: NodeInfo; screen?:
       {c?.status === "error" && c.statusText && <Now tone="bad" text={c.statusText} />}
       {n.mine ? (
         <KitCard>
-          <AgentsCanUse node={n} running={busyHere} setPaused={pauseHere} busy={busy} run={(fn) => void run(fn)} />
+          <AgentsCanUse node={n} running={busyHere} setPaused={here ? (paused) => here.setPaused(paused) : null} busy={busy} run={(fn) => void run(fn)} />
+          <KitRow icon={<Shield {...icon} />} label="What agents may do" sub={fullAccessLine(levelRows(agents, n))} tone="needs" onClick={() => open("levels")} />
           <KitRow icon={<Users {...icon} />} label="Share it with the workspace" end={<Switch on={n.shared} disabled={busy} label="Share it with the workspace" onChange={(shared) => void patch({ shared })} />} />
           <div className="kit-row cp-tall">
             <span className="kit-row-icon">

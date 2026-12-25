@@ -7,6 +7,7 @@ export * from "./appearance.ts";
 export * from "./teams.ts";
 export * from "./team-flow.ts";
 export * from "./computers.ts";
+export * from "./computer-levels.ts";
 export * from "./logins.ts";
 export * from "./storage.ts";
 export * from "./drive.ts";

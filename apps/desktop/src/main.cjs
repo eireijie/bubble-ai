@@ -3,6 +3,7 @@
 // keep both going from the menu bar after the window closes.
 const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, session, shell, Notification, systemPreferences } = require("electron");
 const permissions = require("./permissions.cjs");
+const fullAccess = require("./full-access.cjs");
 const { desktopVersion } = require("./version.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -1235,6 +1236,27 @@ ipcMain.handle("device:pause", async (e, paused) => {
   }
   setDeviceFlag("paused", paused);
   return paused;
+});
+/**
+ * Full access to this computer for one agent, asked in the app's own question. Resolves to how long it
+ * was given for ("job", "off": until it's turned off) or null. The device sees the change and tells the hub.
+ */
+let askingFullAccess = false;
+ipcMain.handle("device:full-access", async (e, o) => {
+  const w = fromHub(e) && deviceHere(engine.readNodeConfig()) ? fullAccess.wanted(o) : null;
+  if (!w || askingFullAccess) return null;
+  askingFullAccess = true;
+  try {
+    const q = fullAccess.question(w);
+    const { response } = await dialog.showMessageBox(mainWin(), q.box);
+    const until = q.until(response);
+    const now = engine.readNodeConfig();
+    if (!until || !deviceHere(now)) return null;
+    engine.writeNodeConfig({ fullAccess: fullAccess.given(now.fullAccess, w, until) });
+    return until;
+  } finally {
+    askingFullAccess = false;
+  }
 });
 ipcMain.handle("removal:available", (e) => (fromHub(e) ? canRemove() : false));
 ipcMain.handle("removal:open", async (e) => {

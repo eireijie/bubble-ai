@@ -8,7 +8,9 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import { REMOTE_APPS, formatRustdeskId } from "@bubble-ai/core";
+import type { Agent } from "@bubble-ai/core";
 import { deviceAdapters } from "@bubble-ai/adapters";
+import { WispClient } from "@bubble-ai/sdk";
 import { detectEngine } from "./computers/index.ts";
 import { ensureImage } from "./computers/docker.ts";
 import { remoteDesktopSupport, setUpRemoteDesktop } from "./computers/remote-desktop.ts";
@@ -18,6 +20,7 @@ import { codeProblem, hashCode, type CodeKind } from "./screen-lock.ts";
 import { installService, isService, serviceStatus, servicePort, uninstallService, type ServiceKind } from "./service.ts";
 import { NodeDaemon, normalizeHubUrl, type NodeConfig } from "./daemon.ts";
 import { expandHome, folderProblem } from "./agent-folders.ts";
+import { changeGiven, givenIn } from "./full-access.ts";
 import { REPO_ROOT, RESTART_CODE, checkForUpdate, runUpdate, underKeeper, version, watchForUpdates } from "@bubble-ai/update";
 
 import { migrateHomes, defaultHubDataDir } from "./migrate-home.ts";
@@ -52,6 +55,9 @@ Usage:
       Let agents you allowed use files in your home folder here (on unless turned off).
   bubble-ai node folders [add|remove <folder>]
       Folders agents may change with their own tools at "Can edit files", besides their working folders.
+  bubble-ai node allow [@agent]
+      Give one agent full access here (any file, any command) until you take it back; without a name, who has it.
+  bubble-ai node disallow @agent
   Configure your own remote-desktop app outside Bubble AI.
       Configure and authenticate your own app outside Bubble AI.
   bubble-ai node pause | bubble-ai node resume
@@ -211,6 +217,8 @@ if (values.help || !cmd) {
       ? `Agents at "Can edit files" can change files in their own working folders and in:\n${now.map((f) => `  ${f}`).join("\n")}\nEverything else here they can only read, or change through Bubble AI after asking you.`
       : "Agents at \"Can edit files\" can change files only in their own working folders here; anything else they change through Bubble AI after asking you. `bubble-ai node folders add <folder>` to give them another folder.",
   );
+} else if (cmd === "node" && (sub === "allow" || sub === "disallow")) {
+  await allowAgent(sub === "allow", positionals[2]);
 } else if (cmd === "node" && sub === "rustdesk") {
   await rustdesk(positionals[2]);
 } else if (cmd === "node" && (sub === "pause" || sub === "resume")) {
@@ -322,6 +330,26 @@ function run(cmd: string, args: string[]): boolean {
   } catch {
     return false;
   }
+}
+
+/** Full access for one agent on this computer is given and taken back here (or in the desktop app's own question), never by the hub. */
+async function allowAgent(allow: boolean, who: string | undefined) {
+  const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
+  if (!saved.hub || !saved.token) throw new Error("Run bubble-ai join to connect this computer to your Bubble AI first.");
+  const agents = await new WispClient({ url: saved.hub, token: saved.token }).request<Agent[]>("GET", "/api/node/agents");
+  const given = givenIn(saved.fullAccess);
+  if (!who) {
+    const has = agents.filter((a) => given[a.id]).map((a) => `@${a.handle}${given[a.id].until === "job" ? " (until its job is done)" : ""}`);
+    console.log(has.length ? `Full access here: ${has.join(", ")}` : "No agent has full access here.");
+    return;
+  }
+  const agent = agents.find((a) => a.id === who || a.handle === who.replace(/^@/, "").toLowerCase());
+  if (!agent) throw new Error(`No agent called ${who} runs on this computer. The ones that do: ${agents.map((a) => `@${a.handle}`).join(", ") || "none"}`);
+  changeGiven(configFile, (all) => {
+    if (allow) all[agent.id] = { until: "off", at: new Date().toISOString() };
+    else delete all[agent.id];
+  });
+  console.log(allow ? `@${agent.handle} can open any file and run any command on this computer. \`bubble-ai node disallow @${agent.handle}\` to take it back.` : `@${agent.handle} no longer has full access here.`);
 }
 
 /** Merges --hub, --token, --name and --allow-full-access into DIR/node.json; exits if hub or token is missing. */

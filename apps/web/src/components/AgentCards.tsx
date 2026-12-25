@@ -9,6 +9,7 @@ import { href } from "../router.ts";
 import { ComputerMini } from "../views/ComputerMini.tsx";
 import { StorageLogo } from "../views/settings/StorageLogo.tsx";
 import { AppleApprovalCard } from "./AppleParts.tsx";
+import { FullAccessCard } from "./FullAccessCard.tsx";
 import { cx, clockTime } from "./ui.tsx";
 
 /**
@@ -70,6 +71,7 @@ export function ApprovalCard({ id }: { id: string }) {
   if (approval.login) return <LoginApprovalCard approval={approval} />;
   if (approval.storage) return <StorageApprovalCard approval={approval} />;
   if (approval.apple) return <AppleApprovalCard approval={approval} />;
+  if (approval.fullAccess) return <FullAccessCard approval={approval} />;
   const decide = async (approve: boolean) => {
     setBusy(true);
     setError(null);

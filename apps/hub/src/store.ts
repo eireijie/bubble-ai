@@ -557,11 +557,11 @@ export class Store {
 
   // --- approvals ------------------------------------------------------------
 
-  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"]; mod?: Approval["mod"] & { package: unknown } }): Approval {
+  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"]; mod?: Approval["mod"] & { package: unknown }; fullAccess?: Approval["fullAccess"] }): Approval {
     const approvalId = id("apr");
     this.db
-      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json, mod_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null, a.mod ? JSON.stringify(a.mod) : null);
+      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json, mod_json, full_access_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null, a.mod ? JSON.stringify(a.mod) : null, a.fullAccess ? JSON.stringify(a.fullAccess) : null);
     return this.approval(approvalId)!;
   }
 
@@ -581,6 +581,12 @@ export class Store {
       ? this.db.prepare("SELECT * FROM approvals WHERE workspace_id = ? AND status = ? ORDER BY created_at DESC LIMIT 200").all(workspaceId, status)
       : this.db.prepare("SELECT * FROM approvals WHERE workspace_id = ? ORDER BY created_at DESC LIMIT 200").all(workspaceId);
     return (rows as ApprovalRow[]).map(toApproval);
+  }
+
+  /** Someone at the computer said yes to full access: the card says for how long. */
+  settleFullAccess(approvalId: string, userId: string, fullAccess: NonNullable<Approval["fullAccess"]>): Approval {
+    this.db.prepare("UPDATE approvals SET full_access_json = ? WHERE id = ? AND status = 'pending'").run(JSON.stringify(fullAccess), approvalId);
+    return this.decideApproval(approvalId, "approved", userId, "")!;
   }
 
   decideApproval(approvalId: string, status: "approved" | "denied", userId: string, note: string) {
@@ -1841,6 +1847,7 @@ type ApprovalRow = {
   storage_json: string | null;
   apple_json: string | null;
   device_json?: string | null;
+  full_access_json?: string | null;
   mods_json?: string | null;
   move_json?: string | null;
   mod_json?: string | null;
@@ -1865,6 +1872,7 @@ function toApproval(r: ApprovalRow): Approval {
     storage: r.storage_json ? JSON.parse(r.storage_json) : null,
     apple: r.apple_json ? JSON.parse(r.apple_json) : null,
     device: r.device_json ? JSON.parse(r.device_json) : null,
+    fullAccess: r.full_access_json ? JSON.parse(r.full_access_json) : null,
     mods: r.mods_json ? JSON.parse(r.mods_json) : null,
     move: r.move_json ? JSON.parse(r.move_json) : null,
     // the package itself stays out of lists and events: the card's details already show its code

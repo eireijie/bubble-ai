@@ -1,3 +1,4 @@
+import type { LockedTo } from "./write-lock.ts";
 import type { AccessLevel, AgentEvent, CommandOption, ConnectionKind, ConnectorSpec, HarnessCatalog, HarnessSettingValue, ModelProvider } from "@bubble-ai/core";
 
 /** How a harness reaches the Bubble AI MCP server (memory, chat, tasks tools). */
@@ -77,6 +78,11 @@ export interface RunInput {
    * network is open; the person's other files go through Bubble AI's device tools, which ask first.
    */
   folders?: string[];
+  /**
+   * Hold the app to these folders with the operating system (write-lock.ts), for one that doesn't keep
+   * itself to them: set by the device for anything less than full access. Not for a VM, which is its own limit.
+   */
+  lock?: LockedTo;
   /** use the faster tier, where the harness and model offer one */
   fast?: boolean;
   /**

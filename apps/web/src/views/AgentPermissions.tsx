@@ -7,7 +7,8 @@ import { isSharedComputer, type DeviceInfo } from "../devices.ts";
 import { SUB_AGENTS_LABEL, subAgentsChoice, subAgentsPatch, type SubAgentsChoice } from "../agentAdvanced.ts";
 import { ACCESS_LABEL, fileReach, fromOutside, modeBlock } from "../agentPages.ts";
 import { KitCard, Switch } from "../components/kit.tsx";
-import { CopyBlock } from "../components/ui.tsx";
+import { SayYesAt } from "../components/FullAccessCard.tsx";
+import { useThisComputer } from "../thisComputer.ts";
 import { ASK, useAgentPolicy } from "./settings/workspace.tsx";
 import { Group, ICON, Line, PickRow, Problem, SELECT, whoWord } from "./AgentSections.tsx";
 import { useAgentModels, useAgentSave } from "./agentHooks.ts";
@@ -31,6 +32,7 @@ export function AgentPermissions({ agent: saved, nodes, canEdit }: { agent: Agen
   const { p: policy } = useAgentPolicy();
   const [how, setHow] = useState<string | null>(null);
   const app = harnessLabel(agent.harness);
+  const here = useThisComputer(device?.id);
   const catalog = info?.catalog;
   const modes = catalog?.modes ?? [];
   const mode = currentHarnessMode(agent.settings, catalog);
@@ -46,11 +48,10 @@ export function AgentPermissions({ agent: saved, nodes, canEdit }: { agent: Agen
     if (!why) return <PickRow key={id} on={on} label={label} sub={words} onPick={pick} />;
     return (
       <div key={id}>
-        <PickRow on={on} label={label} sub={on && instead ? `${why}, so it runs as ${instead.label}` : why} tone={on ? "needs" : undefined} expanded={how === id} onPick={() => setHow(how === id ? null : id)} />
+        <PickRow on={on} label={label} sub={on && instead ? `${why}, so it runs as ${instead.label}` : why} tone={on ? "needs" : undefined} expanded={how === id} onPick={() => (here?.giveFullAccess ? void here.giveFullAccess({ agentId: agent.id, name: agent.name }).then((until) => until && pick()) : setHow(how === id ? null : id))} />
         {how === id && (
           <div className="as-wide">
-            <p className="mb-2 text-[13px] leading-[18px] text-muted">To turn it on, run this on {device!.name}:</p>
-            <CopyBlock text="bubble-ai node start --allow-full-access" />
+            <SayYesAt name={device!.name} platform={device!.capabilities?.platform} handle={agent.handle} />
           </div>
         )}
       </div>

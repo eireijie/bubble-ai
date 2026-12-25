@@ -330,6 +330,10 @@ export class WispClient {
   requestApproval(summary: string, details = "") {
     return this.request<Approval>("POST", "/api/approvals", { summary, details });
   }
+  /** Ask for full access to the computer this agent runs on: a card, and a yes only at that computer. */
+  requestFullAccess(say: string, task: string) {
+    return this.request<{ text: string }>("POST", "/api/full-access", { say, task });
+  }
   /** Write to the person this agent works for, in their DM; it reaches their phone by push. */
   messagePerson(text: string, fileIds: string[] = [], replies: string[] = [], about?: string, due?: string) {
     return this.request<{ messageId: string; channelId: string }>("POST", "/api/message-person", { text, fileIds, replies, ...(about ? { about } : {}), ...(due ? { due } : {}) });

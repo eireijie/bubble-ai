@@ -49,6 +49,7 @@ import { guestEvent } from "./guest-computers.ts";
 import { adoptShared, mayShareOnDemand, placeWaitingAgents } from "./shared-computer.ts";
 import { defaultDeviceUse } from "./device-defaults.ts";
 import { DeviceUse } from "./device-use.ts";
+import { FullAccess } from "./full-access.ts";
 import { MacWork } from "./mac-work.ts";
 import { ChatPlacements } from "./chat-placement.ts";
 import { Sessions, type SessionKey } from "./sessions.ts";
@@ -147,6 +148,7 @@ export class Hub {
   /** Code's terminals, relayed to devices */
   readonly terminals: Terminals;
   readonly deviceUse: DeviceUse;
+  readonly fullAccess: FullAccess;
   readonly macWork: MacWork;
   /** chats moved to another device ("Move this chat?") */
   readonly placements: ChatPlacements;
@@ -237,6 +239,7 @@ export class Hub {
     this.computers = new Computers(this);
     this.terminals = new Terminals(this);
     this.deviceUse = new DeviceUse(this);
+    this.fullAccess = new FullAccess(this);
     this.macWork = new MacWork(this);
     this.placements = new ChatPlacements(this);
     this.logins = new Logins(this);
@@ -858,7 +861,10 @@ export class Hub {
         return;
       }
       case "capabilities": {
+        const before = store.nodeCapabilities(conn.nodeId);
         store.setNodeCapabilities(conn.nodeId, msg.capabilities);
+        // someone there gave an agent full access, or took it back
+        this.fullAccess.reported(conn.nodeId, before, msg.capabilities);
         // fresh report only: a stored vm.ok from last time must not place the shared computer
         // before this connection says it can still run one
         if (msg.capabilities.vm.ok) adoptShared(this, conn.workspaceId);
@@ -2076,6 +2082,12 @@ export class Hub {
       this.store.setRunStatus(run.id, "running");
       return this.finishRun(conn.workspaceId, run, { error: withheld });
     }
+    // its app can't be kept to a folder on that computer: nothing starts there without a yes
+    const needs = this.fullAccess.neededFirst(agent, run);
+    if (needs) {
+      this.store.setRunStatus(run.id, "running");
+      return this.finishRun(conn.workspaceId, run, needs.asked ? { finalText: "" } : { error: needs.why });
+    }
     const credential = this.credentialFor(agent);
     if (credential) {
       this.connectionRuns.set(run.id, credential.connectionId);
@@ -2135,7 +2147,7 @@ export class Hub {
         const lane = !run.kind && !run.discussionId && threadId && !workspace && this.store.message(threadId)?.threadId === threadId ? threadId : undefined;
         this.send(conn, {
           type: "run",
-          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(macKey ? { macKey } : {}), ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(lane ? { lane } : {}), ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(placed.conversation ? { conversation: placed.conversation } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
+          run: { runId: run.id, agentId: agent.id, channelId: run.channelId, threadId, prompt, ...(macKey ? { macKey } : {}), ...(apart && parts.system ? { system: parts.system } : {}), ...(apart && parts.context ? { context: parts.context } : {}), hop: run.hop, ...(lane ? { lane } : {}), ...(run.kind ? { fresh: true } : {}), ...(run.kind === "triage" ? { bare: true } : {}), ...(this.answered(run.id)?.approvalId ? { answers: this.answered(run.id)!.approvalId } : {}), ...(placed.conversation ? { conversation: placed.conversation } : {}), ...(sortModel ? { model: sortModel } : checkModel ? { model: checkModel } : {}), ...(effort ? { effort } : {}), ...(workspace ? { workspace } : {}), ...(computer ? { computer } : {}), ...(inComputer ? { inComputer } : {}), ...(connectors.length ? { connectors } : {}), ...(sent ? { credential: { ...sent, ...(fallback ? { model: fallback } : {}) } } : {}) },
         });
       },
       // the prompt couldn't be built (a vault read failed, say): say so like any other failure
@@ -2848,8 +2860,8 @@ export class Hub {
       background ? "" : `For questions about how Bubble AI works, or to make a mod (a small tool inside Bubble AI), call bubble_guide first instead of guessing.`,
       background ? "" : `Files people mention are in your working folder or in Bubble AI's Files, a place of its own apart from memory: shared/ (everyone's), person/ (what the person you're working for calls "my files") and me/ (yours). Look in both before you say a file isn't there or search the whole computer. drive_list finds one by name; drive_read (dest_dir copies a big one here to work on), drive_write, drive_edit, pdf_read and pdf_edit work on them. A doc, a report or a long table goes in Files as a .md file, with the short version in chat; but a path someone names ("save it as notes/x.md") is a file in your working folder. To send one here, call drive_share_to_chat (as_pdf sends a doc as a PDF; don't make the PDF yourself).`,
       // "Can edit files" (option B): the harness's own shell and file tools write only in the working folder and folders named at the device
-      (agent.settings?.access ?? "edit") === "edit" && !this.runsInComputer(agent)
-        ? `Your own shell and file tools can read anywhere and reach the web, but change files only in your working folder (and folders the person named at the device). To save or change a file anywhere else on a computer, use device_write or device_copy with that device's name. Apps that keep their data elsewhere, a browser above all, won't start from your shell: for a web page you need to see, click through or screenshot, use the computer tools.`
+      (agent.settings?.access ?? "edit") === "edit" && !this.runsInComputer(agent) && !(run?.id && this.fullAccess.jobRun(run.id))
+        ? `Your own shell and file tools can read anywhere and reach the web, but change files only in your working folder (and folders the person named at the device). To save or change a file anywhere else on a computer, use device_write or device_copy with that device's name. Apps that keep their data elsewhere, a browser above all, won't start from your shell: for a web page you need to see, click through or screenshot, use the computer tools. When the task needs more (installing something, a command that changes things elsewhere), ask with full_access_request.`
         : "",
       background ? "" : `To hand work to another agent, use task_delegate; its result comes back to you in this chat by itself, so end your turn instead of waiting. To run a team that works in steps, use team_run. To ask another agent a quick question, start a message with its @handle and ask ("@luna what number did you give?"). Mentioning agents anywhere else, or telling them things, wakes nobody: don't thank or acknowledge other agents.`,
       background ? "" : `To send a file you made (a report, an image, a spreadsheet), call file_upload with its path; it's attached to your reply. Only say a file is attached after file_upload succeeded.`,
