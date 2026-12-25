@@ -14,9 +14,29 @@ import readline from "node:readline";
  * Agents on the shared computer share its one Chrome (that's how they share sign-ins), and each
  * agent's tools would otherwise drive the same tab, so one agent's page load cuts off another's.
  * So each run opens a tab of its own as the tools start, and closes it when the run ends.
+ *
+ * The browser is also a screen a person can take over, so whatever acts on a page asks Bubble AI first,
+ * and a refusal is that tool's answer; looking goes on. An agent whose app runs inside the VM gets this
+ * same stand-in, copied into the VM (vm-tools.ts), with the computer already up.
  */
 
 type Msg = { jsonrpc: "2.0"; id?: number | string; method?: string; params?: unknown; result?: unknown; error?: unknown };
+
+/**
+ * Playwright MCP's tools that only look (0.0.83, as docker/computer installs it); every other call
+ * acts, or could. browser_network_request isn't here: a request's body can hold what a person is
+ * typing to sign in.
+ */
+const LOOKING = new Set(["browser_snapshot", "browser_find", "browser_take_screenshot", "browser_console_messages", "browser_network_requests", "browser_wait_for"]);
+
+function acts(m: Msg): boolean {
+  if (m.method !== "tools/call") return false;
+  const call = m.params as { name?: string; arguments?: { action?: string } } | undefined;
+  return !(LOOKING.has(call?.name ?? "") || (call?.name === "browser_tabs" && call.arguments?.action === "list"));
+}
+
+/** A person has the computer: why, in Bubble AI's words. */
+class Held extends Error {}
 
 export interface ProxyOptions {
   /** the real tools: a command that runs Playwright MCP in the VM */
@@ -25,6 +45,8 @@ export interface ProxyOptions {
   toolsFile: string;
   /** start the computer (through the hub, so it counts as use and shows in chat) */
   start: () => Promise<void>;
+  /** asked before anything that acts: null to go ahead, or why not (a person has the computer) */
+  free: () => Promise<string | null>;
   write: (m: Msg) => void;
   spawnChild?: (command: string[]) => ChildProcess;
 }
@@ -50,6 +72,11 @@ export class BrowserProxy {
   }
 
   async handle(m: Msg): Promise<void> {
+    // a batch goes through one call at a time, so none slips past the check
+    if (Array.isArray(m)) {
+      for (const one of m as Msg[]) await this.handle(one);
+      return;
+    }
     if (m.method === "initialize") {
       this.init = m;
       const asked = (m.params as { protocolVersion?: string } | undefined)?.protocolVersion ?? "2025-06-18";
@@ -63,9 +90,14 @@ export class BrowserProxy {
     if (!this.child && m.method === "ping") return this.o.write({ jsonrpc: "2.0", id: m.id, result: {} });
     // anything that needs the real tools: start the computer and them, then pass it on
     if (!this.child && m.id === undefined) return; // a notification for tools that aren't running yet
+    if (acts(m)) {
+      const why = await this.o.free();
+      if (why !== null) return this.refuse(m, why);
+    }
     try {
       await this.up();
     } catch (err) {
+      if (err instanceof Held) return this.refuse(m, err.message);
       if (m.id !== undefined) this.o.write({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: `couldn't start the computer for the browser: ${(err as Error).message}` } });
       return;
     }
@@ -73,10 +105,20 @@ export class BrowserProxy {
     this.child!.stdin!.write(JSON.stringify(m) + "\n");
   }
 
+  /** A call refused while a person has the computer: a tool's answer the agent reads; anything else fails with why. */
+  private refuse(m: Msg, why: string) {
+    if (m.id === undefined) return;
+    if (m.method === "tools/call") this.o.write({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: why }], isError: true } });
+    else this.o.write({ jsonrpc: "2.0", id: m.id, error: { code: -32000, message: why } });
+  }
+
   private up(): Promise<void> {
     if (this.child) return Promise.resolve();
     this.starting ??= (async () => {
       await this.o.start();
+      // starting puts Chrome on the screen and opens a tab of its own: not while a person has it
+      const why = await this.o.free();
+      if (why !== null) throw new Held(why);
       const child = (this.o.spawnChild ?? ((c) => spawn(c[0], c.slice(1), { stdio: ["pipe", "pipe", "inherit"] })))(this.o.command);
       // the real tools get the same handshake the harness gave this one; its answer stays here
       const initId = `wisp-init-${this.nextId++}`;
@@ -151,41 +193,69 @@ export class BrowserProxy {
   async close() {
     if (!this.child) return;
     try {
-      const r = await this.ask("tools/call", { name: "browser_tabs", arguments: { action: "list" } }, 5000);
-      const text = ((r.result as { content?: { text?: string }[] } | undefined)?.content ?? []).map((c) => c.text ?? "").join("\n");
-      const tabs = text.match(/^- \d+:/gm)?.length ?? 0;
-      const current = text.match(/^- (\d+): \(current\)/m)?.[1];
-      // never the last tab: closing it would close the browser for everyone
-      if (current !== undefined && tabs > 1) await this.ask("tools/call", { name: "browser_tabs", arguments: { action: "close", index: Number(current) } }, 5000);
+      // closing a tab acts too: while a person has the computer, it's left open
+      if ((await this.o.free()) === null) {
+        const r = await this.ask("tools/call", { name: "browser_tabs", arguments: { action: "list" } }, 5000);
+        const text = ((r.result as { content?: { text?: string }[] } | undefined)?.content ?? []).map((c) => c.text ?? "").join("\n");
+        const tabs = text.match(/^- \d+:/gm)?.length ?? 0;
+        const current = text.match(/^- (\d+): \(current\)/m)?.[1];
+        // never the last tab: closing it would close the browser for everyone
+        if (current !== undefined && tabs > 1) await this.ask("tools/call", { name: "browser_tabs", arguments: { action: "close", index: Number(current) } }, 5000);
+      }
     } catch {}
     this.child?.kill();
   }
 }
 
-/** Run as the harness's MCP server: env BUBBLE_URL, BUBBLE_TOKEN, BUBBLE_RUN (or BUBBLE_RUN_FILE, as wisp-mcp reads it), BUBBLE_BROWSER_CMD (JSON), BUBBLE_BROWSER_TOOLS. */
+/** What the proxy asks Bubble AI, as the harness's environment says how. */
+export function askBubble(env: NodeJS.ProcessEnv): Pick<ProxyOptions, "start" | "free"> {
+  const hub = (env.BUBBLE_URL ?? "").replace(/\/+$/, "");
+  const ask = (path: string, timeoutMs: number, body?: unknown) => {
+    let run = env.BUBBLE_RUN;
+    try {
+      if (env.BUBBLE_RUN_FILE) run = fs.readFileSync(env.BUBBLE_RUN_FILE, "utf8").trim() || undefined;
+    } catch {
+      run = undefined;
+    }
+    // the run's plain name, never the key some carry after a "."
+    const plain = run?.split(".")[0];
+    return fetch(hub + path, {
+      method: body ? "POST" : "GET",
+      headers: { authorization: `Bearer ${env.BUBBLE_TOKEN}`, ...(body ? { "content-type": "application/json" } : {}), ...(plain ? { "x-wisp-run": plain } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  };
+  const said = async (res: Response) => ((await res.json().catch(() => ({}))) as { error?: string }).error;
+  return {
+    start: async () => {
+      // inside the VM, it's up
+      if (env.BUBBLE_BROWSER_UP) return;
+      const res = await ask("/api/computers/mine/act", 30 * 60_000, { action: { action: "start" } });
+      if (!res.ok) throw new Error((await said(res)) ?? `the hub said ${res.status}`);
+    },
+    free: async () => {
+      const res = await ask("/api/computers/mine/free", 10_000).catch(() => null);
+      if (!res) return "Bubble AI couldn't be reached, so nothing was done. Try again in a moment.";
+      // 404: a Bubble AI from before these tools were held back
+      if (res.ok || res.status === 404) return null;
+      return (await said(res)) ?? "Bubble AI couldn't say whether someone is using the computer. Try again in a moment.";
+    },
+  };
+}
+
+/**
+ * Run as the harness's MCP server: env BUBBLE_URL, BUBBLE_TOKEN, BUBBLE_RUN (or BUBBLE_RUN_FILE, as
+ * wisp-mcp reads it), BUBBLE_BROWSER_CMD (JSON), BUBBLE_BROWSER_TOOLS, and BUBBLE_BROWSER_UP inside the VM.
+ */
 export async function main() {
   const env = process.env;
   const command = JSON.parse(env.BUBBLE_BROWSER_CMD ?? "[]") as string[];
-  const hub = (env.BUBBLE_URL ?? "").replace(/\/+$/, "");
   const proxy = new BrowserProxy({
     command,
     toolsFile: env.BUBBLE_BROWSER_TOOLS ?? "",
     write: (m) => process.stdout.write(JSON.stringify(m) + "\n"),
-    start: async () => {
-      let run = env.BUBBLE_RUN;
-      try {
-        if (env.BUBBLE_RUN_FILE) run = fs.readFileSync(env.BUBBLE_RUN_FILE, "utf8").trim() || undefined;
-      } catch {
-        run = undefined;
-      }
-      const res = await fetch(`${hub}/api/computers/mine/act`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${env.BUBBLE_TOKEN}`, ...(run ? { "x-wisp-run": run } : {}) },
-        body: JSON.stringify({ action: { action: "start" } }),
-        signal: AbortSignal.timeout(30 * 60_000),
-      });
-      if (!res.ok) throw new Error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? `the hub said ${res.status}`);
-    },
+    ...askBubble(env),
   });
   const lines = readline.createInterface({ input: process.stdin });
   // one at a time, in order, like a real server reading its input

@@ -25,7 +25,7 @@ import { ModelLogins } from "./model-login.ts";
 import { importCodexSignin, SharedSignins } from "./shared-signin.ts";
 import { recipeTag, type DockerVm } from "./computers/docker.ts";
 import { screenSlug } from "./computers/agent-screens.ts";
-import { mcpBundle } from "./vm-tools.ts";
+import { browserProxyBundle, mcpBundle } from "./vm-tools.ts";
 import { NO_NODE, findNpmDir, harnessPrefix, npmInstall, prefixBin, withDir, withHarnessBin } from "./npm.ts";
 import { HERMES_PIN, hermesBinDir, installHermes } from "./hermes-install.ts";
 import { CURSOR_RELEASE, GOOSE_RELEASE, installRelease, type PinnedRelease } from "./release-install.ts";
@@ -1239,7 +1239,7 @@ export class NodeDaemon {
       if (vm && !run.bare) {
         const browserBin = vm.user === "warren" ? "warren-browser-mcp" : "wisp-browser-mcp";
         // on the shared computer, on the agent's own screen with its own browser profile (an older image ignores it)
-        browser = inside ? { command: browserBin, args: [], env: vm.shared ? { WISP_AGENT: screenSlug(agent.id) } : {} } : await this.lazyBrowser(agent.id, run.runId, vm, browserBin);
+        browser = inside ? await this.vmBrowserSpec(agent.id, run.runId, vm, browserBin) : await this.lazyBrowser(agent.id, run.runId, vm, browserBin);
       }
     } catch (err) {
       this.aborts.delete(run.runId);
@@ -1877,6 +1877,24 @@ export class NodeDaemon {
       this.vmTools.set(vm.name, bundle.hash);
     }
     return { command: "node", args: [file], env: { BUBBLE_URL: await vm.hubUrl(this.cfg.hub), BUBBLE_TOKEN: token, BUBBLE_RUN: runId } };
+  }
+
+  /**
+   * The VM's browser tools for a harness inside it: the same stand-in as outside (browser-proxy.ts),
+   * copied into the VM like Bubble AI's tools, so they wait while a person has the computer there too.
+   */
+  private async vmBrowserSpec(agentId: string, runId: string, vm: DockerVm, browserBin: string): Promise<McpServerSpec> {
+    const env: Record<string, string> = vm.shared ? { WISP_AGENT: screenSlug(agentId) } : {};
+    const token = await this.harnessToken(agentId);
+    // an older hub couldn't say who has the computer anyway: the tools as they are
+    if (!token) return { command: browserBin, args: [], env };
+    const bundle = await browserProxyBundle();
+    const file = `${vm.home}/.bubble-ai/bubble-ai-browser.mjs`;
+    if (this.vmTools.get(`${vm.name} browser`) !== bundle.hash) {
+      await vm.writeFile(file, bundle.code);
+      this.vmTools.set(`${vm.name} browser`, bundle.hash);
+    }
+    return { command: "node", args: [file], env: { ...env, BUBBLE_URL: await vm.hubUrl(this.cfg.hub), BUBBLE_TOKEN: token, BUBBLE_RUN: runId, BUBBLE_BROWSER_CMD: JSON.stringify([browserBin]), BUBBLE_BROWSER_UP: "1", BUBBLE_BROWSER_TOOLS: `${vm.home}/.bubble-ai/browser-tools-${recipeTag()}.json` } };
   }
 
   /**
