@@ -366,6 +366,8 @@ function saveNodeConfig(): NodeConfig {
     allowFullAccess: values["allow-full-access"] ?? saved.allowFullAccess ?? false,
     dir,
   };
+  // a new token is a new device: full access given on the last one isn't given on it
+  if (cfg.token !== (saved.token ?? "")) delete cfg.fullAccess;
   // --local: the hub on this computer hands over the connection once its first account exists
   if (!cfg.token && (values.local || saved.local)) {
     const { dir: _d, ...keep } = { ...cfg, local: true };

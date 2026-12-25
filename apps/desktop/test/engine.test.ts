@@ -293,6 +293,26 @@ describe("installed services", () => {
     expect(f.execFile.mock.calls[1][1][2]).toContain("{ 'Bubble AI node' } else { 'Wisp node' }; Stop-ScheduledTask -TaskName $n; Start-ScheduledTask -TaskName $n");
   });
 
+  it("ends the full access given on a device once this computer is another one, and only then", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "node-config-"));
+    try {
+      const { engine } = fixture("darwin", 501, "", false, dir);
+      const fullAccess = { agt_1: { until: "off", at: "2026-12-24T10:00:00.000Z" } };
+      engine.writeNodeConfig({ hub: "https://hub", token: "t", nodeId: "mac", shareScreen: true });
+      engine.writeNodeConfig({ fullAccess });
+      engine.writeNodeConfig({ paused: true });
+      engine.writeNodeConfig({ hub: "http://new-address", token: "t" });
+      expect(engine.readNodeConfig().fullAccess).toEqual(fullAccess);
+      engine.writeNodeConfig({ token: undefined, nodeId: undefined });
+      expect(engine.readNodeConfig()).toEqual({ hub: "http://new-address", shareScreen: true, paused: true });
+      engine.writeNodeConfig({ token: "t2", fullAccess });
+      engine.writeNodeConfig({ token: "t3" });
+      expect(engine.readNodeConfig().fullAccess).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("preserves macOS detection and ignores services for an isolated node directory", async () => {
     expect(await fixture("darwin", 501, "state = running").engine.serviceRunning("node")).toBe(true);
     const f = fixture("linux", 501, "", false, "/isolated");

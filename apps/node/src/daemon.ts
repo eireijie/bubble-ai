@@ -684,6 +684,8 @@ export class NodeDaemon {
       if (code === 4401) {
         this.log("hub rejected the node token. Create a new node in Bubble AI and run `bubble-ai node start` again.");
         this.stopped = true;
+        // full access was given on the device this was: added again, it takes a new yes here
+        if (Object.keys(this.readLocal().fullAccess).length) this.changeFullAccess((given) => { for (const id of Object.keys(given)) delete given[id]; });
         this.onRejected?.(reason.toString() === DEVICE_FORGOTTEN);
         return;
       }
