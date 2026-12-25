@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import WebSocket from "ws";
+import { DEVICE_FORGOTTEN } from "@bubble-ai/core";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
 
@@ -36,6 +37,7 @@ interface Device {
   ws: WebSocket;
   got: any[];
   closed: number | null;
+  why: string;
   say: (m: unknown) => void;
   runs: () => string[];
 }
@@ -44,10 +46,10 @@ const caps = { type: "capabilities", capabilities: { platform: "darwin", arch: "
 /** A device on the wire. `runs`: what it says it still has; undefined is a device from before it said. */
 async function device(runs?: string[], opts: { autoPong?: boolean } = {}, cut?: string[]): Promise<Device> {
   const ws = new WebSocket(`${base.replace("http", "ws")}/ws/node`, { headers: { authorization: `Bearer ${token}` }, ...opts } as never);
-  const d: Device = { ws, got: [], closed: null, say: (m) => ws.send(JSON.stringify(m)), runs: () => d.got.filter((m) => m.type === "run").map((m) => m.run.runId) };
+  const d: Device = { ws, got: [], closed: null, why: "", say: (m) => ws.send(JSON.stringify(m)), runs: () => d.got.filter((m) => m.type === "run").map((m) => m.run.runId) };
   open.push(d);
   ws.on("message", (raw) => d.got.push(JSON.parse(raw.toString())));
-  ws.on("close", (code) => (d.closed = code));
+  ws.on("close", (code, why) => ((d.closed = code), (d.why = why.toString())));
   await until(() => d.got.some((m) => m.type === "welcome"));
   d.say({ type: "hello", nodeName: "laptop", agents: [], ...(runs ? { runs } : {}), ...(cut ? { cut } : {}) });
   d.say(caps);
@@ -206,12 +208,15 @@ it("changes nothing for an older device that doesn't say what it has", async () 
   expect(second.runs()).toEqual([]);
 });
 
-it("hangs up on a removed device and says what happened to its work", async () => {
+it("hangs up on a removed device, tells it that it was forgotten, and says what happened to its work", async () => {
   const d = await device([]);
   await ask();
   const id = await given(d);
   await api("DELETE", `/api/nodes/${nodeId}`);
   await until(() => d.closed === 4401);
+  expect(d.why).toBe(DEVICE_FORGOTTEN);
   expect(run(id).status).toBe("failed");
   expect(failures()).toMatchObject([{ why: "laptop was removed while Ada was working on this." }]);
+  // its only device: Ada waits for the next one, this one added again included
+  expect(hub.store.agent(agentId)).toMatchObject({ nodeId: null, settings: { waitsForDevice: true } });
 });

@@ -373,6 +373,7 @@ export function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo;
     try {
       await api("DELETE", `/api/nodes/${n.id}`);
       go({ view: "computers", computerId: null });
+      void refresh();
     } catch (e) {
       setError(`Couldn't forget ${n.name}: ${(e as Error).message}`);
     }

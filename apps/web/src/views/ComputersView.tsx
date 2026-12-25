@@ -54,6 +54,11 @@ export function ComputersView({ computerId, teach, deviceId }: { computerId: str
     if (me?.role !== "guest") void Promise.resolve(useStore.getState().refreshComputers()).finally(() => setComputersChecked(true));
   }, [me?.role]);
 
+  // a computer that was just added opens as it is now, not as the last look a few seconds ago had it
+  useEffect(() => {
+    if (deviceId) void refreshNodes();
+  }, [deviceId, refreshNodes]);
+
   if (me?.role === "guest") return null;
 
   if (selected && (teach || watching)) return <ComputerLive key={selected.id} computer={selected} devices={nodes} teach={teach} screenOf={teach ? null : watchedScreen} />;

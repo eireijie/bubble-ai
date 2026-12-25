@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue } from "@bubble-ai/core";
+import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, DEVICE_FORGOTTEN, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue } from "@bubble-ai/core";
 import { currentMode, describeSettings, findMode, findSetting, parseSettingValue, settleHarnessChoices } from "./harness-choices.ts";
 import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
@@ -515,14 +515,14 @@ export class Hub {
     }
   }
 
-  /** Drop a device's connection; with its token revoked it can't come back. */
-  disconnectNode(nodeId: string) {
+  /** Drop a device's connection; with its token revoked it can't come back. The device hears why. */
+  disconnectNode(nodeId: string, why = "device removed") {
     this.arriving.delete(nodeId);
     const conn = this.nodes.get(nodeId);
     if (!conn) return;
     this.nodes.delete(nodeId);
     this.pausedNodes.delete(nodeId);
-    conn.socket.close(4401, "device removed");
+    conn.socket.close(4401, why);
     for (const a of this.store.agentsOnNode(nodeId)) this.broadcast(conn.workspaceId, { type: "agent_status", agentId: a.id, status: "offline" });
     this.computers.nodeGone(nodeId);
     this.terminals.nodeGone(nodeId);
@@ -1354,7 +1354,8 @@ export class Hub {
   deviceRemoved(nodeId: string) {
     const node = this.store.node(nodeId);
     const lost = this.store.runningRunsForNode(nodeId);
-    this.disconnectNode(nodeId);
+    // still connected, it would keep running as a device nobody can see, and couldn't be added again
+    this.disconnectNode(nodeId, DEVICE_FORGOTTEN);
     if (node) for (const r of lost) this.loseRun(node.workspaceId, r.id, `${node.name} was removed while ${r.agentName} was working on this.`);
   }
 
