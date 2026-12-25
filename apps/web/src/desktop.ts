@@ -36,7 +36,7 @@ declare global {
       setTitleBarColors?(bg: string, fg: string): void;
       /** bring the window back from the menu bar (a clicked notification) */
       focus(): void;
-      info(): Promise<{ version: string; platform: string; device: boolean }>;
+      info(): Promise<DesktopInfo>;
       /** with a claim, this computer becomes that waiting device; without one, a new device */
       connectDevice(claim?: { token: string; name: string }): Promise<void>;
       /** save a file into this computer's Downloads; the name it got there, or null (older apps don't have it) */
@@ -109,10 +109,35 @@ export function useDesktopAgents() {
   useEffect(() => () => window.wispDesktop?.buddy.agents([], null), []);
 }
 
-export type DesktopInfo = { version: string; platform: string; device: boolean };
+export interface DesktopInfo {
+  version: string;
+  platform: string;
+  /** this computer is connected as a device right now */
+  device: boolean;
+  /** which device this computer is, or null when it isn't one (older apps leave it out) */
+  nodeId?: string | null;
+}
+
+/** This computer isn't a device of this Bubble AI: it never was, or someone forgot it. Unknown (not in the app, still loading) is never "missing". */
+export function thisComputerMissing(info: DesktopInfo | null, devices: { id: string }[] | null): boolean {
+  if (!info || !devices) return false;
+  return info.nodeId ? !devices.some((d) => d.id === info.nodeId) : !info.device;
+}
+
+/** Add this computer and wait until it's really connected (10 seconds at most), so its page doesn't open on "Offline". What the app says about it then. */
+export async function connectThisComputer(desktop: Pick<NonNullable<Window["wispDesktop"]>, "connectDevice" | "info">, claim?: { token: string; name: string }, everyMs = 300): Promise<DesktopInfo | null> {
+  await desktop.connectDevice(claim);
+  const until = Date.now() + 10_000;
+  for (;;) {
+    const now = await desktop.info().catch(() => null);
+    // no id: it didn't join, or an older app that can't say which device it is
+    if (!now?.nodeId || now.device || Date.now() > until) return now;
+    await new Promise((r) => setTimeout(r, everyMs));
+  }
+}
 
 /** undefined: not in the desktop app (or not asked yet); otherwise what the Bubble AI app says about this computer. */
-export function useDesktopInfo(): { inDesktop: boolean; info: DesktopInfo | null; connect: (claim?: { token: string; name: string }) => Promise<void> } {
+export function useDesktopInfo(): { inDesktop: boolean; info: DesktopInfo | null; connect: (claim?: { token: string; name: string }) => Promise<DesktopInfo | null> } {
   const desktop = typeof window !== "undefined" ? window.wispDesktop : undefined;
   const [info, setInfo] = useState<DesktopInfo | null>(null);
   useEffect(() => {
@@ -128,8 +153,9 @@ export function useDesktopInfo(): { inDesktop: boolean; info: DesktopInfo | null
   }, [desktop]);
   /** with a claim, this computer becomes that waiting device instead of adding another */
   const connect = async (claim?: { token: string; name: string }) => {
-    await desktop?.connectDevice(claim);
-    await desktop?.info().then(setInfo).catch(() => {});
+    const now = desktop ? await connectThisComputer(desktop, claim) : null;
+    if (now) setInfo(now);
+    return now;
   };
   return { inDesktop: !!desktop, info, connect };
 }

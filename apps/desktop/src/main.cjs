@@ -99,6 +99,7 @@ const hub = new engine.Child("hub", logDir, () => refresh());
 const device = new engine.Child("device", logDir, () => {
   deviceOnline = false;
   if (device.state === "rejected") deviceRejected();
+  if (device.state === "forgotten") deviceForgotten();
   if (device.state === "replaced") void deviceReplaced();
   refresh();
 });
@@ -454,7 +455,13 @@ async function startDevice({ quiet = false, confirmed = false, claim = null } = 
     deviceBy = "";
   }
   let cfg = engine.readNodeConfig();
-  const sameHub = cfg.hub && cfg.token && sameOrigin(cfg.hub, hubOrigin);
+  let sameHub = cfg.hub && cfg.token && sameOrigin(cfg.hub, hubOrigin);
+  // forgotten in Bubble AI since it was last connected: its old token never works again, so add it as a new device
+  if (sameHub && !claim && !quiet && (await engine.tokenRejected(hubOrigin, cfg.token))) {
+    if (device.running()) await stopAndWait();
+    cfg = engine.writeNodeConfig({ token: undefined, nodeId: undefined });
+    sameHub = false;
+  }
   if (service && sameHub && !claim && quiet) {
     deviceBy = "service";
     config.device = true;
@@ -567,9 +574,16 @@ async function deviceReplaced() {
   refresh();
 }
 
+/** Someone forgot this computer in Bubble AI: it stays out until it's added again (Add there, or the menu here). */
+function deviceForgotten() {
+  device.state = "stopped";
+  engine.writeNodeConfig({ token: undefined, nodeId: undefined });
+  stopDevice();
+}
+
 /**
- * The hub turned this computer's device token down (it was removed there, or the token is from an
- * old setup): forget it and add this computer again for whoever is signed in, instead of staying dead.
+ * The hub turned this computer's device token down (it's from an old setup, say): forget it and
+ * add this computer again for whoever is signed in, instead of staying dead.
  */
 function deviceRejected() {
   device.state = "stopped";
@@ -587,8 +601,11 @@ async function readDeviceStatus() {
     ? await engine.deviceConnected(origin, cfg, session)
     // signed out: only the app's own device log (or the service's) says, so only while that process runs
     : (deviceBy === "service" ? await engine.serviceRunning("node") : device.running()) && engine.deviceLogConnected(origin, deviceBy === "service" ? undefined : device.log)));
+  // a service keeps running after its device was forgotten, but only a new token brings it back: offer Connect again
+  const dead = !online && deviceBy === "service" && !!cfg.token && !!origin && sameOrigin(cfg.hub, origin) && (await engine.tokenRejected(origin, cfg.token));
   // A server switch or disconnect during the request invalidates its result.
   if (hubOrigin !== origin || engine.readNodeConfig().token !== cfg.token) return false;
+  if (dead) deviceBy = "";
   deviceOnline = !!(active() && online);
   deviceSignedOut = !session;
   refresh();
@@ -1179,7 +1196,12 @@ ipcMain.on("badge", (_e, n) => {
   app.setBadgeCount?.(count);
   if (process.platform === "darwin") app.dock?.setBadge(count ? String(count) : "");
 });
-ipcMain.handle("desktop:info", async () => ({ version: desktopVersion(app), platform: process.platform, device: await readDeviceStatus() }));
+ipcMain.handle("desktop:info", async () => {
+  const connected = await readDeviceStatus();
+  const n = engine.readNodeConfig();
+  // which of the devices in Bubble AI this computer is, or null when it isn't one
+  return { version: desktopVersion(app), platform: process.platform, device: connected, nodeId: (deviceHere(n) && n.nodeId) || null };
+});
 // Microphone for calls: macOS asks once, then only System Settings can change the answer.
 ipcMain.handle("microphone:status", (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "unknown"));
 ipcMain.handle("microphone:request", async (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.askForMediaAccess("microphone") : false));

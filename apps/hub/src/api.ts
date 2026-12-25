@@ -2039,7 +2039,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     db.prepare("DELETE FROM tokens WHERE kind = 'agent' AND label = ?").run(`harness:${node.id}`);
     for (const comp of store.computersOnNode(node.id)) await hub.computers.remove(comp);
     hub.deviceRemoved(node.id);
+    // the only device: its agents wait for the next one (this computer added again, say). With others
+    // left, where they run now is the person's choice.
+    if (store.nodes(c.workspaceId).length === 1)
+      for (const a of store.agentsOnNode(node.id)) store.updateAgent(a.id, { settings: { ...a.settings, waitsForDevice: true } });
     store.deleteNode(node.id);
+    hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return { ok: true };
   });
 
