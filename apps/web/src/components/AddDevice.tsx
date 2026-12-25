@@ -11,7 +11,8 @@ import {
   Wifi,
 } from "lucide-react";
 import { api } from "../api.ts";
-import { useDevices } from "../devices.ts";
+import { thisComputerMissing, useDesktopInfo } from "../desktop.ts";
+import { usableDevices, useDevices } from "../devices.ts";
 import { go } from "../router.ts";
 import {
   linkReach,
@@ -27,8 +28,8 @@ import { canApproveJoin } from "../join.ts";
 import { PhonePairing } from "../views/settings/mobile.tsx";
 import { Button, CopyBlock, Modal, touchFirst } from "./ui.tsx";
 
-/** Today's steps for a phone and for another computer. `only` shows one of the two. */
-export function AddDeviceContent({ phone = true, only }: { phone?: boolean; only?: "phone" | "computer" }) {
+/** Today's steps for a phone and for another computer. `only` shows one of the two; `computer` names the computer. */
+export function AddDeviceContent({ phone = true, only, computer = "Another computer" }: { phone?: boolean; only?: "phone" | "computer"; computer?: string }) {
   const showPhone = only ? only === "phone" : phone;
   const showComputer = only !== "phone";
   const allowed = useStore((s) => canApproveJoin(s.me?.role));
@@ -106,7 +107,7 @@ export function AddDeviceContent({ phone = true, only }: { phone?: boolean; only
         {showComputer && <section className="rounded-2xl border border-line p-5 space-y-5">
           <h3 className="flex items-center gap-2 font-semibold">
             <Monitor size={20} />
-            Another computer
+            {computer}
           </h3>
           <ol className="space-y-4 text-sm list-decimal pl-5 marker:text-muted">
             <li className="pl-1">
@@ -182,16 +183,31 @@ const ADD_ROWS: { step: Exclude<AddStep, "list">; label: string; icon: ReactNode
 /**
  * Add: one list of what can be added, each row leading to its steps. This computer, a Linux
  * computer (a VM on one of your devices) and a cloud computer make a computer for agents; another
- * computer joins this Bubble AI; a phone pairs.
+ * computer joins this Bubble AI; a phone pairs. In the app on a computer that isn't a device yet
+ * (left out at setup, or forgotten), This computer adds it right away.
  */
 export function AddDeviceDialog({ onClose, start = "list" }: { onClose: () => void; start?: AddStep }) {
   const [step, setStep] = useState<AddStep>(start);
   const devices = useDevices();
   const computers = useStore((s) => s.computers);
+  const { info, inDesktop, connect } = useDesktopInfo();
+  const missing = thisComputerMissing(info, devices);
+  const [adding, setAdding] = useState(false);
+  const addThis = async () => {
+    setAdding(true);
+    const now = await connect().catch(() => null);
+    setAdding(false);
+    // it didn't join: the app said why, or the person cancelled there
+    if (!now || now.nodeId === null) return;
+    onClose();
+    go({ view: "computers", computerId: null, ...(now.nodeId ? { deviceId: now.nodeId } : {}) });
+  };
   // "This computer" is your own screen: once each of your devices has its screen added, there is nothing left to add there
   const mine = (devices ?? []).filter((d) => d.mine);
   const screenAdded = mine.length > 0 && mine.every((d) => computers.some((c) => c.kind === "device" && c.nodeId === d.id));
-  if (step === "here" || step === "linux" || step === "cloud")
+  // in a browser with no computer to put one on, this one joins like any other: with the app
+  const joins = step === "here" && !inDesktop && !!devices && !usableDevices(devices).length;
+  if ((step === "here" && !joins) || step === "linux" || step === "cloud")
     return (
       <Suspense fallback={null}>
         <AddComputer devices={devices ?? []} only={step} onClose={onClose} onCreated={(c) => (onClose(), go({ view: "computers", computerId: c.id }))} />
@@ -202,19 +218,20 @@ export function AddDeviceDialog({ onClose, start = "list" }: { onClose: () => vo
       <Modal title="Add" onClose={onClose}>
         <div className="overflow-hidden rounded-[12px] bg-card divide-y divide-line">
           {/* a phone can't run agents itself: no "This computer" there, nor once it is added; the rest add one that can */}
-          {ADD_ROWS.filter((r) => r.step !== "here" || (!touchFirst() && !screenAdded)).map((r) => (
-            <button key={r.step} type="button" onClick={() => setStep(r.step)} className="flex h-[51px] w-full items-center gap-3 px-3.5 text-left text-[14px] font-medium hover:bg-hover">
+          {ADD_ROWS.filter((r) => r.step !== "here" || missing || (!touchFirst() && !screenAdded)).map((r) => (
+            <button key={r.step} type="button" disabled={adding} onClick={() => (r.step === "here" && missing ? void addThis() : setStep(r.step))} className="flex h-[51px] w-full items-center gap-3 px-3.5 text-left text-[14px] font-medium hover:bg-hover">
               <span className="shrink-0 text-muted">{r.icon}</span>
               {r.label}
+              {r.step === "here" && adding && <span role="status" className="ml-auto text-[13px] font-normal text-muted">Adding…</span>}
             </button>
           ))}
         </div>
       </Modal>
     );
   return (
-    <Modal title={step === "phone" ? "A phone" : "Another computer"} onClose={onClose}>
+    <Modal title={step === "phone" ? "A phone" : joins ? "This computer" : "Another computer"} onClose={onClose}>
       <div className="pt-3">
-        <AddDeviceContent only={step} />
+        <AddDeviceContent only={step === "phone" ? "phone" : "computer"} computer={joins ? "This computer" : undefined} />
       </div>
       <div className="flex justify-end mt-5">
         <Button variant="primary" onClick={onClose}>Done</Button>

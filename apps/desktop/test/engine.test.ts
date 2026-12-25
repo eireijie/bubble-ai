@@ -132,6 +132,28 @@ describe("the processes the app runs", () => {
     expect(states).not.toContain("error");
   });
 
+  it("doesn't restart a device someone forgot in Bubble AI, and tells the app it was that", async () => {
+    const dir = fakeWisp();
+    fs.writeFileSync(path.join(dir, "bin", "bubble-ai.mjs"), "process.exit(80);\n");
+    const child = new engine.Child("device", dir, () => {});
+    child.start(process.execPath, dir, ["node", "start"]);
+    await until(() => child.state === "forgotten");
+    expect(child.running()).toBe(false);
+    expect(child.wanted).toBe(false);
+  });
+
+  it("calls a token dead only when the hub says so, never when it can't be reached", async () => {
+    const answer = (status: number) => ({ fetchImpl: async (url: URL, init: RequestInit) => {
+      expect(url.href).toBe("http://hub/api/node/agents");
+      expect(init.headers).toEqual({ authorization: "Bearer t" });
+      return { status };
+    } });
+    expect(await engine.tokenRejected("http://hub", "t", answer(401))).toBe(true);
+    expect(await engine.tokenRejected("http://hub", "t", answer(200))).toBe(false);
+    expect(await engine.tokenRejected("http://hub", "t", answer(502))).toBe(false);
+    expect(await engine.tokenRejected("http://hub", "t", { fetchImpl: async () => { throw new Error("offline"); } })).toBe(false);
+  });
+
   it("stops other processes and says so in the device log", async () => {
     const dir = fakeWisp();
     const { spawn } = await import("node:child_process");

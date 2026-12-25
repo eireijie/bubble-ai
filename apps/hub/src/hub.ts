@@ -430,13 +430,13 @@ export class Hub {
     }
   }
 
-  /** Drop a device's connection; with its token revoked it can't come back. */
-  disconnectNode(nodeId: string) {
+  /** Drop a device's connection; with its token revoked it can't come back. The device hears why. */
+  disconnectNode(nodeId: string, why = "device removed") {
     const conn = this.nodes.get(nodeId);
     if (!conn) return;
     this.nodes.delete(nodeId);
     this.pausedNodes.delete(nodeId);
-    conn.socket.close(4401, "device removed");
+    conn.socket.close(4401, why);
     for (const a of this.store.agentsOnNode(nodeId)) this.broadcast(conn.workspaceId, { type: "agent_status", agentId: a.id, status: "offline" });
     this.computers.nodeGone(nodeId);
     this.terminals.nodeGone(nodeId);

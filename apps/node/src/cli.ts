@@ -97,6 +97,8 @@ const configFile = path.join(dir, "node.json");
 const REJECTED_CODE = 78;
 /** `node start` exits with this once another one with the same token keeps taking its place, when $BUBBLE_EXIT_IF_REPLACED asks it to (the desktop app does, to stop that one and run its own) */
 const REPLACED_CODE = 79;
+/** and with this instead of REJECTED_CODE when someone just forgot this computer in Bubble AI, so it stays out until it's added again */
+const FORGOTTEN_CODE = 80;
 const [cmd, sub] = positionals;
 function isInviteAddress(raw: string): boolean {
   try { return !!joinTarget(raw).invite; } catch { return false; }
@@ -150,7 +152,7 @@ if (values.help || !cmd) {
       return url;
     };
   // the desktop app asks for this, so it can add this computer again instead of leaving a dead device running
-  if (envVar("EXIT_IF_REJECTED")) daemon.onRejected = () => process.exit(REJECTED_CODE);
+  if (envVar("EXIT_IF_REJECTED")) daemon.onRejected = (forgotten) => process.exit(forgotten ? FORGOTTEN_CODE : REJECTED_CODE);
   if (envVar("EXIT_IF_REPLACED")) daemon.onReplaced = () => void daemon.stop().finally(() => process.exit(REPLACED_CODE));
   daemon.start();
   watchForUpdates(async () => {
