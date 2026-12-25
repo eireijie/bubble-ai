@@ -132,6 +132,28 @@ describe("the processes the app runs", () => {
     expect(states).not.toContain("error");
   });
 
+  it("doesn't restart a device someone forgot in Bubble AI, and tells the app it was that", async () => {
+    const dir = fakeWisp();
+    fs.writeFileSync(path.join(dir, "bin", "bubble-ai.mjs"), "process.exit(80);\n");
+    const child = new engine.Child("device", dir, () => {});
+    child.start(process.execPath, dir, ["node", "start"]);
+    await until(() => child.state === "forgotten");
+    expect(child.running()).toBe(false);
+    expect(child.wanted).toBe(false);
+  });
+
+  it("calls a token dead only when the hub says so, never when it can't be reached", async () => {
+    const answer = (status: number) => ({ fetchImpl: async (url: URL, init: RequestInit) => {
+      expect(url.href).toBe("http://hub/api/node/agents");
+      expect(init.headers).toEqual({ authorization: "Bearer t" });
+      return { status };
+    } });
+    expect(await engine.tokenRejected("http://hub", "t", answer(401))).toBe(true);
+    expect(await engine.tokenRejected("http://hub", "t", answer(200))).toBe(false);
+    expect(await engine.tokenRejected("http://hub", "t", answer(502))).toBe(false);
+    expect(await engine.tokenRejected("http://hub", "t", { fetchImpl: async () => { throw new Error("offline"); } })).toBe(false);
+  });
+
   it("stops other processes and says so in the device log", async () => {
     const dir = fakeWisp();
     const { spawn } = await import("node:child_process");
@@ -269,6 +291,26 @@ describe("installed services", () => {
     expect(await fixture("win32", 501, "", true).engine.restartService("node")).toBe(false);
     await f.engine.restartService("node");
     expect(f.execFile.mock.calls[1][1][2]).toContain("{ 'Bubble AI node' } else { 'Wisp node' }; Stop-ScheduledTask -TaskName $n; Start-ScheduledTask -TaskName $n");
+  });
+
+  it("ends the full access given on a device once this computer is another one, and only then", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "node-config-"));
+    try {
+      const { engine } = fixture("darwin", 501, "", false, dir);
+      const fullAccess = { agt_1: { until: "off", at: "2026-12-24T10:00:00.000Z" } };
+      engine.writeNodeConfig({ hub: "https://hub", token: "t", nodeId: "mac", shareScreen: true });
+      engine.writeNodeConfig({ fullAccess });
+      engine.writeNodeConfig({ paused: true });
+      engine.writeNodeConfig({ hub: "http://new-address", token: "t" });
+      expect(engine.readNodeConfig().fullAccess).toEqual(fullAccess);
+      engine.writeNodeConfig({ token: undefined, nodeId: undefined });
+      expect(engine.readNodeConfig()).toEqual({ hub: "http://new-address", shareScreen: true, paused: true });
+      engine.writeNodeConfig({ token: "t2", fullAccess });
+      engine.writeNodeConfig({ token: "t3" });
+      expect(engine.readNodeConfig().fullAccess).toBeUndefined();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("preserves macOS detection and ignores services for an isolated node directory", async () => {

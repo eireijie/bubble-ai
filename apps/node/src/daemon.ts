@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, envVar, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, limitsItself, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, type DeviceCapabilities, signInProblem } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, HOST_CONTROL_REMOVED, envVar, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, limitsItself, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, type DeviceCapabilities, signInProblem } from "@bubble-ai/core";
 import { HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, type LockedTo, codexConnectionArgs, writeLockWorks } from "@bubble-ai/adapters";
 import { Lanes } from "./lanes.ts";
 import { LiveSessions, keepsOpen, liveSessionsOn, runLiveOrOnce, type LiveSession } from "./live-sessions.ts";
@@ -229,8 +229,8 @@ export class NodeDaemon {
   private begun: Set<string>;
   /** when the hub replaced this connection with another one using the same token */
   private replaced: number[] = [];
-  /** called once the hub turns this device's token down for good (the device was removed, say) */
-  onRejected?: () => void;
+  /** called once the hub turns this device's token down for good; `forgotten`: someone just removed this device in Bubble AI */
+  onRejected?: (forgotten: boolean) => void;
   /** called once this daemon gives up because another one with its token keeps taking its place */
   onReplaced?: () => void;
   /** asked after a few failed connections: the new address of the Bubble AI, if it moved */
@@ -724,8 +724,10 @@ export class NodeDaemon {
       if (code === 4401) {
         this.log("hub rejected the node token. Create a new node in Bubble AI and run `bubble-ai node start` again.");
         this.stopped = true;
+        // full access was given on the device this was: added again, it takes a new yes here
+        if (Object.keys(this.readLocal().fullAccess).length) this.changeFullAccess((given) => { for (const id of Object.keys(given)) delete given[id]; });
         void this.live?.closeAll();
-        this.onRejected?.();
+        this.onRejected?.(reason.toString() === DEVICE_FORGOTTEN);
         return;
       }
       // another daemon with this token took our place; if it keeps happening the two would replace each other forever

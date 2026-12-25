@@ -88,8 +88,10 @@ function readNodeConfig() {
   }
 }
 
+/** Another token (or none) is another device: full access given to agents on the last one ends with it. */
 function writeNodeConfig(patch) {
-  const next = { ...readNodeConfig(), ...patch };
+  const now = readNodeConfig();
+  const next = { ...now, ...("token" in patch && patch.token !== now.token ? { fullAccess: undefined } : {}), ...patch };
   for (const [k, v] of Object.entries(next)) if (v === undefined) delete next[k];
   fs.mkdirSync(NODE_DIR, { recursive: true });
   fs.writeFileSync(NODE_CONFIG, JSON.stringify(next, null, 2), { mode: 0o600 });
@@ -185,6 +187,16 @@ async function deviceConnected(origin, cfg, session, { fetchImpl = fetch } = {})
     // Older node.json files have no id. Only accept an unambiguous device owned by this person.
     const matches = id ? nodes.filter((n) => n.id === id) : nodes.filter((n) => n.mine && n.name === cfg.name);
     return matches.length === 1 && matches[0].online === true;
+  } catch {
+    return false;
+  }
+}
+
+/** The hub turned this device token down for good (its device was forgotten there). Not when it just can't be reached. */
+async function tokenRejected(origin, token, { fetchImpl = fetch } = {}) {
+  try {
+    const res = await fetchImpl(new URL("/api/node/agents", origin), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000) });
+    return res.status === 401;
   } catch {
     return false;
   }
@@ -300,6 +312,8 @@ function lanAddresses(port) {
 const REJECTED_CODE = 78;
 /** what it exits with when another one with the same token keeps taking its place ($BUBBLE_EXIT_IF_REPLACED) */
 const REPLACED_CODE = 79;
+/** and when someone just forgot this computer in Bubble AI */
+const FORGOTTEN_CODE = 80;
 
 const alive = (pid) => {
   try {
@@ -523,6 +537,10 @@ class Child {
         this.wanted = false;
         return this.set("rejected", "");
       }
+      if (code === FORGOTTEN_CODE) {
+        this.wanted = false;
+        return this.set("forgotten", "");
+      }
       if (code === REPLACED_CODE) {
         // another process runs this device and took its place on the hub: restarting would just fight it
         this.wanted = false;
@@ -568,4 +586,4 @@ class Child {
   }
 }
 
-module.exports = { env, Child, deviceProcesses, otherDevices, stopProcesses, findNode, findWisp, isWisp, cliOf, runtime, localSetupCode, hubUp, deviceConnected, deviceLogConnected, testHub, restartService, candidates, lanAddresses, serviceRunning, readNodeConfig, writeNodeConfig, NODE_CONFIG };
+module.exports = { env, Child, deviceProcesses, otherDevices, stopProcesses, findNode, findWisp, isWisp, cliOf, runtime, localSetupCode, hubUp, deviceConnected, tokenRejected, deviceLogConnected, testHub, restartService, candidates, lanAddresses, serviceRunning, readNodeConfig, writeNodeConfig, NODE_CONFIG };
