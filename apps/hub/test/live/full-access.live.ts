@@ -3,6 +3,7 @@
  * tool, gets it for the job, does the job, and is held again. Everything it's asked to write is in a
  * scratch folder. Uses the app's own sign-in on this computer (a few small messages).
  *   npx tsx apps/hub/test/live/full-access.live.ts [hermes|codex|claude-code]
+ * The app stays open between messages where it can, as for a person. KEEP_OPEN=0 starts it for each.
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -25,7 +26,7 @@ const url = `http://127.0.0.1:${(app.server.address() as { port: number }).port}
 const { token } = await (await fetch(`${url}/api/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "live@example.com", name: "Robin", password: "password123", features: "everything" }) })).json();
 const owner = new WispClient({ url, token });
 const { node, token: nodeToken } = await owner.request("POST", "/api/nodes", { name: "Test Mac" });
-const daemon = new NodeDaemon({ hub: url, token: nodeToken, name: "Test Mac", dir: nodeDir, discoverHome: path.join(dir, "nohome"), noPrepare: true, liveSessions: false }, (m) => process.env.VERBOSE && console.log(`[device] ${m}`));
+const daemon = new NodeDaemon({ hub: url, token: nodeToken, name: "Test Mac", dir: nodeDir, discoverHome: path.join(dir, "nohome"), noPrepare: true, liveSessions: process.env.KEEP_OPEN !== "0" }, (m) => process.env.VERBOSE && console.log(`[device] ${m}`));
 daemon.start();
 let failed = 0;
 const until = async <T>(fn: () => T | undefined | false | Promise<T | undefined | false>, what: string, ms = 90_000): Promise<T> => {

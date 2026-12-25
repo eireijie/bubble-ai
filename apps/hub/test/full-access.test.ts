@@ -145,6 +145,26 @@ describe.skipIf(!lock)("full access, with a real computer and an app that keeps 
     expect(hub.store.agent(scout.id)!.settings.access).toBe("edit");
   }, 60_000);
 
+  it("a yes and a no arrive at once, while the computer is still slow to look at the rest of itself", async () => {
+    const host = (daemon as unknown as { computers: { capabilities: () => Promise<unknown> } }).computers;
+    const look = host.capabilities;
+    const before = await look.call(host);
+    let slow!: () => void;
+    // Docker that doesn't answer, say
+    host.capabilities = () => new Promise((r) => (slow = () => r(before)));
+    const has = () => !!hub.store.nodeCapabilities(nodeId)?.fullAccessAgents?.some((g) => g.agentId === scout.id);
+    try {
+      changeGiven(configFile, (all) => (all[scout.id] = { until: "off", at: new Date().toISOString() }));
+      await until(has, "the yes", 10_000);
+      changeGiven(configFile, (all) => delete all[scout.id]);
+      await until(() => !has(), "the no", 10_000);
+    } finally {
+      host.capabilities = look;
+      slow?.();
+    }
+    await until(() => hub.store.agent(scout.id)!.settings.access === "edit", "it to change files again");
+  }, 60_000);
+
   it("only the computer's owner sets levels; an agent can't", async () => {
     const { token } = await owner.request<{ token: string }>("POST", `/api/agents/${scout.id}/token`, {});
     const asAgent = new WispClient({ url, token });

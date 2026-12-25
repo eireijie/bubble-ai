@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, envVar, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, limitsItself, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, envVar, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, limitsItself, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, type DeviceCapabilities, signInProblem } from "@bubble-ai/core";
 import { HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, type LockedTo, codexConnectionArgs, writeLockWorks } from "@bubble-ai/adapters";
 import { Lanes } from "./lanes.ts";
 import { LiveSessions, keepsOpen, liveSessionsOn, runLiveOrOnce, type LiveSession } from "./live-sessions.ts";
@@ -151,6 +151,8 @@ export class NodeDaemon {
   private runningHere = new Map<string, number>();
   /** runs working with full access someone here gave their agent: stopped when it's taken back */
   private fullRuns = new Map<string, string>();
+  /** what it last found out about itself (sendCapabilities) */
+  private caps: DeviceCapabilities | null = null;
   private jobTimer: ReturnType<typeof setTimeout> | undefined;
   private sessions: Record<string, string>;
   private api: WispClient;
@@ -548,7 +550,8 @@ export class NodeDaemon {
     this.stopUngiven();
     if (accessChanged) this.watchJobs();
     if (before.shareScreen === this.local.shareScreen && before.paused === this.local.paused) {
-      if (accessChanged || codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id || before.shareFiles !== this.local.shareFiles) void this.sendCapabilities();
+      if (accessChanged) this.sendAccess();
+      if (codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id || before.shareFiles !== this.local.shareFiles) void this.sendCapabilities();
       return;
     }
     if (this.local.paused && !before.paused) {
@@ -573,21 +576,36 @@ export class NodeDaemon {
     caps.screen = { ok: false, off: true, detail: HOST_CONTROL_REMOVED };
     const apps = await detectRemoteApps().catch(() => []);
     if (apps.length) caps.remoteApps = apps;
-    caps.paused = this.local.paused;
     caps.runParts = true;
-    // agents using this device from elsewhere may run commands on it only with full access here
-    caps.fullAccess = this.onForAll;
-    // and the agents someone here gave it to
-    caps.fullAccessAgents = Object.entries(this.local.fullAccess).map(([agentId, g]) => ({ agentId, until: g.until, at: g.at }));
     caps.writeLock = await writeLockWorks();
-    // its files, apart from its screen: on unless someone here turned them off
-    caps.files = this.local.shareFiles;
     caps.commands = this.commandsHere();
     if (this.apple) {
       caps.apple = await this.apple.status().catch(() => undefined);
       this.appleSent = JSON.stringify(caps.apple ?? null);
     }
-    this.send({ type: "capabilities", capabilities: caps });
+    this.caps = caps;
+    this.sendAccess();
+  }
+
+  /**
+   * What this device last said about itself, with what someone here allows as of now. Looking at the rest
+   * can take a while (Docker that doesn't answer): a yes or a no doesn't wait for it, and isn't undone by an older look.
+   */
+  private sendAccess() {
+    if (!this.caps) return void this.sendCapabilities();
+    this.send({
+      type: "capabilities",
+      capabilities: {
+        ...this.caps,
+        paused: this.local.paused,
+        // its files, apart from its screen: on unless someone here turned them off
+        files: this.local.shareFiles,
+        // agents using this device from elsewhere may run commands on it only with full access here
+        fullAccess: this.onForAll,
+        // and the agents someone here gave it to
+        fullAccessAgents: Object.entries(this.local.fullAccess).map(([agentId, g]) => ({ agentId, until: g.until, at: g.at })),
+      },
+    });
   }
 
   /** Look at the Mac's Apple permissions again; tell the hub when they changed. */
@@ -1337,6 +1355,8 @@ export class NodeDaemon {
       this.aborts.delete(run.runId);
       this.steers.delete(run.runId);
       this.fullRuns.delete(run.runId);
+      // taken back while its app was still starting: the run was stopped, but the app may be open now
+      this.stopUngiven();
       outside?.close();
       // the job is done, and so is what it was given for it
       if (forJob) this.changeFullAccess((all) => all[agent.id]?.runId === run.runId && delete all[agent.id]);

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { ACP_KEEP_OPEN, writeLockWorks } from "@bubble-ai/adapters";
+import { ACP_KEEP_OPEN, writeLockWorks, type HarnessAdapter, type LiveSession } from "@bubble-ai/adapters";
 import type { Agent, Approval, Message } from "@bubble-ai/core";
 import { WispClient } from "@bubble-ai/sdk";
 import { NodeDaemon } from "../../node/src/daemon.ts";
@@ -140,3 +140,72 @@ describe.skipIf(!lock)("an app kept open never has more access than its agent ha
     expect(fs.existsSync(path.dirname(scratch))).toBe(false);
   }, 60_000);
 });
+
+// Claude Code keeps its process after a cancel, so one cancelled before it got going is still there
+it("an app that was still starting when full access was taken back isn't kept", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kept-starting-"));
+  const nodeDir = path.join(dir, "node");
+  const configFile = path.join(nodeDir, "node.json");
+  const { app, hub } = await buildHub({ dataDir: path.join(dir, "hub"), setupCode: false });
+  let daemon: NodeDaemon | undefined;
+  try {
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const url = `http://127.0.0.1:${(app.server.address() as { port: number }).port}`;
+    const r = await (await fetch(`${url}/api/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "me@example.com", name: "Yuvi", password: "password123", features: "everything" }) })).json();
+    const owner = new WispClient({ url, token: r.token });
+    const { node, token } = await owner.request("POST", "/api/nodes", { name: "MacBook Air" });
+    const opened: { closed: boolean }[] = [];
+    let taken = false;
+    const claude: HarnessAdapter = {
+      id: "claude-code",
+      label: "Claude Code",
+      binary: "claude",
+      systemPrompt: true,
+      run: async () => ({ finalText: "ok", sessionId: null }),
+      live: async (input) => {
+        if (input.access === "full" && !taken) {
+          taken = true;
+          changeGiven(configFile, (all) => delete all[scout.id]);
+          await new Promise((done) => input.signal!.addEventListener("abort", done, { once: true }));
+        }
+        const one = { closed: false };
+        opened.push(one);
+        return {
+          get alive() {
+            return !one.closed;
+          },
+          busy: false,
+          lastUsed: opened.length,
+          compatible: () => true,
+          turn: async (i) => {
+            if (i.signal?.aborted) throw new Error("cancelled");
+            return { finalText: "ok", sessionId: null };
+          },
+          close: async () => void (one.closed = true),
+        } satisfies LiveSession;
+      },
+    };
+    fs.mkdirSync(nodeDir);
+    const cfg = { hub: url, token, name: "MacBook Air" };
+    fs.writeFileSync(configFile, JSON.stringify(cfg));
+    daemon = new NodeDaemon({ ...cfg, dir: nodeDir, discoverHome: path.join(dir, "nohome"), harnessHome: path.join(dir, "nohome"), noPrepare: true }, () => {}, { "claude-code": claude });
+    daemon.start();
+    const scout: Agent = await owner.request("POST", "/api/agents", { handle: "scout", name: "Scout", harness: "claude-code", nodeId: node.id, settings: { access: "edit" } });
+    const dm = (await owner.request<{ id: string }>("POST", `/api/dm/${scout.id}`)).id;
+    const until = async (fn: () => unknown, what: string) => {
+      for (const end = Date.now() + 20_000; !fn(); await new Promise((r) => setTimeout(r, 40))) if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    };
+    await until(() => hub.isNodeOnline(node.id) && hub.store.nodeCapabilities(node.id)?.fullAccessAgents, "the computer");
+    await until(() => hub.store.activeRuns(scout.id).length === 0, "its hello");
+    changeGiven(configFile, (all) => (all[scout.id] = { until: "off", at: new Date().toISOString() }));
+    await until(() => hub.store.agent(scout.id)!.settings.access === "full", "full access");
+    await owner.send(dm, "hello");
+    await until(() => taken && opened.length, "it to start");
+    await until(() => hub.store.activeRuns(scout.id).length === 0, "its work to end");
+    await until(() => opened.every((o) => o.closed), "the app to be closed");
+  } finally {
+    await daemon?.stop(500);
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}, 90_000);
