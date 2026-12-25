@@ -1,5 +1,5 @@
 import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
-import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, PAUSED_HOW, SCREEN_OFF_HOW, isFileAction, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction, type DeviceCapabilities, type DeviceDeleted } from "@bubble-ai/core";
+import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, PAUSED_HOW, SCREEN_OFF_HOW, filesLevel, isFileAction, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction, type DeviceCapabilities, type DeviceDeleted } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
 
@@ -52,8 +52,8 @@ export class DeviceUse {
   describe(agent: Agent): { runsOn: string | null; devices: DeviceView[] } {
     const { store } = this.hub;
     const seen = new Map(store.nodes(agent.workspaceId).map((n) => [n.id, n.lastSeen]));
-    const access = agent.settings.access ?? "edit";
     const devices = this.list(agent).map((d): DeviceView => {
+      const access = filesLevel(agent.settings, d.id);
       const caps = store.nodeCapabilities(d.id);
       const paused = this.hub.isNodePaused(d.id);
       const open = d.files;
@@ -95,7 +95,7 @@ export class DeviceUse {
     if (requester !== node.ownerId) throw new ComputerError(`${node.name} is ${owner}'s own computer, so you can only use it for things ${owner} asked for.`, 403);
     const caps = store.nodeCapabilities(node.id);
     const need = action ? deviceNeeds(action) : null;
-    const no = need && whyNot(agent.settings.access ?? "edit", need, caps?.fullAccess);
+    const no = need && whyNot(filesLevel(agent.settings, node.id), need, caps?.fullAccess);
     if (no) throw new ComputerError(no.replace("{agent}", `@${agent.handle}`).replace("{device}", node.name), 403);
     // a device that can't answer says so now, before anyone is asked about it
     if (!this.hub.isNodeOnline(node.id)) {
@@ -278,7 +278,7 @@ export function deviceNeeds(action: ComputerAction): "look" | "change" | "run" |
 /** Why an agent with `access` can't do `need` on a device ({agent} and {device} filled in later), or null. */
 export function whyNot(access: AccessLevel, need: "look" | "change" | "run", fullAccessAtDevice: boolean | undefined): string | null {
   const level = access === "read-only" ? "Read only" : access === "edit" ? "Can edit files" : "Full access";
-  if (need === "change" && access === "read-only") return "{agent} is Read only, so it can search and read files on {device} but not change them. A person can change that on its page (Permissions).";
+  if (need === "change" && access === "read-only") return "{agent} is Read only, so it can search and read files on {device} but not change them. A person can change that on {device}'s page (What agents may do).";
   if (need === "run" && access !== "full") return `Running commands on {device} needs Full access; {agent} has ${level}. A person can change that on its page (Permissions).`;
   if (need === "run" && fullAccessAtDevice === false) return "{device} doesn't take commands: full access is off at the device. Someone at {device} can allow it with `bubble-ai node start --allow-full-access`.";
   return null;

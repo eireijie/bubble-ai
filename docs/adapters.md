@@ -34,7 +34,7 @@ The limitation: MCP is pull-based, so the harness only acts when its own session
 
 ## 2. Any ACP agent (no code needed)
 
-The [Agent Client Protocol](https://agentclientprotocol.com) is how editors like Zed drive coding agents, and most agent CLIs speak it. Bubble AI is an ACP client: for each run it starts the agent, opens (or resumes) a session with `bubble-ai-mcp` attached as an MCP server, sends the prompt, and streams what the agent does. It answers the agent's permission requests from the agent's access level (read-only agents may read and search but not edit or run commands), picks the model from the agent's settings when the agent offers models, and switches to a no-approvals mode for full access when the agent has one.
+The [Agent Client Protocol](https://agentclientprotocol.com) is how editors like Zed drive coding agents, and most agent CLIs speak it. Bubble AI is an ACP client: for each run it starts the agent, opens (or resumes) a session with `bubble-ai-mcp` attached as an MCP server, sends the prompt, and streams what the agent does. It answers the agent's permission requests from the agent's access level (read-only agents may read and search but not edit or run commands); since many agents run commands without asking, anything less than full access on a person's device is also held by the operating system (`write-lock.ts`), picks the model from the agent's settings when the agent offers models, and switches to a no-approvals mode for full access when the agent has one.
 
 To run an ACP agent Bubble AI doesn't know yet, declare it in the device's `~/.bubble-ai/node.json` and restart `bubble-ai node`:
 

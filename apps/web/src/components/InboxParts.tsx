@@ -6,6 +6,7 @@ import { usePrefs, useStore, type ComputerInfo, type LiveRun } from "../store.ts
 import { go, href } from "../router.ts";
 import { AgentAvatar, Menu, cx, timeAgo } from "./ui.tsx";
 import { AppleApprovalCard } from "./AppleParts.tsx";
+import { FullAccessCard } from "./FullAccessCard.tsx";
 import { PickTime, changeFollowup, reminderTimes, whenText } from "./Loops.tsx";
 import { LAYER } from "./layers.ts";
 
@@ -186,6 +187,8 @@ export function ApprovalNeed({ approval: a, text }: { approval: Approval; text: 
       {a.apple ? (
         // a text or an event (Apple): the same card as in the chat, with its own answers
         <AppleApprovalCard approval={a} className="!mt-0 max-w-none" />
+      ) : a.fullAccess ? (
+        <FullAccessCard approval={a} className="!mt-0 max-w-none" />
       ) : (
         <>
           {!pending ? (

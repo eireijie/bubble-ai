@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld("wispDesktop", {
     id: () => ipcRenderer.invoke("device:id"),
     /** true stops agents at once; false asks here, in the app's own window, first. Resolves to how it is now */
     setPaused: (paused) => ipcRenderer.invoke("device:pause", paused),
+    /** { agentId, name, approvalId? }: asks here, in the app's own question. Resolves to "job", "off" (until turned off) or null for no */
+    giveFullAccess: (o) => ipcRenderer.invoke("device:full-access", { agentId: o?.agentId, name: o?.name, approvalId: o?.approvalId ?? null }),
   },
   /** save a file into Downloads; resolves to the name it got there, or null */
   saveFile: (name, bytes) => ipcRenderer.invoke("file:save", name, bytes),

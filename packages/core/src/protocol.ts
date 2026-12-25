@@ -184,6 +184,8 @@ export const RunRequest = z.object({
    * (is this change worth a full look?), where every tool's description would cost more than the question.
    */
   bare: z.boolean().optional(),
+  /** the card this run answers: full access given for one job at the device counts for the run that answers its card */
+  answers: z.string().max(100).optional(),
   /** the chat this run answers in (a new one after a quiet break): its harness session is that chat's own */
   conversation: z.string().max(64).optional(),
   /**
@@ -309,6 +311,8 @@ export const HubToNode = z.discriminatedUnion("type", [
   z.object({ type: z.literal("welcome"), nodeId: z.string(), vms: z.number().int().min(0).optional() }),
   z.object({ type: z.literal("run"), run: RunRequest }),
   z.object({ type: z.literal("cancel"), runId: z.string() }),
+  /** take back the full access someone at the device gave this agent, stopping what it's doing with it. There's no message that gives it. */
+  z.object({ type: z.literal("full_access_off"), agentId: z.string().max(100) }),
   /** more words from the person who asked, for a run that's working; answered with a result (ok: the app took them) */
   z.object({ type: z.literal("steer"), requestId: z.string(), runId: z.string(), text: z.string().max(20_000) }),
   /** merge a task branch into the base branch, in the device's checkout of the repo */

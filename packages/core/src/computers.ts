@@ -102,6 +102,17 @@ export const DeviceCapabilities = z.object({
   /** someone at the device allowed full access (`--allow-full-access`): agents may run commands on it */
   fullAccess: z.boolean().optional(),
   /**
+   * The agents someone at this device gave full access here, one by one: for the job they asked it for,
+   * or until it's turned off. Kept in the device's own settings, so only the device can add one. Unset:
+   * an older device, which only has the switch for every agent above.
+   */
+  fullAccessAgents: z.array(z.object({ agentId: z.string().max(100), until: z.enum(["job", "off"]), at: z.string().max(40) })).max(500).optional(),
+  /**
+   * This device can hold an AI app to its own folder when the app doesn't do that itself (write-lock.ts).
+   * Without it, such an app only runs here with full access. Unset: an older device, which doesn't check.
+   */
+  writeLock: z.boolean().optional(),
+  /**
    * Agents its owner allowed may use the files in its home folder (find, read, copy, change, delete),
    * with or without its screen on. On unless someone at the device turned it off (`bubble-ai node
    * files off`). Unset: an older device, where files open only with the screen.

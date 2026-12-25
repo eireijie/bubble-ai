@@ -110,6 +110,7 @@ struct InboxView: View {
       ForEach(pending) { a in
         if let apple = a.apple { AppleNeedCard(approval: a, request: apple, openChat: { openApprovalChat(a) }) }
         else if a.login != nil { LoginNeedCard(approval: a) }
+        else if let full = a.fullAccess { FullAccessCard(approval: a, request: full, wide: true) }
         else { ApprovalNeedCard(approval: a, openChat: { openApprovalChat(a) }) }
       }
       ForEach(shownFailures) { f in

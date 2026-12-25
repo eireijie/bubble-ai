@@ -82,7 +82,7 @@ export function approvalNeed(hub: Hub, view: View, a: Approval): WidgetNeed | nu
   const ch = hub.store.channel(a.channelId);
   if (!canSeeChannel(view, ch)) return null;
   // these belong to one person, or to owners
-  const named = a.login?.ownerId ?? a.device?.ownerId ?? a.move?.ownerId;
+  const named = a.login?.ownerId ?? a.device?.ownerId ?? a.move?.ownerId ?? a.fullAccess?.ownerId;
   if (named !== undefined && named !== view.userId) return null;
   const ownersOnly = !!(a.apple || a.storage || a.mods || a.mod);
   if (ownersOnly && view.role !== "owner") return null;

@@ -147,8 +147,9 @@ export const ACCESS_LABEL: Record<AccessLevel, string> = { "read-only": "Read on
 const RANK: Record<AccessLevel, number> = { "read-only": 0, edit: 1, full: 2 };
 
 /** Why a mode can't be used where the agent runs, or null: the device turns "full access" on itself, and runs it at "can edit files" until then. */
-export function modeBlock(mode: Pick<HarnessMode, "access">, agent: Pick<Agent, "harness" | "computerId" | "settings">, device: Pick<DeviceInfo, "name" | "capabilities"> | undefined): string | null {
-  const most: AccessLevel = device?.capabilities?.fullAccess === false && !inOwnComputer(agent) ? "edit" : "full";
+export function modeBlock(mode: Pick<HarnessMode, "access">, agent: Pick<Agent, "harness" | "computerId" | "settings"> & { id?: string }, device: Pick<DeviceInfo, "name" | "capabilities"> | undefined): string | null {
+  const caps = device?.capabilities;
+  const most: AccessLevel = caps?.fullAccess === false && !caps.fullAccessAgents?.some((g) => g.agentId === agent.id && g.until === "off") && !inOwnComputer(agent) ? "edit" : "full";
   return RANK[mode.access] <= RANK[most] ? null : `Full access is off on ${device!.name}`;
 }
 

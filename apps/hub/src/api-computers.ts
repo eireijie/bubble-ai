@@ -640,6 +640,39 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     return approval;
   });
 
+  /** An agent asks for full access to the computer it runs on. */
+  app.post("/api/full-access", async (req, reply) => {
+    const c = need(req, reply);
+    if (!c) return;
+    if (c.actor.kind !== "agent") return reply.code(403).send({ error: "agents ask for full access; people give it, at the computer" });
+    const body = parse(z.object({ say: z.string().trim().min(1).max(600), task: z.string().trim().min(1).max(120) }), req.body, reply);
+    if (!body) return;
+    try {
+      return { text: hub.fullAccess.ask(store.agent(c.actor.id)!, body.say, body.task, hub.requester(c.actor)) };
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
+
+  /** What one agent may do on a device: its owner's call. Full access is only taken back here, never given. */
+  app.put("/api/nodes/:id/levels/:agentId", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    const p = req.params as { id: string; agentId: string };
+    const node = store.node(p.id);
+    const agent = store.agent(p.agentId);
+    if (!node || node.workspaceId !== c.workspaceId || !agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "not found" });
+    if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: `Only ${node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner"} decides what agents may do on ${node.name}` });
+    const body = parse(z.object({ level: z.enum(["none", "read-only", "edit", "full"]) }), req.body, reply);
+    if (!body) return;
+    try {
+      hub.fullAccess.set(agent, node.id, body.level);
+    } catch (err) {
+      return fail(reply, err);
+    }
+    return hub.fullAccess.level(store.agent(agent.id)!, node.id);
+  });
+
   /** An approval is part of the conversation it was asked in: only people who can see that see it. */
   const canSeeApproval = (c: Caller, a: { workspaceId: string; channelId: string }) => a.workspaceId === c.workspaceId && !!channelVisible(c, a.channelId);
 
@@ -696,6 +729,20 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
       if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`);
       return decided;
+    }
+    if (a.fullAccess) {
+      // no is said anywhere; a yes only at that computer, which tells the hub itself (FullAccess.reported)
+      const ask = a.fullAccess;
+      if (c.actor.id !== ask.ownerId) return reply.code(403).send({ error: `Only ${store.user(ask.ownerId)?.name ?? "its owner"} decides about ${ask.deviceName}` });
+      let r: ReturnType<typeof hub.fullAccess.decide>;
+      try {
+        r = hub.fullAccess.decide(a, body.approve, body.note);
+      } catch (err) {
+        return fail(reply, err);
+      }
+      hub.broadcast(c.workspaceId, { type: "approval", approval: r.decided }, hub.audience(a.channelId));
+      if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${r.verdict}${note}`);
+      return r.decided;
     }
     if (a.move) {
       // running an agent on a device is its owner's call

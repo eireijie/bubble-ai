@@ -72,7 +72,7 @@ export const MAX_PINS = 9;
  */
 export type DeviceRole = "vms" | "screen" | "headless";
 
-/** How much an agent may do on its device. "full" also needs `allowFullAccess` in that device's config. */
+/** How much an agent may do on its device. "full" also needs a yes at that device: for this agent (`fullAccess`) or for every one (`allowFullAccess`), in its own config. */
 export type AccessLevel = "read-only" | "edit" | "full";
 
 /** Per-agent knobs the owner can change. Instructions live on the agent; the soul lives in the vault. */
@@ -135,6 +135,11 @@ export interface AgentSettings {
    * device), unless the owner set it back to "ask" by hand (DeviceUse.decide).
    */
   useDevices?: Record<string, "ask" | "tell">;
+  /**
+   * What it may do on each of those, by device id: look at files, or change them too. Left out: what
+   * its own access allows (as before levels per computer). Set by the device's owner.
+   */
+  deviceLevels?: Record<string, "read-only" | "edit">;
   /** made before any device could run the shared computer: it gets it once one can (set by the hub) */
   waitsForShared?: boolean;
   /** set to work on its own device ("My computer"): never moved onto the shared computer on its own */
@@ -587,6 +592,8 @@ export interface Approval {
   apple?: import("./apple.ts").AppleRequest | null;
   /** set when an agent asks to use a person's own computer for a task ("Use my computers", ask first) */
   device?: DeviceUseRequest | null;
+  /** set when an agent asks for full access to the computer it runs on: no is said anywhere, yes only at that computer */
+  fullAccess?: FullAccessRequest | null;
   /** set when an agent asks to turn on mods that widen its reach: an owner decides, and a yes turns them on */
   mods?: { mods: Partial<Record<import("./features.ts").FeatureKey, boolean>>; requestedBy: string } | null;
   /** set when an agent asks to move this chat to another device (its harness runs there from then on) */
@@ -602,6 +609,23 @@ export interface ChatMoveRequest {
   ownerId: string;
   /** what's happened in the chat so far, for the fresh session there */
   handoff: string;
+}
+
+/**
+ * An agent asking for full access (any file, any command) to the computer it runs on. The hub can't
+ * give it: the yes is a click in Bubble AI's own window at that computer, which tells the hub after.
+ */
+export interface FullAccessRequest {
+  nodeId: string;
+  deviceName: string;
+  /** whose computer it is: only they can answer */
+  ownerId: string;
+  /** Node's platform name, for "this Mac" */
+  platform: string | null;
+  /** nobody sits at it (a cloud server's own container), or full access is already on there for every agent: its owner's yes counts from anywhere */
+  anywhere?: boolean;
+  /** once there was a yes: for the job it asked for, or until it's turned off */
+  until?: "job" | "off";
 }
 
 /** An agent asking to use someone's own computer for the task at hand. */

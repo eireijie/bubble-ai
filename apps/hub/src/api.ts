@@ -1777,6 +1777,8 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
       body.settings = { ...body.settings, ...settled.settings } as typeof body.settings;
     }
     const updated = store.updateAgent(agent.id, body as Parameters<typeof store.updateAgent>[1])!;
+    // set lower, or moved away: the device doesn't keep full access for it
+    hub.fullAccess.settle(agent, updated);
     // set by hand: back to "ask" keeps asking after a yes (asked once per device otherwise)
     if (c.actor.kind === "user") for (const [nodeId, was, how] of devicesSet) hub.deviceUse.ownerSet(agent.id, nodeId, was, how);
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
@@ -1805,6 +1807,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     revokeSubjectTokens(db, "agent", agent.id);
     store.removeRulesFor(c.workspaceId, { kind: "agent", id: agent.id });
     store.deleteAgent(agent.id);
+    hub.fullAccess.settle(agent, null);
     hub.broadcast(c.workspaceId, { type: "tasks_changed" });
     hub.broadcast(c.workspaceId, { type: "agents_changed" });
     return { ok: true };

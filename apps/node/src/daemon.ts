@@ -6,8 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
-import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, codexConnectionArgs } from "@bubble-ai/adapters";
+import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, envVar, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, limitsItself, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, type LockedTo, codexConnectionArgs, writeLockWorks } from "@bubble-ai/adapters";
 import { Lanes } from "./lanes.ts";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
@@ -37,6 +37,8 @@ import { discoverAgents, readDiscovered } from "./discover.ts";
 import { agentFolder } from "./agent-dir.ts";
 import { cacheEnv, namedFolders } from "./agent-folders.ts";
 import { runFailed, withReason } from "./run-failure.ts";
+import { JOB_MAX_MS, changeGiven, givenIn, type FullAccessGiven } from "./full-access.ts";
+import { OutsideTools } from "./outside.ts";
 import { bringBack, mergeBranch, prepareCheckout, prepareClone } from "./git.ts";
 import { AppleBridge } from "./apple/index.ts";
 import { DeviceMcp } from "./device-mcp.ts";
@@ -56,6 +58,8 @@ const ASK_MS = 5_000;
 /** A run that can't reach the hub as it starts asks again for about 15 seconds before it gives up. */
 const REACH_MAX_WAIT_MS = 8_000;
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
+/** This process runs in the published Docker image, which a cloud server's device is. */
+const OWN_CONTAINER = process.platform === "linux" && fs.existsSync("/.dockerenv") && envVar("DEFAULT_DATA_DIR") === "/data";
 const BROWSER_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-browser.mjs", import.meta.url));
 
 export interface NodeConfig {
@@ -75,6 +79,8 @@ export interface NodeConfig {
    * commands through this device's screen computer.
    */
   allowFullAccess?: boolean;
+  /** full access for one agent at a time, by agent id (full-access.ts) */
+  fullAccess?: Record<string, FullAccessGiven>;
   /** change how ACP harnesses start here, or add this device's own ("acp:<name>") */
   harnesses?: Record<string, DeviceHarness>;
   /** "docker" or "podman" for VMs; default: whichever is installed */
@@ -139,6 +145,9 @@ export class NodeDaemon {
   private live: LiveSessions | null;
   /** agents whose harness is running right here (not in a VM), with how many runs each: they may use this screen */
   private runningHere = new Map<string, number>();
+  /** runs working with full access someone here gave their agent: stopped when it's taken back */
+  private fullRuns = new Map<string, string>();
+  private jobTimer: ReturnType<typeof setTimeout> | undefined;
   private sessions: Record<string, string>;
   private api: WispClient;
   private catalog: Promise<HarnessCatalog[]> | null = null;
@@ -153,7 +162,7 @@ export class NodeDaemon {
   /** which version of Bubble AI's tools each VM has (by container name) */
   private vmTools = new Map<string, string>();
   /** the switches people flip at the device, as last read from node.json (people change them there with the CLI) */
-  private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig };
+  private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig; fullAccess: Record<string, FullAccessGiven> };
   /** the screen's code: checked here, with its own count of wrong tries */
   private lock: ScreenLock;
   /** tunnels opened with the screen's code */
@@ -296,6 +305,74 @@ export class NodeDaemon {
       // these are removed from the file to turn them off, so once there's a file, it alone decides
       remote: fs.existsSync(this.configFile) ? file.remoteDesktop : this.cfg.remoteDesktop,
       rustdesk: fs.existsSync(this.configFile) ? file.rustdesk : this.cfg.rustdesk,
+      fullAccess: givenIn(file.fullAccess),
+    };
+  }
+
+  /**
+   * The full access an agent has for this run: given to it until it's turned off (its own access says
+   * whether it uses it), or for the one job that answers the card it was asked on.
+   */
+  private givenFor(agentId: string, run: Pick<RunRequest, "runId" | "answers">): FullAccessGiven | null {
+    const g = givenIn(readJson<Partial<NodeConfig>>(this.configFile, {}).fullAccess)[agentId];
+    if (!g) return null;
+    if (g.until === "off") return g;
+    return g.runId ? (g.runId === run.runId ? g : null) : run.answers === g.approvalId ? g : null;
+  }
+
+  /** Change who has full access here, and act on it at once: who lost it is stopped, and the hub hears. */
+  private changeFullAccess(change: (given: Record<string, FullAccessGiven>) => void) {
+    changeGiven(this.configFile, change);
+    this.onLocalChange();
+  }
+
+  /**
+   * Full access is open to every agent its owner sets to it: someone here said so (`--allow-full-access`),
+   * or this is Bubble AI's own container on a server (docker/cloud-init.yaml), where nobody sits to say
+   * yes and none of a person's files are.
+   */
+  private get onForAll(): boolean {
+    return !!this.cfg.allowFullAccess || OWN_CONTAINER;
+  }
+
+  /** Full access that was taken back (or ran out) ends with the work done on it. */
+  private stopUngiven() {
+    if (this.onForAll) return;
+    for (const [runId, agentId] of this.fullRuns) {
+      const g = this.local.fullAccess[agentId];
+      if (g && (g.until === "off" || g.runId === runId)) continue;
+      this.fullRuns.delete(runId);
+      this.aborts.get(runId)?.abort();
+    }
+  }
+
+  /** A job's full access runs out by itself: look again when the next one does. */
+  private watchJobs() {
+    clearTimeout(this.jobTimer);
+    const ends = Object.values(this.local.fullAccess).flatMap((g) => (g.until === "job" ? [Date.parse(g.at) + JOB_MAX_MS] : []));
+    if (!ends.length || this.stopped) return;
+    this.jobTimer = setTimeout(() => this.onLocalChange(), Math.max(1000, Math.min(...ends) - Date.now() + 1000));
+    this.jobTimer.unref?.();
+  }
+
+  /**
+   * What an app that doesn't keep itself to a folder may change here: its working folder and those the
+   * person named (not when it only looks), its own settings and sessions, and scratch space. Not the
+   * programs and hooks in its folder, which a later run with full access would start.
+   */
+  private lockFor(harness: string, homes: string[], folders: string[], tools: OutsideTools): LockedTo {
+    const base = os.homedir();
+    const at = (...p: string[]) => path.join(base, ...p);
+    const name = harness.replace(/^acp:/, "").replace(/[^\w.-]/g, "");
+    const own = [...homes, at(`.${name}`), at(".config", name), at(".local", "share", name), at(".local", "state", name), at("Library", "Application Support", name)].filter((d) => homes.includes(d) || fs.existsSync(d));
+    const scratch = [os.tmpdir(), "/tmp", at(".cache"), ...(process.platform === "darwin" ? [at("Library", "Caches"), at("Library", "Logs")] : [])].filter((d) => fs.existsSync(d));
+    // a team repo's checkout commits into the copy it came from
+    const repos = folders.length ? readDirs(path.join(this.cfg.dir, "repos")) : [];
+    return {
+      writable: [...folders, ...repos, ...own, ...scratch, tools.dir],
+      keep: [...own.flatMap((d) => ["bin", "node", "hooks", "plugins", "cron", `${name}-agent`].map((n) => path.join(d, n))), ...repos.flatMap((d) => ["hooks", "config", ".git/hooks", ".git/config"].map((n) => path.join(d, n)))],
+      hidden: [this.configFile, this.tokensFile, path.join(this.cfg.dir, "data"), path.join(this.cfg.dir, "connections")].filter((p) => !homes.some((h) => h === p || h.startsWith(p + path.sep))),
+      sockets: [tools.dir],
     };
   }
 
@@ -443,8 +520,13 @@ export class NodeDaemon {
       this.computers.stopAll();
     }
     this.applyRemoteServer();
+    const accessChanged = JSON.stringify(before.fullAccess) !== JSON.stringify(this.local.fullAccess);
+    if (accessChanged) {
+      this.stopUngiven();
+      this.watchJobs();
+    }
     if (before.shareScreen === this.local.shareScreen && before.paused === this.local.paused) {
-      if (codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id || before.shareFiles !== this.local.shareFiles) void this.sendCapabilities();
+      if (accessChanged || codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id || before.shareFiles !== this.local.shareFiles) void this.sendCapabilities();
       return;
     }
     if (this.local.paused && !before.paused) {
@@ -472,7 +554,10 @@ export class NodeDaemon {
     caps.paused = this.local.paused;
     caps.runParts = true;
     // agents using this device from elsewhere may run commands on it only with full access here
-    caps.fullAccess = !!this.cfg.allowFullAccess;
+    caps.fullAccess = this.onForAll;
+    // and the agents someone here gave it to
+    caps.fullAccessAgents = Object.entries(this.local.fullAccess).map(([agentId, g]) => ({ agentId, until: g.until, at: g.at }));
+    caps.writeLock = await writeLockWorks();
     // its files, apart from its screen: on unless someone here turned them off
     caps.files = this.local.shareFiles;
     caps.commands = this.commandsHere();
@@ -496,6 +581,14 @@ export class NodeDaemon {
     fs.watchFile(this.configFile, { interval: 1000 }, this.onLocalChange);
     if (this.local.paused) this.log("paused: no agent runs or computer use until `bubble-ai node resume`");
     this.applyRemoteServer();
+    // a job this device was in the middle of when it stopped is over, and so is what it was given for it
+    if (Object.values(this.local.fullAccess).some((g) => g.runId)) {
+      changeGiven(this.configFile, (given) => {
+        for (const [id, g] of Object.entries(given)) if (g.runId) delete given[id];
+      });
+      this.local = this.readLocal();
+    }
+    this.watchJobs();
     this.connect();
   }
 
@@ -509,6 +602,7 @@ export class NodeDaemon {
     if (this.heldTimer) clearInterval(this.heldTimer);
     if (this.appleTimer) clearInterval(this.appleTimer);
     fs.unwatchFile(this.configFile, this.onLocalChange);
+    clearTimeout(this.jobTimer);
     for (const a of this.aborts.values()) a.abort();
     void this.live?.closeAll();
     this.computers.stopAll();
@@ -886,6 +980,9 @@ export class NodeDaemon {
       if (abort) abort.abort();
       // still waiting its turn, or being set up: it never starts
       else if (this.held.has(msg.runId)) this.send({ type: "run_failed", runId: msg.runId, error: "cancelled" });
+    } else if (msg.type === "full_access_off") {
+      // turned off already: nothing to write
+      if (this.readLocal().fullAccess[msg.agentId]) this.changeFullAccess((given) => delete given[msg.agentId]);
     } else if (msg.type === "steer") {
       const steer = this.steers.get(msg.runId);
       void Promise.resolve(steer?.(msg.text) ?? false)
@@ -964,11 +1061,18 @@ export class NodeDaemon {
 
     // the device owner decides whether "full" access is allowed here, not the hub; inside its own VM the VM is the sandbox
     let access: AccessLevel = agent.settings?.access ?? "edit";
+    const given = inside || run.bare ? null : this.givenFor(agent.id, run);
+    const forJob = given?.until === "job";
     if (inside) access = access === "read-only" ? "read-only" : "full";
-    else if (access === "full" && !this.cfg.allowFullAccess) {
+    else if (forJob) access = "full";
+    else if (access === "full" && !this.onForAll && !given) {
       access = "edit";
       this.send({ type: "run_event", runId: run.runId, event: { type: "status", text: `Full access is off on ${this.cfg.name}; running with edit access.` } });
     }
+    // an app that doesn't keep itself to its folder is held to it here, or doesn't start
+    const locked = !inside && access !== "full" && !limitsItself(agent.harness) && !this.fixedRegistry;
+    if (locked && !(await writeLockWorks()))
+      return this.send({ type: "run_failed", runId: run.runId, error: `${harnessLabel(agent.harness)} can't be kept to its own folder on ${this.cfg.name}, so it only works there with full access. Its owner can give it at ${this.cfg.name}: What agents may do, on its page.` });
 
     // an agent with a VM here works in the folder it shares with the VM, so files go both ways
     // on the shared computer each agent has its own working folder in the shared files, which the others can still open
@@ -994,6 +1098,8 @@ export class NodeDaemon {
     // the connection goes where the harness reads it: its environment, or a folder of its own (kept, for resuming)
     let credential: PreparedCredential | null = null;
     let usedConnection: string | null = null;
+    // the harness's own folders for this run: its account's, and its connection's
+    const ownHomes = !inside && HARNESS_SPECS[agent.harness] ? [this.accounts.dir(agent.harness, this.accounts.accountOf(agent.id, agent.harness))] : [];
     if (run.credential && support) {
       const used = safeId(run.credential.connectionId);
       this.keepConnections?.add(used);
@@ -1002,6 +1108,7 @@ export class NodeDaemon {
       try {
         const baseHome = inside ? `${vm!.home}/${VM_HARNESS_DIR[agent.harness] ?? ".config"}` : this.accounts.dir(agent.harness, this.accounts.accountOf(agent.id, agent.harness));
         const connectionHome = inside ? `${vm!.home}/.bubble-ai/connections/${safeId(run.credential.connectionId)}/${agent.harness}` : path.join(this.cfg.dir, "connections", safeId(run.credential.connectionId), agent.harness);
+        if (!inside) ownHomes.push(connectionHome);
         credential = await prepareCredential(agent.harness, run.credential, { fs: inside ? vmCredentialFs(vm!) : localCredentialFs, baseHome, connectionHome });
       } catch (err) {
         this.connectionDone(usedConnection);
@@ -1024,6 +1131,8 @@ export class NodeDaemon {
       // an app that can't look tools up by itself gets the everyday ones, and the rest by name
       if (mcp && !(adapter.findsTools?.(run.credential) ?? false)) mcp = { ...mcp, env: { ...mcp.env, BUBBLE_TOOLS: "lean" } };
       if (mcp && run.macKey) mcp = { ...mcp, env: { ...mcp.env, BUBBLE_MAC: "1" } };
+      // Bubble AI's tools run outside the app's own limits, so they keep to the same folders, and offer to ask for more
+      if (mcp && !inside && access !== "full") mcp = { ...mcp, env: { ...mcp.env, BUBBLE_SAVE_DIRS: JSON.stringify([cwd, ...namedFolders(readJson<Partial<NodeConfig>>(this.configFile, {}).agentFolders ?? this.cfg.agentFolders), os.tmpdir()]), BUBBLE_ASK_FULL: "1" } };
       // the VM's Chrome as page-element tools, run inside the VM either way
       if (vm && !run.bare) {
         const browserBin = vm.user === "warren" ? "warren-browser-mcp" : "wisp-browser-mcp";
@@ -1050,6 +1159,20 @@ export class NodeDaemon {
       connectors = connectors.filter((c) => !missing.includes(c));
     }
 
+    // held to its folder, it would hold its tools too: connectors and the VM's browser run outside, as they do for other apps
+    const outside = locked ? new OutsideTools(cwd) : null;
+    if (outside) {
+      try {
+        if (browser) browser = await outside.standIn(browser);
+        connectors = await Promise.all(connectors.map(async (c) => (c.kind === "mcp-stdio" && c.command ? { ...c, ...(await outside.standIn({ command: c.command, args: c.args ?? [], env: c.env ?? {} })) } : c)));
+      } catch (err) {
+        outside.close();
+        this.aborts.delete(run.runId);
+        this.connectionDone(usedConnection);
+        return this.send({ type: "run_failed", runId: run.runId, error: `couldn't set up its tools: ${(err as Error).message}` });
+      }
+    }
+
     const shelved: string[] = [];
     // did the harness get going (text, a tool call)? A resumed session that failed after that isn't rerun from scratch
     let progressed = false;
@@ -1058,11 +1181,13 @@ export class NodeDaemon {
     const cacheDir = path.join(this.cfg.dir, "cache");
     const folders = access === "edit" && !inside ? [...namedFolders(readJson<Partial<NodeConfig>>(this.configFile, {}).agentFolders ?? this.cfg.agentFolders), cacheDir] : undefined;
     if (folders) fs.mkdirSync(cacheDir, { recursive: true });
-    const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {});
+    const lock = outside ? this.lockFor(agent.harness, ownHomes, folders ? [cwd, ...folders] : [], outside) : undefined;
+    const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {}, outside ? { TMPDIR: outside.scratch } : {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
     // a chat with Claude Code on this device keeps its process between messages (live-sessions.ts);
     // background checks, sorting, memory and greetings (fresh or bare), VM runs and other harnesses run one-shot
-    const live = this.live && adapter === claudeCode && !run.fresh && !run.bare && !inside ? this.live : null;
+    // so does a job someone gave full access for: a process kept after it would still have it
+    const live = this.live && adapter === claudeCode && !run.fresh && !run.bare && !inside && !forJob ? this.live : null;
     const runOnce = (input: RunInput, onEvent: (e: AdapterEvent) => void) =>
       live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
     // an app with no place for instructions gets them in the chat: once, then only what changed in
@@ -1085,9 +1210,11 @@ export class NodeDaemon {
           ownPlugins: agent.settings?.ownPlugins === true,
           access,
           // the harness's own mode and settings the agent picked; each adapter applies only what it knows, never past `access`
-          mode: run.bare ? null : (agent.settings?.mode ?? null),
+          // (full access for one job: the harness's own way of skipping its checks, whatever mode it works in otherwise)
+          mode: run.bare || forJob ? null : (agent.settings?.mode ?? null),
           harnessSettings: run.bare ? null : (agent.settings?.harnessSettings ?? null),
           folders,
+          lock,
           sessionId,
           mcp,
           browser,
@@ -1140,6 +1267,12 @@ export class NodeDaemon {
     };
 
     if (!inside) this.runningHere.set(agent.id, (this.runningHere.get(agent.id) ?? 0) + 1);
+    if (given && access === "full") {
+      this.fullRuns.set(run.runId, agent.id);
+      if (forJob) this.changeFullAccess((all) => all[agent.id]?.approvalId === given.approvalId && (all[agent.id].runId = run.runId));
+      // taken back between the look above and here
+      else if (!this.givenFor(agent.id, run)) abort.abort();
+    }
     try {
       let result;
       try {
@@ -1176,6 +1309,10 @@ export class NodeDaemon {
     } finally {
       this.aborts.delete(run.runId);
       this.steers.delete(run.runId);
+      this.fullRuns.delete(run.runId);
+      outside?.close();
+      // the job is done, and so is what it was given for it
+      if (forJob) this.changeFullAccess((all) => all[agent.id]?.runId === run.runId && delete all[agent.id]);
       this.connectionDone(usedConnection);
       if (inside) await vm!.cleanupRun(run.runId).catch(() => {});
       // the first run in a VM since this started: tell the hub what's installed in there
@@ -1697,6 +1834,15 @@ export function commandExists(cmd: string): boolean {
 
 /** Each VM harness's folder in the VM's home (where its settings are, for a connection's own folder to copy). */
 const VM_HARNESS_DIR: Record<string, string> = { "claude-code": ".claude", codex: ".codex", hermes: ".hermes", kimi: ".kimi-code", pi: ".pi/agent" };
+
+/** The folders in a folder; none when it isn't there. */
+function readDirs(dir: string): string[] {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => path.join(dir, d.name));
+  } catch {
+    return [];
+  }
+}
 
 function safeId(id: string): string {
   return id.replace(/[^\w-]/g, "");

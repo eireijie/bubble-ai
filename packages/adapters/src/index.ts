@@ -16,6 +16,7 @@ export { claudeCode, claudeArgs, claudeEnv, claudeMcpConfig, claudeSandbox, clau
 export { ClaudeLiveSession, LiveSessionError, claudeLiveFingerprint, type ClaudeLiveOptions } from "./claude-live.ts";
 export { codex, codexAppServerArgs, codexArgs, codexEditSandbox, codexServerAnswer, codexServerEvent, newServerRunState, withoutImages, codexConfiguredServers, codexConnectionArgs, codexIsolation, codexPersonalSkills, type CodexSkill, codexDefaults, codexEnv, codexMcpConfig, codexPlan, codexTokens, codexUsageFromRollout, parseCodexCatalog, parseCodexLine, runCodexHome, codexSandbox, codexSettingArgs, CODEX_MODES, CODEX_OPTIONS } from "./codex.ts";
 export { codexAuthFromHermes, connectHermesHome, hermesEntryFromCodex, hermesHasModel, localCredentialFs, prepareCredential, type CredentialFs, type CredentialPlaces, type PreparedCredential } from "./credentials.ts";
+export { lockCommand, writeLockWorks, type LockedTo } from "./write-lock.ts";
 export { AcpConnection, acpAdapter, acpIsolationArgs, acpCommands, acpUsage, acpMcpServers, acpModels, acpModes, acpOptions, modeAccess, parseAcpUpdate, permissionOutcome } from "./acp.ts";
 
 /**

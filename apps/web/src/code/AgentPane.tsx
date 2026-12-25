@@ -7,6 +7,7 @@ import { agentColor, cx } from "../components/ui.tsx";
 import { inkOn } from "../chatTint.ts";
 import { useStore } from "../store.ts";
 import { paneState, useAgentLines, type CodeTask, type LineKind, type PaneState } from "./data.ts";
+import { FullAccessCard } from "../components/FullAccessCard.tsx";
 
 /**
  * One agent's pane: its steps on this task drawn like its own terminal (Watch), its requests for
@@ -131,6 +132,8 @@ function Ask({ approval, agent }: { approval: Approval; agent: Agent }) {
       setBusy(false);
     }
   };
+  // a yes to this is said at that computer, so it has its own card
+  if (approval.fullAccess) return <FullAccessCard approval={approval} className="mt-2 font-sans" />;
   return (
     <div className="m-fade-in mt-2 rounded-lg border border-[#ffb340]/45 bg-[#ffb340]/[.07] px-3 py-2.5 font-sans">
       <div className="mb-2 text-[12.5px] text-[#f2f2f4]">

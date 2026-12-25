@@ -604,6 +604,17 @@ struct Approval: Codable, Identifiable, Hashable {
   }
   /** set when an agent asks to send a text or change an event or reminder (Apple) */
   var apple: AppleRequest? = nil
+  /** set when an agent asks for full access to the computer it runs on: no is said here, yes only at that computer */
+  var fullAccess: FullAccess? = nil
+  struct FullAccess: Codable, Hashable {
+    var nodeId: String
+    var deviceName: String
+    var ownerId: String
+    /** nobody sits at it (a cloud server): the owner's yes counts from here too */
+    var anywhere: Bool?
+    /** once there was a yes: "job" (what it asked it for) or "off" (until it's turned off) */
+    var until: String?
+  }
 }
 
 struct Frame { var image: Data; var width: Int; var height: Int }

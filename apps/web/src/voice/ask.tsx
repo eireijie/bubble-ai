@@ -20,7 +20,7 @@ export function askFrom(approvals: Record<string, Approval>, agentId: string, ch
  * Can it be answered with a plain yes or no, here or out loud? The ones with a draft to read first,
  * a sign-in, or a bigger choice open their own card in the chat instead.
  */
-export const plainAsk = (a: Approval): boolean => !a.login && !a.storage && !a.apple && !a.device && !a.mods && !a.move && !a.mod && !a.flow;
+export const plainAsk = (a: Approval): boolean => !a.login && !a.storage && !a.apple && !a.device && !a.mods && !a.move && !a.mod && !a.flow && !a.fullAccess;
 
 /** Answer it. The list changes at once, and goes back if the answer didn't arrive. */
 export async function answerAsk(a: Approval, approve: boolean): Promise<void> {

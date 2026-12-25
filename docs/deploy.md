@@ -302,6 +302,6 @@ Each agent's model, reasoning effort and access level are set in Bubble AI (agen
 | Can edit files (default) | `--permission-mode acceptEdits` | `sandbox_mode = "workspace-write"` |
 | Full access | `--permission-mode bypassPermissions` | `sandbox_mode = "danger-full-access"` |
 
-**For harnesses running directly on a device, full access requires `--allow-full-access`.** The device owner opts in, not the hub; without it, agents set to full access run with edit access and say so in the chat. Harnesses running inside a VM have full access there unless set to read only.
+**For harnesses running directly on a device, full access requires a yes at that device**, not on the hub: for one agent, in the desktop app's own question or with `bubble-ai node allow @agent` (`disallow` takes it back); for every agent there, `--allow-full-access`. Without it, agents set to full access run with edit access and say so in the chat. See [Who can reach your computer](computers.md#who-can-reach-your-computer). Harnesses running inside a VM have full access there unless set to read only.
 
 Agents work in `~/.bubble-ai/agents/<handle>/` on their device, the folder shared with their VM, or a task's checkout when working on a repository task.

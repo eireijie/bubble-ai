@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunResult } from "./types.ts";
+import { lockCommand } from "./write-lock.ts";
 import { commandVersion, killProcessTree, launched, spawnCommand, stopProcess, versionLine, type KillOptions } from "./process.ts";
 import { acpSubAgents } from "./subagents.ts";
 
@@ -342,7 +343,9 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
     async run(input: RunInput, onEvent: (e: AdapterEvent) => void): Promise<RunResult> {
       const cmd = command(input);
       const l = await launched(input, cmd.command, cmd.args, input.env);
-      const child = spawnCommand(l.command, l.args, { cwd: l.cwd, env: { ...process.env, ...l.env }, stdio: ["pipe", "pipe", "pipe"] });
+      const held = input.lock ? lockCommand(input.lock, l.command, l.args) : l;
+      if (!held) throw new Error(`${info.label} can't be kept to its own folder on this computer, so it needs full access here`);
+      const child = spawnCommand(held.command, held.args, { cwd: l.cwd, env: { ...process.env, ...l.env }, stdio: ["pipe", "pipe", "pipe"] });
       const tools = new Map<string, string>();
       const agents = new Map<string, string[]>();
       let text = "";

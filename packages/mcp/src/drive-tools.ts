@@ -4,6 +4,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { WispError, type WispClient } from "@bubble-ai/sdk";
 import { frameOutside, type DriveEntry } from "@bubble-ai/core";
+import { savable } from "./save-dirs.ts";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 type Safe = <A>(fn: (a: A) => Promise<{ content: Content[] }>) => (a: A) => Promise<{ content: Content[] }>;
@@ -23,6 +24,8 @@ export async function registerDriveTools(
   safe: Safe,
   opts: {
     localFiles: boolean;
+    /** the folders files may be saved in; unset: any */
+    saveDirs?: string[];
     /** a file where the agent works or on its computer */
     readMine(p: string): Promise<{ name: string; data: Uint8Array }>;
     channel(ref: string): Promise<{ id: string; name: string }>;
@@ -61,6 +64,7 @@ export async function registerDriveTools(
       showPdfTools([info.path]);
       if (dest_dir && opts.localFiles) {
         const f = await client.driveDownload(p);
+        await savable(path.join(dest_dir, path.basename(f.name)), opts.saveDirs);
         await fs.mkdir(dest_dir, { recursive: true });
         const dest = path.join(dest_dir, path.basename(f.name));
         await fs.writeFile(dest, f.data);
