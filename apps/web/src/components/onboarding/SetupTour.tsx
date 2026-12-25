@@ -3,7 +3,7 @@ import type { Agent } from "@bubble-ai/core";
 import { useStore } from "../../store.ts";
 import { andList } from "../../views/onboarding/BubbleSetup.tsx";
 import { cx } from "../ui.tsx";
-import { markSeen, startTour, useTour } from "../tour/tourRun.ts";
+import { markSeen, startTour, tourSoon, useTour } from "../tour/tourRun.ts";
 import { Plug } from "lucide-react";
 import { api } from "../../api.ts";
 import { SuggestionBanner } from "../SuggestionBanner.tsx";
@@ -50,6 +50,7 @@ function save(s: SetupTourState | null) {
 /** The first run calls this just before it opens the chat. */
 export function startSetupTour(s: SetupTourState) {
   save({ ...s, stage: "ask", at: Date.now() });
+  tourSoon();
 }
 
 export function SetupTour({ agent, channelId }: { agent: Agent; channelId: string }) {

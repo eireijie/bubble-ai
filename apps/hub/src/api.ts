@@ -1325,7 +1325,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const agent = store.agent((req.params as { agentId: string }).agentId);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
-    return store.dmChannel(c.workspaceId, c.actor.id, agent.id);
+    const known = store.channelByName(c.workspaceId, `dm:${c.actor.id}:${agent.id}`);
+    const dm = store.dmChannel(c.workspaceId, c.actor.id, agent.id);
+    // their other windows hear of a new one: the desk buddy makes a chat here and opens it in the main window
+    if (!known) hub.broadcast(c.workspaceId, { type: "channels_changed" }, (u) => u === c.actor.id);
+    return dm;
   });
 
   app.get("/api/channels/:id/messages", async (req, reply) => {

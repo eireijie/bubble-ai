@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -92,6 +92,20 @@ describe("your settings", () => {
     const prompt = await hub.buildPrompt(agent.id, general.id, null, msg.id);
     expect(prompt).toContain("New message from Alex:");
     expect(prompt).toMatch(/It's \w+day, .* for Alex \(America\/New_York\)\./);
+  });
+
+  it("tells a person's other windows about a new chat with an agent, once", async () => {
+    const agent = (await api("POST", "/api/agents", { handle: "juno", name: "Juno", harness: "custom" })).data;
+    const live = await browserSocket(owner);
+    const heard: string[] = [];
+    live.ws.on("message", (raw) => heard.push(JSON.parse(raw.toString()).type));
+    const dm = (await api("POST", `/api/dm/${agent.id}`)).data;
+    await vi.waitFor(() => expect(heard.filter((t) => t === "channels_changed")).toHaveLength(1));
+    // it is there already: nothing new to say
+    expect((await api("POST", `/api/dm/${agent.id}`)).data.id).toBe(dm.id);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(heard.filter((t) => t === "channels_changed")).toHaveLength(1);
+    live.ws.close();
   });
 
   it("closes every socket for a revoked sign-in while keeping other sign-ins connected", async () => {

@@ -6,12 +6,14 @@ html.desk-buddy, .desk-buddy body, .desk-buddy #root {
 .buddy-stage { width: 100vw; height: 100vh; user-select: none; }
 .buddy-ghost {
   position: absolute; right: 12px; bottom: 12px; width: 116px; height: 116px;
-  border: 0; background: transparent; padding: 0; cursor: grab; touch-action: none;
-  pointer-events: none; transition: transform 220ms ease;
+  border: 0; border-radius: 50%; background: transparent; padding: 0; cursor: grab; touch-action: none;
+  transition: transform 220ms ease;
 }
 .buddy-ghost:active { cursor: grabbing; }
+/* the round button takes the mouse, whatever the bubble on it is doing (working shrinks it to dots), and
+   so does any part of its shape past that circle. The window's clear corners let clicks through. */
 .buddy-ghost * { pointer-events: none; }
-.buddy-ghost svg :is(path, ellipse, circle, rect, text, line, polygon, polyline) { pointer-events: visiblePainted; }
+.buddy-ghost .bub-p { pointer-events: auto; }
 .buddy-stage[data-raised] .buddy-ghost { transform: translateY(-8px); }
 .buddy-bubble {
   position: absolute; bottom: 150px; left: 10px; right: 10px; padding: 12px 14px;
