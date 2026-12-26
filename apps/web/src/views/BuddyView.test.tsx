@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const fixture = vi.hoisted(() => ({ effects: [] as (() => (() => void) | void)[],
+  store: { agents: [] as any[], approvals: {}, computers: [], connected: false },
   setMode: vi.fn(), setTheme: vi.fn(), setTextSize: vi.fn(), setReduceMotion: vi.fn(),
 }));
 vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(),
@@ -8,7 +9,7 @@ vi.mock("react", async (original) => ({ ...await original<typeof import("react")
   useState: (value: any) => [typeof value === "function" ? value() : value, vi.fn()],
   useRef: (value: any) => ({ current: value }),
 }));
-vi.mock("../store.ts", () => ({ useStore: (select: (s: any) => any) => select({ agents: [], approvals: {}, computers: [], connected: false }) }));
+vi.mock("../store.ts", () => ({ useStore: (select: (s: any) => any) => select(fixture.store) }));
 vi.mock("../api.ts", () => ({ getToken: () => null }));
 vi.mock("../theme.ts", () => ({ useMotionReduced: () => false, THEMES: [{ id: "mono" }, { id: "iris" }],
   setMode: fixture.setMode, setTheme: fixture.setTheme, setTextSize: fixture.setTextSize, setReduceMotion: fixture.setReduceMotion,
@@ -44,5 +45,27 @@ describe("open buddy appearance", () => {
     vi.clearAllMocks();
     storage("wisp.theme");
     expect(fixture.setTheme).not.toHaveBeenCalled();
+  });
+});
+
+describe("the desk buddy's bubble", () => {
+  it("holds still when nothing is going on, but can still follow the pointer; it's lively when there's news", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    const { BuddyView } = await import("./BuddyView.tsx");
+    const { Ghost } = await import("../components/Ghost.tsx");
+    const bubble = (status: string, connected = true) => {
+      Object.assign(fixture.store, { connected, agents: [{ id: "a", name: "Juno", handle: "juno", status, settings: {} }] });
+      const find = (n: any): any => (Array.isArray(n) ? n.map(find).find(Boolean) : n?.type === Ghost ? n.props : n?.props ? find(n.props.children) : null);
+      return find(BuddyView());
+    };
+    try {
+      const idle = bubble("online");
+      expect(idle).toMatchObject({ mood: "awake", calm: true, chase: "over" });
+      // not animating at all is what kept its eyes off the pointer
+      expect(idle.ambient).not.toBe(false);
+      expect(idle.animate).not.toBe(false);
+      expect(bubble("busy")).toMatchObject({ mood: "working", calm: false });
+      expect(bubble("online", false)).toMatchObject({ mood: "asleep", calm: false });
+    } finally { Object.assign(fixture.store, { connected: false, agents: [] }); }
   });
 });
