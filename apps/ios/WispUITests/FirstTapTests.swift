@@ -1,6 +1,6 @@
 import XCTest
 
-/** The first tap after the app opens does what it says: your picture opens your page. Against hub.py --quiet. */
+/** The first tap after the app opens does what it says: your picture opens your settings. Against hub.py --quiet. */
 @MainActor
 final class FirstTapTests: XCTestCase {
   private let app = XCUIApplication()
@@ -15,7 +15,7 @@ final class FirstTapTests: XCTestCase {
     Thread.sleep(forTimeInterval: wait)
     // by place, as a finger does
     picture.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-    XCTAssertTrue(app.buttons["profile-agents"].waitForExistence(timeout: 5), "one tap, \(wait) s after it showed")
+    XCTAssertTrue(app.buttons["profile-settings-you"].waitForExistence(timeout: 5), "one tap, \(wait) s after it showed")
     app.terminate()
   }
 

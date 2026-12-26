@@ -223,5 +223,7 @@ describe("device pages", () => {
     expect(router.href({ view: "marketplace", section: "devices", device: "node_1" })).toBe("#/marketplace/devices/node_1");
     expect(router.href({ view: "marketplace", section: "apps", device: "node_1" })).toBe("#/marketplace/apps");
     expect(router.parseRoute("#/more")).toEqual({ view: "more" });
+    expect(router.parseRoute("#/explore")).toEqual({ view: "explore" });
+    expect(router.href({ view: "explore" })).toBe("#/explore");
   });
 });

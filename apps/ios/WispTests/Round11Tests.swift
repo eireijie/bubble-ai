@@ -1,7 +1,7 @@
 import XCTest
 @testable import Wisp
 
-/** Round 11 (boards 8–14) and the profile (2026-11-28): the four tabs, where the tour lands, Import memory's parsing, the twelve colours. */
+/** Round 11 (boards 8–14) and the home's two sheets: the four tabs, where the tour lands, Import memory's parsing, the twelve colours. */
 @MainActor
 final class Round11Tests: XCTestCase {
   // MARK: tabs
@@ -19,21 +19,25 @@ final class Round11Tests: XCTestCase {
   func testTourPlacesLandOnTheRightTab() {
     XCTAssertEqual(Tour.Place.memory.tab, .memory)
     XCTAssertEqual(Tour.Place.marketplace.tab, .marketplace)
-    // your profile is a sheet over Chats, opened from your initials; the Inbox is in it
-    for p in [Tour.Place.settings, .usage, .ai, .inbox] {
+    // your settings and Explore are sheets over Chats; Needs you and Usage are in Explore
+    for p in [Tour.Place.settings, .ai] {
       XCTAssertEqual(p.tab, .chats)
-      XCTAssertTrue(p.inSettings)
+      XCTAssertEqual(HomeSheet(p), .settings)
     }
-    XCTAssertFalse(Tour.Place.memory.inSettings)
-    XCTAssertFalse(Tour.Place.chats.inSettings)
+    for p in [Tour.Place.usage, .inbox] {
+      XCTAssertEqual(p.tab, .chats)
+      XCTAssertEqual(HomeSheet(p), .explore)
+    }
+    XCTAssertNil(HomeSheet(.memory))
+    XCTAssertNil(HomeSheet(.chats))
   }
 
-  func testNotificationsForTheInboxOpenTheProfile() {
-    XCTAssertTrue(Route.inbox.inProfile)
-    XCTAssertTrue(Route.approval(id: "a1").inProfile)
-    XCTAssertFalse(Route.chat(channelId: "c", threadId: nil).inProfile)
-    XCTAssertFalse(Route.device(id: nil).inProfile)
-    XCTAssertFalse(Route.computer(id: "c1").inProfile)
+  func testNotificationsForTheInboxOpenExplore() {
+    XCTAssertTrue(Route.inbox.inExplore)
+    XCTAssertTrue(Route.approval(id: "a1").inExplore)
+    XCTAssertFalse(Route.chat(channelId: "c", threadId: nil).inExplore)
+    XCTAssertFalse(Route.device(id: nil).inExplore)
+    XCTAssertFalse(Route.computer(id: "c1").inExplore)
   }
 
   // MARK: Import memory

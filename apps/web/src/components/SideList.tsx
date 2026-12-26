@@ -205,15 +205,16 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
   const press = useLongPress((key, x, y) => setMenu({ key, x, y }));
 
   // --- tiles (round 16, board 16c): only what's pinned -------------------------------------------
-  // a 52px bubble in a square tile in the sidebar; the iPhone's 80 on phones
-  const tileSize = phone ? 80 : 52;
+  // 72px in the sidebar, 94 on phones (owner, 2026-12-24: "too small, and shouldn't have a gray border"):
+  // nothing behind them, open or under the pointer; the open one's name is bold
+  const tileSize = phone ? 94 : 72;
   const tiles = home.tiles.map((k) => byKey.get(k)!).filter(Boolean);
   const tileGrid = tiles.length > 0 && (
     <div
       data-tour="pins"
       aria-label="Pinned"
       role="list"
-      className={cx("side-tiles grid grid-cols-3 gap-x-1 rounded-[16px]", phone ? "gap-y-1 px-1 pb-1.5 pt-2.5" : "mt-[18px] gap-y-2", hot === "pins" && "bg-[var(--wisp-soft,rgba(122,91,220,.10))]")}
+      className={cx("side-tiles grid grid-cols-3 gap-x-1 rounded-[16px]", phone ? "gap-y-4 px-1 pb-3.5 pt-4" : "mt-[22px] gap-y-4", hot === "pins" && "bg-[var(--wisp-soft,rgba(122,91,220,.10))]")}
       {...dropProps("pins", (key) => {
         const c = byKey.get(key);
         if (!c || layout.pins.includes(key)) return;
@@ -245,16 +246,16 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
               aria-current={isActive ? "page" : undefined}
               data-bub-host=""
               // the pointer is on the tile in its round corners and in the gap to the next one too, so the bubble doesn't look away there
-              className={cx("side-tile press-row before:absolute before:-inset-x-0.5 before:-inset-y-1 before:-z-10 before:content-[''] flex w-full min-w-0 flex-col items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "h-[138px] gap-[5px] rounded-[14px]" : "aspect-square gap-1.5 rounded-[16px]", isActive ? (phone ? "side-row-on" : "bg-[var(--selected)]") : menu?.key === c.key && menu.tile ? "bg-side-active" : "hover:bg-side-hover")}
+              className={cx("side-tile press-row group/tile before:absolute before:-inset-x-0.5 before:-inset-y-2 before:-z-10 before:content-[''] flex w-full min-w-0 flex-col items-center rounded-[16px] outline-none focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "gap-[9px]" : "gap-2")}
             >
               <span className="relative grid place-items-center" style={{ width: tileSize, height: tileSize }}>
                 <ChatAvatar chat={c} size={tileSize} />
                 {loud && <UnreadDot chat={c} className="side-tile-dot" blue={BLUE_DOT} />}
               </span>
               {renaming === c.key ? (
-                <RenameField value={c.name} onDone={(v) => void doRename(c, v)} className={cx("text-center", phone ? "w-[100px] text-[13px]" : "w-[calc(100%-6px)] text-[12.5px]")} />
+                <RenameField value={c.name} onDone={(v) => void doRename(c, v)} className={cx("text-center", phone ? "w-[104px] text-[15px]" : "w-[calc(100%-6px)] text-[13.5px]")} />
               ) : (
-                <span className={cx("truncate", phone ? "max-w-[104px] text-[13px]" : "max-w-[calc(100%-6px)] text-[12.5px] leading-4", loud || isActive ? "font-semibold text-ink" : "text-muted")}>{c.name}</span>
+                <span className={cx("truncate", "max-w-full leading-[18px]", phone ? "text-[15px]" : "text-[13.5px]", loud || isActive ? "font-semibold text-ink" : menu?.key === c.key && menu.tile ? "text-ink" : "text-muted group-hover/tile:text-ink")}>{c.name}</span>
               )}
             </a>
           </div>

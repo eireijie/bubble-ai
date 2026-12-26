@@ -305,6 +305,8 @@ struct Segments<Value: Hashable>: View {
 /** Chips that wrap onto more lines. */
 struct FlowLayout: Layout {
   var spacing: CGFloat = 8
+  /** between lines, when it isn't the same as between chips */
+  var lineSpacing: CGFloat? = nil
   /** each line in the middle instead of from the left */
   var centered = false
 
@@ -331,7 +333,7 @@ struct FlowLayout: Layout {
     }
     for subview in subviews {
       let size = subview.sizeThatFits(.unspecified)
-      if x > 0, x + size.width > width { center(); x = 0; y += rowHeight + spacing; rowHeight = 0 }
+      if x > 0, x + size.width > width { center(); x = 0; y += rowHeight + (lineSpacing ?? spacing); rowHeight = 0 }
       frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
       x += size.width + spacing
       rowHeight = max(rowHeight, size.height)

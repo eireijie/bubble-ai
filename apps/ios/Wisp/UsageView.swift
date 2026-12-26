@@ -1,6 +1,6 @@
 import SwiftUI
 
-/** Settings → Usage: what agents used, who used it, and the daily limit for work they do on their own. */
+/** Settings → Usage: what's left on each AI, what agents used, who used it, and the daily limit for work they do on their own. */
 struct UsageView: View {
   @Environment(Store.self) private var store
   @State private var range = "7d"
@@ -8,12 +8,16 @@ struct UsageView: View {
   @State private var loadError: String?
   @State private var now = Date()
   @State private var seq = 0
+  /** what's left on each AI; empty on a hub that doesn't say */
+  @State private var plans: [PlanUse] = []
+  @State private var plansSeq = 0
 
   static let ranges = [("today", "Today"), ("7d", "7 days"), ("30d", "30 days")]
 
   var body: some View {
     SettingsPage("Usage", id: "usage") {
       SegmentedPicker(options: Self.ranges.map { ($0.0, $0.1) }, selection: $range, label: "Range", id: "usage-range")
+      ForEach(plans) { PlanCard(plan: $0, now: now) }
       if let r = report, r.range == range {
         if loadError != nil {
           HStack(spacing: 10) {
@@ -38,11 +42,22 @@ struct UsageView: View {
         ProgressView().padding(.top, 30)
       }
     }
-    .bubbleRefresh { await load() }
+    .bubbleRefresh { await load(); await loadPlans() }
     .task(id: range) { await load() }
+    // a model was connected, changed or removed
+    .task(id: "\(range) \(store.modelsVersion)") { await loadPlans() }
     .onChange(of: store.backgroundVersion) { _, _ in Task { try? await Task.sleep(for: .milliseconds(800)); await load() } }
-    .onChange(of: store.allowance?.todayTokens) { _, _ in Task { await load() } }
+    .onChange(of: store.allowance?.todayTokens) { _, _ in Task { await load(); await loadPlans() } }
     .onChange(of: store.allowance?.dailyTokens) { _, _ in Task { await load() } }
+  }
+
+  private func loadPlans() async {
+    plansSeq += 1
+    let mine = plansSeq
+    // a failed refresh keeps the cards already there; the report's own error says the hub can't be reached
+    guard let next = try? await store.fetchPlans(range: range), mine == plansSeq else { return }
+    plans = next
+    now = Date()
   }
 
   /** Latest request wins; a slow answer for an old range is dropped. */

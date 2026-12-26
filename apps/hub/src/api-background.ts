@@ -5,6 +5,7 @@ import type { Caller } from "./api.ts";
 import { DEFAULT_DAILY_CAP, DEFAULT_AGENT_DAILY_TOKENS, parseWhen } from "./background.ts";
 import { setWorkspaceFeatures, workspaceFeatures } from "./features.ts";
 import type { Hub } from "./hub.ts";
+import { planUse } from "./plans.ts";
 
 interface Helpers {
   need(req: FastifyRequest, reply: FastifyReply, opts?: { owner?: boolean; user?: boolean; member?: boolean }): Caller | null;
@@ -364,6 +365,19 @@ export function registerBackgroundApi(app: FastifyInstance, hub: Hub, h: Helpers
     const q = parse(z.object({ range: z.enum(["today", "7d", "30d"]).default("7d") }), req.query, reply);
     if (!q) return;
     return hub.background.usageReport(c.workspaceId, c.actor.id, q.range);
+  });
+
+  /**
+   * Each AI your agents run on (PlanUse): how much of a subscription is left, when it resets, and which
+   * agents used it. ChatGPT is asked again in the background; a newer answer arrives as model_connections_changed.
+   */
+  app.get("/api/usage/plans", async (req, reply) => {
+    const c = need(req, reply, { user: true });
+    if (!c) return;
+    const q = parse(z.object({ range: z.enum(["today", "7d", "30d"]).default("7d") }), req.query, reply);
+    if (!q) return;
+    for (const r of hub.models.mine(c.workspaceId, c.actor.id)) void hub.models.refreshPlan(r.id).then((learned) => learned && hub.connectionsChanged(r.id));
+    return { plans: planUse(hub, c.workspaceId, c.actor.id, q.range) };
   });
 
   app.put("/api/background/allowance", async (req, reply) => {

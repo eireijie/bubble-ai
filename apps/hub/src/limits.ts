@@ -62,6 +62,12 @@ export class Limits {
     this.hub.store.setSetting(workspaceId, this.settingKey(key), JSON.stringify(s));
   }
 
+  /** What an app's own sign-in last reported, by its `key`; null when it never has. */
+  reported(workspaceId: string, key: string): { plan: PlanUsage; at: string } | null {
+    const s = this.state(workspaceId, key);
+    return s.plan && s.seenAt ? { plan: s.plan, at: s.seenAt } : null;
+  }
+
   /** A run reported how full its plan is. */
   planSeen(agent: Agent, connectionId: string | null, plan: PlanUsage, at = new Date()) {
     const key = this.key(agent, connectionId);

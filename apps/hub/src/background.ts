@@ -70,7 +70,7 @@ export const WARN_FROM_SHARE = 0.4;
 export const PACE_WINDOW_HOURS = 3;
 /** No pace from less than this much of the day: a few minutes after midnight says nothing about the rest of it. */
 export const MIN_PACE_HOURS = 2;
-/** Where a person changes the daily limit: Settings → Agents → Usage and daily limit (apps/web settings map). */
+/** Where a person changes the daily limit: Explore → Usage (apps/web settings map). */
 export const USAGE_LINK = { label: "Usage and daily limit", href: "#/settings/usage" };
 /** Quiet hours for a person who never set any (the database's own defaults). */
 const DEFAULT_QUIET_START = "22:00";

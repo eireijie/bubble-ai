@@ -37,13 +37,15 @@ struct KitCaption: View {
 /** Rows in one rounded card, with a thin line between them that starts under the words (`inset`). */
 struct KitCard<Content: View>: View {
   var inset: CGFloat = 50
+  /** false: rows with nothing between them (Explore and your settings) */
+  var lines = true
   @ViewBuilder var content: Content
 
   var body: some View {
     VStack(spacing: 0) {
       Group(subviews: content) { rows in
         ForEach(rows.indices, id: \.self) { i in
-          if i > 0 { Rectangle().fill(Kit.line).frame(height: 1).padding(.leading, inset) }
+          if lines && i > 0 { Rectangle().fill(Kit.line).frame(height: 1).padding(.leading, inset) }
           rows[i]
         }
       }
