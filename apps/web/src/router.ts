@@ -38,6 +38,7 @@ import { useMemo, useSyncExternalStore } from "react";
  * Desktops open most places as a pop-up over the chat (isDialogRoute): the address is the pop-up,
  * and the page under it is the last address that wasn't one.
  *   #/you, #/more                    the Profile (phones; desktops land on #/settings)
+ *   #/explore                        every page that isn't a tab (phones; on desktops it's the menu under the compass)
  */
 export type Route =
   | { view: "buddy" }
@@ -64,6 +65,7 @@ export type Route =
   | { view: "code" }
   | { view: "chats" }
   | { view: "you" }
+  | { view: "explore" }
   | { view: "more" }
 
 export const AGENT_TABS = ["overview", "notes", "wallpaper", "settings", "more", "library", "screen", "voice", "role", "harness", "effort", "look", "soul", "instructions", "model", "device", "computer", "access", "background", "routines", "memory", "skills", "apps", "permissions", "connect", "runs", "watches", "knowledge", "notifications", "app", "remove"] as const;
@@ -168,6 +170,8 @@ export function parseRoute(hash: string): Route {
       return { view: "chats" };
     case "you":
       return { view: "you" };
+    case "explore":
+      return { view: "explore" };
     case "more":
       return { view: "more" };
     case "templates":
@@ -233,6 +237,8 @@ export function href(r: Route): string {
       return "#/chats";
     case "you":
       return "#/you";
+    case "explore":
+      return "#/explore";
     case "more":
       return "#/more";
     case "chat":
@@ -315,7 +321,7 @@ export function popupSize(r: Route): PopupSize {
   // the December 2026 boards: Working now and Community are 860 wide, one computer's page 540
   if (r.view === "working" || (r.view === "marketplace" && r.section === "mods" && !r.app)) return "roomy";
   if (r.view === "computers" && (r.computerId || r.deviceId)) return "sheet";
-  // your Profile, the settings home: 820 wide, two columns
+  // your Profile, the settings home: 460 wide, one column
   if (r.view === "settings" && !r.page) return "account";
   // Connect apps (round 8): its own 940 × 690 glass pop-up
   if (r.view === "marketplace" || r.view === "connectors" || r.view === "skills") return "apps";

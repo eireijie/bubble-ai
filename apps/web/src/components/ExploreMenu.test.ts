@@ -2,23 +2,37 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../api.ts", () => ({ api: vi.fn(() => new Promise(() => {})), uploadFile: vi.fn(), setToken: vi.fn(), getToken: () => null, observeEvents: () => () => {} }));
 vi.mock("../theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
-const { exploreGroups, exploreResults } = await import("./ExploreMenu.tsx");
+const { exploreGroups, exploreLabel, exploreResults } = await import("./ExploreMenu.tsx");
 const { chatPreviewLine } = await import("./ChatList.tsx");
 
-const labels = (o: Parameters<typeof exploreGroups>[0]) => exploreGroups(o).map((g) => g.map((r) => `${r.label}${r.hint ? ` (${r.hint})` : ""}`));
+const nothing = { guest: false, needs: 0, working: 0, openTasks: 0, agents: 0, teams: 0, computersOn: 0, setup: 0 };
+const labels = (o: Partial<Parameters<typeof exploreGroups>[0]>) => exploreGroups({ ...nothing, ...o }).map((g) => g.map((r) => `${r.label}${r.hint ? ` (${r.hint})` : ""}`));
 
 describe("Explore", () => {
-  it("lists every place in the board's groups, with real counts", () => {
-    expect(labels({ guest: false, working: 2, computersOn: 2 })).toEqual([
-      ["Working now (2)", "Tasks"],
+  it("lists every page that isn't a setting, with real counts", () => {
+    expect(labels({ needs: 2, working: 3, openTasks: 3, agents: 6, teams: 2, computersOn: 2, plan: "Claude 26% left" })).toEqual([
+      ["Needs you (2)", "Working now (3)", "Tasks (3 open)"],
+      ["Agents (6)", "Teams (2)"],
       ["Vault (Notes, files, passwords)", "Computers (2 on)"],
-      ["Skills and apps", "Community mods", "Terminals", "Settings"],
+      ["Skills and apps", "Community mods", "Terminals"],
+      ["Usage (Claude 26% left)", "Help"],
     ]);
   });
 
+  it("marks only what waits on you", () => {
+    expect(exploreGroups({ ...nothing, needs: 1, working: 1 }).flat().filter((r) => r.waiting).map((r) => r.key)).toEqual(["needs"]);
+    expect(exploreGroups(nothing).flat().some((r) => r.waiting)).toBe(false);
+    expect([exploreLabel(0), exploreLabel(1), exploreLabel(3)]).toEqual(["Explore", "Explore, 1 needs you", "Explore, 3 need you"]);
+  });
+
   it("leaves out a count of nothing, and what a guest may not open", () => {
-    expect(labels({ guest: false, working: 0, computersOn: 0 })[0]).toEqual(["Working now", "Tasks"]);
-    expect(labels({ guest: true, working: 2, computersOn: 2 })).toEqual([["Vault (Notes, files)"], ["Skills and apps", "Settings"]]);
+    expect(labels({})[0]).toEqual(["Needs you", "Working now", "Tasks"]);
+    expect(labels({ guest: true, needs: 2, working: 2, computersOn: 2, agents: 1 })).toEqual([["Agents (1)", "Teams"], ["Vault (Notes, files)"], ["Skills and apps"], ["Help"]]);
+  });
+
+  it("has Finish setup only while setup isn't finished", () => {
+    expect(labels({ setup: 2 })[0]).toContain("Finish setup (2 left)");
+    expect(labels({}).flat().join()).not.toContain("setup");
   });
 
   const agent = { id: "a1", name: "Holly", handle: "holly", harness: "claude-code", status: "online", settings: {} };

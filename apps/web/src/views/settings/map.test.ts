@@ -118,7 +118,7 @@ describe("settings rows", () => {
   });
 });
 
-describe("one home each (2026-11-28 \"Profile holds everything\")", () => {
+describe("one home each", () => {
   it("calls each page one name", () => {
     expect(FIVE_LABEL.you).toBe("You");
     expect(FIVE_LABEL.computers).toBe("Devices");
@@ -140,9 +140,9 @@ describe("one home each (2026-11-28 \"Profile holds everything\")", () => {
 
   it("sends the sheets opened from outside their page back there", () => {
     expect(ROWS.filter((r) => r.away).map((r) => [r.id, r.away])).toEqual([
+      ["usage", "explore"],
       ["workspace", "profile"],
       ["import", "memory"],
-      ["news", "profile"],
     ]);
     for (const r of ROWS.filter((x) => x.away)) expect(r.sheet, r.id).toBe(true);
   });

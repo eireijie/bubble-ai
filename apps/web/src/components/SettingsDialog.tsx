@@ -49,13 +49,13 @@ export const DIALOG_SIZE: Record<DialogSize, string> = {
   full: "h-[calc(100vh-48px-var(--wc-h))] w-[calc(100vw-48px)]",
   // Connect apps (round 8): a fixed 940 × 690 liquid-glass panel with its own header and close button
   apps: "h-[min(690px,calc(100vh-48px-var(--wc-h)))] w-[min(940px,calc(100vw-48px))]",
-  // the Profile (2026-11-28): 820 wide, two columns, as tall as what it holds up to 808; its own header has the close button
   // the December 2026 boards: Working now and Community (860 × 640), one computer (540), nothing added yet or one thing to add (480), an agent's settings (880 × 820)
   roomy: "h-[min(640px,calc(100vh-48px-var(--wc-h)))] w-[min(860px,calc(100vw-48px))]",
   sheet: "min-h-[min(300px,calc(100vh-48px-var(--wc-h)))] max-h-[min(720px,calc(100vh-48px-var(--wc-h)))] w-[min(540px,calc(100vw-48px))]",
   narrow: "h-[min(640px,calc(100vh-48px-var(--wc-h)))] w-[min(480px,calc(100vw-48px))]",
   agent: "h-[min(820px,calc(100vh-48px-var(--wc-h)))] w-[min(880px,calc(100vw-48px))]",
-  account: "min-h-[min(180px,calc(100vh-48px-var(--wc-h)))] max-h-[min(808px,calc(100vh-48px-var(--wc-h)))] w-[min(820px,calc(100vw-48px))]",
+  // your settings, behind your picture (2026-12-24): 460 wide, as tall as what it holds; its own header has the close button
+  account: "min-h-[min(180px,calc(100vh-48px-var(--wc-h)))] max-h-[min(808px,calc(100vh-48px-var(--wc-h)))] w-[min(460px,calc(100vw-48px))]",
 };
 
 /**

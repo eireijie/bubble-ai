@@ -151,8 +151,9 @@ export function AboutPage() {
       )}
       {u?.state === "idle" && u.message && <Note>{u.message}</Note>}
       {error && <Note bad>{error}</Note>}
-      {/* What's new, Help and the welcome live on the Profile's Help card and the Help page */}
+      {/* Help and the welcome live on the Help page, in Explore */}
       <Group>
+        <SRow id="news" />
         <SRow id="source" to={GITHUB_URL} external value="GitHub" />
         <SRow id="hub" value={<HubAddress />} />
         <RemoveWispRow />
