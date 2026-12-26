@@ -414,7 +414,8 @@ export class NodeDaemon {
     const own = [...homes, at(`.${name}`), at(".local", "share", name), at(".local", "state", name), at("Library", "Application Support", name)].filter((d) => homes.includes(d) || fs.existsSync(d));
     const saves = ownParts(name);
     if (saves) for (const d of own) prepareParts(name, d);
-    const scratch = [os.tmpdir(), "/tmp", ...(process.platform === "darwin" ? [at("Library", "Logs")] : [])].filter((d) => fs.existsSync(d));
+    // Linux gives it a temp folder of its own instead (LockedTo.temp)
+    const scratch = process.platform === "linux" ? [] : [os.tmpdir(), "/tmp", ...(process.platform === "darwin" ? [at("Library", "Logs")] : [])].filter((d) => fs.existsSync(d));
     // a team repo's checkout commits into the copy it came from
     const repos = folders.length ? readDirs(path.join(this.cfg.dir, "repos")) : [];
     return {
@@ -424,6 +425,9 @@ export class NodeDaemon {
       keep: [...own.flatMap((d) => loadedLater(name).map((n) => path.join(d, n))), ...repos.flatMap((d) => ["hooks", "config", ".git/hooks", ".git/config"].map((n) => path.join(d, n)))],
       hidden: [this.configFile, this.tokensFile, path.join(this.cfg.dir, "data"), path.join(this.cfg.dir, "connections")].filter((p) => !homes.some((h) => h === p || h.startsWith(p + path.sep))),
       sockets: [tools.dir],
+      temp: tools.scratch,
+      // what its tools are started with, and an AppImage's own folder: that one is in /tmp
+      shown: [process.execPath, path.resolve(MCP_BIN, "../.."), ...(process.env.APPDIR ? [process.env.APPDIR] : [])],
     };
   }
 
