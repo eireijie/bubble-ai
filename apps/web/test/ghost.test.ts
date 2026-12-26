@@ -148,6 +148,12 @@ describe("one loop for every bubble (2026-11-30)", () => {
     expect(html(40)).not.toContain("bub-move");
   });
 
+  it("keeps a big calm one ready to follow the pointer", () => {
+    const calm = renderToStaticMarkup(createElement(Bubble, { look, seed: "nova", size: 116, calm: true }));
+    expect(calm).toContain("bub-big");
+    expect(calm).toContain("bub-move");
+  });
+
   function fakeNode() {
     const props = new Map<string, string>();
     let writes = 0;
@@ -206,6 +212,24 @@ describe("one loop for every bubble (2026-11-30)", () => {
     expect(vi.getTimerCount()).toBe(0);
     h.unmount();
     expect(loopState().bubbles).toBe(0);
+  });
+
+  it.each(["sad", "sleepy"] as const)("finishes changing its face before it rests again: no trace of the %s one, or of the surprise of waking", (face) => {
+    const { frames } = page();
+    vi.useFakeTimers({ toFake: ["performance"] });
+    const plain = fakeBubble();
+    mountBubble(plain.el, opts({ size: 116 })).unmount();
+    const b = fakeBubble();
+    const h = mountBubble(b.el, opts({ size: 116, moving: false, face }));
+    expect(b.eyes[0].props.get("d")).not.toBe(plain.eyes[0].props.get("d"));
+    h.update(opts({ size: 116 }));
+    for (let i = 0; i < 60 && frames.length; i++) {
+      vi.advanceTimersByTime(90);
+      frames.shift()!(performance.now());
+    }
+    expect(loopState().running).toBe(false);
+    expect(b.eyes[0].props.get("d")).toBe(plain.eyes[0].props.get("d"));
+    h.unmount();
   });
 
   it("runs while a bubble is moving, and stops while the page is hidden", () => {

@@ -76,7 +76,8 @@ export function UserAvatarButton({ size = 44 }: { size?: number }) {
 }
 
 /** A square on the narrow strip: a 36px bubble in a 52px tile. */
-const TILE = "relative grid size-[52px] shrink-0 place-items-center rounded-[15px] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40";
+// the round corners and the gap to the next tile are the tile too, so its bubble doesn't look away there
+const TILE = "relative isolate before:absolute before:-inset-0.5 before:-z-10 before:content-[''] grid size-[52px] shrink-0 place-items-center rounded-[15px] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40";
 
 /** A small violet dot that breathes while an agent is working. */
 function WorkDot() {

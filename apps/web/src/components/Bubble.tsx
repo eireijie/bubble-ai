@@ -120,10 +120,12 @@ type BubbleProps = {
   hop?: boolean;
   /** turns toward the pointer (desktop) */
   follow?: boolean;
-  /** turns toward the pointer anywhere on the page, not only while it's over it (the onboarding bubble) */
-  chase?: boolean;
+  /** watches the pointer closely, anywhere on the page (the onboarding bubble), or only while it's "over" it (the desk buddy) */
+  chase?: boolean | "over";
   /** big: follows the pointer anywhere and idles, whatever its size (the empty chat, a profile) */
   hero?: boolean;
+  /** big, but still until the pointer is over it, and still again after (the desk buddy) */
+  calm?: boolean;
   /** its agent's reactions in a chat: `seqKey(agentId, channelId)` */
   seq?: string | null;
   /** while it works with no reactions of its own: the tool its agent is on (null: none yet), for the look it shows (bubbleWork.ts) */
@@ -208,13 +210,13 @@ export function StillDots({ color, size = 22 }: { color: string; size?: number }
   );
 }
 
-function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, chase = false, hero = false, seq = null, hop = false, pop = false, activity, writing = false, face, className, style }: BubbleProps & { photo: string }) {
+function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = true, label, interactive = false, follow = true, chase = false, hero = false, calm = false, seq = null, hop = false, pop = false, activity, writing = false, face, className, style }: BubbleProps & { photo: string }) {
   const reduced = useMotionReduced();
   const color = bubbleColor(look, seed);
   const moving = animate && !reduced && size >= 12;
   const big = hero || size >= BIG_AT;
   const working = mood === "working" || mood === "thinking";
-  const el = useBubbleLoop({ size, big, photo: true, bodyRoll: false, shape: "round", eyes: "open", moving, follow, chase, interactive, seq: seq ?? null, working, who: seed ?? seq?.split("|")[0] ?? "", work: working ? stateFor(mood, activity, writing) : "idle", face: null, talking: false, pop }, hop);
+  const el = useBubbleLoop({ size, big: big && !calm, photo: true, bodyRoll: false, shape: "round", eyes: "open", moving, follow, chase, interactive, seq: seq ?? null, working, who: seed ?? seq?.split("|")[0] ?? "", work: working ? stateFor(mood, activity, writing) : "idle", face: null, talking: false, pop }, hop);
   return (
     <span ref={el} className={["bub bub-photo", moving && "bub-move", className].filter(Boolean).join(" ")} style={{ width: size, height: size, ...style }}>
       <span className="bub-w">
@@ -225,7 +227,7 @@ function PhotoBubble({ look, seed, photo, size = 40, mood = "awake", animate = t
   );
 }
 
-function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, chase = false, hero = false, seq = null, pop = false, activity, writing = false, face, className, style }: BubbleProps) {
+function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, tile = false, label, interactive = false, talking = false, speakingLevel, hop = false, follow = true, chase = false, hero = false, calm = false, seq = null, pop = false, activity, writing = false, face, className, style }: BubbleProps) {
   const reduced = useMotionReduced();
   const moving = animate && !reduced && size >= 12;
   const shape = bubbleShape(look);
@@ -239,7 +241,7 @@ function DrawnBubble({ look, seed, size = 40, mood = "awake", animate = true, ti
   const el = useBubbleLoop(
     {
       size,
-      big,
+      big: big && !calm,
       photo: false,
       // the glass never rolls; the eyes' roll is in the body's turn (bubbleEyes.ts)
       bodyRoll: false,
