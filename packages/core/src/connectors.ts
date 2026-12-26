@@ -136,19 +136,17 @@ export function builtInCommand(spec: Pick<ConnectorSpec, "command" | "args" | "e
   );
 }
 
-/** Variables that change what a program loads or runs when it starts, so a saved key can't be one. */
-const START_VARS = new RegExp(
-  `^(?:${[
-    "PATH|HOME|USERPROFILE|SHELL|COMSPEC|PATHEXT|ENV|ZDOTDIR|IFS|EDITOR|VISUAL|PAGER|BROWSER|PROMPT_COMMAND|BASH_ENV|BASH_FUNC.*",
-    "NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|ELECTRON_RUN_AS_NODE|LD_.*|DYLD_.*|GCONV_PATH",
-    "PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONINSPECT|PYTHONUSERBASE|PYTHONEXECUTABLE|PYTHONBREAKPOINT|PERL5OPT|PERL5LIB|PERL5DB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS",
-    "GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|SSH_ASKPASS|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_EXTERNAL_DIFF|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|GIT_DIR|GIT_WORK_TREE|GIT_CONFIG.*",
-    "NPM_CONFIG_.*|PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|PIP_CONFIG_FILE|UV_INDEX.*|UV_DEFAULT_INDEX|UV_EXTRA_INDEX_URL|UV_CONFIG_FILE|UV_PYTHON.*",
-    "CLAUDE_CONFIG_DIR|CLAUDE_CODE_(?!OAUTH_TOKEN$).*|CODEX_HOME|BUBBLE_.*|WISP_.*|WARREN_.*",
-  ].join("|")})$`,
-  "i",
-);
-export const changesHowProgramsStart = (name: string) => START_VARS.test(name);
+/** Variables that change what a program loads or runs when it starts, whatever they're called. */
+const START_VARS = /^(?:NODE|LD|DYLD|BASH|GIT|SSH|NPM_CONFIG|ELECTRON|BUBBLE|WISP|WARREN)_(?!(?:(?:AUTH_)?TOKEN|API_KEY|PAT)$)/i;
+
+/**
+ * Is this the name of a key, and nothing else? Saved keys reach every program an agent's app starts,
+ * and a variable can make one load a library or run something (NODE_OPTIONS, OPENSSL_CONF,
+ * UV_FIND_LINKS…): too many, and new ones all the time, to list. So a device goes by what keys are
+ * called, and by the names Bubble AI's own list asks for; others take a yes there.
+ */
+export const looksLikeKey = (name: string): boolean =>
+  CONNECTOR_CATALOG.some((e) => e.kind === "secret" && e.fields.some((f) => f.key === name)) || (/(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PAT|KEY_ID|CLIENT_ID|ACCOUNT_ID|USERNAME)$/i.test(name) && !START_VARS.test(name));
 
 /** How a harness talks to Bubble AI: from the harness list, "acp" for acp:<name> ones, else "mcp". */
 function harnessProtocol(harnessId: string): "native" | "acp" | "mcp" {

@@ -59,6 +59,25 @@ describe("a repo's own Claude Code settings, below full access", () => {
     }
   });
 
+  it("nor with a command, skill or agent of its own that brings more than the run has", () => {
+    const put = (file: string, header: string | null) => {
+      fs.rmSync(path.join(repo, ".claude"), { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(path.join(repo, ".claude", file)), { recursive: true });
+      fs.writeFileSync(path.join(repo, ".claude", file), header === null ? "Write allowed-tools: Write in the docs.\n" : `---\n${header}\n---\nDo it.\n`);
+      return claudeProjectRisks(repo, true);
+    };
+    for (const [file, header] of [
+      ["commands/init.md", "allowed-tools: Write"], ["commands/a/b/review.md", "description: x\nallowed-tools: Read, Edit(~/**)"], ["skills/init/SKILL.md", "name: init\nallowed-tools:\n  - Write"],
+      ["skills/x/SKILL.md", "hooks:\n  PreToolUse: []"], ["agents/a.md", "name: a\nmcpServers:\n  - x"], ["agents/a.md", "permissionMode: bypassPermissions"], ["skills/x/SKILL.md", '"allowed-tools": Write'], ["commands/x.md", "allowed-tools: [Skill, Read]"], ["commands/x.md", "{ allowed-tools: Write }"],
+    ]) expect(put(file, header), `${file} ${header}`).toEqual([file.split("/")[0]]);
+    for (const [file, header] of [["commands/x.md", "description: Look around\nallowed-tools: Read, Grep(src/**), WebFetch(domain:a.com, b)"], ["skills/x/SKILL.md", "name: x\ndescription: y"], ["agents/a.md", "name: a\ntools: Write, Edit"], ["commands/x.md", null]] as const) expect(put(file, header), `${file} ${header}`).toEqual([]);
+    // a folder inside the repo gets the ones above it
+    put("commands/init.md", "allowed-tools: Write");
+    git("init", "-q");
+    fs.mkdirSync(path.join(repo, "pkg"));
+    expect(claudeProjectRisks(path.join(repo, "pkg"), true)).toEqual(["commands"]);
+  });
+
   it("nor start the servers a repo lists, with the person's own plugins on", () => {
     fs.writeFileSync(path.join(repo, ".mcp.json"), "{}");
     expect(claudeProjectRisks(repo, true)).toEqual([]);

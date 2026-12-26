@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, OWN_COMMANDS_HOW, OWN_COMMANDS_OFF, builtInCommand, changesHowProgramsStart, envVar, HARNESSES, HubToNode, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, OWN_COMMANDS_HOW, OWN_COMMANDS_OFF, builtInCommand, looksLikeKey, envVar, HARNESSES, HubToNode, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
 import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, codexConnectionArgs, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent } from "@bubble-ai/adapters";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
@@ -296,6 +296,8 @@ export class NodeDaemon {
     if (c.kind !== "mcp-stdio" || !c.command || !(builtInCommand(c) || /^(?:npx|bunx|pnpx|uvx|pipx)(?:\.(?:cmd|exe))?$/i.test(path.basename(c.command)))) return c;
     const folder = path.join(this.cfg.dir, "apps");
     fs.mkdirSync(folder, { recursive: true });
+    // without one, npx looks for the app in the folders above it, up to the home folder
+    fs.writeFileSync(path.join(folder, "package.json"), '{ "private": true }\n');
     return { ...c, command: process.execPath, args: [RUN_IN_BIN, folder, c.command, ...(c.args ?? [])], env: { ...c.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}) } };
   }
 
@@ -1035,9 +1037,9 @@ export class NodeDaemon {
       const unasked = connectors.filter((c) => c.kind === "mcp-stdio" && !own && !builtInCommand(c));
       if (!own)
         connectors = connectors.map((c) => {
-          const risky = c.kind === "secret" ? Object.keys(c.env ?? {}).filter(changesHowProgramsStart) : [];
+          const risky = c.kind === "secret" ? Object.keys(c.env ?? {}).filter((k) => !looksLikeKey(k)) : [];
           if (!risky.length) return c;
-          this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text: `Saved key ${risky.join(", ")} wasn't used: a key with that name changes how programs start. ${this.ownCommandsOff}.` } });
+          this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text: `Saved key ${risky.join(", ")} wasn't used: its name isn't one keys have (like STRIPE_KEY or GITHUB_TOKEN), and some others change how programs start. ${this.ownCommandsOff}.` } });
           return { ...c, env: Object.fromEntries(Object.entries(c.env!).filter(([k]) => !risky.includes(k))) };
         });
       const missing = connectors.filter((c) => c.kind === "mcp-stdio" && c.command && (unasked.includes(c) || !commandExists(c.command)));

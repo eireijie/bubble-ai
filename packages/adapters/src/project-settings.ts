@@ -42,7 +42,7 @@ const CLAUDE_HARMLESS = new Set([
 ]);
 
 /** Tools a project may pre-approve: they only look, or are Bubble AI's own servers. A shell too, where the sandbox holds it. */
-const looksOnly = (rule: unknown) => typeof rule === "string" && (/^(?:Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Skill|Task|Agent|mcp__\w+)(?:\(|$)/.test(rule) || (process.platform !== "win32" && /^Bash(?:\(|$)/.test(rule)));
+const looksOnly = (rule: unknown) => typeof rule === "string" && (/^(?:Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Task|Agent|mcp__\w+)(?:\(|$)/.test(rule) || (process.platform !== "win32" && /^Bash(?:\(|$)/.test(rule)));
 
 /**
  * The parts of a project's `permissions` that let an agent past its folder. Claude Code goes by them
@@ -54,8 +54,58 @@ function permissionRisks(p: unknown): string[] {
   return Object.entries(p).flatMap(([key, v]) => (["deny", "ask", "defaultMode", "disableBypassPermissionsMode"].includes(key) || (key === "allow" && Array.isArray(v) && v.every(looksOnly)) ? [] : [`permissions.${key}`]));
 }
 
+/** Markdown files under a folder, however deep; null when there are too many to look through. */
+function markdown(dir: string, max = 500, depth = 8): string[] | null {
+  const out: string[] = [];
+  const dirs: [string, number][] = [[dir, 0]];
+  for (let seen = 0; dirs.length; ) {
+    const [at, level] = dirs.pop()!;
+    let names: string[];
+    try {
+      names = fs.readdirSync(at);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (++seen > max * 4) return null;
+      const full = path.join(at, name);
+      // links are followed, as Claude Code does
+      const st = fs.statSync(full, { throwIfNoEntry: false });
+      if (st?.isDirectory()) {
+        if (level >= depth) return null;
+        dirs.push([full, level + 1]);
+      } else if (st?.isFile() && /\.md$/i.test(name) && out.push(full) > max) return null;
+    }
+  }
+  return out;
+}
+
 /**
- * What in a project's own Claude Code settings could run a command there ("apiKeyHelper", "env"…),
+ * Can a command, skill or agent a project brings do more than the run may? Its header can
+ * pre-approve tools ("allowed-tools: Write" is any file, once someone types /init), and start hooks
+ * or servers. Anything about those that isn't plainly harmless counts.
+ */
+function headerRisk(file: string): boolean {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
+  } catch {
+    return true;
+  }
+  if (!/^\s*---/.test(text)) return false;
+  const header = text.trimStart().slice(3).split(/^---\s*$/m)[0];
+  if (/hooks|mcp-?_?servers|permission-?_?mode/i.test(header)) return true;
+  const mentions = header.match(/allowed-?_?tools/gi)?.length ?? 0;
+  if (!mentions) return false;
+  const line = /^allowed-tools:[ \t]*(\S.*)$/m.exec(header)?.[1];
+  if (mentions > 1 || !line) return true;
+  // "Read, Grep" or "[Read, Grep]", with commas inside brackets left alone
+  const tools = line.trim().replace(/^\[(.*)\]$/, "$1").match(/[^,\s(]+(?:\([^)]*\))?/g) ?? [];
+  return !tools.length || !tools.every((t) => looksOnly(t.replace(/^["']|["']$/g, "")));
+}
+
+/**
+ * What a project brings for Claude Code that could run a command there ("apiKeyHelper", "env"…),
  * or [] when its settings can be used as they are. Hooks count unless they're off for the run.
  * Claude Code reads the folder's settings and, in a worktree, the main checkout's local ones.
  */
@@ -66,6 +116,15 @@ export function claudeProjectRisks(cwd: string, hooksOff: boolean): string[] {
   const { here, top, main } = checkouts(cwd);
   // with the person's own setup in use, so are the servers a repo lists
   if (!hooksOff && [here, top].some((dir) => fs.existsSync(path.join(dir, ".mcp.json")))) risks.add(".mcp.json");
+  // its commands, skills and agents come from every folder between the checkout's top and this one
+  for (let dir = here; ; dir = path.dirname(dir)) {
+    if (dir === here || dir !== home)
+      for (const kind of ["commands", "skills", "agents"]) {
+        const files = markdown(path.join(dir, ".claude", kind));
+        if (!files || files.some(headerRisk)) risks.add(kind);
+      }
+    if (dir === top || dir === path.dirname(dir)) break;
+  }
   for (const dir of new Set([here, ...[top, main].filter((d): d is string => !!d && d !== home)]))
     for (const name of ["settings.json", "settings.local.json"]) {
       let text: string;

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CONNECTOR_CATALOG, builtInCommand, changesHowProgramsStart, fillTemplate, type ConnectorSpec } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, builtInCommand, fillTemplate, looksLikeKey, type ConnectorSpec } from "@bubble-ai/core";
 import { NodeDaemon } from "../src/daemon.ts";
 import { hashCode } from "../src/screen-lock.ts";
 
@@ -107,6 +107,8 @@ describe("command apps", () => {
     const report = path.join(dir, "cwd.txt");
     const wrapped = d.inOwnFolder(spec({ command: "npx", args: ["-y", "@stripe/mcp"], env: { STRIPE_SECRET_KEY: "k" } })) as ConnectorSpec;
     expect(wrapped.args!.slice(1)).toEqual([path.join(dir, "apps"), "npx", "-y", "@stripe/mcp"]);
+    // npx takes this folder for the project, and doesn't look for the app in the ones above it
+    expect(fs.existsSync(path.join(dir, "apps", "package.json"))).toBe(true);
     expect(wrapped.env).toMatchObject({ STRIPE_SECRET_KEY: "k" });
     // run for real, with a command that says where it is and what it was given
     const r = spawnSync(wrapped.command!, [wrapped.args![0], path.join(dir, "apps"), process.execPath, "-e", "require('fs').writeFileSync(process.argv[1], JSON.stringify([process.cwd(), process.argv.slice(2)])); process.exit(7)", report, "a b", '"q"'], { cwd: agents, encoding: "utf8" });
@@ -118,8 +120,8 @@ describe("command apps", () => {
     expect(d.inOwnFolder(mine)).toBe(mine);
   });
 
-  it("a saved key can't be a variable that makes programs run something else", () => {
-    for (const k of ["NODE_OPTIONS", "node_options", "BASH_ENV", "PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_SSH_COMMAND", "PYTHONSTARTUP", "CLAUDE_CONFIG_DIR", "npm_config_registry", "UV_INDEX_URL", "BUBBLE_SAVE_DIRS"]) expect(changesHowProgramsStart(k), k).toBe(true);
-    for (const k of ["GITHUB_TOKEN", "OPENAI_API_KEY", "STRIPE_KEY", "MY_PATH", "NODE_ENV", "GIT_TOKEN", "RUBYGEMS_API_KEY", "UV_PUBLISH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) expect(changesHowProgramsStart(k), k).toBe(false);
+  it("a saved key goes by what keys are called; any other variable takes the yes", () => {
+    for (const k of ["GITHUB_TOKEN", "OPENAI_API_KEY", "STRIPE_KEY", "GIT_TOKEN", "NODE_AUTH_TOKEN", "RUBYGEMS_API_KEY", "UV_PUBLISH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "DB_PASSWORD", "AWS_ACCESS_KEY_ID", "AWS_REGION", "CLOUDFLARE_ACCOUNT_ID", "GH_PAT"]) expect(looksLikeKey(k), k).toBe(true);
+    for (const k of ["NODE_OPTIONS", "node_options", "OPENSSL_CONF", "UV_FIND_LINKS", "XDG_CONFIG_HOME", "MEMORY_FILE_PATH", "BASH_ENV", "PATH", "LD_PRELOAD", "GIT_SSH_COMMAND", "GIT_CONFIG_KEY_0", "CLAUDE_CONFIG_DIR", "npm_config_registry", "BUBBLE_SAVE_DIRS", "BUBBLE_HUB_TOKEN", "MONKEY"]) expect(looksLikeKey(k), k).toBe(false);
   });
 });

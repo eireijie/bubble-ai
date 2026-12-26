@@ -22,7 +22,7 @@ export function agentsWork(rel: string): boolean {
 }
 
 /** Folders in a home folder that hold programs, or what starts them. Hidden ones (.zshrc, .ssh, .config…) all count. */
-const PROGRAMS = ["library", "appdata", "applications", "bin", "go/bin", "scoop", "google-cloud-sdk", "miniconda3", "anaconda3", "miniforge3", "mambaforge", "micromamba", "vimfiles"];
+const PROGRAMS = ["bubble-ai", "library", "appdata", "applications", "bin", "go/bin", "scoop", "google-cloud-sdk", "miniconda3", "anaconda3", "miniforge3", "mambaforge", "micromamba", "vimfiles"];
 /** What's a person's own files in there all the same: iCloud Drive, Dropbox, Google Drive and the like. */
 const CLOUD_DRIVES = ["library/mobile documents", "library/cloudstorage"];
 

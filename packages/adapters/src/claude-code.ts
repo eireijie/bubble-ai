@@ -111,7 +111,7 @@ export function claudeSkipsProject(input: Pick<RunInput, "access" | "cwd" | "own
 }
 
 /** Said once in a run that leaves them out. */
-export const skippedProject = (risks: string[]) => `This folder's own Claude Code settings can run commands here (${risks.join(", ")}), so only its instructions are used, not its settings and skills.`;
+export const skippedProject = (risks: string[]) => `What this folder brings for Claude Code can do more here than this agent may (${risks.join(", ")}), so only its instructions are used, not its settings and skills.`;
 
 /**
  * CLI arguments for one run. Bubble AI's standing instructions (`system`) go in as Claude Code's own

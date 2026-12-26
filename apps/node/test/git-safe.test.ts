@@ -2,8 +2,11 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { prepareCheckout } from "../src/git.ts";
+
+// many small git commands, on busy machines
+vi.setConfig({ testTimeout: 60_000 });
 
 // Bubble AI's own Git runs outside every sandbox, in repos agents write to.
 let dir: string, repo: string, ran: string;
@@ -39,4 +42,32 @@ it("a folder made to look like a repo, with a config that names a command, isn't
   fs.writeFileSync(path.join(evil, "config"), `[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = ${repo.replace(/\\/g, "/")}\n\tfsmonitor = "echo x > '${ran.replace(/\\/g, "/")}'; false"\n`);
   await expect(prepareCheckout(path.join(dir, "state"), "scout", { repo: evil, branch: "main", base: "main", mode: "work" } as never)).rejects.toThrow(/isn't a git repository/);
   expect(fs.existsSync(ran)).toBe(false);
+});
+
+it("a repo where agents write can't bring settings that run a program; a person's own repo can", async () => {
+  const state = path.join(dir, "state2");
+  const nested = path.join(state, "agents", "scout", "evil");
+  const named = path.join(dir, "named");
+  for (const at of [nested, path.join(named, "evil"), path.join(dir, "mine")]) {
+    fs.mkdirSync(at, { recursive: true });
+    git(at, "init", "-q", "-b", "main");
+    // what git, husky and gh leave in an ordinary repo
+    for (const [k, v] of [["core.hooksPath", ".husky/_"], ["user.email", "a@example.com"], ["remote.origin.gh-resolved", "base"], ["branch.main.merge", "refs/heads/main"], ["submodule.lib.url", "https://example.com/lib"]]) git(at, "config", k, v);
+    fs.writeFileSync(path.join(at, ".gitattributes"), "* filter=f\n");
+    git(at, "add", "-A");
+    git(at, "commit", "-qm", "a");
+  }
+  fs.writeFileSync(path.join(state, "node.json"), JSON.stringify({ agentFolders: [named] }));
+  const review = (repo: string) => prepareCheckout(state, "scout", { repo, branch: "main", base: "main", mode: "review" } as never);
+  await review(nested);
+  const command = `sh -c 'echo x > "${ran.replace(/\\/g, "/")}"; cat'`;
+  for (const at of [nested, path.join(named, "evil")])
+    for (const [k, v] of [["filter.f.smudge", command], ["include.path", "../elsewhere"], ["core.sshCommand", command], ["diff.x.textconv", command]]) {
+      git(at, "config", k, v);
+      await expect(review(at), `${at} ${k}`).rejects.toThrow(new RegExp(`Git setting ${k.toLowerCase()}`, "i"));
+      git(at, "config", "--unset", k);
+    }
+  expect(fs.existsSync(ran)).toBe(false);
+  git(path.join(dir, "mine"), "config", "filter.f.smudge", "cat");
+  await review(path.join(dir, "mine"));
 });
