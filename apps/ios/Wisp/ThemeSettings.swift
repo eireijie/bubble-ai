@@ -26,12 +26,6 @@ enum ThemeSettings {
   }
 }
 
-extension UIColor {
-  convenience init(hex: UInt32) {
-    self.init(red: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
-  }
-}
-
 /** Applies the theme's accent, the text size and reduced motion to everything below it. */
 struct AppearanceModifier: ViewModifier {
   @AppStorage(ThemeSettings.themeKey, store: WispPreferences.standard) private var theme = "mono"

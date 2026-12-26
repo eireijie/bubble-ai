@@ -44,6 +44,8 @@ export function grantLocalDevice(hub: Hub, dataDir: string, port = Number(proces
   const node = hub.store.createNode(ws.id, name, owner.id);
   // the device Bubble AI lives on: agents' AI tools and the shared computer go here (shared-computer.ts)
   hub.store.setSetting(ws.id, HOME_KEY, node.id);
+  // and it is the workspace's server unless its owner already picked another
+  if (!hub.store.nodes(ws.id).some((n) => n.kind === "server")) hub.store.setNodeKind(node.id, "server");
   const body: LocalDeviceGrant = { hub: `http://127.0.0.1:${port}`, token: issueToken(hub.store.db, "node", node.id, ws.id, name), name };
   fs.writeFileSync(grant, JSON.stringify(body, null, 2), { mode: 0o600 });
   // the device may run as another user (a Cloud server's container): it owns the folder they share

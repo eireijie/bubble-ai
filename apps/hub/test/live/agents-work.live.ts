@@ -29,6 +29,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { randomUUID } from "node:crypto";
 import { readOnlyTool } from "../../src/mcp-watch.ts";
+import { ComputerHost } from "../../../node/src/computers/index.ts";
 import { NodeDaemon } from "../../../node/src/daemon.ts";
 import { buildHub } from "../../src/app.ts";
 import type { Hub } from "../../src/hub.ts";
@@ -560,7 +561,12 @@ async function main() {
           onEvent(e);
         });
     }
-  const daemon = new NodeDaemon({ hub: base, token, name: "this-computer", dir: path.join(dir, "node") }, (m) => log.push(m), adapters);
+  // no VMs and no screen: these scenarios need neither, and a real VM or screen here isn't the test's to use
+  const nodeDir = path.join(dir, "node");
+  const computers = new ComputerHost({ dir: nodeDir, log: () => {} });
+  computers.capabilities = async () => ({ platform: process.platform, arch: process.arch, memoryGb: 8, screen: { ok: false, off: true, detail: "off" }, vm: { ok: false, detail: "off in this test" } });
+  const daemon = new NodeDaemon({ hub: base, token, name: "this-computer", dir: nodeDir, noPrepare: true, shareFiles: false, discoverHome: nodeDir }, (m) => log.push(m), adapters, computers);
+  Object.assign(daemon, { apple: null });
   daemon.start();
   for (const [handle, name] of [["scout", "Scout"], ["quill", "Quill"]]) {
     agents[handle] = await must("POST", "/api/agents", { handle, name, harness: HARNESS, model: MODEL || null, nodeId, greet: "later" });

@@ -1,0 +1,77 @@
+[
+  {
+    "name": "33-phone-agent",
+    "width": 390,
+    "height": 844,
+    "overflow": false
+  },
+  {
+    "name": "34-phone-simple-ai",
+    "width": 390,
+    "height": 844,
+    "overflow": false
+  },
+  {
+    "name": "35-phone-advanced-ai",
+    "width": 390,
+    "height": 844,
+    "overflow": false
+  },
+  {
+    "name": "36-phone-workspace",
+    "width": 390,
+    "height": 844,
+    "overflow": false
+  },
+  {
+    "name": "37-phone-controls",
+    "width": 390,
+    "height": 844,
+    "overflow": false
+  },
+  {
+    "name": "38-phone-controls-bottom",
+    "width": 390,
+    "height": 844,
+    "overflow": false
+  },
+  {
+    "name": "39-phone-introduction",
+    "width": 390,
+    "height": 844,
+    "overflow": false
+  },
+  {
+    "name": "40-phone-introduction-bottom",
+    "width": 390,
+    "height": 844,
+    "overflow": false
+  },
+  {
+    "name": "32-phone-chat",
+    "width": 390,
+    "height": 844,
+    "overflow": false
+  },
+  {
+    "name": "30-phone-memory",
+    "width": 390,
+    "height": 844,
+    "overflow": false,
+    "renderer": "isolated Electron fallback"
+  },
+  {
+    "name": "31-phone-mods",
+    "width": 390,
+    "height": 844,
+    "overflow": false,
+    "renderer": "browser; same-session viewport assertion"
+  },
+  {
+    "name": "41-minimum-mods",
+    "width": 880,
+    "height": 520,
+    "overflow": false,
+    "renderer": "isolated Electron"
+  }
+]

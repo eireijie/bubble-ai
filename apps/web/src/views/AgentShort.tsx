@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bell, BookOpen, ChevronLeft, ChevronRight, Ellipsis, Hand, LayoutGrid, Library, Loader2, Maximize2, MessageCircle, Monitor, Pencil, Plug, Settings2, Clock, Eye, Video, X } from "lucide-react";
+import { Bell, BookOpen, ChevronLeft, ChevronRight, Ellipsis, Hand, LayoutGrid, Library, Loader2, Maximize2, MessageCircle, Monitor, Pencil, Plug, Settings2, Share, Clock, Eye, Video, X } from "lucide-react";
+import { ShareAgent } from "../components/ShareAgent.tsx";
+import { mayShare } from "../agentShare.ts";
 import { harnessInfo, harnessLabel, type Agent, type Connector, type Routine, type Skill } from "@bubble-ai/core";
 import { defaultAppearance, type GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
-import { closePopup, go, href, type AgentTab } from "../router.ts";
+import { BackButton } from "../components/BackButton.tsx";
+import { closePopup, go, goBack, href, parseRoute, type AgentTab } from "../router.ts";
 import { liveShape } from "../liveShape.ts";
 import { agentMood } from "../ghostMood.ts";
 import { useFeature, useFeatures } from "../features.ts";
@@ -20,11 +23,12 @@ import { AgentAvatar, Menu, cx } from "../components/ui.tsx";
 import { prettyModel } from "../components/EffortSlider.tsx";
 import { InPlace, Toggle } from "./AgentSections.tsx";
 import { runsOnDevice } from "./AgentComputer.tsx";
-import { LookEditor, withParts } from "./LookEditor.tsx";
+import { DescribeLook, LookEditor, withParts } from "./LookEditor.tsx";
 import { VoiceChat } from "./AgentProfile.tsx";
-import { BOARD_COLORS, looksFromWords } from "./lookWords.ts";
+import { BOARD_COLORS } from "./lookWords.ts";
 import { mergeLook, uploadFace } from "../components/lookPhoto.tsx";
-import { agentRunsOn, computerPick, runsOnChoices, useDevices } from "../devices.ts";
+import { useComputerMode } from "../computerMode.ts";
+import { agentReadiness, agentRunsOn, computerPick, runsOnChoices, useDevices } from "../devices.ts";
 import { RunsOnList } from "./NewAgentSheet.tsx";
 import { useWatching, watchingWord } from "./AgentWatches.tsx";
 import "../round11-agent.css";
@@ -52,14 +56,14 @@ function Row({ icon, label, value, href: link, onClick, children }: { icon?: Rea
 function BackOrClose({ back, label }: { back?: string; label: string }) {
   if (back)
     return (
-      <a href={back} className="gl r11-circle" aria-label={label}>
+      <BackButton fallback={parseRoute(back)} label={label} className="gl r11-circle">
         <ChevronLeft size={19} strokeWidth={2} />
-      </a>
+      </BackButton>
     );
   return (
     <>
       <span className="md:hidden">
-        <button type="button" onClick={() => (history.length > 1 ? history.back() : go({ view: "agents", agentId: null }))} className="gl r11-circle" aria-label="Back">
+        <button type="button" onClick={() => goBack({ view: "agents", agentId: null })} className="gl r11-circle" aria-label="Back">
           <ChevronLeft size={19} strokeWidth={2} />
         </button>
       </span>
@@ -75,7 +79,7 @@ function BackOrClose({ back, label }: { back?: string; label: string }) {
 /** How its computer is doing, in a word, for the profile's Computer row. */
 export function computerWord(c: ComputerInfo | undefined, working: boolean): string {
   if (!c) return "None yet";
-  if (!c.online) return "Offline";
+  if (!c.online) return c.arriving ? "Connecting" : "Offline";
   if (c.paused) return "Paused";
   if (c.status === "starting") return "Starting";
   if (c.status === "stopped") return "Off";
@@ -128,11 +132,35 @@ export function ShortProfile({ agent }: { agent: Agent }) {
     };
   }, [agent.id]);
   const mood = useStore((s) => agentMood(agent, s.approvals, s.computers));
+  const devices = useDevices();
+  const ready = agentReadiness(agent, devices);
+  const stateWord = mood === "working" || mood === "thinking" ? "Working" : mood === "waiting" ? "Needs you" : mood === "error" ? "Having trouble" : !agent.nodeId && harnessInfo(agent.harness)?.protocol !== "mcp" ? "Not set up" : !devices ? "Checking connection…" : !ready.ready ? (/offline|paused/i.test(ready.problem ?? "") ? "Offline" : "Setup needed") : agent.status === "offline" ? "Offline" : "Ready";
   const working = Object.values(live).some((r) => r.agentId === agent.id) || agent.status === "busy";
   const routinesOn = routines?.filter((r) => r.enabled).length ?? 0;
   const notify = dm ? dm.notify !== "mute" : true;
+  // Share is there for whoever the hub lets share it (the same people who can change it)
+  const [canShare, setCanShare] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    let on = true;
+    if (canEdit) void mayShare(agent.id).then((may) => on && setCanShare(may));
+    return () => {
+      on = false;
+    };
+  }, [agent.id, canEdit]);
+  const shareSheet = sharing && (
+    <ShareAgent
+      agent={agent}
+      onClose={() => {
+        setSharing(false);
+        moreButton.current?.focus();
+      }}
+    />
+  );
   const menu = [
     { label: "Who can message", icon: <MessageCircle size={15} />, onSelect: () => go({ view: "agents", agentId: agent.id, tab: "access" }) },
+    ...(canShare && canEdit ? [{ label: "Share", icon: <Share size={15} />, onSelect: () => setSharing(true) }] : []),
     ...(canEdit ? ["divider" as const, { label: `Remove ${agent.name}`, danger: true, onSelect: () => go({ view: "agents", agentId: agent.id, tab: "remove" }) }] : []),
   ];
   if (phone) {
@@ -144,7 +172,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
             align="right"
             items={menu}
             trigger={(open, toggle) => (
-              <button type="button" onClick={toggle} aria-expanded={open} className="gl r11-circle" aria-label={`More for ${agent.name}`}>
+              <button ref={moreButton} type="button" onClick={toggle} aria-expanded={open} className="gl r11-circle" aria-label={`More for ${agent.name}`}>
                 <Ellipsis size={19} strokeWidth={2} />
               </button>
             )}
@@ -154,6 +182,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
           <AgentAvatar agent={agent} size={phone ? 104 : 80} live hero />
           <h2 className="mt-1 max-w-full truncate text-[22px] font-bold leading-7">{agent.name}</h2>
           {agent.settings.role ? <p className="max-w-full truncate text-[13.5px] text-muted">{agent.settings.role}</p> : <p className="text-[13.5px] text-muted">{harnessLabel(agent.harness)}</p>}
+          <p className="text-xs text-muted">{stateWord}</p>
           <div className="mt-1.5 flex gap-2">
             {canEdit && (
               <a href={to(agent, "settings")} className="r11-pill">
@@ -166,7 +195,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
           </div>
         </div>
         <div className="r11-grp">
-          <Row icon={<Library size={18} strokeWidth={1.8} />} label="Library" href={to(agent, "library")} />
+          <Row icon={<Library size={18} strokeWidth={1.8} />} label="Knowledge" href={to(agent, "library")} />
           <Row icon={<Monitor size={18} strokeWidth={1.8} />} label="Computer" value={computerWord(computer, working)} href={to(agent, computer ? "screen" : "computer")} />
           <Row icon={<Eye size={18} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
         </div>
@@ -187,10 +216,10 @@ export function ShortProfile({ agent }: { agent: Agent }) {
           <Row icon={<LayoutGrid size={18} strokeWidth={1.8} />} label="All settings" href={to(agent, "more")} />
         </div>
         <p className="r11-note">Model, instructions, permissions, who can message it, voice, background checks. Everything in one list.</p>
+        {shareSheet}
       </div>
     );
   }
-  const stateWord = mood === "asleep" ? "asleep" : mood === "working" ? "working" : mood === "waiting" ? "needs you" : mood === "error" ? "computer problem" : "awake";
   const sub = [agent.settings.role, harnessLabel(agent.harness)].filter(Boolean);
   const count = (n: number | null | undefined) => <span className="pf-n">{n ?? 0}</span>;
   return (
@@ -200,7 +229,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
           align="right"
           items={menu}
           trigger={(open, toggle) => (
-            <button type="button" onClick={toggle} aria-expanded={open} className="pf-ib" aria-label={`More for ${agent.name}`}>
+            <button ref={moreButton} type="button" onClick={toggle} aria-expanded={open} className="pf-ib" aria-label={`More for ${agent.name}`}>
               <Ellipsis size={16} strokeWidth={2} />
             </button>
           )}
@@ -236,8 +265,8 @@ export function ShortProfile({ agent }: { agent: Agent }) {
       {computer ? <Row icon={<Monitor size={16} strokeWidth={1.8} />} label={computer.name} value={computerWord(computer, working)} href={to(agent, "screen")} /> : <Row icon={<Monitor size={16} strokeWidth={1.8} />} label={<span className="text-warn">No computer yet</span>} value="Pick" href={to(agent, "computer")} />}
       <RunsOnRow agent={agent} canEdit={canEdit} />
       <Row icon={<Eye size={16} strokeWidth={1.8} />} label="Watching" value={watchingWord(watching)} href={to(agent, "watches")} />
-      <div className="pf-lab">Has</div>
-      <Row icon={<Library size={16} strokeWidth={1.8} />} label="Library" href={to(agent, "library")} />
+      <div className="pf-lab">Capabilities</div>
+      <Row icon={<Library size={16} strokeWidth={1.8} />} label="Knowledge" href={to(agent, "library")} />
       <Row icon={<Plug size={16} strokeWidth={1.8} />} label="Apps and skills" href={to(agent, "apps")}>
         {count(usable)}
       </Row>
@@ -257,6 +286,7 @@ export function ShortProfile({ agent }: { agent: Agent }) {
       </Row>
       <Row icon={<LayoutGrid size={16} strokeWidth={1.8} />} label="All settings" href={to(agent, "more")} />
       <div className="pb-6" />
+      {shareSheet}
     </div>
   );
 }
@@ -271,13 +301,14 @@ function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const sharedId = useComputerMode().sharedComputerId;
   const choices = useMemo(() => {
-    const list = runsOnChoices(devices ?? [], computers);
+    const list = runsOnChoices(devices ?? [], computers, sharedId);
     // the shared computer is always a choice, even before the server has made it
     return list.some((c) => c.key === "shared") ? list : [{ key: "shared", label: "Shared computer", sub: "Being set up", online: false, to: { kind: "shared" as const, computerId: "", nodeId: agent.nodeId } }, ...list];
-  }, [devices, computers, agent.nodeId]);
+  }, [devices, computers, sharedId, agent.nodeId]);
   if (harnessInfo(agent.harness)?.protocol === "mcp") return null;
-  const now = agentRunsOn(agent, computers);
+  const now = agentRunsOn(agent, computers, sharedId);
   const label = (now && choices.find((c) => c.key === now)?.label) ?? devices?.find((d) => d.id === agent.nodeId)?.name ?? (agent.nodeId ? "A device" : "No device yet");
   const move = async (key: string) => {
     setOpen(false);
@@ -287,7 +318,7 @@ function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
     setError(null);
     try {
       // only its computer changes; its AI stays on the Bubble server
-      await api("PUT", `/api/agents/${agent.id}/computer`, computerPick(pick.to));
+      await api("PUT", `/api/agents/${agent.id}/computer`, computerPick(pick.to, choices.filter((c) => c.to.kind === "shared").length > 1));
       await Promise.all([useStore.getState().refreshAgents(), useStore.getState().refreshComputers()]);
     } catch (e) {
       setError((e as Error).message);
@@ -315,9 +346,9 @@ function RunsOnRow({ agent, canEdit }: { agent: Agent; canEdit: boolean }) {
 function PageBar({ back, title, done, doneLabel = "Done", busy }: { back: string; title: string; done: () => void; doneLabel?: string; busy?: boolean }) {
   return (
     <header className="relative flex shrink-0 items-center justify-between px-3.5 pt-[max(0.75rem,env(safe-area-inset-top))]">
-      <a href={back} className="gl r11-circle" aria-label="Back">
+      <BackButton fallback={parseRoute(back)} className="gl r11-circle">
         <ChevronLeft size={19} strokeWidth={2} />
-      </a>
+      </BackButton>
       <h2 className="pointer-events-none absolute inset-x-24 truncate text-center text-[15px] font-semibold">{title}</h2>
       <button type="button" onClick={done} disabled={busy} className="r11-done">
         {busy ? <Loader2 size={15} className="animate-spin" /> : doneLabel}
@@ -422,8 +453,6 @@ export function BubbleLook({ agent, onDirty, active }: { agent: Agent; onDirty: 
 /** Colour · Describe · Style, a big preview, and the pick: shared by Bubble look and the New agent sheet. */
 export function BubblePicker({ look, onChange, name, onReset, start = "colour", size = 120 }: { look: GhostAppearance; onChange: (look: GhostAppearance) => void; name: string; onReset?: () => void; start?: LookMode; size?: number }) {
   const [mode, setMode] = useState<LookMode>(start);
-  const [words, setWords] = useState("");
-  const [options, setOptions] = useState<GhostAppearance[] | null>(null);
   const modes: [LookMode, string][] = [
     ["colour", "Colour"],
     ["describe", "Describe"],
@@ -471,29 +500,8 @@ export function BubblePicker({ look, onChange, name, onReset, start = "colour", 
         </div>
       )}
       {mode === "describe" && (
-        <div className="r11-grp flex flex-col gap-3.5 p-4">
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (words.trim()) setOptions(looksFromWords(words));
-            }}
-            className="flex gap-2"
-          >
-            <input value={words} onChange={(e) => setWords(e.target.value)} placeholder="A calm green bubble with freckles" aria-label="Describe its look" maxLength={120} className="h-10 min-w-0 flex-1 rounded-[12px] bg-hover px-3 text-[15px] text-ink outline-none placeholder:text-muted focus-visible:ring-2 focus-visible:ring-ring/40" />
-            <button type="submit" disabled={!words.trim()} className="r11-done h-10! disabled:opacity-40">
-              Show
-            </button>
-          </form>
-          {options && (
-            <div role="radiogroup" aria-label="Pick one" className="grid grid-cols-4 gap-2">
-              {options.map((o, i) => (
-                <button key={i} type="button" role="radio" aria-checked={JSON.stringify(o) === JSON.stringify(look)} aria-label={`Look ${i + 1}`} onClick={() => bubble(o)} className={cx("grid aspect-square place-items-center rounded-[14px] outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40", JSON.stringify(o) === JSON.stringify(look) && "shadow-[inset_0_0_0_2px_var(--ink)]")}>
-                  <Ghost look={o} size={52} animate={false} ambient={false} label="" />
-                </button>
-              ))}
-            </div>
-          )}
-          {!options && <p className="text-[13px] text-muted">A few words: a colour, a hat, glasses, a smile. Pick from four.</p>}
+        <div className="r11-grp p-4">
+          <DescribeLook look={look} onPick={bubble} />
         </div>
       )}
       {mode === "photo" && <PhotoPick look={look} onChange={onChange} />}
@@ -565,9 +573,9 @@ export function ComputerStage({ agent, computer: given, full = false, onClose }:
           <X size={18} strokeWidth={2} />
         </button>
       ) : (
-        <a href={to(agent, "overview")} className="r11-stage-btn r11-circle" aria-label={`Back to ${agent.name}`}>
+        <BackButton fallback={{ view: "agents", agentId: agent.id, tab: "overview" }} className="r11-stage-btn r11-circle">
           <ChevronLeft size={19} strokeWidth={2} />
-        </a>
+        </BackButton>
       )}
       <span className="pointer-events-none absolute inset-x-16 flex items-center justify-center gap-[7px] truncate font-semibold">
         <AgentAvatar agent={agent} size={26} />

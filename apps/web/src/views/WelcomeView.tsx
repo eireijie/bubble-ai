@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Agent } from "@bubble-ai/core";
-import { completeSetupStep, featuresForExperience, setDismissed, setReadyItem, stepsFinished, welcomeReturn, type StepId } from "../onboarding.ts";
+import { completeSetupStep, featuresForExperience, firstRunEnded, setDismissed, setReadyItem, stepsFinished, welcomeReturn, type StepId } from "../onboarding.ts";
 import { usableDevices, useDevices } from "../devices.ts";
 import { useStore } from "../store.ts";
 import { go } from "../router.ts";
 import { openDm } from "../openDm.ts";
-import { loadAnswers, saveAnswers } from "../onboardingV3.ts";
+import { loadAnswers, resumeAt, saveAnswers } from "../onboardingV3.ts";
 import type { GhostAppearance } from "@bubble-ai/core/src/appearance.ts";
 import { api } from "../api.ts";
 import { setFeatures } from "../features.ts";
@@ -80,12 +80,16 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   // the computer someone sets up from is only a fallback when there's no server device at all
   const home = me.role === "owner" ? devices?.find((d) => d.home) : undefined;
   const device = devices?.find((d) => !!agent?.nodeId && d.id === agent.nodeId) ?? home ?? usable.find((d) => d.mine) ?? usable[0];
-  const [wanted, setWanted] = useState<WelcomeScreen | null>(null);
+  // quit halfway: go on where it was
+  const [wanted, setWanted] = useState<WelcomeScreen | null>(() => resumeAt(loadAnswers(ws)) ?? null);
   // only an owner's first run on their Mac; done once per workspace in this app
   // 2026-12-06: the Mac's permissions moved onto "Let it use this computer?", so the old first page never shows
   const mac = false;
   const screen = welcomeScreen(wanted, { intro, hasAgent: !!agent, mac });
   const [dir, setDir] = useState<1 | -1>(1);
+  useEffect(() => {
+    if (!firstRunEnded(ws) && !loadAnswers(ws).firstRunComplete) saveAnswers(ws, { setupScreen: screen });
+  }, [ws, screen]);
   const goTo = (s: WelcomeScreen) => (setDir(ORDER.indexOf(s) >= ORDER.indexOf(screen) ? 1 : -1), s === "access" && setAccessAt(null), setWanted(s));
   // the macOS permission pages are one step, a slide each: which one is showing
   const [accessAt, setAccessAt] = useState<MacPermission | null>(null);
@@ -102,6 +106,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const away = awayKept || awayStepWanted({ owner: me.role === "owner", info: reach, failed: reachFailed });
 
   const finish = (channelId: string | null) => {
+    saveAnswers(ws, { firstRunComplete: true });
     for (const step of finishedSteps(!!agent)) completeSetupStep(ws, step);
     // what's left (phone, apps, away from home, getting to know you) stays under "Finish setup"
     if (agent) setReadyItem(ws, "started", true);
@@ -232,7 +237,7 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   const back: Partial<Record<WelcomeScreen, WelcomeScreen>> = { ...(mac ? { agent: "mac" as const } : {}), start: "agent", where: "start", device: adv ? "where" : "start", access: onMine ? "where" : "device", apple: macApp ? "access" : onMine ? "where" : "device", apps: "goals", ai: macHere ? "apple" : mine && !onMine ? "device" : adv ? "where" : "start", can: "ai", away: adv ? "can" : "ai", goals: away ? "away" : adv ? "can" : "ai" };
   // the first screen goes back to the page it was opened from (the chats list, Settings), when it was opened from one
   const from = welcomeReturn();
-  const leave = screen === "agent" && from ? () => void (location.hash = from) : null;
+  const leave = screen === "agent" && from ? () => (saveAnswers(ws, { firstRunComplete: true }), void (location.hash = from)) : null;
   const onBack = busy || (screen === "ai" && chatId) ? null : back[screen] ? () => goTo(back[screen]!) : leave;
 
   let page;
@@ -248,10 +253,10 @@ export function WelcomeView({ intro }: { intro?: boolean }) {
   else if (screen === "goals" && agent)
     page = <YoursStep name={called} about={about} onAbout={setAbout} known={known} onKnown={setKnown} onNext={() => void saveYours()} busy={busy} />;
   else if (screen === "start" && agent) page = <StartStep name={called} path={path} onPath={setPath} onNext={startNext} />;
-  else if (screen === "device" && agent && mine) page = <DeviceStep name={called} device={deviceLabel} onAnswer={(allow, name) => void deviceDone(allow, name)} busy={busy} />;
+  else if (screen === "device" && agent && mine) page = <DeviceStep name={called} device={deviceLabel} code={agent.nodeId === mine.id} onAnswer={(allow, name) => void deviceDone(allow, name)} busy={busy} />;
   else if (screen === "access" && agent) page = <MacAccessStep name={called} id={accessAt} onPage={(p) => (setDir(1), setAccessAt(p))} onDone={() => goTo(macHere ? "apple" : "ai")} busy={busy} />;
   else if (screen === "apple" && agent) page = <AppleAppsStep name={called} device={deviceLabel} onDone={(apps) => void appleDone(apps)} busy={busy} />;
-  else if (screen === "apps" && agent) page = <AppsStep name={called} channelId={sent?.channelId ?? chatId} after={sent?.messageId ?? agent.settings.setup?.picks?.messageId ?? null} onApple={appleOn} onReading={setReading} onDone={() => toChat({ path, on: [], off: [] })} />;
+  else if (screen === "apps" && agent) page = <AppsStep name={called} channelId={sent?.channelId ?? chatId ?? agent.settings.setup?.channelId ?? null} after={sent?.messageId ?? agent.settings.setup?.picks?.messageId ?? null} onApple={appleOn} onReading={setReading} onDone={() => toChat({ path, on: [], off: [] })} />;
   else if (screen === "ai" && agent)
     page = (
       <AIStep

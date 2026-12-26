@@ -82,12 +82,17 @@ export async function checkAI(
     const r = await io.api<{ signedIn: boolean | null; inComputer?: boolean }>("GET", `/api/agents/${o.agentId}/harness`).catch(() => null);
     if (r && (r.signedIn === true || (r.signedIn === null && !o.connectionId && !r.inComputer))) {
       onStage("hello");
+      // the first ask tries for real again when the hello there isn't this AI's own
+      let retry = true;
       while (live() && io.now() < deadline) {
         // signed out since (its run failed on sign-in): sign in again before anything else runs
         const now = await io.api<{ signedIn: boolean | null }>("GET", `/api/agents/${o.agentId}/harness`).catch(() => null);
         if (now?.signedIn === false) return again;
-        const g = await io.api<{ status: string }>("POST", `/api/agents/${o.agentId}/greet`).catch(() => null);
+        const g = await io.api<{ status: string; verified?: boolean; problem?: string }>("POST", `/api/agents/${o.agentId}/greet`, { retry }).catch(() => null);
+        if (g) retry = false;
         if (g?.status === "signin") return again;
+        // Bubble AI said hello for it: the AI itself didn't answer, and this is why
+        if (g?.problem) return live() ? { ok: false, problem: g.problem } : null;
         if (g?.status === "already" || g?.status === "sent") return live() ? { ok: true } : null;
         await io.wait(1500);
       }

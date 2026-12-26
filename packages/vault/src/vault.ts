@@ -762,6 +762,7 @@ export class Vault {
     let timer: NodeJS.Timeout | undefined;
     let stopped = false;
     const run = () => {
+      if (stopped) return;
       this.syncFromDisk()
         .then((n) => n && !stopped && opts.onChange?.(n))
         .catch(() => undefined);
@@ -845,6 +846,12 @@ export class Vault {
   /** Where git keeps the vault's objects, so another repository can borrow them. */
   async objectsDir(): Promise<string> {
     return (await this.git(["rev-parse", "--path-format=absolute", "--git-path", "objects"])).stdout.trim();
+  }
+
+  /** Wait for queued commits/syncs before closing the index or moving the vault folder. */
+  async drain(): Promise<void> {
+    let queued: Promise<unknown>;
+    do { queued = this.gitQueue; await queued; } while (queued !== this.gitQueue);
   }
 
   /**

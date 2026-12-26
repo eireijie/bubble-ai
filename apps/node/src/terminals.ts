@@ -81,9 +81,10 @@ const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /**
  * The shell to open on this device itself: tmux when it's here, otherwise the person's own shell.
  * With `launch` (a harness's command, from Bubble AI's own list) the pane starts in that CLI, and
- * drops to a shell when it quits.
+ * drops to a shell when it quits. `only`: that CLI and nothing else. The pane closes when it quits, and
+ * there's no tmux, whose own keys open a shell: how an AI app's setup screen opens on a person's computer.
  */
-export function deviceShell(session: string, opts: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; has?: (bin: string) => boolean; launch?: string; socket?: string } = {}): ShellCommand {
+export function deviceShell(session: string, opts: { platform?: NodeJS.Platform; env?: NodeJS.ProcessEnv; has?: (bin: string) => boolean; launch?: string; only?: boolean; socket?: string } = {}): ShellCommand {
   const platform = opts.platform ?? process.platform;
   const env = opts.env ?? process.env;
   const has = opts.has ?? onPath;
@@ -91,10 +92,11 @@ export function deviceShell(session: string, opts: { platform?: NodeJS.Platform;
   const launch = opts.launch;
   if (platform === "win32") {
     const ps = has("pwsh.exe") ? "pwsh.exe" : "powershell.exe";
-    return { file: ps, args: launch ? ["-NoLogo", "-NoExit", "-Command", launch] : ["-NoLogo"], cwd };
+    return { file: ps, args: launch ? ["-NoLogo", ...(opts.only ? [] : ["-NoExit"]), "-Command", launch] : ["-NoLogo"], cwd };
   }
   const shell = env.SHELL && fs.existsSync(env.SHELL) ? env.SHELL : platform === "darwin" ? "/bin/zsh" : "/bin/bash";
   // a login shell, so the CLI is found where the person's own PATH has it
+  if (opts.only) return { file: shell, args: ["-lc", launch ?? "true"], cwd };
   const run = launch ? `${sq(shell)} -lc ${sq(`${launch}; exec ${sq(shell)} -l`)}` : null;
   if (has("tmux")) {
     const name = tmuxSession(session);

@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ACCOUNT_ID, HARNESS_IDS, HarnessAccountOp, harnessInfo, HarnessSettingsChange, SETTINGS_HARNESSES, describeChange, harnessLabel, type HarnessSettings, type HarnessSkillFile } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
+import { bearer, sha } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
 import { sessionName } from "./terminals.ts";
 import type { Hub } from "./hub.ts";
@@ -114,7 +115,7 @@ export function registerHarnessSettingsApi(app: FastifyInstance, hub: Hub, h: He
     if (body.look) return { target };
     try {
       const session = sessionName(agent ? `${harness}-setup-${agent.id}` : `${harness}-settings`);
-      const ticket = hub.terminals.ticket(comp, c.actor.id, session, body.code, undefined, harness, hub.terminalCredential(comp, c.actor.id, harness, agent), true, agent?.id);
+      const ticket = hub.terminals.ticket(comp, c.actor.id, session, body.code, undefined, harness, hub.terminalCredential(comp, c.actor.id, harness, agent), sha(bearer(req.headers.authorization)!), true, agent?.id);
       return { session, target, url: `/ws/terminals/${comp.id}?ticket=${ticket}` };
     } catch (err) {
       if (err instanceof ComputerError) return reply.code(err.status).send({ error: err.message, target });

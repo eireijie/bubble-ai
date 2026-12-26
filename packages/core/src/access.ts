@@ -40,7 +40,15 @@ export interface Viewer {
   teams?: string[]; // agents: names of the channels whose teams they're on
   teamRoles?: { team: string; role: string }[]; // agents: their role on each team, when they have one
   soulLocked?: boolean; // agents
+  /**
+   * An agent from another workspace, let in by an owner of both (a cross-workspace grant): it reaches
+   * only this workspace's shared/ notes, at most as far as its grant says, whatever else the rules give.
+   */
+  visiting?: "read" | "edit";
 }
+
+/** Where a visiting agent (Viewer.visiting) may go in the workspace it was let into. */
+export const VISITOR_FOLDER = "shared";
 
 export const atLeast = (have: MemoryLevel, need: MemoryLevel) => MEMORY_LEVELS.indexOf(have) >= MEMORY_LEVELS.indexOf(need);
 
@@ -164,9 +172,12 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
   const soul = v.actor.kind === "agent" && v.soulLocked ? soulPath(v.actor.id).toLowerCase() : null;
   return (path) => {
     const p = pathKey(path);
+    // a visitor: shared/ only, never more than its grant
+    if (v.visiting && !covers(VISITOR_FOLDER, p)) return { level: "none", rule: null };
     const hit = mine.find((r) => r.key === "" || p === r.key || p.startsWith(r.key + "/"));
     if (!hit) return { level: "none", rule: null };
     let level = hit.rule.level;
+    if (v.visiting && atLeast(level, v.visiting)) level = v.visiting;
     // agents never manage access; guests only ever read; a locked soul is read-only to its agent
     if (v.actor.kind === "agent" && level === "manage") level = "edit";
     if (v.role === "guest" && atLeast(level, "edit")) level = "read";

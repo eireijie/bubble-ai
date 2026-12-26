@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // No DOM in this test environment; the remote-image rewrite happens before sanitizing, so pass-through is enough.
 vi.mock("dompurify", () => ({ default: { sanitize: (h: string) => h, addHook: () => {} } }));
 
-import { isRemoteImage, renderMarkdown } from "./markdown.ts";
+import { isRemoteImage, leadsNowhere, renderMarkdown } from "./markdown.ts";
 
 describe("markdown remote images", () => {
   it("renders a remote image as a link that opens safely in a new tab", () => {
@@ -24,6 +24,11 @@ describe("markdown remote images", () => {
     expect(renderMarkdown("![x](/api/files/abc)")).toContain("<img");
     expect(renderMarkdown("![x](data:image/png;base64,AAAA)")).toContain("<img");
     expect(renderMarkdown("![x](blob:http://localhost/1234)")).toContain("<img");
+  });
+
+  it("knows a picture address that leads nowhere in a chat", () => {
+    for (const s of ["x", "pic.png", " ../a.jpg", "javascript:alert(1)", "data:text/html,x"]) expect(leadsNowhere(s), s).toBe(true);
+    for (const s of ["/api/files/abc", "https://a.example/x.png", "//a.example/x.png", "data:image/png;base64,AAAA", "blob:http://localhost/1"]) expect(leadsNowhere(s), s).toBe(false);
   });
 
   it("classifies addresses", () => {

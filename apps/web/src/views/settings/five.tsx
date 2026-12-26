@@ -96,7 +96,16 @@ function LoginsValue() {
   useEffect(() => {
     api<{ source: unknown }>("GET", "/api/logins").then((v) => setSource(!!v.source), () => {});
   }, []);
-  return <>{source === null ? "" : source ? "1Password" : "Not connected"}</>;
+  // only worth saying when it's there: the row opens Passwords either way
+  return <>{source ? "1Password" : ""}</>;
+}
+
+function PasskeysValue() {
+  const [n, setN] = useState<number | null>(null);
+  useEffect(() => {
+    api<{ passkeys: unknown[] }>("GET", "/api/me/passkeys").then((v) => setN(v.passkeys.length), () => {});
+  }, []);
+  return <>{n === null ? "" : n || "None"}</>;
 }
 
 /** How many AI tools are installed across your devices. */
@@ -269,6 +278,7 @@ export function PrivacyFive() {
     <>
       <Group>
         <SRow id="password" />
+        <SRow id="passkeys" value={<PasskeysValue />} />
         <SRow id="sessions" value={<SessionsValue />} />
         <SRow id="people" value={`${people} ${people === 1 ? "person" : "people"}`} />
       </Group>

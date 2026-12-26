@@ -242,6 +242,28 @@ final class WorkspaceTests: XCTestCase {
     XCTAssertEqual(try body("PATCH", "/api/nodes/n1")["shared"] as? Bool, true)
   }
 
+  func testFillsInAMissingTimeZoneOnce() async throws {
+    let name = "timezone-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+    defer { defaults.removePersistentDomain(forName: name) }
+    let store = makeStore(); reply("PATCH", "/api/me", person)
+    var me = try decode(User.self, person)
+    let asked = { ManagementHTTPStub.requests.withLock { $0.filter { $0.httpMethod == "PATCH" && $0.url?.path == "/api/me" }.count } }
+
+    store.me = me // has one: left alone
+    await store.fillTimeZone(defaults)
+    XCTAssertEqual(asked(), 0)
+
+    me.timezone = nil; store.me = me
+    await store.fillTimeZone(defaults)
+    XCTAssertEqual(try body("PATCH", "/api/me")["timezone"] as? String, TimeZone.current.identifier)
+    XCTAssertEqual(store.me?.timezone, "UTC")
+
+    store.me = me // "Not set", picked since: stays
+    await store.fillTimeZone(defaults)
+    XCTAssertEqual(asked(), 1)
+  }
+
   func testAccountWorkspacePeopleStorageRoundTrips() async throws {
     let store = makeStore(); reply("PATCH", "/api/me", person)
     try await store.saveProfile(["name": AnyEncodable("Sam"), "preferredName": .null])

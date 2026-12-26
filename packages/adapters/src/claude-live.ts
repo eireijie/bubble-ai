@@ -21,6 +21,10 @@ export interface ClaudeLiveOptions {
   interruptMs?: number;
   /** how long a closing process gets after its input ends before it's killed */
   closeMs?: number;
+  /** how long to wait for what Claude Code says once its background sub-agents are done */
+  followUpMs?: number;
+  /** how long background sub-agents may say nothing before the turn stops waiting for them */
+  quietAgentsMs?: number;
 }
 
 /** Per-run values a live process doesn't restart for (see BUBBLE_RUN_FILE below). */
@@ -88,7 +92,7 @@ export class ClaudeLiveSession {
   lastUsed = noteUsed();
   private exited = false;
   private stderr = "";
-  private current: { turn: ClaudeTurn; done: (err: Error | null) => void } | null = null;
+  private current: { turn: ClaudeTurn; done: (err: Error | null) => void; wait?: NodeJS.Timeout } | null = null;
   private seq = 0;
   private closing: Promise<void> | null = null;
   private exitWaiters: (() => void)[] = [];
@@ -202,13 +206,16 @@ export class ClaudeLiveSession {
     const signal = input.signal;
     let killTimer: NodeJS.Timeout | undefined;
     const onAbort = () => {
+      // an interrupt leaves background sub-agents working: stopping them means stopping the process
+      if (turn.agentsRunning || turn.done) return void killProcessTree(this.child);
       // stop this turn and keep the process: Claude Code ends the turn with its `result` line
       this.control({ subtype: "interrupt" });
       killTimer = setTimeout(() => this.current?.turn === turn && void killProcessTree(this.child), this.opts.interruptMs ?? 10_000);
       killTimer.unref?.();
     };
     try {
-      if (this.runFile) await fsp.writeFile(this.runFile, runId ?? "", { mode: 0o600 });
+      // as its tools were given it: the name may carry a key that proves it's this very request (mac-work.ts)
+      if (this.runFile) await fsp.writeFile(this.runFile, input.mcp?.env?.BUBBLE_RUN ?? runId ?? "", { mode: 0o600 });
       if (signal?.aborted) throw new Error("cancelled");
       signal?.addEventListener("abort", onAbort, { once: true });
       this.child.stdin.write(userLine(input.prompt, this.sessionId));
@@ -222,7 +229,10 @@ export class ClaudeLiveSession {
     } finally {
       signal?.removeEventListener("abort", onAbort);
       if (killTimer) clearTimeout(killTimer);
-      if (this.current?.turn === turn) this.current = null;
+      if (this.current?.turn === turn) {
+        clearTimeout(this.current.wait);
+        this.current = null;
+      }
       this.lastUsed = noteUsed();
       if (this.runFile && this.alive) await fsp.writeFile(this.runFile, "", { mode: 0o600 }).catch(() => {});
     }
@@ -264,7 +274,25 @@ export class ClaudeLiveSession {
     const cur = this.current;
     if (!cur) return; // between turns: nobody is listening
     cur.turn.line(m);
-    if (cur.turn.done) cur.done(null);
+    if (!cur.turn.done) return;
+    clearTimeout(cur.wait);
+    if (!cur.turn.more) {
+      cur.done(null);
+      // a turn that failed can leave sub-agents going, and they'd write into the next one
+      if (cur.turn.agentsRunning) void killProcessTree(this.child);
+      return;
+    }
+    // background sub-agents: the reply isn't finished until Claude Code has heard from them
+    const agents = cur.turn.agentsRunning > 0;
+    cur.wait = setTimeout(
+      () => {
+        cur.done(null);
+        // sub-agents it gave up on would write into the next turn
+        if (agents) void killProcessTree(this.child);
+      },
+      agents ? (this.opts.quietAgentsMs ?? 30 * 60_000) : (this.opts.followUpMs ?? 20_000),
+    );
+    cur.wait.unref?.();
   }
 }
 

@@ -16,14 +16,14 @@ const keys = (o: Parameters<typeof places>[0]) => places(o).map((p) => p.key);
 describe("Runs on", () => {
   it("is one list: the shared computer, then its own computer, my screen or no computer", () => {
     const list = places({ agent, nodes: [mac], computers: [shared], agents, sharedId: "sh", isOwner: true, advanced: false });
-    expect(list.map((p) => p.title)).toEqual(["Shared computer", "Its own computer", "My screen", "No computer"]);
+    expect(list.map((p) => p.title)).toEqual(["Shared computer", "Its own computer", "No computer"]);
     expect(list[0].sub).toBe("With @milo");
   });
 
   it("names the device when there is more than one, and greys out a screen that can't be used", () => {
     const list = places({ agent, nodes: [mac, box], computers: [], agents, sharedId: null, isOwner: false, advanced: false });
-    expect(list.map((p) => p.key)).toEqual(["own:mac", "screen:mac", "none:mac", "own:box", "screen:box", "none:box"]);
-    expect(list.find((p) => p.key === "screen:box")!.disabled).toBe(true);
+    expect(list.map((p) => p.key)).toEqual(["own:mac", "none:mac", "own:box", "none:box"]);
+    expect(list.some((p) => p.key.startsWith("screen:"))).toBe(false);
     expect(list.find((p) => p.key === "own:box")!.title).toBe("Its own computer on Box");
   });
 
@@ -32,6 +32,16 @@ describe("Runs on", () => {
     expect(currentPlace({ ...agent, computerId: "vm1" }, [own], null)).toBe("own:mac");
     expect(currentPlace({ ...agent, settings: { headless: true } }, [], null)).toBe("none:mac");
     expect(currentPlace(agent, [], null)).toBeNull();
+  });
+
+  it("offers a window of its own only where the device has a browser for it, and marks the one it's on", () => {
+    const able = { ...mac, capabilities: { ...mac.capabilities, window: { ok: true, detail: "Uses Google Chrome", browser: "Google Chrome" } } };
+    const list = places({ agent, nodes: [able, box], computers: [], agents, sharedId: null, isOwner: true, advanced: false });
+    expect(list.filter((p) => p.how.kind === "window").map((p) => [p.key, p.title])).toEqual([["window:mac", "Its own window on Mac"]]);
+    const win = { id: "w1", kind: "window", nodeId: "box", name: "Nova's window", agents: ["a1"], config: {} } as any;
+    expect(currentPlace({ ...agent, computerId: "w1" }, [win], null)).toBe("window:box");
+    // still listed when that device can't make another
+    expect(keys({ agent: { ...agent, computerId: "w1" }, nodes: [box], computers: [win], agents, sharedId: null, isOwner: true, advanced: false })).toContain("window:box");
   });
 
   it("lists other computers only in Advanced, but always the one it's on", () => {

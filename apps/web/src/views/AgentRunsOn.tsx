@@ -1,16 +1,17 @@
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import { useEffect, useState, type ReactNode } from "react";
-import { Check, Cloud, KeyRound, Laptop, Loader2, Monitor, Plus, Power, Users } from "lucide-react";
+import { AppWindow, Check, Cloud, KeyRound, Laptop, Loader2, Monitor, Plus, Power, Users } from "lucide-react";
 import { harnessLabel, runsInVm, type Agent } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { go, href } from "../router.ts";
-import { computerKindLabel, type DeviceInfo } from "../devices.ts";
+import { computerKindLabel, orderShared, type DeviceInfo } from "../devices.ts";
 import { useComputerMode } from "../computerMode.ts";
 import { useFeature } from "../features.ts";
 import { ScreenThumb } from "../components/Screen.tsx";
 import { AddComputer, useComputerState } from "./ComputersView.tsx";
 import { runsOnDevice } from "./AgentComputer.tsx";
-import { CARD, Line, SELECT, Toggle } from "./AgentSections.tsx";
+import { CARD, Line, SELECT, Toggle, hostsAgents } from "./AgentSections.tsx";
 import { Button, cx, timeAgo } from "../components/ui.tsx";
 
 /** One place it can run: a computer on a device, that device's own screen, or the device alone. */
@@ -22,17 +23,26 @@ export interface Place {
   disabled?: boolean;
   /** the device it runs on there, when picking this moves it */
   nodeId: string | null;
-  how: { kind: "shared" } | { kind: "own" } | { kind: "screen" } | { kind: "none" } | { kind: "computer"; id: string };
+  how: { kind: "shared"; computerId?: string } | { kind: "own" } | { kind: "window" } | { kind: "screen" } | { kind: "none" } | { kind: "computer"; id: string };
 }
 
 const isShared = (c: ComputerInfo, sharedId: string | null) => c.id === sharedId || !!(c.config as { shared?: boolean }).shared;
+
+/** The workspace's shared computers, its default first. */
+export function sharedList(computers: ComputerInfo[], sharedId: string | null): ComputerInfo[] {
+  return orderShared(computers.filter((c) => isShared(c, sharedId) && c.kind !== "device"), sharedId);
+}
 
 /** Which of the places below it is on now (null: nowhere yet). */
 export function currentPlace(agent: Pick<Agent, "computerId" | "nodeId" | "settings">, computers: ComputerInfo[], sharedId: string | null): string | null {
   const c = computers.find((x) => x.id === agent.computerId);
   if (c) {
-    if (isShared(c, sharedId)) return "shared";
+    if (isShared(c, sharedId)) {
+      const list = sharedList(computers, sharedId);
+      return list.length > 1 && list[0]!.id !== c.id ? `shared:${c.id}` : "shared";
+    }
     if (c.kind === "vm") return `own:${c.nodeId}`;
+    if (c.kind === "window") return `window:${c.nodeId}`;
     if (c.kind === "device") return `screen:${c.nodeId}`;
     return `c:${c.id}`;
   }
@@ -46,33 +56,42 @@ export function currentPlace(agent: Pick<Agent, "computerId" | "nodeId" | "setti
  */
 export function places({ agent, nodes, computers, agents, sharedId, isOwner, advanced }: { agent: Pick<Agent, "id" | "computerId" | "nodeId" | "settings">; nodes: DeviceInfo[]; computers: ComputerInfo[]; agents: Pick<Agent, "id" | "handle">[]; sharedId: string | null; isOwner: boolean; advanced: boolean }): Place[] {
   const current = computers.find((c) => c.id === agent.computerId);
-  const shared = computers.find((c) => isShared(c, sharedId));
+  const sharedAll = sharedList(computers, sharedId);
+  const shared = sharedAll[0];
   const others = (c: ComputerInfo) => agents.filter((a) => c.agents.includes(a.id) && a.id !== agent.id).map((a) => `@${a.handle}`);
   const out: Place[] = [];
-  if (isOwner || (current && isShared(current, sharedId))) {
+  const aiDevice = nodes.find((n) => n.id === agent.nodeId);
+  // thin devices never host computers, so their shared computers aren't offered
+  const hostable = sharedAll.filter((c) => !nodes.some((n) => n.id === c.nodeId && !hostsAgents(n)));
+  if (hostable.length > 1) {
+    // several: each one listed, the default first; one on another device than its AI tool can't be picked
+    hostable.forEach((c, i) => {
+      const elsewhere = !!agent.nodeId && !!c.nodeId && c.nodeId !== agent.nodeId;
+      const with_ = others(c);
+      const sub = elsewhere ? `On ${nodes.find((n) => n.id === c.nodeId)?.name ?? "another device"}, not ${aiDevice?.name ?? "its AI's device"}` : with_.length ? `With ${with_.join(", ")}` : i === 0 ? "Default" : "Shared computer";
+      out.push({ key: i === 0 ? "shared" : `shared:${c.id}`, title: i === 0 ? `${c.name} · Default` : c.name, sub, icon: <Users size={16} />, disabled: !isOwner || elsewhere, nodeId: c.nodeId ?? null, how: { kind: "shared", computerId: c.id } });
+    });
+  } else if (isOwner || (current && isShared(current, sharedId))) {
     const with_ = shared ? others(shared) : [];
     out.push({ key: "shared", title: "Shared computer", sub: with_.length ? `With ${with_.join(", ")}` : "One computer your agents share", icon: <Users size={16} />, disabled: !isOwner, nodeId: shared?.nodeId ?? null, how: { kind: "shared" } });
   }
-  const devices = nodes.filter((n) => n.mine || n.shared || n.id === agent.nodeId);
+  const devices = nodes.filter((n) => (n.mine || n.shared || n.id === agent.nodeId) && hostsAgents(n));
   const one = devices.length === 1;
   for (const d of devices) {
     const on = one ? "" : ` on ${d.name}`;
     const off = d.online ? "" : " (offline)";
     const ownHere = current && current.kind === "vm" && !isShared(current, sharedId) && current.nodeId === d.id;
     if (d.capabilities?.vm.ok !== false || ownHere) out.push({ key: `own:${d.id}`, title: `Its own computer${on}`, sub: ownHere ? current!.name : `A new computer${one ? ` on ${d.name}` : ""}${off}`, icon: <Monitor size={16} />, nodeId: d.id, how: { kind: "own" } });
-    const screenHere = current?.kind === "device" && current.nodeId === d.id;
-    if (d.mine || screenHere) {
-      const screen = d.capabilities?.screen;
-      out.push({ key: `screen:${d.id}`, title: one ? "My screen" : `${d.name}'s screen`, sub: screen?.off ? `Off at ${d.name}` : screen?.ok === false ? screen.detail : `Uses ${d.name} as you see it`, icon: <Laptop size={16} />, disabled: !screenHere && screen?.ok === false, nodeId: d.id, how: { kind: "screen" } });
-    }
+    const windowHere = current?.kind === "window" && current.nodeId === d.id;
+    if (d.capabilities?.window?.ok || windowHere) out.push({ key: `window:${d.id}`, title: `Its own window${on}`, sub: `A browser of its own, apart from yours${off}`, icon: <AppWindow size={16} />, nodeId: d.id, how: { kind: "window" } });
     out.push({ key: `none:${d.id}`, title: one ? "No computer" : `${d.name}, no computer`, sub: `Answers from ${d.name}${off}, no screen of its own`, icon: <Power size={16} />, nodeId: d.id, how: { kind: "none" } });
   }
   const listed = new Set(out.map((p) => p.key));
   // any other computer: the one it's on when the list above doesn't have it, and in Advanced every one there is
   for (const c of computers) {
-    if (isShared(c, sharedId)) continue;
+    if (c.kind === "device" || isShared(c, sharedId)) continue;
     const key = currentPlace({ ...agent, computerId: c.id }, computers, sharedId)!;
-    if (c.id === agent.computerId ? listed.has(key) : !advanced || (c.kind === "device" && listed.has(key))) continue;
+    if (c.id === agent.computerId ? listed.has(key) : !advanced) continue;
     const users = others(c);
     out.push({ key: `c:${c.id}`, title: c.name, sub: `${computerKindLabel(c, nodes)}${users.length ? ` · ${users.join(", ")}` : ""}`, icon: c.kind === "orgo" ? <Cloud size={16} /> : c.kind === "vm" ? <Monitor size={16} /> : <Laptop size={16} />, nodeId: c.nodeId ?? null, how: { kind: "computer", id: c.id } });
     listed.add(`c:${c.id}`);
@@ -110,17 +129,17 @@ export function RunsOn({ agent, nodes, problem, fix }: { agent: Agent; nodes: De
     try {
       if (p.nodeId && p.nodeId !== agent.nodeId && p.how.kind !== "shared" && p.how.kind !== "computer") await patch({ nodeId: p.nodeId });
       const how = p.how;
-      if (how.kind === "shared") await patch({ computerId: (await api<ComputerInfo>("POST", "/api/computers/shared")).id });
+      if (how.kind === "shared" && how.computerId && sharedList(computers, mode.sharedComputerId).length > 1) await api("POST", `/api/agents/${agent.id}/where`, { where: "shared", computerId: how.computerId });
+      else if (how.kind === "shared") await patch({ computerId: (await api<ComputerInfo>("POST", "/api/computers/shared")).id });
       else if (how.kind === "computer") await patch({ computerId: how.id });
       else if (how.kind === "none") await patch({ computerId: null, settings: { headless: true } });
-      else if (how.kind === "screen") {
-        const there = computers.find((c) => c.kind === "device" && c.nodeId === p.nodeId);
-        await patch({ computerId: (there ?? (await api<ComputerInfo>("POST", "/api/computers", { kind: "device", nodeId: p.nodeId }))).id });
-      } else {
+      else if (how.kind === "screen") throw new Error(HOST_CONTROL_REMOVED); else {
         // its own: one it had before on that device, else a new one; a harness that comes with the computer moves in with it
-        const mine = computers.find((c) => c.kind === "vm" && !isShared(c, mode.sharedComputerId) && c.agents.length === 0 && c.nodeId === p.nodeId && c.name === `${agent.name}'s computer`);
-        const c = mine ?? (await api<ComputerInfo>("POST", "/api/computers", { kind: "vm", nodeId: p.nodeId, name: `${agent.name}'s computer` }));
-        await patch({ computerId: c.id, ...(runsInVm(agent.harness) && !agent.settings.runIn ? { settings: { runIn: "computer" } } : {}) });
+        const kind = how.kind === "window" ? "window" : "vm";
+        const name = kind === "window" ? `${agent.name}'s window` : `${agent.name}'s computer`;
+        const mine = computers.find((c) => c.kind === kind && !isShared(c, mode.sharedComputerId) && c.agents.length === 0 && c.nodeId === p.nodeId && c.name === name);
+        const c = mine ?? (await api<ComputerInfo>("POST", "/api/computers", { kind, nodeId: p.nodeId, name }));
+        await patch({ computerId: c.id, ...(kind === "vm" && runsInVm(agent.harness) && !agent.settings.runIn ? { settings: { runIn: "computer" } } : {}) });
       }
       await refresh();
     } catch (e) {

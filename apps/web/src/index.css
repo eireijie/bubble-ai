@@ -23,22 +23,22 @@
      colour is each agent's own; Bubble AI violet marks app-level actions and your own bubbles. */
   --gc: 0;
   --gh: 0;
-  --app: oklch(1 0 285); /* the one background: window, chat, Memory (sidebar tints over it) */
-  --panel: oklch(1 0 285); /* content */
-  --raised: oklch(0.947 0.012 285); /* agent bubbles, cards, inputs */
-  --selected: oklch(0.908 0.017 285); /* selected row */
+  --app: oklch(0.995 0.002 85); /* the one background: window, chat, Memory (sidebar tints over it) */
+  --panel: oklch(0.995 0.002 85); /* content */
+  --raised: oklch(0.955 0.007 75); /* agent bubbles, cards, inputs */
+  --selected: oklch(0.925 0.009 72); /* selected row */
   --bg: var(--raised); /* quiet surfaces inside content */
-  --sidebar: var(--app);
-  --side-hover: oklch(0.947 0.012 285 / 0.6);
+  --sidebar: oklch(0.975 0.005 80); /* a touch off the paper so the shell reads as two planes */
+  --side-hover: oklch(0.955 0.007 75 / 0.6);
   --side-active: var(--selected);
-  --ink: oklch(0.160 0.005 285);
-  --muted: oklch(0.382 0.006 285);
-  --faint: oklch(0.524 0.006 285);
-  --line: oklch(0.820 0.012 285);
-  --line2: oklch(0.820 0.012 285);
-  --edge: oklch(0.820 0.012 285);
-  --input: oklch(0.820 0.012 285);
-  --hover: oklch(0.947 0.012 285);
+  --ink: oklch(0.165 0.006 65);
+  --muted: oklch(0.400 0.008 65);
+  --faint: oklch(0.530 0.008 65);
+  --line: oklch(0.865 0.008 72);
+  --line2: oklch(0.865 0.008 72);
+  --edge: oklch(0.865 0.008 72);
+  --input: oklch(0.865 0.008 72);
+  --hover: oklch(0.955 0.007 75);
   --chip: var(--raised);
   --code: var(--raised);
   --ok: var(--st-online);
@@ -58,9 +58,9 @@
   /* cards inside a panel and controls (circle and pill buttons, search fields) */
   --card: var(--raised);
   --control: var(--raised);
-  --control-line: oklch(0.820 0.012 285);
-  --glass-bg: oklch(1 0 285);
-  --float: oklch(1 0 285); /* floating cards: the call, menus */
+  --control-line: oklch(0.865 0.008 72);
+  --glass-bg: oklch(0.995 0.002 85);
+  --float: oklch(0.995 0.002 85); /* floating cards: the call, menus */
   --shadow: 0 2px 8px rgb(0 0 0 / 0.06);
   --shadow-float: 0 18px 50px rgb(0 0 0 / 0.16);
   --ghost-shadow: oklch(0.2 0 0 / 0.14);
@@ -701,7 +701,7 @@ body {
 .agent-wizard > :nth-child(2) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .agent-wizard > :nth-child(2) > form { flex: 1; min-height: 0; }
 .agent-wizard form { display: flex; flex-direction: column; }
-.agent-drawer-eyebrow { text-transform: uppercase; font-size: 11px; font-weight: 500; letter-spacing: 0.1em; color: var(--muted); }
+.agent-drawer-eyebrow { font-size: var(--t-label); font-weight: 500; color: var(--muted); }
 .agent-wizard-hero { text-align: left; }
 .agent-wizard-hero h1 { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; }
 .agent-wizard-hero p { margin-top: 12px; font-size: 15px; color: var(--muted); line-height: 1.5; }
@@ -757,11 +757,18 @@ body {
 }
 
 
+/*
+ * Section labels are sentence case: 12px, medium, muted, no tracking. Several screens still spell a
+ * label with Tailwind's `uppercase` (+ tracking-*, text-[11px], text-faint); this one rule, outside the
+ * layers so it wins, calms all of them at once. Use `normal-case` to opt out.
+ */
+.uppercase { text-transform: none; letter-spacing: normal; font-size: var(--t-label); font-weight: 500; color: var(--muted); }
+
 /* titles: 20px, weight 600 (tokens.css; the chat keeps 24 and 22) */
 @utility t-title {
   font-size: var(--t-title);
   font-weight: 600;
-  letter-spacing: -0.015em;
+  letter-spacing: -0.01em;
   line-height: var(--t-title-lh);
 }
 /* body text: 14px on desktops, 15px on phones (tokens.css; the chat keeps 16 and 15) */
@@ -900,8 +907,11 @@ body {
 .ob-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-y: auto; }
 .ob-top { height: 64px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 24px; }
 .ob-back-slot { width: 40px; flex: none; }
-.ob-back { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); display: grid; place-items: center; }
+/* 36px to look at; 44px to tap on a phone (the glyph stays the same size) */
+.ob-back { width: 36px; height: 36px; border-radius: 9999px; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; }
+.ob-back:hover { background: var(--hover); color: var(--ink); }
 .ob-back:active { transform: scale(0.94); }
+@media (max-width: 639px) { .ob-back { width: 44px; height: 44px; } .ob-back-slot { width: 44px; } }
 .ob-track { flex: 1; display: flex; justify-content: center; align-items: center; gap: 6px; }
 .ob-dot { display: block; height: 8px; width: 8px; border-radius: 4px; background: var(--line); transition: width 450ms cubic-bezier(0.2, 0.9, 0.25, 1), background-color 350ms; }
 .ob-dot[data-state="done"], .ob-dot[data-state="now"] { background: var(--ink); }
@@ -944,7 +954,7 @@ body {
 .ob-mem { display: flex; align-items: flex-start; gap: 12px; padding: 9px 18px; font-size: 13.5px; line-height: 1.45; cursor: pointer; animation: ob-rise 400ms cubic-bezier(0.2, 0.9, 0.25, 1) both; }
 .ob-mem input { margin: 3px 0 0; accent-color: var(--accent); }
 .ob-mem-kind { font-size: 11.5px; color: var(--faint); white-space: nowrap; }
-.ob-mem-group { font-size: 11.5px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: 0.04em; padding: 12px 18px 2px; }
+.ob-mem-group { font-size: var(--t-label); font-weight: 500; color: var(--muted); padding: 12px 18px 2px; }
 .ob-paste { width: 100%; box-sizing: border-box; min-height: 140px; resize: vertical; font: inherit; font-size: 13px; line-height: 1.5; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); outline: none; }
 .ob-paste:focus { border-color: var(--ink); }
 .ob-bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
@@ -1142,9 +1152,9 @@ body.side-resizing iframe { pointer-events: none; }
 :root[data-chat-wall] .chat-walled .wall-rule { visibility: hidden; }
 .chat-walled .bubble.them pre, .chat-walled .bubble.them :not(pre) > code { background: rgb(0 0 0 / 0.06); }
 :root[data-mode="dark"] .chat-walled .bubble.them pre, :root[data-mode="dark"] .chat-walled .bubble.them :not(pre) > code { background: rgb(255 255 255 / 0.08); }
-/* messages fade out as they scroll up under the floating header */
+/* messages fade out as they scroll up under the floating header: fully hidden behind its buttons and title (back, avatar, name), then a short fade into the list, so text never runs under them */
 /* overflow-anchor off: Safari otherwise re-anchors while a tall message or a tool list changes height, and the list flickers between two messages */
-.chat-scroll { overflow-anchor: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); mask-image: linear-gradient(to bottom, transparent 0, #000 calc(var(--chat-top) - 6px)); }
+.chat-scroll { overflow-anchor: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--chat-top) - 16px), #000 calc(var(--chat-top) + 2px)); mask-image: linear-gradient(to bottom, transparent 0, transparent calc(var(--chat-top) - 16px), #000 calc(var(--chat-top) + 2px)); }
 .thread-scroll { overflow-anchor: none; }
 
 /* the composer over the background: a glass + , a glass pill for the text, and the round call/send button */
@@ -1289,7 +1299,7 @@ body.side-resizing iframe { pointer-events: none; }
  * and a thin light rim, in the app's colours for light and dark; a 15px corner; 32px rows of 13.5px
  * text with 16px icons and a 9px highlight. They open and close instantly (motion.css). */
 :root {
-  --pop-bg: rgb(250 250 252 / 0.74);
+  --pop-bg: rgb(252 251 249 / 0.74);
   --pop-rim: rgb(255 255 255 / 0.8);
   --pop-edge: rgb(255 255 255 / 0.7);
   --pop-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 10px 32px rgb(0 0 0 / 0.14);
@@ -1313,9 +1323,9 @@ body.side-resizing iframe { pointer-events: none; }
   color: var(--ink);
 }
 :is(.m-menu, .m-glass, .pop-glass):not(.rounded-full) { border-radius: 15px; }
-:is(.m-menu, .m-glass, .pop-glass)[role="menu"], :is(.m-menu, .m-glass, .pop-glass) > [role="menu"] { padding: 5px; }
+:is(.m-menu, .m-glass, .pop-glass)[role="menu"], :is(.m-menu, .m-glass, .pop-glass) > [role="menu"] { padding: 6px; }
 :is(.m-menu, .m-glass, .pop-glass) :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="option"]) {
-  min-height: 32px;
+  min-height: 34px;
   height: auto;
   padding-block: 0;
   padding-inline: 10px;

@@ -5,6 +5,7 @@ import { codex } from "./codex.ts";
 import type { HarnessAdapter } from "./types.ts";
 
 export * from "./types.ts";
+export { ClaudeSubAgents, acpSubAgents, codexSubAgentItem, codexSubThread } from "./subagents.ts";
 export { claudeCommands, claudeInitCommands, codexCommands, commandsIn, skillsIn } from "./commands.ts";
 export { scanShelf, serverItem } from "./shelf.ts";
 export { HarnessAccounts, SIGN_IN_STATUS, loginCommand, modelLoginCommand, setupTokenFrom } from "./harness-accounts.ts";

@@ -6,6 +6,7 @@ import path from "node:path";
 import { shortDescription, type AccessLevel, type AgentEvent, type CommandOption, type ConnectorSpec, type HarnessCatalog, type HarnessMode, type ModelOption } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, McpServerSpec, RunInput, RunResult } from "./types.ts";
 import { commandVersion, killProcessTree, launched, spawnCommand, stopProcess, versionLine, type KillOptions } from "./process.ts";
+import { acpSubAgents } from "./subagents.ts";
 
 /**
  * Agent Client Protocol (https://agentclientprotocol.com): JSON-RPC 2.0 over stdio, one JSON
@@ -209,7 +210,11 @@ function contentText(c: Json): string {
  * Translate one session/update into Bubble AI events. `tools` remembers each tool call's name so
  * results can be matched to it. Exported for tests.
  */
-export function parseAcpUpdate(update: Json, tools = new Map<string, string>()): AdapterEvent[] {
+export function parseAcpUpdate(update: Json, tools = new Map<string, string>(), agents = new Map<string, string[]>()): AdapterEvent[] {
+  return [...parseAcpMessage(update, tools), ...acpSubAgents(update, agents)];
+}
+
+function parseAcpMessage(update: Json, tools: Map<string, string>): AdapterEvent[] {
   switch (update?.sessionUpdate) {
     case "agent_message_chunk": {
       const t = contentText(update.content);
@@ -339,6 +344,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
       const l = await launched(input, cmd.command, cmd.args, input.env);
       const child = spawnCommand(l.command, l.args, { cwd: l.cwd, env: { ...process.env, ...l.env }, stdio: ["pipe", "pipe", "pipe"] });
       const tools = new Map<string, string>();
+      const agents = new Map<string, string[]>();
       let text = "";
       let prompting = false;
       let sessionId: string | null = null;
@@ -347,7 +353,7 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         child,
         (method, params) => {
           if (method !== "session/update" || !prompting || (sessionId && params?.sessionId !== sessionId)) return;
-          for (const e of parseAcpUpdate(params.update, tools)) {
+          for (const e of parseAcpUpdate(params.update, tools, agents)) {
             if (e.type === "text") text += e.text;
             onEvent(e);
           }
@@ -382,10 +388,10 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
           try {
             session = await conn.request("session/new", { cwd: input.cwd, mcpServers }, 120_000);
           } catch (err) {
-            // some agents (OpenClaw) refuse per-session MCP servers; run without Bubble AI's tools rather than not at all
             if (!mcpServers.length || !/mcp/i.test((err as Error).message)) throw err;
-            onEvent({ type: "status", text: `${info.label} doesn't accept Bubble AI's tools per session; add bubble-ai-mcp to its own MCP settings to give it chat, memory and computer tools.` });
-            session = await conn.request("session/new", { cwd: input.cwd, mcpServers: [] }, 120_000);
+            const problem = `${info.label} rejected Bubble's tools. Shared memory is required, so this run stopped before your task started. Choose a harness that accepts MCP tools in Agent settings → AI, or connect this harness as an external agent with bubble-ai-mcp configured in its own settings.`;
+            onEvent({ type: "status", text: problem });
+            throw new Error(problem);
           }
           sessionId = session?.sessionId;
           if (!sessionId) throw new Error(`${info.label} didn't start a session`);

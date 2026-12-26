@@ -5,7 +5,8 @@ import { api } from "./api.ts";
 import { notifyOn } from "./notifications.ts";
 import { agentColor } from "./components/ui.tsx";
 import { listOrgs, type Org } from "./orgs.ts";
-import { agentReadiness } from "./devices.ts";
+import { fillTimezone } from "./timezone.ts";
+import { agentReadiness, heardFromAgent } from "./devices.ts";
 
 export interface Me {
   kind: "user";
@@ -79,6 +80,8 @@ export interface LiveRun {
 /** A computer as the API returns it: who's on it, whether its device is online, how to watch it. */
 export type ComputerInfo = Computer & {
   online: boolean;
+  /** not online, but the hub only just started and its device hasn't called in yet */
+  arriving?: boolean;
   /** a device's own screen: whose it is (nobody else sees it) */
   ownerId: string | null;
   /** its device was paused there */
@@ -87,7 +90,7 @@ export type ComputerInfo = Computer & {
   code: "pin" | "password" | null;
   transport: "vnc" | "frames";
   agents: string[];
-  activity: { agentId: string; text: string; at: string } | null;
+  activity: { agentId: string; text: string; at: string; /** where its pointer is, as a fraction of the screen */ point?: { x: number; y: number } } | null;
   /** the shared computer, when each agent has a screen of its own: the agents whose screen is up now (absent: one screen for all) */
   screens?: string[];
 };
@@ -133,6 +136,8 @@ interface State {
   modelsVersion: number;
   /** bumped when skills or connectors change on the hub (an agent learned one, someone switched who has it) */
   skillsVersion: number;
+  /** bumps when an agent is let into or out of a workspace, so visitor lists and names reload */
+  grantsVersion: number;
   /** model sign-ins this person started, as the hub reports them on the socket */
   modelLogins: Record<string, ModelLogin>;
   /** the New task dialog is open */
@@ -224,6 +229,7 @@ export const useStore = create<State>((set, get) => ({
   memoryVersion: 0,
   modelsVersion: 0,
   skillsVersion: 0,
+  grantsVersion: 0,
   modelLogins: {},
   newTaskOpen: false,
   newChatOpen: false,
@@ -248,6 +254,7 @@ export const useStore = create<State>((set, get) => ({
     api<Approval[]>("GET", "/api/approvals?status=pending").then((list) => set((s) => ({ approvals: { ...s.approvals, ...Object.fromEntries(list.map((a) => [a.id, a])) } })), () => {});
     const [me, channels, sections, agents, members] = await first;
     set({ me, channels, sections, agents, members });
+    fillTimezone(me).then((user) => user && set((s) => (s.me?.user.id === user.id ? { me: { ...s.me, user } } : s)));
     get().refreshComputers();
     get().refreshOrgs();
   },
@@ -380,7 +387,7 @@ export const useStore = create<State>((set, get) => ({
     // after a reconnect, catch up on anything missed
     if (connected && !wasConnected) {
       const { activeChannel, threadChannels } = get();
-      set((s) => ({ live: {}, routinesVersion: s.routinesVersion + 1, backgroundVersion: s.backgroundVersion + 1, changesVersion: s.changesVersion + 1, tasksVersion: s.tasksVersion + 1, flowsVersion: s.flowsVersion + 1, memoryVersion: s.memoryVersion + 1, modelsVersion: s.modelsVersion + 1, skillsVersion: s.skillsVersion + 1 }));
+      set((s) => ({ live: {}, routinesVersion: s.routinesVersion + 1, backgroundVersion: s.backgroundVersion + 1, changesVersion: s.changesVersion + 1, tasksVersion: s.tasksVersion + 1, flowsVersion: s.flowsVersion + 1, memoryVersion: s.memoryVersion + 1, modelsVersion: s.modelsVersion + 1, skillsVersion: s.skillsVersion + 1, grantsVersion: s.grantsVersion + 1 }));
       if (activeChannel) get().loadChannel(activeChannel).catch(() => {});
       for (const [rootId, channelId] of Object.entries(threadChannels)) get().loadThread(channelId, rootId).catch(() => {});
       get().refreshAgents().catch(() => {});
@@ -476,7 +483,9 @@ export const useStore = create<State>((set, get) => ({
       get().loadDiscussion(e.discussion.id);
     } else if (e.type === "agent_status") {
       // an agent created in another tab or through the API
-      if (!get().agents.some((a) => a.id === e.agentId)) get().refreshAgents();
+      const known = get().agents.find((a) => a.id === e.agentId);
+      if (!known) get().refreshAgents();
+      heardFromAgent(known, e.status);
       set((s) => ({
         agents: s.agents.map((a) => (a.id === e.agentId ? { ...a, status: e.status } : a)),
         live: e.status === "busy" ? s.live : Object.fromEntries(Object.entries(s.live).filter(([, r]) => r.agentId !== e.agentId)),
@@ -517,6 +526,8 @@ export const useStore = create<State>((set, get) => ({
       set((s) => ({ memoryVersion: s.memoryVersion + 1 }));
     } else if (e.type === "skills_changed") {
       set((s) => ({ skillsVersion: s.skillsVersion + 1 }));
+    } else if (e.type === "grants_changed") {
+      set((s) => ({ grantsVersion: s.grantsVersion + 1 }));
     } else if (e.type === "model_connections_changed") {
       set((s) => ({ modelsVersion: s.modelsVersion + 1 }));
     } else if (e.type === "model_login") {

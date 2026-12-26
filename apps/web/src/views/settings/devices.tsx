@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Monitor, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { api } from "../../api.ts";
 import { useAccess, useAccessStore, type AccessInfo } from "../../access.ts";
 import { canApproveJoin, loadMcpClients, unavailable, type McpClient } from "../../join.ts";
@@ -8,8 +8,9 @@ import { useDevices } from "../../devices.ts";
 import { useComputerMode } from "../../computerMode.ts";
 import { href } from "../../router.ts";
 import { AddDeviceDialog } from "../../components/AddDevice.tsx";
-import { AwayStep } from "../onboarding/AwayStep.tsx";
 import { awayEnabled, connectorBlocker, connectorOrigin, enableTailscale } from "../../components/Access.tsx";
+import { RoleIcon, roleLabel, roleOf } from "../deviceBits.tsx";
+import { AwayStep } from "../onboarding/AwayStep.tsx";
 import { Button, CopyBlock } from "../../components/ui.tsx";
 import { Row, Toggle } from "./parts.tsx";
 import { Group, SRow, rowDomId } from "./rows.tsx";
@@ -24,8 +25,11 @@ export function DevicesRows() {
       <Group>
         {devices?.map((device) => (
           <a key={device.id} href={href({ view: "computers", computerId: null, deviceId: device.id })} className="flex items-center gap-3 px-4 min-h-[52px] text-body hover:bg-hover">
-            <Monitor size={18} className="text-muted shrink-0" aria-hidden />
-            <span className="min-w-0 flex-1 truncate">{device.name}</span>
+            <RoleIcon kind={roleOf(device)} size={18} />
+            <span className="min-w-0 flex-1 truncate">
+              {device.name}
+              <span className="text-muted"> · {roleLabel(device)}</span>
+            </span>
             <span className="shrink-0 text-[13px] text-muted">
               {device.paused ? "Paused" : device.online ? "Connected" : "Offline"}
               {!device.mine && device.ownerName ? ` · ${device.ownerName}` : ""}

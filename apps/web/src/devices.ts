@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Agent, DeviceCapabilities, DeviceRole, DiscoveredAgent, OwnRemoteDesktop } from "@bubble-ai/core";
+import type { Agent, DeviceCapabilities, DeviceKind, DeviceRole, DiscoveredAgent, OwnRemoteDesktop } from "@bubble-ai/core";
 import { harnessInfo, harnessLabel, runsInVm } from "@bubble-ai/core/src/harnesses.ts";
 import { api } from "./api.ts";
 import type { ComputerInfo } from "./store.ts";
@@ -19,9 +19,15 @@ export interface DeviceInfo {
   home?: boolean;
   /** what it does for agents: runs their VMs, lets agents that run on it use its screen, or neither (headless); null until chosen */
   role?: DeviceRole | null;
+  /** what it's for (server, compute, personal, thin) as its owner set it; null until set */
+  kind?: DeviceKind | null;
+  /** the kind it acts as: the one set, else server for the home device, else personal */
+  effectiveKind?: DeviceKind;
   /** paused at the device (`bubble-ai node pause`) */
   paused?: boolean;
   online: boolean;
+  /** not online, but the hub only just started and it hasn't called in yet */
+  arriving?: boolean;
   lastSeen?: string | null;
   agents: string[];
   capabilities?: DeviceCapabilities | null;
@@ -50,7 +56,7 @@ export interface DeviceInfo {
 /** The devices list, refreshed every few seconds while mounted. */
 // One list and one poll for the whole app, however many parts of a screen ask for it: every
 // caller reads the same answer, and the poll runs at the fastest pace any of them asked for.
-const deviceList = { value: null as DeviceInfo[] | null, at: 0, loading: false, timer: undefined as ReturnType<typeof setInterval> | undefined, pace: 0 };
+const deviceList = { value: null as DeviceInfo[] | null, at: 0, loading: false, again: false, timer: undefined as ReturnType<typeof setInterval> | undefined, pace: 0 };
 const deviceWatchers = new Map<symbol, { intervalMs: number; tell: (d: DeviceInfo[] | null) => void }>();
 
 function loadDevices() {
@@ -69,7 +75,20 @@ function loadDevices() {
     )
     .finally(() => {
       deviceList.loading = false;
+      if (deviceList.again) refreshDevices();
     });
+}
+
+/** Something about a device changed: ask again now, when anyone is looking. An answer already on its way may be from before. */
+export function refreshDevices() {
+  deviceList.again = deviceList.loading;
+  if (!deviceList.loading && deviceWatchers.size) loadDevices();
+}
+
+/** An agent is on or off as its device is: when that isn't what the list says, the list is behind, so ask now rather than at the next poll. */
+export function heardFromAgent(agent: Pick<Agent, "nodeId"> | undefined, status: Agent["status"]) {
+  const device = agent && deviceList.value?.find((d) => d.id === agent.nodeId);
+  if (!device || device.online !== (status !== "offline")) refreshDevices();
 }
 
 function paceDevices() {
@@ -155,7 +174,7 @@ export function agentSignedIn(agent: Pick<Agent, "id" | "harness" | "settings" |
 
 /**
  * Can this agent do work yet? Only from what the hub already reports, and never a claim it can't
- * back up: while devices are loading, or the device or its harness list is unknown, it's ready.
+ * back up: while devices are loading or still calling in, or the device or its harness list is unknown, it's ready.
  * Agents that join from outside (mcp) and harnesses placed in a computer need no device install.
  */
 export function agentReadiness(agent: Pick<Agent, "id" | "nodeId" | "harness" | "settings" | "computerId"> & Partial<Pick<Agent, "signIn">>, devices: DeviceInfo[] | null): { ready: boolean; problem: string | null } {
@@ -164,7 +183,7 @@ export function agentReadiness(agent: Pick<Agent, "id" | "nodeId" | "harness" | 
   if (harnessInfo(agent.harness)?.protocol === "mcp") return ok;
   if (!agent.nodeId) return no("No device yet");
   const device = devices?.find((d) => d.id === agent.nodeId);
-  if (!device) return ok;
+  if (!device || (!device.online && device.arriving)) return ok;
   if (!device.online) return no(`${device.name} is offline`);
   if (device.paused) return no(`${device.name} is paused`);
   const reported = device.harnesses ?? [];
@@ -246,17 +265,27 @@ export interface RunsOnChoice {
 
 const SHORT_OS: Record<string, string> = { darwin: "Mac", win32: "Windows", linux: "Linux" };
 
-export const runsOnKey = (r: RunsOn) => (r.kind === "shared" ? "shared" : `d:${r.nodeId}`);
+export const runsOnKey = (r: RunsOn, defaultId?: string | null) => (r.kind === "shared" ? (!defaultId || r.computerId === defaultId ? "shared" : `shared:${r.computerId}`) : `d:${r.nodeId}`);
 
 /** The choices, shared computer first, then the usable devices (online ones first, in the hub's order). */
-export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInfo, "id" | "nodeId" | "config">[]): RunsOnChoice[] {
-  const shared = computers.find(isSharedComputer);
-  const usable = usableDevices(devices);
+/** Shared computers, the hub's default (its `sharedComputerId` setting) first, else in the order given. */
+export function orderShared<C extends Pick<ComputerInfo, "id" | "config">>(shareds: C[], defaultId?: string | null): C[] {
+  return [...shareds.filter((c) => c.id === defaultId), ...shareds.filter((c) => c.id !== defaultId)];
+}
+
+export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInfo, "id" | "nodeId" | "config" | "name">[], defaultId?: string | null): RunsOnChoice[] {
+  // thin devices never host agents or computers, so they are not choices
+  const usable = usableDevices(devices).filter((d) => d.effectiveKind !== "thin");
+  const thin = new Set(devices.filter((d) => d.effectiveKind === "thin").map((d) => d.id));
+  const shareds = computers.filter((c) => isSharedComputer(c) && !(c.nodeId && thin.has(c.nodeId)));
+  const ordered = orderShared(shareds, defaultId);
   const out: RunsOnChoice[] = [];
-  if (shared) {
+  // the first (the default) keeps the key "shared"; any more are "shared:<id>"
+  ordered.forEach((shared, i) => {
     const host = devices.find((d) => d.id === shared.nodeId);
-    out.push({ key: "shared", label: "Shared computer", sub: host ? `Always on · on ${host.name}` : "Always on", online: !host || host.online, to: { kind: "shared", computerId: shared.id, nodeId: shared.nodeId ?? null } });
-  }
+    const name = ordered.length > 1 ? shared.name || "Shared computer" : "Shared computer";
+    out.push({ key: i === 0 ? "shared" : `shared:${shared.id}`, label: ordered.length > 1 && i === 0 ? `${name} · Default` : name, sub: host ? `Always on · on ${host.name}` : "Always on", online: !host || host.online, to: { kind: "shared", computerId: shared.id, nodeId: shared.nodeId ?? null } });
+  });
   for (const d of [...usable.filter((x) => x.online), ...usable.filter((x) => !x.online)]) {
     const os = SHORT_OS[d.capabilities?.platform ?? ""];
     const state = !d.online ? "Offline" : d.paused ? "Paused" : "Online";
@@ -267,10 +296,13 @@ export function runsOnChoices(devices: DeviceInfo[], computers: Pick<ComputerInf
   return out;
 }
 
-/** Where an agent works now, as a choice key: "shared" on the shared computer, a device whose screen is its computer, else its device; null with neither. */
-export function agentRunsOn(agent: Pick<Agent, "nodeId" | "computerId"> & { settings?: { waitsForShared?: boolean } | null }, computers: (Pick<ComputerInfo, "id" | "config"> & Partial<Pick<ComputerInfo, "kind" | "nodeId">>)[]): string | null {
+/** Where an agent works now, as a choice key: "shared" on the default shared computer ("shared:<id>" on another), a person's own computer picked for it, else the device its AI is on; null with neither. */
+export function agentRunsOn(agent: Pick<Agent, "nodeId" | "computerId"> & { settings?: { waitsForShared?: boolean } | null }, computers: (Pick<ComputerInfo, "id" | "config"> & Partial<Pick<ComputerInfo, "kind" | "nodeId">>)[], defaultId?: string | null): string | null {
   const comp = agent.computerId ? computers.find((c) => c.id === agent.computerId) : undefined;
-  if (comp && isSharedComputer(comp)) return "shared";
+  if (comp && isSharedComputer(comp)) {
+    const first = orderShared(computers.filter(isSharedComputer), defaultId)[0];
+    return first && first.id !== comp.id ? `shared:${comp.id}` : "shared";
+  }
   if (comp?.kind === "device" && comp.nodeId) return `d:${comp.nodeId}`;
   // the shared computer was picked but isn't ready yet
   if (!agent.computerId && agent.settings?.waitsForShared) return "shared";
@@ -279,10 +311,11 @@ export function agentRunsOn(agent: Pick<Agent, "nodeId" | "computerId"> & { sett
 
 /**
  * What switching an agent's computer sends (PUT /api/agents/:id/computer): the shared computer, or a
- * device's screen. Only its computer changes; its AI stays where it runs (hub agent-computer.ts).
+ * person's own computer (its files, asking first). Only its computer changes; its AI stays where it
+ * runs (hub agent-computer.ts). `named`: there are several shared computers, so say which.
  */
-export function computerPick(r: RunsOn): { kind: "shared" } | { kind: "device"; nodeId: string } | { kind: "none" } {
-  if (r.kind === "shared") return { kind: "shared" };
+export function computerPick(r: RunsOn, named = false): { kind: "shared"; computerId?: string } | { kind: "device"; nodeId: string } | { kind: "none" } {
+  if (r.kind === "shared") return { kind: "shared", ...(named && r.computerId ? { computerId: r.computerId } : {}) };
   return r.nodeId ? { kind: "device", nodeId: r.nodeId } : { kind: "none" };
 }
 

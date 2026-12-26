@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'" />
+<title>Bubble AI</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  .line { position: fixed; inset: 0; border: 2px solid #6cc4ff; border-radius: 11px; }
+  .at { position: fixed; display: none; align-items: flex-start; }
+  .at svg { flex: none; filter: drop-shadow(0 1px 2px rgb(0 0 0 / 0.4)); }
+  .at span { margin: 18px 0 0 -2px; padding: 3px 10px; border-radius: 99px; background: #6cc4ff; color: #0c2333; font: 600 12px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+</head>
+<body aria-hidden="true">
+<div class="line"></div>
+<div class="at" id="at"><svg width="22" height="26" viewBox="0 0 22 26"><path d="M2 2l6.5 20 3.6-8.2L20 10z" fill="#1769aa" stroke="#fff" stroke-width="2" stroke-linejoin="round"/></svg><span id="name"></span></div>
+<script src="work-outline.js"></script>
+</body>
+</html>

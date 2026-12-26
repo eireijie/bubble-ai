@@ -94,6 +94,8 @@ describe("hash routing", () => {
     for (const hash of ["#/marketplace", "#/marketplace/apps", "#/connectors", "#/skills"]) expect(size(hash), hash).toBe("apps");
     for (const hash of ["#/agents/agt1", "#/agents/agt1/look", "#/agents/agt1/settings"]) expect(size(hash), hash).toBe("profile");
     for (const hash of ["#/agents", "#/help", "#/about"]) expect(size(hash), hash).toBe("medium");
+    expect(size("#/working")).toBe("profile");
+    for (const hash of ["#/shared", "#/shared/AB12C-DE34F-GH56J-KM78N"]) expect(size(hash), hash).toBe("small");
     // the old Templates page is the Marketplace now
     expect(size("#/templates")).toBe("apps");
     expect(size("#/dashboard")).toBe("medium");
@@ -161,7 +163,7 @@ describe("device pages", () => {
     expect(router.parseRoute("#/marketplace/app/r%3Aio.github%2Fnotion")).toEqual({ view: "marketplace", section: null, app: "r:io.github/notion" });
     expect(router.href({ view: "marketplace", section: null, app: "b:gmail" })).toBe("#/marketplace/app/b%3Agmail");
     expect(router.href({ view: "marketplace", section: "apps" })).toBe("#/marketplace/apps");
-    expect(router.parseRoute("#/marketplace/mods")).toEqual({ view: "marketplace", section: null });
+    expect(router.parseRoute("#/marketplace/mods")).toEqual({ view: "marketplace", section: "mods" });
     // a device's "Found on it": This computer, showing only that device
     expect(router.parseRoute("#/marketplace/devices/node_1")).toEqual({ view: "marketplace", section: "devices", device: "node_1" });
     expect(router.href({ view: "marketplace", section: "devices", device: "node_1" })).toBe("#/marketplace/devices/node_1");

@@ -21,6 +21,7 @@ vi.mock("../store.ts", () => ({
   usePrefs: () => ({ sendWith: "enter" }),
 }));
 vi.mock("../theme.ts", () => ({ motionReduced: () => false }));
+vi.mock("../voice/live.ts", () => ({ useLive: Object.assign((select: (s: any) => any) => select({ call: null, record: null }), { setState: vi.fn() }) }));
 vi.mock("../features.ts", () => ({ useFeature: () => false }));
 
 const message = (id: string) => ({ id, body: id, createdAt: "2026-01-01", author: { kind: "user", id: "me" } }) as Message;

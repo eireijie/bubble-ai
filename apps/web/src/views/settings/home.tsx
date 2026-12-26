@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, Building2, ChevronRight, Compass, Info, LifeBuoy, ListChecks, ListTodo, LogOut, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, Users, X } from "lucide-react";
+import { Activity, Folder, KeyRound, Bell, Building2, ChevronRight, Compass, Info, LifeBuoy, ListChecks, ListTodo, LogOut, Monitor, ShieldCheck, SlidersHorizontal, Sparkles, UserRound, Users, X } from "lucide-react";
 import "../../round11-settings.css";
 import { FEATURE_KEYS, FEATURE_PRESETS } from "@bubble-ai/core";
 import { api } from "../../api.ts";
@@ -229,6 +229,9 @@ export function ProfileHome({ onClose, search, wide }: { onClose?: () => void; s
     <Card label="Agents and work">
       <PRow icon={<BubbleIcon {...IC} />} label="Agents" value={agents.length} to={to({ view: "agents", agentId: null })} />
       {!guest && <PRow icon={<Bell {...IC} />} label="Needs you" value={inbox > 0 ? <span className="pf-count">{inbox > 99 ? "99+" : inbox}</span> : undefined} to={to({ view: "dashboard" })} />}
+      {!guest && <PRow icon={<Activity {...IC} />} label="Working now" to={to({ view: "working" })} />}
+      <PRow icon={<Folder {...IC} />} label="Files" to={to({ view: "files", path: null })} />
+      {!guest && <PRow icon={<KeyRound {...IC} />} label="Passwords" to={to({ view: "passwords", itemId: null })} />}
       {!guest && features.tasks && <PRow icon={<ListTodo {...IC} />} label="Tasks" value={openTasks ? `${openTasks} open` : undefined} to={to({ view: "tasks" })} />}
       <PRow icon={<Users {...IC} />} label="Teams" onClick={() => useStore.setState({ channelBrowser: { sectionId: null } })} />
       {!guest && ready.started && ready.left > 0 && <PRow icon={<ListChecks {...IC} />} label="Finish setup" value={`${ready.left} left`} to={to({ view: "settings", page: "learn" })} />}

@@ -2,6 +2,13 @@
 // computer as a device; the app's own setup page gets its setup calls.
 const { contextBridge, ipcRenderer } = require("electron");
 
+/** Hear one kind of message; returns how to stop. */
+function on(channel, fn) {
+  const listener = (_event, data) => fn(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+}
+
 contextBridge.exposeInMainWorld("wispDesktop", {
   setBadge: (n) => ipcRenderer.send("badge", n),
   platform: process.platform,
@@ -27,6 +34,43 @@ contextBridge.exposeInMainWorld("wispDesktop", {
     request: () => ipcRenderer.invoke("microphone:request"),
     openSettings: () => ipcRenderer.invoke("microphone:open-settings"),
   },
+  // call listening on this Mac (absent when this build or computer has no helper)
+  ...(process.argv?.includes("--bubble-listen")
+    ? {
+        listen: {
+          /** { language } → { id }, or null when refused */
+          start: (options) => ipcRenderer.invoke("listen:start", options),
+          /** 16 kHz mono 16-bit PCM; resolves when taken, false once that call is over */
+          audio: (id, chunk) => ipcRenderer.invoke("listen:audio", id, chunk),
+          stop: (id) => ipcRenderer.send("listen:stop", id),
+          /** ready, partial, final, error, needs-language, each with its call's id; returns unsubscribe */
+          onEvent: (fn) => {
+            const listener = (_event, event) => fn(event);
+            ipcRenderer.on("listen:event", listener);
+            return () => ipcRenderer.removeListener("listen:event", listener);
+          },
+        },
+      }
+    : {}),
+  // working in this Mac's apps with an agent (absent when this build or computer can't)
+  ...(process.argv?.includes("--bubble-hands")
+    ? {
+        work: {
+          /** { accessibility, screen }: what macOS has let Bubble AI do */
+          status: () => ipcRenderer.invoke("work:status"),
+          /** macOS's own question about Accessibility */
+          requestAccess: () => ipcRenderer.invoke("work:access"),
+          /** { agentName } → { id }, { declined } when they said not now, or null without a click in Bubble AI's window */
+          start: (options) => ipcRenderer.invoke("work:start", options),
+          act: (id, request) => ipcRenderer.invoke("work:act", id, request),
+          stop: (id) => ipcRenderer.invoke("work:stop", id),
+          /** how the call looks now, for the strip at the top */
+          show: (state) => ipcRenderer.send("work:state", state),
+          onCommand: (fn) => on("work:command", fn),
+          onOver: (fn) => on("work:over", fn),
+        },
+      }
+    : {}),
   removal: {
     available: () => ipcRenderer.invoke("removal:available"),
     open: () => ipcRenderer.invoke("removal:open"),
@@ -93,6 +137,16 @@ if (location.protocol === "file:")
       return () => ipcRenderer.removeListener("removal:steps", listener);
     },
   });
+
+if (location.protocol === "file:") {
+  contextBridge.exposeInMainWorld("wispWorkAsk", { answer: (yes) => ipcRenderer.send("work-ask:answer", yes) });
+  contextBridge.exposeInMainWorld("wispWorkOutline", { onDraw: (fn) => on("work-outline:draw", fn) });
+  contextBridge.exposeInMainWorld("wispWorkBar", {
+    onState: (fn) => { const off = on("work-bar:state", fn); ipcRenderer.send("work-bar:ready"); return off; },
+    command: (command) => ipcRenderer.send("work-bar:command", command),
+    ignoreMouse: (ignore) => ipcRenderer.send("work-bar:ignore", ignore),
+  });
+}
 
 if (location.protocol === "file:")
   contextBridge.exposeInMainWorld("wispScreenCode", {

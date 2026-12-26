@@ -4,12 +4,13 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { MAX_PINS, harnessInfo, harnessLabel, oneTapInstall, splitDetails, type UserPrefs } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
-import { bearer, hashPassword, issueToken, revokeSubjectTokens, verifyPassword } from "./auth.ts";
+import { bearer, hashPassword, issueSignIn, issueToken, revokeSubjectTokens, verifyPassword } from "./auth.ts";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
 import { ASK_BEFORE, agentPolicy } from "./policy.ts";
 import { DEFAULT_TOPIC } from "./apns.ts";
 import { parseServiceAccount } from "./fcm.ts";
+import { forgetPasskeys } from "./passkeys.ts";
 import { registerHarnessSettingsApi } from "./api-harness-settings.ts";
 import { featureOn } from "./features.ts";
 import { CHAT_BACKGROUND, PERSON_PHOTO, backgroundProblem, personPhotoProblem, photoHere } from "./chat-background.ts";
@@ -270,9 +271,10 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.patch("/api/workspace", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const body = parse(z.object({ name: z.string().trim().min(1).max(60) }), req.body, reply);
+    const body = parse(z.object({ name: z.string().trim().min(1).max(60), kind: z.enum(["personal", "business"]) }).partial(), req.body, reply);
     if (!body) return;
-    store.renameWorkspace(c.workspaceId, body.name);
+    if (body.name) store.renameWorkspace(c.workspaceId, body.name);
+    if (body.kind) store.setWorkspaceKind(c.workspaceId, body.kind);
     return store.workspace(c.workspaceId);
   });
 
@@ -312,7 +314,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     return { ok: true };
   });
 
-  /** An owner sets a temporary password for someone who's locked out; their sign-ins end. */
+  /** An owner sets a temporary password for someone who's locked out; their sign-ins and passkeys end. */
   app.post("/api/members/:id/password", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
@@ -327,6 +329,8 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!body) return;
     store.updateUser(m.id, { passwordHash: hashPassword(body.password) });
     db.prepare("DELETE FROM tokens WHERE kind = 'session' AND subject_id = ?").run(m.id);
+    // a reset is a clean start: no way in from before is left
+    forgetPasskeys(db, m.id);
     hub.disconnectRevokedSessions(m.id);
     return { ok: true };
   });
@@ -385,7 +389,7 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     store.addMember(i.workspaceId, u.id, i.role);
     const general = store.channelByName(i.workspaceId, "general");
     if (general) store.addChannelMember(general.id, { kind: "user", id: u.id });
-    return { token: issueToken(db, "session", u.id, i.workspaceId, deviceLabel(req.headers["user-agent"])) };
+    return { token: issueSignIn(db, u.id, i.workspaceId, deviceLabel(req.headers["user-agent"])) };
   });
 
   // --- agents: what they ask about first, and limits ------------------------------------------------------

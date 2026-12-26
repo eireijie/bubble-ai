@@ -51,15 +51,23 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(identifier: CheckbackPush.category, actions: [reply], intentIdentifiers: [])])
     // Apple's places: iOS may have relaunched the app just to say you crossed one
     AppleLocation.shared.launch(store: store)
+    WidgetSync.shared.watchActivities()
     return true
   }
 
-  /** A silent push: the hub asking where this phone is for an agent (Apple). */
+  /** A silent push: the hub asking where this phone is for an agent (Apple), or saying widgets changed. */
   func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-    guard let w = Route.payload(userInfo), w["kind"] as? String == "apple_location" else { return completionHandler(.noData) }
+    guard let w = Route.payload(userInfo) else { return completionHandler(.noData) }
+    let kind = w["kind"] as? String
     let request = w["requestId"] as? String
+    // custom widgets changed, or a push the hub marked for a phone with widgets
+    let widgets = kind == "widgets" || w["widgets"] as? Bool == true
+    guard widgets || kind == "apple_location" else { return completionHandler(.noData) }
     // not the `async` form: that calls the handler from any thread (see didReceive below)
-    Task { @MainActor in completionHandler(await AppleLocation.shared.report(requestId: request) ? .newData : .failed) }
+    Task { @MainActor in
+      if widgets { completionHandler(await WidgetSync.shared.refresh() ? .newData : .noData) }
+      else { completionHandler(await AppleLocation.shared.report(requestId: request) ? .newData : .failed) }
+    }
   }
 
   func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {

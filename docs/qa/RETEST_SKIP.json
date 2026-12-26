@@ -1,0 +1,17 @@
+{
+  "before": {
+    "harness": "opencode",
+    "model": "opencode/mimo-v2.6-flash-free",
+    "nodeId": "node_oB1HJWk-gMah",
+    "connectionId": null,
+    "runs": 1
+  },
+  "after": {
+    "harness": "opencode",
+    "model": "opencode/mimo-v2.6-flash-free",
+    "nodeId": "node_oB1HJWk-gMah",
+    "connectionId": null,
+    "runs": 1
+  },
+  "preserved": true
+}

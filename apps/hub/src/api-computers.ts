@@ -1,9 +1,12 @@
+import { bearer, sha } from "./auth.ts";
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { ComputerAction, DEVICE_HARNESS, FileName, MAX_TRANSFER_BYTES, HARNESS_IDS, SCREEN_OFF_HOW, loopbackHost, parseCron, runsInVm, soulPath, soulTemplate, type Agent, type Computer, type DiscoveredAgent, type FileData, type FolderListing, type RecordedStep } from "@bubble-ai/core";
 import type { Caller } from "./api.ts";
 import { ComputerError } from "./computers.ts";
 import { decideModsApproval } from "./api-background.ts";
+import { ProposalError, installProposal } from "./mod-build.ts";
 import { OrgoClient, OrgoError } from "./orgo.ts";
 import { TeachRefused, routineSlug } from "./routines.ts";
 import type { Hub } from "./hub.ts";
@@ -12,7 +15,7 @@ import { featureOn } from "./features.ts";
 import { VM_SIZES, computerDefaults } from "./policy.ts";
 import { greetNewAgent } from "./greeting.ts";
 import { computerState, currentComputer, mayChangeComputer, setAgentComputer, type ComputerPick } from "./agent-computer.ts";
-import { ADVANCED_KEY, adoptShared, advancedOn, mayShareOnDemand, placeAgent, shareOnDemand, sharedComputer } from "./shared-computer.ts";
+import { ADVANCED_KEY, adoptShared, advancedOn, createSharedComputer, mayShareOnDemand, placeAgent, setDefaultShared, shareOnDemand, sharedComputer, sharedComputerFor, sharedComputers, thinDeviceProblem, vmHostProblem, windowHostProblem } from "./shared-computer.ts";
 
 export const HARNESS = z.union([z.enum(HARNESS_IDS as [string, ...string[]]), z.string().regex(DEVICE_HARNESS, 'a known harness, or "acp:<name>" declared on a device')]);
 
@@ -93,7 +96,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   /** Removing a computer: a screen by its owner, a VM by its device's owner or a workspace owner. */
   const canRemove = (c: Caller, comp: Computer) => {
     if (comp.kind === "device") return computers.ownerOf(comp) === c.actor.id;
-    if (comp.kind === "vm") return c.viewer.role === "owner" || (!!comp.nodeId && store.node(comp.nodeId)?.ownerId === c.actor.id);
+    if (comp.kind === "vm" || comp.kind === "window") return c.viewer.role === "owner" || (!!comp.nodeId && store.node(comp.nodeId)?.ownerId === c.actor.id);
     return true;
   };
 
@@ -106,7 +109,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     return store
       .computers(c.workspaceId)
-      .filter((x) => computers.canSee(x, c.actor.id))
+      .filter((x) => x.kind !== "device" && computers.canSee(x, c.actor.id))
       .map((x) => computers.view(x));
   });
 
@@ -133,6 +136,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
           memoryGb: z.number().min(1).max(256).optional(),
           image: z.string().max(200).optional(),
         }),
+        z.object({ kind: z.literal("window"), nodeId: z.string(), name: NAME }),
         z.object({ kind: z.literal("orgo"), name: NAME, ram: z.union([z.literal(4), z.literal(8), z.literal(16), z.literal(32)]).optional(), cpu: z.union([z.literal(1), z.literal(2), z.literal(4), z.literal(8)]).optional(), computerId: z.string().uuid().optional() }),
       ]),
       req.body,
@@ -156,20 +160,19 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       }
       const node = store.node(body.nodeId);
       if (!node || node.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown device" });
-      const caps = store.nodeCapabilities(node.id);
-      const owner = node.ownerId ? (store.user(node.ownerId)?.name ?? "its owner") : "its owner";
       if (body.kind === "device") {
-        if (node.ownerId !== c.actor.id) return reply.code(403).send({ error: `${node.name} is ${owner}'s device; only ${owner} can use its screen` });
-        if (caps?.screen.off) return reply.code(400).send({ error: `${node.name}'s screen is off. ${SCREEN_OFF_HOW}` });
-        // one computer per device screen; asking again returns it
-        const existing = store.computersOnNode(node.id).find((x) => x.kind === "device");
-        if (existing) return computers.view(existing);
-        const comp = store.createComputer({ workspaceId: c.workspaceId, name: body.name ?? node.name, kind: "device", nodeId: node.id, config: body.vncPort ? { vncPort: body.vncPort } : {}, statusText: caps && !caps.screen.ok ? caps.screen.detail : "" });
+        return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
+      }
+      if (body.kind === "window") {
+        const no = windowHostProblem(store, c.workspaceId, node.id, c.actor.id);
+        if (no) return reply.code(no.status).send({ error: no.error });
+        // it opens the first time it's needed
+        const comp = store.createComputer({ workspaceId: c.workspaceId, name: body.name, kind: "window", nodeId: node.id, config: {}, status: "stopped", statusText: "Off. It starts when it's needed." });
         computers.changed(comp.id);
         return computers.view(comp);
       }
-      if (node.ownerId !== c.actor.id && !node.shared) return reply.code(403).send({ error: `${node.name} is ${owner}'s device; ask ${owner} to let others add VMs there (Devices)` });
-      if (caps && !caps.vm.ok) return reply.code(400).send({ error: `${node.name} can't run VMs yet: ${caps.vm.detail}` });
+      const why = vmHostProblem(store, c.workspaceId, node.id, c.actor.id, { unknownCaps: "allow" });
+      if (why) return reply.code(why.status).send({ error: why.error });
       // a custom image runs whatever it contains on someone's device
       if (body.image && c.viewer.role !== "owner") return reply.code(403).send({ error: "only owners can choose a custom VM image" });
       // a size nobody picked is the workspace's default (Settings → Computers)
@@ -286,15 +289,16 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const comp = own(c, (req.params as { id: string }).id);
     if (!comp) return reply.code(404).send({ error: "computer not found" });
+    if (comp.kind === "device") return reply.code(410).send({ error: HOST_CONTROL_REMOVED });
     const body = parse(z.object({ code: SCREEN_CODE.optional(), agent: z.string().max(100).optional() }), req.body ?? {}, reply);
     if (!body) return;
     const agent = screenAgent(comp, body.agent);
     if (agent === null) return reply.code(404).send({ error: "that agent doesn't use this computer" });
     try {
-      if (computers.transport(comp) === "vnc" && !computers.canUse(comp, c.actor.id)) return reply.code(403).send({ error: computers.notYours(comp) });
+      if (!computers.canUse(comp, c.actor.id)) return reply.code(403).send({ error: computers.notYours(comp) });
       if (!computers.online(comp)) return reply.code(503).send({ error: comp.kind === "orgo" ? "add an Orgo API key in Settings → Computers first" : `${comp.name} is offline: its device isn't connected` });
       const transport = computers.transport(comp);
-      return { transport, url: `/ws/computers/${comp.id}/${transport}?ticket=${await computers.ticket(comp, c.actor.id, body.code, agent)}`, direct: false };
+      return { transport, url: `/ws/computers/${comp.id}/${transport}?ticket=${await computers.ticket(comp, c.actor.id, body.code, agent, sha(bearer(req.headers.authorization)!))}`, direct: false };
     } catch (err) {
       return fail(reply, err);
     }
@@ -304,14 +308,6 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   app.get("/api/terminals", async (req, reply) => {
     const c = need(req, reply, { member: true });
     if (!c) return;
-    // a connected device of yours offers a shell before anyone watched its screen (which is what made
-    // its computer until now): its computer is made here, like the first Watch makes it
-    if (featureOn(store, c.workspaceId, "code") && c.actor.kind === "user")
-      for (const n of store.nodes(c.workspaceId)) {
-        if (!hub.isNodeOnline(n.id) || (n.ownerId ? n.ownerId !== c.actor.id : c.viewer.role !== "owner")) continue;
-        if (store.computersOnNode(n.id).some((x) => x.kind === "device")) continue;
-        computers.changed(store.createComputer({ workspaceId: c.workspaceId, name: n.name, kind: "device", nodeId: n.id, config: {} }).id);
-      }
     return store
       .computers(c.workspaceId)
       .filter((x) => !hub.terminals.refusal(x, c.actor.id))
@@ -331,7 +327,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!body) return;
     try {
       const session = sessionName(body.session);
-      return { session, url: `/ws/terminals/${comp.id}?ticket=${hub.terminals.ticket(comp, c.actor.id, session, body.code, undefined, body.launch, body.launch ? hub.terminalCredential(comp, c.actor.id, body.launch) : null)}` };
+      return { session, url: `/ws/terminals/${comp.id}?ticket=${hub.terminals.ticket(comp, c.actor.id, session, body.code, undefined, body.launch, body.launch ? hub.terminalCredential(comp, c.actor.id, body.launch) : null, sha(bearer(req.headers.authorization)!))}` };
     } catch (err) {
       return fail(reply, err);
     }
@@ -636,6 +632,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const where = hub.whereIs(c.actor.id);
     if (!where) return reply.code(409).send({ error: "nobody to ask: this workspace has no owner" });
     const approval = store.createApproval({ workspaceId: c.workspaceId, agentId: c.actor.id, ...where, ...body });
+    hub.macWork.asking(c.actor.id, req, approval.id);
     hub.postMessage({ ...where, author: c.actor, body: `Can I go ahead? ${body.summary}`, parts: [{ type: "approval", approvalId: approval.id }], route: false });
     hub.broadcast(c.workspaceId, { type: "approval", approval }, hub.audience(approval.channelId));
     return approval;
@@ -741,6 +738,22 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`, a.mods.requestedBy);
       return decided;
     }
+    if (a.mod) {
+      // code an agent wrote: adding it is an owner's call, like POST /api/mods
+      if (c.viewer.role !== "owner") return reply.code(403).send({ error: "Only owners can add mods" });
+      let verdict = `Don't add the mod "${a.mod.name}": nothing changed.`;
+      try {
+        // installs before the card is marked, so a yes that can't be done stays open
+        if (body.approve) verdict = installProposal(hub, a);
+      } catch (err) {
+        if (err instanceof ProposalError) return reply.code(err.status).send({ error: err.message });
+        throw err;
+      }
+      const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
+      hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
+      if (agent && store.channel(a.channelId)) hub.answerApproval(a, c.actor, `${verdict}${note}`, a.mod.requestedBy);
+      return decided;
+    }
     const decided = store.decideApproval(a.id, body.approve ? "approved" : "denied", c.actor.id, body.note)!;
     hub.broadcast(c.workspaceId, { type: "approval", approval: decided }, hub.audience(a.channelId));
     if (a.flow) {
@@ -770,7 +783,11 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply);
     if (!c) return;
     const agentId = c.actor.kind === "agent" ? c.actor.id : (req.query as { agent?: string }).agent;
-    return store.routines(c.workspaceId, agentId || undefined);
+    const latest = store.db.prepare(`SELECT r.status FROM runs r JOIN messages m ON m.id = r.trigger_message_id JOIN channels ch ON ch.id = m.channel_id
+      WHERE r.agent_id = ? AND ch.workspace_id = ? AND EXISTS
+      (SELECT 1 FROM json_each(m.parts_json) part WHERE json_extract(part.value, '$.type') = 'routine' AND json_extract(part.value, '$.routineId') = ?)
+      ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1`);
+    return store.routines(c.workspaceId, agentId || undefined).map(r => ({ ...r, lastRunStatus: (latest.get(r.agentId, c.workspaceId, r.id) as {status:string} | undefined)?.status ?? null }));
   });
 
   /** A routine's steps run on the agent's device, so one on someone's own device only takes routines from them. Sends a 403 otherwise. */
@@ -882,27 +899,58 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
   // --- settings -------------------------------------------------------------------------------
 
   /** Simple (agents share one computer, Bubble AI places them) or Advanced, and the shared computer if there is one. */
-  const placement = (workspaceId: string) => ({ advanced: advancedOn(store, workspaceId), sharedComputerId: sharedComputer(hub, workspaceId, false)?.id ?? null });
+  const placement = (workspaceId: string) => {
+    const def = sharedComputer(hub, workspaceId, false)?.id ?? null;
+    return {
+      advanced: advancedOn(store, workspaceId),
+      // the default shared computer (what older clients read)
+      sharedComputerId: def,
+      sharedComputers: sharedComputers(store, workspaceId).map((x) => ({ id: x.id, name: x.name, nodeId: x.nodeId, default: x.id === def })),
+    };
+  };
+
+  /** Every shared computer of the workspace, the default first, and which one that is. */
+  app.get("/api/computers/shared", async (req, reply) => {
+    const c = need(req, reply, { member: true });
+    if (!c) return;
+    return { computers: sharedComputers(store, c.workspaceId).map((x) => computers.view(x)), defaultId: sharedComputer(hub, c.workspaceId, false)?.id ?? null };
+  });
+
+  /** One more shared computer, on a device that can run it (default: where the first one would go). */
+  app.post("/api/computers/shared/new", async (req, reply) => {
+    const c = need(req, reply, { owner: true });
+    if (!c) return;
+    const body = parse(z.object({ name: NAME, nodeId: z.string().max(100).nullish() }), req.body, reply);
+    if (!body) return;
+    try {
+      return computers.view(createSharedComputer(hub, c.workspaceId, c.actor.id, body));
+    } catch (err) {
+      return fail(reply, err);
+    }
+  });
 
   /** The workspace's shared computer, made (off, as a record) if there isn't one yet: owners' agents switch to it. */
   app.post("/api/computers/shared", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const shared = sharedComputer(hub, c.workspaceId);
-    if (!shared) return reply.code(409).send({ error: "None of your devices can run a computer yet. Bubble AI sets one up once a device can (it needs Docker, or Apple's container on a Mac)." });
-    return computers.view(shared);
+    // made only on a device this person may use: the same rule as /shared/new and a VM of one's own
+    try {
+      return computers.view(sharedComputerFor(hub, c.workspaceId, c.actor.id));
+    } catch (err) {
+      return fail(reply, err);
+    }
   });
 
   /** First run, "Where should it work?": the shared desktop, the device it runs on, or no screen; also the default from then on. */
   app.post("/api/agents/:id/where", async (req, reply) => {
     const c = need(req, reply, { owner: true });
     if (!c) return;
-    const body = parse(z.object({ where: z.enum(["shared", "device", "none"]), nodeId: z.string().min(1).max(64).optional() }), req.body, reply);
+    const body = parse(z.object({ where: z.enum(["shared", "device", "none"]), computerId: z.string().max(100).optional(), nodeId: z.string().min(1).max(64).optional() }), req.body, reply);
     if (!body) return;
     const agent = store.agent((req.params as { id: string }).id);
     if (!agent || agent.workspaceId !== c.workspaceId) return reply.code(404).send({ error: "agent not found" });
     try {
-      const placed = placeAgent(hub, agent.id, body.where, c.actor.id, body.nodeId);
+      const placed = placeAgent(hub, agent.id, body.where, c.actor.id, { computerId: body.computerId, nodeId: body.nodeId });
       const comp = placed.computerId ? store.computer(placed.computerId) : undefined;
       return { agent: placed, computer: comp ? computers.view(comp) : null, state: computerState(hub, placed.id, c.actor.id) };
     } catch (err) {
@@ -946,7 +994,7 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
         return computerState(hub, agent.id, c.actor.id);
       }
     } else {
-      pick = parse(z.discriminatedUnion("kind", [z.object({ kind: z.literal("shared") }), z.object({ kind: z.literal("device"), nodeId: z.string().min(1).max(64).optional() }), z.object({ kind: z.literal("none") })]), req.body, reply) ?? null;
+      pick = parse(z.discriminatedUnion("kind", [z.object({ kind: z.literal("shared"), computerId: z.string().max(100).optional() }), z.object({ kind: z.literal("device"), nodeId: z.string().min(1).max(64).optional() }), z.object({ kind: z.literal("none") })]), req.body, reply) ?? null;
       if (!pick) return;
     }
     try {
@@ -973,11 +1021,18 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     const c = need(req, reply, { owner: true });
     if (!c) return;
     const body = parse(
-      z.object({ orgoApiKey: z.string().trim().max(300).nullable(), vmSize: z.enum(["small", "medium", "large"]), controlIdleMinutes: z.number().int().min(1).max(240), advanced: z.boolean() }).partial(),
+      z.object({ orgoApiKey: z.string().trim().max(300).nullable(), vmSize: z.enum(["small", "medium", "large"]), controlIdleMinutes: z.number().int().min(1).max(240), advanced: z.boolean(), defaultSharedId: z.string().max(100) }).partial(),
       req.body,
       reply,
     );
     if (!body) return;
+    if (body.defaultSharedId) {
+      try {
+        setDefaultShared(store, c.workspaceId, body.defaultSharedId);
+      } catch (err) {
+        return fail(reply, err);
+      }
+    }
     if (body.vmSize) store.setSetting(c.workspaceId, "computers.vmSize", body.vmSize);
     if (body.controlIdleMinutes) store.setSetting(c.workspaceId, "computers.controlIdleMinutes", String(body.controlIdleMinutes));
     // Advanced: owners choose where each agent runs; back to Simple, agents waiting for a computer get the shared one
@@ -1034,17 +1089,33 @@ export function registerComputerApi(app: FastifyInstance, hub: Hub, h: Helpers) 
       reply,
     );
     if (!body) return;
-    const node = store.node(body.nodeId);
-    if (!node || node.workspaceId !== c.workspaceId) return reply.code(400).send({ error: "unknown device" });
-    if (node.ownerId !== c.actor.id && !node.shared) return reply.code(403).send({ error: `only the person who connected ${node.name} can bring in agents from it` });
-    if (store.agentByHandle(c.workspaceId, body.handle)) return reply.code(409).send({ error: "handle taken" });
-    if (body.computerId && !own(c, body.computerId)) return reply.code(400).send({ error: "unknown computer" });
+    /** Where it would go, checked before asking the device and again after (its role, sharing or the handle may change meanwhile). */
+    const placementProblem = (): { status: number; error: string } | null => {
+      const node = store.node(body.nodeId);
+      if (!node || node.workspaceId !== c.workspaceId) return { status: 400, error: "unknown device" };
+      const thinWhy = thinDeviceProblem(store, node.id);
+      if (thinWhy) return { status: 409, error: thinWhy };
+      if (node.ownerId !== c.actor.id && !node.shared) return { status: 403, error: `only the person who connected ${node.name} can bring in agents from it` };
+      if (store.agentByHandle(c.workspaceId, body.handle)) return { status: 409, error: "handle taken" };
+      if (body.computerId) {
+        const comp = own(c, body.computerId);
+        if (!comp) return { status: 400, error: "unknown computer" };
+        const compThin = thinDeviceProblem(store, comp.nodeId);
+        if (compThin) return { status: 409, error: compThin };
+      }
+      return null;
+    };
+    const before = placementProblem();
+    if (before) return reply.code(before.status).send({ error: before.error });
+    const node = store.node(body.nodeId)!;
     let found: DiscoveredAgent;
     try {
       found = (await computers.nodeRequest(node.id, (requestId) => ({ type: "read_agent", requestId, key: body.key }), 30_000)) as DiscoveredAgent;
     } catch (err) {
       return fail(reply, err);
     }
+    const after = placementProblem();
+    if (after) return reply.code(after.status).send({ error: after.error });
     const harness = body.harness ?? found.harness;
     const agent = store.createAgent({ workspaceId: c.workspaceId, handle: body.handle, name: body.name ?? found.name.slice(0, 80), harness, model: found.model ?? null, nodeId: node.id, computerId: body.computerId, instructions: (found.instructions ?? "").slice(0, 20_000) });
     // like any new agent, it remembers who brought it in and answers only them to start with
@@ -1080,5 +1151,6 @@ export function localPage(agent: Agent, comp: Computer, target: string): "via-ho
 /** What an agent hears when a localhost page can't be opened on its computer: why, and what to do instead. */
 export function unreachableLocal(store: { node(id: string): { name: string } | undefined }, agent: Agent, comp: Computer, target: string): string {
   const here = (agent.nodeId && store.node(agent.nodeId)?.name) || "the person's computer";
+  if (comp.kind === "window") return `${target} is a page on ${here} (localhost means the machine you run on), and your window opens public websites only. Open it with your own tools on ${here}, where you run, and tell the person in a line.`;
   return `${target} is a page on ${here} (localhost means the machine you run on), and ${comp.name} is a separate machine, so its browser can't reach it. Open it with your own tools on ${here}, where you run, or ask the person for its address on their network (like http://192.168.1.20:${new URL(/^[a-z]+:\/\//i.test(target) ? target : `http://${target}`).port || "80"}) and open that. Tell them which in a line.`;
 }

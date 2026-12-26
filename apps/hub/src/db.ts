@@ -121,7 +121,7 @@ CREATE TABLE IF NOT EXISTS sections (
 );
 CREATE TABLE IF NOT EXISTS computers (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('device','vm','orgo')),
+  name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('device','vm','window','orgo')),
   node_id TEXT REFERENCES nodes(id) ON DELETE CASCADE, config_json TEXT NOT NULL DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'ready', status_text TEXT NOT NULL DEFAULT '',
   help_json TEXT, created_at TEXT NOT NULL
@@ -163,6 +163,13 @@ CREATE TABLE IF NOT EXISTS invites (
   created_by TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
   used_by TEXT, used_at TEXT, revoked INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS passkeys (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public_key BLOB NOT NULL, counter INTEGER NOT NULL DEFAULT 0, transports_json TEXT NOT NULL DEFAULT '[]',
+  rp_id TEXT NOT NULL, name TEXT NOT NULL, synced INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, last_used TEXT
+);
+CREATE INDEX IF NOT EXISTS passkeys_by_user ON passkeys(user_id);
 CREATE TABLE IF NOT EXISTS computer_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, computer_id TEXT NOT NULL REFERENCES computers(id) ON DELETE CASCADE,
   actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL
@@ -173,6 +180,24 @@ CREATE TABLE IF NOT EXISTS files (
   sha256 TEXT NOT NULL, name TEXT NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL,
   uploader_kind TEXT NOT NULL, uploader_id TEXT NOT NULL, channel_id TEXT, created_at TEXT NOT NULL
 );
+-- the drive (drive.ts): folders and files; bytes live under <data>/drive, named by their hash
+CREATE TABLE IF NOT EXISTS drive_items (
+  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  path TEXT NOT NULL, path_key TEXT NOT NULL, parent_key TEXT NOT NULL, name TEXT NOT NULL, name_key TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('file','folder')), mime TEXT, size INTEGER, sha256 TEXT, version INTEGER,
+  updated_by_kind TEXT NOT NULL, updated_by_id TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+  trashed_at TEXT, trash_id TEXT, trashed_by_kind TEXT, trashed_by_id TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS drive_items_live ON drive_items(workspace_id, path_key) WHERE trashed_at IS NULL;
+CREATE INDEX IF NOT EXISTS drive_items_parent ON drive_items(workspace_id, parent_key);
+CREATE INDEX IF NOT EXISTS drive_items_trash ON drive_items(workspace_id, trash_id);
+CREATE TABLE IF NOT EXISTS drive_versions (
+  item_id TEXT NOT NULL REFERENCES drive_items(id) ON DELETE CASCADE, version INTEGER NOT NULL,
+  sha256 TEXT NOT NULL, size INTEGER NOT NULL, mime TEXT NOT NULL, by_kind TEXT NOT NULL, by_id TEXT NOT NULL,
+  at TEXT NOT NULL, source TEXT NOT NULL DEFAULT '', kept INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (item_id, version)
+);
+CREATE INDEX IF NOT EXISTS drive_versions_blob ON drive_versions(sha256);
 CREATE TABLE IF NOT EXISTS connectors (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('mcp-stdio','mcp-http','secret')), catalog_id TEXT,
@@ -272,6 +297,27 @@ CREATE TABLE IF NOT EXISTS changes (
 );
 CREATE INDEX IF NOT EXISTS changes_by_user ON changes(workspace_id, user_id, created_at);
 -- what each chat run was asked and which tools it used, so the hub sees an agent doing the same kind of task again
+CREATE TABLE IF NOT EXISTS community_mods (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, id TEXT NOT NULL,
+  package_json TEXT NOT NULL, hash TEXT NOT NULL, grants_json TEXT NOT NULL, agents_json TEXT NOT NULL,
+  published INTEGER NOT NULL DEFAULT 0, installed_at TEXT NOT NULL, PRIMARY KEY(workspace_id,id)
+);
+-- A share code for an agent: only its hash, with the package as it was when the code was made.
+CREATE TABLE IF NOT EXISTS agent_share_codes (
+  id TEXT PRIMARY KEY, code_hash TEXT NOT NULL UNIQUE,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  package_json TEXT NOT NULL, created_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL, revoked_at TEXT, uses INTEGER NOT NULL DEFAULT 0
+);
+-- State survives uninstall/reinstall; removing executable code never deletes a person's work.
+CREATE TABLE IF NOT EXISTS community_mod_state (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, mod_id TEXT NOT NULL,
+  actor TEXT NOT NULL, state_json TEXT NOT NULL, PRIMARY KEY(workspace_id,mod_id,actor)
+);
+CREATE TABLE IF NOT EXISTS auto_memory_state (
+  key TEXT PRIMARY KEY, value_json TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS task_shapes (
   run_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   words TEXT NOT NULL, tools TEXT NOT NULL, created_at TEXT NOT NULL
@@ -327,6 +373,17 @@ CREATE TABLE IF NOT EXISTS chat_placements (
   handoff_pending INTEGER NOT NULL DEFAULT 0, moved_from TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, channel_id)
 );
+CREATE TABLE IF NOT EXISTS agent_workspace_grants (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  access TEXT NOT NULL CHECK (access IN ('read','edit')), granted_by TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (agent_id, workspace_id)
+);
+CREATE TABLE IF NOT EXISTS visitor_names (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, agent_id TEXT NOT NULL,
+  name TEXT NOT NULL, handle TEXT NOT NULL, appearance_json TEXT, from_workspace_id TEXT NOT NULL, from_workspace_name TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, agent_id)
+);
 CREATE TABLE IF NOT EXISTS vault_items (
   id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   type TEXT NOT NULL CHECK (type IN ('login','credential','note')), name TEXT NOT NULL,
@@ -336,6 +393,12 @@ CREATE TABLE IF NOT EXISTS vault_items (
 CREATE TABLE IF NOT EXISTS vault_grants (
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, item_ref TEXT NOT NULL,
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, granted_by TEXT, granted_at TEXT NOT NULL, until TEXT,
+  PRIMARY KEY (workspace_id, item_ref, agent_id)
+);
+-- an agent a person said "No" to for one item: it can't use it and can't ask
+CREATE TABLE IF NOT EXISTS vault_blocks (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE, item_ref TEXT NOT NULL,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, blocked_by TEXT, blocked_at TEXT NOT NULL,
   PRIMARY KEY (workspace_id, item_ref, agent_id)
 );
 CREATE TABLE IF NOT EXISTS vault_audit (
@@ -348,6 +411,15 @@ CREATE TABLE IF NOT EXISTS handoff_reads (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, path TEXT NOT NULL, read_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, path)
 );
+-- what a run is doing and the sub-agents its app started (sessions.ts)
+CREATE TABLE IF NOT EXISTS run_activity (
+  run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+  started_at TEXT, last_at TEXT, step TEXT, steps_json TEXT NOT NULL DEFAULT '[]', subagents_json TEXT NOT NULL DEFAULT '[]',
+  steerable INTEGER NOT NULL DEFAULT 0,
+  -- a device that was offline when its run was stopped: it's told when it's back
+  stop_node TEXT
+);
+CREATE INDEX IF NOT EXISTS runs_by_chat ON runs(agent_id, channel_id, thread_id, created_at);
 `;
 
 /** Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS won't add them to existing databases. */
@@ -387,6 +459,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["runs", "requested_by", "TEXT"],
   ["tokens", "created_by", "TEXT"],
   ["tokens", "expires_at", "TEXT"],
+  ["tokens", "proved_at", "TEXT"],
   ["nodes", "role", "TEXT"],
   ["users", "preferred_name", "TEXT"],
   ["users", "timezone", "TEXT"],
@@ -436,6 +509,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["approvals", "mods_json", "TEXT"],
   // an agent asking to move a chat to another device
   ["approvals", "move_json", "TEXT"],
+  // an agent asking to add or update a mod it wrote, with the package itself
+  ["approvals", "mod_json", "TEXT"],
   // last_run_at is when a run was requested; this is when one actually finished
   ["routines", "last_completed_at", "TEXT"],
   ["messages", "edited_at", "TEXT"],
@@ -469,6 +544,10 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["skills", "learned_by", "TEXT"],
   ["skills", "uses", "INTEGER NOT NULL DEFAULT 0"],
   ["skills", "last_used_at", "TEXT"],
+  // whose a workspace is: "personal" or "business" (null until set; the oldest counts as personal)
+  ["workspaces", "kind", "TEXT"],
+  // what a device is for: "server" | "compute" | "personal" | "thin" (null: worked out from the home device)
+  ["nodes", "kind", "TEXT"],
 ];
 
 /** How long a connection token for an agent lasts (POST /api/agents/:id/token). */
@@ -492,8 +571,10 @@ export function openDb(file: string): Database.Database {
   migrateGroups(db);
   migrateNodeOwners(db);
   if (added.has("nodes.role")) migrateNodeRoles(db);
+  if (added.has("workspaces.kind")) migrateWorkspaceKinds(db);
   migrateTaskAssignee(db);
   migrateSkillSources(db);
+  migrateComputerKinds(db);
   migrateLoans(db);
   migrateMentions(db);
   dropOrphanChannelMembers(db);
@@ -639,9 +720,37 @@ function migrateSkillSources(db: Database.Database) {
   }
 }
 
+/** Agents' own windows are kind 'window', which the first CHECK on computers.kind didn't allow: rebuilt once, like skills above. */
+function migrateComputerKinds(db: Database.Database) {
+  const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'computers'").get() as { sql: string } | undefined)?.sql ?? "";
+  if (sql.includes("'window'")) return;
+  const columns = (db.prepare("PRAGMA table_info(computers)").all() as { name: string }[]).map((c) => c.name).join(", ");
+  db.pragma("foreign_keys = OFF");
+  try {
+    db.transaction(() => {
+      // the table as it is, whatever columns it has gained, with the one word added
+      const made = sql.replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?["`]?computers["`]?/i, "CREATE TABLE computers_new").replace("'vm','orgo'", "'vm','window','orgo'");
+      if (!made.startsWith("CREATE TABLE computers_new") || !made.includes("'window'")) throw new Error("the computers table isn't in a form this version knows");
+      db.exec(made);
+      db.exec(`INSERT INTO computers_new (${columns}) SELECT ${columns} FROM computers`);
+      db.exec("DROP TABLE computers");
+      db.exec("ALTER TABLE computers_new RENAME TO computers");
+    })();
+  } finally {
+    db.pragma("foreign_keys = ON");
+  }
+}
+
 /** Devices from before they had a role: the ones already running agents' VMs do that. */
 function migrateNodeRoles(db: Database.Database) {
   db.prepare(`UPDATE nodes SET role = 'vms' WHERE role IS NULL AND EXISTS (SELECT 1 FROM computers c WHERE c.node_id = nodes.id AND c.kind = 'vm')`).run();
+}
+
+/** Workspaces from before they had a kind: the oldest is the person's own, the rest are businesses. */
+function migrateWorkspaceKinds(db: Database.Database) {
+  const first = db.prepare("SELECT id FROM workspaces ORDER BY created_at, rowid LIMIT 1").get() as { id: string } | undefined;
+  if (!first) return;
+  db.prepare("UPDATE workspaces SET kind = CASE WHEN id = ? THEN 'personal' ELSE 'business' END WHERE kind IS NULL").run(first.id);
 }
 
 /** Devices from before they had owners belong to the workspace's first owner. */

@@ -172,7 +172,7 @@ const channelMessages = async (thread?: string) => (await api<{ messages: Messag
 describe("hub", () => {
   it("reports onboarding progress from real state", async () => {
     const o = (await api("GET", "/api/onboarding")).data;
-    expect(o.devices).toEqual([{ id: expect.any(String), name: "test-node", online: true, mine: true, role: null }]);
+    expect(o.devices).toEqual([{ id: expect.any(String), name: "test-node", online: true, mine: true, role: null, kind: null, effectiveKind: "server" }]);
     expect(o.agents.map((a: any) => a.handle)).toEqual(["atlas", "nova"]);
     expect(o.computers).toEqual([]);
     expect(o.firstReply).toBeNull();
@@ -495,6 +495,24 @@ describe("teams and layered memory", () => {
     expect(ctx).toContain("Prefers short, direct answers with examples");
     expect(ctx).toContain("Deployed the hub");
     expect(ctx).not.toContain("Rename the repo folder");
+  });
+
+  it("retrieves ordinary personal notes and respects note-specific profile restrictions", async () => {
+    const path = `people/${owner.id}/paper-boats.md`;
+    await api("PUT", "/api/vault/note", { path, content: "# Paper boats\n\nI prefer cerulean paper boats." });
+    for (const agent of [atlas, nova]) {
+      const context = (await api<any>("GET", "/api/memory/context?q=cerulean%20paper%20boats", undefined, nodeToken, as(agent))).data.text;
+      expect(context).toContain(path);
+      expect(context).toContain("cerulean");
+    }
+    const hidden = (await api<any>("POST", "/api/memory/remember", { kind: "preference", text: "Prefers secret tangerine notebooks" }, nodeToken, as(atlas))).data.path;
+    const rule = hub.store.setAccessRule(hub.store.agent(atlas.id)!.workspaceId, { path: hidden, subject: { kind: "agent", id: nova.id }, level: "none", createdBy: { kind: "user", id: owner.id } });
+    try {
+      const context = (await api<any>("GET", "/api/memory/context?q=tangerine", undefined, nodeToken, as(nova))).data.text;
+      expect(context).not.toContain("tangerine");
+    } finally {
+      hub.store.db.prepare("DELETE FROM access_rules WHERE id = ?").run(rule.id);
+    }
   });
 
   it("keeps each person's memory away from other people", async () => {
@@ -1226,6 +1244,9 @@ describe("privacy", () => {
     expect(inDm(mineRuns)[0].trigger).toContain("my secret plan");
     expect(inDm(hersRuns).length).toBe(inDm(mineRuns).length);
     for (const r of inDm(hersRuns)) expect([r.trigger, r.channelName]).toEqual([null, null]);
+
+    // nor can they stop it
+    expect((await api("POST", `/api/runs/${inDm(mineRuns)[0].id}/cancel`, undefined, eve)).status).toBe(404);
 
     const res = await fetch(base + "/api/files", { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/octet-stream", "x-filename": "plan.txt", "x-mime-type": "text/plain", "x-channel-id": dm.id }, body: "the plan" });
     const file = await res.json();

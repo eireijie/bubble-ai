@@ -143,12 +143,13 @@ afterAll(async () => {
 describe("the person's devices, as if the agent ran on them", () => {
   it("lists the devices it may use, with state, OS and what it may do", async () => {
     const names = (await mcp.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["devices_list", "device_run", "device_search", "device_read", "device_list", "device_write", "device_copy", "device_delete", "chat_move_suggest"]));
+    expect(names).toEqual(expect.arrayContaining(["devices_list", "device_search", "device_read", "device_list", "device_write", "device_copy", "device_delete", "chat_move_suggest"]));
+    expect(names).not.toContain("device_run");
     const r = await call("devices_list");
     // its own device too: it asks once like any other (owner decision 2 is still open); that one
     // reports the OS of the machine running this test
     const here = process.platform === "darwin" ? "macOS" : process.platform === "win32" ? "Windows" : "Linux";
-    expect(r.text).toBe(`You run on linux-server.\nMac mini (macOS): online; allowed; deleting still asks first; you may look, change; its screen is on too (computer_switch)\nlinux-server (${here}): online; asks the person once, the first time; you may look, change; you run here`);
+    expect(r.text).toBe(`You run on linux-server.\nMac mini (macOS): online; allowed; deleting still asks first; you may look, change\nlinux-server (${here}): online; asks the person once, the first time; you may look, change; you run here`);
   });
 
   it("finds, reads and edits files there with Can edit files, but runs no commands", async () => {
@@ -163,21 +164,17 @@ describe("the person's devices, as if the agent ran on them", () => {
     expect((await call("device_write", { device: "Mac mini", path: "notes/todo.md", content: "- pay invoice\n" })).text).toMatch(/Wrote 14 bytes/);
     expect(await fs.readFile(path.join(macHome, "Documents", "invoice-march.txt"), "utf8")).toContain("350 EUR");
     expect((await call("device_list", { device: "Mac mini" })).text).toBe("~\nDocuments/\nnotes/");
-    const run = await call("device_run", { device: "Mac mini", command: "ls" });
-    expect(run).toEqual({ isError: true, text: "Error: Running commands on Mac mini needs Full access; @scout has Can edit files. A person can change that on its page (Permissions)." });
+    const run = await asOwnersWork(() => agentApi.computer({action:"run",command:"ls"},{device:"Mac mini"}).then(()=>({isError:false,text:""}),e=>({isError:true,text:"Error: "+e.message})));
+    expect(run).toEqual({ isError: true, text: "Error: Bubble AI no longer controls personal-device screens, input or shells. Use a dedicated agent desktop, or your own independently authenticated remote-desktop integration." });
     expect(ran).toEqual([]);
   });
 
-  it("runs commands with Full access, where the device allows it too", async () => {
+  it("never offers a personal shell, even at Full access", async () => {
     await setAccess("full");
-    expect((await call("devices_list")).text).toMatch(/you may look, change, run/);
-    expect((await call("device_run", { device: "Mac mini", command: "uname -a" })).text).toBe("exit 0\nran: uname -a");
-    expect(ran).toEqual(["uname -a"]);
-    // the device says it doesn't allow full access: no commands, said plainly
-    const caps = hub.store.nodeCapabilities(mac)!;
-    hub.store.setNodeCapabilities(mac, { ...caps, fullAccess: false });
-    expect((await call("device_run", { device: "Mac mini", command: "ls" })).text).toMatch(/Mac mini doesn't take commands: full access is off at the device.*Allow Full Access on This Computer/);
-    hub.store.setNodeCapabilities(mac, caps);
+    expect((await call("devices_list")).text).not.toMatch(/you may look, change, run/);
+    await expect(asOwnersWork(()=>agentApi.computer({action:"run",command:"uname -a"},{device:"Mac mini"}))).rejects.toThrow(/no longer controls personal-device/);
+    expect(ran).toEqual([]);
+    await setAccess("edit");
   });
 
   it("only looks with Read only", async () => {
@@ -244,7 +241,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     await waitFor(() => [...runsOn.server, ...runsOn.mac].find((r) => r.prompt.includes("New message from Me:\nDone, as approved. Moved to the Trash on Mac mini: ~/Downloads/old-1.pdf, ~/Downloads/old-2.txt.")));
     const said = (await owner.messages(card.channelId, { limit: 50 })).messages as Message[];
     expect(said.some((m) => m.body.includes("Done, as approved"))).toBe(false);
-    expect(ran).toEqual(["uname -a"]);
+    expect(ran).toEqual([]);
     // a no deletes nothing
     await call("device_delete", { device: "Mac mini", paths: ["~/Downloads/new.txt"] });
     const no = hub.store.approvals(hub.store.firstWorkspace()!.id, "pending").find((a) => a.device?.step)!;
@@ -261,7 +258,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     expect((await call("device_read", { device: "Mac mini", path: "~/Documents/invoice-march.txt" })).text).toContain("Invoice 42");
     expect((await call("devices_list")).text).toMatch(/^Mac mini \(macOS\): online; allowed; deleting still asks first; you may look, change$/m);
     const shot = (await asOwnersWork(() => agentApi.computer({ action: "screenshot" }, { device: "Mac mini" }).then(() => "", (e: Error) => e.message))) as string;
-    expect(shot).toMatch(/Mac mini's screen is off for agents, so only its files can be used.*Let Me Use This Screen from Bubble AI/);
+    expect(shot).toMatch(/no longer controls personal-device/);
     // and files off: said plainly, at the hub and at the device
     await fs.writeFile(path.join(dir, "mac", "node.json"), JSON.stringify({ shareScreen: false, shareFiles: false }));
     (macDaemon as unknown as { onLocalChange: () => void }).onLocalChange();
@@ -272,7 +269,7 @@ describe("the person's devices, as if the agent ran on them", () => {
     expect((await call("device_read", { device: "Mac mini", path: "~/Documents/invoice-march.txt" })).text).toMatch(/doesn't share its files with agents; only someone at the device can turn that on/);
     await fs.writeFile(path.join(dir, "mac", "node.json"), JSON.stringify({ shareScreen: true }));
     (macDaemon as unknown as { onLocalChange: () => void }).onLocalChange();
-    await waitFor(() => hub.store.nodeCapabilities(mac)?.files === true && !hub.store.nodeCapabilities(mac)?.screen.off);
+    await waitFor(() => hub.store.nodeCapabilities(mac)?.files === true && hub.store.nodeCapabilities(mac)?.screen.off);
   });
 
   it("asks once per device: a yes moves it to go-ahead, unless its owner chose to be asked each time", async () => {

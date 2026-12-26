@@ -161,6 +161,9 @@ describe("agent defaults", () => {
     expect((await api("PUT", "/api/settings/agent-defaults", { models: { "claude-code": null } })).data.models).toEqual({ codex: "sol" });
     expect((await api("PUT", "/api/settings/agent-defaults", { models: { nope: "x" } })).status).toBe(400);
     expect((await api("POST", "/api/agents", { handle: "permodel", name: "Per", harness: "codex", useDefaults: true })).data).toMatchObject({ harness: "codex", model: "sol" });
+    // the New agent form sends the Model it shows: Auto is null, and stays Auto despite a saved model
+    expect((await api("POST", "/api/agents", { handle: "autoauto", name: "Auto", harness: "codex", model: null, useDefaults: true })).data).toMatchObject({ harness: "codex", model: null });
+    expect((await api("POST", "/api/agents", { handle: "picksol", name: "Pick", harness: "codex", model: "luna", useDefaults: true })).data).toMatchObject({ harness: "codex", model: "luna" });
     await api("PUT", "/api/settings/agent-defaults", { models: { codex: null } });
   });
 
@@ -262,8 +265,8 @@ describe("organizations", () => {
   it("lists the organizations you're in, and switches between them", async () => {
     const list = (await api<any[]>("GET", "/api/orgs", undefined, secondToken)).data;
     expect(list).toEqual([
-      { id: firstOrg, name: "Home", role: "owner", members: 2, agents: expect.any(Number), current: false, unread: expect.any(Boolean), canDelete: false },
-      { id: second.id, name: "Side project", role: "owner", members: 1, agents: 0, current: true, unread: false, canDelete: true },
+      { id: firstOrg, name: "Home", kind: "personal", role: "owner", members: 2, agents: expect.any(Number), current: false, unread: expect.any(Boolean), canDelete: false },
+      { id: second.id, name: "Side project", kind: "business", role: "owner", members: 1, agents: 0, current: true, unread: false, canDelete: true },
     ]);
     const back = (await api("POST", `/api/orgs/${firstOrg}/switch`, undefined, secondToken)).data.token;
     expect((await api("GET", "/api/me", undefined, back)).data.workspace.id).toBe(firstOrg);

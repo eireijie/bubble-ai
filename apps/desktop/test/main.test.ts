@@ -20,6 +20,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const showNotification = vi.fn();
   const showMessageBox = vi.fn();
   const updater = { menu: () => [], start: vi.fn(), stop: vi.fn(), installOnQuit: vi.fn(() => false) };
+  const work = { available: () => false, ready: vi.fn(), stop: vi.fn(), watch: vi.fn(), menu: () => [] };
   const buddy = { menu: () => ({ label: "Desk buddy" }), connect: vi.fn(), ready: vi.fn(), destroy: vi.fn() };
   class Window extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
@@ -63,6 +64,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
   const downloads = { ...createRequire(import.meta.url)("../src/downloads.cjs"), saveFile: vi.fn(async (dir: string, name: string) => `${dir}/${name}`), handleDownloads: vi.fn() };
   const downloadFinished = vi.fn();
   Object.assign(app, { dock: { downloadFinished } });
+  const listen = { available: vi.fn(() => true), start: vi.fn(() => ({ id: 1 })), audio: vi.fn(async () => true), stop: vi.fn(), stopAll: vi.fn() };
   const config = { ...(pending ? { cloudPending: { server, key: "secret-key" } } : {}), ...saved };
   const filename = fileURLToPath(new URL("../src/main.cjs", import.meta.url));
   const require = createRequire(filename);
@@ -71,7 +73,7 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
     expect(init.signal).toBeInstanceOf(AbortSignal);
     return { ok: true, json: async () => ({ token: "new-token", node: { id: "n" } }) };
   });
-  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device,
+  const code = readFileSync(filename, "utf8") + `\nmodule.exports = { createWindow, startDevice, readDeviceStatus, deviceLine, trayMenu, appMenu, showPendingCloud, device,
     init() { win = new BrowserWindow(); hubOrigin = 'https://hub'; config.device = true; },
     service() { deviceBy = 'service'; }, byApp() { deviceBy = 'app'; }, config };`;
   runInNewContext(code, {
@@ -90,12 +92,14 @@ function fixture(pending = false, saved: Record<string, any> = {}, migrationDone
       if (name === "./engine.cjs") return engine;
       if (name === "./cloud.cjs") return cloud;
       if (name === "./buddy.cjs") return () => buddy;
+      if (name === "./work.cjs") return () => work;
       if (name === "./updater.cjs") return { createUpdater: () => updater };
       if (name === "./downloads.cjs") return downloads;
+      if (name === "./listen.cjs") return { createListenBridge: () => listen, helperPath: () => "/helper" };
       return require(name);
     },
   });
-  return { main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
+  return { listen, work, main: module.exports, cfg, app, updater, cloud, buddy, engine, handlers, downloads, downloadFinished, defaultSession, fetch, loadFile, showNotification, showMessageBox, ready: () => ready(), server, windows, executeJavaScript,
     savedConfig: () => JSON.parse(writeFileSync.mock.calls.at(-1)![1]),
     setupEvent: () => {
       const window = windows.at(-1)!;
@@ -222,8 +226,8 @@ describe("another process running this computer's device", () => {
     replaced(f);
     await vi.waitFor(() => expect(f.main.deviceLine()).toBe("This computer: another copy of Bubble AI is connected in its place"));
     expect(f.main.device.start).toHaveBeenCalledTimes(1);
-    // the screen switches still work: the other copy reads them from node.json
-    expect((f.main.trayMenu() as { label?: string; visible?: boolean }[]).find((i) => i.label === "Let Me Use This Screen from Bubble AI")?.visible).toBe(true);
+    // Enrollment never exposes personal-device screen controls
+    expect((f.main.trayMenu() as { label?: string }[]).some((i) => i.label === "Let Me Use This Screen from Bubble AI")).toBe(false);
 
     const g = await appDevice([]);
     g.engine.otherDevices.mockResolvedValue([6161]);
@@ -547,100 +551,23 @@ describe("the window setup opens for a VM's sign-in", () => {
   });
 });
 
-describe("this computer's screen for agents", () => {
+describe("personal screen control is removed", () => {
   const hubEvent = (f: ReturnType<typeof fixture>) => ({ sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame });
-
-  it("asks once before agents can use this screen, and turns it on only after Allow", async () => {
-    const f = fixture();
-    f.main.init();
-    f.showMessageBox.mockResolvedValue({ response: 0 });
-    const r = await f.handlers.get("permissions:status")!(hubEvent(f));
-    expect(f.showMessageBox).toHaveBeenCalledOnce();
-    expect(f.showMessageBox.mock.calls[0][1]).toMatchObject({ message: "Allow this device to be used in Bubble AI", buttons: ["Allow", "Not now"] });
-    expect(r).toMatchObject({ platform: "linux", screenOn: true });
-    expect(f.cfg.screenConsent).toBe(true);
-    expect(f.cfg.shareScreen).toBe(true);
-    // answered: never asked again
-    await f.handlers.get("permissions:status")!(hubEvent(f));
-    expect(f.showMessageBox).toHaveBeenCalledOnce();
-    expect(f.windows).toHaveLength(1);
-  });
-
-  it("asks a device an older version turned on without asking, and turns it off on Turn off", async () => {
-    const f = fixture();
-    f.cfg.shareScreen = true; // screenOnByDefault wrote this before the question existed
-    f.main.init();
-    f.showMessageBox.mockResolvedValue({ response: 1 });
+  it("ignores legacy grants without changing local configuration or asking OS permissions", async () => {
+    const f = fixture(); f.main.init(); Object.assign(f.cfg, { shareScreen: true, screenConsent: true });
+    const before = { ...f.cfg };
     expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
-    expect(f.showMessageBox.mock.calls[0][1]).toMatchObject({ buttons: ["Keep on", "Turn off"] });
-    expect(f.cfg).toMatchObject({ screenConsent: false, shareScreen: false });
-    await f.handlers.get("permissions:status")!(hubEvent(f));
-    expect(f.showMessageBox).toHaveBeenCalledOnce();
+    expect(f.showMessageBox).not.toHaveBeenCalled(); expect(f.cfg).toEqual(before);
+    expect(await f.handlers.get("permissions:request")!(hubEvent(f), "screen")).toBeNull();
+    // Accessibility is for working in this Mac's apps together: asking macOS for it changes nothing here
+    expect(await f.handlers.get("permissions:request")!(hubEvent(f), "accessibility")).toBe("asked");
+    expect(f.cfg).toEqual(before);
   });
-
-  it("keeps an older device's screen on after Keep on", async () => {
-    const f = fixture();
-    f.cfg.shareScreen = true;
-    f.main.init();
-    f.showMessageBox.mockResolvedValue({ response: 0 });
-    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: true });
-    expect(f.cfg).toMatchObject({ screenConsent: true, shareScreen: true });
-  });
-
-  it("stays off when the person says Not now, and doesn't ask again", async () => {
-    const f = fixture();
-    f.main.init();
-    f.showMessageBox.mockResolvedValue({ response: 1 });
-    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
-    expect(f.cfg.screenConsent).toBe(false);
-    expect(f.cfg.shareScreen).toBeUndefined();
-    await f.handlers.get("permissions:status")!(hubEvent(f));
-    expect(f.showMessageBox).toHaveBeenCalledOnce();
-  });
-
-  it("a device joining later asks too (connecting it asks before its screen turns on)", async () => {
-    const f = fixture();
-    f.main.init();
-    f.showMessageBox.mockResolvedValue({ response: 1 });
-    await f.main.startDevice({ quiet: true, confirmed: true });
-    expect(f.showMessageBox.mock.calls.some((c: any[]) => c[1]?.message === "Allow this device to be used in Bubble AI")).toBe(true);
-    expect(f.cfg.shareScreen).toBeUndefined();
-  });
-
-  it("stays off when someone at the device turned it off", async () => {
-    const f = fixture();
-    f.main.init();
-    f.cfg.shareScreen = false;
-    expect(await f.handlers.get("permissions:status")!(hubEvent(f))).toMatchObject({ screenOn: false });
-    expect(f.cfg.shareScreen).toBe(false);
-  });
-
-  it("shows the screen switches while this server's device token is saved here, whichever process runs it", () => {
-    const f = fixture();
-    f.main.init();
-    Object.assign(f.cfg, { hub: "https://hub", token: "t", shareScreen: true });
-    f.main.device.running.mockReturnValue(false); // the app's own device stopped: another process connected in its place
-    const visible = (label: string) => (f.main.trayMenu() as { label?: string; visible?: boolean }[]).find((i) => i.label === label)?.visible;
-    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(true);
-    expect(visible("Pick a Screen Code…")).toBe(true);
-    expect(visible("Pause Agents on This Computer")).toBe(true);
-    // the app isn't running it, so the menu still offers to connect (which takes it back)
-    expect((f.main.trayMenu() as { label?: string }[]).some((i) => i.label === "Connect This Computer for Agents…")).toBe(true);
-    f.cfg.hub = "https://another-server";
-    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(false);
-    Object.assign(f.cfg, { hub: "https://hub" });
-    f.main.config.device = false; // disconnected here: the token stays in node.json, the switches go
-    expect(visible("Let Me Use This Screen from Bubble AI")).toBe(false);
-  });
-
-  it("turning it on from the tray doesn't pop up the screen code window", () => {
-    const f = fixture();
-    f.main.init();
-    f.cfg.shareScreen = false;
-    const item = (f.main.trayMenu() as { label?: string; click?: (i: { checked: boolean }) => void }[]).find((i) => i.label === "Let Me Use This Screen from Bubble AI")!;
-    item.click!({ checked: true });
-    expect(f.cfg.shareScreen).toBe(true);
-    expect(f.windows).toHaveLength(1);
+  it("exposes pause and connection management but no screen/code menu", () => {
+    const f = fixture(); f.main.init(); Object.assign(f.cfg, { hub: "https://hub", token: "t", shareScreen: true });
+    const items = f.main.trayMenu() as { label?: string }[];
+    expect(items.some(i => /Use This Screen|Screen Code/.test(i.label ?? ""))).toBe(false);
+    expect(items.some(i => i.label === "Pause Agents on This Computer")).toBe(true);
   });
 
   it("a page can have the app ask about commands on this computer, but never answer", async () => {
@@ -729,5 +656,39 @@ describe("Download in the desktop app", () => {
     expect(dir()).toBe("/desktop-test");
     done("/desktop-test/x.zip", false);
     expect(f.showNotification).toHaveBeenCalled();
+  });
+});
+
+describe("call listening IPC", () => {
+  it("answers the hub's own page and nothing else", async () => {
+    const f = fixture();
+    f.main.init();
+    const window = f.windows[0];
+    const hub = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+    expect(await f.handlers.get("listen:start")!(hub, { language: "en-US" })).toEqual({ id: 1 });
+    expect(await f.handlers.get("listen:audio")!(hub, 1, new Uint8Array(2))).toBe(true);
+    const frame = { sender: window.webContents, senderFrame: { url: "https://hub/" } };
+    expect(await f.handlers.get("listen:start")!(frame, {})).toBeNull();
+    const setup = f.setupEvent();
+    expect(await f.handlers.get("listen:start")!(setup, {})).toBeNull();
+    expect(await f.handlers.get("listen:audio")!(setup, 1, new Uint8Array(2))).toBe(false);
+    expect(f.listen.start).toHaveBeenCalledTimes(1);
+    expect(f.listen.audio).toHaveBeenCalledTimes(1);
+  });
+  it("stops listening when the page reloads, crashes or is closed, but not on a hash change", () => {
+    const f = fixture();
+    f.main.createWindow();
+    const window = f.windows[0];
+    window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: true });
+    window.webContents.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
+    expect(f.listen.stopAll).not.toHaveBeenCalled();
+    window.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+    expect(f.listen.stopAll).toHaveBeenCalledTimes(1);
+    window.webContents.emit("render-process-gone");
+    expect(f.listen.stopAll).toHaveBeenCalledTimes(2);
+    window.emit("close", { preventDefault: vi.fn() });
+    expect(f.listen.stopAll).toHaveBeenLastCalledWith(expect.stringContaining("window was closed"));
+    window.webContents.emit("destroyed");
+    expect(f.listen.stopAll).toHaveBeenCalledTimes(4);
   });
 });

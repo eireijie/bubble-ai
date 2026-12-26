@@ -6,7 +6,7 @@ import type { HarnessAdapter, RunInput } from "@bubble-ai/adapters";
 import { WispClient } from "@bubble-ai/sdk";
 import { NodeDaemon } from "../../node/src/daemon.ts";
 import { buildHub } from "../src/app.ts";
-import { PASSES_PER_DAY } from "../src/auto-memory.ts";
+import { AutoMemory, PASSES_PER_DAY } from "../src/auto-memory.ts";
 import type { Hub } from "../src/hub.ts";
 import { runClockFrom, todayAt } from "./clock.ts";
 
@@ -316,5 +316,27 @@ describe("memory passes and chats that split after a quiet break", () => {
     onChat = async () => "ok";
     await say("thanks");
     expect(hub.store.messages(dm().id).find((m) => m.body === "thanks")!.conversationId).toBe(asked.id);
+  });
+});
+
+
+describe("durable memory work", () => {
+  it("restores pending conversation excerpts after restart and retains budget-deferred work", async () => {
+    hub.store.db.prepare("UPDATE runs SET created_at = ? WHERE kind = 'memory'").run(new Date(Date.now() - 2 * 86_400_000).toISOString());
+    await say("I prefer indigo folders for all project work");
+    const restored = new AutoMemory(hub);
+    const budget = vi.spyOn(hub.background, "allowanceShare").mockReturnValue(0.9);
+    await restored.tick(new Date(Date.now() + 4 * 60_000));
+    const persisted = JSON.parse((hub.store.db.prepare("SELECT value_json FROM auto_memory_state WHERE key = 'state'").get() as { value_json: string }).value_json);
+    expect(persisted.pending.flatMap(([, p]: any) => p.items).some((i: any) => i.asked.includes("indigo folders"))).toBe(true);
+    budget.mockRestore();
+    const resumed = new AutoMemory(hub);
+    // Use its persisted prompt context too, as a newly constructed hub would.
+    const prompt = vi.spyOn(hub.autoMemory, "prompt").mockImplementation((run) => resumed.prompt(run));
+    try {
+      await resumed.tick(new Date(Date.now() + 2 * 60 * 60_000));
+      await idle();
+      expect(prompts.at(-1)).toContain("indigo folders");
+    } finally { prompt.mockRestore(); }
   });
 });

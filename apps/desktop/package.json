@@ -8,7 +8,7 @@
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
-    "bundle": "node scripts/bundle-bubble-ai.mjs",
+    "bundle": "node scripts/bundle-bubble-ai.mjs && node scripts/build-listen.mjs && node scripts/build-hands.mjs",
     "dist": "npm run bundle && electron-builder --dir",
     "dist:mac": "npm run bundle && electron-builder --mac",
     "dist:win": "npm run bundle && electron-builder --win \"-c.extraMetadata.name=Bubble AI\"",
@@ -40,6 +40,7 @@
       "entitlementsInherit": "build/entitlements.mac.plist",
       "extendInfo": {
         "NSMicrophoneUsageDescription": "Bubble AI uses your microphone when you call an agent.",
+        "NSSpeechRecognitionUsageDescription": "Bubble AI turns what you say on a call into text on this Mac. The audio stays on this Mac.",
         "NSAppleEventsUsageDescription": "Bubble AI uses this to send texts you approve through Messages, and to let your agents work on this Mac's screen when you lend it to them.",
         "NSContactsUsageDescription": "Bubble AI lets your agents look people up in Contacts when you turn on the Apple mod.",
         "NSCalendarsFullAccessUsageDescription": "Bubble AI lets your agents read your calendar, and add or move events you approve, when you turn on the Apple mod.",

@@ -21,27 +21,10 @@ const Pointer = () => (
 
 const PAGES: { id: MacPermission; title: (n: string) => string; words: (n: string) => string; art: (n: string) => ReactNode }[] = [
   {
-    id: "screen",
-    title: (n) => `Let ${n} see your screen`,
-    words: () => "So it can read pages and apps for you.",
-    art: (n) => (
-      <span className="pa-mon">
-        <span className="pa-scr">
-          <span className="pa-rec" />
-          <span className="pa-ln l1" />
-          <span className="pa-ln l2" />
-          <span className="pa-ln l3" />
-          <span className="pa-ln l4" />
-          <span className="pa-scan" />
-        </span>
-        <span className="pa-stand" />
-      </span>
-    ),
-  },
-  {
     id: "accessibility",
-    title: (n) => `Let ${n} click and type`,
-    words: () => "So it can do tasks in your apps.",
+    title: (n) => `Work with ${n} in your apps`,
+    // it never does this alone: you start it here, on a call, and OK each app (apps/desktop/src/work.cjs)
+    words: () => "Together, on a call. You OK each app first.",
     art: (n) => (
       <span className="pa-card">
         <span className="pa-input">

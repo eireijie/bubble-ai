@@ -1,0 +1,32 @@
+/* What's drawn on a PDF page: the page is paper (white in both themes), so these don't follow the theme. */
+.pdf-desk { background: color-mix(in srgb, var(--panel) 96%, #000); }
+:root[data-mode="light"] .pdf-desk { background: color-mix(in srgb, var(--panel) 92%, #000); }
+.pdf-paper { background: #fff; color: #161616; box-shadow: 0 1px 3px rgb(0 0 0 / 0.18); }
+.pdf-paper canvas { display: block; width: 100%; height: 100%; }
+.pdf-field { position: absolute; box-sizing: border-box; margin: 0; padding: 0 3px; border: 1px solid #77b9e6; border-radius: 3px; background: #eaf5fd; color: #161616; font-family: Helvetica, Arial, sans-serif; line-height: 1.2; outline: none; -webkit-appearance: none; appearance: none; }
+.pdf-field:focus-visible { border-color: #0a63c9; box-shadow: 0 0 0 2px #0a63c9; }
+.pdf-field:disabled, .pdf-field[readonly] { background: transparent; border-color: #c9d9e6; }
+textarea.pdf-field { padding-top: 0.15em; resize: none; }
+select.pdf-field:not([multiple]) { -webkit-appearance: menulist; appearance: auto; }
+select.pdf-field[multiple] { padding: 0; }
+input.pdf-field[type="checkbox"], input.pdf-field[type="radio"] { padding: 0; display: grid; place-content: center; cursor: pointer; }
+input.pdf-field[type="radio"] { border-radius: 50%; }
+input.pdf-field[type="checkbox"]:checked::after { content: ""; width: 0.55em; height: 0.3em; border: solid #161616; border-width: 0 0 0.12em 0.12em; transform: translateY(-0.08em) rotate(-45deg); }
+input.pdf-field[type="radio"]:checked::after { content: ""; width: 0.55em; height: 0.55em; border-radius: 50%; background: #161616; }
+.pdf-sign { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; border: 2px dashed #7a5cf0; border-radius: 6px; background: #f5f2ff; color: #4a2fc0; font-weight: 600; outline: none; cursor: pointer; }
+.pdf-sign:focus-visible { box-shadow: 0 0 0 3px #4a2fc0; }
+.pdf-sign:disabled { cursor: default; }
+/* an agent just filled this in */
+.pdf-flash { position: absolute; box-sizing: border-box; border: 2px solid #0a63c9; border-radius: 4px; pointer-events: none; }
+.pdf-flash span { position: absolute; left: -2px; bottom: 100%; padding: 1px 6px; border-radius: 4px 4px 4px 0; background: #0a63c9; color: #fff; font: 600 11px/1.45 var(--font-sans); white-space: nowrap; }
+.pdf-mark { position: absolute; pointer-events: none; }
+.pdf-text { font-family: Helvetica, Arial, sans-serif; line-height: 1.25; color: #000; white-space: pre-wrap; overflow-wrap: break-word; transform: translateY(-0.09em); }
+.pdf-draft { position: absolute; box-sizing: content-box; outline: 1.5px dashed #6a4fe0; outline-offset: 2px; touch-action: none; cursor: move; }
+.pdf-draft textarea { display: block; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: transparent; outline: none; resize: none; overflow: hidden; cursor: text; }
+.pdf-handle { position: absolute; right: -9px; bottom: -9px; width: 14px; height: 14px; border-radius: 3px; border: 2px solid #fff; background: #6a4fe0; cursor: nwse-resize; touch-action: none; }
+@media (pointer: coarse) { .pdf-handle { width: 22px; height: 22px; right: -13px; bottom: -13px; } }
+/* every tool but Select catches the pointer; dragging ones keep it from scrolling the page */
+.pdf-catch { position: absolute; inset: 0; cursor: crosshair; outline: none; }
+.pdf-catch:focus-visible { box-shadow: inset 0 0 0 2px #6a4fe0; }
+.pdf-catch[data-drag] { touch-action: none; }
+.pdf-catch[data-tool="text"] { cursor: text; }

@@ -1,0 +1,27 @@
+{
+  "date": "2026-12-17",
+  "sourceCommit": "5cf1ace3259dec974de6e734b39976ed1e8a9aa2",
+  "branch": "qa/full-audit",
+  "testCommand": "env -i PATH=\"$PATH\" HOME=<fresh temporary directory> ./node_modules/.bin/vitest run --maxWorkers=4",
+  "filesPassed": 345,
+  "testsPassed": 3170,
+  "testsSkipped": 2,
+  "durationSeconds": 116.87,
+  "typecheck": "passed",
+  "productionWebBuild": "passed; existing chunk-size advisory",
+  "lint": "no configured lint script",
+  "whitespaceCheck": "passed",
+  "desktopSyntaxChecks": "passed",
+  "routesCaptured": 71,
+  "retestScreenshots": 114,
+  "ownerCredentialsUsed": false,
+  "paidInferenceUsed": false,
+  "qaBrowserClosed": true,
+  "qaProcessesStopped": true,
+  "qaLoopbackPortsClear": [
+    18461,
+    18462,
+    18463,
+    19463
+  ]
+}

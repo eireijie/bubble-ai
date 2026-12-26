@@ -91,6 +91,7 @@ export async function buildHub(opts: HubOptions) {
   hub.reach.configureOwn(path.resolve(opts.dataDir));
   // tokens and passwords are kept encrypted; ones saved in plain text by earlier versions are sealed now
   hub.secrets.configure(path.resolve(opts.dataDir));
+  hub.models.sealSaved();
   hub.logins.sealSaved();
   hub.connectors.auth.sealSaved();
   hub.connectors.sealSaved();
@@ -176,7 +177,7 @@ export async function buildHub(opts: HubOptions) {
     await hub.shutdown();
   });
   app.addHook("onClose", async () => {
-    vaults.close();
+    await vaults.close();
     db.close();
   });
   return { app, hub, setupCode };

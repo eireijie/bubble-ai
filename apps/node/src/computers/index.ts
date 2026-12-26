@@ -4,16 +4,13 @@ import net from "node:net";
 import type { Duplex } from "node:stream";
 import os from "node:os";
 import path from "node:path";
-import { FULL_ACCESS_HOW, type ComputerAction, type ComputerSpec, type DeviceCapabilities, type DeviceConfig } from "@bubble-ai/core";
+import { HOST_CONTROL_REMOVED, isFileAction, type ComputerAction, ComputerSpec, DeviceCapabilities, DeviceConfig, type WindowPage } from "@bubble-ai/core";
 import { ActionError, exec, has, perform, type Driver } from "./driver.ts";
 import { DockerVm, ENGINE_LABEL, detectEngine, ensureImage, imageExists, recipeTag, LOCAL_IMAGE, type Engine } from "./docker.ts";
-import { MacDesktop } from "./macos.ts";
 import { AgentScreen } from "./agent-screens.ts";
-import { WindowsDesktop } from "./windows.ts";
-import { X11Driver } from "./x11.ts";
-import { localClipboard, localFiles } from "./transfer.ts";
+import { AgentWindow, windowCapability } from "./agent-window.ts";
 import { deviceFiles } from "./device-files.ts";
-import { signedInVnc, type RemoteDesktopConfig } from "./remote-desktop.ts";
+import { type RemoteDesktopConfig } from "./remote-desktop.ts";
 
 export { DockerVm, detectEngine } from "./docker.ts";
 export { perform, jpegSize, type Driver } from "./driver.ts";
@@ -26,8 +23,6 @@ export interface HostOptions {
   dir: string;
   /** "container" (Apple), "docker" or "podman"; default: whichever is installed and running */
   vmEngine?: string;
-  /** may shell commands from Bubble AI run on this device's own screen computer? (read on every command: someone at the device can switch it) */
-  allowDeviceShell?: () => boolean;
   log?: (m: string) => void;
   /** Remote Desktop on this device's own screen, as set at the device (read on every use) */
   remoteDesktop?: () => RemoteDesktopConfig | undefined;
@@ -48,8 +43,6 @@ export interface Tunnel {
  */
 export class ComputerHost {
   private drivers = new Map<string, Driver>();
-  /** commands running on this device's own computer right now */
-  private shells = new Set<AbortController>();
   private engine: Promise<{ engine: Engine | null; detail: string }> | null = null;
   private watches = new Map<string, { stop: () => void }>();
   /** getting the VM image ready ahead of the first VM, so it starts in seconds */
@@ -95,7 +88,7 @@ export class ComputerHost {
         detail: image.state === "ready" ? `${ENGINE_LABEL[engine.kind]} is running and the VM image is ready` : image.state === "preparing" ? image.detail || "Getting the VM image ready…" : image.state === "failed" ? `Couldn't get the VM image ready: ${image.detail}` : `${ENGINE_LABEL[engine.kind]} is running; the first VM gets its image (a few minutes)`,
       };
     }
-    return { platform: process.platform, arch: process.arch, memoryGb: Math.round((os.totalmem() / 2 ** 30) * 10) / 10, screen: await screenSupport(), vm };
+    return { platform: process.platform, arch: process.arch, memoryGb: Math.round((os.totalmem() / 2 ** 30) * 10) / 10, screen: { ok: false, off: true, detail: HOST_CONTROL_REMOVED }, vm, window: windowCapability() };
   }
 
   /**
@@ -137,21 +130,20 @@ export class ComputerHost {
       vm.onScreens = (supported, agents) => this.opts.onAgentScreens?.(spec.id, supported, agents);
       if (vm.shared) this.sweepScreensSoon();
       d = vm;
+    } else if (spec.kind === "window") {
+      d = new AgentWindow({ dir: this.folder(spec), name: spec.name, onStatus: (status) => this.opts.onVmStatus?.(spec.id, status, "") });
     } else {
-      d = desktopDriver(this.opts.dir, this.shells, this.opts.allowDeviceShell);
-      const vncPort = (spec.config as DeviceConfig).vncPort;
-      const remote = this.opts.remoteDesktop;
-      // Remote Desktop set up here wins over a VNC port typed in Bubble AI
-      if (remote || vncPort)
-        d.vnc = () => {
-          const rd = remote?.();
-          if (rd) return signedInVnc(rd);
-          if (vncPort) return connect(vncPort);
-          throw new Error("this screen has no VNC server; live view uses screenshots");
-        };
+      d = deviceFilesDriver(this.opts.dir);
     }
     this.drivers.set(spec.id, d);
     return d;
+  }
+
+  /** Where a computer's own things live on this device. */
+  private folder(spec: ComputerSpec): string {
+    const name = spec.id.replace(/[^a-zA-Z0-9_.-]/g, "-");
+    if (!/[a-zA-Z0-9]/.test(name)) throw new ActionError("unknown computer");
+    return path.join(this.opts.dir, "computers", name);
   }
 
   /**
@@ -159,7 +151,7 @@ export class ComputerHost {
    * container keeps each VM where it is), else the one this device uses now, remembered from then on.
    */
   private async engineFor(spec: ComputerSpec): Promise<Engine | null> {
-    const file = path.join(this.opts.dir, "computers", spec.id.replace(/[^a-zA-Z0-9_.-]/g, "-"), "engine.json");
+    const file = path.join(this.folder(spec), "engine.json");
     let saved: Engine | null = null;
     try {
       saved = JSON.parse(fs.readFileSync(file, "utf8")) as Engine;
@@ -201,6 +193,7 @@ export class ComputerHost {
   }
 
   async act(spec: ComputerSpec, action: ComputerAction, screen?: string): Promise<unknown> {
+    if (spec.kind === "device" && !isFileAction(action)) throw new ActionError(HOST_CONTROL_REMOVED);
     // starting, stopping and removing are the computer's, whoever's screen asked
     const whole = ["start", "stop", "destroy", "status"].includes(action.action);
     const d = whole ? await this.driver(spec) : await this.driverFor(spec, screen);
@@ -213,7 +206,8 @@ export class ComputerHost {
   }
 
   /** Stream the screen at `fps` until stopped; unchanged frames are skipped (with a keepalive every 5s). */
-  watch(spec: ComputerSpec, fps: number, onFrame: (f: { image: string; width: number; height: number }) => void, onError: (msg: string) => void) {
+  watch(spec: ComputerSpec, fps: number, onFrame: (f: { image: string; width: number; height: number; page?: WindowPage }) => void, onError: (msg: string) => void) {
+    if (spec.kind === "device") { onError(HOST_CONTROL_REMOVED); return; }
     this.unwatch(spec.id);
     let stopped = false;
     let lastHash = "";
@@ -224,13 +218,16 @@ export class ComputerHost {
         try {
           const d = await this.driver(spec);
           const shot = await d.screenshot(LIVE_BOX);
+          const page = d instanceof AgentWindow ? await d.front() : undefined;
+          if (stopped) return;
           const hash = crypto.createHash("sha1").update(shot.jpeg).digest("hex");
           if (hash !== lastHash || Date.now() - lastSent > 5000) {
             lastHash = hash;
             lastSent = Date.now();
-            onFrame({ image: shot.jpeg.toString("base64"), width: shot.width, height: shot.height });
+            onFrame({ image: shot.jpeg.toString("base64"), width: shot.width, height: shot.height, ...(page ? { page } : {}) });
           }
         } catch (err) {
+          if (stopped) return;
           onError((err as Error).message);
           await new Promise((r) => setTimeout(r, 3000));
         }
@@ -248,6 +245,7 @@ export class ComputerHost {
 
   /** Connect to the computer's VNC server and relay bytes both ways. */
   async tunnel(spec: ComputerSpec, onData: (b: Buffer) => void, onClose: (err?: string) => void, screen?: string): Promise<Tunnel> {
+    if (spec.kind === "device") throw new ActionError(HOST_CONTROL_REMOVED);
     const d = await this.driverFor(spec, screen);
     if (!d.vnc) throw new Error("this computer has no VNC server; live view uses screenshots");
     const stream = await d.vnc();
@@ -287,9 +285,9 @@ export class ComputerHost {
     }
   }
 
-  /** Full access was turned off here: end the commands running with it, and what they started. */
-  stopShells() {
-    for (const s of this.shells) s.abort();
+  /** Close agents' own windows here: this device was paused, or Bubble AI is closing on it. */
+  async closeWindows(): Promise<void> {
+    await Promise.all([...this.drivers.values()].map((d) => (d instanceof AgentWindow ? d.stop().catch(() => {}) : null)));
   }
 
   stopAll() {
@@ -307,31 +305,12 @@ function connect(port: number): Promise<Duplex> {
   });
 }
 
-/** The driver for this device's own screen. */
-function desktopDriver(dir: string, shells: Set<AbortController>, allowShell?: () => boolean): Driver {
-  let d: Driver;
-  if (process.platform === "darwin") d = new MacDesktop();
-  else if (process.platform === "win32") d = new WindowsDesktop();
-  else {
-    const env = { DISPLAY: process.env.DISPLAY ?? ":0" };
-    d = new X11Driver("this computer", (argv, opts) => exec(argv[0], argv.slice(1), { ...opts, env }));
-  }
-  // its owner moves files and clipboard text between here and the device they're on
-  d.clipboard = localClipboard();
-  d.files = localFiles();
-  // agents using this device from elsewhere: its files always (the hub checks each agent's access), commands only with full access here
-  d.deviceFiles = deviceFiles(os.homedir(), { dir });
-  d.run = async (command, timeoutSec) => {
-    if (!allowShell?.()) throw new ActionError(`this device doesn't take commands from Bubble AI: full access is off here. ${FULL_ACCESS_HOW}`);
-    const stop = new AbortController();
-    shells.add(stop);
-    try {
-      return await deviceShell(command, timeoutSec, stop.signal);
-    } finally {
-      shells.delete(stop);
-    }
-  };
-  return d;
+/** A file-only proxy, with no native screen, clipboard, shell or VNC driver. */
+function deviceFilesDriver(dir: string): Driver {
+  const denied = async (): Promise<never> => { throw new ActionError(HOST_CONTROL_REMOVED); };
+  return { label: "device files", screenSize: denied, screenshot: denied, move: denied, click: denied,
+    mouse: denied, drag: denied, scroll: denied, type: denied, key: denied, open: denied,
+    deviceFiles: deviceFiles(os.homedir(), { dir }) };
 }
 
 /** A command in this device's own shell (PowerShell on Windows), from the home folder; the output's last 50,000 characters. */
@@ -340,35 +319,4 @@ export async function deviceShell(command: string, timeoutSec: number, signal?: 
   const r = await exec(shell[0] as string, shell[1] as string[], { timeoutMs: timeoutSec * 1000, cwd: os.homedir(), signal, tree: true });
   const output = (r.stdout.toString() + (r.stderr ? `\n${r.stderr}` : "")).trim();
   return { exitCode: r.code, output: output.length > 50_000 ? `…(${output.length - 50_000} characters cut)\n${output.slice(-50_000)}` : output };
-}
-
-/**
- * macOS grants screen and input access to the app that started `bubble-ai node`: the terminal when
- * it runs in one, or the Node binary itself when launchd starts it. Node's real path changes when
- * Node is upgraded, and the permission has to be given again then.
- */
-function macPermissionTarget(): string {
-  if (process.versions.electron) return "Bubble AI (the desktop app runs this device)";
-  const node = fs.realpathSync(process.execPath);
-  const term = process.env.TERM_PROGRAM;
-  const app = term === "Apple_Terminal" ? "Terminal" : term === "iTerm.app" ? "iTerm" : term === "vscode" ? "your editor (VS Code, Cursor…)" : term ?? "your terminal app";
-  return `${app} if you run \`bubble-ai node\` there, or to ${node} (add it with + and ⌘⇧G) if it runs in the background as a LaunchAgent`;
-}
-
-/** Can agents use this device's own screen, and if not, why. */
-async function screenSupport(): Promise<{ ok: boolean; detail: string }> {
-  if (process.platform === "darwin") {
-    const trusted = await exec("osascript", ["-l", "JavaScript", "-e", 'ObjC.import("ApplicationServices"); $.AXIsProcessTrusted()'], { timeoutMs: 10_000 }).catch(() => null);
-    const ok = trusted?.stdout.toString().trim() === "true";
-    return ok
-      ? { ok: true, detail: "macOS desktop (needs Screen Recording permission too)" }
-      : { ok: true, detail: `macOS desktop. In System Settings → Privacy & Security, give Accessibility and Screen Recording permission to ${macPermissionTarget()}.` };
-  }
-  if (process.platform === "win32") return { ok: true, detail: "Windows desktop" };
-  if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return { ok: false, detail: "No display here (a server without a desktop). Use a VM on this device instead." };
-  if (process.env.WAYLAND_DISPLAY && !process.env.DISPLAY) return { ok: false, detail: "Wayland isn't supported yet; log in with an X11 session, or use a VM." };
-  const missing = [];
-  if (!(await has("xdotool"))) missing.push("xdotool");
-  if (!(await has("import"))) missing.push("imagemagick");
-  return missing.length ? { ok: false, detail: `Install ${missing.join(" and ")} to let agents use this screen.` } : { ok: true, detail: "Linux desktop (X11)" };
 }

@@ -64,6 +64,9 @@ describe("live Claude Code sessions", () => {
     expect(reply(a).run).toBe("run-1");
     expect(reply(b).run).toBe("run-2");
     expect(reply(b).pid).toBe(reply(a).pid);
+    // a request on its person's own Mac is named with its key, and the tools have to say all of it
+    const c = await p.run("k", input("three", { sessionId: b.sessionId }, "run-3.secret"), () => {}, "run-3");
+    expect(reply(c).run).toBe("run-3.secret");
   });
 
   it("restarts with --resume when the settings change, and not for a harness command without instructions", async () => {

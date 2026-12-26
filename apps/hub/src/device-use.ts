@@ -1,3 +1,4 @@
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, isFileAction, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction, type DeviceCapabilities, type DeviceDeleted } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
@@ -14,7 +15,7 @@ export const keepAskingKey = (agentId: string, nodeId: string) => `devices.keepA
  */
 export function filesOpen(caps: DeviceCapabilities | undefined | null): boolean {
   if (!caps) return false;
-  return caps.files !== undefined ? caps.files : !!caps.screen.ok && !caps.screen.off;
+  return caps.files === true;
 }
 
 /**
@@ -40,7 +41,7 @@ export class DeviceUse {
       if (!node || node.workspaceId !== agent.workspaceId) return [];
       const caps = this.hub.store.nodeCapabilities(nodeId);
       const screen = caps?.screen;
-      return [{ id: nodeId, name: node.name, how, online: this.hub.isNodeOnline(nodeId), screenOn: !!screen?.ok && !screen.off, files: filesOpen(caps) }];
+      return [{ id: nodeId, name: node.name, how, online: this.hub.isNodeOnline(nodeId), screenOn: false, files: filesOpen(caps) }];
     });
   }
 
@@ -56,7 +57,7 @@ export class DeviceUse {
       const caps = store.nodeCapabilities(d.id);
       const paused = this.hub.isNodePaused(d.id);
       const open = d.files;
-      const can: DeviceView["can"] = open ? (["look", "change", "run"] as const).filter((n) => !whyNot(access, n, caps?.fullAccess)) : [];
+      const can: DeviceView["can"] = open ? (["look", "change"] as const).filter((n) => !whyNot(access, n, caps?.fullAccess)) : [];
       return {
         name: d.name,
         os: osName(caps?.platform),
@@ -84,6 +85,7 @@ export class DeviceUse {
    * turn and hears back), so a call only gets through once allowed.
    */
   use(agent: Agent, on: string, requester: string | null, reason: string, action?: ComputerAction, opts: { approvedStep?: boolean; runId?: string | null } = {}): Computer {
+    if (!action || !isFileAction(action)) throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     const { store } = this.hub;
     const node = this.find(agent, on);
     if (!node) throw new ComputerError(`There's no device called "${on}". Your choices: ${this.list(agent).map((d) => d.name).join(", ") || "none"}.`, 404);

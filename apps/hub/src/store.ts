@@ -1,4 +1,4 @@
-import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
+import { channelTeams, chartFromSteps, cleanRulePath, hasSteps, isGraphTeam, migrateTeam, parseSubjectKey, subjectKey, teamOf, type AccessRule, type Actor, type Agent, type AgentSettings, type Approval, type Channel, type ChannelNotify, type ChannelSettings, DEFAULT_CHANNEL_SETTINGS, type Computer, type ComputerConfig, type ComputerKind, type ComputerStatus, type ContextUsage, type DeviceCapabilities, type Discussion, type DiscoveredAgent, type HarnessCatalog, type Team, type HarnessId, type MemoryLevel, type Message, type MessagePart, type Reaction, type Role, type Routine, type Section, type Subject, type User, type UserPrefs, type DeviceRole, type DeviceKind, type WorkspaceKind, type AgentWorkspaceGrant, type OwnRemoteDesktop, type BackgroundWork, type Followup, type Change, type ChatLoop, conversationFor, CACHED_INPUT_WEIGHT, spentTokens } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 
@@ -25,6 +25,14 @@ export interface PushPrefs {
 /** Typed data access. Keeps SQL in one place. */
 export class Store {
   constructor(readonly db: Db) {}
+
+  /** told whenever a run is made or moves on, so the session list follows (sessions.ts) */
+  onRunChanged: ((run: { id: string; agentId: string; channelId: string; threadId: string | null }) => void) | null = null;
+
+  private runChanged(runId: string) {
+    const r = this.onRunChanged && this.run(runId);
+    if (r) this.onRunChanged!(r);
+  }
 
   // --- users & workspaces -------------------------------------------------
 
@@ -137,16 +145,94 @@ export class Store {
     this.db.prepare("UPDATE invites SET revoked = 1 WHERE id = ?").run(inviteId);
   }
 
-  createWorkspace(name: string) {
+  /** `kind` left out is stored as unset: the oldest workspace then counts as personal, the rest as business. */
+  createWorkspace(name: string, kind?: WorkspaceKind) {
     const w = { id: id("ws"), name, createdAt: now() };
-    this.db.prepare("INSERT INTO workspaces (id, name, created_at) VALUES (?, ?, ?)").run(w.id, w.name, w.createdAt);
+    this.db.prepare("INSERT INTO workspaces (id, name, created_at, kind) VALUES (?, ?, ?, ?)").run(w.id, w.name, w.createdAt, kind ?? null);
     // a new organization has no agents from before the shared computer to move onto it (shared-computer.ts)
     this.setSetting(w.id, "computers.sharedAdopted", "true");
     return w;
   }
 
+  /** A workspace, with its kind (an unset one is read as personal for the oldest workspace, else business). */
   workspace(wsId: string) {
-    return this.db.prepare("SELECT id, name, created_at AS createdAt FROM workspaces WHERE id = ?").get(wsId) as { id: string; name: string; createdAt: string } | undefined;
+    const r = this.db.prepare("SELECT id, name, created_at AS createdAt, kind FROM workspaces WHERE id = ?").get(wsId) as
+      | { id: string; name: string; createdAt: string; kind: WorkspaceKind | null }
+      | undefined;
+    if (!r) return undefined;
+    return { ...r, kind: r.kind ?? (this.firstWorkspace()?.id === r.id ? "personal" : "business") } as { id: string; name: string; createdAt: string; kind: WorkspaceKind };
+  }
+
+  setWorkspaceKind(wsId: string, kind: WorkspaceKind) {
+    this.db.prepare("UPDATE workspaces SET kind = ? WHERE id = ?").run(kind, wsId);
+  }
+
+  // --- what agents may reach in other workspaces (records and checks only; nothing routes through them yet) ---
+
+  /** Grants into a workspace: which agents from elsewhere may reach it. */
+  agentGrants(workspaceId: string): AgentWorkspaceGrant[] {
+    return this.db
+      .prepare("SELECT agent_id AS agentId, workspace_id AS workspaceId, access, granted_by AS grantedBy, created_at AS createdAt FROM agent_workspace_grants WHERE workspace_id = ? ORDER BY created_at")
+      .all(workspaceId) as AgentWorkspaceGrant[];
+  }
+
+  /** The other workspaces an agent has been let into. */
+  grantsOfAgent(agentId: string): AgentWorkspaceGrant[] {
+    return this.db
+      .prepare("SELECT agent_id AS agentId, workspace_id AS workspaceId, access, granted_by AS grantedBy, created_at AS createdAt FROM agent_workspace_grants WHERE agent_id = ? ORDER BY created_at")
+      .all(agentId) as AgentWorkspaceGrant[];
+  }
+
+  /** Let an agent into another workspace, or change how far (one grant per agent and workspace). */
+  grantAgent(agentId: string, workspaceId: string, access: "read" | "edit", grantedBy: string): AgentWorkspaceGrant {
+    const g = { agentId, workspaceId, access, grantedBy, createdAt: now() };
+    this.db
+      .prepare("INSERT INTO agent_workspace_grants (agent_id, workspace_id, access, granted_by, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (agent_id, workspace_id) DO UPDATE SET access = excluded.access, granted_by = excluded.granted_by")
+      .run(g.agentId, g.workspaceId, g.access, g.grantedBy, g.createdAt);
+    return g;
+  }
+
+  revokeAgentGrant(agentId: string, workspaceId: string) {
+    this.db.prepare("DELETE FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").run(agentId, workspaceId);
+  }
+
+  /**
+   * Who a visiting agent was, kept for the workspace it visited: its name, handle, look and home
+   * workspace's name, saved when it's let in and each time it posts. A grant taken back (or the agent
+   * deleted) leaves this, so its old messages still say who wrote them; it grants nothing.
+   */
+  rememberVisitor(workspaceId: string, agentId: string) {
+    const a = this.agent(agentId);
+    const from = a && this.workspace(a.workspaceId);
+    if (!a || !from || a.workspaceId === workspaceId) return;
+    this.db
+      .prepare(
+        "INSERT INTO visitor_names (workspace_id, agent_id, name, handle, appearance_json, from_workspace_id, from_workspace_name, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (workspace_id, agent_id) DO UPDATE SET name = excluded.name, handle = excluded.handle, appearance_json = excluded.appearance_json, from_workspace_id = excluded.from_workspace_id, from_workspace_name = excluded.from_workspace_name, updated_at = excluded.updated_at",
+      )
+      .run(workspaceId, a.id, a.name, a.handle, a.settings.appearance ? JSON.stringify(a.settings.appearance) : null, from.id, from.name, now());
+  }
+
+  /** Every agent that ever visited this workspace, as it was last seen (rememberVisitor). */
+  visitorNames(workspaceId: string): { agentId: string; name: string; handle: string; appearance: unknown; fromWorkspace: { id: string; name: string } }[] {
+    const rows = this.db
+      .prepare("SELECT agent_id AS agentId, name, handle, appearance_json AS appearance, from_workspace_id AS fromId, from_workspace_name AS fromName FROM visitor_names WHERE workspace_id = ? ORDER BY updated_at")
+      .all(workspaceId) as { agentId: string; name: string; handle: string; appearance: string | null; fromId: string; fromName: string }[];
+    return rows.map((r) => ({ agentId: r.agentId, name: r.name, handle: r.handle, appearance: r.appearance ? JSON.parse(r.appearance) : null, fromWorkspace: { id: r.fromId, name: r.fromName } }));
+  }
+
+  /** How far a grant lets this agent into another workspace, or null when there is none (asked fresh on every request, so taking it back works at once). */
+  agentGrantAccess(agentId: string, workspaceId: string): "read" | "edit" | null {
+    const g = this.db.prepare("SELECT access FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").get(agentId, workspaceId) as { access: "read" | "edit" } | undefined;
+    return g?.access ?? null;
+  }
+
+  /** Can this agent reach the workspace as far as `need`? Always its own; another one only through a grant ("edit" covers "read"). */
+  agentCanReachWorkspace(agentId: string, workspaceId: string, need: "read" | "edit"): boolean {
+    const a = this.db.prepare("SELECT workspace_id AS workspaceId FROM agents WHERE id = ?").get(agentId) as { workspaceId: string } | undefined;
+    if (!a) return false;
+    if (a.workspaceId === workspaceId) return true;
+    const g = this.db.prepare("SELECT access FROM agent_workspace_grants WHERE agent_id = ? AND workspace_id = ?").get(agentId, workspaceId) as { access: "read" | "edit" } | undefined;
+    return !!g && (need === "read" || g.access === "edit");
   }
 
   /** Delete an organization; nearly everything in it goes with it (ON DELETE CASCADE). */
@@ -213,12 +299,13 @@ export class Store {
 
   nodes(workspaceId: string) {
     return (
-      this.db.prepare("SELECT id, name, owner_id AS ownerId, shared, role, last_seen AS lastSeen, created_at AS createdAt FROM nodes WHERE workspace_id = ? ORDER BY name").all(workspaceId) as {
+      this.db.prepare("SELECT id, name, owner_id AS ownerId, shared, role, kind, last_seen AS lastSeen, created_at AS createdAt FROM nodes WHERE workspace_id = ? ORDER BY name").all(workspaceId) as {
         id: string;
         name: string;
         ownerId: string | null;
         shared: number;
         role: DeviceRole | null;
+        kind: DeviceKind | null;
         lastSeen: string | null;
         createdAt: string;
       }[]
@@ -227,8 +314,8 @@ export class Store {
 
   /** A device: `ownerId` is the person who connected it; `shared` lets others in the workspace put agents and VMs on it. */
   node(nodeId: string) {
-    const r = this.db.prepare("SELECT id, workspace_id AS workspaceId, name, owner_id AS ownerId, shared, role FROM nodes WHERE id = ?").get(nodeId) as
-      | { id: string; workspaceId: string; name: string; ownerId: string | null; shared: number; role: DeviceRole | null }
+    const r = this.db.prepare("SELECT id, workspace_id AS workspaceId, name, owner_id AS ownerId, shared, role, kind FROM nodes WHERE id = ?").get(nodeId) as
+      | { id: string; workspaceId: string; name: string; ownerId: string | null; shared: number; role: DeviceRole | null; kind: DeviceKind | null }
       | undefined;
     return r && { ...r, shared: !!r.shared };
   }
@@ -258,6 +345,15 @@ export class Store {
 
   setNodeRole(nodeId: string, role: DeviceRole | null) {
     this.db.prepare("UPDATE nodes SET role = ? WHERE id = ?").run(role, nodeId);
+  }
+
+  /** What the device is for (server, compute, personal, thin); null goes back to being worked out. */
+  setNodeKind(nodeId: string, kind: DeviceKind | null) {
+    this.db.transaction(() => {
+      this.db.prepare("UPDATE nodes SET kind = ? WHERE id = ?").run(kind, nodeId);
+      // chats moved onto a device that is now thin fall back to their agent's own device (chat-placement nodeFor)
+      if (kind === "thin") this.db.prepare("DELETE FROM chat_placements WHERE node_id = ?").run(nodeId);
+    })();
   }
 
   setNodeCatalog(nodeId: string, catalog: HarnessCatalog[]) {
@@ -447,12 +543,18 @@ export class Store {
 
   // --- approvals ------------------------------------------------------------
 
-  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"] }): Approval {
+  createApproval(a: { workspaceId: string; agentId: string; channelId: string; threadId: string | null; summary: string; details: string; login?: Approval["login"]; flow?: Approval["flow"]; storage?: Approval["storage"]; device?: Approval["device"]; apple?: Approval["apple"]; mods?: Approval["mods"]; move?: Approval["move"]; mod?: Approval["mod"] & { package: unknown } }): Approval {
     const approvalId = id("apr");
     this.db
-      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null);
+      .prepare("INSERT INTO approvals (id, workspace_id, agent_id, channel_id, thread_id, summary, details, status, created_at, login_json, flow_json, storage_json, device_json, apple_json, mods_json, move_json, mod_json) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(approvalId, a.workspaceId, a.agentId, a.channelId, a.threadId, a.summary, a.details, now(), a.login ? JSON.stringify(a.login) : null, a.flow ? JSON.stringify(a.flow) : null, a.storage ? JSON.stringify(a.storage) : null, a.device ? JSON.stringify(a.device) : null, a.apple ? JSON.stringify(a.apple) : null, a.mods ? JSON.stringify(a.mods) : null, a.move ? JSON.stringify(a.move) : null, a.mod ? JSON.stringify(a.mod) : null);
     return this.approval(approvalId)!;
+  }
+
+  /** The package of a mod an agent asked for, as it was when it asked. */
+  approvalModPackage(approvalId: string): unknown {
+    const r = this.db.prepare("SELECT mod_json FROM approvals WHERE id = ?").get(approvalId) as { mod_json: string | null } | undefined;
+    return r?.mod_json ? JSON.parse(r.mod_json).package : null;
   }
 
   approval(approvalId: string): Approval | undefined {
@@ -962,8 +1064,14 @@ export class Store {
 
   /** The message in chat that shows an approval's card (its Approve / Deny), if one was posted. */
   approvalCard(approval: { id: string; channelId: string }): Message | undefined {
-    const rows = this.db.prepare("SELECT * FROM messages WHERE channel_id = ? AND deleted_at IS NULL AND parts_json LIKE ? ORDER BY created_at DESC LIMIT 5").all(approval.channelId, `%${approval.id}%`) as MessageRow[];
+    const rows = this.db.prepare("SELECT * FROM messages WHERE channel_id = ? AND deleted_at IS NULL AND parts_json LIKE ? ORDER BY created_at DESC LIMIT 5").all(approval.channelId, `%"approvalId":"${approval.id}"%`) as MessageRow[];
     return rows.map(toMessage).find((m) => m.parts.some((p) => p.type === "approval" && p.approvalId === approval.id));
+  }
+
+  /** When this agent last said something in this chat (or thread); null if it never has. */
+  lastSpoke(agentId: string, channelId: string, threadId: string | null): string | null {
+    const row = this.db.prepare("SELECT MAX(created_at) AS at FROM messages WHERE channel_id = ? AND thread_id IS ? AND author_kind = 'agent' AND author_id = ? AND deleted_at IS NULL").get(channelId, threadId, agentId) as { at: string | null };
+    return row.at;
   }
 
   /** Top-level messages of a channel (newest last), or replies in a thread when threadId is given. */
@@ -1072,6 +1180,7 @@ export class Store {
     this.db
       .prepare("INSERT INTO runs (id, agent_id, channel_id, thread_id, trigger_message_id, status, hop, discussion_id, phase, requested_by, kind, extra_json, created_at) VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)")
       .run(runId, r.agentId, r.channelId, r.threadId, r.triggerMessageId, r.hop, r.discussionId ?? null, r.phase ?? null, r.requestedBy ?? null, r.kind ?? null, extra, now());
+    this.runChanged(runId);
     return runId;
   }
 
@@ -1102,6 +1211,7 @@ export class Store {
   /** A waiting reply now answers `triggerMessageId`, with what it answered before folded in. */
   foldIntoRun(runId: string, triggerMessageId: string, extra: RunExtra) {
     this.db.prepare("UPDATE runs SET trigger_message_id = ?, extra_json = ? WHERE id = ? AND status = 'queued'").run(triggerMessageId, extraJson(extra), runId);
+    this.runChanged(runId);
   }
 
   /** Reply runs that took this message in (as their trigger or folded in), newest first. */
@@ -1161,11 +1271,30 @@ export class Store {
   setRunStatus(runId: string, status: "running" | "done" | "failed" | "cancelled", error?: string) {
     const finished = status === "running" ? null : now();
     this.db.prepare("UPDATE runs SET status = ?, error = ?, finished_at = ? WHERE id = ?").run(status, error ?? null, finished, runId);
+    this.runChanged(runId);
   }
 
   /** A run that never reached a device leaves no trace (a background check cancelled before it started). */
   deleteQueuedRun(runId: string) {
-    return this.db.prepare("DELETE FROM runs WHERE id = ? AND status = 'queued'").run(runId).changes > 0;
+    const run = this.run(runId);
+    const gone = this.db.prepare("DELETE FROM runs WHERE id = ? AND status = 'queued'").run(runId).changes > 0;
+    if (gone && run) this.onRunChanged?.(run);
+    return gone;
+  }
+
+  /** Runs handed to a device and not over, as far as the hub knows. `begun`: the device said something about it. */
+  runningRunsForNode(nodeId: string) {
+    return this.db
+      .prepare(
+        "SELECT r.id, a.name AS agentName, act.last_at > act.started_at AS begun FROM runs r JOIN agents a ON a.id = r.agent_id LEFT JOIN run_activity act ON act.run_id = r.id LEFT JOIN chat_placements p ON p.agent_id = r.agent_id AND p.channel_id = r.channel_id AND r.kind IS NULL WHERE COALESCE(p.node_id, a.node_id) = ? AND r.status = 'running' ORDER BY r.created_at",
+      )
+      .all(nodeId) as { id: string; agentName: string; begun: 0 | 1 | null }[];
+  }
+
+  /** A run that never reached its device waits to be sent again. */
+  requeueRun(runId: string) {
+    this.db.prepare("UPDATE runs SET status = 'queued' WHERE id = ? AND status = 'running'").run(runId);
+    this.runChanged(runId);
   }
 
   queuedRunsForNode(nodeId: string) {
@@ -1669,6 +1798,7 @@ type ApprovalRow = {
   device_json?: string | null;
   mods_json?: string | null;
   move_json?: string | null;
+  mod_json?: string | null;
 };
 
 function toApproval(r: ApprovalRow): Approval {
@@ -1692,6 +1822,8 @@ function toApproval(r: ApprovalRow): Approval {
     device: r.device_json ? JSON.parse(r.device_json) : null,
     mods: r.mods_json ? JSON.parse(r.mods_json) : null,
     move: r.move_json ? JSON.parse(r.move_json) : null,
+    // the package itself stays out of lists and events: the card's details already show its code
+    mod: r.mod_json ? (({ package: _package, ...rest }) => rest)(JSON.parse(r.mod_json)) : null,
   };
 }
 

@@ -248,7 +248,7 @@ export class Storage {
     if (c.loginItemId) {
       signIn = "password-manager";
       const source = this.hub.logins.status(workspaceId);
-      if (!source) throw new StorageError("No password manager is connected. Connect one in Settings → Logins, or use an app password.", 412);
+      if (!source) throw new StorageError("No password manager is connected. Connect one in Passwords, or use an app password.", 412);
       // a login is the call of whoever connected the password manager, or an owner
       if (source.connectedBy !== userId && this.hub.store.role(workspaceId, userId) !== "owner") throw new StorageError("Only whoever connected the password manager, or an owner, can use its logins for storage.", 403);
       username = (await this.hub.logins.credentials(workspaceId, c.loginItemId, null)).username;

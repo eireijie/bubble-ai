@@ -1,0 +1,45 @@
+{
+  "scope": "synthetic API and prompt context; no model inference",
+  "records": [
+    {
+      "name": "Alpha",
+      "harness": "claude-code",
+      "genericPersonalNoteReadable": true,
+      "genericPersonalNoteInRelevantContext": false
+    },
+    {
+      "name": "Beta",
+      "harness": "codex",
+      "genericPersonalNoteReadable": true,
+      "genericPersonalNoteInRelevantContext": false
+    },
+    {
+      "structuredPreferenceSaved": true
+    },
+    {
+      "name": "Alpha",
+      "harness": "claude-code",
+      "structuredPreferenceInContext": true
+    },
+    {
+      "name": "Beta",
+      "harness": "codex",
+      "structuredPreferenceInContext": true
+    },
+    {
+      "otherAgentReadBeforeShare": 403
+    },
+    {
+      "otherAgentReadAfterShare": 200
+    },
+    {
+      "pendingMemoryPassesBeforeRestart": 1,
+      "pendingMemoryPassesAfterRestart": 0
+    },
+    {
+      "genericNoteSurvivedRestart": true,
+      "structuredPreferenceSurvivedRestart": true,
+      "sharedPrivateNoteSurvivedRestart": true
+    }
+  ]
+}

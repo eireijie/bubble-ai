@@ -80,6 +80,7 @@ export class ChatPlacements {
     if (!node) throw new ComputerError(`There's no device called "${device}" you could move to. Your choices: ${nodes.map((n) => n.name).join(", ") || "none"}.`, 404);
     const now = this.nodeFor(agent, { ...run, agentId: agent.id });
     if (node.id === now) throw new ComputerError(`This chat already runs on ${node.name}.`, 409);
+    if (node.kind === "thin") throw new ComputerError(`${node.name} is a thin device, so chats can't move there.`, 409);
     if (!node.ownerId) throw new ComputerError(`${node.name} has no owner to ask.`, 409);
     const catalog = store.nodeCatalog(node.id);
     if (catalog.length && !catalog.some((h) => h.harness === agent.harness)) throw new ComputerError(`${harnessLabel(agent.harness)} isn't set up on ${node.name}, so you can't run there. The person can install it on ${node.name} first.`, 409);
@@ -98,6 +99,8 @@ export class ChatPlacements {
   decide(a: Approval, approve: boolean): string {
     const m = a.move!;
     if (!approve) return `Don't move this chat to ${m.deviceName}; keep working where you are.`;
+    // it may have been made thin since the card was asked
+    if (this.hub.store.node(m.nodeId)?.kind === "thin") return `Don't move this chat: ${m.deviceName} is a thin device now. Keep working where you are.`;
     const agent = this.hub.store.agent(a.agentId);
     const fromId = agent ? this.nodeFor(agent, { agentId: a.agentId, channelId: a.channelId }) : null;
     const from = fromId ? (this.hub.store.node(fromId)?.name ?? "") : "";

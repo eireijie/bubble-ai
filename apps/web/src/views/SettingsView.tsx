@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { LearnPage } from "../components/tour/Learn.tsx";
 import { useStore } from "../store.ts";
-import { go, href, useRoute, type SettingsPage } from "../router.ts";
+import { go, goBack, href, useRoute, type SettingsPage } from "../router.ts";
 import { cx } from "../components/ui.tsx";
 import { useInPopup } from "../components/SettingsDialog.tsx";
 import { OrgList } from "../components/OrgSwitcher.tsx";
@@ -21,7 +21,7 @@ import { MemoryFolderPage, ObsidianPage } from "./settings/memory.tsx";
 import { SkillsPage } from "./settings/skills.tsx";
 import { OutsideApps } from "./settings/devices.tsx";
 import { PhonePairing } from "./settings/mobile.tsx";
-import { LoginsPage } from "./settings/logins.tsx";
+import { PasskeysPage } from "./settings/passkeys.tsx";
 import { UsagePage } from "./settings/usage.tsx";
 import { AskAndChanges } from "./settings/changes.tsx";
 import { AgentDefaultsPage } from "./settings/defaults.tsx";
@@ -56,7 +56,6 @@ const SHEETS: Record<string, () => ReactNode> = {
   asks: () => <AskBeforePage />,
   accounts: () => <ModelsPage />,
   usage: () => <UsagePage />,
-  logins: () => <LoginsPage />,
   outside: () => (
     <>
       <OutsideApps />
@@ -83,6 +82,7 @@ const SHEETS: Record<string, () => ReactNode> = {
   phone: () => <PhonePairing compact />,
   cloud: () => <OrgoPage />,
   password: () => <PasswordForm />,
+  passkeys: () => <PasskeysPage />,
   sessions: () => <SessionsPage />,
   people: () => <PeoplePage />,
   "memory-access": () => <MemoryRules />,
@@ -221,7 +221,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
 
   const pageBody = (p: Five) => (
     <FiveContext.Provider value={{ page: p, guest, features, landed: row && !sheet ? row.id : null, target }}>
-      <div data-tour="settings-page" className="space-y-4">{FIVE_PAGE[p]()}</div>
+      <div data-tour="settings-page" className="space-y-6">{FIVE_PAGE[p]()}</div>
     </FiveContext.Provider>
   );
   // a row that needs a Marketplace item (People needs Invite people) while it isn't added: the way to add it
@@ -295,7 +295,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
     );
 
   // phones: the settings sheet, then a page, then a sheet, each with Back
-  const back = !current ? onBack : away === "memory" ? () => go({ view: "vault", path: null }) : sheet && !away ? () => go({ view: "settings", page: FIVE_ROUTE[current] }) : () => go({ view: "settings", page: null });
+  const back = !current ? onBack : away === "memory" ? () => goBack({ view: "vault", path: null }) : sheet && !away ? () => goBack({ view: "settings", page: FIVE_ROUTE[current] }) : () => goBack({ view: "settings", page: null });
   if (fills) return <MarketplaceView section="installed" embedded onBack={back} />;
   if (!current)
     return (

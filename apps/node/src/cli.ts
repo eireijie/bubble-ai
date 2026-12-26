@@ -1,4 +1,5 @@
 #!/usr/bin/env -S npx tsx
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import { envVar } from "@bubble-ai/core";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -45,7 +46,7 @@ Usage:
       Get agent computers ready; asks before installing a VM engine.
   bubble-ai node start [--hub URL --token TOKEN] [--name NAME] [--dir DIR] [--allow-full-access]
       Connect with saved settings; the older --hub and --token flags still work.
-  bubble-ai node screen on|off|code|remote [off]
+  Personal-device screen control is not available in core.
       Control screen sharing and its code on this computer.
   bubble-ai node files on|off
       Let agents you allowed use files in your home folder here (on unless turned off).
@@ -53,12 +54,12 @@ Usage:
       Let agents set to full access (or their app's own "Bypass permissions") run any command and
       change any file on this computer. Off unless turned on here.
   bubble-ai node commands on|off
-      Let you start commands here from Bubble AI: terminals, command apps you add, a project's checks.
+      Let you start commands here from Bubble AI: an AI app's setup screen, command apps you add, a project's checks.
       Off unless turned on here.
   bubble-ai node folders [add|remove <folder>]
       Folders agents may change with their own tools at "Can edit files", besides their working folders.
-  bubble-ai node rustdesk [off]
-      Set up RustDesk to reach this computer from anywhere; its ID shows on this device's page.
+  Configure your own remote-desktop app outside Bubble AI.
+      Configure and authenticate your own app outside Bubble AI.
   bubble-ai node pause | bubble-ai node resume
       Pause or resume agents on this computer.
   bubble-ai migrate [--json]
@@ -71,8 +72,6 @@ Settings in DIR/node.json (all optional):
                  "acp:my-bot": { "label": "My bot", "command": "my-bot", "args": ["acp"] } }
       Change how an ACP harness starts here, or add your own ACP agent.
   "vmEngine": "podman"     use Podman instead of Docker for VMs
-  "shareScreen": true      what \`bubble-ai node screen on\` sets
-  "noScreen": true         never offer this device's own screen, even if shareScreen is on
   "shareFiles": false      what \`bubble-ai node files off\` sets
   "allowFullAccess": true  what \`bubble-ai node full-access on\` sets
   "ownCommands": true      what \`bubble-ai node commands on\` sets
@@ -221,8 +220,8 @@ if (values.help || !cmd) {
   }
   console.log(
     saved.ownCommands === true
-      ? "Commands from Bubble AI are on. You can open a terminal here, use command apps you added and run a project's checks. `bubble-ai node commands off` to stop it."
-      : `Commands from Bubble AI are off here${saved.allowFullAccess === true ? ", but full access is on, which allows them too" : ""}. \`bubble-ai node commands on\` to allow terminals, command apps you add and a project's checks.`,
+      ? "Commands from Bubble AI are on. You can open an AI app's setup screen here, use command apps you added and run a project's checks. `bubble-ai node commands off` to stop it."
+      : `Commands from Bubble AI are off here${saved.allowFullAccess === true ? ", but full access is on, which allows them too" : ""}. \`bubble-ai node commands on\` to allow AI apps' setup screens, command apps you add and a project's checks.`,
   );
   if (what && what !== "on" && what !== "off") process.exit(1);
 } else if (cmd === "node" && sub === "folders") {
@@ -331,82 +330,8 @@ async function pickCode(): Promise<NonNullable<NodeConfig["screenCode"]> | null>
 }
 
 /** `bubble-ai node screen on|off|code|remote`: everything about this device's own screen, decided here. */
-async function screen(what: string | undefined, arg: string | undefined) {
-  const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
-  const save = () => {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
-  };
-  const on = !!saved.shareScreen && !saved.noScreen;
-  const setUpRemote = async () => {
-    const rd = await setUpRemoteDesktop(dir, { ask: (q) => ask(q), run, say: (l) => console.log(l) });
-    if (!rd) return false;
-    saved.remoteDesktop = rd;
-    return true;
-  };
-
-  if (what === "off") {
-    saved.shareScreen = false;
-    save();
-    return console.log("This screen is off. Nobody in Bubble AI can see or use it.");
-  }
-
-  if (what === "on") {
-    saved.shareScreen = true;
-    delete saved.noScreen;
-    save();
-    console.log("This screen is on. In Bubble AI, only the person who connected this device can see or use it, and agents only if they run on this device.");
-    if (!saved.screenCode) {
-      console.log("\nPick a code. Opening this screen from Bubble AI will need it, so someone who gets into your Bubble AI account still can't see this computer.");
-      const code = await pickCode();
-      if (code) {
-        saved.screenCode = code;
-        save();
-        console.log(`   Done. You'll enter this ${code.kind === "pin" ? "PIN" : "password"} in Bubble AI to watch this screen.`);
-      } else console.log("   No code set, so your Bubble AI sign-in alone opens this screen. Pick one any time: bubble-ai node screen code");
-    }
-    if (!saved.remoteDesktop && remoteDesktopSupport().ok) {
-      console.log("");
-      if (await ask("Turn on Remote Desktop? Live view is much smoother, and it only listens on this computer.")) {
-        if (await setUpRemote()) {
-          save();
-          console.log("   Remote Desktop is on.");
-        }
-      } else console.log("   Live view uses screenshots. Turn Remote Desktop on any time: bubble-ai node screen remote");
-    }
-    return;
-  }
-
-  if (what === "code") {
-    if (arg === "off") {
-      delete saved.screenCode;
-      save();
-      return console.log("This screen has no code now: your Bubble AI sign-in alone opens it.");
-    }
-    const code = await pickCode();
-    if (!code) {
-      console.log(process.stdin.isTTY ? "The code didn't change." : "Run this in a terminal to pick a code.");
-      process.exit(1);
-    }
-    saved.screenCode = code;
-    save();
-    return console.log("New code saved. Anything the old one opened is closed now.");
-  }
-
-  if (what === "remote") {
-    if (arg === "off") {
-      delete saved.remoteDesktop;
-      save();
-      return console.log("Remote Desktop is off for Bubble AI; live view uses screenshots. (The VNC server stays installed; Bubble AI doesn't run or use it.)");
-    }
-    if (!(await setUpRemote())) process.exit(1);
-    save();
-    return console.log(on ? "Remote Desktop is on." : "Remote Desktop is set up. Turn the screen on to use it: bubble-ai node screen on");
-  }
-
-  console.log(`This screen is ${on ? "on" : "off"}${saved.screenCode ? `, opened with a ${saved.screenCode.kind === "pin" ? "PIN" : "password"}` : ", with no code"}${saved.remoteDesktop ? ", with Remote Desktop" : ""}.`);
-  console.log("Use `bubble-ai node screen on|off`, `bubble-ai node screen code`, or `bubble-ai node screen remote`.");
-  process.exit(what ? 1 : 0);
+async function screen(_what: string | undefined, _arg: string | undefined) {
+  throw new Error(HOST_CONTROL_REMOVED);
 }
 
 /** `bubble-ai node rustdesk [off]`: set RustDesk up here and show its ID in Bubble AI, or stop showing it. */
@@ -424,28 +349,8 @@ async function remoteDesktopDoctor() {
   for (const line of lines) console.log(`  ${line}`);
 }
 
-async function rustdesk(what: string | undefined) {
-  const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
-  const save = () => {
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
-  };
-  if (what === "off") {
-    delete saved.rustdesk;
-    save();
-    return console.log("Bubble AI doesn't show this computer's RustDesk ID anymore. RustDesk itself stays installed and works as before.");
-  }
-  if (what) {
-    console.log("Use `bubble-ai node rustdesk` or `bubble-ai node rustdesk off`.");
-    process.exit(1);
-  }
-  // already set up: just make sure the ID is current
-  const known = saved.rustdesk && (await rustdeskInstalled()) ? await rustdeskId() : null;
-  const r = known ? { id: known } : await setUpRustdesk(dir, { ask: (q) => ask(q), run, say: (l) => console.log(l) });
-  if (!r) process.exit(1);
-  saved.rustdesk = r;
-  save();
-  console.log(known ? `RustDesk is set up. This computer's ID is ${formatRustdeskId(r.id)}.` : "RustDesk is set up. Its ID is on this device's page in Bubble AI (turn on the Remote desktop mod to see it).");
+async function rustdesk(_what: string | undefined) {
+  throw new Error("Configure and sign into your own remote-desktop app; Bubble AI no longer installs it.");
 }
 
 /** Run a command with the terminal attached, showing it first. */

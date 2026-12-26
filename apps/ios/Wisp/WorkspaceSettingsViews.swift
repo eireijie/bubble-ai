@@ -381,7 +381,7 @@ struct VoiceSettingsView: View {
           if needsOpenAI { FieldRow(title: "OpenAI key", subtitle: "OpenAI bills you for it", text: $openai, secure: true, id: "voice-openai") }
           if speak == "elevenlabs" { FieldRow(title: "ElevenLabs key", subtitle: "ElevenLabs bills you for it", text: $elevenlabs, secure: true, id: "voice-elevenlabs") }
         }
-        CardHint("Keys stay on your hub and are hidden when shown again. Clear a key and save to remove it.")
+        CardHint("Keys stay in your Bubble AI, hidden. Clear one and save to remove it.")
       }
       CardGroup {
         NavigationLink { VoiceTryOutView(speak: speak) } label: { RowLabel(title: "Try it out") }.accessibilityIdentifier("voice-try")

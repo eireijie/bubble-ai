@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CONNECTOR_CATALOG, builtInCommand, fillTemplate, looksLikeKey, type ConnectorSpec } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, HOST_CONTROL_REMOVED, builtInCommand, fillTemplate, looksLikeKey, type ConnectorSpec } from "@bubble-ai/core";
 import { NodeDaemon } from "../src/daemon.ts";
 import { hashCode } from "../src/screen-lock.ts";
 
@@ -28,39 +28,52 @@ const open = async (over: object = {}) => {
 };
 
 describe("a terminal on the device itself", () => {
-  it("stays closed on a sign-in alone, and says who can open it", async () => {
-    for (const over of [{}, { launch: "claude-code", settings: true }, { takeover: { agentId: "a", channelId: "c", threadId: null } }, { takeover: { agentId: "a", channelId: "c", threadId: null }, computer: { id: "v", kind: "vm", name: "vm", config: {} } }]) {
-      const r = await open(over);
-      expect(r).toMatchObject({ type: "term_closed" });
-      expect(r.error).toMatch(/^Commands from Bubble AI are off on desk\. .*Let Me Run Commands from Bubble AI/);
-    }
+  const setup = { launch: "claude-code", settings: true };
+  const takeover = { agentId: "a", channelId: "c", threadId: null };
+
+  it("an AI app's own setup screen stays closed on a sign-in alone, and says who can open it", async () => {
+    const r = await open(setup);
+    expect(r).toMatchObject({ type: "term_closed" });
+    expect(r.error).toMatch(/^Commands from Bubble AI are off on desk\. .*Let Me Run Commands from Bubble AI/);
     expect(attach).not.toHaveBeenCalled();
   });
 
   it("opens once someone there allowed it, for these commands or for any", async () => {
     for (const yes of [{ ownCommands: true }, { allowFullAccess: true }]) {
       node(yes);
-      expect(await open()).toMatchObject({ type: "term_ready" });
+      expect(await open(setup)).toMatchObject({ type: "term_ready" });
     }
     node({ ownCommands: "yes" });
-    expect(await open()).toMatchObject({ type: "term_closed" });
+    expect(await open(setup)).toMatchObject({ type: "term_closed" });
   });
 
-  it("opens with the screen's code, which is picked and checked there", async () => {
-    node({ screenCode: hashCode("pin", "482913") });
+  it("the yes opens no shell, and nobody takes an agent's keyboard", async () => {
+    node({ ownCommands: true, allowFullAccess: true });
+    for (const over of [{}, { launch: "claude-code" }, { settings: true }, { takeover }, { ...setup, takeover }, { takeover, computer: { id: "v", kind: "vm", name: "vm", config: {} } }]) expect(await open(over)).toMatchObject({ type: "term_closed", error: HOST_CONTROL_REMOVED });
+    expect(attach).not.toHaveBeenCalled();
+  });
+
+  it("a screen code left from before doesn't stand in for the yes, or get in its way", async () => {
+    const screenCode = hashCode("pin", "482913");
+    node({ screenCode });
     d.local = d.readLocal();
-    expect((await open()).error).toMatch(/PIN/);
-    expect(await open({ code: "482913" })).toMatchObject({ type: "term_ready" });
+    expect((await open({ ...setup, code: "482913" })).error).toMatch(/^Commands from Bubble AI are off/);
+    node({ screenCode, ownCommands: true });
+    expect(await open(setup)).toMatchObject({ type: "term_ready" });
   });
 
-  it("closes when it's turned off again", () => {
+  it("closes when it's turned off again", async () => {
     node({ ownCommands: true });
     d.onLocalChange();
+    await open(setup);
+    const key = attach.mock.calls.at(-1)![0] as string;
     d.terminals.killAll = vi.fn();
     d.deviceMcp.close = vi.fn(async () => {});
     node({ ownCommands: false });
     d.onLocalChange();
-    expect(d.terminals.killAll.mock.calls.map((c: string[]) => c[0])).toEqual(["dev:", "take:"]);
+    // by the name that screen was opened under
+    expect(d.terminals.killAll).toHaveBeenCalledOnce();
+    expect(key.startsWith(d.terminals.killAll.mock.calls[0][0])).toBe(true);
     expect(d.deviceMcp.close).toHaveBeenCalledOnce();
   });
 });

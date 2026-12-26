@@ -2,8 +2,16 @@
 // A stand-in for `codex app-server`: answers initialize, thread/start (or resume) and turn/start,
 // then plays a turn as notifications: a line of commentary, a tool that returns a picture, a
 // command, and the answer in pieces. FAKE_CODEX_MODE=no-server exits like a Codex without one.
+import fs from "node:fs";
 import readline from "node:readline";
 
+// FAKE_CODEX_REFUSES=a,b: those models aren't this account's; the one asked for is `-c model="x"`, else the config's
+const refuses = (process.env.FAKE_CODEX_REFUSES ?? "").split(",").filter(Boolean);
+if (process.argv[2] === "debug" && refuses.length) {
+  process.stdout.write(JSON.stringify({ models: [["gpt-c", 3], ["gpt-b", 1], ["gpt-hidden", 0], ["gpt-a", 2]].map(([slug, priority]) => ({ slug, priority, display_name: slug.toUpperCase(), visibility: slug === "gpt-hidden" ? "hide" : "list" })) }));
+  process.exit(0);
+}
+const asked = process.argv.map((a) => /^model="(.+)"$/.exec(a)?.[1]).find(Boolean) ?? process.env.FAKE_CODEX_DEFAULT;
 if (process.argv[2] !== "app-server" || process.env.FAKE_CODEX_MODE === "no-server") {
   process.stderr.write(`error: unrecognized subcommand '${process.argv[2]}'\n`);
   process.exit(2);
@@ -16,13 +24,31 @@ rl.on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method === "initialize") return send({ id: m.id, result: { userAgent: "fake" } });
   if (m.method === "thread/start" || m.method === "thread/resume") {
+    // FAKE_CODEX_SAVE=file: what the thread was started with, for a test to read
+    if (process.env.FAKE_CODEX_SAVE) fs.writeFileSync(process.env.FAKE_CODEX_SAVE, JSON.stringify(m.params));
     if (process.env.FAKE_CODEX_ARGS) send({ method: "fake/args", params: { argv: process.argv.slice(2), params: m.params } });
     send({ id: m.id, result: { thread: { id: m.params.threadId ?? thread } } });
     if (m.method === "thread/start") note("thread/started", { thread: { id: thread } });
     return;
   }
+  // FAKE_CODEX_MODE=steer: the turn waits for more words, then answers with them
+  if (m.method === "turn/steer") {
+    if (m.params.expectedTurnId !== "turn_1") return send({ id: m.id, error: { message: "no such turn" } });
+    send({ id: m.id, result: { turnId: "turn_1" } });
+    const t = { threadId: thread, turnId: "turn_1" };
+    note("item/completed", { ...t, item: { type: "agentMessage", id: "s1", text: `Heard: ${m.params.input[0].text}` } });
+    note("turn/completed", { threadId: thread, turn: { id: "turn_1", status: "completed", error: null } });
+    return;
+  }
   if (m.method === "turn/start") {
     send({ id: m.id, result: { turn: { id: "turn_1", status: "inProgress" } } });
+    if (process.env.FAKE_CODEX_MODE === "steer") return;
+    if (refuses.includes(asked)) {
+      const message = JSON.stringify({ type: "error", status: 400, error: { type: "invalid_request_error", message: `The '${asked}' model is not supported when using Codex with a ChatGPT account.`, code: "model_not_found" } });
+      note("error", { threadId: thread, error: { message }, willRetry: false });
+      note("turn/completed", { threadId: thread, turn: { id: "turn_1", status: "failed", error: { message } } });
+      return;
+    }
     const t = { threadId: thread, turnId: "turn_1" };
     note("item/started", { ...t, item: { type: "agentMessage", id: "a1", text: "" } });
     note("item/agentMessage/delta", { ...t, itemId: "a1", delta: "Looking " });

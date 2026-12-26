@@ -1,10 +1,12 @@
+import { sessionActive } from "./auth.ts";
 import crypto from "node:crypto";
 import WebSocket from "ws";
-import { ComputerAction, PAUSED_HOW, TRANSFER_ACTIONS, envVar, isTransientError, tunnelFrame, type Actor, type Computer, type ComputerController, type ComputerSpec, type NodeToHub, type OrgoConfig, type Screenshot } from "@bubble-ai/core";
+import { ComputerAction, HOST_CONTROL_REMOVED, isFileAction, PAUSED_HOW, TRANSFER_ACTIONS, envVar, isTransientError, tunnelFrame, type Actor, type Computer, type ComputerController, type ComputerSpec, type NodeToHub, type OrgoConfig, type Screenshot, type WindowPage } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import { OrgoClient } from "./orgo.ts";
 import { relayVnc } from "./vnc-relay.ts";
 import type { Hub } from "./hub.ts";
+import { SHARED_KEY, sharedComputers } from "./shared-computer.ts";
 
 import { computerDefaults } from "./policy.ts";
 import { featureOn } from "./features.ts";
@@ -46,9 +48,28 @@ export class ComputerError extends Error {
   }
 }
 
+/** The last thing an agent did on a computer. `point`: where its pointer is, as a fraction of the screen. */
+export interface ComputerActivity {
+  agentId: string;
+  text: string;
+  at: string;
+  point?: { x: number; y: number };
+}
+
+/** Where on the screen an action happened, 0 to 1 each way; null when it has no place, or doesn't say how big its picture was. */
+export function pointOf(action: ComputerAction): { x: number; y: number } | null {
+  const a = action as { x?: number; y?: number; toX?: number; toY?: number; space?: { width: number; height: number } };
+  const x = a.toX ?? a.x, y = a.toY ?? a.y;
+  if (x === undefined || y === undefined || !a.space?.width || !a.space.height) return null;
+  const part = (v: number) => Math.round(Math.max(0, Math.min(1, v)) * 1000) / 1000;
+  return { x: part(x / a.space.width), y: part(y / a.space.height) };
+}
+
 /** What browsers get: the stored computer plus who's on it and how to watch it. */
 export type ComputerView = Computer & {
   online: boolean;
+  /** not online, but the hub only just started and its device hasn't called in yet */
+  arriving?: boolean;
   /** a device's own screen: whose it is (only they see it) */
   ownerId: string | null;
   /** its device was paused there (`bubble-ai node pause`) */
@@ -58,7 +79,7 @@ export type ComputerView = Computer & {
   transport: "vnc" | "frames";
   agents: string[];
   /** the last thing an agent did on it, for "Working" badges */
-  activity: { agentId: string; text: string; at: string } | null;
+  activity: ComputerActivity | null;
   /**
    * The shared computer, when it gives each agent a screen of its own: the agents whose screen is up
    * now. Absent where agents share one screen (any other computer, or an older VM image).
@@ -78,9 +99,12 @@ interface Frame {
   width: number;
   height: number;
   at: number;
+  /** an agent's own window: the page in front */
+  page?: WindowPage;
 }
 
 interface Ticket {
+  sessionHash?: string;
   id: string;
   computerId: string;
   /** the screen's code, for the device to check again when the viewer connects; kept for the ticket's minute only */
@@ -107,7 +131,8 @@ export class Computers {
   /** browser VNC sockets by tunnel id, for tunnels through a device */
   private tunnels = new Map<string, { socket: WebSocket; nodeId: string; computerId: string; ready: boolean; queue: Uint8Array[] }>();
   private tickets = new Map<string, Ticket>();
-  private activity = new Map<string, { agentId: string; text: string; at: string }>();
+  private sessionViews = new Map<WebSocket, Ticket>();
+  private activity = new Map<string, ComputerActivity>();
   private lastBroadcast = new Map<string, number>();
   private lastLog = new Map<string, { who: string; text: string; at: number }>();
   /** when each computer was last used, and how many actions on it are under way, for stopping idle VMs */
@@ -142,6 +167,7 @@ export class Computers {
   // --- views ------------------------------------------------------------------------------------
 
   transport(c: Computer): "vnc" | "frames" {
+    if (c.kind === "window") return "frames";
     return c.kind === "device" && !c.config.vncPort && !this.screenCaps(c)?.remote ? "frames" : "vnc";
   }
 
@@ -161,6 +187,7 @@ export class Computers {
    * the device may make sooner. Screens without a code open as they always have.
    */
   async unlockScreen(c: Computer, purpose: string, code: string | undefined, until: number): Promise<number> {
+    if (c.kind === "device") throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     const kind = this.codeKind(c);
     if (!kind) return until;
     const label = kind === "pin" ? "PIN" : "password";
@@ -208,11 +235,12 @@ export class Computers {
    * Can this person work it: take control, watch it live, type, run commands and move files? A
    * device's own screen: its owner. A VM: whoever connected the device it runs on, or anyone once
    * they've shared that device (Devices). VMs carry their device owner's sign-ins, so a member
-   * can't get into a VM on someone else's device unless that person chose to share it.
+   * can't get into a VM on someone else's device unless that person chose to share it. An agent's
+   * own window there: the same.
    */
   canUse(c: Computer, userId: string): boolean {
     if (!this.canSee(c, userId)) return false;
-    if (c.kind !== "vm") return true;
+    if (c.kind !== "vm" && c.kind !== "window") return true;
     const node = c.nodeId ? this.hub.store.node(c.nodeId) : undefined;
     if (node?.ownerId) return node.ownerId === userId || node.shared;
     return this.hub.store.role(c.workspaceId, userId) === "owner";
@@ -224,6 +252,7 @@ export class Computers {
    * the workspace's, so its owners.
    */
   canUseShell(c: Computer, userId: string): boolean {
+    if (c.kind === "device" || c.kind === "window") return false;
     if (!featureOn(this.hub.store, c.workspaceId, "code") || !this.canUse(c, userId)) return false;
     if (c.kind === "orgo") return this.hub.store.role(c.workspaceId, userId) === "owner";
     const node = c.nodeId ? this.hub.store.node(c.nodeId) : undefined;
@@ -247,6 +276,7 @@ export class Computers {
       code: this.codeKind(c),
       paused: this.hub.isNodePaused(c.nodeId),
       online: this.online(c),
+      ...(this.hub.isNodeArriving(c.nodeId) ? { arriving: true } : {}),
       transport: this.transport(c),
       agents: this.hub.store.agentsOnComputer(c.id).map((a) => a.id),
       activity: this.activity.get(c.id) ?? null,
@@ -297,7 +327,7 @@ export class Computers {
 
   private begin(comp: Computer) {
     const { store } = this.hub;
-    store.updateComputer(comp.id, { status: "starting", statusText: comp.kind === "vm" ? "Setting up the VM…" : "Starting…" });
+    store.updateComputer(comp.id, { status: "starting", statusText: comp.kind === "vm" ? "Setting up the VM…" : comp.kind === "window" ? "Opening…" : "Starting…" });
     this.changed(comp.id);
     this.act(comp, { action: "start" }, { kind: "user", id: "system" }).then(
       () => this.started(comp.id),
@@ -354,7 +384,7 @@ export class Computers {
   onStatus(computerId: string, status: Computer["status"], text: string) {
     const c = this.hub.store.computer(computerId);
     if (!c) return;
-    if (status === "error" && c.kind === "vm") return this.startFailed(c.id, text || "it couldn't start");
+    if (status === "error" && (c.kind === "vm" || c.kind === "window")) return this.startFailed(c.id, text || "it couldn't start");
     if (status === "ready") {
       this.startFailures.delete(c.id);
       this.cancelRetry(c.id);
@@ -413,6 +443,7 @@ export class Computers {
   /** `borrowed`: an agent using a person's own computer they allowed it ("Use my computers", device-use.ts), already checked. */
   /** `screen`: a person (or a thumbnail) acting on that agent's own screen on the shared computer; an agent always acts on its own. */
   async act(c: Computer, action: ComputerAction, by: Actor, opts: { timeoutMs?: number; requester?: string | null; borrowed?: boolean; screen?: string } = {}): Promise<unknown> {
+    if (c.kind === "device" && !isFileAction(action)) throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     const ctl = this.control.get(c.id);
     const transfer = (TRANSFER_ACTIONS as readonly string[]).includes(action.action);
     // moving files and clipboard text doesn't need control: it doesn't touch the screen
@@ -445,9 +476,9 @@ export class Computers {
     const use = !(by.kind === "user" && by.id === "system" && (action.action === "status" || action.action === "screenshot")) && action.action !== "stop" && action.action !== "destroy";
     if (use) this.used(c.id, +1);
     // an agent waiting on a VM that's off hears why, once it's been a moment
-    const note = by.kind === "agent" && use && c.kind === "vm" && this.hub.store.computer(c.id)?.status !== "ready" ? setTimeout(() => {
+    const note = by.kind === "agent" && use && (c.kind === "vm" || c.kind === "window") && this.hub.store.computer(c.id)?.status !== "ready" ? setTimeout(() => {
       const run = this.hub.currentRun(by.id);
-      if (run && this.hub.store.computer(c.id)?.status !== "ready") this.hub.runStatus(run.id, "Starting the computer…");
+      if (run && this.hub.store.computer(c.id)?.status !== "ready") this.hub.runStatus(run.id, c.kind === "window" ? "Opening its window…" : "Starting the computer…");
     }, STARTING_NOTE_MS) : null;
     try {
       return await this.perform(c, action, by, timeoutMs, transfer, opts.screen);
@@ -501,10 +532,10 @@ export class Computers {
     return this.hub.store.agentsOnComputer(c.id).some((a) => !!this.hub.currentRun(a.id));
   }
 
-  /** Stop VMs nobody has used for IDLE_STOP_MS. Returns the ones it stopped (for tests). */
+  /** Stop VMs and agents' windows nobody has used for IDLE_STOP_MS. Returns the ones it stopped (for tests). */
   stopIdle(at = Date.now()): string[] {
     const stopped: string[] = [];
-    const rows = this.hub.store.db.prepare("SELECT id FROM computers WHERE kind = 'vm' AND status = 'ready'").all() as { id: string }[];
+    const rows = this.hub.store.db.prepare("SELECT id FROM computers WHERE kind IN ('vm', 'window') AND status = 'ready'").all() as { id: string }[];
     for (const { id: computerId } of rows) {
       const c = this.hub.store.computer(computerId);
       if (!c || !c.nodeId || !this.hub.isNodeOnline(c.nodeId)) continue;
@@ -548,12 +579,14 @@ export class Computers {
     }
     if (action.action === "screenshot") {
       const s = result as Screenshot;
-      const frame = { image: s.image, width: s.width, height: s.height, at: Date.now() };
+      const frame = { image: s.image, width: s.width, height: s.height, at: Date.now(), ...(s.page ? { page: s.page } : {}) };
       if (screen && this.ownScreens(c)) this.agentFrames.set(`${c.id}\n${screen}`, frame);
       else this.frames.set(c.id, frame);
     }
     if (by.kind === "agent") {
-      this.activity.set(c.id, { agentId: by.id, text: describe(action), at: now() });
+      // looking doesn't move its pointer: it stays where it last clicked
+      const point = pointOf(action) ?? this.activity.get(c.id)?.point;
+      this.activity.set(c.id, { agentId: by.id, text: describe(action), at: now(), ...(point ? { point } : {}) });
       this.changed(c.id, true);
       // on a person's own screen even looking is worth recording
       if (action.action !== "status" && (action.action !== "screenshot" || c.kind === "device")) this.log(c, by, describe(action));
@@ -578,7 +611,7 @@ export class Computers {
     // its files and clipboard go through the agent's own folder on the device, not Bubble AI's file transfer
     if ((TRANSFER_ACTIONS as readonly string[]).includes(action.action)) throw new ComputerError(`${c.name} is ${name}'s own screen; its files and clipboard stay with ${name}. Use the screen, or ask ${name} in chat for a file.`, 403);
     // an agent running elsewhere uses it only when its owner allowed that (Use my computers)
-    const why = borrowed ? null : this.whyNotOnDevice(c, by.id);
+    const why = borrowed || isFileAction(action) ? null : this.whyNotOnDevice(c, by.id);
     if (why) throw new ComputerError(why, 403);
     if (!owner || requester !== owner) throw new ComputerError(`${c.name} is ${name}'s own screen, so you can only use it for things ${name} asked for. Use a VM for this instead.`, 403);
   }
@@ -586,12 +619,7 @@ export class Computers {
   /** Why this agent can't have a device's screen as its computer, or null when it can: it has to run on that device. */
   whyNotOnDevice(c: Pick<Computer, "kind" | "name" | "nodeId">, agentId: string | null, nodeId?: string | null): string | null {
     if (c.kind !== "device") return null;
-    const agent = agentId ? this.hub.store.agent(agentId) : undefined;
-    const runsOn = nodeId !== undefined ? nodeId : agent?.nodeId;
-    if (runsOn && runsOn === c.nodeId) return null;
-    // or its owner let this agent use it (Use my computers): it works there from where its AI runs
-    if (agent && c.nodeId && agent.settings.useDevices?.[c.nodeId]) return null;
-    return `${c.name} is a person's own computer. Only agents that run on it can use its screen; to have an agent work there, run the agent on ${c.name}, or let it use ${c.name} (Use my computers, on its Computer page).`;
+    return HOST_CONTROL_REMOVED;
   }
 
   /** Add a line to the computer's activity, folding repeats of the same thing into one. */
@@ -628,11 +656,12 @@ export class Computers {
 
   /** The screen as it looks now (or within `maxAgeMs`), for thumbnails. */
   async latest(c: Computer, maxAgeMs = 5000): Promise<Frame> {
+    if (c.kind === "device") throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     // a screen with a code is asked every time, so a picture from while it was open isn't served once it's closed
     const f = this.codeKind(c) ? undefined : this.frames.get(c.id);
     if (f && Date.now() - f.at < maxAgeMs) return f;
-    // a VM that's off isn't started for a thumbnail: its last picture, or none
-    if (c.kind === "vm" && c.status !== "ready") {
+    // a VM (or an agent's window) that's off isn't started for a thumbnail: its last picture, or none
+    if ((c.kind === "vm" || c.kind === "window") && c.status !== "ready") {
       if (f) return f;
       throw new ComputerError(`${c.name} is off. It starts when it's needed.`, 409);
     }
@@ -655,6 +684,7 @@ export class Computers {
   }
 
   take(c: Computer, userId: string, screen?: string) {
+    if (c.kind === "device") throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     if (!this.canSee(c, userId)) throw new ComputerError("only its owner can use this screen", 403);
     if (!this.canUse(c, userId)) throw new ComputerError(this.notYours(c), 403);
     const cur = this.control.get(c.id);
@@ -733,6 +763,7 @@ export class Computers {
   }
 
   private sweep() {
+    this.disconnectRevokedSessions();
     this.stopIdle();
     for (const [computerId, ctl] of this.control) {
       const ws = this.hub.store.computer(computerId)?.workspaceId;
@@ -759,17 +790,19 @@ export class Computers {
    * A one-time link to watch a computer. A device's own screen with a code opens with the code
    * first, while the viewer watches; the device checks it again when the viewer connects.
    */
-  async ticket(c: Computer, userId: string, code?: string, screen?: string): Promise<string> {
+  async ticket(c: Computer, userId: string, code?: string, screen?: string, sessionHash?: string): Promise<string> {
+    if (c.kind === "device") throw new ComputerError(HOST_CONTROL_REMOVED, 410);
     if (!this.canSee(c, userId)) throw new ComputerError("only its owner can watch this screen", 403);
-    // a live VNC view carries keys and clicks whatever the page shows, so it's for people who can use it
-    if (this.transport(c) === "vnc" && !this.canUse(c, userId)) throw new ComputerError(this.notYours(c), 403);
+    // a live VNC view carries keys and clicks whatever the page shows, and an agent's window shows
+    // what its sign-ins open: watching is for people who can use it
+    if (!this.canUse(c, userId)) throw new ComputerError(this.notYours(c), 403);
     const t = crypto.randomBytes(24).toString("base64url");
     const locked = !!this.codeKind(c);
     if (locked) await this.unlockScreen(c, `view:${t}`, code, Date.now() + VIEW_UNLOCK_MS);
     this.log(c, { kind: "user", id: userId }, "Opened the live view");
     // an agent's own screen only on the shared computer (a VM's VNC, never a device's)
     const own = screen && c.kind === "vm" && (c.config as { shared?: boolean }).shared ? screen : undefined;
-    this.tickets.set(t, { id: t, computerId: c.id, userId, workspaceId: c.workspaceId, kind: this.transport(c), code: locked ? code : undefined, expires: Date.now() + TICKET_MS, ...(own ? { screen: own } : {}) });
+    this.tickets.set(t, { sessionHash, id: t, computerId: c.id, userId, workspaceId: c.workspaceId, kind: this.transport(c), code: locked ? code : undefined, expires: Date.now() + TICKET_MS, ...(own ? { screen: own } : {}) });
     return t;
   }
 
@@ -778,9 +811,28 @@ export class Computers {
     if (!t) return null;
     this.tickets.delete(ticket!);
     const c = this.hub.store.computer(computerId);
-    if (t.expires < Date.now() || t.computerId !== computerId || !c || !this.canSee(c, t.userId)) return null;
-    if (t.kind === "vnc" && !this.canUse(c, t.userId)) return null;
+    if ((t.sessionHash && !sessionActive(this.hub.store.db, t.sessionHash, t.userId, t.workspaceId)) || t.expires < Date.now() || t.computerId !== computerId || !c || c.kind === "device" || !this.canSee(c, t.userId)) return null;
+    if (!this.canUse(c, t.userId)) return null;
     return t;
+  }
+
+  trackSession(socket: WebSocket, ticket: Ticket) {
+    this.sessionViews.set(socket, ticket);
+    socket.on("close", () => this.sessionViews.delete(socket));
+  }
+
+  disconnectRevokedSessions(userId?: string) {
+    for (const [socket, ticket] of this.sessionViews) {
+      if ((userId && userId !== ticket.userId) || !ticket.sessionHash || sessionActive(this.hub.store.db, ticket.sessionHash, ticket.userId, ticket.workspaceId)) continue;
+      this.sessionViews.delete(socket);
+      socket.close(4401, "session revoked");
+    }
+    for (const [key, ticket] of this.tickets) {
+      if (!ticket.sessionHash || sessionActive(this.hub.store.db, ticket.sessionHash, ticket.userId, ticket.workspaceId)) continue;
+      this.tickets.delete(key);
+      const c = this.hub.store.computer(ticket.computerId);
+      if (c) this.viewerGone(c, ticket);
+    }
   }
 
   /** The viewer a ticket was for left: what its code opened closes. */
@@ -790,7 +842,7 @@ export class Computers {
 
   /** A browser watching a screen through frames; it can send input once it has control. */
   addFrameViewer(c: Computer, socket: WebSocket, userId: string) {
-    if (!this.canSee(c, userId)) return socket.close(4403, "forbidden");
+    if (c.kind === "device" || !this.canWatchFrames(c, userId)) return socket.close(4403, "forbidden");
     const viewer = { socket, userId };
     let set = this.viewers.get(c.id);
     if (!set) this.viewers.set(c.id, (set = new Set()));
@@ -798,7 +850,7 @@ export class Computers {
     send(socket, { type: "computer", computer: this.view(c) });
     const f = this.frames.get(c.id);
     if (f) send(socket, { type: "frame", ...f });
-    if (set.size === 1 && c.nodeId) this.hub.sendToNode(c.nodeId, { type: "screen_watch", computer: this.spec(c), on: true, fps: 2 });
+    if (set.size === 1 && c.nodeId) this.watchFrames(c, c.nodeId);
 
     socket.on("message", (raw) => {
       let msg: any;
@@ -824,13 +876,23 @@ export class Computers {
     });
   }
 
+  /** An agent's window shows what its sign-ins open, so live it's for people who can use it. */
+  private canWatchFrames(c: Computer, userId: string): boolean {
+    return c.kind === "window" ? this.canUse(c, userId) : this.canSee(c, userId);
+  }
+
+  /** Ask a device for a screen as pictures. A window is always watched this way, so it gets more of them. */
+  private watchFrames(c: Computer, nodeId: string) {
+    this.hub.sendToNode(nodeId, { type: "screen_watch", computer: this.spec(c), on: true, fps: c.kind === "window" ? 5 : 2 });
+  }
+
   onFrame(nodeId: string, msg: Extract<NodeToHub, { type: "screen_frame" }>) {
     const c = this.hub.store.computer(msg.computerId);
     if (!c || c.nodeId !== nodeId) return;
-    const frame = { image: msg.image, width: msg.width, height: msg.height, at: Date.now() };
+    const frame = { image: msg.image, width: msg.width, height: msg.height, at: Date.now(), ...(msg.page ? { page: msg.page } : {}) };
     this.frames.set(c.id, frame);
     for (const v of this.viewers.get(c.id) ?? []) {
-      if (this.canSee(c, v.userId)) send(v.socket, { type: "frame", ...frame });
+      if (this.canWatchFrames(c, v.userId)) send(v.socket, { type: "frame", ...frame });
       else v.socket.close(4403, "forbidden");
     }
   }
@@ -893,7 +955,10 @@ export class Computers {
   /** A device came back: resume streaming to anyone still watching. */
   nodeBack(nodeId: string) {
     for (const c of this.hub.store.computersOnNode(nodeId)) {
-      if (this.viewers.get(c.id)?.size) this.hub.sendToNode(nodeId, { type: "screen_watch", computer: this.spec(c), on: true, fps: 2 });
+      if (this.viewers.get(c.id)?.size) this.watchFrames(c, nodeId);
+      // a restarted device closed its agents' windows without being able to say so
+      if (c.kind === "window" && c.status !== "stopped")
+        this.act(c, { action: "status" }, { kind: "user", id: "system" }).then((s) => this.onStatus(c.id, (s as { status: Computer["status"] }).status, ""), () => {});
       this.changed(c.id);
     }
   }
@@ -943,6 +1008,8 @@ export class Computers {
     for (const v of this.viewers.get(c.id) ?? []) v.socket.close(4404, "removed");
     this.viewers.delete(c.id);
     this.hub.store.deleteComputer(c.id);
+    // the default shared computer is gone: the next one takes over (or none); agents on it were already unset by deleteComputer
+    if (this.hub.store.setting(c.workspaceId, SHARED_KEY) === c.id) this.hub.store.setSetting(c.workspaceId, SHARED_KEY, sharedComputers(this.hub.store, c.workspaceId)[0]?.id ?? null);
     this.hub.broadcast(c.workspaceId, { type: "computer_removed", computerId: c.id });
   }
 }

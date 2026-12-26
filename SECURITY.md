@@ -21,4 +21,4 @@ Things like:
 - Anyone without an account reaching the hub's API, live views or files
 - Prompt injection that makes an agent act outside what the person asked, where Bubble AI could reasonably have stopped it
 
-Running a hub on the open internet without HTTPS, or giving an agent **Full access** on a device started with `--allow-full-access`, are choices people make knowingly; see [docs/deploy.md](docs/deploy.md) and [docs/computers.md](docs/computers.md).
+Running a hub on the open internet without HTTPS, or giving an agent **Full access** on a device where someone allowed it, are choices people make knowingly; see [docs/deploy.md](docs/deploy.md) and [docs/computers.md](docs/computers.md).

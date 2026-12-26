@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
-import { ArrowUp, Keyboard, Square } from "lucide-react";
+import { ArrowUp, Square } from "lucide-react";
 import type { Agent, Approval } from "@bubble-ai/core";
 import { api } from "../api.ts";
-import { TerminalPane, type ShellTarget } from "../components/TerminalPane.tsx";
+import { type ShellTarget } from "../components/TerminalPane.tsx";
 import { agentColor, cx } from "../components/ui.tsx";
 import { inkOn } from "../chatTint.ts";
 import { useStore } from "../store.ts";
@@ -15,7 +15,6 @@ import { paneState, useAgentLines, type CodeTask, type LineKind, type PaneState 
  */
 
 /** The harnesses whose session can be taken over (the device resumes it in a terminal). */
-const TAKEOVER = new Set(["claude-code", "codex"]);
 
 /** The agent's own piece of the task, else the whole task. */
 export function pieceOf(task: CodeTask, agentId: string) {
@@ -64,34 +63,6 @@ export function AgentPane({
   shell?: ShellTarget;
 }) {
   const { lines, writing, runId } = useAgentLines(task, agent);
-  const meId = useStore((s) => s.me?.user.id);
-  const holder = useStore((s) => s.keyboard[agent.id]);
-  const holderName = useStore((s) => (!holder ? null : holder === meId ? "You" : (s.members.find((m) => m.id === holder)?.name ?? "Someone")));
-  const [taking, setTaking] = useState(false);
-  const piece = pieceOf(task, agent.id);
-  const canTake = !!shell && TAKEOVER.has(agent.harness) && !!piece.threadId && (!holder || holder === meId);
-  const mineNow = taking || (!!holder && holder === meId);
-  // handed back somewhere else (another tab, or the hub after you left): back to watching
-  const had = useRef(holder);
-  useEffect(() => {
-    if (had.current === meId && !holder) setTaking(false);
-    had.current = holder;
-  }, [holder, meId]);
-  const handBack = () => {
-    setTaking(false);
-    void api("DELETE", `/api/agents/${agent.id}/keyboard`).catch(() => {});
-  };
-  // ⌘⇧K / ⌘⇧H from the view, for the focused pane
-  useEffect(() => {
-    if (!focused) return;
-    const on = (e: Event) => {
-      const what = (e as CustomEvent<string>).detail;
-      if (what === "take" && canTake && !mineNow) setTaking(true);
-      else if (what === "back" && mineNow) handBack();
-    };
-    window.addEventListener("wisp-code-keyboard", on);
-    return () => window.removeEventListener("wisp-code-keyboard", on);
-  });
   const approvals = useStore((s) => s.approvals);
   const state = paneState(task, agent.id, approvals, !!runId);
   const color = agentColor(agent);
@@ -106,22 +77,6 @@ export function AgentPane({
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [lines.length, writing, asks.length]);
 
-  if (mineNow && shell)
-    return (
-      <div style={style} className="grid min-h-0 min-w-0">
-        <TerminalPane
-          target={shell}
-          session={`${agent.handle}, your keyboard`}
-          title={agent.name}
-          closeLabel="Hand back"
-          focused={focused}
-          onFocus={onFocus}
-          onClose={handBack}
-          open={(code) => api<{ url: string }>("POST", `/api/agents/${agent.id}/keyboard`, { taskId: task.root.id, code })}
-        />
-      </div>
-    );
-
   return (
     <section
       onMouseDown={onFocus}
@@ -133,20 +88,10 @@ export function AgentPane({
         <GhostIcon color={color} />
         <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-[#f2f2f4]">{agent.name}</span>
         <span className={cx("inline-flex items-center gap-1.5 whitespace-nowrap text-[11px]", state === "needs" ? "text-[#ffb340]" : "text-[#a1a1aa]")}>
-          <span className={cx("h-[7px] w-[7px] rounded-full", state === "working" && "m-code-pulse")} style={{ background: holder ? "#c08cff" : STATE_COLOR[state] }} />
-          {holder ? `${holderName} has the keyboard` : STATE_LABEL[state]}
+          <span className={cx("h-[7px] w-[7px] rounded-full", state === "working" && "m-code-pulse")} style={{ background: STATE_COLOR[state] }} />
+          {STATE_LABEL[state]}
         </span>
-        {canTake && (
-          <button
-            type="button"
-            onClick={() => setTaking(true)}
-            aria-label={`Take ${agent.name}'s keyboard`}
-            title="Take the keyboard (⌘⇧K)"
-            className="-mr-1 grid h-6 w-6 place-items-center rounded-md text-[#8e8e96] transition-colors hover:bg-white/[.06] hover:text-[#f2f2f4]"
-          >
-            <Keyboard size={14} strokeWidth={1.75} />
-          </button>
-        )}
+
       </header>
       <div
         ref={scroller}

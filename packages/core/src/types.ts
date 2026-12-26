@@ -106,6 +106,12 @@ export interface AgentSettings {
    * Bubble AI's screen switch and approval cards.
    */
   ownPlugins?: boolean;
+  /**
+   * May this agent make sub-agents for its own work? `true`: yes, even if no agent made it (the depth
+   * and workspace limits still apply); `false`: never (a lead may still create agents for its team);
+   * unset or null: the workspace's Settings → Agents choice.
+   */
+  subAgents?: boolean | null;
   /** how its ghost looks; unset = a default derived from its handle */
   appearance?: import("./appearance.ts").GhostAppearance;
   /** Voice IDs per speech engine; unset voices are derived from the agent handle. */
@@ -176,6 +182,9 @@ export interface AgentSetup {
   startedAt: string;
   /** the hello Bubble AI wrote for it */
   greetingId?: string;
+  /** A real model wrote the greeting; a scripted welcome never proves readiness. */
+  greetingVerified?: boolean;
+  greetingRoute?: string;
   /** what the person wrote during setup, in order */
   replies: string[];
   /** each step the agent finished (setup_step), with a one-line summary */
@@ -582,6 +591,8 @@ export interface Approval {
   mods?: { mods: Partial<Record<import("./features.ts").FeatureKey, boolean>>; requestedBy: string } | null;
   /** set when an agent asks to move this chat to another device (its harness runs there from then on) */
   move?: ChatMoveRequest | null;
+  /** set when an agent asks to add or update a community mod it wrote: an owner decides */
+  mod?: import("./mods.ts").ModProposal | null;
 }
 
 /** An agent asking to run this chat on another device; only that device's owner answers. */

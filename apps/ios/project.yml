@@ -10,15 +10,18 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    # Bubble AI and its tests do not declare App Intents.
-    LM_SKIP_METADATA_EXTRACTION: YES
+    # the widgets' buttons and pickers are App Intents: their metadata has to be extracted
+    LM_SKIP_METADATA_EXTRACTION: NO
     MARKETING_VERSION: "0.1.17"
     CURRENT_PROJECT_VERSION: "1"
 targets:
   Wisp:
     type: application
     platform: iOS
-    sources: [Wisp]
+    # WidgetShared and WidgetViews are also what the widget extension compiles
+    sources: [Wisp, WidgetShared, WidgetViews]
+    dependencies:
+      - target: WispWidgets
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.bubbleai.ios
@@ -58,7 +61,47 @@ targets:
             CFBundleURLSchemes: [wisp, warren]
         # the Apple mod: a silent push asks where the phone is; places wake the app when you arrive or leave
         UIBackgroundModes: [location, remote-notification]
+        # an agent's long job can show on the Lock Screen and in the Dynamic Island
+        NSSupportsLiveActivities: true
+        # where the widget-only token is kept, so the widgets can read it
+        BubbleKeychainGroup: $(AppIdentifierPrefix)ai.bubbleai.shared
         # self-hosted hubs are often plain http on a home network or a Tailscale address
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+  # Home Screen and Lock Screen widgets, and the Live Activity. An extension has a small memory limit, so it
+  # compiles only the few drawing files a still bubble needs.
+  WispWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - WispWidgets
+      - WidgetViews
+      - WidgetShared
+      - Wisp/BubbleShape.swift
+      - Wisp/BubbleEyes.swift
+      - Wisp/BubbleExpr.swift
+      - Wisp/BubbleRim.swift
+      - Wisp/Palette.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.bubbleai.ios.widgets
+        PRODUCT_NAME: WispWidgets
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 388D9S7Y7P
+        CODE_SIGN_ENTITLEMENTS: WispWidgets/WispWidgets.entitlements
+    info:
+      path: WispWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Bubble AI
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+        BubbleKeychainGroup: $(AppIdentifierPrefix)ai.bubbleai.shared
+        # the same as the app: self-hosted hubs are often plain http
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
@@ -90,6 +133,7 @@ schemes:
     build:
       targets:
         Wisp: all
+        WispWidgets: all
     test:
       targets: [WispTests, WispUITests]
       environmentVariables:

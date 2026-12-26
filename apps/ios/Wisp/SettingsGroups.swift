@@ -28,6 +28,9 @@ struct PreferencesSettingsPage: View {
       CardGroup {
         SettingsLink(title: "Profile", symbol: "person.crop.circle", id: "settings-profile") { ProfileSettingsView() }
         SettingsLink(title: "Notifications", symbol: "bell", id: "settings-notifications") { NotificationSettingsView() }
+        if store.role != "guest" {
+          SettingsLink(title: "Widgets", symbol: "square.grid.2x2", id: "settings-widgets") { WidgetsSettingsView() }
+        }
         SettingsLink(title: "Appearance", symbol: "circle.lefthalf.filled", value: AppTheme.named(theme).name, id: "settings-appearance") { AppearanceSettingsView() }
         SettingsLink(title: "App behavior", symbol: "switch.2", id: "settings-behavior") { PreferencesView() }
         if store.role != "guest" {

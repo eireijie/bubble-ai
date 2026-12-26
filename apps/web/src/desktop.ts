@@ -10,7 +10,7 @@ export interface DesktopUpdate {
 }
 
 /** The first run's macOS permissions (Windows and Linux report every one as granted). */
-export type MacPermission = "screen" | "accessibility" | "microphone" | "notifications";
+export type MacPermission = "accessibility" | "microphone" | "notifications";
 export interface MacPermissions {
   platform: string;
   /** this computer's name ("Yug's MacBook") */
@@ -49,6 +49,10 @@ declare global {
         status(): Promise<MacPermissions | null>;
         request(id: MacPermission): Promise<"asked" | "opened" | null>;
       };
+      /** listening for calls on this Mac itself (voice/native.ts); absent where the app can't */
+      listen?: import("./voice/native.ts").ListenBridge;
+      /** working in this Mac's apps with an agent (voice/macWork.ts); absent where the app can't */
+      work?: import("./voice/macWork.ts").MacBridge;
       /** the computer's own microphone permission for calls (macOS asks once; only System Settings changes it after) */
       microphone?: {
         status(): Promise<string>;

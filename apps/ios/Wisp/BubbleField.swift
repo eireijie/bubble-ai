@@ -433,7 +433,7 @@ final class SoapBubbles {
       else if p < 2 / 3 { radii = Self.morphA.mix(Self.morphB, ease((p - 1 / 3) * 3)) }
       else { radii = Self.morphB.mix(Self.round, ease((p - 2 / 3) * 3)) }
     }
-    let outline = BubblePainter.path(box, radii)
+    let outline = BubbleForm.path(box, radii)
 
     var glass = body
     glass.clip(to: outline)

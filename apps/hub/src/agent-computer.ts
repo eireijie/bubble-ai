@@ -1,7 +1,8 @@
 import type { Agent, Computer } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
+import { filesOpen } from "./device-use.ts";
 import type { Hub } from "./hub.ts";
-import { homeDevice, mayShareOnDemand, sharedComputer, sharedHost } from "./shared-computer.ts";
+import { homeDevice, mayShareOnDemand, sharedComputer, sharedComputers, sharedHost, sharedPrincipal } from "./shared-computer.ts";
 
 /**
  * An agent's computer: where its desktop, terminal and file actions run. Its AI (the harness) runs on
@@ -11,7 +12,8 @@ import { homeDevice, mayShareOnDemand, sharedComputer, sharedHost } from "./shar
  * GET/PUT /api/agents/:id/computer serve this, so every app reads one answer.
  */
 
-export type ComputerPick = { kind: "shared" } | { kind: "device"; nodeId?: string } | { kind: "none" };
+/** `computerId`: that one of several shared computers. A device is a person's own computer: the agent may use its files, asking first, never its screen. */
+export type ComputerPick = { kind: "shared"; computerId?: string } | { kind: "device"; nodeId?: string } | { kind: "none" };
 
 /** What the agent's computer is now and whether it can be used, in plain words. */
 export interface AgentComputerNow {
@@ -67,16 +69,17 @@ export function sharedProblem(hub: Hub, agent: Agent): string | null {
   const maker = agent.settings.createdBy;
   if (maker && store.role(ws, maker) !== "owner") return "Only an owner's agents can use the shared computer.";
   if (agent.settings.runIn === "computer") return `@${agent.handle} runs inside a computer of its own.`;
-  if (!agent.nodeId) return "Waiting for the Bubble server to connect.";
-  const known = sharedComputer(hub, ws, false);
+  if (!agent.nodeId && !sharedComputers(store, ws).length) return "Waiting for the Bubble server to connect.";
+  // with several, one beside its AI does
+  const known = sharedComputers(store, ws).find((c) => c.nodeId === agent.nodeId) ?? sharedComputer(hub, ws, false);
   if (known) {
-    if (known.nodeId !== agent.nodeId) return `The shared computer is on ${nodeName(hub, known.nodeId)}, but @${agent.handle} runs on ${nodeName(hub, agent.nodeId)}.`;
+    if (agent.nodeId && known.nodeId !== agent.nodeId) return `The shared computer is on ${nodeName(hub, known.nodeId)}, but @${agent.handle} runs on ${nodeName(hub, agent.nodeId)}.`;
     return null;
   }
-  const host = sharedHost(store, ws);
+  const host = sharedHost(store, ws, sharedPrincipal(store, ws, maker));
   if (host === agent.nodeId) return null;
   const home = homeDevice(store, ws);
-  if (home !== agent.nodeId) return `@${agent.handle} doesn't run on the Bubble server, where the shared computer goes.`;
+  if (!home || home !== agent.nodeId) return `@${agent.handle} doesn't run on the Bubble server, where the shared computer goes.`;
   const name = nodeName(hub, home);
   if (!hub.isNodeOnline(home)) return `${name} isn't connected right now.`;
   const caps = store.nodeCapabilities(home);
@@ -84,7 +87,7 @@ export function sharedProblem(hub: Hub, agent: Agent): string | null {
   return caps.vm.detail ? `${name}: ${caps.vm.detail}` : `${name} can't run a computer yet.`;
 }
 
-/** A device's own screen as a computer record, made when it has none yet. */
+/** The person's computer as a record (for its files; nothing there is watched or controlled), made when it has none yet. */
 function deviceScreen(hub: Hub, workspaceId: string, nodeId: string): Computer {
   const { store } = hub;
   const found = store.computersOnNode(nodeId).find((c) => c.kind === "device");
@@ -95,13 +98,19 @@ function deviceScreen(hub: Hub, workspaceId: string, nodeId: string): Computer {
   return c;
 }
 
-/** Why the device's screen can't be used by agents right now, or null. */
+/** A computer a person sits at (not a headless server): what "My computer" can mean. */
+function personal(hub: Hub, nodeId: string): boolean {
+  const platform = hub.store.nodeCapabilities(nodeId)?.platform;
+  return hub.store.node(nodeId)?.kind === "personal" || platform === "darwin" || platform === "win32";
+}
+
+/** Why the device's files can't be used by agents right now, or null. */
 function deviceProblem(hub: Hub, nodeId: string): { status: AgentComputerNow["status"]; why: string } | null {
   const name = nodeName(hub, nodeId);
   if (!hub.isNodeOnline(nodeId)) return { status: "offline", why: `${name} is asleep or offline.` };
   if (hub.isNodePaused(nodeId)) return { status: "blocked", why: `${name} is paused at the device.` };
   const caps = hub.store.nodeCapabilities(nodeId);
-  if (caps && (!caps.screen.ok || caps.screen.off) && caps.files === false) return { status: "blocked", why: `${name} is closed to agents (its screen and files are off at the device).` };
+  if (caps && !filesOpen(caps)) return { status: "blocked", why: `${name} doesn't share its files with agents (that's turned off at the device).` };
   return null;
 }
 
@@ -109,8 +118,7 @@ function deviceProblem(hub: Hub, nodeId: string): { status: AgentComputerNow["st
 export function currentComputer(hub: Hub, agent: Agent): AgentComputerNow {
   const { store } = hub;
   const comp = agent.computerId ? store.computer(agent.computerId) : undefined;
-  const sharedId = sharedComputer(hub, agent.workspaceId, false)?.id;
-  if (comp && comp.id === sharedId) {
+  if (comp && comp.kind === "vm" && comp.config.shared === true) {
     const online = hub.computers.online(comp);
     if (!online) return { kind: "shared", computerId: comp.id, name: comp.name, nodeId: comp.nodeId, status: "offline", online, accessible: false, why: `${nodeName(hub, comp.nodeId)} isn't connected right now.`, retry: true };
     if (comp.status === "error") return { kind: "shared", computerId: comp.id, name: comp.name, nodeId: comp.nodeId, status: "error", online, accessible: false, why: comp.statusText || "It didn't start.", retry: true };
@@ -162,12 +170,12 @@ export function computerState(hub: Hub, agentId: string, viewerId: string): Agen
     const shared = sharedComputer(hub, ws, false);
     // a reason that waiting fixes (the server still connecting, its engine installing) still lets it be picked: it waits
     const hard = !!why && (why.startsWith("Only an owner") || why.includes("runs inside"));
-    choices.push({ kind: "shared", nodeId: shared?.nodeId ?? sharedHost(store, ws), name: "Shared computer", online: shared ? hub.computers.online(shared) : !why, available: !hard, why, current: current.kind === "shared" });
+    choices.push({ kind: "shared", nodeId: shared?.nodeId ?? sharedHost(store, ws, sharedPrincipal(store, ws, viewerId)), name: "Shared computer", online: shared ? hub.computers.online(shared) : !why, available: !hard, why, current: current.kind === "shared" });
     for (const n of store.nodes(ws)) {
       const caps = store.nodeCapabilities(n.id);
-      // a device with no screen and no files for agents (a headless server) isn't a computer anyone works on
-      if (n.id === home && !caps?.screen.ok) continue;
-      if (caps && !caps.screen.ok && caps.files === false) continue;
+      // the server itself, when nobody sits at it, isn't a computer anyone works on; nor is one that shares nothing
+      if (n.id === home && !personal(hub, n.id)) continue;
+      if (caps && !filesOpen(caps)) continue;
       const allowed = agent.settings.useDevices?.[n.id] ?? null;
       const mine = n.ownerId === viewerId;
       const owner = n.ownerId ? (store.user(n.ownerId)?.name ?? null) : null;
@@ -193,7 +201,7 @@ export function computerState(hub: Hub, agentId: string, viewerId: string): Agen
 
 /**
  * The device a "My computer" pick means when none was named: the chooser's own device that's
- * connected, seen most recently, other than the Bubble server; else the server when it's theirs and has a screen.
+ * connected, seen most recently, other than the Bubble server; else the server when it's theirs and they sit at it.
  */
 export function chooserDevice(hub: Hub, workspaceId: string, actorId: string): string | null {
   const { store } = hub;
@@ -202,14 +210,14 @@ export function chooserDevice(hub: Hub, workspaceId: string, actorId: string): s
   const others = mine.filter((n) => n.id !== home && hub.isNodeOnline(n.id)).sort((a, b) => (b.lastSeen ?? "").localeCompare(a.lastSeen ?? ""));
   if (others[0]) return others[0].id;
   const h = mine.find((n) => n.id === home);
-  if (h && store.nodeCapabilities(h.id)?.screen.ok) return h.id;
+  if (h && personal(hub, h.id)) return h.id;
   return mine.filter((n) => n.id !== home).sort((a, b) => (b.lastSeen ?? "").localeCompare(a.lastSeen ?? ""))[0]?.id ?? null;
 }
 
 /**
  * Change where an agent's desktop, terminal and file actions run. Its AI stays where it is.
  * Shared: the shared computer when it can run beside the agent's AI, starting it now; else the agent
- * waits for it (status says why; picking it again retries). Device: that device's screen, only
+ * waits for it (status says why; picking it again retries). Device: that person's files, only
  * with the agent's grant for it; the device's owner picking it gives that grant ("ask": it asks them
  * first). None: no screen. Throws ComputerError (403/404/409) for picks that can't be made.
  */
@@ -227,10 +235,15 @@ export function setAgentComputer(hub: Hub, agentId: string, pick: ComputerPick, 
   if (pick.kind === "shared") {
     const maker = a.settings.createdBy;
     if (maker && store.role(ws, maker) !== "owner") throw new ComputerError("Only an owner's agents can use the shared computer.", 403);
-    const why = sharedProblem(hub, a);
-    const shared = why ? null : sharedComputer(hub, ws);
-    if (shared && shared.nodeId === a.nodeId) {
-      store.updateAgent(a.id, { computerId: shared.id, settings: base });
+    const named = pick.computerId ? sharedComputers(store, ws).find((c) => c.id === pick.computerId) : undefined;
+    if (pick.computerId && !named) throw new ComputerError("That shared computer isn't in this workspace.", 404);
+    // its AI stays where it was signed in, so a shared computer picked by name has to be on that same device
+    if (named && a.nodeId && named.nodeId !== a.nodeId) throw new ComputerError("That shared computer is on a different device from this agent.", 409);
+    const why = named ? null : sharedProblem(hub, a);
+    const shared = named ?? (why ? null : (sharedComputers(store, ws).find((c) => c.nodeId === a.nodeId) ?? sharedComputer(hub, ws, { by: actorId })));
+    // one whose AI has no device yet runs beside it
+    if (shared && (a.nodeId ?? shared.nodeId) === shared.nodeId) {
+      store.updateAgent(a.id, { nodeId: shared.nodeId, computerId: shared.id, settings: base });
       if (shared.status === "stopped" || shared.status === "error") hub.computers.startInBackground(shared);
     } else {
       // it keeps working on the server, and gets the shared computer once it can run there

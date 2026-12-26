@@ -53,7 +53,7 @@ export function SRow({ id, value, children, to, external, danger, icon }: { id: 
       <span className={cx("flex-1 min-w-[6.5rem]", danger && "text-bad")}>{r.label}</span>
     </>
   );
-  const link = to ?? (r.sheet ? href({ view: "settings", ...rowTarget(r) }) : null);
+  const link = to ?? (r.opens ? href({ view: r.opens, itemId: null }) : r.sheet ? href({ view: "settings", ...rowTarget(r) }) : null);
   if (link)
     return (
       <a id={rowDomId(id)} href={link} {...(external ? { target: "_blank", rel: "noreferrer" } : {})} className={cx(ROW, "hover:bg-hover", marked)}>

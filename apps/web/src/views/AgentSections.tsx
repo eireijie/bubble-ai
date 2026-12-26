@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, Pencil, Plug, Plus, Wand2 } from "lucide-react";
-import { appleAgentAllowed, type AccessRule, type Agent, type AppleView, type Connector, type Skill } from "@bubble-ai/core";
+import { Check, ChevronDown, ChevronRight, Cpu, Laptop, Pencil, Plug, Plus, Server, TabletSmartphone, Wand2, type LucideIcon } from "lucide-react";
+import { DEVICE_KINDS, appleAgentAllowed, type DeviceKind, type AccessRule, type Agent, type AppleView, type Connector, type Skill } from "@bubble-ai/core";
 import { api, observeEvents } from "../api.ts";
 import { useFeature } from "../features.ts";
 import { AppleLogo } from "../components/AppleParts.tsx";
@@ -10,6 +10,7 @@ import { go, href, type AgentTab } from "../router.ts";
 import { LEVEL_LABEL, pathLabel, subjectLabel } from "../components/AccessDialog.tsx";
 import { whoCanAsk, type DeviceInfo } from "../devices.ts";
 import { cx, timeAgo } from "../components/ui.tsx";
+import { OtherWorkspaces } from "./AgentWorkspaces.tsx";
 
 /** What each part of the agent's profile is called: the title over a part a Settings row opens. */
 export const TAB_TITLES: Record<AgentTab, string> = {
@@ -18,13 +19,13 @@ export const TAB_TITLES: Record<AgentTab, string> = {
   wallpaper: "Background",
   settings: "Settings",
   more: "More",
-  library: "Library",
+  library: "Knowledge",
   screen: "Screen",
   voice: "Voice",
   role: "What it does",
-  model: "Model",
-  harness: "Harness",
-  effort: "Effort",
+  model: "AI",
+  harness: "AI",
+  effort: "AI",
   device: "Computer",
   computer: "Computer",
   access: "Who can message",
@@ -88,6 +89,35 @@ export function ShowAll({ children, open: start = false }: { children: ReactNode
         <span className="flex-1">{open ? "Show less" : "Show all"}</span>
         <ChevronDown size={15} className={cx("shrink-0 text-faint", open && "rotate-180")} aria-hidden />
       </button>
+    </>
+  );
+}
+
+/** The design guide's role icons: Server, Compute, Personal, Thin. */
+export const KIND_ICON: Record<DeviceKind, LucideIcon> = { server: Server, compute: Cpu, personal: Laptop, thin: TabletSmartphone };
+
+/** A device's role icon (a laptop when its role isn't known). */
+export function KindIcon({ kind, size = 16 }: { kind?: DeviceKind | null; size?: number }) {
+  const Icon = KIND_ICON[kind ?? "personal"] ?? Laptop;
+  return <Icon size={size} aria-hidden />;
+}
+
+/** Can agents run on this device? Thin ones can't, so no picker offers them. */
+export const hostsAgents = (d: { effectiveKind?: DeviceKind | null }) => DEVICE_KINDS[d.effectiveKind ?? "personal"]?.hostsAgents !== false;
+
+/** One quiet "Advanced" row; what it holds shows below as more rows of the same card. Closed until opened. */
+export function AdvancedRows({ children, label = "Advanced", start = false }: { children: ReactNode; label?: string; start?: boolean }) {
+  const [open, setOpen] = useState(start);
+  useEffect(() => {
+    if (start) setOpen(true);
+  }, [start]);
+  return (
+    <>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={cx(LINE, "text-muted hover:bg-hover hover:text-ink")}>
+        <span className="flex-1">{label}</span>
+        <ChevronDown size={15} className={cx("shrink-0 text-faint", open && "rotate-180")} aria-hidden />
+      </button>
+      {open && children}
     </>
   );
 }
@@ -436,6 +466,7 @@ export function AccessPanel({ agent, device }: { agent: Agent; device: DeviceInf
           <p className="px-1 text-[13px] text-muted">Nobody else is here yet</p>
         ))}
       {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
+      <OtherWorkspaces agent={agent} />
     </div>
   );
 }

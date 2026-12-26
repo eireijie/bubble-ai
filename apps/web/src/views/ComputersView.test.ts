@@ -1,4 +1,6 @@
+import type { Agent } from "@bubble-ai/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BackButton } from "../components/BackButton.tsx";
 import { useEffect } from "react";
 import { api } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
@@ -89,14 +91,14 @@ describe("a computer's live view", () => {
   it("is one slim row over the screen: Back, the name, what is happening, Take over and one More", () => {
     const nodes = live();
     const bar = walk(byTestId(nodes, "screen-bar"));
-    expect(bar.some((n) => n.props?.["aria-label"] === "Back")).toBe(true);
+    expect(bar.some((n) => n.type === BackButton)).toBe(true);
     expect(bar.some((n) => n.type === "h1" && n.props.children === "Desk")).toBe(true);
     expect(bar.some((n) => n.props?.role === "status")).toBe(true);
     expect(button(bar, "Take over")).toBeTruthy();
     // no side panel, no Details button, no second layout for phones
     expect(nodes.some((n) => n.type === "aside")).toBe(false);
     expect(nodes.some((n) => n.props?.["aria-label"] === "Details")).toBe(false);
-    expect(nodes.filter((n) => n.props?.["aria-label"] === "Back")).toHaveLength(1);
+    expect(nodes.filter((n) => n.type === BackButton)).toHaveLength(1);
     expect(byTestId(nodes, "control-frame")).toBeUndefined();
   });
 
@@ -158,6 +160,22 @@ describe("status colors", () => {
   it("working computers are not warn-toned", () => {
     const state = computerState({ ...base, activity: { text: "x", at: now } } as unknown as ComputerInfo, "me", [], () => "Sam");
     expect(state).toMatchObject({ working: true, tone: "info" });
+  });
+  it("stops saying working as soon as the agent has finished, however recent its last step", () => {
+    const c = { ...base, agents: ["scout"], activity: { agentId: "scout", text: "Opening a page", at: now } } as unknown as ComputerInfo;
+    const scout = (status: string, harness = "claude-code") => [{ id: "scout", status, harness }] as unknown as Agent[];
+    expect(computerState(c, "me", scout("busy"), () => "Sam").label).toBe("Working");
+    expect(computerState(c, "me", scout("online"), () => "Sam").label).toBe("Ready");
+    // on someone's own screen, where it isn't one of the computer's agents
+    expect(computerState({ ...c, agents: [] }, "me", scout("online"), () => "Sam").label).toBe("Ready");
+    // one that joined from outside never says it stopped: half a minute after its last step
+    expect(computerState(c, "me", scout("online", "custom"), () => "Sam").label).toBe("Working");
+    const old = { ...c, activity: { ...c.activity!, at: new Date(Date.now() - 40_000).toISOString() } };
+    expect(computerState(old, "me", scout("online", "custom"), () => "Sam").label).toBe("Ready");
+  });
+  it("says connecting, not offline, while its device is still calling in", () => {
+    expect(computerState({ ...base, online: false, arriving: true } as ComputerInfo, "me", [], () => "Sam").label).toBe("Connecting");
+    expect(computerState({ ...base, online: false } as ComputerInfo, "me", [], () => "Sam").label).toBe("Offline");
   });
   it("colors activity lines by what happened", () => {
     expect(activityDot("Took control")).toBe("var(--st-needs)");

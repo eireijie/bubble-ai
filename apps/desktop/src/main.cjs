@@ -3,6 +3,7 @@
 // keep both going from the menu bar after the window closes.
 const { app, BrowserWindow, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, session, shell, Notification, systemPreferences } = require("electron");
 const permissions = require("./permissions.cjs");
+const { desktopVersion } = require("./version.cjs");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
@@ -16,14 +17,14 @@ const { GITHUB_URL } = require("./repo.cjs");
 const { isPairingLink, registerProtocols } = require("./protocol.cjs");
 const cloud = require("./cloud.cjs");
 const doSignIn = require("./cloud-providers/do-sign-in.cjs");
-const rustdesk = require("./rustdesk.cjs");
 const { hasBattery } = require("./machine.cjs");
-const screenCode = require("./screen-code.cjs");
 const { reachableAddresses } = require("./addresses.cjs");
 const { Discovery, JoinClient } = require("./join.cjs");
 const { createRemoval, WORD: REMOVAL_WORD } = require("./removal.cjs");
 const { onOrigin, isPage, mainFrameUrl, isRemoteDesktopLink, isObsidianLink } = require("./trust.cjs");
 const downloads = require("./downloads.cjs");
+const { createListenBridge, helperPath } = require("./listen.cjs");
+const { handsPath } = require("./hands.cjs");
 
 // links that hand off to another app on this computer: remote desktop apps, and Obsidian for the vault
 const isExternalAppLink = (url) => isRemoteDesktopLink(url) || isObsidianLink(url);
@@ -144,6 +145,23 @@ ipcMain.on("titlebar:colors", (e, bg, fg) => {
   try { win.setTitleBarOverlay({ color: bg, symbolColor: fg }); } catch {}
 });
 
+// Calls listen on this Mac through the bubble-listen helper, when this build has it.
+const listen = createListenBridge({
+  helper: helperPath({ platform: process.platform, packaged: !!app.isPackaged }),
+  send: (event) => mainWin()?.webContents.send("listen:event", event),
+  log: (line) => fs.appendFile(path.join(logDir, "listen.log"), `${new Date().toISOString()} ${line}\n`, () => {}),
+});
+
+// An agent working in this Mac's apps while you're at it: started here, each app allowed here.
+const work = require("./work.cjs")({
+  helper: handsPath({ platform: process.platform, packaged: !!app.isPackaged }),
+  mainWindow: mainWin,
+  origin: () => hubOrigin,
+  show: () => { if (!quitting) showWindow(); },
+  changed: () => refresh(),
+  log: (line) => fs.appendFile(path.join(logDir, "work.log"), `${new Date().toISOString()} ${line}\n`, () => {}),
+});
+
 function createWindow() {
   const b = config.bounds;
   const w = (win = new BrowserWindow({
@@ -158,8 +176,9 @@ function createWindow() {
     show: false,
     backgroundColor: "#ffffff",
     ...TITLE_BAR,
-    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false }, // so notifications keep coming while the window is hidden
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: true, backgroundThrottling: false, additionalArguments: [...(listen.available() ? ["--bubble-listen"] : []), ...(work.available() ? ["--bubble-hands"] : [])] }, // so notifications keep coming while the window is hidden
   }));
+  work.watch(win);
   win.once("ready-to-show", () => win?.show());
   const remember = () => {
     if (!win || win.isMinimized() || win.isFullScreen()) return;
@@ -172,6 +191,9 @@ function createWindow() {
   win.on("close", (e) => {
     if (quitting) return;
     e.preventDefault();
+    // a call doesn't go on listening in a window that was closed
+    listen.stopAll("The window was closed, so the call stopped listening.");
+    work.stop();
     if (pendingCloudOpen) {
       keepPendingCloud();
       resumeOnShow = true;
@@ -183,6 +205,8 @@ function createWindow() {
   // device check and menus never touch a destroyed window) and open Bubble AI again in a new one.
   const gone = () => {
     if (win !== w) return;
+    listen.stopAll();
+    work.stop();
     win = null;
     if (quitting || removing) return;
     setTimeout(() => { if (!win && !quitting && !removing) showWindow(); }, 0);
@@ -208,6 +232,11 @@ function createWindow() {
       return { action: "deny" };
     });
   });
+  // a reload, another page or a crashed page ends its call's listening (a hash change doesn't)
+  win.webContents.on("did-start-navigation", (details, _url, isInPlace, isMainFrame) => {
+    if ((details.isMainFrame ?? isMainFrame) && !(details.isSameDocument ?? isInPlace)) { listen.stopAll(); work.stop(); }
+  });
+  win.webContents.on("render-process-gone", () => { listen.stopAll(); work.stop(); });
   win.webContents.on("will-navigate", (e, url) => {
     if (isPage(url, SETUP_PAGE) || onOrigin(url, hubOrigin)) return;
     e.preventDefault();
@@ -615,9 +644,10 @@ const sameOrigin = (a, b) => {
  */
 const deviceHere = (n) => !!(config.device && n.token && hubOrigin && sameOrigin(n.hub, hubOrigin));
 
-/** Screen sharing and pausing live in node.json, which a running device picks up on its own. */
+/** Pausing and the yes to commands live in node.json, which a running device picks up on its own. */
 function setDeviceFlag(key, on) {
-  engine.writeNodeConfig(key === "shareScreen" ? { shareScreen: on, noScreen: on ? undefined : engine.readNodeConfig().noScreen } : { [key]: on });
+  if (key !== "paused" && key !== "ownCommands") return;
+  engine.writeNodeConfig({ [key]: on });
   refresh();
   // the code stays optional: "Pick a Screen Code…" in the same menu, never a window that pops up
 }
@@ -649,8 +679,8 @@ async function setFullAccess(on) {
 let commandsAsking = null;
 
 /**
- * Commands its owner starts in Bubble AI (terminals, their own command apps, checks): a yes to the
- * app's own question here. A page may ask for the question (a terminal it couldn't open), never answer it.
+ * Commands its owner starts in Bubble AI (an AI app's own setup screen, their own command apps, checks): a yes to the
+ * app's own question here. A page may ask for the question (a setup screen it couldn't open), never answer it.
  */
 function setOwnCommands(on) {
   if (!on) return setDeviceFlag("ownCommands", false), Promise.resolve(false);
@@ -677,12 +707,7 @@ const permissionStatus = () => permissions.permissionStatus({ platform: process.
  * Once agents can see and use this computer (a Mac allowed Screen Recording and Accessibility),
  * its screen is on for them, unless someone at the device already chose (the tray's checkbox).
  */
-function screenOnByDefault() {
-  if (!permissions.screenShouldTurnOn({ platform: process.platform, node: engine.readNodeConfig(), perms: permissionStatus() })) return false;
-  engine.writeNodeConfig({ shareScreen: true });
-  refresh();
-  return true;
-}
+function screenOnByDefault() { return false; }
 
 let consentAsking = null;
 
@@ -690,72 +715,7 @@ let consentAsking = null;
  * Windows and Linux have no system prompt for agents using the screen, so ask once per device (a
  * second device joining later asks too) before it turns on. Not now leaves it off until the tray's checkbox.
  */
-function askDeviceConsent() {
-  const kind = permissions.consentNeeded({ platform: process.platform, node: engine.readNodeConfig() });
-  if (!kind) return Promise.resolve();
-  consentAsking ??= (async () => {
-    try {
-      const { buttons, ...text } = permissions.consentPrompt(kind);
-      const { response } = await dialog.showMessageBox(win, { type: "question", buttons, defaultId: 0, cancelId: 1, ...text });
-      const yes = response === 0;
-      // a screen an older version turned on without asking stays on only on a yes
-      engine.writeNodeConfig(kind === "existing" ? { screenConsent: yes, shareScreen: yes } : { screenConsent: yes });
-      if (kind === "existing") refresh();
-    } catch {
-      // no answer, no consent: asked again next time
-    } finally {
-      consentAsking = null;
-    }
-  })();
-  return consentAsking;
-}
-
-/** @type {BrowserWindow | null} */
-let codeWin = null;
-let codeSaved = false;
-
-/** Pick (or change) the code that opens this screen from Bubble AI, in a small window of its own. */
-function showCodeWindow(change) {
-  if (codeWin) return codeWin.focus();
-  codeSaved = false;
-  codeWin = new BrowserWindow({
-    width: 420,
-    height: 540,
-    useContentSize: true,
-    resizable: false,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    title: change ? "Change Screen Code" : "Screen Code",
-    icon: ICON,
-    show: false,
-    backgroundColor: nativeTheme?.shouldUseDarkColors ? "#191919" : "#ffffff",
-    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, spellcheck: false },
-  });
-  codeWin.setMenuBarVisibility(false);
-  codeWin.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  codeWin.webContents.on("will-navigate", (e) => e.preventDefault());
-  codeWin.once("ready-to-show", () => codeWin?.show());
-  codeWin.on("closed", () => {
-    codeWin = null;
-    if (!codeSaved && !change && !engine.readNodeConfig().screenCode)
-      notify("No code for this screen", "Your Bubble AI sign-in alone opens it. Pick one from the menu: Pick a Screen Code…");
-  });
-  codeWin.loadFile(path.join(__dirname, "screen-code.html"), { query: { state: JSON.stringify({ change }) } });
-}
-
-// only the code window can save a code; the code itself is hashed here and goes nowhere else
-ipcMain.handle("screen-code:save", (e, input) => {
-  if (!codeWin || e.sender !== codeWin.webContents) return null;
-  const r = screenCode.pick(input);
-  if (r.error) return { error: r.error };
-  engine.writeNodeConfig({ screenCode: r.screenCode });
-  codeSaved = true;
-  notify("Screen code saved", `You'll enter this ${r.screenCode.kind === "pin" ? "PIN" : "password"} in Bubble AI to watch this screen.`);
-  codeWin.close();
-  refresh();
-  return { ok: true };
-});
+function askDeviceConsent() { return Promise.resolve(); }
 
 // ---------------------------------------------------------------- removing Bubble AI from this computer
 
@@ -985,6 +945,7 @@ function trayMenu() {
   const running = deviceBy === "service" || device.running();
   const isDevice = running || deviceHere(n);
   return Menu.buildFromTemplate([
+    ...work.menu(),
     { label: hubLine(), enabled: false },
     { label: deviceLine(), enabled: false },
     { type: "separator" },
@@ -995,8 +956,6 @@ function trayMenu() {
     running || deviceWaiting
       ? { label: deviceWaiting ? "Don't Make This Computer a Device" : "Disconnect This Computer for Agents…", enabled: deviceBy !== "service", click: () => stopDevice() }
       : { label: "Connect This Computer for Agents…", enabled: !!hubOrigin, click: () => startDevice() },
-    { label: "Let Me Use This Screen from Bubble AI", type: "checkbox", visible: isDevice, checked: !!n.shareScreen && !n.noScreen, click: (i) => setDeviceFlag("shareScreen", i.checked) },
-    { label: n.screenCode ? "Change Screen Code…" : "Pick a Screen Code…", visible: isDevice && !!n.shareScreen && !n.noScreen, click: () => showCodeWindow(!!n.screenCode) },
     { label: "Let Me Run Commands from Bubble AI", type: "checkbox", visible: isDevice, checked: n.ownCommands === true, click: (i) => void setOwnCommands(i.checked) },
     { label: "Allow Full Access on This Computer", type: "checkbox", visible: isDevice, checked: n.allowFullAccess === true, click: (i) => void setFullAccess(i.checked) },
     { label: "Pause Agents on This Computer", type: "checkbox", visible: isDevice, checked: !!n.paused, click: (i) => setDeviceFlag("paused", i.checked) },
@@ -1239,15 +1198,8 @@ setup("setup:cloud-delete", async (providerId, token, id) => {
  * RustDesk, offered when agents will use this computer: installed here (asked on the page), its
  * ID saved in node.json so the device shows it on its page.
  */
-setup("setup:rustdesk-status", () => ({ installed: rustdesk.installed(), id: engine.readNodeConfig().rustdesk?.id ?? null }));
-setup("setup:rustdesk-install", async () => {
-  const r = await rustdesk.install();
-  if (!r.ok) return r;
-  const id = await rustdesk.startAndReadId();
-  if (!id) return { ok: false, error: "RustDesk is installed but hasn't shown an ID yet. Open RustDesk once, then press Check again." };
-  engine.writeNodeConfig({ rustdesk: { id } });
-  return { ok: true, id };
-});
+setup("setup:rustdesk-status", () => ({ installed: false, id: null }));
+setup("setup:rustdesk-install", () => ({ ok: false, error: "Configure and sign into your own remote-desktop app. Bubble AI does not install or control it." }));
 
 /** The account was made by the app, so hand its session to the web app when the hub first opens. */
 function signInOnOpen(url, session) {
@@ -1287,9 +1239,9 @@ ipcMain.handle("desktop:info", async () => {
   const connected = await readDeviceStatus();
   const n = engine.readNodeConfig();
   // which of the devices in Bubble AI this computer is, or null when it isn't one
-  return { version: app.getVersion(), platform: process.platform, device: connected, nodeId: (deviceHere(n) && n.nodeId) || null };
+  return { version: desktopVersion(app), platform: process.platform, device: connected, nodeId: (deviceHere(n) && n.nodeId) || null };
 });
-// A terminal that couldn't open because commands are off here: the page asks for the question, on this computer only.
+// A setup screen that couldn't open because commands are off here: the page asks for the question, on this computer only.
 ipcMain.handle("commands:allow", (e) => (fromHub(e) && deviceHere(engine.readNodeConfig()) ? (engine.readNodeConfig().ownCommands === true ? true : setOwnCommands(true)) : false));
 // Microphone for calls: macOS asks once, then only System Settings can change the answer.
 ipcMain.handle("microphone:status", (e) => (fromHub(e) && process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("microphone") : "unknown"));
@@ -1299,6 +1251,10 @@ ipcMain.handle("microphone:open-settings", async (e) => {
   if (process.platform === "darwin") await shell.openExternal("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone");
   else if (process.platform === "win32") await shell.openExternal("ms-settings:privacy-microphone");
 });
+// Call listening on this Mac: the hub's page only, like the microphone.
+ipcMain.handle("listen:start", (e, options) => (fromHub(e) ? listen.start(options) : null));
+ipcMain.handle("listen:audio", (e, id, bytes) => (fromHub(e) ? listen.audio(id, bytes) : false));
+ipcMain.on("listen:stop", (e, id) => { if (fromHub(e) && typeof id === "number") listen.stop(id); });
 // Notifications: after "Don't Allow", only the system's own switch turns them back on; open exactly that one.
 ipcMain.handle("notifications:open-settings", async (e) => {
   if (!fromHub(e)) return;
@@ -1313,7 +1269,7 @@ ipcMain.handle("permissions:status", async (e) => {
   await askDeviceConsent();
   screenOnByDefault();
   const n = engine.readNodeConfig();
-  return { platform: process.platform, name: deviceName(), statuses: permissionStatus(), screenOn: !!n.shareScreen && !n.noScreen };
+  return { platform: process.platform, name: deviceName(), statuses: permissionStatus(), screenOn: false };
 });
 ipcMain.handle("permissions:request", async (e, id) => {
   if (!fromHub(e) || !permissions.IDS.includes(id)) return null;
@@ -1364,6 +1320,7 @@ app.whenReady().then(async () => {
   Menu.setApplicationMenu(appMenu());
   makeTray();
   buddy.ready();
+  work.ready();
   createWindow();
   startupComplete = true;
   if (config.cloudPending && !config.cloudPending.dismissed) showPendingCloud();
@@ -1386,6 +1343,8 @@ app.on("before-quit", (event) => {
   clearInterval(deviceStatusTimer);
   updater.stop();
   buddy.destroy();
+  listen.stopAll();
+  work.stop();
   hub.stop();
   device.stop();
 });

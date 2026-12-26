@@ -150,6 +150,78 @@ final class VoiceCallTests: XCTestCase {
     XCTAssertEqual(speaker.said, ["It exports one function.", "And it is small."])
   }
 
+  private func run(_ type: String, tool: String? = nil, file: String? = nil, detail: String? = nil, channel: String = "c1", thread: String? = nil) -> CallRunEvent {
+    CallRunEvent(runId: "r1", agentId: "a1", channelId: channel, threadId: thread, type: type, text: nil, tool: tool, file: file, detail: detail)
+  }
+
+  func testWhatItDoesDuringTheCallIsListed() async {
+    let s = await makeSession()
+    callbacks.final("order flour"); await settle()
+    s.event(run("tool_call", tool: "WebSearch", detail: "flour prices"))
+    XCTAssertEqual(s.state.steps.map(\.title), ["Searching the web"])
+    XCTAssertEqual(s.state.steps.first?.trailing, "flour prices")
+    s.event(run("tool_result", tool: "WebSearch"))
+    XCTAssertEqual(s.state.steps.map(\.title), ["Searched the web"])
+    s.event(run("tool_call", tool: "Read", file: "/a/prices.csv"))
+    XCTAssertEqual(s.state.steps.last?.title, "Reading prices.csv")
+    XCTAssertEqual(s.state.steps.last?.trailing, "Now")
+    s.event(run("tool_call", tool: "Skill"))
+    XCTAssertEqual(s.state.steps.count, 2, "a line that only says Working isn't listed")
+    list = [msg("m2", body: "Done.", at: 2)]
+    s.sync(); await settle()
+    XCTAssertEqual(s.state.steps.map(\.state), [.done, .done], "the reply ends what was running")
+    XCTAssertEqual(s.state.steps.map(\.title), ["Searched the web", "Read prices.csv"])
+    XCTAssertNil(s.state.steps.last?.trailing)
+    // it can carry on after it has answered
+    s.event(run("tool_call", tool: "Bash"))
+    XCTAssertEqual(s.state.steps.last?.title, "Running a command")
+    XCTAssertEqual(s.state.activity, "", "but nothing is being waited on")
+  }
+
+  func testTheStepListIgnoresOtherChatsAndThreadsAndStaysShort() async {
+    let s = await makeSession()
+    s.event(run("tool_call", tool: "Bash", channel: "other"))
+    s.event(run("tool_call", tool: "Bash", thread: "t1"))
+    XCTAssertTrue(s.state.steps.isEmpty)
+    s.event(run("tool_call", tool: "Bash"))
+    s.event(run("tool_result", tool: "Bash"))
+    s.event(run("tool_call", tool: "Bash"))
+    XCTAssertEqual(s.state.steps.count, 1, "the same thing again is one row")
+    XCTAssertEqual(s.state.steps[0].state, .running)
+    s.event(run("error"))
+    XCTAssertEqual(s.state.steps[0].state, .failed)
+    for i in 0..<30 { s.event(run("tool_call", tool: "Read", file: "f\(i)")) }
+    XCTAssertEqual(s.state.steps.count, 20)
+    XCTAssertEqual(Set(s.state.steps.map(\.id)).count, 20)
+  }
+
+  func testPastTense() {
+    XCTAssertEqual(CallActivity.past("Using its computer"), "Used its computer")
+    XCTAssertEqual(CallActivity.past("Looking through files"), "Looked through files")
+    XCTAssertEqual(CallActivity.past("Asking for your OK"), "Asked for your OK")
+    XCTAssertEqual(CallActivity.past("Something else"), "Something else")
+  }
+
+  func testTheRingsFollowWhoeverIsTalking() {
+    var state = CallState(ready: true, micLevel: 0.4, speechLevel: 0.8)
+    XCTAssertEqual(CallBubble.level(state), 0.4)
+    state.speaking = true
+    XCTAssertEqual(CallBubble.level(state), 0.8)
+    state.speaking = false; state.muted = true
+    XCTAssertEqual(CallBubble.level(state), 0)
+    state.muted = false; state.micLevel = 7
+    XCTAssertEqual(CallBubble.level(state), 1)
+  }
+
+  func testTheBarSaysWhatsDifferentAndOtherwiseShowsSound() {
+    let ready = CallState(ready: true, startedAt: Date())
+    XCTAssertNil(CallBar.status(CallFacts(state: ready, offline: false, connected: true, showActivity: true), muted: false, error: false))
+    XCTAssertEqual(CallBar.status(CallFacts(state: ready, offline: false, connected: true, showActivity: true), muted: true, error: false), "Muted")
+    XCTAssertEqual(CallBar.status(CallFacts(state: ready, offline: true, connected: true, showActivity: true), muted: false, error: false), "Asleep")
+    XCTAssertEqual(CallBar.status(CallFacts(state: ready, offline: false, connected: false, showActivity: true), muted: false, error: false), "Reconnecting…")
+    XCTAssertEqual(CallBar.status(CallFacts(state: CallState(), offline: false, connected: true, showActivity: true), muted: false, error: false), "Calling…")
+  }
+
   func testAnotherTeamsStreamingDoesNotEnterTheCall() async {
     let s = await makeSession()
     callbacks.final("what is in main"); await settle()

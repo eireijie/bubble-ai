@@ -215,7 +215,7 @@ describe("running agents on a connection", () => {
 
   it("runs as before without one: the harness's own login, no folder of its own", async () => {
     const run = await message(general.id, "@nova hello");
-    expect(run.env?.CODEX_HOME).toBeUndefined();
+    expect(run.env?.CODEX_HOME).toBe(path.join(harnessHome, ".codex"));
     expect(run.connection).toBeUndefined();
   });
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../api.ts";
 import { Button, Input } from "../../components/ui.tsx";
-import { createSpeaker, DEFAULT_VOICE, inDesktopApp, type VoiceSettings, type VoiceSpeaker } from "../../voice/providers.ts";
+import { createSpeaker, DEFAULT_VOICE, listenHere, type VoiceSettings, type VoiceSpeaker } from "../../voice/providers.ts";
 import { Card, Row, Select } from "./parts.tsx";
 
 type Result = { ok: boolean; text: string } | null;
@@ -107,7 +107,8 @@ export function VoicePage() {
     finally { setSaving(false); }
   };
   // the engines come from the draft (picking OpenAI asks for its key right away); whether a key exists comes from the hub
-  const listen = inDesktopApp() ? "openai" : settings.listen; // the draft choice: picking OpenAI asks for its key right away
+  const here = listenHere();
+  const listen = here ? settings.listen : "openai"; // the draft choice: picking OpenAI asks for its key right away
   const needOpenai = (listen === "openai" || settings.speak === "openai") && !saved.openaiKey;
   const needEleven = settings.speak === "elevenlabs" && !saved.elevenlabsKey;
   // a key's field shows once its engine is picked (or a key is already saved, so it can be changed)
@@ -115,7 +116,7 @@ export function VoicePage() {
   const usesEleven = settings.speak === "elevenlabs" || !!saved.elevenlabsKey;
   return <div className="space-y-4">
     <Card>
-      <Row label="Listening"><Select label="Listening engine" disabled={!loaded} value={listen} onChange={(listen) => setSettings({ ...settings, listen: listen as VoiceSettings["listen"] })}>{!inDesktopApp() && <option value="device">On this device</option>}<option value="openai">OpenAI (online)</option></Select></Row>
+      <Row label="Listening"><Select label="Listening engine" disabled={!loaded} value={listen} onChange={(listen) => setSettings({ ...settings, listen: listen as VoiceSettings["listen"] })}>{here && <option value="device">{here}</option>}<option value="openai">OpenAI (online)</option></Select></Row>
       <Row label="Speaking"><Select label="Speaking engine" disabled={!loaded} value={settings.speak} onChange={(speak) => setSettings({ ...settings, speak: speak as VoiceSettings["speak"] })}><option value="device">On this device</option><option value="openai">OpenAI (online)</option><option value="elevenlabs">ElevenLabs (online)</option></Select></Row>
       {usesOpenai && <Row label={needOpenai ? "OpenAI key (needed)" : "OpenAI key"}><Input aria-label="OpenAI API key" type="password" autoComplete="off" disabled={!loaded} value={settings.openaiKey} onChange={(e) => setSettings({ ...settings, openaiKey: e.target.value })} /></Row>}
       {usesEleven && <Row label={needEleven ? "ElevenLabs key (needed)" : "ElevenLabs key"}><Input aria-label="ElevenLabs API key" type="password" autoComplete="off" disabled={!loaded} value={settings.elevenlabsKey} onChange={(e) => setSettings({ ...settings, elevenlabsKey: e.target.value })} /></Row>}

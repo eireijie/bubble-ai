@@ -113,11 +113,16 @@ extension Store {
     try? await fetch { try await $0.get("/api/agents/\(agentId)/harness") }
   }
 
-  /** An agent made with greet "later" says its hello now: "sent", "already", "signin", or still on its way. */
-  func greet(_ agentId: String) async -> String? {
-    struct Result: Decodable { var status: String }
-    let r: Result? = try? await fetch { try await $0.post("/api/agents/\(agentId)/greet", Empty()) }
-    return r?.status
+  /** How an agent's hello went: "sent", "already", "signin" or still on its way; `problem` is why its AI couldn't say it (Bubble AI said it instead). */
+  struct Hello: Decodable {
+    var status: String
+    var problem: String?
+  }
+
+  /** An agent made with greet "later" says its hello now. `retry`: once more, when the hello there isn't this AI's own. */
+  func greet(_ agentId: String, retry: Bool = false) async -> Hello? {
+    struct Ask: Encodable { var retry: Bool }
+    return try? await fetch { try await $0.post("/api/agents/\(agentId)/greet", Ask(retry: retry)) }
   }
 
   /** What its hello read in your apps just before it. Only its creator gets any back. */

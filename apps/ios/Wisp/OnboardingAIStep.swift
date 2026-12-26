@@ -382,10 +382,15 @@ struct OnboardingAIStep: View {
         if let r, r.signedIn == true || (r.signedIn == nil && connectionId == nil && r.inComputer != true) {
           // a status check can say "signed in" for a session that can't refresh: only its hello, its real first run, counts
           phase = .working("\(name) is saying hello")
+          var again = true
           while live(), Date() < deadline {
             if await store.agentHarnessStatus(agentId)?.signedIn == false { throw needsSignIn }
-            let g = await store.greet(agentId)
+            let hello = await store.greet(agentId, retry: again)
+            if hello != nil { again = false }
+            let g = hello?.status
             if g == "signin" { throw needsSignIn }
+            // Bubble AI said hello for it: the AI itself didn't answer, and this is why
+            if let why = hello?.problem { throw API.Failure(status: 0, message: why) }
             if g == "already" || g == "sent" {
               guard live() else { return }
               phase = .working("Opening")

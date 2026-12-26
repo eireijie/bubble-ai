@@ -6,19 +6,19 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, OWN_COMMANDS_HOW, OWN_COMMANDS_OFF, builtInCommand, looksLikeKey, envVar, HARNESSES, HubToNode, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
-import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, codexConnectionArgs, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent } from "@bubble-ai/adapters";
+import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, HOST_CONTROL_REMOVED, OWN_COMMANDS_HOW, OWN_COMMANDS_OFF, builtInCommand, looksLikeKey, envVar, HARNESSES, HubToNode, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, codexConnectionArgs } from "@bubble-ai/adapters";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
 import { MEMORY_ANSWER_MAX, memoryPrompt } from "@bubble-ai/core/src/memory-import.ts";
 import { branchDiff, branchFiles, runChecks } from "./review.ts";
 import { runUpdate, version } from "@bubble-ai/update";
 import { ComputerHost, type Tunnel } from "./computers/index.ts";
-import { RemoteDesktopServer, type RemoteDesktopConfig } from "./computers/remote-desktop.ts";
+import { type RemoteDesktopConfig } from "./computers/remote-desktop.ts";
 import type { RustdeskConfig } from "./rustdesk.ts";
 import { detectRemoteApps } from "./remote-apps.ts";
 import { ScreenLock, type ScreenCode } from "./screen-lock.ts";
-import { TAKEOVER_HARNESSES, Terminals, deviceShell, sessionName, shellQuote, takeoverShell, tmuxSocket, vmShell } from "./terminals.ts";
+import { Terminals, deviceShell, sessionName, shellQuote, tmuxSocket, vmShell } from "./terminals.ts";
 import { HarnessLogins } from "./harness-login.ts";
 import { ModelLogins } from "./model-login.ts";
 import { importCodexSignin, SharedSignins } from "./shared-signin.ts";
@@ -46,6 +46,14 @@ const SIGN_IN_CHECK_MS = 20_000;
 const RUNS_HELD_MS = 2 * 60_000;
 /** How often a Mac looks again at its Apple permissions (someone may change them in System Settings). */
 const APPLE_CHECK_MS = 60_000;
+/** How often the connection to the hub is checked for life. */
+const BEAT_MS = 10_000;
+/** Checks without an answer that mean it's gone. */
+const MISSED_MAX = 2;
+/** How long one question to the hub may take: after the computer slept, a kept-open connection can be dead and never answer. */
+const ASK_MS = 5_000;
+/** A run that can't reach the hub as it starts asks again for about 15 seconds before it gives up. */
+const REACH_MAX_WAIT_MS = 8_000;
 /** This process runs in the published Docker image, which a cloud server's device is: nobody sits there to say yes, and none of a person's files are. */
 const OWN_CONTAINER = process.platform === "linux" && fs.existsSync("/.dockerenv") && envVar("DEFAULT_DATA_DIR") === "/data";
 /** Why a run was stopped, when someone here turned full access off. */
@@ -68,15 +76,14 @@ export interface NodeConfig {
   /**
    * Let agents on this device run with "full" access (no sandbox, no permission checks).
    * Off by default: the device owner opts in here, not the hub (the desktop app's menu, or
-   * `bubble-ai node full-access on`). It also lets agents run shell commands through this device's
-   * screen computer.
+   * `bubble-ai node full-access on`).
    */
   allowFullAccess?: boolean;
   /** someone here turned it off: a start with `--allow-full-access` (a service, a restart after an update) doesn't undo that */
   fullAccessOff?: boolean;
   /**
-   * Let its owner start commands here from Bubble AI: a terminal, a command app of their own, a
-   * project's checks. Off by default, and decided here (the desktop app's menu, or `bubble-ai node
+   * Let its owner start commands here from Bubble AI: an AI app's own setup screen, a command app of
+   * their own, a project's checks. Off by default, and decided here (the desktop app's menu, or `bubble-ai node
    * commands on`), so a sign-in alone runs nothing on this device.
    */
   ownCommands?: boolean;
@@ -114,6 +121,8 @@ export interface NodeConfig {
   discoverHome?: string;
   /** don't get the VM image ready when connecting (it's fetched when the first VM starts instead) */
   noPrepare?: boolean;
+  /** how often the connection is checked for life; for tests */
+  beatMs?: number;
   /** the home folder whose harness configs Settings → Harnesses reads and changes (default: this user's); for tests */
   harnessHome?: string;
   /**
@@ -141,8 +150,8 @@ export class NodeDaemon {
   private backoff = 1000;
   private queues = new Map<string, Promise<void>>();
   private aborts = new Map<string, AbortController>();
-  /** runs the hub sent that haven't reported back yet (working, or waiting behind another of the same agent) */
-  private held = new Set<string>();
+  /** runs whose app takes more words while it works, and how to send them */
+  private steers = new Map<string, (text: string) => Promise<boolean>>();
   private heldTimer: ReturnType<typeof setInterval> | null = null;
   /** Claude Code processes kept per chat between messages, when that's on */
   private live: LiveSessions | null;
@@ -168,10 +177,9 @@ export class NodeDaemon {
   private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; fullAccess: boolean; ownCommands: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig };
   /** the screen's code: checked here, with its own count of wrong tries */
   private lock: ScreenLock;
-  private remoteServer: RemoteDesktopServer;
   /** tunnels opened with the screen's code */
   private codeTunnels = new Set<string>();
-  /** the Code mod's shells, here and in the VMs (keys: "dev:<computer>:<session>" or "vm:…") */
+  /** the Code mod's shells, here and in the VMs (keys: "device:<computer>:<session>" or "vm:…") */
   private terminals = new Terminals();
   /** terminals still starting (a VM coming up), and whether the hub let go of them meanwhile */
   private openingTerms = new Map<string, { end?: boolean; gone?: boolean }>();
@@ -191,7 +199,13 @@ export class NodeDaemon {
   /** the Apple status last sent with the capabilities */
   private appleSent = "";
   /** sign-ins running for those accounts */
-  private logins = new HarnessLogins();
+  private logins = new HarnessLogins((login) => {
+    // OAuth may finish after the window closes. Clear durable rejection state at completion,
+    // rather than depending on the UI's next status poll (keychain logins change no file stamp).
+    if (login.status !== "done") return;
+    this.accounts.forgetChecks(login.harness, login.account);
+    void this.refreshSignIns().catch(() => {});
+  });
   /** sign-ins to model providers this device runs for the hub (Settings → Models) */
   private modelLogins: ModelLogins;
   /** this device's own Codex sign-in, kept in step with the connections that share it */
@@ -208,9 +222,15 @@ export class NodeDaemon {
   /** which harness made each remembered session (a session id means nothing to another harness) */
   private sessionHarness: Record<string, string>;
   /** per agent and thread (newest run): what resuming its harness session in a terminal needs. Only in memory: it holds sign-ins */
-  private takeovers = new Map<string, { sessionKey: string; harness: string; cwd: string; env: Record<string, string> }>();
   /** run results that couldn't be sent (the hub was away); sent as soon as it's back */
   private outbox: NodeToHub[] = [];
+  /** what was sent that must arrive, with the ping that went after it: until that's answered the hub may not have it. `over`: runs it settles */
+  private unconfirmed: { m: NodeToHub | null; ping: number; over: string[] }[] = [];
+  private pings = 0;
+  /** runs taken on and not reported as over yet */
+  private held = new Set<string>();
+  /** runs begun and not settled with the hub yet, kept on disk: after a crash they're reported as cut off, never quietly done over */
+  private begun: Set<string>;
   /** when the hub replaced this connection with another one using the same token */
   private replaced: number[] = [];
   /** called once the hub turns this device's token down for good; `forgotten`: someone just removed this device in Bubble AI */
@@ -245,9 +265,9 @@ export class NodeDaemon {
     this.modelLogins = new ModelLogins((m) => this.send(m), path.join(cfg.dir, "login-scratch"));
     this.sharedSignins = new SharedSignins((m) => this.send(m), (l) => this.log(l));
     this.local = this.readLocal();
+    this.begun = new Set(readJson<string[]>(this.begunFile, []));
     this.lock = new ScreenLock(cfg.dir, () => this.local.code);
-    this.remoteServer = new RemoteDesktopServer(cfg.dir, log);
-    this.api = new WispClient({ url: cfg.hub, token: cfg.token });
+    this.api = new WispClient({ url: cfg.hub, token: cfg.token, timeoutMs: ASK_MS });
     this.accounts = new HarnessAccounts(cfg.dir, { home: cfg.harnessHome });
     this.registry = registry ?? deviceAdapters(cfg.harnesses);
     this.fixedRegistry = !!registry;
@@ -255,11 +275,25 @@ export class NodeDaemon {
     this.live = liveSessionsOn(cfg) ? new LiveSessions({ start: (input) => ClaudeLiveSession.start(input), idleMs: tune.idleMinutes ? tune.idleMinutes * 60_000 : undefined, max: tune.max, log }) : null;
     this.computers =
       computers ??
-      new ComputerHost({ dir: cfg.dir, vmEngine: cfg.vmEngine, allowDeviceShell: () => this.readLocal().fullAccess, log, remoteDesktop: () => this.local.remote, onVmStatus: (computerId, status, text) => this.send({ type: "computer_status", computerId, status, text }), onAgentScreens: (computerId, supported, agents) => this.send({ type: "agent_screens", computerId, supported, agents }) });
+      new ComputerHost({ dir: cfg.dir, vmEngine: cfg.vmEngine, log, remoteDesktop: () => this.local.remote, onVmStatus: (computerId, status, text) => this.send({ type: "computer_status", computerId, status, text }), onAgentScreens: (computerId, supported, agents) => this.send({ type: "agent_screens", computerId, supported, agents }) });
   }
 
   private get sessionsFile() {
     return path.join(this.cfg.dir, "sessions.json");
+  }
+
+  private get begunFile() {
+    return path.join(this.cfg.dir, "working.json");
+  }
+
+  /** Replaced in one step, so a crash while saving can't lose what's already there. */
+  private saveBegun() {
+    try {
+      writeJson(this.begunFile + ".new", [...this.begun]);
+      fs.renameSync(this.begunFile + ".new", this.begunFile);
+    } catch (err) {
+      this.log(`couldn't note what's being worked on: ${(err as Error).message}`);
+    }
   }
 
   private get tokensFile() {
@@ -274,7 +308,7 @@ export class NodeDaemon {
   private readLocal() {
     const file = readJson<Partial<NodeConfig>>(this.configFile, {});
     return {
-      shareScreen: !!(file.shareScreen ?? this.cfg.shareScreen) && !(file.noScreen ?? this.cfg.noScreen),
+      shareScreen: false,
       shareFiles: (file.shareFiles ?? this.cfg.shareFiles) !== false,
       paused: !!(file.paused ?? this.cfg.paused),
       code: file.screenCode ?? this.cfg.screenCode,
@@ -288,7 +322,7 @@ export class NodeDaemon {
 
   /** Remote Desktop's server runs while the screen is on and the device isn't paused. */
   private applyRemoteServer() {
-    this.remoteServer.set(this.local.shareScreen && !this.local.paused ? this.local.remote : null);
+    // Core never starts a personal-device remote desktop server. Legacy config is inert.
   }
 
   /** A connected app that's downloaded as it starts (npx, uvx…), started from Bubble AI's own folder and not the agent's (see bin/run-in.mjs). */
@@ -314,7 +348,6 @@ export class NodeDaemon {
   private endFullAccess() {
     for (const runId of this.fullRuns) this.aborts.get(runId)?.abort(FULL_ACCESS_OFF);
     for (const key of this.fullSessions) void this.live?.drop(key);
-    this.computers.stopShells();
     this.fullRuns.clear();
     this.fullSessions.clear();
   }
@@ -327,39 +360,34 @@ export class NodeDaemon {
   }
 
   /**
-   * A shell for the Code mod, on this device or inside one of its VMs. The hub lets only the
-   * computer's owner ask; this device's own shell also needs something only given here: the screen's
-   * code, checked every time, or, without one, a yes to commands from Bubble AI.
+   * A shell inside one of this device's VMs, or an AI app's own setup screen on the device itself,
+   * where no shell opens. The hub lets only the computer's owner ask; on the device it also needs
+   * something only given here: a yes to commands from Bubble AI.
    */
   private async openTerminal(msg: Extract<HubToNode, { type: "term_open" }>) {
     const { termId, computer } = msg;
     const closed = (error?: string, exited?: boolean) => this.send({ type: "term_closed", termId, error, exited });
+    if ((computer.kind === "device" && !(msg.settings && msg.launch)) || msg.takeover) return closed(HOST_CONTROL_REMOVED);
     if (this.local.paused) return closed("the device is paused");
-    if (computer.kind !== "device" && computer.kind !== "vm") return closed("this computer has no terminal here");
-    // an agent's keyboard is this device's own shell too, whichever computer it's asked through
-    if (computer.kind === "device" || msg.takeover) {
-      if (this.lock.enabled) {
-        const r = this.lock.check(msg.code);
-        this.codeResult(r);
-        if (!r.ok) return closed(r.error);
-      } else if (!this.ownCommands()) return closed(this.ownCommandsOff);
-    }
+    if (computer.kind !== "vm" && computer.kind !== "device") return closed("this computer has no terminal here");
+    if (computer.kind === "device" && !this.ownCommands()) return closed(this.ownCommandsOff);
     const session = sessionName(msg.session);
-    const key = msg.takeover ? `take:${msg.takeover.agentId}` : `${computer.kind === "vm" ? "vm" : "dev"}:${computer.id}:${session}`;
+    const key = `${computer.kind}:${computer.id}:${session}`;
     const command = async () => {
-      if (msg.takeover) return this.takeoverCommand(msg.takeover);
       // a harness's CLI in the pane: only ones from Bubble AI's own list, by name
       const harness = msg.launch ? HARNESSES.find((h) => h.id === msg.launch) : undefined;
       if (msg.launch && !harness) throw new Error(`${msg.launch} isn't a harness Bubble AI knows`);
       const vm = computer.kind === "vm" ? await this.computers.vm(computer) : null;
       if (computer.kind === "vm" && !vm) throw new Error("this VM isn't on this device");
       await vm?.ready();
+      // on this device itself only an AI app's own setup screen, never a shell or the app as people type it
+      if (!vm && !harness?.settings) throw new Error(HOST_CONTROL_REMOVED);
       // its own settings screen (Advanced on its setup page), or the command people type (not its ACP adapter)
       const run = harness ? (msg.settings ? harness.settings : undefined) ?? harness.cli ?? harness.binary : "";
       // one agent's setup: on that agent's account (its own folder), not the shared one
       const account = harness && msg.settings && msg.agentId && !vm ? this.accounts.accountOf(msg.agentId, harness.id) : undefined;
       const pane = harness ? await this.terminalLaunch(harness.id, run, msg.credential, vm, computer.name, msg.harnessOn, account) : null;
-      const cmd = vm ? vmShell({ bin: vm.engine.bin, name: vm.name, user: vm.user, home: vm.home }, session, pane?.launch) : deviceShell(session, { launch: pane?.launch, socket: tmuxSocket(this.cfg.dir) });
+      const cmd = vm ? vmShell({ bin: vm.engine.bin, name: vm.name, user: vm.user, home: vm.home }, session, pane?.launch) : deviceShell(session, { launch: pane?.launch, only: true, socket: tmuxSocket(this.cfg.dir) });
       return { ...cmd, ended: pane?.ended };
     };
     const opening: { end?: boolean; gone?: boolean } = {};
@@ -384,17 +412,6 @@ export class NodeDaemon {
     } finally {
       this.openingTerms.delete(termId);
     }
-  }
-
-  /** The agent's harness session for a thread, to resume in the owner's terminal. */
-  private takeoverCommand(t: { agentId: string; channelId: string; threadId: string | null }) {
-    const found = this.takeovers.get(`${t.agentId}:${t.channelId}:${t.threadId ?? "main"}`);
-    const sessionId = found && this.sessions[found.sessionKey];
-    if (!found || !sessionId) throw new Error("Nothing to pick up yet: let the agent run once on this device, then take the keyboard.");
-    if ((this.runningHere.get(t.agentId) ?? 0) > 0) throw new Error("the agent is still working; stop its run first");
-    // the owner's terminal continues the session now: a live process holding it would answer the next message from before
-    void this.live?.drop(found.sessionKey);
-    return takeoverShell({ harness: found.harness, sessionId, cwd: found.cwd, env: found.env });
   }
 
   /**
@@ -472,7 +489,7 @@ export class NodeDaemon {
       // a new code (or none) or a new server: whatever the old one opened closes
       this.lock.lockAll();
       this.closeTunnels();
-      if (codeChanged) this.terminals.killAll("dev:");
+      if (codeChanged) this.terminals.killAll("device:");
       this.computers.stopAll();
     }
     this.applyRemoteServer();
@@ -483,7 +500,7 @@ export class NodeDaemon {
     }
     const ownChanged = this.ownCommands(before) !== this.ownCommands(this.local);
     if (ownChanged && !this.ownCommands(this.local)) {
-      for (const shells of ["dev:", "take:"]) this.terminals.killAll(shells);
+      this.terminals.killAll("device:");
       void this.deviceMcp.close();
     }
     if (before.shareScreen === this.local.shareScreen && before.paused === this.local.paused) {
@@ -493,8 +510,8 @@ export class NodeDaemon {
     if (this.local.paused && !before.paused) {
       this.log("paused: stopping agents and computers until `bubble-ai node resume`");
       for (const a of this.aborts.values()) a.abort("paused");
-      this.computers.stopShells();
       void this.live?.closeAll();
+      void this.computers.closeWindows();
     }
     if (this.local.paused) this.terminals.killAll();
     if (this.local.paused || !this.local.shareScreen) {
@@ -509,12 +526,7 @@ export class NodeDaemon {
 
   private async sendCapabilities() {
     const caps = await this.computers.capabilities();
-    if (!this.local.shareScreen && caps.screen.ok) caps.screen = { ok: false, off: true, detail: `Off. ${SCREEN_OFF_HOW}` };
-    else if (caps.screen.ok) {
-      if (this.local.remote) caps.screen.remote = true;
-      if (this.local.code) caps.screen.code = this.local.code.kind;
-    }
-    if (this.local.rustdesk) caps.rustdesk = this.local.rustdesk;
+    caps.screen = { ok: false, off: true, detail: HOST_CONTROL_REMOVED };
     const apps = await detectRemoteApps().catch(() => []);
     if (apps.length) caps.remoteApps = apps;
     caps.paused = this.local.paused;
@@ -560,16 +572,16 @@ export class NodeDaemon {
     fs.unwatchFile(this.configFile, this.onLocalChange);
     for (const a of this.aborts.values()) a.abort();
     void this.live?.closeAll();
-    this.computers.stopShells();
     this.computers.stopAll();
     this.logins.stopAll();
     this.modelLogins.stopAll();
     this.closeTunnels();
     this.terminals.killAll();
-    this.remoteServer.stop();
     void this.deviceMcp.close();
+    const windows = this.computers.closeWindows();
     const end = Date.now() + wait;
     while (this.aborts.size && Date.now() < end) await new Promise((r) => setTimeout(r, 50));
+    await windows;
     this.ws?.close();
   }
 
@@ -582,6 +594,30 @@ export class NodeDaemon {
     const url = this.cfg.hub.replace(/^http/, "ws").replace(/\/+$/, "") + "/ws/node";
     const ws = new WebSocket(url, { headers: { authorization: `Bearer ${this.cfg.token}` } });
     this.ws = ws;
+    // a connection can die without closing (the computer slept, the Wi-Fi changed): ask, and start over when nothing answers
+    let missed = 0;
+    for (const sign of ["open", "message", "ping", "pong"]) ws.on(sign, () => (missed = 0));
+    ws.on("pong", (data) => {
+      const answered = Number(data.toString());
+      const arrived = this.unconfirmed.filter((u) => u.ping <= answered);
+      if (!arrived.length) return;
+      this.unconfirmed = this.unconfirmed.filter((u) => u.ping > answered);
+      const over = arrived.flatMap((u) => u.over).filter((id) => this.begun.delete(id));
+      if (over.length) this.saveBegun();
+    });
+    const beatMs = this.cfg.beatMs ?? BEAT_MS;
+    let last = Date.now();
+    const beat = setInterval(() => {
+      // counted, not timed: a device that was only busy still has the answers waiting to be read
+      if (missed >= MISSED_MAX) {
+        this.log("no answer from Bubble AI; connecting again");
+        return ws.terminate();
+      }
+      // it slept (or was busy) through several checks: one more unanswered is enough
+      missed = Date.now() - last > beatMs * 3 ? MISSED_MAX : missed + 1;
+      last = Date.now();
+      this.ping(ws);
+    }, beatMs);
     ws.on("open", () => {
       this.backoff = 1000;
       this.failures = 0;
@@ -603,6 +639,9 @@ export class NodeDaemon {
       this.onMessage(msg);
     });
     ws.on("close", (code, reason) => {
+      clearInterval(beat);
+      // what it may not have heard is said again on the next connection; it ignores what it knows
+      this.outbox.unshift(...this.unconfirmed.splice(0).flatMap((u) => u.m ?? []));
       // live views and tunnels belong to this connection; the hub asks again after a reconnect
       this.computers.stopAll();
       this.closeTunnels();
@@ -631,7 +670,7 @@ export class NodeDaemon {
           if (!url || this.stopped) return;
           this.log(`your Bubble AI moved to ${url}; connecting there`);
           this.cfg.hub = url;
-          this.api = new WispClient({ url, token: this.cfg.token });
+          this.api = new WispClient({ url, token: this.cfg.token, timeoutMs: ASK_MS });
           this.backoff = 1000;
         }).catch(() => {});
       }
@@ -641,13 +680,29 @@ export class NodeDaemon {
     ws.on("error", (err) => this.log(`connection error: ${err.message}`));
   }
 
+  private ping(ws: WebSocket) {
+    if (ws.readyState === WebSocket.OPEN) ws.ping(String(++this.pings));
+  }
+
+  /** Remember what was just sent until the hub answers a ping sent right after it. */
+  private confirm(m: NodeToHub | null, over: string[]) {
+    this.unconfirmed.push({ m, ping: this.pings + 1, over });
+    this.ping(this.ws!);
+  }
+
   private send(m: NodeToHub) {
     // every failed run says why, as a code the chat turns into a fix (Install, Sign in, …)
     if (m.type === "run_failed") m = withReason(m);
-    if (this.ws?.readyState === WebSocket.OPEN) return this.ws.send(JSON.stringify(m));
+    if (m.type === "run_done" || m.type === "run_failed") this.held.delete(m.runId);
     // a run's outcome must reach the hub, or the agent stays "busy" there; so must a renewed sign-in (the old one
     // is dead once a harness renews it) and a finished model sign-in; everything else is a snapshot the hub asks for again
-    if (m.type === "run_done" || m.type === "run_failed" || m.type === "credential_refreshed" || m.type === "model_login_done" || m.type === "shared_signin_renewed") {
+    const must = m.type === "run_done" || m.type === "run_failed" || m.type === "credential_refreshed" || m.type === "model_login_done" || m.type === "shared_signin_renewed";
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(m));
+      if (!must) return;
+      return this.confirm(m, m.type === "run_done" || m.type === "run_failed" ? [m.runId] : []);
+    }
+    if (must) {
       this.outbox.push(m);
       if (this.outbox.length > 200) this.outbox.shift();
       if (m.type === "run_done" || m.type === "run_failed") this.log(`hub is away; will report ${m.runId} when it's back`);
@@ -670,9 +725,17 @@ export class NodeDaemon {
 
   private async onMessage(msg: HubToNode) {
     if (msg.type === "welcome") {
-      const agents = await this.api.request<Agent[]>("GET", "/api/node/agents").catch(() => [] as Agent[]);
+      const on = this.ws;
+      const agents = await this.reach(() => this.api.request<Agent[]>("GET", "/api/node/agents")).catch(() => [] as Agent[]);
+      // that connection is over: the next one says hello itself
+      if (this.stopped || this.ws !== on) return;
       this.log(`connected to ${this.cfg.hub} as "${this.cfg.name}" hosting ${agents.map((a) => "@" + a.handle).join(", ") || "no agents yet"}`);
-      this.send({ type: "hello", nodeName: this.cfg.name, agents: agents.map((a) => a.id), version: await version() });
+      const v = await version();
+      if (this.ws !== on || on?.readyState !== WebSocket.OPEN) return;
+      const owed = this.outbox.flatMap((m) => (m.type === "run_done" || m.type === "run_failed" ? [m.runId] : []));
+      const cut = [...this.begun].filter((id) => !this.held.has(id) && !owed.includes(id));
+      this.send({ type: "hello", nodeName: this.cfg.name, agents: agents.map((a) => a.id), version: v, runs: [...this.held, ...owed], cut });
+      if (cut.length) this.confirm(null, cut);
       this.flushOutbox();
       this.sendHeld();
       this.heldTimer ??= setInterval(() => this.sendHeld(), RUNS_HELD_MS);
@@ -693,6 +756,7 @@ export class NodeDaemon {
         this.appleTimer.unref?.();
       }
     } else if (msg.type === "computer") {
+      if (msg.computer.kind === "device" && !isFileAction(msg.action)) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: HOST_CONTROL_REMOVED });
       if (this.local.paused) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: `${this.cfg.name} is paused. ${PAUSED_HOW}` });
       // its files (and, with full access here, commands) are one switch; its screen is another, with its code
       const files = isFileAction(msg.action) || msg.action.action === "run";
@@ -727,7 +791,8 @@ export class NodeDaemon {
       );
     } else if (msg.type === "screen_watch") {
       if (!msg.on) return this.computers.unwatch(msg.computer.id);
-      if (this.local.paused || (msg.computer.kind === "device" && (!this.local.shareScreen || !this.lock.open()))) return;
+      if (msg.computer.kind === "device") return;
+      if (this.local.paused) return;
       this.computers.watch(
         msg.computer,
         msg.fps ?? 2,
@@ -736,15 +801,8 @@ export class NodeDaemon {
       );
     } else if (msg.type === "tunnel_open") {
       const { tunnelId } = msg;
-      if (this.local.paused || (msg.computer.kind === "device" && !this.local.shareScreen)) return this.send({ type: "tunnel_closed", tunnelId, error: this.local.paused ? "the device is paused" : "the screen is off" });
-      if (msg.computer.kind === "device" && this.lock.enabled) {
-        // the code itself, every time: a screen opened for one viewer doesn't let another in without it
-        const r = this.lock.check(msg.code);
-        this.codeResult(r);
-        if (!r.ok) return this.send({ type: "tunnel_closed", tunnelId, error: r.error });
-        this.codeTunnels.add(tunnelId);
-        this.lock.grant(`tunnel:${tunnelId}`, Date.now() + 24 * 60 * 60_000);
-      }
+      if (msg.computer.kind === "device") return this.send({ type: "tunnel_closed", tunnelId, error: HOST_CONTROL_REMOVED });
+      if (this.local.paused) return this.send({ type: "tunnel_closed", tunnelId, error: this.local.paused ? "the device is paused" : "the screen is off" });
       const forget = () => {
         if (this.codeTunnels.delete(tunnelId)) this.lock.lock(`tunnel:${tunnelId}`);
       };
@@ -784,11 +842,7 @@ export class NodeDaemon {
       this.tunnels.delete(msg.tunnelId);
       if (this.codeTunnels.delete(msg.tunnelId)) this.lock.lock(`tunnel:${msg.tunnelId}`);
     } else if (msg.type === "screen_unlock") {
-      if (!this.lock.enabled) return this.send({ type: "result", requestId: msg.requestId, ok: true, result: { until: msg.until } });
-      if (this.local.paused || !this.local.shareScreen) return this.send({ type: "result", requestId: msg.requestId, ok: false, error: this.local.paused ? `${this.cfg.name} is paused` : `${this.cfg.name}'s screen is off` });
-      const r = this.lock.unlock(msg.purpose, msg.code, Date.parse(msg.until) || 0);
-      this.codeResult(r);
-      this.send(r.ok ? { type: "result", requestId: msg.requestId, ok: true, result: { until: new Date(r.until!).toISOString() } } : { type: "result", requestId: msg.requestId, ok: false, error: r.error });
+      this.send({ type: "result", requestId: msg.requestId, ok: false, error: HOST_CONTROL_REMOVED });
     } else if (msg.type === "screen_lock") {
       this.lock.lock(msg.purpose);
     } else if (msg.type === "discover") {
@@ -879,15 +933,28 @@ export class NodeDaemon {
         (err) => this.send({ type: "result", requestId: msg.requestId, ok: false, error: (err as Error).message }),
       );
     } else if (msg.type === "run") {
+      const { runId } = msg.run;
+      this.held.add(runId);
       if (this.local.paused) return this.send({ type: "run_failed", runId: msg.run.runId, error: `${this.cfg.name} is paused; ask again once someone resumes it there` });
       // one run at a time per agent so its harness session stays consistent
       const prev = this.queues.get(msg.run.agentId) ?? Promise.resolve();
-      const runId = msg.run.runId;
-      this.held.add(runId);
-      const next = prev.then(() => this.execute(msg.run)).finally(() => this.held.delete(runId));
-      this.queues.set(msg.run.agentId, next.catch(() => undefined));
+      const next = prev.then(() => this.execute(msg.run));
+      this.queues.set(
+        msg.run.agentId,
+        next.catch((err) => {
+          if (this.held.has(runId)) this.send({ type: "run_failed", runId, error: (err as Error).message });
+        }),
+      );
     } else if (msg.type === "cancel") {
-      this.aborts.get(msg.runId)?.abort();
+      const abort = this.aborts.get(msg.runId);
+      if (abort) abort.abort();
+      // still waiting its turn, or being set up: it never starts
+      else if (this.held.has(msg.runId)) this.send({ type: "run_failed", runId: msg.runId, error: "cancelled" });
+    } else if (msg.type === "steer") {
+      const steer = this.steers.get(msg.runId);
+      void Promise.resolve(steer?.(msg.text) ?? false)
+        .catch(() => false)
+        .then((ok) => this.send({ type: "result", requestId: msg.requestId, ok }));
     } else if (msg.type === "review") {
       const answer = (p: Promise<unknown>) =>
         p.then(
@@ -919,12 +986,13 @@ export class NodeDaemon {
   }
 
   private async execute(run: RunRequest) {
+    if (!this.held.has(run.runId)) return; // stopped while it waited
     // `bubble-ai node pause` while this run waited its turn behind another: it doesn't start either
     if (this.local.paused) return this.send({ type: "run_failed", runId: run.runId, error: `${this.cfg.name} is paused; ask again once someone resumes it there` });
     if (this.stopped) return this.send({ type: "run_failed", runId: run.runId, error: `${this.cfg.name} was stopped before this run started` });
     let agents: Agent[];
     try {
-      agents = await this.api.request<Agent[]>("GET", "/api/node/agents");
+      agents = await this.reach(() => this.api.request<Agent[]>("GET", "/api/node/agents"));
     } catch (err) {
       // the hub didn't answer: say so, instead of claiming the agent isn't assigned here
       return this.send({ type: "run_failed", runId: run.runId, error: hubUnreachableMessage(this.cfg.name, this.cfg.hub, err) });
@@ -1006,13 +1074,20 @@ export class NodeDaemon {
         return this.send({ type: "run_failed", runId: run.runId, error: `couldn't use the ${providerLabel(run.credential.provider)} connection: ${(err as Error).message}` });
       }
     }
+    if (!this.held.has(run.runId)) return this.connectionDone(usedConnection);
     const abort = new AbortController();
     this.aborts.set(run.runId, abort);
+    this.begun.add(run.runId);
+    this.saveBegun();
     this.log(`@${agent.handle} (${adapter.label}) working on ${run.runId}${inside ? ` inside ${run.computer!.name}` : ""}`);
     let mcp: McpServerSpec | undefined, browser: McpServerSpec | undefined;
     try {
       // a bare run only answers: no tools of any kind, so their descriptions cost nothing
-      if (!run.bare) mcp = inside ? await this.vmMcpSpec(agent.id, run.runId, vm!) : await this.mcpSpec(agent.id, run.runId);
+      // its person is working with it on their Mac: the request's name carries its key, and the tools start
+      // afresh (BUBBLE_MAC), since an app kept open between messages started without the ones for that
+      const named = run.macKey ? `${run.runId}.${run.macKey}` : run.runId;
+      if (!run.bare) mcp = inside ? await this.vmMcpSpec(agent.id, named, vm!) : await this.mcpSpec(agent.id, named);
+      if (mcp && run.macKey) mcp = { ...mcp, env: { ...mcp.env, BUBBLE_MAC: "1" } };
       // Bubble AI's tools run outside the app's own limits, so they keep to the same folders
       if (mcp && !inside && access !== "full") mcp = { ...mcp, env: { ...mcp.env, BUBBLE_SAVE_DIRS: JSON.stringify([cwd, ...namedFolders(readJson<Partial<NodeConfig>>(this.configFile, {}).agentFolders ?? this.cfg.agentFolders), os.tmpdir()]) } };
       // the VM's Chrome as page-element tools, run inside the VM either way
@@ -1061,7 +1136,6 @@ export class NodeDaemon {
     if (folders) fs.mkdirSync(cacheDir, { recursive: true });
     const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
-    if (!inside && !run.fresh && TAKEOVER_HARNESSES.has(agent.harness)) this.takeovers.set(`${agent.id}:${run.channelId}:${run.threadId ?? "main"}`, { sessionKey, harness: agent.harness, cwd, env: runEnv });
     // a chat with Claude Code on this device keeps its process between messages (live-sessions.ts);
     // background checks, sorting, memory and greetings (fresh or bare), VM runs and other harnesses run one-shot
     const live = this.live && adapter === claudeCode && !run.fresh && !run.bare && !inside ? this.live : null;
@@ -1094,6 +1168,10 @@ export class NodeDaemon {
           place: inside ? vmPlace(vm!) : undefined,
           connection: credential && run.credential ? { provider: run.credential.provider, kind: run.credential.kind } : undefined,
           signal: abort.signal,
+          onSteerable: (steer) => {
+            this.steers.set(run.runId, steer);
+            this.send({ type: "run_steerable", runId: run.runId });
+          },
           options: this.cfg.harnessOptions?.[agent.harness],
         },
         (e) => {
@@ -1176,6 +1254,7 @@ export class NodeDaemon {
       this.log(`@${agent.handle} failed ${run.runId}: ${message}`);
     } finally {
       this.aborts.delete(run.runId);
+      this.steers.delete(run.runId);
       this.fullRuns.delete(run.runId);
       this.connectionDone(usedConnection);
       if (inside) await vm!.cleanupRun(run.runId).catch(() => {});
@@ -1272,7 +1351,7 @@ export class NodeDaemon {
 
   /** Skills and MCP servers the harnesses here already have, for "On your devices" (secret values stay here). */
   private async sendShelf() {
-    const items = await scanShelf({ home: this.cfg.harnessHome }).catch((err) => (this.log(`couldn't look through the harnesses' skills and apps: ${(err as Error).message}`), []));
+    const items = await scanShelf(this.accounts.homes()).catch((err) => (this.log(`couldn't look through the harnesses' skills and apps: ${(err as Error).message}`), []));
     this.send({ type: "shelf", items });
   }
 
@@ -1350,7 +1429,7 @@ export class NodeDaemon {
    * the device reads and writes the files itself, so the hub names a harness and a change, never a path.
    */
   private async harnessSettings(msg: Extract<HubToNode, { type: "harness_settings" | "harness_settings_change" | "harness_skill" | "harness_open_config" | "harness_account" }>) {
-    const base = { home: this.cfg.harnessHome };
+    const base = this.accounts.homes();
     const known = (id: string) => {
       if (!(SETTINGS_HARNESSES as readonly string[]).includes(id)) throw new Error(`Bubble AI can't change ${harnessLabel(id)}'s settings yet`);
     };
@@ -1399,7 +1478,7 @@ export class NodeDaemon {
     if (action.op === "login_status") {
       const status = this.logins.status(action.loginId);
       if (status.status === "done") {
-        a.forgetChecks(harness);
+        a.forgetChecks(harness, status.account);
         void this.refreshSignIns();
       }
       return status;
@@ -1639,10 +1718,22 @@ export class NodeDaemon {
     };
   }
 
+  /** Ask the hub, waiting out a short absence: it restarts for updates, and a run may have just begun. */
+  private async reach<T>(ask: () => Promise<T>): Promise<T> {
+    for (let wait = 500; ; wait *= 2) {
+      try {
+        return await ask();
+      } catch (err) {
+        if (err instanceof WispError || this.stopped || wait > REACH_MAX_WAIT_MS) throw err;
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+  }
+
   private async harnessToken(agentId: string): Promise<string | null> {
     const known = this.agentTokens[agentId];
     if (known && (await this.tokenWorks(known))) return known;
-    const r = await this.api.request<{ token: string }>("POST", `/api/node/agents/${agentId}/token`).catch((err) => {
+    const r = await this.reach(() => this.api.request<{ token: string }>("POST", `/api/node/agents/${agentId}/token`)).catch((err) => {
       if (err instanceof WispError && err.status === 404) return null; // an older hub
       throw new Error(`the hub couldn't give this agent a token (${(err as Error).message}); try again in a moment`);
     });
@@ -1654,7 +1745,7 @@ export class NodeDaemon {
 
   /** Still valid (the agent wasn't moved, deleted or its tokens revoked)? */
   private async tokenWorks(token: string): Promise<boolean> {
-    const res = await fetch(`${this.cfg.hub.replace(/\/+$/, "")}/api/computers/mine`, { headers: { authorization: `Bearer ${token}` } }).catch(() => null);
+    const res = await fetch(`${this.cfg.hub.replace(/\/+$/, "")}/api/computers/mine`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(ASK_MS) }).catch(() => null);
     return !!res && res.status !== 401;
   }
 }

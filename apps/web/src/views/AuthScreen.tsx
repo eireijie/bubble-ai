@@ -3,9 +3,12 @@ import { SetupProblem, setupField } from "../components/SetupShell.tsx";
 import { PasswordInput } from "../components/PasswordInput.tsx";
 import { BubbleSlot, Stage } from "./onboarding/Stage.tsx";
 import { DrawnCheck } from "../components/onboarding/obMotion.tsx";
-import { api } from "../api.ts";
+import { api, setToken } from "../api.ts";
 import { setupCodeFromHash } from "../setup-link.ts";
 import { AuthButton, AuthError, AuthHero, AuthInput, AuthLink, AuthPage } from "../components/auth.tsx";
+import { addPasskey, canSignInWithPasskey, passkeyProblem, rememberOffer, shouldOfferPasskey, signInWithPasskey, unlockLine } from "../passkeys.ts";
+import { Choice, Choices, PasskeyOffer, QuietLink, SignInPage } from "./signin/parts.tsx";
+import { PhoneStep } from "./signin/PhoneStep.tsx";
 
 /** Looks like a whole email address (the check that draws in beside it). */
 export const emailLooksRight = (email: string) => /^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email.trim()) && !/\.$/.test(email.trim());
@@ -32,9 +35,9 @@ export function pastedInviteCode(text: string): string | null {
 }
 
 /**
- * Before you're in: the first run's first screen ("You": make your Bubble AI), sign in, and joining by
- * invite. One calm layout each: the ghost, a title, at most one sentence, the fields, the choices
- * as buttons.
+ * Before you're in: the first run's first screen ("You": make your Bubble AI), sign in (passkey,
+ * phone or password), and joining by invite. One calm layout each: the ghost, a title, at most one
+ * sentence, the fields, the choices as buttons.
  */
 export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) {
   const [needsSetup, setNeedsSetup] = useState<boolean | null>(null);
@@ -62,6 +65,12 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
   const [pasting, setPasting] = useState(false);
   const [pasted, setPasted] = useState("");
   const [attempt, setAttempt] = useState(0);
+  /** signing in: which way was picked */
+  const [step, setStep] = useState<"choose" | "password" | "phone">("choose");
+  /** null until we know whether "Sign in with a passkey" can work here */
+  const [passkey, setPasskey] = useState<boolean | null>(null);
+  /** signed in with a password, and being offered a passkey before going in */
+  const [offer, setOffer] = useState<string | null>(null);
   const emailOk = emailLooksRight(form.email);
 
   useEffect(() => {
@@ -79,6 +88,14 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
     api<{ workspace: string; role: string }>("GET", `/api/invites/check?code=${encodeURIComponent(code)}`).then(setInvite, () => setInviteBad(true));
   }, [code]);
   const joining = !!code && !needsSetup;
+  useEffect(() => {
+    if (needsSetup !== false) return;
+    let gone = false;
+    void canSignInWithPasskey().then((can) => !gone && setPasskey(can));
+    return () => {
+      gone = true;
+    };
+  }, [needsSetup]);
 
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
 
@@ -99,6 +116,13 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
       }
       if (needsSetup) location.hash = "#/welcome/intro";
       else if (joining) location.hash = "#/";
+      // the password isn't needed again: don't keep it around while the offer is up
+      setForm((f) => ({ ...f, password: "" }));
+      if (!needsSetup && !joining && (await shouldOfferPasskey(r.token))) {
+        setToken(r.token);
+        setOffer(r.token);
+        return;
+      }
       onAuthed(r.token);
     } catch (err) {
       setError((err as Error).message);
@@ -106,6 +130,46 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
       setBusy(false);
     }
   }
+
+  const go = (next: "choose" | "password" | "phone") => {
+    setError(null);
+    setForm((f) => ({ ...f, password: "" }));
+    setStep(next);
+  };
+  const usePasskey = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      onAuthed(await signInWithPasskey());
+    } catch (err) {
+      setError(passkeyProblem(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const answerOffer = async (add: boolean) => {
+    if (!offer) return;
+    if (!add) {
+      rememberOffer("not-now");
+      return onAuthed(offer);
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await addPasskey();
+      rememberOffer("added");
+      onAuthed(offer);
+    } catch (err) {
+      // already there counts as done
+      if ((err as Error).name === "InvalidStateError") {
+        rememberOffer("added");
+        return onAuthed(offer);
+      }
+      setError(passkeyProblem(err));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const leaveInvite = () => {
     location.hash = "#/";
@@ -240,34 +304,60 @@ export function AuthScreen({ onAuthed }: { onAuthed: (token: string) => void }) 
     );
   }
 
-  return (
-    <AuthPage themeToggle={false}>
-      <form onSubmit={submit} className="flex flex-col">
-        <AuthHero title={joining ? `Join ${invite?.workspace ?? "the workspace"}` : "Sign in to Bubble AI"}>{joining ? (invite ? `You're invited as ${invite.role === "owner" ? "an owner" : `a ${invite.role}`}.` : "Checking your invite…") : undefined}</AuthHero>
-        <div className="mt-8 flex flex-col gap-3.5">
-          {joining && <AuthInput value={form.name} onChange={set("name")} autoComplete="name" placeholder="Your name" aria-label="Your name" required />}
-          <AuthInput type="email" value={form.email} onChange={set("email")} autoComplete="email" placeholder="Email" aria-label="Email" required />
-          <AuthInput type="password" value={form.password} onChange={set("password")} autoComplete={joining ? "new-password" : "current-password"} minLength={joining ? 8 : undefined} placeholder="Password" aria-label="Password" required />
-          {joining && form.password && <Meter strength={passwordStrength(form.password)} short={form.password.length < 8} />}
-          <AuthError>{error}</AuthError>
-        </div>
-        <div className="mt-8 flex flex-col items-center gap-1.5">
-          <AuthButton disabled={busy || (joining && !invite)}>{joining ? "Join" : "Sign in"}</AuthButton>
-          {joining ? (
+  // joining by invite
+  if (joining) {
+    return (
+      <AuthPage themeToggle={false}>
+        <form onSubmit={submit} className="flex flex-col">
+          <AuthHero title={`Join ${invite?.workspace ?? "the workspace"}`}>{invite ? `You're invited as ${invite.role === "owner" ? "an owner" : `a ${invite.role}`}.` : "Checking your invite…"}</AuthHero>
+          <div className="mt-8 flex flex-col gap-3.5">
+            <AuthInput value={form.name} onChange={set("name")} autoComplete="name" placeholder="Your name" aria-label="Your name" required />
+            <AuthInput type="email" value={form.email} onChange={set("email")} autoComplete="email" placeholder="Email" aria-label="Email" required />
+            <AuthInput type="password" value={form.password} onChange={set("password")} autoComplete="new-password" minLength={8} placeholder="Password" aria-label="Password" required />
+            {form.password && <Meter strength={passwordStrength(form.password)} short={form.password.length < 8} />}
+            <AuthError>{error}</AuthError>
+          </div>
+          <div className="mt-8 flex flex-col items-center gap-1.5">
+            <AuthButton disabled={busy || !invite}>Join</AuthButton>
             <AuthLink onClick={leaveInvite}>I already have an account</AuthLink>
-          ) : (
-            <AuthLink
-              onClick={() => {
-                setError(null);
-                setPasting(true);
-              }}
-            >
-              Join with an invite
-            </AuthLink>
-          )}
-        </div>
-      </form>
-    </AuthPage>
+          </div>
+        </form>
+      </AuthPage>
+    );
+  }
+
+  if (offer) return <PasskeyOffer line={unlockLine()} busy={busy} error={error} onAdd={() => void answerOffer(true)} onLater={() => void answerOffer(false)} />;
+  if (step === "phone") return <PhoneStep onSignedIn={onAuthed} onBack={() => go("choose")} />;
+  if (step === "password") {
+    return (
+      <SignInPage title="Welcome back">
+        <form onSubmit={submit} className="mt-2.5 flex flex-col gap-3">
+          <AuthInput type="email" name="email" value={form.email} onChange={set("email")} autoComplete="username" placeholder="Email" aria-label="Email" autoFocus required />
+          <AuthInput type="password" name="password" value={form.password} onChange={set("password")} autoComplete="current-password" placeholder="Password" aria-label="Password" required />
+          <AuthError>{error}</AuthError>
+          <Choice primary type="submit" disabled={busy}>
+            Sign in
+          </Choice>
+        </form>
+        <QuietLink onClick={() => go("choose")}>Other ways to sign in</QuietLink>
+      </SignInPage>
+    );
+  }
+  // a moment while the browser and the hub say whether a passkey can work, so the buttons don't jump
+  if (passkey === null) return <div className="h-full w-full bg-panel" />;
+  return (
+    <Choices
+      passkey={passkey}
+      busy={busy}
+      error={error}
+      onPasskey={() => void usePasskey()}
+      onPhone={() => go("phone")}
+      onPassword={() => go("password")}
+      onInvite={() => {
+        setError(null);
+        setPasting(true);
+      }}
+    />
   );
 }
 

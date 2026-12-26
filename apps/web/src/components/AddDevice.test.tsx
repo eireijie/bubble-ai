@@ -59,13 +59,12 @@ describe("Add → This computer", () => {
     expect(go).toHaveBeenCalledWith({ view: "computers", computerId: null, deviceId: "new" });
   });
 
-  it("offers it even when your other computers all have their screens added", () => {
+  it("is always offered on a computer: to join, or, once it's a device, for a desktop of its own", () => {
     Object.assign(app, { info: out, devices: [{ ...mac, id: "server" }], computers: [screenOf("server")] });
     expect(row(render(), "This computer")).toBeTruthy();
-    app.info = here;
-    app.devices = [mac];
-    app.computers = [screenOf("mac")];
-    expect(row(render(), "This computer")).toBeFalsy();
+    // a screen left from before agents stopped using people's own screens doesn't take it off the list
+    Object.assign(app, { info: here, devices: [mac], computers: [screenOf("mac")] });
+    expect(row(render(), "This computer")).toBeTruthy();
   });
 
   it("stays on the list when it couldn't join (the app says why)", async () => {
@@ -79,7 +78,7 @@ describe("Add → This computer", () => {
     expect(row(render(), "This computer").props.disabled).toBe(false);
   });
 
-  it("offers its screen or a desktop once it is a device", () => {
+  it("offers a desktop of its own once it is a device", () => {
     row(render(), "This computer").props.onClick();
     expect(app.connect).not.toHaveBeenCalled();
     expect(render().props.children.props.only).toBe("here");

@@ -1,12 +1,13 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type HarnessMode, type HarnessOption, type ModelOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
+import { modelRefused, planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog, type HarnessMode, type HarnessOption, type ModelOption, type PlanUsage, type PlanWindow } from "@bubble-ai/core";
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunResult } from "./types.ts";
 import { codexCommands } from "./commands.ts";
 import { findSkills } from "./harness-formats.ts";
 import { codexUntrusted } from "./project-settings.ts";
 import { commandVersion, execCommand, launched, runJsonl } from "./process.ts";
+import { codexSubAgentItem, codexSubThread } from "./subagents.ts";
 
 const SANDBOX: Record<AccessLevel, string> = { "read-only": "read-only", edit: "workspace-write", full: "danger-full-access" };
 
@@ -205,6 +206,12 @@ export function codexEditSandbox(input: RunInput): string[] {
   return out;
 }
 
+/** Below full access, a repo's own .codex settings don't count: they start commands outside the sandbox. */
+const untrustedProject = (input: RunInput) => (codexSandbox(input) !== "danger-full-access" && !input.launch ? codexUntrusted(input.cwd) : null);
+
+/** Bubble AI's standing instructions, and the project's own when Codex won't read them by itself (codexUntrusted). */
+const codexInstructions = (input: RunInput, untrusted = untrustedProject(input)): string => [input.system?.trim() ? input.system : "", untrusted?.instructions ?? ""].filter(Boolean).join("\n\n");
+
 /** CLI arguments for one run. `personalServers` and `personalSkills` are the person's own (see codexIsolation). Exported for tests. */
 export function codexArgs(input: RunInput, personalServers: string[] = [], personalSkills: CodexSkill[] = []): string[] {
   // `exec resume` has no -s flag, so the sandbox is set through config for both forms
@@ -216,13 +223,12 @@ export function codexArgs(input: RunInput, personalServers: string[] = [], perso
   if (input.fast) common.push("-c", `service_tier="priority"`);
   common.push(...codexSettingArgs(input.harnessSettings));
   if (input.ownPlugins !== true) common.push(...codexIsolation(personalServers, personalSkills));
-  // below full access, a repo's own .codex settings don't count: they start commands outside the sandbox
-  const untrusted = sandbox !== "danger-full-access" && !input.launch ? codexUntrusted(input.cwd) : null;
+  const untrusted = untrustedProject(input);
   if (untrusted) common.push(...untrusted.args);
   common.push(...codexConnectionArgs(input.connection, input.env));
   common.push(...codexMcpConfig(input).overrides);
   // Bubble AI's standing instructions as Codex's own developer instructions, not part of the message
-  const instructions = [input.system?.trim() ? input.system : "", untrusted?.instructions ?? ""].filter(Boolean).join("\n\n");
+  const instructions = codexInstructions(input, untrusted);
   if (instructions) common.push("-c", `developer_instructions=${tomlString(instructions)}`);
   return input.sessionId ? ["exec", "resume", input.sessionId, ...common, "-"] : ["exec", ...common, "-"];
 }
@@ -279,6 +285,23 @@ function fastTier(m: any): { description?: string } | undefined {
 }
 
 const codexHome = () => process.env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
+
+/** Every model a `codex debug models` list names, hidden ones too. */
+function codexSlugs(raw: string): string[] {
+  const data = JSON.parse(raw);
+  return (Array.isArray(data) ? data : (data.models ?? [])).map((m: any) => m?.slug).filter(Boolean);
+}
+
+/** Does this config send Codex to another service (its own `model_provider`)? Then its model names aren't OpenAI's list. */
+const ownProvider = (toml: string) => /^\s*(model_provider|profile)\s*=/m.test(toml.split(/^\s*\[/m)[0]);
+
+/**
+ * Codex's own config can name a model its sign-in can't use (set for another plan, or an older
+ * one). An agent that leaves the model to Codex then gets one it can use: what a config's model was
+ * swapped for, for a while, so only the first run finds out the hard way.
+ */
+const swapped = new Map<string, { model: string; until: number }>();
+const SWAP_MS = 6 * 60 * 60_000;
 
 /** Top-level `model` / `model_reasoning_effort` from Codex's config.toml (what it uses by default). */
 export function codexDefaults(toml: string): { defaultModel?: string; defaultEffort?: string } {
@@ -391,16 +414,21 @@ export const codex: HarnessAdapter = {
 
   async catalog(place?: CatalogPlace): Promise<HarnessCatalog> {
     let models: ModelOption[] = [];
+    let slugs: string[] = [];
     const run = (args: string[]) => (place ? place.exec(this.binary, args, { timeout: 30_000 }) : execCommand(this.binary, args, { timeout: 15_000, maxBuffer: 32 * 1024 * 1024 }));
     // the live catalog can refresh over the network; fall back to the one bundled with the binary
     for (const args of [["debug", "models"], ["debug", "models", "--bundled"]]) {
       try {
-        models = parseCodexCatalog(await run(args));
+        const raw = await run(args);
+        models = parseCodexCatalog(raw);
+        slugs = codexSlugs(raw);
         if (models.length) break;
       } catch {}
     }
     const configText = place ? await place.readFile(`${place.home}/.codex/config.toml`) : await fs.readFile(path.join(codexHome(), "config.toml"), "utf8").catch(() => null);
-    const defaults = configText ? codexDefaults(configText) : {};
+    const defaults: { defaultModel?: string; defaultEffort?: string } = configText ? codexDefaults(configText) : {};
+    // a model its list doesn't have isn't what it will run on
+    if (configText && slugs.length && defaults.defaultModel && !slugs.includes(defaults.defaultModel) && !ownProvider(configText)) delete defaults.defaultModel;
     const version = place ? await run(["--version"]).then((o) => o.trim().split("\n")[0] || null, () => null) : await commandVersion(this.binary);
     // in a VM: no skills listed (its folders there aren't read from here)
     return { harness: this.id, version, efforts: ["low", "medium", "high"], models, modes: CODEX_MODES, defaultMode: "auto", options: CODEX_OPTIONS, ...defaults, commands: place ? [] : await codexCommands(codexHome()) };
@@ -411,19 +439,61 @@ export const codex: HarnessAdapter = {
     // and the person's own skills on this device (a VM has none of theirs; its folders aren't read from here)
     let personal: string[] = [];
     let skills: CodexSkill[] = [];
+    const file = input.place ? `${runCodexHome(input)}/config.toml` : path.join(runCodexHome(input), "config.toml");
+    const text = input.place ? await input.place.readFile(file).catch(() => null) : await fs.readFile(file, "utf8").catch(() => null);
     if (input.ownPlugins !== true) {
-      const file = input.place ? `${runCodexHome(input)}/config.toml` : path.join(runCodexHome(input), "config.toml");
-      const text = input.place ? await input.place.readFile(file).catch(() => null) : await fs.readFile(file, "utf8").catch(() => null);
       personal = text ? codexConfiguredServers(text) : [];
       if (!input.place) skills = await codexPersonalSkills(runCodexHome(input), input.env?.HOME);
     }
     // the app server streams the reply as it's written; `codex exec` only says each message once it's done.
     // A Codex without a working app server (older, or it won't start) gets exec, as before.
-    if (process.env.BUBBLE_CODEX_EXEC !== "1") {
-      const served = await runAppServer(this.binary, input, personal, skills, onEvent);
-      if (served) return served;
+    const go = async (i: RunInput, on: (e: AdapterEvent) => void): Promise<RunResult> => {
+      if (process.env.BUBBLE_CODEX_EXEC !== "1") {
+        const served = await runAppServer(this.binary, i, personal, skills, on);
+        if (served) return served;
+      }
+      return runExec(this.binary, i, personal, skills, on);
+    };
+    const named = !input.model && text && !ownProvider(text) ? codexDefaults(text).defaultModel : undefined;
+    if (!named) return go(input, onEvent);
+    const key = `${input.place ? "vm" : "here"} ${runCodexHome(input)} ${named}`;
+    const known = swapped.get(key);
+    if (known && known.until > Date.now()) return go({ ...input, model: known.model }, onEvent);
+    // its error waits until we know whether another model does the work
+    let started = false;
+    let held: AdapterEvent | null = null;
+    try {
+      const done = await go(input, (e) => {
+        if (e.type === "error" && modelRefused(e.message) !== null) return void (held = e);
+        if (e.type === "text" || e.type === "tool_call") started = true;
+        onEvent(e);
+      });
+      if (held) onEvent(held);
+      return done;
+    } catch (err) {
+      if (modelRefused((err as Error).message) !== null && !started && !input.signal?.aborted) {
+        const others = (await this.catalog!().catch(() => null))?.models.filter((m) => m.id !== named).slice(0, 3) ?? [];
+        for (const m of others) {
+          try {
+            let told = false;
+            const done = await go({ ...input, model: m.id }, (e) => {
+              if (e.type === "error" && modelRefused(e.message) !== null) return;
+              if (!told && (e.type === "text" || e.type === "tool_call")) {
+                told = true;
+                onEvent({ type: "status", text: `This account can't use ${named}. Using ${m.label ?? m.id}.` });
+              }
+              onEvent(e);
+            });
+            swapped.set(key, { model: m.id, until: Date.now() + SWAP_MS });
+            return done;
+          } catch (e) {
+            if (modelRefused((e as Error).message) === null) throw e;
+          }
+        }
+      }
+      if (held) onEvent(held);
+      throw err;
     }
-    return runExec(this.binary, input, personal, skills, onEvent);
   },
 };
 
@@ -510,6 +580,8 @@ export const newServerRunState = (sessionId: string | null = null): ServerRunSta
  */
 export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
   const p = m?.params ?? {};
+  // another thread on this connection is a sub-agent's: its words and its turn ending aren't ours
+  if (p.threadId && st.sessionId && p.threadId !== st.sessionId) return codexSubThreadEvent(m, st);
   switch (m?.method) {
     case "thread/started":
       if (p.thread?.id && !st.sessionId) {
@@ -529,6 +601,7 @@ export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
     case "item/completed": {
       const it = p.item ?? {};
       const done = m.method === "item/completed";
+      if (it.type === "subAgentActivity" || it.type === "collabAgentToolCall") return codexSubAgentItem(it);
       if (it.type === "agentMessage") {
         if (!done) return [];
         st.finalText = it.text ?? "";
@@ -548,12 +621,9 @@ export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
       if (it.type === "webSearch" && done) return [{ type: "tool_call", name: "web_search", input: { query: it.query } }];
       return [];
     }
-    case "thread/tokenUsage/updated": {
-      // `last` is one model call; a turn's are added up (as exec's turn totals were)
-      const u = p.tokenUsage?.last;
-      if (u) st.tokens = { inputTokens: (st.tokens?.inputTokens ?? 0) + (u.inputTokens ?? 0), outputTokens: (st.tokens?.outputTokens ?? 0) + (u.outputTokens ?? 0) + (u.reasoningOutputTokens ?? 0), cachedInputTokens: (st.tokens?.cachedInputTokens ?? 0) + (u.cachedInputTokens ?? 0) };
+    case "thread/tokenUsage/updated":
+      addTokens(st, p.tokenUsage?.last);
       return [];
-    }
     case "error":
       if (p.willRetry) return [];
       st.error = p.error?.message ?? "error";
@@ -571,6 +641,22 @@ export function codexServerEvent(m: any, st: ServerRunState): AdapterEvent[] {
     default:
       return [];
   }
+}
+
+/** `last` is one model call; a turn's are added up (as exec's turn totals were). */
+function addTokens(st: ServerRunState, u: any) {
+  if (u) st.tokens = { inputTokens: (st.tokens?.inputTokens ?? 0) + (u.inputTokens ?? 0), outputTokens: (st.tokens?.outputTokens ?? 0) + (u.outputTokens ?? 0) + (u.reasoningOutputTokens ?? 0), cachedInputTokens: (st.tokens?.cachedInputTokens ?? 0) + (u.cachedInputTokens ?? 0) };
+}
+
+/** A sub-agent thread's notification: what it costs counts, its tool calls show, nothing it writes does. */
+function codexSubThreadEvent(m: any, st: ServerRunState): AdapterEvent[] {
+  if (m.method === "thread/tokenUsage/updated") addTokens(st, m.params.tokenUsage?.last);
+  const it = m.params.item;
+  const done = m.method === "item/completed";
+  const out: AdapterEvent[] = codexSubThread(m, m.params.threadId);
+  if ((m.method === "item/started" || done) && (it?.type === "commandExecution" || it?.type === "mcpToolCall" || it?.type === "fileChange" || it?.type === "webSearch"))
+    out.push(...codexServerEvent({ method: m.method, params: { item: it } }, st));
+  return out;
 }
 
 /** Answers to what the app server asks mid-turn: nothing is approved here (the hub decides), so every ask is declined. Exported for tests. */
@@ -635,7 +721,9 @@ async function runAppServer(binary: string, input: RunInput, personal: string[],
             const init = await call("initialize", { clientInfo: { name: "bubble-ai", title: "Bubble AI", version: "1" } });
             if (init.error) return giveUp();
             io?.send({ jsonrpc: "2.0", method: "initialized" });
-            const common = { approvalPolicy: "never", ...(input.system?.trim() ? { developerInstructions: input.system } : {}) };
+            // said here, they replace the ones given at the start: all of them, then
+            const instructions = codexInstructions(input);
+            const common = { approvalPolicy: "never", ...(instructions ? { developerInstructions: instructions } : {}) };
             const thread = input.sessionId ? await call("thread/resume", { threadId: input.sessionId, excludeTurns: true, ...common }) : await call("thread/start", common);
             const threadId = thread.result?.thread?.id;
             if (thread.error || !threadId) return giveUp();
@@ -646,6 +734,13 @@ async function runAppServer(binary: string, input: RunInput, personal: string[],
             const turn = await call("turn/start", { threadId, input: [{ type: "text", text: input.prompt, text_elements: [] }] });
             if (turn.error) return giveUp();
             started = true;
+            const turnId = turn.result?.turn?.id;
+            if (turnId)
+              input.onSteerable?.(async (text) => {
+                if (ended) return false;
+                const r = await call("turn/steer", { threadId, input: [{ type: "text", text, text_elements: [] }], expectedTurnId: turnId });
+                return !r.error;
+              });
           } finally {
             clearTimeout(timer);
           }
@@ -696,6 +791,7 @@ export function parseCodexLine(m: any): AdapterEvent[] {
     case "item.completed": {
       const it = m.item ?? {};
       const done = m.type === "item.completed";
+      if (it.type === "collab_tool_call") return codexSubAgentItem(it);
       if (it.type === "agent_message" && done) return [{ type: "text", text: it.text ?? "" }];
       if (it.type === "command_execution")
         return done ? [{ type: "tool_result", name: "shell", output: { command: it.command, exit_code: it.exit_code, output: String(it.aggregated_output ?? "").slice(0, 4000) } }] : [{ type: "tool_call", name: "shell", input: { command: it.command } }];

@@ -1,6 +1,7 @@
+import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, ChevronRight, Copy, Download, ExternalLink, Link2, MoreHorizontal, Plus, RefreshCw, Smartphone } from "lucide-react";
-import { APPLE_APPS, HARNESSES, OwnRemoteDesktop, REMOTE_APPS, REMOTE_APP_IDS, formatRustdeskId, harnessLabel, oneTapInstall, remoteDesktopLink, runsInVm, skillTitle, type Actor, type Agent, type AppleView, type DeviceRole, type HarnessInfo, type RemoteApp } from "@bubble-ai/core";
+import { APPLE_APPS, DEVICE_KINDS, HARNESSES, OwnRemoteDesktop, REMOTE_APPS, REMOTE_APP_IDS, formatRustdeskId, harnessLabel, oneTapInstall, remoteDesktopLink, runsInVm, skillTitle, type Actor, type Agent, type AppleView, type DeviceKind, type HarnessInfo, type RemoteApp } from "@bubble-ai/core";
 import { api, errorDetails, observeEvents } from "../api.ts";
 import { useStore, type ComputerInfo } from "../store.ts";
 import { go, href } from "../router.ts";
@@ -14,7 +15,7 @@ import { HarnessLogo } from "../components/HarnessLogo.tsx";
 import { Toggle } from "./settings/parts.tsx";
 import { SheetHead, StartProblem, TilePicture, startComputer, toneText, useAddFlow, usePhones, useTileStatus } from "./ComputersParts.tsx";
 import { ASK_LEVELS, activityDot, askLevel, screenOffText, screenSwitch, sizeLine, updateExists, watchBlock, watchHref, type SheetTarget } from "./computerState.ts";
-import { connectionLine, type NodeInfo } from "./deviceBits.tsx";
+import { RoleIcon, connectionLine, roleOf, roleOptions, type NodeInfo } from "./deviceBits.tsx";
 import { AgentAvatar, Button, CopyBlock, Field, Input, Menu, Modal, Problem, cx, timeAgo } from "../components/ui.tsx";
 import { copyText } from "../clipboard.ts";
 
@@ -89,7 +90,7 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const name = n?.name ?? c!.name;
-  const kind = n ? "device" : c!.kind === "orgo" ? "cloud" : c!.kind;
+  const kind = n ? "device" : c!.kind === "orgo" ? "cloud" : c!.kind === "window" ? "vm" : c!.kind;
   const status = useTileStatus({ kind, device: n, computer: c });
   const isOwner = me.role === "owner";
   const canEdit = me.role !== "guest";
@@ -114,37 +115,11 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
   // a device's screen becomes a computer the first time someone watches it
   const screenReady = (c ? c.online && !c.paused : !!n?.mine && n.online && !n.paused && !!n.capabilities?.screen.ok) && !(block && !block.start && !block.starting);
   const open = async (take: boolean) => {
-    const comp = c ?? (await api<ComputerInfo>("POST", "/api/computers", { kind: "device", nodeId: n!.id }));
-    if (!c) await useStore.getState().refreshComputers();
+    if (!c || c.kind === "device") throw new Error(HOST_CONTROL_REMOVED);
+    const comp = c;
     if (take && comp.controller?.id !== me.user.id) await api("POST", `/api/computers/${comp.id}/control`, { take: true });
     location.hash = watchHref(comp.id);
   };
-
-  /**
-   * The one switch the hub has for a device: may agents use it. On makes lending its screen the
-   * device's job (its role). Off is the same things undone, each a call that exists today: the
-   * role goes back to headless, agents allowed to use it lose that, and agents working on its
-   * screen lose the screen ("stop sharing this screen").
-   */
-  const setScreen = (on: boolean) =>
-    run(async () => {
-      if (!n) return;
-      if (on) await api("PATCH", `/api/nodes/${n.id}`, { role: "screen" satisfies DeviceRole });
-      else {
-        if (sw.users.length && !confirm(`Turn this off? ${sw.users.map((a) => a.name).join(", ")} won't be able to use ${n.name}.`)) return;
-        if (n.role === "screen") await api("PATCH", `/api/nodes/${n.id}`, { role: "headless" satisfies DeviceRole });
-        for (const a of sw.users) {
-          if (!a.settings.useDevices?.[n.id]) continue;
-          const { [n.id]: _gone, ...rest } = a.settings.useDevices;
-          await api("PATCH", `/api/agents/${a.id}`, { settings: { useDevices: rest } });
-        }
-        const shared = !!c && sw.users.some((a) => a.computerId === c.id);
-        if (shared) await api("DELETE", `/api/computers/${c!.id}`);
-        // its own screen had an address of its own: stay on the device
-        if (shared) go({ view: "computers", computerId: null, deviceId: n.id });
-      }
-      await Promise.all([refresh(), useStore.getState().refreshComputers(), useStore.getState().refreshAgents()]);
-    });
 
   const retry = () =>
     run(async () => {
@@ -174,22 +149,22 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
             </div>
             {n?.update?.message && <p className={cx("px-0.5 text-[13px] whitespace-pre-wrap", n.update.state === "failed" ? "text-bad" : "text-muted")}>{n.update.message}</p>}
             {c && c.kind !== "device" ? <StartProblem computer={c} className="px-0.5" /> : c?.status === "error" && c.statusText && <p className="px-0.5 text-[13px] text-bad">{c.statusText}</p>}
-            <div className="flex gap-2">
+            {!n && c?.kind !== "device" && <div className="flex gap-2">
               <Button variant="primary" className="flex-1" disabled={busy || !screenReady} onClick={() => void run(() => open(false))}>
                 Watch
               </Button>
               <Button className="flex-1" disabled={busy || !canEdit || !screenReady || (!!c?.controller && c.controller.id !== me.user.id)} onClick={() => void run(() => open(true))}>
                 Take over
               </Button>
-            </div>
+            </div>}
             <div className={cx(CARD, "m-details-cards")}>
               {/* the hub has one switch for both today: the first sets it, the second shows it */}
-              <SwitchRow label="Run commands and files" on={sw.on} disabled={busy || sw.there || !n?.mine} onChange={n ? (on) => void setScreen(on) : undefined} />
-              <SwitchRow label="See and use the screen" on={sw.on} value={sw.on ? "On" : "Off"} />
+              {n ? <p className="px-3 py-3 text-[13px] text-muted">This device runs AI tools. Personal screen, keyboard and shell control are unavailable in Bubble AI.</p> : <Fact label="Agent desktop" value="Dedicated computer" />}
+              {n?.effectiveKind && <Row label="Role" value={DEVICE_KINDS[n.effectiveKind].label} onClick={() => setSub("more")} />}
               {n && <Row label="Ask me" value={ask?.level ? ASK_LEVELS.find((l) => l.id === ask.level)!.label : "Not used yet"} onClick={() => setSub("ask")} />}
               <Row label="More" onClick={() => setSub("more")} />
             </div>
-            {block && !block.starting && (
+            {!n && block && !block.starting && (
               <p className="px-1 text-[13px] text-muted" data-testid="watch-block">
                 {block.text}{" "}
                 {block.start && canEdit && (
@@ -199,7 +174,7 @@ function Sheet({ node: n, computer: c, host, refresh }: { node?: NodeInfo; compu
                 )}
               </p>
             )}
-            {sw.there && <p className="px-1 text-[13px] text-muted">Set on this computer.</p>}
+            {!n && sw.there && <p className="px-1 text-[13px] text-muted">Set on this computer.</p>}
             {error && (
               <p role="alert" className="px-1 text-[13px] text-bad">
                 {error}
@@ -278,7 +253,6 @@ function AskSheet({ node: n }: { node: NodeInfo }) {
   );
 }
 
-const ROLE_LABEL: Record<DeviceRole, string> = { vms: "Runs VMs", screen: "Uses its screen", headless: "Headless" };
 
 /** "Found on it": what this device's AI tools have that Bubble AI doesn't yet; it opens This computer in the Marketplace, showing only this device. */
 function FoundOnIt({ node: n }: { node: NodeInfo }) {
@@ -343,8 +317,35 @@ function AppleHere({ node: n }: { node: NodeInfo }) {
   );
 }
 
-/** The rest of a device: its kind, sharing, AI tools, agents, activity, updates, remote desktop, what is set only there, and Forget. */
-function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen?: ComputerInfo; open: (s: Sub) => void; refresh: () => Promise<void> }) {
+/** A device's role: Server, Compute, Personal or Thin, with only the chosen one's line under it. Options the viewer can't set are disabled. */
+export function RoleRow({ node: n, workspaceOwner, onPick }: { node: NodeInfo; workspaceOwner: boolean; onPick: (kind: DeviceKind) => void }) {
+  const value = roleOf(n);
+  const options = roleOptions(n, workspaceOwner);
+  const locked = options.every((o) => o.disabled || o.kind === value);
+  const reasons = [...new Set(options.filter((o) => o.disabled && o.kind !== value && o.reason).map((o) => o.reason!))];
+  return (
+    <div className="px-3.5 py-2.5 text-[14px]">
+      <label className="flex min-h-[26px] items-center gap-3">
+        <span className="shrink-0 font-medium">Role</span>
+        <RoleIcon kind={value} className="ml-auto shrink-0 text-muted" />
+        <select aria-label="Role" value={value} disabled={locked} onChange={(e) => onPick(e.target.value as DeviceKind)} className="min-w-0 cursor-pointer bg-transparent text-right text-[13px] text-muted outline-none disabled:cursor-default">
+          {options.map((o) => (
+            <option key={o.kind} value={o.kind} disabled={o.disabled} title={o.reason}>
+              {o.label}
+              {o.reason && o.kind !== value ? ` (${o.reason.replace(/\.$/, "")})` : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="mt-0.5 text-xs text-muted">{DEVICE_KINDS[value].description}</p>
+      {/* why some roles can't be picked, said once where phones can see it (an option's tooltip is desktop only) */}
+      {reasons.length > 0 && <p className="mt-0.5 text-xs text-faint">{reasons.join(" ")}</p>}
+    </div>
+  );
+}
+
+/** The rest of a device: its role, sharing, AI tools, agents, activity, updates, remote desktop, what is set only there, and Forget. */
+export function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen?: ComputerInfo; open: (s: Sub) => void; refresh: () => Promise<void> }) {
   const isOwner = useStore((s) => s.me)?.role === "owner";
   const agents = useStore((s) => s.agents).filter((a) => a.nodeId === n.id);
   const remoteDesktop = useFeature("remoteDesktop");
@@ -353,8 +354,8 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
   const busyUpdate = n.update?.state === "updating" || n.update?.state === "restarting";
   // it can't be picked when the device can't do it; a device that has it keeps saying so
   const vmNo = n.role !== "vms" && n.capabilities?.vm && !n.capabilities.vm.ok ? n.capabilities.vm.detail || "This device can't run VMs yet." : null;
+  const role = roleOf(n);
   const installed = (n.harnesses ?? []).map((h) => harnessLabel(h.id));
-  const code = n.capabilities?.screen.code;
   const way = n.capabilities?.rustdesk ? "RustDesk" : n.remoteDesktop ? (n.remoteDesktop.app === "other" && n.remoteDesktop.name ? n.remoteDesktop.name : REMOTE_APPS[n.remoteDesktop.app].label) : "Not set";
 
   const patch = async (body: object) => {
@@ -381,21 +382,8 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
   return (
     <div className="space-y-3">
       <div className={CARD}>
-        <label className={ROW}>
-          <span className="shrink-0 font-medium">Kind</span>
-          <select aria-label="Kind" value={n.role ?? ""} disabled={!n.mine} onChange={(e) => void patch({ role: e.target.value })} className="ml-auto min-w-0 max-w-[62%] cursor-pointer bg-transparent text-right text-[13px] text-muted outline-none disabled:cursor-default">
-            {!n.role && (
-              <option value="" disabled>
-                Not set
-              </option>
-            )}
-            {(Object.keys(ROLE_LABEL) as DeviceRole[]).map((r) => (
-              <option key={r} value={r} disabled={r === "vms" && !!vmNo}>
-                {ROLE_LABEL[r]}
-              </option>
-            ))}
-          </select>
-        </label>
+        <RoleRow node={n} workspaceOwner={isOwner} onPick={(kind) => void patch({ kind })} />
+        {role !== "thin" && <SwitchRow label="Hosts agent computers" on={n.role === "vms"} disabled={!n.mine || (n.role !== "vms" && !!vmNo)} onChange={(on) => void patch({ role: on ? "vms" : "headless" })} />}
         {n.mine ? <SwitchRow label="Shared with the workspace" on={n.shared} onChange={(shared) => void patch({ shared })} /> : <Fact label="Shared with" value={n.shared ? "The workspace" : `Just ${n.ownerName ?? "its owner"}`} />}
         <Row label="AI tools" value={installed.join(", ") || "None yet"} onClick={() => open("tools")} />
         <Row label="Agents" value={agents.map((a) => a.name).join(", ") || "None yet"} onClick={() => open("agents")} />
@@ -405,11 +393,10 @@ function DeviceMore({ node: n, screen, open, refresh }: { node: NodeInfo; screen
         {n.mine && remoteDesktop && <Row label="Remote desktop" value={way} onClick={() => open("remote")} />}
         {isOwner && n.online && (busyUpdate || updateExists(n)) && <Row act label={busyUpdate ? "Updating…" : "Update Bubble AI"} onClick={() => void update()} disabled={busyUpdate} />}
       </div>
-      {vmNo && n.mine && <p className="px-1 text-[13px] text-muted">{vmNo}</p>}
+      {vmNo && n.mine && role !== "thin" && <p className="px-1 text-[13px] text-muted">{vmNo}</p>}
       {n.mine && (
         <>
           <div className={CARD}>
-            <Fact label="Screen code" value={code ? (code === "pin" ? "PIN" : "Password") : "None"} />
             <Fact label="Pause" value={n.paused ? "On" : "Off"} />
           </div>
           <p className="px-1 text-[13px] text-muted">Set on this computer.</p>
@@ -627,10 +614,7 @@ function AgentsHere({ node: n }: { node: NodeInfo }) {
     setError(null);
     try {
       if (choice.kind === "none") await api("PATCH", `/api/agents/${a.id}`, { computerId: null, settings: { headless: true } });
-      else if (choice.kind === "screen") {
-        const c = screen ?? (await api<ComputerInfo>("POST", "/api/computers", { kind: "device", nodeId: n.id }));
-        await api("PATCH", `/api/agents/${a.id}`, { computerId: c.id });
-      } else if (choice.kind === "new-vm") {
+      else if (choice.kind === "screen") throw new Error(HOST_CONTROL_REMOVED); else if (choice.kind === "new-vm") {
         const c = await api<ComputerInfo>("POST", "/api/computers", { kind: "vm", nodeId: n.id, name: `${a.name}'s desk`, cpus: 2, memoryGb: 4 });
         // a harness that comes with the VM moves in with it, unless someone already chose where it runs
         await api("PATCH", `/api/agents/${a.id}`, { computerId: c.id, ...(runsInVm(a.harness) && !a.settings.runIn ? { settings: { runIn: "computer" } } : {}) });
@@ -695,9 +679,7 @@ function WorksOnPicker({ agent: a, node: n, screen, vms, busy, onPick }: { agent
       }}
       className="h-8 max-w-[7.5rem] shrink-0 rounded-lg border border-line bg-panel px-2 text-xs text-ink"
     >
-      <option value="screen" disabled={!caps?.screen.ok && value !== "screen"}>
-        {caps?.screen.ok || value === "screen" ? "This screen" : caps?.screen.off ? "This screen (off)" : "This screen (not available)"}
-      </option>
+
       {vms.map((c) => (
         <option key={c.id} value={c.id}>
           {c.name}
@@ -723,8 +705,6 @@ const FIELD_HINT = {
  */
 function RemoteDesktop({ node: n, onChange }: { node: NodeInfo; onChange: () => void }) {
   const [editing, setEditing] = useState(false);
-  const [showRustdesk, setShowRustdesk] = useState(false);
-  const rustdesk = n.capabilities?.rustdesk;
   const own = n.remoteDesktop;
   const save = async (remoteDesktop: OwnRemoteDesktop | null) => {
     await api("PATCH", `/api/nodes/${n.id}`, { remoteDesktop });
@@ -736,41 +716,16 @@ function RemoteDesktop({ node: n, onChange }: { node: NodeInfo; onChange: () => 
   };
   return (
     <section className="rounded-[12px] bg-card p-3.5">
-      {rustdesk && <RemoteRow label="RustDesk" value={formatRustdeskId(rustdesk.id)} copy={rustdesk.id} link={`rustdesk://${encodeURIComponent(rustdesk.id)}`} />}
       {own && !editing && <RemoteRow label={own.app === "other" && own.name ? own.name : REMOTE_APPS[own.app].label} value={REMOTE_APPS[own.app].field === "id" ? formatRustdeskId(own.value) : own.value} copy={own.value} link={remoteDesktopLink(own)} onChange={() => setEditing(true)} onRemove={remove} />}
       {editing ? (
         <OwnAppForm node={n} current={own ?? null} onSave={save} onCancel={() => setEditing(false)} />
-      ) : !rustdesk && !own ? (
-        showRustdesk ? (
-          <div className="space-y-2 text-sm">
-            <p className="text-muted">Run this on {n.name}.</p>
-            <CopyBlock text="bubble-ai node rustdesk" />
-            <button className="text-xs text-muted hover:text-ink" onClick={() => setShowRustdesk(false)}>
-              Back
-            </button>
-          </div>
-        ) : (
-          <div className="grid gap-2">
-            <button onClick={() => setShowRustdesk(true)} className="rounded-xl border border-line2 p-3 text-left hover:bg-hover">
-              <div className="text-sm font-medium flex items-center gap-1.5">
-                <Download size={15} /> Set up RustDesk
-              </div>
-            </button>
-            <button onClick={() => setEditing(true)} className="rounded-xl border border-line p-3 text-left hover:bg-hover">
-              <div className="text-sm font-medium flex items-center gap-1.5">
-                <Link2 size={15} /> I already use one
-              </div>
-              {!!n.capabilities?.remoteApps?.length && <p className="mt-0.5 text-xs text-muted">{`${n.capabilities.remoteApps.map((a) => REMOTE_APPS[a as RemoteApp]?.label ?? a).join(", ")} ${n.capabilities.remoteApps.length === 1 ? "is" : "are"} on ${n.name}.`}</p>}
-            </button>
-          </div>
-        )
-      ) : (
-        !own && (
-          <button className="mt-2 text-xs text-muted hover:text-ink" onClick={() => setEditing(true)}>
-            Add another app you use
-          </button>
-        )
-      )}
+      ) : !own ? (
+        <div className="space-y-3 text-sm">
+          <p className="text-muted">Set up and sign into your own remote-desktop system first. Bubble AI only opens its link; it does not authenticate or control the device.</p>
+          <Button onClick={() => setEditing(true)}>Add an app I already use</Button>
+        </div>
+      ) : null}
+
     </section>
   );
 }

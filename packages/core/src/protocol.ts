@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AppleOp } from "./apple.ts";
-import { ComputerAction, DeviceCapabilities } from "./computers.ts";
+import { ComputerAction, DeviceCapabilities, WindowPage } from "./computers.ts";
 import { ConnectorSpec } from "./connectors.ts";
 import { HarnessAccountOp, HarnessSettingsChange } from "./harness-settings.ts";
 import { RUN_FAILURE_REASONS } from "./harnesses.ts";
@@ -22,6 +22,20 @@ export const AgentEvent = z.discriminatedUnion("type", [
   /** something people should know about the run, kept with the reply ("connector X didn't start") */
   z.object({ type: z.literal("notice"), text: z.string().max(2000) }),
   z.object({ type: z.literal("error"), message: z.string() }),
+  /**
+   * A sub-agent the AI app started during the run, or news of it (sessions.ts): only what changed.
+   * Devices send it only when their app says so; the hub keeps it with the run and never shows it in chat.
+   */
+  z.object({
+    type: z.literal("subagent"),
+    id: z.string().min(1).max(200),
+    name: z.string().max(120).optional(),
+    task: z.string().max(4000).optional(),
+    state: z.enum(["working", "done", "failed", "stopped"]).optional(),
+    /** what it's doing, in plain words */
+    step: z.string().max(200).optional(),
+    tokens: z.number().int().nonnegative().optional(),
+  }),
   /** what a run actually used: reported by the harness once the reply is done */
   z.object({
     type: z.literal("usage"),
@@ -114,7 +128,7 @@ export type RunWorkspace = z.infer<typeof RunWorkspace>;
 export const ComputerSpec = z.object({
   id: z.string(),
   name: z.string(),
-  kind: z.enum(["device", "vm"]),
+  kind: z.enum(["device", "vm", "window"]),
   config: z.record(z.unknown()),
 });
 export type ComputerSpec = z.infer<typeof ComputerSpec>;
@@ -157,6 +171,12 @@ export const RunRequest = z.object({
    */
   context: z.string().max(400_000).optional(),
   hop: z.number().int(),
+  /**
+   * Its person is working with the agent on their own Mac (mac-work.ts). `macKey` proves a call comes
+   * from this very request: the device adds it to the request's id for the agent's tools, and nobody
+   * else is told it.
+   */
+  macKey: z.string().max(100).optional(),
   /** start a new harness session instead of continuing this conversation's (background checks) */
   fresh: z.boolean().optional(),
   /**
@@ -213,6 +233,10 @@ export const NodeToHub = z.discriminatedUnion("type", [
     agents: z.array(z.string()),
     /** the Bubble AI version this device runs (missing from devices older than updates) */
     version: z.object({ commit: z.string().nullable(), date: z.string().nullable(), source: z.enum(["git", "app", "other"]).optional(), app: z.string().nullable().optional() }).optional(),
+    /** the runs it still has: working, waiting their turn, or finished and about to be reported (missing from older devices) */
+    runs: z.array(z.string()).optional(),
+    /** runs it had begun when it stopped or crashed: they're over, and may have done part of their work */
+    cut: z.array(z.string()).optional(),
   }),
   /**
    * Models each installed harness offers on this device; sent after hello because it can take a few
@@ -235,6 +259,8 @@ export const NodeToHub = z.discriminatedUnion("type", [
   z.object({ type: z.literal("shared_signin_renewed"), connectionId: z.string().max(64), secret: ConnectionSecret }),
   z.object({ type: z.literal("run_event"), runId: z.string(), event: AgentEvent }),
   z.object({ type: z.literal("run_done"), runId: z.string(), finalText: z.string() }),
+  /** this run's AI app takes more words while it works (`steer`) */
+  z.object({ type: z.literal("run_steerable"), runId: z.string() }),
   /**
    * The runs this device holds right now (working on, or waiting their turn behind another), sent on
    * connect and every few minutes: a run the hub thinks is running here that isn't in the list was
@@ -256,7 +282,7 @@ export const NodeToHub = z.discriminatedUnion("type", [
    */
   z.object({ type: z.literal("agent_screens"), computerId: z.string(), supported: z.boolean(), agents: z.array(z.string().max(100)).max(200) }),
   /** a frame of a watched screen (base64 JPEG) */
-  z.object({ type: z.literal("screen_frame"), computerId: z.string(), image: z.string(), width: z.number().int(), height: z.number().int() }),
+  z.object({ type: z.literal("screen_frame"), computerId: z.string(), image: z.string(), width: z.number().int(), height: z.number().int(), page: WindowPage.optional() }),
   z.object({ type: z.literal("tunnel_ready"), tunnelId: z.string() }),
   z.object({ type: z.literal("tunnel_closed"), tunnelId: z.string(), error: z.string().optional() }),
   /** a terminal is showing (`resumed`: it was already running, and its recent screen follows) */
@@ -281,6 +307,8 @@ export const HubToNode = z.discriminatedUnion("type", [
   z.object({ type: z.literal("welcome"), nodeId: z.string(), vms: z.number().int().min(0).optional() }),
   z.object({ type: z.literal("run"), run: RunRequest }),
   z.object({ type: z.literal("cancel"), runId: z.string() }),
+  /** more words from the person who asked, for a run that's working; answered with a result (ok: the app took them) */
+  z.object({ type: z.literal("steer"), requestId: z.string(), runId: z.string(), text: z.string().max(20_000) }),
   /** merge a task branch into the base branch, in the device's checkout of the repo */
   z.object({ type: z.literal("merge"), requestId: z.string(), agentId: z.string(), repo: z.string(), branch: z.string(), base: z.string() }),
   /** Code's review side: a task branch's diff, its files or one file, or its checks; answered with git_done (JSON in output) */
@@ -422,6 +450,8 @@ export type ClientEvent =
   | { type: "sections_changed" }
   | { type: "channels_changed" }
   | { type: "agents_changed" }
+  /** an agent was let into (or out of) a workspace: who's visiting, and their names, changed */
+  | { type: "grants_changed" }
   /** your own prefs changed on the hub (the sidebar's first pin, round 16); refetch GET /api/me */
   | { type: "prefs_changed" }
   | { type: "lead_changed" }
@@ -437,11 +467,17 @@ export type ClientEvent =
   | { type: "watches_changed" }
   /** an agent changed a setting or mod for someone, or someone undid one */
   | { type: "changes_changed" }
+  /** your custom widgets changed (sent only to you); refetch GET /api/widgets/snapshot */
+  | { type: "widgets_changed" }
   | { type: "tasks_changed" }
   /** a stepped team's request moved on (team-flow.ts) */
   | { type: "flows_changed"; channelId: string }
   /** notes were changed outside Bubble AI (Obsidian, a git pull or push) */
   | { type: "memory_changed" }
+  /** an agent working with you on your Mac asks for its next step there; only the Mac app that started it answers (mac-work.ts) */
+  | { type: "mac_request"; workId: string; requestId: string; request: import("./mac-work.ts").MacRequest }
+  /** a drive file or folder was added, changed, moved or removed; reload what you're showing */
+  | { type: "drive_changed" }
   /** someone's model connections changed (added, removed, renamed, plan usage); refetch GET /api/model-connections */
   | { type: "model_connections_changed" }
   /** a model sign-in moved on (sent to the person who started it only) */
@@ -449,7 +485,9 @@ export type ClientEvent =
   /** an owner switched optional features on or off (Settings → General → Mods) */
   | { type: "features"; features: import("./features.ts").Features }
   /** Apple mod settings, a Mac's permissions or the iPhone list changed: refetch GET /api/apple */
-  | { type: "apple_changed" };
+  | { type: "apple_changed" }
+  /** the session list changed (sessions.ts); not sent to guests */
+  | import("./sessions.ts").SessionEvent;
 
 /** Terminal ids start with this, so a binary frame goes to the right place. */
 export const TERM_PREFIX = "term_";

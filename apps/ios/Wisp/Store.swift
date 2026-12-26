@@ -42,6 +42,8 @@ final class Store {
   var memoryStorage: MemoryStorage?
   var agentPolicy: AgentPolicy?
   var routinesVersion = 0
+  /** bumped when agents' widgets change, for Settings › Widgets */
+  var widgetsVersion = 0
   var backgroundVersion = 0
   var allowance: Allowance?
   /** what setup has so far (GET /api/onboarding), for the Inbox's readiness card */
@@ -264,6 +266,8 @@ final class Store {
   struct Stale: LocalizedError { var errorDescription: String? { "You signed out." } }
 
   private func clearData() {
+    endCall()
+    WidgetSync.shared.signedOut()
     connectedOnce = false
     hubUpdated = false; hubCommit = nil
     me = nil
@@ -309,6 +313,8 @@ final class Store {
       guard gen == session else { return }
       phase = .ready
       connect()
+      Task { await WidgetSync.shared.signedIn(api: api) }
+      Task { await fillTimeZone() }
       await refreshComputers()
       guard gen == session else { return }
       await refreshApprovals()
@@ -642,6 +648,7 @@ final class Store {
     // the new socket's "ready" does the catch-up, so it isn't done twice
     connect()
     Task { await setUpPush() }
+    if let api { Task { await WidgetSync.shared.signedIn(api: api) } }
     // Apple settings may have changed while away; a fresh copy also sends the "app opened" location
     if features.apple { Task { await refreshApple() } }
   }
@@ -691,6 +698,7 @@ final class Store {
     channelVersion += 1
     memoryVersion += 1
     routinesVersion += 1
+    widgetsVersion += 1
     backgroundVersion += 1
   }
 
@@ -706,7 +714,9 @@ final class Store {
       /** the file a tool works on, when its input names one */
       var file: String?
       private enum Keys: String, CodingKey { case type, text, name, message, input }
-      private struct Input: Decodable { var file_path: String?; var path: String? }
+      private struct Input: Decodable { var file_path: String?; var path: String?; var query: String? }
+      /** what a search was for, when its input says */
+      var query: String?
       init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         type = try c.decode(String.self, forKey: .type)
@@ -715,6 +725,7 @@ final class Store {
         message = try? c.decode(String.self, forKey: .message)
         let input = try? c.decode(Input.self, forKey: .input)
         file = input?.file_path ?? input?.path
+        query = input?.query
       }
     }
     var runId: String?
@@ -734,6 +745,29 @@ final class Store {
   /** Set by an open voice call so it sees the agent's run as it happens. */
   @ObservationIgnored var onCallRunEvent: ((CallRunEvent) -> Void)?
 
+  // MARK: the call
+
+  /** the voice call in progress: held here, so it goes with you anywhere in the app */
+  private(set) var call: CallController?
+
+  func startCall(agent: Agent, channel: Channel) {
+    guard call == nil else { return }
+    let started = CallController(agent: agent, channel: channel)
+    call = started
+    Task { await started.begin(store: self) }
+  }
+
+  #if DEBUG
+  /** tests draw the bar around a call they made with a pretend microphone */
+  func startCallForTests(_ made: CallController) { call = made }
+  #endif
+
+  func endCall() {
+    guard let ended = call else { return }
+    call = nil
+    ended.end(store: self)
+  }
+
   /**
    * Set what's known about an agent's work, only when it changed. A run event comes with every few words of a
    * reply, and writing the same value back still tells SwiftUI it changed: the open chat reads these, so each
@@ -746,6 +780,8 @@ final class Store {
   func handle(_ data: Data) {
     guard let env = try? Wire.decoder.decode(Envelope.self, from: data) else { return }
     let d = Wire.decoder
+    // what widgets show: agents' states, what's waiting on you and custom widgets
+    if ["message", "approval", "agent_status", "session_changed", "session_removed", "widgets_changed", "computer", "computer_removed", "agents_changed"].contains(env.type) { WidgetSync.shared.changed() }
     switch env.type {
     case "ready":
       connected = true
@@ -822,7 +858,7 @@ final class Store {
       }
     case "run_event":
       guard let e = try? d.decode(RunEvent.self, from: data) else { return }
-      onCallRunEvent?(CallRunEvent(runId: e.runId, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text, tool: e.event.name, file: e.event.file))
+      onCallRunEvent?(CallRunEvent(runId: e.runId, agentId: e.agentId, channelId: e.channelId, threadId: e.threadId, type: e.event.type, text: e.event.text, tool: e.event.name, file: e.event.file, detail: e.event.query.map { String($0.prefix(60)) }))
       note(\.activityChannel, e.agentId, e.channelId)
       note(\.activityThread, e.agentId, e.threadId)
       note(\.activityPath, e.agentId, e.threadPath ?? [])
@@ -896,6 +932,8 @@ final class Store {
       Task { try? await refreshSkills(); try? await refreshConnectors() }
     case "model_connections_changed":
       modelsVersion += 1
+    case "widgets_changed":
+      widgetsVersion += 1
     case "memory_changed":
       memoryVersion += 1
       Task { do { try await refreshNotes() } catch { recordSyncError(error) } }
