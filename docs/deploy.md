@@ -308,6 +308,8 @@ Each agent's model, reasoning effort and access level are set in Bubble AI (agen
 
 **Files that run by themselves aren't changed from Bubble AI**: hidden files and folders in the home folder (`.zshrc`, `.ssh`, `.config`), `Library`, `AppData`, programs, and the settings of Git and AI apps. iCloud Drive and other cloud folders work as usual.
 
+**Bubble AI doesn't run Git where an agent could change it meanwhile.** An agent inside a VM has its own copy of a team's repo, and Git runs there in the VM; its commits come back as data. A repo in Bubble AI's own folder, or in one shared with agents (`bubble-ai node folders`), can't be a team's repo: keep it elsewhere, or use its address.
+
 **A repo's own AI settings count only when they can't run anything.** Below full access, Claude Code leaves out what a repo's `.claude` folder brings when any of it could: settings beyond the harmless ones, or a command, skill or agent that pre-approves edits or starts hooks (its `CLAUDE.md` and rules still count), and Codex leaves out a repo's `.codex` settings (`AGENTS.md` still counts).
 
 **On Windows, Claude Code runs commands only with full access.** It keeps commands to the agent's folder on a Mac or Linux; its sandbox doesn't run on Windows, so at "Can edit files" it refuses them there ("Strict sandbox mode is on"). Editing files still works. Harnesses running inside a VM have full access there unless set to read only.

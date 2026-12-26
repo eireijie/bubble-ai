@@ -278,7 +278,14 @@ export function ClipboardPanel({ computer: c, mine, platform, onClose }: { compu
 }
 
 /** Browse the computer's files: download them here, upload from here (or drop them in). */
-export function FilesPanel({ computer: c, onClose, refresh, onSent }: { computer: ComputerInfo; onClose: () => void; refresh?: number; onSent?: (text: string) => void }) {
+type FilesPanelProps = { computer: ComputerInfo; onClose: () => void; refresh?: number; onSent?: (text: string) => void };
+
+export function FilesPanel(props: FilesPanelProps) {
+  if (props.computer.kind === "device") return <p className="text-sm text-muted">File browsing and uploads are no longer available for personal computers.</p>;
+  return <BrowsableFilesPanel {...props} />;
+}
+
+function BrowsableFilesPanel({ computer: c, onClose, refresh, onSent }: FilesPanelProps) {
   const [path, setPath] = useState("~");
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [loading, setLoading] = useState(false);
