@@ -214,6 +214,9 @@ export interface ExecResult {
   stderr: string;
 }
 
+/** The most `exec` holds of what a command prints: far past the biggest file moved to or from a computer. */
+const OUTPUT_MAX = 256 * 1024 * 1024;
+
 /** Run a command to completion and collect its output; never throws for a non-zero exit. */
 /** `signal`: aborting it stops the command (SIGTERM, so a build can wind down); it then ends with code -1. */
 export function exec(cmd: string, args: string[], opts: { input?: string | Buffer; timeoutMs?: number; env?: Record<string, string>; cwd?: string; signal?: AbortSignal; /** end what it started too, not only it */ tree?: boolean } = {}): Promise<ExecResult> {
@@ -248,7 +251,13 @@ export function exec(cmd: string, args: string[], opts: { input?: string | Buffe
       kill(opts.tree ? "SIGKILL" : "SIGTERM");
     };
     opts.signal?.addEventListener("abort", onAbort, { once: true });
-    child.stdout.on("data", (b: Buffer) => out.push(b));
+    // some of this runs in VMs, where an agent could make a command answer without end
+    let size = 0;
+    child.stdout.on("data", (b: Buffer) => {
+      if ((size += b.length) <= OUTPUT_MAX) return void out.push(b);
+      killed = true;
+      kill("SIGKILL");
+    });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (c: string) => (err = (err + c).slice(-8000)));
     child.on("error", (e) => {
@@ -258,7 +267,7 @@ export function exec(cmd: string, args: string[], opts: { input?: string | Buffe
     child.on("close", (code) => {
       if (timer) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
-      resolve({ code: killed || cancelled ? -1 : (code ?? -1), stdout: Buffer.concat(out), stderr: killed ? `${err}\n(timed out)`.trim() : cancelled ? `${err}\n(cancelled)`.trim() : err });
+      resolve({ code: killed || cancelled ? -1 : (code ?? -1), stdout: Buffer.concat(out), stderr: killed ? `${err}\n(${size > OUTPUT_MAX ? "stopped: too much output" : "timed out"})`.trim() : cancelled ? `${err}\n(cancelled)`.trim() : err });
     });
     child.stdin.on("error", () => {});
     child.stdin.end(opts.input ?? "");
