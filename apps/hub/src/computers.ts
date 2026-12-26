@@ -5,6 +5,7 @@ import { ComputerAction, HOST_CONTROL_REMOVED, isFileAction, PAUSED_HOW, TRANSFE
 import { id, now } from "./auth.ts";
 import { OrgoClient } from "./orgo.ts";
 import { relayVnc } from "./vnc-relay.ts";
+import { RfbFilter, RfbRefused } from "./rfb-filter.ts";
 import type { Hub } from "./hub.ts";
 import { SHARED_KEY, sharedComputers } from "./shared-computer.ts";
 
@@ -118,6 +119,17 @@ interface Ticket {
   screen?: string;
 }
 
+/** A live VNC view someone has open: what their browser sends goes through a filter that asks who has control. */
+interface LiveView {
+  computerId: string;
+  userId: string;
+  /** on the shared computer, the agent whose screen it shows */
+  screen?: string;
+  filter: RfbFilter;
+  /** to the computer's VNC server */
+  send(data: Uint8Array): void;
+}
+
 /**
  * The hub's side of computers: routes actions to the device that runs a computer (or to Orgo),
  * keeps who's in control, relays live views to browsers, and remembers each screen's last frame.
@@ -130,6 +142,8 @@ export class Computers {
   private viewers = new Map<string, Set<{ socket: WebSocket; userId: string }>>();
   /** browser VNC sockets by tunnel id, for tunnels through a device */
   private tunnels = new Map<string, { socket: WebSocket; nodeId: string; computerId: string; ready: boolean; queue: Uint8Array[] }>();
+  /** every live VNC view open, through a device or to a cloud computer */
+  private views = new Set<LiveView>();
   private tickets = new Map<string, Ticket>();
   private sessionViews = new Map<WebSocket, Ticket>();
   private activity = new Map<string, ComputerActivity>();
@@ -272,7 +286,7 @@ export class Computers {
     const ctl = this.control.get(c.id);
     return {
       ...c,
-      controller: ctl ? { kind: "user", id: ctl.id, since: ctl.since } : null,
+      controller: ctl ? { kind: "user", id: ctl.id, since: ctl.since, ...(ctl.screen ? { screen: ctl.screen } : {}) } : null,
       ownerId: this.ownerOf(c),
       code: this.codeKind(c),
       paused: this.hub.isNodePaused(c.nodeId),
@@ -302,7 +316,10 @@ export class Computers {
       // stopped, or an older image: one screen they take turns on (until it says otherwise)
     } else this.agentScreens.delete(c.id);
     for (const key of [...this.agentFrames.keys()]) if (key.startsWith(`${c.id}\n`) && !this.agentScreens.get(c.id)?.includes(key.slice(c.id.length + 1))) this.agentFrames.delete(key);
-    if (JSON.stringify(this.agentScreens.get(c.id) ?? null) !== before) this.changed(c.id);
+    if (JSON.stringify(this.agentScreens.get(c.id) ?? null) !== before) {
+      this.letGo(c.id);
+      this.changed(c.id);
+    }
   }
 
   /** Tell browsers a computer changed. `throttle` limits chatty updates (agent activity) to one every 2s. */
@@ -453,24 +470,17 @@ export class Computers {
     if (c.kind === "device") this.checkScreenUse(c, by, opts.requester !== undefined ? opts.requester : by.kind === "agent" ? (this.hub.currentRun(by.id)?.requestedBy ?? null) : null, action, !!opts.borrowed);
     if (by.kind === "user" && by.id !== "system" && (input || transfer) && !this.canUse(c, by.id)) throw new ComputerError(this.notYours(c), 403);
     if (this.hub.isNodePaused(c.nodeId)) throw new ComputerError(`${c.name} is paused at its device. ${PAUSED_HOW}.`, 423);
-    // with a screen each, a person in control only holds up the agent whose screen they took
-    if (by.kind === "agent" && ctl && input && (!this.ownScreens(c) || ctl.screen === by.id)) {
-      // a person who's stopped using it doesn't keep the agent waiting: it takes the computer back
-      if (Date.now() - ctl.touched >= AGENT_RECLAIM_MS) {
-        this.control.delete(c.id);
-        this.log(c, by, "Took control back");
-        this.changed(c.id);
-      } else {
-        const who = this.hub.store.user(ctl.id)?.name ?? "Someone";
-        throw new ComputerError(`${who} is using ${c.name} right now. Wait until they hand it back (you'll hear from them), or ask them in chat.`, 409);
-      }
+    if (by.kind === "agent" && input) {
+      this.checkFree(c, by.id);
+      this.dropHelp(c.id, by.id);
     }
-    if (by.kind === "agent" && input) this.dropHelp(c.id, by.id);
     // agents with a screen of their own don't wait for each other; on one screen they take turns,
     // and so do two sessions of one agent
     if (by.kind === "agent" && SCREEN_ACTIONS.has(action.action)) await this.takeScreen(c, by.id);
     if (by.kind === "user" && input) {
-      if (!ctl || ctl.id !== by.id) throw new ComputerError("take control of the computer first", 409);
+      // where each agent has its own screen, naming one means control of that one. Naming none reaches
+      // the shared screen, as apps from before screens do; they still need control of the computer
+      if (!ctl || ctl.id !== by.id || (opts.screen !== undefined && this.ownScreens(c) && ctl.screen !== opts.screen)) throw new ComputerError("take control of the computer first", 409);
       ctl.touched = Date.now();
     }
     const timeoutMs = opts.timeoutMs ?? (action.action === "start" ? 60 * 60_000 : action.action === "run" ? ((action.timeout ?? 120) + 30) * 1000 : transfer ? 10 * 60_000 : 120_000);
@@ -518,6 +528,24 @@ export class Computers {
       await new Promise((r) => setTimeout(r, 250));
     }
     this.screenHolder.set(screen, { agentId, runId, touched: Date.now() });
+  }
+
+  /**
+   * An agent waits while a person has its screen: the computer's, or where each agent has its own, that
+   * one. A person who's stopped using it doesn't keep it waiting: the agent takes it back. Asked before
+   * it acts, by its computer tools (act) and its browser tools alike.
+   */
+  checkFree(c: Computer, agentId: string): void {
+    const ctl = this.control.get(c.id);
+    if (!ctl || (this.ownScreens(c) && ctl.screen !== agentId)) return;
+    if (Date.now() - ctl.touched < AGENT_RECLAIM_MS) {
+      const who = this.hub.store.user(ctl.id)?.name ?? "Someone";
+      throw new ComputerError(`${who} is using ${c.name} right now. Wait until they hand it back (you'll hear from them), or ask them in chat.`, 409);
+    }
+    this.control.delete(c.id);
+    this.log(c, { kind: "agent", id: agentId }, "Took control back");
+    this.letGo(c.id);
+    this.changed(c.id);
   }
 
   /** Mark a computer used now; `delta` counts an action starting (+1) or ending (-1). */
@@ -698,14 +726,18 @@ export class Computers {
     if (cur && cur.id !== userId && Date.now() - cur.touched < this.idleMs(c.workspaceId)) {
       throw new ComputerError(`${this.hub.store.user(cur.id)?.name ?? "Someone"} is using it right now`, 409);
     }
-    // taking it again while you have it just says you're still using it (the browser does this as you work)
+    // taking it again while you have it says you're still using it (the browser does this as you work),
+    // and naming another screen moves your control there
     if (cur?.id === userId) {
       cur.touched = Date.now();
+      if (cur.screen === screen) return;
       cur.screen = screen;
-      return;
+      this.log(c, { kind: "user", id: userId }, screen ? `Took control of ${this.hub.store.agent(screen)?.name ?? "an agent"}'s screen` : "Took control of the shared screen");
+    } else {
+      this.control.set(c.id, { kind: "user", id: userId, since: now(), touched: Date.now(), ...(screen ? { screen } : {}) });
+      this.log(c, { kind: "user", id: userId }, "Took control");
     }
-    this.control.set(c.id, { kind: "user", id: userId, since: now(), touched: Date.now(), ...(screen ? { screen } : {}) });
-    this.log(c, { kind: "user", id: userId }, "Took control");
+    this.letGo(c.id);
     this.changed(c.id);
   }
 
@@ -714,6 +746,7 @@ export class Computers {
     const cur = this.control.get(c.id);
     if (cur && cur.id !== userId) throw new ComputerError("someone else has control", 409);
     this.control.delete(c.id);
+    this.letGo(c.id);
     if (cur) this.log(c, { kind: "user", id: userId }, "Handed it back");
     const help = c.help;
     if (help) {
@@ -780,6 +813,7 @@ export class Computers {
       const watching = [...(this.viewers.get(computerId) ?? [])].some((v) => v.userId === ctl.id);
       if (watching && Date.now() - ctl.touched < 3 * idle) continue;
       this.control.delete(computerId);
+      this.letGo(computerId);
       this.changed(computerId);
     }
     for (const [t, ticket] of this.tickets)
@@ -904,20 +938,70 @@ export class Computers {
     }
   }
 
-  /** Relay a browser's VNC connection to a computer on a device. */
-  openTunnel(c: Computer, socket: WebSocket, code?: string, screen?: string) {
+  /** A view's filter follows who has control of the computer, and whose screen, each time input arrives. */
+  private liveView(computerId: string, userId: string, screen: string | undefined, start: "hello" | "init", send: LiveView["send"]): LiveView {
+    const filter = new RfbFilter({
+      start,
+      mayInput: () => this.mayInput(computerId, userId, screen),
+      // typing and pointing over the live view is using it: an agent can't take it back from someone typing
+      used: () => {
+        const ctl = this.control.get(computerId);
+        if (ctl) ctl.touched = Date.now();
+      },
+    });
+    const view = { computerId, userId, screen, filter, send };
+    this.views.add(view);
+    return view;
+  }
+
+  /** May this person act on it through a view of `screen` now? With control of it, and of that screen where each agent has one. */
+  private mayInput(computerId: string, userId: string, screen: string | undefined): boolean {
+    const ctl = this.control.get(computerId);
+    if (!ctl || ctl.id !== userId) return false;
+    const c = this.hub.store.computer(computerId);
+    return !!c && (!this.ownScreens(c) || ctl.screen === screen) && this.canUse(c, userId);
+  }
+
+  /** Whoever just lost control of it lets go, on their live views, of what they were holding down. */
+  private letGo(computerId: string) {
+    for (const v of this.views) {
+      if (v.computerId !== computerId || this.mayInput(computerId, v.userId, v.screen)) continue;
+      const up = v.filter.letGo();
+      if (up.length) v.send(up);
+    }
+  }
+
+  /** Relay a browser's VNC connection to a computer on a device, passing input only while `userId` has control of it. */
+  openTunnel(c: Computer, socket: WebSocket, userId: string, code?: string, screen?: string) {
     if (!c.nodeId) return socket.close(4400, "no device");
     const tunnelId = id("tun");
     const t = { socket, nodeId: c.nodeId, computerId: c.id, ready: false, queue: [] as Uint8Array[] };
     this.tunnels.set(tunnelId, t);
-    socket.on("message", (raw: Buffer) => {
-      const data = new Uint8Array(raw);
+    const view = this.liveView(c.id, userId, screen, "hello", (data) => {
+      if (!this.tunnels.has(tunnelId)) return;
       if (t.ready) this.hub.sendBinaryToNode(t.nodeId, tunnelFrame(tunnelId, data));
       else t.queue.push(data);
     });
-    socket.on("close", () => {
+    // the browser went, or is turned away: what it held comes up before the connection closes
+    const end = () => {
+      if (!this.views.delete(view)) return;
+      const up = view.filter.finish();
+      if (up.length && t.ready) view.send(up);
       if (this.tunnels.delete(tunnelId)) this.hub.sendToNode(t.nodeId, { type: "tunnel_close", tunnelId });
+    };
+    socket.on("message", (raw: Buffer) => {
+      if (!this.views.has(view)) return;
+      try {
+        const out = view.filter.filter(raw);
+        if (out.length) view.send(out);
+      } catch (err) {
+        if (!(err instanceof RfbRefused)) throw err;
+        if (err.before.length) view.send(err.before);
+        end();
+        socket.close(4400, err.message);
+      }
     });
+    socket.on("close", end);
     if (!this.hub.sendToNode(c.nodeId, { type: "tunnel_open", tunnelId, computer: this.spec(c), code, ...(screen ? { screen } : {}) })) {
       this.tunnels.delete(tunnelId);
       socket.close(4503, "device offline");
@@ -972,15 +1056,18 @@ export class Computers {
 
   /**
    * Relay a browser's VNC connection to an Orgo computer. The hub signs in with the computer's
-   * password, which stays here; the browser gets a password-free connection.
+   * password, which stays here; the browser gets a password-free connection. As through a device,
+   * input passes only while `userId` has control.
    */
-  openOrgoRelay(c: Computer, socket: WebSocket) {
+  openOrgoRelay(c: Computer, socket: WebSocket, userId: string) {
     const client = this.orgo(c.workspaceId);
     if (!client) return socket.close(4412, "add an Orgo API key in Settings → Computers first");
     let upstream: WebSocket | undefined;
+    const view = this.liveView(c.id, userId, undefined, "init", (data) => upstream?.readyState === 1 && upstream.send(data));
+    socket.on("close", () => this.views.delete(view));
     void client
       .vncTarget(c.config as OrgoConfig)
-      .then(({ url, password }) => relayVnc(socket, (upstream = new WebSocket(url)), password))
+      .then(({ url, password }) => relayVnc(socket, (upstream = new WebSocket(url)), password, view.filter))
       .catch((err) => {
         upstream?.close();
         if (socket.readyState <= 1) socket.close(4502, String((err as Error).message).slice(0, 120));
@@ -1005,6 +1092,8 @@ export class Computers {
 
   /** Remove a computer everywhere: its VM or cloud computer is deleted too. */
   async remove(c: Computer) {
+    this.control.delete(c.id);
+    this.letGo(c.id);
     if (c.kind !== "device") await this.act(c, { action: "destroy" }, { kind: "user", id: "system" }).catch(() => {});
     this.control.delete(c.id);
     this.cancelRetry(c.id);
