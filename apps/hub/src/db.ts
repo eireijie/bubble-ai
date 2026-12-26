@@ -344,6 +344,15 @@ CREATE TABLE IF NOT EXISTS vault_audit (
   actor_kind TEXT NOT NULL, actor_id TEXT, detail TEXT NOT NULL DEFAULT '', at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS vault_audit_item ON vault_audit(workspace_id, item_ref, at);
+-- Vault cross-links drawn by hand between notes, files and passwords (refs are vault://kind/id). Named
+-- vault_item_links, not vault_links: the first organization's memory index lives in this same database
+-- and already has a vault_links table of its own (note to note).
+CREATE TABLE IF NOT EXISTS vault_item_links (
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  src TEXT NOT NULL, dst TEXT NOT NULL, created_by TEXT, created_at TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, src, dst)
+);
+CREATE INDEX IF NOT EXISTS vault_item_links_dst ON vault_item_links(workspace_id, dst);
 CREATE TABLE IF NOT EXISTS handoff_reads (
   agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE, path TEXT NOT NULL, read_at TEXT NOT NULL,
   PRIMARY KEY (agent_id, path)
@@ -352,6 +361,9 @@ CREATE TABLE IF NOT EXISTS handoff_reads (
 
 /** Columns added after a table first shipped. CREATE TABLE IF NOT EXISTS won't add them to existing databases. */
 const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  // a login's full address and the owner's labels for a Vault item
+  ["vault_items", "url", "TEXT"],
+  ["vault_items", "tags_json", "TEXT NOT NULL DEFAULT '[]'"],
   // the device whose own sign-in a connection shares ("Use this sign-in"), kept in step both ways
   ["model_connections", "shared_node_id", "TEXT"],
   // the message a reply quotes (an inline quote, not a thread)

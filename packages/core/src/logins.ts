@@ -20,6 +20,12 @@ export interface VaultItemSummary {
   /** login: the website it's for, e.g. "zendesk.com" */
   site: string | null;
   username: string | null;
+  /** login: the full address it was saved with (http or https), when given */
+  url: string | null;
+  /** labels the owner put on it */
+  tags: string[];
+  /** login: whether it has notes (recovery codes and the like); the text is only in the reveal */
+  hasNotes: boolean;
   /** login: whether it has a one-time-code (TOTP) secret */
   hasTotp: boolean;
   /** credential: the names of its values (e.g. API_KEY), never the values */
@@ -46,7 +52,7 @@ export interface VaultAuditLine {
   id: string;
   itemRef: string;
   itemName: string;
-  action: "create" | "update" | "delete" | "grant" | "revoke" | "use" | "denied" | "asked";
+  action: "create" | "update" | "delete" | "grant" | "revoke" | "use" | "denied" | "asked" | "reveal" | "import" | "export";
   agentId: string | null;
   actorKind: "user" | "agent" | "system";
   actorId: string | null;

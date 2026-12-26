@@ -51,3 +51,37 @@ describe("memory notes", () => {
     expect(chat).not.toContain("data-embed");
   });
 });
+
+describe("vault links", () => {
+  const link = (ref: string, label: string) => `<a class="vaultlink" data-vaultref="${ref}">${label}</a>`;
+  it("renders [label](vault://…), autolinks and bare refs as followable chips", () => {
+    expect(renderMarkdown("[Bank](vault://password/vlt_1)")).toContain(link("vault://password/vlt_1", "Bank"));
+    expect(renderMarkdown("<vault://file/fil_1>")).toContain(link("vault://file/fil_1", "File fil_1"));
+    expect(renderMarkdown("see vault://note/shared/a%20b.md now")).toContain(link("vault://note/shared/a%20b.md", "a b"));
+  });
+  it("never produces a vault: href", () => {
+    for (const src of ["[Bank](vault://password/vlt_1)", "<vault://file/fil_1>", "vault://note/a.md"]) expect(renderMarkdown(src)).not.toMatch(/href="vault:/i);
+  });
+  it("leaves invalid refs and hostile ones inert", () => {
+    const bad = renderMarkdown('[x](vault://password/"><img onerror=alert(1)>)');
+    // (stripping the stray <img onerror> is DOMPurify's job, which this file mocks out)
+    expect(bad).not.toMatch(/<a /);
+    expect(bad).not.toContain("data-vaultref");
+    expect(bad).not.toMatch(/href="vault:/i);
+    const js = renderMarkdown("[x](javascript:alert(1))");
+    expect(js).not.toContain("data-vaultref");
+    expect(renderMarkdown("[x](vault://note/../etc.md)")).not.toContain("data-vaultref");
+  });
+  it("reads [[vault://…|label]] as a vault link, not a note name, and keeps #tags out of it", () => {
+    const html = renderMarkdown("[[vault://password/vlt_1|Bank]] and [[vault://note/shared/a%23b.md]]", { known: () => false, note: true });
+    expect(html).toContain(link("vault://password/vlt_1", "Bank"));
+    expect(html).toContain('data-vaultref="vault://note/shared/a%23b.md"');
+    expect(html).not.toContain("data-wikilink");
+    expect(html).not.toContain('class="tag"');
+    expect(renderMarkdown("[[vault://password/not ok|x]]")).not.toContain("data-vaultref");
+  });
+  it("works in notes and keeps links inside code as text", () => {
+    expect(renderMarkdown("- [Bank](vault://password/vlt_1)", { note: true })).toContain('data-vaultref="vault://password/vlt_1"');
+    expect(renderMarkdown("`vault://file/fil_1`")).not.toContain("data-vaultref");
+  });
+});

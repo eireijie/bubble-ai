@@ -868,7 +868,10 @@ export class Background {
     const notesPath = user ? this.watchNotesPath(agent.id, user.id) : null;
     const notes = notesPath ? await this.hub.vault(agent.workspaceId).read(notesPath).then((n) => n.content.trim(), () => "") : "";
     const sourceLine = (x: BackgroundSource) => `- ${x.kind === "app" ? `${x.name} (connected app: ${x.detail})` : x.kind === "computer" ? `${x.name}, ${x.detail}` : `${x.name} (memory folder)`}`;
-    const approvals = store.db.prepare("SELECT summary, created_at AS createdAt FROM approvals WHERE agent_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 10").all(agent.id) as { summary: string; createdAt: string }[];
+    // read as approvals are everywhere (toApproval): a login card's summary names its item as the Vault shows it
+    const approvals = (store.db.prepare("SELECT id FROM approvals WHERE agent_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 10").all(agent.id) as { id: string }[])
+      .map((r) => store.approval(r.id))
+      .filter((a): a is NonNullable<typeof a> => !!a);
     const watched = this.hub.watches.promptLines(run, name, fmt);
     const woken = this.hub.watches.eventsForRun(run.id).length > 0;
 
