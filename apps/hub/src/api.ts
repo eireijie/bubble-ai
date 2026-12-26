@@ -1,5 +1,6 @@
 import { registerModApi } from "./api-mods.ts";
 import { registerAgentShareApi } from "./api-agent-share.ts";
+import { registerReportsApi } from "./reports.ts";
 import { DEVICE_KINDS, HOST_CONTROL_REMOVED, effectiveDeviceKind, roleChangeDenial, type DeviceKind } from "@bubble-ai/core";
 import crypto from "node:crypto";
 import { currentMode, settleHarnessChoices } from "./harness-choices.ts";
@@ -3324,6 +3325,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   registerUpdateApi(app, hub, { need });
   registerModApi(app, hub, { need, parse, requesterOf });
   registerAgentShareApi(app, hub, { need, parse, commitAuthor, deviceOwnerOf });
+  registerReportsApi(app, hub, { need, parse, requesterOf, channelVisible });
   registerJoinApi(app, hub, { need, parse });
   registerPairingApi(app, hub, { need, parse });
   registerDeviceSignInApi(app, hub, { need, parse });

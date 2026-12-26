@@ -105,6 +105,7 @@ describe("wisp-mcp", () => {
       "mod_propose",
       "mod_run",
       "next_check",
+      "problem_report",
       "routine_list",
       "routine_save",
       "session_list",
