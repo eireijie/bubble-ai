@@ -228,7 +228,7 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
         const isActive = !!c.channel && c.channel.id === active;
         const loud = unread || !!line?.needs;
         return (
-          <div key={c.key} role="listitem" className={cx("relative flex justify-center", dragging === c.key && "opacity-40")}>
+          <div key={c.key} role="listitem" className={cx("relative isolate flex justify-center", dragging === c.key && "opacity-40")}>
             <a
               href={urlOf(c) ?? "#"}
               onClick={(e) => {
@@ -244,7 +244,8 @@ export function SideList({ chats, lines, active, phone = false }: { chats: Chat[
               aria-label={label}
               aria-current={isActive ? "page" : undefined}
               data-bub-host=""
-              className={cx("side-tile press-row flex w-full min-w-0 flex-col items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "h-[138px] gap-[5px] rounded-[14px]" : "aspect-square gap-1.5 rounded-[16px]", isActive ? (phone ? "side-row-on" : "bg-[var(--selected)]") : menu?.key === c.key && menu.tile ? "bg-side-active" : "hover:bg-side-hover")}
+              // the pointer is on the tile in its round corners and in the gap to the next one too, so the bubble doesn't look away there
+              className={cx("side-tile press-row before:absolute before:-inset-x-0.5 before:-inset-y-1 before:-z-10 before:content-[''] flex w-full min-w-0 flex-col items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-ring/40", phone ? "h-[138px] gap-[5px] rounded-[14px]" : "aspect-square gap-1.5 rounded-[16px]", isActive ? (phone ? "side-row-on" : "bg-[var(--selected)]") : menu?.key === c.key && menu.tile ? "bg-side-active" : "hover:bg-side-hover")}
             >
               <span className="relative grid place-items-center" style={{ width: tileSize, height: tileSize }}>
                 <ChatAvatar chat={c} size={tileSize} />

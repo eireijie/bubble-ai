@@ -18,7 +18,7 @@ import {
   type Poke,
   type Pose,
 } from "./bubbleMath.ts";
-import { blinkClosed, faceMoving, faceStep, freshFace, gaze, over as overBox, tapFace, COMPACT_BELOW, REST_POSE, type Face } from "./bubbleFace.ts";
+import { blinkClosed, faceMoving, faceStep, freshFace, gaze, over as overBox, tapFace, COMPACT_BELOW, REACH, REST_POSE, type Face } from "./bubbleFace.ts";
 import { eyePath, type EyeMode } from "./bubbleEyes.ts";
 import { eyeClip, placedEyes } from "./bubbleRim.ts";
 import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
@@ -39,8 +39,9 @@ import { anySequence, hookDirector, onSequence, seqFor, stateToShow, tick as tic
  * costs anything.
  *
  * A bubble rests still in the reference app's rest pose (bubbleFace.ts) and plays only when it is *playing*: the pointer is over it
- * (its box plus 4 px), it is big, or it was tapped. Playing it bridges to the idle clips (small turns and blinks) and
- * turns a little toward the pointer, up to two bubble-widths away. A big one also looks at the box you're typing in.
+ * (anywhere on the row or tile it stands in, [data-bub-host]; else its box plus 4 px), it is big, or it was tapped. Playing
+ * it bridges to the idle clips (small turns and blinks); the pointer over it leads, and it turns all the way toward it by
+ * the bubble's own edge. A big one also looks at the box you're typing in.
  * A click spins, bounces or nods. An agent's sequences (bubbleDirector.ts) play on every bubble of it in that chat.
  * With nothing moving the loop sleeps.
  */
@@ -142,6 +143,8 @@ let typing: { el: HTMLElement; t: number } | null = null;
 /** the pointer moved since the bubbles were last measured; it left the page */
 let pointerDirty = false;
 let pointerGone = false;
+/** the row or tile the pointer is on (null: none) */
+let pointerHost: Element | null = null;
 /** where the box being typed in is this frame (px), for big bubbles to look at */
 let typedPoint: { x: number; y: number } | null = null;
 let wakeTimer: ReturnType<typeof setTimeout> | 0 = 0;
@@ -170,6 +173,8 @@ interface Frame {
   roll: number;
   /** a poke's extra spin (degrees), on top of the limited pose: an eye going round the edge is clipped at the rim */
   spin?: number;
+  /** how much the pointer leads the face (0…1): a flat face leans out toward it (bubbleRim.ts) */
+  lean?: number;
   sx: number;
   sy: number;
   /** up, px */
@@ -226,7 +231,7 @@ function paint(l: Live, f: Frame) {
   const mode: EyeMode = happy ? "happy" : o.eyes;
   const expr = f.expr && !(isPlain(f.expr) && mode !== "open") ? f.expr : undefined;
   // slid off the rim if the turn would put an eye on it (bubbleRim.ts); a spin goes on after, the clip at the rim catches it
-  const outlines = placedEyes(o.shape, S, [f.yaw, f.pitch, roll], f.spin ?? 0, f.blink, mode, expr);
+  const outlines = placedEyes(o.shape, S, [f.yaw, f.pitch, roll], f.spin ?? 0, f.blink, mode, expr, f.lean);
   const seen = !m || m.face;
   // resting and small poses are cut at the rim's inner edge; in a full turn the eyes go right out to the body's outline
   write(l, p.eyes[0]?.parentElement as SVGElement | null, "clip-path", eyeClip(o.shape, S, f.spin ?? 0));
@@ -408,7 +413,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   // its own face: still at rest; playing (the pointer over it, big, tapped) it plays the idle clips and gazes at the pointer
   let target: [number, number] | null = null;
   if (o.follow) {
-    if (l.hover) target = aimAt(l, pointer.x, pointer.y);
+    if (l.hover) target = aimAt(l, pointer.x, pointer.y, o.chase ? REACH.far : REACH.hover);
     else if (o.big && typedPoint) target = aimAt(l, typedPoint.x, typedPoint.y);
   }
   const playing = l.hover || o.big || !!target;
@@ -419,7 +424,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   if (t - l.rb >= 0.26) l.fm.release();
   l.fm.step(dt);
   if (l.painted && !playing && !hasPoke && now >= l.face.playUntil && !faceMoving(l.face, now) && !l.swapAt && t - l.rb >= 0.3 && !l.fm.moving) return false;
-  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW, !!o.chase);
+  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW, !!o.chase || l.hover);
   l.pose = [l.face.out[0], l.face.out[1], l.face.out[2], 1];
   l.cx += ((target ? target[0] * 2 : 0) - l.cx) * k;
   l.cy += ((target ? target[1] * 2 : 0) - l.cy) * k;
@@ -434,7 +439,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
     l.swapAt = 0;
   }
   const fn = l.fm.now();
-  const f: Frame = { yaw: l.pose[0], pitch: l.pose[1], roll: l.pose[2], spin: l.face.spin, sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb), fn.lids), expr: fn.mix, work: null };
+  const f: Frame = { yaw: l.pose[0], pitch: l.pose[1], roll: l.pose[2], spin: l.face.spin, lean: l.face.led * l.face.hold, sx: 1, sy: 1, lift: 0, blink: Math.max(blinkClosed(l.face, now), blinkS(t - l.rb), fn.lids), expr: fn.mix, work: null };
   poked(l, t, f);
   paint(l, f);
   l.painted = true;
@@ -516,11 +521,11 @@ function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook
   return true;
 }
 
-/** Where a bubble should look for a point (px): each way −1…1 over two bubble-widths from its own middle (bubbleFace.ts gaze). */
-function aimAt(l: Live, x: number, y: number): [number, number] {
+/** Where a bubble should look for a point (px): each way −1…1 over `reach` bubble-widths from its own middle (bubbleFace.ts gaze). */
+function aimAt(l: Live, x: number, y: number, reach?: number): [number, number] {
   const r = l.rect ?? l.p.root.getBoundingClientRect();
   const s = r.width || l.o.size;
-  return gaze(x - (r.left + s / 2), y - (r.top + s / 2), s);
+  return gaze(x - (r.left + s / 2), y - (r.top + s / 2), s, reach);
 }
 
 function photoFrame(l: Live, t: number, dt: number, now: number, look: SeqLook | null): boolean {
@@ -572,11 +577,11 @@ function loop(ms: number) {
       if (l.hover) l.hover = false;
       continue;
     }
-    // only the bubble under the pointer (its box plus 4 px) follows it; a chasing one follows it anywhere
+    // only the bubble under the pointer follows it: the one in the row or tile it is on, else its box plus 4 px; a chasing one follows it anywhere
     if (dirty) {
       const r = l.p.root.getBoundingClientRect();
       l.rect = r;
-      l.hover = l.o.follow && !pointerGone && (!!l.o.chase || overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size));
+      l.hover = l.o.follow && !pointerGone && (!!l.o.chase || (pointerHost ? pointerHost.contains(l.p.root) : overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size)));
     } else l.rect = aims(l, ms) ? l.p.root.getBoundingClientRect() : null;
   }
   for (const l of bubbles.values()) {
@@ -643,6 +648,7 @@ function hook() {
       pointer.x = ev.clientX;
       pointer.y = ev.clientY;
       pointer.t = performance.now();
+      pointerHost = (ev.target as Element | null)?.closest?.("[data-bub-host]") ?? null;
       pointerGone = false;
       pointerDirty = true;
       wakeLoop();

@@ -13,7 +13,7 @@
 
 import type { BubbleShape } from "@bubble-ai/core/src/appearance.ts";
 import { BUBBLE_DEFS, type Part } from "./bubbleDefs.ts";
-import { eyeOutlines, type EyeMode, type Pose } from "./bubbleEyes.ts";
+import { EYES, eyeOutlines, type EyeMode, type Pose } from "./bubbleEyes.ts";
 import type { Mix } from "./bubbleExpr.ts";
 import { softRim } from "./bubbleFace.ts";
 
@@ -162,11 +162,11 @@ export function eyeClip(shape: BubbleShape, size: number, spin: number): string 
 }
 
 /** the least room any point of either eye has inside the rim's inner edge, as a fraction of the bubble (negative: in the rim); `placed`: after eyeShift, as drawn */
-export function eyeRoom(shape: BubbleShape, size: number, pose: Pose, mode: EyeMode = "open", blink = 0, placed = true, expr?: Mix): number {
+export function eyeRoom(shape: BubbleShape, size: number, pose: Pose, mode: EyeMode = "open", blink = 0, placed = true, expr?: Mix, lean = 0): number {
   const main = bodyOutline(shape);
   const rim = rimInset(shape, size);
   let worst = Infinity;
-  for (const o of placed ? placedEyes(shape, size, pose, 0, blink, mode, expr) : eyeOutlines(shape, pose, blink, mode, false, expr)) {
+  for (const o of placed ? placedEyes(shape, size, pose, 0, blink, mode, expr, lean) : eyeOutlines(shape, pose, blink, mode, false, expr)) {
     if (!o) continue;
     for (const [x, y] of o) {
       const d = edgeDist(main, x, y);
@@ -200,6 +200,13 @@ function depth(poly: Pt[], x: number, y: number): { d: number; nx: number; ny: n
   return { d: sgn * best, nx: sgn * ((x - bx) / l), ny: sgn * ((y - by) / l) };
 }
 
+/**
+ * A flat face (the squircle) has little depth to turn on: 42° slides its eyes 0.2 of the half-width, where a ball's go 0.5.
+ * While the pointer leads (`lean` 0…1) its face stands out this far toward the body's edge, so it looks as far as the others.
+ */
+const FLAT_LEAN = 0.58;
+const leanOf = (shape: BubbleShape, lean: number) => (EYES[shape].seat.kind === "front" ? FLAT_LEAN * lean : 0);
+
 const KNEE_ROOM = 0.012;
 /**
  * How far to slide the pair of eyes (both together, fractions of the bubble) so that neither touches the rim: each point of
@@ -207,11 +214,11 @@ const KNEE_ROOM = 0.012;
  * (no stop, no jump). The eyes keep their size, their spacing and their shape; only where the pair sits moves, and only
  * when a turn would have put it on the rim.
  */
-export function eyeShift(shape: BubbleShape, size: number, pose: Pose, mode: EyeMode = "open", expr?: Mix): Pt {
+export function eyeShift(shape: BubbleShape, size: number, pose: Pose, mode: EyeMode = "open", expr?: Mix, lean = 0): Pt {
   const main = keepIn(shape, size, 0);
   const g = eyeGap(size);
   const pts: Pt[] = [];
-  for (const o of eyeOutlines(shape, pose, 0, mode, false, expr)) if (o) for (const p of o) pts.push(p);
+  for (const o of eyeOutlines(shape, pose, 0, mode, false, expr, leanOf(shape, lean))) if (o) for (const p of o) pts.push(p);
   let sx = 0, sy = 0;
   for (let it = 0; it < 24; it++) {
     let best = 0, bx = 0, by = 0;
@@ -231,11 +238,11 @@ export function eyeShift(shape: BubbleShape, size: number, pose: Pose, mode: Eye
   return [sx, sy];
 }
 
-/** the two eyes' outlines for a pose (a spin on top of it, which only a clip at the rim holds in), slid off the rim as eyeShift says */
-export function placedEyes(shape: BubbleShape, size: number, pose: Pose, spin = 0, blink = 0, mode: EyeMode = "open", expr?: Mix): ([number, number][] | null)[] {
+/** the two eyes' outlines for a pose (a spin on top of it, which only a clip at the rim holds in), slid off the rim as eyeShift says; `lean`: how much the pointer leads (0…1) */
+export function placedEyes(shape: BubbleShape, size: number, pose: Pose, spin = 0, blink = 0, mode: EyeMode = "open", expr?: Mix, lean = 0): ([number, number][] | null)[] {
   // in a full turn the eyes travel to the body's outline: the slide fades out so it can't hold them back from the edge
   const k = 1 - turnAmount(spin);
-  const [ax, ay] = k > 0 ? eyeShift(shape, size, pose, mode, expr) : [0, 0];
+  const [ax, ay] = k > 0 ? eyeShift(shape, size, pose, mode, expr, lean) : [0, 0];
   const sx = ax * k, sy = ay * k;
-  return eyeOutlines(shape, [pose[0] + spin, pose[1], pose[2]], blink, mode, false, expr, turnAmount(spin)).map((o) => (o ? o.map(([x, y]) => [x + sx, y + sy] as Pt) : null));
+  return eyeOutlines(shape, [pose[0] + spin, pose[1], pose[2]], blink, mode, false, expr, Math.max(turnAmount(spin), leanOf(shape, lean))).map((o) => (o ? o.map(([x, y]) => [x + sx, y + sy] as Pt) : null));
 }

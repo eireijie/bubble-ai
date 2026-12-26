@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BLINK_MS, BRIDGE_MS, CLIPS, COMPACT_BELOW, GAZE, IDLE_COMPACT, IDLE_SEQ, REST_POSE, blinkAt, blinkClosed, clipPose, faceMoving, faceStep, freshFace, gaze, over, tapFace } from "./bubbleFace.ts";
+import { BLINK_MS, BRIDGE_MS, CLIPS, COMPACT_BELOW, GAZE, IDLE_COMPACT, IDLE_SEQ, REACH, REST_POSE, blinkAt, blinkClosed, clipPose, faceMoving, faceStep, freshFace, gaze, over, tapFace } from "./bubbleFace.ts";
 
 const run = (f: ReturnType<typeof freshFace>, from: number, to: number, playing: boolean, look: [number, number] | null = null, shape: "round" | "capsule" = "round", compact = false, step = 1000 / 60) => {
   for (let t = from; t <= to; t += step) faceStep(f, t, playing, look, shape, compact);
@@ -101,7 +101,7 @@ describe("playing", () => {
     expect(f.out).toEqual(REST_POSE);
   });
 
-  it("turns toward the pointer: a ball up to 18° across and 14° up, the other shapes 26° and 19°, over two bubble-widths", () => {
+  it("glances at the box being typed in: a ball up to 18° across and 14° up, the other shapes 26° and 19°, over two bubble-widths", () => {
     expect(gaze(100, 0, 50)[0]).toBe(1);
     expect(gaze(-25, 0, 50)[0]).toBeCloseTo(-0.25, 9);
     expect(gaze(0, -400, 50)[1]).toBe(1);
@@ -138,6 +138,53 @@ it("knows when the pointer is over a bubble (its box plus 4 px)", () => {
   expect(over(140, 84, 100, 40, 40)).toBe(true);
 });
 
+describe("the pointer over it leads (2026-12-26: \"needs to look further, all the way\", then \"look even further\")", () => {
+  const hover = (f: ReturnType<typeof freshFace>, from: number, to: number, look: [number, number], shape: "round" | "capsule" = "round") => {
+    for (let t = from; t <= to; t += 16) faceStep(f, t, true, look, shape, true, true);
+  };
+
+  it("is all the way by the bubble's own edge", () => {
+    expect(REACH.hover).toBe(0.5);
+    expect(gaze(20, 0, 40, REACH.hover)[0]).toBe(1);
+    expect(gaze(0, 20, 40, REACH.hover)[1]).toBe(-1);
+    expect(gaze(10, 0, 40, REACH.hover)[0]).toBeCloseTo(0.5, 9);
+  });
+
+  it("turns 42° across and 31° up toward it, on every shape, whatever the clip is doing", () => {
+    expect(GAZE.lead).toEqual({ yaw: 42, pitch: 31 });
+    for (const shape of ["round", "capsule"] as const)
+      for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]] as const) {
+        const f = freshFace(0, () => 0);
+        for (let t = 0; t <= 9000; t += 16) {
+          faceStep(f, t, true, [x, y], shape, true, true);
+          if (t < 800) continue;
+          // the quiet clip turns up to 9° on its own: only a slight sway of it is left
+          expect(Math.abs(f.out[0] - 42 * x)).toBeLessThan(1.5);
+          expect(Math.abs(f.out[1] - 31 * y)).toBeLessThan(1.5);
+          expect(Math.abs(f.out[2])).toBeLessThan(1);
+        }
+      }
+  });
+
+  it("follows from one side to the other, and lets go without a jump", () => {
+    const f = freshFace(0, () => 0);
+    hover(f, 0, 1500, [-1, 0]);
+    let last = f.out[0];
+    const steps = (from: number, to: number, look: [number, number] | null) => {
+      for (let t = from; t <= to; t += 16) {
+        faceStep(f, t, !!look, look, "round", true, !!look);
+        expect(Math.abs(f.out[0] - last)).toBeLessThan(12);
+        last = f.out[0];
+      }
+    };
+    steps(1504, 2500, [1, 0]);
+    expect(f.out[0]).toBeGreaterThan(40);
+    steps(2512, 4500, null);
+    expect(f.out).toEqual(REST_POSE);
+    expect(faceMoving(f, 4500)).toBe(false);
+  });
+});
+
 describe("chasing the pointer (the onboarding bubble)", () => {
   // long enough for every idle clip, whichever it starts on
   const all = IDLE_SEQ.reduce((n, c) => n + CLIPS[c].d * 1000, 0) + 2000;
@@ -149,7 +196,7 @@ describe("chasing the pointer (the onboarding bubble)", () => {
         for (let t = 0; t <= all; t += 16) {
           faceStep(f, t, true, [side, 0], shape, false, true);
           if (t < 1000) continue;
-          expect(f.out[0] * side).toBeGreaterThan(20);
+          expect(f.out[0] * side).toBeGreaterThan(35);
           expect(Math.abs(f.spin)).toBeLessThan(1);
         }
       }
