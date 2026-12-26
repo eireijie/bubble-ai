@@ -134,7 +134,7 @@ export function registerDriveApi(app: FastifyInstance, hub: Hub, h: Helpers) {
       for (const s of hub.storage.list(c.workspaceId)) places.push({ kind: "storage", id: s.id, name: s.name, list: `/api/storage/${s.id}/browse`, access: "read" });
     if (role !== "guest")
       for (const comp of store.computers(c.workspaceId))
-        if (hub.computers.canUse(comp, c.actor.id)) places.push({ kind: "computer", id: comp.id, name: comp.name, list: `/api/computers/${comp.id}/files`, access: "edit", online: hub.computers.online(comp) });
+        if (comp.kind !== "device" && hub.computers.canUse(comp, c.actor.id)) places.push({ kind: "computer", id: comp.id, name: comp.name, list: `/api/computers/${comp.id}/files`, access: "edit", online: hub.computers.online(comp) });
     return { places };
   });
 
