@@ -25,6 +25,7 @@ vi.mock("../store.ts", () => ({
   useStore: Object.assign((select: (s: unknown) => unknown) => select(world.store), {
     setState: (patch: unknown) => world.setState(patch),
     getState: () => ({ ...world.store, setPalette: world.setPalette }),
+    subscribe: () => () => {},
   }),
   useTeams: () => [],
   useInboxCount: () => world.waiting,
