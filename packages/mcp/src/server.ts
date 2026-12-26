@@ -659,7 +659,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
           b ? `Background work: ${b.enabled ? "on" : "off"}, every ${b.everyMinutes} minutes, quiet ${b.quietStart}–${b.quietEnd}, keeping an eye on: ${b.focus || "everything you can reach"}.` : "Background work: never turned on for them.",
           `Marketplace items (${s.canChangeMods ? "you can add or remove these for them" : "only an owner can add or remove these"}):`,
           ...s.mods.map((m) => `- ${m.key}: ${m.name} (${m.on ? "added" : "not added"}): ${m.description}`),
-          `Allowance: ${a.dailyTokens ? `${k(a.todayTokens)} of ${k(a.dailyTokens)} tokens used today` : `no limit, ${k(a.todayTokens)} tokens used today`}. They change it themselves in Settings → Agents → Usage and daily limit.`,
+          `Allowance: ${a.dailyTokens ? `${k(a.todayTokens)} of ${k(a.dailyTokens)} tokens used today` : `no limit, ${k(a.todayTokens)} tokens used today`}. They change it themselves in Explore → Usage.`,
         ].join("\n"),
       );
     }),

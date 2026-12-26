@@ -1,4 +1,4 @@
-import { CREDENTIAL_SUPPORT, ConnectionSecret, harnessesFor, keyHint, type ConnectionKind, type ConnectionModel, type HarnessCatalog, type ModelConnection, type ModelProvider, type PlanUsage, type RunCredential } from "@bubble-ai/core";
+import { CREDENTIAL_SUPPORT, ConnectionSecret, harnessesFor, keyHint, planFromWindows, type ConnectionKind, type ConnectionModel, type HarnessCatalog, type ModelConnection, type ModelProvider, type PlanUsage, type PlanWindow, type RunCredential } from "@bubble-ai/core";
 import { id, now } from "./auth.ts";
 import type { Db } from "./db.ts";
 import { SecretBox } from "./secret-box.ts";
@@ -56,6 +56,21 @@ function jwtExpiry(token: string): number | null {
   }
 }
 
+/** A ChatGPT plan isn't asked about more often than this. */
+const PLAN_ASK_MS = 5 * 60_000;
+
+/** What's used of a ChatGPT plan, from Codex's usage page (`rate_limit.primary_window` / `secondary_window`). Exported for tests. */
+export function chatgptPlan(data: any): PlanUsage | undefined {
+  const windows: PlanWindow[] = [];
+  for (const w of [data?.rate_limit?.primary_window, data?.rate_limit?.secondary_window]) {
+    if (typeof w?.used_percent !== "number") continue;
+    const hours = Math.round((Number(w.limit_window_seconds) || 0) / 3600);
+    const window = hours === 168 ? "weekly" : hours >= 24 ? `${Math.round(hours / 24)}-day` : hours ? `${hours}-hour` : "limit";
+    windows.push({ window, usedFraction: Math.min(10, Math.max(0, w.used_percent / 100)), resetsAt: typeof w.reset_at === "number" && w.reset_at > 0 ? new Date(w.reset_at * 1000).toISOString() : null });
+  }
+  return planFromWindows(windows, typeof data?.plan_type === "string" ? data.plan_type.slice(0, 40) : undefined);
+}
+
 export class ModelConnections {
   private cache = new Map<string, { at: number; models: ConnectionModel[] }>();
 
@@ -102,6 +117,15 @@ export class ModelConnections {
     this.db.prepare("UPDATE model_connections SET secret_json = ?, account = ?, plan = ?, last_error = NULL, updated_at = ? WHERE id = ?").run(this.secrets.pack(ConnectionSecret.parse(secret)), account, plan, now(), connectionId);
   }
 
+  /** Codex's own usage page, asked with a ChatGPT sign-in: the plan and what's used of it. Changes nothing. */
+  private async askChatgpt(auth: Record<string, unknown>): Promise<Response> {
+    const tokens = (auth.tokens ?? {}) as Record<string, unknown>;
+    return this.fetchFn("https://chatgpt.com/backend-api/wham/usage", {
+      headers: { authorization: `Bearer ${tokens.access_token}`, ...(typeof tokens.account_id === "string" ? { "chatgpt-account-id": tokens.account_id } : {}), "user-agent": "wisp" },
+      signal: AbortSignal.timeout(10_000),
+    });
+  }
+
   /**
    * Check a ChatGPT sign-in with a real call that changes nothing (Codex's own usage page): it
    * answers for a working sign-in and turns down an expired or revoked one. Returns the plan.
@@ -112,15 +136,39 @@ export class ModelConnections {
     if (!access) throw new KeyRejected("there's no ChatGPT sign-in in it");
     const exp = jwtExpiry(access);
     if (exp !== null && exp < Date.now()) throw new KeyRejected("it has expired. Open Codex on that computer once so it renews, then try again");
-    const res = await this.fetchFn("https://chatgpt.com/backend-api/wham/usage", {
-      headers: { authorization: `Bearer ${access}`, ...(typeof tokens.account_id === "string" ? { "chatgpt-account-id": tokens.account_id } : {}), "user-agent": "wisp" },
-      signal: AbortSignal.timeout(10_000),
-    });
+    const res = await this.askChatgpt(auth);
     if (res.status === 401 || res.status === 403) throw new KeyRejected("ChatGPT didn't accept it. Sign in to Codex on that computer again, or use Sign in here");
     if (!res.ok) throw new Error(`ChatGPT answered ${res.status}`);
     const data = (await res.json().catch(() => ({}))) as { plan_type?: unknown };
     // "plus" → "Plus", as other sign-ins show their plan
     return { plan: typeof data.plan_type === "string" && data.plan_type ? data.plan_type[0].toUpperCase() + data.plan_type.slice(1) : null };
+  }
+
+  /** When each ChatGPT sign-in was last asked how much is left, so a page left open doesn't keep asking. */
+  private asked = new Map<string, number>();
+
+  /**
+   * How much of a ChatGPT plan is used right now, without waiting for an agent's next message (that's
+   * the only time the others say). Quietly does nothing for another provider, an expired sign-in (the
+   * run that uses it renews it), one asked a moment ago, or an answer it can't read. True when it
+   * learned something.
+   */
+  async refreshPlan(connectionId: string, at = Date.now()): Promise<boolean> {
+    const r = this.row(connectionId);
+    if (r?.provider !== "openai" || r.kind !== "oauth" || at - (this.asked.get(connectionId) ?? 0) < PLAN_ASK_MS) return false;
+    const auth = this.secret(connectionId)?.auth as Record<string, any> | undefined;
+    const access = auth?.tokens?.access_token;
+    if (typeof access !== "string" || !access || (jwtExpiry(access) ?? Infinity) < at) return false;
+    this.asked.set(connectionId, at);
+    try {
+      const res = await this.askChatgpt(auth!);
+      const plan = res.ok ? chatgptPlan(await res.json()) : undefined;
+      if (!plan || !this.row(connectionId)) return false;
+      this.setUsage(connectionId, plan);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   row(connectionId: string): Row | undefined {

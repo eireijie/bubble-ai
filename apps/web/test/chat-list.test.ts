@@ -61,9 +61,11 @@ describe("chats list", () => {
     });
     const html = render("page");
     const at = (s: string) => html.indexOf(s);
-    // your initials (opening the account page) sit top left, the one + (New agent, team or chat) top right,
+    // your initials (your settings) sit top left; Explore and the one + (New agent, team or chat) top right,
     // and the search field waits just above the list, scrolled out of sight until you pull
     expect(at('href="#/you"')).toBeLessThan(at('aria-label="New agent, team or chat"'));
+    expect(at('href="#/you"')).toBeLessThan(at('href="#/explore"'));
+    expect(at('href="#/explore"')).toBeLessThan(at('aria-label="New agent, team or chat"'));
     expect(at('aria-label="New agent, team or chat"')).toBeLessThan(at('aria-label="Search chats"'));
     expect(at('aria-label="Search chats"')).toBeLessThan(at("release-crew"));
     expect(html).not.toContain(">Search<");
@@ -95,6 +97,8 @@ describe("chats list", () => {
     const html = render("page");
     expect(html).not.toContain('href="#/dashboard"');
     expect(html).toContain('aria-label="Ghosty, needs you"');
+    // and the compass says how many wait, where Needs you is
+    expect(html).toMatch(/aria-label="Explore, \d+ needs? you"/);
     // the dot is a tiny glass bubble in the agent's own colour (2026-11-30)
     expect(html).toContain("bub-gdot");
   });

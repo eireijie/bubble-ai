@@ -212,7 +212,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
       {found.map((r) => (
         <a key={r.id} role="listitem" href={rowHref(r)} onClick={pick} className="flex items-center gap-3 px-4 min-h-[52px] md:min-h-[44px] text-body hover:bg-hover">
           <span className="flex-1 min-w-0 truncate">{r.label}</span>
-          <span className="shrink-0 text-[13px] md:t-cap text-muted">{FIVE_LABEL[r.page]}</span>
+          <span className="shrink-0 text-[13px] md:t-cap text-muted">{r.away === "explore" ? "Explore" : FIVE_LABEL[r.page]}</span>
         </a>
       ))}
       {found.length === 0 && <p className="px-4 py-3.5 text-sm text-muted">No settings match</p>}
@@ -234,7 +234,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
         </a>
       </p>
     ) : (
-      SHEETS[r.id]()
+      r.id === "usage" && fullWindow ? <UsagePage title={r.label} /> : SHEETS[r.id]()
     );
   // the installed apps list is the Add page's own view: it fills the pane and scrolls by itself
   const fills = sheet?.id === "apps" && !modOff;
@@ -247,10 +247,10 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
       {query && results}
     </div>
   );
-  // a sheet opened from outside its page goes back there: the Profile (What's new, Workspace) or Memory (Import memory)
+  // a sheet opened from outside its page goes back there: your settings (Workspace), Memory (Import memory) or Explore (Usage; on desktops that's a menu, so there's nothing to go back to)
   const away = sheet?.away ?? null;
   const profileHref = href({ view: "settings", page: null });
-  const backTo = !current ? null : away === "memory" ? { href: href({ view: "vault", path: null }), label: "Vault" } : sheet && !away ? { href: pageTop(current), label: FIVE_LABEL[current] } : { href: profileHref, label: "Profile" };
+  const backTo = !current || away === "explore" ? null : away === "memory" ? { href: href({ view: "vault", path: null }), label: "Vault" } : sheet && !away ? { href: pageTop(current), label: FIVE_LABEL[current] } : { href: profileHref, label: "Settings" };
 
   if (fullWindow)
     return (
@@ -264,9 +264,9 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
           </div>
         ) : (
           <div key={`${current}:${sheet?.id ?? ""}`} className="settings-pop-section flex-1 min-h-0 overflow-y-auto">
-            <div className={cx(current ? "mx-auto max-w-[720px] px-8 pt-6" : "px-6 pt-[22px] pb-5!", bottom)}>
+            <div className={cx(current ? "mx-auto max-w-[720px] px-8 pt-6" : "px-[22px] pt-[22px] pb-[22px]!", bottom)}>
               {!current ? (
-                <ProfileHome search={search} onClose={popup?.close} wide />
+                <ProfileHome search={search} onClose={popup?.close} />
               ) : (
                 <>
                   {backTo && (
@@ -276,7 +276,8 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
                   )}
                   {sheet ? (
                     <>
-                      <h1 className="t-title mb-4">{sheet.label}</h1>
+                      {/* Usage has its range beside its title */}
+                      {sheet.id !== "usage" && <h1 className="t-title mb-4">{sheet.label}</h1>}
                       <div data-tour="settings-sheet">{sheetBody(sheet)}</div>
                     </>
                   ) : (
@@ -295,7 +296,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
     );
 
   // phones: the settings sheet, then a page, then a sheet, each with Back
-  const back = !current ? onBack : away === "memory" ? () => goBack({ view: "vault", path: null }) : sheet && !away ? () => goBack({ view: "settings", page: FIVE_ROUTE[current] }) : () => goBack({ view: "settings", page: null });
+  const back = !current ? onBack : away === "memory" ? () => goBack({ view: "vault", path: null }) : away === "explore" ? () => goBack({ view: "explore" }) : sheet && !away ? () => goBack({ view: "settings", page: FIVE_ROUTE[current] }) : () => goBack({ view: "settings", page: null });
   if (fills) return <MarketplaceView section="installed" embedded onBack={back} />;
   if (!current)
     return (
@@ -309,7 +310,7 @@ export function SettingsView({ page, onBack, fullWindow }: { page: SettingsPage 
     <div className="flex-1 min-h-0 flex flex-col">
       <header className="shrink-0 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-2 flex items-center gap-3">
         {back && (
-          <button className="circle shrink-0" onClick={back} aria-label={`Back to ${backTo?.label ?? "Profile"}`}>
+          <button className="circle shrink-0" onClick={back} aria-label={`Back to ${backTo?.label ?? (away === "explore" ? "Explore" : "Settings")}`}>
             <ChevronLeft size={22} aria-hidden />
           </button>
         )}

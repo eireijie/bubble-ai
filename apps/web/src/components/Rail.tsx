@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Compass, FolderPlus, MessageSquarePlus, PanelLeft, Plus, Search, Users } from "lucide-react";
-import { ExploreMenu } from "./ExploreMenu.tsx";
+import { ExploreMenu, exploreLabel } from "./ExploreMenu.tsx";
 import { RoundButton } from "./kit.tsx";
 import { BubbleIcon } from "./icons.tsx";
 import type { FeatureKey, Section } from "@bubble-ai/core";
@@ -62,13 +62,13 @@ export function homeChat(channels: { id: string; kind: string; joined?: boolean;
 
 export { initialsOf } from "./personFace.tsx";
 
-/** Phones: your picture (or initials) on a glass circle, at the top of the chats. They open the Profile. */
+/** Phones: your picture (or initials) on a glass circle, at the top of the chats. They open your settings. */
 export function UserAvatarButton({ size = 44 }: { size?: number }) {
   const me = useStore((s) => s.me)!;
   const { orgs } = useOrgs();
   const elsewhere = orgs.some((o) => o.unread && !o.current && o.id !== me.workspace.id);
   return (
-    <a href={href({ view: "you" })} aria-label="Your profile and settings" title="Your profile and settings" data-tour="you" className="lg grid shrink-0 place-items-center rounded-full font-semibold" style={{ width: size, height: size, fontSize: 13 }}>
+    <a href={href({ view: "you" })} aria-label="Your settings" title="Your settings" data-tour="you" className="lg grid shrink-0 place-items-center rounded-full font-semibold" style={{ width: size, height: size, fontSize: 13 }}>
       <PersonFace name={me.user.name} photo={me.user.photo} size={size} />
       {elsewhere && <span className="absolute right-0 bottom-0 z-[2] size-3 rounded-full bg-badge border-2 border-app" aria-label="New messages in another workspace" />}
     </a>
@@ -163,11 +163,6 @@ const RailRow = memo(function RailRow({ chat, chats, active, activeId, line, onN
     </div>
   );
 });
-
-/** The line under your name at the foot of the sidebar: what's on and what waits, the parts that are zero left out. */
-export function youStatus(computersOn: number, needs: number): string {
-  return [computersOn > 0 && `${computersOn} ${computersOn === 1 ? "computer" : "computers"} on`, needs > 0 && `${needs > 99 ? "99+" : needs} ${needs === 1 ? "needs" : "need"} you`].filter(Boolean).join(" · ");
-}
 
 /**
  * Where ⌘1 to ⌘5 go (the desktop's Go menu answers the same keys): Computers, Memory, Marketplace,
@@ -376,13 +371,12 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
     { label: "Teams", icon: <Search {...icon} />, onSelect: () => useStore.setState({ channelBrowser: { sectionId: null } }) },
   ];
 
-  // you (the Profile): what's on and what waits, said under your name and on the rail's initials
+  // you: your settings, nothing else (2026-12-24). What waits on you is a dot on Explore, where Needs you is
   const profile = href({ view: "settings", page: null });
   const profileOn = open.view === "settings" && !open.page;
   const onCount = machinesOn(isGuest ? [] : devices, computers);
-  const status = youStatus(onCount, isGuest ? 0 : inbox);
-  const needs = !isGuest && inbox > 0;
-  const youLabel = [`${me.user.name}: your profile, places and settings`, status, elsewhere && "new messages in another workspace"].filter(Boolean).join(", ");
+  const needs = isGuest ? 0 : inbox;
+  const youLabel = [`${me.user.name}: your settings`, elsewhere && "new messages in another workspace"].filter(Boolean).join(", ");
 
   const initials = <PersonFace name={me.user.name} photo={me.user.photo} size={wide ? 34 : 36} />;
   const round = { size: 16, strokeWidth: 1.8, "aria-hidden": true } as const;
@@ -394,8 +388,9 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
   const controls = (
     <div ref={buttons} className={cx("side-buttons flex shrink-0 items-center", wide ? "gap-2" : "flex-col gap-2.5")}>
       <RoundButton data-side-toggle icon={<PanelLeft {...round} />} label={wide ? "Collapse the sidebar" : "Open the sidebar"} title={wide ? "Collapse the sidebar (⌘\\)" : "Open the sidebar (⌘\\)"} onClick={() => ((refocus.current = true), toggle())} />
-      <span ref={exploreRef} className="contents">
-        <RoundButton icon={<Compass {...round} />} label="Explore" aria-expanded={exploring} aria-haspopup="dialog" onClick={() => setExploring((o) => !o)} />
+      <span ref={exploreRef} className="relative grid shrink-0">
+        <RoundButton icon={<Compass {...round} />} label={exploreLabel(needs)} title="Explore" aria-expanded={exploring} aria-haspopup="dialog" onClick={() => setExploring((o) => !o)} />
+        {needs > 0 && <span aria-hidden className="you-dot" style={{ background: BLUE_DOT }} />}
       </span>
       <Menu
         up={false}
@@ -417,15 +412,13 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
             <div className="side-list -mx-3 min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 pb-2">
               <SideList chats={chats} lines={lines} active={active} />
             </div>
-            <a href={profile} data-tour="you" aria-label={youLabel} title="Your profile and settings" aria-current={profileOn ? "page" : undefined} className="you-strip">
+            <a href={profile} data-tour="you" aria-label={youLabel} title="Your settings" aria-current={profileOn ? "page" : undefined} className="you-strip">
               <span className="you-lens" aria-hidden>
                 {initials}
-                {needs && <span className="you-dot" style={{ background: BLUE_DOT }} />}
                 {elsewhere && <span className="you-dot is-low bg-badge" />}
               </span>
-              <span className="min-w-0 flex-1" aria-hidden>
-                <span className="block truncate text-[14px] font-semibold leading-[18px]">{me.user.name}</span>
-                {status && <span className="block truncate text-[12px] leading-4 text-muted">{status}</span>}
+              <span className="min-w-0 flex-1 truncate text-[14px] font-semibold leading-[18px]" aria-hidden>
+                {me.user.name}
               </span>
             </a>
           </>
@@ -441,9 +434,9 @@ export function Rail({ route, popup = null }: { route: Route; /** the pop-up ope
             </div>
             <div className="flex shrink-0 flex-col items-center gap-3.5 pt-3">
               {controls}
-              <a href={profile} data-tour="you" aria-label={youLabel} title="Your profile and settings" aria-current={profileOn ? "page" : undefined} className="you-lens is-rail">
+              <a href={profile} data-tour="you" aria-label={youLabel} title="Your settings" aria-current={profileOn ? "page" : undefined} className="you-lens is-rail">
                 {initials}
-                {(elsewhere || needs) && <span aria-hidden className={cx("you-dot", elsewhere && "bg-badge")} style={elsewhere ? undefined : { background: BLUE_DOT }} />}
+                {elsewhere && <span aria-hidden className="you-dot bg-badge" />}
               </a>
             </div>
           </>

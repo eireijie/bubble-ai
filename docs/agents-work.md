@@ -62,7 +62,7 @@ the person gets **one** status line in the agent's chat.
 |---|---|---|
 | Checks a day, per agent and person | 24 | `background.daily_cap` |
 | Tokens a day for one agent's unattended work | 500,000 | `background.daily_tokens` (null = default) |
-| Tokens a day for all of a person's agents | 1,000,000 | the allowance in Settings → Usage |
+| Tokens a day for all of a person's agents | 1,000,000 | the allowance in Explore → Usage |
 | Follow-ups (promises) run past the first two, but stop at | 2 × the agent's token limit | `FOLLOWUP_HARD_STOP` |
 | The plan the agent runs on | stops at 90% of a window; stops completely when the harness says the limit is reached | `limits.ts` |
 

@@ -1,7 +1,7 @@
 import XCTest
 
 /**
- * Walks the agent screens against `hub.py --agents`: the profile and every page under it, Edit, Look,
+ * Walks the agent screens against `hub.py --agents`: an agent's profile and every page under it, Edit, Look,
  * New agent and Bring an agent in. Set BUBBLE_HUB, BUBBLE_TOKEN, and BUBBLE_SHOTS for screenshots.
  */
 @MainActor
@@ -18,8 +18,8 @@ final class AgentScreensTests: XCTestCase {
     app.launchEnvironment["BUBBLE_HUB"] = hub
     app.launchEnvironment["BUBBLE_TOKEN"] = token
     app.launch()
-    XCTAssertTrue(app.buttons["home-initials"].waitForExistence(timeout: 30))
-    app.buttons["home-initials"].tap()
+    XCTAssertTrue(app.buttons["home-explore"].waitForExistence(timeout: 30))
+    app.buttons["home-explore"].tap()
     XCTAssertTrue(app.buttons["profile-agents"].waitForExistence(timeout: 8))
     app.buttons["profile-agents"].tap(); settle()
     shot("agents-list")

@@ -22,6 +22,16 @@ export interface PushPrefs {
   tasks?: boolean;
 }
 
+/** Whether a run (`r`) said what it used, and spentTokens() in SQL: cache reads count at CACHED_INPUT_WEIGHT. */
+const SPENT_SQL = (() => {
+  const input = "COALESCE(json_extract(r.usage_json, '$.inputTokens'), 0)";
+  const cached = `MAX(0, MIN(${input}, COALESCE(json_extract(r.usage_json, '$.cachedInputTokens'), 0)))`;
+  return {
+    tokenSql: "(json_extract(r.usage_json, '$.inputTokens') IS NOT NULL OR json_extract(r.usage_json, '$.outputTokens') IS NOT NULL)",
+    spentSql: `CAST(ROUND(${input} - ${cached} + ${cached} * ${CACHED_INPUT_WEIGHT} + COALESCE(json_extract(r.usage_json, '$.outputTokens'), 0)) AS INTEGER)`,
+  };
+})();
+
 /** Typed data access. Keeps SQL in one place. */
 export class Store {
   constructor(readonly db: Db) {}
@@ -1656,11 +1666,7 @@ export class Store {
    * adds runs nobody is recorded as having asked for (they belong to the workspace owner).
    */
   usageRows(workspaceId: string, userId: string, includeUnattributed: boolean, from: string, to: string, guess: number, sortGuess = guess) {
-    const tokenSql = "(json_extract(r.usage_json, '$.inputTokens') IS NOT NULL OR json_extract(r.usage_json, '$.outputTokens') IS NOT NULL)";
-    // spentTokens() in SQL: cache reads count at CACHED_INPUT_WEIGHT
-    const input = "COALESCE(json_extract(r.usage_json, '$.inputTokens'), 0)";
-    const cached = `MAX(0, MIN(${input}, COALESCE(json_extract(r.usage_json, '$.cachedInputTokens'), 0)))`;
-    const spentSql = `CAST(ROUND(${input} - ${cached} + ${cached} * ${CACHED_INPUT_WEIGHT} + COALESCE(json_extract(r.usage_json, '$.outputTokens'), 0)) AS INTEGER)`;
+    const { tokenSql, spentSql } = SPENT_SQL;
     return this.db
       .prepare(
         `SELECT substr(r.created_at, 1, 14) || printf('%02d', (CAST(substr(r.created_at, 15, 2) AS INTEGER) / 15) * 15) AS slot,
@@ -1674,6 +1680,25 @@ export class Store {
          GROUP BY slot, r.agent_id, background, model`,
       )
       .all(sortGuess, guess, workspaceId, userId, from, to) as { slot: string; agentId: string; background: number; model: string | null; runs: number; failed: number; tokens: number; guessed: number }[];
+  }
+
+  /**
+   * Tokens by agent and by what each run ran on, between `from` and `to`, whoever asked: a model
+   * connection, or (`own`) the app's own sign-in. A run that reported nothing says neither. Counted
+   * like usageRows.
+   */
+  planRows(workspaceId: string, from: string, to: string, guess: number, sortGuess = guess) {
+    const { tokenSql, spentSql } = SPENT_SQL;
+    return this.db
+      .prepare(
+        `SELECT r.agent_id AS agentId, json_extract(r.usage_json, '$.connectionId') AS connectionId,
+                COALESCE(json_type(r.usage_json, '$.connectionId') = 'null', 0) AS own, json_extract(r.usage_json, '$.harness') AS harness,
+                SUM(CASE WHEN ${tokenSql} THEN ${spentSql} WHEN r.kind = 'triage' THEN ? ELSE ? END) AS tokens
+         FROM runs r JOIN agents a ON a.id = r.agent_id
+         WHERE a.workspace_id = ? AND r.status != 'queued' AND r.created_at >= ? AND r.created_at < ?
+         GROUP BY r.agent_id, connectionId, own, harness`,
+      )
+      .all(sortGuess, guess, workspaceId, from, to) as { agentId: string; connectionId: string | null; own: number; harness: string | null; tokens: number }[];
   }
 
   private changeSql = "SELECT id, user_id AS userId, agent_id AS agentId, lines_json AS lines, undo_json AS undo, created_at AS createdAt, undone_at AS undoneAt FROM changes";
