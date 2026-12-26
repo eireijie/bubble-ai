@@ -35,8 +35,7 @@ export async function listOrgs(): Promise<Org[] | null> {
  */
 function enter(token: string) {
   setToken(token);
-  location.hash = "#/";
-  startAfresh();
+  startAfresh("#/");
 }
 
 /** Make a new organization (you own it), then switch to it. It starts with the Simple features unless you pick Everything. */

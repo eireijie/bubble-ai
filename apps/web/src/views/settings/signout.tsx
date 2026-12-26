@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { LogOut } from "lucide-react";
 import { Button, Modal } from "../../components/ui.tsx";
 import { logout } from "../../logout.ts";
+import { mayLeave } from "../../router.ts";
 
 /** Asks first. Agents keep working; coming back needs a sign-in or the QR code. `className` styles the trigger. */
 export function SignOutButton({ className, label = "Sign out", icon, children }: { className?: string; label?: string; icon?: boolean; /** the trigger's own content, in place of the icon and label */ children?: ReactNode }) {
@@ -25,6 +26,7 @@ export function SignOutButton({ className, label = "Sign out", icon, children }:
               className="h-12"
               disabled={busy}
               onClick={() => {
+                if (!mayLeave("#/")) return;
                 setBusy(true);
                 logout();
               }}
