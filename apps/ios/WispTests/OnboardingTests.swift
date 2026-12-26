@@ -13,6 +13,18 @@ final class OnboardingTests: XCTestCase {
     return d
   }
 
+  // MARK: first-chat quick replies (apps/web/src/chatAudit.test.ts)
+
+  func testQuickRepliesLeftOutWhenHelloAsksAnOpenQuestion() {
+    XCTAssertTrue(FirstChat.opensQuestion("Hey, I'm Luna! What would you like me to do? Tell me in a few words."))
+    XCTAssertTrue(FirstChat.opensQuestion("Which apps should I use?"))
+  }
+
+  func testQuickRepliesStayForAHelloThatProposesSomething() {
+    XCTAssertFalse(FirstChat.opensQuestion("I can sort your inbox every morning. Shall I start?"))
+    XCTAssertFalse(FirstChat.opensQuestion("Hi! I'm ready."))
+  }
+
   // MARK: where it works
 
   func testWherePageComesRightAfterHowItStarts() {
