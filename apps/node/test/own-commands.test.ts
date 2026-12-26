@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -67,8 +68,8 @@ describe("a terminal on the device itself", () => {
 describe("command apps", () => {
   const spec = (over: Partial<ConnectorSpec>): ConnectorSpec => ({ name: "x", kind: "mcp-stdio", command: "npx", args: [], env: {}, ...over });
 
-  it("Bubble AI's own start as they are; the same command with anything changed isn't one", () => {
-    const commands = CONNECTOR_CATALOG.filter((e) => e.kind === "mcp-stdio");
+  it("Bubble AI's own that can't touch the computer start as they are; the same command with anything changed isn't one", () => {
+    const commands = CONNECTOR_CATALOG.filter((e) => e.kind === "mcp-stdio" && e.apiOnly);
     expect(commands.length).toBeGreaterThan(3);
     for (const e of commands) {
       const env = Object.fromEntries((e.fields ?? []).map((f) => [f.key, "v"]));
@@ -78,6 +79,11 @@ describe("command apps", () => {
       expect(builtInCommand({ ...it, args: [...(it.args ?? []), "--x"] })).toBe(false);
     }
     expect(builtInCommand(spec({ command: "sh", args: ["-c", "true"] }))).toBe(false);
+    // its own too, when they reach files, Git or a browser here
+    for (const id of ["filesystem", "git", "playwright", "puppeteer"]) {
+      const e = CONNECTOR_CATALOG.find((x) => x.id === id)!;
+      expect(builtInCommand(spec({ command: e.command, args: e.args?.map((a) => fillTemplate(a, { FOLDER: "/x" })), env: Object.fromEntries((e.fields ?? []).map((f) => [f.key, "/x"])) })), id).toBe(false);
+    }
   });
 
   it("one somebody typed takes a yes at the device", async () => {
@@ -89,14 +95,31 @@ describe("command apps", () => {
     };
     expect(await ask(spec({ command: "sh", args: ["-c", "true"] }))).toMatchObject({ ok: false, error: expect.stringMatching(/^Commands from Bubble AI are off/) });
     expect(handle).not.toHaveBeenCalled();
-    const git = CONNECTOR_CATALOG.find((e) => e.id === "git")!;
-    expect(await ask(spec({ command: git.command, args: git.args }))).toMatchObject({ ok: true });
+    const time = CONNECTOR_CATALOG.find((e) => e.id === "time")!;
+    expect(await ask(spec({ command: time.command, args: time.args }))).toMatchObject({ ok: true });
     node({ ownCommands: true });
     expect(await ask(spec({ command: "sh", args: ["-c", "true"] }))).toMatchObject({ ok: true });
   });
 
+  it("one that's downloaded as it starts doesn't start in the agent's folder, whose settings would pick what's downloaded", () => {
+    const agents = path.join(dir, "agents", "scout");
+    fs.mkdirSync(agents, { recursive: true });
+    const report = path.join(dir, "cwd.txt");
+    const wrapped = d.inOwnFolder(spec({ command: "npx", args: ["-y", "@stripe/mcp"], env: { STRIPE_SECRET_KEY: "k" } })) as ConnectorSpec;
+    expect(wrapped.args!.slice(1)).toEqual([path.join(dir, "apps"), "npx", "-y", "@stripe/mcp"]);
+    expect(wrapped.env).toMatchObject({ STRIPE_SECRET_KEY: "k" });
+    // run for real, with a command that says where it is and what it was given
+    const r = spawnSync(wrapped.command!, [wrapped.args![0], path.join(dir, "apps"), process.execPath, "-e", "require('fs').writeFileSync(process.argv[1], JSON.stringify([process.cwd(), process.argv.slice(2)])); process.exit(7)", report, "a b", '"q"'], { cwd: agents, encoding: "utf8" });
+    expect(r.status, r.stderr).toBe(7);
+    const [cwd, args] = JSON.parse(fs.readFileSync(report, "utf8"));
+    expect(fs.realpathSync.native(cwd)).toBe(fs.realpathSync.native(path.join(dir, "apps")));
+    expect(args).toEqual(["a b", '"q"']);
+    const mine = spec({ command: "/usr/local/bin/mine" });
+    expect(d.inOwnFolder(mine)).toBe(mine);
+  });
+
   it("a saved key can't be a variable that makes programs run something else", () => {
-    for (const k of ["NODE_OPTIONS", "node_options", "BASH_ENV", "PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_SSH_COMMAND", "PYTHONSTARTUP", "CLAUDE_CONFIG_DIR"]) expect(changesHowProgramsStart(k), k).toBe(true);
-    for (const k of ["GITHUB_TOKEN", "OPENAI_API_KEY", "STRIPE_KEY", "MY_PATH", "NODE_ENV"]) expect(changesHowProgramsStart(k), k).toBe(false);
+    for (const k of ["NODE_OPTIONS", "node_options", "BASH_ENV", "PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_SSH_COMMAND", "PYTHONSTARTUP", "CLAUDE_CONFIG_DIR", "npm_config_registry", "UV_INDEX_URL", "BUBBLE_SAVE_DIRS"]) expect(changesHowProgramsStart(k), k).toBe(true);
+    for (const k of ["GITHUB_TOKEN", "OPENAI_API_KEY", "STRIPE_KEY", "MY_PATH", "NODE_ENV", "GIT_TOKEN", "RUBYGEMS_API_KEY", "UV_PUBLISH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) expect(changesHowProgramsStart(k), k).toBe(false);
   });
 });

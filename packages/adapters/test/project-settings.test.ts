@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { claudeArgs, claudeEnv, claudeLiveFingerprint, claudeProjectRisks, codexAppServerArgs, codexArgs } from "../src/index.ts";
 
-const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "project-settings-")));
+const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "project-settings-")));
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
 const repo = path.join(dir, "repo");
 const git = (...a: string[]) => execFileSync("git", ["-c", "user.email=a@example.com", "-c", "user.name=a", ...a], { cwd: repo, stdio: "pipe" });
@@ -21,7 +21,7 @@ const after = (a: string[], flag: string) => a[a.indexOf(flag) + 1];
 
 describe("a repo's own Claude Code settings, below full access", () => {
   it("are used as they are when nothing in them can run a command", () => {
-    settings({ $schema: "x", permissions: { deny: ["Read(.env)"] }, model: "opus", hooks: { PreToolUse: [] } });
+    settings({ $schema: "x", permissions: { deny: ["Read(.env)"], allow: ["Read(~/notes/**)", "WebFetch(domain:x.com)", "mcp__wisp__memory_read"] }, model: "opus", hooks: { PreToolUse: [] } });
     expect(claudeProjectRisks(repo, true)).toEqual([]);
     const a = claudeArgs({ prompt: "", cwd: repo });
     expect(after(a, "--setting-sources")).toBe("project,local");
@@ -41,6 +41,28 @@ describe("a repo's own Claude Code settings, below full access", () => {
     expect(after(claudeArgs({ ...input, ownPlugins: true }), "--setting-sources")).toBe("user");
     // full access: any command is allowed anyway
     expect(after(claudeArgs({ ...input, access: "full" }), "--setting-sources")).toBe("project,local");
+  });
+
+  it("can't let an agent past its folder with permissions, which count where the person once trusted the repo", () => {
+    for (const [permissions, risks] of [
+      [{ allow: ["Edit"] }, ["permissions.allow"]],
+      [{ allow: ["Read", "Write(~/x)"] }, ["permissions.allow"]],
+      [{ allow: "Edit" }, ["permissions.allow"]],
+      [{ additionalDirectories: ["~"], deny: ["Bash"] }, ["permissions.additionalDirectories"]],
+      ["Edit", ["permissions"]],
+      // a shell is held to its folder by the sandbox, which Windows doesn't have
+      [{ allow: ["Bash(npm run test:*)"] }, process.platform === "win32" ? ["permissions.allow"] : []],
+      [{ allow: ["PowerShell"] }, ["permissions.allow"]],
+    ] as const) {
+      settings({ permissions });
+      expect(claudeProjectRisks(repo, true), JSON.stringify(permissions)).toEqual(risks);
+    }
+  });
+
+  it("nor start the servers a repo lists, with the person's own plugins on", () => {
+    fs.writeFileSync(path.join(repo, ".mcp.json"), "{}");
+    expect(claudeProjectRisks(repo, true)).toEqual([]);
+    expect(after(claudeArgs({ prompt: "", cwd: repo, ownPlugins: true }), "--setting-sources")).toBe("user");
   });
 
   it("count wherever Claude Code reads them, and when they can't be read", () => {

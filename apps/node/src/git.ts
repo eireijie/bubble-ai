@@ -8,9 +8,16 @@ import type { RunWorkspace } from "@bubble-ai/core";
 
 const exec = promisify(execFile);
 
+/**
+ * How Bubble AI's own Git runs in a repo an agent may have made or changed: outside every sandbox, so
+ * without the repo's hooks or file watcher, and not in a bare repo's folder, which is only a few
+ * plain files with a config that can name commands.
+ */
+export const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"];
+
 async function git(cwd: string, args: string[]): Promise<string> {
   try {
-    const { stdout } = await exec("git", args, { cwd, maxBuffer: 16 * 1024 * 1024 });
+    const { stdout } = await exec("git", [...GIT_SAFE, ...args], { cwd, maxBuffer: 16 * 1024 * 1024 });
     return stdout.trim();
   } catch (e) {
     const err = e as { stderr?: string; stdout?: string; message: string };
@@ -34,7 +41,7 @@ function localPath(repo: string): string | null {
 async function repoRoot(dir: string, repo: string): Promise<{ root: string; remote: boolean }> {
   const local = localPath(repo);
   if (local) {
-    if (!(await ok(local, ["rev-parse", "--git-dir"]))) throw new Error(`${repo} isn't a git repository on this device`);
+    if (!(await ok(local, ["rev-parse", "--git-dir"]))) throw new Error(`${repo} isn't a git repository with its files checked out on this device`);
     return { root: local, remote: await ok(local, ["remote", "get-url", "origin"]) };
   }
   const root = path.join(dir, "repos", crypto.createHash("sha1").update(repo).digest("hex").slice(0, 12));

@@ -51,6 +51,7 @@ const OWN_CONTAINER = process.platform === "linux" && fs.existsSync("/.dockerenv
 /** Why a run was stopped, when someone here turned full access off. */
 const FULL_ACCESS_OFF = "full access off";
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
+const RUN_IN_BIN = fileURLToPath(new URL("../../../bin/run-in.mjs", import.meta.url));
 const BROWSER_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-browser.mjs", import.meta.url));
 
 export interface NodeConfig {
@@ -288,6 +289,14 @@ export class NodeDaemon {
   /** Remote Desktop's server runs while the screen is on and the device isn't paused. */
   private applyRemoteServer() {
     this.remoteServer.set(this.local.shareScreen && !this.local.paused ? this.local.remote : null);
+  }
+
+  /** A connected app that's downloaded as it starts (npx, uvx…), started from Bubble AI's own folder and not the agent's (see bin/run-in.mjs). */
+  private inOwnFolder(c: ConnectorSpec): ConnectorSpec {
+    if (c.kind !== "mcp-stdio" || !c.command || !(builtInCommand(c) || /^(?:npx|bunx|pnpx|uvx|pipx)(?:\.(?:cmd|exe))?$/i.test(path.basename(c.command)))) return c;
+    const folder = path.join(this.cfg.dir, "apps");
+    fs.mkdirSync(folder, { recursive: true });
+    return { ...c, command: process.execPath, args: [RUN_IN_BIN, folder, c.command, ...(c.args ?? [])], env: { ...c.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}) } };
   }
 
   /** May its owner start commands here from Bubble AI? Someone here said so, for these or for any command. */
@@ -1024,7 +1033,13 @@ export class NodeDaemon {
       // a command someone typed in Bubble AI, not one of its own apps, takes a yes here
       const own = this.ownCommands();
       const unasked = connectors.filter((c) => c.kind === "mcp-stdio" && !own && !builtInCommand(c));
-      if (!own) connectors = connectors.map((c) => (c.kind === "secret" && c.env ? { ...c, env: Object.fromEntries(Object.entries(c.env).filter(([k]) => !changesHowProgramsStart(k))) } : c));
+      if (!own)
+        connectors = connectors.map((c) => {
+          const risky = c.kind === "secret" ? Object.keys(c.env ?? {}).filter(changesHowProgramsStart) : [];
+          if (!risky.length) return c;
+          this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text: `Saved key ${risky.join(", ")} wasn't used: a key with that name changes how programs start. ${this.ownCommandsOff}.` } });
+          return { ...c, env: Object.fromEntries(Object.entries(c.env!).filter(([k]) => !risky.includes(k))) };
+        });
       const missing = connectors.filter((c) => c.kind === "mcp-stdio" && c.command && (unasked.includes(c) || !commandExists(c.command)));
       for (const c of missing) {
         const text = `Connected app ${c.name} didn't start: ${unasked.includes(c) ? `${this.ownCommandsOff}.` : `"${c.command}" isn't installed on ${this.cfg.name}.`}`;
@@ -1032,6 +1047,7 @@ export class NodeDaemon {
         this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text } });
       }
       connectors = connectors.filter((c) => !missing.includes(c));
+      if (access !== "full") connectors = connectors.map((c) => this.inOwnFolder(c));
     }
 
     // did the harness get going (text, a tool call)? A resumed session that failed after that isn't rerun from scratch

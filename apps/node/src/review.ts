@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { branchHome } from "./git.ts";
+import { GIT_SAFE, branchHome } from "./git.ts";
 
 /**
  * The review side of the Code mod, read from the repo on this device: what a branch changed
@@ -15,7 +15,7 @@ const FILE_MAX = 256 * 1024;
 
 async function git(cwd: string, args: string[], max = 16 * 1024 * 1024): Promise<string> {
   try {
-    const { stdout } = await exec("git", args, { cwd, maxBuffer: max });
+    const { stdout } = await exec("git", [...GIT_SAFE, ...args], { cwd, maxBuffer: max });
     return stdout;
   } catch (e) {
     const err = e as { stderr?: string; message: string };

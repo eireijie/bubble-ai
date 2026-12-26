@@ -122,21 +122,32 @@ export function fillTemplate(s: string, env: Record<string, string>): string {
 }
 
 /**
- * Is this command one of Bubble AI's own apps (CONNECTOR_CATALOG), as it ships it? Its command and
- * arguments exactly, and only the values it asks for: any other variable (NODE_OPTIONS) could make it
- * run something else. A device starts these without asking; the rest take a yes there.
+ * Is this command one of Bubble AI's own apps that can't touch the computer (CONNECTOR_CATALOG,
+ * `apiOnly`), as it ships it? Its command and arguments exactly, and only the values it asks for: any
+ * other variable (NODE_OPTIONS) could make it run something else. A device starts these without
+ * asking; the rest (files, Git, a browser, whatever somebody typed) take a yes there.
  */
 export function builtInCommand(spec: Pick<ConnectorSpec, "command" | "args" | "env">): boolean {
   const env = spec.env ?? {};
   return CONNECTOR_CATALOG.some(
     (e) =>
-      e.kind === "mcp-stdio" && e.command === spec.command && Object.keys(env).every((k) => e.fields?.some((f) => f.key === k)) &&
+      e.kind === "mcp-stdio" && !!e.apiOnly && e.command === spec.command && Object.keys(env).every((k) => e.fields?.some((f) => f.key === k)) &&
       JSON.stringify((e.args ?? []).map((a) => fillTemplate(a, env))) === JSON.stringify(spec.args ?? []),
   );
 }
 
 /** Variables that change what a program loads or runs when it starts, so a saved key can't be one. */
-const START_VARS = /^(?:PATH|HOME|USERPROFILE|SHELL|COMSPEC|PATHEXT|ENV|ZDOTDIR|IFS|EDITOR|VISUAL|PAGER|BROWSER|PROMPT_COMMAND|NODE_(?:OPTIONS|PATH|EXTRA_CA_CERTS)|ELECTRON_.*|BASH_.*|LD_.*|DYLD_.*|PYTHON.*|PERL.*|RUBY.*|JAVA_.*|JDK_.*|_JAVA_OPTIONS|GIT_.*|SSH_.*|NPM_CONFIG_.*|PIP_.*|UV_.*|CLAUDE_.*|CODEX_HOME|BUBBLE_.*|WISP_.*|WARREN_.*)$/i;
+const START_VARS = new RegExp(
+  `^(?:${[
+    "PATH|HOME|USERPROFILE|SHELL|COMSPEC|PATHEXT|ENV|ZDOTDIR|IFS|EDITOR|VISUAL|PAGER|BROWSER|PROMPT_COMMAND|BASH_ENV|BASH_FUNC.*",
+    "NODE_OPTIONS|NODE_PATH|NODE_EXTRA_CA_CERTS|ELECTRON_RUN_AS_NODE|LD_.*|DYLD_.*|GCONV_PATH",
+    "PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONINSPECT|PYTHONUSERBASE|PYTHONEXECUTABLE|PYTHONBREAKPOINT|PERL5OPT|PERL5LIB|PERL5DB|RUBYOPT|RUBYLIB|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS",
+    "GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|SSH_ASKPASS|GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_EXTERNAL_DIFF|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|GIT_DIR|GIT_WORK_TREE|GIT_CONFIG.*",
+    "NPM_CONFIG_.*|PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|PIP_CONFIG_FILE|UV_INDEX.*|UV_DEFAULT_INDEX|UV_EXTRA_INDEX_URL|UV_CONFIG_FILE|UV_PYTHON.*",
+    "CLAUDE_CONFIG_DIR|CLAUDE_CODE_(?!OAUTH_TOKEN$).*|CODEX_HOME|BUBBLE_.*|WISP_.*|WARREN_.*",
+  ].join("|")})$`,
+  "i",
+);
 export const changesHowProgramsStart = (name: string) => START_VARS.test(name);
 
 /** How a harness talks to Bubble AI: from the harness list, "acp" for acp:<name> ones, else "mcp". */
@@ -203,6 +214,11 @@ export interface CatalogConnector {
   id: string;
   name: string;
   description: string;
+  /**
+   * A command that only talks to its own service or answers from itself: no files, programs or browser
+   * on the computer. A device starts these without asking (builtInCommand); the others take a yes there.
+   */
+  apiOnly?: boolean;
   /** Lucide icon name */
   icon: string;
   category: "Code" | "Chat & docs" | "Work tracking" | "Data" | "Web & browser" | "Payments" | "Utilities" | "Cloud keys";
@@ -302,6 +318,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "sentry",
+    apiOnly: true,
     name: "Sentry",
     description: "Look up errors, issues and releases, and see what broke and where.",
     icon: "Bug",
@@ -318,6 +335,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "slack",
+    apiOnly: true,
     name: "Slack",
     description: "Read channels and threads, post messages and reply, as a Slack bot.",
     icon: "MessageSquare",
@@ -341,6 +359,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "notion",
+    apiOnly: true,
     name: "Notion",
     description: "Search, read and write Notion pages and databases.",
     icon: "NotebookText",
@@ -448,6 +467,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "supabase",
+    apiOnly: true,
     name: "Supabase",
     description: "Manage Supabase projects: tables, SQL, migrations, edge functions and logs.",
     icon: "Zap",
@@ -474,6 +494,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "memory",
+    apiOnly: true,
     name: "Knowledge graph",
     description: "A small graph memory of people, things and how they relate. (Bubble AI's vault is the shared memory; this is extra.)",
     icon: "Network",
@@ -513,6 +534,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "fetch",
+    apiOnly: true,
     name: "Fetch",
     description: "Fetch a web page and get it back as clean markdown.",
     icon: "Download",
@@ -526,6 +548,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "brave-search",
+    apiOnly: true,
     name: "Brave Search",
     description: "Web, news, image and local search through the Brave Search API.",
     icon: "Search",
@@ -539,6 +562,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "stripe",
+    apiOnly: true,
     name: "Stripe",
     description: "Customers, payments, invoices, products and refunds in your Stripe account.",
     icon: "CreditCard",
@@ -552,6 +576,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "time",
+    apiOnly: true,
     name: "Time",
     description: "Current time and conversions between time zones.",
     icon: "Clock",
@@ -565,6 +590,7 @@ export const CONNECTOR_CATALOG: CatalogConnector[] = [
   },
   {
     id: "sequential-thinking",
+    apiOnly: true,
     name: "Sequential thinking",
     description: "A scratchpad tool for working through hard problems step by step.",
     icon: "ListOrdered",

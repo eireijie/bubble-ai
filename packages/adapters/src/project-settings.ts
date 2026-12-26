@@ -10,9 +10,10 @@ import path from "node:path";
 
 /** Where a folder's project starts: the checkout it's in, and the main checkout when that one is a worktree. */
 function checkouts(cwd: string): { here: string; top: string; main?: string } {
+  // its full name to the system: on Windows a short one (C:\\Users\\RUNNER~1) isn't what Git or Codex call it
   const real = (p: string) => {
     try {
-      return fs.realpathSync(p);
+      return fs.realpathSync.native(p);
     } catch {
       return path.resolve(p);
     }
@@ -32,13 +33,26 @@ function checkouts(cwd: string): { here: string; top: string; main?: string } {
 
 /**
  * Claude Code settings a project may keep: none of them starts a command or loads code in a run with
- * hooks off (permissions and sandbox can't be loosened from a project there). Anything else, now or
+ * hooks off (a project can't loosen the sandbox there). Permissions are looked into. Anything else, now or
  * in a later version, counts as if it could.
  */
 const CLAUDE_HARMLESS = new Set([
-  "$schema", "permissions", "sandbox", "disableAllHooks", "model", "effortLevel", "alwaysThinkingEnabled", "outputStyle", "language", "autoCompactEnabled", "cleanupPeriodDays",
+  "$schema", "sandbox", "disableAllHooks", "model", "effortLevel", "alwaysThinkingEnabled", "outputStyle", "language", "autoCompactEnabled", "cleanupPeriodDays",
   "includeCoAuthoredBy", "attribution", "respectGitignore", "skillOverrides", "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
 ]);
+
+/** Tools a project may pre-approve: they only look, or are Bubble AI's own servers. A shell too, where the sandbox holds it. */
+const looksOnly = (rule: unknown) => typeof rule === "string" && (/^(?:Read|Glob|Grep|LS|WebFetch|WebSearch|TodoWrite|Skill|Task|Agent|mcp__\w+)(?:\(|$)/.test(rule) || (process.platform !== "win32" && /^Bash(?:\(|$)/.test(rule)));
+
+/**
+ * The parts of a project's `permissions` that let an agent past its folder. Claude Code goes by them
+ * wherever the person once trusted the repo in it, and "Edit" there means any file.
+ */
+function permissionRisks(p: unknown): string[] {
+  if (p === undefined || p === null) return [];
+  if (typeof p !== "object") return ["permissions"];
+  return Object.entries(p).flatMap(([key, v]) => (["deny", "ask", "defaultMode", "disableBypassPermissionsMode"].includes(key) || (key === "allow" && Array.isArray(v) && v.every(looksOnly)) ? [] : [`permissions.${key}`]));
+}
 
 /**
  * What in a project's own Claude Code settings could run a command there ("apiKeyHelper", "env"…),
@@ -50,6 +64,8 @@ export function claudeProjectRisks(cwd: string, hooksOff: boolean): string[] {
   // a home folder kept in Git holds the person's own ~/.claude, which isn't the project's
   const home = path.resolve(os.homedir());
   const { here, top, main } = checkouts(cwd);
+  // with the person's own setup in use, so are the servers a repo lists
+  if (!hooksOff && [here, top].some((dir) => fs.existsSync(path.join(dir, ".mcp.json")))) risks.add(".mcp.json");
   for (const dir of new Set([here, ...[top, main].filter((d): d is string => !!d && d !== home)]))
     for (const name of ["settings.json", "settings.local.json"]) {
       let text: string;
@@ -61,7 +77,8 @@ export function claudeProjectRisks(cwd: string, hooksOff: boolean): string[] {
       }
       try {
         const settings = JSON.parse(text.replace(/^\uFEFF/, ""));
-        for (const key of Object.keys(settings ?? {})) if (!CLAUDE_HARMLESS.has(key) && !(key === "hooks" && hooksOff)) risks.add(key);
+        for (const key of Object.keys(settings ?? {})) if (key !== "permissions" && !CLAUDE_HARMLESS.has(key) && !(key === "hooks" && hooksOff)) risks.add(key);
+        for (const r of permissionRisks(settings?.permissions)) risks.add(r);
       } catch {
         // not JSON as we read it: what Claude Code makes of it isn't known
         if (text.trim()) risks.add(name);
