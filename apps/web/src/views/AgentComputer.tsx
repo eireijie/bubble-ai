@@ -5,7 +5,7 @@ import { api } from "../api.ts";
 import { useStore } from "../store.ts";
 import { go } from "../router.ts";
 import { agentReadiness, useDevices, type DeviceInfo } from "../devices.ts";
-import { CARD } from "./AgentSections.tsx";
+import { CARD, Group, ICON, Line, Problem } from "./AgentSections.tsx";
 import { Button, Field, Input, Menu, Modal, Textarea, timeAgo } from "../components/ui.tsx";
 import { MoreOptions } from "../components/MoreOptions.tsx";
 
@@ -61,7 +61,7 @@ export interface RoutineDraft {
   schedule: string | null;
 }
 
-export function RoutinesPanel({ agent, active, start, onStarted }: { agent: Agent; active: boolean; start?: RoutineDraft | null; onStarted?: () => void }) {
+export function RoutinesPanel({ agent, active, canEdit = true, start, onStarted }: { agent: Agent; active: boolean; canEdit?: boolean; start?: RoutineDraft | null; onStarted?: () => void }) {
   const version = useStore((s) => s.routinesVersion);
   const [routines, setRoutines] = useState<(Routine & { lastRunStatus?: string | null })[] | null>(null);
   const waitingFor = routinesWaitingFor(agent, useDevices());
@@ -95,18 +95,8 @@ export function RoutinesPanel({ agent, active, start, onStarted }: { agent: Agen
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={() => setWriting({ result: "", schedule: null })}>
-          <Plus size={15} /> New
-        </Button>
-      </div>
-      {error && <p className="px-1 text-[13px] text-bad">{error}</p>}
-      {routines === null ? (
-        <p className="px-1 text-[13px] text-muted">Loading…</p>
-      ) : routines.length === 0 ? (
-        <p className="px-1 text-[13px] text-muted">None yet</p>
-      ) : (
+    <Group>
+      {routines && (
         <div className={CARD}>
           {routines.map((r) => {
             const next = r.schedule && r.enabled && r.status === "ready" ? nextRun(r.schedule, r.timezone) : null;
@@ -150,11 +140,14 @@ export function RoutinesPanel({ agent, active, start, onStarted }: { agent: Agen
               </div>
             );
           })}
+          {canEdit && <Line icon={<Plus {...ICON} />} label="Create a routine" onClick={() => setWriting({ result: "", schedule: null })} />}
+          {!canEdit && !routines.length && <Line label="No routines yet" />}
         </div>
       )}
+      <Problem text={error} />
       {writing && <WriteRoutine agent={agent} initial={writing} onClose={() => setWriting(false)} />}
       {scheduling && <ScheduleDialog routine={scheduling} onClose={() => setScheduling(null)} />}
-    </div>
+    </Group>
   );
 }
 

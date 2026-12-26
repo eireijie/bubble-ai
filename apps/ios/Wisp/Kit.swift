@@ -265,14 +265,20 @@ struct KitPage<Trailing: View, Content: View>: View {
   var close = false
   /** room between the parts of the page */
   var spacing: CGFloat = 24
+  /** one tab of an agent's profile: only what scrolls, the profile has the top bar */
+  var inTab = false
   @ViewBuilder var trailing: Trailing
   @ViewBuilder var content: Content
 
-  init(_ title: String, close: Bool = false, spacing: CGFloat = 24, @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: () -> Content) {
-    self.title = title; self.close = close; self.spacing = spacing; self.trailing = trailing(); self.content = content()
+  init(_ title: String, close: Bool = false, spacing: CGFloat = 24, inTab: Bool = false, @ViewBuilder trailing: () -> Trailing, @ViewBuilder content: () -> Content) {
+    self.title = title; self.close = close; self.spacing = spacing; self.inTab = inTab; self.trailing = trailing(); self.content = content()
   }
 
   var body: some View {
+    if inTab { AgentTabScroll(spacing: spacing) { content } } else { page }
+  }
+
+  private var page: some View {
     VStack(spacing: 0) {
       TopBar {
         CircleButton(symbol: close ? "xmark" : "chevron.left", label: close ? "Close" : "Back", id: "page-back") { dismiss() }
@@ -296,8 +302,8 @@ struct KitPage<Trailing: View, Content: View>: View {
 }
 
 extension KitPage where Trailing == EmptyView {
-  init(_ title: String, close: Bool = false, spacing: CGFloat = 24, @ViewBuilder content: () -> Content) {
-    self.init(title, close: close, spacing: spacing, trailing: { EmptyView() }, content: content)
+  init(_ title: String, close: Bool = false, spacing: CGFloat = 24, inTab: Bool = false, @ViewBuilder content: () -> Content) {
+    self.init(title, close: close, spacing: spacing, inTab: inTab, trailing: { EmptyView() }, content: content)
   }
 }
 

@@ -27,42 +27,34 @@ final class AgentScreensTests: XCTestCase {
     XCTAssertTrue(app.buttons["agent-sessions"].waitForExistence(timeout: 10))
     settle(); shot("profile")
 
-    for (id, name) in [("agent-sessions", "sessions"), ("agent-permissions", "permissions"), ("agent-computer", "computer"), ("agent-memory", "memory"), ("agent-apps", "apps"), ("agent-routines", "routines"), ("agent-all-settings", "settings")] {
-      open(id); shot(name)
-      if id == "agent-computer", app.buttons["computer-none"].exists {
-        app.buttons["computer-none"].tap(); settle(); shot("headless")
-        app.buttons["Cancel"].firstMatch.tap(); settle()
-      }
-      if id == "agent-routines" {
+    open("agent-sessions"); shot("sessions"); back()
+    // every tab, then the pages inside them
+    for tab in ["model", "computer", "permissions", "memory", "apps", "routines", "files", "look", "activity"] {
+      pick(tab); shot("tab-\(tab)")
+      switch tab {
+      case "model":
+        if app.buttons["model-more"].exists { app.buttons["model-more"].tap(); settle(); shot("model-all") }
+      case "routines":
         if app.buttons["routine-new"].exists { app.buttons["routine-new"].tap(); settle(); shot("routine-new"); app.buttons["agent-close"].firstMatch.tap(); settle() }
+        for id in ["agent-watching", "agent-background"] where app.buttons[id].exists { app.buttons[id].tap(); settle(); shot(id); back() }
+      case "look":
+        if app.buttons["agent-voice"].exists { app.buttons["agent-voice"].tap(); settle(); shot("voice"); app.buttons["agent-close"].firstMatch.tap(); settle() }
+      case "activity":
+        let run = app.descendants(matching: .any).matching(identifier: "activity-run").firstMatch
+        if run.exists { run.tap(); settle(); shot("run"); back() }
+      default: break
       }
-      back()
     }
-    // the rest is under the profile's ⋯ (round 11)
-    for (id, name) in [("agent-library", "library"), ("agent-who", "who"), ("agent-background", "background"), ("agent-connect", "connect"), ("agent-activity", "activity")] {
-      scrollTo("agent-more", up: true)
-      app.buttons["agent-more"].tap(); settle()
-      guard app.buttons[id].waitForExistence(timeout: 3) else { app.tap(); continue }
-      open(id); shot(name)
-      if id == "agent-activity", let run = app.descendants(matching: .any).matching(identifier: "activity-run").firstMatch as XCUIElement?, run.exists {
-        run.tap(); settle(); shot("run"); back()
-      }
-      back()
+    pick("info")
+    for id in ["agent-instructions", "agent-soul", "agent-who", "agent-connect"] where app.buttons[id].exists {
+      app.buttons[id].tap(); settle(); shot(id); back()
     }
-    // edit sheet, look, remove
-    scrollTo("agent-edit", up: true)
-    if app.buttons["agent-edit"].exists {
-      app.buttons["agent-edit"].tap(); settle(); shot("edit")
-      if app.buttons["edit-personality"].exists { app.buttons["edit-personality"].tap(); settle(); shot("personality")
-        if app.buttons["personality-history"].exists { app.buttons["personality-history"].tap(); settle(); shot("personality-history"); back() }
-        back() }
-      if app.buttons["edit-instructions"].exists { app.buttons["edit-instructions"].tap(); settle(); shot("instructions"); back() }
-      if app.buttons["edit-voice"].exists { app.buttons["edit-voice"].tap(); settle(); shot("voice"); app.buttons["agent-close"].firstMatch.tap(); settle() }
-      if app.buttons["edit-look"].exists { app.buttons["edit-look"].tap(); settle(); shot("look"); back() }
-      back()
-    }
-    app.buttons["agent-more"].tap(); settle()
-    if app.buttons["agent-remove"].waitForExistence(timeout: 3) { app.buttons["agent-remove"].tap(); settle(); shot("remove"); app.buttons["Cancel"].firstMatch.tap(); settle() }
+    // swiping goes to the next tab
+    app.swipeLeft(); settle()
+    XCTAssertTrue(app.buttons["agent-tab-model"].isSelected, "a swipe moves the tab")
+    pick("info")
+    app.swipeUp(); settle()
+    if app.buttons["agent-remove"].exists { app.buttons["agent-remove"].tap(); settle(); shot("remove"); app.buttons["Cancel"].firstMatch.tap(); settle() }
     back()
 
     // new agent
@@ -82,6 +74,23 @@ final class AgentScreensTests: XCTestCase {
     let limit = app.windows.firstMatch.frame.height * 0.8
     func visible() -> Bool { let b = app.buttons[id].firstMatch; return b.exists && b.frame.minY > 120 && b.frame.maxY < limit }
     while !visible() && tries < 6 { if up { app.swipeDown() } else { app.swipeUp() }; tries += 1 }
+  }
+
+  /** Presses one of the profile's tabs, bringing it into view first. */
+  private func pick(_ tab: String) {
+    let button = app.buttons["agent-tab-\(tab)"]
+    XCTAssertTrue(button.waitForExistence(timeout: 8), tab)
+    // off either end of the strip: drag it that way
+    let screen = app.windows.firstMatch.frame
+    var tries = 0
+    while tries < 6, button.frame.midX < 40 || button.frame.midX > screen.width - 60 {
+      let y = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'agent-tab-' AND isSelected == true")).firstMatch.frame.midY
+      let from = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: screen.midX, dy: y))
+      from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: button.frame.midX < screen.midX ? 150 : -150, dy: 0)))
+      tries += 1
+    }
+    button.tap(); settle()
+    XCTAssertTrue(button.isSelected, tab)
   }
 
   private func open(_ id: String) {

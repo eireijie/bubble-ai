@@ -38,15 +38,10 @@ describe("old settings routes", () => {
 });
 
 describe("agent page", () => {
-  it("is a profile beside the chat, and settings with a place for every other address", async () => {
-    const { agentPlace } = await import("../src/agentPages.ts");
-    const { AGENT_TABS, isAgentSettings } = await import("../src/router.ts");
-    const { SECTIONS } = await import("../src/agentPages.ts");
-    // what opens as the pop-up is exactly what the settings draw
-    for (const tab of AGENT_TABS) expect(isAgentSettings({ view: "agents", agentId: "a1", tab }), tab).toBe(["list", "settings"].includes(agentPlace(tab).at));
-    expect(isAgentSettings({ view: "agents", agentId: "a1" })).toBe(false);
-    // six places down the left, and the app it runs on
-    expect(SECTIONS).toHaveLength(7);
+  it("is one panel beside the chat for every address but the app it runs on, which needs a pop-up's width", async () => {
+    const { AGENT_TABS, isAgentApp } = await import("../src/router.ts");
+    for (const tab of AGENT_TABS) expect(isAgentApp({ view: "agents", agentId: "a1", tab }), tab).toBe(tab === "app");
+    expect(isAgentApp({ view: "agents", agentId: "a1" })).toBe(false);
   });
 
   it("opens the chat's old panel tabs on the matching place in the profile", async () => {

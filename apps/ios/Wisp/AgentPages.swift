@@ -75,12 +75,13 @@ struct AgentWhoPage: View {
 struct AgentAppsPage: View {
   @Environment(Store.self) private var store
   var agent: Agent
+  var inTab = false
   @State private var action = FormAction()
   @State private var loaded = false
   @State private var skillsLoaded = false
 
   var body: some View {
-    AgentFrame(title: "Apps and skills", subtitle: agent.name) {
+    AgentFrame(title: "Apps and skills", subtitle: agent.name, inTab: inTab) {
       CardCaption("Apps")
       // Apple, once added: on for every agent; this agent is the exception when switched off here
       if store.features.apple, let apple = store.apple, apple.on != false {
@@ -156,6 +157,7 @@ struct AgentAppsPage: View {
 struct AgentMemoryPage: View {
   @Environment(Store.self) private var store
   var agent: Agent
+  var inTab = false
 
   private var current: Agent { store.agent(agent.id) ?? agent }
   private var folder: String { "agents/\(current.id)" }
@@ -165,7 +167,7 @@ struct AgentMemoryPage: View {
   }
 
   var body: some View {
-    AgentFrame(title: "Memory", subtitle: current.name) {
+    AgentFrame(title: "Memory", subtitle: current.name, inTab: inTab) {
       CardGroup {
         NavigationLink { MemoryFolderView(folder: folder) } label: {
           RowLabel(title: "\(current.name)'s notes", leading: { rowIcon("folder") })
@@ -183,15 +185,18 @@ struct AgentMemoryPage: View {
           }
         }
       }
-      CardCaption("Always remind it")
-      CardGroup {
-        NavigationLink { AgentPersonalityPage(agent: current) } label: { RowLabel(title: "Personality") }.buttonStyle(.plain)
-        NavigationLink { AgentInstructionsPage(agent: current) } label: { RowLabel(title: "Instructions") }.buttonStyle(.plain)
-      }
-      CardGroup {
-        NavigationLink { AgentPermissions(agent: current) } label: {
-          RowLabel(title: "Who can edit its notes", value: current.settings?.soulLocked == true ? "Only people" : "People and \(current.name)")
-        }.buttonStyle(.plain)
+      // on the profile these are on Info and Permissions
+      if !inTab {
+        CardCaption("Always remind it")
+        CardGroup {
+          NavigationLink { AgentPersonalityPage(agent: current) } label: { RowLabel(title: "Personality") }.buttonStyle(.plain)
+          NavigationLink { AgentInstructionsPage(agent: current) } label: { RowLabel(title: "Instructions") }.buttonStyle(.plain)
+        }
+        CardGroup {
+          NavigationLink { AgentPermissions(agent: current) } label: {
+            RowLabel(title: "Who can edit its notes", value: current.settings?.soulLocked == true ? "Only people" : "People and \(current.name)")
+          }.buttonStyle(.plain)
+        }
       }
       NavigationLink { MemoryFolderView(folder: folder) } label: { PillLabel(title: "Open in Vault", kind: .secondary) }
         .buttonStyle(.plain).accessibilityIdentifier("memory-open")
@@ -211,11 +216,12 @@ struct AgentMemoryPage: View {
 struct AgentActivityPage: View {
   @Environment(Store.self) private var store
   var agent: Agent
+  var inTab = false
   @State private var runs: [AgentRun]?
   @State private var error: String?
 
   var body: some View {
-    AgentFrame(title: "Activity", subtitle: agent.name) {
+    AgentFrame(title: "Activity", subtitle: agent.name, inTab: inTab) {
       if let runs {
         if runs.isEmpty {
           AgentCard { Text("Nothing yet. Message \(agent.name) and its work shows up here.").font(.system(size: 15)).foregroundStyle(Palette.muted) }

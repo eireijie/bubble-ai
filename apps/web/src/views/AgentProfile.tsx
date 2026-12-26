@@ -1,10 +1,11 @@
 import { Suspense, useEffect, useState } from "react";
-import { FileText, Image as ImageIcon, Loader2, Network, Plus } from "lucide-react";
+import { ChartPie, FileText, Hourglass, Image as ImageIcon, Loader2, Network, Plus } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
 import { api, fileUrl } from "../api.ts";
 import { colorGradient, setAgentBackground, shownColor, useAgentBackground, usePhotoSrc, type ChatBackground } from "../chatBackground.ts";
 import { useStore } from "../store.ts";
-import { go } from "../router.ts";
+import { go, href } from "../router.ts";
+import { contextColor, contextLine, planLeft, type AgentContext } from "../models.ts";
 import { useAppearance } from "../theme.ts";
 import { lazyView } from "../lazy.tsx";
 import { FilePreview } from "../components/FilePreview.tsx";
@@ -104,8 +105,57 @@ export function useVoiceName(agent: Agent): string | undefined {
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
+/** Activity: how full your chat with it is and what's left of its plan, then its recent work. */
+export function ActivityTab({ agent }: { agent: Agent }) {
+  return (
+    <>
+      <AgentUse agent={agent} />
+      <Group label="Recent work">
+        <RecentRuns agent={agent} />
+      </Group>
+    </>
+  );
+}
+
+/** How full your chat with it is, and what's left of the plan it runs on. Nothing until it's known. */
+function AgentUse({ agent }: { agent: Agent }) {
+  const dm = useStore((s) => s.channels.find((c) => c.kind === "dm" && c.name.endsWith(`:${agent.id}`))?.id);
+  const [ctx, setCtx] = useState<AgentContext | null>(null);
+  useEffect(() => {
+    if (!dm) return;
+    let live = true;
+    api<AgentContext>("GET", `/api/agents/${agent.id}/context?channel=${dm}`).then((c) => live && setCtx(c), () => {});
+    return () => {
+      live = false;
+    };
+  }, [dm, agent.id, agent.harness, agent.model, agent.settings.connectionId]);
+  if (!ctx) return null;
+  const c = ctx.contextUsed !== null ? contextLine(ctx) : null;
+  const plan = ctx.plan ? planLeft(ctx.plan) : null;
+  if (!c && !plan) return null;
+  return (
+    <Group>
+      <KitCard>
+        {c && (
+          <div>
+            <Line icon={<ChartPie {...ICON} />} label="This chat" value={`${c.right}${c.pct !== null ? ` \u00b7 ${c.pct < 1 ? "<1" : Math.round(c.pct)}%` : ""}`} />
+            {c.pct !== null && (
+              <div className="as-wide">
+                <div className="as-bar" aria-hidden>
+                  <span style={{ width: `${Math.max(1, c.pct)}%`, background: contextColor(c.pct) }} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        {plan && <Line icon={<Hourglass {...ICON} />} label="Plan" value={plan.text} to={href({ view: "settings", page: "usage" })} />}
+      </KitCard>
+    </Group>
+  );
+}
+
 /** Its recent work, each opening the chat it was in; one that didn't finish has Try again. */
-export function RecentRuns({ agent }: { agent: Agent }) {
+function RecentRuns({ agent }: { agent: Agent }) {
   const canEdit = useStore((s) => s.me?.role !== "guest");
   const [runs, setRuns] = useState<RunRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);

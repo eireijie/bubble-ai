@@ -3,94 +3,69 @@ import SwiftUI
 import PhotosUI
 
 /**
- * An agent's profile (the PhoneProfile drawing): its bubble, name and app; Message, Sessions and Edit;
- * what it thinks with, where it works and what it knows; then All settings. Recent work, files, who can
- * message, background checks, connections and remove are under ⋯.
+ * An agent's profile (board "A on iPhone", 2026-12-26): its bubble and what you can do with it, then ten
+ * tabs you swipe or press, like a person's card in Messages, each with its own settings.
  */
 struct AgentPage: View {
   @Environment(Store.self) private var store
   @Environment(\.dismiss) private var dismiss
   var agent: Agent
+  @State private var tab: AgentTab? = .info
   @State private var chat: Channel?
-  @State private var editing = false
-  @State private var more = false
-  @State private var page: AgentMorePage?
   @State private var removing = false
   @State private var action = FormAction()
-  @State private var think = AgentThink()
-  @State private var models = false
-  @State private var watching: WatchingInfo?
-  @State private var sharedId: String?
 
   private var current: Agent { store.agent(agent.id) ?? agent }
   private var device: AgentNode? { store.nodes.first { $0.id == current.nodeId } }
-  private var computer: Computer? { store.computers.first { $0.id == current.computerId } }
-  private var canEdit: Bool { AgentHold.canEdit(store, current) }
-  private var outside: Bool { Readiness.runsOutside(current.harness) }
 
   var body: some View {
     VStack(spacing: 0) {
-      TopBar {
-        CircleButton(symbol: "chevron.left", label: "Back", id: "agent-back") { dismiss() }
-      } center: {
-        EmptyView()
-      } trailing: {
-        CircleButton(symbol: "ellipsis", label: "More", id: "agent-more") { more = true }
-      }
-      ScrollView {
-        VStack(spacing: 22) {
-          header
-          if let held = AgentHold.by(current, device) {
-            Text("Only \(held) can change \(current.name). It runs on \(device?.name ?? "their device").")
-              .font(.system(size: 14)).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+      header
+      AgentTabStrip(tab: Binding(get: { tab ?? .info }, set: { tab = $0 })).padding(.bottom, 10)
+      Rectangle().fill(Kit.line).frame(height: 1)
+      ScrollView(.horizontal) {
+        LazyHStack(spacing: 0) {
+          ForEach(AgentTab.allCases) { t in
+            page(t).containerRelativeFrame([.horizontal, .vertical]).id(t)
           }
-          thinking
-          place
-          knows
-          KitCard { link("slider.horizontal.3", "All settings", id: "agent-all-settings") { AgentAllSettings(agent: current) } }
-          AgentError(text: action.error ?? think.action.error)
         }
-        .padding(.horizontal, 16).padding(.bottom, 60)
+        .scrollTargetLayout()
       }
-      .bubbleRefresh { await reload() }
+      .scrollTargetBehavior(.paging)
+      .scrollPosition(id: $tab)
+      .scrollIndicators(.hidden)
+      // each tab reaches the bottom of the screen; with the home bar's room left in, a page would be taller than its place
+      .ignoresSafeArea(.container, edges: .bottom)
     }
     .background { profileBackground }
     .environment(\.hasWall, photoWall)
     .toolbar(.hidden, for: .navigationBar)
     .toolbar(.hidden, for: .tabBar)
     .navigationBarBackButtonHidden(true)
-    .kitDrop(isOpen: $more, label: "More") { moreRows }
-    .modifier(AgentModelDrop(agent: current, think: think, open: $models))
     .navigationDestination(item: $chat) { ChannelView(channel: $0) }
-    .navigationDestination(isPresented: $editing) { AgentEditPage(agent: current) }
-    .navigationDestination(item: $page) { AgentMoreDestination(agent: current, page: $0) }
     .sheet(isPresented: $removing) { AgentRemoveSheet(agent: current, isPresented: $removing) { dismiss() } }
-    .task { await reload() }
-    .task(id: AgentThink.key(current)) { await think.load(store, agent.id) }
-    .task(id: store.backgroundVersion) { watching = await store.watchingInfo(agent.id) ?? watching }
-    .task(id: current.computerId) { sharedId = (try? await store.computerSettings())?.sharedComputerId }
-    .onAppear { Task { watching = await store.watchingInfo(agent.id) ?? watching } }
+    .task {
+      await AgentShortList.reload(store, current)
+      await store.refreshWork()
+    }
     .onChange(of: store.agents.contains { $0.id == agent.id }) { _, exists in if !exists { dismiss() } }
   }
 
-  private func reload() async {
-    await AgentShortList.reload(store, current)
-    await store.refreshWork()
-  }
-
-  @ViewBuilder private var moreRows: some View {
-    KitMenuRow("list.bullet", "Recent work", chevron: true) { open(.runs) }.accessibilityIdentifier("agent-activity")
-    KitMenuRow("folder", "Files", chevron: true) { open(.files) }.accessibilityIdentifier("agent-library")
-    if AgentShortList.canAsk(store, current) { KitMenuRow("person.2", "Who can message", chevron: true) { open(.who) }.accessibilityIdentifier("agent-who") }
-    if store.features.background { KitMenuRow("moon", "Background checks", chevron: true) { open(.background) }.accessibilityIdentifier("agent-background") }
-    KitMenuRow("link", "Connect another app", chevron: true) { open(.connections) }.accessibilityIdentifier("agent-connect")
-    if store.canManage {
-      KitMenuLine()
-      KitMenuRow("trash", "Remove \(current.name)", destructive: true) { more = false; removing = true }.accessibilityIdentifier("agent-remove")
+  @ViewBuilder private func page(_ t: AgentTab) -> some View {
+    switch t {
+    case .info: AgentInfoTab(agent: current) { removing = true }
+    case .model: AgentModelTab(agent: current)
+    case .computer: AgentComputersPage(agent: current, inTab: true)
+    case .permissions: AgentPermissions(agent: current, inTab: true)
+    case .memory: AgentMemoryPage(agent: current, inTab: true)
+    case .apps: AgentAppsPage(agent: current, inTab: true)
+    case .routines:
+      if store.features.routines { RoutinesView(agent: current, inTab: true) } else { AgentTabScroll(spacing: 14) { AgentKeepsUp(agent: current) } }
+    case .files: AgentLibraryPage(agent: current, inTab: true)
+    case .look: BubbleLookPage(agent: current, inTab: true)
+    case .activity: AgentActivityPage(agent: current, inTab: true)
     }
   }
-
-  private func open(_ p: AgentMorePage) { more = false; page = p }
 
   /** a picture wallpaper behind the profile gets a frosted veil, like the chat list (see ChatsView) */
   private var photoWall: Bool { store.background(agentId: current.id).kind == "photo" }
@@ -107,83 +82,43 @@ struct AgentPage: View {
   }
 
   private var header: some View {
-    VStack(spacing: 0) {
-      AgentAvatar(agent: current, size: 96, showStatus: false, interactive: true)
-      Text(current.name).font(.system(size: 28, weight: .bold)).tracking(-0.28).foregroundStyle(Palette.text)
-        .lineLimit(1).minimumScaleFactor(0.7).padding(.top, 8).accessibilityAddTraits(.isHeader)
-      Text(AgentLine.app(current))
-        .font(.system(size: 15)).foregroundStyle(Palette.muted).multilineTextAlignment(.center).padding(.top, 2)
-        .accessibilityIdentifier("agent-subtitle")
-      HStack(spacing: 10) {
-        KitPill(title: "Message", main: true) { action.run { chat = try await store.dm(with: current) } }
-          .disabled(action.busy).accessibilityIdentifier("agent-message")
-        if store.role != "guest" { AgentSessionsPill(agent: current) }
-        if canEdit { KitPill(title: "Edit") { editing = true }.accessibilityIdentifier("agent-edit") }
-      }.padding(.top, 14)
-    }
-    .frame(maxWidth: .infinity)
-    .padding(.top, 2)
-  }
-
-  private var thinking: some View {
-    let efforts = AgentModelList.offered(think.info, current.model).efforts
-    let access = AgentAccess.from(current.settings?.access)
-    let mode = think.info?.catalog?.mode(for: current.settings)?.label
-    return section("Thinking") {
-      AgentModelRow(agent: current, think: think, canEdit: canEdit, open: $models)
-      if !outside, !efforts.isEmpty {
-        if efforts.count <= 5 {
-          VStack(spacing: 0) {
-            // no level of its own and none the app calls usual: the app picks
-            KitRow("gauge.with.dots.needle.50percent", "Effort") { if think.loaded, think.effort(current) == nil { KitValue("Automatic", end: .none) } }
-            AgentEffortBar(agent: current, think: think, canEdit: canEdit, track: Kit.well).padding(.horizontal, 12).padding(.bottom, 12)
-          }
-        } else {
-          link("gauge.with.dots.needle.50percent", "Effort", value: think.effort(current).map(AgentLine.effort) ?? "Automatic", id: "agent-effort") { AgentThinkingPage(agent: current) }
+    ZStack(alignment: .topLeading) {
+      VStack(spacing: 0) {
+        AgentAvatar(agent: current, size: 92, showStatus: false, interactive: true)
+        Text(current.name).font(.system(size: 26, weight: .bold)).tracking(-0.26).foregroundStyle(Palette.text)
+          .lineLimit(1).minimumScaleFactor(0.7).padding(.top, 8).accessibilityAddTraits(.isHeader)
+        Text(AgentLine.app(current))
+          .font(.system(size: 15)).foregroundStyle(Palette.muted).multilineTextAlignment(.center).padding(.top, 1)
+          .accessibilityIdentifier("agent-subtitle")
+        if let held = AgentHold.by(current, device) {
+          Text("Only \(held) can change \(current.name). It runs on \(device?.name ?? "their device").")
+            .font(.system(size: 14)).foregroundStyle(Palette.muted).multilineTextAlignment(.center).padding(.top, 6)
         }
+        todo.padding(.top, 14)
+        AgentError(text: action.error).padding(.top, action.error == nil ? 0 : 8)
       }
-      link("shield", "Permissions", value: think.loaded ? mode ?? access.label : "", id: "agent-permissions") { AgentPermissions(agent: current) }
+      .frame(maxWidth: .infinity)
+      .padding(.horizontal, 44)
+      CircleButton(symbol: "chevron.left", label: "Back", id: "agent-back") { dismiss() }
     }
+    .padding(.horizontal, 18).padding(.top, 8).padding(.bottom, 14)
   }
 
-  private var place: some View {
-    let row = AgentLine.window(agent: current, computer: computer, sharedId: sharedId)
-    return section("Where it works") {
+  /** Message, call, watch its computer, and its sessions with how many are going on. */
+  private var todo: some View {
+    HStack(spacing: 16) {
+      CircleButton(symbol: "bubble.left", label: "Message", size: 52, id: "agent-message") { action.run { chat = try await store.dm(with: current) } }
+        .disabled(action.busy)
+      CircleButton(symbol: "phone", label: "Call", size: 52, id: "agent-call") {
+        action.run { store.startCall(agent: current, channel: try await store.dm(with: current)) }
+      }
+      .disabled(action.busy || store.call != nil)
       if store.canViewComputers {
-        link(row.symbol, row.label, value: row.value, id: "agent-computer") { AgentComputerView(agent: current) }
+        NavigationLink { AgentComputerView(agent: current) } label: { CircleLabel(symbol: "desktopcomputer", size: 52) }
+          .buttonStyle(.press).accessibilityLabel("Watch its computer").accessibilityIdentifier("agent-computer")
       }
-      if !outside {
-        let value = AgentLine.runsOn(current, sharedId: sharedId, computers: store.computers, nodes: store.nodes)
-        if store.canManage {
-          link("laptopcomputer", "Runs on", value: value, id: "agent-runs-on") { AgentRunsOnPage(agent: current) }
-        } else {
-          KitRow("laptopcomputer", "Runs on", value: value, end: .none)
-        }
-      }
-      link("eye", "Watching", value: AgentLine.watching(watching), id: "agent-watching") { AgentWatchingPage(agent: current) }
+      if store.role != "guest" { AgentSessionsButton(agent: current) }
     }
-  }
-
-  private var knows: some View {
-    let counts = AgentCounts(store, current)
-    return section("What it knows") {
-      link("brain", "Memory", value: counts.notesText, id: "agent-memory") { AgentMemoryPage(agent: current) }
-      link("powerplug", "Apps and skills", value: counts.usable > 0 ? "\(counts.usable)" : "", id: "agent-apps") { AgentAppsPage(agent: current) }
-      if store.features.routines {
-        link("calendar.badge.clock", "Routines", value: counts.routines > 0 ? "\(counts.routines)" : "", id: "agent-routines") { RoutinesView(agent: current) }
-      }
-    }
-  }
-
-  private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
-    VStack(spacing: 0) {
-      KitCaption(title)
-      KitCard(content: content)
-    }
-  }
-
-  private func link<D: View>(_ symbol: String, _ title: String, value: String = "", id: String, @ViewBuilder _ destination: () -> D) -> some View {
-    AgentLink(symbol: symbol, title: title, value: value, id: id, destination: destination)
   }
 }
 
@@ -192,15 +127,16 @@ struct AgentLink<D: View>: View {
   var symbol: String
   var title: String
   var value: String
+  var sub: String?
   var id: String
   var destination: D
 
-  init(symbol: String, title: String, value: String = "", id: String, @ViewBuilder destination: () -> D) {
-    self.symbol = symbol; self.title = title; self.value = value; self.id = id; self.destination = destination()
+  init(symbol: String, title: String, value: String = "", sub: String? = nil, id: String, @ViewBuilder destination: () -> D) {
+    self.symbol = symbol; self.title = title; self.value = value; self.sub = sub; self.id = id; self.destination = destination()
   }
 
   var body: some View {
-    NavigationLink { destination } label: { KitRow(symbol, title, value: value) }
+    NavigationLink { destination } label: { KitRow(symbol, title, value: value, sub: sub) }
       .buttonStyle(.plain)
       .accessibilityElement(children: .combine)
       .accessibilityIdentifier(id)
@@ -208,59 +144,23 @@ struct AgentLink<D: View>: View {
 }
 
 /** Sessions, with how many are going on. On its own so a session's change redraws only this. */
-struct AgentSessionsPill: View {
+struct AgentSessionsButton: View {
   @Environment(Store.self) private var store
   var agent: Agent
 
   var body: some View {
     let count = store.work.going(agent.id).count
-    NavigationLink { AgentSessionsPage(agent: agent) } label: { KitPillLabel(title: "Sessions", count: count) }
-      .buttonStyle(.press)
-      .accessibilityLabel(count > 0 ? "Sessions, \(count) going on" : "Sessions")
-      .accessibilityIdentifier("agent-sessions")
-  }
-}
-
-/** What the profile and All settings count: only what the hub says. */
-@MainActor struct AgentCounts {
-  var notes: Int
-  var usable: Int
-  var routines: Int
-
-  init(_ store: Store, _ agent: Agent) {
-    notes = store.notes.filter { AgentLine.ownNote(agent.id, $0.path) }.count
-    usable = store.skills.filter { $0.has(agent.id) }.count + store.connectors.filter { $0.has(agent.id) && $0.enabled != false }.count
-    routines = store.routines.filter { $0.agentId == agent.id && $0.enabled != false }.count
-  }
-
-  var notesText: String { notes == 0 ? "" : "\(notes) \(notes == 1 ? "note" : "notes")" }
-}
-
-/** The pages under ⋯. */
-enum AgentMorePage: Hashable, Identifiable { case runs, files, who, background, connections, app; var id: Self { self } }
-
-struct AgentMoreDestination: View {
-  @Environment(Store.self) private var store
-  var agent: Agent
-  var page: AgentMorePage
-  @State private var run = RunInfo()
-
-  var body: some View {
-    switch page {
-    case .runs: AgentActivityPage(agent: agent)
-    case .files: AgentLibraryPage(agent: agent)
-    case .who: AgentWhoPage(agent: agent)
-    case .background: BackgroundView(agent: agent)
-    case .connections: AgentConnect(agent: agent)
-    case .app:
-      HarnessPicker(agent: agent, info: run).task {
-        if let dm = store.channels.first(where: { $0.isDM && store.dmAgent($0)?.id == agent.id }) { await run.load(store, agent: agent, channel: dm.id, thread: nil) }
-      }
+    NavigationLink { AgentSessionsPage(agent: agent) } label: {
+      CircleLabel(symbol: "square.stack.3d.up", size: 52)
+        .overlay(alignment: .topTrailing) { if count > 0 { KitCount(count, size: 20).offset(x: 5, y: -4) } }
     }
+    .buttonStyle(.press)
+    .accessibilityLabel(count > 0 ? "Sessions, \(count) going on" : "Sessions")
+    .accessibilityIdentifier("agent-sessions")
   }
 }
 
-/** "Remove Scout?", from ⋯. */
+/** "Remove Scout?", from Info. */
 struct AgentRemoveSheet: View {
   @Environment(Store.self) private var store
   var agent: Agent
@@ -325,8 +225,8 @@ struct AgentShortList: View {
             link("Routines", id: "agent-routines", icon: "clock", value: routinesValue) { RoutinesView(agent: current) }
           }
           link("Memory", id: "agent-memory", icon: "book", value: noteCount > 0 ? (compact ? "\(noteCount)" : "\(noteCount) \(noteCount == 1 ? "note" : "notes")") : nil) { AgentMemoryPage(agent: current) }
-          // everything else, in one list (board 16c)
-          link("All settings", id: "agent-all-settings", icon: "slider.horizontal.3") { AgentAllSettings(agent: current) }
+          // everything else is on its profile
+          link("All settings", id: "agent-all-settings", icon: "slider.horizontal.3") { AgentPage(agent: current) }
         }
       }
       VStack(alignment: .leading, spacing: 8) {
@@ -347,8 +247,10 @@ struct AgentShortList: View {
     .onAppear { Task { watching = await store.watchingInfo(current.id) ?? watching } }
   }
 
-  private var noteCount: Int { AgentCounts(store, current).notes }
-  private var appsAndSkills: Int { AgentCounts(store, current).usable }
+  private var noteCount: Int { store.notes.filter { AgentLine.ownNote(current.id, $0.path) }.count }
+  private var appsAndSkills: Int {
+    store.skills.filter { $0.has(current.id) }.count + store.connectors.filter { $0.has(current.id) && $0.enabled != false }.count
+  }
 
   private var computerValue: String? {
     guard let computer else { return AgentLine.computer(agent: current, computer: nil, device: device) }
@@ -395,149 +297,17 @@ struct AgentShortList: View {
 }
 
 /**
- * Edit (board 12): everything you'd change in one place. The bubble (tap for Bubble look), Name and
- * handle, Personality and Instructions; Look (Bubble, Chat background); Voice; Brain (Model, Harness,
- * Computer). Done saves the name and handle.
- */
-struct AgentEditPage: View {
-  @Environment(Store.self) private var store
-  @Environment(\.dismiss) private var dismiss
-  var agent: Agent
-  @State private var name = ""
-  @State private var handle = ""
-  @State private var loaded = false
-  @State private var voiceSheet = false
-  @State private var models: AgentModels?
-  @State private var run = RunInfo()
-  @State private var action = FormAction()
-
-  private var current: Agent { store.agent(agent.id) ?? agent }
-  private var device: AgentNode? { store.nodes.first { $0.id == current.nodeId } }
-  private var computer: Computer? { store.computers.first { $0.id == current.computerId } }
-  private var finalHandle: String { ManagementText.handle(handle) }
-  private var handleTaken: Bool { store.agents.contains { $0.handle == finalHandle && $0.id != current.id } }
-  private var handleValid: Bool { finalHandle.range(of: "^[a-z][a-z0-9-]{0,31}$", options: .regularExpression) != nil }
-  private var valid: Bool { !name.trimmed.isEmpty && name.count <= 80 && handleValid && !handleTaken }
-  private var dmChannel: Channel? { store.channels.first { $0.isDM && store.dmAgent($0)?.id == current.id } }
-
-  var body: some View {
-    AgentFrame(title: "Edit \(current.name)", trailing: {
-      Button { save() } label: {
-        Text(action.busy ? "Saving" : "Done").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.sheet)
-          .padding(.horizontal, 16).frame(height: 36).background(Capsule().fill(Palette.text))
-      }
-      .buttonStyle(.press).disabled(!valid || action.busy).opacity(valid ? 1 : 0.4)
-      .accessibilityIdentifier("edit-save")
-    }) {
-      NavigationLink { BubbleLookPage(agent: current) } label: {
-        AgentAvatar(agent: current, size: 96, showStatus: false)
-          .overlay(alignment: .bottomTrailing) {
-            Image(systemName: "pencil").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.text)
-              .frame(width: 28, height: 28).background(Circle().fill(Palette.card)).overlay(Circle().strokeBorder(Palette.cardBorder))
-          }
-      }
-      .buttonStyle(.press).frame(maxWidth: .infinity).padding(.vertical, 4)
-      .accessibilityLabel("Bubble look").accessibilityIdentifier("edit-look")
-
-      caption("Name")
-      NameField(placeholder: current.name, text: $name, id: "edit-name")
-      CardGroup {
-        HStack(spacing: 2) {
-          Text("@").foregroundStyle(Palette.faint)
-          TextField("handle", text: Binding(get: { handle }, set: { handle = ManagementText.typingHandle($0.replacingOccurrences(of: "@", with: "")) }))
-            .textInputAutocapitalization(.never).autocorrectionDisabled().foregroundStyle(Palette.muted)
-        }
-        .font(.system(size: 15)).padding(.horizontal, 14).frame(height: 44).accessibilityIdentifier("edit-handle")
-      }
-      if handleTaken { AgentError(text: "@\(finalHandle) is taken. Pick another.") }
-      else if !handle.isEmpty && !handleValid { AgentError(text: "Start with a letter a to z. Use letters, numbers and dashes.") }
-      CardGroup {
-        NavigationLink { AgentPersonalityPage(agent: current) } label: { RowLabel(title: "Personality") }
-          .buttonStyle(.plain).accessibilityIdentifier("edit-personality")
-        NavigationLink { AgentInstructionsPage(agent: current) } label: { RowLabel(title: "Instructions", value: AgentShortList.does(current)) }
-          .buttonStyle(.plain).accessibilityIdentifier("edit-instructions")
-      }
-
-      caption("Look")
-      CardGroup {
-        NavigationLink { BubbleLookPage(agent: current) } label: { RowLabel(title: "Bubble") }
-          .buttonStyle(.plain).accessibilityIdentifier("edit-bubble")
-        NavigationLink {
-          AgentFrame(title: "Chat background", subtitle: current.name) { AgentBackgroundTab(agent: current) }
-        } label: { RowLabel(title: "Chat background", value: backgroundValue) }
-          .buttonStyle(.plain).accessibilityIdentifier("edit-background")
-      }
-
-      caption("Voice calls")
-      CardGroup {
-        Button { voiceSheet = true } label: { RowLabel(title: "Voice", value: voiceValue) }
-          .buttonStyle(.plain).accessibilityIdentifier("edit-voice")
-      }
-
-      caption("Brain")
-      CardGroup {
-        NavigationLink { AgentThinkingPage(agent: current) } label: { RowLabel(title: "Thinking", value: AgentModelList.summary(current, models)) }
-          .buttonStyle(.plain).accessibilityIdentifier("edit-thinking")
-        NavigationLink { HarnessPicker(agent: current, info: run).task { if let dm = dmChannel { await run.load(store, agent: current, channel: dm.id, thread: nil) } } } label: {
-          RowLabel(title: "Harness", value: HarnessChoice.label(current.harness))
-        }.buttonStyle(.plain).accessibilityIdentifier("agent-harness")
-        if store.canViewComputers {
-          NavigationLink { AgentComputerView(agent: current) } label: {
-            RowLabel(title: "Computer", value: AgentLine.computer(agent: current, computer: computer, device: device))
-          }.buttonStyle(.plain).accessibilityIdentifier("agent-computer-settings")
-        }
-      }
-      AgentError(text: action.error)
-    }
-    .sheet(isPresented: $voiceSheet) { AgentVoiceSheet(agent: current) }
-    .task {
-      guard !loaded else { return }
-      name = current.name; handle = current.handle; loaded = true
-      models = try? await store.agentModels(current.id)
-    }
-  }
-
-  private func caption(_ text: String) -> some View {
-    Text(text).font(.system(size: 13)).foregroundStyle(Palette.faint).padding(.horizontal, 14).padding(.bottom, -6)
-  }
-
-  private var backgroundValue: String {
-    switch current.settings?.background?.value {
-    case .none: "Default"
-    case .some(.none): "None"
-    case .some(.color): "Colour"
-    case .some(.photo): "Photo"
-    }
-  }
-
-  private var voiceValue: String {
-    let voice = current.settings?.voice
-    if let id = voice?.openai, !id.isEmpty { return id.prefix(1).uppercased() + id.dropFirst() }
-    if voice?.elevenlabs?.isEmpty == false { return "ElevenLabs" }
-    if voice?.device?.isEmpty == false { return "On device" }
-    return "Automatic"
-  }
-
-  private func save() {
-    action.run {
-      var fields: Fields = [:]
-      if name.trimmed != current.name { fields["name"] = AnyEncodable(name.trimmed) }
-      if finalHandle != current.handle { fields["handle"] = AnyEncodable(finalHandle) }
-      if !fields.isEmpty { _ = try await store.updateAgent(current.id, fields) }
-      dismiss()
-    }
-  }
-}
-
-/**
- * Bubble look (board 12): the bubble big, then Colour (twelve, your own, or back to its default) or
- * Shape. Done saves it.
+ * Bubble look (board 12): the bubble big, then Colour (twelve, your own, or back to its default), Shape,
+ * Describe or Photo. Done saves it. As the profile's Look tab the bubble at the top is the preview, each
+ * pick is saved as it's made, and its chat background and voice come after.
  */
 struct BubbleLookPage: View {
   @Environment(Store.self) private var store
   @Environment(\.dismiss) private var dismiss
   var agent: Agent
+  var inTab: Bool
   @State private var look: GhostLook
+  @State private var voiceSheet = false
   @State private var tab = "colour"
   @State private var action = FormAction()
   @State private var words = ""
@@ -551,8 +321,9 @@ struct BubbleLookPage: View {
     ("Red", "#ff6b6b"), ("Sand", "#c9a27e"), ("Teal", "#5fd3e6"), ("Purple", "#d38cf5"), ("Lime", "#9ad86b"), ("Rose", "#f7a8d8"),
   ]
 
-  init(agent: Agent) {
+  init(agent: Agent, inTab: Bool = false) {
     self.agent = agent
+    self.inTab = inTab
     seed = agent.handle
     original = (agent.settings?.appearance ?? GhostLook.defaultAppearance(agent.handle)).resolved
     _look = State(initialValue: original)
@@ -562,7 +333,7 @@ struct BubbleLookPage: View {
   private var color: String { BubbleColors.color(look, seed: seed).lowercased() }
 
   var body: some View {
-    AgentFrame(title: "Bubble", trailing: {
+    AgentFrame(title: "Bubble", inTab: inTab, trailing: {
       Button { save() } label: {
         Text(action.busy ? "Saving" : "Done").font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.sheet)
           .padding(.horizontal, 16).frame(height: 36).background(Capsule().fill(Palette.text))
@@ -571,17 +342,51 @@ struct BubbleLookPage: View {
       .accessibilityIdentifier("look-save")
     }) {
       Segments(options: [("colour", "Colour"), ("shape", "Shape"), ("describe", "Describe"), ("photo", "Photo")], selection: $tab, id: "look-tab")
-      GhostView(look: look, seed: seed, size: 120, interactive: true)
-        .frame(width: 120, height: 120).frame(maxWidth: .infinity).padding(.vertical, 8)
-        .accessibilityLabel("\(agent.name)'s bubble")
-      switch tab {
-      case "shape": shapes
-      case "describe": describe
-      case "photo": photo
-      default: colours
+        .disabled(!store.canManage)
+      if !inTab {
+        GhostView(look: look, seed: seed, size: 120, interactive: true)
+          .frame(width: 120, height: 120).frame(maxWidth: .infinity).padding(.vertical, 8)
+          .accessibilityLabel("\(agent.name)'s bubble")
       }
+      Group {
+        switch tab {
+        case "shape": shapes
+        case "describe": describe
+        case "photo": photo
+        default: colours
+        }
+      }
+      .disabled(!store.canManage)
       AgentError(text: action.error)
+      if inTab { rest }
     }
+    // a pick is saved once you stop picking
+    .task(id: look) {
+      guard inTab, store.canManage, look != kept else { return }
+      try? await Task.sleep(for: .milliseconds(350))
+      guard !Task.isCancelled else { return }
+      do { try await store.saveLook(look, for: agent); action.error = nil } catch { action.error = error.localizedDescription }
+    }
+    .onDisappear {
+      // leaving before that saves it too
+      guard inTab, store.canManage, look != kept else { return }
+      let last = look
+      Task { try? await store.saveLook(last, for: agent) }
+    }
+  }
+
+  /** its look as it's saved now */
+  private var kept: GhostLook { ((store.agent(agent.id) ?? agent).settings?.appearance ?? GhostLook.defaultAppearance(agent.handle)).resolved }
+
+  private var rest: some View {
+    KitCard {
+      AgentLink(symbol: "photo", title: "Chat background", id: "agent-wallpaper") {
+        AgentFrame(title: "Chat background", subtitle: agent.name) { AgentBackgroundTab(agent: agent) }
+      }
+      Button { voiceSheet = true } label: { KitRow("waveform", "Voice") }.buttonStyle(.plain).accessibilityIdentifier("agent-voice")
+    }
+    .disabled(!store.canManage)
+    .sheet(isPresented: $voiceSheet) { AgentVoiceSheet(agent: agent) }
   }
 
   private var colours: some View {
@@ -717,6 +522,7 @@ struct BubbleLookPage: View {
 struct AgentLibraryPage: View {
   @Environment(Store.self) private var store
   var agent: Agent
+  var inTab = false
   @State private var files: [LibraryFile]?
   @State private var preview: URL?
   @State private var action = FormAction()
@@ -731,7 +537,7 @@ struct AgentLibraryPage: View {
   }
 
   var body: some View {
-    AgentFrame(title: "Library", subtitle: agent.name) {
+    AgentFrame(title: "Library", subtitle: agent.name, inTab: inTab) {
       CardGroup {
         NavigationLink { MemoryFolderView(folder: "agents/\(agent.id)") } label: {
           RowLabel(title: "Pages \(agent.name) wrote", leading: { rowIcon("doc.text") })

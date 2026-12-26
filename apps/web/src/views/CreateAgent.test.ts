@@ -5,7 +5,7 @@ import { useStore, type ComputerInfo } from "../store.ts";
 import { resolveComputer } from "../agentComputer.ts";
 import { Composer } from "./ChannelView.tsx";
 import { AgentDetail, ThinksWith, mergeSavedFields, type NodeInfo } from "./AgentSettings.tsx";
-import { ModelRow } from "../components/ModelMenu.tsx";
+import { ModelChip, ModelList } from "../components/ModelMenu.tsx";
 import { modelValue } from "../agentPages.ts";
 import { AGENT_NAMES, CreateAgent, ImportAgent, autoHandle, nameProblem, runsOnLine, sampleGreeting, suggestName } from "./CreateAgent.tsx";
 import { openDm } from "../openDm.ts";
@@ -800,6 +800,8 @@ describe("New agent from the + menu (compact)", () => {
   });
 });
 
+const says = (tree: any): string => (Array.isArray(tree) ? tree.map(says).join("") : isValidElement(tree) ? says((tree as El).props.children) : tree === null || tree === undefined || typeof tree === "boolean" ? "" : String(tree));
+
 describe("Its models with the device offline", () => {
   const saved = { ...agent, model: "claude-sonnet-5-5" } as Agent;
   const open = async () => {
@@ -809,28 +811,113 @@ describe("Its models with the device offline", () => {
     m.render();
     return m;
   };
-  const says = (tree: any): string => (Array.isArray(tree) ? tree.map(says).join("") : isValidElement(tree) ? says((tree as El).props.children) : tree === null || tree === undefined || typeof tree === "boolean" ? "" : String(tree));
 
-  it("shows the saved model as itself in one row, and says why there are no others", async () => {
+  it("shows the saved model as itself on the card, and says why there are no others", async () => {
     const m = await open();
-    const row = find(m.tree, (el) => el.type.name === "ModelRow")!;
-    expect(modelValue(row.props.agent, row.props.info)).toBe("Sonnet 5.5");
+    const card = named(m.tree, "ModelCard");
+    expect(modelValue(card.props.agent, card.props.info)).toBe("Sonnet 5.5");
     expect(says(m.tree)).toContain("Mac is offline, so its other models can't be shown.");
     // nothing is offered that its app hasn't said it has
-    expect(field(m.tree, "Effort")).toBeUndefined();
+    const shown = mount(() => card.type(card.props));
+    expect(named(shown.tree, "EffortSlider")).toBeUndefined();
+    expect(field(shown.tree, "Fast mode")).toBeUndefined();
   });
 
-  it("opens its menu from the row, and asks for an exact name only there", async () => {
+  it("asks for an exact name only when you want to type one", async () => {
     const m = await open();
-    expect(field(m.tree, "The model's exact name")).toBeUndefined();
-    const row = find(m.tree, (el) => el.type.name === "ModelRow")!;
-    const r = mount(() => ModelRow(row.props as never));
-    expect(find(r.tree, (el) => el.type.name === "ModelMenu")).toBeUndefined();
-    const button = find(r.tree, (el) => el.type === "button")!;
-    expect(button.props).toMatchObject({ "aria-label": "Model, Sonnet 5.5", "aria-haspopup": "menu", "aria-expanded": false });
-    button.props.onClick();
+    const list = named(m.tree, "ModelList");
+    const r = mount(() => ModelList(list.props));
+    expect(named(r.tree, "TypeName")).toBeUndefined();
+    expect(says(r.tree)).toContain("Sonnet 5.5");
+    find(r.tree, (el) => el.type === "button" && says(el).includes("Type a model's name"))!.props.onClick();
     r.render();
-    expect(find(r.tree, (el) => el.type.name === "ModelMenu")).toBeDefined();
+    expect(named(r.tree, "TypeName")).toBeDefined();
+  });
+});
+
+describe("The model in the message box", () => {
+  const catalog = { harness: "claude-code", version: "2", efforts: ["low", "medium", "high", "xhigh", "max"], models: [{ id: "opus", label: "Opus 5.6", fast: { description: "Faster output, higher usage" } }, { id: "claude-opus-4-6", label: "Opus 4.6", efforts: ["low", "medium", "high", "max"] }, { id: "haiku", label: "Haiku 5.5", efforts: [] }] };
+  const scout = { ...agent, model: "opus", settings: { effort: "xhigh" } } as Agent;
+  const chip = async (a: Agent = scout) => {
+    vi.mocked(api).mockImplementation(async (method, path) => (method === "GET" && String(path).endsWith("/models") ? { device: { id: "node", name: "Mac", online: true }, catalog, models: null } : []));
+    const outer = mount(() => ModelChip({ agent: a }));
+    const inner = named(outer.tree, "Chip");
+    if (!inner) return null;
+    const m = mount(() => inner.type(inner.props));
+    await tick();
+    m.render();
+    return m;
+  };
+  const patches = () => vi.mocked(api).mock.calls.filter(([method]) => method === "PATCH").map((c) => c[2]);
+
+  it("says the model and its effort, and opens the card", async () => {
+    const m = (await chip())!;
+    const button = find(m.tree, (el) => el.type === "button")!;
+    expect(button.props).toMatchObject({ "aria-label": "Model, Opus 5.6, Extra High effort", "aria-haspopup": "dialog", "aria-expanded": false });
+    expect(named(m.tree, "ModelPop")).toBeUndefined();
+    button.props.onClick();
+    m.render();
+    expect(named(m.tree, "ModelPop")).toBeDefined();
+  });
+
+  it("isn't there for a guest, for an agent that joins from outside, or on someone else's device", async () => {
+    useStore.setState({ me: { role: "guest", user: { id: "u" } } } as never);
+    expect(await chip()).toBeNull();
+    useStore.setState({ me: { role: "owner", user: { id: "u" } } } as never);
+    expect(await chip({ ...scout, harness: "grok" } as Agent)).toBeNull();
+    expect(await chip()).not.toBeNull();
+  });
+
+  const card = async (a: Agent) => {
+    const { ModelCard } = await import("../components/ModelMenu.tsx");
+    const save = vi.fn(async () => true);
+    return { save, m: mount(() => ModelCard({ agent: a, info: { device: null, computer: null, catalog, connection: null, models: null }, loaded: true, save })) };
+  };
+
+  it("saves the effort once the slider rests, not at every level it passes", async () => {
+    vi.useFakeTimers();
+    const { m, save } = await card(scout);
+    const slide = (level: string) => (named(m.tree, "EffortSlider").props.onChange(level), m.render());
+    slide("high");
+    slide("medium");
+    expect(named(m.tree, "EffortSlider").props.value).toBe("medium");
+    expect(save).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(save.mock.calls).toEqual([[{ settings: { effort: "medium" } }]]);
+    // closing it before the slider rested saves too
+    slide("max");
+    m.dispose();
+    expect(save).toHaveBeenLastCalledWith({ settings: { effort: "max" } });
+    vi.useRealTimers();
+  });
+
+  it("goes back to automatic in one press, and offers fast mode only where the model has it", async () => {
+    const { m, save } = await card(scout);
+    field(m.tree, "Fast mode").props.onClick();
+    expect(save).toHaveBeenLastCalledWith({ settings: { fast: true } });
+    field(m.tree, "Back to automatic").props.onClick();
+    expect(save).toHaveBeenLastCalledWith({ model: null, settings: { effort: null, fast: false } });
+    const plain = await card({ ...scout, model: "claude-opus-4-6", settings: {} } as Agent);
+    expect(field(plain.m.tree, "Fast mode")).toBeUndefined();
+    // Claude Code doesn't say which level it uses by itself, so none is claimed
+    expect(named(plain.m.tree, "EffortSlider").props).toMatchObject({ value: null, levels: ["low", "medium", "high", "max"] });
+    // a model with no levels has no slider
+    expect(named((await card({ ...scout, model: "haiku" } as Agent)).m.tree, "EffortSlider")).toBeUndefined();
+  });
+
+  it("drops an effort the new model doesn't have", async () => {
+    const save = vi.fn(async () => true);
+    const m = mount(() => ModelList({ agent: scout, info: { device: null, computer: null, catalog, connection: null, models: null }, loaded: true, save }));
+    const pick = (name: string) => find(m.tree, (el) => el.props.role === "radio" && says(el).startsWith(name))!.props.onClick();
+    pick("Opus 4.6");
+    expect(save).toHaveBeenLastCalledWith({ model: "claude-opus-4-6", settings: { effort: null } });
+    pick("Automatic");
+    expect(save).toHaveBeenLastCalledWith({ model: null });
+    // the one in use isn't saved again
+    save.mockClear();
+    pick("Opus 5.6");
+    expect(save).not.toHaveBeenCalled();
+    expect(patches()).toEqual([]);
   });
 });
 

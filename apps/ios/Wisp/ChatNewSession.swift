@@ -50,9 +50,9 @@ struct NewSessionScreen: View {
           .scrollDismissesKeyboard(.interactively)
         }
         if let channel {
-          Composer(placeholder: "Message \(agent.name)", channelId: channel.id, thread: "new-session") { text, files, _ in
+          Composer(placeholder: "Message \(agent.name)", channelId: channel.id, thread: "new-session", send: { text, files, _ in
             show(.thread(try await store.startSession(with: agentId, text: text, fileIds: files)))
-          }
+          }, models: true)
         }
       } else {
         ContentUnavailableView("This agent was removed", systemImage: "questionmark.circle")

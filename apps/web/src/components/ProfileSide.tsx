@@ -18,9 +18,9 @@ export function ProfileSide({ closing, under = false, over = false, label, child
     const key = (e: KeyboardEvent) => {
       if (topOverlay() && topOverlay() !== "help") return;
       if (document.querySelector('[role="menu"], [role="listbox"], [aria-modal="true"]')) return;
-      const t = e.target as Node | null;
-      // Escape in the chat's message box is the chat's own
-      if (t && t !== document.body && !panel.current?.contains(t)) return;
+      const t = e.target as HTMLElement | null;
+      // Escape in the chat's message box is the chat's own; on a button there (the name that opened this) it closes the panel
+      if (t && !panel.current?.contains(t) && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
       if (!escapeCloses(e, false)) return;
       e.preventDefault();
       closePopup();

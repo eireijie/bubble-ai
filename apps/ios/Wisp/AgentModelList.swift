@@ -90,12 +90,31 @@ enum AgentModelList {
     return "Automatic"
   }
 
-  /** "Opus 5.6, High": the Thinking row in All settings. */
+  /** "Opus 5.6, High": the model in the message box, said in full. */
   static func summary(_ agent: Agent, _ info: AgentModels?) -> String {
     if Readiness.runsOutside(agent.harness) { return value(agent, info) }
     // its saved effort stands in only until the list loads: a model with no effort levels shows none
     let effort = info == nil ? agent.settings?.effort : effort(agent, info)
-    return [value(agent, info), effort.flatMap { $0.isEmpty ? nil : AgentLine.effort($0) }].compactMap { $0 }.joined(separator: ", ")
+    return [value(agent, info), effort.flatMap { $0.isEmpty ? nil : effortFull($0) }].compactMap { $0 }.joined(separator: ", ")
+  }
+
+  /** What "Automatic" comes to: the app's usual model by name, or that the app picks. */
+  static func usual(_ agent: Agent, _ info: AgentModels?) -> String {
+    info?.catalog?.defaultModel.map { "\(name(info, $0)) for now" } ?? "\(HarnessChoice.label(agent.harness)) picks"
+  }
+
+  /** "Extra High" in full: the card has the room the old bar didn't. */
+  static func effortFull(_ value: String) -> String { value.lowercased() == "xhigh" ? "Extra High" : AgentLine.effort(value) }
+
+  /** The Model tab shows this many at once; more wait behind "More models". */
+  static let atOnce = 7
+
+  /** The newest of each line, and the one in use wherever it is in the list. */
+  static func newest(_ entries: [Entry], with now: String) -> [Entry] {
+    let leads = Set(entries.filter(\.newest).prefix(atOnce - 1).map(\.id))
+    let short = entries.filter { leads.contains($0.id) || $0.id == now }
+    // a list with no lines in it: its first few
+    return leads.isEmpty ? entries.enumerated().filter { $0.offset < atOnce - 1 || $0.element.id == now }.map(\.element) : short
   }
 
   // MARK: groups
@@ -201,12 +220,6 @@ enum AgentModelList {
       let hay = "\(name(of: m)) \(m.id) \(provider(m) ?? "")".lowercased()
       return words.allSatisfy { hay.contains($0) }
     }
-  }
-
-  /** "Med" and the like when many effort levels share one bar. */
-  static func effortShort(_ value: String, many: Bool) -> String {
-    guard many else { return AgentLine.effort(value) }
-    return ["minimal": "Min", "medium": "Med"][value] ?? AgentLine.effort(value)
   }
 
   /** What its faster tier costs, in the app's words when it has a number. */

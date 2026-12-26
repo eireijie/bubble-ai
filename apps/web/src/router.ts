@@ -8,7 +8,7 @@ import { useMemo, useSyncExternalStore } from "react";
  *   #/c/<dm>[/t/<threadId>|/new]/sessions   the same, with the agent's sessions open beside it (phones: the list)
  *   #/dashboard (or #/inbox)         the Inbox: what's waiting on you, what agents are doing, new replies
  *   #/vault[/<path>]                 the Vault's notes: the graph, a note, or a folder to show in the tree
- *   #/agents[/<agentId>[/<tab>]]     agents; one agent's profile, and its settings (every tab but overview and screen: isAgentSettings)
+ *   #/agents[/<agentId>[/<tab>]]     agents; one agent's profile, open on a tab or a page inside one (agentPages.ts)
  *   #/about                          what agents remember about you
  *   #/c/<chat>/call                  on a call with the chat's agent (it goes on after you leave the page)
  *   #/c/<chat>/screen                on a call while watching the agent work on a screen, and steering it
@@ -303,10 +303,10 @@ export function isDialogRoute(r: Route): boolean {
 }
 
 /**
- * An agent's settings: every address of one agent but its profile and its computer's screen, which sit
- * beside the chat. On desktops they're a pop-up over the chat, and over the profile when that's open.
+ * The app an agent runs on (Claude Code, Codex…) in a terminal: the one page of an agent's that needs
+ * more width than the panel beside the chat has. On desktops it's a pop-up, over the profile when that's open.
  */
-export const isAgentSettings = (r: Route): boolean => r.view === "agents" && !!r.agentId && !!r.tab && r.tab !== "overview" && r.tab !== "screen";
+export const isAgentApp = (r: Route): boolean => r.view === "agents" && !!r.agentId && r.tab === "app";
 
 export type PopupSize = "large" | "medium" | "small" | "profile" | "apps" | "account" | "roomy" | "sheet" | "agent";
 
@@ -316,8 +316,8 @@ export type PopupSize = "large" | "medium" | "small" | "profile" | "apps" | "acc
  * sidebar row went in round 4: blue dots on the chats say what waits). One agent's profile is 760 wide.
  */
 export function popupSize(r: Route): PopupSize {
-  // one agent's settings: 880 × 820 with its own left column (its profile is a panel beside the chat, not a pop-up)
-  if (r.view === "agents" && r.agentId) return isAgentSettings(r) ? "agent" : "profile";
+  // the app an agent runs on, in a terminal: 880 × 820 (its profile is a panel beside the chat, not a pop-up)
+  if (r.view === "agents" && r.agentId) return isAgentApp(r) ? "agent" : "profile";
   // the December 2026 boards: Working now and Community are 860 wide, one computer's page 540
   if (r.view === "working" || (r.view === "marketplace" && r.section === "mods" && !r.app)) return "roomy";
   if (r.view === "computers" && (r.computerId || r.deviceId)) return "sheet";
@@ -483,15 +483,15 @@ export function appHashBeforeSettings(): string {
   return lastAppHash ?? "#/";
 }
 
-/** The profile an agent's settings were opened over: it stays beside the chat under them, and closing them lands back on it. Null when they were opened from somewhere else. */
+/** The profile an agent's app was opened over: it stays beside the chat under it, and closing the app lands back on it. Null when it was opened from somewhere else. */
 export function profileUnder(): string | null {
   const r = parseRoute(currentHash);
-  if (r.view !== "agents" || !isAgentSettings(r)) return null;
+  if (r.view !== "agents" || !isAgentApp(r)) return null;
   for (let i = navIdx - 1; i >= 0; i--) {
     const hash = hashAt.get(i);
     const before = hash === undefined ? null : parseRoute(hash);
     if (hash === undefined || before?.view !== "agents" || before.agentId !== r.agentId) return null;
-    if (!isAgentSettings(before)) return hash;
+    if (!isAgentApp(before)) return hash;
   }
   return null;
 }

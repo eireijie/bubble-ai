@@ -33,7 +33,7 @@ final class DeclutterTests: XCTestCase {
 
     app.buttons["home-explore"].tap(); tap("profile-agents")
     app.descendants(matching: .any).matching(identifier: "agent-tile").firstMatch.tap()
-    tap("agent-more"); tap("agent-background")
+    app.buttons["agent-tab-permissions"].tap(); settle(); app.buttons["agent-tab-apps"].tap(); settle(); tap("agent-tab-routines"); tap("agent-background")
     XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "background-sentence").firstMatch.waitForExistence(timeout: 10))
     settle()
     shot("background")

@@ -104,10 +104,10 @@ export function places({ agent, nodes, computers, agents, sharedId, isOwner }: {
 }
 
 /**
- * Computers: where the agent works, one list to pick from (what is missing first, with its fix); its
- * screen; where its AI runs and signs in; and which of your own computers it may use.
+ * Computer: its screen; where the agent works, one list to pick from; where its AI runs and signs in;
+ * and which of your own computers it may use. What is missing is said at the top of the profile.
  */
-export function RunsOn({ agent, nodes, problem, fix, canEdit = true }: { agent: Agent; nodes: DeviceInfo[]; problem?: string | null; fix?: { href: string; action: string } | null; canEdit?: boolean }) {
+export function RunsOn({ agent, nodes, canEdit = true }: { agent: Agent; nodes: DeviceInfo[]; canEdit?: boolean }) {
   const mode = useComputerMode();
   const teachOn = useFeature("teach");
   const computers = useStore((s) => s.computers);
@@ -160,19 +160,6 @@ export function RunsOn({ agent, nodes, problem, fix, canEdit = true }: { agent: 
 
   return (
     <>
-      {problem && (
-        <Group>
-          <KitCard>
-            <Line label={problem} warn>
-              {fix && (
-                <a href={fix.href} className="kit-pill">
-                  {fix.action}
-                </a>
-              )}
-            </Line>
-          </KitCard>
-        </Group>
-      )}
       {current && !onDevice && <ScreenTile computer={current} />}
       <Group label="Runs on">
         <KitCard>
@@ -253,7 +240,7 @@ function ScreenTile({ computer }: { computer: ComputerInfo }) {
   const word = off ? (computer.activity ? `Last used ${timeAgo(computer.activity.at)}` : "Starts when needed") : state.label === "Ready" ? null : state.label;
   return (
     <Group label={computer.name} end={word ? <span className="as-group-end">{word}</span> : undefined}>
-      <a href={href({ view: "computers", computerId: computer.id })} aria-label={off ? `Turn on and watch ${computer.name}` : `Watch ${computer.name}`} className="block max-w-[300px] overflow-hidden rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <a href={href({ view: "computers", computerId: computer.id })} aria-label={off ? `Turn on and watch ${computer.name}` : `Watch ${computer.name}`} className="block overflow-hidden rounded-[14px] outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {off ? (
           <div className="grid aspect-[16/10] place-items-center bg-neutral-800 text-white/85">
             <span className="flex flex-col items-center gap-1.5">

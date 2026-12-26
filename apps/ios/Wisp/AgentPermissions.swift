@@ -8,6 +8,7 @@ import SwiftUI
 struct AgentPermissions: View {
   @Environment(Store.self) private var store
   var agent: Agent
+  var inTab = false
   @State private var think = AgentThink()
   /** the computer agents share, so the files line can say which kind it has */
   @State private var sharedId: String?
@@ -31,7 +32,7 @@ struct AgentPermissions: View {
   private var modes: [HarnessModeOption] { think.info?.catalog?.modes ?? [] }
 
   var body: some View {
-    KitPage("Permissions", spacing: 22) {
+    KitPage("Permissions", spacing: 22, inTab: inTab) {
       choices
       AgentError(text: action.error)
       here
@@ -122,15 +123,9 @@ struct AgentPermissions: View {
     let access = AgentAccess.from(current.settings?.access)
     let computer = store.computers.first { $0.id == current.computerId }
     let reach = AccessReach.files(AccessReach.runs(access, agent: current, device: device?.name, can: device?.capabilities), device: device?.name, computer: computer.map { $0.id == sharedId ? "shared" : $0.kind == "vm" ? "own" : "" }, handle: current.handle)
-    let who = AgentLine.respond(current, device: device)
     return VStack(spacing: 0) {
       KitCaption("What it may do here")
       KitCard {
-        if AgentShortList.canAsk(store, current) {
-          AgentLink(symbol: "bubble.left", title: "Who it answers", value: who, id: "permissions-who") { AgentWhoPage(agent: current) }
-        } else {
-          KitRow("bubble.left", "Who it answers", value: who, end: .none)
-        }
         if !Readiness.runsOutside(current.harness) {
           KitRow("folder", "Files it can change", value: reach.value, sub: reach.path, end: .none)
         }

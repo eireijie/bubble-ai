@@ -1,26 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AtSign, AudioLines, BriefcaseBusiness, GitCommitHorizontal, Image as ImageIcon, Palette, ScrollText, Tag, UserPen } from "lucide-react";
+import { AtSign, BriefcaseBusiness, GitCommitHorizontal, MessageCircle, ScrollText, Tag, UserPen } from "lucide-react";
 import type { Agent } from "@bubble-ai/core";
 import { soulPath, soulTemplate } from "@bubble-ai/core/src/soul.ts";
 import { ApiError, api } from "../api.ts";
 import { useStore } from "../store.ts";
-import { href, type AgentTab } from "../router.ts";
-import { useAgentBackground } from "../chatBackground.ts";
+import { go, href, type AgentTab } from "../router.ts";
+import { mayShare } from "../agentShare.ts";
+import type { DeviceInfo } from "../devices.ts";
+import { ShareAgent } from "../components/ShareAgent.tsx";
 import { KitCard, PillButton } from "../components/kit.tsx";
 import { cx, timeAgo } from "../components/ui.tsx";
-import { useVoiceName } from "./AgentProfile.tsx";
+import { TellMe } from "./AgentBackground.tsx";
 import { merge } from "./files/doc/merge.ts";
 import { SaveBar } from "./SettingsParts.tsx";
-import { Group, HandleLine, ICON, InPlace, Line, Problem } from "./AgentSections.tsx";
+import { Group, HandleLine, ICON, InPlace, Line, Problem, TextRow, whoWord } from "./AgentSections.tsx";
 
 export type FullAgent = Agent & { instructions?: string };
 
-/** Personality: its look, who it is, how it works and how it sounds. Names save as you leave them; longer words have a page each. */
-export function PersonalityPart({ agent, canEdit, unsaved }: { agent: FullAgent; canEdit: boolean; unsaved: Partial<Record<AgentTab, boolean>> }) {
+/**
+ * Info: its name, what it does and its handle; how it works with you; what it may tell you and who it
+ * answers; then sharing it, connecting another app as it, and removing it. Names save as you leave
+ * them; longer words have a page each.
+ */
+export function InfoTab({ agent, device, canEdit, unsaved, onRemove }: { agent: FullAgent; device: DeviceInfo | undefined; canEdit: boolean; unsaved: Partial<Record<AgentTab, boolean>>; onRemove: () => void }) {
   const refreshAgents = useStore((s) => s.refreshAgents);
+  const members = useStore((s) => s.members);
+  const me = useStore((s) => s.me);
   const [error, setError] = useState<string | null>(null);
-  const bg = useAgentBackground(agent.id);
-  const voice = useVoiceName(agent);
+  const [canShare, setCanShare] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const share = useRef<HTMLSpanElement>(null);
+  // Share is there for whoever the hub lets share it (the same people who can change it)
+  useEffect(() => {
+    let on = true;
+    if (canEdit) void mayShare(agent.id).then((may) => on && setCanShare(may));
+    return () => {
+      on = false;
+    };
+  }, [agent.id, canEdit]);
   const to = (tab: AgentTab) => href({ view: "agents", agentId: agent.id, tab });
   const save = async (patch: object) => {
     setError(null);
@@ -32,17 +49,10 @@ export function PersonalityPart({ agent, canEdit, unsaved }: { agent: FullAgent;
       throw e;
     }
   };
-  const background = !bg ? "Default" : bg.kind === "none" ? "None" : bg.kind === "photo" ? "Photo" : "Colour";
   const draft = (tab: AgentTab) => (unsaved[tab] ? <span className="text-st-needs">Not saved</span> : undefined);
   return (
     <>
-      <Group label="Look">
-        <KitCard>
-          <Line icon={<Palette {...ICON} />} label="Bubble" value={agent.settings.appearance?.photo ? "Photo" : undefined} to={canEdit ? to("look") : undefined} />
-          <Line icon={<ImageIcon {...ICON} />} label="Chat background" value={background} to={canEdit ? to("wallpaper") : undefined} />
-        </KitCard>
-      </Group>
-      <Group label="Who it is">
+      <Group>
         <KitCard>
           <Line icon={<Tag {...ICON} />} label="Name" value={canEdit ? undefined : agent.name}>
             {canEdit && (
@@ -66,13 +76,48 @@ export function PersonalityPart({ agent, canEdit, unsaved }: { agent: FullAgent;
         </KitCard>
       </Group>
       <Problem text={error} />
-      <Group label="How it works with you">
+      <Group>
         <KitCard>
           <Line icon={<ScrollText {...ICON} />} label="Instructions" value={draft("instructions")} to={to("instructions")} />
           <Line icon={<UserPen {...ICON} />} label="SOUL.md" sub="Its character, in its own words" value={draft("soul")} to={to("soul")} />
-          <Line icon={<AudioLines {...ICON} />} label="Voice" value={voice} to={canEdit ? to("voice") : undefined} />
         </KitCard>
       </Group>
+      <Group>
+        <KitCard>
+          <TellMe agent={agent} />
+          <Line icon={<MessageCircle {...ICON} />} label="Who it answers" value={whoWord(agent, device, me ? { id: me.user.id, role: me.role } : null, members)} to={to("access")} />
+        </KitCard>
+      </Group>
+      {canEdit && (
+        <>
+          <Group>
+            <KitCard>
+              {canShare && (
+                <span ref={share} className="block">
+                  <TextRow onClick={() => setSharing(true)}>Share {agent.name}</TextRow>
+                </span>
+              )}
+              <TextRow onClick={() => go({ view: "agents", agentId: agent.id, tab: "connect" })}>Connect another app</TextRow>
+            </KitCard>
+          </Group>
+          <Group>
+            <KitCard>
+              <TextRow bad onClick={onRemove}>
+                Remove {agent.name}
+              </TextRow>
+            </KitCard>
+          </Group>
+        </>
+      )}
+      {sharing && (
+        <ShareAgent
+          agent={agent}
+          onClose={() => {
+            setSharing(false);
+            share.current?.querySelector("button")?.focus();
+          }}
+        />
+      )}
     </>
   );
 }

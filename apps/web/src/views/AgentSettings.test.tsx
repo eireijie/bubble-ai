@@ -17,7 +17,7 @@ import { SettingsDialogContext } from "../components/SettingsDialog.tsx";
 import type { DeviceInfo } from "../devices.ts";
 import { useStore } from "../store.ts";
 import type { AgentTab } from "../router.ts";
-import { AgentDetail } from "./AgentSettings.tsx";
+import { AgentAppPop, AgentDetail } from "./AgentSettings.tsx";
 import { appBlock } from "./AgentThinking.tsx";
 import { computerRow } from "./AgentShort.tsx";
 
@@ -25,107 +25,96 @@ const scout = { id: "a1", workspaceId: "ws", name: "Scout", handle: "scout", har
 const mac = (more: object = {}) => ({ id: "mac", name: "MacBook Air", mine: true, online: true, agents: [], ownerId: "u1", harnesses: [{ id: "claude-code", version: "2", models: [{ id: "fable", label: "Fable" }, { id: "opus", label: "Opus" }], efforts: ["low", "medium", "high", "xhigh", "max"], accounts: { default: true } }], capabilities: { platform: "darwin", arch: "arm64", screen: { ok: false, detail: "" }, vm: { ok: false, detail: "" }, window: { ok: true, detail: "" }, fullAccess: false, files: true }, ...more }) as unknown as DeviceInfo;
 const user = (role: "owner" | "guest") => ({ user: { id: "u1", name: "Maya" }, role, workspace: { id: "ws", name: "Bakery" } }) as never;
 const popup = (node: ReactElement) => createElement(SettingsDialogContext.Provider, { value: { close: () => {}, size: "agent" as const } }, node);
-const draw = (tab: AgentTab | null, o: { agent?: Agent; nodes?: DeviceInfo[]; desktop?: boolean } = {}) => {
-  const node = createElement(AgentDetail, { agent: o.agent ?? scout, nodes: o.nodes ?? [mac()], tab });
-  return renderToStaticMarkup(o.desktop === false ? node : popup(node));
-};
+const draw = (tab: AgentTab | null, o: { agent?: Agent; nodes?: DeviceInfo[] } = {}) => renderToStaticMarkup(createElement(AgentDetail, { agent: o.agent ?? scout, nodes: o.nodes ?? [mac()], tab }));
 const words = (html: string) => html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, "|").replace(/&#x27;/g, "'").replace(/\|+/g, "|");
+/** The open tab's page, on its own. */
+const page = (html: string) => html.split('role="tabpanel"').find((p) => p.includes('class="pt-page"') && !/^[^>]*inert/.test(p)) ?? "";
 const icons = (html: string) => [...html.matchAll(/kit-row-icon"><svg[^>]*class="lucide ([^"]+)"/g)].map((m) => m[1]);
 
 beforeEach(() => useStore.setState({ me: user("owner"), agents: [scout], channels: [], computers: [], members: [], approvals: {}, live: {} } as never));
 
 describe("the profile", () => {
-  it("says who it is, what it thinks with, where it works and what it knows, with no two icons alike", () => {
+  it("says who it is and what you can do with it, over ten tabs with one open", () => {
     const html = draw(null);
+    expect(words(html)).toContain("Scout|Claude Code");
+    for (const label of ["Close", "Message", "Call", "Computer", "Sessions", "Change Scout's look"]) expect(html, label).toContain(`aria-label="${label.replace("'", "&#x27;")}"`);
+    expect(words(html)).toContain("Info|Model|Computer|Permissions|Memory|Apps|Routines|Files|Look|Activity");
+    expect(html.match(/role="tab"/g)).toHaveLength(10);
+    expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
+    // the other nine pages are out of reach, and empty until they're beside the open one
+    expect(html.match(/role="tabpanel"[^>]*inert=""[^>]*class="pt-page"><\/div>/g)).toHaveLength(9);
+  });
+
+  it("has what it is, how it works with you and who it answers on Info, with no two icons alike", () => {
+    const html = page(draw(null));
     const text = words(html);
-    for (const w of ["Scout", "Claude Code", "Message", "Edit", "Thinking", "Model|Opus", "Effort", "Permissions", "Where it works", "Runs on|MacBook Air", "Watching", "What it knows", "Memory", "Apps and skills", "Routines", "All settings"]) expect(text, w).toContain(w);
+    for (const w of ["Name", "What it does", "Handle", "Instructions", "SOUL.md", "Tell me", "Who it answers|Only", "Connect another app", "Remove Scout"]) expect(text, w).toContain(w);
     expect(new Set(icons(html)).size).toBe(icons(html).length);
-    expect(icons(html).length).toBeGreaterThan(8);
-    // the effort changes right there, on the app's own levels
-    expect(html).toMatch(/role="radiogroup" aria-label="Effort"/);
-    expect(text).toContain("Low|Medium|High|Extra|Max");
-    expect(html).toMatch(/aria-checked="true"[^>]*>High</);
-    // notifications moved into its settings
-    expect(text).not.toMatch(/Notify|Notifications/);
   });
 
-  it("claims nothing before it knows: no levels and no counts for an app that hasn't said", () => {
-    const text = words(draw(null, { nodes: [mac({ harnesses: [], online: false })] }));
-    expect(text).not.toContain("Effort");
-    expect(text).not.toMatch(/\b0\b/);
-    expect(text).toContain("MacBook Air is offline.");
-    expect(text).toContain("See computers");
+  it("changes the model, effort and speed right on the Model tab, on the app's own levels", () => {
+    const html = page(draw("model"));
+    expect(html).toMatch(/role="slider"[^>]*aria-label="Effort"[^>]*aria-valuemax="4"[^>]*aria-valuenow="2"[^>]*aria-valuetext="High"/);
+    expect(html).toMatch(/role="radiogroup" aria-label="Model"/);
+    expect(html).toMatch(/aria-checked="true"[^>]*><span[^>]*><span[^>]*>Opus</);
+    expect(words(html)).toContain("Runs on|Claude Code");
+    expect(words(html)).toContain("Everything else in Claude Code|Opens Claude Code itself, as Scout");
   });
 
-  it("opens the effort levels when there are more than fit", () => {
-    const many = mac({ harnesses: [{ id: "claude-code", version: "2", models: [{ id: "opus", label: "Opus" }], efforts: ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] }] });
-    const html = draw(null, { nodes: [many] });
-    expect(html).not.toMatch(/aria-label="Effort"/);
-    expect(words(html)).toContain("Effort|High");
+  it("claims nothing before it knows: no levels for an app that hasn't said, and what's wrong at the top", () => {
+    const html = draw("model", { nodes: [mac({ harnesses: [], online: false })] });
+    expect(html).not.toContain('role="slider"');
+    expect(words(html)).toContain("MacBook Air is offline.");
+    expect(words(html)).toContain("See computers");
   });
 
   it("shows a guest what's set, with nothing to change", () => {
     useStore.setState({ me: user("guest") } as never);
-    const html = draw(null);
-    expect(words(html)).not.toContain("|Edit|");
-    expect(html).not.toMatch(/aria-label="Effort"/);
-    expect(words(html)).toContain("Effort|High");
+    const html = draw("model");
+    expect(words(page(html))).toContain("Model|Opus|Effort|High");
+    expect(html).not.toMatch(/role="slider"|role="radio"|role="switch"/);
+    expect(words(draw(null))).not.toContain("Remove Scout");
+    expect(draw(null)).not.toContain('aria-label="Sessions"');
+  });
+
+  it("shows values alone to people who can't change them, and says whose device holds it", () => {
+    const theirs = mac({ mine: false, shared: false, ownerId: "u2", ownerName: "Sam" });
+    for (const tab of ["settings", "model", "permissions", "look"] as const) {
+      const html = draw(tab, { nodes: [theirs] });
+      expect(words(html), tab).toContain("Only Sam can change Scout, because it runs on MacBook Air.");
+      expect(page(html), tab).not.toMatch(/role="switch"|<select|<input|role="slider"|role="radio"/);
+    }
+    expect(words(draw("settings", { nodes: [theirs] }))).not.toContain("Remove Scout");
   });
 });
 
-describe("its settings", () => {
-  it("has its places down the left, the app it runs on at the bottom, and the open one marked", () => {
-    const html = draw("model");
-    expect(words(html)).toContain("Personality|Thinking|Permissions|Knowledge|Computers|Notifications|Claude Code");
-    expect(html).toMatch(/aria-current="page"[^>]*><svg[^>]*lucide-sparkles/);
-    expect(html).toContain('aria-label="More for Scout"');
+describe("a page inside a tab", () => {
+  it("has its name and the way back to the tab, which waits under it", () => {
+    for (const [tab, title] of [["access", "Who it answers"], ["instructions", "Instructions"], ["harness", "Claude Code"], ["wallpaper", "Chat background"], ["connect", "Connect another app"]] as const) {
+      const html = draw(tab);
+      expect(html, tab).toMatch(new RegExp(`aria-label="Back"[\\s\\S]*<h1>${title}</h1>`));
+      expect(html, tab).toMatch(/<div class="pt" hidden="">/);
+      expect(html, tab).not.toContain('class="ap-head"');
+    }
+    // a tab has no page over it
+    expect(draw("model")).toMatch(/<div class="as-body" hidden=""><\/div>/);
   });
 
-  it("opens All settings on the first place on desktops, and on the list of places on phones", () => {
-    expect(draw("more")).toMatch(/<h1>Personality<\/h1>/);
-    const phone = draw("more", { desktop: false });
-    expect(phone).toContain("as-nav");
-    expect(phone).toMatch(/<div class="as-main" hidden="">/);
-    // a place on a phone is its own page, without the list
-    expect(draw("model", { desktop: false })).not.toContain("as-nav");
-    expect(draw("model", { desktop: false })).toContain('aria-label="Back"');
+  it("gives the app it runs on a pop-up of its own, with nothing else in it", () => {
+    const html = popup(createElement(AgentAppPop, { agent: scout, nodes: [mac()] }));
+    const text = renderToStaticMarkup(html);
+    expect(text).toMatch(/<h1>Claude Code<\/h1>/);
+    expect(text).not.toMatch(/role="tab"|aria-label="Back"|ap-head/);
   });
 
-  it("shows the model in one row that opens them all, and a way into the app itself", () => {
-    const html = draw("model");
-    expect(html).toContain('aria-haspopup="menu" aria-expanded="false" aria-label="Model, Opus"');
-    expect(words(html)).toContain("Everything else in Claude Code|Opens Claude Code itself, as Scout|Open its settings");
-  });
-
-  it("says why instead of a dead button when the app can't be opened", () => {
+  it("says why instead of a dead row when the app can't be opened", () => {
     const text = words(draw("model", { nodes: [mac({ online: false })] }));
     expect(text).toContain("Everything else in Claude Code|MacBook Air is offline");
-    expect(text).not.toContain("Open its settings");
     expect(appBlock(scout, mac())).toBeNull();
     expect(appBlock(scout, mac({ mine: false, ownerName: "Sam" }))).toBe("Only Sam can open it, on MacBook Air");
     expect(appBlock({ ...scout, computerId: "vm", settings: { runIn: "computer" } }, mac())).toBe("It runs inside Scout's own computer");
     expect(appBlock({ ...scout, harness: "grok" }, mac())).toBe("Grok has no settings of its own to open");
     expect(appBlock({ ...scout, nodeId: null }, undefined)).toBe("It has no computer to run on yet");
-  });
-
-  it("shows values alone to people who can't change them, and says whose device holds it", () => {
-    const theirs = mac({ mine: false, shared: false, ownerId: "u2", ownerName: "Sam" });
-    for (const tab of ["settings", "model", "permissions"] as const) {
-      const html = draw(tab, { nodes: [theirs] });
-      expect(words(html), tab).toContain("Only Sam can change Scout, because it runs on MacBook Air.");
-      const page = html.slice(html.indexOf('class="as-main"'));
-      expect(page, tab).not.toMatch(/role="switch"|<select|<input|aria-pressed|role="radio"/);
-    }
-    // nothing to remove or connect either
-    expect(words(draw("settings", { nodes: [theirs] }))).not.toContain("Remove Scout");
-  });
-
-  it("goes back from a page to the place it's in", () => {
-    expect(draw("access")).toMatch(/aria-label="Back"[\s\S]*<h1>Who it answers<\/h1>/);
-    expect(draw("harness")).toMatch(/<h1>Claude Code<\/h1>/);
-    expect(draw("runs")).toMatch(/<h1>Recent work<\/h1>/);
-    // off the "…": no place is marked
-    expect(draw("runs")).not.toContain('aria-current="page"');
   });
 });
 

@@ -101,19 +101,18 @@ describe("hash routing", () => {
     expect(router.appHashBeforeSettings()).toBe("#/passwords/v1");
   });
 
-  it("keeps an agent's profile under its settings, and none under settings opened from anywhere else", () => {
+  it("keeps an agent's profile under the app it runs on, and none under one opened from anywhere else", () => {
     router.go({ view: "chat", channelId: "ch1", threadId: null });
-    router.go({ view: "agents", agentId: "agt1", tab: "model" });
+    router.go({ view: "agents", agentId: "agt1", tab: "app" });
     expect(router.profileUnder()).toBeNull();
     router.go({ view: "chat", channelId: "ch1", threadId: null });
-    router.go({ view: "agents", agentId: "agt1", tab: "overview" });
+    router.go({ view: "agents", agentId: "agt1", tab: "model" });
     // the profile itself is the panel, not something under it
     expect(router.profileUnder()).toBeNull();
-    router.go({ view: "agents", agentId: "agt1", tab: "model" });
-    router.go({ view: "agents", agentId: "agt1", tab: "permissions" });
-    expect(router.profileUnder()).toBe("#/agents/agt1/overview");
-    // another agent's settings aren't over this one's profile
-    router.go({ view: "agents", agentId: "agt2", tab: "model" });
+    router.go({ view: "agents", agentId: "agt1", tab: "app" });
+    expect(router.profileUnder()).toBe("#/agents/agt1/model");
+    // another agent's app isn't over this one's profile
+    router.go({ view: "agents", agentId: "agt2", tab: "app" });
     expect(router.profileUnder()).toBeNull();
   });
 
@@ -129,16 +128,16 @@ describe("hash routing", () => {
     remove();
   });
 
-  it("sizes pop-ups: large for the busy places, medium for lists, an agent's settings its own size, Needs you a list too", () => {
+  it("sizes pop-ups: large for the busy places, medium for lists, the app an agent runs on its own size, Needs you a list too", () => {
     const size = (hash: string) => router.popupSize(router.parseRoute(hash));
     for (const hash of ["#/settings/voice", "#/settings/agents", "#/computers", "#/tasks"]) expect(size(hash), hash).toBe("large");
     // your Profile, the settings home: its own two-column pop-up
     expect(size("#/settings")).toBe("account");
     // Connect apps (round 8): its own 940 × 690 glass pop-up
     for (const hash of ["#/marketplace", "#/marketplace/apps", "#/connectors", "#/skills"]) expect(size(hash), hash).toBe("apps");
-    // one agent's profile and its screen sit beside the chat; everything else of an agent's is its settings, 880 × 820
-    for (const hash of ["#/agents/agt1", "#/agents/agt1/overview", "#/agents/agt1/screen"]) expect(size(hash), hash).toBe("profile");
-    for (const hash of ["#/agents/agt1/more", "#/agents/agt1/look", "#/agents/agt1/settings", "#/agents/agt1/model", "#/agents/agt1/permissions", "#/agents/agt1/knowledge", "#/agents/agt1/notifications"]) expect(size(hash), hash).toBe("agent");
+    // an agent's profile, every tab of it, sits beside the chat; the app it runs on is a terminal, 880 × 820
+    for (const hash of ["#/agents/agt1", "#/agents/agt1/overview", "#/agents/agt1/screen", "#/agents/agt1/look", "#/agents/agt1/model", "#/agents/agt1/instructions"]) expect(size(hash), hash).toBe("profile");
+    expect(size("#/agents/agt1/app")).toBe("agent");
     for (const hash of ["#/agents", "#/help", "#/about"]) expect(size(hash), hash).toBe("medium");
     // the December 2026 boards: Working now and Community are roomy, one computer's or device's page a sheet
     for (const hash of ["#/working", "#/marketplace/mods"]) expect(size(hash), hash).toBe("roomy");

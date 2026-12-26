@@ -318,7 +318,7 @@ struct ChannelView: View {
             try await store.send(text, in: channel.id, files: files, replyTo: replyTo)
           }, onModelCommand: store.dmAgent(current).map { _ in { showRun = true } },
           onCall: canCall && store.call == nil ? { startCall() } : nil, callName: store.dmAgent(current)?.name,
-          onFocus: { on in withAnimation(Motion.pick(Motion.soft, reduceMotion)) { typing = on } })
+          onFocus: { on in withAnimation(Motion.pick(Motion.soft, reduceMotion)) { typing = on } }, models: true)
     // another chat in this view gets a box of its own: this one's words belong to this one's draft
     .id(channel.id)
     .tourTarget("composer")
@@ -687,9 +687,9 @@ struct ThreadScreen: View {
       VStack(spacing: 6) {
         if let ch = channel, sessionAgent == nil || store.role == "guest" || !store.work.loaded { ActivityPill(channel: ch, thread: ref.rootId) }
         VStack(alignment: .leading, spacing: 0) {
-          Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? sessionAgent.map { "Message \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count) { text, files, replyTo in
+          Composer(placeholder: handoffAgent.map { "Reply to \($0.name)" } ?? sessionAgent.map { "Message \($0.name)" } ?? "Reply…", channelId: ref.channelId, thread: ref.rootId, refresh: replies.count, send: { text, files, replyTo in
             try await store.send(text, in: ref.channelId, thread: ref.rootId, files: files, replyTo: replyTo)
-          }
+          }, models: sessionAgent != nil)
           .id(ref)
         }
       }
@@ -1225,6 +1225,8 @@ struct Composer: View {
   var callName: String? = nil
   /** told when the field gains or loses focus (the chat tucks its extras away while you type) */
   var onFocus: (Bool) -> Void = { _ in }
+  /** its agent's model sits in the box, to change here (an agent's own chat) */
+  var models = false
   @State private var dictation = Dictation()
   @State private var dictationBase = ""
   @State private var text = ""
@@ -1338,6 +1340,10 @@ struct Composer: View {
           .padding(.horizontal, 6)
           .frame(minHeight: 40)
           .accessibilityIdentifier("composer-field")
+        // your words need the room: it's back once the box is empty again
+        if models, empty, !dictation.active, replyTarget == nil, let agent = chatAgent, AgentHold.canEdit(store, agent), !Readiness.runsOutside(agent.harness) {
+          AgentModelChip(agent: agent)
+        }
         if (empty || dictation.active) && !callLive {
           Button {
             if !dictation.active { dictationBase = text }

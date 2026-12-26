@@ -1,85 +1,67 @@
 import SwiftUI
 
 /**
- * Thinking (the PhoneThinking drawing): the model, how hard it thinks, its faster tier and the app's
- * own settings. All of it is what the app reports where the agent runs; what it hasn't said isn't shown.
+ * Model (a tab of the profile): the card with its effort and fast mode, the models under it, which app it
+ * runs on and that app's own settings. All of it is what the app reports where the agent runs; what it
+ * hasn't said isn't shown.
  */
-struct AgentThinkingPage: View {
+struct AgentModelTab: View {
   @Environment(Store.self) private var store
   var agent: Agent
   @State private var think = AgentThink()
-  @State private var menu = false
-  @State private var more = false
-  @State private var typing = false
-  @State private var changingApp = false
-  @State private var run = RunInfo()
 
-  private var current: Agent { store.agent(agent.id) ?? agent }
-  private var canEdit: Bool { AgentHold.canEdit(store, current) }
-  private var outside: Bool { Readiness.runsOutside(current.harness) }
-  private var app: String { HarnessChoice.label(current.harness) }
-  private var dmChannel: Channel? { store.channels.first { $0.isDM && store.dmAgent($0)?.id == current.id } }
+  private var canEdit: Bool { AgentHold.canEdit(store, agent) }
+  private var outside: Bool { Readiness.runsOutside(agent.harness) }
+  private var app: String { HarnessChoice.label(agent.harness) }
 
   var body: some View {
-    KitPage("Thinking", spacing: 22, trailing: {
+    AgentTabScroll(spacing: 18) {
       if canEdit && !outside {
-        CircleButton(symbol: "ellipsis", label: "More", id: "thinking-more") { more = true }
+        VStack(spacing: 0) {
+          AgentModelCard(agent: agent, think: think).background(RoundedRectangle(cornerRadius: Kit.radius, style: .continuous).fill(Kit.card))
+          unknown
+        }
+        AgentModelRows(agent: agent, think: think, short: true).padding(5)
+          .background(RoundedRectangle(cornerRadius: Kit.radius, style: .continuous).fill(Kit.card))
       } else {
-        Color.clear.frame(width: 44, height: 44)
+        KitCard {
+          KitRow("sparkles", "Model", value: think.loaded || agent.model != nil ? AgentModelList.value(agent, think.info) : "", end: .none)
+          if !outside, !AgentModelList.offered(think.info, agent.model).efforts.isEmpty {
+            KitRow("gauge.with.dots.needle.50percent", "Effort", value: think.effort(agent).map(AgentModelList.effortFull) ?? "Automatic", end: .none)
+          }
+        }
       }
-    }) {
-      KitCard { AgentModelRow(agent: current, think: think, canEdit: canEdit, open: $menu) }
-      if !outside { parts }
       AgentError(text: think.action.error)
-      if let why = think.loadError {
-        AgentError(text: why)
-        KitPill(title: "Try again") { Task { await think.load(store, agent.id) } }.padding(.horizontal, 16)
-      }
+      parts
     }
-    .kitDrop(isOpen: $more, label: "More") {
-      KitMenuRow("character.cursor.ibeam", "Type a model's name") { more = false; typing = true }.accessibilityIdentifier("model-type")
-      KitMenuRow("arrow.left.arrow.right", "Change app", chevron: true) { more = false; changingApp = true }.accessibilityIdentifier("agent-harness")
+    .task(id: AgentThink.key(agent)) { await think.load(store, agent.id) }
+  }
+
+  /** its own effort isn't one this model has */
+  @ViewBuilder private var unknown: some View {
+    let offer = AgentModelList.offered(think.info, agent.model)
+    if let mine = agent.settings?.effort, !mine.isEmpty, !offer.efforts.isEmpty, !offer.efforts.contains(mine) {
+      note("\(offer.model.map(AgentModelList.name(of:)) ?? "This model") has no \(AgentModelList.effortFull(mine)), so it uses its usual one.")
     }
-    .modifier(AgentModelDrop(agent: current, think: think, open: $menu))
-    .navigationDestination(isPresented: $typing) { AgentTypeModelPage(agent: current, think: think) }
-    .navigationDestination(isPresented: $changingApp) {
-      HarnessPicker(agent: current, info: run).task { if let dm = dmChannel { await run.load(store, agent: current, channel: dm.id, thread: nil) } }
-    }
-    .task(id: AgentThink.key(current)) { await think.load(store, agent.id) }
   }
 
   @ViewBuilder private var parts: some View {
-    let offer = AgentModelList.offered(think.info, current.model)
     let options = think.info?.catalog?.options ?? []
     let quick = options.filter { $0.id == "alwaysThinkingEnabled" }
     let rest = options.filter { $0.id != "alwaysThinkingEnabled" }
-    let device = store.nodes.first { $0.id == current.nodeId }
-    if think.loaded, think.loadError == nil, AgentModelList.options(think.info).isEmpty {
-      note(current.nodeId == nil ? "Its models show once it has a computer." : device.map { $0.online ? "\($0.name) hasn't said which models \(app) has." : "\($0.name) is offline." } ?? "No models reported yet.")
-    }
-    if !offer.efforts.isEmpty {
-      VStack(spacing: 0) {
-        KitCaption(think.effort(current) == nil ? "Effort: Automatic" : "Effort")
-        AgentEffortBar(agent: current, think: think, canEdit: canEdit)
-        if let mine = current.settings?.effort, !mine.isEmpty, !offer.efforts.contains(mine) {
-          note("\(offer.model.map(AgentModelList.name(of:)) ?? "This model") has no \(AgentLine.effort(mine)), so it uses its usual one.")
-        }
+    KitCard {
+      if canEdit && !outside {
+        AgentLink(symbol: "apple.terminal", title: "Runs on", value: app, id: "agent-harness") { AgentAppPage(agent: agent) }
+      } else {
+        KitRow("apple.terminal", "Runs on", value: app, end: .none)
+      }
+      if !outside {
+        ForEach(quick) { optionRow($0, icons: true) }
+        KitRow("slider.horizontal.3", "Everything else in \(app)", sub: AgentLine.ownSettings(agent.harness), minHeight: 62) { EmptyView() }
+          .accessibilityElement(children: .combine).accessibilityIdentifier("agent-app")
       }
     }
-    if offer.model?.fast != nil || !quick.isEmpty {
-      VStack(spacing: 0) {
-        KitCaption("Speed")
-        KitCard {
-          if let fast = offer.model?.fast {
-            KitSwitch("bolt", "Fast mode", sub: AgentModelList.fastWords(fast.description),
-                      isOn: Binding(get: { current.settings?.fast == true }, set: { think.setFast(store, current, $0) }))
-              .disabled(!canEdit || think.action.busy).accessibilityIdentifier("model-fast")
-          }
-          ForEach(quick) { optionRow($0, icons: true) }
-        }
-      }
-    }
-    if !rest.isEmpty {
+    if !outside, !rest.isEmpty {
       VStack(spacing: 0) {
         KitCaption("More in \(app)")
         // rows get icons only when every one of them has its own
@@ -95,9 +77,22 @@ struct AgentThinkingPage: View {
   }
 
   private func optionRow(_ option: HarnessOptionItem, icons: Bool) -> some View {
-    AgentOptionRow(option: option, value: current.settings?.harnessSettings?[option.id], icon: icons ? AgentOptionWords.icon(option.id) : nil,
-                   canEdit: canEdit) { think.setOption(store, current, option.id, $0) }
+    AgentOptionRow(option: option, value: agent.settings?.harnessSettings?[option.id], icon: icons ? AgentOptionWords.icon(option.id) : nil,
+                   canEdit: canEdit) { think.setOption(store, agent, option.id, $0) }
       .disabled(think.action.busy)
+  }
+}
+
+/** Changing the app it runs on. */
+struct AgentAppPage: View {
+  @Environment(Store.self) private var store
+  var agent: Agent
+  @State private var run = RunInfo()
+
+  var body: some View {
+    HarnessPicker(agent: agent, info: run).task {
+      if let dm = store.channels.first(where: { $0.isDM && store.dmAgent($0)?.id == agent.id }) { await run.load(store, agent: agent, channel: dm.id, thread: nil) }
+    }
   }
 }
 

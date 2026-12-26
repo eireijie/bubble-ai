@@ -3,7 +3,7 @@ import type { Agent, HarnessCatalog } from "@bubble-ai/core";
 
 vi.mock("./theme.ts", () => ({ motionReduced: () => false, useMotionReduced: () => false }));
 import { CLAUDE_MODES } from "../../../packages/adapters/src/claude-code.ts";
-import { PAGE_TITLE, SECTIONS, agentPlace, distinct, effortWord, fastWords, heldBy, modeBlock, modeValue, modelList, modelValue, modelWords, offered, watchingCount } from "./agentPages.ts";
+import { PAGE_TITLE, PROFILE_TABS, TAB_ROUTE, agentPlace, distinct, effortWord, fastWords, heldBy, modeBlock, modeValue, modelList, modelValue, modelWords, offered } from "./agentPages.ts";
 import { AGENT_TABS } from "./router.ts";
 import type { DeviceInfo } from "./devices.ts";
 
@@ -20,32 +20,34 @@ const codex: HarnessCatalog = { harness: "codex", version: "1", efforts: ["low",
 const info = (catalog: HarnessCatalog | null, models: { id: string; label: string }[] | null = null) => ({ catalog, models });
 const mac = { id: "mac", name: "MacBook Air", mine: true, online: true, capabilities: { fullAccess: false } } as unknown as DeviceInfo;
 
-describe("an agent's pages", () => {
-  it("lands every old address in one of the seven places, on a page with a name", () => {
-    const at = Object.fromEntries(AGENT_TABS.map((t) => [t, agentPlace(t)]));
+describe("an agent's profile", () => {
+  it("lands every address on one of the ten tabs, or a page inside one", () => {
+    const tabs = PROFILE_TABS.map(([t]) => t);
+    expect(tabs).toHaveLength(10);
     for (const t of AGENT_TABS) {
-      const p = at[t]!;
-      if (t === "overview") expect(p.at).toBe("profile");
-      else if (t === "screen") expect(p.at).toBe("screen");
-      else if (t === "more" || t === "remove") expect(p).toEqual({ at: "list", removing: t === "remove" });
-      else {
-        if (p.at !== "settings") throw new Error(`${t} has no place`);
-        if (p.section) expect(SECTIONS).toContain(p.section);
-        if (p.page && p.page !== "app") expect(PAGE_TITLE[p.page], t).toBeTruthy();
-        // a page off the "…" by its name is still a page
-        if (!p.section) expect(p.page, t).toBeTruthy();
+      const p = agentPlace(t);
+      if (t === "screen") {
+        expect(p).toEqual({ at: "screen" });
+        continue;
       }
+      if (p.at !== "tab") throw new Error(`${t} has no tab`);
+      expect(tabs, t).toContain(p.tab);
+      expect(p.page, t).toBe(t in PAGE_TITLE ? t : null);
+      expect(p.removing, t).toBe(t === "remove");
     }
-    expect(at.effort).toEqual({ at: "settings", section: "model", page: null });
-    expect(at.role).toEqual({ at: "settings", section: "settings", page: null });
-    expect(at.device).toEqual({ at: "settings", section: "computer", page: null });
-    expect(at.background).toEqual({ at: "settings", section: "notifications", page: null });
-    expect(at.memory).toEqual({ at: "settings", section: "knowledge", page: "notes" });
-    expect(at.skills).toEqual({ at: "settings", section: "knowledge", page: "apps" });
-    expect(at.runs).toEqual({ at: "settings", section: null, page: "runs" });
-    // Routines isn't added here: its address opens Knowledge
-    expect(agentPlace("routines", ["routines"])).toEqual({ at: "settings", section: "knowledge", page: null });
-    expect(agentPlace(null)).toEqual({ at: "profile" });
+    // a tab's own address opens that tab, with nothing over it
+    for (const t of tabs) expect(agentPlace(TAB_ROUTE[t]), t).toEqual({ at: "tab", tab: t, page: null, removing: false });
+    expect(agentPlace(null)).toEqual({ at: "tab", tab: "info", page: null, removing: false });
+  });
+
+  it("keeps old links working: what they showed is on the tab they open", () => {
+    const tab = (t: (typeof AGENT_TABS)[number]) => {
+      const p = agentPlace(t);
+      return p.at === "tab" ? p.tab : null;
+    };
+    expect(["settings", "more", "role", "notifications"].map((t) => tab(t as never))).toEqual(["info", "info", "info", "info"]);
+    expect([tab("effort"), tab("harness"), tab("device"), tab("memory"), tab("knowledge"), tab("skills")]).toEqual(["model", "model", "computer", "memory", "memory", "apps"]);
+    expect([tab("watches"), tab("background"), tab("voice"), tab("wallpaper"), tab("access")]).toEqual(["routines", "routines", "look", "look", "info"]);
   });
 });
 
@@ -109,11 +111,7 @@ describe("permissions", () => {
   });
 });
 
-it("counts the apps it watches once each, and says nothing for none", () => {
-  const w = (app: string, paused = false) => ({ app, paused }) as never;
-  expect(watchingCount({ watching: [w("Gmail"), w("Gmail"), w("Slack"), w("Old", true)] } as never)).toBe("2 apps");
-  expect(watchingCount({ watching: [w("Gmail")] } as never)).toBe("1 app");
-  expect(watchingCount({ watching: [] } as never)).toBeUndefined();
-  expect(watchingCount(null)).toBeUndefined();
+it("tells rows that look alike from ones that don't", () => {
   expect(distinct([1, 2, 2])).toBe(false);
+  expect(distinct([1, 2])).toBe(true);
 });

@@ -7,6 +7,8 @@ import SwiftUI
 struct RoutinesView: View {
   @Environment(Store.self) private var store
   var agent: Agent
+  /** the Routines tab of its profile: a row makes a new one, and what it keeps up with by itself comes after */
+  var inTab = false
   @State private var creating = false
   @State private var editing: Routine?
   @State private var deleting: Routine?
@@ -17,10 +19,20 @@ struct RoutinesView: View {
   private var routines: [Routine] { store.routines.filter { $0.agentId == agent.id } }
 
   var body: some View {
-    AgentFrame(title: "Routines", subtitle: agent.name, trailing: {
+    AgentFrame(title: "Routines", subtitle: agent.name, inTab: inTab, trailing: {
       if store.canManage { CircleButton(symbol: "plus", label: "New routine", id: "routine-new") { creating = true } }
     }) {
-      if routines.isEmpty {
+      if inTab {
+        KitCard(inset: 16) {
+          ForEach(routines) { routine in
+            Button { acting = routine } label: { row(routine) }.buttonStyle(.plain).accessibilityIdentifier("routine-row")
+          }
+          if store.canManage {
+            Button { creating = true } label: { KitRow("plus", "Create a routine") }.buttonStyle(.plain).accessibilityIdentifier("routine-new")
+          }
+        }
+        AgentKeepsUp(agent: agent)
+      } else if routines.isEmpty {
         AgentCard {
           Text("No routines yet.").font(.system(size: 15)).foregroundStyle(Palette.text)
           Text("A routine is something \(agent.name) does on a schedule, like dinner ideas every Monday. Write the steps, or ask \(agent.name) to make one from a skill it knows.")

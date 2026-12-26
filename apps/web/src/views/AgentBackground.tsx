@@ -15,29 +15,26 @@ import { PickTime, changeFollowup, useReminderItems, whenText } from "../compone
 import { Group, ICON, Line, Problem, SELECT } from "./AgentSections.tsx";
 import { useAgentModels } from "./agentHooks.ts";
 
-/** Notifications: whether it may tell you things at all, then its checks on its own (when that's added). */
-export function NotificationsPart({ agent, nodes, checks, canEdit, onDirty, active }: { agent: Agent; nodes: DeviceInfo[]; /** the Background agents item is added */ checks: boolean; canEdit: boolean; onDirty?: (dirty: boolean) => void; active: boolean }) {
+/** Whether it may tell you things at all: a row on Info. */
+export function TellMe({ agent }: { agent: Agent }) {
   const dm = useStore((s) => s.channels.find((c) => c.kind === "dm" && c.name.endsWith(`:${agent.id}`)));
-  const owner = useStore((s) => s.me?.role === "owner");
   return (
-    <>
-      <Group>
-        <KitCard>
-          <Line icon={<Bell {...ICON} />} label="Tell me" sub={`When ${agent.name} finishes or needs you`} value={dm ? undefined : "Nothing to tell yet"}>
-            {dm && <Switch label={`Notifications from ${agent.name}`} on={dm.notify !== "mute"} onChange={(v) => void setChannelPrefs(dm, { notify: v ? "default" : "mute" })} />}
-          </Line>
-        </KitCard>
-      </Group>
-      {checks ? (
-        <BackgroundPanel agent={agent} device={nodes.find((n) => n.id === agent.nodeId)} active={active} canEdit={canEdit} onDirty={onDirty} />
-      ) : (
-        <Group label="Background checks">
-          <KitCard>
-            <Line icon={<RefreshCw {...ICON} />} label="Background agents" sub={owner ? "Add it first" : "Not added here yet"} to={owner ? href({ view: "marketplace", app: "m:background" }) : undefined} />
-          </KitCard>
-        </Group>
-      )}
-    </>
+    <Line icon={<Bell {...ICON} />} label="Tell me" sub={`When ${agent.name} finishes or needs you`} value={dm ? undefined : "Nothing to tell yet"}>
+      {dm && <Switch label={`Notifications from ${agent.name}`} on={dm.notify !== "mute"} onChange={(v) => void setChannelPrefs(dm, { notify: v ? "default" : "mute" })} />}
+    </Line>
+  );
+}
+
+/** Its checks on its own, when that's added here; else the way to add it. */
+export function BackgroundPart({ agent, nodes, added, canEdit, onDirty, active }: { agent: Agent; nodes: DeviceInfo[]; /** the Background agents item is added */ added: boolean; canEdit: boolean; onDirty?: (dirty: boolean) => void; active: boolean }) {
+  const owner = useStore((s) => s.me?.role === "owner");
+  if (added) return <BackgroundPanel agent={agent} device={nodes.find((n) => n.id === agent.nodeId)} active={active} canEdit={canEdit} onDirty={onDirty} />;
+  return (
+    <Group label="Background checks">
+      <KitCard>
+        <Line icon={<RefreshCw {...ICON} />} label="Background agents" sub={owner ? "Add it first" : "Not added here yet"} to={owner ? href({ view: "marketplace", app: "m:background" }) : undefined} />
+      </KitCard>
+    </Group>
   );
 }
 

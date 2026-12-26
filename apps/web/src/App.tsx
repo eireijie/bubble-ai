@@ -4,7 +4,7 @@ import { ChevronLeft } from "lucide-react";
 import { api, connectEvents, getToken, setToken } from "./api.ts";
 import { useStore } from "./store.ts";
 import { BackButton } from "./components/BackButton.tsx";
-import { closePopup, go, goBack, href, isAgentSettings, isDialogRoute, parseRoute, popupKey, popupSize, profileUnder, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
+import { closePopup, go, goBack, href, isAgentApp, isDialogRoute, parseRoute, popupKey, popupSize, profileUnder, routeForRole, appHashBeforeSettings, useRoute, type Route } from "./router.ts";
 import { useAppearance, type ModeChoice } from "./theme.ts";
 import { ChatList, NewChatPicker } from "./components/ChatList.tsx";
 import { Rail, homeChat, rememberChat } from "./components/Rail.tsx";
@@ -175,10 +175,10 @@ function Workspace() {
   const asked = routeForRole(useRoute(), me?.role);
   const phone = useIsPhone();
   // desktops: an agent's profile opens as a panel beside the chat (board ProfileSide), which stays usable
-  const profiled = !phone && asked.view === "agents" && !!asked.agentId && !isAgentSettings(asked);
+  const profiled = !phone && asked.view === "agents" && !!asked.agentId && !isAgentApp(asked);
   // desktops: most other places pop up over the page you were on (the chat), which stays under them
   const popped = !phone && isDialogRoute(asked) && !profiled;
-  // its settings pop up over that; a profile they were opened from stays beside the chat under them
+  // the app it runs on opens in a pop-up over that; the profile it was opened from stays beside the chat under it
   const beneath = popped ? profileUnder() : null;
   const under = popped || profiled ? routeForRole(parseRoute(appHashBeforeSettings()), me?.role) : asked;
   // desktops open on the chat you were last in (#/), never on a list of places
@@ -469,7 +469,7 @@ function Workspace() {
 function popupLabel(r: Route): string {
   switch (r.view) {
     case "agents":
-      return r.agentId ? "Agent settings" : "Agents";
+      return r.agentId ? "The app it runs on" : "Agents";
     case "computers":
       return "Computers";
     case "tasks":

@@ -30,7 +30,7 @@ final class AgentProfileTests: XCTestCase {
     let info = AgentModels(catalog: catalog)
     XCTAssertEqual(AgentModelList.value(try agent(), nil), "Automatic")
     XCTAssertEqual(AgentModelList.value(try agent(), info), "sol 6.1", "the app's default, when it says which")
-    XCTAssertEqual(AgentModelList.summary(try agent(model: "sol-6.1", settings: ##"{"effort":"xhigh"}"##), info), "sol 6.1, Extra")
+    XCTAssertEqual(AgentModelList.summary(try agent(model: "sol-6.1", settings: ##"{"effort":"xhigh"}"##), info), "sol 6.1, Extra High")
     XCTAssertEqual(AgentModelList.summary(try agent(model: "sol-6.1"), info), "sol 6.1, Medium", "the usual effort")
     // a model the list doesn't have shows as itself
     XCTAssertEqual(AgentModelList.value(try agent(model: "my-own"), info), "My Own")

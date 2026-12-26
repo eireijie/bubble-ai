@@ -12,10 +12,16 @@ struct AgentFrame<Trailing: View, Content: View>: View {
   /** an X instead of a back arrow, for sheets */
   var close = false
   var scrolls = true
+  /** one tab of an agent's profile: only what scrolls, the profile has the top bar */
+  var inTab = false
   @ViewBuilder var trailing: Trailing
   @ViewBuilder var content: Content
 
   var body: some View {
+    if inTab { AgentTabScroll(spacing: 14) { content } } else { page }
+  }
+
+  private var page: some View {
     VStack(spacing: 0) {
       ZStack {
         VStack(spacing: 1) {
@@ -52,8 +58,8 @@ struct AgentFrame<Trailing: View, Content: View>: View {
 }
 
 extension AgentFrame where Trailing == EmptyView {
-  init(title: String, subtitle: String? = nil, close: Bool = false, scrolls: Bool = true, @ViewBuilder content: () -> Content) {
-    self.init(title: title, subtitle: subtitle, close: close, scrolls: scrolls, trailing: { EmptyView() }, content: content)
+  init(title: String, subtitle: String? = nil, close: Bool = false, scrolls: Bool = true, inTab: Bool = false, @ViewBuilder content: () -> Content) {
+    self.init(title: title, subtitle: subtitle, close: close, scrolls: scrolls, inTab: inTab, trailing: { EmptyView() }, content: content)
   }
 }
 

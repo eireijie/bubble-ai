@@ -2,9 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { Agent, AgentWatching } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useStore } from "../store.ts";
-import { Eye } from "lucide-react";
-import { KitCard, PillButton, Switch } from "../components/kit.tsx";
-import { Group, ICON, Line, Problem } from "./AgentSections.tsx";
+import { KitCard, PillButton } from "../components/kit.tsx";
+import { Group, Line, Problem } from "./AgentSections.tsx";
 
 /** "Every 15 min", "Every hour", "Every 3 hours". */
 export function everyLine(minutes: number): string {
@@ -25,23 +24,13 @@ export function useWatching(agentId: string) {
 }
 
 /**
- * Watching: whether it checks in on its own (the switch), what it tells you about, each with Stop,
- * and the connected apps it doesn't watch, with why in a word or two.
+ * Watching (on Routines): what it tells you about, each with Stop, and the connected apps it doesn't
+ * watch, with why in a word or two. Whether it checks in on its own is under Background checks.
  */
-export function WatchingPage({ agent, backgroundOn, canEdit = true }: { agent: Pick<Agent, "id" | "name">; /** the Background agents item is added */ backgroundOn: boolean; canEdit?: boolean }) {
+export function WatchingPage({ agent, canEdit = true }: { agent: Pick<Agent, "id" | "name">; canEdit?: boolean }) {
   const [w, load, setW] = useWatching(agent.id);
   const [error, setError] = useState<string | null>(null);
 
-  const checkIns = async (enabled: boolean) => {
-    setError(null);
-    setW((cur) => (cur ? { ...cur, checksIn: enabled } : cur));
-    try {
-      await api("PUT", `/api/agents/${agent.id}/background`, { enabled });
-    } catch (e) {
-      setError((e as Error).message);
-    }
-    await load();
-  };
   const stop = async (watchId: string) => {
     setError(null);
     setW((cur) => (cur ? { ...cur, watching: cur.watching.filter((x) => x.watchId !== watchId) } : cur));
@@ -56,16 +45,9 @@ export function WatchingPage({ agent, backgroundOn, canEdit = true }: { agent: P
     await load();
   };
 
-  if (!w) return null;
+  if (!w || (!w.watching.length && !w.notWatching.length)) return <Problem text={error} />;
   return (
-    <div data-watching>
-      <Group>
-        <KitCard>
-          <Line icon={<Eye {...ICON} />} label="Checks in by itself" sub={w.checksIn ? everyLine(w.everyMinutes) : !backgroundOn ? "Background agents isn't added" : undefined} value={canEdit && backgroundOn ? undefined : w.checksIn ? "On" : "Off"}>
-            {canEdit && backgroundOn && <Switch label={`${agent.name} checks in by itself`} on={w.checksIn} onChange={(v) => void checkIns(v)} />}
-          </Line>
-        </KitCard>
-      </Group>
+    <>
       {w.watching.length > 0 && (
         <Group label="Tells you when">
           <KitCard>
@@ -91,6 +73,6 @@ export function WatchingPage({ agent, backgroundOn, canEdit = true }: { agent: P
         </Group>
       )}
       <Problem text={error} />
-    </div>
+    </>
   );
 }
