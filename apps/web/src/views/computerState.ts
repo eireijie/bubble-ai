@@ -4,6 +4,7 @@ import { harnessInfo, type Agent, type DeviceCapabilities, type DeviceRole } fro
 import { useStore, type ComputerInfo } from "../store.ts";
 import type { DeviceInfo } from "../devices.ts";
 import { href } from "../router.ts";
+import { decodeOrRaw } from "../decode.ts";
 
 export type Tone = "neutral" | "ok" | "warn" | "bad" | "info";
 
@@ -117,7 +118,7 @@ export const isWatchHash = (hash: string) => /^#\/computers\/[^/]+\/watch(\/[^/]
 /** The agent whose own screen a live-view address is for, if any. */
 export const watchedAgent = (hash: string): string | null => {
   const m = hash.match(/^#\/computers\/[^/]+\/watch\/([^/?]+)/);
-  return m ? decodeURIComponent(m[1]) : null;
+  return m ? decodeOrRaw(m[1]) : null;
 };
 
 /**

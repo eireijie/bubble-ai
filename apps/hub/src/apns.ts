@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http2 from "node:http2";
 import { parseMentions, type ClientEvent, type Message } from "@bubble-ai/core";
 import type { Hub } from "./hub.ts";
+import { canSeeChannel, viewOf } from "./widget-snapshot.ts";
 
 /**
  * Push notifications to Bubble AI's iOS app through Apple's push service (APNs), so people hear about
@@ -300,12 +301,15 @@ export class Apns {
     return u?.preferredName || u?.name || "Someone";
   }
 
-  /** Unread across the chats the app lists (every channel, and your DMs), as the app's badge. */
+  /** Unread across the chats the app lists (every team you can open, and your DMs), as the app's badge. */
   private unread(userId: string, workspaceId: string) {
     const { store } = this.hub;
+    const role = store.role(workspaceId, userId);
+    if (!role) return 0;
+    const view = viewOf(this.hub, { userId, workspaceId, role, sessionHash: "" });
     const ids = store
       .channels(workspaceId)
-      .filter((ch) => ch.kind === "channel" || store.isMember(ch.id, { kind: "user", id: userId }))
+      .filter((ch) => canSeeChannel(view, ch) && (ch.kind === "channel" || view.memberOf.has(ch.id)))
       .map((ch) => ch.id);
     return Object.values(store.readState(userId, ids)).reduce((n, r) => n + r.unread, 0);
   }

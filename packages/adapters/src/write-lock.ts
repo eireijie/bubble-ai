@@ -17,7 +17,15 @@ import path from "node:path";
 export interface LockedTo {
   /** folders it may change (made if missing) */
   writable: string[];
-  /** in those, what it may not change after all: programs and settings a later, unlocked run would load */
+  /**
+   * its own folders, where it changes only these things (`*` is any letters): what it saves as it works. The rest it
+   * only reads: settings, skills, jobs and programs there are what a later, unlocked run would load or start. It makes
+   * no folders there either: one moved in could hold a link (see noLinks), so what it needs is made before
+   */
+  parts?: { dir: string; names: string[] }[];
+  /** folders of its own where it can't leave a link: a later, unlocked run would write its logs through it, wherever it points (a Mac only) */
+  noLinks?: string[];
+  /** in all of those, what it may not change after all: programs and settings a later, unlocked run would load */
   keep?: string[];
   /** files and folders it can't even read (Bubble AI's own keys here) */
   hidden?: string[];
@@ -46,6 +54,11 @@ const real = (p: string) => {
     }
   }
 };
+/** Text for a rule's pattern. A quote would end the rule early, so any letter stands in for it. */
+const exact = (t: string) => t.replace(/[.\\+*?()[\]{}|^$]/g, "\\$&").replace(/"/g, ".");
+const named = (names: string[]) => `(${names.map((n) => n.split("*").map(exact).join("[^/]*")).join("|")})`;
+/** The thing at `p` by its name there, in capitals or not (a Mac's disk doesn't tell them apart), so a link in its place can't be swapped for something else either. */
+const byName = (p: string) => `(regex #"^${exact(real(path.dirname(p)))}/${exact(path.basename(p)).replace(/[a-z]/gi, (c) => `[${c.toLowerCase()}${c.toUpperCase()}]`)}(/|$)")`;
 const quoted = (p: string) => `"${p.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 const paths = (list: string[] = []) => [...new Set(list.map(real))].map((p) => `(subpath ${quoted(p)})`).join(" ");
 
@@ -66,18 +79,28 @@ export function macProfile(to: LockedTo): string {
     "(allow network-inbound (local ip)) (allow network-bind (local ip))",
     ...(to.sockets?.length ? [`(allow network-outbound network-inbound network-bind ${paths(to.sockets)})`] : []),
     ...(to.writable.length ? [`(allow file-write* ${paths(to.writable)})`] : []),
-    ...(to.keep?.length ? [`(deny file-write* ${paths(to.keep)})`] : []),
+    // an app may ask whether its folder can be written before it saves anything (Hermes does): just that one yes for the folder itself. With all of file-write*, it could be moved somewhere open, changed, and moved back
+    ...(to.parts ?? []).filter((p) => p.names.length).map((p) => `(allow file-write* (regex #"^${exact(real(p.dir))}/${named(p.names)}(/|$)")) (allow file-write-data (literal ${quoted(real(p.dir))})) (deny file-write-create (require-all (require-any (vnode-type SYMLINK) (vnode-type DIRECTORY)) (subpath ${quoted(real(p.dir))})))`),
+    ...(to.noLinks?.length ? [`(deny file-write-create (require-all (vnode-type SYMLINK) (require-any ${paths(to.noLinks)})))`] : []),
+    ...(to.keep?.length ? [`(deny file-write* ${paths(to.keep)} ${[...new Set(to.keep.map(byName))].join(" ")})`] : []),
     ...(to.hidden?.length ? [`(deny file-read* file-write* ${paths(to.hidden)})`] : []),
   ].join("\n");
 }
 
 /** The bubblewrap arguments. Later mounts cover earlier ones. Exported for tests. */
-export function bwrapArgs(to: LockedTo, is: (p: string) => "dir" | "file" | null = kind): string[] {
+export function bwrapArgs(to: LockedTo, is: (p: string) => "dir" | "file" | null = kind, list: (dir: string) => string[] = inside): string[] {
   const args = ["--die-with-parent", "--unshare-pid", "--unshare-ipc", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
   // other programs' sockets (Docker, the session bus) live here: empty, but for looking names up
   if (is("/run") === "dir") args.push("--tmpfs", "/run");
   if (is("/run/systemd/resolve")) args.push("--ro-bind", "/run/systemd/resolve", "/run/systemd/resolve");
   for (const p of new Set(to.writable.map(real))) args.push("--bind", p, p);
+  // no patterns here, and an app's database needs its folder open: so all of it, then what's there and isn't its to change
+  for (const { dir, names } of to.parts ?? []) {
+    const p = real(dir), its = new RegExp(`^${named(names)}$`);
+    if (is(p) !== "dir") continue;
+    args.push("--bind", p, p);
+    for (const n of list(p)) if (!its.test(n) && is(path.join(p, n)) && real(path.join(p, n)) === path.join(p, n)) args.push("--ro-bind", path.join(p, n), path.join(p, n));
+  }
   for (const p of new Set((to.sockets ?? []).map(real))) if (is(p)) args.push("--ro-bind", p, p);
   for (const p of new Set((to.keep ?? []).map(real))) if (is(p)) args.push("--ro-bind", p, p);
   for (const p of new Set((to.hidden ?? []).map(real))) {
@@ -93,6 +116,14 @@ const kind = (p: string): "dir" | "file" | null => {
     return fs.statSync(p).isDirectory() ? "dir" : "file";
   } catch {
     return null;
+  }
+};
+
+const inside = (dir: string): string[] => {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
   }
 };
 

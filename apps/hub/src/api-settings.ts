@@ -21,6 +21,7 @@ interface Helpers {
   parse<S extends z.ZodTypeAny>(schema: S, data: unknown, reply: FastifyReply): z.output<S> | null;
   /** where the hub keeps its data (for the Data page) */
   dataDir: string;
+  channelVisible(c: Caller, channelId: string): unknown;
 }
 
 const TIMEZONE = z
@@ -542,7 +543,8 @@ export function registerSettingsApi(app: FastifyInstance, hub: Hub, h: Helpers) 
     if (!c) return;
     const members = Object.fromEntries(store.members(c.workspaceId).map((m) => [m.id, m.name]));
     const agents = Object.fromEntries(store.agents(c.workspaceId).map((a) => [a.id, `@${a.handle}`]));
-    const channels = store.channels(c.workspaceId).filter((ch) => ch.kind === "channel" || store.isMember(ch.id, c.actor));
+    // search's rule (api.ts): a private team only if you can open it, a DM only if you're in it
+    const channels = store.channels(c.workspaceId).filter((ch) => h.channelVisible(c, ch.id) && (ch.kind === "channel" || store.isMember(ch.id, c.actor)));
     const out = channels.map((ch) => ({
       name: ch.kind === "dm" ? `DM ${store.channelMembers(ch.id).map((m) => (m.kind === "user" ? members[m.id] : agents[m.id]) ?? m.id).join(", ")}` : `#${ch.name}`,
       topic: ch.topic,

@@ -205,6 +205,25 @@ describe("push notifications", () => {
     }
   });
 
+  it("leaves a private team you aren't in out of your badge", async () => {
+    const { code } = (await api("POST", "/api/invites", { role: "member" })).data;
+    const member = (await api("POST", "/api/invites/accept", { code, email: "sam@example.com", name: "Sam", password: "password123" }, "")).data.token;
+    await api("POST", "/api/me/push", { token: "d".repeat(64) }, member);
+    const badge = async (token: string) => {
+      const n = got.length;
+      await api("POST", "/api/me/push/test", undefined, token);
+      return got[n].body.aps.badge as number;
+    };
+    const before = { member: await badge(member), owner: await badge(owner) };
+    const secret = (await room({ name: "secret", private: true })).data;
+    const author = { kind: "agent" as const, id: (await api("GET", "/api/agents")).data[0].id };
+    hub.store.insertMessage({ channelId: secret.id, author, body: "not for Sam" });
+    expect(await badge(member)).toBe(before.member);
+    // the owner can open it, so it counts for them
+    expect(await badge(owner)).toBe(before.owner + 1);
+    await api("DELETE", "/api/me/push", undefined, member);
+  });
+
   it("drops a phone APNs says is gone, and every phone on a sign-in that signs out", async () => {
     gone.add(PHONE);
     expect((await api("POST", "/api/me/push/test")).data).toEqual({ sent: 0, failed: [{ status: 410, reason: "Unregistered" }] });

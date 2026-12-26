@@ -1,5 +1,6 @@
 import type { WorkspaceKind } from "@bubble-ai/core";
 import { api, setToken } from "./api.ts";
+import { decodeOrRaw } from "./decode.ts";
 
 /** An organization the signed-in person belongs to (GET /api/orgs). */
 export interface Org {
@@ -62,7 +63,7 @@ export async function deleteOrg(id: string, name: string): Promise<void> {
 export function inviteCode(text: string): string {
   const t = text.trim();
   const m = t.match(/[#/]join\/([^/?#\s]+)/) ?? t.match(/[?&]code=([^&#\s]+)/);
-  return decodeURIComponent(m ? m[1] : t);
+  return decodeOrRaw(m ? m[1] : t);
 }
 
 /** Join another organization with an invite link or code, then switch to it. */

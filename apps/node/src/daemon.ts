@@ -39,6 +39,7 @@ import { cacheEnv, namedFolders } from "./agent-folders.ts";
 import { runFailed, withReason } from "./run-failure.ts";
 import { JOB_MAX_MS, changeGiven, givenIn, type FullAccessGiven } from "./full-access.ts";
 import { OutsideTools } from "./outside.ts";
+import { loadedLater, ownParts, prepareParts, SignIns } from "./own-folder.ts";
 import { bringBack, mergeBranch, prepareCheckout, prepareClone } from "./git.ts";
 import { AppleBridge } from "./apple/index.ts";
 import { DeviceMcp } from "./device-mcp.ts";
@@ -145,6 +146,8 @@ export class NodeDaemon {
   private live: LiveSessions | null;
   /** what those apps use outside their folder, by chat (outside.ts) */
   private keptOutside = new Map<string, OutsideTools>();
+  /** where their sign-in files pointed before those apps started (own-folder.ts) */
+  private heldSignIns = new SignIns((l) => this.log(l));
   /** those apps that have full access someone here gave their agent, by chat: closed when it's taken back */
   private fullKept = new Map<string, string>();
   /** agents whose harness is running right here (not in a VM), with how many runs each: they may use this screen */
@@ -341,8 +344,8 @@ export class NodeDaemon {
     return !!this.cfg.allowFullAccess || OWN_CONTAINER;
   }
 
-  /** A process to keep for a chat: with it go the tools it uses outside its folder, and a note that it has full access someone here gave. */
-  private keepOpen(session: LiveSession, key: string, o: { outside: OutsideTools | null; fullFor: string | null }): LiveSession {
+  /** A process to keep for a chat: with it go the tools it uses outside its folder, what its sign-in file said before, and a note that it has full access someone here gave. */
+  private keepOpen(session: LiveSession, key: string, o: { outside: OutsideTools | null; signIn: { close(): void } | null; fullFor: string | null }): LiveSession {
     if (o.outside) this.keptOutside.set(key, o.outside.hold());
     if (o.fullFor) this.fullKept.set(key, o.fullFor);
     const close = session.close.bind(session);
@@ -353,6 +356,7 @@ export class NodeDaemon {
       return (closed = close().finally(() => {
         if (o.outside && this.keptOutside.get(key) === o.outside) this.keptOutside.delete(key);
         o.outside?.close();
+        o.signIn?.close();
       }));
     };
     return session;
@@ -382,20 +386,25 @@ export class NodeDaemon {
 
   /**
    * What an app that doesn't keep itself to a folder may change here: its working folder and those the
-   * person named (not when it only looks), its own settings and sessions, and scratch space. Not the
-   * programs and hooks in its folder, which a later run with full access would start.
+   * person named (not when it only looks), what it saves in its own folders as it works, and scratch space.
+   * Not the settings, skills, jobs and programs there, nor the caches programs run from: a later run
+   * with full access, or the person's own, would load or start those.
    */
   private lockFor(harness: string, homes: string[], folders: string[], tools: OutsideTools): LockedTo {
     const base = os.homedir();
     const at = (...p: string[]) => path.join(base, ...p);
     const name = harness.replace(/^acp:/, "").replace(/[^\w.-]/g, "");
-    const own = [...homes, at(`.${name}`), at(".config", name), at(".local", "share", name), at(".local", "state", name), at("Library", "Application Support", name)].filter((d) => homes.includes(d) || fs.existsSync(d));
-    const scratch = [os.tmpdir(), "/tmp", at(".cache"), ...(process.platform === "darwin" ? [at("Library", "Caches"), at("Library", "Logs")] : [])].filter((d) => fs.existsSync(d));
+    const own = [...homes, at(`.${name}`), at(".local", "share", name), at(".local", "state", name), at("Library", "Application Support", name)].filter((d) => homes.includes(d) || fs.existsSync(d));
+    const saves = ownParts(name);
+    if (saves) for (const d of own) prepareParts(name, d);
+    const scratch = [os.tmpdir(), "/tmp", ...(process.platform === "darwin" ? [at("Library", "Logs")] : [])].filter((d) => fs.existsSync(d));
     // a team repo's checkout commits into the copy it came from
     const repos = folders.length ? readDirs(path.join(this.cfg.dir, "repos")) : [];
     return {
-      writable: [...folders, ...repos, ...own, ...scratch, tools.dir],
-      keep: [...own.flatMap((d) => ["bin", "node", "hooks", "plugins", "cron", `${name}-agent`].map((n) => path.join(d, n))), ...repos.flatMap((d) => ["hooks", "config", ".git/hooks", ".git/config"].map((n) => path.join(d, n)))],
+      writable: [...folders, ...repos, ...(saves ? [] : own), ...scratch, tools.dir],
+      parts: saves ? own.map((dir) => ({ dir, names: saves(dir) })) : [],
+      noLinks: saves ? [] : own,
+      keep: [...own.flatMap((d) => loadedLater(name).map((n) => path.join(d, n))), ...repos.flatMap((d) => ["hooks", "config", ".git/hooks", ".git/config"].map((n) => path.join(d, n)))],
       hidden: [this.configFile, this.tokensFile, path.join(this.cfg.dir, "data"), path.join(this.cfg.dir, "connections")].filter((p) => !homes.some((h) => h === p || h.startsWith(p + path.sep))),
       sockets: [tools.dir],
     };
@@ -1233,10 +1242,13 @@ export class NodeDaemon {
     const folders = access === "edit" && !inside ? [...namedFolders(readJson<Partial<NodeConfig>>(this.configFile, {}).agentFolders ?? this.cfg.agentFolders), cacheDir] : undefined;
     if (folders) fs.mkdirSync(cacheDir, { recursive: true });
     const lock = outside ? this.lockFor(agent.harness, ownHomes, folders ? [cwd, ...folders] : [], outside) : undefined;
+    this.heldSignIns.checkAll();
+    const itsOwn = (lock?.parts ?? []).map((p) => p.dir);
+    const signIn = itsOwn.length ? this.heldSignIns.hold(itsOwn) : null;
     const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {}, outside ? { TMPDIR: outside.scratch } : {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
     const runOnce = (input: RunInput, onEvent: (e: AdapterEvent) => void) =>
-      live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, start: async (i) => this.keepOpen(await adapter.live!(i), sessionKey, { outside, fullFor: given && access === "full" ? agent.id : null }), once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
+      live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, start: async (i) => this.keepOpen(await adapter.live!(i), sessionKey, { outside, signIn: itsOwn.length ? this.heldSignIns.hold(itsOwn) : null, fullFor: given && access === "full" ? agent.id : null }), once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
     // an app with no place for instructions gets them in the chat: once, then only what changed in
     // them, and all of it again when it has scrolled far enough back to be forgotten
     const rules = run.system ?? "";
@@ -1360,6 +1372,7 @@ export class NodeDaemon {
       // taken back while its app was still starting: the run was stopped, but the app may be open now
       this.stopUngiven();
       outside?.close();
+      signIn?.close();
       // the job is done, and so is what it was given for it
       if (forJob) this.changeFullAccess((all) => all[agent.id]?.runId === run.runId && delete all[agent.id]);
       this.connectionDone(usedConnection);

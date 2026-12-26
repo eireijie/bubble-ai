@@ -9,8 +9,12 @@ function parseTarget(input) {
   try { url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`); } catch {}
   if (!url || !/^https?:$/.test(url.protocol) || url.username || url.password) throw new Error("Paste a Bubble AI invite link or address.");
   const match = url.pathname.match(/^\/join\/([^/]+)\/?$/);
-  if (url.pathname.startsWith("/join") && !match) throw new Error("That invite link is incomplete.");
-  return { origins: match ? [url.origin] : candidates(text), invite: match ? decodeURIComponent(match[1]) : undefined };
+  const incomplete = () => new Error("That invite link is incomplete.");
+  if (url.pathname.startsWith("/join") && !match) throw incomplete();
+  let invite;
+  // a stray % can't be read back
+  try { invite = match ? decodeURIComponent(match[1]) : undefined; } catch { throw incomplete(); }
+  return { origins: match ? [url.origin] : candidates(text), invite };
 }
 
 function serviceWisp(service) {
