@@ -5,7 +5,8 @@ const { desktopVersion } = require("./version.cjs");
 // electron-updater's Mac half (Squirrel.Mac) only installs updates signed by the same Apple
 // developer as the running app, and Bubble AI's builds are signed ad hoc for now, so the app does it
 // itself: find the newest `desktop-v*` release, download this platform's build, check it against
-// the digest GitHub publishes, and swap it in when you restart (or quit) Bubble AI.
+// the digest GitHub publishes, and swap it in when you restart (or quit) Bubble AI. While one waits for
+// that, it keeps looking, so the restart goes to the newest.
 //
 //   Mac      Bubble-AI-mac-<arch>.zip      unzip, replace the .app, open it again
 //   Windows  Bubble-AI-win-x64.exe         once Bubble AI and its programs have stopped, run the installer silently
@@ -200,6 +201,7 @@ function createUpdater(o) {
   let found = null; // the release being downloaded or ready
   let file = null; // the downloaded build
   let timer = null;
+  let replacing = false; // one is ready, and a newer one is being looked for or downloaded
   let installing = false;
   let installed = false;
 
@@ -216,8 +218,9 @@ function createUpdater(o) {
       say("Updates", "Updates only work in the built app. From source, use git pull.");
       return;
     }
-    if (state === "checking" || state === "downloading" || installing) return;
+    if (state === "checking" || state === "downloading" || replacing || installing) return;
     if (state === "ready") {
+      await replaceReady();
       say(`${NAME} ${found.version} is ready`, `Restart ${NAME} to finish updating.`);
       return;
     }
@@ -235,9 +238,7 @@ function createUpdater(o) {
     }
     set("checking");
     try {
-      const res = await fetch(RELEASES, { signal: AbortSignal.timeout(30_000), headers: { accept: "application/vnd.github+json", "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
-      if (!res.ok) throw new Error(res.status === 404 ? "the release page isn't public yet" : `GitHub said ${res.status}`);
-      const update = pickUpdate(await res.json(), desktopVersion(app), name);
+      const update = await newest(desktopVersion(app), name);
       if (!update) {
         set("current");
         say(`${NAME} is up to date`, `You have the newest version, ${desktopVersion(app)}.`);
@@ -254,12 +255,51 @@ function createUpdater(o) {
     }
   }
 
+  /** The newest release after `version` with a build for this computer, or null. */
+  async function newest(version, name) {
+    const res = await fetch(RELEASES, { signal: AbortSignal.timeout(30_000), headers: { accept: "application/vnd.github+json", "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
+    if (!res.ok) throw new Error(res.status === 404 ? "the release page isn't public yet" : `GitHub said ${res.status}`);
+    return pickUpdate(await res.json(), version, name);
+  }
+
+  /** Download a release's build into `to` and check it. */
+  function build(update, name, to) {
+    fs.mkdirSync(to, { recursive: true });
+    return downloadTo(update.url, path.join(to, name), update, { headers: { "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
+  }
+
+  /**
+   * An update can wait for days until someone restarts, and by then a newer one may be out: get that instead, so
+   * one restart goes to the newest. The one that's waiting stays ready, and still goes in on quit, until the newer
+   * one is here and checked. Quiet: they were already told there's an update to restart for.
+   */
+  async function replaceReady() {
+    replacing = true;
+    try {
+      const name = assetName();
+      const update = await newest(found.version, name);
+      if (!update) return;
+      const to = path.join(dir, update.version);
+      const next = await build(update, name, to);
+      // the one that was waiting is going in right now
+      if (installing || installed) return fs.rmSync(to, { recursive: true, force: true });
+      const old = file;
+      found = update;
+      file = next;
+      set("ready", update.version);
+      o.log(`update ${update.version} downloaded to ${next}, instead of the one that was waiting`);
+      fs.rm(old, { force: true }, () => {});
+    } catch (e) {
+      o.log(`looking for an update after ${found.version} failed: ${e.message}`);
+    } finally {
+      replacing = false;
+    }
+  }
+
   async function download(update, name) {
     set("downloading", update.version);
     fs.rmSync(dir, { recursive: true, force: true });
-    fs.mkdirSync(dir, { recursive: true });
-    const dest = path.join(dir, name);
-    await downloadTo(update.url, dest, update, { headers: { "user-agent": `Bubble-AI/${desktopVersion(app)}` } });
+    const dest = await build(update, name, dir);
     file = dest;
     set("ready", update.version);
     o.log(`update ${update.version} downloaded to ${dest}`);
