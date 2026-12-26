@@ -15,16 +15,16 @@ final class TourTests: XCTestCase {
     app.launchEnvironment["BUBBLE_TOKEN"] = token
     app.launch()
     XCTAssertTrue(app.buttons["tab-chats"].waitForExistence(timeout: 30), "The test session must reach Bubble AI.")
-    for id in ["tab-chats", "tab-computers", "tab-memory", "tab-marketplace", "home-initials", "new-menu"] { XCTAssertTrue(app.buttons[id].exists, id) }
-    XCTAssertFalse(app.buttons["tab-more"].exists, "More moved into the profile")
-    app.buttons["home-initials"].tap()
+    for id in ["tab-chats", "tab-computers", "tab-memory", "tab-marketplace", "home-initials", "home-explore", "new-menu"] { XCTAssertTrue(app.buttons[id].exists, id) }
+    XCTAssertFalse(app.buttons["tab-more"].exists, "More moved into Explore")
+    app.buttons["home-explore"].tap()
 
     open("profile-tasks")
     shot("tasks")
     if let task = first("task-row") { task.tap(); shot("task-detail"); back() }
     else { shot("task-detail", note: "No tasks; detail is unavailable in this workspace.") }
     back()
-    app.buttons["profile-close"].tap()
+    app.buttons["explore-close"].tap()
 
     app.buttons["tab-memory"].tap(); shot("memory")
     // pull the Vault's sheet up to reach its list
@@ -46,7 +46,7 @@ final class TourTests: XCTestCase {
     }
     for _ in 0..<depth { back() }
 
-    // your initials open your profile
+    // your initials open your settings
     app.buttons["tab-chats"].tap(); app.buttons["home-initials"].tap()
     open("profile-settings-you"); shot("settings-you")
     open("settings-profile"); shot("profile"); back()
@@ -56,6 +56,8 @@ final class TourTests: XCTestCase {
     else { shot("people", note: "Not available in this workspace.") }
     back()
     open("profile-workspace"); shot("workspace-page"); back()
+    app.buttons["profile-close"].tap()
+    app.buttons["home-explore"].tap()
     open("profile-agents")
     if let agent = first("agent-tile") {
       agent.tap()

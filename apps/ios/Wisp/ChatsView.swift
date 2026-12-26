@@ -72,8 +72,8 @@ enum ChatList {
 }
 
 /**
- * Home: your initials at the top left (you and settings), "3 working" in the middle while something
- * works, and + at the top right; Search; what you pinned three across with big pictures and nothing
+ * Home: your initials at the top left (your settings), "3 working" in the middle while something
+ * works, and Explore and + at the top right; Search; what you pinned three across with big pictures and nothing
  * behind them; then your chats in folders that fold shut. Pins and folders (the hub's sections) are
  * kept in the hub (UserPrefs.sidebar), the same as on the desktop. Press and hold a chat for its menu
  * (board 11).
@@ -82,6 +82,9 @@ struct ChatsView: View {
   @Environment(Store.self) private var store
   @Environment(MainBarModel.self) private var bar
   @Environment(\.openSettings) private var openSettings
+  @Environment(\.openExplore) private var openExplore
+  /** how wide one of the three pin columns is */
+  @State private var pinColumn: CGFloat = 0
   @State private var path = NavigationPath()
   /** the search box over the list */
   @State private var search = ""
@@ -192,7 +195,7 @@ struct ChatsView: View {
       guard let kind else { return }
       bar.newRequest = nil
       path = NavigationPath()
-      // Search on your profile: the box here, with the keyboard, once the profile has closed
+      // Search on your settings: the box here, with the keyboard, once the sheet has closed
       if kind == "search" {
         Task { try? await Task.sleep(for: .milliseconds(600)); searchFocused = true }
       } else {
@@ -205,36 +208,44 @@ struct ChatsView: View {
 
   // MARK: the top
 
-  /** your initials (your profile, with a blue dot while something needs you), what's working, and + */
+  /** your initials (your settings), what's working, Explore (with a blue dot while something needs you) and + */
   private var homeTop: some View {
-    TopBar {
+    TopBar(inset: 104) {
       Button { openSettings() } label: {
         // not interactive, or the first tap after opening the app only wakes the glass
         ProfileCircle(size: 44, glass: false).glassCircle(interactive: false)
-          .overlay(alignment: .topTrailing) {
-            if store.needsYouCount > 0 {
-              Circle().fill(ChatDot.blue).frame(width: 9, height: 9)
-                .overlay(Circle().strokeBorder(Palette.ground, lineWidth: 2).padding(-2))
-                .offset(x: 1, y: -1)
-            }
-          }
       }
       .buttonStyle(.press)
-      .accessibilityLabel(store.needsYouCount > 0 ? "Your profile, \(store.needsYouCount) need you" : "Your profile")
+      .accessibilityLabel("Your profile")
       .accessibilityIdentifier("home-initials")
       .tourTarget("settings")
     } center: {
       WorkingPill { path.append(HomePage.working) }
     } trailing: {
-      Menu {
-        NewMenuItems { kind in path = NavigationPath(); sheet = kind }
-        if !guest { Button("New folder", systemImage: "folder.badge.plus") { path = NavigationPath(); newSection() } }
-      } label: {
-        CircleLabel(symbol: "plus", interactive: false)
+      HStack(spacing: 8) {
+        Button { openExplore() } label: {
+          CompassLabel()
+            .overlay(alignment: .topTrailing) {
+              if store.needsYouCount > 0 {
+                Circle().fill(ChatDot.blue).frame(width: 12, height: 12)
+                  .background(Circle().fill(Palette.ground).padding(-2))
+                  .offset(x: 1, y: -1)
+              }
+            }
+        }
+        .buttonStyle(.press)
+        .accessibilityLabel(store.needsYouCount > 0 ? "Explore, \(store.needsYouCount) need you" : "Explore")
+        .accessibilityIdentifier("home-explore")
+        Menu {
+          NewMenuItems { kind in path = NavigationPath(); sheet = kind }
+          if !guest { Button("New folder", systemImage: "folder.badge.plus") { path = NavigationPath(); newSection() } }
+        } label: {
+          CircleLabel(symbol: "plus", interactive: false)
+        }
+        .accessibilityLabel("New chat, agent or team")
+        .accessibilityIdentifier("new-menu")
+        .tourTarget("new")
       }
-      .accessibilityLabel("New chat, agent or team")
-      .accessibilityIdentifier("new-menu")
-      .tourTarget("new")
     }
   }
 
@@ -327,10 +338,11 @@ struct ChatsView: View {
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
       ForEach(pins) { e in
         // tap opens the chat; press and hold lifts it with its menu
-        PinTile(entry: e, marked: isUnread(e, l), needs: needsYou(e), open: { openEntry(e) }, hold: { lifted = LiftedChat(entry: e, frame: $0) })
+        PinTile(entry: e, marked: isUnread(e, l), needs: needsYou(e), open: { openEntry(e) }, hold: { lifted = LiftedChat(entry: e, frame: $0) }, size: PinTile.size(column: pinColumn))
       }
     }
-    .padding(.horizontal, 4).padding(.bottom, 10)
+    .onGeometryChange(for: CGFloat.self) { ($0.size.width - 20) / 3 } action: { pinColumn = $0 }
+    .padding(.horizontal, 4).padding(.bottom, 14)
     .accessibilityElement(children: .contain).accessibilityLabel("Pinned")
   }
 

@@ -20,7 +20,7 @@ enum Tour {
     case chat
     /** the Chats tab's list */
     case chats
-    /** Profile › Needs you */
+    /** Explore › Needs you */
     case inbox
     /** the Computers tab */
     case computers
@@ -28,11 +28,11 @@ enum Tour {
     case memory
     /** the Marketplace tab */
     case marketplace
-    /** your profile, the sheet from your initials */
+    /** your settings, the sheet from your initials */
     case settings
-    /** Profile › Today (usage) */
+    /** Explore › Usage */
     case usage
-    /** Profile › Settings › Agents › Harnesses */
+    /** your settings › Agents › Harnesses */
     case ai
     /** the New team sheet, over Chats */
     case newTeam
@@ -45,12 +45,14 @@ enum Tour {
       case .computers: .computers
       case .memory: .memory
       case .marketplace: .marketplace
-      // your profile is a sheet over Chats
+      // your settings and Explore are sheets over Chats
       case .settings, .usage, .ai, .inbox: .chats
       }
     }
-    /** a place in your profile */
-    var inSettings: Bool { [.settings, .usage, .ai, .inbox].contains(self) }
+    /** a place in your settings */
+    var inSettings: Bool { [.settings, .ai].contains(self) }
+    /** a place in Explore */
+    var inExplore: Bool { [.usage, .inbox].contains(self) }
   }
 
   /** What finishes a stop: sending a message, typing /, opening Your turn, or a tap on the control. */

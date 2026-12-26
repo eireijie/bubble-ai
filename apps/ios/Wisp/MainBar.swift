@@ -2,7 +2,7 @@ import SwiftUI
 
 /**
  * The bottom of the phone: one floating glass bar with the four places, Chats, Computers, Vault and
- * Marketplace. Your initials (your profile, with a dot when something needs you) and + sit at the top
+ * Marketplace. Your initials (your settings), Explore (with a dot when something needs you) and + sit at the top
  * of Chats; a count on Chats.
  *
  * The bar sits on each tab's first screen only (`.mainBar()`), so a chat or any page opened from a

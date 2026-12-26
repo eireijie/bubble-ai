@@ -208,8 +208,13 @@ export function planLeft(plan: Pick<PlanUsage, "usedFraction" | "resetsAt">, now
   return { left, text: `${left}% left${plan.resetsAt ? ` · resets ${resetTime(plan.resetsAt, now)}` : ""}` };
 }
 
-/** "5-hour window", "This week". */
+/** "5-hour window", "This week"; "This week, Opus" where one model is counted apart. */
 export function windowName(window: string): string {
+  const only = /^weekly (.+)$/i.exec(window);
+  if (only) return `This week, ${only[1]}`;
+  if (/^extra usage$/i.test(window)) return "Extra usage";
+  // "7-day", "30-day": not today's
+  if (/^(?!1-)\d+-day$/i.test(window)) return `${window} window`;
   if (/week/i.test(window)) return "This week";
   if (/day|daily/i.test(window)) return "Today";
   if (/month/i.test(window)) return "This month";

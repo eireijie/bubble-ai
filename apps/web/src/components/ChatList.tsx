@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import { LAYER } from "./layers.ts";
 import { MotionMark } from "./MotionMark.tsx";
 import { createPortal } from "react-dom";
-import { BellOff, Check, ChevronDown, FolderPlus, MessageSquarePlus, Pin, Plus, Search, Users, X } from "lucide-react";
+import { BellOff, Check, ChevronDown, Compass, FolderPlus, MessageSquarePlus, Pin, Plus, Search, Users, X } from "lucide-react";
 import { BubbleIcon } from "./icons.tsx";
 import { harnessInfo, harnessLabel, teamIconAgentIds, type Agent, type Approval, type Section } from "@bubble-ai/core";
 import { api } from "../api.ts";
-import { useStore, usePrefs, type ChannelInfo, type LiveRun } from "../store.ts";
+import { useInboxCount, useStore, usePrefs, type ChannelInfo, type LiveRun } from "../store.ts";
 import { liveShape } from "../liveShape.ts";
 import { chatUnread, useUnreadAgents } from "../sessions.ts";
 import { agentReadiness } from "../devices.ts";
@@ -19,6 +19,7 @@ import { ChannelSettings, SectionDialog, leaveChannel, setChannelPrefs } from ".
 import { workingLine } from "./agentActivity.ts";
 import { cleanPreview } from "./CommandPalette.tsx";
 import { loopLine } from "./Loops.tsx";
+import { exploreLabel } from "./ExploreMenu.tsx";
 import { UserAvatarButton } from "./Rail.tsx";
 import { SideList, newSideSection } from "./SideList.tsx";
 import { PlusLine } from "./r11Icons.tsx";
@@ -197,6 +198,8 @@ export function ChatList({ route, variant = "column" }: { route: Route; variant?
     if (page && scrollRef.current && pullRef.current && scrollRef.current.scrollTop === 0) scrollRef.current.scrollTop = pullRef.current.offsetHeight;
   }, [page]);
   const isGuest = me.role === "guest";
+  const inbox = useInboxCount();
+  const needs = isGuest ? 0 : inbox;
   const active = route.view === "chat" ? route.channelId : null;
 
   const chats = useMemo(() => {
@@ -260,9 +263,13 @@ export function ChatList({ route, variant = "column" }: { route: Route; variant?
   return (
     <nav className={cx("h-full flex flex-col min-h-0", page ? "safe-top" : "pt-[18px] px-3")} aria-label="Chats">
       {page ? (
-        // board 8 C: your initials (account and settings) top left, + top right; search waits above the list, pulled down
-        <div className="shrink-0 flex items-center justify-between px-[18px] pt-1">
+        // your initials (settings) top left; Explore, with a dot while something needs you, and + top right; search waits above the list, pulled down
+        <div className="shrink-0 flex items-center gap-2.5 px-[18px] pt-1">
           <UserAvatarButton size={40} />
+          <a href={href({ view: "explore" })} aria-label={exploreLabel(needs)} title="Explore" className="lg ml-auto grid size-10 shrink-0 place-items-center rounded-full text-ink">
+            <Compass size={18} strokeWidth={1.8} aria-hidden />
+            {needs > 0 && <span aria-hidden className="absolute right-0 top-0 z-[2] size-3 rounded-full border-2 border-app bg-[#0a84ff]" />}
+          </a>
           {newMenu}
         </div>
       ) : (

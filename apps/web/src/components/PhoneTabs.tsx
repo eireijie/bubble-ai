@@ -26,7 +26,7 @@ export function phoneTab(r: Route): PlaceKey | null {
 
 /**
  * The phone's tab bar (2026-11-28 "Profile holds everything"): Chats, Computers, Vault, Marketplace,
- * on one glass pill at the bottom; what More held is on the Profile (your initials over the chats).
+ * on one glass pill at the bottom; every other page is in Explore (the compass over the chats).
  * Guests get Chats and the Vault. Chats carries a blue count when something needs you. Switching tabs
  * is instant.
  */
