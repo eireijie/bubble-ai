@@ -17,6 +17,7 @@ import {
   accessChecker,
   atLeast,
   cleanRulePath,
+  pathKey,
   covers,
   soulPath,
   soulTemplate,
@@ -327,38 +328,51 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
 
   /** An agent's folder is its soul and skills, so one on someone's own device only takes changes from them (or itself). */
   const mayShape = (c: Caller, p: string) => {
-    const agent = store.agent(/^agents\/([^/]+)/.exec(p)?.[1] ?? "");
-    if (!agent || agent.workspaceId !== c.workspaceId || (c.actor.kind === "agent" && c.actor.id === agent.id)) return true;
+    const agent = covers("agents", p) ? store.agents(c.workspaceId).find((a) => covers(`agents/${a.id}`, p)) : undefined;
+    if (!agent || (c.actor.kind === "agent" && c.actor.id === agent.id)) return true;
     const owner = deviceOwnerOf(agent);
     return !owner || owner === requesterOf(c);
   };
 
-  /** Validate a note path and require at least `need` on it. Returns the normalized path. */
-  function noteFor(c: Caller, raw: string, need: MemoryLevel, reply: FastifyReply): string | null {
+  /** What to call a path from here on: as it was typed, the way the apps list it, unless it leads somewhere else on disk (a link, a short name on Windows). */
+  const goesBy = (typed: string, there: string) => (pathKey(there) === pathKey(typed) ? typed : there);
+
+  /**
+   * Validate a note path and require at least `need` on the note it leads to, however it's written.
+   * Returns the path that note is listed by. `rename`: a new name for a note, not one that's there.
+   */
+  function noteFor(c: Caller, raw: string, need: MemoryLevel, reply: FastifyReply, rename = false): string | null {
+    const vault = vaultOf(c);
     let p: string;
+    let typed: string;
+    let there: string;
     try {
-      p = notePath(raw);
-      vaultOf(c).resolve(p);
+      typed = notePath(raw);
+      there = vault.onDisk(typed);
+      const folder = typed.split("/").slice(0, -1).join("/");
+      if (rename) p = goesBy(typed, folder ? `${vault.onDisk(folder)}/${typed.split("/").pop()}` : typed);
+      else p = vault.listed(typed) ?? goesBy(typed, there);
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;
     }
-    if (need !== "read" && !mayShape(c, p)) {
+    if (need !== "read" && !(mayShape(c, there) && mayShape(c, p))) {
       reply.code(403).send({ error: "That agent runs directly on someone's device; only they can change its notes" });
       return null;
     }
-    if (atLeast(memory(c)(p).level, need)) return p;
+    const check = memory(c);
+    if (atLeast(check(there).level, need) && atLeast(check(p).level, need)) return p;
     const lockedSoul = c.actor.kind === "agent" && c.viewer.soulLocked && p.toLowerCase() === soulPath(c.actor.id).toLowerCase();
-    reply.code(403).send({ error: lockedSoul ? "your personality is locked by your owner" : `no ${need} access to ${p}` });
+    // as it was typed: the spelling on disk would say that the note is there
+    reply.code(403).send({ error: lockedSoul ? "your personality is locked by your owner" : `no ${need} access to ${typed}` });
     return null;
   }
 
   /** A folder or note path for an access rule ("" is the whole vault). */
-  function rulePathFor(raw: string, reply: FastifyReply): string | null {
+  function rulePathFor(c: Caller, raw: string, reply: FastifyReply): string | null {
     const p = cleanRulePath(raw);
     try {
-      if (p) hub.vaults.primary.resolve(p);
-      return p;
+      return p && goesBy(p, vaultOf(c).onDisk(p));
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;
@@ -2758,7 +2772,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const body = parse(z.object({ from: z.string().min(1), to: z.string().min(1) }), req.body, reply);
     const from = body && noteFor(c, body.from, "edit", reply);
-    const to = from && noteFor(c, body.to, "edit", reply);
+    const to = from && noteFor(c, body.to, "edit", reply, true);
     if (!from || !to) return;
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
     const check = memory(c);
@@ -3029,11 +3043,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   app.get("/api/access", async (req, reply) => {
     const c = need(req, reply);
     if (!c) return;
-    const path = rulePathFor((req.query as { path?: string }).path ?? "", reply);
+    const typed = cleanRulePath((req.query as { path?: string }).path ?? "");
+    const path = rulePathFor(c, typed, reply);
     if (path === null) return;
     const rules = hub.access.rules(c.workspaceId);
     const mine = accessChecker(c.viewer, rules)(path).level;
-    if (!atLeast(mine, "read")) return reply.code(403).send({ error: `no read access to ${path || "the vault"}` });
+    if (!atLeast(mine, "read")) return reply.code(403).send({ error: `no read access to ${typed || "the vault"}` });
     const applying = rules.filter((r) => covers(r.path, path));
     const decide = (v: Viewer) => {
       const d = accessChecker(v, rules)(path);
@@ -3058,7 +3073,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
         const via = applying.filter((r) => subjectKey(r.subject) === subjectKey(s)).sort((a, b) => depth(b) - depth(a) || Number(!!a.builtin) - Number(!!b.builtin))[0] ?? null;
         return { subject: s, level: via?.level ?? "none", via };
       }),
-      rules: applying.filter((r) => !r.builtin && cleanRulePath(r.path).toLowerCase() === path.toLowerCase()),
+      rules: applying.filter((r) => !r.builtin && pathKey(r.path) === pathKey(path)),
     };
   });
 
@@ -3068,9 +3083,9 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const body = parse(z.object({ path: z.string().max(500), subject: SUBJECT, level: LEVEL, startup: z.boolean().default(false) }), req.body, reply);
     if (!body) return;
-    const path = rulePathFor(body.path, reply);
+    const path = rulePathFor(c, body.path, reply);
     if (path === null) return;
-    if (!atLeast(memory(c)(path).level, "manage")) return reply.code(403).send({ error: `you can't change who has access to ${path || "the vault"}` });
+    if (!atLeast(memory(c)(path).level, "manage")) return reply.code(403).send({ error: `you can't change who has access to ${cleanRulePath(body.path) || "the vault"}` });
     // a team is named by its channel: "#web" and "web" are the same
     const ruleTeam = body.subject.kind === "team" || body.subject.kind === "role" ? store.teamByName(c.workspaceId, body.subject.kind === "team" ? body.subject.name : body.subject.team) : undefined;
     const s: Subject = body.subject.kind === "team" && ruleTeam ? { kind: "team", name: ruleTeam.name } : body.subject.kind === "role" && ruleTeam ? { ...body.subject, team: ruleTeam.name } : body.subject;
@@ -3116,7 +3131,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const body = parse(z.object({ path: z.string().max(500), with: z.string().trim().min(1).max(100) }), req.body, reply);
     if (!body) return;
-    const path = rulePathFor(body.path, reply);
+    const path = rulePathFor(c, body.path, reply);
     if (path === null) return;
     const shared = shareWith(c, path, body.with);
     return "error" in shared ? reply.code(shared.status).send({ error: shared.error }) : shared.rule;

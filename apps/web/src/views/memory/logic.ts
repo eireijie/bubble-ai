@@ -1,4 +1,4 @@
-import type { AccessRule, MemoryLevel, Subject } from "@bubble-ai/core";
+import { covers, type AccessRule, type MemoryLevel, type Subject } from "@bubble-ai/core";
 
 /** How the Memory page lays out its notes. */
 export type MemoryView = "list" | "folders" | "graph";
@@ -156,18 +156,23 @@ export function fixedFolder(path: string): boolean {
 const inside = (folder: string, path: string) => path.toLowerCase().startsWith(folder.toLowerCase() + "/");
 
 export interface FolderPlan {
-  /** the folder's own access rules (and those on anything in it), to set again under the new name before a note moves */
+  /** the folder's own access rules (and those on anything in it), to set again under the new name before a note moves; `id`: the old one can go afterwards */
   rules: { id?: string; path: string; subject: Subject; level: MemoryLevel; startup: boolean }[];
   moves: { from: string; to: string }[];
   /** why it can't be done, when it can't */
   error?: string;
 }
 
-/** What renaming a folder takes: each note moves, and so does every access rule set on the folder or inside it. */
+/**
+ * What renaming a folder takes: each note moves, and so does every access rule set on the folder or
+ * inside it. A rule can write the folder's name another way than the list does ("Strasse", "Straße").
+ */
 export function renameFolderPlan(from: string, to: string, notes: { path: string }[], rules: AccessRule[]): FolderPlan {
-  const swap = (p: string) => to + p.slice(from.length);
+  const swap = (p: string) => [to, ...p.split("/").slice(from.split("/").length)].join("/");
+  // notes listed under such another name stay where they are, and the old rules with them
+  const stay = notes.some((n) => covers(from, n.path) && !inside(from, n.path));
   const plan: FolderPlan = {
-    rules: rules.filter((r) => !r.builtin && (r.path.toLowerCase() === from.toLowerCase() || inside(from, r.path))).map((r) => ({ id: r.id, path: swap(r.path), subject: r.subject, level: r.level, startup: !!r.startup })),
+    rules: rules.filter((r) => !r.builtin && covers(from, r.path)).map((r) => ({ id: stay ? undefined : r.id, path: swap(r.path), subject: r.subject, level: r.level, startup: !!r.startup })),
     moves: notes.filter((n) => inside(from, n.path)).map((n) => ({ from: n.path, to: swap(n.path) })),
   };
   if (to.toLowerCase() !== from.toLowerCase() && notes.some((n) => inside(to, n.path))) plan.error = `There is already a folder called ${to.split("/").pop()}`;

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { watch as watchDir, type FSWatcher } from "node:fs";
+import { realpathSync, watch as watchDir, type FSWatcher } from "node:fs";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -13,8 +13,8 @@ const exec = promisify(execFile);
 export const OUTSIDE_AUTHOR: CommitAuthor = { name: "Edited in Obsidian", email: "obsidian@localhost" };
 const BUBBLE_AUTHOR: CommitAuthor = { name: "Bubble AI", email: "wisp@localhost" };
 
-/** Folders that belong to tools (.git, .obsidian, .trash), never notes. */
-export const isHiddenPath = (p: string) => p.replace(/\\/g, "/").split("/").some((s) => s.startsWith("."));
+/** Folders that belong to tools (.git, .obsidian, .trash), never notes; also with something invisible before the dot, which some disks skip. */
+export const isHiddenPath = (p: string) => p.replace(/\\/g, "/").split("/").some((s) => /^\p{Cf}*\./u.test(s));
 
 export interface NoteMeta {
   path: string; // vault-relative, forward slashes, ends in .md
@@ -148,11 +148,44 @@ export class Vault {
   /** Resolve a vault-relative path safely, refusing anything that escapes the root. */
   resolve(rel: string): string {
     const clean = rel.replace(/\\/g, "/").replace(/^\/+/, "");
-    // dot folders (.git, .obsidian, .trash) belong to tools, not notes
-    if (!clean || clean.split("/").some((p) => !p || p.startsWith("."))) throw new VaultError("invalid path", 400);
+    // longer than a disk takes, and dot folders (.git, .obsidian, .trash), which belong to tools, not notes
+    if (!clean || clean.length > 1024 || clean.split("/").some((p) => !p) || isHiddenPath(clean)) throw new VaultError("invalid path", 400);
     const abs = path.resolve(this.root, clean);
     if (!abs.startsWith(path.resolve(this.root) + path.sep)) throw new VaultError("invalid path", 400);
     return abs;
+  }
+
+  /**
+   * The path of a note or folder as the disk spells it. On a Mac or Windows one file answers to many
+   * spellings (other capitals, accents written apart, SECRET~1.md); who may open it goes by this one.
+   * What isn't there yet keeps the name it was given.
+   */
+  onDisk(rel: string): string {
+    const typed = path.relative(path.resolve(this.root), this.resolve(rel)).split(path.sep);
+    let there = "";
+    let rest = typed;
+    try {
+      const root = realpathSync.native(this.root);
+      for (let n = 1; n <= typed.length; n++) {
+        const real = path.relative(root, realpathSync.native(path.join(root, ...typed.slice(0, n))));
+        // a link that leads out of the vault keeps the name it has here
+        if (real.startsWith("..") || path.isAbsolute(real)) continue;
+        there = real;
+        rest = typed.slice(n);
+      }
+    } catch {} // the rest isn't there yet
+    return [...there.split(path.sep).filter(Boolean), ...rest].join("/");
+  }
+
+  /**
+   * The path the index has a note by, if it's there. That isn't always how the disk spells it: when only
+   * its capitals or accents changed outside Bubble AI, Git goes on calling it by the old name, and so do
+   * the list and its history.
+   */
+  listed(rel: string): string | undefined {
+    const there = this.onDisk(rel);
+    const row = this.db.prepare("SELECT 1 FROM vault_notes WHERE path = ?");
+    return [notePath(rel), there, there.normalize("NFC")].find((p) => row.get(p) && this.onDisk(p) === there);
   }
 
   async read(rel: string): Promise<Note> {
@@ -955,7 +988,8 @@ export class Vault {
     return exec("git", args, {
       cwd: this.root,
       maxBuffer: 32 * 1024 * 1024,
-      env: trustVaultGit({ ...process.env, GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email }),
+      // a path names one note here: without this Git takes "*" or "[a]" in it for a pattern, and answers for others too
+      env: trustVaultGit({ ...process.env, GIT_LITERAL_PATHSPECS: "1", GIT_COMMITTER_NAME: who.name, GIT_COMMITTER_EMAIL: who.email, GIT_AUTHOR_NAME: who.name, GIT_AUTHOR_EMAIL: who.email }),
     }).catch((err) => {
       // the vault keeps its notes in git: without it, say so instead of a stack trace
       if ((err as NodeJS.ErrnoException).code === "ENOENT") throw new Error("Bubble AI needs Git to keep its notes. Install it from git-scm.com, then start Bubble AI again.");

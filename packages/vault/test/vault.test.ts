@@ -506,3 +506,32 @@ describe.skipIf(process.platform === "win32")("without a working Git", () => {
     await expect(new Vault(await fs.mkdtemp(path.join(fakeBin, "v-")), new Database(":memory:")).init()).rejects.toThrow("Install Apple's command line tools (run xcode-select --install) or Git from git-scm.com");
   });
 });
+
+describe("a path as the disk spells it", () => {
+  it("is found whichever way it's written, and a new one keeps its name", async () => {
+    await vault.write("shared/Trip Plan.md", "x", me);
+    expect(vault.onDisk("shared/Trip Plan.md")).toBe("shared/Trip Plan.md");
+    expect(vault.onDisk("shared/Not There/New.md")).toBe("shared/Not There/New.md");
+    expect(vault.onDisk("Else/New.md")).toBe("Else/New.md");
+    expect(() => vault.onDisk("../x.md")).toThrow();
+    expect(() => vault.onDisk("shared/.git/x.md")).toThrow();
+    // longer than a disk takes: refused before anything looks for it
+    expect(() => vault.onDisk(`${"a/".repeat(1_000_000)}x.md`)).toThrow("invalid path");
+    expect(vault.onDisk(`${"a/".repeat(500)}x.md`)).toBe(`${"a/".repeat(500)}x.md`);
+    // two files where capitals count, one where they don't
+    const one = await fs.stat(path.join(dir, "SHARED")).then(() => true, () => false);
+    expect(vault.onDisk("SHARED/trip plan.md")).toBe(one ? "shared/Trip Plan.md" : "SHARED/trip plan.md");
+    expect(vault.onDisk("SHARED/New.md")).toBe(one ? "shared/New.md" : "SHARED/New.md");
+  });
+
+  it("goes by the note a link leads to, unless that's outside, and by its own words when the disk is gone", async (t) => {
+    if (process.platform === "win32") return t.skip(); // making links there takes extra rights
+    await vault.write("shared/Trip Plan.md", "x", me);
+    await fs.symlink(path.join(dir, "shared"), path.join(dir, "again"));
+    await fs.symlink(os.tmpdir(), path.join(dir, "outside"));
+    expect(vault.onDisk("again/Trip Plan.md")).toBe("shared/Trip Plan.md");
+    expect(vault.onDisk("outside/x.md")).toBe("outside/x.md");
+    await fs.rm(dir, { recursive: true, force: true });
+    expect(vault.onDisk("shared/Trip Plan.md")).toBe("shared/Trip Plan.md");
+  });
+});
