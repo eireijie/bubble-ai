@@ -146,7 +146,7 @@ const START_VARS = /^(?:NODE|LD|DYLD|BASH|GIT|SSH|NPM_CONFIG|ELECTRON|BUBBLE|WIS
  * called, and by the names Bubble AI's own list asks for; others take a yes there.
  */
 export const looksLikeKey = (name: string): boolean =>
-  CONNECTOR_CATALOG.some((e) => e.kind === "secret" && e.fields.some((f) => f.key === name)) || (/(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PAT|KEY_ID|CLIENT_ID|ACCOUNT_ID|USERNAME)$/i.test(name) && !START_VARS.test(name));
+  CONNECTOR_CATALOG.some((e) => e.kind === "secret" && e.fields.some((f) => f.key === name)) || /^(?:DATABASE_URL|PGPASSWORD|AWS_DEFAULT_REGION)$/.test(name) || (/(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PAT|DSN|KEY_ID|CLIENT_ID|ACCOUNT_ID|USERNAME)$/i.test(name) && !START_VARS.test(name));
 
 /** How a harness talks to Bubble AI: from the harness list, "acp" for acp:<name> ones, else "mcp". */
 function harnessProtocol(harnessId: string): "native" | "acp" | "mcp" {

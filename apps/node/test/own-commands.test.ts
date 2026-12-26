@@ -121,7 +121,7 @@ describe("command apps", () => {
   });
 
   it("a saved key goes by what keys are called; any other variable takes the yes", () => {
-    for (const k of ["GITHUB_TOKEN", "OPENAI_API_KEY", "STRIPE_KEY", "GIT_TOKEN", "NODE_AUTH_TOKEN", "RUBYGEMS_API_KEY", "UV_PUBLISH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "DB_PASSWORD", "AWS_ACCESS_KEY_ID", "AWS_REGION", "CLOUDFLARE_ACCOUNT_ID", "GH_PAT"]) expect(looksLikeKey(k), k).toBe(true);
-    for (const k of ["NODE_OPTIONS", "node_options", "OPENSSL_CONF", "UV_FIND_LINKS", "XDG_CONFIG_HOME", "MEMORY_FILE_PATH", "BASH_ENV", "PATH", "LD_PRELOAD", "GIT_SSH_COMMAND", "GIT_CONFIG_KEY_0", "CLAUDE_CONFIG_DIR", "npm_config_registry", "BUBBLE_SAVE_DIRS", "BUBBLE_HUB_TOKEN", "MONKEY"]) expect(looksLikeKey(k), k).toBe(false);
+    for (const k of ["GITHUB_TOKEN", "OPENAI_API_KEY", "STRIPE_KEY", "GIT_TOKEN", "NODE_AUTH_TOKEN", "RUBYGEMS_API_KEY", "UV_PUBLISH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "DB_PASSWORD", "AWS_ACCESS_KEY_ID", "AWS_REGION", "CLOUDFLARE_ACCOUNT_ID", "GH_PAT", "DATABASE_URL", "PGPASSWORD", "SENTRY_DSN", "AWS_DEFAULT_REGION", "DB_PASS"]) expect(looksLikeKey(k), k).toBe(true);
+    for (const k of ["NODE_OPTIONS", "node_options", "OPENSSL_CONF", "UV_FIND_LINKS", "XDG_CONFIG_HOME", "MEMORY_FILE_PATH", "BASH_ENV", "PATH", "LD_PRELOAD", "GIT_SSH_COMMAND", "GIT_CONFIG_KEY_0", "CLAUDE_CONFIG_DIR", "npm_config_registry", "BUBBLE_SAVE_DIRS", "BUBBLE_HUB_TOKEN", "MONKEY", "GIT_ASKPASS", "SSH_ASKPASS"]) expect(looksLikeKey(k), k).toBe(false);
   });
 });

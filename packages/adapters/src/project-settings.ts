@@ -92,17 +92,33 @@ function headerRisk(file: string): boolean {
   } catch {
     return true;
   }
-  if (!/^\s*---/.test(text)) return false;
-  const header = text.trimStart().slice(3).split(/^---\s*$/m)[0];
-  if (/hooks|mcp-?_?servers|permission-?_?mode/i.test(header)) return true;
-  const mentions = header.match(/allowed-?_?tools/gi)?.length ?? 0;
+  const lines = text.trimStart().split("\n").map((l) => l.replace(/\r$/, ""));
+  if (!lines[0].startsWith("---")) return false;
+  const end = lines.findIndex((l, i) => i > 0 && l.trimEnd() === "---");
+  const header = lines.slice(1, end < 0 ? undefined : end);
+  const all = [lines[0].slice(3), ...header].join("\n");
+  // spelled with an escape, or on lines only YAML would see: what it says can't be told by looking
+  if (/[\\\r\u0085\u2028\u2029]/.test(all) || /hooks|mcp-?_?servers|permission-?_?mode/i.test(all)) return true;
+  const mentions = all.match(/allowed-?_?tools/gi)?.length ?? 0;
   if (!mentions) return false;
-  const line = /^allowed-tools:[ \t]*(\S.*)$/m.exec(header)?.[1];
-  if (mentions > 1 || !line) return true;
+  const at = header.findIndex((l) => /^allowed-tools:/.test(l));
+  // once, on a line of its own, with the next line starting something else
+  if (mentions > 1 || at < 0 || !/^(?:[A-Za-z]|#|$)/.test(header[at + 1] ?? "")) return true;
   // "Read, Grep" or "[Read, Grep]", with commas inside brackets left alone
-  const tools = line.trim().replace(/^\[(.*)\]$/, "$1").match(/[^,\s(]+(?:\([^)]*\))?/g) ?? [];
+  const tools = header[at].slice("allowed-tools:".length).trim().replace(/^\[(.*)\]$/, "$1").match(/[^,\s(]+(?:\([^)]*\))?/g) ?? [];
   return !tools.length || !tools.every((t) => looksOnly(t.replace(/^["']|["']$/g, "")));
 }
+
+/** Does a folder bring Claude Code commands, skills or agents that could do more than the run may? Which kinds. */
+function bringsRisk(dir: string): string[] {
+  return ["commands", "skills", "agents"].filter((kind) => {
+    const files = markdown(path.join(dir, ".claude", kind));
+    return !files || files.some(headerRisk);
+  });
+}
+
+/** The folders a run may be given besides its own (--add-dir): Claude Code takes skills from those too, and agents write in them. */
+export const plainFolders = (folders: string[] = []): string[] => folders.filter((dir) => !bringsRisk(dir).length);
 
 /**
  * What a project brings for Claude Code that could run a command there ("apiKeyHelper", "env"…),
@@ -118,11 +134,7 @@ export function claudeProjectRisks(cwd: string, hooksOff: boolean): string[] {
   if (!hooksOff && [here, top].some((dir) => fs.existsSync(path.join(dir, ".mcp.json")))) risks.add(".mcp.json");
   // its commands, skills and agents come from every folder between the checkout's top and this one
   for (let dir = here; ; dir = path.dirname(dir)) {
-    if (dir === here || dir !== home)
-      for (const kind of ["commands", "skills", "agents"]) {
-        const files = markdown(path.join(dir, ".claude", kind));
-        if (!files || files.some(headerRisk)) risks.add(kind);
-      }
+    if (dir === here || dir !== home) for (const kind of bringsRisk(dir)) risks.add(kind);
     if (dir === top || dir === path.dirname(dir)) break;
   }
   for (const dir of new Set([here, ...[top, main].filter((d): d is string => !!d && d !== home)]))

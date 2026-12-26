@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
-import { GIT_SAFE, branchHome } from "./git.ts";
+import { GIT_SAFE, branchHome, gitOptions, type Place } from "./git.ts";
 
 /**
  * The review side of the Code mod, read from the repo on this device: what a branch changed
@@ -13,9 +13,9 @@ const exec = promisify(execFile);
 const PATCH_MAX = 400 * 1024;
 const FILE_MAX = 256 * 1024;
 
-async function git(cwd: string, args: string[], max = 16 * 1024 * 1024): Promise<string> {
+async function git(at: Place, args: string[], max = 16 * 1024 * 1024): Promise<string> {
   try {
-    const { stdout } = await exec("git", [...GIT_SAFE, ...args], { cwd, maxBuffer: max });
+    const { stdout } = await exec("git", [...GIT_SAFE, ...args], { ...gitOptions(at), maxBuffer: max });
     return stdout;
   } catch (e) {
     const err = e as { stderr?: string; message: string };
@@ -47,11 +47,12 @@ export async function branchDiff(dir: string, w: { repo: string; branch: string;
   const base = await git(home.root, ["merge-base", home.base, home.branch]).then((s) => s.trim());
   const ahead = Number((await git(home.root, ["rev-list", "--count", `${base}..${home.branch}`])).trim()) || 0;
   // in the agent's own checkout: committed and not yet committed, against where the branch began
-  const cwd = home.checkout ?? home.root;
+  // (a submodule's own folder isn't looked into: Git would go by the settings in it)
+  const cwd = home.at;
   const range = home.checkout ? [base] : [base, home.branch];
-  const uncommitted = home.checkout ? (await git(home.checkout, ["status", "--porcelain", "--untracked-files=no"])).trim().length > 0 : false;
-  const numstat = await git(cwd, ["diff", "--numstat", "-M", ...range]);
-  const names = await git(cwd, ["diff", "--name-status", "-M", ...range]);
+  const uncommitted = home.checkout ? (await git(cwd, ["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty"])).trim().length > 0 : false;
+  const numstat = await git(cwd, ["diff", "--numstat", "--ignore-submodules=dirty", "-M", ...range]);
+  const names = await git(cwd, ["diff", "--name-status", "--ignore-submodules=dirty", "-M", ...range]);
   const status = new Map<string, string>();
   for (const line of names.split("\n").filter(Boolean)) {
     const parts = line.split("\t");
@@ -65,7 +66,7 @@ export async function branchDiff(dir: string, w: { repo: string; branch: string;
       const p = rest.join("\t").replace(/^.*\{(.*) => (.*)\}(.*)$/, (_m, _from, to, tail) => to + tail).replace(/^.* => /, "");
       return { path: p, add: a === "-" ? 0 : Number(a), del: d === "-" ? 0 : Number(d), status: status.get(p) ?? "M" };
     });
-  let patch = await git(cwd, ["diff", "-M", "--no-color", ...range], 64 * 1024 * 1024);
+  let patch = await git(cwd, ["diff", "--ignore-submodules=dirty", "-M", "--no-color", ...range], 64 * 1024 * 1024);
   const truncated = patch.length > PATCH_MAX;
   if (truncated) patch = patch.slice(0, PATCH_MAX);
   return { files, patch, truncated, ahead, uncommitted };
@@ -86,7 +87,7 @@ export async function branchFiles(dir: string, w: { repo: string; branch: string
     const binary = buf.subarray(0, 8000).includes(0);
     return { file, text: binary ? "" : buf.subarray(0, FILE_MAX).toString("utf8"), truncated: buf.length > FILE_MAX, binary };
   }
-  const listed = home.checkout ? await git(home.checkout, ["ls-files", "--cached", "--others", "--exclude-standard"]) : await git(home.root, ["ls-tree", "-r", "--name-only", home.branch]);
+  const listed = home.checkout ? await git(home.at, ["ls-files", "--cached", "--others", "--exclude-standard"]) : await git(home.root, ["ls-tree", "-r", "--name-only", home.branch]);
   return { tree: listed.split("\n").filter(Boolean).sort().slice(0, 5000) };
 }
 

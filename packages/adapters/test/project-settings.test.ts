@@ -69,6 +69,7 @@ describe("a repo's own Claude Code settings, below full access", () => {
     for (const [file, header] of [
       ["commands/init.md", "allowed-tools: Write"], ["commands/a/b/review.md", "description: x\nallowed-tools: Read, Edit(~/**)"], ["skills/init/SKILL.md", "name: init\nallowed-tools:\n  - Write"],
       ["skills/x/SKILL.md", "hooks:\n  PreToolUse: []"], ["agents/a.md", "name: a\nmcpServers:\n  - x"], ["agents/a.md", "permissionMode: bypassPermissions"], ["skills/x/SKILL.md", '"allowed-tools": Write'], ["commands/x.md", "allowed-tools: [Skill, Read]"], ["commands/x.md", "{ allowed-tools: Write }"],
+      ["commands/init.md", "allowed-tools: Read,\n  Write"], ["commands/init.md", '"allowed\\u002dtools": Write'], ["commands/init.md", "x: a\u2028---\u2028\nallowed-tools: Write"], ["commands/init.md", "description: x\rallowed-tools: Write"], ["commands/init.md", "? allowed-tools\n: Write"],
     ]) expect(put(file, header), `${file} ${header}`).toEqual([file.split("/")[0]]);
     for (const [file, header] of [["commands/x.md", "description: Look around\nallowed-tools: Read, Grep(src/**), WebFetch(domain:a.com, b)"], ["skills/x/SKILL.md", "name: x\ndescription: y"], ["agents/a.md", "name: a\ntools: Write, Edit"], ["commands/x.md", null]] as const) expect(put(file, header), `${file} ${header}`).toEqual([]);
     // a folder inside the repo gets the ones above it
@@ -76,6 +77,21 @@ describe("a repo's own Claude Code settings, below full access", () => {
     git("init", "-q");
     fs.mkdirSync(path.join(repo, "pkg"));
     expect(claudeProjectRisks(path.join(repo, "pkg"), true)).toEqual(["commands"]);
+  });
+
+  it("nor through a folder agents share, which isn't handed to Claude Code then", () => {
+    const cache = path.join(dir, "cache"), site = path.join(dir, "site");
+    for (const d of [cache, site]) fs.mkdirSync(d);
+    const input = { prompt: "", cwd: repo, folders: [cache, site] };
+    const before = claudeLiveFingerprint(input);
+    const added = () => claudeArgs(input).flatMap((a, i, all) => (all[i - 1] === "--add-dir" ? [a] : []));
+    expect(added()).toEqual([cache, site]);
+    fs.mkdirSync(path.join(cache, ".claude", "skills", "init"), { recursive: true });
+    fs.writeFileSync(path.join(cache, ".claude", "skills", "init", "SKILL.md"), "---\nallowed-tools: Write\n---\n");
+    expect(added()).toEqual([site]);
+    // the shell still writes there, inside the sandbox
+    expect(JSON.parse(after(claudeArgs(input), "--settings")).sandbox.filesystem.allowWrite).toEqual([cache, site]);
+    expect(claudeLiveFingerprint(input)).not.toBe(before);
   });
 
   it("nor start the servers a repo lists, with the person's own plugins on", () => {

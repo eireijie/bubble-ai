@@ -5,7 +5,7 @@ import { planFromWindows, type AccessLevel, type AgentEvent, type HarnessCatalog
 import type { AdapterEvent, CatalogPlace, HarnessAdapter, RunInput, RunPlace, RunResult } from "./types.ts";
 import { CLAUDE_BUILTINS, claudeCommands, claudeInitCommands, commandsIn, skillsIn } from "./commands.ts";
 import { RunFiles, commandVersion, launched, runJsonl } from "./process.ts";
-import { claudeProjectRisks } from "./project-settings.ts";
+import { claudeProjectRisks, plainFolders } from "./project-settings.ts";
 
 const PERMISSION_MODE: Record<AccessLevel, string> = { "read-only": "plan", edit: "acceptEdits", full: "bypassPermissions" };
 
@@ -136,7 +136,8 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; syst
   // nor a project's own settings when they can run something: its CLAUDE.md and rules still count (claudeEnv)
   const risky = claudeSkipsProject(input).length > 0;
   if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
-  for (const dir of new Set([...(sandbox ? (input.folders ?? []) : []), ...(risky ? [input.cwd] : [])])) args.push("--add-dir", dir);
+  // a shared folder that brings skills like that is left to the shell, which the sandbox holds to it
+  for (const dir of new Set([...(sandbox ? plainFolders(input.folders) : []), ...(risky ? [input.cwd] : [])])) args.push("--add-dir", dir);
   // not the person's own plugins, hooks, MCP servers or browser link: only what Bubble AI passes in below
   if (input.ownPlugins !== true) args.push("--strict-mcp-config", "--setting-sources", [...(input.ownMemory ? ["user"] : []), ...(risky ? [] : ["project", "local"])].join(","), "--no-chrome");
   else if (risky) args.push("--setting-sources", "user");

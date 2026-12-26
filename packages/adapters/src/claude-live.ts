@@ -2,6 +2,7 @@ import fsp from "node:fs/promises";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import type { AdapterEvent, McpServerSpec, RunInput, RunResult } from "./types.ts";
 import { ClaudeTurn, claudeArgs, claudeEnv, claudeMcpConfig, claudeSkipsProject, skippedProject } from "./claude-code.ts";
+import { plainFolders } from "./project-settings.ts";
 import { RunFiles, killProcessTree, spawnCommand } from "./process.ts";
 
 /**
@@ -54,6 +55,7 @@ export function claudeLiveFingerprint(input: RunInput): string {
     connection: input.connection ?? null,
     // settings that came with a checkout or a pull: the process that read the folder before them ends
     skipsProject: claudeSkipsProject(input),
+    addsFolders: plainFolders(input.folders),
   });
 }
 

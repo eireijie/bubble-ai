@@ -14,11 +14,15 @@ const exec = promisify(execFile);
  * without the repo's hooks or file watcher, and not in a bare repo's folder, which is only a few
  * plain files with a config that can name commands.
  */
-export const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit"];
+export const GIT_SAFE = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "safe.bareRepository=explicit", "-c", "submodule.recurse=false"];
 
-async function git(cwd: string, args: string[]): Promise<string> {
+/** Where Git runs: a repo's own folder, or a checkout of it with what belongs to it spelled out (see checkoutOf). */
+export type Place = string | { cwd: string; env: Record<string, string> };
+export const gitOptions = (at: Place) => (typeof at === "string" ? { cwd: at } : { cwd: at.cwd, env: { ...process.env, ...at.env } });
+
+async function git(at: Place, args: string[]): Promise<string> {
   try {
-    const { stdout } = await exec("git", [...GIT_SAFE, ...args], { cwd, maxBuffer: 16 * 1024 * 1024 });
+    const { stdout } = await exec("git", [...GIT_SAFE, ...args], { ...gitOptions(at), maxBuffer: 16 * 1024 * 1024 });
     return stdout.trim();
   } catch (e) {
     const err = e as { stderr?: string; stdout?: string; message: string };
@@ -26,40 +30,70 @@ async function git(cwd: string, args: string[]): Promise<string> {
   }
 }
 
-/** Repo settings that only describe it. Many others name a program Git runs (filters, diff tools, ssh, signing, includes), so the rest count as if they did. */
-const PLAIN_CONFIG = /^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|safecrlf|eol|longpaths|sparsecheckout|sparsecheckoutcone|hookspath|fsmonitor)|remote\..+\.(?:url|pushurl|fetch|push|prune|tagopt|gh-resolved)|branch\..+|user\.(?:name|email)|extensions\.(?:objectformat|refstorage|worktreeconfig)|(?:pull|push|fetch|rerere|gc|init|advice|color|maintenance|rebase)\..+|submodule\.active|submodule\..+\.(?:active|url|branch)|merge\.(?:conflictstyle|ff|renames)|diff\.(?:renames|algorithm|colormoved|mnemonicprefix)|lfs\.repositoryformatversion|lfs\..+\.(?:access|locksverify))$/;
+const real = (p: string) => {
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    return path.resolve(p);
+  }
+};
+const within = (p: string, dir: string) => {
+  const rel = path.relative(real(dir), real(p));
+  return !rel || (rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel));
+};
 
 /**
- * Refuse a checkout whose settings could run a program, when it's somewhere agents write: their own
- * folders, their computers' files, and the folders a person named for them. Git goes by a repo's
- * config wherever it's asked to look, and Bubble AI asks outside every limit. (Hooks and the file
- * watcher are off anyway: GIT_SAFE.) A person's own repos elsewhere are used as they are.
+ * A checkout of `root` an agent works in, for running Git there without going by anything in it. The
+ * agent can change its .git file (and what that leads to) at any moment, and with it whose settings
+ * Git reads, so which repo it belongs to comes from the repo's own list. Null when it isn't on it.
+ */
+async function checkoutOf(root: string, at: string): Promise<Place | null> {
+  if (real(at) === real(root)) return root;
+  const common = path.resolve(root, await git(root, ["rev-parse", "--git-common-dir"]));
+  const list = path.join(common, "worktrees");
+  for (const name of fs.existsSync(list) ? fs.readdirSync(list) : []) {
+    const own = path.join(list, name);
+    let gitFile: string;
+    try {
+      gitFile = path.resolve(own, fs.readFileSync(path.join(own, "gitdir"), "utf8").trim());
+    } catch {
+      continue;
+    }
+    if (real(path.dirname(gitFile)) !== real(at)) continue;
+    // where the checkout's data says the repo is: told to Git below too, but some commands look here again
+    const link = path.join(own, "commondir");
+    if (!fs.lstatSync(link, { throwIfNoEntry: false })?.isFile() || real(path.resolve(own, fs.readFileSync(link, "utf8").trim())) !== real(common)) {
+      // removed first: a link left there would send the write elsewhere
+      fs.rmSync(link, { recursive: true, force: true });
+      fs.writeFileSync(link, "../..\n", { flag: "wx" });
+    }
+    return { cwd: at, env: { GIT_DIR: own, GIT_COMMON_DIR: common, GIT_WORK_TREE: at } };
+  }
+  return null;
+}
+
+/** Repo settings that only describe it. Many others name a program Git runs (filters, diff tools, ssh, signing, includes), so the rest count as if they did. */
+const PLAIN_CONFIG = /^(?:core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks|autocrlf|safecrlf|eol|longpaths|sparsecheckout|sparsecheckoutcone|hookspath|fsmonitor)|remote\..+\.(?:url|pushurl|fetch|push|prune|tagopt|gh-resolved)|branch\..+\.(?:remote|merge|rebase|pushremote|description|gh-merge-base|vscode-merge-base|github-pr-owner-number)|user\.(?:name|email)|extensions\.(?:objectformat|refstorage|worktreeconfig)|(?:pull|push|fetch|rerere|advice|color)\.[a-z]+|init\.defaultbranch|gc\.(?:auto|autodetach|autopacklimit|pruneexpire|reflogexpire|reflogexpireunreachable)|maintenance\.(?:auto|strategy)|core\.(?:quotepath|abbrev)|commit\.verbose|submodule\.active|submodule\..+\.(?:active|url|branch)|merge\.(?:conflictstyle|ff|renames)|diff\.(?:renames|algorithm|colormoved|mnemonicprefix)|lfs\.repositoryformatversion|lfs\..+\.(?:access|locksverify))$/;
+
+/**
+ * Refuse a repo whose own settings could run a program, when it's somewhere agents write: their
+ * computers' files, and the folders a person named for them. Git goes by a repo's config wherever
+ * it's asked to look, and Bubble AI asks outside every limit. (Hooks and the file watcher are off
+ * anyway: GIT_SAFE.) A person's own repos elsewhere are used as they are.
  */
 async function plainConfig(dir: string, at: string): Promise<void> {
-  const real = (p: string) => {
-    try {
-      return fs.realpathSync.native(p);
-    } catch {
-      return path.resolve(p);
-    }
-  };
   let named: unknown;
   try {
     named = JSON.parse(fs.readFileSync(path.join(dir, "node.json"), "utf8")).agentFolders;
   } catch {}
-  const here = real(at);
-  const shared = [dir, ...namedFolders(named)].some((d) => {
-    const rel = path.relative(real(d), here);
-    return !rel || (rel.split(path.sep)[0] !== ".." && !path.isAbsolute(rel));
-  });
-  if (!shared) return;
+  if (![dir, ...namedFolders(named)].some((d) => within(at, d))) return;
   // the repo's own, with what they include: not the computer's or the person's (Apple's Git calls its own "unknown")
   const lines = (await git(at, ["config", "--list", "--includes", "--name-only", "--show-scope"])).split("\n");
   const odd = lines.map((l) => l.split("\t")).find(([scope, name]) => (scope === "local" || scope === "worktree") && !PLAIN_CONFIG.test(name ?? ""));
   if (odd) throw new Error(`the repo in ${path.basename(at)} has its own Git setting ${odd[1]}, which can run a program, so Bubble AI doesn't use it there. Remove it (git config --unset-all ${odd[1]}), or keep the repo outside the folders agents write to`);
 }
 
-const ok = (cwd: string, args: string[]) => git(cwd, args).then(() => true, () => false);
+const ok = (at: Place, args: string[]) => git(at, args).then(() => true, () => false);
 const safeName = (branch: string) => branch.replace(/[^\w.-]+/g, "_");
 
 /** A repo given as a path on this device, or null when it's a URL. */
@@ -75,6 +109,8 @@ function localPath(repo: string): string | null {
 async function repoRoot(dir: string, repo: string): Promise<{ root: string; remote: boolean }> {
   const local = localPath(repo);
   if (local) {
+    // an agent's own folder: whatever makes it a repo there is the agent's to change
+    if (within(local, dir)) throw new Error(`${repo} is inside Bubble AI's own folder on this device, where agents write. Move the repo somewhere else, or push it and use its address`);
     if (!(await ok(local, ["rev-parse", "--git-dir"]))) throw new Error(`${repo} isn't a git repository with its files checked out on this device`);
     await plainConfig(dir, local);
     return { root: local, remote: await ok(local, ["remote", "get-url", "origin"]) };
@@ -87,7 +123,7 @@ async function repoRoot(dir: string, repo: string): Promise<{ root: string; remo
   return { root, remote: true };
 }
 
-const hasRef = (root: string, ref: string) => ok(root, ["rev-parse", "--verify", "--quiet", ref]);
+const hasRef = (root: Place, ref: string) => ok(root, ["rev-parse", "--verify", "--quiet", ref]);
 
 /** `origin/<name>` when the remote has it, else the local branch. */
 async function bestRef(root: string, remote: boolean, name: string): Promise<string | null> {
@@ -109,7 +145,6 @@ export async function prepareCheckout(dir: string, handle: string, w: RunWorkspa
   if (!exists && fs.existsSync(wt)) fs.rmSync(wt, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(wt), { recursive: true });
 
-  if (exists) await plainConfig(dir, wt);
   if (w.mode === "work") {
     // an existing checkout keeps the agent's uncommitted work between runs
     if (exists) return wt;
@@ -125,8 +160,14 @@ export async function prepareCheckout(dir: string, handle: string, w: RunWorkspa
 
   const ref = await bestRef(root, remote, w.branch);
   if (!ref) throw new Error(`branch ${w.branch} isn't in ${w.repo} yet${remote ? " (has it been pushed?)" : ""}`);
-  if (exists) await git(wt, ["checkout", "--quiet", "--detach", ref]);
-  else await git(root, ["worktree", "add", "--quiet", "--detach", wt, ref]);
+  const place = exists ? await checkoutOf(root, wt) : null;
+  if (place) {
+    await git(place, ["checkout", "--quiet", "--detach", ref]);
+    return wt;
+  }
+  if (exists) fs.rmSync(wt, { recursive: true, force: true });
+  await git(root, ["worktree", "prune"]);
+  await git(root, ["worktree", "add", "--quiet", "--detach", wt, ref]);
   return wt;
 }
 
@@ -212,6 +253,11 @@ export async function mergeBranch(dir: string, w: { repo: string; branch: string
     }
     const sha = await git(tmp, ["rev-parse", "HEAD"]);
     if (remote) {
+      // Git LFS sends its files from a hook before a push, and hooks are off here
+      if (await git(tmp, ["grep", "-l", "filter=lfs", "--", ".gitattributes", "**/.gitattributes"]).catch(() => ""))
+        await git(tmp, ["lfs", "push", "origin", "HEAD"]).catch((e: Error) => {
+          if (!/is not a git command/.test(e.message)) throw e;
+        });
       await git(tmp, ["push", "--quiet", "origin", `HEAD:refs/heads/${w.base}`]);
       return `Merged ${w.branch} into ${w.base} (${sha.slice(0, 8)}) and pushed it.`;
     }
@@ -222,8 +268,10 @@ export async function mergeBranch(dir: string, w: { repo: string; branch: string
       .map((b) => ({ path: b.match(/^worktree (.+)$/m)?.[1], branch: b.match(/^branch (.+)$/m)?.[1] }))
       .find((b) => b.branch === `refs/heads/${w.base}`);
     if (holder?.path) {
-      if (await git(holder.path, ["status", "--porcelain", "--untracked-files=no"])) throw new Error(`${w.base} is checked out at ${holder.path} with uncommitted changes. Commit or stash them, then run there: git merge ${w.branch}`);
-      await git(holder.path, ["merge", "--quiet", "--ff-only", sha]);
+      const there = await checkoutOf(root, holder.path);
+      if (!there) throw new Error(`${w.base} is checked out at ${holder.path}, which isn't a checkout of this repo any more`);
+      if (await git(there, ["status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty"])) throw new Error(`${w.base} is checked out at ${holder.path} with uncommitted changes. Commit or stash them, then run there: git merge ${w.branch}`);
+      await git(there, ["merge", "--quiet", "--ff-only", sha]);
     } else {
       const old = await git(root, ["rev-parse", `refs/heads/${w.base}`]);
       await git(root, ["update-ref", `refs/heads/${w.base}`, sha, old]);
@@ -238,7 +286,7 @@ export async function mergeBranch(dir: string, w: { repo: string; branch: string
  * Where a task branch lives on this device: the repo, the refs for it and its base, and the
  * agent's own checkout of it (with its uncommitted work) when there is one.
  */
-export async function branchHome(dir: string, w: { repo: string; branch: string; base: string }): Promise<{ root: string; branch: string; base: string; checkout: string | null }> {
+export async function branchHome(dir: string, w: { repo: string; branch: string; base: string }): Promise<{ root: string; branch: string; base: string; checkout: string | null; at: Place }> {
   const { root, remote } = await repoRoot(dir, w.repo);
   const branch = await bestRef(root, remote, w.branch);
   if (!branch) throw new Error(`branch ${w.branch} isn't on this device yet`);
@@ -250,6 +298,7 @@ export async function branchHome(dir: string, w: { repo: string; branch: string;
       .split("\n\n")
       .map((b) => ({ path: b.match(/^worktree (.+)$/m)?.[1], branch: b.match(/^branch (.+)$/m)?.[1] }))
       .find((b) => b.branch === `refs/heads/${w.branch}`)?.path ?? null;
-  if (checkout) await plainConfig(dir, checkout);
-  return { root, branch, base, checkout };
+  // read as the repo says, not as the checkout does
+  const at = checkout ? await checkoutOf(root, checkout) : null;
+  return { root, branch, base, checkout: at ? checkout : null, at: at ?? root };
 }
