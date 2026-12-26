@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Agent } from "@bubble-ai/core";
-import { modeBlock } from "../agentPages.ts";
+import { fileReach, modeBlock, runsWith } from "../agentPages.ts";
 import { plainAsk } from "../voice/ask.tsx";
 import { fullAccessLine, levelRows } from "./ComputerLevels.tsx";
 
@@ -30,6 +30,13 @@ describe("what agents may do, on a computer's page", () => {
     expect(modeBlock({ access: "full" }, scout, mac())).toBe("Full access is off on MacBook Air");
     expect(modeBlock({ access: "full" }, scout, mac([{ agentId: "s", until: "job", at }]))).not.toBeNull();
     expect(modeBlock({ access: "full" }, scout, mac([{ agentId: "s", until: "off", at }]))).toBeNull();
+  });
+
+  it("set to full access isn't having it: until the yes, it can change its own folder", () => {
+    const files = (device: ReturnType<typeof mac>) => fileReach(runsWith("full", agents[2], device), { device: device.name, computer: null, handle: "s" }).value;
+    expect(files(mac())).toBe("Its own folder");
+    expect(files(mac([{ agentId: "s", until: "off", at }]))).toBe("Any file on MacBook Air");
+    expect(runsWith("read-only", agents[2], mac())).toBe("read-only");
   });
 
   it("isn't answered with a yes out loud in a call", () => {

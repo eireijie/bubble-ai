@@ -207,43 +207,52 @@ describe("installing an update on Windows", () => {
   });
 });
 
-describe("starting the update installer", () => {
-  async function fixture(platform = "win32") {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-installer-"));
-    const children: (EventEmitter & { unref: ReturnType<typeof vi.fn>; kill: ReturnType<typeof vi.fn> })[] = [];
-    const spawn = vi.fn((_cmd: string, _args: string[], _options: object) => {
-      const child = Object.assign(new EventEmitter(), { unref: vi.fn(), kill: vi.fn() });
-      children.push(child);
-      return child;
-    });
-    const body = Buffer.from("a new Bubble AI build");
-    const name = updater.assetName(platform, process.arch, { APPIMAGE: "/Bubble AI.AppImage" });
-    const update = release("desktop-v0.0.2", [name]);
-    Object.assign(update.assets[0], { size: body.length, digest: `sha256:${crypto.createHash("sha256").update(body).digest("hex")}` });
-    const fetch = vi.fn(async (url: string) => url.includes("api.github.com") ? new Response(JSON.stringify([update])) : new Response(body));
-    const app = { isPackaged: true, getPath: () => root, getVersion: () => "0.0.1", quit: vi.fn() };
-    const log = vi.fn();
-    const notify = vi.fn();
-    const filename = fileURLToPath(new URL("../src/updater.cjs", import.meta.url));
-    const require = createRequire(filename);
-    const module = { exports: {} as typeof updater };
-    runInNewContext(fs.readFileSync(filename, "utf8"), {
-      module, fetch, AbortSignal,
-      process: { ...process, platform, execPath: path.join(root, "Bubble AI.app", "Contents", "MacOS", "Bubble AI"), env: { APPIMAGE: "/Bubble AI.AppImage" } },
-      setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (timer: NodeJS.Timeout) => clearTimeout(timer),
-      require: (name: string) => name === "node:child_process" ? { spawn } : name === "node:os" ? { tmpdir: () => root } : require(name),
-    });
-    const u = module.exports.createUpdater({ app, refresh: vi.fn(), log, notify });
-    try {
-      await u.check();
-      expect(u.status().state).toBe("ready");
-    } catch (e) {
-      fs.rmSync(root, { recursive: true, force: true });
-      throw e;
-    }
-    const file = path.join(root, "updates", name);
-    return { u, app, log, notify, children, spawn, file, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+async function fixture(platform = "win32") {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "wisp-installer-"));
+  const children: (EventEmitter & { unref: ReturnType<typeof vi.fn>; kill: ReturnType<typeof vi.fn> })[] = [];
+  const spawn = vi.fn((_cmd: string, _args: string[], _options: object) => {
+    const child = Object.assign(new EventEmitter(), { unref: vi.fn(), kill: vi.fn() });
+    children.push(child);
+    return child;
+  });
+  const name = updater.assetName(platform, process.arch, { APPIMAGE: "/Bubble AI.AppImage" });
+  const releases: ReturnType<typeof release>[] = [];
+  /** Put a build out; `served` is what its download gives, when that isn't what the release says. */
+  const served = new Map<string, () => Promise<Response>>();
+  const publish = (version: string, serve?: () => Promise<Response>) => {
+    const body = Buffer.from(`Bubble AI ${version}`);
+    const r = release(`desktop-v${version}`, [name]);
+    Object.assign(r.assets[0], { size: body.length, digest: `sha256:${crypto.createHash("sha256").update(body).digest("hex")}` });
+    served.set(r.assets[0].browser_download_url, serve ?? (async () => new Response(body)));
+    releases.unshift(r);
+  };
+  publish("0.0.2");
+  const fetch = vi.fn(async (url: string) => url.includes("api.github.com") ? new Response(JSON.stringify(releases)) : served.get(url)!());
+  const app = { isPackaged: true, getPath: () => root, getVersion: () => "0.0.1", quit: vi.fn() };
+  const log = vi.fn();
+  const notify = vi.fn();
+  const filename = fileURLToPath(new URL("../src/updater.cjs", import.meta.url));
+  const require = createRequire(filename);
+  const module = { exports: {} as typeof updater };
+  runInNewContext(fs.readFileSync(filename, "utf8"), {
+    module, fetch, AbortSignal,
+    process: { ...process, platform, execPath: path.join(root, "Bubble AI.app", "Contents", "MacOS", "Bubble AI"), env: { APPIMAGE: "/Bubble AI.AppImage" } },
+    setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms), clearTimeout: (timer: NodeJS.Timeout) => clearTimeout(timer),
+    require: (name: string) => name === "node:child_process" ? { spawn } : name === "node:os" ? { tmpdir: () => root } : require(name),
+  });
+  const u = module.exports.createUpdater({ app, refresh: vi.fn(), log, notify });
+  try {
+    await u.check();
+    expect(u.status().state).toBe("ready");
+  } catch (e) {
+    fs.rmSync(root, { recursive: true, force: true });
+    throw e;
   }
+  const file = path.join(root, "updates", name);
+  return { u, app, log, notify, children, spawn, file, fetch, publish, root, name, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
+
+describe("starting the update installer", () => {
 
   it.each(["win32", "darwin", "linux"])("waits for spawn before quitting on %s", async (platform) => {
     const f = await fixture(platform);
@@ -346,6 +355,71 @@ describe("starting the update installer", () => {
   });
 });
 
+
+describe("a newer release while an update waits for a restart", () => {
+  /** The build a restart or a quit would put in, from the script it starts. */
+  const goesIn = (f: Awaited<ReturnType<typeof fixture>>) => {
+    const script = fs.readFileSync(f.spawn.mock.calls.at(-1)![1].at(-1)!, "utf8");
+    return fs.readFileSync(script.match(/ditto -x -k '([^']+)'/)![1], "utf8");
+  };
+
+  it("gets the newest instead, without another notification, so one restart is enough", async () => {
+    const f = await fixture("darwin");
+    try {
+      expect(f.notify).toHaveBeenCalledOnce();
+      f.publish("0.0.3");
+      f.publish("0.0.4");
+      await f.u.checkQuietly();
+      expect(f.u.status()).toMatchObject({ state: "ready", version: "0.0.4", detail: "0.0.4" });
+      expect(f.u.menu()[0].label).toBe("Restart to Update to 0.0.4");
+      expect(f.notify).toHaveBeenCalledOnce();
+      // and again for the one after that
+      f.publish("0.0.5");
+      await f.u.checkQuietly();
+      const restart = f.u.restart();
+      expect(goesIn(f)).toBe("Bubble AI 0.0.5");
+      f.children[0].emit("spawn");
+      await restart;
+      // the ones that were waiting don't pile up
+      await vi.waitFor(() => expect(fs.readdirSync(path.join(f.root, "updates"), { recursive: true }).filter((n) => String(n).endsWith(f.name))).toEqual([path.join("0.0.5", f.name)]));
+    } finally { f.cleanup(); }
+  });
+
+  it("keeps the one that's waiting when nothing newer is out, or the newer one can't be had", async () => {
+    const f = await fixture("darwin");
+    try {
+      await f.u.checkQuietly();
+      expect(f.fetch.mock.calls.filter(([url]) => !url.includes("api.github.com"))).toHaveLength(1);
+      for (const [version, serve] of [["0.0.3", async () => new Response("not that build")], ["0.0.4", async () => { throw new Error("offline"); }], ["0.0.5", async () => new Response("gone", { status: 404 })]] as const) {
+        f.publish(version, serve);
+        await f.u.checkQuietly();
+        expect(f.u.status()).toMatchObject({ state: "ready", version: "0.0.2" });
+      }
+      expect(f.log).toHaveBeenCalledWith(expect.stringContaining("looking for an update after 0.0.2 failed"));
+      void f.u.restart();
+      expect(goesIn(f)).toBe("Bubble AI 0.0.2");
+    } finally { f.cleanup(); }
+  });
+
+  it("still puts the waiting one in when they quit before the newer one is down, and leaves it alone after", async () => {
+    const f = await fixture("darwin");
+    try {
+      let arrive!: () => void;
+      f.publish("0.0.3", () => new Promise((resolve) => { arrive = () => resolve(new Response("Bubble AI 0.0.3")); }));
+      const looking = f.u.checkQuietly();
+      await vi.waitFor(() => expect(arrive).toBeTypeOf("function"));
+      expect(f.u.status()).toMatchObject({ state: "ready", version: "0.0.2" });
+      // asked again meanwhile: one download, not two
+      await f.u.checkQuietly();
+      expect(f.fetch.mock.calls.filter(([url]) => url.includes("v0.0.3"))).toHaveLength(1);
+      expect(f.u.installOnQuit({ preventDefault: vi.fn() })).toBe(true);
+      arrive();
+      await looking;
+      expect(goesIn(f)).toBe("Bubble AI 0.0.2");
+      expect(f.u.status().version).toBe("0.0.2");
+    } finally { f.cleanup(); }
+  });
+});
 
 describe("update request deadlines", () => {
   it("aborts and removes a download whose body stalls", async () => {

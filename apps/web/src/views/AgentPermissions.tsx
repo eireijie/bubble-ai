@@ -5,7 +5,7 @@ import { href } from "../router.ts";
 import { useStore } from "../store.ts";
 import { isSharedComputer, type DeviceInfo } from "../devices.ts";
 import { SUB_AGENTS_LABEL, subAgentsChoice, subAgentsPatch, type SubAgentsChoice } from "../agentAdvanced.ts";
-import { ACCESS_LABEL, fileReach, fromOutside, inOwnComputer, modeBlock } from "../agentPages.ts";
+import { ACCESS_LABEL, fileReach, fromOutside, inOwnComputer, modeBlock, runsWith } from "../agentPages.ts";
 import { KitCard, Switch } from "../components/kit.tsx";
 import { SayYesAt } from "../components/FullAccessCard.tsx";
 import { useThisComputer } from "../thisComputer.ts";
@@ -40,7 +40,7 @@ export function AgentPermissions({ agent: saved, nodes, canEdit }: { agent: Agen
   const access = agent.settings.access ?? "edit";
   // what runs instead of a mode the device doesn't allow: "can edit files" is the most it gives
   const instead = modes.find((m) => m.id === catalog?.defaultMode && m.access === "edit") ?? modes.find((m) => m.access === "edit");
-  const reach = fileReach(access, { device: device?.name, computer: isSharedComputer(computer) ? "shared" : computer?.kind === "vm" ? "own" : null, handle: agent.handle });
+  const reach = fileReach(runsWith(access, agent, device), { device: device?.name, computer: isSharedComputer(computer) ? "shared" : computer?.kind === "vm" ? "own" : null, handle: agent.handle });
   const noCommands = commandsNote(access, agent.harness, device, inOwnComputer(agent));
   const asks = policy ? ASK.filter(([k]) => policy.askBefore.includes(k)).map(([, label]) => label.toLowerCase()) : null;
 
