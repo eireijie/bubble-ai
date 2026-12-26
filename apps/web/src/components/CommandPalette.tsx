@@ -3,7 +3,7 @@ import { AudioLines, Bell, Building2, CornerDownLeft, FileText, FolderPlus, LogO
 import { resolveFeatures, type Agent, type Channel, type Message } from "@bubble-ai/core";
 import { api } from "../api.ts";
 import { useInboxCount, useStore, useTeams, type ChannelInfo } from "../store.ts";
-import { go, href, parseRoute } from "../router.ts";
+import { go, href, mayLeave, parseRoute } from "../router.ts";
 import { openDm } from "../openDm.ts";
 import { useFeatures } from "../features.ts";
 import { logout } from "../logout.ts";
@@ -192,6 +192,7 @@ function SignOutDialog({ onClose }: { onClose: () => void }) {
           className="h-12"
           disabled={busy}
           onClick={() => {
+            if (!mayLeave("#/")) return;
             setBusy(true);
             void logout();
           }}

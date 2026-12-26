@@ -1,4 +1,5 @@
 import { useMemo, useSyncExternalStore } from "react";
+import { isLeaving } from "./leaving.ts";
 
 /**
  * Hash routes:
@@ -258,6 +259,7 @@ export function guardLeaving(why: LeaveGuard): () => void {
 
 /** Is it fine to leave the current view? Asks the person when something would be lost. */
 export function mayLeave(to?: string): boolean {
+  if (isLeaving()) return true;
   for (const why of guards) {
     const q = why(to);
     if (q && !confirm(q)) return false;

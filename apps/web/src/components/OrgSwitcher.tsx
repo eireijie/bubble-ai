@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Building2, Check, Link2, Plus, User } from "lucide-react";
 import type { WorkspaceKind } from "@bubble-ai/core";
 import { Segmented } from "../views/settings/parts.tsx";
+import { mayLeave } from "../router.ts";
 import { useStore } from "../store.ts";
 import { createOrg, joinOrg, kindLabel, orgSummary, switchOrg, type Org } from "../orgs.ts";
 import { Button, Field, Input, Modal, Popover, cx } from "./ui.tsx";
@@ -45,6 +46,8 @@ export function OrgList({ onDone, onNewOrg, plain }: { onDone: () => void; onNew
 
   const pick = async (o: (typeof list)[number]) => {
     if (o.current || o.id === me.workspace.id) return onDone();
+    // asked while it can still be called off: afterwards this page has the other workspace's sign-in
+    if (!mayLeave("#/")) return;
     setBusy(o.id);
     try {
       await switchOrg(o.id);
@@ -54,7 +57,7 @@ export function OrgList({ onDone, onNewOrg, plain }: { onDone: () => void; onNew
     }
   };
   const join = async () => {
-    if (!code.trim() || joining) return;
+    if (!code.trim() || joining || !mayLeave("#/")) return;
     setJoining(true);
     setError(null);
     try {
@@ -156,7 +159,7 @@ export function NewOrgDialog({ onClose }: { onClose: () => void }) {
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!name.trim()) return;
+          if (!name.trim() || !mayLeave("#/")) return;
           setBusy(true);
           setError(null);
           try {
@@ -198,7 +201,7 @@ export function JoinOrgDialog({ onClose }: { onClose: () => void }) {
         className="space-y-4"
         onSubmit={async (e) => {
           e.preventDefault();
-          if (!code.trim()) return;
+          if (!code.trim() || !mayLeave("#/")) return;
           setBusy(true);
           setError(null);
           try {
