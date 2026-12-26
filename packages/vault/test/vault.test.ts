@@ -599,6 +599,29 @@ describe("renaming a folder by its capitals", () => {
   });
 });
 
+describe("two names that differ in capitals alone, or in letters some disks take for the same", () => {
+  it("are two notes or one, whichever the disk says", async () => {
+    await vault.write("shared/Ideas.md", "big\n", me);
+    const two = !(await fs.stat(path.join(dir, "shared/ideas.md")).then(() => true, () => false));
+    const names = () => vault.list().map((n) => n.path).filter((p) => p !== "shared/Welcome.md");
+    const text = (p: string) => fs.readFile(path.join(dir, p), "utf8");
+    if (two) {
+      await vault.write("shared/ideas.md", "small\n", me);
+      await expect(vault.move("shared/ideas.md", "shared/Ideas.md", me)).rejects.toMatchObject({ status: 409 });
+      await vault.move("shared/ideas.md", "shared/x.md", me);
+      expect(names()).toEqual(["shared/Ideas.md", "shared/x.md"]);
+      expect([await text("shared/Ideas.md"), await text("shared/x.md")]).toEqual(["big\n", "small\n"]);
+    } else {
+      await vault.write("shared/Strasse.md", "x\n", me);
+      await vault.move("shared/Strasse.md", "shared/Straße.md", me);
+      expect(names()).toEqual(["shared/Ideas.md", "shared/Straße.md"]);
+      expect(await fs.readdir(path.join(dir, "shared"))).toContain("Straße.md");
+      expect(await vault.history("shared/Straße.md")).toHaveLength(2);
+    }
+    expect(execFileSync("git", ["status", "--porcelain"], { cwd: dir, encoding: "utf8" })).toBe("");
+  });
+});
+
 describe("a note renamed outside by its capitals", () => {
   it("keeps its history under the new name, and is one note after opening them again", async () => {
     for (const p of ["shared/soup.md", "shared/plans/a.md"]) await vault.write(p, "one\n", me);

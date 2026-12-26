@@ -402,9 +402,10 @@ export class Vault {
     const a = notePath(from);
     const b = notePath(to);
     const note = await this.read(a);
-    if (a.toLowerCase() !== b.toLowerCase() && (await fs.stat(this.resolve(b)).then(() => true, () => false))) throw new VaultError(`there's already a note at ${b}`, 409);
+    // "ideas" to "Ideas" is the note itself on a Mac, but can be another one on Linux
+    if (this.onDisk(a) !== this.onDisk(b) && existsSync(this.resolve(b))) throw new VaultError(`there's already a note at ${b}`, 409);
     const all = this.list();
-    const stored = all.find((n) => n.path.toLowerCase() === a.toLowerCase())?.path ?? a;
+    const stored = (all.find((n) => n.path === a) ?? all.find((n) => n.path.toLowerCase() === a.toLowerCase()))?.path ?? a;
     const movedAll = all.map((n) => (n.path === stored ? { path: b, title: parseNote(b, note.content).title } : n));
     const before = linkResolver(all);
     const after = linkResolver(movedAll);
