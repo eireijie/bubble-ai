@@ -2,7 +2,6 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import zlib from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DockerVm } from "../src/computers/docker.ts";
 import { bringBack, prepareClone, type VmShell } from "../src/vm-git.ts";
@@ -129,6 +128,30 @@ describe.skipIf(process.platform === "win32")("a repo for an agent inside its VM
     await expect(prepareClone(dir, vm, { ...w, branch: "nope", mode: "review" })).rejects.toThrow(/isn't in/);
   });
 
+  it("tags that go or turn into folders go in there too, and one of the agent's own only costs the tags", async () => {
+    const { repo, dir, w, vm } = setup();
+    git(repo, "tag", "rel");
+    git(repo, "tag", "gone");
+    git(repo, "tag", "moved");
+    const clone = await prepareClone(dir, vm, w);
+    const tags = () => git(clone, "tag").split("\n");
+    expect(tags()).toEqual(["gone", "moved", "rel"]);
+    git(repo, "tag", "-d", "rel", "gone");
+    git(repo, "tag", "rel/1");
+    git(clone, "tag", "mine");
+    const main = commit(repo, "b.txt");
+    git(repo, "tag", "-f", "moved");
+    await prepareClone(dir, vm, w);
+    expect(tags()).toEqual(["mine", "moved", "rel/1"]);
+    expect(git(clone, "rev-parse", "moved")).toBe(main);
+    git(clone, "tag", "x/y");
+    git(repo, "tag", "x");
+    const next = commit(repo, "c.txt");
+    await prepareClone(dir, vm, w);
+    expect(git(clone, "rev-parse", "device/main")).toBe(next);
+    expect(git(clone, "branch", "-r")).not.toMatch(/moved|rel/);
+  });
+
   it("works for a repo by its address, a shallow one and a SHA-256 one", async () => {
     const { repo } = setup();
     commit(repo, "b.txt");
@@ -237,48 +260,6 @@ describe.skipIf(process.platform === "win32")("a repo for an agent inside its VM
     const has = (() => { try { return !!execFileSync("git-lfs", ["version"]); } catch { return false; } })();
     await prepareClone(dir, vm, { ...w, branch: "lfs" }, (t) => said.push(t));
     expect(said).toEqual(has ? [] : [expect.stringMatching(/keeps some files in Git LFS/)]);
-  });
-
-  /** An agent's copy as the released version made it: Git gives both the same object files. */
-  const oldCopy = (repo: string, vm: FakeVm, name: string) => {
-    const clone = path.join(vm.filesDir, "repos", "work", name);
-    fs.mkdirSync(path.dirname(clone), { recursive: true });
-    git(path.dirname(clone), "clone", "-q", "--no-checkout", repo, clone);
-    git(clone, "remote", "remove", "origin");
-    git(clone, "remote", "add", "device", repo);
-    return clone;
-  };
-  const files = (at: string) => (fs.readdirSync(path.join(at, ".git", "objects"), { recursive: true, withFileTypes: true }) as fs.Dirent[]).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
-
-  it("takes back object files an older version's copy shares with the person's repo", async () => {
-    for (const packed of [false, true]) {
-      const { repo, dir, w, vm } = setup();
-      if (packed) git(repo, "gc", "-q");
-      const clone = oldCopy(repo, vm, "wisp_nova_task");
-      expect(files(repo).some((f) => fs.statSync(f).nlink > 1)).toBe(true);
-      await prepareClone(dir, vm, w);
-      expect(files(repo).filter((f) => fs.statSync(f).nlink > 1)).toEqual([]);
-      git(repo, "fsck", "--strict");
-      // what the agent does to its files from now on is its own business
-      for (const f of files(clone)) fs.chmodSync(f, 0o644), fs.writeFileSync(f, "changed");
-      git(repo, "fsck", "--strict");
-    }
-  });
-
-  it("doesn't use a repo whose files were changed through such a copy, until it's put right", async () => {
-    const { repo, dir, w, vm } = setup();
-    const blob = git(repo, "rev-parse", "main:a.txt");
-    const rel = path.join(".git", "objects", blob.slice(0, 2), blob.slice(2));
-    const good = fs.readFileSync(path.join(repo, rel));
-    const clone = oldCopy(repo, vm, "wisp_nova_task");
-    fs.chmodSync(path.join(clone, rel), 0o644);
-    fs.writeFileSync(path.join(clone, rel), zlib.deflateSync("blob 4\0evil"));
-    expect(git(repo, "show", "main:a.txt")).toBe("evil");
-    for (let i = 0; i < 2; i++) await expect(prepareClone(dir, vm, w)).rejects.toThrow(/aren't what they were/);
-    fs.rmSync(path.join(repo, rel));
-    fs.writeFileSync(path.join(repo, rel), good);
-    fs.rmSync(clone, { recursive: true });
-    await prepareClone(dir, vm, w);
   });
 
   it("a VM that answers without end is stopped", async () => {

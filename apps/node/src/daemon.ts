@@ -1420,7 +1420,11 @@ export class NodeDaemon {
       }
       if (adapter.systemPrompt !== true && !run.fresh && this.sessions[sessionKey]) this.toldRules.set(sessionKey, { session: this.sessions[sessionKey], rules, turns: known && this.sessions[sessionKey] === resumeId ? heard!.turns + 1 : 1 });
       // commits made inside the VM go to the device's copy of the repo, for reviews and merges
-      if (inside && run.workspace) await bringBack(this.cfg.dir, vm!, run.workspace).catch((err) => this.log(`couldn't bring ${run.workspace!.branch} back from ${run.computer!.name}: ${(err as Error).message}`));
+      if (inside && run.workspace) await bringBack(this.cfg.dir, vm!, run.workspace).catch((err) => {
+        const text = `Couldn't bring its commits on ${run.workspace!.branch} back from ${run.computer!.name}, so reviews don't see them yet: ${(err as Error).message.slice(0, 300)}. They're still there, and its next message tries again.`;
+        this.log(`@${agent.handle}: ${text}`);
+        this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text } });
+      });
       await reportRenewal();
       if (!credential) this.signInWorked(agent, inside ? run.computer!.id : null);
       this.send({ type: "run_done", runId: run.runId, finalText: result.finalText });
