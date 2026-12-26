@@ -69,9 +69,9 @@ describe("a repo's own Claude Code settings, below full access", () => {
     for (const [file, header] of [
       ["commands/init.md", "allowed-tools: Write"], ["commands/a/b/review.md", "description: x\nallowed-tools: Read, Edit(~/**)"], ["skills/init/SKILL.md", "name: init\nallowed-tools:\n  - Write"],
       ["skills/x/SKILL.md", "hooks:\n  PreToolUse: []"], ["agents/a.md", "name: a\nmcpServers:\n  - x"], ["agents/a.md", "permissionMode: bypassPermissions"], ["skills/x/SKILL.md", '"allowed-tools": Write'], ["commands/x.md", "allowed-tools: [Skill, Read]"], ["commands/x.md", "{ allowed-tools: Write }"],
-      ["commands/init.md", "allowed-tools: Read,\n  Write"], ["commands/init.md", '"allowed\\u002dtools": Write'], ["commands/init.md", "x: a\u2028---\u2028\nallowed-tools: Write"], ["commands/init.md", "description: x\rallowed-tools: Write"], ["commands/init.md", "? allowed-tools\n: Write"],
+      ["commands/init.md", "allowed-tools: Read,\n  Write"], ["commands/init.md", "allowed-tools: Read,\n\n  Write"], ["commands/init.md", "allowed-tools: Read,\n# x\n \t\n- Write\nname: x"], ["commands/init.md", '"allowed\\u002dtools": Write'], ["commands/init.md", "x: a\u2028---\u2028\nallowed-tools: Write"], ["commands/init.md", "description: x\rallowed-tools: Write"], ["commands/init.md", "? allowed-tools\n: Write"],
     ]) expect(put(file, header), `${file} ${header}`).toEqual([file.split("/")[0]]);
-    for (const [file, header] of [["commands/x.md", "description: Look around\nallowed-tools: Read, Grep(src/**), WebFetch(domain:a.com, b)"], ["skills/x/SKILL.md", "name: x\ndescription: y"], ["agents/a.md", "name: a\ntools: Write, Edit"], ["commands/x.md", null]] as const) expect(put(file, header), `${file} ${header}`).toEqual([]);
+    for (const [file, header] of [["commands/x.md", "description: Look around\nallowed-tools: Read, Grep(src/**), WebFetch(domain:a.com, b)"], ["skills/x/SKILL.md", "name: x\ndescription: y"], ["commands/x.md", "allowed-tools: Read\n\n# about\ndescription: y"], ["agents/a.md", "name: a\ntools: Write, Edit"], ["commands/x.md", null]] as const) expect(put(file, header), `${file} ${header}`).toEqual([]);
     // a folder inside the repo gets the ones above it
     put("commands/init.md", "allowed-tools: Write");
     git("init", "-q");

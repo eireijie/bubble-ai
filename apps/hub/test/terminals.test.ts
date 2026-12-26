@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -80,7 +81,7 @@ beforeAll(async () => {
   member = (await api("POST", "/api/invites/accept", { code, email: "m@example.com", name: "Mem", password: "password123" }, "")).data.token;
   const { node, token } = (await api("POST", "/api/nodes", { name: "box" })).data;
   device = hub.store.createComputer({ workspaceId: node.workspaceId, name: "box screen", kind: "device", nodeId: node.id, config: {} });
-  daemon = new NodeDaemon({ hub: base, token, name: "box", dir: path.join(dir, "node") }, () => {}, {});
+  daemon = new NodeDaemon({ hub: base, token, name: "box", dir: path.join(dir, "node"), ownCommands: true }, () => {}, {});
   daemon.start();
   await waitFor(() => hub.isNodeOnline(node.id));
 });
@@ -93,6 +94,17 @@ afterAll(async () => {
 });
 
 describe.skipIf(!hasPty)("a terminal on the owner's device", () => {
+  it("stays closed until someone at the device allows it, and the page is told who can", async () => {
+    const nodeJson = path.join(dir, "node", "node.json");
+    const before = fs.existsSync(nodeJson) ? fs.readFileSync(nodeJson, "utf8") : null;
+    fs.writeFileSync(nodeJson, JSON.stringify({ ...JSON.parse(before ?? "{}"), ownCommands: false }));
+    const p = await pane("refused");
+    await waitFor(() => p.closed);
+    expect(p.control).toContainEqual(expect.objectContaining({ type: "closed", error: expect.stringMatching(/^Commands from Bubble AI are off on box\. .*Let Me Run Commands from Bubble AI/) }));
+    if (before === null) fs.rmSync(nodeJson);
+    else fs.writeFileSync(nodeJson, before);
+  });
+
   it("runs what's typed and shows what the shell prints", async () => {
     const p = await pane("main");
     expect(p.control[0]).toEqual({ type: "ready", resumed: false });

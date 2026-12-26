@@ -102,8 +102,9 @@ function headerRisk(file: string): boolean {
   const mentions = all.match(/allowed-?_?tools/gi)?.length ?? 0;
   if (!mentions) return false;
   const at = header.findIndex((l) => /^allowed-tools:/.test(l));
-  // once, on a line of its own, with the next line starting something else
-  if (mentions > 1 || at < 0 || !/^(?:[A-Za-z]|#|$)/.test(header[at + 1] ?? "")) return true;
+  // once, on a line of its own, and the next one with anything on it starts something else (a value goes on past blank lines)
+  const next = header.slice(at + 1).find((l) => l.trim() && !l.trim().startsWith("#"));
+  if (mentions > 1 || at < 0 || (next !== undefined && !/^[A-Za-z]/.test(next))) return true;
   // "Read, Grep" or "[Read, Grep]", with commas inside brackets left alone
   const tools = header[at].slice("allowed-tools:".length).trim().replace(/^\[(.*)\]$/, "$1").match(/[^,\s(]+(?:\([^)]*\))?/g) ?? [];
   return !tools.length || !tools.every((t) => looksOnly(t.replace(/^["']|["']$/g, "")));

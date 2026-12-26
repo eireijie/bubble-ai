@@ -50,6 +50,8 @@ const within = (p: string, dir: string) => {
 async function checkoutOf(root: string, at: string): Promise<Place | null> {
   if (real(at) === real(root)) return root;
   const common = path.resolve(root, await git(root, ["rev-parse", "--git-common-dir"]));
+  // the repo's main folder, when `root` is a worktree of it
+  if (path.basename(common) === ".git" && real(path.dirname(common)) === real(at)) return { cwd: at, env: { GIT_DIR: common, GIT_COMMON_DIR: common, GIT_WORK_TREE: at } };
   const list = path.join(common, "worktrees");
   for (const name of fs.existsSync(list) ? fs.readdirSync(list) : []) {
     const own = path.join(list, name);

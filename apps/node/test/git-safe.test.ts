@@ -93,6 +93,23 @@ it("a person's own repo works message after message, whatever they set in it", a
   expect(fs.existsSync(path.join(mine, "new.txt"))).toBe(true);
 });
 
+it("works when the team's repo is itself a worktree, and main is checked out in the main folder", async () => {
+  const state = path.join(dir, "state6");
+  const main = path.join(dir, "mine6"), side = path.join(dir, "side6");
+  makeRepo(main);
+  git(main, "worktree", "add", "-q", "-b", "side", side);
+  const w = { repo: side, branch: "task", base: "main", mode: "work" };
+  const wt = await prepareCheckout(state, "scout", w as never);
+  fs.writeFileSync(path.join(wt, "new.txt"), "x");
+  git(wt, "add", "-A");
+  git(wt, "commit", "-qm", "task");
+  expect(await mergeBranch(state, w)).toMatch(/^Merged task into main/);
+  expect(fs.existsSync(path.join(main, "new.txt"))).toBe(true);
+  // and what's not committed yet in the main folder shows
+  fs.writeFileSync(path.join(main, "new.txt"), "changed");
+  expect(await branchDiff(state, { repo: side, branch: "main", base: "side" })).toMatchObject({ uncommitted: true });
+});
+
 it("nothing an agent leaves in its checkout decides whose settings Git reads there", async () => {
   const state = path.join(dir, "state4");
   const mine = path.join(dir, "mine4");
