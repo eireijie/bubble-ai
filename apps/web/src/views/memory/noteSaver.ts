@@ -1,5 +1,5 @@
 /** A note saving itself the way a doc in Files does (files/doc/saver.ts), so two writers' words are both kept. */
-import { api } from "../../api.ts";
+import { api, getToken } from "../../api.ts";
 import { draftKeyFor, readDraft, writeDraft } from "../files/doc/drafts.ts";
 import { Saver, type SaverIo } from "../files/doc/saver.ts";
 
@@ -26,17 +26,21 @@ const url = (path: string) => `/api/vault/note?path=${encodeURIComponent(path)}`
 
 /** `first`: the note as it was just read. Without both workspace and user identity, no draft is kept or restored. */
 export function noteSaver<N extends NoteText>(workspaceId: string | null, path: string, userId: string | null, first: N, on: NoteSaverOn<N>): Saver {
+  // Keep the sign-in this note was opened with. Switching organizations replaces the stored token
+  // before the old page unloads, and a flush must not write this draft into the new organization.
+  const openedWith = getToken();
+  const auth = openedWith ? { authorization: "Bearer " + openedWith } : undefined;
   const key = userId && workspaceId ? draftKeyFor(userId, `note:${JSON.stringify([workspaceId, path])}`) : null;
   return new Saver(
     {
       save: async (text, version) => {
         // a short save still arrives when the page is closed under it
-        const saved = await api<{ version: number }>("PUT", "/api/vault/note", { path, content: text, version }, { keepalive: text.length < 20_000 });
+        const saved = await api<{ version: number }>("PUT", "/api/vault/note", { path, content: text, version }, { keepalive: text.length < 20_000, headers: auth });
         on.wrote(text);
         return saved;
       },
       load: async () => {
-        const note = await api<N>("GET", url(path)).catch((e: { status?: number }) => {
+        const note = await api<N>("GET", url(path), undefined, { headers: auth }).catch((e: { status?: number }) => {
           if (e.status === 404) on.gone?.();
           throw e;
         });

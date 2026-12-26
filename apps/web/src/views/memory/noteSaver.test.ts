@@ -3,9 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftKeyFor } from "../files/doc/drafts.ts";
 import { followCaret, moveCaret, noteSaver } from "./noteSaver.ts";
 
-const server = vi.hoisted(() => ({ content: "", version: 1, saves: 0, gone: false }));
+const server = vi.hoisted(() => ({ content: "", version: 1, saves: 0, gone: false, token: "token-a", auths: [] as (string | undefined)[] }));
 vi.mock("../../api.ts", () => ({
-  api: vi.fn(async (method: string, _url: string, body?: { content: string; version?: number }) => {
+  getToken: () => server.token,
+  api: vi.fn(async (method: string, _url: string, body?: { content: string; version?: number }, init?: { headers?: Record<string, string> }) => {
+    server.auths.push(init?.headers?.authorization);
     if (server.gone) throw Object.assign(new Error("Note not found"), { status: 404 });
     if (method === "GET") return { content: server.content, version: server.version };
     if (body!.version !== server.version) throw Object.assign(new Error("changed"), { status: 409 });
@@ -18,7 +20,7 @@ vi.mock("../../api.ts", () => ({
 const kept = new Map<string, string>();
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
-  Object.assign(server, { content: "Monday\n\nFriday\n", version: 1, saves: 0, gone: false });
+  Object.assign(server, { content: "Monday\n\nFriday\n", version: 1, saves: 0, gone: false, token: "token-a", auths: [] });
   kept.clear();
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -139,5 +141,16 @@ describe("the cursor", () => {
     expect(moved("one\n\nmine here\n", "one\n\ntwo\n\nmine here\n", "here")).toBe("here\n");
     expect(moved("mine here\n\nend\n", "mine here\n\nend\n\nmore\n", "here")).toMatch(/^here/);
     expect(moved("a\n\nmine here\n\nz\n", "A!\n\nmine here\n\nZ!\n", "here")).toMatch(/^here/);
+  });
+});
+
+describe("note saves after switching organizations", () => {
+  it("saves with the sign-in the note was opened with, even after switching organizations", async () => {
+    const a = window_();
+    server.token = "token-b";
+    a.saver.edit("Monday soup\n\nFriday\n");
+    await a.saver.flush();
+    expect(server.auths.filter(Boolean).every((h) => h === "Bearer token-a")).toBe(true);
+    expect(server.auths.some((h) => h === "Bearer token-a")).toBe(true);
   });
 });
