@@ -1,28 +1,14 @@
 /** Going to another workspace, or signing out, with something still unsaved. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, getToken } from "./api.ts";
-import { followOtherWindows } from "./leaving.ts";
+import { watchSignIn } from "./leaving.ts";
 import { logout } from "./logout.ts";
 import { switchOrg } from "./orgs.ts";
-
-/** A browser's window: the listeners that asked to be first are (Node calls them in the order they came). */
-class Page extends EventTarget {
-  private first = new Map<string, ((e: Event) => void)[]>();
-  addEventListener(type: string, on: (e: Event) => void, first?: boolean) {
-    if (first) this.first.set(type, [...(this.first.get(type) ?? []), on]);
-    else super.addEventListener(type, on);
-  }
-  dispatchEvent(e: Event) {
-    let stopped = false;
-    e.stopImmediatePropagation = () => void (stopped = true);
-    this.first.get(e.type)?.forEach((on) => on(e));
-    return stopped ? !e.defaultPrevented : super.dispatchEvent(e);
-  }
-}
+import { guardLeaving, mayLeave } from "./router.ts";
 
 const kept = new Map<string, string>();
 const asked: { path: string; token: string | undefined }[] = [];
-let page: Page;
+let page: EventTarget;
 let reload: ReturnType<typeof vi.fn>;
 let answer: (path: string) => { status: number; body: unknown } | Promise<{ status: number; body: unknown }>;
 
@@ -30,7 +16,7 @@ beforeEach(() => {
   kept.clear();
   asked.length = 0;
   kept.set("wisp.token", "acme");
-  page = new Page();
+  page = new EventTarget();
   // like a browser's: a page that holds back beforeunload stays
   reload = vi.fn(() => page.dispatchEvent(new Event("beforeunload", { cancelable: true })));
   vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
@@ -44,6 +30,7 @@ beforeEach(() => {
   });
 });
 afterEach(() => vi.unstubAllGlobals());
+beforeEach(() => watchSignIn());
 
 /** A note being written: it saves when the page is about to go, and holds the page until it has. */
 const writing = (saves = true) => {
@@ -81,6 +68,19 @@ describe("switching workspace", () => {
       vi.useRealTimers();
     }
   });
+
+  it("asks about what can't save itself before it goes, and not again on the way out", async () => {
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    const unguard = guardLeaving(() => "Robin has unsaved changes. Leave without saving them?");
+    expect(mayLeave("#/")).toBe(false);
+    // browsers tell the page of a new address while it's being set
+    vi.stubGlobal("location", { reload, set hash(to: string) { expect(mayLeave(to)).toBe(true); } });
+    await switchOrg("globex");
+    expect(reload).toHaveBeenCalledOnce();
+    expect(confirm).toHaveBeenCalledOnce();
+    unguard();
+  });
 });
 
 describe("a sign-in the server no longer knows", () => {
@@ -105,7 +105,6 @@ describe("another window", () => {
   const elsewhere = (key: string, oldValue: string | null, newValue: string | null) => page.dispatchEvent(Object.assign(new Event("storage"), { key, oldValue, newValue }));
 
   it("went to another workspace: this one goes too, whatever is unsaved here", () => {
-    followOtherWindows();
     writing(false);
     elsewhere("wisp.theme", "light", "dark");
     expect(reload).not.toHaveBeenCalled();
@@ -116,7 +115,6 @@ describe("another window", () => {
   });
 
   it("signed in or out: this one does too, where it is", () => {
-    followOtherWindows();
     elsewhere("wisp.token", "acme", null);
     expect(reload).toHaveBeenCalledOnce();
     expect(location.hash).toBe("#/vault/shared/Plans.md");
@@ -124,7 +122,6 @@ describe("another window", () => {
 
   it("leaves the desk buddy alone: it follows by itself", () => {
     location.hash = "#/buddy";
-    followOtherWindows();
     elsewhere("wisp.token", "acme", "globex");
     expect(reload).not.toHaveBeenCalled();
   });

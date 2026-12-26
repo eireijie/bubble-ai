@@ -7,10 +7,10 @@ import "./theme.ts";
 import { App } from "./App.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
 import { applyTitleBar } from "./desktop.ts";
-import { followOtherWindows } from "./leaving.ts";
+import { watchSignIn } from "./leaving.ts";
 
+watchSignIn();
 applyTitleBar();
-followOtherWindows();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
