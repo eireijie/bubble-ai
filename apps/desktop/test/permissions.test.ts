@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
 
-const { permissionStatus, screenShouldTurnOn, consentNeeded, consentPrompt, requestPermission, PANE } = createRequire(import.meta.url)("../src/permissions.cjs");
+const { permissionStatus, screenShouldTurnOn, consentNeeded, consentPrompt, fullAccessPrompt, requestPermission, PANE } = createRequire(import.meta.url)("../src/permissions.cjs");
 
 const mac = (media: Record<string, string> = {}, trusted = false) => ({
   getMediaAccessStatus: vi.fn((k: string) => media[k] ?? "not-determined"),
@@ -48,6 +48,14 @@ describe("first-run permissions", () => {
     expect(consentPrompt()).toMatchObject({ message: "Allow this device to be used in Bubble AI", buttons: ["Allow", "Not now"] });
     expect(consentPrompt().detail).not.toMatch(/Wisp/);
     expect(consentPrompt("existing")).toMatchObject({ buttons: ["Keep on", "Turn off"] });
+  });
+
+  it("full access is asked about by name, and Enter or Esc don't allow it", () => {
+    for (const [platform, here] of [["win32", "this PC"], ["darwin", "this Mac"], ["linux", "this computer"]]) {
+      const q = fullAccessPrompt(platform);
+      expect(q.message).toBe(`Allow full access on ${here}?`);
+      expect([q.buttons[0], q.buttons[q.defaultId], q.buttons[q.cancelId]]).toEqual(["Allow", "Don’t Allow", "Don’t Allow"]);
+    }
   });
 
   it("Allow asks macOS first, then opens the right System Settings pane", async () => {

@@ -4,7 +4,7 @@ import net from "node:net";
 import type { Duplex } from "node:stream";
 import os from "node:os";
 import path from "node:path";
-import type { ComputerAction, ComputerSpec, DeviceCapabilities, DeviceConfig } from "@bubble-ai/core";
+import { FULL_ACCESS_HOW, type ComputerAction, type ComputerSpec, type DeviceCapabilities, type DeviceConfig } from "@bubble-ai/core";
 import { ActionError, exec, has, perform, type Driver } from "./driver.ts";
 import { DockerVm, ENGINE_LABEL, detectEngine, ensureImage, imageExists, recipeTag, LOCAL_IMAGE, type Engine } from "./docker.ts";
 import { MacDesktop } from "./macos.ts";
@@ -26,8 +26,8 @@ export interface HostOptions {
   dir: string;
   /** "container" (Apple), "docker" or "podman"; default: whichever is installed and running */
   vmEngine?: string;
-  /** let shell commands from Bubble AI run on this device's own screen computer */
-  allowDeviceShell?: boolean;
+  /** may shell commands from Bubble AI run on this device's own screen computer? (read on every command: someone at the device can switch it) */
+  allowDeviceShell?: () => boolean;
   log?: (m: string) => void;
   /** Remote Desktop on this device's own screen, as set at the device (read on every use) */
   remoteDesktop?: () => RemoteDesktopConfig | undefined;
@@ -136,7 +136,7 @@ export class ComputerHost {
       if (vm.shared) this.sweepScreensSoon();
       d = vm;
     } else {
-      d = desktopDriver(this.opts.allowDeviceShell);
+      d = desktopDriver(this.opts.dir, this.opts.allowDeviceShell);
       const vncPort = (spec.config as DeviceConfig).vncPort;
       const remote = this.opts.remoteDesktop;
       // Remote Desktop set up here wins over a VNC port typed in Bubble AI
@@ -301,7 +301,7 @@ function connect(port: number): Promise<Duplex> {
 }
 
 /** The driver for this device's own screen. */
-function desktopDriver(allowShell?: boolean): Driver {
+function desktopDriver(dir: string, allowShell?: () => boolean): Driver {
   let d: Driver;
   if (process.platform === "darwin") d = new MacDesktop();
   else if (process.platform === "win32") d = new WindowsDesktop();
@@ -313,12 +313,11 @@ function desktopDriver(allowShell?: boolean): Driver {
   d.clipboard = localClipboard();
   d.files = localFiles();
   // agents using this device from elsewhere: its files always (the hub checks each agent's access), commands only with full access here
-  d.deviceFiles = deviceFiles();
-  d.run = allowShell
-    ? deviceShell
-    : async () => {
-        throw new ActionError("this device doesn't take commands from Bubble AI: full access is off here. Someone at the device can allow it with `bubble-ai node start --allow-full-access`");
-      };
+  d.deviceFiles = deviceFiles(os.homedir(), { dir });
+  d.run = async (command, timeoutSec) => {
+    if (!allowShell?.()) throw new ActionError(`this device doesn't take commands from Bubble AI: full access is off here. ${FULL_ACCESS_HOW}`);
+    return deviceShell(command, timeoutSec);
+  };
   return d;
 }
 

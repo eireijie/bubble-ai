@@ -84,7 +84,7 @@ The server only listens on the device itself (127.0.0.1), on port 5931, and gets
 
 If the device already runs a VNC server of its own, you can set its port on the computer instead, and Bubble AI relays that.
 
-`"noScreen": true` in `node.json` stops a device from ever offering its screen, whatever `bubble-ai node screen on` says. Shell commands from Bubble AI (`computer_run`) only run on a device's own screen when the device opted in with `--allow-full-access`.
+`"noScreen": true` in `node.json` stops a device from ever offering its screen, whatever `bubble-ai node screen on` says. Shell commands from Bubble AI (`computer_run`) only run on a device's own screen when someone at the device allowed full access (Bubble AI's menu there: **Allow Full Access on This Computer**, or `bubble-ai node full-access on`).
 
 ### A program that only lives on one computer
 

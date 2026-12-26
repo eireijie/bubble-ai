@@ -567,6 +567,20 @@ export function accessScope(access: AccessLevel, name: string, p: AccessPlace): 
   return `${name} can change any file and run any command on ${p.device}, where its AI runs, if ${p.device} allows full access. If it doesn't, ${name} can edit files only.`;
 }
 
+/**
+ * Why an agent can't run commands on the device it works on as it's set, and what allows it; null
+ * when it can. Full access takes a yes at the device too, and on Windows Claude Code runs commands
+ * only with it (elsewhere it keeps them to the agent's folder).
+ */
+export function commandsNote(access: AccessLevel, harness: string, device: Pick<NodeInfo, "name" | "capabilities"> | undefined, inVm: boolean): string | null {
+  if (!device || inVm) return null;
+  const { fullAccess, platform } = device.capabilities ?? {};
+  if (access === "full" && fullAccess === false)
+    return `It can't run any command there yet. At ${device.name}, click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Allow Full Access on This Computer.`;
+  if (access === "edit" && harness === "claude-code" && platform === "win32") return `On Windows, Claude Code runs commands only in Bypass permissions${fullAccess ? "" : `, once ${device.name} allows it`}.`;
+  return null;
+}
+
 /** Harnesses Bubble AI can keep the person's own plugins out of. */
 const OWN_PLUGINS_HARNESSES = ["codex", "claude-code", "gemini"];
 
@@ -604,6 +618,7 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
   const options = catalog?.options ?? [];
   const mine = agent.settings.harnessSettings ?? {};
   const device = nodes.find((n) => n.id === agent.nodeId);
+  const blocked = commandsNote(access, agent.harness, device, agent.settings.runIn === "computer" && computer?.kind === "vm");
 
   const patch = async (settings: { access?: AccessLevel; mode?: string | null; harnessSettings?: Record<string, HarnessSettingValue | null>; ownPlugins?: boolean; soulLocked?: boolean }) => {
     setError(null);
@@ -684,13 +699,14 @@ function AsksFirst({ agent, nodes }: { agent: FullAgent; nodes: NodeInfo[] }) {
           <ShieldAlert size={15} className="shrink-0 mt-0.5" />
           {advanced ? (
             <span>
-              It can run any command as {place.device ?? "the device"}'s user. The device must opt in with <code>bubble-ai node start --allow-full-access</code>; otherwise it runs with edit access.
+              It can run any command as {place.device ?? "the device"}'s user. Someone there has to allow it first; until then it runs with edit access.
             </span>
           ) : (
             <span>Only for an agent you trust: it can change anything{place.device ? ` on ${place.device}` : ""}.</span>
           )}
         </p>
       )}
+      {blocked && <p className="px-1 text-[13px] text-muted">{blocked}</p>}
       {canOwnPlugins && ownPlugins && (
         <p className="flex gap-2 px-1 text-[13px] text-bad">
           <ShieldAlert size={15} className="shrink-0 mt-0.5" />

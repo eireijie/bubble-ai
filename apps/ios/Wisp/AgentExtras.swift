@@ -43,7 +43,7 @@ enum AgentAccess: String, CaseIterable, Identifiable {
     switch self {
     case .readOnly: "Reads files and answers. Can't change anything on the device."
     case .edit: "Edits files in its own working folder. Recommended."
-    case .full: "No sandbox or permission checks. Only works on devices started with --allow-full-access."
+    case .full: "No sandbox or permission checks. Only works on a device where someone allowed it."
     }
   }
 

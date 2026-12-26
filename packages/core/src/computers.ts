@@ -227,6 +227,8 @@ export const ComputerAction = z.discriminatedUnion("action", [
 export const SCREEN_OFF_HOW = "Turn it on at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Let Me Use This Screen from Bubble AI. Without the app: bubble-ai node screen on";
 /** The same for pausing: the app's switch first. */
 export const PAUSED_HOW = "Resume it at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and untick Pause Agents on This Computer. Without the app: bubble-ai node resume";
+/** The same for full access (any file, any command), for the agents set to it: only someone at the device can say yes. */
+export const FULL_ACCESS_HOW = "Turn it on at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Allow Full Access on This Computer. Without the app: bubble-ai node full-access on";
 
 /** Actions an agent takes on a person's own device that read, change or run, apart from its screen. */
 export const DEVICE_READ_ACTIONS = ["fs_list", "fs_read", "fs_search", "fs_get"] as const;
