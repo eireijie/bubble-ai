@@ -196,8 +196,11 @@ function createUpdater(o) {
   const { app } = o;
   const dir = path.join(app.getPath("userData"), "updates");
   /** idle | checking | current | downloading | ready | unsupported | error | timed-out */
-  let state = "idle";
-  let detail = "";
+  const unsupported = !app.isPackaged
+    ? "Updates only work in the built app. From source, use git pull."
+    : !assetName() ? "This install updates through your package manager. On Linux, only the AppImage can update itself; .deb installs do not update themselves." : "";
+  let state = unsupported ? "unsupported" : "idle";
+  let detail = unsupported;
   let found = null; // the release being downloaded or ready
   let file = null; // the downloaded build
   let timer = null;
@@ -213,9 +216,9 @@ function createUpdater(o) {
 
   async function check({ manual = false, quiet = false } = {}) {
     const say = (title, body) => manual && !quiet && o.notify(title, body);
-    if (!app.isPackaged) {
-      set("unsupported", "Updates only work in the built app. From source, use git pull.");
-      say("Updates", "Updates only work in the built app. From source, use git pull.");
+    if (unsupported) {
+      set("unsupported", unsupported);
+      say("Updates", unsupported);
       return;
     }
     if (state === "checking" || state === "downloading" || replacing || installing) return;
@@ -229,11 +232,6 @@ function createUpdater(o) {
     if (stuck) {
       set("error", `move ${NAME} to Applications to get updates`);
       say(`Move ${NAME} to Applications`, `${NAME} can only update itself from your Applications folder.`);
-      return;
-    }
-    if (!name) {
-      set("unsupported", "This install updates through your package manager.");
-      say("Updates", "This install updates through your package manager.");
       return;
     }
     set("checking");

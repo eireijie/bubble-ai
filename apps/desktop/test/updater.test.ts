@@ -479,3 +479,25 @@ describe("update request deadlines", () => {
     } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); fs.rmSync(root, { recursive: true, force: true }); }
   });
 });
+
+
+describe("Linux package-managed updates", () => {
+  it("reports unsupported before and after a check without making a release request", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    vi.stubEnv("APPIMAGE", "");
+    vi.stubGlobal("process", { ...process, platform: "linux" });
+    try {
+      const notify = vi.fn();
+      const u = updater.createUpdater({ app: { isPackaged: true, getPath: () => os.tmpdir(), getVersion: () => "0.2.0-beta.7" }, refresh: vi.fn(), log: vi.fn(), notify });
+      const initial = u.status();
+      expect(initial.state).toBe("unsupported");
+      expect(initial.detail).toContain("package manager");
+      expect(initial.detail).toContain("only the AppImage can update itself");
+      expect(initial.detail).toContain(".deb installs do not update themselves");
+      expect(await u.checkQuietly()).toEqual(initial);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(notify).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+});
