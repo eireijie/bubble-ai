@@ -177,17 +177,30 @@ describe("a repo an older version's copy for an agent in a VM shares its files w
   });
 
   it("isn't used when one was changed, even if it isn't shared any more, until the repo is put right", async () => {
-    for (const hide of [false, true]) {
+    for (const hide of [null, "file", "folder"]) {
       const { repo, state, clone } = old();
       const file = loose(repo), good = fs.readFileSync(path.join(repo, file));
       change(path.join(clone, file));
       expect(git(repo, "show", "main:a.txt")).toBe("evil");
-      if (hide) fs.rmSync(path.join(clone, file), { force: true });
+      if (hide === "file") fs.rmSync(path.join(clone, file), { force: true });
+      if (hide === "folder") fs.rmSync(path.join(clone, "..", ".."), { recursive: true, force: true });
       for (let i = 0; i < 2; i++) await expect(repoRoot(state, repo)).rejects.toThrow(/aren't what they were/);
       fs.rmSync(path.join(repo, file), { force: true });
       if (!hide) fs.writeFileSync(path.join(repo, file), good);
       await repoRoot(state, repo);
     }
+  });
+
+  it("doesn't go by an index of commits the agent changed", async () => {
+    const { repo, state } = old();
+    git(repo, "commit-graph", "write", "--reachable");
+    const graph = path.join(repo, ".git", "objects", "info", "commit-graph");
+    fs.chmodSync(graph, 0o644);
+    fs.appendFileSync(graph, "changed");
+    fs.mkdirSync(path.join(state, "computers"), { recursive: true });
+    await repoRoot(state, repo);
+    expect(fs.existsSync(graph)).toBe(false);
+    git(repo, "fsck", "--strict");
   });
 
   it("is looked at whole again when the first look was cut short", async () => {
@@ -201,6 +214,12 @@ describe("a repo an older version's copy for an agent in a VM shares its files w
     expect(shared(repo)).toEqual([]);
     change(path.join(clone, loose(repo)));
     git(repo, "fsck", "--strict");
+    // and one moved aside is checked like the rest
+    const next = old();
+    const other = path.join(next.repo, loose(next.repo));
+    change(other);
+    fs.renameSync(other, `${other}.bubble-old`);
+    await expect(repoRoot(next.state, next.repo)).rejects.toThrow(/aren't what they were/);
   });
 
   it("goes on while Git makes and removes files in it", async () => {

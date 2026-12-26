@@ -97,30 +97,38 @@ function ownObjects(dir: string, common: string): Promise<void> {
   return looking;
 }
 
+/** Where it's noted that a repo was looked through. */
+const lookedAt = (dir: string, common: string) => path.join(dir, "own-objects", crypto.createHash("sha1").update(real(common)).digest("hex"));
+
 /** Git and the person go on using the repo meanwhile: a file that's gone is no trouble. */
 const unlessGone = <T>(p: Promise<T>): Promise<T | null> => p.catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : Promise.reject(e)));
 
 async function takeBack(dir: string, common: string): Promise<void> {
   const objects = path.join(common, "objects");
   // written after a whole look: empty, or what didn't check out, which is looked at again each time
-  const done = path.join(dir, "own-objects", crypto.createHash("sha1").update(real(common)).digest("hex"));
-  const computers = path.join(dir, "computers");
+  const done = lookedAt(dir, common);
   let check: string[] = [];
   if (fs.existsSync(done)) check = fs.readFileSync(done, "utf8").split("\n").filter(Boolean);
-  else if (fs.existsSync(objects) && fs.existsSync(computers) && fs.readdirSync(computers).some((c) => fs.existsSync(path.join(computers, c, "files", "repos")))) {
+  // any computer here will do: what's in its shared folder is the agent's, and says nothing about what was
+  else if (fs.existsSync(objects) && fs.existsSync(path.join(dir, "computers"))) {
+    const name = (file: string) => path.relative(objects, file).split(path.sep).join("/");
     const walk = async (at: string): Promise<void> => {
       const entries = (await unlessGone(fs.promises.readdir(at, { withFileTypes: true }))) ?? [];
       for (const e of entries) {
         const file = path.join(at, e.name);
         if (e.isDirectory()) await walk(file);
-        else if (e.name.endsWith(".bubble-old")) await putBack(file);
+        else if (e.name.endsWith(".bubble-old")) {
+          await putBack(file);
+          check.push(name(file).slice(0, -".bubble-old".length));
+        }
         else if (e.name.endsWith(".bubble-new")) await fs.promises.rm(file, { force: true });
         else if (e.isFile()) {
-          const rel = path.relative(objects, file).split(path.sep).join("/");
-          // Git makes these again by itself
-          const again = /(?:^|\/)(?:commit-graph|multi-pack-index)|\.(?:bitmap|rev|graph)$/.test(rel);
-          if (((await unlessGone(fs.promises.lstat(file)))?.nlink ?? 0) > 1) await (again ? fs.promises.rm(file, { force: true }) : replaceByCopy(file));
-          if (!again) check.push(rel);
+          // what Git makes again by itself goes: it can't be checked against a name, and Git believes it
+          if (/(?:^|\/)(?:commit-graph|multi-pack-index)|\.(?:bitmap|rev|graph)$/.test(name(file))) await fs.promises.rm(file, { force: true });
+          else {
+            if (((await unlessGone(fs.promises.lstat(file)))?.nlink ?? 0) > 1) await replaceByCopy(file);
+            check.push(name(file));
+          }
         }
       }
     };
@@ -215,6 +223,10 @@ export async function repoRoot(dir: string, repo: string): Promise<{ root: strin
   if (!fs.existsSync(path.join(root, ".git"))) {
     fs.mkdirSync(path.dirname(root), { recursive: true });
     await git(path.dirname(root), ["clone", "--quiet", repo, root]);
+    // made just now, so no copy of it shares anything
+    const done = lookedAt(dir, path.join(root, ".git"));
+    fs.mkdirSync(path.dirname(done), { recursive: true });
+    fs.writeFileSync(done, "");
   }
   await ownObjects(dir, path.join(root, ".git"));
   return { root, remote: true };
