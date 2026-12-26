@@ -1,10 +1,9 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { WispError, type WispClient } from "@bubble-ai/sdk";
 import { frameOutside, type DriveEntry } from "@bubble-ai/core";
-import { savable } from "./save-dirs.ts";
+import { saveFile } from "./save-dirs.ts";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 type Safe = <A>(fn: (a: A) => Promise<{ content: Content[] }>) => (a: A) => Promise<{ content: Content[] }>;
@@ -64,10 +63,8 @@ export async function registerDriveTools(
       showPdfTools([info.path]);
       if (dest_dir && opts.localFiles) {
         const f = await client.driveDownload(p);
-        await savable(path.join(dest_dir, path.basename(f.name)), opts.saveDirs);
-        await fs.mkdir(dest_dir, { recursive: true });
         const dest = path.join(dest_dir, path.basename(f.name));
-        await fs.writeFile(dest, f.data);
+        await saveFile(dest, f.data, opts.saveDirs, { replace: true });
         return text(`Saved to ${dest}.`);
       }
       if (info.kind === "folder") return text("That's a folder; use drive_list.");

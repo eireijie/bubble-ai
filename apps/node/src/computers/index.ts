@@ -23,8 +23,6 @@ export interface HostOptions {
   dir: string;
   /** "container" (Apple), "docker" or "podman"; default: whichever is installed and running */
   vmEngine?: string;
-  /** let shell commands from Bubble AI run on this device's own screen computer */
-  allowDeviceShell?: boolean;
   log?: (m: string) => void;
   /** Remote Desktop on this device's own screen, as set at the device (read on every use) */
   remoteDesktop?: () => RemoteDesktopConfig | undefined;
@@ -316,9 +314,9 @@ function deviceFilesDriver(dir: string): Driver {
 }
 
 /** A command in this device's own shell (PowerShell on Windows), from the home folder; the output's last 50,000 characters. */
-export async function deviceShell(command: string, timeoutSec: number): Promise<{ exitCode: number; output: string }> {
+export async function deviceShell(command: string, timeoutSec: number, signal?: AbortSignal): Promise<{ exitCode: number; output: string }> {
   const shell = process.platform === "win32" ? ["powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", command]] : [process.env.SHELL || "/bin/sh", ["-lc", command]];
-  const r = await exec(shell[0] as string, shell[1] as string[], { timeoutMs: timeoutSec * 1000, cwd: os.homedir() });
+  const r = await exec(shell[0] as string, shell[1] as string[], { timeoutMs: timeoutSec * 1000, cwd: os.homedir(), signal, tree: true });
   const output = (r.stdout.toString() + (r.stderr ? `\n${r.stderr}` : "")).trim();
   return { exitCode: r.code, output: output.length > 50_000 ? `…(${output.length - 50_000} characters cut)\n${output.slice(-50_000)}` : output };
 }

@@ -460,6 +460,8 @@ export function acpAdapter(info: { id: string; label: string; binary: string; ar
         setTimeout(() => conn.close(), 3000).unref();
       };
       input.signal?.addEventListener("abort", onAbort, { once: true });
+      // cancelled while it was starting: the listener won't hear of that
+      if (input.signal?.aborted) onAbort();
 
       try {
         const s = await openAcpSession(conn, info.label, input, onEvent, (id) => (sessionId = id));

@@ -57,6 +57,8 @@ const MISSED_MAX = 2;
 const ASK_MS = 5_000;
 /** A run that can't reach the hub as it starts asks again for about 15 seconds before it gives up. */
 const REACH_MAX_WAIT_MS = 8_000;
+/** Why a run was stopped, when someone here turned full access off. */
+const FULL_ACCESS_OFF = "full access off";
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
 /** This process runs in the published Docker image, which a cloud server's device is. */
 const OWN_CONTAINER = process.platform === "linux" && fs.existsSync("/.dockerenv") && envVar("DEFAULT_DATA_DIR") === "/data";
@@ -75,12 +77,14 @@ export interface NodeConfig {
   harnessOptions?: Record<string, Record<string, string>>;
   /**
    * Let agents on this device run with "full" access (no sandbox, no permission checks).
-   * Off by default: the device owner opts in here, not the hub. It also lets agents run shell
-   * commands through this device's screen computer.
+   * Off by default: the device owner opts in here, not the hub (the desktop app's menu, or
+   * `bubble-ai node full-access on`).
    */
   allowFullAccess?: boolean;
   /** full access for one agent at a time, by agent id (full-access.ts) */
   fullAccess?: Record<string, FullAccessGiven>;
+  /** someone here turned it off: a start with `--allow-full-access` (a service, a restart after an update) doesn't undo that */
+  fullAccessOff?: boolean;
   /** change how ACP harnesses start here, or add this device's own ("acp:<name>") */
   harnesses?: Record<string, DeviceHarness>;
   /** "docker" or "podman" for VMs; default: whichever is installed */
@@ -132,6 +136,15 @@ type Log = (msg: string) => void;
  * The node daemon. Keeps an outbound WebSocket to the hub, runs each agent's
  * harness headlessly when it is mentioned, and streams the output back.
  */
+/** Is full access on for a device starting now? What someone switched at the device wins over the start-up flag. */
+export const fullAccessAtStart = (flag: boolean | undefined, saved: Pick<NodeConfig, "allowFullAccess" | "fullAccessOff">): boolean => !saved.fullAccessOff && (flag ?? saved.allowFullAccess ?? false);
+
+/**
+ * What the switch saves: on, or off as someone's choice (`fullAccessOff`). Off is off for everyone: what
+ * single agents were given goes too. The desktop app's menu writes the same (apps/desktop/src/main.cjs).
+ */
+export const switchedFullAccess = (on: boolean): Pick<NodeConfig, "allowFullAccess" | "fullAccessOff" | "fullAccess"> => (on ? { allowFullAccess: true, fullAccessOff: undefined } : { allowFullAccess: false, fullAccessOff: true, fullAccess: undefined });
+
 export class NodeDaemon {
   private ws: WebSocket | null = null;
   private stopped = false;
@@ -145,12 +158,12 @@ export class NodeDaemon {
   private live: LiveSessions | null;
   /** what those apps use outside their folder, by chat (outside.ts) */
   private keptOutside = new Map<string, OutsideTools>();
-  /** those apps that have full access someone here gave their agent, by chat: closed when it's taken back */
+  /** those apps that were started with full access, by chat: closed when it's taken back or turned off */
   private fullKept = new Map<string, string>();
   /** agents whose harness is running right here (not in a VM), with how many runs each: they may use this screen */
   private runningHere = new Map<string, number>();
-  /** runs working with full access someone here gave their agent: stopped when it's taken back */
-  private fullRuns = new Map<string, string>();
+  /** runs working here with full access, by whose they are, and whether it was given for that job alone: stopped when it's taken back or turned off */
+  private fullRuns = new Map<string, { agentId: string; job: boolean }>();
   /** what it last found out about itself (sendCapabilities) */
   private caps: DeviceCapabilities | null = null;
   private jobTimer: ReturnType<typeof setTimeout> | undefined;
@@ -168,7 +181,7 @@ export class NodeDaemon {
   /** which version of Bubble AI's tools each VM has (by container name) */
   private vmTools = new Map<string, string>();
   /** the switches people flip at the device, as last read from node.json (people change them there with the CLI) */
-  private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig; fullAccess: Record<string, FullAccessGiven> };
+  private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig; onForAll: boolean; fullAccess: Record<string, FullAccessGiven> };
   /** the screen's code: checked here, with its own count of wrong tries */
   private lock: ScreenLock;
   /** tunnels opened with the screen's code */
@@ -271,7 +284,7 @@ export class NodeDaemon {
     this.live = liveSessionsOn(cfg) ? new LiveSessions({ idleMs: tune.idleMinutes ? tune.idleMinutes * 60_000 : undefined, max: tune.max, log }) : null;
     this.computers =
       computers ??
-      new ComputerHost({ dir: cfg.dir, vmEngine: cfg.vmEngine, allowDeviceShell: cfg.allowFullAccess, log, remoteDesktop: () => this.local.remote, onVmStatus: (computerId, status, text) => this.send({ type: "computer_status", computerId, status, text }), onAgentScreens: (computerId, supported, agents) => this.send({ type: "agent_screens", computerId, supported, agents }) });
+      new ComputerHost({ dir: cfg.dir, vmEngine: cfg.vmEngine, log, remoteDesktop: () => this.local.remote, onVmStatus: (computerId, status, text) => this.send({ type: "computer_status", computerId, status, text }), onAgentScreens: (computerId, supported, agents) => this.send({ type: "agent_screens", computerId, supported, agents }) });
   }
 
   private get sessionsFile() {
@@ -308,7 +321,11 @@ export class NodeDaemon {
       shareFiles: (file.shareFiles ?? this.cfg.shareFiles) !== false,
       paused: !!(file.paused ?? this.cfg.paused),
       code: file.screenCode ?? this.cfg.screenCode,
-      // these are removed from the file to turn them off, so once there's a file, it alone decides
+      // Full access for every agent its owner sets to it: someone here said so (the app's menu, `bubble-ai node
+      // full-access on`, `--allow-full-access`), or this is Bubble AI's own container on a server
+      // (docker/cloud-init.yaml), where nobody sits to say yes and none of a person's files are.
+      // These are removed from the file to turn them off, so once there's a file, it alone decides (one that can't be read says no).
+      onForAll: (fs.existsSync(this.configFile) ? file.allowFullAccess : this.cfg.allowFullAccess) === true || (OWN_CONTAINER && !file.fullAccessOff),
       remote: fs.existsSync(this.configFile) ? file.remoteDesktop : this.cfg.remoteDesktop,
       rustdesk: fs.existsSync(this.configFile) ? file.rustdesk : this.cfg.rustdesk,
       fullAccess: givenIn(file.fullAccess),
@@ -332,16 +349,7 @@ export class NodeDaemon {
     this.onLocalChange();
   }
 
-  /**
-   * Full access is open to every agent its owner sets to it: someone here said so (`--allow-full-access`),
-   * or this is Bubble AI's own container on a server (docker/cloud-init.yaml), where nobody sits to say
-   * yes and none of a person's files are.
-   */
-  private get onForAll(): boolean {
-    return !!this.cfg.allowFullAccess || OWN_CONTAINER;
-  }
-
-  /** A process to keep for a chat: with it go the tools it uses outside its folder, and a note that it has full access someone here gave. */
+  /** A process to keep for a chat: with it go the tools it uses outside its folder, and a note that it was started with full access. */
   private keepOpen(session: LiveSession, key: string, o: { outside: OutsideTools | null; fullFor: string | null }): LiveSession {
     if (o.outside) this.keptOutside.set(key, o.outside.hold());
     if (o.fullFor) this.fullKept.set(key, o.fullFor);
@@ -358,17 +366,17 @@ export class NodeDaemon {
     return session;
   }
 
-  /** Full access that was taken back (or ran out) ends with the work done on it. */
+  /** Full access that was taken back, turned off or ran out ends with the work done on it. */
   private stopUngiven() {
-    if (this.onForAll) return;
-    for (const [runId, agentId] of this.fullRuns) {
-      const g = this.local.fullAccess[agentId];
-      if (g && (g.until === "off" || g.runId === runId)) continue;
+    // on for every agent set to it covers those, not a job of one that isn't
+    const still = (agentId: string, job = false) => this.local.fullAccess[agentId]?.until === "off" || (this.local.onForAll && !job);
+    for (const [runId, { agentId, job }] of this.fullRuns) {
+      if (still(agentId, job) || this.local.fullAccess[agentId]?.runId === runId) continue;
       this.fullRuns.delete(runId);
-      this.aborts.get(runId)?.abort();
+      this.aborts.get(runId)?.abort(FULL_ACCESS_OFF);
     }
     // an app still open from when it had full access has it until it's closed
-    for (const [key, agentId] of this.fullKept) if (this.local.fullAccess[agentId]?.until !== "off") void this.live?.drop(key);
+    for (const [key, agentId] of this.fullKept) if (!still(agentId)) void this.live?.drop(key);
   }
 
   /** A job's full access runs out by itself: look again when the next one does. */
@@ -545,7 +553,9 @@ export class NodeDaemon {
       this.computers.stopAll();
     }
     this.applyRemoteServer();
-    const accessChanged = JSON.stringify(before.fullAccess) !== JSON.stringify(this.local.fullAccess);
+    const switched = before.onForAll !== this.local.onForAll;
+    if (switched) this.log(`full access is now ${this.local.onForAll ? "on for the agents set to it" : "off"}`);
+    const accessChanged = switched || JSON.stringify(before.fullAccess) !== JSON.stringify(this.local.fullAccess);
     // whatever changed: given and taken back between two looks at the file, it looks the same as before
     this.stopUngiven();
     if (accessChanged) this.watchJobs();
@@ -601,7 +611,7 @@ export class NodeDaemon {
         // its files, apart from its screen: on unless someone here turned them off
         files: this.local.shareFiles,
         // agents using this device from elsewhere may run commands on it only with full access here
-        fullAccess: this.onForAll,
+        fullAccess: this.local.onForAll,
         // and the agents someone here gave it to
         fullAccessAgents: Object.entries(this.local.fullAccess).map(([agentId, g]) => ({ agentId, until: g.until, at: g.at })),
       },
@@ -1109,9 +1119,9 @@ export class NodeDaemon {
     const forJob = given?.until === "job";
     if (inside) access = access === "read-only" ? "read-only" : "full";
     else if (forJob) access = "full";
-    else if (access === "full" && !this.onForAll && !given) {
+    else if (access === "full" && !this.readLocal().onForAll && !given) {
       access = "edit";
-      this.send({ type: "run_event", runId: run.runId, event: { type: "status", text: `Full access is off on ${this.cfg.name}; running with edit access.` } });
+      this.send({ type: "run_event", runId: run.runId, event: { type: "status", text: `Full access is off on ${this.cfg.name}; running with edit access. Its owner can give it at ${this.cfg.name}: What agents may do, on its page.` } });
     }
     // an app that doesn't keep itself to its folder is held to it here, or doesn't start
     const locked = !inside && access !== "full" && !limitsItself(agent.harness) && !this.fixedRegistry;
@@ -1236,7 +1246,7 @@ export class NodeDaemon {
     const runEnv: Record<string, string> = Object.assign(inside ? {} : this.accounts.env(agent.harness, this.accounts.accountOf(agent.id, agent.harness)), ...connectors.filter((c) => c.kind === "secret").map((c) => c.env ?? {}), credential?.env ?? {}, outside ? { TMPDIR: outside.scratch } : {});
     // what the owner needs to take the keyboard in this thread: the same session, folder and sign-in
     const runOnce = (input: RunInput, onEvent: (e: AdapterEvent) => void) =>
-      live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, start: async (i) => this.keepOpen(await adapter.live!(i), sessionKey, { outside, fullFor: given && access === "full" ? agent.id : null }), once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
+      live ? runLiveOrOnce({ pool: live, key: sessionKey, input, onEvent, runId: run.runId, start: async (i) => this.keepOpen(await adapter.live!(i), sessionKey, { outside, fullFor: access === "full" ? agent.id : null }), once: () => adapter.run(input, onEvent), progressed: () => progressed, log: (l) => this.log(`@${agent.handle}: ${l}`) }) : adapter.run(input, onEvent);
     // an app with no place for instructions gets them in the chat: once, then only what changed in
     // them, and all of it again when it has scrolled far enough back to be forgotten
     const rules = run.system ?? "";
@@ -1314,13 +1324,15 @@ export class NodeDaemon {
     };
 
     if (!inside) this.runningHere.set(agent.id, (this.runningHere.get(agent.id) ?? 0) + 1);
-    if (given && access === "full") {
-      this.fullRuns.set(run.runId, agent.id);
+    if (!inside && access === "full") {
+      this.fullRuns.set(run.runId, { agentId: agent.id, job: forJob });
       if (forJob) this.changeFullAccess((all) => all[agent.id]?.approvalId === given.approvalId && (all[agent.id].runId = run.runId));
-      // taken back between the look above and here
-      else if (!this.givenFor(agent.id, run)) abort.abort();
+      // taken back, or turned off, between the look above and here
+      else if (!this.readLocal().onForAll && !this.givenFor(agent.id, run)) abort.abort(FULL_ACCESS_OFF);
     }
     try {
+      // stopped while it was being set up: it never starts
+      if (abort.signal.aborted) throw new Error("cancelled");
       let result;
       try {
         result = await attempt(resumeId);
@@ -1341,7 +1353,7 @@ export class NodeDaemon {
       this.send({ type: "run_done", runId: run.runId, finalText: result.finalText });
       this.log(`@${agent.handle} finished ${run.runId}`);
     } catch (err) {
-      const message = abort.signal.aborted ? (abort.signal.reason === "paused" ? `stopped: ${this.cfg.name} was paused` : "cancelled") : (err as Error).message;
+      const message = abort.signal.aborted ? (abort.signal.reason === "paused" ? `stopped: ${this.cfg.name} was paused` : abort.signal.reason === FULL_ACCESS_OFF ? `stopped: full access was turned off on ${this.cfg.name}` : "cancelled") : (err as Error).message;
       await reportRenewal();
       // turned away for its own sign-in (not a Models connection's): show it as signed out from now on
       if (!credential && !abort.signal.aborted && signInProblem(agent.harness, message)) this.signInFailed(agent, inside ? run.computer!.id : null);

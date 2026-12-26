@@ -5,13 +5,14 @@ import { href } from "../router.ts";
 import { useStore } from "../store.ts";
 import { isSharedComputer, type DeviceInfo } from "../devices.ts";
 import { SUB_AGENTS_LABEL, subAgentsChoice, subAgentsPatch, type SubAgentsChoice } from "../agentAdvanced.ts";
-import { ACCESS_LABEL, fileReach, fromOutside, modeBlock } from "../agentPages.ts";
+import { ACCESS_LABEL, fileReach, fromOutside, inOwnComputer, modeBlock } from "../agentPages.ts";
 import { KitCard, Switch } from "../components/kit.tsx";
 import { SayYesAt } from "../components/FullAccessCard.tsx";
 import { useThisComputer } from "../thisComputer.ts";
 import { ASK, useAgentPolicy } from "./settings/workspace.tsx";
 import { Group, ICON, Line, PickRow, Problem, SELECT, whoWord } from "./AgentSections.tsx";
 import { useAgentModels, useAgentSave } from "./agentHooks.ts";
+import { commandsNote } from "./commandsNote.ts";
 
 /** Harnesses Bubble AI can keep the person's own plugins out of. */
 const OWN_PLUGINS_HARNESSES = ["codex", "claude-code", "gemini"];
@@ -40,6 +41,7 @@ export function AgentPermissions({ agent: saved, nodes, canEdit }: { agent: Agen
   // what runs instead of a mode the device doesn't allow: "can edit files" is the most it gives
   const instead = modes.find((m) => m.id === catalog?.defaultMode && m.access === "edit") ?? modes.find((m) => m.access === "edit");
   const reach = fileReach(access, { device: device?.name, computer: isSharedComputer(computer) ? "shared" : computer?.kind === "vm" ? "own" : null, handle: agent.handle });
+  const noCommands = commandsNote(access, agent.harness, device, inOwnComputer(agent));
   const asks = policy ? ASK.filter(([k]) => policy.askBefore.includes(k)).map(([, label]) => label.toLowerCase()) : null;
 
   const row = (id: string, label: string, words: string | undefined, level: AccessLevel, on: boolean, pick: () => void): ReactNode => {
@@ -70,6 +72,7 @@ export function AgentPermissions({ agent: saved, nodes, canEdit }: { agent: Agen
         )}
       </Group>
       {access === "full" && !modeBlock({ access }, agent, device) && <p className="as-note text-st-needs">It can change anything{device ? ` on ${device.name}` : ""}.</p>}
+      {noCommands && <p className="as-note text-st-needs">{noCommands}</p>}
       <Problem text={error} />
       <Group label="What it may do here">
         <KitCard>

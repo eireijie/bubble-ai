@@ -663,6 +663,30 @@ function setDeviceFlag(key, on) {
   // the code stays optional: "Pick a Screen Code…" in the same menu, never a window that pops up
 }
 
+let accessAsking = false;
+
+/**
+ * Full access (any file, any command) for the agents set to it: a yes to the app's own question here,
+ * never from the page. The device picks it up from node.json, and stops what used it when it's off.
+ */
+async function setFullAccess(on) {
+  // off is kept as someone's choice, which a start with --allow-full-access doesn't undo; and it's off for everyone,
+  // so what single agents were given goes too
+  const save = () => (engine.writeNodeConfig(on ? { allowFullAccess: true, fullAccessOff: undefined } : { allowFullAccess: false, fullAccessOff: true, fullAccess: undefined }), refresh());
+  if (!on) return save();
+  if (accessAsking) return;
+  accessAsking = true;
+  // the menu ticked itself already: show what is so until there's an answer
+  refresh();
+  try {
+    const { response } = await dialog.showMessageBox({ type: "warning", ...permissions.fullAccessPrompt() });
+    if (response === 0) save();
+  } finally {
+    accessAsking = false;
+    refresh();
+  }
+}
+
 /** Which of the first run's permissions this computer gave Bubble AI. */
 const permissionStatus = () => permissions.permissionStatus({ platform: process.platform, systemPreferences, notificationsAsked: !!config.notificationsAsked });
 
@@ -919,6 +943,7 @@ function trayMenu() {
     running || deviceWaiting
       ? { label: deviceWaiting ? "Don't Make This Computer a Device" : "Disconnect This Computer for Agents…", enabled: deviceBy !== "service", click: () => stopDevice() }
       : { label: "Connect This Computer for Agents…", enabled: !!hubOrigin, click: () => startDevice() },
+    { label: "Allow Full Access on This Computer", type: "checkbox", visible: isDevice, checked: n.allowFullAccess === true, click: (i) => void setFullAccess(i.checked) },
     { label: "Pause Agents on This Computer", type: "checkbox", visible: isDevice, checked: !!n.paused, click: (i) => setDeviceFlag("paused", i.checked) },
     { type: "separator" },
     ...(config.cloudPending ? [{ label: "Unfinished Cloud Server…", click: () => showPendingCloud() }] : []),

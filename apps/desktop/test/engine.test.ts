@@ -12,6 +12,33 @@ const engine = createRequire(import.meta.url)("../src/engine.cjs");
 const refused = () => Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } });
 const json = (body: unknown, status = 200) => ({ ok: status < 400, status, json: async () => body });
 
+describe("this computer's settings", () => {
+  it("full access ends with the device it was allowed for: another token, or none, drops it", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "engine-node-"));
+    const before = process.env.BUBBLE_NODE_DIR;
+    process.env.BUBBLE_NODE_DIR = dir;
+    const file = fileURLToPath(new URL("../src/engine.cjs", import.meta.url));
+    const module = { exports: {} as any };
+    try {
+      runInNewContext(readFileSync(file, "utf8"), { module, exports: module.exports, require: createRequire(file), __dirname: path.dirname(file), process, URL, AbortSignal, setTimeout, clearTimeout, setInterval, clearInterval, fetch, Buffer });
+      const { writeNodeConfig, readNodeConfig } = module.exports;
+      writeNodeConfig({ token: "a", shareScreen: true });
+      writeNodeConfig({ allowFullAccess: true });
+      expect(writeNodeConfig({ token: "a", paused: true }).allowFullAccess).toBe(true);
+      for (const token of ["b", undefined]) {
+        writeNodeConfig({ allowFullAccess: true });
+        writeNodeConfig({ token });
+        expect(readNodeConfig()).not.toHaveProperty("allowFullAccess");
+      }
+      expect(readNodeConfig()).toMatchObject({ shareScreen: true, paused: true });
+    } finally {
+      if (before === undefined) delete process.env.BUBBLE_NODE_DIR;
+      else process.env.BUBBLE_NODE_DIR = before;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("server addresses", () => {
   it("tries plain HTTP first on a home network, and Bubble AI's port when none is given", () => {
     expect(engine.candidates("192.168.1.20")).toEqual(["http://192.168.1.20", "https://192.168.1.20", "http://192.168.1.20:4747"]);

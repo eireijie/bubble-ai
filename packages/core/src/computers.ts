@@ -99,7 +99,7 @@ export const DeviceCapabilities = z.object({
   remoteApps: z.array(z.string().max(40)).max(10).optional(),
   /** someone ran `bubble-ai node pause` on the device: no agent runs and no computer use until they resume */
   paused: z.boolean().optional(),
-  /** someone at the device allowed full access (`--allow-full-access`): agents may run commands on it */
+  /** someone at the device allowed full access: the agents set to it may run any command there */
   fullAccess: z.boolean().optional(),
   /**
    * The agents someone at this device gave full access here, one by one: for the job they asked it for,
@@ -242,6 +242,8 @@ export const ComputerAction = z.discriminatedUnion("action", [
 export const SCREEN_OFF_HOW = "Turn it on at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Let Me Use This Screen from Bubble AI. Without the app: bubble-ai node screen on";
 /** The same for pausing: the app's switch first. */
 export const PAUSED_HOW = "Resume it at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and untick Pause Agents on This Computer. Without the app: bubble-ai node resume";
+/** The same for full access (any file, any command), for the agents set to it: only someone at the device can say yes. */
+export const FULL_ACCESS_HOW = "Turn it on at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Allow Full Access on This Computer. Without the app: bubble-ai node full-access on";
 
 /** Actions an agent takes on a person's own device that read, change or run, apart from its screen. */
 export const DEVICE_READ_ACTIONS = ["fs_list", "fs_read", "fs_search", "fs_get"] as const;

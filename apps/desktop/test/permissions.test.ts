@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import { describe, expect, it, vi } from "vitest";
-const { IDS, permissionStatus, screenShouldTurnOn, consentNeeded, requestPermission } = createRequire(import.meta.url)("../src/permissions.cjs");
+const { IDS, permissionStatus, screenShouldTurnOn, consentNeeded, fullAccessPrompt, requestPermission } = createRequire(import.meta.url)("../src/permissions.cjs");
 describe("optional desktop permissions", () => {
   it("offers working in your apps together, audio and notifications; reading where they stand never asks, and the screen isn't looked at", () => {
     const prefs = { getMediaAccessStatus: vi.fn(() => "denied"), isTrustedAccessibilityClient: vi.fn(() => false) };
@@ -14,6 +14,13 @@ describe("optional desktop permissions", () => {
     for (const platform of ["darwin", "win32", "linux"]) {
       const input = { platform, node: { shareScreen: true, screenConsent: true }, perms: { screen: "granted", accessibility: "granted" } };
       expect(screenShouldTurnOn(input)).toBe(false); expect(consentNeeded(input)).toBe(false);
+    }
+  });
+  it("full access is asked about by name, and Enter or Esc don't allow it", () => {
+    for (const [platform, here] of [["win32", "this PC"], ["darwin", "this Mac"], ["linux", "this computer"]]) {
+      const q = fullAccessPrompt(platform);
+      expect(q.message).toBe(`Allow full access on ${here}?`);
+      expect([q.buttons[0], q.buttons[q.defaultId], q.buttons[q.cancelId]]).toEqual(["Allow", "Don’t Allow", "Don’t Allow"]);
     }
   });
   it("never asks for the screen; Accessibility asks macOS once, then opens its switch", async () => {

@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ACP_KEEP_OPEN, writeLockWorks, type HarnessAdapter, type LiveSession } from "@bubble-ai/adapters";
 import type { Agent, Approval, Message } from "@bubble-ai/core";
 import { WispClient } from "@bubble-ai/sdk";
-import { NodeDaemon } from "../../node/src/daemon.ts";
+import { NodeDaemon, switchedFullAccess } from "../../node/src/daemon.ts";
 import { changeGiven } from "../../node/src/full-access.ts";
 import { buildHub } from "../src/app.ts";
 import type { Hub } from "../src/hub.ts";
@@ -116,6 +116,18 @@ describe.skipIf(!lock)("an app kept open never has more access than its agent ha
     const full = Number(fs.readFileSync(path.join(person, "quick"), "utf8"));
     await until(() => !alive(full), "the one with full access to end", 10_000);
   }, 60_000);
+
+  it("the switch for every agent closes it too, once it's off", async () => {
+    const flip = (on: boolean) => fs.writeFileSync(configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(configFile, "utf8")), ...switchedFullAccess(on) }));
+    if (hub.store.agent(scout.id)!.settings.access !== "full") await owner.request("PATCH", `/api/agents/${scout.id}`, { settings: { access: "full" } });
+    flip(true);
+    await until(async () => (await say(`RUN echo x > ${person}/e`)) === "done", "full access");
+    const full = await pid();
+    flip(false);
+    await until(() => !alive(full), "the one with full access to end", 10_000);
+    expect(await say(`RUN echo x > ${person}/f`)).toBe("refused");
+    expect(fs.existsSync(path.join(person, "f"))).toBe(false);
+  }, 90_000);
 
   it("a yes for one job is never kept, and what stayed open before it starts again knowing the job", async () => {
     await owner.request("PATCH", `/api/agents/${scout.id}`, { settings: { access: "edit" } });
