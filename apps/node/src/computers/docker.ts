@@ -402,6 +402,9 @@ export function writeFileScript(vmPath: string, mode: string): string {
 /** $1 is the connections folder; the rest are the connection ids to keep. Exported for tests. */
 export const PRUNE_CONNECTIONS_SCRIPT = `dir="$1"; shift; cd "$dir" 2>/dev/null || exit 0; for d in *; do [ -e "$d" ] || continue; keep=; for k in "$@"; do [ "$d" = "$k" ] && keep=1; done; [ -n "$keep" ] || rm -rf -- "$d"; done`;
 
+/** Files in $1 that have another name somewhere (a copy an older version made shares them with repos on the device) become the folder's own, so giving it over doesn't give those. */
+const OWN_FILES = `find "$1" -type f -links +1 -exec sh -c 'for f; do cp -p -- "$f" "$f.own" && mv -f -- "$f.own" "$f" || exit 1; done' sh {} + && `;
+
 /** The most `pipe` takes from a script in a VM: as text, and into a file (a branch's new commits). */
 const PIPE_TEXT_MAX = 16 * 1024 * 1024;
 const PIPE_FILE_MAX = 4 * 1024 * 1024 * 1024;
@@ -883,7 +886,7 @@ export class DockerVm implements Driver {
   async ownFolder(vmPath: string, deep = false) {
     const mine = deep ? '[ -w "$1" ] && [ -w "$1/.git" ] && [ -w "$1/.git/objects" ]' : '{ mkdir -p -- "$1" 2> /dev/null || true; } && [ -d "$1" ] && [ -w "$1" ]';
     if ((await this.pipe(`if ${mine}; then echo yes; fi`, [vmPath])).trim() === "yes") return;
-    await must(this.bin, ["exec", "-u", "root", this.name, "sh", "-c", `mkdir -p -- "$1" && chown ${deep ? "-R " : ""}-h "$2": -- "$1"`, "sh", vmPath, this.user], { timeoutMs: 5 * 60_000 });
+    await must(this.bin, ["exec", "-u", "root", this.name, "sh", "-c", `mkdir -p -- "$1" && ${deep ? OWN_FILES : ""}chown ${deep ? "-R " : ""}-h "$2": -- "$1"`, "sh", vmPath, this.user], { timeoutMs: 5 * 60_000 });
   }
 
   /**

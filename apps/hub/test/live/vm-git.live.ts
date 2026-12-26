@@ -53,7 +53,7 @@ try {
   const mine = path.join(at, "mine");
   fs.mkdirSync(path.join(mine, "review", "wisp_nova_task"), { recursive: true });
   fs.writeFileSync(path.join(mine, "review", "wisp_nova_task", "keep.txt"), "keep");
-  await inVm('cd ~/files && mv repos repos.old && ln -s "$1" repos', mine);
+  await inVm('cd ~/files && sudo mv repos repos.old && sudo ln -s "$1" repos', mine);
   await prepareClone(dir, vm, { ...w, mode: "review" }).then(() => check("a link out of the shared folder is refused or stays in the VM", true), (e) => check(`a link out of the shared folder is refused: ${(e as Error).message}`, true));
   check("a folder here that the VM links to isn't touched", fs.readdirSync(path.join(mine, "review", "wisp_nova_task")).join() === "keep.txt");
 } finally {

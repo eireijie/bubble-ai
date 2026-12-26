@@ -82,56 +82,83 @@ const owned = new Map<string, Promise<void>>();
 /**
  * Take back a repo's own files from copies an older version made for agents inside VMs. It cloned by
  * path, and Git then gives both the same files on disk, so an agent could change what a commit here
- * holds. Each one shared is replaced by a copy of its own that's checked against its name; what Git
- * can make again (indexes of its indexes) is left out. Copies made since share nothing.
+ * holds. Once per repo, each shared file is replaced by a copy of its own, and then everything the
+ * repo holds is checked against its name: a changed file needn't be shared any more. Copies made
+ * since share nothing.
  */
 function ownObjects(dir: string, common: string): Promise<void> {
   const key = `${dir}\n${real(common)}`;
   let looking = owned.get(key);
   if (!looking) {
-    looking = fs.existsSync(path.join(dir, "computers")) ? takeBack(dir, common) : Promise.resolve();
+    looking = takeBack(dir, common);
     owned.set(key, looking);
     looking.catch(() => owned.delete(key));
   }
   return looking;
 }
 
+/** Git and the person go on using the repo meanwhile: a file that's gone is no trouble. */
+const unlessGone = <T>(p: Promise<T>): Promise<T | null> => p.catch((e: NodeJS.ErrnoException) => (e.code === "ENOENT" ? null : Promise.reject(e)));
+
 async function takeBack(dir: string, common: string): Promise<void> {
   const objects = path.join(common, "objects");
-  // done once per repo; what didn't check out is kept there, and looked at again each time
+  // written after a whole look: empty, or what didn't check out, which is looked at again each time
   const done = path.join(dir, "own-objects", crypto.createHash("sha1").update(real(common)).digest("hex"));
-  const check = new Set<string>();
-  if (fs.existsSync(done)) for (const rel of fs.readFileSync(done, "utf8").split("\n").filter(Boolean)) check.add(rel);
-  else {
+  const computers = path.join(dir, "computers");
+  let check: string[] = [];
+  if (fs.existsSync(done)) check = fs.readFileSync(done, "utf8").split("\n").filter(Boolean);
+  else if (fs.existsSync(objects) && fs.existsSync(computers) && fs.readdirSync(computers).some((c) => fs.existsSync(path.join(computers, c, "files", "repos")))) {
     const walk = async (at: string): Promise<void> => {
-      for (const e of await fs.promises.readdir(at, { withFileTypes: true })) {
+      const entries = (await unlessGone(fs.promises.readdir(at, { withFileTypes: true }))) ?? [];
+      for (const e of entries) {
         const file = path.join(at, e.name);
         if (e.isDirectory()) await walk(file);
-        else if (e.isFile() && (await fs.promises.lstat(file)).nlink > 1) {
+        else if (e.name.endsWith(".bubble-old")) await putBack(file);
+        else if (e.name.endsWith(".bubble-new")) await fs.promises.rm(file, { force: true });
+        else if (e.isFile()) {
           const rel = path.relative(objects, file).split(path.sep).join("/");
+          // Git makes these again by itself
           const again = /(?:^|\/)(?:commit-graph|multi-pack-index)|\.(?:bitmap|rev|graph)$/.test(rel);
-          const mine = `${file}.own`;
-          await fs.promises.rm(mine, { force: true });
-          if (!again) await fs.promises.copyFile(file, mine);
-          // Windows doesn't rename over a file that's read-only, as Git's are
-          if (again || process.platform === "win32") await fs.promises.unlink(file);
-          if (again) continue;
-          await fs.promises.rename(mine, file);
-          check.add(rel.replace(/^(pack\/.*)\.pack$/, "$1.idx"));
+          if (((await unlessGone(fs.promises.lstat(file)))?.nlink ?? 0) > 1) await (again ? fs.promises.rm(file, { force: true }) : replaceByCopy(file));
+          if (!again) check.push(rel);
         }
       }
     };
-    if (fs.existsSync(objects)) await walk(objects);
+    await walk(objects);
   }
   const bad: string[] = [];
   for (const rel of check) {
     const file = path.join(objects, ...rel.split("/"));
     const loose = /^([0-9a-f]{2})\/([0-9a-f]{38}|[0-9a-f]{62})$/.exec(rel);
-    if (!(loose ? await isObject(file, loose[1] + loose[2]) : !rel.endsWith(".idx") || (await ok(common, ["verify-pack", file])))) bad.push(rel);
+    const good = loose ? await isObject(file, loose[1] + loose[2]) : !rel.endsWith(".idx") || (await ok(common, ["verify-pack", file]));
+    // gone means nothing goes by it: packed since, or taken out to put the repo right
+    if (!good && fs.existsSync(file) && (loose || fs.existsSync(file.replace(/\.idx$/, ".pack")))) bad.push(rel);
   }
   fs.mkdirSync(path.dirname(done), { recursive: true });
   fs.writeFileSync(done, bad.join("\n"));
   if (bad.length) throw new Error(`files of the repo in ${path.dirname(common)} aren't what they were (${bad.slice(0, 3).join(", ")}): an agent's copy shared them. Get the repo again, or repair it with git fsck, before agents use it`);
+}
+
+/** The same file, sharing nothing with any other name it has. At no moment is there none that Git, or `putBack` later, can find. */
+async function replaceByCopy(file: string): Promise<void> {
+  const mine = `${file}.bubble-new`;
+  await fs.promises.rm(mine, { force: true });
+  if ((await unlessGone(fs.promises.copyFile(file, mine).then(() => true))) === null) return;
+  // Windows doesn't rename over a file that's read-only, as Git's are
+  const aside = process.platform === "win32" ? `${file}.bubble-old` : null;
+  if (aside) await fs.promises.rename(file, aside);
+  await fs.promises.rename(mine, file);
+  if (aside) await fs.promises.rm(aside, { force: true });
+}
+
+/** A file moved aside by `replaceByCopy` when it was cut short. */
+async function putBack(aside: string): Promise<void> {
+  const file = aside.slice(0, -".bubble-old".length);
+  if (fs.existsSync(file)) await fs.promises.rm(aside, { force: true });
+  else {
+    await fs.promises.rename(aside, file);
+    await replaceByCopy(file);
+  }
 }
 
 /** Does a loose object hold what its name says? */

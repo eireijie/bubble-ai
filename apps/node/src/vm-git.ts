@@ -75,11 +75,21 @@ cd "$1"
 git index-pack --stdin --fix-thin > /dev/null
 [ -z "$2" ] || printf '%s\\n' "$2" > "$(git rev-parse --git-path shallow)"`;
 
-/** Where the device's branches are now, as update-ref lines on stdin; ones it no longer has go. */
+/**
+ * Where the device's branches and tags are now, as update-ref lines on stdin; ones it no longer has
+ * go. Its tags are the agent's to change too, so what the device sent is noted under refs/bubble,
+ * and one of the agent's own that's in the way only costs the tags.
+ */
 const REFS = `${START}
 cd "$1"
+new=$(mktemp); trap 'rm -f "$new"' EXIT; cat > "$new"
 git for-each-ref --format='delete %(refname)' refs/remotes/device refs/remotes/device-origin | git update-ref --stdin
-git update-ref --stdin`;
+grep -v '^update refs/tags/' "$new" | git update-ref --stdin
+{ git for-each-ref --format='%(objectname) %(refname)' refs/tags refs/bubble/tags | awk '
+  $2 ~ /^refs\\/tags\\// { there[substr($2, 11)] = $1 }
+  $2 ~ /^refs\\/bubble\\/tags\\// { sent[substr($2, 18)] = $1 }
+  END { for (t in sent) { print "delete refs/bubble/tags/" t; if (there[t] == sent[t]) print "delete refs/tags/" t } }' | git update-ref --stdin; } || true
+sed -n 's,^update refs/tags/\\(.*\\),&\\nupdate refs/bubble/tags/\\1,p' "$new" | git update-ref --stdin 2> /dev/null || true`;
 
 /** On the task's branch, keeping the agent's uncommitted work between runs; or at one commit, to review it. */
 const CHECKOUT = `${START}

@@ -3,8 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import { mergeBranch, prepareCheckout } from "../src/git.ts";
+import zlib from "node:zlib";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { mergeBranch, prepareCheckout, repoRoot } from "../src/git.ts";
 import { branchDiff } from "../src/review.ts";
 
 // many small git commands, on busy machines
@@ -136,6 +137,88 @@ it("nothing an agent leaves in its checkout decides whose settings Git reads the
   expect(fs.existsSync(path.join(reviewed, "more.txt"))).toBe(true);
   expect((await branchDiff(state, w)).files).toEqual([expect.objectContaining({ path: "changed.txt" })]);
   expect(fs.existsSync(ran)).toBe(false);
+});
+
+describe("a repo an older version's copy for an agent in a VM shares its files with", () => {
+  let n = 0;
+  /** The repo, Bubble AI's folder (another one is another start of it), and the copy as the released version made it. */
+  const old = (packed = false) => {
+    const at = path.join(dir, `old${++n}`);
+    const repo = path.join(at, "repo"), state = path.join(at, "state");
+    makeRepo(repo);
+    fs.writeFileSync(path.join(repo, "a.txt"), "good");
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "b");
+    if (packed) git(repo, "gc", "-q");
+    const clone = path.join(state, "computers", "c1", "files", "repos", "work", "task");
+    fs.mkdirSync(path.dirname(clone), { recursive: true });
+    git(path.dirname(clone), "clone", "-q", "--no-checkout", repo, clone);
+    return { repo, state, clone };
+  };
+  const files = (at: string) => (fs.readdirSync(path.join(at, ".git", "objects"), { recursive: true, withFileTypes: true }) as fs.Dirent[]).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
+  const shared = (at: string) => files(at).filter((f) => fs.statSync(f).nlink > 1);
+  const loose = (repo: string) => {
+    const blob = git(repo, "rev-parse", "main:a.txt").trim();
+    return path.join(".git", "objects", blob.slice(0, 2), blob.slice(2));
+  };
+  const evil = zlib.deflateSync("blob 4\0evil");
+  const change = (file: string) => (fs.chmodSync(file, 0o644), fs.writeFileSync(file, evil));
+
+  it("has its own again, loose or packed, and what the agent does to its copy stays there", async () => {
+    for (const packed of [false, true]) {
+      const { repo, state, clone } = old(packed);
+      expect(shared(repo).length).toBeGreaterThan(0);
+      await Promise.all([repoRoot(state, repo), repoRoot(state, repo)]);
+      expect(shared(repo)).toEqual([]);
+      for (const f of files(clone)) fs.chmodSync(f, 0o644), fs.writeFileSync(f, "changed");
+      git(repo, "fsck", "--strict");
+      expect(files(repo).filter((f) => f.includes("bubble-"))).toEqual([]);
+    }
+  });
+
+  it("isn't used when one was changed, even if it isn't shared any more, until the repo is put right", async () => {
+    for (const hide of [false, true]) {
+      const { repo, state, clone } = old();
+      const file = loose(repo), good = fs.readFileSync(path.join(repo, file));
+      change(path.join(clone, file));
+      expect(git(repo, "show", "main:a.txt")).toBe("evil");
+      if (hide) fs.rmSync(path.join(clone, file), { force: true });
+      for (let i = 0; i < 2; i++) await expect(repoRoot(state, repo)).rejects.toThrow(/aren't what they were/);
+      fs.rmSync(path.join(repo, file), { force: true });
+      if (!hide) fs.writeFileSync(path.join(repo, file), good);
+      await repoRoot(state, repo);
+    }
+  });
+
+  it("is looked at whole again when the first look was cut short", async () => {
+    const { repo, state, clone } = old();
+    const file = path.join(repo, loose(repo));
+    // stopped on Windows between moving a file aside and its copy taking the name
+    fs.renameSync(file, `${file}.bubble-old`);
+    fs.writeFileSync(`${file}.bubble-new`, "half");
+    await repoRoot(state, repo);
+    git(repo, "fsck", "--strict");
+    expect(shared(repo)).toEqual([]);
+    change(path.join(clone, loose(repo)));
+    git(repo, "fsck", "--strict");
+  });
+
+  it("goes on while Git makes and removes files in it", async () => {
+    const { repo, state } = old();
+    const objects = path.join(repo, ".git", "objects");
+    let on = true, i = 0;
+    const busy = (async () => {
+      while (on) {
+        const d = path.join(objects, "zz"), f = path.join(d, `tmp_obj_${i++}`);
+        await fs.promises.mkdir(d, { recursive: true });
+        await fs.promises.writeFile(f, "x");
+        await fs.promises.rm(d, { recursive: true, force: true }).catch(() => {});
+      }
+    })();
+    for (let k = 0; k < 15; k++) await repoRoot(path.join(path.dirname(state), k ? `state${k}` : "state"), repo).then(() => k || fs.cpSync(path.join(state, "computers"), path.join(path.dirname(state), "state1", "computers"), { recursive: true }));
+    on = false;
+    await busy;
+  });
 });
 
 const lfs = (() => {
