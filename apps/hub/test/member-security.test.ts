@@ -369,6 +369,47 @@ describe("what guests see", () => {
   });
 });
 
+describe("exporting conversations", () => {
+  it("holds the chats each person can open, and no others", async () => {
+    const { store } = hub;
+    const me = async (token: string) => (await api("GET", "/api/me", undefined, token)).data;
+    const [o, m, g] = [(await me(owner)).user, (await me(member)).user, (await me(guest)).user];
+    const ws = (await me(owner)).workspace.id;
+    const say = (channelId: string, userId: string, body: string, threadId: string | null = null) => store.insertMessage({ channelId, threadId, author: { kind: "user", id: userId }, body }).id;
+    const team = async (name: string, opts: { private?: boolean; archived?: boolean; members?: string[] } = {}) => {
+      const ch = (await room({ name, private: opts.private, members: opts.members?.map((id) => ({ kind: "user" as const, id })) })).data;
+      if (opts.archived) store.updateChannel(ch.id, { archivedAt: new Date().toISOString() });
+      say(ch.id, o.id, `${name} reply`, say(ch.id, o.id, `${name} says`));
+    };
+    await team("open");
+    await team("open-old", { archived: true });
+    await team("secret", { private: true });
+    await team("secret-old", { private: true, archived: true });
+    await team("members-only", { private: true, members: [m.id] });
+    await team("guests-only", { private: true, members: [g.id] });
+    for (const [person, label] of [[o, "owner"], [m, "member"], [g, "guest"]] as const) say(store.dmChannel(ws, person.id, shared.id).id, person.id, `${label} dm says`);
+    const elsewhere = store.createWorkspace("Elsewhere");
+    store.addMember(elsewhere.id, o.id, "owner");
+    say(store.createChannel(elsewhere.id, "elsewhere").id, o.id, "elsewhere says");
+
+    const exported = async (token: string) => {
+      const { data } = await api("GET", "/api/export/conversations.json", undefined, token);
+      const chats = data.channels.filter((c: any) => c.name !== "#general");
+      // who is named first in "DM ..." is not fixed
+      const named = (name: string) => (name.startsWith("DM ") ? `DM ${name.slice(3).split(", ").sort().join(", ")}` : name);
+      return { names: chats.map((c: any) => named(c.name)).sort(), text: chats.flatMap((c: any) => c.messages.map((x: any) => x.text)).sort() };
+    };
+    const expected = (teams: string[], dm: string) => ({
+      names: [...teams.map((t) => `#${t}`), `DM @shared, ${dm}`].sort(),
+      text: [...teams.flatMap((t) => [`${t} says`, `${t} reply`]), `${dm.toLowerCase()} dm says`].sort(),
+    });
+    expect(await exported(member)).toEqual(expected(["open", "open-old", "members-only"], "member"));
+    expect(await exported(guest)).toEqual(expected(["open", "open-old", "guests-only"], "guest"));
+    // an owner can open every team, but not other people's direct chats
+    expect(await exported(owner)).toEqual(expected(["open", "open-old", "secret", "secret-old", "members-only", "guests-only"], "Owner"));
+  });
+});
+
 describe("the log", () => {
   it("doesn't hold invite codes or tokens", async () => {
     const { code } = (await api("POST", "/api/invites", { role: "member" }, owner)).data;

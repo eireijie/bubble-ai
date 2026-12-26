@@ -16,6 +16,7 @@ describe("desktop invite addresses", () => {
     expect(parseTarget("home:4747").origins).toEqual(["http://home:4747", "https://home:4747"]);
     expect(() => parseTarget("https://name:password@wisp.example/join/secret")).toThrow();
     expect(() => parseTarget("https://wisp.example/join/")).toThrow(/incomplete/);
+    expect(() => parseTarget("https://wisp.example/join/50%off")).toThrow(/incomplete/);
     expect(() => parseTarget("")).toThrow();
   });
 });

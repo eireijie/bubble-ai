@@ -3306,7 +3306,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   });
 
   registerComputerApi(app, hub, { need, parse, commitAuthor, agentView, requesterOf, channelVisible, deviceOwnerOf });
-  registerSettingsApi(app, hub, { need, parse, dataDir: opts.dataDir });
+  registerSettingsApi(app, hub, { need, parse, dataDir: opts.dataDir, channelVisible });
   registerOrgApi(app, hub, { need, parse });
   registerMemoryStorageApi(app, hub, { need, parse, dataDir: opts.dataDir, started: opts.vault, restart: opts.restart });
   registerConnectorApi(app, hub, { need, parse, commitAuthor, deviceOwnerOf });
