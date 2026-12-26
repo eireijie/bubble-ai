@@ -82,6 +82,7 @@ export function NotePane({
 }) {
   const [note, setNote] = useState<OpenNote | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [noRoom, setNoRoom] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [save, setSave] = useState<{ state: SaveState; message?: string }>({ state: "saved" });
   const [dialog, setDialog] = useState<"rename" | "move" | "delete" | null>(null);
@@ -92,6 +93,7 @@ export function NotePane({
   const label = useFolderLabel();
   const handles = useMemo(() => new Set(agents.map((a) => a.handle)), [agents]);
   const textRef = useRef<HTMLDivElement>(null);
+  const workspaceId = useStore((s) => s.me?.workspace.id);
   const meId = useStore((s) => s.me?.user.id);
   const saver = useRef<Saver | null>(null);
   const reload = useRef(() => {});
@@ -122,7 +124,7 @@ export function NotePane({
           if (!live) return;
           read(n);
           const writable = !readOnly && (n.access === "edit" || n.access === "manage");
-          const sv = noteSaver<OpenNote>(path, writable && meId ? meId : null, n, {
+          const sv = noteSaver<OpenNote>(workspaceId ?? null, path, writable && meId ? meId : null, n, {
             read: (next) => live && read(next),
             wrote: (text) => {
               setNote((was) => (was ? { ...was, content: text } : was));
@@ -135,6 +137,7 @@ export function NotePane({
                 setDraft((d) => (d === null ? null : text));
               }),
             settled: () => composed.current,
+            persisted: (ok) => setNoRoom(!ok),
             // with nothing unsaved there is nothing to keep on screen
             gone: () => live && !saver.current?.dirty && saver.current?.status !== "conflict" && setError("Note not found"),
             state: (state, message) => {
@@ -341,6 +344,12 @@ export function NotePane({
             </Button>
           )}
         </div>
+      )}
+
+      {noRoom && saver.current?.dirty && (
+        <p role="alert" className="shrink-0 border-b border-line px-6 py-2 text-sm text-bad">
+          This device couldn't keep your text. Stay on this page until it says Saved, or copy your text before leaving.
+        </p>
       )}
 
       <div className="min-h-0 flex-1 overflow-y-auto" data-note-scroll>

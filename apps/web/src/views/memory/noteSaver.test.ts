@@ -1,5 +1,6 @@
 /** Two windows on one note: both people's words stay, and nothing loops. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { draftKeyFor } from "../files/doc/drafts.ts";
 import { followCaret, moveCaret, noteSaver } from "./noteSaver.ts";
 
 const server = vi.hoisted(() => ({ content: "", version: 1, saves: 0, gone: false }));
@@ -22,9 +23,9 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const window_ = () => {
+const window_ = (workspaceId = "org-a", userId = "me") => {
   const shown = { text: server.content, state: "saved" };
-  const saver = noteSaver("shared/Plans.md", "me", { content: server.content, version: server.version }, { read: () => {}, wrote: () => {}, apply: (t) => (shown.text = t), state: (s) => (shown.state = s) });
+  const saver = noteSaver(workspaceId, "shared/Plans.md", userId, { content: server.content, version: server.version }, { read: () => {}, wrote: () => {}, apply: (t) => (shown.text = t), state: (s) => (shown.state = s) });
   return { saver, shown };
 };
 
@@ -60,11 +61,54 @@ describe("a note open twice", () => {
   });
 });
 
+describe("note drafts", () => {
+  it("restores only for the same workspace and person, ignoring unscoped legacy drafts", async () => {
+    vi.useFakeTimers();
+    try {
+      const original = window_();
+      original.saver.edit("Monday soup\n\nFriday\n");
+      kept.set(draftKeyFor("me", "note:shared/Plans.md"), JSON.stringify({ text: "legacy secret", base: server.content, version: 1 }));
+      const otherOrg = window_("org-b");
+      const otherUser = window_("org-a", "someone-else");
+      expect(otherOrg.saver.text).toBe(server.content);
+      expect(otherUser.saver.text).toBe(server.content);
+      await otherOrg.saver.flush();
+      await otherUser.saver.flush();
+      expect(server.saves).toBe(0);
+      const restored = window_();
+      expect(restored.saver.text).toBe("Monday soup\n\nFriday\n");
+      expect(restored.saver.dirty).toBe(true);
+      await restored.saver.close();
+      await original.saver.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("reports failed persistence without hiding save state, and reports recovery", async () => {
+    const persisted = vi.fn();
+    const state = vi.fn();
+    const setItem = vi.fn<() => void>(() => { throw new Error("quota exceeded"); });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem, removeItem: () => {} });
+    const saver = noteSaver("org-a", "shared/Plans.md", "me", { content: server.content, version: 1 }, { read: () => {}, wrote: () => {}, apply: () => {}, state, persisted });
+    saver.edit("unsaved text");
+    expect(persisted).toHaveBeenLastCalledWith(false);
+    expect(state).toHaveBeenLastCalledWith("saving", undefined);
+    expect(saver.dirty).toBe(true);
+    setItem.mockImplementation(() => {});
+    saver.edit("more unsaved text");
+    expect(persisted).toHaveBeenLastCalledWith(true);
+    await saver.close();
+    expect(server.content).toBe("more unsaved text");
+    expect(saver.status).toBe("saved");
+  });
+});
+
 describe("a note's saver and the page", () => {
   it("waits for a half-typed word before their text goes in", async () => {
     let done = () => {};
     const shown: string[] = [];
-    const saver = noteSaver("shared/Plans.md", "me", { content: server.content, version: 1 }, { read: () => {}, wrote: () => {}, apply: (t) => shown.push(t), state: () => {}, settled: () => new Promise<void>((r) => (done = r)) });
+    const saver = noteSaver("org-a", "shared/Plans.md", "me", { content: server.content, version: 1 }, { read: () => {}, wrote: () => {}, apply: (t) => shown.push(t), state: () => {}, settled: () => new Promise<void>((r) => (done = r)) });
     Object.assign(server, { content: "Monday soup\n\nFriday\n", version: 2 });
     const heard = saver.remote();
     await new Promise((r) => setTimeout(r, 0));
@@ -76,7 +120,7 @@ describe("a note's saver and the page", () => {
 
   it("says when the note is gone", async () => {
     const gone = vi.fn();
-    const saver = noteSaver("shared/Plans.md", "me", { content: server.content, version: 1 }, { read: () => {}, wrote: () => {}, apply: () => {}, state: () => {}, gone });
+    const saver = noteSaver("org-a", "shared/Plans.md", "me", { content: server.content, version: 1 }, { read: () => {}, wrote: () => {}, apply: () => {}, state: () => {}, gone });
     server.gone = true;
     await saver.remote();
     expect(gone).toHaveBeenCalled();

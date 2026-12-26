@@ -18,13 +18,15 @@ export interface NoteSaverOn<N> {
   settled?: SaverIo["settled"];
   /** the server no longer has this note */
   gone?(): void;
+  /** whether unsaved text could be kept on this device */
+  persisted?(ok: boolean): void;
 }
 
 const url = (path: string) => `/api/vault/note?path=${encodeURIComponent(path)}`;
 
-/** `first`: the note as it was just read. `userId` null: nothing typed here may be kept (read only). */
-export function noteSaver<N extends NoteText>(path: string, userId: string | null, first: N, on: NoteSaverOn<N>): Saver {
-  const key = userId ? draftKeyFor(userId, `note:${path}`) : null;
+/** `first`: the note as it was just read. Without both workspace and user identity, no draft is kept or restored. */
+export function noteSaver<N extends NoteText>(workspaceId: string | null, path: string, userId: string | null, first: N, on: NoteSaverOn<N>): Saver {
+  const key = userId && workspaceId ? draftKeyFor(userId, `note:${JSON.stringify([workspaceId, path])}`) : null;
   return new Saver(
     {
       save: async (text, version) => {
@@ -43,7 +45,12 @@ export function noteSaver<N extends NoteText>(path: string, userId: string | nul
         on.read(note);
         return { text: note.content, version: note.version! };
       },
-      keep: (draft) => void (key && writeDraft(key, draft)),
+      keep: (draft) => {
+        if (key) {
+          const ok = writeDraft(key, draft);
+          on.persisted?.(ok);
+        }
+      },
       apply: on.apply,
       state: on.state,
       settled: on.settled,
