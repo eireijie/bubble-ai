@@ -349,9 +349,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     try {
       typed = notePath(raw);
       there = vault.onDisk(typed);
-      const folder = typed.split("/").slice(0, -1).join("/");
-      if (rename) p = goesBy(typed, folder ? `${vault.onDisk(folder)}/${typed.split("/").pop()}` : typed);
-      else p = vault.listed(typed) ?? goesBy(typed, there);
+      p = (!rename && vault.listed(typed)) || vault.place(typed);
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;
@@ -2776,7 +2774,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!from || !to) return;
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
     const check = memory(c);
-    const moved = await vaultOf(c).move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
+    const vault = vaultOf(c);
+    const folder = vault.respelling(from, body.to);
+    if (folder && atLeast(check(folder.from).level, "edit")) {
+      await vault.respell(folder, commitAuthor(c));
+      return { ...vault.list().find((n) => n.path === folder.to + from.slice(folder.from.length)), relinked: [], notRelinked: [] };
+    }
+    const moved = await vault.move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
     const canRead = readable(c);
     return { ...moved, notRelinked: moved.notRelinked.filter(canRead) };
   });
@@ -2913,7 +2917,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
     if (!p) return;
-    return vaultOf(c).history(p);
+    return vaultOf(c).history(p, 50, readable(c));
   });
 
   app.get("/api/vault/at", async (req, reply) => {
@@ -2922,7 +2926,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const q = req.query as { path?: string; rev?: string };
     const p = noteFor(c, q.path ?? "", "read", reply);
     if (!p) return;
-    return { content: await vaultOf(c).readAt(p, q.rev ?? "") };
+    return { content: await vaultOf(c).readAt(p, q.rev ?? "", readable(c)) };
   });
 
   /** Pick up edits made outside Bubble AI (Obsidian, git pull). */
@@ -2954,7 +2958,11 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const since = q.since ? new Date(q.since) : undefined;
     if (since && Number.isNaN(since.getTime())) return reply.code(400).send({ error: "since: use a date like 2026-11-30 or 2026-11-30T09:00:00Z" });
     return (await vaultOf(c).changes(limit * 4, { since }))
-      .map((ch) => ({ ...ch, files: ch.files.filter((f) => canRead(f.path) && (!prefix || f.path.toLowerCase() === prefix || f.path.toLowerCase().startsWith(prefix + "/"))) }))
+      .map(({ touched, ...ch }) => {
+        const files = ch.files.filter((f) => canRead(f.path) && (!prefix || f.path.toLowerCase() === prefix || f.path.toLowerCase().startsWith(prefix + "/"))).map(({ from, ...f }) => ({ ...f, ...(from && canRead(from) ? { from } : {}) }));
+        // a message can name the other notes and files in it, or what one was called before
+        return { ...ch, files, message: touched.every(canRead) ? ch.message : `Update ${files.length === 1 ? files[0].path : `${files.length} notes`}` };
+      })
       .filter((ch) => ch.files.length && (!q.author || ch.author === q.author))
       .slice(0, limit);
   });

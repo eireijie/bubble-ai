@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -113,6 +114,55 @@ describe("a private note asked for by another spelling", () => {
     expect((await api("GET", `/api/vault/history?path=${encodeURIComponent("shared/[z].md")}`, undefined, ben.token)).data).toHaveLength(1);
   });
 
+  it("isn't in the history of a note that only reads like it", async () => {
+    const text = "# My week\n\n## Went well\n\n## Went badly\n\n## Next week\n\n";
+    await api("PUT", "/api/vault/note", { path: `people/${ana.id}/About Ben.md`, content: `${text}Ben again\n` }, ana.token);
+    await api("PUT", "/api/vault/note", { path: "shared/Ben's week.md", content: text }, ben.token);
+    const q = encodeURIComponent("shared/Ben's week.md");
+    const seen = (await api("GET", `/api/vault/history?path=${q}`, undefined, ben.token)).data;
+    expect(seen.map((e: any) => e.message)).toEqual(["Update shared/Ben's week.md"]);
+    // nor, once she moves one of hers there, what it was called and said before
+    await api("POST", "/api/vault/move", { from: `people/${ana.id}/About Ben.md`, to: "shared/A week.md" }, ana.token);
+    const moved = encodeURIComponent("shared/A week.md");
+    const hers = (await api("GET", `/api/vault/history?path=${moved}`, undefined, ana.token)).data;
+    expect(hers).toHaveLength(2);
+    expect((await api("GET", `/api/vault/history?path=${moved}`, undefined, ben.token)).data.map((e: any) => e.message)).toEqual(["Add shared/A week.md"]);
+    // nor what a save of hers was called that touched one of his notes: a renamed note takes the links to it along
+    await api("PUT", "/api/vault/note", { path: `people/${ana.id}/Old name.md`, content: "x" }, ana.token);
+    await api("PUT", "/api/vault/note", { path: "shared/Café links.md", content: "[[Old name]]" }, ana.token);
+    await api("POST", "/api/vault/move", { from: `people/${ana.id}/Old name.md`, to: `people/${ana.id}/New name.md` }, ana.token);
+    const links = (await api("GET", `/api/vault/history?path=${encodeURIComponent("shared/Café links.md")}`, undefined, ben.token)).data.map((e: any) => e.message);
+    expect(links).toEqual(["Update shared/Café links.md", "Update shared/Café links.md"]);
+    await api("PUT", "/api/vault/note", { path: `people/${ana.id}/Fire "Ben".md`, content: "one two three" }, ana.token);
+    await api("POST", "/api/vault/move", { from: `people/${ana.id}/Fire "Ben".md`, to: "shared/Handbook.md" }, ana.token);
+    const newest = (await api("GET", "/api/vault/changes?limit=1", undefined, ben.token)).data;
+    expect(newest).toMatchObject([{ message: "Update shared/Handbook.md", files: [{ path: "shared/Handbook.md" }] }]);
+    expect(JSON.stringify(newest)).not.toMatch(/Fire|from/);
+    await api("DELETE", "/api/vault/note?path=shared/Handbook.md", undefined, ana.token);
+    const changes = (await api("GET", "/api/vault/changes?limit=200", undefined, ben.token)).data.slice(2);
+    expect(JSON.stringify(changes)).not.toContain(ana.id);
+    expect(changes[0]).toMatchObject({ message: "Update shared/Café links.md", files: [{ path: "shared/Café links.md", change: "modified" }] });
+    expect((await api("GET", "/api/vault/changes?limit=4", undefined, ana.token)).data[3].message).toContain("New name.md and update links in 1 note");
+    expect((await api("GET", `/api/vault/at?path=${moved}&rev=${hers[1].hash}`, undefined, ana.token)).data.content).toContain("Ben again");
+    expect((await api("GET", `/api/vault/at?path=${moved}&rev=${hers[1].hash}`, undefined, ben.token)).status).toBe(404);
+  });
+
+  it("isn't among the versions of another, nor in what a save was called that held a private file", async () => {
+    const root = hub.vaults.primary.root;
+    const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=O", "-c", "user.email=o@x", ...args], { cwd: root, encoding: "utf8" }).trim();
+    // a folder has a hash in git too, and there the note is simply "Diary.md"
+    const folder = git("rev-parse", `HEAD:people/${ana.id}`);
+    for (const rev of [folder, folder.slice(0, 7)]) expect((await api("GET", `/api/vault/at?path=Diary.md&rev=${rev}`, undefined, ben.token)).status).toBe(404);
+    fs.writeFileSync(path.join(root, "people", ana.id, "scan.pdf"), "x");
+    fs.writeFileSync(path.join(root, "shared/both.md"), "x");
+    git("add", "-A");
+    git("commit", "-q", "-m", "What the doctor said");
+    await api("POST", "/api/vault/sync", undefined, owner);
+    const said = async (token: string) => [(await api("GET", "/api/vault/changes?limit=1", undefined, token)).data[0].message, (await api("GET", "/api/vault/history?path=shared/both.md", undefined, token)).data[0].message];
+    expect(await said(owner)).toEqual(["What the doctor said", "What the doctor said"]);
+    expect(await said(ben.token)).toEqual(["Update shared/both.md", "Add shared/both.md"]);
+  });
+
   it("isn't given away by the answer: it names the path as it was asked for, there or not", async () => {
     for (const name of ["diary", "no such note"]) {
       const p = `people/${ana.id}/${name}.md`;
@@ -192,6 +242,16 @@ describe("a note keeps the one name it has on disk", () => {
     expect((await api("GET", `/api/vault/history?path=${encodeURIComponent("shared/trip plan.md")}`, undefined, owner)).data).toHaveLength(2);
   });
 
+  it("and a new one goes into the folder that's there, not beside it", async (t) => {
+    if (!oneFile) return t.skip();
+    await api("PUT", "/api/vault/note", { path: "shared/menus/one.md", content: "one" }, owner);
+    for (const [asked, name] of [["Shared/MENUS/two.md", "shared/menus/two.md"], ["SHARED/Empty/three.md", "shared/Empty/three.md"], ["shared/MENUS/Four.md", "shared/menus/Four.md"]]) {
+      expect((await api("PUT", "/api/vault/note", { path: asked, content: asked }, owner)).data.path, asked).toBe(name);
+    }
+    expect((await api("POST", "/api/vault/move", { from: "shared/menus/Four.md", to: "shared/MENUS/five.md" }, owner)).status).toBe(200);
+    expect((await listed(owner)).filter((p) => /menus|empty/i.test(p)).sort()).toEqual(["shared/Empty/three.md", "shared/menus/five.md", "shared/menus/one.md", "shared/menus/two.md"]);
+  });
+
   it("also when its accents or capitals are written another way outside Bubble AI", async () => {
     const shared = path.join(hub.vaults.primary.root, "shared");
     const one = async (re: RegExp) => {
@@ -209,6 +269,9 @@ describe("a note keeps the one name it has on disk", () => {
       const p = await one(re);
       expect((await api("PUT", "/api/vault/note", { path: p, content: "# M\ntwo\n" }, owner)).status).toBe(200);
       expect(await one(re)).toBe(p);
+      // nor does a third way of writing it make another
+      if (oneFile) expect((await api("POST", "/api/vault/append", { path: p.replace("recipes", "RECIPES"), text: "three" }, owner)).status).toBe(200);
+      expect(await one(re)).toBe(p);
       // a rule keeps the name the list has, which is how the apps match the two
       expect((await api("PUT", "/api/access", { path: p, subject: { kind: "members" }, level: "read" }, owner)).data.path).toBe(p);
       expect((await api("GET", `/api/vault/mentions?path=${encodeURIComponent(p)}`, undefined, owner)).status, p).toBe(200);
@@ -218,9 +281,40 @@ describe("a note keeps the one name it has on disk", () => {
     }
   });
 
+  it("and a folder can be given other capitals, with its rules, all its notes and their history", async (t) => {
+    if (!oneFile) return t.skip();
+    for (const n of ["soup", "bread", "old/pie"]) await api("PUT", "/api/vault/note", { path: `shared/cooking/${n}.md`, content: `[[soup]] ${n}` }, owner);
+    const closed = { subject: { kind: "members" }, level: "none" };
+    const old = (await api("PUT", "/api/access", { path: "shared/cooking", ...closed }, owner)).data;
+    // as the web app does it
+    await api("PUT", "/api/access", { path: "shared/Cooking", ...closed }, owner);
+    for (const n of ["soup", "bread", "old/pie"]) expect((await api("POST", "/api/vault/move", { from: `shared/cooking/${n}.md`, to: `shared/Cooking/${n}.md` }, owner)).data.path, n).toBe(`shared/Cooking/${n}.md`);
+    await api("DELETE", `/api/access/${old.id}`, undefined, owner);
+    const there = async () => (await listed(owner)).filter((p) => /cooking/i.test(p)).sort();
+    const names = ["shared/Cooking/bread.md", "shared/Cooking/old/pie.md", "shared/Cooking/soup.md"];
+    expect(await there()).toEqual(names);
+    expect(fs.readdirSync(path.join(hub.vaults.primary.root, "shared"))).toContain("Cooking");
+    await api("POST", "/api/vault/sync", undefined, owner);
+    expect(await there()).toEqual(names);
+    for (const n of names) {
+      expect((await api("GET", `/api/vault/history?path=${encodeURIComponent(n)}`, undefined, owner)).data, n).toHaveLength(2);
+      expect((await read(n, ben.token)).status, n).toBe(403);
+    }
+    expect((await api("GET", "/api/vault/mentions?path=shared/Cooking/soup.md", undefined, owner)).status).toBe(200);
+    // somebody's own folder keeps the name Bubble AI gave it
+    await api("POST", "/api/vault/move", { from: `people/${ana.id}/Diary.md`, to: `people/${ana.id.toUpperCase()}/Diary.md` }, ana.token);
+    expect(await listed(ana.token)).toContain(`people/${ana.id}/Diary.md`);
+  });
+
   it("and can still be renamed to other capitals, in a folder written another way", async () => {
     await api("PUT", "/api/vault/note", { path: "shared/ideas.md", content: "x" }, owner);
     expect((await api("POST", "/api/vault/move", { from: "shared/ideas.md", to: "shared/Ideas.md" }, owner)).status).toBe(200);
     expect((await listed(owner)).filter((p) => /ideas/i.test(p))).toEqual(["shared/Ideas.md"]);
+    // its history comes along, later saves are in it, and it's still one note after a look at the disk
+    await api("PUT", "/api/vault/note", { path: "shared/Ideas.md", content: "y" }, owner);
+    await api("POST", "/api/vault/sync", undefined, owner);
+    expect((await listed(owner)).filter((p) => /ideas/i.test(p))).toEqual(["shared/Ideas.md"]);
+    expect((await api("GET", "/api/vault/history?path=shared/Ideas.md", undefined, owner)).data.map((e: any) => e.message)).toEqual(["Update shared/Ideas.md", "Move shared/ideas.md -> shared/Ideas.md", "Update shared/ideas.md"]);
+    expect((await api("DELETE", "/api/vault/note?path=shared/Ideas.md", undefined, owner)).status).toBe(200);
   });
 });
