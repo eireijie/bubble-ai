@@ -145,7 +145,7 @@ describe("the processes the app runs", () => {
     next.stop();
     await until(() => !next.running());
     expect(fs.existsSync(path.join(dir, "device.pid"))).toBe(false);
-  }, 20_000); // Windows asks PowerShell what the old process is, which takes seconds
+  });
 
   it("doesn't restart a device another process keeps replacing on the hub, so the app can act", async () => {
     const dir = fakeWisp();

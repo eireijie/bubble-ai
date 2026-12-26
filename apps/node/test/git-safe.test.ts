@@ -124,7 +124,10 @@ it("nothing an agent leaves in its checkout decides whose settings Git reads the
   makeRepo(evil);
   git(evil, "config", "filter.f.smudge", command());
   git(evil, "config", "filter.f.clean", command());
-  for (const at of [work, reviewed]) fs.writeFileSync(path.join(at, ".git"), `gitdir: ${path.join(evil, ".git").replace(/\\/g, "/")}\n`);
+  for (const at of [work, reviewed]) {
+    fs.rmSync(path.join(at, ".git")); // hidden on Windows, where it can't be written over
+    fs.writeFileSync(path.join(at, ".git"), `gitdir: ${path.join(evil, ".git").replace(/\\/g, "/")}\n`);
+  }
   // and the way from the checkout's own data to the repo's changed too
   for (const name of fs.readdirSync(path.join(mine, ".git", "worktrees"))) fs.writeFileSync(path.join(mine, ".git", "worktrees", name, "commondir"), path.join(evil, ".git"));
   fs.writeFileSync(path.join(mine, "more.txt"), "x");
