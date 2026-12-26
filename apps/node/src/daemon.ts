@@ -40,7 +40,8 @@ import { runFailed, withReason } from "./run-failure.ts";
 import { JOB_MAX_MS, changeGiven, givenIn, type FullAccessGiven } from "./full-access.ts";
 import { OutsideTools } from "./outside.ts";
 import { loadedLater, ownParts, prepareParts, SignIns } from "./own-folder.ts";
-import { bringBack, mergeBranch, prepareCheckout, prepareClone } from "./git.ts";
+import { mergeBranch, prepareCheckout } from "./git.ts";
+import { bringBack, prepareClone } from "./vm-git.ts";
 import { AppleBridge } from "./apple/index.ts";
 import { DeviceMcp } from "./device-mcp.ts";
 
@@ -1180,11 +1181,17 @@ export class NodeDaemon {
     // on the shared computer each agent has its own working folder in the shared files, which the others can still open
     const vmFiles = run.computer ? this.computers.vmFiles(run.computer) : null;
     let cwd = vmFiles ? ((run.computer!.config as VmConfig).shared ? path.join(vmFiles, agentFolder(this.cfg.dir, agent)) : vmFiles) : path.join(this.cfg.dir, "agents", agentFolder(this.cfg.dir, agent));
-    fs.mkdirSync(cwd, { recursive: true });
+    try {
+      // inside its VM, made in there: the shared folder is the agent's to change, links included
+      if (inside) cwd !== vm!.filesDir && (await vm!.ownFolder(vm!.vmPath(cwd)));
+      else fs.mkdirSync(cwd, { recursive: true });
+    } catch (err) {
+      return this.send({ type: "run_failed", runId: run.runId, error: `couldn't make its working folder: ${(err as Error).message}` });
+    }
     // coding tasks run in their own checkout of the team repo, on the task's branch
     if (run.workspace) {
       try {
-        cwd = inside ? await prepareClone(this.cfg.dir, vm!.filesDir, run.workspace) : await prepareCheckout(this.cfg.dir, agentFolder(this.cfg.dir, agent), run.workspace);
+        cwd = inside ? await prepareClone(this.cfg.dir, vm!, run.workspace, (text) => this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text } })) : await prepareCheckout(this.cfg.dir, agentFolder(this.cfg.dir, agent), run.workspace);
         this.send({ type: "run_event", runId: run.runId, event: { type: "status", text: `Working in ${run.workspace.mode === "work" ? "" : "a read-only checkout of "}branch ${run.workspace.branch}` } });
       } catch (err) {
         return this.send({ type: "run_failed", runId: run.runId, error: `couldn't set up the repo: ${(err as Error).message}` });
@@ -1409,7 +1416,7 @@ export class NodeDaemon {
       }
       if (adapter.systemPrompt !== true && !run.fresh && this.sessions[sessionKey]) this.toldRules.set(sessionKey, { session: this.sessions[sessionKey], rules, turns: known && this.sessions[sessionKey] === resumeId ? heard!.turns + 1 : 1 });
       // commits made inside the VM go to the device's copy of the repo, for reviews and merges
-      if (inside && run.workspace) await bringBack(this.cfg.dir, cwd, run.workspace).catch((err) => this.log(`couldn't bring ${run.workspace!.branch} back from ${run.computer!.name}: ${(err as Error).message}`));
+      if (inside && run.workspace) await bringBack(this.cfg.dir, vm!, run.workspace).catch((err) => this.log(`couldn't bring ${run.workspace!.branch} back from ${run.computer!.name}: ${(err as Error).message}`));
       await reportRenewal();
       if (!credential) this.signInWorked(agent, inside ? run.computer!.id : null);
       this.send({ type: "run_done", runId: run.runId, finalText: result.finalText });

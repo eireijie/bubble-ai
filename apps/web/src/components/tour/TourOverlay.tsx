@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Check } from "lucide-react";
 import { FEATURE_INFO } from "@bubble-ai/core";
 import { useStore } from "../../store.ts";
-import { go, parseRoute, type Route, href } from "../../router.ts";
+import { go, parseRoute, useRoute, type Route, href } from "../../router.ts";
 import { motionReduced, useMotionReduced } from "../../theme.ts";
 import { setFeatures, useFeatures } from "../../features.ts";
 import { Bubble } from "../Bubble.tsx";
@@ -24,7 +24,9 @@ import { LAYER } from "../layers.ts";
  */
 export function TourOverlay() {
   const run = useTour((s) => s.run);
-  if (!run) return null;
+  const route = useRoute();
+  // Unmount the running tour so its timers, targets and keyboard handlers leave Settings alone.
+  if (!run || route.view === "settings") return null;
   return createPortal(<Running run={run} />, document.body);
 }
 
@@ -157,6 +159,7 @@ function Running({ run }: { run: TourRun }) {
         const el = bubbleRef.current;
         el?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" });
         await wait(170);
+        if (!alive()) return;
         mid?.();
         place(to.x, to.y);
         el?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, fill: "forwards" });
