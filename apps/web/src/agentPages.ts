@@ -153,6 +153,11 @@ export function modeBlock(mode: Pick<HarnessMode, "access">, agent: Pick<Agent, 
   return RANK[mode.access] <= RANK[most] ? null : `Full access is off on ${device!.name}`;
 }
 
+/** What it really works with: full access its computer hasn't given is "can edit files". */
+export function runsWith(access: AccessLevel, agent: Parameters<typeof modeBlock>[1], device: Parameters<typeof modeBlock>[2]): AccessLevel {
+  return modeBlock({ access }, agent, device) ? "edit" : access;
+}
+
 /** The mode it runs in, by the app's own name; its access level when the app has no modes (or hasn't said). */
 export function modeValue(agent: Pick<Agent, "settings">, catalog: HarnessCatalog | null | undefined): string {
   return currentHarnessMode(agent.settings, catalog)?.label ?? ACCESS_LABEL[agent.settings.access ?? "edit"];
