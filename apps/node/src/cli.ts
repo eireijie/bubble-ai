@@ -15,7 +15,7 @@ import { detectRemoteApps } from "./remote-apps.ts";
 import { rustdeskId, rustdeskInstalled, setUpRustdesk } from "./rustdesk.ts";
 import { codeProblem, hashCode, type CodeKind } from "./screen-lock.ts";
 import { installService, isService, serviceStatus, servicePort, uninstallService, type ServiceKind } from "./service.ts";
-import { NodeDaemon, normalizeHubUrl, type NodeConfig } from "./daemon.ts";
+import { NodeDaemon, fullAccessAtStart, normalizeHubUrl, switchedFullAccess, type NodeConfig } from "./daemon.ts";
 import { expandHome, folderProblem } from "./agent-folders.ts";
 import { REPO_ROOT, RESTART_CODE, checkForUpdate, runUpdate, underKeeper, version, watchForUpdates } from "@bubble-ai/update";
 
@@ -196,7 +196,7 @@ if (values.help || !cmd) {
   const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
   const what = positionals[2];
   if (what === "on" || what === "off") {
-    saved.allowFullAccess = what === "on";
+    Object.assign(saved, switchedFullAccess(what === "on"));
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
   }
@@ -445,14 +445,18 @@ function saveNodeConfig(): NodeConfig {
   const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
   const token = values.token ?? envVar("NODE_TOKEN") ?? saved.token ?? "";
   // another token is another device: full access allowed for the last one isn't allowed for it
-  if (saved.token && token !== saved.token) delete saved.allowFullAccess;
+  if (saved.token && token !== saved.token) {
+    delete saved.allowFullAccess;
+    delete saved.fullAccessOff;
+  }
+  if (values["allow-full-access"] && saved.fullAccessOff) console.log("Full access was turned off here, so --allow-full-access is ignored. `bubble-ai node full-access on` to allow it again.");
   const cfg: NodeConfig = {
     ...saved,
     hub: values.hub ?? envVar("HUB") ?? saved.hub ?? "",
     token,
     // "Mac.fios-router.home" → "Mac": the network's domain isn't part of the computer's name
     name: values.name ?? saved.name ?? (os.hostname().split(".")[0] || os.hostname()),
-    allowFullAccess: values["allow-full-access"] ?? saved.allowFullAccess ?? false,
+    allowFullAccess: fullAccessAtStart(values["allow-full-access"], saved),
     dir,
   };
   // --local: the hub on this computer hands over the connection once its first account exists

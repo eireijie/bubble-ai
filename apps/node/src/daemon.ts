@@ -69,6 +69,8 @@ export interface NodeConfig {
    * screen computer.
    */
   allowFullAccess?: boolean;
+  /** someone here turned it off: a start with `--allow-full-access` (a service, a restart after an update) doesn't undo that */
+  fullAccessOff?: boolean;
   /** change how ACP harnesses start here, or add this device's own ("acp:<name>") */
   harnesses?: Record<string, DeviceHarness>;
   /** "docker" or "podman" for VMs; default: whichever is installed */
@@ -118,6 +120,12 @@ type Log = (msg: string) => void;
  * The node daemon. Keeps an outbound WebSocket to the hub, runs each agent's
  * harness headlessly when it is mentioned, and streams the output back.
  */
+/** Is full access on for a device starting now? What someone switched at the device wins over the start-up flag. */
+export const fullAccessAtStart = (flag: boolean | undefined, saved: Pick<NodeConfig, "allowFullAccess" | "fullAccessOff">): boolean => !saved.fullAccessOff && (flag ?? saved.allowFullAccess ?? false);
+
+/** What the switch saves: on, or off as someone's choice (`fullAccessOff`). The desktop app's menu writes the same (apps/desktop/src/main.cjs). */
+export const switchedFullAccess = (on: boolean): Pick<NodeConfig, "allowFullAccess" | "fullAccessOff"> => ({ allowFullAccess: on, fullAccessOff: on ? undefined : true });
+
 export class NodeDaemon {
   private ws: WebSocket | null = null;
   private stopped = false;

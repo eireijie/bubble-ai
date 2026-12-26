@@ -659,7 +659,7 @@ describe("this computer's screen for agents", () => {
     item().click!({ checked: true });
     await vi.waitFor(() => expect(item().checked).toBe(true));
     item().click!({ checked: false });
-    expect(f.cfg.allowFullAccess).toBe(false);
+    expect(f.cfg).toMatchObject({ allowFullAccess: false, fullAccessOff: true });
     expect(f.showMessageBox).toHaveBeenCalledTimes(2);
   });
 });

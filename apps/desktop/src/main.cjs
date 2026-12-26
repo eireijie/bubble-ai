@@ -629,14 +629,16 @@ let accessAsking = false;
  * never from the page. The device picks it up from node.json, and stops what used it when it's off.
  */
 async function setFullAccess(on) {
-  if (!on) return setDeviceFlag("allowFullAccess", false);
+  // off is kept as someone's choice, which a start with --allow-full-access doesn't undo
+  const save = () => (engine.writeNodeConfig({ allowFullAccess: on, fullAccessOff: on ? undefined : true }), refresh());
+  if (!on) return save();
   if (accessAsking) return;
   accessAsking = true;
   // the menu ticked itself already: show what is so until there's an answer
   refresh();
   try {
     const { response } = await dialog.showMessageBox({ type: "warning", ...permissions.fullAccessPrompt() });
-    if (response === 0) setDeviceFlag("allowFullAccess", true);
+    if (response === 0) save();
   } finally {
     accessAsking = false;
     refresh();

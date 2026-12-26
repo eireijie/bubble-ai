@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { saveFile, savable, writeChecked } from "../src/save-dirs.ts";
+import { sameFile, saveFile, savable, writeChecked } from "../src/save-dirs.ts";
 
 let dir: string;
 beforeAll(() => {
@@ -46,6 +46,12 @@ it.skipIf(!posix)("looks again at the open file, so a folder swapped for a link 
   fs.linkSync(settings, path.join(dir, "own", "twin.json"));
   await expect(saveFile(path.join(dir, "own", "twin.json"), Buffer.from("changed"), dirs, { replace: true })).rejects.toThrow(/linked from more than one place/);
   expect(fs.readFileSync(settings, "utf8")).toBe("as it was");
+});
+
+it("knows a file by its number and disk, however many bits of the disk's number it gets", () => {
+  expect(sameFile({ ino: 7n, dev: 0x1234_5678_9abc_def0n }, { ino: 7n, dev: 0x9abc_def0n })).toBe(true);
+  expect(sameFile({ ino: 7n, dev: 1n }, { ino: 8n, dev: 1n })).toBe(false);
+  expect(sameFile({ ino: 7n, dev: 1n }, { ino: 7n, dev: 2n })).toBe(false);
 });
 
 it("saves and replaces ordinary files", async () => {

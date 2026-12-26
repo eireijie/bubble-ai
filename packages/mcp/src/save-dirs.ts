@@ -36,6 +36,12 @@ export async function savable(target: string, dirs: string[] | undefined): Promi
 }
 
 /**
+ * Is it the same file, seen open and by its path? Some Node versions on Windows (22.12-22.16, 24.0-24.1)
+ * give the disk's number in 64 bits one way and 32 the other, so only the part both have counts. Exported for tests.
+ */
+export const sameFile = (a: { ino: bigint; dev: bigint }, b: { ino: bigint; dev: bigint }) => a.ino === b.ino && BigInt.asUintN(32, a.dev) === BigInt.asUintN(32, b.dev);
+
+/**
  * Write a file only if it's still where `allowed` lets it be once it's open. A path that was checked
  * and then opened can lead somewhere else by then: an agent's shell can swap a folder for a link in
  * between, or leave a link to a file that isn't there yet. Nothing is written or cut short until the
@@ -48,7 +54,7 @@ export async function writeChecked(target: string, data: string | Uint8Array, al
   try {
     const at = await fs.realpath(target);
     const [open, there] = [await file.stat({ bigint: true }), await fs.lstat(at, { bigint: true })];
-    if (open.ino !== there.ino || open.dev !== there.dev) throw new Error(`${path.basename(target)} moved while it was being saved; try again`);
+    if (!sameFile(open, there)) throw new Error(`${path.basename(target)} moved while it was being saved; try again`);
     // one file under two names: the other could be anywhere
     if (open.nlink > 1n) throw new Error(`${path.basename(target)} is linked from more than one place, so it can't be changed here`);
     await allowed(at);

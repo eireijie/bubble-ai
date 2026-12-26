@@ -89,7 +89,7 @@ function readNodeConfig() {
 /** Another token (or none) is another device: full access allowed for the last one ends with it. */
 function writeNodeConfig(patch) {
   const now = readNodeConfig();
-  const next = { ...now, ...("token" in patch && patch.token !== now.token ? { allowFullAccess: undefined } : {}), ...patch };
+  const next = { ...now, ...("token" in patch && patch.token !== now.token ? { allowFullAccess: undefined, fullAccessOff: undefined } : {}), ...patch };
   for (const [k, v] of Object.entries(next)) if (v === undefined) delete next[k];
   fs.mkdirSync(NODE_DIR, { recursive: true });
   fs.writeFileSync(NODE_CONFIG, JSON.stringify(next, null, 2), { mode: 0o600 });
