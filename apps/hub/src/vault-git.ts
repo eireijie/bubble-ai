@@ -371,7 +371,8 @@ export function registerVaultGit(app: FastifyInstance, hub: Hub, opts: { dataDir
           if (to === head) return send200(); // git itself said no (not up to date, a bad object, ...)
 
           const rules = hub.access.rules(person.workspaceId);
-          const problem = await pushProblem(repo, head, to, accessChecker(person.viewer, rules));
+          const may = accessChecker(person.viewer, rules);
+          const problem = await pushProblem(repo, head, to, (p) => may(vault.onDisk(p)));
           if (problem) return refuse(problem);
           try {
             await tx.adopt(repo, branch!, head, to, person.name);

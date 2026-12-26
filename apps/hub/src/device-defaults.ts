@@ -58,8 +58,11 @@ export function defaultDeviceUse(hub: Hub, nodeId: string): string[] {
   if (store.role(ws, node.ownerId) !== "owner") return [];
   store.setSetting(ws, doneKey(nodeId), "true");
   const changed: string[] = [];
-  for (const a of store.agents(ws)) {
-    if (!madeBy(hub, a, node.ownerId) || a.settings.useDevices?.[nodeId]) continue;
+  // makers first: one an agent made gets it only when its maker has it
+  for (const { id } of store.agents(ws).sort((x, y) => (x.settings.madeDepth ?? 0) - (y.settings.madeDepth ?? 0))) {
+    const a = store.agent(id)!;
+    const parent = a.settings.parentAgentId;
+    if (!madeBy(hub, a, node.ownerId) || a.settings.useDevices?.[nodeId] || (parent && !store.agent(parent)?.settings.useDevices?.[nodeId])) continue;
     store.updateAgent(a.id, { settings: { ...a.settings, useDevices: { ...(a.settings.useDevices ?? {}), [nodeId]: "ask" } } });
     changed.push(a.id);
   }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Folder, Trash2 } from "lucide-react";
 import { personDir, type AccessRule } from "@bubble-ai/core";
 import { accessSummary } from "../../components/AccessDialog.tsx";
-import { api } from "../../api.ts";
+import { ApiError, api } from "../../api.ts";
 import { useStore } from "../../store.ts";
 import { Cards, ConfirmCard, MemoryDialog, Radio, field, pillPrimary, noteName, useFolderLabel, folderSteps } from "./parts.tsx";
 import { cx } from "../../components/ui.tsx";
@@ -70,6 +70,8 @@ export function NewNoteDialog({ initial, initialName = "", folders, onClose, onC
   const [accessKnown, setAccessKnown] = useState(false);
   const words = useFolderWords();
   const [error, setError] = useState<string | null>(null);
+  /** the note already there under that name */
+  const [there, setThere] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const create = async () => {
     const clean = name.trim().replace(/\.md$/i, "");
@@ -78,10 +80,12 @@ export function NewNoteDialog({ initial, initialName = "", folders, onClose, onC
     const p = `${folder ? folder + "/" : ""}${clean}.md`;
     setBusy(true);
     try {
-      await api("PUT", "/api/vault/note", { path: p, content: `# ${noteName(clean)}\n\n${body.trim() ? body.trim() + "\n" : ""}`, message: `Create ${p}` });
+      // version 0: a new note, never over one that's there
+      await api("PUT", "/api/vault/note", { path: p, content: `# ${noteName(clean)}\n\n${body.trim() ? body.trim() + "\n" : ""}`, message: `Create ${p}`, version: 0 });
       onCreated(p, !!body.trim());
     } catch (err) {
       setError((err as Error).message);
+      setThere(err instanceof ApiError && err.status === 409 ? err.details : null);
       setBusy(false);
     }
   };
@@ -115,7 +119,16 @@ export function NewNoteDialog({ initial, initialName = "", folders, onClose, onC
         )}
         <NoteAccessPreview path={`${cleanDir(dir)}/${name.trim().replace(/\.md$/i, "") || "untitled"}.md`} onReady={setAccessKnown} />
         <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Note" aria-label="Note" rows={5} className="mt-2.5 w-full rounded-2xl border border-control-line bg-control px-4 py-3 text-body outline-none placeholder:text-faint focus:border-ring focus:ring-3 focus:ring-ring/30 resize-none" />
-        {error && <p className="mt-3 text-sm text-bad">{error}</p>}
+        {error && (
+          <p className="mt-3 flex flex-wrap items-center gap-3 text-sm text-bad">
+            {error}
+            {there && (
+              <button type="button" className="kit-pill" onClick={() => onCreated(there, true)}>
+                Open it
+              </button>
+            )}
+          </p>
+        )}
       </form>
     </MemoryDialog>
   );

@@ -121,8 +121,9 @@ describe("thin devices in every placement path", () => {
     saveAgentDefaults(hub.store, ws, { nodeId: spare, computer: "own-vm" });
     const p = await parent("lead-four");
     const child = await p.api.request("POST", "/api/agents/spawn", { name: "Helper four" });
-    expect(child.nodeId).toBe(spare);
-    expect(hub.store.computer(child.computerId)).toMatchObject({ kind: "vm", nodeId: spare });
+    // its maker's device, whatever the default: a new agent reaches no computer its maker doesn't
+    expect(child.nodeId).toBe(host);
+    expect(hub.store.computer(child.computerId)).toMatchObject({ kind: "vm", nodeId: host });
     expect(onThin()).toBe(0);
   });
 

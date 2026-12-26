@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import Database from "better-sqlite3";
-import { splitConversations, type ChatPoint } from "@bubble-ai/core";
+import { pathKey, splitConversations, type ChatPoint } from "@bubble-ai/core";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -580,6 +580,7 @@ export function openDb(file: string): Database.Database {
   // run again until every top-level message has its chat (an upgrade cut short picks up where it stopped)
   if (db.prepare("SELECT 1 FROM messages WHERE thread_id IS NULL AND conversation_id IS NULL LIMIT 1").get()) migrateConversations(db);
   migrateGrants(db);
+  migrateRuleKeys(db);
   migrateGroups(db);
   migrateNodeOwners(db);
   if (added.has("nodes.role")) migrateNodeRoles(db);
@@ -799,6 +800,12 @@ function migrateGroups(db: Database.Database) {
   })();
 }
 
+/** Rules are found by pathKey(), which came to fold more than capitals (accents written apart, ß): older ones follow. */
+function migrateRuleKeys(db: Database.Database) {
+  for (const r of db.prepare("SELECT id, path, path_key AS key FROM access_rules").all() as { id: string; path: string; key: string }[])
+    if (pathKey(r.path) !== r.key) db.prepare("UPDATE OR IGNORE access_rules SET path_key = ? WHERE id = ?").run(pathKey(r.path), r.id);
+}
+
 /** v0.1 shared memory per scope ("grants"); those become access rules on the scope's folder. */
 function migrateGrants(db: Database.Database) {
   const rows = db.prepare("SELECT id, workspace_id, scope_json, grantee_json, perms_json, created_at FROM grants").all() as {
@@ -820,7 +827,7 @@ function migrateGrants(db: Database.Database) {
       const path = scope.kind === "workspace" ? "shared" : scope.kind === "group" ? `groups/${scope.name}` : `agents/${scope.id}`;
       const subject = grantee.kind === "all_agents" ? "all_agents" : grantee.kind === "group" ? `team:${grantee.name?.toLowerCase()}` : `agent:${grantee.id}`;
       const level = (JSON.parse(r.perms_json) as string[]).includes("write") ? "edit" : "read";
-      insert.run(r.id.replace(/^grt_/, "rule_"), r.workspace_id, path, path.toLowerCase(), subject, level, r.created_at);
+      insert.run(r.id.replace(/^grt_/, "rule_"), r.workspace_id, path, pathKey(path), subject, level, r.created_at);
     }
     db.prepare("DELETE FROM grants").run();
   })();

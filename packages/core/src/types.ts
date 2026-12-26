@@ -164,6 +164,11 @@ export interface AgentSettings {
   parentAgentId?: string;
   /** how many agents up the chain it was made: 1 = by a lead, 2 = a sub-agent of that one, … */
   madeDepth?: number;
+  /**
+   * What a person raised on an agent an agent made: "access", "shared" (the shared computer),
+   * "subAgents", "soulLocked" (it may rewrite its personality), or a device's id. Its maker being lowered later leaves those alone (set by the hub).
+   */
+  raisedByPerson?: string[];
   /** its first chat with the person it works for: the hello Bubble AI wrote for it, then a few questions (hub greeting.ts) */
   setup?: AgentSetup;
   /** its chat's own background; unset = each person's default (UserPrefs.background) */

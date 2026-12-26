@@ -32,10 +32,11 @@ export class ApiError extends Error {
 /** An error's raw output for Details, when it has one. */
 export const errorDetails = (e: unknown): string | null => (e instanceof ApiError ? e.details : null);
 
-export async function api<T = any>(method: string, path: string, body?: unknown, init: { headers?: Record<string, string>; raw?: BodyInit } = {}): Promise<T> {
+export async function api<T = any>(method: string, path: string, body?: unknown, init: { headers?: Record<string, string>; raw?: BodyInit; keepalive?: boolean } = {}): Promise<T> {
   const token = getToken();
   const res = await fetch(path, {
     method,
+    ...(init.keepalive ? { keepalive: true } : {}),
     headers: {
       ...(token ? { authorization: `Bearer ${token}` } : {}),
       ...(body !== undefined ? { "content-type": "application/json" } : {}),

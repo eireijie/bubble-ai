@@ -28,6 +28,7 @@ import {
 import { id } from "./auth.ts";
 import { featureOn, setWorkspaceFeatures } from "./features.ts";
 import type { Hub } from "./hub.ts";
+import { madeBy } from "./spawn.ts";
 import type { FoundEvent } from "./watchers/index.ts";
 
 /** A refusal or failure with words for the person or agent, and the HTTP status to send. */
@@ -158,7 +159,8 @@ export class Apple {
   /** One agent's switch, from its own profile. Every agent stays on by default; this one is the exception. */
   setAgent(workspaceId: string, agentId: string, on: boolean): AppleSettings {
     const s = this.settings(workspaceId);
-    if (s.allAgents) return this.save(workspaceId, { offAgentIds: on ? s.offAgentIds.filter((a) => a !== agentId) : [...s.offAgentIds, agentId] });
+    // off for one is off for what it made too
+    if (s.allAgents) return this.save(workspaceId, { offAgentIds: on ? s.offAgentIds.filter((a) => a !== agentId) : [...s.offAgentIds, agentId, ...madeBy(this.hub, workspaceId, agentId)] });
     return this.save(workspaceId, { agentIds: on ? [...s.agentIds, agentId] : s.agentIds.filter((a) => a !== agentId) });
   }
 

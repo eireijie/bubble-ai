@@ -39,7 +39,7 @@ import { AgentMemory } from "./memory.ts";
 import { settleDraftOfRun } from "./team-drafts.ts";
 import { failTaskOfRun, leadSection, taskInstructions } from "./lead.ts";
 import { reportTask, taskReportFor } from "./task-report.ts";
-import { askedByMaker, spawnSection } from "./spawn.ts";
+import { madeAgentsFollow, noteRaised, askedByMaker, spawnSection } from "./spawn.ts";
 import { greetingPrompt, greetingWritten, greetSignInFailed, recordSetupReply, setupChat, setupSection } from "./greeting.ts";
 import { picksRunEnded, picksSection } from "./setup-picks.ts";
 import { foldTeams } from "./fold-teams.ts";
@@ -232,6 +232,8 @@ export class Hub {
   ) {
     this.access = new MemoryAccess(store);
     this.memory = new AgentMemory(store, (wsId) => this.vault(wsId), this.access);
+    // every change to an agent goes through here: what was lowered is lowered in the agents it made too
+    store.onAgentChange = (before) => madeAgentsFollow(this, before);
     // before anything that starts or ends runs, so it hears about every one
     this.sessions = new Sessions(this);
     this.discussions = new Discussions(this);
@@ -1915,6 +1917,7 @@ export class Hub {
     const settled = settleHarnessChoices(agent.settings, { mode: pick?.id ?? null }, catalog);
     if ("error" in settled) return void this.postSystem(near, settled.error);
     this.store.updateAgent(agent.id, { settings: settled.settings });
+    noteRaised(this, agent);
     this.broadcast(agent.workspaceId, { type: "agents_changed" });
     const node = agent.nodeId ? this.store.node(agent.nodeId) : undefined;
     const full = pick?.access === "full" ? ` It only skips checks on ${node?.name ?? "its device"} if that device allows full access.` : "";
