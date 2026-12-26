@@ -44,7 +44,7 @@ export function appleIconUrl(app: AppleApp): Promise<string | null> {
   if (!p) {
     p = fetch(`/api/apple/icons/${app}`, { headers: { authorization: `Bearer ${getToken()}` } })
       .then(async (res) => {
-        if (!res.ok) return null;
+        if (!res.ok || res.headers.get("x-apple-icon-fallback") === "1") return null;
         // always an image, whatever the response says it is, so nothing else can run on Bubble AI's origin
         return URL.createObjectURL(new Blob([await res.blob()], { type: "image/png" }));
       })

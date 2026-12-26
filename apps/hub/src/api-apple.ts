@@ -134,7 +134,12 @@ export function registerAppleApi(app: FastifyInstance, hub: Hub, h: Helpers) {
     const name = String((req.params as { app: string }).app).replace(/\.png$/, "");
     if (!(APPLE_APPS as readonly string[]).includes(name)) return reply.code(404).send({ error: "no such icon" });
     const png = await apple.icon(c.workspaceId, name as AppleApp).catch(() => null);
-    if (!png) return reply.code(404).send({ error: "no icon yet" });
+    if (!png) {
+      // Keep Marketplace requests successful even when no Mac can supply an icon.
+      // The marker lets the web app keep its app-specific line icon and retry later.
+      reply.header("x-apple-icon-fallback", "1").header("cache-control", "private, no-store");
+      return reply.type("image/png").send(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNgAAIAAAUAAen63NgAAAAASUVORK5CYII=", "base64"));
+    }
     reply.header("cache-control", "private, max-age=86400");
     return reply.type("image/png").send(png);
   });
