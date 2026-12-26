@@ -12,6 +12,8 @@ struct DeviceCapabilities: Decodable, Hashable {
   }
   struct VM: Decodable, Hashable { var ok: Bool; var detail: String? }
   struct RustDesk: Decodable, Hashable { var id: String }
+  /** full access given to one agent there: "job" (the job it asked for) or "off" (until it's turned off) */
+  struct FullAccessGiven: Decodable, Hashable { var agentId: String; var until: String }
 
   var platform: String?
   var screen: Screen?
@@ -19,8 +21,10 @@ struct DeviceCapabilities: Decodable, Hashable {
   var rustdesk: RustDesk?
   /** other remote desktop apps found on the device, to suggest first */
   var remoteApps: [String]?
-  /** whether agents may have full access on it (decided at the device) */
+  /** whether every agent set to full access has it there (decided at the device) */
   var fullAccess: Bool?
+  /** the agents given it one by one there; nil on an older device, which only has the switch above */
+  var fullAccessAgents: [FullAccessGiven]?
 
   var osName: String {
     switch platform {

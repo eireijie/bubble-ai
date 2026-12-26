@@ -81,7 +81,7 @@ struct AgentPermissions: View {
   }
 
   private func block(_ level: AgentAccess) -> String? {
-    AccessReach.block(level, agent: current, device: device?.name, fullAccess: device?.capabilities?.fullAccess)
+    AccessReach.block(level, agent: current, device: device?.name, can: device?.capabilities)
   }
 
   @ViewBuilder private func choice(_ id: String, _ title: String, _ words: String?, _ level: AgentAccess, on: Bool, pick: @escaping () -> Void) -> some View {
@@ -202,10 +202,11 @@ struct AgentPermissions: View {
 
 /** The desktop's rules for a mode a device won't give, and the files each access reaches (agentPages.ts). */
 enum AccessReach {
-  /** The device turns full access on itself, and runs it at "Can edit files" until then. */
-  static func block(_ level: AgentAccess, agent: Agent, device: String?, fullAccess: Bool?) -> String? {
+  /** The device turns full access on itself, for every agent or this one, and runs it at "Can edit files" until then. */
+  static func block(_ level: AgentAccess, agent: Agent, device: String?, can: DeviceCapabilities?) -> String? {
     let inOwnComputer = Readiness.runsInVm(agent.harness) && agent.settings?.runIn == "computer" && agent.computerId != nil
-    guard level == .full, fullAccess == false, !inOwnComputer, let device else { return nil }
+    let given = can?.fullAccessAgents?.contains { $0.agentId == agent.id && $0.until == "off" } ?? false
+    guard level == .full, can?.fullAccess == false, !given, !inOwnComputer, let device else { return nil }
     return "Full access is off on \(device)"
   }
 

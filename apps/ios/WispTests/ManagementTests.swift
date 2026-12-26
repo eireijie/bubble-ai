@@ -58,6 +58,20 @@ final class ManagementTests: XCTestCase {
     XCTAssertEqual(store.unreadTotal, 0)
   }
 
+  /** A yes said at the computer while the app is open: its Permissions page stops saying full access is off. */
+  func testFullAccessGivenAtAComputerShowsAtOnce() async throws {
+    let store = try makeStore()
+    func mac(_ given: String) -> String { #"[{"id":"n1","name":"My Mac","mine":true,"ownerId":"u1","online":true,"capabilities":{"platform":"darwin","fullAccess":false,"fullAccessAgents":[\#(given)]}}]"# }
+    func why() -> String? { AccessReach.block(.full, agent: store.agents[0], device: "My Mac", can: store.nodes.first?.capabilities) }
+    reply("GET", "/api/nodes", mac(""))
+    try await store.refreshNodes()
+    XCTAssertEqual(why(), "Full access is off on My Mac")
+    reply("GET", "/api/nodes", mac(#"{"agentId":"a1","until":"off","at":"2026-12-26T09:00:00.000Z"}"#))
+    store.handle(Data(#"{"type":"agents_changed"}"#.utf8))
+    for _ in 0..<200 where why() != nil { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertNil(why())
+  }
+
   func testPartialAgentPatchNeverSendsOtherSettings() async throws {
     let store = try makeStore()
     reply("PATCH", "/api/agents/a1", agentJSON)
