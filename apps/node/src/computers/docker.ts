@@ -402,6 +402,10 @@ export function writeFileScript(vmPath: string, mode: string): string {
 /** $1 is the connections folder; the rest are the connection ids to keep. Exported for tests. */
 export const PRUNE_CONNECTIONS_SCRIPT = `dir="$1"; shift; cd "$dir" 2>/dev/null || exit 0; for d in *; do [ -e "$d" ] || continue; keep=; for k in "$@"; do [ "$d" = "$k" ] && keep=1; done; [ -n "$keep" ] || rm -rf -- "$d"; done`;
 
+/** The most `pipe` takes from a script in a VM: as text, and into a file (a branch's new commits). */
+const PIPE_TEXT_MAX = 16 * 1024 * 1024;
+const PIPE_FILE_MAX = 4 * 1024 * 1024 * 1024;
+
 export class DockerVm implements Driver {
   readonly label = "Linux VM";
   private desktop: X11Driver;
@@ -871,25 +875,53 @@ export class DockerVm implements Driver {
   }
 
   /**
+   * A folder in the VM its user can write in, made when it isn't there. On Linux the shared folder
+   * belongs to the device's user, who needn't have the same number as the VM's, so its root gives the
+   * folder over (`deep`: with all that's in it). Done in there: a link in the way only leads
+   * somewhere in the VM.
+   */
+  async ownFolder(vmPath: string, deep = false) {
+    const mine = deep ? '[ -w "$1" ] && [ -w "$1/.git" ] && [ -w "$1/.git/objects" ]' : '{ mkdir -p -- "$1" 2> /dev/null || true; } && [ -d "$1" ] && [ -w "$1" ]';
+    if ((await this.pipe(`if ${mine}; then echo yes; fi`, [vmPath])).trim() === "yes") return;
+    await must(this.bin, ["exec", "-u", "root", this.name, "sh", "-c", `mkdir -p -- "$1" && chown ${deep ? "-R " : ""}-h "$2": -- "$1"`, "sh", vmPath, this.user], { timeoutMs: 5 * 60_000 });
+  }
+
+  /**
    * A shell script in the VM (as wisp, in its home), with a file here as its input (`from`) or a new
    * one for its output (`to`): nothing is held in memory, and neither is a path the VM can see.
    */
-  async pipe(script: string, args: string[], io: { from?: string; to?: string } = {}, timeoutMs = 15 * 60_000): Promise<string> {
+  async pipe(script: string, args: string[], io: { from?: string; to?: string } = {}, { timeoutMs = 15 * 60_000, max = io.to ? PIPE_FILE_MAX : PIPE_TEXT_MAX } = {}): Promise<string> {
     await this.ready();
     const child = spawn(this.bin, ["exec", "-i", "-u", this.user, "-w", this.home, "-e", `HOME=${this.home}`, this.name, "sh", "-c", script, "sh", ...args], { stdio: ["pipe", "pipe", "pipe"] });
     const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
     let out = "", err = "";
     child.stderr.setEncoding("utf8").on("data", (c: string) => (err = (err + c).slice(-8000)));
     const code = new Promise<number>((resolve, reject) => child.on("error", reject).on("close", (c) => resolve(c ?? -1)));
-    const read = io.to ? pipeline(child.stdout, fs.createWriteStream(io.to, { flags: "wx", mode: 0o600 })) : (child.stdout.setEncoding("utf8").on("data", (c: string) => (out += c)), Promise.resolve());
+    // what's in the VM is the agent's, git included, and it could answer without end
+    let size = 0;
+    const counted = async function* (source: AsyncIterable<Buffer>) {
+      for await (const chunk of source) {
+        if ((size += chunk.length) > max) {
+          child.kill("SIGKILL");
+          throw new ActionError(`the VM sent more than ${Math.round(max / 1024 / 1024)} MB, so it was stopped`);
+        }
+        yield chunk;
+      }
+    };
+    const text: Buffer[] = [];
+    const read = pipeline(child.stdout, counted, io.to ? fs.createWriteStream(io.to, { flags: "wx", mode: 0o600 }) : async (source: AsyncIterable<Buffer>) => {
+      for await (const chunk of source) text.push(chunk);
+    });
     // a script that stops early closes its input: its exit code says why
     const write = io.from ? pipeline(fs.createReadStream(io.from), child.stdin).catch(() => undefined) : void child.stdin.on("error", () => {}).end();
     try {
       const [c] = await Promise.all([code, read, write]);
+      out = Buffer.concat(text).toString("utf8");
       if (c !== 0) throw new ActionError(err.trim().split("\n").pop() || `that failed in the VM (${c})`);
       return out;
     } finally {
       clearTimeout(timer);
+      child.kill("SIGKILL");
     }
   }
 

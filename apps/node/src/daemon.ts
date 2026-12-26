@@ -973,11 +973,17 @@ export class NodeDaemon {
     // on the shared computer each agent has its own working folder in the shared files, which the others can still open
     const vmFiles = run.computer ? this.computers.vmFiles(run.computer) : null;
     let cwd = vmFiles ? ((run.computer!.config as VmConfig).shared ? path.join(vmFiles, agentFolder(this.cfg.dir, agent)) : vmFiles) : path.join(this.cfg.dir, "agents", agentFolder(this.cfg.dir, agent));
-    fs.mkdirSync(cwd, { recursive: true });
+    try {
+      // inside its VM, made in there: the shared folder is the agent's to change, links included
+      if (inside) cwd !== vm!.filesDir && (await vm!.ownFolder(vm!.vmPath(cwd)));
+      else fs.mkdirSync(cwd, { recursive: true });
+    } catch (err) {
+      return this.send({ type: "run_failed", runId: run.runId, error: `couldn't make its working folder: ${(err as Error).message}` });
+    }
     // coding tasks run in their own checkout of the team repo, on the task's branch
     if (run.workspace) {
       try {
-        cwd = inside ? await prepareClone(this.cfg.dir, vm!, run.workspace) : await prepareCheckout(this.cfg.dir, agentFolder(this.cfg.dir, agent), run.workspace);
+        cwd = inside ? await prepareClone(this.cfg.dir, vm!, run.workspace, (text) => this.send({ type: "run_event", runId: run.runId, event: { type: "notice", text } })) : await prepareCheckout(this.cfg.dir, agentFolder(this.cfg.dir, agent), run.workspace);
         this.send({ type: "run_event", runId: run.runId, event: { type: "status", text: `Working in ${run.workspace.mode === "work" ? "" : "a read-only checkout of "}branch ${run.workspace.branch}` } });
       } catch (err) {
         return this.send({ type: "run_failed", runId: run.runId, error: `couldn't set up the repo: ${(err as Error).message}` });

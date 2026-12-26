@@ -58,6 +58,10 @@ try {
   check("a folder here that the VM links to isn't touched", fs.readdirSync(path.join(mine, "review", "wisp_nova_task")).join() === "keep.txt");
 } finally {
   await vm.destroy().catch((e) => console.log("couldn't remove the VM:", (e as Error).message));
-  fs.rmSync(at, { recursive: true, force: true });
+  try {
+    fs.rmSync(at, { recursive: true, force: true });
+  } catch (e) {
+    console.log("some of the VM's own files are left:", (e as Error).message); // on Linux they're its user's
+  }
 }
 process.exit();

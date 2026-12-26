@@ -2,7 +2,9 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { DockerVm } from "../src/computers/docker.ts";
 import { bringBack, prepareClone, type VmShell } from "../src/vm-git.ts";
 
 // many small git commands, on busy machines
@@ -19,6 +21,14 @@ class FakeVm implements VmShell {
     fs.mkdirSync(filesDir, { recursive: true });
   }
   vmPath = (p: string) => p;
+  /** folders its root had to hand over */
+  given: string[] = [];
+  async ownFolder(p: string, deep = false): Promise<void> {
+    const mine = deep ? '[ -w "$1" ] && [ -w "$1/.git" ]' : '{ mkdir -p -- "$1" 2> /dev/null || true; } && [ -d "$1" ] && [ -w "$1" ]';
+    if ((await this.pipe(`if ${mine}; then echo yes; fi`, [p])).trim() === "yes") return;
+    this.given.push(p);
+    execFileSync("sh", ["-c", 'chmod u+w "$(dirname "$1")" && mkdir -p "$1" && chmod -R u+w "$1"', "sh", p]);
+  }
   pipe(script: string, args: string[], io: { from?: string; to?: string } = {}): Promise<string> {
     const lie = this.lie?.(script);
     if (lie !== undefined) return io.to ? (fs.writeFileSync(io.to, lie), Promise.resolve("")) : Promise.resolve(String(lie));
@@ -94,6 +104,19 @@ describe.skipIf(process.platform === "win32")("a repo for an agent inside its VM
     expect(left(dir)).toEqual([]);
   });
 
+  it.skipIf(process.getuid?.() === 0)("a shared folder the agent's user can't write in is put right, once", async () => {
+    const { repo, dir, w, vm } = setup();
+    fs.chmodSync(vm.filesDir, 0o555);
+    const clone = await prepareClone(dir, vm, w);
+    expect(vm.given).toEqual([path.join(vm.filesDir, "repos")]);
+    vm.given = [];
+    const tip = commit(clone, "b.txt");
+    await prepareClone(dir, vm, w);
+    await bringBack(dir, vm, w);
+    expect(vm.given).toEqual([]);
+    expect(git(repo, "rev-parse", w.branch)).toBe(tip);
+  });
+
   it("branches that go, or turn into folders of branches, don't get in the way", async () => {
     const { repo, dir, w, vm } = setup();
     git(repo, "branch", "x");
@@ -167,21 +190,108 @@ describe.skipIf(process.platform === "win32")("a repo for an agent inside its VM
     const was = before();
     const made = "1".repeat(40);
     // commits it says it has, or a branch tip, that aren't what they seem
-    vm.lie = (s) => (s.includes("object-format") ? `new\n--upload-pack=x\n${made}\n../../x\n` : s.includes("rev-parse -q") ? "" : undefined);
+    vm.lie = (s) => (s.includes("object-format") ? `new\n--upload-pack=x\n${made}\n../../x\n` : s.includes("refs/heads/$2") ? "" : undefined);
     await prepareClone(dir, vm, w);
     for (const tip of ["--all", "main", `${made}\n${made}`, "refs/heads/main"]) {
-      vm.lie = (s) => (s.includes("rev-parse -q") ? tip : "junk");
-      await bringBack(dir, vm, w);
+      vm.lie = (s) => (s.includes("for-each-ref") ? tip : "junk");
+      await expect(bringBack(dir, vm, w), tip).rejects.toThrow(/didn't say/);
     }
     // a bundle that's junk, or one with another branch in it
-    vm.lie = (s) => (s.includes("rev-parse -q") ? made : "not a bundle");
+    vm.lie = (s) => (s.includes("for-each-ref") ? made : "not a bundle");
     await expect(bringBack(dir, vm, w)).rejects.toThrow();
     const other = path.join(tmp, "other.bundle");
     git(repo, "bundle", "create", "-q", other, "main");
-    vm.lie = (s) => (s.includes("rev-parse -q") ? made : s.includes("bundle") ? fs.readFileSync(other) : undefined);
+    vm.lie = (s) => (s.includes("for-each-ref") ? made : s.includes("bundle") ? fs.readFileSync(other) : undefined);
     await expect(bringBack(dir, vm, w)).rejects.toThrow();
     expect(before()).toBe(was);
     expect(left(dir)).toEqual([]);
+  });
+
+  it("a machine that can't answer isn't one with nothing to bring back", async () => {
+    const { repo, dir, w, vm } = setup();
+    commit(await prepareClone(dir, vm, w), "b.txt");
+    const real = vm.pipe.bind(vm);
+    vm.pipe = () => Promise.reject(new Error("fork: Resource temporarily unavailable"));
+    await expect(bringBack(dir, vm, w)).rejects.toThrow(/fork/);
+    vm.pipe = real;
+    vm.lie = (s) => (s.includes("for-each-ref --format='%(objectname)' \"refs/heads/$2\"") ? "nonsense" : undefined);
+    await expect(bringBack(dir, vm, w)).rejects.toThrow(/didn't say/);
+    vm.lie = null;
+    await bringBack(dir, vm, w);
+    expect(git(repo, "log", "-1", "--format=%s", w.branch)).toBe("b.txt");
+    // no copy at all is nothing to bring back
+    await bringBack(dir, vm, { ...w, branch: "never" });
+  });
+
+  it("brings the repo's tags, and says when files are in Git LFS", async () => {
+    const { repo, dir, w, vm } = setup();
+    git(repo, "tag", "-a", "v1.2.3", "-m", "one");
+    git(repo, "tag", "light");
+    const said: string[] = [];
+    const clone = await prepareClone(dir, vm, w, (t) => said.push(t));
+    expect(git(clone, "describe")).toBe("v1.2.3");
+    expect(git(clone, "rev-parse", "light")).toBe(git(repo, "rev-parse", "light"));
+    expect(said).toEqual([]);
+    fs.writeFileSync(path.join(repo, ".gitattributes"), "*.bin filter=lfs\n");
+    commit(repo, "c.txt");
+    const has = (() => { try { return !!execFileSync("git-lfs", ["version"]); } catch { return false; } })();
+    await prepareClone(dir, vm, { ...w, branch: "lfs" }, (t) => said.push(t));
+    expect(said).toEqual(has ? [] : [expect.stringMatching(/keeps some files in Git LFS/)]);
+  });
+
+  /** An agent's copy as the released version made it: Git gives both the same object files. */
+  const oldCopy = (repo: string, vm: FakeVm, name: string) => {
+    const clone = path.join(vm.filesDir, "repos", "work", name);
+    fs.mkdirSync(path.dirname(clone), { recursive: true });
+    git(path.dirname(clone), "clone", "-q", "--no-checkout", repo, clone);
+    git(clone, "remote", "remove", "origin");
+    git(clone, "remote", "add", "device", repo);
+    return clone;
+  };
+  const files = (at: string) => (fs.readdirSync(path.join(at, ".git", "objects"), { recursive: true, withFileTypes: true }) as fs.Dirent[]).filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name));
+
+  it("takes back object files an older version's copy shares with the person's repo", async () => {
+    for (const packed of [false, true]) {
+      const { repo, dir, w, vm } = setup();
+      if (packed) git(repo, "gc", "-q");
+      const clone = oldCopy(repo, vm, "wisp_nova_task");
+      expect(files(repo).some((f) => fs.statSync(f).nlink > 1)).toBe(true);
+      await prepareClone(dir, vm, w);
+      expect(files(repo).filter((f) => fs.statSync(f).nlink > 1)).toEqual([]);
+      git(repo, "fsck", "--strict");
+      // what the agent does to its files from now on is its own business
+      for (const f of files(clone)) fs.chmodSync(f, 0o644), fs.writeFileSync(f, "changed");
+      git(repo, "fsck", "--strict");
+    }
+  });
+
+  it("doesn't use a repo whose files were changed through such a copy, until it's put right", async () => {
+    const { repo, dir, w, vm } = setup();
+    const blob = git(repo, "rev-parse", "main:a.txt");
+    const rel = path.join(".git", "objects", blob.slice(0, 2), blob.slice(2));
+    const good = fs.readFileSync(path.join(repo, rel));
+    const clone = oldCopy(repo, vm, "wisp_nova_task");
+    fs.chmodSync(path.join(clone, rel), 0o644);
+    fs.writeFileSync(path.join(clone, rel), zlib.deflateSync("blob 4\0evil"));
+    expect(git(repo, "show", "main:a.txt")).toBe("evil");
+    for (let i = 0; i < 2; i++) await expect(prepareClone(dir, vm, w)).rejects.toThrow(/aren't what they were/);
+    fs.rmSync(path.join(repo, rel));
+    fs.writeFileSync(path.join(repo, rel), good);
+    fs.rmSync(clone, { recursive: true });
+    await prepareClone(dir, vm, w);
+  });
+
+  it("a VM that answers without end is stopped", async () => {
+    const at = path.join(tmp, "endless");
+    fs.mkdirSync(at);
+    const bin = path.join(at, "engine");
+    fs.writeFileSync(bin, "#!/bin/sh\nexec yes\n", { mode: 0o755 });
+    const vm = new DockerVm({ id: "x", name: "x", kind: "vm", config: {} } as never, at, { bin, kind: "docker" });
+    vm.ready = async () => {};
+    await expect(vm.pipe("", [], {}, { max: 100_000 })).rejects.toThrow(/sent more than/);
+    const to = path.join(at, "out");
+    await expect(vm.pipe("", [], { to }, { max: 100_000 })).rejects.toThrow(/sent more than/);
+    expect(fs.statSync(to).size).toBeLessThanOrEqual(100_000);
   });
 
   it("leaves a branch alone while someone has it checked out here", async () => {

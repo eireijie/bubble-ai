@@ -19,6 +19,8 @@ export interface VmShell {
   vmPath(hostPath: string): string;
   /** a shell script in the VM, as the agent's user: `from` is a file here it reads, `to` a new one its output goes to (else it's returned) */
   pipe(script: string, args: string[], io?: { from?: string; to?: string }): Promise<string>;
+  /** a folder in the VM the agent's user can write in, made when it isn't there; `deep` gives it all that's in it too */
+  ownFolder(vmPath: string, deep?: boolean): Promise<void>;
 }
 
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -38,7 +40,7 @@ function packTo(root: string, file: string, input: string): Promise<void> {
   });
 }
 
-/** Which of these commits the repo here has. What the VM says it has is only believed this far. */
+/** Which of these commits (and tags) the repo here has. What the VM says it has is only believed this far. */
 async function known(root: string, shas: string[]): Promise<string[]> {
   if (!shas.length) return [];
   return new Promise((resolve, reject) => {
@@ -46,7 +48,7 @@ async function known(root: string, shas: string[]): Promise<string[]> {
     let out = "";
     child.stdout.setEncoding("utf8").on("data", (c: string) => (out += c));
     child.on("error", reject);
-    child.on("close", () => resolve(out.split("\n").flatMap((l) => (l.startsWith("commit ") ? [l.slice(7)] : []))));
+    child.on("close", () => resolve(out.split("\n").flatMap((l) => /^(?:commit|tag) (\S+)$/.exec(l)?.[1] ?? [])));
     child.stdin.on("error", () => {});
     child.stdin.end(shas.join("\n") + "\n");
   });
@@ -106,7 +108,7 @@ const cloneFolder = (vm: VmShell, w: RunWorkspace) => path.join(vm.filesDir, "re
  * (A worktree wouldn't do: it points at the device's paths, which the VM doesn't have.) Its commits
  * come back with `bringBack`, so reviews and merges see them.
  */
-export async function prepareClone(dir: string, vm: VmShell, w: RunWorkspace): Promise<string> {
+export async function prepareClone(dir: string, vm: VmShell, w: RunWorkspace, notice: (text: string) => void = () => {}): Promise<string> {
   const { root, remote } = await repoRoot(dir, w.repo);
   if (remote) await git(root, ["fetch", "--quiet", "--prune", "origin"]).catch(() => undefined);
   let review = "";
@@ -117,6 +119,8 @@ export async function prepareClone(dir: string, vm: VmShell, w: RunWorkspace): P
   }
   const clone = cloneFolder(vm, w);
   const there = vm.vmPath(clone);
+  for (const folder of ["repos", w.mode === "work" ? "repos/work" : "repos/review"]) await vm.ownFolder(vm.vmPath(path.join(vm.filesDir, folder)));
+  if ((await vm.pipe('[ ! -e "$1/.git" ] || echo there', [there])).trim()) await vm.ownFolder(there, true);
   const format = await git(root, ["rev-parse", "--show-object-format"]).catch(() => "sha1");
   // origin is the team's address. A local repo's own remote isn't passed on: it can have a password in it
   const said = (await vm.pipe(OPEN, [there, format, isAddress(w.repo) ? w.repo : ""])).split("\n");
@@ -125,10 +129,14 @@ export async function prepareClone(dir: string, vm: VmShell, w: RunWorkspace): P
 
   const refs: string[] = [];
   const wanted = new Set<string>(review ? [review] : []);
-  for (const line of (await git(root, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/heads", "refs/remotes/origin"])).split("\n")) {
+  for (const line of (await git(root, ["for-each-ref", "--format=%(objectname) %(objecttype) %(refname)", "refs/heads", "refs/remotes/origin", "refs/tags"])).split("\n")) {
     const [sha, type, ref] = line.split(" ");
-    if (type !== "commit" || !ref || ref === "refs/remotes/origin/HEAD") continue;
+    if ((type !== "commit" && type !== "tag") || !ref || ref === "refs/remotes/origin/HEAD") continue;
     wanted.add(sha);
+    if (ref.startsWith("refs/tags/")) {
+      refs.push(`update ${ref} ${sha}`);
+      continue;
+    }
     const local = ref.startsWith("refs/heads/");
     refs.push(`update refs/remotes/${local ? "device" : "device-origin"}/${ref.slice(local ? 11 : 20)} ${sha}`);
     // what's on the real remote, as a clone would know it; from then on the agent's own fetches say
@@ -151,8 +159,20 @@ export async function prepareClone(dir: string, vm: VmShell, w: RunWorkspace): P
   await vm.pipe(CHECKOUT, [there, w.branch, w.base, review]).catch((e: Error) => {
     throw /base branch .* not found/.test(e.message) ? new Error(`base branch ${w.base} not found in ${w.repo}`) : e;
   });
+  // the checkout ran here before, with the person's Git LFS; in there it takes one of the VM's own
+  if ((await vm.pipe(NO_LFS, [there])).trim()) notice("This repo keeps some files in Git LFS, which this agent's computer doesn't have, so those are small text stand-ins there.");
   return clone;
 }
+
+/** Says so when the checkout has files Git LFS would have to fetch and it isn't there to. */
+const NO_LFS = `${START}
+cd "$1"
+command -v git-lfs > /dev/null || [ -z "$(git ls-files -- .gitattributes '**/.gitattributes' | head -n 1)" ] || { git grep -q 'filter=lfs' -- .gitattributes '**/.gitattributes' && echo lfs; } || true`;
+
+/** Where the branch is, or nothing when there's none. A failure is one, and not "none": it would leave the agent's work behind without a word. */
+const TIP = `${START}
+[ -e "$1/.git" ] || exit 0
+git -C "$1" for-each-ref --format='%(objectname)' "refs/heads/$2"`;
 
 /** The branch's commits the device doesn't have, as a bundle ($3: all of it, when the short one didn't fit). */
 const GIVE = `${START}
@@ -164,8 +184,9 @@ git bundle create -q - "refs/heads/$2" --not --remotes=device --remotes=device-o
 export async function bringBack(dir: string, vm: VmShell, w: RunWorkspace): Promise<void> {
   if (w.mode !== "work") return;
   const there = vm.vmPath(cloneFolder(vm, w));
-  const tip = (await vm.pipe('git -C "$1" rev-parse -q --verify "refs/heads/$2^{commit}" || true', [there, w.branch])).trim();
-  if (!SHA.test(tip)) return;
+  const tip = (await vm.pipe(TIP, [there, w.branch])).trim();
+  if (!tip) return; // no such branch, or no copy
+  if (!SHA.test(tip)) throw new Error("its copy of the repo didn't say where the branch is");
   const { root } = await repoRoot(dir, w.repo);
   const ref = `refs/heads/${w.branch}`;
   // never move a branch someone has checked out on the device

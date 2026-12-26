@@ -64,6 +64,10 @@ it("a repo in a folder shared with agents isn't used, nor one in Bubble AI's own
   fs.writeFileSync(path.join(state, "node.json"), JSON.stringify({ agentFolders: [named, path.join(dir, "beside", "docs")] }));
   await expect(review(state, nested)).rejects.toThrow(/inside Bubble AI's own folder/);
   for (const at of [named, path.join(named, "site")]) await expect(review(state, at), at).rejects.toThrow(/a folder you share with agents here.*bubble-ai node folders remove/);
+  // a worktree kept elsewhere is still that repo, settings and all
+  const outside = path.join(dir, "outside");
+  git(path.join(named, "site"), "worktree", "add", "-q", "-b", "side", outside);
+  await expect(review(state, outside)).rejects.toThrow(/a folder you share with agents/);
   // sharing a folder inside a repo leaves its Git settings alone
   fs.mkdirSync(path.join(dir, "beside", "docs"));
   await review(state, path.join(dir, "beside"));

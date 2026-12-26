@@ -3,6 +3,8 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
+import zlib from "node:zlib";
 import { promisify } from "node:util";
 import type { RunWorkspace } from "@bubble-ai/core";
 import { namedFolders } from "./agent-folders.ts";
@@ -74,6 +76,75 @@ async function checkoutOf(root: string, at: string): Promise<Place | null> {
   return null;
 }
 
+/** Repos `ownObjects` has looked through, or is at. */
+const owned = new Map<string, Promise<void>>();
+
+/**
+ * Take back a repo's own files from copies an older version made for agents inside VMs. It cloned by
+ * path, and Git then gives both the same files on disk, so an agent could change what a commit here
+ * holds. Each one shared is replaced by a copy of its own that's checked against its name; what Git
+ * can make again (indexes of its indexes) is left out. Copies made since share nothing.
+ */
+function ownObjects(dir: string, common: string): Promise<void> {
+  const key = `${dir}\n${real(common)}`;
+  let looking = owned.get(key);
+  if (!looking) {
+    looking = fs.existsSync(path.join(dir, "computers")) ? takeBack(dir, common) : Promise.resolve();
+    owned.set(key, looking);
+    looking.catch(() => owned.delete(key));
+  }
+  return looking;
+}
+
+async function takeBack(dir: string, common: string): Promise<void> {
+  const objects = path.join(common, "objects");
+  // done once per repo; what didn't check out is kept there, and looked at again each time
+  const done = path.join(dir, "own-objects", crypto.createHash("sha1").update(real(common)).digest("hex"));
+  const check = new Set<string>();
+  if (fs.existsSync(done)) for (const rel of fs.readFileSync(done, "utf8").split("\n").filter(Boolean)) check.add(rel);
+  else {
+    const walk = async (at: string): Promise<void> => {
+      for (const e of await fs.promises.readdir(at, { withFileTypes: true })) {
+        const file = path.join(at, e.name);
+        if (e.isDirectory()) await walk(file);
+        else if (e.isFile() && (await fs.promises.lstat(file)).nlink > 1) {
+          const rel = path.relative(objects, file).split(path.sep).join("/");
+          const again = /(?:^|\/)(?:commit-graph|multi-pack-index)|\.(?:bitmap|rev|graph)$/.test(rel);
+          const mine = `${file}.own`;
+          await fs.promises.rm(mine, { force: true });
+          if (!again) await fs.promises.copyFile(file, mine);
+          // Windows doesn't rename over a file that's read-only, as Git's are
+          if (again || process.platform === "win32") await fs.promises.unlink(file);
+          if (again) continue;
+          await fs.promises.rename(mine, file);
+          check.add(rel.replace(/^(pack\/.*)\.pack$/, "$1.idx"));
+        }
+      }
+    };
+    if (fs.existsSync(objects)) await walk(objects);
+  }
+  const bad: string[] = [];
+  for (const rel of check) {
+    const file = path.join(objects, ...rel.split("/"));
+    const loose = /^([0-9a-f]{2})\/([0-9a-f]{38}|[0-9a-f]{62})$/.exec(rel);
+    if (!(loose ? await isObject(file, loose[1] + loose[2]) : !rel.endsWith(".idx") || (await ok(common, ["verify-pack", file])))) bad.push(rel);
+  }
+  fs.mkdirSync(path.dirname(done), { recursive: true });
+  fs.writeFileSync(done, bad.join("\n"));
+  if (bad.length) throw new Error(`files of the repo in ${path.dirname(common)} aren't what they were (${bad.slice(0, 3).join(", ")}): an agent's copy shared them. Get the repo again, or repair it with git fsck, before agents use it`);
+}
+
+/** Does a loose object hold what its name says? */
+async function isObject(file: string, name: string): Promise<boolean> {
+  const hash = crypto.createHash(name.length === 64 ? "sha256" : "sha1");
+  try {
+    await pipeline(fs.createReadStream(file), zlib.createInflate(), hash);
+    return hash.digest("hex") === name;
+  } catch {
+    return false;
+  }
+}
+
 /** The folders on this device a person shares with agents (`bubble-ai node folders add`), which agents' own tools change. */
 function sharedFolders(dir: string): string[] {
   try {
@@ -104,9 +175,13 @@ export async function repoRoot(dir: string, repo: string): Promise<{ root: strin
   if (local) {
     // somewhere agents write, whatever makes it a repo is theirs to change, even while Git is reading it here
     if (within(local, dir)) throw new Error(`${repo} is inside Bubble AI's own folder on this device, where agents write. Move the repo somewhere else, or push it and use its address`);
-    const shared = sharedFolders(dir).find((d) => within(local, d));
-    if (shared) throw new Error(`${repo} is in ${shared}, a folder you share with agents here, so they could change its Git settings. Stop sharing it (bubble-ai node folders remove ${shared}): a team's agents get their own checkout. Or push the repo and use its address`);
     if (!(await ok(local, ["rev-parse", "--git-dir"]))) throw new Error(`${repo} isn't a git repository with its files checked out on this device`);
+    // a worktree's settings and commits are where its repo is
+    const common = path.resolve(local, await git(local, ["rev-parse", "--git-common-dir"]));
+    if (within(common, dir)) throw new Error(`${repo} belongs to a repo inside Bubble AI's own folder on this device, where agents write. Use one that's somewhere else, or its address`);
+    const shared = sharedFolders(dir).find((d) => within(local, d) || within(common, d));
+    if (shared) throw new Error(`${repo} is in ${shared}, a folder you share with agents here, so they could change its Git settings. Stop sharing it (bubble-ai node folders remove ${shared}): a team's agents get their own checkout. Or push the repo and use its address`);
+    await ownObjects(dir, common);
     return { root: local, remote: await ok(local, ["remote", "get-url", "origin"]) };
   }
   const root = path.join(dir, "repos", crypto.createHash("sha1").update(repo).digest("hex").slice(0, 12));
@@ -114,6 +189,7 @@ export async function repoRoot(dir: string, repo: string): Promise<{ root: strin
     fs.mkdirSync(path.dirname(root), { recursive: true });
     await git(path.dirname(root), ["clone", "--quiet", repo, root]);
   }
+  await ownObjects(dir, path.join(root, ".git"));
   return { root, remote: true };
 }
 
