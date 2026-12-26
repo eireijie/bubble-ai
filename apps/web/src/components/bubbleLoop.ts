@@ -60,8 +60,8 @@ export interface BubbleOpts {
   moving: boolean;
   /** turns toward the pointer while hovered */
   follow: boolean;
-  /** with follow: turns toward the pointer anywhere on the page, not only over it (the onboarding bubble) */
-  chase?: boolean;
+  /** with follow: watches the pointer closely, anywhere on the page (the onboarding bubble), or only while it's "over" it (the desk buddy) */
+  chase?: boolean | "over";
   /** a click pokes it ("spin": every click is a full turn) */
   interactive: boolean | "spin";
   /** the agent's sequences in a chat ("agentId|channelId") */
@@ -417,8 +417,12 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   const held: FaceName = o.face ?? (t < l.wakeUntil ? "surprised" : "neutral");
   l.fm.set(held, false, t - l.rb < 0.26);
   if (t - l.rb >= 0.26) l.fm.release();
+  // its face isn't done: the surprise of waking hasn't passed, or it was still turning before this step (the step
+  // that ends the change has to be drawn too, or it stops just short)
+  const waking = t < l.wakeUntil;
+  const turning = l.fm.moving;
   l.fm.step(dt);
-  if (l.painted && !playing && !hasPoke && now >= l.face.playUntil && !faceMoving(l.face, now) && !l.swapAt && t - l.rb >= 0.3 && !l.fm.moving) return false;
+  if (l.painted && !playing && !hasPoke && now >= l.face.playUntil && !faceMoving(l.face, now) && !l.swapAt && t - l.rb >= 0.3 && !waking && !turning) return false;
   faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW, !!o.chase);
   l.pose = [l.face.out[0], l.face.out[1], l.face.out[2], 1];
   l.cx += ((target ? target[0] * 2 : 0) - l.cx) * k;
@@ -438,7 +442,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   poked(l, t, f);
   paint(l, f);
   l.painted = true;
-  return playing || !!l.poke || l.hold > 0.002 || !!l.swapAt || faceMoving(l.face, now) || t - l.rb < 0.3 || l.fm.moving;
+  return playing || !!l.poke || l.hold > 0.002 || !!l.swapAt || faceMoving(l.face, now) || t - l.rb < 0.3 || waking || l.fm.moving;
 }
 
 /** Working: the rig plays the state's moves, faces and morph; when it is back at rest the bubble's own face takes over. */
@@ -520,7 +524,8 @@ function scriptedFrame(l: Live, t: number, dt: number, kp: number, look: SeqLook
 function aimAt(l: Live, x: number, y: number): [number, number] {
   const r = l.rect ?? l.p.root.getBoundingClientRect();
   const s = r.width || l.o.size;
-  return gaze(x - (r.left + s / 2), y - (r.top + s / 2), s);
+  // a pointer that's only ever over the bubble is never far from its middle, so there it takes less to turn it
+  return gaze(x - (r.left + s / 2), y - (r.top + s / 2), l.o.chase === "over" ? s / 2 : s);
 }
 
 function photoFrame(l: Live, t: number, dt: number, now: number, look: SeqLook | null): boolean {
@@ -576,7 +581,7 @@ function loop(ms: number) {
     if (dirty) {
       const r = l.p.root.getBoundingClientRect();
       l.rect = r;
-      l.hover = l.o.follow && !pointerGone && (!!l.o.chase || overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size));
+      l.hover = l.o.follow && !pointerGone && (l.o.chase === true || overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size));
     } else l.rect = aims(l, ms) ? l.p.root.getBoundingClientRect() : null;
   }
   for (const l of bubbles.values()) {

@@ -229,6 +229,8 @@ export function BuddyView() {
   };
   const mood = !connected ? "asleep" : notice?.mood ?? agentMood(agent, approvals, computers);
   const author = agents.find((a) => a.id === notice?.agentId);
+  // nothing going on: it holds still on your desktop, and looks at the pointer only while that's over it
+  const calm = mood === "awake" && !expanded && !hovered;
 
   return (
     <div className="buddy-stage" data-raised={expanded && !reduced ? "true" : undefined} data-controls={controlsHovered ? "true" : undefined}>
@@ -256,7 +258,7 @@ export function BuddyView() {
         onClickCapture={(e) => { if (dragged.current) { e.preventDefault(); e.stopPropagation(); dragged.current = false; } }}
         onClick={open}
       >
-        <Ghost look={agent?.settings.appearance ?? defaultAppearance(agent?.handle ?? "buddy")} size={116} mood={mood} interactive ambient={connected && (mood === "working" || expanded || hovered)} label={agent?.name ?? "Desk buddy"} />
+        <Ghost look={agent?.settings.appearance ?? defaultAppearance(agent?.handle ?? "buddy")} size={116} mood={mood} interactive={!calm} calm={calm} chase="over" label={agent?.name ?? "Desk buddy"} />
       </button>
     </div>
   );
