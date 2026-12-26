@@ -68,6 +68,16 @@ final class AgentProfileTests: XCTestCase {
     XCTAssertNil(AccessReach.block(.full, agent: me, device: "Mac", can: try can(##"{"fullAccess":false,"fullAccessAgents":[{"agentId":"\##(me.id)","until":"off","at":"\##(at)"}]}"##)))
     XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", can: try can(##"{"fullAccess":false,"fullAccessAgents":[{"agentId":"\##(me.id)","until":"job","at":"\##(at)"}]}"##)), off)
     XCTAssertEqual(AccessReach.block(.full, agent: me, device: "Mac", can: try can(##"{"fullAccess":false,"fullAccessAgents":[{"agentId":"someone-else","until":"off","at":"\##(at)"}]}"##)), off)
+    // set to it isn't having it: until the yes, its files are its own folder's
+    XCTAssertEqual(AccessReach.runs(.full, agent: me, device: "Mac", can: try can(#"{"fullAccess":false}"#)), .edit)
+    XCTAssertEqual(AccessReach.runs(.full, agent: me, device: "Mac", can: try can(#"{"fullAccess":true}"#)), .full)
+    XCTAssertEqual(AccessReach.runs(.readOnly, agent: me, device: "Mac", can: try can(#"{"fullAccess":false}"#)), .readOnly)
+    // how to turn it on: a yes at the computer, for this agent alone
+    let mac = AccessReach.turnOn(agent: me, device: "Mac", can: try can(#"{"platform":"darwin","fullAccess":false,"fullAccessAgents":[]}"#))
+    XCTAssertEqual(mac.words, "Say yes at your Mac")
+    XCTAssertNil(mac.command)
+    XCTAssertEqual(AccessReach.turnOn(agent: me, device: "Box", can: try can(#"{"platform":"linux","fullAccess":false,"fullAccessAgents":[]}"#)).command, "bubble-ai node allow @ghosty")
+    XCTAssertEqual(AccessReach.turnOn(agent: me, device: "Old Mac", can: try can(#"{"platform":"darwin","fullAccess":false}"#)).command, "bubble-ai node start --allow-full-access")
     XCTAssertEqual(AccessReach.files(.edit, device: "Mac", computer: "shared", handle: "ghosty").path, "~/files/ghosty on the shared computer")
     XCTAssertEqual(AccessReach.files(.full, device: "Mac", computer: nil, handle: "ghosty").value, "Any file on Mac")
     XCTAssertEqual(AccessReach.files(.edit, device: nil, computer: nil, handle: "ghosty").value, "None yet")

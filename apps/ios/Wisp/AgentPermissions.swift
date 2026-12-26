@@ -101,13 +101,16 @@ struct AgentPermissions: View {
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("permissions-\(id)")
         if howTo == id, why != nil, let device {
+          let how = AccessReach.turnOn(agent: current, device: device.name, can: device.capabilities)
           VStack(alignment: .leading, spacing: 6) {
-            Text("Run this on \(device.name) to turn it on:").font(.system(size: 13.5)).foregroundStyle(Palette.muted)
-            Text("bubble-ai node start --allow-full-access").font(.system(size: 13, design: .monospaced)).foregroundStyle(Palette.text).textSelection(.enabled)
-            Button("Copy") { UIPasteboard.general.string = "bubble-ai node start --allow-full-access" }
-              .font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text).frame(minHeight: 44).buttonStyle(.plain)
+            Text(how.words).font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.text)
+            if let command = how.command {
+              Text(command).font(.system(size: 13, design: .monospaced)).foregroundStyle(Palette.text).textSelection(.enabled)
+              Button("Copy") { UIPasteboard.general.string = command }
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Palette.text).frame(minHeight: 44).buttonStyle(.plain)
+            }
           }
-          .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, 4)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.bottom, how.command == nil ? 14 : 4)
         }
       }
     }
@@ -118,7 +121,7 @@ struct AgentPermissions: View {
   private var here: some View {
     let access = AgentAccess.from(current.settings?.access)
     let computer = store.computers.first { $0.id == current.computerId }
-    let reach = AccessReach.files(access, device: device?.name, computer: computer.map { $0.id == sharedId ? "shared" : $0.kind == "vm" ? "own" : "" }, handle: current.handle)
+    let reach = AccessReach.files(AccessReach.runs(access, agent: current, device: device?.name, can: device?.capabilities), device: device?.name, computer: computer.map { $0.id == sharedId ? "shared" : $0.kind == "vm" ? "own" : "" }, handle: current.handle)
     let who = AgentLine.respond(current, device: device)
     return VStack(spacing: 0) {
       KitCaption("What it may do here")
@@ -208,6 +211,20 @@ enum AccessReach {
     let given = can?.fullAccessAgents?.contains { $0.agentId == agent.id && $0.until == "off" } ?? false
     guard level == .full, can?.fullAccess == false, !given, !inOwnComputer, let device else { return nil }
     return "Full access is off on \(device)"
+  }
+
+  /** What it really works with: full access its computer hasn't given is "Can edit files". */
+  static func runs(_ access: AgentAccess, agent: Agent, device: String?, can: DeviceCapabilities?) -> AgentAccess {
+    block(access, agent: agent, device: device, can: can) == nil ? access : .edit
+  }
+
+  /**
+   * How to turn full access on for this agent: a yes at the computer, as on the desktop. A Linux computer often has no
+   * Bubble AI window, so it gets the command too. An older one can't be asked for one agent, only for all of them.
+   */
+  static func turnOn(agent: Agent, device: String, can: DeviceCapabilities?) -> (words: String, command: String?) {
+    guard can?.fullAccessAgents != nil else { return ("Run this on \(device) to turn it on:", "bubble-ai node start --allow-full-access") }
+    return ("Say yes at your \(device)", can?.platform == "linux" ? "bubble-ai node allow @\(agent.handle)" : nil)
   }
 
   /** `computer`: "shared", "own" (a computer to itself) or nil */
