@@ -1071,3 +1071,34 @@ describe("Orgo", () => {
     expect((await owner.agents()).find((a) => a.id === scout.id)!.computerId).toBeNull();
   });
 });
+
+describe("an offline device", () => {
+  it("tells the agent which device and since when, and its owner once per outage", async () => {
+    const vm = (await owner.request<any[]>("GET", "/api/computers")).find((c) => c.kind === "vm")!;
+    await owner.request("PATCH", `/api/agents/${agentId}`, { computerId: vm.id });
+    const alerts: string[] = [];
+    const sendTo = hub.apns.sendTo.bind(hub.apns);
+    hub.apns.sendTo = async (ws, user, payload) => (alerts.push(payload.aps.alert.title), sendTo(ws, user, payload));
+
+    daemon.stop();
+    await waitFor(() => !hub.isNodeOnline(nodeId));
+    // a blip: the agent hears it's offline, nobody's woken for it
+    await expect(agentApi.computer({ action: "screenshot" })).rejects.toThrow(/offline: its device went away a moment ago/);
+    expect(alerts).toEqual([]);
+
+    // gone a while: the owner hears once, however many times agents try
+    hub.store.db.prepare("UPDATE nodes SET last_seen = ? WHERE id = ?").run(new Date(Date.now() - 35 * 60_000).toISOString(), nodeId);
+    (hub.computers as any).hubStarted = 0;
+    await expect(agentApi.computer({ action: "screenshot" })).rejects.toThrow(/went away 35 minutes ago.*Me has been told/);
+    await expect(agentApi.computer({ action: "click", x: 1, y: 1 })).rejects.toThrow(/35 minutes ago/);
+    expect(alerts).toEqual(["Nova's desk is offline"]);
+    expect((await owner.request<any[]>("GET", `/api/computers/${vm.id}/log`)).some((l) => /Nova couldn't use it\. It went offline 35 minutes ago/.test(l.text))).toBe(true);
+
+    // back: one "back online", and the next outage alerts again
+    daemon.start();
+    await waitFor(() => hub.isNodeOnline(nodeId));
+    await waitFor(() => alerts.length === 2);
+    expect(alerts[1]).toBe("Nova's desk is back online");
+    hub.apns.sendTo = sendTo;
+  });
+});

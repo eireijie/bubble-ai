@@ -36,6 +36,8 @@ const SCREEN_ACTIONS = new Set(["click", "move", "mouse", "drag", "scroll", "typ
 const SCREEN_HOLD_MS = 20_000;
 /** The longest an agent waits for another to finish with the screen before it's told to try later. */
 const SCREEN_WAIT_MS = 120_000;
+/** a device gone for less than this is a blip (Wi-Fi, a restart): agents hear it's offline, nobody's alerted */
+export const OFFLINE_ALERT_MS = 2 * 60_000;
 
 export class ComputerError extends Error {
   constructor(
@@ -125,6 +127,10 @@ export class Computers {
   /** the waits between tries after a network hiccup (START_RETRY_MS; shorter in tests) */
   startRetryMs: readonly number[] = START_RETRY_MS;
   private sweeper: ReturnType<typeof setInterval>;
+  /** devices whose owner heard they're offline, until they're back: one alert per outage */
+  private offlineAlerted = new Map<string, string>();
+  /** a device offline since before the hub started has been gone at least this long */
+  private readonly hubStarted = Date.now();
 
   constructor(private hub: Hub) {
     this.sweeper = setInterval(() => this.sweep(), Math.min(30_000, Math.max(1000, IDLE_STOP_MS / 4)));
@@ -187,6 +193,41 @@ export class Computers {
     this.log(screen, { kind: "user", id: "system" }, msg.text);
     const owner = this.ownerOf(screen);
     if (msg.alert && owner) void this.hub.apns.sendTo(screen.workspaceId, owner, { aps: { alert: { title: screen.name, body: msg.text } }, wisp: { kind: "computer", category: "help", computerId: screen.id } }).catch(() => {});
+  }
+
+  /**
+   * An agent couldn't reach a device's computer: it hears which and since when, so it can say so
+   * plainly instead of retrying. Gone longer than a blip, the device's owner is told once per outage.
+   */
+  private offline(c: Computer, by: Actor): ComputerError {
+    const since = Math.max(Date.parse(this.hub.store.nodeLastSeen(c.nodeId!) ?? "") || 0, this.hubStarted);
+    const gone = Date.now() - since;
+    const ago = agoText(gone);
+    const owner = this.hub.store.node(c.nodeId!)?.ownerId ?? null;
+    const ownerName = owner ? this.hub.store.user(owner)?.name : undefined;
+    let told = "";
+    if (by.kind === "agent" && gone >= OFFLINE_ALERT_MS && owner) {
+      if (!this.offlineAlerted.has(c.nodeId!)) {
+        this.offlineAlerted.set(c.nodeId!, c.id);
+        const who = this.hub.store.agent(by.id)?.name ?? "An agent";
+        this.alertOwner(c, owner, `${c.name} is offline`, `${who} couldn't use it. It went offline ${ago}.`);
+      }
+      told = ` ${ownerName ?? "Its owner"} has been told.`;
+    }
+    return new ComputerError(`${c.name} is offline: its device went away ${ago} and isn't connected.${told} Don't keep retrying; say so, and carry on once it's back.`, 503);
+  }
+
+  /** The device an agent couldn't reach is back: its owner, who was told it was gone, hears so. */
+  private backOnline(nodeId: string, computerId: string) {
+    const owner = this.hub.store.node(nodeId)?.ownerId;
+    const c = this.hub.store.computer(computerId);
+    if (owner && c) this.alertOwner(c, owner, `${c.name} is back online`, "Agents can use it again.");
+  }
+
+  private alertOwner(c: Computer, owner: string, title: string, body: string) {
+    this.log(c, { kind: "user", id: "system" }, `${title}. ${body}`);
+    void this.hub.apns.sendTo(c.workspaceId, owner, { aps: { alert: { title, body } }, wisp: { kind: "computer", category: "help", computerId: c.id } }).catch(() => {});
+    void this.hub.push.notify(c.workspaceId, [owner], { title, body, tag: `offline-${c.nodeId}`, url: `/#/computers/d/${c.nodeId}` }).catch(() => {});
   }
 
   online(c: Computer): boolean {
@@ -543,7 +584,7 @@ export class Computers {
       const cfg = c.config as OrgoConfig & { resolution?: string };
       result = await client.act(cfg, action);
     } else {
-      if (!c.nodeId || !this.hub.isNodeOnline(c.nodeId)) throw new ComputerError(`${c.name} is offline: its device isn't connected`, 503);
+      if (!c.nodeId || !this.hub.isNodeOnline(c.nodeId)) throw this.offline(c, by);
       result = await this.nodeRequest(c.nodeId, (requestId) => ({ type: "computer", requestId, computer: this.spec(c), action, ...(by.kind === "agent" ? { agentId: by.id } : {}), ...(screen ? { screen } : {}) }), timeoutMs);
     }
     if (action.action === "screenshot") {
@@ -892,6 +933,11 @@ export class Computers {
 
   /** A device came back: resume streaming to anyone still watching. */
   nodeBack(nodeId: string) {
+    const alerted = this.offlineAlerted.get(nodeId);
+    if (alerted) {
+      this.offlineAlerted.delete(nodeId);
+      this.backOnline(nodeId, alerted);
+    }
     for (const c of this.hub.store.computersOnNode(nodeId)) {
       if (this.viewers.get(c.id)?.size) this.hub.sendToNode(nodeId, { type: "screen_watch", computer: this.spec(c), on: true, fps: 2 });
       this.changed(c.id);
@@ -1005,4 +1051,15 @@ export function describe(a: ComputerAction): string {
 
 function send(socket: WebSocket, msg: unknown) {
   if (socket.readyState === 1) socket.send(JSON.stringify(msg));
+}
+
+/** "3 minutes ago", "2 hours ago": how long ago, for a person. */
+export function agoText(ms: number): string {
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return "a moment ago";
+  if (min < 60) return `${min} minute${min === 1 ? "" : "s"} ago`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `${h} hour${h === 1 ? "" : "s"} ago`;
+  const d = Math.floor(h / 24);
+  return `${d} days ago`;
 }
