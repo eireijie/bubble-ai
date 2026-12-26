@@ -49,6 +49,8 @@ describe("a path spelled another way", () => {
       `people/u\u017fr_a1ffK/Diary.md`, // the long s
       `people/usr_a1\ufb00K/Diary.md`, // ff as one letter
       `people/usr_a1ff\u212a/Diary.md`, // the kelvin sign
+      `people/usr_a1\u200dffK\u206a/Diary.md`, // invisible characters, which older Mac drives skip
+      `\ufeffpeople/usr_a1ffK/Diary.md`,
     ])
       expect(level(p), p).toBe("none");
   });
@@ -69,7 +71,7 @@ describe("a path spelled another way", () => {
   it("keeps different names apart, and the key of a key is the key", () => {
     expect(pathKey("shared/ısı.md")).not.toBe(pathKey("shared/isi.md"));
     expect(pathKey("shared/日本.md")).not.toBe(pathKey("shared/日木.md"));
-    for (const p of ["Shared/ΟΔΟΣ.md", "Straße", "ﬃ", "İstanbul", "ᾳ"]) expect(pathKey(pathKey(p))).toBe(pathKey(p));
+    for (const p of ["Shared/ΟΔΟΣ.md", "Straße", "ﬃ", "İstanbul", "ᾳ", "e\u200d\u0301"]) expect(pathKey(pathKey(p))).toBe(pathKey(p));
     expect(covers("shared/ΟΔΟΣ", "shared/οδος/x.md")).toBe(true);
   });
 });

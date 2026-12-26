@@ -410,26 +410,32 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return !owner || owner === requesterOf(c);
   };
 
+  /** What to call a path from here on: as it was typed, the way the apps list it, unless it leads somewhere else on disk (a link, a short name on Windows). */
+  const goesBy = (typed: string, there: string) => (pathKey(there) === pathKey(typed) ? typed : there);
+
   /**
-   * Validate a note path and require at least `need` on it. Returns the path as it is on disk.
-   * `rename`: a new name for a note, which stays as typed (it may only change capitals).
+   * Validate a note path and require at least `need` on the note it leads to, however it's written.
+   * Returns the path that note is listed by. `rename`: a new name for a note, not one that's there.
    */
   function noteFor(c: Caller, raw: string, need: MemoryLevel, reply: FastifyReply, rename = false): string | null {
+    const vault = vaultOf(c);
     let p: string;
     let typed: string;
+    let there: string;
     try {
       typed = notePath(raw);
-      p = vaultOf(c).onDisk(typed);
-      if (rename) p = [...p.split("/").slice(0, -1), typed.split("/").pop()].join("/");
+      there = vault.onDisk(typed);
+      p = (!rename && vault.listed(typed)) || vault.place(typed);
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;
     }
-    if (need !== "read" && !mayShape(c, p)) {
+    if (need !== "read" && !(mayShape(c, there) && mayShape(c, p))) {
       reply.code(403).send({ error: "That agent runs directly on someone's device; only they can change its notes" });
       return null;
     }
-    if (atLeast(memory(c)(p).level, need)) return p;
+    const check = memory(c);
+    if (atLeast(check(there).level, need) && atLeast(check(p).level, need)) return p;
     const lockedSoul = c.actor.kind === "agent" && c.viewer.soulLocked && p.toLowerCase() === soulPath(c.actor.id).toLowerCase();
     // as it was typed: the spelling on disk would say that the note is there
     reply.code(403).send({ error: lockedSoul ? "your personality is locked by your owner" : `no ${need} access to ${typed}` });
@@ -440,7 +446,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   function rulePathFor(c: Caller, raw: string, reply: FastifyReply): string | null {
     const p = cleanRulePath(raw);
     try {
-      return p && vaultOf(c).onDisk(p);
+      return p && goesBy(p, vaultOf(c).onDisk(p));
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;
@@ -2911,7 +2917,13 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!from || !to) return;
     // links to it are updated in the notes the mover may edit; the rest are named (if they can see them)
     const check = memory(c);
-    const moved = await vaultOf(c).move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
+    const vault = vaultOf(c);
+    const folder = vault.respelling(from, body.to);
+    if (folder && atLeast(check(folder.from).level, "edit")) {
+      await vault.respell(folder, commitAuthor(c));
+      return { ...vault.list().find((n) => n.path === folder.to + from.slice(folder.from.length)), relinked: [], notRelinked: [] };
+    }
+    const moved = await vault.move(from, to, commitAuthor(c), { relink: (p) => atLeast(check(p).level, "edit") && mayShape(c, p) });
     const canRead = readable(c);
     return { ...moved, notRelinked: moved.notRelinked.filter(canRead) };
   });
@@ -3048,7 +3060,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     if (!c) return;
     const p = noteFor(c, (req.query as { path?: string }).path ?? "", "read", reply);
     if (!p) return;
-    return vaultOf(c).history(p);
+    return vaultOf(c).history(p, 50, readable(c));
   });
 
   app.get("/api/vault/at", async (req, reply) => {
@@ -3057,7 +3069,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const q = req.query as { path?: string; rev?: string };
     const p = noteFor(c, q.path ?? "", "read", reply);
     if (!p) return;
-    return { content: await vaultOf(c).readAt(p, q.rev ?? "") };
+    return { content: await vaultOf(c).readAt(p, q.rev ?? "", readable(c)) };
   });
 
   /** Pick up edits made outside Bubble AI (Obsidian, git pull). */
@@ -3089,7 +3101,12 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     const since = q.since ? new Date(q.since) : undefined;
     if (since && Number.isNaN(since.getTime())) return reply.code(400).send({ error: "since: use a date like 2026-11-30 or 2026-11-30T09:00:00Z" });
     return (await vaultOf(c).changes(limit * 4, { since }))
-      .map((ch) => ({ ...ch, files: ch.files.filter((f) => canRead(f.path) && (!prefix || f.path.toLowerCase() === prefix || f.path.toLowerCase().startsWith(prefix + "/"))) }))
+      .map((ch) => {
+        const files = ch.files.filter((f) => canRead(f.path) && (!prefix || f.path.toLowerCase() === prefix || f.path.toLowerCase().startsWith(prefix + "/"))).map(({ from, ...f }) => ({ ...f, ...(from && canRead(from) ? { from } : {}) }));
+        // a message can name the other notes in it, or what one was called before
+        const open = ch.files.every((f) => canRead(f.path) && (!f.from || canRead(f.from)));
+        return { ...ch, files, message: open ? ch.message : `Update ${files.length === 1 ? files[0].path : `${files.length} notes`}` };
+      })
       .filter((ch) => ch.files.length && (!q.author || ch.author === q.author))
       .slice(0, limit);
   });

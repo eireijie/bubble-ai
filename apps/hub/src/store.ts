@@ -1559,13 +1559,17 @@ export class Store {
     return r && toRule(r)[0];
   }
 
-  /** One rule per path and subject: setting it again replaces the level and startup flag. */
+  /**
+   * One rule per path and subject: setting it again replaces the level and startup flag. It gets a new id
+   * each time, so whoever sets a renamed folder's rules on its new name and then removes the old ones by
+   * id doesn't remove these when both names are one path ("plans" and "Plans").
+   */
   setAccessRule(workspaceId: string, r: { path: string; subject: Subject; level: MemoryLevel; startup?: boolean; createdBy: Actor }): AccessRule {
     const path = cleanRulePath(r.path);
     this.db
       .prepare(
         `INSERT INTO access_rules (id, workspace_id, path, path_key, subject, level, startup, created_by_kind, created_by_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT (workspace_id, path_key, subject) DO UPDATE SET path = excluded.path, level = excluded.level, startup = excluded.startup, created_by_kind = excluded.created_by_kind, created_by_id = excluded.created_by_id`,
+         ON CONFLICT (workspace_id, path_key, subject) DO UPDATE SET id = excluded.id, path = excluded.path, level = excluded.level, startup = excluded.startup, created_by_kind = excluded.created_by_kind, created_by_id = excluded.created_by_id`,
       )
       .run(id("rule"), workspaceId, path, pathKey(path), subjectKey(r.subject), r.level, r.startup ? 1 : 0, r.createdBy.kind, r.createdBy.id, now());
     return this.accessRuleAt(workspaceId, path, r.subject)!;

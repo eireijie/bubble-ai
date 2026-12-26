@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import Database from "better-sqlite3";
-import { pathKey, splitConversations, type ChatPoint } from "@bubble-ai/core";
+import { atLeast, pathKey, splitConversations, type ChatPoint, type MemoryLevel } from "@bubble-ai/core";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -800,10 +800,25 @@ function migrateGroups(db: Database.Database) {
   })();
 }
 
-/** Rules are found by pathKey(), which came to fold more than capitals (accents written apart, ß): older ones follow. */
+/**
+ * Rules are found by pathKey(), which came to fold more than capitals (accents written apart, ß): older
+ * ones follow. Two that turn out to name one path for the same people or agents become one, the stricter.
+ */
 function migrateRuleKeys(db: Database.Database) {
-  for (const r of db.prepare("SELECT id, path, path_key AS key FROM access_rules").all() as { id: string; path: string; key: string }[])
-    if (pathKey(r.path) !== r.key) db.prepare("UPDATE OR IGNORE access_rules SET path_key = ? WHERE id = ?").run(pathKey(r.path), r.id);
+  const rules = db.prepare("SELECT id, workspace_id AS ws, path, path_key AS key, subject, level FROM access_rules").all() as { id: string; ws: string; path: string; key: string; subject: string; level: MemoryLevel }[];
+  const older = rules.filter((r) => pathKey(r.path) !== r.key);
+  if (!older.length) return;
+  const drop = db.prepare("DELETE FROM access_rules WHERE id = ?");
+  db.transaction(() => {
+    for (const r of older) {
+      const there = db.prepare("SELECT id, level FROM access_rules WHERE workspace_id = ? AND path_key = ? AND subject = ?").get(r.ws, pathKey(r.path), r.subject) as { id: string; level: MemoryLevel } | undefined;
+      if (there && atLeast(r.level, there.level)) drop.run(r.id);
+      else {
+        if (there) drop.run(there.id);
+        db.prepare("UPDATE access_rules SET path_key = ? WHERE id = ?").run(pathKey(r.path), r.id);
+      }
+    }
+  })();
 }
 
 /** v0.1 shared memory per scope ("grants"); those become access rules on the scope's folder. */
