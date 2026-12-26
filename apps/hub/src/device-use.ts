@@ -1,5 +1,5 @@
 import { HOST_CONTROL_REMOVED } from "@bubble-ai/core";
-import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, PAUSED_HOW, SCREEN_OFF_HOW, isFileAction, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction, type DeviceCapabilities, type DeviceDeleted } from "@bubble-ai/core";
+import { DEVICE_READ_ACTIONS, DEVICE_WRITE_ACTIONS, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, isFileAction, type AccessLevel, type Agent, type Approval, type Computer, type ComputerAction, type DeviceCapabilities, type DeviceDeleted } from "@bubble-ai/core";
 import { ComputerError } from "./computers.ts";
 import type { Hub } from "./hub.ts";
 
@@ -265,7 +265,7 @@ function trashes(platform: string | undefined): boolean {
  * agent's own access level (Permissions on its page) decides, the same knob as on its own device:
  * Read only looks (lists, searches and reads files), Can edit files also writes and edits them, and
  * Full access also runs commands, only where someone at the device allowed full access too
- * (`--allow-full-access`), as for agents that run there. Copying from it is a look, to it a change;
+ * (FULL_ACCESS_HOW), as for agents that run there. Copying from it is a look, to it a change;
  * deleting is a change that also always asks (see `use`). Its screen is unchanged: null.
  */
 export function deviceNeeds(action: ComputerAction): "look" | "change" | "run" | null {
@@ -280,7 +280,7 @@ export function whyNot(access: AccessLevel, need: "look" | "change" | "run", ful
   const level = access === "read-only" ? "Read only" : access === "edit" ? "Can edit files" : "Full access";
   if (need === "change" && access === "read-only") return "{agent} is Read only, so it can search and read files on {device} but not change them. A person can change that on its page (Permissions).";
   if (need === "run" && access !== "full") return `Running commands on {device} needs Full access; {agent} has ${level}. A person can change that on its page (Permissions).`;
-  if (need === "run" && fullAccessAtDevice === false) return "{device} doesn't take commands: full access is off at the device. Someone at {device} can allow it with `bubble-ai node start --allow-full-access`.";
+  if (need === "run" && fullAccessAtDevice === false) return `{device} doesn't take commands: full access is off at the device. Only someone at {device} can allow it; tell them how in one line. ${FULL_ACCESS_HOW}.`;
   return null;
 }
 

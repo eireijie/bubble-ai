@@ -177,6 +177,8 @@ export function runJsonl(
   },
   onLine: (obj: any) => void,
 ): Promise<JsonlProcess> {
+  // cancelled while it was being set up: a listener added now would never hear of it
+  if (opts.signal?.aborted) return Promise.reject(new Error("cancelled"));
   return new Promise((resolve, reject) => {
     const child = spawnCommand(command, args, { cwd: opts.cwd, env: { ...process.env, ...opts.env }, stdio: ["pipe", "pipe", "pipe"] });
     let buf = "";

@@ -14,6 +14,8 @@ import { createWispMcp } from "./server.ts";
  *   BUBBLE_RUN_FILE  a file holding the request it works on now, read on every call, instead of
  *                 BUBBLE_RUN. A harness process kept between messages (a live Claude Code session)
  *                 keeps this server too, and the device rewrites the file each turn.
+ *   BUBBLE_SAVE_DIRS  a JSON list of the folders files may be saved in (all of them without it): this
+ *                 server runs outside the harness's sandbox, so it keeps to what the agent may change
  */
 const url = envVar("URL") ?? "http://localhost:4747";
 const token = envVar("TOKEN");
@@ -25,7 +27,18 @@ if (!token) {
 const runFile = envVar("RUN_FILE");
 // with a run file, its id only: BUBBLE_RUN would name the first turn's run, long finished
 const runId = runFile ? () => currentRun(runFile) : envVar("RUN");
-const server = await createWispMcp(new WispClient({ url, token, agentId: envVar("AGENT"), runId }));
+const server = await createWispMcp(new WispClient({ url, token, agentId: envVar("AGENT"), runId }), { saveDirs: folders(envVar("SAVE_DIRS")) });
+
+/** The list as given, or nowhere at all when it can't be read: never everywhere by mistake. */
+function folders(raw: string | undefined): string[] | undefined {
+  if (raw === undefined) return undefined;
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.filter((d): d is string => typeof d === "string" && !!d) : [];
+  } catch {
+    return [];
+  }
+}
 
 function currentRun(file: string): string | undefined {
   try {

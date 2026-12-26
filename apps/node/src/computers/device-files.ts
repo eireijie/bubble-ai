@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DEVICE_TEXT_MAX, MAX_TRANSFER_BYTES, type DeviceDeleted, type DeviceListing, type DeviceSearch, type DeviceText } from "@bubble-ai/core";
+import { holdsAppSettings, writeChecked } from "@bubble-ai/mcp/src/save-dirs.ts";
 import { ActionError, has } from "./driver.ts";
 import { insideHome } from "./transfer.ts";
 
@@ -24,6 +25,11 @@ export interface DeviceFiles {
   put(file: string, data: Buffer): Promise<{ path: string; bytes: number }>;
 }
 
+/** Said when an agent reaches for Bubble AI's own files on a device. */
+export const OWN_FOLDER = "That's Bubble AI's own folder on this device: its settings, and what agents may do here. Agents can't open or change it; only the person can, at the device";
+
+/** Bubble AI's folder in a home folder, and the beta's beside it. */
+const STATE_DIRS = [".bubble-ai", ".bubble-beta"];
 /** The most entries a listing returns. */
 const LIST_MAX = 500;
 /** Lines a read returns when it doesn't say. */
@@ -33,7 +39,7 @@ const READ_FILE_MAX = 20 * 1024 * 1024;
 /** How long a search may take before it returns what it found so far. */
 const SEARCH_MS = 25_000;
 /** Folders a search never goes into below where it starts (huge, and never what people mean). */
-const SKIP_DIRS = new Set([".git", "node_modules", ".Trash", ".cache", ...(process.platform === "darwin" ? ["Library"] : process.platform === "win32" ? ["AppData"] : [])]);
+const SKIP_DIRS = new Set([".git", "node_modules", ".Trash", ".cache", ...STATE_DIRS, ...(process.platform === "darwin" ? ["Library"] : process.platform === "win32" ? ["AppData"] : [])]);
 
 export interface DeviceFilesOptions {
   /** is this program on the PATH? (tests turn tools off to reach the fallbacks) */
@@ -42,10 +48,55 @@ export interface DeviceFilesOptions {
   trash?: string | null;
   platform?: NodeJS.Platform;
   searchMs?: number;
+  /** Bubble AI's folder on this device, when it isn't in the usual place */
+  dir?: string;
+}
+
+/** Where Bubble AI keeps its own things in a home folder: the device's (now, the beta's, and by its old names) and the desktop app's. */
+const OWN_STATE = [...STATE_DIRS, ".wisp", ".warren"];
+const OWN_APP = ["Bubble AI", "Bubble Beta"].flatMap((name) => [`Library/Application Support/${name}`, `.config/${name}`, `AppData/Roaming/${name}`]);
+
+/**
+ * Whether a path (relative to one of Bubble AI's own folders) is an agent's work and not Bubble AI's:
+ * the agents' working folders, and the files folder of a computer hosted here. Not the settings an
+ * AI app or Git reads there: a hook in them would run outside the agent's limits.
+ */
+function agentsWork(rel: string): boolean {
+  if (holdsAppSettings(rel)) return false;
+  const [top, name, third] = rel.split(path.sep);
+  if (!name || name.startsWith(".")) return false;
+  return top === "agents" || (top === "computers" && third === "files");
 }
 
 export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}): DeviceFiles {
-  const inside = (p: string, mustExist = true) => insideHome(home, p, mustExist);
+  // What Bubble AI itself keeps here is closed to agents: node.json says what they may do on this
+  // device (full access, paused, files) and holds its token, and data/ is the hub's.
+  let ownDirs: Promise<{ state: string[]; app: string[] }> | null = null;
+  const same = (p: string) => (platform === "linux" ? p : p.toLowerCase());
+  const under = (p: string, dir: string) => p === dir || p.startsWith(dir + path.sep);
+  const own = () => {
+    // each by its name and, when it's a link, by where it leads
+    const real = async (dirs: string[]) => [...new Set((await Promise.all(dirs.map(async (d) => [d, await fs.realpath(d).catch(() => d)]))).flat().map(same))];
+    ownDirs ??= fs.realpath(home).catch(() => home).then(async (h) => ({ state: await real([...OWN_STATE.map((d) => path.join(h, d)), ...(opts.dir ? [path.resolve(opts.dir)] : [])]), app: await real(OWN_APP.map((d) => path.join(h, d))) }));
+    return ownDirs;
+  };
+  const isOwn = async (p: string): Promise<boolean> => {
+    const { state, app } = await own();
+    const at = same(p);
+    return app.some((d) => under(at, d)) || state.some((d) => under(at, d) && !agentsWork(path.relative(d, at)));
+  };
+  const inside = async (p: string, mustExist = true) => {
+    const real = await insideHome(home, p, mustExist);
+    if (await isOwn(real)) throw new ActionError(OWN_FOLDER);
+    return real;
+  };
+  /** Write to a path `inside` gave, checked again on the open file (see writeChecked). */
+  const save = async (p: string, data: string | Uint8Array, replace: boolean) => {
+    await fs.mkdir(path.dirname(p), { recursive: true });
+    await writeChecked(p, data, async (at) => void (await inside(at)), { replace }).catch((e: NodeJS.ErrnoException) => {
+      throw e instanceof ActionError || e.code ? e : new ActionError(e.message);
+    });
+  };
   const tool = opts.has ?? has;
   const platform = opts.platform ?? process.platform;
   const searchMs = opts.searchMs ?? SEARCH_MS;
@@ -104,8 +155,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const p = await inside(file, false);
       const st = await fs.stat(p).catch(() => null);
       if (st?.isDirectory()) throw new ActionError(`${p} is a folder`);
-      await fs.mkdir(path.dirname(p), { recursive: true });
-      await fs.writeFile(p, content, "utf8");
+      await save(p, content, true);
       return { path: await tilde(p), bytes: Buffer.byteLength(content) };
     },
 
@@ -115,7 +165,7 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const count = text.split(find).length - 1;
       if (!count) throw new ActionError(`That text isn't in ${p}. Read the file again and copy it exactly`);
       if (count > 1 && !all) throw new ActionError(`That text is in ${p} ${count} times. Give more of the text around it, or set all to replace every one`);
-      await fs.writeFile(p, all ? text.split(find).join(replace) : text.replace(find, () => replace), "utf8");
+      await save(p, all ? text.split(find).join(replace) : text.replace(find, () => replace), true);
       return { path: await tilde(p), replaced: all ? count : 1 };
     },
 
@@ -133,12 +183,11 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const st = await fs.stat(want).catch(() => null);
       // a folder: the file goes in it under its own name is the caller's job; here a folder is a mistake
       if (st?.isDirectory()) throw new ActionError(`${await tilde(want)} is a folder; give the file's full path in it`);
-      await fs.mkdir(path.dirname(want), { recursive: true });
       const ext = path.extname(want);
       const base = want.slice(0, want.length - ext.length);
       let target = want;
       for (let i = 1; await fs.lstat(target).then(() => true, () => false); i++) target = `${base} (${i})${ext}`;
-      await fs.writeFile(target, data, { flag: "wx" });
+      await save(target, data, false);
       return { path: await tilde(target), bytes: data.length };
     },
 
@@ -147,12 +196,18 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const missing: string[] = [];
       const real = await (homeReal ??= fs.realpath(home).catch(() => home));
       for (const want of paths) {
-        const p = await inside(want).catch(() => null);
+        const p = await inside(want).catch((e: Error) => {
+          if (e.message === OWN_FOLDER) throw e;
+          return null;
+        });
         if (!p) {
           missing.push(want);
           continue;
         }
         if (p === real) throw new ActionError("That's the whole home folder; name the files in it instead");
+        // a folder with Bubble AI's own in it (Application Support) can't go either
+        const { state, app } = await own();
+        for (const d of [...state, ...app]) if (under(d, same(p)) && (await fs.stat(d).then(() => true, () => false))) throw new ActionError(OWN_FOLDER);
         if (trash) await toTrash(p, trash, platform);
         else await fs.rm(p, { recursive: true, force: true });
         deleted.push(await tilde(p));
@@ -166,8 +221,12 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
       const skip = [...SKIP_DIRS];
       const shown = await tilde(root);
       // rg and find print paths under `root` as given; mdfind gives real paths: both shown as ~/…
-      const found = (matches: DeviceSearch["matches"], truncated: boolean, via: string): Promise<DeviceSearch> =>
-        Promise.all(matches.slice(0, limit).map(async (m) => ({ ...m, path: m.path === root || m.path.startsWith(root + path.sep) ? shown + m.path.slice(root.length).split(path.sep).join("/") : await tilde(m.path) }))).then((ms) => ({ root: shown, matches: ms, truncated: truncated || matches.length > limit, via }));
+      const found = async (all: DeviceSearch["matches"], truncated: boolean, via: string): Promise<DeviceSearch> => {
+        // links aren't followed by any of these, so a path as printed says where the file is
+        const hide = await Promise.all(all.map((m) => isOwn(path.resolve(m.path))));
+        const matches = all.filter((_, i) => !hide[i]);
+        return Promise.all(matches.slice(0, limit).map(async (m) => ({ ...m, path: m.path === root || m.path.startsWith(root + path.sep) ? shown + m.path.slice(root.length).split(path.sep).join("/") : await tilde(m.path) }))).then((ms) => ({ root: shown, matches: ms, truncated: truncated || matches.length > limit, via }));
+      };
 
       if (by === "name") {
         if (await tool("rg")) {

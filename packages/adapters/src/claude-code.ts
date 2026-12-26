@@ -123,6 +123,8 @@ export function claudeArgs(input: RunInput, opts: { mcpConfigFile?: string; syst
   const settings: Record<string, unknown> = claudeRunSettings(input) ?? {};
   const sandbox = claudeSandbox(input);
   if (sandbox) settings.sandbox = sandbox;
+  // a hook runs outside the sandbox and the permission mode, so one left in the working folder would undo both
+  if (input.access !== "full" && input.ownPlugins !== true) settings.disableAllHooks = true;
   if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
   if (sandbox) for (const dir of new Set(input.folders ?? [])) args.push("--add-dir", dir);
   // not the person's own plugins, hooks, MCP servers or browser link: only what Bubble AI passes in below

@@ -22,8 +22,8 @@ let room: string;
 let elsewhere: string;
 const clients: Client[] = [];
 
-async function agentTools(token: string) {
-  const server = await createWispMcp(new WispClient({ url: t.base, token }));
+async function agentTools(token: string, opts: Parameters<typeof createWispMcp>[1] = {}) {
+  const server = await createWispMcp(new WispClient({ url: t.base, token }), opts);
   const [a, b] = InMemoryTransport.createLinkedPair();
   await server.connect(a);
   const mcp = new Client({ name: "test", version: "0" });
@@ -85,6 +85,14 @@ describe("drive tools", () => {
     const saved = await scout.call("drive_read", { path: "me/c.txt", dest_dir: path.join(work, "out") });
     expect(saved.text).toContain("Saved to");
     expect(await fs.readFile(path.join(work, "out", "c.txt"), "utf8")).toBe("from chat");
+  });
+
+  it("saves a copy only where the agent may change files", async () => {
+    const kept = await agentTools(await t.scout.token(), { saveDirs: [path.join(work, "own")] });
+    await scout.call("drive_write", { path: "me/node.json", content: "{}" });
+    for (const to of ["bubble", "own/../bubble", "own/.claude"]) expect(await kept.call("drive_read", { path: "me/node.json", dest_dir: path.join(work, to) }), to).toMatchObject({ isError: true });
+    await expect(fs.stat(path.join(work, "bubble"))).rejects.toThrow();
+    expect((await kept.call("drive_read", { path: "me/node.json", dest_dir: path.join(work, "own", "new") })).text).toContain("Saved to");
   });
 
   it("lists, searches, moves and trashes, and never deletes for good", async () => {

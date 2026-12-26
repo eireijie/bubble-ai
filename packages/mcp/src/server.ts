@@ -8,6 +8,7 @@ import { registerDriveTools } from "./drive-tools.ts";
 import { registerMacTools } from "./mac-tools.ts";
 import { registerSessionTools } from "./sessions.ts";
 import { registerWidgetTools } from "./widget-tools.ts";
+import { savable, saveFile } from "./save-dirs.ts";
 import { SETTINGS_HARNESSES, SETUP_STEPS, WATCH_SERVICES, frameOutside, type DeviceListing, type DeviceSearch, type DeviceText, type Screenshot, type WindowPage } from "@bubble-ai/core";
 
 type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -18,7 +19,7 @@ const json = (v: unknown) => text(JSON.stringify(v, null, 2));
  * The Bubble AI MCP server: gives any MCP-capable harness (Claude Code, Codex,
  * Kimi, Hermes, OpenClaw, ...) chat, task, memory-vault and file tools.
  */
-export async function createWispMcp(client: WispClient, opts: { localFiles?: boolean } = {}) {
+export async function createWispMcp(client: WispClient, opts: { localFiles?: boolean; saveDirs?: string[] } = {}) {
   const me = await client.me();
   if (me.kind !== "agent" || !me.agent) throw new Error("wisp-mcp needs an agent token (or a node token with BUBBLE_AGENT)");
   const self = me.agent;
@@ -547,7 +548,7 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
   const mac = await client.macWork().catch(() => null);
   if (mac?.on) registerMacTools(server, client, mac.person ?? "your person", safe);
   // the person's own devices, used as if the agent ran on them: commands, files, moving a chat there
-  if (choices?.devices.length) registerDeviceTools(server, client, safe, { localFiles: opts.localFiles !== false, readOnly: self.settings?.access === "read-only" });
+  if (choices?.devices.length) registerDeviceTools(server, client, safe, { localFiles: opts.localFiles !== false, readOnly: self.settings?.access === "read-only", saveDirs: opts.saveDirs });
 
   // --- the Vault: logins, keys and notes, used without seeing them --------------------------------
 
@@ -971,15 +972,14 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
       safe(async ({ file_id, dest_dir }) => {
         const f = await client.downloadFile(file_id);
         const dir = dest_dir ?? process.cwd();
-        await fs.mkdir(dir, { recursive: true });
         const dest = path.join(dir, path.basename(f.name));
-        await fs.writeFile(dest, f.data);
+        await saveFile(dest, f.data, opts.saveDirs, { replace: true });
         return text(`Saved to ${dest}.`);
       }),
     );
   }
 
-  await registerDriveTools(server, client, safe, { localFiles: opts.localFiles !== false, readMine, channel: resolveChannel });
+  await registerDriveTools(server, client, safe, { localFiles: opts.localFiles !== false, saveDirs: opts.saveDirs, readMine, channel: resolveChannel });
 
   // --- storage (the Storage mod: only there when this agent has some) -------------------------
 
@@ -1029,9 +1029,8 @@ export async function createWispMcp(client: WispClient, opts: { localFiles?: boo
         const f = await client.storageToWisp(storage, p);
         if (!dest_dir || opts.localFiles === false) return text(`Copied ${f.name} into Bubble AI as ${f.id} (${f.size} bytes).`);
         const got = await client.downloadFile(f.id);
-        await fs.mkdir(dest_dir, { recursive: true });
         const dest = path.join(dest_dir, path.basename(got.name));
-        await fs.writeFile(dest, got.data);
+        await saveFile(dest, got.data, opts.saveDirs, { replace: true });
         return text(`Saved to ${dest} (Bubble AI file ${f.id}).`);
       }),
     );
@@ -1448,7 +1447,7 @@ function registerComputerTools(server: McpServer, client: WispClient, own: { nam
  * there: commands, finding, reading and changing files, and moving a chat onto one. Each tool names
  * the device; the hub checks what this agent may do there and asks the person first when they chose that.
  */
-export function registerDeviceTools(server: McpServer, client: WispClient, safe: Safe, opts: { localFiles?: boolean; readOnly?: boolean; cwd?: string } = {}) {
+export function registerDeviceTools(server: McpServer, client: WispClient, safe: Safe, opts: { localFiles?: boolean; readOnly?: boolean; cwd?: string; saveDirs?: string[] } = {}) {
   const device = z.string().describe("the device's name, from devices_list");
   const why = z.string().max(500).optional().describe("what it's for, shown to the person if they're asked first");
   const on = (d: string, w?: string) => ({ device: d, ...(w ? { why: w } : {}) });
@@ -1541,11 +1540,12 @@ export function registerDeviceTools(server: McpServer, client: WispClient, safe:
       const base = opts.cwd ?? process.cwd();
       const want = path.resolve(base, dest ?? f.name);
       const data = Buffer.from(f.data, "base64");
+      await savable(want, opts.saveDirs);
       await fs.mkdir(path.dirname(want), { recursive: true });
       const ext = path.extname(want);
       let target = want;
       for (let i = 1; await fs.lstat(target).then(() => true, () => false); i++) target = `${want.slice(0, want.length - ext.length)} (${i})${ext}`;
-      await fs.writeFile(target, data, { flag: "wx" });
+      await saveFile(target, data, opts.saveDirs);
       const rel = path.relative(base, target);
       return text(`Copied ${src} on ${from} to ${rel && !rel.startsWith("..") ? rel : target} in your working folder (${data.length} bytes, byte for byte).`);
     }),

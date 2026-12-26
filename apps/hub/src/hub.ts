@@ -1,5 +1,5 @@
 import type { WebSocket } from "ws";
-import { smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, DEVICE_FORGOTTEN, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue } from "@bubble-ai/core";
+import { FULL_ACCESS_HOW, smallestModel, SAME_MODEL_AS_AGENT, DEFAULT_ROUNDS, DEVICE_FORGOTTEN, chartFromSteps, hasSteps, migrateTeam, stepAgentId, stepGraph, stepLabel, stepOrder, BUILTIN_SKILLS, HubToNode, agentSkillPath, skillFile, LoopGuard, NodeToHub, agentCommands, parseCommand, skillRequest, type AgentCommand, type Agent, type ChannelTeam, harnessLabel, runsInVm, signInProblem, plainFailure, runFailureReason, runFailureLine, type RunFailureReason, parseMentions, addressedMentions, asksAgent, readTunnelFrame, TERM_PREFIX, soulPath, type Actor, type AgentEvent, type ClientEvent, type Computer, type ComputerSpec, type Message, type MessagePart, type RunWorkspace, type ShelfItem, credentialSupport, harnessInfo, oneTapInstall, providerLabel, type HarnessCatalog, type ModelLogin, type ModelProvider, type RunCredential, type AgentSignIn, type ConnectionSecret, compactPlan, plainCompact, startsNewChat, SUMMARY_REQUEST, showSettingValue } from "@bubble-ai/core";
 import { currentMode, describeSettings, findMode, findSetting, parseSettingValue, settleHarnessChoices } from "./harness-choices.ts";
 import { id } from "./auth.ts";
 import { Computers } from "./computers.ts";
@@ -553,6 +553,24 @@ export class Hub {
     if (agent.settings.runIn !== "computer" || !runsInVm(agent.harness) || !agent.computerId) return false;
     const c = this.store.computer(agent.computerId);
     return c?.kind === "vm" && !!c.nodeId && c.nodeId === agent.nodeId;
+  }
+
+  /**
+   * What an agent's own shell and file tools may do where it runs, when that's less than everything:
+   * at "Can edit files" (option B) they write only in the working folder and folders named at the
+   * device. So does an agent set to full access while its device keeps that off (the device decides).
+   */
+  private limitsSection(agent: Agent): string {
+    const set = agent.settings?.access ?? "edit";
+    const caps = agent.nodeId ? this.store.nodeCapabilities(agent.nodeId) : null;
+    if (this.runsInComputer(agent) || !(set === "edit" || (set === "full" && caps?.fullAccess === false))) return "";
+    const here = (agent.nodeId && this.store.node(agent.nodeId)?.name) || "this computer";
+    // what it takes to run anything there: the agent's own level, then a yes at the device
+    const more = [set === "full" ? "" : "a person gives you full access on your page (Permissions)", caps?.fullAccess === true ? "" : `someone at ${here} allows it. ${FULL_ACCESS_HOW}`].filter(Boolean).join(", and ");
+    // Claude Code holds commands to a folder on a Mac or Linux only; on Windows it refuses them ("Strict sandbox mode is on", "requires approval")
+    if (caps?.platform === "win32" && agent.harness === "claude-code")
+      return `Your own shell can't run programs on ${here} yet: it's a Windows PC, where Claude Code can't keep commands to your folder, so it refuses them. Claude Code's own settings don't change that. Don't run it another way instead (a terminal on the screen, say) unless the person asks you to. Your file tools read anywhere and change files in your working folder; for a file anywhere else, use device_write or device_copy with that device's name. When a task needs a command, say in a line or two that it works once ${more}.`;
+    return `Your own shell and file tools can read anywhere and reach the web, but change files only in your working folder (and folders the person named at the device). To save or change a file anywhere else on a computer, use device_write or device_copy with that device's name. Apps that keep their data elsewhere, a browser above all, won't start from your shell: for a web page you need to see, click through or screenshot, use the computer tools.${set === "full" ? ` You're set to full access, but ${here} has it off. When a task needs it, say in a line that it works once ${more}.` : ""}`;
   }
 
   /**
@@ -2757,10 +2775,7 @@ export class Hub {
       background ? "" : `Your final reply is posted in the chat. Do the work first with your tools (run it, check it, look it up), then reply with what you did or found, briefly and plainly. Don't describe a plan you could just carry out.`,
       background ? "" : `For questions about how Bubble AI works, or to make a mod (a small tool inside Bubble AI), call bubble_guide first instead of guessing.`,
       background ? "" : `Files people mention are usually in your working folder or in Bubble AI's Files, a place of its own apart from memory: docs, PDFs and anything else kept here, under shared/ (everyone's), person/ (what the person you're working for calls "my files") and me/ (yours). Its tools are drive_list (search finds by name), drive_read, drive_write, drive_edit, and pdf_read and pdf_edit for PDFs. Look in both before you say a file isn't there or search the whole computer. A doc someone asks you to write goes in Files, as a .md file.`,
-      // "Can edit files" (option B): the harness's own shell and file tools write only in the working folder and folders named at the device
-      (agent.settings?.access ?? "edit") === "edit" && !this.runsInComputer(agent)
-        ? `Your own shell and file tools can read anywhere and reach the web, but change files only in your working folder (and folders the person named at the device). To save or change a file anywhere else on a computer, use device_write or device_copy with that device's name. Apps that keep their data elsewhere, a browser above all, won't start from your shell: for a web page you need to see, click through or screenshot, use the computer tools.`
-        : "",
+      this.limitsSection(agent),
       background ? "" : `To hand work to another agent, use task_delegate; its result comes back to you in this chat by itself, so end your turn instead of waiting. To run a team that works in steps, use team_run. To ask another agent a quick question, start a message with its @handle and ask ("@luna what number did you give?"). Mentioning agents anywhere else, or telling them things, wakes nobody: don't thank or acknowledge other agents.`,
       background ? "" : `Files is where you and people here keep documents: drive_list, drive_read (dest_dir copies a file to your computer, for a big one you want to work on), drive_write (docs are .md), pdf_read and pdf_edit. Put a report or a long table in a doc there and say the short version in chat. To send a doc as a PDF, call drive_share_to_chat with as_pdf; don't make the PDF yourself.`,
       background ? "" : `To send a file you made (a report, an image, a spreadsheet), call file_upload with its path; it's attached to your reply. Only say a file is attached after file_upload succeeded.`,

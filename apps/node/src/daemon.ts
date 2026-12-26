@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, HOST_CONTROL_REMOVED, HARNESSES, HubToNode, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
+import { CONNECTOR_CATALOG, DEVICE_FORGOTTEN, HOST_CONTROL_REMOVED, HARNESSES, HubToNode, FULL_ACCESS_HOW, PAUSED_HOW, SCREEN_OFF_HOW, SETTINGS_HARNESSES, VM_HARNESSES, credentialSupport, harnessInfo, harnessLabel, providerLabel, isFileAction, readTunnelFrame, tunnelFrame, withArticle, TERM_PREFIX, type AccessLevel, type HarnessAccountOp, type HarnessSettings, type Agent, type ComputerSpec, type ConnectorSpec, type CommandOption, type HarnessCatalog, type NodeToHub, type RunCredential, type RunRequest, type VmConfig, signInProblem } from "@bubble-ai/core";
 import { ClaudeLiveSession, HARNESS_SPECS, HarnessAccounts, adapters as builtinAdapters, claudeCode, changeHarnessSettings, connectHermesHome, hermesHasModel, deviceAdapters, harnessConfigured, localCredentialFs, loginCommand, prepareCredential, scanShelf, harnessConfigPath, readHarnessSettings, readHarnessSkill, type CatalogPlace, type CredentialFs, type DeviceHarness, type HarnessAdapter, type McpServerSpec, type PreparedCredential, type RunPlace, type RunInput, type AdapterEvent, codexConnectionArgs } from "@bubble-ai/adapters";
 import { LiveSessions, liveSessionsOn, runLiveOrOnce } from "./live-sessions.ts";
 import { WispClient, WispError } from "@bubble-ai/sdk";
@@ -54,6 +54,8 @@ const MISSED_MAX = 2;
 const ASK_MS = 5_000;
 /** A run that can't reach the hub as it starts asks again for about 15 seconds before it gives up. */
 const REACH_MAX_WAIT_MS = 8_000;
+/** Why a run was stopped, when someone here turned full access off. */
+const FULL_ACCESS_OFF = "full access off";
 const MCP_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-mcp.mjs", import.meta.url));
 const BROWSER_BIN = fileURLToPath(new URL("../../../bin/bubble-ai-browser.mjs", import.meta.url));
 
@@ -70,10 +72,12 @@ export interface NodeConfig {
   harnessOptions?: Record<string, Record<string, string>>;
   /**
    * Let agents on this device run with "full" access (no sandbox, no permission checks).
-   * Off by default: the device owner opts in here, not the hub. It also lets agents run shell
-   * commands through this device's screen computer.
+   * Off by default: the device owner opts in here, not the hub (the desktop app's menu, or
+   * `bubble-ai node full-access on`).
    */
   allowFullAccess?: boolean;
+  /** someone here turned it off: a start with `--allow-full-access` (a service, a restart after an update) doesn't undo that */
+  fullAccessOff?: boolean;
   /** change how ACP harnesses start here, or add this device's own ("acp:<name>") */
   harnesses?: Record<string, DeviceHarness>;
   /** "docker" or "podman" for VMs; default: whichever is installed */
@@ -125,6 +129,12 @@ type Log = (msg: string) => void;
  * The node daemon. Keeps an outbound WebSocket to the hub, runs each agent's
  * harness headlessly when it is mentioned, and streams the output back.
  */
+/** Is full access on for a device starting now? What someone switched at the device wins over the start-up flag. */
+export const fullAccessAtStart = (flag: boolean | undefined, saved: Pick<NodeConfig, "allowFullAccess" | "fullAccessOff">): boolean => !saved.fullAccessOff && (flag ?? saved.allowFullAccess ?? false);
+
+/** What the switch saves: on, or off as someone's choice (`fullAccessOff`). The desktop app's menu writes the same (apps/desktop/src/main.cjs). */
+export const switchedFullAccess = (on: boolean): Pick<NodeConfig, "allowFullAccess" | "fullAccessOff"> => ({ allowFullAccess: on, fullAccessOff: on ? undefined : true });
+
 export class NodeDaemon {
   private ws: WebSocket | null = null;
   private stopped = false;
@@ -138,6 +148,9 @@ export class NodeDaemon {
   private live: LiveSessions | null;
   /** agents whose harness is running right here (not in a VM), with how many runs each: they may use this screen */
   private runningHere = new Map<string, number>();
+  /** runs working here with full access, and the chats whose app was started with it: stopped when it's turned off */
+  private fullRuns = new Set<string>();
+  private fullSessions = new Set<string>();
   private sessions: Record<string, string>;
   private api: WispClient;
   private catalog: Promise<HarnessCatalog[]> | null = null;
@@ -152,7 +165,7 @@ export class NodeDaemon {
   /** which version of Bubble AI's tools each VM has (by container name) */
   private vmTools = new Map<string, string>();
   /** the switches people flip at the device, as last read from node.json (people change them there with the CLI) */
-  private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig };
+  private local: { shareScreen: boolean; shareFiles: boolean; paused: boolean; fullAccess: boolean; code?: ScreenCode; remote?: RemoteDesktopConfig; rustdesk?: RustdeskConfig };
   /** the screen's code: checked here, with its own count of wrong tries */
   private lock: ScreenLock;
   /** tunnels opened with the screen's code */
@@ -253,7 +266,7 @@ export class NodeDaemon {
     this.live = liveSessionsOn(cfg) ? new LiveSessions({ start: (input) => ClaudeLiveSession.start(input), idleMs: tune.idleMinutes ? tune.idleMinutes * 60_000 : undefined, max: tune.max, log }) : null;
     this.computers =
       computers ??
-      new ComputerHost({ dir: cfg.dir, vmEngine: cfg.vmEngine, allowDeviceShell: cfg.allowFullAccess, log, remoteDesktop: () => this.local.remote, onVmStatus: (computerId, status, text) => this.send({ type: "computer_status", computerId, status, text }), onAgentScreens: (computerId, supported, agents) => this.send({ type: "agent_screens", computerId, supported, agents }) });
+      new ComputerHost({ dir: cfg.dir, vmEngine: cfg.vmEngine, log, remoteDesktop: () => this.local.remote, onVmStatus: (computerId, status, text) => this.send({ type: "computer_status", computerId, status, text }), onAgentScreens: (computerId, supported, agents) => this.send({ type: "agent_screens", computerId, supported, agents }) });
   }
 
   private get sessionsFile() {
@@ -290,7 +303,8 @@ export class NodeDaemon {
       shareFiles: (file.shareFiles ?? this.cfg.shareFiles) !== false,
       paused: !!(file.paused ?? this.cfg.paused),
       code: file.screenCode ?? this.cfg.screenCode,
-      // these are removed from the file to turn them off, so once there's a file, it alone decides
+      // these are removed from the file to turn them off, so once there's a file, it alone decides (one that can't be read says no)
+      fullAccess: (fs.existsSync(this.configFile) ? file.allowFullAccess : this.cfg.allowFullAccess) === true,
       remote: fs.existsSync(this.configFile) ? file.remoteDesktop : this.cfg.remoteDesktop,
       rustdesk: fs.existsSync(this.configFile) ? file.rustdesk : this.cfg.rustdesk,
     };
@@ -299,6 +313,14 @@ export class NodeDaemon {
   /** Remote Desktop's server runs while the screen is on and the device isn't paused. */
   private applyRemoteServer() {
     // Core never starts a personal-device remote desktop server. Legacy config is inert.
+  }
+
+  /** Full access was turned off here: what was working with it stops, and no app started with it stays open. */
+  private endFullAccess() {
+    for (const runId of this.fullRuns) this.aborts.get(runId)?.abort(FULL_ACCESS_OFF);
+    for (const key of this.fullSessions) void this.live?.drop(key);
+    this.fullRuns.clear();
+    this.fullSessions.clear();
   }
 
   private closeTunnels() {
@@ -440,8 +462,13 @@ export class NodeDaemon {
       this.computers.stopAll();
     }
     this.applyRemoteServer();
+    const accessChanged = before.fullAccess !== this.local.fullAccess;
+    if (accessChanged) {
+      this.log(`full access is now ${this.local.fullAccess ? "on for the agents set to it" : "off"}`);
+      if (!this.local.fullAccess) this.endFullAccess();
+    }
     if (before.shareScreen === this.local.shareScreen && before.paused === this.local.paused) {
-      if (codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id || before.shareFiles !== this.local.shareFiles) void this.sendCapabilities();
+      if (accessChanged || codeChanged || remoteChanged || before.rustdesk?.id !== this.local.rustdesk?.id || before.shareFiles !== this.local.shareFiles) void this.sendCapabilities();
       return;
     }
     if (this.local.paused && !before.paused) {
@@ -469,7 +496,7 @@ export class NodeDaemon {
     caps.paused = this.local.paused;
     caps.runParts = true;
     // agents using this device from elsewhere may run commands on it only with full access here
-    caps.fullAccess = !!this.cfg.allowFullAccess;
+    caps.fullAccess = this.local.fullAccess;
     // its files, apart from its screen: on unless someone here turned them off
     caps.files = this.local.shareFiles;
     caps.commands = this.commandsHere();
@@ -964,9 +991,9 @@ export class NodeDaemon {
     // the device owner decides whether "full" access is allowed here, not the hub; inside its own VM the VM is the sandbox
     let access: AccessLevel = agent.settings?.access ?? "edit";
     if (inside) access = access === "read-only" ? "read-only" : "full";
-    else if (access === "full" && !this.cfg.allowFullAccess) {
+    else if (access === "full" && !this.readLocal().fullAccess) {
       access = "edit";
-      this.send({ type: "run_event", runId: run.runId, event: { type: "status", text: `Full access is off on ${this.cfg.name}; running with edit access.` } });
+      this.send({ type: "run_event", runId: run.runId, event: { type: "status", text: `Full access is off on ${this.cfg.name}; running with edit access. ${FULL_ACCESS_HOW}` } });
     }
 
     // an agent with a VM here works in the folder it shares with the VM, so files go both ways
@@ -1021,6 +1048,8 @@ export class NodeDaemon {
       const named = run.macKey ? `${run.runId}.${run.macKey}` : run.runId;
       if (!run.bare) mcp = inside ? await this.vmMcpSpec(agent.id, named, vm!) : await this.mcpSpec(agent.id, named);
       if (mcp && run.macKey) mcp = { ...mcp, env: { ...mcp.env, BUBBLE_MAC: "1" } };
+      // Bubble AI's tools run outside the app's own limits, so they keep to the same folders
+      if (mcp && !inside && access !== "full") mcp = { ...mcp, env: { ...mcp.env, BUBBLE_SAVE_DIRS: JSON.stringify([cwd, ...namedFolders(readJson<Partial<NodeConfig>>(this.configFile, {}).agentFolders ?? this.cfg.agentFolders), os.tmpdir()]) } };
       // the VM's Chrome as page-element tools, run inside the VM either way
       if (vm && !run.bare) {
         const browserBin = vm.user === "warren" ? "warren-browser-mcp" : "wisp-browser-mcp";
@@ -1129,7 +1158,17 @@ export class NodeDaemon {
     };
 
     if (!inside) this.runningHere.set(agent.id, (this.runningHere.get(agent.id) ?? 0) + 1);
+    // a chat whose app restarts with less isn't one of them any more
+    if (live && access !== "full") this.fullSessions.delete(sessionKey);
+    if (!inside && access === "full") {
+      this.fullRuns.add(run.runId);
+      if (live) this.fullSessions.add(sessionKey);
+      // turned off between the look above and here
+      if (!this.readLocal().fullAccess) abort.abort(FULL_ACCESS_OFF);
+    }
     try {
+      // stopped while it was being set up: it never starts
+      if (abort.signal.aborted) throw new Error("cancelled");
       let result;
       const resumeId = run.fresh ? null : (this.sessions[sessionKey] ?? null);
       try {
@@ -1150,7 +1189,7 @@ export class NodeDaemon {
       this.send({ type: "run_done", runId: run.runId, finalText: result.finalText });
       this.log(`@${agent.handle} finished ${run.runId}`);
     } catch (err) {
-      const message = abort.signal.aborted ? (abort.signal.reason === "paused" ? `stopped: ${this.cfg.name} was paused` : "cancelled") : (err as Error).message;
+      const message = abort.signal.aborted ? (abort.signal.reason === "paused" ? `stopped: ${this.cfg.name} was paused` : abort.signal.reason === FULL_ACCESS_OFF ? `stopped: full access was turned off on ${this.cfg.name}` : "cancelled") : (err as Error).message;
       await reportRenewal();
       // turned away for its own sign-in (not a Models connection's): show it as signed out from now on
       if (!credential && !abort.signal.aborted && signInProblem(agent.harness, message)) this.signInFailed(agent, inside ? run.computer!.id : null);
@@ -1165,6 +1204,7 @@ export class NodeDaemon {
     } finally {
       this.aborts.delete(run.runId);
       this.steers.delete(run.runId);
+      this.fullRuns.delete(run.runId);
       this.connectionDone(usedConnection);
       if (inside) await vm!.cleanupRun(run.runId).catch(() => {});
       // the first run in a VM since this started: tell the hub what's installed in there

@@ -569,6 +569,26 @@ describe("personal screen control is removed", () => {
     expect(items.some(i => /Use This Screen|Screen Code/.test(i.label ?? ""))).toBe(false);
     expect(items.some(i => i.label === "Pause Agents on This Computer")).toBe(true);
   });
+
+  it("full access turns on only with a yes to the app's own question, and off without one", async () => {
+    const f = fixture();
+    f.main.init();
+    Object.assign(f.cfg, { hub: "https://hub", token: "t" });
+    const item = () => (f.main.trayMenu() as { label?: string; visible?: boolean; checked?: boolean; click?: (i: { checked: boolean }) => void }[]).find((i) => i.label === "Allow Full Access on This Computer")!;
+    expect(item()).toMatchObject({ visible: true, checked: false });
+    f.showMessageBox.mockResolvedValue({ response: 1 });
+    item().click!({ checked: true });
+    await vi.waitFor(() => expect(f.showMessageBox).toHaveBeenCalledOnce());
+    expect(f.showMessageBox.mock.calls[0][0].message).toMatch(/^Allow full access on /);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.cfg.allowFullAccess).toBeUndefined();
+    f.showMessageBox.mockResolvedValue({ response: 0 });
+    item().click!({ checked: true });
+    await vi.waitFor(() => expect(item().checked).toBe(true));
+    item().click!({ checked: false });
+    expect(f.cfg).toMatchObject({ allowFullAccess: false, fullAccessOff: true });
+    expect(f.showMessageBox).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("Download in the desktop app", () => {

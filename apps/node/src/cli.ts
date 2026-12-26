@@ -16,7 +16,7 @@ import { detectRemoteApps } from "./remote-apps.ts";
 import { rustdeskId, rustdeskInstalled, setUpRustdesk } from "./rustdesk.ts";
 import { codeProblem, hashCode, type CodeKind } from "./screen-lock.ts";
 import { installService, isService, serviceStatus, servicePort, uninstallService, type ServiceKind } from "./service.ts";
-import { NodeDaemon, normalizeHubUrl, type NodeConfig } from "./daemon.ts";
+import { NodeDaemon, fullAccessAtStart, normalizeHubUrl, switchedFullAccess, type NodeConfig } from "./daemon.ts";
 import { expandHome, folderProblem } from "./agent-folders.ts";
 import { REPO_ROOT, RESTART_CODE, checkForUpdate, runUpdate, underKeeper, version, watchForUpdates } from "@bubble-ai/update";
 
@@ -50,6 +50,9 @@ Usage:
       Control screen sharing and its code on this computer.
   bubble-ai node files on|off
       Let agents you allowed use files in your home folder here (on unless turned off).
+  bubble-ai node full-access on|off
+      Let agents set to full access (or their app's own "Bypass permissions") run any command and
+      change any file on this computer. Off unless turned on here.
   bubble-ai node folders [add|remove <folder>]
       Folders agents may change with their own tools at "Can edit files", besides their working folders.
   Configure your own remote-desktop app outside Bubble AI.
@@ -67,6 +70,7 @@ Settings in DIR/node.json (all optional):
       Change how an ACP harness starts here, or add your own ACP agent.
   "vmEngine": "podman"     use Podman instead of Docker for VMs
   "shareFiles": false      what \`bubble-ai node files off\` sets
+  "allowFullAccess": true  what \`bubble-ai node full-access on\` sets
   "agentFolders": ["~/Projects/site"]   what \`bubble-ai node folders add\` sets
 `;
 
@@ -184,6 +188,21 @@ if (values.help || !cmd) {
     saved.shareFiles === false
       ? "Files are off. Agents can't find, read or change files on this computer. `bubble-ai node files on` to allow it."
       : "Files are on. Agents you allowed (in Bubble AI, on each agent's page) can find, read, copy and change files in your home folder here, and ask you before deleting any. `bubble-ai node files off` to stop it.",
+  );
+  if (what && what !== "on" && what !== "off") process.exit(1);
+} else if (cmd === "node" && sub === "full-access") {
+  // any file, any command: decided at the device; an agent's level in Bubble AI isn't enough by itself
+  const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
+  const what = positionals[2];
+  if (what === "on" || what === "off") {
+    Object.assign(saved, switchedFullAccess(what === "on"));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
+  }
+  console.log(
+    saved.allowFullAccess === true
+      ? "Full access is on. Agents set to it in Bubble AI can run any command and change any file on this computer, as you. `bubble-ai node full-access off` to stop it."
+      : "Full access is off. Every agent here is kept to its own folder. `bubble-ai node full-access on` to let the agents set to it run any command.",
   );
   if (what && what !== "on" && what !== "off") process.exit(1);
 } else if (cmd === "node" && sub === "folders") {
@@ -329,13 +348,20 @@ function run(cmd: string, args: string[]): boolean {
 /** Merges --hub, --token, --name and --allow-full-access into DIR/node.json; exits if hub or token is missing. */
 function saveNodeConfig(): NodeConfig {
   const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
+  const token = values.token ?? envVar("NODE_TOKEN") ?? saved.token ?? "";
+  // another token is another device: full access allowed for the last one isn't allowed for it
+  if (saved.token && token !== saved.token) {
+    delete saved.allowFullAccess;
+    delete saved.fullAccessOff;
+  }
+  if (values["allow-full-access"] && saved.fullAccessOff) console.log("Full access was turned off here, so --allow-full-access is ignored. `bubble-ai node full-access on` to allow it again.");
   const cfg: NodeConfig = {
     ...saved,
     hub: values.hub ?? envVar("HUB") ?? saved.hub ?? "",
-    token: values.token ?? envVar("NODE_TOKEN") ?? saved.token ?? "",
+    token,
     // "Mac.fios-router.home" → "Mac": the network's domain isn't part of the computer's name
     name: values.name ?? saved.name ?? (os.hostname().split(".")[0] || os.hostname()),
-    allowFullAccess: values["allow-full-access"] ?? saved.allowFullAccess ?? false,
+    allowFullAccess: fullAccessAtStart(values["allow-full-access"], saved),
     dir,
   };
   // --local: the hub on this computer hands over the connection once its first account exists
