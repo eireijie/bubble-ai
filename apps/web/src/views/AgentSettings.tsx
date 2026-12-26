@@ -24,6 +24,7 @@ import { useComputerMode } from "../computerMode.ts";
 import { setupNextStep } from "../components/AgentPanel.tsx";
 import { BackgroundTab, LibraryTab, MemoryTab, MoreTab, PART_PARENT, RecentRuns, RolePart, VoiceTab, profilePlace } from "./AgentProfile.tsx";
 import { BubbleLook, ComputerStage, EditAgent, ShortProfile } from "./AgentShort.tsx";
+import { commandsNote } from "./commandsNote.ts";
 
 export type NodeInfo = DeviceInfo;
 
@@ -565,20 +566,6 @@ export function accessScope(access: AccessLevel, name: string, p: AccessPlace): 
   if (access === "read-only") return `${name} reads files and asks before changing any.`;
   if (access === "edit") return `${name} can change files in ${folder}, and asks before changing anything else.${p.advanced ? ` (${path}; some AI tools can't hold to this strictly.)` : ""}`;
   return `${name} can change any file and run any command on ${p.device}, where its AI runs, if ${p.device} allows full access. If it doesn't, ${name} can edit files only.`;
-}
-
-/**
- * Why an agent can't run commands on the device it works on as it's set, and what allows it; null
- * when it can. Full access takes a yes at the device too, and on Windows Claude Code runs commands
- * only with it (elsewhere it keeps them to the agent's folder).
- */
-export function commandsNote(access: AccessLevel, harness: string, device: Pick<NodeInfo, "name" | "capabilities"> | undefined, inVm: boolean): string | null {
-  if (!device || inVm) return null;
-  const { fullAccess, platform } = device.capabilities ?? {};
-  if (access === "full" && fullAccess === false)
-    return `It can't run any command there yet. At ${device.name}, click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Allow Full Access on This Computer.`;
-  if (access === "edit" && harness === "claude-code" && platform === "win32") return `On Windows, Claude Code runs commands only in Bypass permissions${fullAccess ? "" : `, once ${device.name} allows it`}.`;
-  return null;
 }
 
 /** Harnesses Bubble AI can keep the person's own plugins out of. */

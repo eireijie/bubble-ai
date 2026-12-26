@@ -81,7 +81,10 @@ afterAll(async () => {
 
 describe("full access, switched at the device", () => {
   it("is off until someone there turns it on, and the agent hears how", async () => {
-    expect(hub.store.nodeCapabilities(desk)!.fullAccess).toBe(false);
+    const caps = hub.store.nodeCapabilities(desk)!;
+    expect(caps.fullAccess).toBe(false);
+    // what it's told depends on the system: here a Mac's, the next one a Windows PC's
+    hub.store.setNodeCapabilities(desk, { ...caps, platform: "darwin" });
     const run = await ask("run the test");
     expect(run.access).toBe("edit");
     expect(run.system).toMatch(/You're set to full access, but desk has it off\..*Allow Full Access on This Computer/);
