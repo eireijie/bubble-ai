@@ -4,8 +4,9 @@
  * on. At rest it holds one pose, turned up and to the right (the reference app's rest rotation), still: nothing drifts and
  * nothing blinks. When it is *playing* (the pointer is over it, a big bubble, a tap) it bridges to the idle
  * clips in 0.35 s and plays them in turn (B, B, D, B, A; just B for a small one): small authored turns, each
- * with its blinks, and the pointer's gaze on top (the body turns up to 18° and 14°, or 26° and 19° on shapes
- * that are not a ball, toward where the pointer is, measured in two bubble-widths). A blink is 0.26 s: the lids
+ * with its blinks, and the gaze on top. The pointer over it leads: the body turns up to 42° and 31° toward it, all the
+ * way by the bubble's own edge, and the clip fades to a slight sway while it looks. The box being typed in is a glance:
+ * 18° and 14° (26° and 19° on shapes that are not a ball) over two bubble-widths. A blink is 0.26 s: the lids
  * close over 95 ms, hold two frames, open over 131 ms. Back to rest it bridges again in 0.35 s.
  * Pure: no DOM, no clock (time is passed in, in ms).
  */
@@ -107,14 +108,20 @@ export const BLINK_MS = 260;
 /** how shut the eyes are (0 open … 1 shut) `ms` after a blink started */
 export const blinkAt = (ms: number) => blinkS(ms / 1000);
 
-/** how far the body turns toward a pointer 2 bubble-widths away: yaw and pitch (degrees) */
-export const GAZE = { ball: { yaw: 18, pitch: 14 }, other: { yaw: 26, pitch: 19 }, chase: { yaw: 34, pitch: 24 } };
-/** how much of the idle clip a chasing bubble keeps while it looks at the pointer: the clips turn up to 40°, more than any gaze */
-export const CHASE_SWAY = 0.12;
+/**
+ * how far the body turns, yaw and pitch (degrees): a glance at the box being typed in (by shape), and toward a pointer that
+ * leads (over the bubble or its row, or anywhere on the page for the onboarding bubble). Further than the reference app's 26
+ * and 19 (owner, 2026-12-26: "look even further"): the eyes come right up to the rim; past this the far one is a sliver
+ */
+export const GAZE = { ball: { yaw: 18, pitch: 14 }, other: { yaw: 26, pitch: 19 }, lead: { yaw: 42, pitch: 31 } };
+/** how much of the idle clip is kept while the pointer leads: the clips turn up to 40°, more than any gaze */
+export const LEAD_SWAY = 0.12;
+/** how far from the middle a look is all the way, in bubble-widths: a pointer over it is there by the bubble's own edge */
+export const REACH = { hover: 0.5, far: 2 };
 
-/** Where to look for a pointer (dx, dy px from the bubble's middle, y down), `width` px wide: each way −1…1 over two widths. */
-export function gaze(dx: number, dy: number, width: number): [number, number] {
-  const r = Math.max(width, 1) * 2;
+/** Where to look for a point (dx, dy px from the bubble's middle, y down), `width` px wide: each way −1…1 over `reach` widths. */
+export function gaze(dx: number, dy: number, width: number, reach = REACH.far): [number, number] {
+  const r = Math.max(width, 1) * reach;
   const c = (v: number) => Math.max(-1, Math.min(1, v));
   return [c(dx / r), c(-dy / r)];
 }
@@ -137,10 +144,14 @@ export interface Face {
   blinkT0: number;
   /** a tap plays it until then (ms) */
   playUntil: number;
-  /** the pointer's gaze, eased, and how far it holds it (0…1) */
+  /** the gaze, eased, and how far it holds it (0…1) */
   gx: number;
   gy: number;
   hold: number;
+  /** how far that gaze turns it (degrees), and how much the pointer leads (0…1: the clip fades) */
+  yaw: number;
+  pitch: number;
+  led: number;
   last: number;
   /** the pose it is in now (before the gaze) and with it */
   pose: Pose;
@@ -151,7 +162,7 @@ export interface Face {
 
 /** A face at rest. Each starts the sequence at its own clip so a row of bubbles never moves together. */
 export function freshFace(now: number, rand: () => number = Math.random): Face {
-  return { mode: "rest", from: [...REST_POSE], t0: now, seq: Math.floor(rand() * IDLE_SEQ.length) % IDLE_SEQ.length, clipT0: now, fired: 0, blinkT0: -1e9, playUntil: 0, gx: 0, gy: 0, hold: 0, last: now, pose: [...REST_POSE], out: [...REST_POSE], spin: 0 };
+  return { mode: "rest", from: [...REST_POSE], t0: now, seq: Math.floor(rand() * IDLE_SEQ.length) % IDLE_SEQ.length, clipT0: now, fired: 0, blinkT0: -1e9, playUntil: 0, gx: 0, gy: 0, hold: 0, yaw: 0, pitch: 0, led: 0, last: now, pose: [...REST_POSE], out: [...REST_POSE], spin: 0 };
 }
 
 const lerpPose = (a: Pose, b: Pose, e: number): Pose => [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e];
@@ -164,11 +175,11 @@ export function tapFace(f: Face, now: number) {
 }
 
 /**
- * One step. `playing`: the pointer is over it, or it is big, or tapped. `look`: where the pointer is (gaze()),
- * or null. `shape`: which shape (a ball turns less toward the pointer than the rest). `compact`: a small bubble.
- * `chase`: the pointer leads (the onboarding bubble): the clip fades to a slight sway while it looks, and never spins.
+ * One step. `playing`: the pointer is over it, or it is big, or tapped. `look`: where to look (gaze()), or null.
+ * `shape`: which shape (a ball glances less far than the rest). `compact`: a small bubble. `lead`: the pointer leads:
+ * the clip fades to a slight sway while it looks, and never spins.
  */
-export function faceStep(f: Face, now: number, playing: boolean, look: [number, number] | null, shape: BubbleShape, compact: boolean, chase = false) {
+export function faceStep(f: Face, now: number, playing: boolean, look: [number, number] | null, shape: BubbleShape, compact: boolean, lead = false) {
   const dt = Math.min(100, Math.max(0, now - f.last));
   f.last = now;
   const k = 1 - 0.86 ** (dt / (1000 / 60));
@@ -215,17 +226,23 @@ export function faceStep(f: Face, now: number, playing: boolean, look: [number, 
       f.pose = [...REST_POSE];
     }
   } else f.pose = [...REST_POSE];
-  // the gaze: eased toward the pointer while there is one, and held while it is playing
+  // the gaze: eased toward the point while there is one, and held while it is playing. From rest it starts on the point
+  // (the hold alone eases it in); after the point is gone it lets go of the look it had, so nothing jumps
   if (look && want) {
-    f.gx += (look[0] - f.gx) * k;
-    f.gy += (look[1] - f.gy) * k;
+    const g = lead ? GAZE.lead : EYES[shape].ball ? GAZE.ball : GAZE.other;
+    const e = f.hold === 0 ? 1 : k;
+    f.gx += (look[0] - f.gx) * e;
+    f.gy += (look[1] - f.gy) * e;
+    f.yaw += (g.yaw - f.yaw) * e;
+    f.pitch += (g.pitch - f.pitch) * e;
+    f.led += ((lead ? 1 : 0) - f.led) * e;
   }
   f.hold += ((look && want ? 1 : 0) - f.hold) * k;
   if (f.hold < 0.002 && !(look && want)) f.hold = 0;
-  const g = chase ? GAZE.chase : EYES[shape].ball ? GAZE.ball : GAZE.other;
-  const sway = chase ? 1 - (1 - CHASE_SWAY) * f.hold : 1;
-  if (chase) f.spin *= 1 - f.hold;
-  f.out = [f.pose[0] * sway + g.yaw * f.gx * f.hold, f.pose[1] * sway + g.pitch * f.gy * f.hold, f.pose[2] * sway];
+  const led = f.led * f.hold;
+  const sway = 1 - (1 - LEAD_SWAY) * led;
+  f.spin *= 1 - led;
+  f.out = [f.pose[0] * sway + f.yaw * f.gx * f.hold, f.pose[1] * sway + f.pitch * f.gy * f.hold, f.pose[2] * sway];
 }
 
 /** how shut the eyes are now */
