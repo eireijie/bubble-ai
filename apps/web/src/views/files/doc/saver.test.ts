@@ -217,6 +217,8 @@ describe("drafts on this device", () => {
     const full = { setItem: () => { throw new Error("quota"); }, removeItem: () => {} };
     expect(writeDraft("k", { text: "a", base: "", version: 1 }, full)).toBe(false);
     expect(readDraft("k", { getItem: () => "{oops" })).toBeNull();
+    // beta 7 kept only the last save, as plain text
+    expect(readDraft("k", { getItem: () => '{"text":"abc","base":"a","version":1,"sent":"ab"}' })?.sent).toEqual(["ab"]);
     expect(readDraft("k", { getItem: () => '{"text":1}' })).toBeNull();
   });
 });

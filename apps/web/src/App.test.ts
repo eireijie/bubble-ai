@@ -9,7 +9,7 @@ vi.mock("./views/BuddyView.tsx", () => ({ BuddyView: () => null }));
 beforeEach(() => {
   vi.mocked(api).mockReset().mockResolvedValue({});
   vi.mocked(setToken).mockReset();
-  vi.stubGlobal("window", {});
+  vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("navigator", {});
   vi.stubGlobal("location", { hash: "#/c/channel", reload: vi.fn() });
 });
@@ -23,7 +23,7 @@ describe("logout badges", () => {
     });
     if (kind === "clear" || kind === "failure") vi.stubGlobal("navigator", { clearAppBadge: badge });
     if (kind === "fallback") vi.stubGlobal("navigator", { setAppBadge: badge });
-    if (kind === "desktop") vi.stubGlobal("window", { wispDesktop: { setBadge: badge } });
+    if (kind === "desktop") vi.stubGlobal("window", Object.assign(new EventTarget(), { wispDesktop: { setBadge: badge } }));
     await logout();
     if (kind !== "unsupported") expect(badge).toHaveBeenCalledOnce();
     if (kind === "fallback" || kind === "desktop") expect(badge).toHaveBeenCalledWith(0);

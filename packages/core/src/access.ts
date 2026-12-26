@@ -189,7 +189,8 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
     .filter((r) => r.spec > 0)
     .sort((a, b) => depth(b.key) - depth(a.key) || b.spec - a.spec || Number(!!a.rule.builtin) - Number(!!b.rule.builtin) || MEMORY_LEVELS.indexOf(b.rule.level) - MEMORY_LEVELS.indexOf(a.rule.level));
   const soul = v.actor.kind === "agent" && v.soulLocked ? pathKey(soulPath(v.actor.id)) : null;
-  // the one that made it, the one that made that, and so on, each by its own rules
+  // the one that made it, as far as that one gets, and every maker above it by its own rules alone
+  const maker = v.maker && accessChecker(v.maker, rules);
   const above: ((path: string) => Decision)[] = [];
   for (let m = v.maker; m; m = m.maker) above.push(accessChecker({ ...m, maker: undefined }, rules));
   return (path) => {
@@ -204,16 +205,20 @@ export function accessChecker(v: Viewer, rules: AccessRule[]): (path: string) =>
     if (v.actor.kind === "agent" && level === "manage") level = "edit";
     if (v.role === "guest" && atLeast(level, "edit")) level = "read";
     if (soul && p === soul && atLeast(level, "edit")) level = "read";
-    // what a rule for all agents opens to it goes no further than its maker, and where a person named its
-    // maker, or the role its maker has, that holds for it too. A rule naming the agent itself or its own
-    // role, and its own teams' folders, stand.
-    if (hit.rule.subject.kind !== "agent")
-      for (const maker of above) {
-        const cap = maker(path);
-        const by = cap.rule?.subject.kind;
-        const named = by === "agent" || (by === "role" && hit.rule.subject.kind !== "role");
-        if ((named || hit.rule.subject.kind === "all_agents") && atLeast(level, cap.level)) level = cap.level;
-        if (named) break;
+    // What a rule for all agents opens to it goes no further than its maker. Where a person named one of its
+    // makers, that holds for it too, and so does a role a maker has unless it has one of its own: the nearest
+    // of each. A rule naming the agent itself stands, and so do its own teams' folders.
+    const kind = hit.rule.subject.kind;
+    const cap = (d: Decision) => void (atLeast(level, d.level) && (level = d.level));
+    if (kind === "all_agents" && maker) cap(maker(path));
+    let role = kind === "role";
+    if (kind !== "agent")
+      for (const check of above) {
+        const d = check(path);
+        const by = d.rule?.subject.kind;
+        if (by === "agent" || (by === "role" && !role)) cap(d);
+        if (by === "agent") break;
+        role ||= by === "role";
       }
     return { level, rule: hit.rule };
   };

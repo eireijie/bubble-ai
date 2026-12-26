@@ -13,3 +13,17 @@ export function startAfresh(): void {
   for (const going of ["beforeunload", "pagehide"]) window.addEventListener(going, (e) => e.stopImmediatePropagation(), true);
   location.reload();
 }
+
+/**
+ * Another window of this browser signed in or out, or went to another workspace. This one goes along:
+ * staying, it would show one workspace while everything it saves, moves or deletes goes to the other.
+ * What wasn't saved here is kept on this device, for that workspace.
+ */
+export function followOtherWindows(): void {
+  window.addEventListener("storage", (e) => {
+    // the desk buddy follows by itself
+    if (e.key !== "wisp.token" || e.oldValue === e.newValue || location.hash.startsWith("#/buddy")) return;
+    if (e.oldValue && e.newValue) location.hash = "#/";
+    startAfresh();
+  });
+}

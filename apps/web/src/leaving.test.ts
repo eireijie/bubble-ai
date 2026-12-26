@@ -1,6 +1,7 @@
 /** Going to another workspace, or signing out, with something still unsaved. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, getToken } from "./api.ts";
+import { followOtherWindows } from "./leaving.ts";
 import { logout } from "./logout.ts";
 import { switchOrg } from "./orgs.ts";
 
@@ -96,6 +97,35 @@ describe("a sign-in the server no longer knows", () => {
     answer = () => ({ status: 401, body: { error: "sign in" } });
     await expect(api("PUT", "/api/vault/note", {}, { headers: { authorization: "Bearer acme" } })).rejects.toThrow("sign in");
     expect(getToken()).toBe("globex");
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
+describe("another window", () => {
+  const elsewhere = (key: string, oldValue: string | null, newValue: string | null) => page.dispatchEvent(Object.assign(new Event("storage"), { key, oldValue, newValue }));
+
+  it("went to another workspace: this one goes too, whatever is unsaved here", () => {
+    followOtherWindows();
+    writing(false);
+    elsewhere("wisp.theme", "light", "dark");
+    expect(reload).not.toHaveBeenCalled();
+    elsewhere("wisp.token", "acme", "globex");
+    expect(reload).toHaveReturnedWith(true);
+    // the note that was open belongs to the other one
+    expect(location.hash).toBe("#/");
+  });
+
+  it("signed in or out: this one does too, where it is", () => {
+    followOtherWindows();
+    elsewhere("wisp.token", "acme", null);
+    expect(reload).toHaveBeenCalledOnce();
+    expect(location.hash).toBe("#/vault/shared/Plans.md");
+  });
+
+  it("leaves the desk buddy alone: it follows by itself", () => {
+    location.hash = "#/buddy";
+    followOtherWindows();
+    elsewhere("wisp.token", "acme", "globex");
     expect(reload).not.toHaveBeenCalled();
   });
 });

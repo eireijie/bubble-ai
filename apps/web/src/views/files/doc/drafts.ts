@@ -5,8 +5,10 @@ export const draftKeyFor = (userId: string, fileId: string) => `wisp.files.draft
 
 export function readDraft(key: string, store: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): Draft | null {
   try {
-    const d = JSON.parse(store?.getItem(key) ?? "null") as Draft | null;
-    return d && typeof d.text === "string" && typeof d.base === "string" && typeof d.version === "number" ? d : null;
+    const d = JSON.parse(store?.getItem(key) ?? "null") as (Omit<Draft, "sent"> & { sent?: string | string[] }) | null;
+    if (!d || typeof d.text !== "string" || typeof d.base !== "string" || typeof d.version !== "number") return null;
+    // beta 7 kept only the last save, as plain text
+    return { ...d, sent: typeof d.sent === "string" ? [d.sent] : d.sent };
   } catch {
     return null;
   }
