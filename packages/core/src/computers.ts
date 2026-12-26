@@ -97,6 +97,8 @@ export const DeviceCapabilities = z.object({
   paused: z.boolean().optional(),
   /** someone at the device allowed full access (`--allow-full-access`): agents may run commands on it */
   fullAccess: z.boolean().optional(),
+  /** someone at the device allowed commands started from Bubble AI there: terminals, their own command apps, checks */
+  ownCommands: z.boolean().optional(),
   /**
    * Agents its owner allowed may use the files in its home folder (find, read, copy, change, delete),
    * with or without its screen on. On unless someone at the device turned it off (`bubble-ai node
@@ -227,6 +229,13 @@ export const ComputerAction = z.discriminatedUnion("action", [
 export const SCREEN_OFF_HOW = "Turn it on at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Let Me Use This Screen from Bubble AI. Without the app: bubble-ai node screen on";
 /** The same for pausing: the app's switch first. */
 export const PAUSED_HOW = "Resume it at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and untick Pause Agents on This Computer. Without the app: bubble-ai node resume";
+/**
+ * Commands someone starts from Bubble AI rather than an agent: a terminal, their own command app, a
+ * project's checks. Said when they're off on a device; the web app looks for these words to offer the yes.
+ */
+export const OWN_COMMANDS_OFF = "Commands from Bubble AI are off";
+/** How its owner turns them on: only at the device, since a stolen sign-in could ask for them too. */
+export const OWN_COMMANDS_HOW = "Turn them on at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Let Me Run Commands from Bubble AI. Without the app: bubble-ai node commands on";
 /** The same for full access (any file, any command), for the agents set to it: only someone at the device can say yes. */
 export const FULL_ACCESS_HOW = "Turn it on at that computer: click the Bubble AI icon in the menu bar (the system tray on Windows) and choose Allow Full Access on This Computer. Without the app: bubble-ai node full-access on";
 

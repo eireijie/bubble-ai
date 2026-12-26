@@ -76,7 +76,7 @@ beforeAll(async () => {
   nodeToken = token;
   nodeDir = path.join(dir, "node");
   await owner.request("POST", "/api/agents", { handle: "bolt", name: "Bolt", harness: "custom", nodeId: node.id });
-  daemon = new NodeDaemon({ hub: url, token, name: "box", dir: nodeDir }, (m) => logs.push(m), { custom: fake });
+  daemon = new NodeDaemon({ hub: url, token, name: "box", dir: nodeDir, ownCommands: true }, (m) => logs.push(m), { custom: fake });
   daemon.start();
   await waitFor(async () => (await owner.agents()).find((a) => a.status === "online"));
 });

@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld("wispDesktop", {
   setTitleBarColors: (bg, fg) => ipcRenderer.send("titlebar:colors", bg, fg),
   focus: () => ipcRenderer.send("desktop:focus"),
   info: () => ipcRenderer.invoke("desktop:info"),
+  /** ask, in the app's own window, to allow commands from Bubble AI on this computer; true once they are */
+  allowCommands: () => ipcRenderer.invoke("commands:allow"),
   connectDevice: (claim) => ipcRenderer.invoke("desktop:connect-device", claim),
   /** save a file into Downloads; resolves to the name it got there, or null */
   saveFile: (name, bytes) => ipcRenderer.invoke("file:save", name, bytes),

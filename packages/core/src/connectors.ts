@@ -121,6 +121,24 @@ export function fillTemplate(s: string, env: Record<string, string>): string {
   return s.replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (m, k: string) => env[k] ?? m);
 }
 
+/**
+ * Is this command one of Bubble AI's own apps (CONNECTOR_CATALOG), as it ships it? Its command and
+ * arguments exactly, and only the values it asks for: any other variable (NODE_OPTIONS) could make it
+ * run something else. A device starts these without asking; the rest take a yes there.
+ */
+export function builtInCommand(spec: Pick<ConnectorSpec, "command" | "args" | "env">): boolean {
+  const env = spec.env ?? {};
+  return CONNECTOR_CATALOG.some(
+    (e) =>
+      e.kind === "mcp-stdio" && e.command === spec.command && Object.keys(env).every((k) => e.fields?.some((f) => f.key === k)) &&
+      JSON.stringify((e.args ?? []).map((a) => fillTemplate(a, env))) === JSON.stringify(spec.args ?? []),
+  );
+}
+
+/** Variables that change what a program loads or runs when it starts, so a saved key can't be one. */
+const START_VARS = /^(?:PATH|HOME|USERPROFILE|SHELL|COMSPEC|PATHEXT|ENV|ZDOTDIR|IFS|EDITOR|VISUAL|PAGER|BROWSER|PROMPT_COMMAND|NODE_(?:OPTIONS|PATH|EXTRA_CA_CERTS)|ELECTRON_.*|BASH_.*|LD_.*|DYLD_.*|PYTHON.*|PERL.*|RUBY.*|JAVA_.*|JDK_.*|_JAVA_OPTIONS|GIT_.*|SSH_.*|NPM_CONFIG_.*|PIP_.*|UV_.*|CLAUDE_.*|CODEX_HOME|BUBBLE_.*|WISP_.*|WARREN_.*)$/i;
+export const changesHowProgramsStart = (name: string) => START_VARS.test(name);
+
 /** How a harness talks to Bubble AI: from the harness list, "acp" for acp:<name> ones, else "mcp". */
 function harnessProtocol(harnessId: string): "native" | "acp" | "mcp" {
   return harnessInfo(harnessId)?.protocol ?? (harnessId.startsWith("acp:") ? "acp" : "mcp");

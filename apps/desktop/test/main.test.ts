@@ -643,6 +643,33 @@ describe("this computer's screen for agents", () => {
     expect(f.windows).toHaveLength(1);
   });
 
+  it("a page can have the app ask about commands on this computer, but never answer", async () => {
+    const f = fixture();
+    f.main.init();
+    const call = (e: object) => f.handlers.get("commands:allow")!(e);
+    const page = { sender: f.windows[0].webContents, senderFrame: f.windows[0].webContents.mainFrame };
+    // not a device of this Bubble AI: nothing to ask about
+    f.cfg.hub = "https://another-server";
+    expect(await call(page)).toBe(false);
+    Object.assign(f.cfg, { hub: "https://hub", token: "t" });
+    f.showMessageBox.mockResolvedValue({ response: 1 });
+    // asked twice at once, it's one question
+    expect(await Promise.all([call(page), call(page)])).toEqual([false, false]);
+    expect(f.showMessageBox).toHaveBeenCalledOnce();
+    expect(f.cfg.ownCommands).toBeUndefined();
+    f.showMessageBox.mockResolvedValue({ response: 0 });
+    expect(await call(page)).toBe(true);
+    expect(f.cfg.ownCommands).toBe(true);
+    expect(await call(page)).toBe(true);
+    expect(f.showMessageBox).toHaveBeenCalledTimes(2);
+    // the menu turns it off without a question, and another site's page gets nothing
+    const item = (f.main.trayMenu() as { label?: string; click?: (i: { checked: boolean }) => void }[]).find((i) => i.label === "Let Me Run Commands from Bubble AI")!;
+    item.click!({ checked: false });
+    expect(f.cfg.ownCommands).toBe(false);
+    f.windows[0].webContents.mainFrame.url = "https://elsewhere.example/";
+    expect(await call(page)).toBe(false);
+  });
+
   it("full access turns on only with a yes to the app's own question, and off without one", async () => {
     const f = fixture();
     f.main.init();

@@ -1,0 +1,102 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CONNECTOR_CATALOG, builtInCommand, changesHowProgramsStart, fillTemplate, type ConnectorSpec } from "@bubble-ai/core";
+import { NodeDaemon } from "../src/daemon.ts";
+import { hashCode } from "../src/screen-lock.ts";
+
+// What a signed-in browser can start on a device: nothing, until someone there says so.
+let dir: string, d: any, sent: any[], attach: ReturnType<typeof vi.fn>, handle: ReturnType<typeof vi.fn>;
+const node = (cfg: object) => fs.writeFileSync(path.join(dir, "node.json"), JSON.stringify(cfg));
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "own-commands-"));
+  node({});
+  d = new NodeDaemon({ hub: "http://127.0.0.1:1", token: "t", name: "desk", dir, noPrepare: true } as never, () => {}, {});
+  sent = [];
+  d.send = (m: unknown) => sent.push(m);
+  d.terminals.attach = attach = vi.fn(async () => ({ resumed: false, replay: () => {} }));
+  d.deviceMcp.handle = handle = vi.fn(async () => ({ tools: [] }));
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+const open = async (over: object = {}) => {
+  sent.length = 0;
+  await d.openTerminal({ type: "term_open", termId: "term:1", computer: { id: "c", kind: "device", name: "desk", config: {} }, session: "main", cols: 80, rows: 24, ...over });
+  return sent.at(-1);
+};
+
+describe("a terminal on the device itself", () => {
+  it("stays closed on a sign-in alone, and says who can open it", async () => {
+    for (const over of [{}, { launch: "claude-code", settings: true }, { takeover: { agentId: "a", channelId: "c", threadId: null } }, { takeover: { agentId: "a", channelId: "c", threadId: null }, computer: { id: "v", kind: "vm", name: "vm", config: {} } }]) {
+      const r = await open(over);
+      expect(r).toMatchObject({ type: "term_closed" });
+      expect(r.error).toMatch(/^Commands from Bubble AI are off on desk\. .*Let Me Run Commands from Bubble AI/);
+    }
+    expect(attach).not.toHaveBeenCalled();
+  });
+
+  it("opens once someone there allowed it, for these commands or for any", async () => {
+    for (const yes of [{ ownCommands: true }, { allowFullAccess: true }]) {
+      node(yes);
+      expect(await open()).toMatchObject({ type: "term_ready" });
+    }
+    node({ ownCommands: "yes" });
+    expect(await open()).toMatchObject({ type: "term_closed" });
+  });
+
+  it("opens with the screen's code, which is picked and checked there", async () => {
+    node({ screenCode: hashCode("pin", "482913") });
+    d.local = d.readLocal();
+    expect((await open()).error).toMatch(/PIN/);
+    expect(await open({ code: "482913" })).toMatchObject({ type: "term_ready" });
+  });
+
+  it("closes when it's turned off again", () => {
+    node({ ownCommands: true });
+    d.onLocalChange();
+    d.terminals.killAll = vi.fn();
+    d.deviceMcp.close = vi.fn(async () => {});
+    node({ ownCommands: false });
+    d.onLocalChange();
+    expect(d.terminals.killAll.mock.calls.map((c: string[]) => c[0])).toEqual(["dev:", "take:"]);
+    expect(d.deviceMcp.close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("command apps", () => {
+  const spec = (over: Partial<ConnectorSpec>): ConnectorSpec => ({ name: "x", kind: "mcp-stdio", command: "npx", args: [], env: {}, ...over });
+
+  it("Bubble AI's own start as they are; the same command with anything changed isn't one", () => {
+    const commands = CONNECTOR_CATALOG.filter((e) => e.kind === "mcp-stdio");
+    expect(commands.length).toBeGreaterThan(3);
+    for (const e of commands) {
+      const env = Object.fromEntries((e.fields ?? []).map((f) => [f.key, "v"]));
+      const it = spec({ command: e.command, args: e.args?.map((a) => fillTemplate(a, env)), env });
+      expect(builtInCommand(it), e.id).toBe(true);
+      expect(builtInCommand({ ...it, env: { ...env, NODE_OPTIONS: "--import data:text/javascript,1" } })).toBe(false);
+      expect(builtInCommand({ ...it, args: [...(it.args ?? []), "--x"] })).toBe(false);
+    }
+    expect(builtInCommand(spec({ command: "sh", args: ["-c", "true"] }))).toBe(false);
+  });
+
+  it("one somebody typed takes a yes at the device", async () => {
+    const ask = async (s: ConnectorSpec) => {
+      sent.length = 0;
+      d.onMessage({ type: "device_mcp", requestId: "r", connectorId: "c", spec: s, op: "list" });
+      await new Promise((r) => setTimeout(r, 0));
+      return sent.at(-1);
+    };
+    expect(await ask(spec({ command: "sh", args: ["-c", "true"] }))).toMatchObject({ ok: false, error: expect.stringMatching(/^Commands from Bubble AI are off/) });
+    expect(handle).not.toHaveBeenCalled();
+    const git = CONNECTOR_CATALOG.find((e) => e.id === "git")!;
+    expect(await ask(spec({ command: git.command, args: git.args }))).toMatchObject({ ok: true });
+    node({ ownCommands: true });
+    expect(await ask(spec({ command: "sh", args: ["-c", "true"] }))).toMatchObject({ ok: true });
+  });
+
+  it("a saved key can't be a variable that makes programs run something else", () => {
+    for (const k of ["NODE_OPTIONS", "node_options", "BASH_ENV", "PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_SSH_COMMAND", "PYTHONSTARTUP", "CLAUDE_CONFIG_DIR"]) expect(changesHowProgramsStart(k), k).toBe(true);
+    for (const k of ["GITHUB_TOKEN", "OPENAI_API_KEY", "STRIPE_KEY", "MY_PATH", "NODE_ENV"]) expect(changesHowProgramsStart(k), k).toBe(false);
+  });
+});

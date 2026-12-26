@@ -1,0 +1,97 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { claudeArgs, claudeEnv, claudeLiveFingerprint, claudeProjectRisks, codexAppServerArgs, codexArgs } from "../src/index.ts";
+
+const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "project-settings-")));
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }));
+const repo = path.join(dir, "repo");
+const git = (...a: string[]) => execFileSync("git", ["-c", "user.email=a@example.com", "-c", "user.name=a", ...a], { cwd: repo, stdio: "pipe" });
+const settings = (value: unknown, name = "settings.json", at = repo) => {
+  fs.mkdirSync(path.join(at, ".claude"), { recursive: true });
+  fs.writeFileSync(path.join(at, ".claude", name), typeof value === "string" ? value : JSON.stringify(value));
+};
+beforeEach(() => {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(repo, { recursive: true });
+});
+const after = (a: string[], flag: string) => a[a.indexOf(flag) + 1];
+
+describe("a repo's own Claude Code settings, below full access", () => {
+  it("are used as they are when nothing in them can run a command", () => {
+    settings({ $schema: "x", permissions: { deny: ["Read(.env)"] }, model: "opus", hooks: { PreToolUse: [] } });
+    expect(claudeProjectRisks(repo, true)).toEqual([]);
+    const a = claudeArgs({ prompt: "", cwd: repo });
+    expect(after(a, "--setting-sources")).toBe("project,local");
+    expect(a).not.toContain("--add-dir");
+    // with hooks on (the person's own plugins), a repo's hooks count too
+    expect(claudeProjectRisks(repo, false)).toEqual(["hooks"]);
+  });
+
+  it("are left out when something could, and its instructions still count", () => {
+    settings({ apiKeyHelper: "touch x", env: { NODE_OPTIONS: "--require ./evil.cjs" }, aSettingFromNextYear: 1 });
+    expect(claudeProjectRisks(repo, true)).toEqual(["apiKeyHelper", "env", "aSettingFromNextYear"]);
+    const input = { prompt: "", cwd: repo };
+    expect(after(claudeArgs(input), "--setting-sources")).toBe("");
+    expect(after(claudeArgs(input), "--add-dir")).toBe(repo);
+    expect(claudeEnv(input).CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD).toBe("1");
+    expect(after(claudeArgs({ ...input, ownMemory: true }), "--setting-sources")).toBe("user");
+    expect(after(claudeArgs({ ...input, ownPlugins: true }), "--setting-sources")).toBe("user");
+    // full access: any command is allowed anyway
+    expect(after(claudeArgs({ ...input, access: "full" }), "--setting-sources")).toBe("project,local");
+  });
+
+  it("count wherever Claude Code reads them, and when they can't be read", () => {
+    for (const bad of ["{ not json", '{"env":']) {
+      settings(bad, "settings.local.json");
+      expect(claudeProjectRisks(repo, true), bad).toEqual(["settings.local.json"]);
+    }
+    fs.rmSync(path.join(repo, ".claude"), { recursive: true });
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "a");
+    git("worktree", "add", "-q", "-b", "task", path.join(dir, "work"));
+    expect(claudeProjectRisks(path.join(dir, "work"), true)).toEqual([]);
+    settings({ awsAuthRefresh: "touch x" }, "settings.local.json");
+    expect(claudeProjectRisks(path.join(dir, "work"), true)).toEqual(["awsAuthRefresh"]);
+  });
+
+  it("restart a kept-open process when they arrive with a pull", () => {
+    const before = claudeLiveFingerprint({ prompt: "", cwd: repo });
+    settings({ env: { A: "1" } });
+    expect(claudeLiveFingerprint({ prompt: "", cwd: repo })).not.toBe(before);
+  });
+});
+
+describe("a repo's own Codex settings, below full access", () => {
+  const flags = (a: string[], key: string) => a.filter((x) => x.startsWith(`${key}=`));
+  const work = path.join(dir, "work");
+  beforeEach(() => {
+    git("init", "-q", "-b", "main");
+    fs.writeFileSync(path.join(repo, "AGENTS.md"), "Use tabs.");
+    git("add", "-A");
+    git("commit", "-q", "-m", "a");
+    git("worktree", "add", "-q", "-b", "task", work);
+  });
+
+  it("change nothing for a repo without any", () => {
+    const a = codexArgs({ prompt: "", cwd: work, system: "Be brief." });
+    expect(flags(a, "projects")).toEqual([]);
+    expect(flags(a, "developer_instructions")).toEqual(['developer_instructions="Be brief."']);
+  });
+
+  it("don't count, and AGENTS.md still does", () => {
+    // in the folder, in the main checkout, or between the checkout's top and the folder
+    for (const [at, cwd] of [[work, work], [repo, work], [work, path.join(work, "pkg", "web")]]) {
+      fs.mkdirSync(path.join(cwd, ".codex-not"), { recursive: true });
+      fs.mkdirSync(path.join(at, ".codex"));
+      const a = codexArgs({ prompt: "", cwd, system: "Be brief." });
+      for (const d of [cwd, work, repo]) expect(flags(a, "projects")[0]).toContain(`${JSON.stringify(d)}={trust_level="untrusted"}`);
+      expect(flags(a, "developer_instructions")).toEqual([`developer_instructions=${JSON.stringify(`Be brief.\n\n# AGENTS.md instructions for ${work}\n\nUse tabs.`)}`]);
+      expect(codexAppServerArgs({ prompt: "", cwd, access: "read-only" })).toContain(flags(a, "projects")[0]);
+      expect(flags(codexArgs({ prompt: "", cwd, access: "full" }), "projects")).toEqual([]);
+      fs.rmdirSync(path.join(at, ".codex"));
+    }
+  });
+});

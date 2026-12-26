@@ -5,6 +5,7 @@ import path from "node:path";
 import { DEVICE_TEXT_MAX, MAX_TRANSFER_BYTES, type DeviceDeleted, type DeviceListing, type DeviceSearch, type DeviceText } from "@bubble-ai/core";
 import { holdsAppSettings, writeChecked } from "@bubble-ai/mcp/src/save-dirs.ts";
 import { ActionError, has } from "./driver.ts";
+import { RUNS_BY_ITSELF, runsByItself } from "./runs-by-itself.ts";
 import { insideHome } from "./transfer.ts";
 
 /**
@@ -90,10 +91,17 @@ export function deviceFiles(home = os.homedir(), opts: DeviceFilesOptions = {}):
     if (await isOwn(real)) throw new ActionError(OWN_FOLDER);
     return real;
   };
+  /** A path that may be changed: not one that runs by itself. An agent's own working folder is under .bubble-ai, and stays open. */
+  const changeable = async (p: string) => {
+    const { state } = await own();
+    if (state.some((d) => under(same(p), d) && agentsWork(path.relative(d, same(p))))) return;
+    if (runsByItself(path.relative(await fs.realpath(home).catch(() => home), p))) throw new ActionError(RUNS_BY_ITSELF);
+  };
   /** Write to a path `inside` gave, checked again on the open file (see writeChecked). */
   const save = async (p: string, data: string | Uint8Array, replace: boolean) => {
+    await changeable(p);
     await fs.mkdir(path.dirname(p), { recursive: true });
-    await writeChecked(p, data, async (at) => void (await inside(at)), { replace }).catch((e: NodeJS.ErrnoException) => {
+    await writeChecked(p, data, async (at) => changeable(await inside(at)), { replace }).catch((e: NodeJS.ErrnoException) => {
       throw e instanceof ActionError || e.code ? e : new ActionError(e.message);
     });
   };

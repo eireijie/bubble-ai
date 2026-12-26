@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { MAX_TRANSFER_BYTES, POSIX_FILES, expandHome, parseListing, sortEntries, type FileEntry, type FolderListing } from "@bubble-ai/core";
 import { ActionError, exec, has, type ExecResult } from "./driver.ts";
+import { RUNS_BY_ITSELF, runsByItself } from "./runs-by-itself.ts";
 
 /** A computer's clipboard (text). */
 export interface Clipboard {
@@ -116,6 +117,7 @@ export function localFiles(home = os.homedir()): Files {
     },
     async write(folder, name, data) {
       const dir = await inside(folder, false);
+      if (runsByItself(path.relative(await fs.realpath(home), path.join(dir, name)))) throw new ActionError(RUNS_BY_ITSELF);
       await fs.mkdir(dir, { recursive: true });
       const ext = path.extname(name);
       const base = ext && ext !== name ? name.slice(0, -ext.length) : name;
@@ -126,6 +128,7 @@ export function localFiles(home = os.homedir()): Files {
     },
     async mkdir(folder, name) {
       const target = path.join(await inside(folder), name);
+      if (runsByItself(path.relative(await fs.realpath(home), target))) throw new ActionError(RUNS_BY_ITSELF);
       if (await exists(target)) throw new ActionError(`${name} already exists`);
       await fs.mkdir(target);
       return target;

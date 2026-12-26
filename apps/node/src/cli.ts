@@ -52,6 +52,9 @@ Usage:
   bubble-ai node full-access on|off
       Let agents set to full access (or their app's own "Bypass permissions") run any command and
       change any file on this computer. Off unless turned on here.
+  bubble-ai node commands on|off
+      Let you start commands here from Bubble AI: terminals, command apps you add, a project's checks.
+      Off unless turned on here.
   bubble-ai node folders [add|remove <folder>]
       Folders agents may change with their own tools at "Can edit files", besides their working folders.
   bubble-ai node rustdesk [off]
@@ -72,6 +75,7 @@ Settings in DIR/node.json (all optional):
   "noScreen": true         never offer this device's own screen, even if shareScreen is on
   "shareFiles": false      what \`bubble-ai node files off\` sets
   "allowFullAccess": true  what \`bubble-ai node full-access on\` sets
+  "ownCommands": true      what \`bubble-ai node commands on\` sets
   "agentFolders": ["~/Projects/site"]   what \`bubble-ai node folders add\` sets
 `;
 
@@ -204,6 +208,21 @@ if (values.help || !cmd) {
     saved.allowFullAccess === true
       ? "Full access is on. Agents set to it in Bubble AI can run any command and change any file on this computer, as you. `bubble-ai node full-access off` to stop it."
       : "Full access is off. Every agent here is kept to its own folder. `bubble-ai node full-access on` to let the agents set to it run any command.",
+  );
+  if (what && what !== "on" && what !== "off") process.exit(1);
+} else if (cmd === "node" && sub === "commands") {
+  // whoever is signed in as its owner could ask for these, so the yes is given here
+  const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
+  const what = positionals[2];
+  if (what === "on" || what === "off") {
+    saved.ownCommands = what === "on";
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(configFile, JSON.stringify(saved, null, 2), { mode: 0o600 });
+  }
+  console.log(
+    saved.ownCommands === true
+      ? "Commands from Bubble AI are on. You can open a terminal here, use command apps you added and run a project's checks. `bubble-ai node commands off` to stop it."
+      : `Commands from Bubble AI are off here${saved.allowFullAccess === true ? ", but full access is on, which allows them too" : ""}. \`bubble-ai node commands on\` to allow terminals, command apps you add and a project's checks.`,
   );
   if (what && what !== "on" && what !== "off") process.exit(1);
 } else if (cmd === "node" && sub === "folders") {
@@ -444,10 +463,11 @@ function run(cmd: string, args: string[]): boolean {
 function saveNodeConfig(): NodeConfig {
   const saved: Partial<NodeConfig> = fs.existsSync(configFile) ? JSON.parse(fs.readFileSync(configFile, "utf8")) : {};
   const token = values.token ?? envVar("NODE_TOKEN") ?? saved.token ?? "";
-  // another token is another device: full access allowed for the last one isn't allowed for it
+  // another token is another device: what was allowed for the last one isn't allowed for it
   if (saved.token && token !== saved.token) {
     delete saved.allowFullAccess;
     delete saved.fullAccessOff;
+    delete saved.ownCommands;
   }
   if (values["allow-full-access"] && saved.fullAccessOff) console.log("Full access was turned off here, so --allow-full-access is ignored. `bubble-ai node full-access on` to allow it again.");
   const cfg: NodeConfig = {
