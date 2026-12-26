@@ -132,10 +132,16 @@ describe("a private note asked for by another spelling", () => {
     await api("POST", "/api/vault/move", { from: `people/${ana.id}/Old name.md`, to: `people/${ana.id}/New name.md` }, ana.token);
     const links = (await api("GET", `/api/vault/history?path=${encodeURIComponent("shared/Café links.md")}`, undefined, ben.token)).data.map((e: any) => e.message);
     expect(links).toEqual(["Update shared/Café links.md", "Update shared/Café links.md"]);
-    const changes = (await api("GET", "/api/vault/changes?limit=200", undefined, ben.token)).data;
+    await api("PUT", "/api/vault/note", { path: `people/${ana.id}/Fire "Ben".md`, content: "one two three" }, ana.token);
+    await api("POST", "/api/vault/move", { from: `people/${ana.id}/Fire "Ben".md`, to: "shared/Handbook.md" }, ana.token);
+    const newest = (await api("GET", "/api/vault/changes?limit=1", undefined, ben.token)).data;
+    expect(newest).toMatchObject([{ message: "Update shared/Handbook.md", files: [{ path: "shared/Handbook.md" }] }]);
+    expect(JSON.stringify(newest)).not.toMatch(/Fire|from/);
+    await api("DELETE", "/api/vault/note?path=shared/Handbook.md", undefined, ana.token);
+    const changes = (await api("GET", "/api/vault/changes?limit=200", undefined, ben.token)).data.slice(2);
     expect(JSON.stringify(changes)).not.toContain(ana.id);
     expect(changes[0]).toMatchObject({ message: "Update shared/Café links.md", files: [{ path: "shared/Café links.md", change: "modified" }] });
-    expect((await api("GET", "/api/vault/changes?limit=1", undefined, ana.token)).data[0].message).toContain("New name.md and update links in 1 note");
+    expect((await api("GET", "/api/vault/changes?limit=4", undefined, ana.token)).data[3].message).toContain("New name.md and update links in 1 note");
     expect((await api("GET", `/api/vault/at?path=${moved}&rev=${hers[1].hash}`, undefined, ana.token)).data.content).toContain("Ben again");
     expect((await api("GET", `/api/vault/at?path=${moved}&rev=${hers[1].hash}`, undefined, ben.token)).status).toBe(404);
   });

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, statSync, watch as watchDir, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, unlinkSync, watch as watchDir, writeFileSync, type FSWatcher } from "node:fs";
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -19,6 +19,8 @@ export const noteVersion = (content: string) => parseInt(createHash("sha256").up
 
 /** Folders that belong to tools (.git, .obsidian, .trash), never notes; also with something invisible before the dot, which some disks skip. */
 export const isHiddenPath = (p: string) => p.replace(/\\/g, "/").split("/").some((s) => /^\p{Cf}*\./u.test(s));
+
+const isNote = (p: string) => p.toLowerCase().endsWith(".md");
 
 export interface NoteMeta {
   path: string; // vault-relative, forward slashes, ends in .md
@@ -431,7 +433,8 @@ export class Vault {
     const p = notePath(rel);
     await this.saving([p], async () => {
       try {
-        await fs.unlink(this.resolve(p));
+        // at once with taking it off the list: a save in between would leave a note that isn't listed
+        unlinkSync(this.resolve(p));
       } catch {
         throw new VaultError("note not found", 404);
       }
@@ -758,14 +761,12 @@ export class Vault {
     const out: (HistoryEntry & { path: string })[] = [];
     for (let moved = true; moved; ) {
       moved = false;
-      const { stdout } = await this.git(["log", `-n${limit - out.length}`, "-z", "--format=%x1e%H%x1f%an%x1f%aI%x1f%s%x1f", "--name-status", "--no-renames", ...(allow ? ["--full-diff"] : []), from, "--", name]);
-      for (const commit of stdout.split("\x1e").filter((c) => c.trim())) {
-        const [hash, author, date, message, list] = commit.split("\x1f");
-        const files = list.replace(/^[\0\n]+/, "").split("\0");
-        const made = files.some((f, i) => i % 2 && f === name && files[i - 1] === "A");
+      const commits = await this.log([`-n${limit - out.length}`, "--no-renames", ...(allow ? ["--full-diff"] : []), from, "--", name]);
+      for (const { files, hash, ...commit } of commits) {
+        const made = files.some((f) => f.path === name && f.status === "A");
         // a message can name the other notes in it, or what this one was called
-        const open = !allow || files.every((f, i) => !(i % 2) || !f.toLowerCase().endsWith(".md") || allow(f));
-        out.push({ hash, author: this.credit(hash, author), date, message: open ? message : `${made ? "Add" : "Update"} ${name}`, path: name });
+        const open = !allow || files.every((f) => !isNote(f.path) || allow(f.path));
+        out.push({ hash, ...commit, message: open ? commit.message : `${made ? "Add" : "Update"} ${name}`, path: name });
         if (out.length >= limit || !made) continue;
         const older = await this.movedFrom(hash, name);
         if (!older) continue; // made here, or made again after it was deleted
@@ -779,10 +780,26 @@ export class Vault {
 
   /** What a note was called before this commit, when the commit moved it. */
   private async movedFrom(hash: string, name: string): Promise<string | null> {
-    const { stdout } = await this.git(["diff-tree", "-r", "-M", "-z", "--no-commit-id", "--name-status", "--diff-filter=R", hash]);
-    const parts = stdout.split("\0");
-    for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === name) return parts[i + 1];
-    return null;
+    const [commit] = await this.log(["-n1", "-M", hash]);
+    return commit?.files.find((f) => f.path === name)?.from ?? null;
+  }
+
+  /** Commits, newest first, with the files in each. They're told apart by NULs, the one thing no name and no message can hold. */
+  private async log(args: string[]): Promise<(HistoryEntry & { files: { status: string; path: string; from?: string }[] })[]> {
+    const parts = (await this.git(["log", "-z", "--name-status", "--format=%x00%x00%H%x00%an%x00%aI%x00%s", ...args])).stdout.split("\0");
+    const out: (HistoryEntry & { files: { status: string; path: string; from?: string }[] })[] = [];
+    // two empty parts, the commit's four, then a status and a name (two for a rename) per file
+    for (let i = 2; i + 3 < parts.length; i += 2) {
+      const [hash, author, date, message] = parts.slice(i, i + 4);
+      const files: { status: string; path: string; from?: string }[] = [];
+      for (i += 4; parts[i]; i++) {
+        const status = parts[i].trim()[0];
+        const from = status === "R" ? { from: parts[++i] } : {};
+        files.push({ status, path: parts[++i], ...from });
+      }
+      out.push({ hash, author: this.credit(hash, author), date, message: message.replace(/[\0-\x1f\x7f]+/g, " "), files });
+    }
+    return out;
   }
 
   /** Who last changed each line of a note. */
@@ -814,21 +831,9 @@ export class Vault {
   /** Recent commits across the vault, newest first, with the notes each one touched. */
   async changes(limit = 100, opts: { since?: Date } = {}): Promise<Change[]> {
     const since = opts.since && !Number.isNaN(opts.since.getTime()) ? [`--since=${opts.since.toISOString()}`] : [];
-    const { stdout } = await this.git(["-c", "core.quotepath=off", "log", `-n${limit}`, ...since, "--name-status", "-M", "--format=%x1e%H%x1f%an%x1f%aI%x1f%s"]);
     const kinds: Record<string, Change["files"][number]["change"]> = { A: "added", M: "modified", D: "deleted", R: "renamed" };
-    return stdout
-      .split("\x1e")
-      .filter((c) => c.trim())
-      .map((c) => {
-        const [header, ...rest] = c.split("\n");
-        const [hash, author, date, message] = header.split("\x1f");
-        const files = rest
-          .filter(Boolean)
-          .map((l) => l.split("\t"))
-          .filter((f) => f.length >= 2 && f[f.length - 1].toLowerCase().endsWith(".md"))
-          .map((f) => ({ path: f[f.length - 1], change: kinds[f[0][0]] ?? "modified", ...(f[0][0] === "R" ? { from: f[1] } : {}) }));
-        return { hash, author: this.credit(hash, author), date, message, files };
-      })
+    return (await this.log([`-n${limit}`, ...since, "-M"]))
+      .map((c) => ({ ...c, files: c.files.filter((f) => isNote(f.path)).map((f) => ({ path: f.path, change: kinds[f.status] ?? "modified", ...(f.from ? { from: f.from } : {}) })) }))
       // git reads some dates loosely (or not at all, far in the future): check again
       .filter((c) => !since.length || Date.parse(c.date) >= opts.since!.getTime());
   }
@@ -1148,12 +1153,22 @@ export class Vault {
     this.db.prepare("DELETE FROM vault_fts WHERE path = ?").run(p);
   }
 
-  /** `gone`: what a note or folder was called that's moved or deleted. Git may not know it yet, or take it for the new name. */
+  /** Save these notes in git. `gone`: what a note or folder was called that's moved or deleted. */
   private commit(paths: string[], author: CommitAuthor, message: string, gone?: string) {
     return this.serial(async () => {
-      if (gone) await this.git(["rm", "-r", "-q", "--cached", "--ignore-unmatch", "--", gone]);
-      if (paths.length) await this.git(["add", "-A", "--", ...paths]);
-      await this.commitStaged(author, message, gone ? undefined : paths);
+      const knows = async (p: string) => !!(await this.git(["ls-files", "-z", "--", p])).stdout;
+      // git may not have seen it yet: then there's nothing to take away, and its name is nobody's business
+      const was = gone && (await knows(gone)) ? gone : null;
+      const now: string[] = [];
+      // one that was deleted again meanwhile, before git saw it, has nothing to save
+      for (const p of paths) if (existsSync(path.join(this.root, p)) || (await knows(p))) now.push(p);
+      if (was) await this.git(["rm", "-r", "-q", "--cached", "--", was]);
+      if (now.length) await this.git(["add", "-A", "--", ...now]);
+      const all = was ? [...now, was] : now;
+      if (!all.length) return;
+      // "soup" to "Soup" is one file on a Mac: named here, git would take the old name back in
+      const respelled = !!was && now.some((p) => this.onDisk(p) === this.onDisk(was));
+      await this.commitStaged(author, gone && !was ? `Update ${now[0]}` : message, respelled ? undefined : all);
     });
   }
 
@@ -1169,7 +1184,7 @@ export class Vault {
     const { stdout } = await this.git(paths ? ["status", "--porcelain", "--", ...paths] : ["diff", "--cached", "--name-only"]);
     if (!stdout.trim()) return;
     const before = await this.head();
-    await this.git(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message, "--author", `${author.name} <${author.email}>`, ...(paths ? ["--", ...paths] : [])], author);
+    await this.git(["-c", "commit.gpgsign=false", "commit", "-q", "--no-verify", "-m", message.replace(/[\0-\x09\x0b-\x1f\x7f]+/g, " "), "--author", `${author.name} <${author.email}>`, ...(paths ? ["--", ...paths] : [])], author);
     // Bubble AI's own saves are already in the index; edits found on disk are not
     if (indexed && this.indexedHead === before) this.indexedHead = await this.head();
   }
