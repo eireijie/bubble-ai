@@ -61,8 +61,8 @@ export interface BubbleOpts {
   moving: boolean;
   /** turns toward the pointer while hovered */
   follow: boolean;
-  /** with follow: turns toward the pointer anywhere on the page, not only over it (the onboarding bubble) */
-  chase?: boolean;
+  /** with follow: watches the pointer closely, anywhere on the page (the onboarding bubble), or only while it's "over" it (the desk buddy) */
+  chase?: boolean | "over";
   /** a click pokes it ("spin": every click is a full turn) */
   interactive: boolean | "spin";
   /** the agent's sequences in a chat ("agentId|channelId") */
@@ -413,7 +413,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   // its own face: still at rest; playing (the pointer over it, big, tapped) it plays the idle clips and gazes at the pointer
   let target: [number, number] | null = null;
   if (o.follow) {
-    if (l.hover) target = aimAt(l, pointer.x, pointer.y, o.chase ? REACH.far : REACH.hover);
+    if (l.hover) target = aimAt(l, pointer.x, pointer.y, o.chase === true ? REACH.far : REACH.hover);
     else if (o.big && typedPoint) target = aimAt(l, typedPoint.x, typedPoint.y);
   }
   const playing = l.hover || o.big || !!target;
@@ -422,9 +422,13 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   const held: FaceName = o.face ?? (t < l.wakeUntil ? "surprised" : "neutral");
   l.fm.set(held, false, t - l.rb < 0.26);
   if (t - l.rb >= 0.26) l.fm.release();
+  // its face isn't done: the surprise of waking hasn't passed, or it was still turning before this step (the step
+  // that ends the change has to be drawn too, or it stops just short)
+  const waking = t < l.wakeUntil;
+  const turning = l.fm.moving;
   l.fm.step(dt);
-  if (l.painted && !playing && !hasPoke && now >= l.face.playUntil && !faceMoving(l.face, now) && !l.swapAt && t - l.rb >= 0.3 && !l.fm.moving) return false;
-  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW, !!o.chase || l.hover);
+  if (l.painted && !playing && !hasPoke && now >= l.face.playUntil && !faceMoving(l.face, now) && !l.swapAt && t - l.rb >= 0.3 && !waking && !turning) return false;
+  faceStep(l.face, now, playing, target, o.shape, o.size < COMPACT_BELOW, o.chase === true || l.hover);
   l.pose = [l.face.out[0], l.face.out[1], l.face.out[2], 1];
   l.cx += ((target ? target[0] * 2 : 0) - l.cx) * k;
   l.cy += ((target ? target[1] * 2 : 0) - l.cy) * k;
@@ -443,7 +447,7 @@ function frame(l: Live, t: number, dt: number, now: number): boolean {
   poked(l, t, f);
   paint(l, f);
   l.painted = true;
-  return playing || !!l.poke || l.hold > 0.002 || !!l.swapAt || faceMoving(l.face, now) || t - l.rb < 0.3 || l.fm.moving;
+  return playing || !!l.poke || l.hold > 0.002 || !!l.swapAt || faceMoving(l.face, now) || t - l.rb < 0.3 || waking || l.fm.moving;
 }
 
 /** Working: the rig plays the state's moves, faces and morph; when it is back at rest the bubble's own face takes over. */
@@ -581,7 +585,7 @@ function loop(ms: number) {
     if (dirty) {
       const r = l.p.root.getBoundingClientRect();
       l.rect = r;
-      l.hover = l.o.follow && !pointerGone && (!!l.o.chase || (pointerHost ? pointerHost.contains(l.p.root) : overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size)));
+      l.hover = l.o.follow && !pointerGone && (l.o.chase === true || (pointerHost ? pointerHost.contains(l.p.root) : overBox(pointer.x, pointer.y, r.left, r.top, r.width || l.o.size)));
     } else l.rect = aims(l, ms) ? l.p.root.getBoundingClientRect() : null;
   }
   for (const l of bubbles.values()) {

@@ -123,6 +123,21 @@ describe("following the pointer", () => {
     }
   });
 
+  it("the desk buddy (chase \"over\") looks all the way at its own edge, and never past its box", { timeout: 60000 }, () => {
+    const b = mount({ chase: "over" });
+    const rest = b.eyes();
+    for (const side of [-1, 1]) {
+      move((side * SIZE) / 2, 0, null);
+      frames(700);
+      expect(b.eyes()[0] * side).toBeGreaterThan(0.4);
+    }
+    move(SIZE, 0, null);
+    frames(1100);
+    expect(b.eyes()).toEqual(rest);
+    expect(loopState().running).toBe(false);
+    b.unmount();
+  });
+
   it("stays still when it doesn't follow", { timeout: 60000 }, () => {
     const b = mount({ follow: false });
     const rest = b.eyes();
