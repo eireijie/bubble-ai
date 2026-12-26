@@ -531,6 +531,9 @@ describe("a path as the disk spells it", () => {
     expect(vault.onDisk("Else/New.md")).toBe("Else/New.md");
     expect(() => vault.onDisk("../x.md")).toThrow();
     expect(() => vault.onDisk("shared/.git/x.md")).toThrow();
+    // longer than a disk takes: refused before anything looks for it
+    expect(() => vault.onDisk(`${"a/".repeat(1_000_000)}x.md`)).toThrow("invalid path");
+    expect(vault.onDisk(`${"a/".repeat(500)}x.md`)).toBe(`${"a/".repeat(500)}x.md`);
     // two files where capitals count, one where they don't
     const one = await fs.stat(path.join(dir, "SHARED")).then(() => true, () => false);
     expect(vault.onDisk("SHARED/trip plan.md")).toBe(one ? "shared/Trip Plan.md" : "SHARED/trip plan.md");

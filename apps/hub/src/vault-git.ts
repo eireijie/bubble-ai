@@ -372,7 +372,11 @@ export function registerVaultGit(app: FastifyInstance, hub: Hub, opts: { dataDir
 
           const rules = hub.access.rules(person.workspaceId);
           const may = accessChecker(person.viewer, rules);
-          const problem = await pushProblem(repo, head, to, (p) => may(vault.onDisk(p)));
+          // by the name it's pushed under, and by the one it has on disk
+          const problem = await pushProblem(repo, head, to, (p) => {
+            const there = may(vault.onDisk(p));
+            return atLeast(there.level, "edit") ? may(p) : there;
+          });
           if (problem) return refuse(problem);
           try {
             await tx.adopt(repo, branch!, head, to, person.name);

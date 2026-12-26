@@ -410,26 +410,32 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
     return !owner || owner === requesterOf(c);
   };
 
+  /** What to call a path from here on: as it was typed, the way the apps list it, unless it leads somewhere else on disk (a link, a short name on Windows). */
+  const goesBy = (typed: string, there: string) => (pathKey(there) === pathKey(typed) ? typed : there);
+
   /**
-   * Validate a note path and require at least `need` on it. Returns the path as it is on disk.
-   * `rename`: a new name for a note, which stays as typed (it may only change capitals).
+   * Validate a note path and require at least `need` on the note it leads to, however it's written.
+   * Returns the path that note is listed by. `rename`: a new name for a note, not one that's there.
    */
   function noteFor(c: Caller, raw: string, need: MemoryLevel, reply: FastifyReply, rename = false): string | null {
+    const vault = vaultOf(c);
     let p: string;
     let typed: string;
+    let there: string;
     try {
       typed = notePath(raw);
-      p = vaultOf(c).onDisk(typed);
-      if (rename) p = [...p.split("/").slice(0, -1), typed.split("/").pop()].join("/");
+      there = vault.onDisk(typed);
+      p = (!rename && vault.listed(typed)) || vault.place(typed);
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;
     }
-    if (need !== "read" && !mayShape(c, p)) {
+    if (need !== "read" && !(mayShape(c, there) && mayShape(c, p))) {
       reply.code(403).send({ error: "That agent runs directly on someone's device; only they can change its notes" });
       return null;
     }
-    if (atLeast(memory(c)(p).level, need)) return p;
+    const check = memory(c);
+    if (atLeast(check(there).level, need) && atLeast(check(p).level, need)) return p;
     const lockedSoul = c.actor.kind === "agent" && c.viewer.soulLocked && p.toLowerCase() === soulPath(c.actor.id).toLowerCase();
     // as it was typed: the spelling on disk would say that the note is there
     reply.code(403).send({ error: lockedSoul ? "your personality is locked by your owner" : `no ${need} access to ${typed}` });
@@ -440,7 +446,7 @@ export function registerApi(app: FastifyInstance, hub: Hub, opts: RegisterOption
   function rulePathFor(c: Caller, raw: string, reply: FastifyReply): string | null {
     const p = cleanRulePath(raw);
     try {
-      return p && vaultOf(c).onDisk(p);
+      return p && goesBy(p, vaultOf(c).onDisk(p));
     } catch {
       reply.code(400).send({ error: "invalid path" });
       return null;

@@ -349,7 +349,7 @@ export function DeleteFolderDialog({ path, notes, rules, onClose, onDone, onChan
           return onChanged?.();
         }
         // rules on a folder that is gone would only wait for a new folder of the same name
-        for (const r of renameFolderPlan(path, path, [], rules).rules) if (r.id) await api("DELETE", `/api/access/${r.id}`).catch(() => {});
+        for (const r of renameFolderPlan(path, path, notes, rules).rules) if (r.id) await api("DELETE", `/api/access/${r.id}`).catch(() => {});
         onDone();
       }}
     >
