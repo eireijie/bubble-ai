@@ -36,7 +36,8 @@ import { discoverAgents, readDiscovered } from "./discover.ts";
 import { agentFolder } from "./agent-dir.ts";
 import { cacheEnv, namedFolders } from "./agent-folders.ts";
 import { runFailed, withReason } from "./run-failure.ts";
-import { bringBack, mergeBranch, prepareCheckout, prepareClone } from "./git.ts";
+import { mergeBranch, prepareCheckout } from "./git.ts";
+import { bringBack, prepareClone } from "./vm-git.ts";
 import { AppleBridge } from "./apple/index.ts";
 import { DeviceMcp } from "./device-mcp.ts";
 
@@ -976,7 +977,7 @@ export class NodeDaemon {
     // coding tasks run in their own checkout of the team repo, on the task's branch
     if (run.workspace) {
       try {
-        cwd = inside ? await prepareClone(this.cfg.dir, vm!.filesDir, run.workspace) : await prepareCheckout(this.cfg.dir, agentFolder(this.cfg.dir, agent), run.workspace);
+        cwd = inside ? await prepareClone(this.cfg.dir, vm!, run.workspace) : await prepareCheckout(this.cfg.dir, agentFolder(this.cfg.dir, agent), run.workspace);
         this.send({ type: "run_event", runId: run.runId, event: { type: "status", text: `Working in ${run.workspace.mode === "work" ? "" : "a read-only checkout of "}branch ${run.workspace.branch}` } });
       } catch (err) {
         return this.send({ type: "run_failed", runId: run.runId, error: `couldn't set up the repo: ${(err as Error).message}` });
@@ -1156,7 +1157,7 @@ export class NodeDaemon {
         result = await attempt(null);
       }
       // commits made inside the VM go to the device's copy of the repo, for reviews and merges
-      if (inside && run.workspace) await bringBack(this.cfg.dir, cwd, run.workspace).catch((err) => this.log(`couldn't bring ${run.workspace!.branch} back from ${run.computer!.name}: ${(err as Error).message}`));
+      if (inside && run.workspace) await bringBack(this.cfg.dir, vm!, run.workspace).catch((err) => this.log(`couldn't bring ${run.workspace!.branch} back from ${run.computer!.name}: ${(err as Error).message}`));
       await reportRenewal();
       if (!credential) this.signInWorked(agent, inside ? run.computer!.id : null);
       this.send({ type: "run_done", runId: run.runId, finalText: result.finalText });

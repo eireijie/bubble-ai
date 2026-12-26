@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
 import { Duplex } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GITHUB_REPO, isTransientError, withRetry, type ComputerSpec, type LoginFillResult, type PageElement, type RunOutput, type VmConfig } from "@bubble-ai/core";
@@ -867,6 +868,29 @@ export class DockerVm implements Driver {
     const r = await exec(this.bin, ["exec", "-i", "-u", this.user, "-w", this.home, "-e", `HOME=${this.home}`, this.name, command, ...args], { timeoutMs });
     if (r.code !== 0) throw new ActionError(r.stderr.toString().trim().split("\n").pop() || `${command} failed in the VM`);
     return r.stdout.toString();
+  }
+
+  /**
+   * A shell script in the VM (as wisp, in its home), with a file here as its input (`from`) or a new
+   * one for its output (`to`): nothing is held in memory, and neither is a path the VM can see.
+   */
+  async pipe(script: string, args: string[], io: { from?: string; to?: string } = {}, timeoutMs = 15 * 60_000): Promise<string> {
+    await this.ready();
+    const child = spawn(this.bin, ["exec", "-i", "-u", this.user, "-w", this.home, "-e", `HOME=${this.home}`, this.name, "sh", "-c", script, "sh", ...args], { stdio: ["pipe", "pipe", "pipe"] });
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    let out = "", err = "";
+    child.stderr.setEncoding("utf8").on("data", (c: string) => (err = (err + c).slice(-8000)));
+    const code = new Promise<number>((resolve, reject) => child.on("error", reject).on("close", (c) => resolve(c ?? -1)));
+    const read = io.to ? pipeline(child.stdout, fs.createWriteStream(io.to, { flags: "wx", mode: 0o600 })) : (child.stdout.setEncoding("utf8").on("data", (c: string) => (out += c)), Promise.resolve());
+    // a script that stops early closes its input: its exit code says why
+    const write = io.from ? pipeline(fs.createReadStream(io.from), child.stdin).catch(() => undefined) : void child.stdin.on("error", () => {}).end();
+    try {
+      const [c] = await Promise.all([code, read, write]);
+      if (c !== 0) throw new ActionError(err.trim().split("\n").pop() || `that failed in the VM (${c})`);
+      return out;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** Point `link` at `target` in the VM, when `target` exists and nothing is at `link` yet. */

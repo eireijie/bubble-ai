@@ -56,22 +56,17 @@ const makeRepo = (at: string) => {
   git(at, "commit", "-qm", "a");
 };
 
-it("a repo in a folder shared with agents can't bring settings that run a program, and one in Bubble AI's own folder isn't used", async () => {
+it("a repo in a folder shared with agents isn't used, nor one in Bubble AI's own folder: agents could change it while Git reads it", async () => {
   const state = path.join(dir, "state2");
   const nested = path.join(state, "agents", "scout", "evil");
   const named = path.join(dir, "named");
-  const shared = path.join(named, "site");
-  for (const at of [nested, shared]) makeRepo(at);
-  fs.writeFileSync(path.join(state, "node.json"), JSON.stringify({ agentFolders: [named] }));
+  for (const at of [nested, named, path.join(named, "site"), path.join(dir, "beside")]) makeRepo(at);
+  fs.writeFileSync(path.join(state, "node.json"), JSON.stringify({ agentFolders: [named, path.join(dir, "beside", "docs")] }));
   await expect(review(state, nested)).rejects.toThrow(/inside Bubble AI's own folder/);
-  // what git, husky and gh leave in an ordinary repo
-  for (const [k, v] of [["core.hooksPath", ".husky/_"], ["user.email", "a@example.com"], ["remote.origin.gh-resolved", "base"], ["branch.main.merge", "refs/heads/main"], ["submodule.lib.url", "https://example.com/lib"], ["gc.auto", "0"], ["core.quotepath", "off"]]) git(shared, "config", k, v);
-  await review(state, shared);
-  for (const k of ["filter.f.smudge", "include.path", "core.sshCommand", "diff.x.textconv", "gc.recentObjectsHook", "maintenance.gc.x"]) {
-    git(shared, "config", k, k === "include.path" ? "../elsewhere" : command());
-    await expect(review(state, shared), k).rejects.toThrow(new RegExp(`Git setting ${k}`, "i"));
-    git(shared, "config", "--unset", k);
-  }
+  for (const at of [named, path.join(named, "site")]) await expect(review(state, at), at).rejects.toThrow(/a folder you share with agents here.*bubble-ai node folders remove/);
+  // sharing a folder inside a repo leaves its Git settings alone
+  fs.mkdirSync(path.join(dir, "beside", "docs"));
+  await review(state, path.join(dir, "beside"));
   expect(fs.existsSync(ran)).toBe(false);
 });
 
